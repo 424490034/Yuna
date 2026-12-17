@@ -131,7 +131,7 @@ export const mountHandlers: WorkspaceHandlerMap = {
     if (hasWindowScope(yunaWinId)) {
       registerWindowRoot(yunaWinId, picked.path);
       // info 项目级插件贡献随窗口根变化：根变更广播插件刷新（槽位装配/运行态重拉）
-      notifyWorkspaceRootChanged(picked.path);
+      notifyWorkspaceRootChanged(picked.path, yunaWinId);
       if (isEditorSurfaceWindow(yunaWinId)) {
         // info editor 窗口不写全局工作区，仅把该目录置顶全局最近列表（recents 跨窗口共享）
         recordRecentPath(picked.path);
@@ -171,7 +171,7 @@ export const mountHandlers: WorkspaceHandlerMap = {
     if (hasWindowScope(yunaWinId)) {
       registerWindowRoot(yunaWinId, target);
       // info 项目级插件贡献随窗口根变化：根变更广播插件刷新（槽位装配/运行态重拉）
-      notifyWorkspaceRootChanged(target);
+      notifyWorkspaceRootChanged(target, yunaWinId);
       if (isEditorSurfaceWindow(yunaWinId)) {
         // info editor 窗口（编辑器页面）不写全局工作区，仅把该目录置顶全局最近列表
         recordRecentPath(target);

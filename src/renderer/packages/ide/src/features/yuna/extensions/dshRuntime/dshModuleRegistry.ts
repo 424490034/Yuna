@@ -22,6 +22,124 @@ import * as zodModule from 'zod';
 import { dshPrimitivesModule } from './dshPrimitives';
 import * as dshClientStoreModule from './dshClientStoreBridge';
 
+/** cordis 共享符号键（与官方 Context/Service 静态键一一对应） */
+type CordisSymbolKey =
+  | 'shadow'
+  | 'caller'
+  | 'receiver'
+  | 'original'
+  | 'decorator'
+  | 'initHooks'
+  | 'checkProto'
+  | 'root'
+  | 'effect'
+  | 'filter'
+  | 'isolate'
+  | 'intercept'
+  | 'init'
+  | 'check'
+  | 'invoke'
+  | 'metadata'
+  | 'extend'
+  | 'tracker'
+  | 'mergeIntercept'
+  | 'resolveIntercept';
+
+/** 取用 cordis 共享符号（按全局键保证跨模块副本同源） */
+function cordisSymbol(key: CordisSymbolKey): symbol {
+  return Symbol.for(`cordis.${key}`);
+}
+
+/** cordis filter 符号（类方法键） */
+const symbolCordisFilter = cordisSymbol('filter');
+
+/** cordis Service 最小等价基类（构造即向 ctx.reflect.provide 登记服务） */
+class DshCordisService {
+  /** 所属上下文 */
+  ctx: Record<string, unknown>;
+
+  /** 服务名 */
+  name: string | undefined;
+
+  static init = cordisSymbol('init');
+  static check = cordisSymbol('check');
+  static invoke = cordisSymbol('invoke');
+  static metadata = cordisSymbol('metadata');
+  static extend = cordisSymbol('extend');
+  static tracker = cordisSymbol('tracker');
+  static mergeIntercept = cordisSymbol('mergeIntercept');
+  static resolveIntercept = cordisSymbol('resolveIntercept');
+
+  /**
+   * @param ctx 插件上下文
+   * @param name 服务名（缺省取静态 provide）
+   */
+  constructor(ctx: Record<string, unknown>, name?: string) {
+    this.ctx = ctx;
+    this.name = name ?? (this.constructor as { provide?: string }).provide;
+    const reflect = ctx?.reflect as
+      | { provide?: (serviceName: unknown, service: unknown, check?: unknown) => void }
+      | undefined;
+    const self = this as unknown as Record<string | symbol, unknown>;
+    self[cordisSymbol('tracker')] = { associate: this.name, property: 'ctx' };
+    reflect?.provide?.(this.name, this, self[DshCordisService.check]);
+  }
+
+  /** 过滤归属隔离域（最小面） */
+  [symbolCordisFilter](_ctx: unknown): boolean {
+    return true;
+  }
+}
+
+/** cordis Context 最小占位类（仅承接 instanceof 与最小服务面） */
+class DshCordisContext {
+  /** 根上下文符号 */
+  static root = cordisSymbol('root');
+  /** 副作用符号 */
+  static effect = cordisSymbol('effect');
+  /** 事件过滤符号 */
+  static filter = cordisSymbol('filter');
+  /** 隔离域映射符号 */
+  static isolate = cordisSymbol('isolate');
+  /** 拦截映射符号 */
+  static intercept = cordisSymbol('intercept');
+
+  /** 上下文识别符号键 */
+  static is = Symbol.for('cordis.is');
+
+  /** 插件上下文 */
+  [key: string | symbol]: unknown;
+
+  /** 构造最小上下文 */
+  constructor() {
+    (this as Record<symbol, unknown>)[cordisSymbol('isolate')] = Object.create(null);
+    (this as Record<symbol, unknown>)[cordisSymbol('intercept')] = Object.create(null);
+  }
+
+  /** 判断是否 cordis 上下文 */
+  static isContext(value: unknown): boolean {
+    return Boolean((value as Record<symbol, unknown> | null | undefined)?.[DshCordisContext.is]);
+  }
+
+  /** 创建扩展上下文（最小实现：复制自有属性） */
+  extend(props: Record<string, unknown>): DshCordisContext {
+    return Object.assign(Object.create(Object.getPrototypeOf(this) as object), this, props);
+  }
+
+  /** 提供最小服务面 */
+  provide(name: string, value: unknown): void {
+    (this as Record<string, unknown>)[name] = value;
+  }
+
+  /** 过滤最小面 */
+  [symbolCordisFilter](_ctx: unknown): boolean {
+    return true;
+  }
+}
+
+/** 打上 cordis 上下文识别标记（官方 Context.is 判定） */
+(DshCordisContext.prototype as Record<symbol, unknown>)[DshCordisContext.is] = true;
+
 /** DSH bundle 的 load 参数形态 */
 interface DshModuleLoadSpec {
   /** 模块 id（bundle 自报；chunk 注册时为所属包 id） */
@@ -88,6 +206,15 @@ declare global {
 /** 已求值的插件客户端模块（id → 导出；求值期间预置部分导出 holder 作循环依赖引用） */
 const dshModules = new Map<string, unknown>();
 
+/** 已求值/待求值模块的归属包 id（注册键 → ownerId；按插件回收用） */
+const moduleOwnerById = new Map<string, string>();
+
+/** 占位共享模块的声明归属（包名 → 声明归属插件集合；回收时仅无归属或归属清空才移除） */
+const placeholderOwnersByName = new Map<string, Set<string>>();
+
+/** 匿名占位共享模块（未声明归属；回收其他插件时不误删） */
+const anonymousPlaceholderNames = new Set<string>();
+
 /** 待求值的模块图条目（注册键 → factory + 所属包 id + meta） */
 interface PendingFactoryEntry {
   /** CJS 风格工厂 */
@@ -103,6 +230,110 @@ const pendingFactories = new Map<string, PendingFactoryEntry>();
 
 /** 已求值模块的延迟元数据（注册键 → meta 工厂；样式收集面） */
 const moduleMetaFactories = new Map<string, NonNullable<DshModuleLoadSpec['meta']>>();
+
+/** 模块归属元信息（图行字段来源：inject/external/immediately/isolation/入口地址） */
+export interface DshModuleOwnerMeta {
+  /** 插件贡献键（回收归属判定用） */
+  pluginId?: string;
+  /** 插件包名（按模块 id 查找归属用） */
+  packageName?: string;
+  /** dsh.client.inject 包名依赖边 */
+  inject: string[];
+  /** dsh.client.external 精确模块表请求 */
+  external: string[];
+  /** dsh.client.immediately 一阶段预取标记 */
+  immediately: boolean;
+  /** dsh.client.isolation 隔离域 */
+  isolation?: 'script' | 'style' | 'scriptandstyle';
+  /** 客户端入口源码地址（图行 url/rev 来源） */
+  entryUrl?: string;
+  /** 插件安装目录（combo 批次构造用） */
+  installDir?: string;
+  /** nodeServer API 基址（combo 批次构造用） */
+  baseUrl?: string;
+}
+
+/** 归属键 → 元信息（插件激活时登记、回收时清理） */
+const ownerMetaByKey = new Map<string, DshModuleOwnerMeta>();
+
+/**
+ * 登记模块归属元信息（插件激活前调用；重复登记覆盖）
+ *
+ * @param ownerKey 归属键（插件贡献键）
+ * @param meta 元信息
+ */
+export function recordDshModuleOwnerMeta(ownerKey: string, meta: DshModuleOwnerMeta): void {
+  const key = ownerKey.trim();
+  if (!key) {
+    return;
+  }
+  /** 归一后的字符串数组（去空去重） */
+  const normalizeList = (values: readonly string[] | undefined): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of values ?? []) {
+      if (typeof raw !== 'string') {
+        continue;
+      }
+      const value = raw.trim();
+      if (!value || seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
+      out.push(value);
+    }
+    return out;
+  };
+  const packageName = typeof meta.packageName === 'string' && meta.packageName.trim() ? meta.packageName.trim() : undefined;
+  ownerMetaByKey.set(key, {
+    ...(meta.pluginId ? { pluginId: meta.pluginId.trim() } : {}),
+    ...(packageName ? { packageName } : {}),
+    inject: normalizeList(meta.inject),
+    external: normalizeList(meta.external),
+    immediately: meta.immediately === true,
+    ...(meta.isolation ? { isolation: meta.isolation } : {}),
+    ...(meta.entryUrl ? { entryUrl: meta.entryUrl } : {}),
+    ...(meta.installDir ? { installDir: meta.installDir } : {}),
+    ...(meta.baseUrl ? { baseUrl: meta.baseUrl } : {}),
+  });
+}
+
+/**
+ * 按模块 id 查找归属元信息（直接键、包名与插件名末段三种形态匹配）
+ *
+ * @param moduleId 模块 id（包名）
+ * @returns 归属元信息；未登记为 undefined
+ */
+export function readDshModuleOwnerMeta(moduleId: string): DshModuleOwnerMeta | undefined {
+  const id = moduleId.trim();
+  if (!id) {
+    return undefined;
+  }
+  const direct = ownerMetaByKey.get(id);
+  if (direct) {
+    return direct;
+  }
+  /** 包名末段（去 scope 后的包名主体） */
+  const baseName = (value: string): string => {
+    const slash = value.lastIndexOf('/');
+    return slash >= 0 ? value.slice(slash + 1) : value;
+  };
+  for (const [key, meta] of ownerMetaByKey) {
+    if (meta.packageName === id) {
+      return meta;
+    }
+    if (key === id) {
+      return meta;
+    }
+    if (meta.pluginId && baseName(meta.pluginId) === id) {
+      return meta;
+    }
+    if (meta.packageName && baseName(meta.packageName) === id) {
+      return meta;
+    }
+  }
+  return undefined;
+}
 
 /** 宿主共享依赖 require 表（声明面固定 + 插件 inject 占位运行期扩充） */
 const sharedModules: Record<string, unknown> = {
@@ -132,6 +363,12 @@ const sharedModules: Record<string, unknown> = {
   //      若后续插件改为运行期消费该模块导出，需在此桥接宿主 locale 服务
   '@deepseek-ai/dsh-client-locale': {},
   '@deepseek-ai/dsh-client-connection': {},
+  // info 官方 cordis 最小等价面：多数 client bundle 的类导出 `extends Service` 需要 Service 构造登记
+  //      服务，少数 bundle 消费 Context（instanceof/滤镜符号）；完整 cordis 不进入渲染层依赖树
+  '@deepseek-ai/cordis': {
+    Service: DshCordisService,
+    Context: DshCordisContext,
+  },
 };
 
 /** CJS 风格 require：共享依赖 → 图内模块（按需递归求值，循环依赖返回未完成引用） */
@@ -345,9 +582,12 @@ export function installDshModuleLoader(): void {
         if (Array.isArray(spec.deps)) {
           chunkFilesOf(spec.deps.map(String), chunkIdOf(id, spec.chunk));
         }
-        pendingFactories.set(chunkIdOf(id, spec.chunk), { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+        const chunkKey = chunkIdOf(id, spec.chunk);
+        pendingFactories.set(chunkKey, { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+        moduleOwnerById.set(chunkKey, id);
       } else {
         pendingFactories.set(id, { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
+        moduleOwnerById.set(id, id);
       }
       notifyGraphChanged();
     },
@@ -364,18 +604,99 @@ export function installDshModuleLoader(): void {
  *
  * @param packageNames 包名清单（裸名或 <pkg>/client 子路径）
  */
-export function registerDshPlaceholderModules(packageNames: readonly string[]): void {
+export function registerDshPlaceholderModules(
+  packageNames: readonly string[],
+  ownerKey?: string,
+): void {
+  const owner = typeof ownerKey === 'string' && ownerKey.trim() ? ownerKey.trim() : undefined;
   for (const raw of packageNames) {
     if (typeof raw !== 'string') {
       continue;
     }
     // info 裸名与 <pkg>/client 子路径两种形态都归一到裸名键
     const name = raw.trim().replace(/\/client$/, '');
-    if (!name || sharedModules[name] !== undefined) {
+    if (!name) {
+      continue;
+    }
+    const existingOwners = placeholderOwnersByName.get(name);
+    if (sharedModules[name] !== undefined) {
+      // info 已有宿主等价实现不登记归属；已登记占位则补充声明归属供回收判定
+      if (existingOwners && owner) {
+        existingOwners.add(owner);
+      }
+      if (existingOwners && !owner) {
+        // info 匿名声明补充：保留占位不被具名归属回收误删
+        anonymousPlaceholderNames.add(name);
+      }
       continue;
     }
     sharedModules[name] = {};
+    if (owner) {
+      placeholderOwnersByName.set(name, new Set([owner]));
+    } else {
+      anonymousPlaceholderNames.add(name);
+    }
   }
+}
+
+/**
+ * 按归属包回收已求值/待求值模块与占位共享模块（插件卸载、升级、工作区切换时释放）
+ *
+ * @param owners 归属包 id 集合（单个或数组）
+ * @returns 被回收的模块键数量
+ */
+export function evictDshModulesByOwners(owners: string | readonly string[]): number {
+  const ownerList = (typeof owners === 'string' ? [owners] : [...owners])
+    .map((owner) => owner.trim())
+    .filter((owner) => owner.length > 0);
+  if (ownerList.length === 0) {
+    return 0;
+  }
+  const ownerSet = new Set(ownerList);
+  let removed = 0;
+  let changed = false;
+  // info 占位归属清理先处理：若该包名仍有非匿名占位归属则保留共享壳
+  for (const [name, owners] of [...placeholderOwnersByName.entries()]) {
+    for (const owner of ownerList) {
+      owners.delete(owner);
+    }
+    if (owners.size === 0 && !anonymousPlaceholderNames.has(name)) {
+      placeholderOwnersByName.delete(name);
+      delete sharedModules[name];
+      changed = true;
+    }
+  }
+  for (const [id, ownerId] of [...moduleOwnerById.entries()]) {
+    if (!ownerSet.has(ownerId)) {
+      continue;
+    }
+    if (dshModules.delete(id)) {
+      removed += 1;
+      changed = true;
+    }
+    if (pendingFactories.delete(id)) {
+      changed = true;
+    }
+    moduleMetaFactories.delete(id);
+    moduleOwnerById.delete(id);
+  }
+  // info 归属包已注销时同步清理资产解析上下文与归属元信息（图行不再残留）
+  for (const owner of ownerList) {
+    assetContextByOwner.delete(owner);
+  }
+  for (const [key, meta] of [...ownerMetaByKey.entries()]) {
+    if (
+      ownerSet.has(key) ||
+      (meta.pluginId !== undefined && ownerSet.has(meta.pluginId)) ||
+      (meta.packageName !== undefined && ownerSet.has(meta.packageName))
+    ) {
+      ownerMetaByKey.delete(key);
+    }
+  }
+  if (changed) {
+    notifyGraphChanged();
+  }
+  return removed;
 }
 
 /**
@@ -433,6 +754,17 @@ export function resetDshModulesForTest(): void {
   dshModules.clear();
   pendingFactories.clear();
   moduleMetaFactories.clear();
+  moduleOwnerById.clear();
+  ownerMetaByKey.clear();
+  // info 测试复位时移除占位共享模块（不保留宿主固定共享依赖）
+  for (const name of placeholderOwnersByName.keys()) {
+    delete sharedModules[name];
+  }
+  placeholderOwnersByName.clear();
+  for (const name of anonymousPlaceholderNames) {
+    delete sharedModules[name];
+  }
+  anonymousPlaceholderNames.clear();
   notifyGraphChanged();
 }
 

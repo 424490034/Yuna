@@ -18,6 +18,7 @@ import { aiLogger } from '../../../../../logger';
 import { isCordisJsExprMarker, type CordisBundlePatchRow } from '../cordisBaseBundlePatch';
 import { readRowDisabledExpr } from './cordisBundleOverlay';
 import { getSharedPluginState } from '../../sharedPluginState';
+import { invalidateBundleRowCaches } from '../../pluginClientRuntimeCache';
 import { runInPluginScope } from './cordisServiceHost';
 
 /** Loader 服务面（新版类型面不再声明 ctx.loader，运行时由 Loader 服务提供） */
@@ -139,6 +140,7 @@ export function listMountedBundleRows(): MountedBundleRow[] {
 /** 清空行注册表（cordis runtime dispose 时调用） */
 export function resetMountedBundleRows(): void {
   mountedRows.clear();
+  invalidateBundleRowCaches();
 }
 
 /**
@@ -219,6 +221,7 @@ export async function mountBundleRows(
       // info 行注册表：client 面发现（plugins:getClientEntries 的 bundle 行并入）与
       //      源码端点放行共用；组行连同子行一并登记，卸载时成对移除
       registerMountedRowTree(row);
+      invalidateBundleRowCaches();
     } catch (error) {
       // info 崩溃隔离：单行失败不阻断其余行（缺包/配置非法是常态，属数据演进）
       const reason = error instanceof Error ? error.message : String(error);
@@ -276,6 +279,7 @@ export async function unmountBundleRows(ctx: Context, ids: readonly string[]): P
       for (const descendantId of descendantIds) {
         mountedRows.delete(descendantId);
       }
+      invalidateBundleRowCaches();
       removed += 1;
     } catch (error) {
       // info 崩溃隔离：单行卸载失败只记录（行可能已被宿主主链回收）

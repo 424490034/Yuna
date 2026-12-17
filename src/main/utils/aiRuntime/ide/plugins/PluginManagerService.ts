@@ -15,7 +15,6 @@ import { bumpPluginDiscoveryVersion, getPluginDiscoveryVersion } from './pluginD
 import { getSharedPluginState } from './sharedPluginState';
 import {
   isRecognizedPluginDirectorySync,
-  readJsonFile,
   readYunaPluginInstallMetaSync,
 } from './pluginFs';
 import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync, type PluginDirSnapshot } from './pluginDirSnapshot';
@@ -34,6 +33,11 @@ import {
   reloadPlugin,
   syncPluginActivations,
 } from './pluginRuntimeController';
+import {
+  configurePluginFsWatcherProviders,
+  ensurePluginFsWatcherStarted,
+  refreshPluginFsWatcherRoots,
+} from './pluginFsWatcher';
 import { clearPluginConfig } from './cordis/pluginConfigStore';
 import { evictPluginDependencies } from './pluginDependencyEvict';
 import { removeDshVersionExemptionsByPackage } from './pluginDshExemptionStore';
@@ -46,7 +50,6 @@ import {
   pluginViewFromEntry,
   sanitizeSlug,
   validateMarketplacePluginInstall,
-  type MarketplaceManifestData,
   type PluginInstallStage,
 } from './pluginInstall';
 import { aiLogger } from '../../../logger';
@@ -83,7 +86,10 @@ import { evaluateMarketplaceSourceTrust } from './marketplaceTrustCore';
 import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
 import { toHookConfigEntries } from './pluginHooksProvider';
 import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
-import { parseMarketplaceCatalogPlugins } from './pluginCatalog';
+import {
+  loadMarketplaceCatalogSnapshot,
+  invalidateMarketplaceCatalogCache,
+} from './marketplaceCatalogCache';
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import {
   addLocalDirectoryMarketplace,
@@ -307,6 +313,7 @@ export function registerProjectPluginRoot(root: string): void {
   }
   snapshot.projectRoots = [...snapshot.projectRoots, resolved];
   writeSnapshot(snapshot);
+  refreshPluginFsWatcherRoots();
 }
 
 /** registry 扫描结果（missing 表示根目录已不存在，可安全剔除索引） */
@@ -362,6 +369,18 @@ export async function getProjectPluginsRoot(yunaWinId?: string): Promise<string 
     return null;
   }
 }
+
+/** 启动插件目录文件监听（IDE 窗口创建时调用；幂等） */
+export function startPluginFsWatcher(): void {
+  ensurePluginFsWatcherStarted();
+}
+
+// info 注入插件目录监听根提供者与扫描缓存失效回调（避免监听模块反向依赖本服务）
+configurePluginFsWatcherProviders({
+  getUserRoot: () => getUserPluginsRoot(),
+  getProjectRoots: () => readIndexedProjectPluginRoots(),
+  invalidateScanCache: () => invalidatePluginScanCache(),
+});
 
 // info 注册运行态/安装 Provider（本服务是 roots 与 overrides 的权威来源）
 configurePluginRuntimeProviders({
@@ -438,6 +457,7 @@ configurePluginInstallJobProviders({
   },
   onSettled: (job) => {
     bumpPluginDiscoveryVersion();
+    refreshPluginFsWatcherRoots();
     if (job.status === 'succeeded') {
       // info 安装成功广播面板刷新（多窗口同步），失败/取消由调用窗口自行更新
       void import('../../../routerWin/ide/yunaAppWindow')
@@ -748,28 +768,19 @@ async function marketplaceEntryToView(entry: KnownMarketplaceEntry, installed: I
     canRefresh: true,
   } as const;
   try {
-    const raw = readJsonFile<{ name?: unknown; plugins?: unknown; metadata?: { description?: unknown } }>(entry.manifestPath);
-    if (!raw || !Array.isArray(raw.plugins)) {
-      throw new Error('marketplace-manifest-unreadable');
+    const snapshot = await loadMarketplaceCatalogSnapshot(entry.manifestPath);
+    if (snapshot.error) {
+      throw new Error(snapshot.error);
     }
-    const catalog = parseMarketplaceCatalogPlugins(raw.plugins);
-    const pluginViews = catalog.plugins
-      .map((item) => {
-        // info 面板徽章与升级预览共用目录版本解析（清单版本优先于条目版本）
-        const resolved = resolveCatalogVersionForEntry({
-          manifestPath: entry.manifestPath,
-          manifest: raw as MarketplaceManifestData,
-          entry: item,
-        });
-        const viewEntry = resolved.version ? { ...item, version: resolved.version } : item;
-        return pluginViewFromEntry(viewEntry as Parameters<typeof pluginViewFromEntry>[0], installed, entry.name);
-      })
+    const pluginViews = snapshot.entries
+      .map((item) =>
+        pluginViewFromEntry(item as Parameters<typeof pluginViewFromEntry>[0], installed, entry.name),
+      )
       .filter((view): view is NonNullable<typeof view> => view != null)
       .sort((a, b) => a.name.localeCompare(b.name));
-    const description = typeof raw.metadata?.description === 'string' && raw.metadata.description.trim() ? raw.metadata.description.trim() : null;
     return {
       ...base,
-      description,
+      description: snapshot.description,
       pluginCount: pluginViews.length,
       plugins: pluginViews,
       error: null,
@@ -1460,6 +1471,7 @@ export function setUserPluginsRoot(dir: string | null): void {
   snapshot.userPluginsRoot = dir ?? '';
   writeSnapshot(snapshot);
   bumpPluginDiscoveryVersion();
+  refreshPluginFsWatcherRoots();
 }
 
 /** 清空插件存储（IDE 数据目录重置用：已安装/市场/自定义根一并复位） */
@@ -1470,7 +1482,9 @@ export function clearIdePluginStore(): void {
   clearPluginRuntimeActivations();
   invalidatePluginRuntimeCache();
   invalidatePluginScanCache();
+  invalidateMarketplaceCatalogCache();
   bumpPluginDiscoveryVersion();
+  refreshPluginFsWatcherRoots();
 }
 
 /**

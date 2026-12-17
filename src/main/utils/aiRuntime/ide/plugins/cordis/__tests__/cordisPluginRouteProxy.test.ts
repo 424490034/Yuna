@@ -124,6 +124,9 @@ describe('createCordisPluginRouteProxy', () => {
     expect(Number(options?.port)).toBe(40001);
     expect(options?.path).toBe('/dsh-pet-7340/state?q=1');
     expect(options?.method).toBe('GET');
+    // info 原请求 Host 原样透传给插件 webServer（同源判定依据页面 origin，不得改写为上游端口）
+    const headers = options?.headers as Record<string, unknown> | undefined;
+    expect(headers?.host).toBe('127.0.0.1:3001');
   });
 
   it('webServer 未登记前缀的路径直接放行', () => {

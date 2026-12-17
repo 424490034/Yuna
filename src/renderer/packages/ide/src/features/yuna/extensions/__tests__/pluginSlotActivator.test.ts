@@ -16,6 +16,11 @@ import {
   type PluginClientModule,
 } from '../pluginClientLoader';
 import { pluginSlotRegistry } from '../pluginSlotsCore';
+import {
+  configureDshRealmScriptInjector,
+  disposeAllDshScriptRealmsForTest,
+} from '../dshRuntime/dshScriptRealm';
+import { resetDshModulesForTest } from '../dshRuntime/dshModuleRegistry';
 
 /** 构造返回指定槽位组件的模块源码 */
 function moduleSource(slotIds: string[]): string {
@@ -239,5 +244,64 @@ describe('activatePluginClientSlots', () => {
     expect(deactivatePluginClientSlotsExcept(new Set(['user:a']))).toBe(1);
     // info 清单内插件保留旧贡献（等待自身重新激活替换），清单外插件立即消失
     expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+});
+
+describe('模块回收与隔离域单次求值', () => {
+  it('回收后模块求值缓存释放：重激活重新求值且不重复取网', async () => {
+    const fetcher = jest.fn(async () => moduleSource(['chat.composer.above']));
+    configurePluginClientSourceFetcher(fetcher);
+    const descriptor = { pluginId: 'user:demo', entryUrl: 'http://127.0.0.1:20/client.js' };
+    await activatePluginClientSlots(descriptor);
+    expect(deactivatePluginClientSlots('user:demo')).toBe(true);
+    await activatePluginClientSlots(descriptor);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('script 隔离域注册 factory 后主页面不重复求值同源码，图求值物化隔离产物', async () => {
+    const bundle =
+      'window.__ModuleLoader__.load({ id: "user:iso", factory: function (require) { ' +
+      'return { apply: function (ctx) { ctx.slots.register(' +
+      '{ name: "settings.section", label: "Iso" }, function () { return null; }); } }; } });';
+    const fetcher = jest.fn(async () => bundle);
+    const evaluator = jest.fn(stubEvaluator);
+    const urlRecord = URL as unknown as Record<string, unknown>;
+    const originalCreate = urlRecord.createObjectURL;
+    const originalRevoke = urlRecord.revokeObjectURL;
+    urlRecord.createObjectURL = jest.fn(() => 'blob:mock-iso');
+    urlRecord.revokeObjectURL = jest.fn(() => undefined);
+    configurePluginClientSourceFetcher(fetcher);
+    configurePluginClientModuleEvaluator(evaluator);
+    configureDshRealmScriptInjector(async (frameWindow) => {
+      const binding = (frameWindow as unknown as Record<string, unknown>).__ModuleLoader__ as
+        | { load: (spec: unknown) => void }
+        | undefined;
+      binding?.load({
+        id: 'user:iso',
+        factory: () => ({
+          apply: (ctx: { slots: { register: (target: unknown, render: () => null) => void } }) => {
+            ctx.slots.register({ name: 'settings.section', label: 'Iso' }, () => null);
+          },
+        }),
+      });
+    });
+    try {
+      const result = await activatePluginClientSlots({
+        pluginId: 'user:iso',
+        entryUrl: 'http://127.0.0.1:21/client.js',
+        isolation: 'script',
+      });
+      expect(result.ok).toBe(true);
+      // info 单次取网、主页面零求值：隔离域已产出 factory，由模块图统一物化
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(evaluator).not.toHaveBeenCalled();
+    } finally {
+      disposeAllDshScriptRealmsForTest();
+      urlRecord.createObjectURL = originalCreate;
+      urlRecord.revokeObjectURL = originalRevoke;
+      configureDshRealmScriptInjector(null);
+      resetDshModulesForTest();
+    }
   });
 });

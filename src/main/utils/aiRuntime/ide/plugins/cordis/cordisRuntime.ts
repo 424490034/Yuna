@@ -24,10 +24,15 @@ import { installOfficialSubprocessCompat } from './services/cordisSubprocessHost
 import { mountCordisLogger } from './cordisLoggerAdapter';
 import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
 import { registerCordisResolveHook, createCordisHostModuleLoader, ensureCordisCompatModules } from './cordisResolveHook';
+import { createTrackedModuleLoader, resetCordisModuleReloadState, runWithCordisModuleEntry } from './cordisModuleReload';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
 import { bindDshRootContext, prepareDshFacadeScopeAnchor } from './services/dshSessionCompat';
 import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
+import { startPluginClientModuleRegistry, stopPluginClientModuleRegistry } from './pluginClientModuleRegistry';
+import { clearActivationRecords } from './cordisActivationRegistry';
+import { resetMountedBundleRows } from './services/cordisBundleMount';
+import { invalidateClientEntriesResponseCache } from '../pluginClientRuntimeCache';
 import { getSharedPluginState } from '../sharedPluginState';
 import type {
   CordisModuleLoader,
@@ -261,6 +266,8 @@ interface CordisLoaderService {
   update(id: string, patch: { config?: unknown }): Promise<void>;
   /** 内部导入实现（可替换模块加载器） */
   internal?: CordisModuleLoader;
+  /** 枚举 Loader 全部条目（官方 entries()；可选，测试替身可不实现） */
+  entries?(): Iterable<unknown>;
 }
 
 /**
@@ -273,6 +280,15 @@ function getLoader(ctx: Context): CordisLoaderService | undefined {
   return (ctx as unknown as { loader?: CordisLoaderService }).loader;
 }
 
+export {
+  appendCordisModuleRev,
+  applyCordisModuleRevision,
+  collectStaticLocalDependencies,
+  createTrackedModuleLoader,
+  readCordisModuleDependencies,
+  recordCordisModuleDependency,
+} from './cordisModuleReload';
+export type { CordisPluginModuleDependencies } from './cordisModuleReload';
 /**
  * 注册官方 Loader 内置载体（`cordis:group` / `cordis:include`）
  *
@@ -394,14 +410,10 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
       );
     });
     // info 宿主可替换模块加载器（测试沙箱无原生动态 import 时必须注入）
-    if (options.moduleLoader) {
-      attachModuleLoader(ctx, options.moduleLoader);
-    } else {
-      // info 官方 Loader 默认优先走 Node 内部 ESM loader：该路径绕过 resolve hook（宿主
-      //      兼容模块不生效），且与公共 import 混用会留下 Status=0 的半初始化模块。
-      //      宿主改用公共 import 驱动的等价加载器（兼容映射优先，解析语义与 Node 一致）。
-      attachModuleLoader(ctx, createCordisHostModuleLoader(ensureCordisCompatModules()));
-    }
+    // info 统一包一层依赖追踪加载器：记录静态依赖并按变更版本号失效模块缓存
+    const baseModuleLoader = options.moduleLoader
+      ?? createCordisHostModuleLoader(ensureCordisCompatModules());
+    attachModuleLoader(ctx, createTrackedModuleLoader(baseModuleLoader));
     if (batch !== runtimeState.startBatch) {
       // info 启动期间已被 dispose：丢弃本次结果并回收刚建好的 fiber
       runtimeState.disposeOfficialToolsCompat?.();
@@ -415,6 +427,21 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info 门面 scope 锚点：声明核心服务注入，再绑定根上下文升级门面 scope
     await prepareDshFacadeScopeAnchor(ctx);
     bindDshRootContext(ctx);
+    // info 客户端模块增量注册表：以 Loader 条目为唯一来源，条目变化微任务 reconcile
+    try {
+      const registry = startPluginClientModuleRegistry(ctx);
+      // info 图变化后入口响应缓存失效并通知 IDE 窗口重新拉取（启动初始扫描不广播）
+      registry.onGraphChanged(() => {
+        invalidateClientEntriesResponseCache();
+        void import('../../../../routerWin/ide/yunaAppWindow')
+          .then((mod) => mod.broadcastToYunaWindows('yuna-shell:pluginsChanged'))
+          .catch(() => undefined);
+      });
+    } catch (error) {
+      aiLogger.warn(
+        `[cordis] client module registry start failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     aiLogger.info(`[cordis] runtime started (baseDir=${options.baseDir})`);
   })();
   try {
@@ -488,14 +515,22 @@ export async function disposeCordisRuntime(): Promise<void> {
   runtimeState.disposeOfficialSubprocessCompat = undefined;
   if (!runtimeState.rootCtx) {
     // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
+    stopPluginClientModuleRegistry();
+    clearActivationRecords();
+    resetMountedBundleRows();
     resetCordisServiceHost();
     resetDshHostServices();
     resetFsObservations();
+    resetCordisModuleReloadState();
     return;
   }
   const ctx = runtimeState.rootCtx;
   runtimeState.rootCtx = undefined;
   bindDshRootContext(undefined);
+  stopPluginClientModuleRegistry();
+  // info 运行时回收后激活记录与已挂载行不再有效，统一清空避免残留真值
+  clearActivationRecords();
+  resetMountedBundleRows();
   // info 先快照已插入插件，清空索引后再逐个回收宿主侧贡献
   const pluginIds = [...runtimeState.insertedPluginIds];
   runtimeState.insertedPluginIds.clear();
@@ -513,6 +548,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   resetCordisServiceHost();
   resetDshHostServices();
   resetFsObservations();
+  resetCordisModuleReloadState();
   // info 端点发现文件随 runtime 回收（pid 匹配才删，生态插件不再命中已关闭的端口）
   clearDshPetRuntimeState();
   // info 投影过程态回收：签名缓存重置（下次启动必然投影），in-flight 刷新作废
@@ -560,15 +596,15 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
   let createdId: string | undefined;
   try {
     // info Loader.create 会导入模块并挂载插件（配置经 Schemastery 校验）
-    // info 全程包在插件作用域内：服务注册据此归属到正确插件
-    createdId = await runInPluginScope(entry.id, async () => {
+    // info 全程包在插件作用域与入口追踪上下文内：服务注册归属正确插件、依赖归集到入口
+    createdId = await runWithCordisModuleEntry(entry.modulePath, () => runInPluginScope(entry.id, async () => {
       aiLogger.info(`[cordis] plugin "${entry.id}" loader.create start`);
       const id = await loader.create({ name: entry.modulePath, config: entry.config });
       aiLogger.info(`[cordis] plugin "${entry.id}" loader.create done (id=${id}), awaiting queue`);
       await loader.await();
       aiLogger.info(`[cordis] plugin "${entry.id}" loader queue settled`);
       return id;
-    });
+    }));
     const resolved = loader.resolve(createdId);
     const state = readFiberState(resolved);
     const fiberError = readFiberError(resolved);

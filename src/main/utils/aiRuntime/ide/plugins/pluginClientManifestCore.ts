@@ -113,6 +113,101 @@ export function parsePluginClientDeclaration(raw: unknown): PluginClientDeclarat
 }
 
 /**
+ * 去掉 exports 目标路径的 ./ 前缀
+ *
+ * @param target 导出目标路径
+ * @returns 净化后的相对路径
+ */
+function stripClientExportPrefix(target: string): string {
+  return target.trim().replace(/^\.\//, '');
+}
+
+/**
+ * 解析包清单声明的客户端入口（显式 dsh.client.entry 优先，其次 exports["./client"] 默认目标）
+ *
+ * @param manifest 包清单原始值
+ * @returns 客户端入口相对路径；未声明为 undefined
+ */
+export function resolveDshClientEntryFromPackage(manifest: unknown): string | undefined {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return undefined;
+  }
+  const record = manifest as Record<string, unknown>;
+  const dsh = record.dsh;
+  const dshClient =
+    dsh && typeof dsh === 'object' && !Array.isArray(dsh)
+      ? (dsh as Record<string, unknown>).client
+      : undefined;
+  if (dshClient && typeof dshClient === 'object' && !Array.isArray(dshClient)) {
+    const explicit = (dshClient as Record<string, unknown>).entry;
+    if (typeof explicit === 'string' && explicit.trim()) {
+      return explicit;
+    }
+  }
+  const exportsField = record.exports;
+  if (!exportsField || typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+    return undefined;
+  }
+  const clientExport = (exportsField as Record<string, unknown>)['./client'];
+  if (typeof clientExport === 'string') {
+    return stripClientExportPrefix(clientExport);
+  }
+  if (clientExport && typeof clientExport === 'object' && !Array.isArray(clientExport)) {
+    const clientRecord = clientExport as Record<string, unknown>;
+    // info 条件导出按官方解析优先级取 browser → import → default，跳过 types 声明
+    for (const condition of ['browser', 'import', 'default']) {
+      const target = clientRecord[condition];
+      if (typeof target === 'string' && target.trim()) {
+        return stripClientExportPrefix(target);
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 解析 dsh 官方客户端入口（带文件存在性兜底）
+ *
+ * 生态插件存在多种客户端入口形态：显式 dsh.client.entry、exports["./client"] 条件导出，
+ * 以及仅用 main 指向的 legacy 包。前者均可由包清单静态解析；后两者须在包目录内按
+ * 「声明入口 → plugin/client.js → lib/client.js」顺序探测实际文件，避免把不存在的
+ * 缺省入口下发到渲染层造成 404。
+ *
+ * @param manifest 包清单原始值
+ * @param packageDir 包目录绝对路径（探测文件存在性用）
+ * @returns 实际存在的客户端入口相对路径；均缺失为 undefined
+ */
+export function resolveDshClientEntryForPackage(
+  manifest: unknown,
+  packageDir: string,
+): string | undefined {
+  const declared = resolveDshClientEntryFromPackage(manifest);
+  if (declared) {
+    return declared;
+  }
+  const candidates = ['plugin/client.js', 'lib/client.js'];
+  const record =
+    manifest && typeof manifest === 'object' && !Array.isArray(manifest)
+      ? (manifest as Record<string, unknown>)
+      : null;
+  const mainField = typeof record?.main === 'string' ? record.main.trim().replace(/\\/g, '/') : '';
+  // info main 指向 client 入口的 legacy 包作为候选首位（需以 client 命名，宿主入口 index.js 不得当客户端）
+  if (mainField && /(^|\/)client(\.[cm]?js)?$/i.test(mainField)) {
+    candidates.unshift(stripClientExportPrefix(mainField));
+  }
+  for (const candidate of candidates) {
+    try {
+      if (statSync(path.join(packageDir, candidate)).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // info 候选文件不存在时继续探测下一个
+    }
+  }
+  return undefined;
+}
+
+/**
  * 归一字符串数组字段（官方 dsh.client.inject/external 契约面）
  *
  * @param raw 原始值

@@ -237,7 +237,11 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   });
   // info 启动后台市场刷新/更新检查（off 模式跳过，失败静默；不阻塞窗口显示）
   void import('../../aiRuntime/ide/plugins/PluginManagerService')
-    .then((mod) => mod.scheduleMarketplaceAutoUpdate())
+    .then((mod) => {
+      mod.scheduleMarketplaceAutoUpdate();
+      // info 启动插件目录监听：文件变更防抖后进入串行 HMR 事务
+      mod.startPluginFsWatcher();
+    })
     .catch(() => undefined);
   ideWin.once('ready-to-show', () => {
     ideWin.show();

@@ -49,6 +49,17 @@ describe('partitionComboItems', () => {
   it('空清单返回空分片', () => {
     expect(partitionComboItems([])).toEqual([]);
   });
+
+  it('条目带 rev 时透传到分片（端点按 rev 校验内容寻址）', () => {
+    const items = [
+      { key: 'pkg-a', installDir: 'D:/plugins/a', path: 'lib/client.js', rev: '0123456789ab' },
+      { key: 'pkg-b', installDir: 'D:/plugins/b', path: 'lib/client.js' },
+    ];
+    const batches = partitionComboItems(items);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]?.[0]?.rev).toBe('0123456789ab');
+    expect(batches[0]?.[1]?.rev).toBeUndefined();
+  });
 });
 
 describe('splitComboScript', () => {

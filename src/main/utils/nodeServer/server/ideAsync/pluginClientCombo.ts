@@ -13,7 +13,6 @@
  * 与 pluginClientFile 同口径：回环 Host 限定 + 安装目录必须落在已登记插件根内 +
  * 相对路径不得逃出插件目录 + 只分发脚本扩展名。
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import type { LogicFuncProps } from '../../router';
 import {
@@ -22,8 +21,19 @@ import {
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { listBundleRowPackageDirs } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
-import { computePluginArtifactRev } from '../../../aiRuntime/ide/plugins/pluginClientManifestCore';
-import { composeComboScript, type ComboResourceInput } from '../../../aiRuntime/ide/plugins/pluginClientComboCore';
+import {
+  buildFilesStamp,
+  getComboScriptCacheMap,
+  getNormalizedDirKey,
+  getStampedValue,
+  readEntryFileState,
+  readStampedFileSource,
+} from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
+import { composeComboScript, computeComboRev, type ComboResourceInput } from '../../../aiRuntime/ide/plugins/pluginClientComboCore';
+import {
+  buildPluginClientContentEtag,
+  matchesIfNoneMatch,
+} from '../../../aiRuntime/ide/plugins/pluginClientEndpointCore';
 import { isLoopbackHost } from './loopbackHost';
 
 type Props = LogicFuncProps<unknown, unknown>;
@@ -42,7 +52,18 @@ interface ComboItemSpec {
   installDir: string;
   /** 插件内入口相对路径 */
   path: string;
+  /** 入口内容修订号（URL 寻址携带；缺省不校验） */
+  rev?: string;
 }
+
+/** 组合资源解析结果 */
+type ComboResolveResult =
+  | { kind: 'ok'; resource: ComboResourceInput }
+  | { kind: 'rejected' }
+  | { kind: 'rev-mismatch' };
+
+/** 组合脚本缓存条目上限 */
+const MAX_COMBO_CACHE_ENTRIES = 64;
 
 /** 取查询参数中的非空字符串 */
 function queryString(value: unknown): string | null {
@@ -84,11 +105,12 @@ function parseComboItems(raw: string): ComboItemSpec[] | null {
     const key = typeof record.key === 'string' ? record.key.trim() : '';
     const installDir = typeof record.installDir === 'string' ? record.installDir.trim() : '';
     const filePath = typeof record.path === 'string' ? record.path.trim() : '';
+    const rev = typeof record.rev === 'string' && record.rev.trim() ? record.rev.trim() : undefined;
     if (!key || !installDir || !filePath || seenKeys.has(key)) {
       return null;
     }
     seenKeys.add(key);
-    items.push({ key, installDir, path: filePath });
+    items.push({ key, installDir, path: filePath, ...(rev ? { rev } : {}) });
   }
   return items;
 }
@@ -100,7 +122,7 @@ function parseComboItems(raw: string): ComboItemSpec[] | null {
  * @param winId 调用窗口 id（项目插件根按窗口解析）
  * @returns 组合资源；不合法为 null
  */
-async function resolveComboResource(item: ComboItemSpec, winId: string | undefined): Promise<ComboResourceInput | null> {
+async function resolveComboResource(item: ComboItemSpec, winId: string | undefined): Promise<ComboResolveResult> {
   const resolvedInstall = path.resolve(item.installDir);
   const userRoot = getUserPluginsRoot();
   const projectRoot = await getProjectPluginsRoot(winId);
@@ -110,22 +132,28 @@ async function resolveComboResource(item: ComboItemSpec, winId: string | undefin
     roots.some((root) => isPathInsideRoot(resolvedInstall, root)) ||
     listBundleRowPackageDirs().some((dir) => path.resolve(dir) === resolvedInstall);
   if (!insideRoot) {
-    return null;
+    return { kind: 'rejected' };
   }
   const target = path.resolve(resolvedInstall, item.path);
   // info 相对路径不得逃出插件目录；只放行脚本扩展名
   if (!isPathInsideRoot(target, resolvedInstall)) {
-    return null;
+    return { kind: 'rejected' };
   }
   if (!ALLOWED_CLIENT_EXTENSIONS.has(path.extname(target).toLowerCase())) {
-    return null;
+    return { kind: 'rejected' };
   }
-  const rev = computePluginArtifactRev(target);
+  const rev = readEntryFileState(target).state.rev;
+  // info 内容寻址：请求携带 rev 且与当前入口 rev 不一致时拒绝服务新字节
+  if (item.rev && rev && item.rev !== rev) {
+    return { kind: 'rev-mismatch' };
+  }
   return {
-    id: item.key,
-    absolutePath: target,
-    // info rev 用入口当前工件三元组重算（查询里带的 rev 仅寻址比对语义）
-    ...(rev ? { rev } : {}),
+    kind: 'ok',
+    resource: {
+      id: item.key,
+      absolutePath: target,
+      ...(rev ? { rev } : {}),
+    },
   };
 }
 
@@ -147,20 +175,56 @@ export default async function (props: Props): Promise<void> {
   }
   const resources: ComboResourceInput[] = [];
   for (const item of items) {
-    const resource = await resolveComboResource(item, winId);
-    if (!resource) {
+    const resolved = await resolveComboResource(item, winId);
+    if (resolved.kind === 'rejected') {
       res.status(403).json({ ok: false, error: `path-rejected: ${item.key}` });
       return;
     }
-    resources.push(resource);
+    if (resolved.kind === 'rev-mismatch') {
+      res.status(409).json({ ok: false, error: `rev-mismatch: ${item.key}` });
+      return;
+    }
+    resources.push(resolved.resource);
   }
   try {
-    const result = composeComboScript(resources, (absolutePath) => fs.readFileSync(absolutePath, 'utf8'));
-    // info 组合内容随任一入口变化翻新：no-store 由渲染层按 rev 键自缓存，端点不缓存
-    res.setHeader('Cache-Control', 'no-store');
+    // info 组合脚本按入口集合 + 各入口文件戳缓存：命中直接复用，任一入口变化自动重拼
+    const comboCacheKey = resources
+      .map((resource) => `${resource.id}\u0001${getNormalizedDirKey(resource.absolutePath)}`)
+      .join('\u0002');
+    const stamp = buildFilesStamp(resources.map((resource) => resource.absolutePath));
+    const cached = getStampedValue(getComboScriptCacheMap(), comboCacheKey, stamp);
+    // info 组合 rev 由各入口当前 rev 计算（含缓存命中路径），供响应头与渲染层校验
+    const comboRev = computeComboRev(resources.map((resource) => [resource.id, resource.rev] as const)) ?? '';
+    const etag = buildPluginClientContentEtag(`${stamp}\u0003${comboRev}`);
+    // info 组合内容随任一入口变化翻新：no-cache 协商（未变 304），不缓存新字节
+    res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    if (result.rev) {
-      res.setHeader('X-Combo-Rev', result.rev);
+    res.setHeader('ETag', etag);
+    if (comboRev) {
+      res.setHeader('X-Combo-Rev', comboRev);
+    }
+    if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
+      res.status(304).end();
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    if (cached) {
+      res.status(200).send(cached.value.script);
+      return;
+    }
+    const result = composeComboScript(resources, (absolutePath) => readStampedFileSource(absolutePath).source);
+    // info 组合脚本缓存有界：超过上限淘汰最早写入条目
+    const comboCache = getComboScriptCacheMap();
+    comboCache.set(comboCacheKey, { stamp, value: { script: result.script, rev: result.rev } });
+    while (comboCache.size > MAX_COMBO_CACHE_ENTRIES) {
+      const oldestKey = comboCache.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      comboCache.delete(oldestKey);
     }
     res.status(200).send(result.script);
   } catch (error) {

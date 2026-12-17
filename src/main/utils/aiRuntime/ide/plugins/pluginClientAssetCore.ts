@@ -66,24 +66,26 @@ export function normalizeAssetRequestPath(raw: string): string | null {
   return segments.join('/');
 }
 
+import { buildPluginClientContentEtag } from './pluginClientEndpointCore';
+
 /**
  * 构造响应头集（官方 assetResponse headers 同构）
  *
  * @param mediaType 命中白名单的 media type
- * @param assetPath 归一资产路径（etag 键）
+ * @param assetPath 归一资产路径（缺省内容戳时作 etag 键回落）
+ * @param contentStamp 资产内容戳（文件 stat 戳；提供时 etag 按内容生成）
  * @returns 响应头键值
  */
 export function buildPluginAssetResponseHeaders(
   mediaType: string,
   assetPath: string,
+  contentStamp?: string,
 ): Record<string, string> {
   return {
     'content-type': mediaType,
-    // info 官方 IMMUTABLE_CACHE：文件名带内容哈希（rev），URL 即内容；宿主资产
-    //      文件名无 rev 语义，按 mtime 协商缓存更贴宿主分发面（no-store 由渲染层
-    //      按引用键自缓存替代）
-    'cache-control': 'no-store',
-    etag: `"${assetPath}"`,
+    // info 资产 URL 未携带内容哈希，按内容戳 ETag 协商缓存：每次请求校验、未变回 304
+    'cache-control': 'no-cache',
+    etag: contentStamp ? buildPluginClientContentEtag(contentStamp) : `"${assetPath}"`,
     'x-content-type-options': 'nosniff',
     ...(mediaType === 'image/svg+xml' ? { 'content-security-policy': "script-src 'none'" } : {}),
   };

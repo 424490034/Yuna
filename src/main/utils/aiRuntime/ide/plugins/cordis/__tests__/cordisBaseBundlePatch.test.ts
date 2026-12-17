@@ -72,4 +72,15 @@ describe('cordisBaseBundlePatch', () => {
     const bad = makePackageDir(['- insert:', '    - id: only-id'].join('\n'));
     expect(readBundlePatchRowsFromDir(bad)).toEqual([]);
   });
+
+  it('patch 文档根节点不是数组或 insert 非数组时安全返回空集', () => {
+    const scalar = makePackageDir('version: 1\n');
+    expect(readBundlePatchRowsFromDir(scalar)).toEqual([]);
+    const mapping = makePackageDir('insert:\n  - id: foo\n    name: bar\n');
+    expect(readBundlePatchRowsFromDir(mapping)).toEqual([]);
+    const badInsert = makePackageDir(['- insert: 1', '- insert: null'].join('\n'));
+    expect(readBundlePatchRowsFromDir(badInsert)).toEqual([]);
+    const mixedEntries = makePackageDir(['- insert:', '    - null', '    - 1', '    - id: ok', '      name: ./lib/index.js'].join('\n'));
+    expect(readBundlePatchRowsFromDir(mixedEntries)).toEqual([{ id: 'ok', name: './lib/index.js' }]);
+  });
 });

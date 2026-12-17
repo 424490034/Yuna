@@ -68,6 +68,16 @@ describe('buildPluginAssetResponseHeaders', () => {
     expect(png['content-security-policy']).toBeUndefined();
     expect(png['content-type']).toBe('image/png');
   });
+
+  it('提供内容戳时 etag 按内容生成且 no-cache 协商', () => {
+    const first = buildPluginAssetResponseHeaders('image/png', 'icons/a.png', '1000:2048');
+    const second = buildPluginAssetResponseHeaders('image/png', 'icons/a.png', '1000:2048');
+    const changed = buildPluginAssetResponseHeaders('image/png', 'icons/a.png', '2000:2048');
+    expect(first.etag).toMatch(/^"[0-9a-f]+"$/);
+    expect(first.etag).toBe(second.etag);
+    expect(first.etag).not.toBe(changed.etag);
+    expect(first['cache-control']).toBe('no-cache');
+  });
 });
 
 describe('buildPluginAssetReferenceUrl', () => {

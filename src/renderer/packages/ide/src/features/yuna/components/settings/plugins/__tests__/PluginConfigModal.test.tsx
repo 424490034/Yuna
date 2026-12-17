@@ -143,4 +143,60 @@ describe('PluginConfigModal 控件投影', () => {
       pluginSlotRegistry.dispose('contrib:section');
     }
   });
+
+  it('secret 字段只渲染密码框且不回显值；留空保存不覆盖；新值保存后标记已设置', async () => {
+    /** 保存请求记录 */
+    const savedPayloads: Array<Record<string, unknown>> = [];
+    /** shell 替身：getConfig 返回已设置标记与脱敏值 */
+    const shell = {
+      invoke: jest.fn(async (channel: string, payload: Record<string, unknown>) => {
+        if (channel === 'plugins:getConfig') {
+          return {
+            ok: true,
+            fields: [
+              { key: 'apiKey', type: 'string', title: 'API Key', required: false, secret: true },
+              { key: 'mode', type: 'string', title: '模式', required: false },
+            ],
+            values: { mode: 'fast' },
+            secrets: [{ path: ['apiKey'], set: true }],
+          };
+        }
+        if (channel === 'plugins:saveConfig') {
+          savedPayloads.push(payload);
+          return { ok: true, values: { mode: 'fast' } };
+        }
+        return { ok: false };
+      }),
+    } as unknown as NonNullable<Window['yunaShell']>;
+
+    const { unmount } = render(
+      createElement(I18nProvider, null, createElement(PluginConfigModal, {
+        shell,
+        installDir: '/tmp/plugins/secret-demo',
+        pluginName: 'SecretDemo',
+        onClose: () => undefined,
+      })),
+    );
+    await waitFor(() => expect(screen.getByLabelText('API Key')).not.toBeNull());
+    const input = screen.getByLabelText('API Key') as HTMLInputElement;
+    // info 已设置 secret 显示占位而非真实值
+    expect(input.type).toBe('password');
+    expect(input.value).toBe('');
+    expect(input.className).toContain('ant-input');
+
+    // info 首次保存留空：不携带 secret 键，宿主保留旧值
+    const saveButton = screen.getByRole('button', { name: /保\s*存/ });
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(savedPayloads).toHaveLength(1));
+    expect(savedPayloads[0]?.config).toEqual({ mode: 'fast' });
+
+    // info 填入新 secret 保存：提交新值并清空输入、标记保持已设置
+    fireEvent.change(input, { target: { value: 'sk-new' } });
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(savedPayloads).toHaveLength(2));
+    expect(savedPayloads[1]?.config).toMatchObject({ apiKey: 'sk-new', mode: 'fast' });
+    expect(input.value).toBe('');
+    expect(input.placeholder).toContain('已设置');
+    unmount();
+  });
 });

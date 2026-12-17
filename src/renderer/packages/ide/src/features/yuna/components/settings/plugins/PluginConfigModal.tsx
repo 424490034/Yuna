@@ -40,6 +40,18 @@ export interface PluginConfigFieldView {
 	min?: number;
 	/** 数值上限 */
 	max?: number;
+	/** 是否敏感字段（只写输入，值不下发浏览器） */
+	secret?: boolean;
+	/** 是否 volatile 字段（热更新不重挂插件） */
+	volatile?: boolean;
+}
+
+/** 一处被脱敏的敏感字段位置 */
+interface RedactedSecretView {
+	/** 路径 */
+	path: string[];
+	/** 是否已设置 */
+	set: boolean;
 }
 
 /** 组件入参 */
@@ -94,6 +106,8 @@ export function PluginConfigModal({
 	const { t } = useI18n();
 	const [fields, setFields] = useState<PluginConfigFieldView[]>([]);
 	const [values, setValues] = useState<ConfigValues>({});
+	const [secrets, setSecrets] = useState<Record<string, boolean>>({});
+	const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
 	const [loading, setLoading] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [errors, setErrors] = useState<string[]>([]);
@@ -116,6 +130,7 @@ export function PluginConfigModal({
 					fields?: PluginConfigFieldView[];
 					values?: ConfigValues;
 					errors?: string[];
+					secrets?: RedactedSecretView[];
 				};
 				if (cancelled) {
 					return;
@@ -124,10 +139,21 @@ export function PluginConfigModal({
 					setErrors([result?.error ?? t('settings.plugins.config.loadFailed')]);
 					setFields([]);
 					setValues({});
+					setSecrets({});
+					setSecretDrafts({});
 					return;
 				}
 				setFields(Array.isArray(result.fields) ? result.fields : []);
 				setValues(result.values && typeof result.values === 'object' ? result.values : {});
+				// info 敏感字段位置：只写输入框知道该槽位是否已有值
+				const nextSecrets: Record<string, boolean> = {};
+				for (const secret of Array.isArray(result.secrets) ? result.secrets : []) {
+					if (secret.path.length === 1) {
+						nextSecrets[secret.path[0]] = secret.set === true;
+					}
+				}
+				setSecrets(nextSecrets);
+				setSecretDrafts({});
 				setErrors(Array.isArray(result.errors) ? result.errors : []);
 			} catch (error) {
 				if (!cancelled) {
@@ -157,7 +183,20 @@ export function PluginConfigModal({
 		setSaving(true);
 		setErrors([]);
 		try {
-			const result = (await shell.invoke('plugins:saveConfig', { installDir, config: values })) as {
+			// info 敏感字段只提交已重述的新值（空串视为未修改，宿主保留原 secret）
+			const submitValues: ConfigValues = { ...values };
+			for (const field of fields) {
+				if (field.secret !== true) {
+					continue;
+				}
+				const draft = secretDrafts[field.key] ?? '';
+				if (draft !== '') {
+					submitValues[field.key] = draft;
+				} else if (!Object.hasOwn(values, field.key)) {
+					delete submitValues[field.key];
+				}
+			}
+			const result = (await shell.invoke('plugins:saveConfig', { installDir, config: submitValues })) as {
 				ok?: boolean;
 				error?: string;
 				errors?: string[];
@@ -174,6 +213,17 @@ export function PluginConfigModal({
 			if (result.values && typeof result.values === 'object') {
 				setValues(result.values);
 			}
+			// info 保存成功后清空只写输入，并重新标记 secret 槽位已有值
+			setSecretDrafts({});
+			setSecrets((prev) => {
+				const next = { ...prev };
+				for (const field of fields) {
+					if (field.secret === true && (secretDrafts[field.key] ?? '') !== '') {
+						next[field.key] = true;
+					}
+				}
+				return next;
+			});
 			onSaved?.();
 			onClose?.();
 		} catch (error) {
@@ -181,12 +231,35 @@ export function PluginConfigModal({
 		} finally {
 			setSaving(false);
 		}
-	}, [installDir, onClose, onSaved, shell, t, values]);
+	}, [fields, installDir, onClose, onSaved, secretDrafts, shell, t, values]);
 
 	/** enum 选项（字符串化以兼容非字符串候选值） */
 	const renderField = useCallback(
 		(field: PluginConfigFieldView) => {
 			const raw = values[field.key];
+			// info 敏感字段：只写密码框，不回显已保存值
+			if (field.secret === true) {
+				return (
+					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
+						<span className="ref-settings-plugins-config-label">
+							{field.title}
+							{secrets[field.key] ? <em className="ref-settings-plugins-config-required">*</em> : null}
+						</span>
+						<Input.Password
+							value={secretDrafts[field.key] ?? ''}
+							placeholder={secrets[field.key] ? t('settings.plugins.config.secretSet') : t('settings.plugins.config.secretUnset')}
+							onChange={(event) =>
+								setSecretDrafts((prev) => ({ ...prev, [field.key]: event.target.value }))
+							}
+							aria-label={field.title}
+							autoComplete="off"
+						/>
+						{field.description ? (
+							<span className="ref-settings-plugins-config-desc">{field.description}</span>
+						) : null}
+					</div>
+				);
+			}
 			if (field.type === 'boolean') {
 				return (
 					<div key={field.key} className="ref-settings-field ref-settings-plugins-config-field">
@@ -292,7 +365,7 @@ export function PluginConfigModal({
 				</div>
 			);
 		},
-		[updateValue, values]
+		[secretDrafts, secrets, t, updateValue, values]
 	);
 
 	// info 槽位上下文：详情槽位不绑定具体会话，工作区与工作流由插件自行按需取用

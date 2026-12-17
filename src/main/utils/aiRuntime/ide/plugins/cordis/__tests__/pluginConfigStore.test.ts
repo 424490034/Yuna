@@ -87,4 +87,54 @@ describe('pluginConfigStore', () => {
     expect(readPluginConfig(INSTALL_DIR)).toEqual({});
     expect((await getPluginConfigPanel(INSTALL_DIR)).fields).toEqual([]);
   });
+
+  it('面板 values 脱敏并返回 secrets sidecar，空值保存保留旧 secret', async () => {
+    registerPluginConfigSchema(
+      INSTALL_DIR,
+      Schema.object({
+        apiKey: Schema.string().role('secret'),
+        token: Schema.string().role('secret').default('should-not-leak'),
+        mode: Schema.string().default('fast').volatile(),
+      }),
+    );
+    const first = await savePluginConfig(INSTALL_DIR, { apiKey: 'sk-real', mode: 'slow' });
+    expect(first.ok).toBe(true);
+    // info 保存响应同样脱敏
+    expect(JSON.stringify(first.config)).not.toContain('sk-real');
+    expect(JSON.stringify(first.config)).not.toContain('should-not-leak');
+
+    const panel = await getPluginConfigPanel(INSTALL_DIR);
+    expect(panel.values).toEqual({ mode: 'slow' });
+    expect(JSON.stringify(panel.values)).not.toContain('sk-real');
+    expect(JSON.stringify(panel.values)).not.toContain('should-not-leak');
+    expect(panel.secrets).toEqual([
+      { path: ['apiKey'], set: true },
+      { path: ['token'], set: true },
+    ]);
+
+    // info 表单提交不含 apiKey（空值未重述）：旧 secret 保留
+    const second = await savePluginConfig(INSTALL_DIR, { mode: 'slow' });
+    expect(second.ok).toBe(true);
+    expect(readPluginConfig(INSTALL_DIR)).toMatchObject({ apiKey: 'sk-real', mode: 'slow' });
+    // info 热更 secret 字段
+    const third = await savePluginConfig(INSTALL_DIR, { apiKey: 'sk-new', mode: 'slow' });
+    expect(third.ok).toBe(true);
+    expect(readPluginConfig(INSTALL_DIR)).toMatchObject({ apiKey: 'sk-new', mode: 'slow' });
+    expect(JSON.stringify(third.config)).not.toContain('sk-new');
+  });
+
+  it('校验失败响应同样脱敏 secret 值', async () => {
+    registerPluginConfigSchema(
+      INSTALL_DIR,
+      Schema.object({
+        apiKey: Schema.string().role('secret'),
+        count: Schema.number().required(),
+      }),
+    );
+    const saved = await savePluginConfig(INSTALL_DIR, { apiKey: 'sk-leak', count: 'bad' });
+    expect(saved.ok).toBe(false);
+    expect(saved.errors.length).toBeGreaterThan(0);
+    expect(JSON.stringify(saved.config)).not.toContain('sk-leak');
+    expect(readPluginConfig(INSTALL_DIR)).toEqual({});
+  });
 });

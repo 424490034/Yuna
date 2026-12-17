@@ -35,6 +35,7 @@ import {
   resolveDshLocalizedText,
   subscribeDshHostLocale,
 } from './dshLocaleBridge';
+import { resolveConfigByPackage } from './syncedConfig';
 import { DshResourceRegistry } from './dshResourceRegistry';
 import {
   sessionPanelActivityHub,
@@ -408,6 +409,22 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   const settingsSectionIcons = new Map<string, ComponentType<Record<string, unknown>>>();
   /** $mount 命名空间登记（进程级共享；ctx.get('remote.<ns>') 回查用） */
   const remoteNamespaces = dshRemoteNamespaces;
+
+  /** 宿主 config 服务（官方 dsh-client-modules 提供：按包名解析当前激活的同步 Config 对象） */
+  const configService = {
+    resolveConfigByPackage: (packageName: string): object | undefined => resolveConfigByPackage(packageName),
+  };
+
+  /** 插件自提供服务的本上下文视图（ctx.provide 登记，与全局 providedServices 同步） */
+  const localServices = new Map<string, unknown>();
+
+  /** 同步配置服务的宿主实现：插件 provide 不顶替宿主实现 */
+  const resolveConfigService = (name: string): unknown => {
+    if (name === 'config') {
+      return configService;
+    }
+    return undefined;
+  };
 
   /** 资源回收登记器（指定作用域；同时并入插件级 disposers 供卸载成组回收） */
   const trackIn = (bag: DshDisposerEntry[]) => (dispose: () => unknown): (() => void) => {
@@ -1274,8 +1291,74 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       // info 宿主不消费插件 provide 的服务；登记供插件自身 provide → get 回路与调试可见
       providedServices.set(name, value);
       ownProvidedServices.set(name, value);
+      // info 同步配置服务的宿主实现不被插件顶替
+      if (typeof name === 'string' && name !== 'config') {
+        localServices.set(name, value);
+      }
       // info 服务到位唤醒等待该依赖的 inject 回调（如 sharedTexture → frameForwarding → app-cast）
       flushPendingInjects();
+    },
+    /** 官方 ctx.reflect.provide / ctx.reflect.get（Service 构造登记服务；固定 config/locale 等宿主实现不被顶替） */
+    reflect: {
+      provide: (name: string, value: unknown): void => {
+        if (typeof name !== 'string' || !name) {
+          return;
+        }
+        const fixed = resolveConfigService(name);
+        if (fixed !== undefined) {
+          return;
+        }
+        localServices.set(name, value);
+        providedServices.set(name, value);
+        ownProvidedServices.set(name, value);
+        flushPendingInjects();
+      },
+      get: (name: string): unknown => (ctx.get as (key: string) => unknown)(name),
+      set: (name: string, value: unknown): void =>
+        (ctx.provide as (key: string, service: unknown) => void)(name, value),
+    },
+    /** 官方 ctx.mixin（最小面：转发 source 服务的指定成员到 ctx） */
+    mixin: (source: unknown, mixins: unknown): (() => void) => {
+      const sourceValue =
+        typeof source === 'string' ? (ctx[source] as Record<string, unknown> | undefined) : (source as Record<string, unknown> | undefined);
+      if (!sourceValue || typeof sourceValue !== 'object') {
+        return () => undefined;
+      }
+      const entries: Array<[string, string]> = Array.isArray(mixins)
+        ? mixins.filter((key): key is string => typeof key === 'string').map((key) => [key, key])
+        : Object.entries((mixins ?? {}) as Record<string, string>);
+      for (const [key, target] of entries) {
+        if (typeof key !== 'string' || typeof target !== 'string' || target in ctx) {
+          continue;
+        }
+        const member = sourceValue[key];
+        if (typeof member === 'function') {
+          ctx[target] = (member as (...args: unknown[]) => unknown).bind(sourceValue);
+        } else if (member !== undefined) {
+          ctx[target] = member;
+        }
+      }
+      return () => undefined;
+    },
+    /** 官方 ctx.emit（最小面：与 ctx.on 同一宿主事件表同步派发） */
+    emit: (name: string, payload?: unknown): void => {
+      if (typeof name === 'string' && name.length > 0) {
+        emitDshHostEvent(name, payload);
+      }
+    },
+    /** 官方 ctx.once（监听一次后自动退订） */
+    once: (name: unknown, handler: unknown): (() => void) => {
+      if (typeof name !== 'string' || name.length === 0 || typeof handler !== 'function') {
+        return () => undefined;
+      }
+      let dispose: () => void = () => undefined;
+      const typed = handler as DshHostEventHandler;
+      const on = ctx.on as (event: string, listener: DshHostEventHandler) => () => void;
+      dispose = on(name, (payload: unknown) => {
+        dispose();
+        typed(payload);
+      });
+      return dispose;
     },
     get: (name: string): unknown => {
       if (name === 'commandUi') {
@@ -1302,6 +1385,15 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       //      宿主提供真实命令注册、键帽目录与键盘事件派发，插件 provide 不顶替
       if (name === 'shortcuts') {
         return getDshShortcutsService();
+      }
+      // info config 与 ctx.config 同一实例（官方 dsh-client-modules 提供的同步配置解析服务）；
+      //      插件 provide 不顶替宿主实现
+      if (name === 'config') {
+        return configService;
+      }
+      // info 本上下文 provide 的服务回查
+      if (localServices.has(name)) {
+        return localServices.get(name);
       }
       // info 插件自提供服务回查（cordis 语义：provide 后 get 可取回）
       if (providedServices.has(name)) {
@@ -1512,6 +1604,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     // info 主题服务（官方 dsh-client-ui-theme ctx.theme 契约面）：快照变更广播 theme/change，
     //      并同步呈现到宿主 --void-* 令牌与 data-color-scheme
     theme: getDshThemeService(emitDshHostEvent),
+    // info 同步配置解析服务（官方 dsh-client-modules ctx.config 契约面）
+    config: configService,
     // info 快捷键服务（官方 dsh-client-shortcuts ctx.shortcuts 契约面）：命令注册与键盘派发
     shortcuts: getDshShortcutsService(),
     logger: {

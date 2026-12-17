@@ -23,9 +23,12 @@ import { isEntryInsidePluginRoot, resolvePluginEntryModulePath } from '../plugin
 import {
   describePluginConfig,
   diffPluginConfig,
+  redactSecrets,
   resolvePluginConfig,
+  restoreRedactedSecrets,
   sanitizePersistedConfig,
   unwrapVolatileConfig,
+  type RedactedSecret,
   type PluginConfigField,
 } from './services/cordisConfigAdapter';
 
@@ -177,16 +180,22 @@ export async function getPluginConfigPanel(installDir: string): Promise<{
   fields: PluginConfigField[];
   values: Record<string, unknown>;
   errors: string[];
+  secrets: RedactedSecret[];
 }> {
   // info 插件未激活时回落到磁盘模块读取，保证「先配置再启用」可用
   const schema = await resolveSchema(installDir);
   // info 先剔除历史脏值（活引用被序列化成的 `{}`），否则整包校验恒失败、面板永久不可写
   const saved = sanitizePersistedConfig(schema, readPluginConfig(installDir));
   const resolution = resolvePluginConfig(schema, saved);
+  const redacted = redactSecrets(schema, resolution.config);
   return {
     fields: describePluginConfig(schema),
-    values: resolution.config,
+    values:
+      redacted.value && typeof redacted.value === 'object' && !Array.isArray(redacted.value)
+        ? (redacted.value as Record<string, unknown>)
+        : resolution.config,
     errors: resolution.errors,
+    secrets: redacted.secrets,
   };
 }
 
@@ -203,19 +212,28 @@ export async function savePluginConfig(
 ): Promise<{ ok: boolean; errors: string[]; config: Record<string, unknown> }> {
   const key = configKey(installDir);
   const schema = await resolveSchema(installDir);
-  const resolution = resolvePluginConfig(schema, rawConfig);
-  if (resolution.errors.length > 0) {
-    return { ok: false, errors: resolution.errors, config: resolution.config };
-  }
-  // info 存量脏值先剔除再比对，避免「脏值 vs 新值」恒被判为变化而重复热更
+  // info 存量脏值先剔除；再把提交中未重述的既有 secret 补回，避免脱敏表单保存时把密钥清空
   const previous = sanitizePersistedConfig(schema, readPluginConfig(installDir));
+  const incoming: Record<string, unknown> =
+    rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig)
+      ? { ...(rawConfig as Record<string, unknown>) }
+      : {};
+  const merged = restoreRedactedSecrets(schema, previous, incoming);
+  const resolution = resolvePluginConfig(schema, merged);
+  if (resolution.errors.length > 0) {
+    return {
+      ok: false,
+      errors: resolution.errors,
+      config: redactSecrets(schema, resolution.config).value as Record<string, unknown>,
+    };
+  }
   const change = diffPluginConfig(previous, resolution.config);
   const map = readConfigMap();
   map[key] = resolution.config;
   writeConfigMap(map);
   // info 内容未变化时不下发，避免无谓的插件重挂
   if (!change.changed) {
-    return { ok: true, errors: [], config: resolution.config };
+    return { ok: true, errors: [], config: redactSecrets(schema, resolution.config).value as Record<string, unknown> };
   }
   try {
     // info 热更对象 id 以激活记录为准（entry id 由激活链路按包名/作用域派生；未激活时无热更对象）
@@ -233,7 +251,11 @@ export async function savePluginConfig(
       `[ide-plugin] 配置热更失败 ${installDir}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  return { ok: true, errors: [], config: resolution.config };
+  return {
+    ok: true,
+    errors: [],
+    config: redactSecrets(schema, resolution.config).value as Record<string, unknown>,
+  };
 }
 
 /**

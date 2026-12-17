@@ -10,6 +10,8 @@ import fs from 'fs';
 import {
   buildPluginClientEntryUrl,
   parsePluginClientDeclaration,
+  resolveDshClientEntryForPackage,
+  resolveDshClientEntryFromPackage,
 } from '../pluginClientManifestCore';
 
 describe('parsePluginClientDeclaration', () => {
@@ -44,8 +46,87 @@ describe('parsePluginClientDeclaration', () => {
     expect(parsePluginClientDeclaration({ slots: ['a'] })).toBeNull();
   });
 
+  it('解析 dsh 官方客户端入口：显式 dsh.client.entry 优先，其次 exports["./client"] 默认目标', () => {
+    expect(
+      resolveDshClientEntryFromPackage({
+        dsh: { client: { platform: 'web', entry: 'lib/custom-client.js' } },
+        exports: { './client': { default: './lib/client.browser.js' } },
+      }),
+    ).toBe('lib/custom-client.js');
+    // info 官方行包未写 dsh.client.entry：exports 对象 default 指向真实入口
+    expect(
+      resolveDshClientEntryFromPackage({
+        dsh: { client: { platform: 'web', isolation: 'script' } },
+        exports: { './client': { default: './lib/client.browser.js' } },
+      }),
+    ).toBe('lib/client.browser.js');
+    expect(
+      resolveDshClientEntryFromPackage({
+        exports: { './client': './dist/client.mjs' },
+      }),
+    ).toBe('dist/client.mjs');
+    expect(resolveDshClientEntryFromPackage({ dsh: { client: { platform: 'web' } } })).toBeUndefined();
+    expect(resolveDshClientEntryFromPackage(null)).toBeUndefined();
+    expect(resolveDshClientEntryFromPackage([])).toBeUndefined();
+  });
+
+  it('解析 dsh 客户端入口含文件存在性兜底：plugin/client.js / lib/client.js / main 指向 client 的 legacy 包', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-client-entry-fallback-'));
+    try {
+      // info 仅 plugin/client.js 存在：无声明入口且缺省 lib/client.js
+      const pluginDir = path.join(root, 'plugin-only');
+      fs.mkdirSync(path.join(pluginDir, 'plugin'), { recursive: true });
+      fs.writeFileSync(path.join(pluginDir, 'plugin', 'client.js'), 'export {};\n', 'utf8');
+      expect(
+        resolveDshClientEntryForPackage({ dsh: { client: { platform: 'web' } } }, pluginDir),
+      ).toBe('plugin/client.js');
+      // info 仅 lib/client.js 存在：回落默认入口
+      const libDir = path.join(root, 'lib-only');
+      fs.mkdirSync(path.join(libDir, 'lib'), { recursive: true });
+      fs.writeFileSync(path.join(libDir, 'lib', 'client.js'), 'export {};\n', 'utf8');
+      expect(
+        resolveDshClientEntryForPackage({ dsh: { client: { platform: 'web' } } }, libDir),
+      ).toBe('lib/client.js');
+      // info main 指向 client 入口的 legacy 包作为候选首位
+      const mainDir = path.join(root, 'main-client');
+      fs.mkdirSync(path.join(mainDir, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(mainDir, 'dist', 'client.js'), 'export {};\n', 'utf8');
+      expect(
+        resolveDshClientEntryForPackage(
+          { main: './dist/client.js', dsh: { client: { platform: 'web' } } },
+          mainDir,
+        ),
+      ).toBe('dist/client.js');
+      // info main 指向宿主 index.js 时不得误当客户端入口
+      const hostMainDir = path.join(root, 'host-main');
+      fs.mkdirSync(path.join(hostMainDir, 'lib'), { recursive: true });
+      fs.writeFileSync(path.join(hostMainDir, 'lib', 'index.js'), 'export {};\n', 'utf8');
+      expect(
+        resolveDshClientEntryForPackage(
+          { main: 'lib/index.js', dsh: { client: { platform: 'web' } } },
+          hostMainDir,
+        ),
+      ).toBeUndefined();
+      // info 声明入口存在时优先于文件探测
+      expect(
+        resolveDshClientEntryForPackage(
+          { dsh: { client: { platform: 'web', entry: 'custom/x.js' } } },
+          mainDir,
+        ),
+      ).toBe('custom/x.js');
+      // info 条件导出 browser 优先于 default
+      expect(
+        resolveDshClientEntryFromPackage({
+          exports: { './client': { types: './t.d.ts', browser: './lib/client.browser.js', default: './lib/client.js' } },
+        }),
+      ).toBe('lib/client.browser.js');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('无 slots 声明时返回空数组（不限制）', () => {
-    expect(parsePluginClientDeclaration({ entry: 'dist/client.js' })).toEqual({
+    expect(parsePluginClientDeclaration({ entry: 'dist\\client.js' })).toEqual({
       entry: 'dist/client.js',
       slots: [],
     });

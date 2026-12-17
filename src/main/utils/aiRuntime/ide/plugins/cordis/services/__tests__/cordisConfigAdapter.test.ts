@@ -7,7 +7,10 @@ import { createVolatile } from '@deepseek-ai/cosmokit';
 import {
   describePluginConfig,
   diffPluginConfig,
+  mergeConfigLayers,
+  redactSecrets,
   resolvePluginConfig,
+  restoreRedactedSecrets,
   sanitizePersistedConfig,
   unwrapVolatileConfig,
 } from '../cordisConfigAdapter';
@@ -149,5 +152,95 @@ describe('cordisConfigAdapter', () => {
   it('合法持久值不被剔除', () => {
     const schema = Schema.object({ sidebarPanel: Schema.boolean().default(false).volatile() });
     expect(sanitizePersistedConfig(schema, { sidebarPanel: true })).toEqual({ sidebarPanel: true });
+  });
+
+  it('字段元数据标记 secret 与 volatile，且 secret 不泄漏默认值', () => {
+    const schema = Schema.object({
+      apiKey: Schema.string().role('secret').default('leak-me'),
+      mode: Schema.string().default('fast').volatile(),
+      plain: Schema.string().default('x'),
+    });
+    const fields = describePluginConfig(schema);
+    const apiKey = fields.find((field) => field.key === 'apiKey');
+    expect(apiKey).toMatchObject({ secret: true, required: false });
+    expect(apiKey?.defaultValue).toBeUndefined();
+    expect(JSON.stringify(apiKey)).not.toContain('leak-me');
+    expect(fields.find((field) => field.key === 'mode')).toMatchObject({ volatile: true });
+    expect(fields.find((field) => field.key === 'plain')?.volatile).toBeUndefined();
+  });
+
+  it('redactSecrets 递归剥离 object/dict/array 内的 secret 且不修改输入', () => {
+    const schema = Schema.object({
+      apiKey: Schema.string().role('secret').default('default-key'),
+      nested: Schema.object({ token: Schema.string().role('secret'), keep: Schema.string() }),
+      headers: Schema.dict(Schema.string().role('secret')),
+      tokens: Schema.array(Schema.string().role('secret')),
+    });
+    const input = {
+      apiKey: 'secret-1',
+      nested: { token: 'secret-2', keep: 'visible' },
+      headers: { a: 'h1', b: 'h2' },
+      tokens: ['t1', 't2'],
+    };
+    const snapshot = JSON.stringify(input);
+    const redacted = redactSecrets(schema, input);
+    expect(JSON.stringify(input)).toBe(snapshot);
+    expect(redacted.value).toEqual({
+      nested: { keep: 'visible' },
+      headers: {},
+      tokens: [],
+    });
+    expect(JSON.stringify(redacted.value)).not.toContain('secret-');
+    expect(JSON.stringify(redacted.value)).not.toContain('h1');
+    expect(JSON.stringify(redacted.value)).not.toContain('t1');
+    // info 位置清单标记每个 secret 是否设置过值
+    const byPath = new Map(redacted.secrets.map((s) => [JSON.stringify(s.path), s.set]));
+    expect(byPath.get(JSON.stringify(['apiKey']))).toBe(true);
+    expect(byPath.get(JSON.stringify(['nested', 'token']))).toBe(true);
+    expect(byPath.get(JSON.stringify(['headers', 'a']))).toBe(true);
+    expect(byPath.get(JSON.stringify(['tokens', '0']))).toBe(true);
+  });
+
+  it('redactSecrets 未设置的 secret 也列入位置清单且 set 为 false', () => {
+    const schema = Schema.object({
+      apiKey: Schema.string().role('secret'),
+      name: Schema.string(),
+    });
+    const redacted = redactSecrets(schema, { name: 'demo' });
+    expect(redacted.value).toEqual({ name: 'demo' });
+    expect(redacted.secrets).toEqual([{ path: ['apiKey'], set: false }]);
+  });
+
+  it('restoreRedactedSecrets 补回未重述的既有 secret，重述的新值优先', () => {
+    const schema = Schema.object({
+      apiKey: Schema.string().role('secret'),
+      nested: Schema.object({ token: Schema.string().role('secret') }),
+      plain: Schema.string(),
+    });
+    const previous = { apiKey: 'old-key', nested: { token: 'old-token' }, plain: 'a' };
+    // info 表单脱敏后用空值/缺省重提交：旧 secret 全部补回
+    expect(restoreRedactedSecrets(schema, previous, { plain: 'b' })).toEqual({
+      apiKey: 'old-key',
+      nested: { token: 'old-token' },
+      plain: 'b',
+    });
+    // info 用户重述新 secret：新值覆盖，未重述的继续补回
+    expect(restoreRedactedSecrets(schema, previous, { apiKey: 'new-key', plain: 'b' })).toEqual({
+      apiKey: 'new-key',
+      nested: { token: 'old-token' },
+      plain: 'b',
+    });
+    // info 此前未设置的 secret 不补回
+    expect(restoreRedactedSecrets(schema, { plain: 'a' }, { plain: 'b' })).toEqual({ plain: 'b' });
+  });
+
+  it('mergeConfigLayers 递归合并普通对象，其余值整体覆盖', () => {
+    expect(
+      mergeConfigLayers(
+        { a: 1, nested: { x: 1, y: 2 }, list: [1] },
+        { nested: { y: 3, z: 4 }, list: [2] },
+      ),
+    ).toEqual({ a: 1, nested: { x: 1, y: 3, z: 4 }, list: [2] });
+    expect(mergeConfigLayers({ a: 1 }, null)).toBeNull();
   });
 });

@@ -5,12 +5,14 @@
  * 结合 nodeServer 基址算出源码分发地址，产出渲染层可直接消费的描述符。
  *
  * 用途：`plugins:getClientEntries` RPC 供渲染层启动时批量拉取并激活槽位。
+ * 高频只读结果（声明/入口状态/视图/行包）按文件戳缓存，文件变化后自动重建。
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
 import {
+  claudePluginManifestCandidatePaths,
+  pluginManifestCandidatePaths,
   readJsonFile,
   resolveClaudePluginManifestPathSync,
   resolvePluginManifestPathSync,
@@ -19,10 +21,24 @@ import {
 import {
   buildPluginClientEntryUrl,
   parsePluginClientDeclaration,
+  resolveDshClientEntryForPackage,
   type PluginClientDeclaration,
 } from './pluginClientManifestCore';
 import { buildContributionKey } from './pluginContribution';
 import { listMountedBundleRows } from './cordis/services/cordisBundleMount';
+import {
+  buildFilesStamp,
+  getBundleDirsCacheMap,
+  getBundleEntriesCacheMap,
+  getClientEntryViewCacheMap,
+  getDeclarationCacheMap,
+  getNormalizedDirKey,
+  getStampedValue,
+  invalidateBundleRowCaches,
+  readEntryFileState,
+  setStampedValue,
+  type BundleEntryCacheEntry,
+} from './pluginClientRuntimeCache';
 
 /** 客户端入口描述符（渲染层输入） */
 export interface PluginClientEntryView {
@@ -30,6 +46,8 @@ export interface PluginClientEntryView {
   pluginId: string;
   /** 插件展示名 */
   pluginName: string;
+  /** 包名（package.json name；同步配置按包名寻址） */
+  packageName?: string;
   /** 安装目录 */
   installDir: string;
   /** 客户端入口源码地址 */
@@ -44,20 +62,26 @@ export interface PluginClientEntryView {
   immediately?: boolean;
   /** 官方 dsh.client.isolation（style 域 → 渲染层 scoped style；script 域宿主告警降级） */
   isolation?: 'script' | 'style' | 'scriptandstyle';
+  /** 顶层 volatile 配置的浏览器同步值（由入口装配层按包名附带，视图缓存本身不携带） */
+  config?: Record<string, unknown>;
+}
+
+/** 目录客户端声明相关文件集合（清单候选 + package.json 兜底） */
+function declarationStampFiles(installDir: string): string[] {
+  return [
+    ...pluginManifestCandidatePaths(installDir),
+    ...claudePluginManifestCandidatePaths(installDir),
+    path.join(installDir, 'package.json'),
+  ];
 }
 
 /**
- * 读取插件清单中的客户端声明
- *
- * 自有格式取顶层 client 字段；双生态清单取根清单 client 字段；
- * dsh 生态清单取 dsh.client 段（platform web，入口缺省 lib/client.js，槽位不限）。
+ * 读取清单中的客户端声明（未缓存内部实现）
  *
  * @param installDir 插件安装目录
  * @returns 客户端声明；无声明或非法为 null
  */
-export function readPluginClientDeclaration(
-  installDir: string,
-): PluginClientDeclaration | null {
+function resolvePluginClientDeclaration(installDir: string): PluginClientDeclaration | null {
   const manifestPath = resolvePluginManifestPathSync(installDir);
   if (manifestPath) {
     const raw = readJsonFile<Record<string, unknown>>(manifestPath);
@@ -71,7 +95,8 @@ export function readPluginClientDeclaration(
       const dshRecord = dshClient as Record<string, unknown>;
       if (dshRecord.platform === 'web') {
         const dshDeclaration = parsePluginClientDeclaration({
-          entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
+          // info 入口解析含文件存在性兜底（声明入口 → plugin/client.js → lib/client.js）
+          entry: resolveDshClientEntryForPackage(raw, installDir) ?? 'lib/client.js',
           slots: [],
           // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),
@@ -106,7 +131,8 @@ export function readPluginClientDeclaration(
       const dshRecord = dshClient as Record<string, unknown>;
       if (dshRecord.platform === 'web') {
         return parsePluginClientDeclaration({
-          entry: typeof dshRecord.entry === 'string' ? dshRecord.entry : 'lib/client.js',
+          // info 入口解析含文件存在性兜底（声明入口 → plugin/client.js → lib/client.js）
+          entry: resolveDshClientEntryForPackage(packageJson, installDir) ?? 'lib/client.js',
           slots: [],
           // info 官方 dsh.client 字段透传（inject/external/immediately/isolation）
           ...(Array.isArray(dshRecord.inject) ? { inject: dshRecord.inject } : {}),
@@ -118,6 +144,50 @@ export function readPluginClientDeclaration(
     }
   }
   return null;
+}
+
+/**
+ * 读取插件目录 package.json 的包名
+ *
+ * @param installDir 插件安装目录
+ * @returns 包名；缺失或非法为 undefined
+ */
+function readPluginClientPackageName(installDir: string): string | undefined {
+  const manifest = readJsonFile<{ name?: unknown }>(path.join(installDir, 'package.json'));
+  return typeof manifest?.name === 'string' && manifest.name.trim() ? manifest.name.trim() : undefined;
+}
+
+/**
+ * 读取插件清单中的客户端声明（按目录与清单候选文件戳缓存）
+ *
+ * 自有格式取顶层 client 字段；双生态清单取根清单 client 字段；
+ * dsh 生态清单取 dsh.client 段（platform web，入口缺省 lib/client.js，槽位不限）。
+ *
+ * @param installDir 插件安装目录
+ * @returns 客户端声明；无声明或非法为 null
+ */
+export function readPluginClientDeclaration(
+  installDir: string,
+): PluginClientDeclaration | null {
+  const key = getNormalizedDirKey(installDir);
+  const stamp = buildFilesStamp(declarationStampFiles(installDir));
+  const cached = getStampedValue(getDeclarationCacheMap(), key, stamp);
+  if (cached) {
+    return cached.value;
+  }
+  const declaration = resolvePluginClientDeclaration(installDir);
+  setStampedValue(getDeclarationCacheMap(), key, stamp, declaration);
+  return declaration;
+}
+
+/**
+ * 读取入口文件的 URL 修订号（按入口路径与文件戳缓存）
+ *
+ * @param entryFile 入口文件绝对路径
+ * @returns 修订号；入口缺失或非法为 undefined
+ */
+export function readPluginClientEntryRev(entryFile: string): string | undefined {
+  return readEntryFileState(entryFile).state.rev;
 }
 
 /**
@@ -145,7 +215,8 @@ export function buildPluginClientEntryView(params: {
   // info 入口文件存在性门槛：清单声明了 client 但入口源码缺失（如纯 CLI 插件按 dsh.client
   //      兜底合成的入口）时不下发条目，避免渲染层 combo/file 请求 404 甚至 combo 整单失败
   const entryFile = path.resolve(params.installDir, declaration.entry);
-  if (!fs.existsSync(entryFile) || !fs.statSync(entryFile).isFile()) {
+  const entryState = readEntryFileState(entryFile);
+  if (!entryState.state.valid) {
     return null;
   }
   const entryUrl = buildPluginClientEntryUrl({
@@ -157,9 +228,11 @@ export function buildPluginClientEntryView(params: {
   if (!entryUrl) {
     return null;
   }
+  const packageName = readPluginClientPackageName(params.installDir);
   return {
     pluginId: buildContributionKey(params.scope, params.installDir),
     pluginName: params.pluginName,
+    ...(packageName ? { packageName } : {}),
     installDir: params.installDir,
     entryUrl,
     declaredSlots: declaration.slots,
@@ -172,8 +245,92 @@ export function buildPluginClientEntryView(params: {
   };
 }
 
+/**
+ * 组装并缓存单个插件入口视图（按目录/基址/窗口/作用域与清单和入口文件戳缓存）
+ *
+ * @param params 入口视图参数
+ * @returns 描述符；无客户端声明或地址非法为 null
+ */
+export function buildPluginClientEntryViewCached(params: {
+  /** 插件安装目录 */
+  installDir: string;
+  /** 插件展示名 */
+  pluginName: string;
+  /** 作用域（构造贡献键） */
+  scope: 'user' | 'project';
+  /** nodeServer 基址 */
+  baseUrl: string;
+  /** 调用窗口 id */
+  yunaWinId?: string;
+}): PluginClientEntryView | null {
+  const declaration = readPluginClientDeclaration(params.installDir);
+  const entryFile = declaration ? path.resolve(params.installDir, declaration.entry) : '';
+  const stamp = buildFilesStamp([
+    ...declarationStampFiles(params.installDir),
+    ...(entryFile ? [entryFile] : []),
+  ]);
+  const key = [
+    getNormalizedDirKey(params.installDir),
+    params.baseUrl.trim(),
+    params.yunaWinId ?? '',
+    params.scope,
+    params.pluginName,
+  ].join('|');
+  const cached = getClientEntryViewCacheMap().get(key);
+  if (cached && cached.signature === stamp) {
+    return cached.view;
+  }
+  const view = buildPluginClientEntryView(params);
+  getClientEntryViewCacheMap().set(key, { signature: stamp, view });
+  return view;
+}
+
 /** createRequire 锚点（CJS 构建下按本模块定位；官方组合行包在宿主 node_modules 解析） */
 const requireForBundleRows = createRequire(__filename);
+
+/** 可解析为行包目录的挂载行（含 package.json 路径） */
+interface ResolvedBundleRow {
+  /** 行 id */
+  id: string;
+  /** 行包名 */
+  name: string;
+  /** package.json 绝对路径 */
+  packageJsonPath: string;
+  /** 行包目录 */
+  packageDir: string;
+}
+
+/**
+ * 解析当前已挂载行对应的行包目录
+ *
+ * @returns 解析成功的行清单（不可解析行跳过）
+ */
+function resolveMountedBundleRowDirs(): { rows: ResolvedBundleRow[]; files: string[] } {
+  const rows: ResolvedBundleRow[] = [];
+  const files: string[] = [];
+  for (const row of listMountedBundleRows()) {
+    if (!row.name || typeof row.name !== 'string') {
+      continue;
+    }
+    try {
+      const packageJsonPath = requireForBundleRows.resolve(`${row.name}/package.json`);
+      const packageDir = path.dirname(packageJsonPath);
+      rows.push({ id: row.id, name: row.name, packageJsonPath, packageDir });
+      files.push(packageJsonPath);
+    } catch {
+      // info 行包未落到宿主依赖树（如仅 Host 服务行）时跳过：该行本无 client 源码面
+    }
+  }
+  return { rows, files };
+}
+
+/** 计算挂载行集合签名（行 id/名 + 包路径；仅用于缓存分桶） */
+function bundleRowSetSignature(rows: readonly ResolvedBundleRow[]): string {
+  return rows
+    .map((row) => `${row.id}\u0001${row.name}\u0001${getNormalizedDirKey(row.packageDir)}`)
+    .sort()
+    .join('\u0002');
+}
 
 /**
  * 已挂载 bundle 组合行的 client 包目录清单（源码分发端点放行判定用）
@@ -185,17 +342,15 @@ const requireForBundleRows = createRequire(__filename);
  * @returns 行包目录绝对路径清单（不可解析行跳过）
  */
 export function listBundleRowPackageDirs(): string[] {
-  const dirs: string[] = [];
-  for (const row of listMountedBundleRows()) {
-    if (!row.name || typeof row.name !== 'string') {
-      continue;
-    }
-    try {
-      dirs.push(path.dirname(requireForBundleRows.resolve(`${row.name}/package.json`)));
-    } catch {
-      // info 行包未落到宿主依赖树（如仅 Host 服务行）时跳过：该行本无 client 源码面
-    }
+  const { rows, files } = resolveMountedBundleRowDirs();
+  const key = bundleRowSetSignature(rows);
+  const stamp = buildFilesStamp(files);
+  const cached = getStampedValue(getBundleDirsCacheMap(), key, stamp);
+  if (cached) {
+    return cached.value;
   }
+  const dirs = rows.map((row) => row.packageDir);
+  setStampedValue(getBundleDirsCacheMap(), key, stamp, dirs);
   return dirs;
 }
 
@@ -214,31 +369,42 @@ export function buildBundleRowClientEntries(params: {
   baseUrl: string;
   yunaWinId?: string;
 }): PluginClientEntryView[] {
+  const { rows, files } = resolveMountedBundleRowDirs();
+  const key = bundleRowSetSignature(rows);
+  const cached = getBundleEntriesCacheMap().get(key);
+  if (cached) {
+    const signature = [
+      cached.value.entries.length.toString(),
+      cached.value.files.join('\u0003'),
+      buildFilesStamp(cached.value.files),
+      params.baseUrl.trim(),
+      params.yunaWinId ?? '',
+    ].join('\u0004');
+    if (cached.signature === signature) {
+      return cached.value.entries;
+    }
+  }
   const entries: PluginClientEntryView[] = [];
-  for (const row of listMountedBundleRows()) {
-    if (!row.name || typeof row.name !== 'string' || row.name.startsWith('@deepseek-ai/dsh-base')) {
+  const watchedFiles: string[] = [...files];
+  for (const row of rows) {
+    if (row.name.startsWith('@deepseek-ai/dsh-base')) {
       continue;
     }
-    let packageJsonPath: string;
-    try {
-      packageJsonPath = requireForBundleRows.resolve(`${row.name}/package.json`);
-    } catch {
-      continue;
-    }
-    const packageDir = path.dirname(packageJsonPath);
-    const declaration = readPluginClientDeclaration(packageDir);
+    const declaration = readPluginClientDeclaration(row.packageDir);
     if (!declaration) {
       continue;
     }
     // info 行包入口文件存在性门槛（与 buildPluginClientEntryView 同口径）：
     //      声明了 dsh.client 但入口源码缺失的行包跳过，避免 combo 整单失败
-    const rowEntryFile = path.resolve(packageDir, declaration.entry);
-    if (!fs.existsSync(rowEntryFile) || !fs.statSync(rowEntryFile).isFile()) {
+    const rowEntryFile = path.resolve(row.packageDir, declaration.entry);
+    watchedFiles.push(rowEntryFile);
+    const rowEntryState = readEntryFileState(rowEntryFile);
+    if (!rowEntryState.state.valid) {
       continue;
     }
     const entryUrl = buildPluginClientEntryUrl({
       baseUrl: params.baseUrl,
-      installDir: packageDir,
+      installDir: row.packageDir,
       entry: declaration.entry,
       ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
     });
@@ -248,7 +414,8 @@ export function buildBundleRowClientEntries(params: {
     entries.push({
       pluginId: `bundle:${row.id}`,
       pluginName: row.id,
-      installDir: packageDir,
+      packageName: row.name,
+      installDir: row.packageDir,
       entryUrl,
       declaredSlots: declaration.slots,
       // info 官方 dsh.client 四字段透传（渲染层模块图/激活顺序消费；U7）
@@ -259,5 +426,110 @@ export function buildBundleRowClientEntries(params: {
       ...(declaration.isolation ? { isolation: declaration.isolation } : {}),
     });
   }
+  const value: BundleEntryCacheEntry = { files: watchedFiles, entries };
+  const signature = [
+    value.entries.length.toString(),
+    value.files.join('\u0003'),
+    buildFilesStamp(value.files),
+    params.baseUrl.trim(),
+    params.yunaWinId ?? '',
+  ].join('\u0004');
+  getBundleEntriesCacheMap().set(key, { signature, value });
   return entries;
+}
+
+/** 使行相关缓存失效（行挂载/卸载/重置时调用） */
+export function invalidatePluginClientRowCaches(): void {
+  invalidateBundleRowCaches();
+}
+
+/**
+ * 单个插件入口内容的当前签名（仅 stat，不重复读盘）
+ *
+ * @param installDir 插件安装目录
+ * @returns 声明与入口文件状态签名；声明缺失记为 missing
+ */
+export function getPluginClientContentSignature(installDir: string): string {
+  const declaration = readPluginClientDeclaration(installDir);
+  const entryFile = declaration ? path.resolve(installDir, declaration.entry) : '';
+  const entryState = entryFile ? readEntryFileState(entryFile) : null;
+  return [
+    getNormalizedDirKey(installDir),
+    JSON.stringify(declaration),
+    entryState?.stamp ?? 'missing',
+    entryState?.state.rev ?? '',
+  ].join('\u0001');
+}
+
+/**
+ * 计算 plugins:getClientEntries 响应的内容签名
+ *
+ * 仅依赖 stat 缓存的声明/入口状态与挂载行入口，不读取清单与源码正文；
+ * 签名变化即重建响应，未变化可直接复用上次响应对象。
+ *
+ * @param params 记录清单与响应维度参数
+ * @returns 响应签名
+ */
+export function buildClientEntriesResponseSignature(params: {
+  /** nodeServer 基址 */
+  baseUrl: string;
+  /** 调用窗口 id */
+  yunaWinId?: string;
+  /** 工作区根 */
+  workspaceRoot: string | null;
+  /** 发现版本号 */
+  discoveryVersion: number;
+  /** Loader 条目库存版本签名（运行时条目变化即失配） */
+  loaderInventoryVersion?: string;
+  /** 已安装插件记录（含启停与在途门控状态） */
+  records: ReadonlyArray<{
+    installDir: string;
+    pluginName: string;
+    displayName: string;
+    scope: 'user' | 'project';
+    enabled: boolean;
+    pending: boolean;
+  }>;
+}): string {
+  const recordSignature = params.records
+    .map((record) =>
+      [
+        record.installDir,
+        record.pluginName,
+        record.displayName,
+        record.scope,
+        record.enabled ? '1' : '0',
+        record.pending ? '1' : '0',
+        record.enabled && !record.pending
+          ? getPluginClientContentSignature(record.installDir)
+          : 'skipped',
+      ].join('\u0001'),
+    )
+    .join('\u0002');
+  const bundleEntries = buildBundleRowClientEntries({
+    baseUrl: params.baseUrl,
+    ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
+  });
+  const bundleSignature = bundleEntries
+    .map((entry) =>
+      [
+        entry.pluginId,
+        entry.entryUrl,
+        entry.declaredSlots.join(','),
+        entry.inject?.join(',') ?? '',
+        entry.external?.join(',') ?? '',
+        entry.immediately ? '1' : '0',
+        entry.isolation ?? '',
+      ].join('\u0001'),
+    )
+    .join('\u0002');
+  return [
+    params.discoveryVersion.toString(),
+    params.loaderInventoryVersion ?? '',
+    params.baseUrl.trim(),
+    params.yunaWinId ?? '',
+    params.workspaceRoot ?? '',
+    recordSignature,
+    bundleSignature,
+  ].join('\u0003');
 }

@@ -38,14 +38,21 @@ jest.mock('../pluginClientLoader', () => ({
 jest.mock('../../../../config/setupAxios', () => ({ getServePort: () => 15000 }));
 
 import { usePluginClientSlots } from '../usePluginClientSlots';
+import {
+  peekSyncedConfigEntry,
+  resetSyncedConfigsForTest,
+} from '../dshRuntime/syncedConfig';
 
 /** 客户端入口（测试最小面） */
 interface TestEntry {
   pluginId: string;
   pluginName: string;
+  packageName?: string;
+  config?: Record<string, unknown>;
   installDir: string;
   entryUrl: string;
   declaredSlots: string[];
+  immediately?: boolean;
 }
 
 /** 构造入口清单 */
@@ -94,6 +101,7 @@ async function flushRelease(): Promise<void> {
 }
 
 beforeEach(() => {
+  resetSyncedConfigsForTest();
   mockActivate.mockReset();
   mockActivate.mockImplementation(async () => ({
     ok: true,
@@ -377,5 +385,119 @@ describe('usePluginClientSlots 装配复用', () => {
     unmount();
     await flushRelease();
     expect(mockDeactivate).toHaveBeenCalledTimes(1);
+  });
+
+  it('同步配置：激活描述符透传 packageName/config，清单首次到达即写入同步配置表', async () => {
+    const entries: TestEntry[] = [
+      {
+        ...makeEntries('rev1')[0]!,
+        packageName: 'demo-pkg',
+        config: { mode: 'fast' },
+      },
+    ];
+    const shell = makeShell(entries);
+    const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+    const descriptor = mockActivate.mock.calls[0]?.[0] as { packageName?: string; config?: unknown };
+    expect(descriptor.packageName).toBe('demo-pkg');
+    expect(descriptor.config).toEqual({ mode: 'fast' });
+    const entry = peekSyncedConfigEntry('demo-pkg');
+    expect(entry).toBeDefined();
+    const activation = entry!.activate();
+    expect((activation as Record<string, { get: () => unknown }>).mode?.get()).toBe('fast');
+    unmount();
+    await flushRelease();
+  });
+
+  it('同步配置：同指纹配置变化只更新已激活配置对象，不重挂插件', async () => {
+    const makeBundle = (mode: string): TestEntry[] => [
+      {
+        ...makeEntries('rev1')[0]!,
+        packageName: 'demo-pkg',
+        config: { mode },
+      },
+    ];
+    const shell = makeShell(makeBundle('fast'));
+    const { rerender, unmount } = renderHook(
+      ({ revision }: { revision: number }) => usePluginClientSlots({ shell, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await flushAssembly();
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+    const entry = peekSyncedConfigEntry('demo-pkg')!;
+    // info 模拟真实激活器：插件激活时取得并持有配置对象
+    const activation = entry.activate();
+    const modeRef = (activation as Record<string, { get: () => unknown; subscribe: (fn: () => void) => () => void }>).mode!;
+    expect(modeRef.get()).toBe('fast');
+
+    shell.invoke.mockResolvedValue({ ok: true, entries: makeBundle('slow') });
+    rerender({ revision: 1 });
+    await flushAssembly();
+    // info 指纹未变：不重激活，但同步配置已按最新值写入
+    expect(mockActivate).toHaveBeenCalledTimes(1);
+    expect(modeRef.get()).toBe('slow');
+    expect(entry.config).toBe(activation);
+    unmount();
+    await flushRelease();
+  });
+
+  it('两阶段预取：immediately 入口先走 bootstrap 批次，再拉取常规 application 批次', async () => {
+    const entries: TestEntry[] = [
+      {
+        pluginId: 'user:/plugins/app',
+        pluginName: 'app',
+        installDir: '/plugins/app',
+        entryUrl:
+          'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fapp&path=lib%2Fclient.js&rev=aaaaaaaaaaaa',
+        declaredSlots: [],
+      },
+      {
+        pluginId: 'user:/plugins/boot',
+        pluginName: 'boot',
+        installDir: '/plugins/boot',
+        entryUrl:
+          'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fboot&path=lib%2Fclient.js&rev=bbbbbbbbbbbb',
+        declaredSlots: [],
+        immediately: true,
+      },
+    ];
+    const order: string[][] = [];
+    const decodeItems = (url: string): Array<{ key: string; rev?: string }> => {
+      const encoded = new URL(url).searchParams.get('items') ?? '';
+      const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+      const binary = atob(padded);
+      const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      return JSON.parse(new TextDecoder().decode(bytes)) as Array<{ key: string; rev?: string }>;
+    };
+    const fetchMock = jest.fn(async (url: string) => {
+      const items = decodeItems(url);
+      order.push(items.map((item) => item.key));
+      return {
+        ok: true,
+        text: async () =>
+          items.map((item) => `//# sourceURL=${item.key}@${item.rev ?? '000000000000'}\nconsole.log(1);`).join('\n'),
+      } as unknown as Response;
+    });
+    const originalFetch = global.fetch;
+    const originalTimeout = AbortSignal.timeout;
+    global.fetch = fetchMock as unknown as typeof fetch;
+    AbortSignal.timeout = (() => new AbortController().signal) as typeof AbortSignal.timeout;
+    try {
+      const shell = makeShell(entries);
+      const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+      for (let i = 0; i < 8; i += 1) {
+        await flushAssembly();
+      }
+      expect(order).toEqual([['user:/plugins/boot'], ['user:/plugins/app']]);
+      const firstUrl = fetchMock.mock.calls[0]?.[0] as string;
+      expect(decodeItems(firstUrl)[0]?.rev).toBe('bbbbbbbbbbbb');
+      unmount();
+      await flushRelease();
+    } finally {
+      global.fetch = originalFetch;
+      AbortSignal.timeout = originalTimeout;
+    }
   });
 });

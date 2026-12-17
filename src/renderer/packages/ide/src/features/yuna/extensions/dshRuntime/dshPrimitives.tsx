@@ -285,6 +285,71 @@ export const DshImageLightbox = (props: DshImageLightboxProps): ReactElement | n
   );
 };
 
+/** 弹窗/菜单选择器（官方同值：modal 与 menu popup 命中判定共用） */
+export const modalSelector = '[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]';
+
+/** 组合输入观察结果（官方 observeComposition 契约面） */
+export interface DshCompositionObservation {
+  /** 判断键盘事件是否处于输入法组合/刚结束/IME 键码（调用后清除刚结束标记） */
+  guards: (event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>) => boolean;
+  /** 移除全部文档/窗口监听 */
+  dispose: () => void;
+}
+
+/**
+ * 观察输入法组合态（官方 observeComposition 等价：compositionstart/end、keyup 与窗口 blur）
+ *
+ * @param doc 所属文档（缺省取全局 document）
+ * @returns 守卫函数与释放函数
+ */
+export function observeComposition(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): DshCompositionObservation {
+  // info 无文档环境（测试/非 DOM）返回永不守卫的空实现
+  if (!doc) {
+    return { guards: () => false, dispose: () => undefined };
+  }
+  /** 是否正在组合输入 */
+  let composing = false;
+  /** 是否刚结束组合输入（下一次守卫消费后清除） */
+  let ended = false;
+  /** 组合开始 */
+  const start = (): void => {
+    composing = true;
+  };
+  /** 组合结束：置刚结束标记供紧随的 keyup 守卫 */
+  const end = (): void => {
+    composing = false;
+    ended = true;
+  };
+  /** keyup 清除刚结束标记 */
+  const release = (): void => {
+    ended = false;
+  };
+  /** 窗口失焦复位全部组合状态 */
+  const blur = (): void => {
+    composing = false;
+    ended = false;
+  };
+  doc.addEventListener('compositionstart', start, true);
+  doc.addEventListener('compositionend', end, true);
+  doc.addEventListener('keyup', release, true);
+  doc.defaultView?.addEventListener('blur', blur);
+  return {
+    guards: (event) => {
+      const guarded = composing || ended || event.isComposing || event.keyCode === 229;
+      ended = false;
+      return guarded;
+    },
+    dispose: () => {
+      doc.removeEventListener('compositionstart', start, true);
+      doc.removeEventListener('compositionend', end, true);
+      doc.removeEventListener('keyup', release, true);
+      doc.defaultView?.removeEventListener('blur', blur);
+    },
+  };
+}
+
 /** primitives 模块基础导出（已实现的等价组件与图标） */
 const dshPrimitivesBase: Record<string, unknown> = {
   Modal: DshModal,
@@ -294,6 +359,8 @@ const dshPrimitivesBase: Record<string, unknown> = {
   Toast: DshToast,
   DisclosureRow: DshDisclosureRow,
   TextShimmer: DshTextShimmer,
+  modalSelector,
+  observeComposition,
   IconQueueOutlineRegular: DshIconQueueOutlineRegular,
   IconUsersOutlineRegular: DshIconUsersOutlineRegular,
   IconGaugeOutlineRegular: DshIconGaugeOutlineRegular,

@@ -40,6 +40,26 @@ export interface PluginConfigField {
   min?: number;
   /** 数值上限 */
   max?: number;
+  /** 是否敏感字段（只写输入，值不下发浏览器） */
+  secret?: boolean;
+  /** 是否 volatile 字段（热更新不重挂插件） */
+  volatile?: boolean;
+}
+
+/** 一处被脱敏的敏感字段位置 */
+export interface RedactedSecret {
+  /** 从配置根到该字段的路径 */
+  path: string[];
+  /** 脱敏前是否已设置值 */
+  set: boolean;
+}
+
+/** 脱敏结果（去掉敏感字段的值 + 位置清单） */
+export interface RedactedValue {
+  /** 脱敏后的值（输入不会被原地修改） */
+  value: unknown;
+  /** 全部可达的敏感位置（对象属性即使未设置也列出） */
+  secrets: RedactedSecret[];
 }
 
 /** 配置解析结果 */
@@ -340,19 +360,243 @@ export function describePluginConfig(schema: OptionalSchema): PluginConfigField[
     const enumValues = type === 'enum' ? extractEnumValues(child) : undefined;
     const description =
       typeof meta.description === 'string' ? meta.description : undefined;
+    const isSecret = (meta as { role?: unknown }).role === 'secret';
+    const defaultLiteral = extractDefault(child);
     fields.push({
       key,
       type,
       title: key,
-      ...(extractDefault(child) !== undefined ? { defaultValue: extractDefault(child) } : {}),
+      ...(!isSecret && defaultLiteral !== undefined ? { defaultValue: defaultLiteral } : {}),
       ...(description ? { description } : {}),
-      required: meta.required === true || (extractDefault(child) === undefined && meta.required !== false),
+      required: !isSecret && (meta.required === true || (defaultLiteral === undefined && meta.required !== false)),
       ...(enumValues ? { enumValues } : {}),
       ...(typeof meta.min === 'number' ? { min: meta.min } : {}),
       ...(typeof meta.max === 'number' ? { max: meta.max } : {}),
+      ...(isSecret ? { secret: true } : {}),
+      ...((meta as { volatile?: unknown }).volatile === true ? { volatile: true } : {}),
     });
   }
   return fields;
+}
+
+/** 脱敏遍历用的 schema 最小结构面 */
+interface RedactSchemaNode {
+  /** 节点类型 */
+  type?: string;
+  /** 元信息（仅读取 secret 角色） */
+  meta?: { role?: unknown };
+  /** object 属性表 */
+  dict?: Record<string, RedactSchemaNode>;
+  /** dict/array/transform 子节点 */
+  inner?: RedactSchemaNode;
+  /** union/intersect 分支表 */
+  list?: RedactSchemaNode[];
+}
+
+/** 判断是否为可递归的普通对象记录 */
+function isRedactRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 递归剥离 schema 声明的 secret 字段（union 各分支全部生效）
+ *
+ * @param node schema 节点
+ * @param value 待处理值
+ * @param path 当前路径
+ * @param secrets 敏感位置收集列表
+ * @returns 剥离后的值
+ */
+function walkRedact(
+  node: RedactSchemaNode | undefined,
+  value: unknown,
+  path: string[],
+  secrets: RedactedSecret[],
+): unknown {
+  if (node === undefined) {
+    return value;
+  }
+  if (node.meta?.role === 'secret') {
+    secrets.push({ path, set: value !== undefined });
+    return undefined;
+  }
+  switch (node.type) {
+    case 'object': {
+      const properties = node.dict ?? {};
+      const source = isRedactRecord(value) ? value : undefined;
+      const rebuilt: Record<string, unknown> = {};
+      if (source !== undefined) {
+        for (const [key, entry] of Object.entries(source)) {
+          if (key in properties) {
+            continue;
+          }
+          rebuilt[key] = entry;
+        }
+      }
+      for (const [key, child] of Object.entries(properties)) {
+        const stripped = walkRedact(child, source?.[key], [...path, key], secrets);
+        if (stripped !== undefined) {
+          rebuilt[key] = stripped;
+        }
+      }
+      return source === undefined && Object.keys(rebuilt).length === 0 ? value : rebuilt;
+    }
+    case 'dict': {
+      if (!isRedactRecord(value)) {
+        return value;
+      }
+      const rebuilt: Record<string, unknown> = {};
+      for (const [key, entry] of Object.entries(value)) {
+        const stripped = walkRedact(node.inner, entry, [...path, key], secrets);
+        if (stripped !== undefined) {
+          rebuilt[key] = stripped;
+        }
+      }
+      return rebuilt;
+    }
+    case 'array': {
+      if (!Array.isArray(value)) {
+        return value;
+      }
+      return value.map((entry, index) => walkRedact(node.inner, entry, [...path, String(index)], secrets));
+    }
+    case 'union':
+    case 'intersect':
+      return (node.list ?? []).reduce(
+        (current, child) => walkRedact(child, current, path, secrets),
+        value,
+      );
+    case 'transform':
+      return walkRedact(node.inner, value, path, secrets);
+    default:
+      return value;
+  }
+}
+
+/**
+ * 剥离值中所有 schema 声明的 secret 字段（不修改输入）
+ *
+ * @param schema 插件导出的 Schemastery schema（可为空）
+ * @param value 待脱敏值
+ * @returns 脱敏后的值与有序敏感位置清单（在值中未出现的属性也列出）
+ */
+export function redactSecrets(schema: OptionalSchema, value: unknown): RedactedValue {
+  const secrets: RedactedSecret[] = [];
+  const stripped = walkRedact(
+    schema as unknown as RedactSchemaNode | undefined,
+    value,
+    [],
+    secrets,
+  );
+  const positions = new Map<string, RedactedSecret>();
+  for (const secret of secrets) {
+    const key = JSON.stringify(secret.path);
+    const previous = positions.get(key);
+    positions.set(key, { ...secret, set: secret.set || previous?.set === true });
+  }
+  return { value: stripped, secrets: [...positions.values()] };
+}
+
+/**
+ * 浅合并配置层级（普通对象递归合并，其余值整体覆盖）
+ *
+ * @param under 底层值
+ * @param over 覆盖值（不携带 undefined 项）
+ * @returns 合并结果
+ */
+export function mergeConfigLayers(under: unknown, over: unknown): unknown {
+  if (!isRedactRecord(under) || !isRedactRecord(over)) {
+    return over;
+  }
+  const merged: Record<string, unknown> = { ...under };
+  for (const [key, value] of Object.entries(over)) {
+    merged[key] = Object.hasOwn(merged, key) ? mergeConfigLayers(merged[key], value) : value;
+  }
+  return merged;
+}
+
+/**
+ * 把路径值写入根值（不可变方式逐层克隆，中间缺失时创建普通对象）
+ *
+ * @param root 根值
+ * @param path 路径
+ * @param value 写入值
+ * @returns 写入后的新根值
+ */
+function setValueAtPath(root: unknown, path: readonly string[], value: unknown): unknown {
+  const [head, ...rest] = path;
+  if (head === undefined) {
+    return value;
+  }
+  if (Array.isArray(root)) {
+    const copy = [...root];
+    const index = Number(head);
+    copy[index] = setValueAtPath(copy[index], rest, value);
+    return copy;
+  }
+  const source = isRedactRecord(root) ? root : {};
+  return {
+    ...source,
+    [head]: setValueAtPath(source[head], rest, value),
+  };
+}
+
+/**
+ * 按路径读取值（中间缺失返回 undefined）
+ *
+ * @param root 根值
+ * @param path 路径
+ * @returns 路径上的值
+ */
+function getValueAtPath(root: unknown, path: readonly string[]): unknown {
+  let cursor: unknown = root;
+  for (const key of path) {
+    if (Array.isArray(cursor)) {
+      cursor = cursor[Number(key)];
+    } else if (isRedactRecord(cursor)) {
+      cursor = cursor[key];
+    } else {
+      return undefined;
+    }
+  }
+  return cursor;
+}
+
+/**
+ * 稀疏写入：保留提交中未重述的既有 secret 字段（缺少中间路径时创建普通对象）
+ *
+ * @param schema 插件导出的 Schemastery schema（可为空）
+ * @param previous 已保存的完整配置
+ * @param incoming 本次提交的配置（可能已剔除 secret）
+ * @returns 补回未重述 secret 的新配置
+ */
+export function restoreRedactedSecrets(
+  schema: OptionalSchema,
+  previous: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): Record<string, unknown> {
+  const { secrets } = redactSecrets(schema, previous);
+  if (secrets.length === 0) {
+    return incoming;
+  }
+  let next: unknown = incoming;
+  for (const secret of secrets) {
+    if (secret.path.length === 0) {
+      continue;
+    }
+    if (!secret.set) {
+      continue;
+    }
+    const previousValue = getValueAtPath(previous, secret.path);
+    if (previousValue === undefined) {
+      continue;
+    }
+    if (getValueAtPath(incoming, secret.path) !== undefined) {
+      continue;
+    }
+    next = setValueAtPath(next, secret.path, previousValue);
+  }
+  return isRedactRecord(next) ? next : incoming;
 }
 
 /**

@@ -8,8 +8,11 @@ import {
   clearPluginClientCache,
   configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
+  evictPluginClientModule,
+  fetchPluginClientSource,
   isLoadablePluginClientUrl,
   loadPluginClientModule,
+  putPluginClientModule,
   putPluginClientSource,
 } from '../pluginClientLoader';
 
@@ -126,5 +129,63 @@ describe('putPluginClientSource（U6 全套 combo 预写分发）', () => {
     const result = await loadPluginClientModule('https://example.com/wipe.js');
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect((result.module as { fromSource?: string }).fromSource).toBe('fetched();');
+  });
+});
+
+describe('源码缓存与模块回收', () => {
+  it('fetchPluginClientSource 拉取一次后复用缓存，并发请求共享同一 Promise', async () => {
+    const fetcher = jest.fn(async () => 'source();');
+    configurePluginClientSourceFetcher(fetcher);
+    const [first, second] = await Promise.all([
+      fetchPluginClientSource('https://example.com/shared.js'),
+      fetchPluginClientSource('https://example.com/shared.js'),
+    ]);
+    expect(first).toBe('source();');
+    expect(second).toBe('source();');
+    const third = await fetchPluginClientSource('https://example.com/shared.js');
+    expect(third).toBe('source();');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('evictPluginClientModule 回收模块后重新求值但复用已缓存源码（不再取网）', async () => {
+    const fetcher = jest.fn(async () => 'cached();');
+    const evaluator = jest.fn(async (source: string) => ({ fromSource: source }));
+    configurePluginClientSourceFetcher(fetcher);
+    configurePluginClientModuleEvaluator(evaluator);
+    const first = await loadPluginClientModule('https://example.com/reload.js');
+    expect(first.ok).toBe(true);
+    expect(first.cached).toBe(false);
+    const hit = await loadPluginClientModule('https://example.com/reload.js');
+    expect(hit.cached).toBe(true);
+    evictPluginClientModule('https://example.com/reload.js');
+    const second = await loadPluginClientModule('https://example.com/reload.js');
+    expect(second.ok).toBe(true);
+    expect(second.cached).toBe(false);
+    expect(evaluator).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('putPluginClientModule 预置模块后加载直接命中缓存', async () => {
+    const fetcher = jest.fn(async () => 'never();');
+    configurePluginClientSourceFetcher(fetcher);
+    putPluginClientModule('https://example.com/pre.js', { preloaded: true });
+    const result = await loadPluginClientModule('https://example.com/pre.js');
+    expect(result.ok).toBe(true);
+    expect(result.cached).toBe(true);
+    expect(result.module).toEqual({ preloaded: true });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('预写源码求值成功后转入源码缓存，不再重复驻留预写表', async () => {
+    const fetcher = jest.fn(async () => 'network();');
+    const evaluator = jest.fn(async (source: string) => ({ fromSource: source }));
+    configurePluginClientSourceFetcher(fetcher);
+    configurePluginClientModuleEvaluator(evaluator);
+    putPluginClientSource('https://example.com/once.js', 'prefetched();');
+    await loadPluginClientModule('https://example.com/once.js');
+    evictPluginClientModule('https://example.com/once.js');
+    const reloaded = await loadPluginClientModule('https://example.com/once.js');
+    expect((reloaded.module as { fromSource?: string }).fromSource).toBe('prefetched();');
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

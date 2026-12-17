@@ -126,6 +126,7 @@ interface GetConfigResp {
   ok?: boolean;
   fields?: unknown;
   values?: Record<string, unknown>;
+  secrets?: Array<{ path: string[]; set: boolean }>;
   error?: string;
 }
 
@@ -216,6 +217,8 @@ class DshConfigFormController implements DshConfigForm {
   private disposed = false;
   /** 宿主组合行 id（非空表示数据面走宿主行配置 RPC，否则走插件安装目录配置 RPC） */
   private readonly hostRowId: string | null;
+  /** 已设置值的顶层敏感字段键集合（redacted sidecar；值不下发浏览器） */
+  private secretKeys = new Set<string>();
 
   constructor(shell: ShellApi, installDir: string, hostRowId: string | null = null) {
     this.shell = shell;
@@ -246,6 +249,11 @@ class DshConfigFormController implements DshConfigForm {
           ) as GetConfigResp;
           if (result?.ok && result.values && typeof result.values === 'object') {
             this.current = { ...result.values };
+            this.secretKeys = new Set(
+              (Array.isArray(result.secrets) ? result.secrets : [])
+                .filter((secret) => secret.path.length === 1 && secret.set === true)
+                .map((secret) => secret.path[0]),
+            );
             this.state = 'ready';
           } else {
             this.state = 'unavailable';
@@ -354,6 +362,7 @@ class DshConfigFormController implements DshConfigForm {
           writeAt(draft, op.path, undefined);
         }
       }
+      // info 敏感字段未重述时保留已设置状态：宿主稀疏补回原 secret，本地快照也不显示为空
       try {
         const result = (
           this.hostRowId
@@ -370,6 +379,30 @@ class DshConfigFormController implements DshConfigForm {
         //      否则后续整包提交丢掉前一笔结果（官方由宿主文档承载该语义，宿主本地副本自行保证）
         this.current =
           result.values && typeof result.values === 'object' ? { ...result.values } : draft;
+        // info 宿主补回未重述的敏感字段但响应已脱敏：本地副本保留其已设置标记，
+        //      仅当本次显式 unset 顶层字段或给出空值时移除标记
+        const cleared = new Set<string>();
+        const written = new Set<string>();
+        for (const op of ownedOps) {
+          if (op.path.length !== 1) {
+            continue;
+          }
+          if (op.op === 'unset' || op.value === undefined || op.value === '') {
+            cleared.add(op.path[0]);
+          } else if (op.op === 'set') {
+            written.add(op.path[0]);
+          }
+        }
+        const mergedSecrets = new Set<string>();
+        for (const key of this.secretKeys) {
+          if (!cleared.has(key)) {
+            mergedSecrets.add(key);
+          }
+        }
+        for (const key of written) {
+          mergedSecrets.add(key);
+        }
+        this.secretKeys = mergedSecrets;
         this.revision += 1;
         // info 仅最新代际的写广播快照（被后继写取代的写不发布中间态）
         if (generation !== this.writeGeneration) {
