@@ -91,6 +91,8 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 	const [revealBusyKey, setRevealBusyKey] = useState<string | null>(null);
 	// info 定位路径进行中键集合：同一目标请求完成前拦截重复触发
 	const revealInFlightRef = useRef<Set<string>>(new Set());
+	// info 市场动作同步 in-flight 键：拦截同一 tick 内的连续点击（busyKey 异步更新拦不住二连点）
+	const marketActionInFlightRef = useRef<string | null>(null);
 	// info 行内搜索
 	const [search, setSearch] = useState('');
 	// info 安装 scope
@@ -170,9 +172,10 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 	// info 市场来源管理（自生态页迁入）：通用动作 + 添加/单市场刷新/移除/定位
 	const invokeMarketAction = useCallback(
 		async (busy: string, channel: string, payload: Record<string, unknown>, successText?: string) => {
-			if (!shell) {
+			if (!shell || marketActionInFlightRef.current !== null) {
 				return false;
 			}
+			marketActionInFlightRef.current = busy;
 			setBusyKey(busy);
 			try {
 				const result = (await shell.invoke(channel, payload)) as { ok?: boolean; error?: string };
@@ -189,6 +192,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				showBanner('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
 				return false;
 			} finally {
+				marketActionInFlightRef.current = null;
 				setBusyKey(null);
 			}
 		},
@@ -251,7 +255,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		[invokeMarketAction, t],
 	);
 
-	/** 在系统文件管理器中展示路径（按目标键防重复点击，失败显式提示） */
+	/** 在系统文件管理器中展示路径（按目标键防重复点击，失败显式提示；同步 in-flight 标记拦住同一 tick 的二连点） */
 	const revealPath = useCallback(
 		async (busy: string, targetPath: string) => {
 			if (!shell || revealInFlightRef.current.has(busy)) {
@@ -262,6 +266,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				return;
 			}
 			revealInFlightRef.current.add(busy);
+			marketActionInFlightRef.current = busy;
 			setRevealBusyKey(busy);
 			try {
 				const outcome = await invokeRevealAbsolutePath(shell, targetPath);
@@ -270,6 +275,9 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				}
 			} finally {
 				revealInFlightRef.current.delete(busy);
+				if (marketActionInFlightRef.current === busy) {
+					marketActionInFlightRef.current = null;
+				}
 				setRevealBusyKey((current) => (current === busy ? null : current));
 			}
 		},

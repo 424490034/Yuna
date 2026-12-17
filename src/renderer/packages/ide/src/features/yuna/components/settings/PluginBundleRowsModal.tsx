@@ -52,11 +52,11 @@ export function PluginBundleRowsModal({
 }: PluginBundleRowsModalProps) {
 	const { t } = useI18n();
 
-	/** 行开关是否可写：表达式行归 Loader 求值、不可解析行不参与挂载 */
+	/** 行开关是否可写：表达式行归 Loader 求值、不可解析行不参与挂载；任一行写入中时全部锁定 */
 	const toggleable = useCallback(
 		(row: PluginBundleRowRow): boolean =>
-			row.disabledKind !== 'expression' && row.moduleResolved && row.insidePluginRoot && busyRowId === null,
-		[busyRowId],
+			row.disabledKind !== 'expression' && row.moduleResolved && row.insidePluginRoot,
+		[],
 	);
 
 	return (
@@ -89,7 +89,7 @@ export function PluginBundleRowsModal({
 								type="button"
 								className="ref-settings-plugins-marketplace-action-btn"
 								onClick={() => onToggle(row.id, !row.disabled)}
-								disabled={!toggleable(row)}
+								disabled={!toggleable(row) || busyRowId !== null}
 								title={row.disabled ? t('settings.plugins.enable') : t('settings.plugins.disable')}
 							>
 								<span>{row.disabled ? t('settings.plugins.enable') : t('settings.plugins.disable')}</span>
