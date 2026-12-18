@@ -109,9 +109,10 @@ const realmDisposableByPlugin = new Map<string, () => void>();
 /**
  * 读取模块导出的槽位组件映射
  *
- * 支持两种形态：
+ * 支持三种形态：
  *   - `slots: { [slotId]: (context) => ReactNode }`
  *   - `slots: { [slotId]: React.ComponentType }`（按函数直接当渲染器调用）
+ *   - `slots: { [slotId]: forwardRef/memo 组件对象 }`（`$$typeof` 标记，直接当渲染器）
  *
  * @param module 插件模块导出
  * @returns 槽位 id → 渲染器
@@ -123,7 +124,11 @@ function readSlotRenderers(module: PluginClientModule): Map<string, (context: Pl
     return out;
   }
   for (const [slotId, renderer] of Object.entries(slots as Record<string, unknown>)) {
-    if (typeof slotId === 'string' && slotId.trim() && typeof renderer === 'function') {
+    if (!slotId.trim()) {
+      continue;
+    }
+    // info 函数与组件对象（$$typeof：forwardRef/memo）都可直接当渲染器（React 以 JSX 调用）
+    if (typeof renderer === 'function' || (renderer && typeof renderer === 'object')) {
       out.set(slotId.trim(), renderer as (context: PluginSlotContext) => unknown);
     }
   }

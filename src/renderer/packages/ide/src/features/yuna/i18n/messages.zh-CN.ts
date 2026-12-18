@@ -2956,6 +2956,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.uninstallPluginTitle': '卸载插件',
   'settings.plugins.pluginUninstalled': '插件已卸载。',
   'settings.plugins.installedTitle': '已安装插件',
+  'settings.plugins.refresh': '重新扫描插件清单',
+  'settings.plugins.refreshDone': '插件清单已刷新',
   'settings.plugins.installedDesc': '这里会列出用户级和项目级插件目录中已发现的插件。',
   'settings.plugins.officialItemsTitle': '内置插件',
   'settings.plugins.officialItemsDesc': '以下为应用内置的官方能力模块。',

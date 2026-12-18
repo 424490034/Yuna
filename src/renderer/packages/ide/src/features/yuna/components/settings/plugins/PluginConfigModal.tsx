@@ -316,7 +316,7 @@ export function PluginConfigModal({
 							value={typeof raw === 'number' ? raw : undefined}
 							min={field.min}
 							max={field.max}
-							style={{ width: '100%' }}
+							className="ref-settings-plugins-config-input"
 							onChange={(next) => updateValue(field.key, typeof next === 'number' ? next : undefined)}
 							aria-label={field.title}
 						/>

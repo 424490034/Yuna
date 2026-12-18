@@ -22,8 +22,12 @@ import {
   PLUGIN_SETTINGS_OPEN_EVENT,
   pluginSlotRegistry,
   type PluginSlotContext,
+  type PluginSlotEntryOptions,
   type PluginSlotIconProps,
+  type PluginSlotKind,
   type PluginSlotRegistration,
+  type PluginSlotScope,
+  type PluginSlotSpec,
 } from '../pluginSlotsCore';
 import { createSnapshotStore } from './dshClientStoreBridge';
 import { getDshConfigFormsService } from './dshConfigFormsBridge';
@@ -36,7 +40,9 @@ import {
   subscribeDshHostLocale,
 } from './dshLocaleBridge';
 import { resolveConfigByPackage } from './syncedConfig';
+import { composerSegmentsActions } from '../../utils/composerStore';
 import { DshResourceRegistry } from './dshResourceRegistry';
+import { getDshPluginModule, listDshPluginModuleIds } from './dshModuleRegistry';
 import {
   sessionPanelActivityHub,
   type DshSessionPanelActivity,
@@ -83,8 +89,8 @@ interface DshSlotDescriptor {
   order?: number;
   /** 排序优先级 */
   priority?: number;
-  /** 展示名（宿主装饰位标题） */
-  label?: string;
+  /** 展示名（宿主装饰位标题：字符串或读取时解析的 thunk） */
+  label?: string | (() => string | undefined);
   /** 语言包（键 → 文案） */
   locale?: unknown;
   /** scope（官方三档：root/session-maybe/session；session 槽 Outlet 注入会话套件） */
@@ -95,12 +101,89 @@ interface DshSlotDescriptor {
   inject?: (arg?: unknown) => Record<string, unknown> | undefined;
   /** 认领选择器（chain kind：渲染面按 owner 认领） */
   select?: unknown;
-  /** children 子槽位声明表（键 → { name } ；声明即授权 renderSlot） */
+  /** 贡献归属标识（官方 StoredEntry.registrant；缺省取插件 id） */
+  registrant?: string;
+  /** 模块标识（官方 StoredEntry.module；透传保留） */
+  module?: unknown;
+  /** children 子槽位声明表（键 → { name?, kind?, scope? }；声明即授权 renderSlot） */
   children?: unknown;
 }
 
 /** DSH 语言包（语言键 → 条目） */
 type DshLocaleDicts = Record<string, Record<string, string>>;
+
+/** 判断是否为 React 可渲染元素类型（函数组件或带 `$$typeof` 标记的组件对象） */
+function isDshRenderableComponent(value: unknown): value is ComponentType<Record<string, unknown>> {
+  if (typeof value === 'function') {
+    return true;
+  }
+  return typeof value === 'object' && value !== null && typeof (value as { $$typeof?: unknown }).$$typeof === 'symbol';
+}
+
+/** 将回调返回值归一为释放器列表（函数 / 数组 / 可迭代 / 迭代器 yield 与 return 产物） */
+function collectDisposerEntries(value: unknown, target: Array<() => unknown>): void {
+  if (typeof value === 'function') {
+    target.push(value as () => unknown);
+    return;
+  }
+  if (!value || typeof value !== 'object') {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectDisposerEntries(item, target);
+    }
+    return;
+  }
+  // info 迭代器 / generator：逐条推进，yield 与 return 产出的释放器都收集
+  if (isIteratorLike(value)) {
+    let step = value.next();
+    while (!step.done) {
+      collectDisposerEntries(step.value, target);
+      step = value.next();
+    }
+    collectDisposerEntries(step.value, target);
+    return;
+  }
+  // info 可迭代对象（Set / 自定义 iterable）：展开收集
+  const iterable = value as { [Symbol.iterator]?: unknown };
+  if (typeof iterable[Symbol.iterator] === 'function') {
+    try {
+      for (const item of value as Iterable<unknown>) {
+        collectDisposerEntries(item, target);
+      }
+    } catch (error) {
+      console.warn('[dsh-ctx] 释放器集合展开失败', error);
+    }
+  }
+}
+
+/** 串联多个释放器（逆序执行；幂等） */
+function composeDisposers(entries: readonly (() => unknown)[]): () => void {
+  let done = false;
+  return () => {
+    if (done) {
+      return;
+    }
+    done = true;
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      try {
+        void entries[index]!();
+      } catch (error) {
+        console.warn('[dsh-ctx] 释放器执行失败', error);
+      }
+    }
+  };
+}
+
+/** 判断迭代器是否可继续迭代（含 generator / 自定义迭代器） */
+function isIteratorLike(value: unknown): value is { next: () => { done?: boolean; value?: unknown } } {
+  return (
+    value !== null
+    && typeof value === 'object'
+    && typeof (value as { next?: unknown }).next === 'function'
+  );
+}
 
 /** 插件斜杠命令执行事件名（remote.commands.execute 桥接） */
 export const PLUGIN_SLASH_COMMAND_EVENT = 'yuna:plugin-slash-command';
@@ -201,6 +284,28 @@ interface DshRemoteStream<Item> {
   [Symbol.asyncIterator](): AsyncIterator<DshRemoteStreamItem<Item>>;
 }
 
+/** 宿主会话清单快照（官方 sessions 消费形态：current/byId/items） */
+interface DshSessionsSnapshot {
+  /** 当前会话 */
+  current?: { id?: string };
+  /** 会话索引（id → 会话摘要） */
+  byId: Record<string, unknown>;
+  /** 会话列表 */
+  items: unknown[];
+}
+
+/** 宿主工作区清单快照（官方 workspaces 消费形态：current/recentWorkspaceId/byId/items） */
+interface DshWorkspacesSnapshot {
+  /** 当前工作区 */
+  current?: { id?: string; cwd?: string };
+  /** 最近工作区 id */
+  recentWorkspaceId?: string;
+  /** 工作区索引 */
+  byId: Record<string, unknown>;
+  /** 工作区列表 */
+  items: unknown[];
+}
+
 /** dsh ctx 装配结果 */
 export interface DshPluginContextBundle {
   /** 可调用 apply 的 ctx 对象 */
@@ -263,6 +368,81 @@ hostRemoteStreams.set('frameForwarding/events', (args, signal) =>
   openDshHostRemoteStream('frameForwarding', 'events', args, signal),
 );
 
+/** Host Connection channel handler（官方 connection.rpc.handle 消费面） */
+type DshHostConnectionHandler = (
+  endpoint: string,
+  payload: unknown,
+  signal?: AbortSignal,
+) => Promise<unknown>;
+
+/** Host Connection channel handler 登记表（channel → handler；进程级单例） */
+const dshHostConnectionHandlers = new Map<string, DshHostConnectionHandler>();
+
+/** 官方 Host Connection channel 校验（`/段` 单段；禁 `/api` 共享通道名） */
+const DSH_HOST_CONNECTION_CHANNEL_PATTERN = /^\/[A-Za-z0-9._~-]+$/;
+
+/** 官方 Host Connection endpoint 段校验（非空、非 `.`、非 `..`、无 `/`） */
+const DSH_HOST_CONNECTION_ENDPOINT_PATTERN = /^[A-Za-z0-9_$.-]+$/;
+
+/**
+ * 登记宿主 Host Connection channel handler（官方 rpc.handle 等价）
+ *
+ * @param channel channel 名（`/dsh-mnemon-read` 等，须匹配官方 channel 校验）
+ * @param handler endpoint 分发器
+ * @returns 幂等注销函数（仅移除本次登记）
+ */
+export function registerDshHostConnectionHandler(channel: string, handler: DshHostConnectionHandler): () => void {
+  if (typeof channel !== 'string' || !DSH_HOST_CONNECTION_CHANNEL_PATTERN.test(channel) || channel === '/api') {
+    console.warn(`[dsh-ctx] 非法 Host Connection channel "${channel}"，登记被拒绝`);
+    return () => undefined;
+  }
+  dshHostConnectionHandlers.set(channel, handler);
+  let disposed = false;
+  return () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    if (dshHostConnectionHandlers.get(channel) === handler) {
+      dshHostConnectionHandlers.delete(channel);
+    }
+  };
+}
+
+/**
+ * Host Connection RPC 客户端调用（官方 connection.rpc.call 消费子集）
+ *
+ * channel handler 已登记时直调（环回语义）；未登记时拒绝（不可用）。
+ * 官方 envelope `{ok:true,value}` 已在本层解包：返回 handler 内层结果或抛 DshRemoteError。
+ *
+ * @param channel channel 名
+ * @param endpoint endpoint 段（`Mnemon/read` 等）
+ * @param payload 调用载荷
+ * @param signal 可选取消信号
+ * @returns handler 内层结果
+ */
+async function callDshHostConnectionRpc(
+  channel: string,
+  endpoint: string,
+  payload?: unknown,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  if (
+    typeof channel !== 'string'
+    || !DSH_HOST_CONNECTION_CHANNEL_PATTERN.test(channel)
+    || channel === '/api'
+    || typeof endpoint !== 'string'
+    || !DSH_HOST_CONNECTION_ENDPOINT_PATTERN.test(endpoint)
+  ) {
+    throw new DshRemoteError('gateway/not-found', `invalid connection rpc target: ${channel}/${endpoint}`);
+  }
+  const handler = dshHostConnectionHandlers.get(channel);
+  if (!handler) {
+    throw new DshRemoteError('gateway/not-found', `connection channel "${channel}" is not available`);
+  }
+  return handler(endpoint, payload, signal);
+}
+
 
 /**
  * 归一官方 contribution 的描述符面（兼容 descriptors 数组与生成 remote 的 methods 表两种形态）
@@ -306,22 +486,73 @@ function normalizeRemoteDescriptors(contribution: DshRemoteContribution): DshRem
 }
 
 /**
- * 执行访问回调（普通函数直调；generator 逐条驱动到完成）
+ * 执行访问回调（普通函数直调；generator 逐条驱动到完成）并收集释放器
+ *
+ * 官方 inject / whenAccess 回调返回单个释放器或可迭代释放器（generator yield/return）；
+ * 本函数在独立作用域条目表内同步驱动并归一为可调用幂等释放器，回调内注册的
+ * 槽位/副作用归属该作用域，释放时连同回调产物一并回收。
  *
  * @param callback 访问回调
+ * @param parentBag 可选父作用域条目表（缺省并入当前上下文作用域）
+ * @returns 幂等释放器（无产出为空操作）
  */
-function runAccessCallback(callback: unknown): void {
+function runAccessCallback(callback: unknown, parentBag?: DshDisposerEntry[]): () => void {
   if (typeof callback !== 'function') {
-    return;
+    return () => undefined;
   }
-  const started = (callback as () => unknown)();
-  if (started && typeof (started as { next?: unknown }).next === 'function') {
-    const iterator = started as { next: () => { done?: boolean } };
-    let step = iterator.next();
-    while (!step.done) {
-      step = iterator.next();
+  /** 回调产出释放器 */
+  const produced: Array<() => unknown> = [];
+  /** 回调作用域条目表（回调内注册的槽位/事件等资源归属此表） */
+  const bag: DshDisposerEntry[] = [];
+  /** 是否已释放（异步回调产物迟到时直接释放） */
+  let disposed = false;
+  /** 合入一条异步迟到产物 */
+  const addLate = (value: unknown): void => {
+    if (disposed) {
+      const late: Array<() => unknown> = [];
+      collectDisposerEntries(value, late);
+      composeDisposers(late)();
+      return;
     }
+    collectDisposerEntries(value, produced);
+  };
+  runInDshBag(bag, () => {
+    try {
+      const started = (callback as () => unknown)();
+      if (started && typeof (started as { then?: unknown }).then === 'function') {
+        void Promise.resolve(started).then(addLate, (error: unknown) => {
+          console.warn('[dsh-ctx] 访问回调异步执行失败', error);
+        });
+        return;
+      }
+      collectDisposerEntries(started, produced);
+    } catch (error) {
+      console.warn('[dsh-ctx] 访问回调执行失败', error);
+    }
+  });
+  // info 合并回调作用域资源与回调产物：按身份去重后逆序回收（幂等）
+  const merged: Array<() => unknown> = [];
+  const seen = new Set<() => unknown>();
+  for (const entry of [...bag, ...produced]) {
+    if (seen.has(entry)) {
+      continue;
+    }
+    seen.add(entry);
+    merged.push(entry);
   }
+  bag.length = 0;
+  const base = composeDisposers(merged);
+  const dispose = (): void => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    base();
+  };
+  if (parentBag) {
+    parentBag.push(dispose);
+  }
+  return dispose;
 }
 
 /**
@@ -579,6 +810,12 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
    */
   const translatorCache = new Map<string, { revision: number; t: DshSlotTranslator }>();
 
+  /** 语言字典变更时失效全部译文缓存（slot 译文座 + bind 座，下一次读取按新字典重建） */
+  const invalidateDshTranslators = (): void => {
+    translatorCache.clear();
+    boundTranslators.clear();
+  };
+
   /** 绑定插件词表的译文函数；locale 服务缺位时原样回显 key（不影响渲染） */
   const bindSlotTranslator = (namespace: string): DshSlotTranslator => {
     const revision = getDshHostLocaleSnapshot().revision;
@@ -674,6 +911,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         renderFactorySlot,
         resolveText: (text: unknown): string => resolveDshLocalizedText(text),
         ...(translate ? { t: translate } : {}),
+        // info 输入框面（dsh-at-file 消费）：draft 读宿主输入片段；useInput 为选择器 hook；
+        //      inputActions.setDraft 追加文本 segment（官方 setDraft 语义的宿主等价面）
+        input: dshInputFace,
+        inputActions: dshInputActionsFace,
+        useInput: dshUseInput,
         ...getDshRootStandardProps(),
       };
       // info 官方 PropsStore：store seat 实例化 → useStore 选择器 hook + actions
@@ -1036,216 +1278,389 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       },
     });
 
-  /** 根 ctx 目标对象（Proxy 的静态属性面） */
-  const ctxTarget: Record<string, unknown> = {
-    slots: {
-      // info DSH inject 语义为「宿主声明该槽位后回调」；回调可为 generator（yield 逐条注册），
-      //      宿主侧所有官方词汇已声明（HOST_SLOT_IDS），普通回调直接执行，generator 驱动到完成
-      inject: (name: string, callback: unknown): void => {
-        runAccessCallback(callback);
-      },
-      register: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
-        const slotName = typeof descriptor?.name === 'string' ? descriptor.name : '';
-        // info 设置分区标题登记：main 面板 rail 入口标题的回落来源（panellist 是 opt-in 可能不注册）
-        if (slotName === 'settings.section') {
-          settingsSectionLabels.set(pluginId, descriptor?.label);
-        }
-        // info DSH 侧栏导航行（sidebar.panellist）是 main 面板的入口装饰：不作为面板正文注册，
-        //      记录图标与标题（main 的 meta 在渲染期动态读取本表），并广播一次注册表版本，
-        //      让已渲染的 rail 立即取到新图标
-        if (slotName === 'sidebar.panellist') {
-          const panellistId = typeof descriptor?.id === 'string' ? descriptor.id : '';
-          if (panellistId && typeof component === 'function') {
-            sidebarEntryDecorations.set(panellistId, {
-              component: component as ComponentType<Record<string, unknown>>,
-              label: descriptor?.label,
-            });
-            // info 注册期刷新：main 已先注册时让 rail 重读动态 meta
-            refreshMainPanelMeta();
-            return track(() => {
-              // info 注销期刷新：移除装饰后再广播一次，rail 回落 settings.section.icon / 宿主缺省
-              sidebarEntryDecorations.delete(panellistId);
-              refreshMainPanelMeta();
-            });
-          }
+  /** 插件上下文的槽位服务面（官方 SlotCore 消费子集 + 宿主装饰副作用） */
+  const slotsService: Record<string, unknown> = {
+    // info DSH inject 语义为「宿主声明该槽位后回调」；回调可为 generator（yield 逐条注册），
+    //      宿主侧所有官方词汇已声明（HOST_SLOT_IDS），普通回调直接执行，generator 驱动到完成。
+    //      返回幂等释放器（官方 inject 返回值：可调用 disposer），并登记当前作用域随插件卸载回收
+    inject: (name: string, callback: unknown): (() => void) => {
+      const dispose = runAccessCallback(callback, currentDshBag(rootBag));
+      return dispose;
+    },
+    register: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
+    const slotName = typeof descriptor?.name === 'string' ? descriptor.name : '';
+      // info 设置分区标题登记：main 面板 rail 入口标题的回落来源（panellist 是 opt-in 可能不注册）
+      if (slotName === 'settings.section') {
+        settingsSectionLabels.set(pluginId, descriptor?.label);
+      }
+      // info DSH 侧栏导航行（sidebar.panellist）官方语义为 list/root 槽条目：既写入真实注册表
+      //      （dshmarket 装饰/mnemon entries 消费 entriesOfSlot），也保留宿主装饰副作用
+      //      （main 的 rail 入口图标与标题在渲染期动态读取本表）
+      if (slotName === 'sidebar.panellist') {
+        const panellistId = typeof descriptor?.id === 'string' ? descriptor.id : '';
+        if (!panellistId || !isDshRenderableComponent(component)) {
           return () => undefined;
         }
-        const mapped = mapPluginSlotId(slotName);
-        if (!mapped) {
-          unsupported.push(slotName);
-          return () => undefined;
+        const iconComponent = component as ComponentType<Record<string, unknown>>;
+        // info 宿主装饰登记：main 的 rail 入口按 id 动态读取图标与标题
+        sidebarEntryDecorations.set(panellistId, {
+          component: iconComponent,
+          label: descriptor?.label,
+        });
+        // info 注册期刷新：main 已先注册时让 rail 重读动态 meta
+        refreshMainPanelMeta();
+        const mappedPanellist = mapPluginSlotId(slotName);
+        /** 真实注册表条目（官方 StoredEntry 形态：component/options 完整；dshmarket 装饰消费） */
+        let registryDispose: (() => void) | undefined;
+        if (mappedPanellist) {
+          const nextPriority = typeof descriptor.priority === 'number' ? descriptor.priority : 0;
+          const nextOrder = typeof descriptor.order === 'number' ? descriptor.order : 0;
+          registryDispose = pluginSlotRegistry.register({
+            slotId: mappedPanellist,
+            pluginId,
+            kind: 'list',
+            priority: nextPriority,
+            order: nextOrder,
+            ...(typeof descriptor.key === 'string' && descriptor.key ? { cellKey: descriptor.key } : {}),
+            ...(typeof descriptor.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
+            renderer: toRenderer(descriptor, iconComponent),
+            component: iconComponent,
+            options: {
+              ...(typeof descriptor.id === 'string' && descriptor.id ? { id: descriptor.id } : {}),
+              ...(nextOrder !== 0 ? { order: nextOrder } : {}),
+              ...(descriptor.label !== undefined ? { label: descriptor.label as PluginSlotEntryOptions['label'] } : {}),
+              ...(nextPriority !== 0 ? { priority: nextPriority } : {}),
+            },
+            ...(typeof descriptor.inject === 'function' ? { rawInject: descriptor.inject } : {}),
+            ...(typeof descriptor.locale === 'string' && descriptor.locale ? { locale: descriptor.locale } : {}),
+          });
+          registered.add(mappedPanellist);
         }
-        if (typeof component !== 'function') {
-          unsupported.push(slotName);
-          return () => undefined;
-        }
-        // info chain 选举语义（官方 SlotCore）：select 携带注入依赖并按渲染期 owner 重选
-        //      （如 shell.quota-notice 按错误码认领/弃权）。宿主不在注册期选举：select 存为
-        //      elect 由消费面调用（通用出口传 undefined，专用面传真实 owner），返回非空才渲染
-        const elect =
-          typeof descriptor.select === 'function'
-            ? (descriptor.select as (owner: unknown) => unknown)
-            : undefined;
-        // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
-        const nextPriority = typeof descriptor.priority === 'number' ? descriptor.priority : 0;
-        const nextOrder = typeof descriptor.order === 'number' ? descriptor.order : 0;
-        const metaLabel = resolveMetaLabel(descriptor);
-        const metaIconRenderer = resolveMetaIconRenderer(descriptor);
-        // info kind 推断（官方 SlotKind）：select → chain；key → keyed/hoc 按官方词汇表宿主声明；
-        //      官方词汇以 keyed 语义注册的（model.label 等行内 seat）宿主出口按 keyed 消费
-        const kind = inferSlotKind(slotName, mapped, descriptor, elect !== undefined);
-        // info scope（官方三档）：会话槽缺省 session；其余缺省 root
-        const scope = inferSlotScope(slotName, descriptor);
-        // info store seat（官方 PropsStore）：descriptor.store 直通（create/subscribe 消费面）
-        const storeSeat = isStoreDeclaration(descriptor.store) ? descriptor.store : undefined;
-        // info inject hooks 名表（官方 InjectFace）：inject(sessionId) → { hooks: {name} }，
-        //      注册期解一次名字表存 injectHooks；渲染期 Outlet 逐名注入 use<Name>
-        const injectHooks = resolveInjectHookNames(descriptor.inject);
-        // info children 声明即授权（官方 PropsRenderSlots）：children 表键 → 子槽宿主名映射
-        const childrenSlotNames = resolveChildrenSlotNames(descriptor.children);
-        const registration: PluginSlotRegistration = {
-          slotId: mapped,
-          pluginId,
-          priority: nextPriority,
-          order: nextOrder,
-          ...(kind !== 'list' ? { kind } : {}),
-          ...(scope !== 'root' ? { scope } : {}),
-          // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染；
-          //      main 等以 key 寻址的面板在缺 id 时回落 key —— 注册表据此识别「同插件同格重注册」
-          ...(typeof descriptor?.id === 'string' && descriptor.id
-            ? { entryId: descriptor.id }
-            : typeof descriptor?.key === 'string' && descriptor.key
-              ? { entryId: descriptor.key }
-              : {}),
-          // info keyed 格键（官方 descriptor.key）：keyed 出口 listKeyed 按格 shadowing
-          ...(kind === 'keyed' && typeof descriptor?.key === 'string' && descriptor.key
-            ? { cellKey: descriptor.key }
-            : {}),
-          // info hoc 精确键（官方 hoc key：同 id 精确键替换通配层）
-          ...(kind === 'hoc' && typeof descriptor?.key === 'string' && descriptor.key
-            ? { hocKey: descriptor.key }
-            : {}),
-          // info chain 选举器（官方 descriptor.select）：由渲染面按 owner 认领
-          ...(elect ? { elect } : {}),
-          ...(storeSeat ? { store: storeSeat } : {}),
-          ...(typeof descriptor?.inject === 'function' ? { rawInject: descriptor.inject } : {}),
-          ...(injectHooks ? { injectHooks } : {}),
-          ...(childrenSlotNames ? { childrenSlotNames } : {}),
-          ...(typeof descriptor?.locale === 'string' && descriptor.locale ? { locale: descriptor.locale } : {}),
-          ...(metaLabel || metaIconRenderer
-            ? {
-              meta: {
-                ...(metaLabel ? { title: metaLabel } : {}),
-                ...(metaIconRenderer ? { iconRenderer: metaIconRenderer } : {}),
-              },
-            }
-            : {}),
-          renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
-        };
-        const dispose = pluginSlotRegistry.register(registration);
-        registered.add(mapped);
-        // info 设置分区图标登记（官方 settings.section.icon 本体仍按分区 id 进注册表供设置页
-        //      过滤渲染）：另存一份「插件 → 品牌图标」供 main 面板在未注册 panellist 时回落，
-        //      注销时按组件身份清理，避免重装后残留旧图标
-        if (slotName === 'settings.section.icon') {
-          const iconComponent = component as ComponentType<Record<string, unknown>>;
-          settingsSectionIcons.set(pluginId, iconComponent);
+        return track(() => {
+          // info 注销期清理：装饰表移除 + 真实条目注销，再广播一次让 rail 回落缺省
+          sidebarEntryDecorations.delete(panellistId);
           refreshMainPanelMeta();
+          registryDispose?.();
+        });
+      }
+      const mapped = mapPluginSlotId(slotName);
+      if (!mapped) {
+        unsupported.push(slotName);
+        return () => undefined;
+      }
+      if (!isDshRenderableComponent(component)) {
+        unsupported.push(slotName);
+        return () => undefined;
+      }
+      // info chain 选举语义（官方 SlotCore）：select 携带注入依赖并按渲染期 owner 重选
+      //      （如 shell.quota-notice 按错误码认领/弃权）。宿主不在注册期选举：select 存为
+      //      elect 由消费面调用（通用出口传 undefined，专用面传真实 owner），返回非空才渲染
+      const elect =
+        typeof descriptor.select === 'function'
+          ? (descriptor.select as (owner: unknown) => unknown)
+          : undefined;
+      // info 排序语义保持一致官方 SlotCore：priority 缺省 0；list 的 order 为同优先级内的次级排序
+      const nextPriority = typeof descriptor.priority === 'number' ? descriptor.priority : 0;
+      const nextOrder = typeof descriptor.order === 'number' ? descriptor.order : 0;
+      const metaLabel = resolveMetaLabel(descriptor);
+      const metaIconRenderer = resolveMetaIconRenderer(descriptor);
+      // info kind 推断（官方 SlotKind）：select → chain；key → keyed/hoc 按官方词汇表宿主声明；
+      //      官方词汇以 keyed 语义注册的（model.label 等行内 seat）宿主出口按 keyed 消费
+      const kind = inferSlotKind(slotName, mapped, descriptor, elect !== undefined);
+      // info scope（官方三档）：会话槽缺省 session；其余缺省 root
+      const scope = inferSlotScope(slotName, descriptor);
+      // info store seat（官方 PropsStore）：descriptor.store 直通（create/subscribe 消费面）
+      const storeSeat = isStoreDeclaration(descriptor.store) ? descriptor.store : undefined;
+      // info inject hooks 名表（官方 InjectFace）：inject(sessionId) → { hooks: {name} }，
+      //      注册期解一次名字表存 injectHooks；渲染期 Outlet 逐名注入 use<Name>
+      const injectHooks = resolveInjectHookNames(descriptor.inject);
+      // info children 声明即授权（官方 PropsRenderSlots）：children 表键 → 子槽宿主名映射
+      const childrenSlotNames = resolveChildrenSlotNames(descriptor.children);
+      // info 官方 catalog 预声明：宿主未显式声明的官方槽按 catalog kind/scope 建 spec，
+      //      让 entriesOfSlot（依赖 record.spec）在本插件注册时即可用（dshmarket/mnemon 消费面）
+      const catalogSpec = OFFICIAL_SLOT_DEFAULT_SPECS.get(slotName) ?? OFFICIAL_SLOT_DEFAULT_SPECS.get(mapped);
+      if (catalogSpec && !pluginSlotRegistry.spec(mapped)) {
+        pluginSlotRegistry.declareSpec(mapped, catalogSpec);
+      }
+      const registration: PluginSlotRegistration = {
+        slotId: mapped,
+        pluginId,
+        priority: nextPriority,
+        order: nextOrder,
+        ...(kind !== 'list' ? { kind } : {}),
+        ...(scope !== 'root' ? { scope } : {}),
+        // info 官方 StoredEntry.component（与 renderer 同源；插件消费面直接读取）
+        component: component as ComponentType<Record<string, unknown>>,
+        // info 官方 StoredEntry.options（key/id/order/label/priority；仅已定义字段写入）
+        options: {
+          ...(kind === 'keyed' && typeof descriptor?.key === 'string' && descriptor.key
+            ? { key: descriptor.key }
+            : {}),
+          ...(typeof descriptor?.id === 'string' && descriptor.id
+            ? { id: descriptor.id }
+            : typeof descriptor?.key === 'string' && descriptor.key
+              ? { id: descriptor.key }
+              : {}),
+          ...(nextOrder !== 0 ? { order: nextOrder } : {}),
+          ...(metaLabel !== undefined ? { label: metaLabel as PluginSlotEntryOptions['label'] } : {}),
+          ...(nextPriority !== 0 ? { priority: nextPriority } : {}),
+        },
+        // info 官方 StoredEntry.registrant（贡献归属标识；缺省取插件 id）
+        ...(descriptor.registrant !== undefined ? { registrant: String(descriptor.registrant) } : {}),
+        // info 官方 StoredEntry.module（插件模块标识；透传保留）
+        ...(descriptor.module !== undefined ? { module: descriptor.module } : {}),
+        // info 注册条目 id（官方 descriptor.id）：settings.section.icon 宿主按分区 id 过滤渲染；
+        //      main 等以 key 寻址的面板在缺 id 时回落 key —— 注册表据此识别「同插件同格重注册」
+        ...(typeof descriptor?.id === 'string' && descriptor.id
+          ? { entryId: descriptor.id }
+          : typeof descriptor?.key === 'string' && descriptor.key
+            ? { entryId: descriptor.key }
+            : {}),
+        // info keyed 格键（官方 descriptor.key）：keyed 出口 listKeyed 按格 shadowing
+        ...(kind === 'keyed' && typeof descriptor?.key === 'string' && descriptor.key
+          ? { cellKey: descriptor.key }
+          : {}),
+        // info hoc 精确键（官方 hoc key：同 id 精确键替换通配层）
+        ...(kind === 'hoc' && typeof descriptor?.key === 'string' && descriptor.key
+          ? { hocKey: descriptor.key }
+          : {}),
+        // info chain 选举器（官方 descriptor.select）：由渲染面按 owner 认领
+        ...(elect ? { elect } : {}),
+        ...(storeSeat ? { store: storeSeat } : {}),
+        ...(typeof descriptor?.inject === 'function' ? { rawInject: descriptor.inject } : {}),
+        ...(injectHooks ? { injectHooks } : {}),
+        ...(childrenSlotNames ? { childrenSlotNames } : {}),
+        ...(typeof descriptor?.locale === 'string' && descriptor.locale ? { locale: descriptor.locale } : {}),
+        ...(metaLabel || metaIconRenderer
+          ? {
+            meta: {
+              ...(metaLabel ? { title: metaLabel } : {}),
+              ...(metaIconRenderer ? { iconRenderer: metaIconRenderer } : {}),
+            },
+          }
+          : {}),
+        renderer: toRenderer(descriptor, component as ComponentType<Record<string, unknown>>),
+      };
+      const dispose = pluginSlotRegistry.register(registration);
+      registered.add(mapped);
+      // info 设置分区图标登记（官方 settings.section.icon 本体仍按分区 id 进注册表供设置页
+      //      过滤渲染）：另存一份「插件 → 品牌图标」供 main 面板在未注册 panellist 时回落，
+      //      注销时按组件身份清理，避免重装后残留旧图标
+      if (slotName === 'settings.section.icon') {
+        const iconComponent = component as ComponentType<Record<string, unknown>>;
+        settingsSectionIcons.set(pluginId, iconComponent);
+        refreshMainPanelMeta();
+        return track(() => {
+          if (settingsSectionIcons.get(pluginId) === iconComponent) {
+            settingsSectionIcons.delete(pluginId);
+          }
+          refreshMainPanelMeta();
+          dispose();
+        });
+      }
+      // info main 面板可能先于 panellist 注册：记录 key，panellist 行增减时广播刷新动态 meta。
+      //      记录随注册注销增删，广播不复活已注销入口
+      if (slotName === 'main') {
+        const panelKey = typeof descriptor?.key === 'string' && descriptor.key ? descriptor.key : descriptor?.id;
+        if (typeof panelKey === 'string' && panelKey) {
+          mainPanelKeys.add(panelKey);
           return track(() => {
-            if (settingsSectionIcons.get(pluginId) === iconComponent) {
-              settingsSectionIcons.delete(pluginId);
-            }
-            refreshMainPanelMeta();
+            mainPanelKeys.delete(panelKey);
             dispose();
           });
         }
-        // info main 面板可能先于 panellist 注册：记录 key，panellist 行增减时广播刷新动态 meta。
-        //      记录随注册注销增删，广播不复活已注销入口
-        if (slotName === 'main') {
-          const panelKey = typeof descriptor?.key === 'string' && descriptor.key ? descriptor.key : descriptor?.id;
-          if (typeof panelKey === 'string' && panelKey) {
-            mainPanelKeys.add(panelKey);
-            return track(() => {
-              mainPanelKeys.delete(panelKey);
-              dispose();
-            });
-          }
-        }
-        return track(dispose);
-      },
-      // info 官方 entries(key)：读某槽位全部登记（插件用 ctx.get('slots').entries 读取宿主
-      //      自有 seat，如 sidebar.settings 的 settings shell store；'[]' 为未声明语义）
-      entries: (key: string): ReadonlyArray<Record<string, unknown>> => {
-        if (key === 'sidebar.settings') {
-          // info settings shell store seat（官方 dsh-client-ui-settings-general 同位）：
-          //      store.create() 钉住唯一存活实例，actions.openSection(id) 打开设置分区
-          return [{ store: getDshSettingsShellStore() }];
-        }
-        // info 官方通用语义：返回宿主对该槽的登记条目（含 store seat 面）；无宿主 seat 的槽返回空
-        return [];
-      },
-      // info 官方 provideRoot：贡献根标准源（hooks/keyedHooks/props），全插件组件经标准套件共享
-      provideRoot: (contribution: unknown): (() => void) => {
-        if (!contribution || typeof contribution !== 'object') {
-          return () => undefined;
-        }
-        const record = contribution as DshRootStandardContribution;
-        dshRootContributions.add(record);
-        return () => {
-          dshRootContributions.delete(record);
-        };
-      },
-      // info 官方 registerFactory（Factory 体系）：宿主任意点 renderFactorySlot(name, props) 消费
-      registerFactory: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
-        const factoryName = typeof descriptor?.name === 'string' ? descriptor.name : '';
-        if (!factoryName || typeof component !== 'function') {
-          return () => undefined;
-        }
-        const renderer = toRenderer(descriptor, component as ComponentType<Record<string, unknown>>);
-        const dispose = pluginSlotRegistry.registerFactory(factoryName, {
-          slotId: factoryName,
-          pluginId,
-          priority: typeof descriptor.priority === 'number' ? descriptor.priority : 0,
-          order: typeof descriptor.order === 'number' ? descriptor.order : 0,
-          ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
-          renderer,
-        });
-        factoryDisposers.push(dispose);
-        registered.add(`factory:${factoryName}`);
-        return track(() => {
-          dispose();
-        });
-      },
-      spec: (key?: string): { kind: string } => {
-        // info 官方 spec(key)：读槽位声明形态；宿主 keyed 词汇按 keyed 报告，其余 list
-        if (typeof key === 'string' && KEYED_HOST_SLOTS.has(mapPluginSlotId(key) ?? '')) {
-          return { kind: 'keyed' };
-        }
-        return { kind: 'list' };
-      },
+      }
+      return track(dispose);
     },
-    locale: {
-      register: (namespace: string, dicts: DshLocaleDicts): void => {
-        if (typeof namespace === 'string' && namespace.trim() && dicts && typeof dicts === 'object') {
-          locales.set(namespace, dicts);
-          // info 语言包增减推进语言修订号：消费面（activity/面板）据此重读文案
+    // info 官方 provideRoot：贡献根标准源（hooks/keyedHooks/props），全插件组件经标准套件共享
+    provideRoot: (contribution: unknown): (() => void) => {
+      if (!contribution || typeof contribution !== 'object') {
+        return () => undefined;
+      }
+      const record = contribution as DshRootStandardContribution;
+      dshRootContributions.add(record);
+      return () => {
+        dshRootContributions.delete(record);
+      };
+    },
+    // info 官方 registerFactory（Factory 体系）：宿主任意点 renderFactorySlot(name, props) 消费
+    registerFactory: (descriptor: DshSlotDescriptor, component: unknown): (() => void) => {
+      const factoryName = typeof descriptor?.name === 'string' ? descriptor.name : '';
+      if (!factoryName || !isDshRenderableComponent(component)) {
+        return () => undefined;
+      }
+      const renderer = toRenderer(descriptor, component as ComponentType<Record<string, unknown>>);
+      const dispose = pluginSlotRegistry.registerFactory(factoryName, {
+        slotId: factoryName,
+        pluginId,
+        priority: typeof descriptor.priority === 'number' ? descriptor.priority : 0,
+        order: typeof descriptor.order === 'number' ? descriptor.order : 0,
+        ...(typeof descriptor?.id === 'string' && descriptor.id ? { entryId: descriptor.id } : {}),
+        component: component as ComponentType<Record<string, unknown>>,
+        renderer,
+      });
+      factoryDisposers.push(dispose);
+      registered.add(`factory:${factoryName}`);
+      return track(() => {
+        dispose();
+      });
+    },
+    // info 官方 entries(key)：读某槽位全部登记（官方排序、含弃位条目）。sidebar.settings
+    //      返回宿主 store seat；其余复用注册表（同一对象引用，dshmarket/mnemon 身份比较依赖）
+    entries: (key: string): ReadonlyArray<Record<string, unknown>> => {
+      if (key === 'sidebar.settings') {
+        // info settings shell store seat（官方 dsh-client-ui-settings-general 同位）：
+        //      store.create() 钉住唯一存活实例，actions.openSection(id) 打开设置分区
+        return [{ store: getDshSettingsShellStore() }];
+      }
+      return pluginSlotRegistry.entries(key) as ReadonlyArray<Record<string, unknown>>;
+    },
+    // info 官方 entriesOfSlot(key)：按格去重后的有效贡献（依赖槽位 spec；未声明为空）
+    entriesOfSlot: (key: string): ReadonlyArray<Record<string, unknown>> =>
+      pluginSlotRegistry.entriesOfSlot(key) as ReadonlyArray<Record<string, unknown>>,
+    // info 官方 subscribe：无参全局通知 / 传 key 槽位批量通知（透传注册表同语义）
+    subscribe: (first: unknown, second?: unknown): (() => void) => {
+      if (typeof first === 'string' && typeof second === 'function') {
+        return pluginSlotRegistry.subscribe(first, second);
+      }
+      if (typeof first === 'function') {
+        return pluginSlotRegistry.subscribe(first);
+      }
+      return () => undefined;
+    },
+    // info 官方 getVersion(key?)：注册表全局版本或槽位局部版本
+    getVersion: (key?: string): number => pluginSlotRegistry.getVersion(key),
+    // info 官方 onMutate：每次变更同步触发（参数为槽位 id）
+    onMutate: (listener: unknown): (() => void) =>
+      typeof listener === 'function' ? pluginSlotRegistry.onMutate(listener) : () => undefined,
+    // info 官方 reportEntryError：按 info.abdicate 决定弃位并通知错误监听
+    reportEntryError: (slotId: string, entry: unknown, error: unknown, info?: { abdicate?: boolean }): void => {
+      const target = entry as PluginSlotRegistration | undefined;
+      if (!target) {
+        return;
+      }
+      pluginSlotRegistry.reportEntryError(slotId, target, error, { abdicate: info?.abdicate === true });
+    },
+    // info 官方 onEntryError：条目异常监听（返回退订函数）
+    onEntryError: (listener: unknown): (() => void) =>
+      typeof listener === 'function' ? pluginSlotRegistry.onEntryError(listener) : () => undefined,
+    // info 官方 declareSpec：声明槽位 kind/scope（子槽 children 或宿主预声明使用）
+    declareSpec: (slotId: string, spec: unknown): void => {
+      if (typeof slotId !== 'string' || !slotId.trim() || !spec || typeof spec !== 'object') {
+        return;
+      }
+      const declared = spec as { kind?: unknown; scope?: unknown };
+      pluginSlotRegistry.declareSpec(slotId.trim(), {
+        ...(isValidSlotKind(declared.kind) ? { kind: declared.kind } : {}),
+        ...(isValidSlotScope(declared.scope) ? { scope: declared.scope } : {}),
+      });
+    },
+    // info 官方 subscribeDeclaration / declarationEpoch：声明生命周期边界与纪元
+    subscribeDeclaration: (slotId: string, listener: unknown): (() => void) =>
+      typeof listener === 'function' ? pluginSlotRegistry.subscribeDeclaration(slotId, listener) : () => undefined,
+    declarationEpoch: (slotId: string): number =>
+      typeof slotId === 'string' ? pluginSlotRegistry.declarationEpoch(slotId) : 0,
+    // info 官方 spec(key)：读槽位声明形态（含 scope）。宿主未显式声明的槽回落官方 catalog 缺省
+    spec: (key?: string): PluginSlotSpec => {
+      if (typeof key === 'string' && key.trim()) {
+        const mapped = mapPluginSlotId(key) ?? key;
+        const declared = pluginSlotRegistry.spec(mapped);
+        if (declared) {
+          return declared;
+        }
+        const fallback = OFFICIAL_SLOT_DEFAULT_SPECS.get(key.trim()) ?? OFFICIAL_SLOT_DEFAULT_SPECS.get(mapped);
+        if (fallback) {
+          return fallback;
+        }
+        return { kind: 'list', scope: 'root' };
+      }
+      return { kind: 'list', scope: 'root' };
+    },
+  };
+
+  /** 根 ctx 目标对象（Proxy 的静态属性面） */
+  const ctxTarget: Record<string, unknown> = {
+    slots: slotsService,
+  locale: {
+    // info 官方 locale.register 双重载：register(ns, dicts) 全量覆盖式注册；register(ns,
+    //      locale, dict) 单语言字典（BCP 47 校验，同 ns 重复 locale 抛错）。返回幂等 disposer，
+    //      注销时仅移除自身贡献并推进修订号（消费面按修订号重读文案）
+    register: (namespace: string, dictsOrLocale: unknown, maybeDict?: unknown): (() => void) => {
+      if (typeof namespace !== 'string' || !namespace.trim()) {
+        return () => undefined;
+      }
+      const ns = namespace.trim();
+      // info 三参重载：register(ns, locale, dict) —— BCP 47 校验 + 同 ns 重复 locale 抛错
+      if (typeof dictsOrLocale === 'string' && maybeDict && typeof maybeDict === 'object') {
+        const locale = dictsOrLocale;
+        if (!DSH_LOCALE_ID_PATTERN.test(locale)) {
+          throw new Error(`Invalid BCP 47 locale "${locale}"`);
+        }
+        const existing = locales.get(ns);
+        if (existing && existing[locale]) {
+          throw new Error(`locale namespace "${ns}" already has locale "${locale}"`);
+        }
+        const dict = maybeDict as Record<string, string>;
+        /** 单语言字典（注销时按语言键移除自身） */
+        const merged: DshLocaleDicts = { [locale]: dict };
+        locales.set(ns, { ...(existing ?? {}), ...merged });
+        bumpDshLocaleRevision();
+        invalidateDshTranslators();
+        let disposed = false;
+        return () => {
+          if (disposed) {
+            return;
+          }
+          disposed = true;
+          const current = locales.get(ns);
+          if (current && current[locale] === merged[locale]) {
+            const { [locale]: _removed, ...rest } = current;
+            if (Object.keys(rest).length === 0) {
+              locales.delete(ns);
+            } else {
+              locales.set(ns, rest);
+            }
+            bumpDshLocaleRevision();
+            invalidateDshTranslators();
+          }
+        };
+      }
+      // info 二参重载：register(ns, dicts) —— 语言包整体注册（官方返回 disposer 语义）
+      if (!dictsOrLocale || typeof dictsOrLocale !== 'object') {
+        return () => undefined;
+      }
+      const dicts = dictsOrLocale as DshLocaleDicts;
+      locales.set(ns, dicts);
+      bumpDshLocaleRevision();
+      invalidateDshTranslators();
+      let disposed = false;
+      return () => {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        // info 仅在仍是本次注册的引用时整体移除（后到注册不误删）
+        if (locales.get(ns) === dicts) {
+          locales.delete(ns);
           bumpDshLocaleRevision();
+          invalidateDshTranslators();
         }
-      },
-      bind: (namespace: string) => {
-        const cached = boundTranslators.get(namespace);
-        const revision = getDshHostLocaleSnapshot().revision;
-        if (cached && cached.revision === revision) {
-          return cached.t;
-        }
-        const t = (key: string, params?: Record<string, string | number>): string =>
-          translateSlotText(locales, namespace, key, params);
-        boundTranslators.set(namespace, { revision, t });
-        return t;
-      },
-      getSnapshot: () => getDshHostLocaleSnapshot(),
-      subscribe: (listener: () => void): (() => void) => subscribeDshHostLocale(listener),
-      resolveText: (text: unknown): string => resolveDshLocalizedText(text),
+      };
+    },
+    bind: (namespace: string) => {
+      const cached = boundTranslators.get(namespace);
+      const revision = getDshHostLocaleSnapshot().revision;
+      if (cached && cached.revision === revision) {
+        return cached.t;
+      }
+      const t = (key: string, params?: Record<string, string | number>): string =>
+        translateSlotText(locales, namespace, key, params);
+      boundTranslators.set(namespace, { revision, t });
+      return t;
+    },
+    getSnapshot: () => getDshHostLocaleSnapshot(),
+    subscribe: (listener: () => void): (() => void) => subscribeDshHostLocale(listener),
+    resolveText: (text: unknown): string => resolveDshLocalizedText(text),
     },
     effect: (body: () => unknown, label?: string): DshDisposable => {
       // info 作用域内 effect：随所在 fiber 回收；返回可调用且可 await 的释放器
@@ -1424,19 +1839,47 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'connection') {
         return connectionService;
       }
-      if (name === 'shortcuts') {
-        return shortcutsService;
-      }
       if (name === 'pluginNavigation') {
         return pluginNavigationService;
       }
       if (name === 'resources') {
         return getDshResourceRegistry();
       }
+      // info 会话/工作区作用域服务（官方 sessions/workspaces 消费子集）：快照 store 面，
+      //      插件以 observable hook（useSessions/useWorkspaces）或 getSnapshot 读取；
+      //      宿主会话清单接线随会话桥下一期补齐，当前提供稳定空快照保证消费面可用
+      if (name === 'sessions' || name === 'workspaces') {
+        return name === 'sessions' ? dshSessionsService : dshWorkspacesService;
+      }
+      // info 当前会话/工作区服务（官方 uiSession/uiWorkspace/uiConversation 消费子集）
+      if (name === 'uiSession' || name === 'uiWorkspace' || name === 'uiConversation') {
+        return dshUiSessionService;
+      }
+      // info layout 服务（官方 ui-layout 消费子集）：panelInfo 快照（activePanelId）与
+      //      selectPanel 动作。dshmarket 清理时读 activePanelId 并 selectPanel(null)；mnemon
+      //      组件以 usePanelInfo(selector) 读取当前激活面板
+      if (name === 'layout') {
+        return dshLayoutService;
+      }
+      // info modules 服务（官方 dsh-client-modules 消费子集）：模块图只读面
+      if (name === 'modules') {
+        return dshModulesService;
+      }
+      // info settingsScope / skillsScope（mnemon 面板正文消费的作用域 seat）：
+      //      宿主无独立 scope 体系，提供空作用域快照让面板可挂载（真实数据面随 mnemon 适配补齐）
+      if (name === 'settingsScope' || name === 'skillsScope') {
+        return dshEmptyScopeService;
+      }
+      // info pluginChanges / actionCards（dshmarket 消费面）：bundle 变更观察与动作卡片登记
+      if (name === 'pluginChanges') {
+        return dshPluginChangesService;
+      }
+      if (name === 'actionCards') {
+        return dshActionCardsService;
+      }
       if (name === 'inputTriggers') {
-        // info 官方 input trigger 注册面最小等价：登记 source（键 = trigger\0name）并返回退订；
-        //      sessionOf 回落「无会话作用域」undefined（插件自行降级），宿主输入框消费接线
-        //      （@ 候选注入）随输入桥下一期补齐。登记面先行让 apply 门禁放行
+        // info 官方 input trigger 注册面：登记 source（键 = trigger\0name）并返回退订；
+        //      sessionOf 按当前激活会话解析作用域（dsh-at-file 消费面），无会话返回 undefined
         return {
           registerSource: (source: unknown): (() => void) => {
             const record = (source ?? {}) as { trigger?: unknown; name?: unknown };
@@ -1446,7 +1889,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
               inputTriggerSources.delete(key);
             };
           },
-          sessionOf: (): undefined => undefined,
+          sessionOf: (): string | undefined => {
+            const active = dshUiSessionService.current.getSnapshot();
+            return typeof active?.sessionId === 'string' && active.sessionId ? active.sessionId : undefined;
+          },
           sources: (): unknown[] => [...inputTriggerSources.values()],
         };
       }
@@ -1500,6 +1946,35 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           }
           return null;
         },
+      },
+      // info 官方 remote.$on：宿主事件订阅（返回退订函数）。`plugin-manager/changed` 由
+      //      宿主插件管理面广播（emitDshHostEvent 同一事件表），mnemon 据此刷新面板数据
+      $on: (event: unknown, handler: unknown): (() => void) => {
+        if (typeof event !== 'string' || !event || typeof handler !== 'function') {
+          return () => undefined;
+        }
+        const typed = handler as (payload?: unknown) => void;
+        let handlers = dshHostEventHandlers.get(event);
+        if (!handlers) {
+          handlers = new Set<DshHostEventHandler>();
+          dshHostEventHandlers.set(event, handlers);
+        }
+        handlers.add(typed as DshHostEventHandler);
+        let disposed = false;
+        return () => {
+          if (disposed) {
+            return;
+          }
+          disposed = true;
+          const current = dshHostEventHandlers.get(event);
+          if (!current) {
+            return;
+          }
+          current.delete(typed as DshHostEventHandler);
+          if (current.size === 0) {
+            dshHostEventHandlers.delete(event);
+          }
+        };
       },
   // info $mount（官方 api-gateway client 面）：注册插件的 Remote 命名空间方法。
   //      宿主无网关：流方法回落宿主流实现表（pluginEvents / CUA 系列），直接方法经
@@ -1594,11 +2069,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     },
     commandUi,
     // info remoteAccess.whenAccess（官方 api-remotes 面）：官方语义为「Host 服务该命名空间期间
-    //      生效」；本宿主恒服务所有命名空间，按 slots.inject 同口径立即执行
+    //      生效」；本宿主恒服务所有命名空间，按 slots.inject 同口径立即执行，返回幂等释放器
+    //      并登记当前作用域（dshmarket 等经 ctx.effect(() => remoteAccess.whenAccess(...)) 消费）
     remoteAccess: {
-      whenAccess: (name: string, callback: unknown): void => {
-        runAccessCallback(callback);
-      },
+      whenAccess: (name: string, callback: unknown): (() => void) =>
+        runAccessCallback(callback, currentDshBag(rootBag)),
     },
     connection: connectionService,
     // info 主题服务（官方 dsh-client-ui-theme ctx.theme 契约面）：快照变更广播 theme/change，
@@ -1802,15 +2277,68 @@ function materializeRootContribution(contribution: DshRootStandardContribution):
 }
 
 /**
+ * 官方根标准源安全可观察缺省值工厂（hooks/keyedHooks 面）
+ *
+ * 官方严格 standard hooks（useWorkspaces/useSessions/useScope/usePanelInfo 等）由
+ * provideRoot 贡献覆盖；未贡献时按空快照缺省（selector/equality 参数兼容），插件
+ * 消费面不再因 hook 缺失崩溃（mnemon `$u` 以 `e.usePanelInfo(selector)` 读取激活面板）。
+ * 惰性工厂：宿主服务单例声明在后，模块加载期直接引用会触发 TDZ。
+ */
+function getDshRootStandardHookSources(): Record<string, { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void }> {
+  return {
+    /** 会话清单源（官方 sessions 快照面） */
+    sessions: dshSessionsService as unknown as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void },
+    /** 工作区清单源（官方 workspaces 快照面） */
+    workspaces: dshWorkspacesService as unknown as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void },
+    /** 会话作用域源（官方 scope 快照面：value 承载 enabled 等 at-file 消费键） */
+    scope: { getSnapshot: (): unknown => ({ value: true }), subscribe: (): (() => void) => () => undefined },
+    /** 面板状态源（官方 panelInfo 快照面：activePanelId） */
+    panelInfo: dshLayoutService.panelInfo as unknown as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void },
+    /** 当前会话源（官方 session 快照面） */
+    session: dshUiSessionService.current as unknown as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void },
+    /** 当前工作区源（官方 workspace 快照面） */
+    workspace: { getSnapshot: (): unknown => undefined, subscribe: (): (() => void) => () => undefined },
+    /** 远端访问源（官方 remoteAccess 快照面：owner/remote 判定恒本机 owner） */
+    remoteAccess: { getSnapshot: (): unknown => ({ owner: true, remote: false }), subscribe: (): (() => void) => () => undefined },
+    /** 主题源（官方 theme 快照面；与主题服务同源，经宿主事件表跟随 theme/change） */
+    theme: {
+      getSnapshot: (): unknown => getDshThemeService(emitDshHostEvent).getTheme(),
+      subscribe: (listener: () => void): (() => void) => {
+        const handlers = dshHostEventHandlers.get('theme/change');
+        if (!handlers) {
+          return () => undefined;
+        }
+        const wrapped = (): void => listener();
+        handlers.add(wrapped);
+        return () => {
+          handlers.delete(wrapped);
+        };
+      },
+    },
+    /** locale 源（官方 locale 快照面；与 locale 桥同源） */
+    locale: {
+      getSnapshot: (): unknown => getDshHostLocaleSnapshot(),
+      subscribe: (listener: () => void): (() => void) => subscribeDshHostLocale(listener),
+    },
+  };
+}
+
+/**
  * 读取全部根标准源贡献合并面（标准套件注入用）
  *
- * @returns 根标准 props（useResource/useRemoteAccess 等）
+ * 未贡献的官方 hook 名补安全可观察缺省值；provideRoot 贡献优先覆盖。
+ *
+ * @returns 根标准 props（useResource/useRemoteAccess/usePanelInfo 等）
  */
 export function getDshRootStandardProps(): Record<string, unknown> {
   const merged: Record<string, unknown> = {
     useDocumentPortal,
     useDocumentViewport,
   };
+  // info 官方 hook 名 → 缺省可观察源（仅补未贡献项，贡献优先覆盖）
+  for (const [name, source] of Object.entries(getDshRootStandardHookSources())) {
+    merged[standardHookPropName(name)] = observableHook(source);
+  }
   for (const contribution of dshRootContributions) {
     Object.assign(merged, materializeRootContribution(contribution));
   }
@@ -1836,11 +2364,178 @@ const KEYED_HOST_SLOTS: ReadonlySet<string> = new Set([
   'conversation.session.panel.activity.item.actions',
 ]);
 
+/** BCP 47 语言标签校验（官方 LOCALE_ID_PATTERN 同构：language[-Script][-REGION]） */
+const DSH_LOCALE_ID_PATTERN = /^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$/;
+
+/** 官方 SlotKind 判窄（declareSpec/spec 消费面校验） */
+function isValidSlotKind(value: unknown): value is PluginSlotKind {
+  return value === 'single' || value === 'list' || value === 'keyed' || value === 'chain' || value === 'hoc';
+}
+
+/** 官方 SlotScope 判窄（declareSpec/spec 消费面校验） */
+function isValidSlotScope(value: unknown): value is PluginSlotScope {
+  return value === 'root' || value === 'session-maybe' || value === 'session';
+}
+
 /**
- * 推断槽位 kind（官方 SlotKind：select→chain；keyed/hoc 按宿主词汇表；其余 list）
+ * 官方 SlotMap catalog 缺省声明（官方包 slots.ts 盘点；ctx.slots.spec(key) 未显式声明时回落）
  *
- * 设置分区 settings.section 同属 list 语义：每个分区以 id 为格键并列共存，
- * 宿主设置页按注册项各自渲染（不同插件分区互不遮蔽）。
+ * 口径：仅收录官方词汇；宿主映射词汇（chat.* / settings.plugins.* 等宿主自有表面）不在表内，
+ * 由注册期首次注册建立声明。键为官方槽位名。
+ */
+const OFFICIAL_SLOT_DEFAULT_SPECS: ReadonlyMap<string, PluginSlotSpec> = new Map<string, PluginSlotSpec>([
+  ['connectors.actions', { kind: 'list', scope: 'root' }],
+  ['connectors.custom', { kind: 'single', scope: 'root' }],
+  ['contextMenu.content', { kind: 'keyed', scope: 'root' }],
+  ['contextMenu.icon', { kind: 'keyed', scope: 'root' }],
+  ['conversation.approval.detail', { kind: 'single', scope: 'session' }],
+  ['conversation.chat.aside', { kind: 'single', scope: 'session' }],
+  ['conversation.chat.assistant-actions', { kind: 'list', scope: 'session' }],
+  ['conversation.chat.commandview', { kind: 'keyed', scope: 'session' }],
+  ['conversation.chat.flow', { kind: 'single', scope: 'session' }],
+  ['conversation.chat.markdown.fence', { kind: 'hoc', scope: 'session' }],
+  ['conversation.chat.message.images', { kind: 'single', scope: 'session' }],
+  ['conversation.chat.node', { kind: 'keyed', scope: 'session' }],
+  ['conversation.chat.selection-actions', { kind: 'list', scope: 'session' }],
+  ['conversation.chat.text-interaction', { kind: 'keyed', scope: 'session' }],
+  ['conversation.chat.turnTail', { kind: 'list', scope: 'session' }],
+  ['conversation.chat.user-actions', { kind: 'list', scope: 'session' }],
+  ['conversation.chat.user.before', { kind: 'chain', scope: 'session' }],
+  ['conversation.chat.user.images', { kind: 'single', scope: 'session' }],
+  ['conversation.composer', { kind: 'chain', scope: 'session' }],
+  ['conversation.composer.bar', { kind: 'single', scope: 'session-maybe' }],
+  ['conversation.composer.dock', { kind: 'list', scope: 'session' }],
+  ['conversation.header', { kind: 'single', scope: 'session-maybe' }],
+  ['conversation.header.leading', { kind: 'single', scope: 'root' }],
+  ['conversation.hero.agentPreset', { kind: 'single', scope: 'session-maybe' }],
+  ['conversation.hero.brand.mark', { kind: 'single', scope: 'root' }],
+  ['conversation.hero.frame', { kind: 'hoc', scope: 'root' }],
+  ['conversation.hero.options', { kind: 'list', scope: 'session' }],
+  ['conversation.hero.workspace', { kind: 'single', scope: 'root' }],
+  ['conversation.hero.workspace.directoryFlow', { kind: 'single', scope: 'root' }],
+  ['conversation.input.activity', { kind: 'single', scope: 'session' }],
+  ['conversation.input.attachments', { kind: 'single', scope: 'session-maybe' }],
+  ['conversation.input.dock', { kind: 'list', scope: 'session' }],
+  ['conversation.input.left', { kind: 'list', scope: 'session' }],
+  ['conversation.input.model', { kind: 'single', scope: 'session' }],
+  ['conversation.input.model.label', { kind: 'single', scope: 'session' }],
+  ['conversation.input.model.options', { kind: 'list', scope: 'session' }],
+  ['conversation.input.model.pane', { kind: 'keyed', scope: 'session' }],
+  ['conversation.input.overlay', { kind: 'list', scope: 'session' }],
+  ['conversation.input.permission', { kind: 'single', scope: 'session' }],
+  ['conversation.input.placeholder', { kind: 'chain', scope: 'session' }],
+  ['conversation.input.plan', { kind: 'single', scope: 'session' }],
+  ['conversation.input.right', { kind: 'list', scope: 'session' }],
+  ['conversation.plan-review.actions', { kind: 'list', scope: 'session' }],
+  ['conversation.session', { kind: 'single', scope: 'session' }],
+  ['conversation.session.header', { kind: 'single', scope: 'session' }],
+  ['conversation.session.header.actions', { kind: 'list', scope: 'session' }],
+  ['conversation.session.header.corner', { kind: 'single', scope: 'session' }],
+  ['conversation.session.header.lineage', { kind: 'single', scope: 'session' }],
+  ['conversation.session.header.utilities', { kind: 'list', scope: 'session' }],
+  ['conversation.session.header.views.actions', { kind: 'list', scope: 'root' }],
+  ['conversation.session.panel.activity.icon', { kind: 'keyed', scope: 'session' }],
+  ['conversation.session.panel.activity.item.actions', { kind: 'keyed', scope: 'session' }],
+  ['conversation.session.panel.activity.item.content', { kind: 'keyed', scope: 'session' }],
+  ['conversation.session.panel.activity.item.details', { kind: 'keyed', scope: 'session' }],
+  ['conversation.session.panel.activity.item.status', { kind: 'keyed', scope: 'session' }],
+  ['conversation.session.panel.environment.row', { kind: 'list', scope: 'session' }],
+  ['conversation.session.panel.section', { kind: 'list', scope: 'session' }],
+  ['conversation.session.panel.section.actions', { kind: 'keyed', scope: 'session' }],
+  ['conversation.trajectory.images', { kind: 'single', scope: 'session' }],
+  ['conversation.user.text.node', { kind: 'keyed', scope: 'session' }],
+  ['conversation.view', { kind: 'list', scope: 'session' }],
+  ['deliverables.file.actions', { kind: 'list', scope: 'session' }],
+  ['deliverables.review.file.actions', { kind: 'list', scope: 'session' }],
+  ['devtools.bottom.tab', { kind: 'list', scope: 'root' }],
+  ['main', { kind: 'keyed', scope: 'root' }],
+  ['main.conversation', { kind: 'single', scope: 'session-maybe' }],
+  ['plugins.add.actions', { kind: 'list', scope: 'root' }],
+  ['plugins.bundle.activation', { kind: 'keyed', scope: 'root' }],
+  ['plugins.bundle.config', { kind: 'keyed', scope: 'root' }],
+  ['plugins.detail.actions', { kind: 'list', scope: 'root' }],
+  ['plugins.detail.badge', { kind: 'list', scope: 'root' }],
+  ['plugins.detail.section', { kind: 'list', scope: 'root' }],
+  ['plugins.item', { kind: 'list', scope: 'root' }],
+  ['plugins.item.control', { kind: 'keyed', scope: 'root' }],
+  ['plugins.row.config', { kind: 'keyed', scope: 'root' }],
+  ['plugins.tab', { kind: 'list', scope: 'root' }],
+  ['rightbar', { kind: 'single', scope: 'root' }],
+  ['rightbar.session', { kind: 'single', scope: 'session' }],
+  ['root', { kind: 'single', scope: 'root' }],
+  ['settings.action', { kind: 'list', scope: 'root' }],
+  ['settings.close', { kind: 'single', scope: 'root' }],
+  ['settings.general.group', { kind: 'list', scope: 'root' }],
+  ['settings.general.group.data.item', { kind: 'list', scope: 'root' }],
+  ['settings.general.group.display.item', { kind: 'list', scope: 'root' }],
+  ['settings.general.group.interaction.item', { kind: 'list', scope: 'root' }],
+  ['settings.general.group.notifications.item', { kind: 'list', scope: 'root' }],
+  ['settings.general.group.updates.item', { kind: 'list', scope: 'root' }],
+  ['settings.general.item', { kind: 'list', scope: 'root' }],
+  ['settings.header', { kind: 'single', scope: 'root' }],
+  ['settings.launcher', { kind: 'single', scope: 'root' }],
+  ['settings.launcher.notifications', { kind: 'single', scope: 'root' }],
+  ['settings.models.footer', { kind: 'list', scope: 'root' }],
+  ['settings.models.provider-card', { kind: 'keyed', scope: 'root' }],
+  ['settings.models.sign-in', { kind: 'single', scope: 'root' }],
+  ['settings.notice', { kind: 'single', scope: 'root' }],
+  ['settings.onboarding', { kind: 'list', scope: 'root' }],
+  ['settings.remoteConnection.content', { kind: 'single', scope: 'root' }],
+  ['settings.remoteConnection.extensions', { kind: 'list', scope: 'root' }],
+  ['settings.section', { kind: 'list', scope: 'root' }],
+  ['settings.section.icon', { kind: 'list', scope: 'root' }],
+  ['settings.trigger', { kind: 'single', scope: 'root' }],
+  ['shell.bottom', { kind: 'single', scope: 'root' }],
+  ['shell.leading', { kind: 'single', scope: 'root' }],
+  ['shell.overlay', { kind: 'list', scope: 'root' }],
+  ['shell.quota-notice', { kind: 'chain', scope: 'root' }],
+  ['sidebar', { kind: 'single', scope: 'root' }],
+  ['sidebar.brand.mark', { kind: 'single', scope: 'root' }],
+  ['sidebar.brand.name', { kind: 'single', scope: 'root' }],
+  ['sidebar.chat.conversation', { kind: 'single', scope: 'session' }],
+  ['sidebar.footer.action', { kind: 'list', scope: 'root' }],
+  ['sidebar.panellist', { kind: 'list', scope: 'root' }],
+  ['sidebar.panellist.actions', { kind: 'list', scope: 'root' }],
+  ['sidebar.panellist.trailing', { kind: 'list', scope: 'root' }],
+  ['sidebar.right.pane.tab', { kind: 'keyed', scope: 'session' }],
+  ['sidebar.right.pane.tab.title', { kind: 'keyed', scope: 'session' }],
+  ['sidebar.right.tab.document', { kind: 'keyed', scope: 'session' }],
+  ['sidebar.right.tab.document.action', { kind: 'keyed', scope: 'session' }],
+  ['sidebar.right.tab.document.actions', { kind: 'list', scope: 'session' }],
+  ['sidebar.right.tab.document.office.native', { kind: 'single', scope: 'session' }],
+  ['sidebar.right.tab.document.office.native.action', { kind: 'single', scope: 'session' }],
+  ['sidebar.right.tab.document.office.pdf', { kind: 'keyed', scope: 'session' }],
+  ['sidebar.right.tab.document.office.spreadsheet', { kind: 'keyed', scope: 'session' }],
+  ['sidebar.right.tab.document.unpreviewable', { kind: 'list', scope: 'session' }],
+  ['sidebar.right.tab.files.actions', { kind: 'list', scope: 'session' }],
+  ['sidebar.right.tab.guide', { kind: 'chain', scope: 'session' }],
+  ['sidebar.right.tab.guide.actions', { kind: 'list', scope: 'root' }],
+  ['sidebar.right.tab.guide.entry', { kind: 'keyed', scope: 'session' }],
+  ['sidebar.right.tab.menu.item', { kind: 'list', scope: 'session' }],
+  ['sidebar.session.action', { kind: 'hoc', scope: 'root' }],
+  ['sidebar.session.row.hover', { kind: 'list', scope: 'root' }],
+  ['sidebar.session.row.leading', { kind: 'list', scope: 'root' }],
+  ['sidebar.session.row.trailing', { kind: 'list', scope: 'root' }],
+  ['sidebar.settings', { kind: 'single', scope: 'root' }],
+  ['sidebar.toggle.badge', { kind: 'single', scope: 'root' }],
+  ['sidebar.workspaces', { kind: 'single', scope: 'root' }],
+  ['sidebar.workspaces.directoryFlow', { kind: 'single', scope: 'root' }],
+  ['sidebar.workspaces.session.menu.item', { kind: 'list', scope: 'root' }],
+  ['sidebar.workspaces.session.row.action', { kind: 'list', scope: 'root' }],
+  ['sidechat.conversation', { kind: 'single', scope: 'session' }],
+  ['tool.call.images', { kind: 'single', scope: 'session' }],
+  ['tool.call.toolview', { kind: 'keyed', scope: 'session' }],
+  ['tool.view.cordis', { kind: 'keyed', scope: 'session' }],
+  ['workspace.picker.directoryFlow', { kind: 'single', scope: 'root' }],
+  ['workspace.toast', { kind: 'keyed', scope: 'root' }],
+]);
+
+/**
+ * 推断槽位 kind（官方 SlotKind：select→chain；官方 catalog 优先；宿主 keyed 词汇兜底）
+ *
+ * 官方 catalog 是声明权威：`conversation.input.model.label` 官方为 single/session（行内
+ * 非交互徽标），宿主 `chat.model.option.label` 出口按 keyed 消费（PluginSlotOutlet
+ * listKeyed shadowing）——注册条目保留 keyed kind 与 cellKey 透传面以维持宿主出口语义。
  *
  * @param slotName 官方槽位名
  * @param mapped 宿主槽位名
@@ -1857,13 +2552,12 @@ function inferSlotKind(
   if (hasSelect) {
     return 'chain';
   }
-  // info 官方 hoc 词汇（shell overlay 的层叠面在宿主收编为 single；hoc 契约面保留识别）
+  // info 官方 catalog 权威：显式 key 的注册按格键走 keyed（官方 single 槽无 key 形态）
   if (typeof descriptor.key === 'string' && descriptor.key) {
-    if (slotName === 'conversation.input.model.label' || KEYED_HOST_SLOTS.has(mapped)) {
-      return 'keyed';
-    }
+    return 'keyed';
   }
-  if (slotName === 'conversation.input.model.label' || KEYED_HOST_SLOTS.has(mapped)) {
+  // info 宿主 keyed 词汇（出口 listKeyed 按 cellKey shadowing 的表面）
+  if (KEYED_HOST_SLOTS.has(mapped) || slotName === 'conversation.input.model.label') {
     return 'keyed';
   }
   return 'list';
@@ -1904,7 +2598,9 @@ function isStoreDeclaration(candidate: unknown): candidate is NonNullable<Plugin
 /**
  * 解析 inject hooks 名表（官方 InjectFace：inject(sessionId) → { hooks: {name: factory} }）
  *
- * 注册期试解一次拿名字表；工厂签名 `(sessionId) => value` 逐名登记。
+ * 仅识别 `face.hooks` / `face.keyedHooks` 显式键：普通 props face（键值即组件 props，
+ * 如 at-file `inject: () => ({onOpen, hooks:{scope}})` 中的非 hooks 键）不得整体误判为
+ * hooks 表，否则普通函数值会被错登记为 hook 工厂。
  * 试解失败（插件 inject 需要真实会话）时返回 undefined，Outlet 按 inject 工厂整体注入降级。
  *
  * @param inject 描述 inject 字段
@@ -1919,20 +2615,22 @@ function resolveInjectHookNames(
   let hooksRecord: unknown;
   try {
     const face = (inject as (arg?: unknown) => unknown)(undefined);
-    if (face && typeof face === 'object' && 'hooks' in (face as Record<string, unknown>)) {
-      hooksRecord = (face as Record<string, unknown>).hooks;
-    } else {
-      hooksRecord = face;
+    if (!face || typeof face !== 'object') {
+      return undefined;
+    }
+    // info 官方契约：仅 face.hooks / face.keyedHooks 是 hook 名表；其余键为普通 props
+    hooksRecord = (face as Record<string, unknown>).hooks;
+    if (!hooksRecord || typeof hooksRecord !== 'object') {
+      return undefined;
     }
   } catch {
     return undefined;
   }
-  if (!hooksRecord || typeof hooksRecord !== 'object') {
-    return undefined;
-  }
   const face: Record<string, ((sessionId?: string) => unknown) | undefined> = {};
   for (const [name, factory] of Object.entries(hooksRecord as Record<string, unknown>)) {
-    if (typeof name === 'string' && name && typeof factory === 'function') {
+    if (typeof name === 'string' && name && (typeof factory === 'function' || (factory && typeof factory === 'object'))) {
+      // info 官方 hooks 表值可为 hook 工厂（slot 级 inject）或可观察快照源（face 级
+      //      bindings：{getSnapshot, subscribe}），统一按名登记，绑定层自行按形态解析
       face[name] = factory as (sessionId?: string) => unknown;
     }
   }
@@ -1942,7 +2640,11 @@ function resolveInjectHookNames(
 /**
  * 解析 children 子槽位声明表（官方 PropsRenderSlots：children 声明即授权）
  *
- * @param children 描述 children 字段（键 → { name: 官方子槽名 }）
+ * 口径：声明值显式 `name` 优先；无 name 时键名本身即官方子槽名（mnemon children
+ * `{[officialSlotName]: {kind, scope}}` 形态）；键可为 symbol（Reflect.ownKeys）；
+ * 子槽名优先按宿主映射表转换，映射不到时原样保留（官方同名子槽由宿主同名表面承接）。
+ *
+ * @param children 描述 children 字段（键 → { name?, kind?, scope? }）
  * @returns 键 → 宿主子槽名映射；无可授权子槽时 undefined
  */
 function resolveChildrenSlotNames(
@@ -1952,21 +2654,26 @@ function resolveChildrenSlotNames(
     return undefined;
   }
   const mapping = new Map<string, string>();
-  for (const [key, declaration] of Object.entries(children as Record<string, unknown>)) {
-    if (typeof key !== 'string' || !key) {
+  for (const key of Reflect.ownKeys(children as Record<PropertyKey, unknown>)) {
+    // info 官方 renderSlot 以字符串键寻址；symbol 键取 String(key) 作为渲染键
+    if (typeof key !== 'string' && typeof key !== 'symbol') {
       continue;
     }
+    const renderKey = typeof key === 'symbol' ? String(key) : key;
+    if (!renderKey) {
+      continue;
+    }
+    const declaration = (children as Record<PropertyKey, unknown>)[key];
     const name =
       declaration && typeof declaration === 'object' && typeof (declaration as Record<string, unknown>).name === 'string'
         ? ((declaration as Record<string, unknown>).name as string)
-        : '';
+        : renderKey;
     if (!name) {
       continue;
     }
-    const mapped = mapPluginSlotId(name);
-    if (mapped) {
-      mapping.set(key, mapped);
-    }
+    // info 官方子槽名映射宿主表面；映射不到时原样保留（键名即官方槽名的声明形态）
+    const mapped = mapPluginSlotId(name) ?? name;
+    mapping.set(renderKey, mapped);
   }
   return mapping.size > 0 ? mapping : undefined;
 }
@@ -2103,24 +2810,254 @@ function createHostRemoteNamespaceStub(namespace: string): Record<string, unknow
   });
 }
 
+/** 宿主输入框面（官方 input 消费子集：draft 快照 + draftRev 修订；宿主输入片段 store 桥接） */
+const dshInputFace = createSnapshotStore<{
+  /** 输入草稿文本（text segment 按序拼接；无文本为空串） */
+  draft: string;
+  /** 草稿修订号（每次写入递增；at-file 等以 draftRev 变化驱动重读） */
+  draftRev: number;
+  /** 输入阶段（idle/drafting 等宿主阶段透传；宿主当前恒 idle） */
+  phase: string;
+}>({ draft: '', draftRev: 0, phase: 'idle' });
+
+/** 输入草稿修订号（模块级递增；避免函数组件外可变状态外泄） */
+let dshInputDraftRev = 0;
+
+/**
+ * 从宿主输入片段合成草稿文本（text segment 拼接；其余 segment 以占位 token 表示）
+ *
+ * @returns 当前草稿文本
+ */
+function readDshInputDraft(): string {
+  try {
+    const segments = composerSegmentsActions.getMain();
+    return segments
+      .map((segment) => (segment.kind === 'text' ? segment.text : `@${String((segment as { id?: string }).id ?? '')}`))
+      .join('');
+  } catch {
+    return '';
+  }
+}
+
+/** 宿主输入动作面（官方 inputActions 消费子集：setDraft 追加/替换文本草稿） */
+const dshInputActionsFace = {
+  /**
+   * 写入输入草稿（官方 setDraft 语义：追加文本 segment 并推进 draft 修订号）
+   *
+   * @param text 草稿文本
+   */
+  setDraft: (text: string): void => {
+    if (typeof text !== 'string' || !text) {
+      return;
+    }
+    const segments = composerSegmentsActions.getMain();
+    // info 末尾 text segment 就地追加；否则新建 text segment（官方追加语义）
+    const last = segments[segments.length - 1];
+    if (last && last.kind === 'text') {
+      composerSegmentsActions.setMain([
+        ...segments.slice(0, -1),
+        { ...last, text: `${last.text}${text}` },
+      ]);
+    } else {
+      composerSegmentsActions.setMain([
+        ...segments,
+        { id: `dsh-draft-${Date.now()}`, kind: 'text', text },
+      ]);
+    }
+    dshInputDraftRev += 1;
+    dshInputFace.set({ draft: readDshInputDraft(), draftRev: dshInputDraftRev, phase: 'idle' });
+  },
+};
+
+/** 宿主输入选择器 hook（官方 useInput 消费子集：selector/equality 兼容） */
+const dshUseInput = observableHook(dshInputFace as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void });
+
 /** 宿主侧会话侧栏挂载快照（挂载会话 id；未挂载为 undefined） */
 const sidebarMountedStore = createSnapshotStore<string | undefined>(undefined);
 
 /** 宿主侧连接代际服务（官方 connection 语义消费子集：generation 快照） */
 const connectionService = {
+  /** 环回判定（官方 Host Connection：本机 nodeServer 直连） */
+  isLoopback: true,
   interactions: 'answer' as const,
   generation: createSnapshotStore<boolean>(true),
+  /**
+   * Host Connection RPC 客户端（官方 connection.rpc.call 消费子集）
+   *
+   * 宿主为单机环回：channel handler 未注册时按不可用拒绝；mnemon/vision 的
+   * `/dsh-*` channel 由宿主服务桥接注册（dshHostConnectionRegistry）。
+   *
+   * @param channel channel 名（`/dsh-mnemon-read` 等）
+   * @param endpoint endpoint 段（`Mnemon/read` 等）
+   * @param payload 调用载荷
+   * @param signal 可选取消信号
+   * @returns handler 内层结果（官方 envelope 已解包）
+   */
+  rpc: {
+    /**
+     * Host Connection RPC 调用（官方 connection.rpc.call 消费子集）
+     *
+     * 渲染层已登记的 channel 直调（环回语义）；未登记时回落主进程桥
+     * （mnemon/vision 等插件在 cordis 运行时注册的 channel 经 nodeServer 中转）。
+     *
+     * @param channel channel 名（`/dsh-mnemon-read` 等）
+     * @param endpoint endpoint 段（`status` 等）
+     * @param payload 调用载荷
+     * @param signal 可选取消信号
+     * @returns handler 内层结果（官方 envelope 已解包）
+     */
+    call: async (channel: string, endpoint: string, payload?: unknown, signal?: AbortSignal): Promise<unknown> => {
+      try {
+        return await callDshHostConnectionRpc(channel, endpoint, payload, signal);
+      } catch (error) {
+        // info 非本层拒绝（channel 处理器异常等）原样上抛；仅「不可用」回落主进程桥
+        if (!(error instanceof DshRemoteError)) {
+          throw error;
+        }
+        const shell = (typeof window !== 'undefined' ? window.yunaShell : undefined) as
+          | { invoke?: (channel: string, payload?: unknown) => Promise<unknown> }
+          | undefined;
+        if (!shell?.invoke) {
+          throw error;
+        }
+        const reply = (await shell.invoke('cordis:connectionCall', { channel, endpoint, payload })) as
+          | { ok: true; value: unknown }
+          | { ok: false; error: { code: string; message: string } }
+          | undefined;
+        if (reply?.ok === true) {
+          return reply.value;
+        }
+        throw new DshRemoteError(reply?.error?.code ?? 'gateway/not-found', reply?.error?.message ?? 'connection rpc failed');
+      }
+    },
+  },
+  /** 官方 connection.api.host 消费子集（openPath 桥接 workspace:openPath） */
+  api: {
+    host: {
+      /**
+       * 系统默认程序打开本地路径（官方 api.host.openPath 语义）
+       *
+       * @param args 含 path 的参数表
+       * @returns {result:{ok}} 应答（失败 ok:false，不抛错）
+       */
+      openPath: async (args: { path: string }): Promise<{ result: { ok: boolean } }> => {
+        try {
+          const shell = (typeof window !== 'undefined' ? window.yunaShell : undefined) as
+            | { invoke?: (channel: string, payload?: unknown) => Promise<unknown> }
+            | undefined;
+          if (!shell?.invoke) {
+            return { result: { ok: false } };
+          }
+          const reply = (await shell.invoke('workspace:openPath', { path: args?.path ?? '' })) as
+            | { ok?: unknown }
+            | undefined;
+          return { result: { ok: reply?.ok === true } };
+        } catch {
+          return { result: { ok: false } };
+        }
+      },
+    },
+  },
 };
 
-/** 宿主侧快捷键服务（app-cast 按 runtime === 'desktop' 判定桌面能力） */
-const shortcutsService = { runtime: 'desktop' as const };
-
-/** 宿主侧插件导航服务（打开我插件的 CUA 设置页） */
+/** 宿主侧插件导航服务（打开我插件的 CUA 设置页；含 bundle/list 导航面） */
 const pluginNavigationService = {
   openItem: (itemId: string): void => {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(PLUGIN_SETTINGS_OPEN_EVENT, { detail: { sectionId: itemId } }));
     }
+  },
+  // info openBundle：打开插件管理页并直达 bundle 详情（dshmarket 安装卡「管理」入口）；
+  //      宿主设置页以 PLUGIN_SETTINGS_OPEN_EVENT 语义复用（bundleId 经 detail 透传）
+  openBundle: (bundleId?: string): void => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(PLUGIN_SETTINGS_OPEN_EVENT, {
+          detail: { sectionId: typeof bundleId === 'string' && bundleId ? bundleId : '' },
+        }),
+      );
+    }
+  },
+  // info openList：打开插件管理列表页（dshmarket 「查看全部插件」入口）
+  openList: (): void => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(PLUGIN_SETTINGS_OPEN_EVENT, { detail: { sectionId: '' } }));
+    }
+  },
+};
+
+/** 宿主会话清单服务（官方 sessions 消费子集；空快照降级面，会话桥接线后由真实数据驱动） */
+const dshSessionsService = createSnapshotStore<DshSessionsSnapshot>({
+  current: undefined,
+  byId: {},
+  items: [],
+});
+
+/** 宿主工作区清单服务（官方 workspaces 消费子集；空快照降级面） */
+const dshWorkspacesService = createSnapshotStore<DshWorkspacesSnapshot>({
+  current: undefined,
+  recentWorkspaceId: undefined,
+  byId: {},
+  items: [],
+});
+
+/** 宿主当前会话服务（官方 uiSession/uiWorkspace/uiConversation 消费子集；current.adapter 形态保持官方 currentSession 面） */
+const dshUiSessionService = {
+  /** 当前会话快照（adapter.current 为官方 currentSession 消费形态） */
+  current: createSnapshotStore<{ sessionId?: string; adapter?: { current?: unknown } }>({ adapter: {} }),
+};
+
+/** 宿主 layout 服务（官方 ui-layout 消费子集：panelInfo 快照 + selectPanel 动作） */
+const dshLayoutService = {
+  /** 面板状态快照（activePanelId 为 mnemon/dshmarket 消费键） */
+  panelInfo: createSnapshotStore<{ activePanelId: string | null }>({ activePanelId: null }),
+  /**
+   * 选择激活面板（null 关闭整页面板）
+   *
+   * @param panelId 面板 key（如 'mnemon'）；null 关闭
+   */
+  selectPanel: (panelId: string | null): void => {
+    dshLayoutService.panelInfo.set({ activePanelId: panelId });
+    // info 桥接宿主右侧栏：main 面板 key 即插件 tab 的 pluginId（pluginNavigation.openBundle 同语义）
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(PLUGIN_SETTINGS_OPEN_EVENT, { detail: { sectionId: panelId ?? '' } }),
+      );
+    }
+  },
+};
+
+/** 宿主模块图只读服务（官方 modules 消费子集） */
+const dshModulesService = {
+  /** 列出已装载模块 id（模块图桥的只读透传） */
+  list: (): string[] => listDshPluginModuleIds(),
+  /** 按模块 id 读取已装载模块导出 */
+  get: (id: string): unknown => getDshPluginModule(id),
+};
+
+/** 空作用域 seat（mnemon settingsScope/skillsScope 降级面；scopeOf 恒返回无作用域） */
+const dshEmptyScopeService = {
+  /** 当前作用域快照（无作用域语义） */
+  getSnapshot: (): { value: undefined } => ({ value: undefined }),
+  /** 订阅（空快照无变更，恒空退订） */
+  subscribe: (): (() => void) => () => undefined,
+};
+
+/** 宿主 bundle 变更观察服务（官方 pluginChanges 消费子集；dshmarket 消费降级面） */
+const dshPluginChangesService = {
+  /** bundle 变更观察（官方 bundle 语义：注册监听返回退订；宿主暂无变更源恒空退订） */
+  bundle: (listener?: unknown): (() => void) => {
+    void listener;
+    return () => undefined;
+  },
+};
+
+/** 宿主动作卡片登记服务（官方 actionCards 消费子集；dshmarket 安装卡消费降级面） */
+const dshActionCardsService = {
+  /** 登记动作卡片（官方 register 语义：返回退订；宿主暂无消费面仅保留登记） */
+  register: (card?: unknown): (() => void) => {
+    void card;
+    return () => undefined;
   },
 };
 

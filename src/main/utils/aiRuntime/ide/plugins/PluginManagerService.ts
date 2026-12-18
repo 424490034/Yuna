@@ -754,6 +754,28 @@ export async function scanInstalledPluginsWithConflicts(
   return scanPluginsRootsWithConflicts(yunaWinId);
 }
 
+/**
+ * 刷新插件发现（强制重扫磁盘清单，不触发热重载）
+ *
+ * 失效扫描缓存 + 提升发现版本 + 重扫插件根登记；仅刷新清单数据，
+ * 已激活插件不重载（面板头部「刷新」与 AI plugin_manager refresh action 共用入口）。
+ *
+ * @param yunaWinId 调用窗口 id
+ * @returns 重扫后的已安装插件数
+ */
+export async function refreshPluginDiscovery(yunaWinId?: string): Promise<{ installed: number }> {
+  // info 强制重扫：失效缓存后提升发现版本，确保后续扫描/聚合读到新清单
+  invalidatePluginScanCache();
+  bumpPluginDiscoveryVersion();
+  refreshPluginFsWatcherRoots();
+  const installed = await scanInstalledPlugins(yunaWinId);
+  // info 清单变更广播面板刷新（多窗口同步）：与安装完成同通道，不触发插件重载
+  void import('../../../routerWin/ide/yunaAppWindow')
+    .then((mod) => mod.broadcastToYunaWindows('yuna-shell:pluginsChanged'))
+    .catch(() => undefined);
+  return { installed: installed.length };
+}
+
 /** 市场记录 → 面板市场视图（含 installs 关联；清单读失败记为错误视图） */
 async function marketplaceEntryToView(entry: KnownMarketplaceEntry, installed: InstalledPluginRecord[]): Promise<MarketplaceViewWithPlugins> {
   const isLocal = entry.source.kind === 'directory' || entry.source.kind === 'file';

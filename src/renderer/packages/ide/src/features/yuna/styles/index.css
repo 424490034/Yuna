@@ -24439,6 +24439,11 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-3);
 }
 
+/* info 插件配置弹窗数字输入（antd InputNumber）：与文本/数字原生输入同宽占满行 */
+.ref-settings-plugins-config-field .ref-settings-plugins-config-input {
+  width: 100%;
+}
+
 .ref-settings-plugins-config-field input[type='text'],
 .ref-settings-plugins-config-field input[type='number'],
 .ref-settings-plugins-config-field textarea {
@@ -48787,10 +48792,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 /* info DSH 生态插件主题令牌别名层：dsh 插件按 --dsw-alias-x / --dsw-radius-x 等令牌取色，
    本层把别名映射到 --void-x 令牌，插件 UI 无需改造即可随明暗主题自适应。
-   作用域：.ref-plugin-slot-scope（Outlet 贡献子树）与 .yuna-scope（宿主共享弹层容器，
-   插件经 portal 挂回该容器时同样命中）。仅追加映射规则，不新增字面色。 */
+   作用域：.ref-plugin-slot-scope（Outlet 贡献子树）、.yuna-scope（宿主共享弹层容器，
+   插件经 portal 挂回该容器时同样命中）与 div[data-dsh-market-portal]（dsh 市场自有
+   浮层 portal 宿主，挂 document.body，不在上述容器内）。仅追加映射规则，不新增字面色。 */
 .ref-plugin-slot-scope,
-.yuna-scope {
+.yuna-scope,
+div[data-dsh-market-portal] {
   --dsw-alias-bg-base: var(--void-bg-0);
   --dsw-alias-bg-l1: var(--void-bg-1);
   --dsw-alias-bg-layer-1: var(--void-bg-1);
@@ -48888,6 +48895,15 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   --dsm-workbuddy-busy-congested: var(--void-status-danger);
   --dsm-workbuddy-busy-unavailable: var(--void-fg-3);
   --dsm-series-sticky-top: var(--void-bg-1);
+}
+
+/* info dsh 市场浮层定位归一：插件浮层 portal 宿主（div[data-dsh-market-portal]）挂在
+   document.body，body 的 UI 缩放（zoom: var(--void-ui-zoom)）会缩放其内 position:fixed
+   的坐标空间，而插件按 getBoundingClientRect 的视觉坐标定位，缩放 ≠ 1 时浮层整体错位；
+   宿主按缩放倍率反向归一（子树有效缩放 = 1，浮层贴回锚点，尺寸与官方 zoom=1 一致）。
+   calc 除法依赖 Chromium 120+ 的 zoom 计算支持，变量缺省回退 1（无缩放场景恒等）。 */
+div[data-dsh-market-portal] {
+  zoom: calc(1 / var(--void-ui-zoom, 1));
 }
 
 /* info 会话头部右侧扩展容器：把插件出口推到上下文条行尾，不挤压左侧胶囊 */

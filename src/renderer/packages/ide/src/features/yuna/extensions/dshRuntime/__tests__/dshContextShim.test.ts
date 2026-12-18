@@ -5,7 +5,7 @@
  * dshContextShim 用例：槽位映射注册/回收、语言包绑定、effect 生命周期、命令执行事件桥。
  */
 import { createDshPluginContext } from '../dshContextShim';
-import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../pluginSlotsCore';
+import { pluginSlotRegistry, resolvePluginSlotTitle, PLUGIN_SETTINGS_OPEN_EVENT } from '../../pluginSlotsCore';
 import { setDshHostLocale } from '../dshLocaleBridge';
 import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
 import { resetDshShortcutsServiceForTest } from '../dshShortcutsService';
@@ -17,6 +17,8 @@ import {
 afterEach(() => {
   pluginSlotRegistry.dispose('user:p1');
   pluginSlotRegistry.dispose('user:p2');
+  // info spec 声明是宿主级常驻状态：测试间全量复位，避免声明跨用例泄漏（官方声明即常驻）
+  pluginSlotRegistry.resetRegistryForTest();
   // info 语言桥与快捷键服务是模块级状态：每例复位，避免用例间串味
   setDshHostLocale('zh-CN');
   resetDshShortcutsServiceForTest();
@@ -89,7 +91,7 @@ describe('ctx.slots 桥', () => {
     const instance = seat!.create();
     instance.actions.openSection('dsh-connect-trae');
     expect(instance.getSnapshot()).toEqual({ open: true, activeId: 'dsh-connect-trae' });
-    // info 其他槽位无宿主自有登记：官方 entries 未声明语义为 []
+    // info panellist 现为真实注册槽（官方 list/root 语义）；未注册时官方 entries 为空数组语义
     expect(slots.entries?.('sidebar.panellist')).toEqual([]);
     resetDshSettingsShellForTest();
   });
@@ -149,10 +151,11 @@ describe('ctx.slots 桥', () => {
     warnSpy.mockRestore();
   });
 
-  it('inject 支持 generator 回调（yield 逐条注册驱动到完成）', () => {
+  it('inject 支持 generator 回调（yield 逐条注册驱动到完成）并返回幂等释放器', () => {
     const bundle = createDshPluginContext('user:p1');
     const registered: string[] = [];
-    (bundle.ctx.slots as { inject: (name: string, cb: unknown) => void }).inject(
+    const slots = bundle.ctx.slots as { inject: (name: string, cb: unknown) => () => void };
+    const dispose = slots.inject(
       'sidebar.right.pane.tab',
       function* (): Generator<void> {
         registered.push('a');
@@ -161,6 +164,10 @@ describe('ctx.slots 桥', () => {
       },
     );
     expect(registered).toEqual(['a', 'b']);
+    // info inject 返回可调用释放器（官方语义：可随 ctx.effect 登记）
+    expect(typeof dispose).toBe('function');
+    dispose();
+    dispose();
   });
 
   it('sidebarRightTabs 登记标题接入右侧栏槽位 meta', () => {
@@ -196,20 +203,23 @@ describe('ctx.slots 桥', () => {
     expect(viaGet).toBe(bundle.ctx.locale);
   });
 
-  it('remoteAccess.whenAccess 立即执行回调（宿主恒服务所有命名空间）', () => {
+  it('remoteAccess.whenAccess 立即执行回调并返回幂等释放器（宿主恒服务所有命名空间）', () => {
     const bundle = createDshPluginContext('user:p1');
     const remoteAccess = bundle.ctx.remoteAccess as {
-      whenAccess: (name: string, cb: () => unknown) => void;
+      whenAccess: (name: string, cb: () => unknown) => () => void;
     };
     const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
     let called = false;
-    remoteAccess.whenAccess('settings/describe', () => {
+    const disposeAccess = remoteAccess.whenAccess('settings/describe', () => {
       called = true;
       // info 回调内注册槽位应即时生效（与 slots.inject 同口径）
       slots.register({ name: 'sidebar.right.pane.tab', key: 'wb-settings' }, () => null);
     });
     expect(called).toBe(true);
-    expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(1);
+    expect(typeof disposeAccess).toBe('function');
+    // info 释放器回收回调内登记的槽位资源
+    disposeAccess();
+    expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(0);
     // info generator 回调逐条驱动到完成
     let steps = 0;
     remoteAccess.whenAccess('settings/describe', function* () {
@@ -220,7 +230,7 @@ describe('ctx.slots 桥', () => {
     expect(steps).toBe(2);
   });
 
-  it('main/panellist 收编：panellist 不作面板注册，后到时补挂 rail 入口 meta', () => {
+  it('main/panellist 收编：panellist 真实注册 + rail 装饰，后到时补挂 rail 入口 meta', () => {
     const bundle = createDshPluginContext('user:p1');
     const slots = bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void };
     // info settings.section 先注册（main 标题回落来源）
@@ -232,7 +242,7 @@ describe('ctx.slots 桥', () => {
     expect(resolvePluginSlotTitle(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta)).toBe(
       'WorkBuddy 设置',
     );
-    // info panellist 后到：不作面板注册，补挂标题（label 为函数口径，与 dsh 生态一致）与图标
+    // info panellist 后到：真实注册进 sidebar.panellist 槽 + 补挂标题（label 为函数口径）与图标
     const disposePanellist = slots.register(
       { name: 'sidebar.panellist', id: 'dsh-connect-workbuddy', label: () => 'WorkBuddy' },
       () => null,
@@ -244,13 +254,18 @@ describe('ctx.slots 桥', () => {
       | { type: unknown }
       | undefined;
     expect(icon?.type).toBeDefined();
-    // info panellist 自身不计入面板注册
+    // info panellist 真实条目进官方槽位（不在 sidebar.right.tab 面板体系内）
     expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(1);
-    // info 面板行关闭（撤销 panellist）：标题与图标立即回落，无需重新激活插件
+    const panellistEntries = pluginSlotRegistry.entries('sidebar.panellist');
+    expect(panellistEntries).toHaveLength(1);
+    expect(panellistEntries[0]?.pluginId).toBe('user:p1');
+    expect(panellistEntries[0]?.options?.id).toBe('dsh-connect-workbuddy');
+    // info 面板行关闭（撤销 panellist）：装饰与真实条目一并回收，标题与图标立即回落
     disposePanellist();
     const reverted = pluginSlotRegistry.list('sidebar.right.tab')[0];
     expect(resolvePluginSlotTitle(reverted?.meta)).toBe('WorkBuddy 设置');
     expect(reverted?.meta?.iconRenderer?.({ size: 18, active: false })).toBeNull();
+    expect(pluginSlotRegistry.entries('sidebar.panellist')).toHaveLength(0);
   });
 
   it('main 面板未注册 panellist 时回落同插件 settings.section.icon 作为 rail 图标', () => {
@@ -434,11 +449,14 @@ describe('ctx.effect / provide / get 桥', () => {
     expect(cleaned).toBe(1);
   });
 
-  it('get 命中 commandUi、其余软依赖返回 undefined；provide 仅登记', () => {
+  it('get 命中 commandUi 与宿主服务；未登记软依赖返回 undefined；provide 仅登记', () => {
     const bundle = createDshPluginContext('user:p1');
     const get = bundle.ctx.get as (name: string) => unknown;
     expect(get('commandUi')).toBeTruthy();
-    expect(get('sessions')).toBeUndefined();
+    // info sessions 已由降级服务承接（官方 sessions 消费面：稳定空快照）
+    expect(get('sessions')).toBeDefined();
+    // info 未登记软依赖仍返回 undefined
+    expect(get('no-such-service')).toBeUndefined();
     // info 插件自提供服务回查（cordis 语义：provide 后 get 可取回）
     (bundle.ctx.provide as (name: string, value: unknown) => void)('petApi', { v: 1 });
     expect(get('petApi')).toEqual({ v: 1 });
@@ -487,7 +505,7 @@ describe('第四轮 P0：官方槽位契约桥', () => {
     expect(wsEntry?.scope).toBe('session');
   });
 
-  it('keyed kind：model.label 词汇推断 keyed 且 key 进 cellKey', () => {
+  it('keyed kind：显式 key 注册走 keyed（cellKey 进格键，宿主出口 shadowing 消费）', () => {
     const bundle = createDshPluginContext('user:p1');
     (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
       { name: 'conversation.input.model.label', key: 'plm-trae:m1' },
@@ -555,12 +573,18 @@ describe('第四轮 P0：官方槽位契约桥', () => {
     expect(pluginSlotRegistry.listFactory('settings.section.view')).toHaveLength(0);
   });
 
-  it('spec(key)：keyed 词汇按 keyed 报告，其余 list', () => {
+  it('spec(key)：官方 catalog 权威报告（含 scope），未声明回落 list/root', () => {
     const bundle = createDshPluginContext('user:p1');
-    const slots = bundle.ctx.slots as { spec: (key?: string) => { kind: string } };
-    expect(slots.spec('conversation.input.model.label')).toEqual({ kind: 'keyed' });
-    expect(slots.spec('conversation.composer.dock')).toEqual({ kind: 'list' });
-    expect(slots.spec()).toEqual({ kind: 'list' });
+    const slots = bundle.ctx.slots as { spec: (key?: string) => { kind: string; scope?: string } };
+    // info 官方 catalog：model.label 为 single/session（行内非交互徽标）
+    expect(slots.spec('conversation.input.model.label')).toEqual({ kind: 'single', scope: 'session' });
+    expect(slots.spec('conversation.composer.dock')).toEqual({ kind: 'list', scope: 'session' });
+    expect(slots.spec('main')).toEqual({ kind: 'keyed', scope: 'root' });
+    expect(slots.spec('shell.quota-notice')).toEqual({ kind: 'chain', scope: 'root' });
+    // info 宿主自有表面按注册期首次声明或缺省 list/root 报告
+    expect(slots.spec('chat.model.option.label')).toEqual({ kind: 'list', scope: 'root' });
+    expect(slots.spec('not-in-catalog')).toEqual({ kind: 'list', scope: 'root' });
+    expect(slots.spec()).toEqual({ kind: 'list', scope: 'root' });
   });
 
   it('官方新词汇同名直达：conversation.chat.flow 等第四轮收编词汇可注册', () => {
@@ -664,5 +688,217 @@ describe('ctx 宿主服务面（config / locale.subscribe / provide / reflect / 
     unsubscribe();
     ctx.emit('demo/event', { n: 3 });
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('第五轮 P0：官方 SlotCore 方法面与宿主服务面', () => {
+  it('entries/entriesOfSlot 复用注册表同对象引用且 entriesOfSlot 依赖槽位声明', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const slots = bundle.ctx.slots as {
+      register: (d: unknown, c: unknown) => () => void;
+      entries: (k: string) => readonly unknown[];
+      entriesOfSlot: (k: string) => readonly unknown[];
+      subscribe: (listener: () => void) => () => void;
+      getVersion: (k?: string) => number;
+    };
+    // info 未声明官方槽：entriesOfSlot 返回空（官方 NO_ENTRIES 语义）
+    expect(slots.entriesOfSlot('plugins.item')).toEqual([]);
+    slots.register({ name: 'plugins.item', id: 'row-1' }, () => null);
+    const raw = slots.entries('plugins.item');
+    const effective = slots.entriesOfSlot('plugins.item');
+    // info 官方身份语义：entries/entriesOfSlot 与注册表同一对象引用（dshmarket reconcile 依赖）
+    expect(raw).toBe(pluginSlotRegistry.entries('plugins.item'));
+    expect(effective).toBe(pluginSlotRegistry.entriesOfSlot('plugins.item'));
+    expect(effective).toHaveLength(1);
+    expect((effective[0] as { options?: { id?: string } }).options?.id).toBe('row-1');
+    // info subscribe/getVersion 透传注册表
+    let notified = 0;
+    const off = slots.subscribe(() => {
+      notified += 1;
+    });
+    const before = slots.getVersion('plugins.item');
+    const disposeRow = slots.register({ name: 'plugins.item', id: 'row-2' }, () => null);
+    disposeRow();
+    expect(notified).toBeGreaterThan(0);
+    expect(slots.getVersion('plugins.item')).toBeGreaterThanOrEqual(before);
+    off();
+  });
+
+  it('locale.register 三参重载：BCP 47 校验、重复 locale 抛错、disposer 移除自身贡献', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const locale = bundle.ctx.locale as {
+      register: (ns: string, a?: unknown, b?: unknown) => (() => void) | void;
+      bind: (ns: string) => (key: string) => string;
+    };
+    // info 非法 BCP 47 抛错
+    expect(() => locale.register('demo', 'not a locale', { title: 'x' })).toThrow();
+    const first = locale.register('demo', 'zh-CN', { title: '中文标题' }) as () => void;
+    // info 同 ns 重复 locale 抛错（官方语义）
+    expect(() => locale.register('demo', 'zh-CN', { title: 'y' })).toThrow();
+    locale.register('demo', 'en', { title: 'English title' });
+    expect(locale.bind('demo')('title')).toBe('中文标题');
+    // info disposer 幂等移除自身贡献
+    first();
+    first();
+    expect(locale.bind('demo')('title')).toBe('English title');
+  });
+
+  it('locale.register 二参重载返回 disposer：注销后文案回落键名', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const locale = bundle.ctx.locale as {
+      register: (ns: string, dicts?: unknown) => (() => void) | void;
+      bind: (ns: string) => (key: string) => string;
+    };
+    const dispose = locale.register('ctxEffectNs', {
+      zh: { nav: '市场' },
+      en: { nav: 'Market' },
+    }) as () => void;
+    expect(locale.bind('ctxEffectNs')('nav')).toBe('市场');
+    dispose();
+    expect(locale.bind('ctxEffectNs')('nav')).toBe('nav');
+  });
+
+  it('普通 props face 的 inject 原样透传（不把函数值误登记为 hooks）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const onOpen = () => undefined;
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      {
+        name: 'conversation.input.dock',
+        inject: () => ({ onOpen, hooks: { scope: { getSnapshot: () => ({ value: true }), subscribe: () => () => undefined } } }),
+      },
+      () => null,
+    );
+    const entry = pluginSlotRegistry.list('chat.composer.above')[0];
+    // info hooks 表解析进 injectHooks；普通 props 键不进 hook 名表
+    expect(entry?.injectHooks?.scope).toBeDefined();
+    expect(entry?.injectHooks?.onOpen).toBeUndefined();
+    // info 渲染面：hooks 翻成 useScope，普通 props 原样透传
+    const renderer = entry?.renderer;
+    const element = renderer?.({
+      threadId: null,
+      workspaceRoot: null,
+      activeWorkflowId: null,
+      t: (key) => key,
+    }) as { props: Record<string, unknown> } | undefined;
+    expect(element?.props?.onOpen).toBe(onOpen);
+    expect(typeof element?.props?.useScope).toBe('function');
+  });
+
+  it('remote.$on 订阅宿主事件并返回退订（plugin-manager/changed 桥）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const remote = bundle.ctx.remote as {
+      $on: (event: string, handler: (payload?: unknown) => void) => () => void;
+    };
+    const listener = jest.fn();
+    const off = remote.$on('plugin-manager/changed', listener);
+    (bundle.ctx as unknown as { emit: (name: string, payload?: unknown) => void }).emit('plugin-manager/changed', { n: 1 });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener.mock.calls[0]?.[0]).toEqual({ n: 1 });
+    off();
+    off();
+    (bundle.ctx as unknown as { emit: (name: string, payload?: unknown) => void }).emit('plugin-manager/changed', { n: 2 });
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('layout 服务提供 panelInfo 快照与 selectPanel 动作（mnemon/dshmarket 消费面）', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const layout = (bundle.ctx.get as (name: string) => unknown)('layout') as {
+      panelInfo: { getSnapshot: () => { activePanelId: string | null }; subscribe: (l: () => void) => () => void };
+      selectPanel: (id: string | null) => void;
+    };
+    expect(layout.panelInfo.getSnapshot().activePanelId).toBeNull();
+    let seen: string | null | undefined;
+    const off = layout.panelInfo.subscribe(() => {
+      seen = layout.panelInfo.getSnapshot().activePanelId;
+    });
+    layout.selectPanel('mnemon');
+    expect(seen).toBe('mnemon');
+    layout.selectPanel(null);
+    expect(seen).toBeNull();
+    off();
+  });
+
+  it('pluginNavigation.openBundle/openList 派发导航事件', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const listener = (event: Event): void => {
+      seen.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener(PLUGIN_SETTINGS_OPEN_EVENT, listener);
+    const bundle = createDshPluginContext('user:p1');
+    const navigation = bundle.ctx.pluginNavigation as {
+      openBundle: (id?: string) => void;
+      openList: () => void;
+    };
+    navigation.openBundle('dsh-market');
+    navigation.openList();
+    window.removeEventListener(PLUGIN_SETTINGS_OPEN_EVENT, listener);
+    expect(seen).toEqual([{ sectionId: 'dsh-market' }, { sectionId: '' }]);
+  });
+
+  it('connection.isLoopback/rpc.call/api.host.openPath 提供官方消费面', async () => {
+    const bundle = createDshPluginContext('user:p1');
+    const connection = bundle.ctx.connection as {
+      isLoopback: boolean;
+      rpc: { call: (c: string, e: string, p?: unknown, s?: AbortSignal) => Promise<unknown> };
+      api: { host: { openPath: (args: { path: string }) => Promise<{ result: { ok: boolean } }> } };
+    };
+    expect(connection.isLoopback).toBe(true);
+    // info 未登记 channel 且无 shell 时按 RPC 错误拒绝（官方 not-found 语义）
+    await expect(connection.rpc.call('/dsh-missing', 'Read/all')).rejects.toThrow();
+    // info openPath 无 shell 时返回 ok:false（不抛错）
+    const reply = await connection.api.host.openPath({ path: '/tmp/x' });
+    expect(reply.result.ok).toBe(false);
+  });
+
+  it('rpc.call 未登记 channel 回落主进程桥并解包官方 envelope', async () => {
+    // info 临时挂 shell 桩：invoke 按 channel 应答主进程桥 envelope
+    const invoke = jest.fn(async (channel: string) => {
+      expect(channel).toBe('cordis:connectionCall');
+      return { ok: true, value: { status: 'ready' } };
+    });
+    (window as unknown as { yunaShell: { invoke: unknown } }).yunaShell = { invoke };
+    try {
+      const bundle = createDshPluginContext('user:p1');
+      const connection = bundle.ctx.connection as {
+        rpc: { call: (c: string, e: string, p?: unknown) => Promise<unknown> };
+      };
+      await expect(connection.rpc.call('/dsh-mnemon-read', 'status', { n: 1 })).resolves.toEqual({ status: 'ready' });
+      expect(invoke).toHaveBeenCalledWith('cordis:connectionCall', {
+        channel: '/dsh-mnemon-read',
+        endpoint: 'status',
+        payload: { n: 1 },
+      });
+      // info 桥侧失败（not-found envelope）归一为 DshRemoteError 上抛
+      (invoke as jest.Mock).mockResolvedValueOnce({
+        ok: false,
+        error: { code: 'gateway/not-found', message: 'channel unavailable' },
+      });
+      await expect(connection.rpc.call('/dsh-missing', 'status', {})).rejects.toMatchObject({
+        code: 'gateway/not-found',
+      });
+    } finally {
+      delete (window as unknown as { yunaShell?: unknown }).yunaShell;
+    }
+  });
+
+  it('get sessions/workspaces/uiSession/modules/settingsScope/pluginChanges/actionCards 提供降级服务面', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    const sessions = get('sessions') as { getSnapshot: () => { items: unknown[] } };
+    expect(sessions.getSnapshot().items).toEqual([]);
+    const workspaces = get('workspaces') as { getSnapshot: () => { recentWorkspaceId?: string } };
+    expect(workspaces.getSnapshot()).toBeDefined();
+    expect(get('uiSession')).toBeDefined();
+    const modules = get('modules') as { list: () => string[]; get: (id: string) => unknown };
+    expect(Array.isArray(modules.list())).toBe(true);
+    expect(get('settingsScope')).toBeDefined();
+    expect(get('skillsScope')).toBeDefined();
+    const changes = get('pluginChanges') as { bundle: (l?: unknown) => () => void };
+    expect(typeof changes.bundle).toBe('function');
+    const cards = get('actionCards') as { register: (c?: unknown) => () => void };
+    expect(typeof cards.register).toBe('function');
+    // info inputTriggers.sessionOf 无会话时 undefined
+    const triggers = get('inputTriggers') as { sessionOf: () => string | undefined };
+    expect(triggers.sessionOf()).toBeUndefined();
   });
 });

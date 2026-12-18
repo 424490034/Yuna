@@ -15,6 +15,7 @@ import {
   getRootCtx,
   insertPlugin,
   onPluginError,
+  readPluginExports,
   removePlugin,
   startCordisRuntime,
 } from '../cordisRuntime';
@@ -193,6 +194,27 @@ describe('cordisRuntime 生命周期', () => {
 
     await removePlugin('tool-plugin');
     expect(listCordisContributions().tools.map((tool) => tool.name)).not.toContain('host_visible_tool');
+  });
+
+  it('readPluginExports 读取函数式插件导出的 Config schema（运行时 registry 记录）', async () => {
+    await startForTest();
+    const modulePath = writePluginModule(
+      'schema-plugin.cjs',
+      `const Config = {
+         dict: { count: { type: 'number' } },
+         '~standard': { validate: (value) => ({ value }) },
+       };
+       function apply() {}
+       module.exports = { name: 'schema-plugin', Config, apply };`,
+    );
+    const result = await insertPlugin({ id: 'schema-plugin', modulePath });
+    expect(result.active).toBe(true);
+    const exported = readPluginExports('schema-plugin');
+    expect(exported).toBeDefined();
+    expect(exported?.Config).toBeDefined();
+    expect(typeof (exported?.Config as { dict?: unknown }).dict).toBe('object');
+    await removePlugin('schema-plugin');
+    expect(readPluginExports('schema-plugin')).toBeUndefined();
   });
 
   it('插件通过 ctx.skills 与 ctx.commands 注册的条目进入宿主贡献表', async () => {

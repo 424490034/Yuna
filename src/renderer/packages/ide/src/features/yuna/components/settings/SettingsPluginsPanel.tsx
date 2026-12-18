@@ -675,6 +675,19 @@ export function SettingsPluginsPanel({ shell }: Props) {
 				<div className="ref-settings-agent-section-head">
 					<div className="ref-settings-agent-section-head ref-settings-agent-section-head--wrap">
 						<h2 className="ref-settings-agent-section-title">{t('settings.plugins.installedTitle')}</h2>
+						{/* info 强制重扫清单（官方 discovery rescan 语义）：仅刷新列表，不触发热重载 */}
+						<button
+							type="button"
+							className="ref-settings-agent-new-btn"
+							onClick={() => void invokePluginAction('refresh-discovery', 'plugins:refresh', {}, t('settings.plugins.refreshDone'))}
+							disabled={busyKey !== null}
+							aria-busy={busyKey === 'refresh-discovery'}
+							title={t('settings.plugins.refresh')}
+							aria-label={t('settings.plugins.refresh')}
+						>
+							<IconRefresh />
+							<span>{busyKey === 'refresh-discovery' ? t('common.loading') : t('settings.plugins.refresh')}</span>
+						</button>
 					</div>
 				</div>
 				<p className="ref-settings-agent-section-desc">{t('settings.plugins.installedDesc')}</p>

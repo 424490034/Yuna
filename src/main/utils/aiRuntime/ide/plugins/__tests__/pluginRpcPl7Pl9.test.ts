@@ -12,11 +12,12 @@ jest.mock('../../../../nodeServer/server/ideAsync/workspaceRpc', () => ({
 }));
 
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
-  broadcastToYunaWindows: () => undefined,
+  broadcastToYunaWindows: jest.fn(),
   getYunaWindowById: () => null,
 }));
 
 import pluginRpcHandler from '../../../../nodeServer/server/ideAsync/pluginRpc';
+import { broadcastToYunaWindows } from '../../../../routerWin/ide/yunaAppWindow';
 import {
   clearIdePluginStore,
   getMarketplaceAutoUpdateMode,
@@ -128,5 +129,22 @@ describe('pluginRpc PL7/PL8 接线', () => {
       makeProps({ action: 'plugins:cancelInstall', payload: { jobId: 'missing-job' } }),
     );
     expect(response).toMatchObject({ ok: false, error: 'install-job-not-running' });
+  });
+
+  test('plugins:refresh 强制重扫清单并广播面板刷新（不触发热重载）', async () => {
+    const userRoot = await createTempDir('yuna-rpc-refresh-');
+    setUserPluginsRoot(userRoot);
+    await writePluginDir(path.join(userRoot, 'demo'), 'demo', '1.0.0');
+    (broadcastToYunaWindows as jest.Mock).mockClear();
+
+    const response = await pluginRpcHandler(makeProps({ action: 'plugins:refresh' }));
+    expect(response).toMatchObject({ ok: true, installed: 1 });
+    // info 清单变更广播面板（多窗口同步），与安装完成同通道
+    expect(broadcastToYunaWindows).toHaveBeenCalledWith('yuna-shell:pluginsChanged');
+
+    // info 磁盘删除后重扫归零：存储记录自然消失
+    await fs.rm(path.join(userRoot, 'demo'), { recursive: true, force: true });
+    const after = await pluginRpcHandler(makeProps({ action: 'plugins:refresh' }));
+    expect(after).toMatchObject({ ok: true, installed: 0 });
   });
 });

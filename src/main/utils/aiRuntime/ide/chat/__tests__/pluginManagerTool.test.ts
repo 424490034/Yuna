@@ -14,6 +14,7 @@ jest.mock('../../plugins/PluginManagerService', () => ({
   uninstallPlugin: jest.fn(),
   installFromMarketplace: jest.fn(),
   reloadPluginRuntime: jest.fn(),
+  refreshPluginDiscovery: jest.fn(),
 }));
 
 jest.mock('../../plugins/pluginBundleRowToggle', () => ({
@@ -37,6 +38,7 @@ import {
   uninstallPlugin,
   installFromMarketplace,
   reloadPluginRuntime,
+  refreshPluginDiscovery,
 } from '../../plugins/PluginManagerService';
 import {
   listPluginBundleRowViews,
@@ -54,6 +56,7 @@ const mockSetEnabled = setPluginEnabled as jest.Mock;
 const mockUninstall = uninstallPlugin as jest.Mock;
 const mockInstall = installFromMarketplace as jest.Mock;
 const mockReload = reloadPluginRuntime as jest.Mock;
+const mockRefreshDiscovery = refreshPluginDiscovery as jest.Mock;
 const mockRowViews = listPluginBundleRowViews as jest.Mock;
 const mockRowToggle = setPluginBundleRowDisabled as jest.Mock;
 const mockListExemptions = listDshVersionExemptions as jest.Mock;
@@ -91,6 +94,7 @@ beforeEach(() => {
   mockUninstall.mockResolvedValue({ ok: true });
   mockInstall.mockResolvedValue({ ok: true, installDir: 'D:\\plugins\\dsh-computer-use' });
   mockReload.mockResolvedValue({ ok: true });
+  mockRefreshDiscovery.mockResolvedValue({ installed: 1 });
   mockRowViews.mockReturnValue([]);
   mockRowToggle.mockReturnValue({ ok: true });
   mockListExemptions.mockReturnValue({});
@@ -132,6 +136,20 @@ describe('plugin_manager list 动作', () => {
       entries: Array<{ name: string; rows: Array<{ id: string; disabled: boolean }> }>;
     };
     expect(result.entries[0].rows[0]).toMatchObject({ id: 'row-1', disabled: false });
+  });
+
+  it('refresh 重扫清单并返回 applied + 引导 nextStep（不触发热重载）', async () => {
+    const tool = buildPluginManagerToolConfig();
+    const result = JSON.parse(await tool.execute({ action: 'refresh' })) as {
+      application: string;
+      installed: number;
+      nextStep?: string;
+    };
+    expect(result.application).toBe('applied');
+    expect(result.installed).toBe(1);
+    expect(result.nextStep).toContain('list_plugins');
+    // info 仅清单刷新：热重载入口不得被调用
+    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it('list_version_exemptions 返回豁免记录', async () => {

@@ -652,6 +652,26 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
   }
 }
 
+/** 读取插件命名空间的标准导出对象（兼容 default / __esModule 互操作形态） */
+function normalizePluginModuleNamespace(namespace: unknown): Record<string, unknown> | undefined {
+  if (!namespace || (typeof namespace !== 'object' && typeof namespace !== 'function')) {
+    return undefined;
+  }
+  const namespaceRecord = namespace as Record<string, unknown>;
+  let normalized: unknown = namespaceRecord.default ?? namespaceRecord;
+  if (normalized && typeof normalized === 'object') {
+    const normalizedRecord = normalized as Record<string, unknown>;
+    if (normalizedRecord.__esModule) {
+      normalized = normalizedRecord.default ?? normalizedRecord;
+    }
+  }
+  const merged: Record<string, unknown> = { ...namespaceRecord };
+  if (normalized && (typeof normalized === 'object' || typeof normalized === 'function')) {
+    Object.assign(merged, normalized as Record<string, unknown>);
+  }
+  return merged;
+}
+
 /**
  * 读取已激活插件的模块导出（用于取插件声明的 Config schema 等静态项）
  *
@@ -669,13 +689,20 @@ export function readPluginExports(id: string): Record<string, unknown> | undefin
   }
   try {
     const entry = loader.resolve(loaderId) as unknown as {
-      fiber?: { runtime?: { callback?: unknown } };
+      fiber?: { runtime?: { Config?: unknown } };
+      moduleNamespace?: unknown;
     };
-    const callback = entry.fiber?.runtime?.callback;
-    if (!callback || typeof callback !== 'object') {
+    const namespaceExports = normalizePluginModuleNamespace(entry.moduleNamespace);
+    const runtimeConfig = entry.fiber?.runtime?.Config;
+    if (!namespaceExports && runtimeConfig === undefined) {
       return undefined;
     }
-    return callback as Record<string, unknown>;
+    const exported: Record<string, unknown> = { ...(namespaceExports ?? {}) };
+    // info 运行时 schema 以 registry 记录的 Config 为准（unwrapExports 丢失命名导出时仍可读取）
+    if (runtimeConfig !== undefined) {
+      exported.Config = runtimeConfig;
+    }
+    return exported;
   } catch {
     return undefined;
   }

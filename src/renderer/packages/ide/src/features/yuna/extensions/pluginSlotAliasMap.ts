@@ -137,6 +137,7 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'sidebar.right.tab.guide.entry',
   'sidebar.right.tab.menu.item',
   'sidebar.workspaces',
+  'sidebar.panellist',
   'sidebar.settings',
   'sidebar.footer.action',
   'sidebar.brand.*',
@@ -144,10 +145,9 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   // 设置面
   'settings.section',
   'settings.section.icon',
-  // info sidebar.settings 是官方 settings shell 自有的 store seat 槽（dsh-client-ui-settings-general
+  // info sidebar.settings（上方已列）是官方 settings shell 自有的 store seat 槽（dsh-client-ui-settings-general
   //      注册，插件经 ctx.slots.entries(key)[0].store 驱动 openSection 等 shell 动作）：
   //      宿主为 owner，插件不注册组件面，经 dshSettingsShellStore 桥接
-  'sidebar.settings',
   'settings.general.group',
   'settings.launcher',
   'settings.launcher.notice',
