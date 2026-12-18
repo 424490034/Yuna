@@ -284,6 +284,18 @@ describe('bundle 行包目录与行 client 入口缓存', () => {
     expect(entries[0]?.declaredSlots).toEqual([]);
     expect(entries[0]?.entryUrl).toContain('path=lib%2Fclient.js');
   });
+
+  it('绝对入口文件路径行向上定位包目录并回填真实包名', () => {
+    const packageDir = createTempDir('yuna-bundle-row-entry-');
+    const entryPath = writeBundlePackage(packageDir);
+    mockMountedRows.push({ id: 'row-entry', name: entryPath });
+    const dirs = listBundleRowPackageDirs();
+    expect(dirs.map((dir) => path.resolve(dir))).toEqual([path.resolve(packageDir)]);
+    const entries = buildBundleRowClientEntries({ baseUrl: 'http://127.0.0.1:14520/api' });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.packageName).toBe('fake-bundle-row');
+    expect(entries[0]?.installDir).toBe(packageDir);
+  });
 });
 
 describe('响应签名纳入 Loader 库存版本', () => {

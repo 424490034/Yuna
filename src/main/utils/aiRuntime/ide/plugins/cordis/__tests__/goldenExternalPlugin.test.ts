@@ -137,7 +137,7 @@ describe('M1 Golden：外部 bundle 插件全链路', () => {
     expect(converted.format).toBe('dsh-bundle');
     expect(converted.packageName).toBe('golden-todo-plugin');
     expect(converted.version).toBe('0.0.1');
-    expect(converted.entryModule).toBe('./lib/index.js');
+    expect(converted.entryModule).toBe('lib/index.js');
     expect(fs.existsSync(path.join(pluginDir, converted.entryModule ?? ''))).toBe(true);
     // info 源文件不得被改写（重转可复现）
     const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8')) as {

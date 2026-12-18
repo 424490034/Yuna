@@ -131,7 +131,7 @@ export function readBundlePatchRowsFromFile(patchPath: string): CordisBundlePatc
         : undefined;
       const group = entry.group === true ? true : undefined;
       const inject = Array.isArray(entry.inject)
-        ? entry.inject.filter((name): name is string => typeof name === 'string')
+        ? entry.inject.filter((name: unknown): name is string => typeof name === 'string')
         : undefined;
       const isolate = isPlainRecord(entry.isolate)
         ? (entry.isolate as Record<string, string | boolean>)
@@ -181,9 +181,19 @@ export function readBaseBundlePatchRows(): CordisBundlePatchRow[] {
   try {
     return readBundlePatchRowsFromDir(packageDir);
   } catch (error) {
-    aiLogger.warn(
-      `[ide-plugin] dsh-base patch 解析失败（组合行回落空集）: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    aiLayerLogParseFailure('dsh-base', error);
     return [];
   }
+}
+
+/**
+ * 解析 bundle patch 解析失败的告警（统一前缀与措辞）
+ *
+ * @param source 数据源名
+ * @param error 异常
+ */
+function aiLayerLogParseFailure(source: string, error: unknown): void {
+  aiLogger.warn(
+    `[ide-plugin] ${source} patch 解析失败（组合行回落空集）: ${error instanceof Error ? error.message : String(error)}`,
+  );
 }

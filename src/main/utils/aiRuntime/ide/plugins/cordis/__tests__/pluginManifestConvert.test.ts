@@ -37,7 +37,7 @@ function makePluginDir(dirName: string, files: Record<string, string>): string {
 }
 
 describe('pluginManifestConvert 源格式识别', () => {
-  it('识别 dsh.bundle 声明并解析 cordis.patch.yml 入口', () => {
+  it('识别 dsh.bundle 声明并优先取本包自身入口（main / exports "."）', () => {
     const dir = makePluginDir('dsh-bundle-plugin', {
       'package.json': JSON.stringify({
         name: 'dsh-hello-plugin',
@@ -51,10 +51,42 @@ describe('pluginManifestConvert 源格式识别', () => {
     const converted = convertPluginManifest(dir);
     expect(converted.format).toBe('dsh-bundle');
     expect(converted.packageName).toBe('dsh-hello-plugin');
-    // info cordis.patch.yml 声明的模块标识符（insert 行的 name）
-    expect(converted.entryModule).toBe('dsh-hello-plugin');
+    // info 优先取本包 package.json 的自身入口（patch 首行常为依赖子行）
+    expect(converted.entryModule).toBe('index.js');
     // info origin 保留原始 dsh 声明，便于升级重转
     expect(converted.originFields.dsh).toEqual({ bundle: { patch: './cordis.patch.yml' } });
+  });
+
+  it('dsh.bundle 自身 exports "." 优先于 main，嵌套条件取 default/import 等入口', () => {
+    const dir = makePluginDir('dsh-orb-shape', {
+      'package.json': JSON.stringify({
+        name: 'dsh-orb',
+        version: '0.3.4',
+        main: 'lib/index.js',
+        exports: {
+          '.': { types: './lib/index.d.ts', default: './lib/index.js' },
+          './client': './lib/client.js',
+          './computer-use': './lib/computer-use.js',
+        },
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+      }),
+      'cordis.patch.yml':
+        '- insert:\n    - id: preset-computer-use\n      name: "@deepseek-ai/dsh-agent-preset"\n    - id: ui-settings-orb\n      name: dsh-orb\n',
+    });
+    const converted = convertPluginManifest(dir);
+    expect(converted.entryModule).toBe('./lib/index.js');
+  });
+
+  it('dsh.bundle 无自身入口时回退 patch 首个 insert 行 name', () => {
+    const dir = makePluginDir('dsh-bundle-patch-fallback', {
+      'package.json': JSON.stringify({
+        name: 'dsh-patch-fallback',
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+      }),
+      'cordis.patch.yml': '- insert:\n    - id: first\n      name: dsh-patch-fallback\n',
+    });
+    const converted = convertPluginManifest(dir);
+    expect(converted.entryModule).toBe('dsh-patch-fallback');
   });
 
   it('识别 .claude-plugin 清单并标记为 claude-plugin 格式', () => {

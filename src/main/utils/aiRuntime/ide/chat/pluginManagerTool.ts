@@ -168,6 +168,7 @@ async function runPluginManagerAction(input: z.infer<typeof inputSchema>): Promi
               disabled: row.disabled,
               disabledKind: row.disabledKind,
               moduleResolved: row.moduleResolved,
+              moduleAllowed: row.moduleAllowed,
             })),
           };
         }),

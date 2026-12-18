@@ -19,7 +19,12 @@ import {
   parseBundlePatchDocument,
   readBundlePatchRowsFromFile,
 } from './cordis/cordisBaseBundlePatch';
-import { resolvePluginEntryModulePath } from './pluginEntryResolve';
+import {
+  isEntryAllowedForPlugin,
+  resolvePluginEntryModulePath,
+  type PluginEntryResolveOptions,
+} from './pluginEntryResolve';
+import { isPathInsidePluginRoot } from './pluginProjectScopeCore';
 import { markPluginFsSelfWrite } from './pluginFsSelfWrite';
 import { readDshBundlePatchPath } from './pluginBundleRowsMount';
 
@@ -38,6 +43,8 @@ export interface PluginBundleRowView {
   modulePath: string | null;
   /** 模块是否落在插件目录内（越界行挂载期跳过） */
   insidePluginRoot: boolean;
+  /** 模块是否在允许挂载边界内（插件根内或宿主 node_modules 内，且文件存在） */
+  moduleAllowed: boolean;
   /** 当前布尔终值（表达式行恒 false——真值由 Loader 求值） */
   disabled: boolean;
   /** disabled 声明形态 */
@@ -61,25 +68,30 @@ interface LooseMap {
 }
 
 /** 行视图列表（含禁用/不可解析行，供面板展示） */
-export function listPluginBundleRowViews(installDir: string): PluginBundleRowView[] {
+export function listPluginBundleRowViews(
+  installDir: string,
+  options: PluginEntryResolveOptions = {},
+): PluginBundleRowView[] {
   const patchPath = readDshBundlePatchPath(installDir);
   if (!patchPath) {
     return [];
   }
   return readBundlePatchRowsFromFile(patchPath).map((row) => {
-    const resolved = resolvePluginEntryModulePath(installDir, row.name);
+    const resolved = resolvePluginEntryModulePath(installDir, row.name, options);
     const resolvedAbsolute = resolved ? path.resolve(resolved) : null;
     // info 面板真实性：相对路径声明不校验存在（与收集期一致），此处补存在性判定
     const exists = resolvedAbsolute !== null && fs.existsSync(resolvedAbsolute);
-    const inside =
-      exists && resolvedAbsolute.toLowerCase().startsWith(path.resolve(installDir).toLowerCase());
+    const inside = resolvedAbsolute !== null && isPathInsidePluginRoot(resolvedAbsolute, installDir);
+    const allowed =
+      exists && resolvedAbsolute !== null && isEntryAllowedForPlugin(installDir, resolvedAbsolute, options);
     const isExpression = Boolean(row.disabled) && typeof row.disabled === 'object';
     return {
       id: row.id,
       name: row.name,
       moduleResolved: exists,
-      modulePath: inside ? resolvedAbsolute : null,
+      modulePath: allowed ? resolvedAbsolute : null,
       insidePluginRoot: inside,
+      moduleAllowed: allowed,
       disabled: row.disabled === true,
       disabledKind: isExpression ? 'expression' : row.disabled === true || row.disabled === false ? 'boolean' : 'unset',
     };
@@ -131,12 +143,14 @@ function rowValueNodeOf(rowNode: LooseMap, key: string): LoosePair['value'] | nu
  * @param installDir 插件安装目录
  * @param rowId 行 id
  * @param disabled 目标开关状态
+ * @param options 解析选项（宿主基准目录可注入）
  * @returns 写入结果（错误码供面板透出）
  */
 export function setPluginBundleRowDisabled(
   installDir: string,
   rowId: string,
   disabled: boolean,
+  options: PluginEntryResolveOptions = {},
 ): PluginBundleRowToggleResult {
   const patchPath = readDshBundlePatchPath(installDir);
   if (!patchPath) {
@@ -158,12 +172,12 @@ export function setPluginBundleRowDisabled(
   if (typeof name !== 'string' || !name.trim()) {
     return { ok: false, error: 'bundle-row-module-unresolved' };
   }
-  const resolved = resolvePluginEntryModulePath(installDir, name);
+  const resolved = resolvePluginEntryModulePath(installDir, name, options);
   if (!resolved) {
     return { ok: false, error: 'bundle-row-module-unresolved' };
   }
   const resolvedAbsolute = path.resolve(resolved);
-  if (!resolvedAbsolute.toLowerCase().startsWith(path.resolve(installDir).toLowerCase())) {
+  if (!isEntryAllowedForPlugin(installDir, resolvedAbsolute, options)) {
     return { ok: false, error: 'bundle-row-module-outside' };
   }
   // info `!!js` 表达式行不接受布尔改写（求值归 Loader；布尔覆写会丢失表达式语义）
@@ -190,12 +204,14 @@ export function setPluginBundleRowDisabled(
  * @param installDir 插件安装目录
  * @param rowId 行 id
  * @param config 新配置（整段替换语义，官方口径）
+ * @param options 解析选项（宿主基准目录可注入）
  * @returns 写入结果（错误码供面板透出）
  */
 export async function setPluginBundleRowConfig(
   installDir: string,
   rowId: string,
   config: Record<string, unknown>,
+  options: PluginEntryResolveOptions = {},
 ): Promise<{ ok: true; hotUpdated: boolean } | { ok: false; error: string }> {
   const patchPath = readDshBundlePatchPath(installDir);
   if (!patchPath) {
@@ -217,11 +233,11 @@ export async function setPluginBundleRowConfig(
   if (typeof name !== 'string' || !name.trim()) {
     return { ok: false, error: 'bundle-row-module-unresolved' };
   }
-  const resolved = resolvePluginEntryModulePath(installDir, name);
+  const resolved = resolvePluginEntryModulePath(installDir, name, options);
   if (!resolved) {
     return { ok: false, error: 'bundle-row-module-unresolved' };
   }
-  if (!path.resolve(resolved).toLowerCase().startsWith(path.resolve(installDir).toLowerCase())) {
+  if (!isEntryAllowedForPlugin(installDir, path.resolve(resolved), options)) {
     return { ok: false, error: 'bundle-row-module-outside' };
   }
   rowNode.set('config', config);

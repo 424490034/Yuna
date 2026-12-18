@@ -447,6 +447,7 @@ import { enqueueDecisionDeltasFromNotes } from '../memory/decisionDeltaService';
 import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
+import type { PluginCommandItem } from '../plugins/pluginContribution';
 import { executePluginTool } from '../plugins/pluginToolRuntime';
 import {
   applyDshAgentFacadeModelRoute,
@@ -7220,7 +7221,11 @@ export async function resolveSideCommandForSend(
   if (pluginSourceEnabled) {
     try {
       const runtime = await getPluginRuntimeState(workspaceRoot);
-      pluginCommands = runtime.commands;
+      // info handler 型插件命令（官方直调无正文）不参与 side 问答正文展开
+      pluginCommands = runtime.commands.filter(
+        (item): item is PluginCommandItem & { invocation?: 'template' | 'prompt' } =>
+          item.invocation !== 'handler',
+      );
     } catch {
       // info 插件运行时不可用时降级：仅设置域 + 磁盘命令参与解析
     }

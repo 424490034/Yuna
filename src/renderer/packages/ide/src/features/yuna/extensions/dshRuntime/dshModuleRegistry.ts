@@ -348,8 +348,6 @@ const sharedModules: Record<string, unknown> = {
   '@deepseek-ai/dsh-client-store': dshClientStoreModule,
   // info 桌面控制客户端 bundle 的校验器依赖（与官方同主版本 4.x）
   zod: zodModule,
-  // info 官方 cordis 模块：桌面控制 bundle 仅声明 require（不用其导出），空占位承接声明面
-  '@deepseek-ai/cordis': {},
   // info 官方 client runtime 的宿主等价实现：dsh 插件 client bundle 经
   //      `<runtime>/client` 子路径消费 createSnapshotStore 等引擎面（实机 dsh-at-file
   //      激活实证；空占位会让 import_client.createSnapshotStore 抛 not a function）

@@ -9,17 +9,22 @@
  * 这是数据不是代码：dsh-base 新增/调整行无需改宿主——宿主只维护
  * 「与官方形态不同」的差异集，其余全部按官方数据演进。
  */
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { aiLogger } from '../../../../../logger';
 import {
   readBaseBundlePatchRows,
+  readBundlePatchRowsFromFile,
   type CordisBundlePatchRow,
   type CordisJsExprMarker,
 } from '../cordisBaseBundlePatch';
 import { readHostRowConfig } from '../hostRowConfigStore';
 import { resolveCuaHelperPath } from './cuaHelperPaths';
 import { resolveDataHome } from './cordisProfileBridge';
+
+/** 按 dsh-sdk-preset 包定位数据源（跨 chunk 一致的解析锚点） */
+const requireFromSdkPreset = createRequire(__filename);
 
 /** 宿主对单个行的覆盖声明（按 id 寻址；config 为整行替换，官方 patch 语义） */
 export interface CordisOverlayRow {
@@ -56,9 +61,13 @@ function buildHostOverlay(): CordisBundleOverlay {
     'skill': { disabled: true },
     'skill-filesystem': { disabled: true },
     'tool-skill': { disabled: true },
-    'commands': { disabled: true },
+    // info commands 官方行启用：官方 CommandRuntime 按 scope 分层注册
+    //      （根面 global 层 / preset 子行 scope 层就近遮蔽），自建扁平表替代之
     'config-editor': { disabled: true },
     // ── 2. IDE 特有配置覆盖 ──
+    // info 启用官方 agent preset 注册表：桌面控制与外部 preset（如 dsh-orb）依赖
+    //      ctx.agentPresets 与 preset 子行装配；默认 preset 取 standard
+    'agent-preset-registry': { disabled: false, config: { default: 'standard' } },
     'system-prompt': {
       config: {
         // info 宿主身份与运行时上下文由 IDE 自有体系提供（与官方 desktop persona 不同）
@@ -120,9 +129,9 @@ function buildHostOverlay(): CordisBundleOverlay {
  *     让 `cuaEnabled` 视为未提供；
  *   - `cua-runtime` 是官方组行（`group: true` + 子行数组），子行 `inject: [cuaEnabled]`
  *     由官方 `ComputerUseGroup` 在关闭态整体过滤——关闭时零行挂载；
- *   - provider 行按平台禁用；默认 `agentPreset`（`'ptc'`）且宿主不启用
- *     `agent-preset-registry`，官方 provider 对每个已注册 agent 走 program 模式
- *     （仅暴露 `cua_run_code`，raw `cua` 作为 program 内绑定）。
+ *   - provider 行按平台禁用；默认 `agentPreset`（`'ptc'`）且宿主已启用
+ *     `agent-preset-registry`（默认 preset 为 `standard`，未组合出 `ptc`），官方 provider
+ *     对每个已注册 agent 走 program 模式（仅暴露 `cua_run_code`，raw `cua` 作为 program 内绑定）。
  *
  * @returns 追加行数组（顺序：开关行在前，组行在后）
  */
@@ -213,11 +222,98 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
         },
       ],
     },
+    {
+      // info 官方 ui-theme 行（宿主自有模块承载，官方 dsh-client-locale 同款模式）：
+      //      settings 文档 ui-theme ns（preference: light/dark/system），
+      //      dsh-orb watchAppearance 消费后同步 helper nativeTheme.themeSource，
+      //      悬浮球/聊天窗口深浅色跟随 IDE 设置（原生 select 弹层配色随之正确）
+      id: 'ui-theme',
+      name: '@deepseek-ai/dsh-client-ui-theme',
+      config: { preference: 'system' },
+    },
   ];
 }
 
 /**
- * 组装完整有序组合行：官方 dsh-base 行 + 宿主 overlay 覆盖 + 宿主新增行。
+ * 读取官方 dsh-sdk-preset 的 standard preset 行（3A：宿主嵌入官方完整 standard preset）
+ *
+ * 只取 `presets/standard.patch.yml`（官方包根 cordis.patch.yml 的 host-plane 差异
+ * 已由宿主 overlay 承载；chat/ptc/minimal preset 与 presets/cordis.patch.yml 按宿主
+ * 决策不嵌入）。行内组行 config（子行数组）含 `!!js` 表达式标记（`__jsExpr` 形态），
+ * Loader 原生支持该形态（disabled 求值）。
+ *
+ * @returns preset-standard 组合行；数据源缺失时空集（不阻断启动）
+ */
+function readStandardPresetRows(): CordisBundlePatchRow[] {
+  let pkgDir: string;
+  try {
+    pkgDir = path.dirname(requireFromSdkPreset.resolve('@deepseek-ai/dsh-sdk-preset/package.json'));
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] dsh-sdk-preset 数据源不可解析（preset-standard 回落空集）: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return [];
+  }
+  try {
+    const standardPath = path.join(pkgDir, 'presets', 'standard.patch.yml');
+    const rows = readBundlePatchRowsFromFile(standardPath);
+    if (rows.length === 0) {
+      aiLogger.warn(`[cordis] dsh-sdk-preset standard patch 缺行（preset-standard 回落空集）: ${standardPath}`);
+    }
+    return rows;
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] dsh-sdk-preset standard patch 解析失败（preset-standard 回落空集）: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return [];
+  }
+}
+
+/**
+ * preset 子行宿主禁用决策表（id → 禁用态；宿主工具面/服务面差异集中于此）
+ *
+ * - `tool-plugin-manager`：宿主无 profile plugin 生态，官方表达式在宿主可能误放行
+ * - `tool-plugin-market`：官方即布尔禁用
+ * - `tool-web`：宿主 web 检索/抓取能力由自有工具面提供，官方 web 家族整组禁用
+ *   （`web` 服务行不挂载，preset 子行 tool-web 等不到服务会永久 broken）
+ * - `tool-cordis`：cordisInspect 服务由官方 client-runner 提供，宿主环境不存在
+ */
+const PRESET_CHILD_HOST_DISABLED: Record<string, boolean> = {
+  'tool-plugin-manager': true,
+  'tool-plugin-market': true,
+  'tool-web': true,
+  'tool-cordis': true,
+};
+
+/**
+ * 对 agent-preset 组合行 config（preset 声明对象）内的 plugins 子行应用宿主差异
+ *
+ * 同时适用于宿主 compose 的 official standard preset 与用户插件 patch 声明的
+ * preset 行（官方 by-id 覆盖语义的宿主等价）；不在决策表内的子行原样透传
+ * （官方语义，含 `!!js` 表达式）。
+ *
+ * @param row preset 组合行
+ * @returns 应用宿主差异后的组合行
+ */
+export function applyPresetRowHostDiffs(row: CordisBundlePatchRow): CordisBundlePatchRow {
+  if (row.name !== '@deepseek-ai/dsh-agent-preset') {
+    return row;
+  }
+  const preset = row.config as { plugins?: CordisBundlePatchRow[] } | undefined;
+  if (!preset || !Array.isArray(preset.plugins)) {
+    return row;
+  }
+  const config = structuredClone(preset) as { plugins: CordisBundlePatchRow[] };
+  for (const child of config.plugins) {
+    if (child.id in PRESET_CHILD_HOST_DISABLED) {
+      child.disabled = PRESET_CHILD_HOST_DISABLED[child.id];
+    }
+  }
+  return { ...row, config };
+}
+
+/**
+ * 组装完整有序组合行：官方 dsh-base 行 + 宿主 overlay 覴盖 + 宿主新增行 + preset-standard。
  *
  * 语义保持一致官方 patch 分层：overlay 按 id 定位行，`config` 整行替换，
  * `disabled` 覆盖布尔禁用态；`!!js` 表达式禁用态原样透传（求值归 Loader）。
@@ -246,6 +342,11 @@ export function composeBundleRows(): CordisBundlePatchRow[] {
       ...(row.inject !== undefined ? { inject: row.inject } : {}),
       ...(row.isolate !== undefined ? { isolate: row.isolate } : {}),
     });
+  }
+  // info 官方 standard preset 组行插入在宿主新增行之前（官方组合序：preset 声明先于 host 行）
+  const presetRows = readStandardPresetRows();
+  if (presetRows.length > 0) {
+    rows.push(...presetRows.map((row) => applyPresetRowHostDiffs(row)));
   }
   rows.push(...buildHostExtraRows());
   return rows;

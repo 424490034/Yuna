@@ -160,6 +160,25 @@ describe('成功重载', () => {
     expect(mockNotifyChanged).toHaveBeenCalledTimes(1);
   });
 
+  it('宿主 node_modules 包行路径不进入重载事务入口集合', async () => {
+    const hostEntry = path.join(os.tmpdir(), 'external-host-pkg', 'lib', 'index.js');
+    mockCollectBundleRows.mockReturnValue({
+      rows: [
+        { id: 'host-row', name: hostEntry },
+        { id: 'local-row', name: path.join(pluginDir, 'lib', 'feature.js') },
+      ],
+      dedupedEntryRowIds: [],
+      unresolved: [],
+    });
+    await runPluginHmrBatchQueued([path.join(pluginDir, 'lib', 'index.js')], { roots: [path.dirname(pluginDir)] });
+    expect(mockPrepareReload).toHaveBeenCalledTimes(1);
+    const [modulePaths, entryPaths] = mockPrepareReload.mock.calls[0] as unknown as [string[], string[]];
+    expect(entryPaths).toContain(path.join(pluginDir, 'lib', 'index.js'));
+    expect(entryPaths).toContain(path.join(pluginDir, 'lib', 'feature.js'));
+    expect(entryPaths).not.toContain(hostEntry);
+    expect(modulePaths).not.toContain(hostEntry);
+  });
+
   it('无关文件的批次不执行任何重载或刷新', async () => {
     await runPluginHmrBatchQueued([path.join(os.tmpdir(), 'other-project', 'a.ts')], { roots: [pluginDir] });
     expect(mockReloadPluginInPlace).not.toHaveBeenCalled();

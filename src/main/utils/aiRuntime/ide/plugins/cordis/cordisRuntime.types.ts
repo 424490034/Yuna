@@ -140,6 +140,14 @@ export interface DshHostServiceModules {
    * 官方实现为 `Service` 子类，构造接收配置（默认模型标识等）。
    */
   agentDefaultModel?: { default: unknown };
+  /**
+   * 官方模型目录控制器：提供 ctx.modelController（catalog / initializeDefaultModel）
+   *
+   * 官方实现为 `TypertRemoteService` 类（namespace: models），消费 ctx.llm 与
+   * ctx.agentDefaultModel；dsh-orb 等插件经 modelController.catalog() 读取
+   * provider 分组模型目录（数据源即宿主 llm registry = IDE 内部模型）。
+   */
+  modelController?: { default: unknown };
 }
 
 /** 服务构造函数（可带 Schemastery 配置 schema） */

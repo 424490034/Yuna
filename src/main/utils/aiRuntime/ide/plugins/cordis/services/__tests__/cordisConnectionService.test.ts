@@ -224,5 +224,15 @@ describe('createCordisConnectionService', () => {
       expect(typeof service.requestRejection).toBe('function');
       expect(typeof service.admit).toBe('function');
     });
+
+    it('isAuthenticated：回环放行 true、非回环 false、无 socket false、allowsRemoteAuthorities 放行', () => {
+      const service = createCordisConnectionService();
+      expect(service.isAuthenticated({ socket: { remoteAddress: '127.0.0.1' } })).toBe(true);
+      expect(service.isAuthenticated({ socket: { remoteAddress: '::1' } })).toBe(true);
+      expect(service.isAuthenticated({ socket: { remoteAddress: '192.168.1.9' } })).toBe(false);
+      expect(service.isAuthenticated({})).toBe(false);
+      const remoteService = createCordisConnectionService({ allowsRemoteAuthorities: true });
+      expect(remoteService.isAuthenticated({ socket: { remoteAddress: '192.168.1.9' } })).toBe(true);
+    });
   });
 });

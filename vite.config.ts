@@ -950,13 +950,17 @@ export default defineConfig({
       return {
         '^/plugins(/|$)': { target, changeOrigin: true },
         '^/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        // info 点前缀插件路由（如 dsh-orb 的 /.dsh-orb）：首段以点开头，dsh-* 规则不命中，单列转发
+        '^/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
         '^/packages/ide/plugins(/|$)': { target, changeOrigin: true },
         '^/packages/ide/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        '^/packages/ide/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
         // info 插件客户端 bundle 以页面 baseURI 推导挂载前缀（mountPrefixOf 取 pathname 去尾斜杠），
         //      dev 页面 pathname 是 /packages/ide/ide.html（含文件名）→ 插件路由形如
         //      /packages/ide/ide.html/dsh-xxx/...；nodeServer 反代按后缀 dsh-段识别，
         //      此规则仅把该形态转发给 nodeServer（vite 其余同前缀路径不受影响）
         '^/packages/ide/ide\\.html/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        '^/packages/ide/ide\\.html/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
         '^/packages/ide/ide\\.html/plugins(/|$)': { target, changeOrigin: true },
       };
     })(),

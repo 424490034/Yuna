@@ -1075,6 +1075,15 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
       // info 侧栏浏览器面板跟随用户外观主题
       notifyPanelThemeChanged();
+      // info cordis ui-theme 行热更（dsh-orb watchAppearance 消费：悬浮球等辅助窗口配色跟随 IDE 主题）
+      const colorMode = (ui as { colorMode?: unknown }).colorMode;
+      if (colorMode !== undefined) {
+        void import('../../../aiRuntime/ide/plugins/cordis/services/cordisUiThemeProjection')
+          .then(({ triggerIdeColorModeProjection }) => {
+            triggerIdeColorModeProjection(colorMode);
+          })
+          .catch(() => undefined);
+      }
     }
     triggerWorkspaceMcpDiscovery(globalWinId);
     // info 返回写入后规范化生效的默认模型：泄漏剥离等写入期回退对调用方可见，避免静默回退

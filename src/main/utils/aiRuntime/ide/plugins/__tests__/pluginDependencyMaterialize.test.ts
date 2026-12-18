@@ -114,6 +114,42 @@ describe('ensurePluginDependenciesMaterializedAsync', () => {
     expect(runner).not.toHaveBeenCalled();
   });
 
+  test('无依赖声明也建立插件自链接（bundle 子行包名自引用依赖）', async () => {
+    const root = path.join(tmpRoot, 'plugins-self');
+    const pluginDir = path.join(root, 'dsh-orb');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, 'package.json'), '{"name":"dsh-orb"}', 'utf8');
+    const runner = jest.fn<ReturnType<PackageManagerRunner>, Parameters<PackageManagerRunner>>();
+    await ensurePluginDependenciesMaterializedAsync(pluginDir, {
+      hostBase: tmpRoot,
+      runPackageManager: runner as PackageManagerRunner,
+    });
+    const linkPath = path.join(root, 'node_modules', 'dsh-orb');
+    expect(fs.existsSync(path.join(linkPath, 'package.json'))).toBe(true);
+    // info Windows junction / POSIX symlink 均以 realpath 归一到安装目录
+    expect(fs.realpathSync(linkPath).toLowerCase()).toBe(path.resolve(pluginDir).toLowerCase());
+  });
+
+  test('自链接幂等：既有正确链接不重建，冲突链接不覆盖', async () => {
+    const root = path.join(tmpRoot, 'plugins-conflict');
+    const pluginDir = path.join(root, 'dsh-orb');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, 'package.json'), '{"name":"dsh-orb"}', 'utf8');
+    // info 冲突链接：同名但指向其他目录（如兄弟插件旧版）
+    const other = path.join(root, 'other-dsh-orb');
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, 'package.json'), '{"name":"dsh-orb"}', 'utf8');
+    const linkPath = path.join(root, 'node_modules', 'dsh-orb');
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(other, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    await ensurePluginDependenciesMaterializedAsync(pluginDir, {
+      hostBase: tmpRoot,
+      runPackageManager: jest.fn() as unknown as PackageManagerRunner,
+    });
+    // info 冲突链接保持原样（不覆盖），不阻断流程
+    expect(fs.realpathSync(linkPath).toLowerCase()).toBe(fs.realpathSync(other).toLowerCase());
+  });
+
   test('依赖缺失时聚合根 package.json 并执行包管理器', async () => {
     const root = path.join(tmpRoot, 'plugins');
     const pluginDir = path.join(root, 'plugin-a');
@@ -127,7 +163,8 @@ describe('ensurePluginDependenciesMaterializedAsync', () => {
       (cwd, pm, args) => {
         expect(cwd).toBe(root);
         expect(pm).toBe('pnpm');
-        expect(args).toEqual(['install']);
+        // info pnpm 安装参数带 --ignore-workspace：隔离宿主 workspace 语义（防止误挂进根 workspace）
+        expect(args).toEqual(['install', '--ignore-workspace']);
         // info 模拟安装产物落盘
         fs.mkdirSync(path.join(cwd, 'node_modules', 'zod'), { recursive: true });
         fs.writeFileSync(path.join(cwd, 'node_modules', 'zod', 'package.json'), '{}', 'utf8');
