@@ -112,7 +112,7 @@ const MenuOptionRow = styled.button<{ $selected: boolean }>`
 `;
 
 /** 选中勾标（未选中占位同宽） */
-const MenuCheck = styled.span`
+const MenuCheck = styled.span<{ $selected: boolean }>`
   display: inline-grid;
   place-items: center;
   flex: none;

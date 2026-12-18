@@ -1385,5 +1385,5 @@ export function resolveDeclaredSlots(declared: readonly string[]): {
  * 泄漏到后续用例（官方 spec 声明即宿主常驻），测试环境以全量复位隔离。
  */
 export function resetPluginSlotRegistryForTest(): void {
-  resetRegistryForTest();
+  pluginSlotRegistry.resetRegistryForTest();
 }

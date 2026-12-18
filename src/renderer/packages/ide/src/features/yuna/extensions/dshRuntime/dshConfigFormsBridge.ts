@@ -926,7 +926,7 @@ function createDshSettingsDescribeFallback(): DshSettingsDescribeFace {
   /** 降级快照（ready 空文档；稳定引用） */
   const snapshot: DshSettingsMirrorSnapshot = Object.freeze({
     status: 'ready',
-    view: Object.freeze({ namespaces: [] }),
+    view: Object.freeze({ namespaces: [], writable: true, hasDocument: false }),
     error: null,
   });
   return {

@@ -225,18 +225,19 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(source.plugins.find((child) => child.id === 'tool-web')?.disabled).toBeUndefined();
   });
 
-  it('preset-standard 位于宿主新增行之前（官方组合序：preset 声明先于 host 行）', () => {    const presetIndex = rows.findIndex((row) => row.id === 'preset-standard');
+  it('preset-standard 位于宿主新增行之前（官方组合序：preset 声明先于 host 行）', () => {
+    const presetIndex = rows.findIndex((row) => row.id === 'preset-standard');
     const uiCuaIndex = rows.findIndex((row) => row.id === 'ui-cua');
     expect(presetIndex).toBeGreaterThan(-1);
     expect(uiCuaIndex).toBeGreaterThan(presetIndex);
+  });
 
-  it('agent-preset-registry 启用且缺省预设指向 gui', () => {
+  it('agent-preset-registry 启用且主会话缺省保持 standard', () => {
     const registry = rows.find((row) => row.id === 'agent-preset-registry');
     expect(registry).toBeDefined();
     // info 显式 false 覆盖官方禁用态（挂载引擎按布尔传递）
     expect(registry?.disabled).toBe(false);
-    const config = registry?.config as Record<string, unknown> | undefined;
-    expect(config?.default).toBe('gui');
+    expect(registry?.config).toEqual({ default: 'standard' });
   });
 
   it('追加 gui 预设行：引用内置 gui-tools 插件', () => {
@@ -247,6 +248,5 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const plugins = (config?.plugins ?? []) as Array<Record<string, unknown>>;
     // info 预设子插件：结构化 GUI 工具面（内置 cordis:gui-tools）
     expect(plugins.some((plugin) => plugin.name === 'cordis:gui-tools')).toBe(true);
-
   });
 });

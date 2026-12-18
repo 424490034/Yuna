@@ -690,11 +690,11 @@ export function SettingsPluginsPanel({ shell }: Props) {
 							onClick={() => void invokePluginAction('refresh-discovery', 'plugins:refresh', {}, t('settings.plugins.refreshDone'))}
 							disabled={busyKey !== null}
 							aria-busy={busyKey === 'refresh-discovery'}
-							title={t('settings.plugins.refresh')}
-							aria-label={t('settings.plugins.refresh')}
+							title={t('settings.plugins.rescanManifest')}
+							aria-label={t('settings.plugins.rescanManifest')}
 						>
 							<IconRefresh />
-							<span>{busyKey === 'refresh-discovery' ? t('common.loading') : t('settings.plugins.refresh')}</span>
+							<span>{busyKey === 'refresh-discovery' ? t('common.loading') : t('settings.plugins.rescanManifest')}</span>
 						</button>
 					</div>
 				</div>
