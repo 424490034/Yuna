@@ -36,10 +36,11 @@ import {
 } from './featureRouting';
 import { getHeadlessTurnPolicy } from './headlessTurnPolicy';
 // info cordis 插件命令面：插件注册的 /slash 命令在发送入口分发（handler 型直调回显）
+// info 官方 CommandRuntime 优先（scope 分层遮蔽），官方未解析回落自建适配器
 import {
-  executeCordisCommand,
-  findCordisCommand,
-} from '../../../aiRuntime/ide/plugins/cordis/services/cordisCommandsAdapter';
+  executeCordisCommandBridge,
+  findCordisCommandBridge,
+} from '../../../aiRuntime/ide/plugins/cordis/services/cordisCommandsBridge';
 // info cordis 会话生命周期事件：线程删除时向插件广播 session/disposed（官方 `[session]` 载荷）
 import {
   emitCordisAgentInboxInserted,
@@ -8895,9 +8896,9 @@ function interceptCordisPluginCommand(
   thread.updatedAt = Date.now();
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
-  void executeCordisCommand({ slash, args })
+  void executeCordisCommandBridge(threadId, slash, args)
     .then((result) => {
-      appendCompactCommandResult(yunaWinId, threadId, result.body?.trim() ? result.body : '（命令无输出）');
+      appendCompactCommandResult(yunaWinId, threadId, result?.body?.trim() ? result.body : '（命令无输出）');
     })
     .catch((error: unknown) => {
       appendCompactCommandResult(
@@ -10622,7 +10623,7 @@ function startChatSendCore(
   }
   // info cordis 插件命令分发：插件注册的 /slash 在发送入口拦截（handler 型直调回显，不进 LLM 流）
   const cordisSlashMatch = /^\/([\w][\w-]*)[ \t]*(.*)$/s.exec(text.trim());
-  if (cordisSlashMatch && findCordisCommand(cordisSlashMatch[1])) {
+  if (cordisSlashMatch && findCordisCommandBridge(threadId, cordisSlashMatch[1])) {
     return interceptCordisPluginCommand(yunaWinId, threadId, text, cordisSlashMatch[1], cordisSlashMatch[2].trim());
   }
   if (isThreadBusyIncludingAcp(threadId)) {

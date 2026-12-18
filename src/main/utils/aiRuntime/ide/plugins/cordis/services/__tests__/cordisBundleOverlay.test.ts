@@ -8,7 +8,7 @@
  * 布尔禁用行在组装期剔除；`!!js` 表达式禁用态原样透传（求值归 Loader）。
  */
 import { readBundlePatchRowsFromDir, type CordisBundlePatchRow } from '../../cordisBaseBundlePatch';
-import { composeBundleRows, readRowDisabledExpr } from '../cordisBundleOverlay';
+import { applyPresetRowHostDiffs, composeBundleRows, readRowDisabledExpr } from '../cordisBundleOverlay';
 
 describe('composeBundleRows（真实 dsh-base 数据源）', () => {
   const rows = composeBundleRows();
@@ -26,11 +26,12 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(ids.has('session-telemetry-otel')).toBe(false);
   });
 
-  it('宿主等价实现覆盖的行被禁用（如 approval / commands / jobs）', () => {
+  it('宿主等价实现覆盖的行被禁用（如 approval / jobs）；commands 官方行启用', () => {
     const ids = new Set(rows.map((row) => row.id));
     expect(ids.has('approval')).toBe(false);
-    expect(ids.has('commands')).toBe(false);
     expect(ids.has('jobs')).toBe(false);
+    // info commands 交官方 CommandRuntime（scope 分层遮蔽），宿主不再禁用官方行
+    expect(ids.has('commands')).toBe(true);
   });
 
   it('表达式禁用行原样透传标记（求值归 Loader）', () => {
@@ -48,6 +49,13 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
   it('overlay config 覆盖官方默认（system-prompt 不注入官方身份段）', () => {
     const row = rows.find((entry) => entry.id === 'system-prompt');
     expect(row?.config).toMatchObject({ includeHarnessIdentity: false, personaPrefix: '' });
+  });
+
+  it('agent-preset-registry 行启用且默认 preset 为 standard', () => {
+    const row = rows.find((entry) => entry.id === 'agent-preset-registry');
+    expect(row).toBeDefined();
+    expect(row?.disabled === undefined || row?.disabled === false).toBe(true);
+    expect(row?.config).toEqual({ default: 'standard' });
   });
 
   it('repeat-tool-reminder 官方行保持启用且携带阈值配置', () => {
@@ -136,5 +144,88 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const uiCuaIndex = rows.findIndex((row) => row.id === 'ui-cua');
     expect(lastBase).toBeGreaterThan(-1);
     expect(uiCuaIndex).toBeGreaterThan(lastBase);
+  });
+
+  it('官方 commands 行存活（gap 2：官方 CommandRuntime 接管注册面）', () => {
+    const row = rows.find((entry) => entry.id === 'commands');
+    expect(row?.name).toBe('@deepseek-ai/dsh-commands');
+    expect(row?.disabled).toBeUndefined();
+  });
+
+  it('preset-standard 组行嵌入（gap 3：官方完整 standard preset）', () => {
+    const row = rows.find((entry) => entry.id === 'preset-standard');
+    expect(row?.name).toBe('@deepseek-ai/dsh-agent-preset');
+    expect(row?.group).toBeUndefined();
+    // info 组行 config[0] 是 preset 声明（id: standard + plugins 子行数组）
+    const preset = row?.config as {
+      id?: string;
+      order?: number;
+      plugins?: Array<{ id?: string; disabled?: unknown; isolate?: unknown; config?: unknown }>;
+    };
+    expect(preset?.id).toBe('standard');
+    expect(preset?.order).toBe(1);
+    const plugins = preset?.plugins ?? [];
+    // info 宿主差异子行：plugin-manager/market 恒禁用（宿主无 profile 生态）；
+    //      tool-web/tool-cordis 恒禁用（web 能力归宿主自有工具面；cordisInspect 归 client-runner）
+    const pluginManager = plugins.find((child) => child.id === 'tool-plugin-manager');
+    const pluginMarket = plugins.find((child) => child.id === 'tool-plugin-market');
+    expect(pluginManager?.disabled).toBe(true);
+    expect(pluginMarket?.disabled).toBe(true);
+    const toolWeb = plugins.find((child) => child.id === 'tool-web');
+    const toolCordis = plugins.find((child) => child.id === 'tool-cordis');
+    expect(toolWeb?.disabled).toBe(true);
+    expect(toolCordis?.disabled).toBe(true);
+    // info 官方语义子行原样保留：平台表达式禁用（求值归 Loader）与组行结构
+    const toolBash = plugins.find((child) => child.id === 'tool-bash');
+    expect(toolBash?.disabled).toEqual({ __jsExpr: "process.platform === 'win32'" });
+    const compaction = plugins.find((child) => child.id === 'compaction');
+    expect(compaction?.isolate).toEqual({ compaction: true, toolResultPruner: true });
+    const compactionChildren = (compaction?.config ?? []) as Array<{ id?: string }>;
+    expect(compactionChildren.map((child) => child.id)).toEqual([
+      'compaction-basic',
+      'command-compact',
+      'tool-result-pruner',
+    ]);
+    // info planning 组保持官方 isolate：planMode
+    const planning = plugins.find((child) => child.id === 'planning');
+    expect(planning?.isolate).toEqual({ planMode: true });
+  });
+
+  it('preset 组合行宿主差异（插件声明 preset 同样过决策表）', () => {
+    // info 非 preset 行原样透传
+    const plainRow: CordisBundlePatchRow = { id: 'plain', name: './lib/plain.cjs' };
+    expect(applyPresetRowHostDiffs(plainRow)).toBe(plainRow);
+    // info 插件声明的 preset 行：tool-web/tool-cordis 子行被决策表禁用，其余透传
+    const pluginPresetRow: CordisBundlePatchRow = {
+      id: 'preset-fixture',
+      name: '@deepseek-ai/dsh-agent-preset',
+      config: {
+        id: 'fixture',
+        order: 9,
+        plugins: [
+          { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web' },
+          { id: 'tool-cordis', name: '@deepseek-ai/dsh-tool-cordis' },
+          { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+          { id: 'custom', name: './lib/custom.cjs' },
+        ],
+      },
+    };
+    const patched = applyPresetRowHostDiffs(pluginPresetRow) as unknown as {
+      config: { plugins: Array<{ id: string; disabled?: unknown }> };
+    };
+    const children = patched.config.plugins;
+    expect(children.find((child) => child.id === 'tool-web')?.disabled).toBe(true);
+    expect(children.find((child) => child.id === 'tool-cordis')?.disabled).toBe(true);
+    expect(children.find((child) => child.id === 'tool-fs')?.disabled).toBeUndefined();
+    expect(children.find((child) => child.id === 'custom')?.disabled).toBeUndefined();
+    // info 源行不被原地修改（structuredClone 隔离）
+    const source = pluginPresetRow.config as { plugins: Array<{ id: string; disabled?: unknown }> };
+    expect(source.plugins.find((child) => child.id === 'tool-web')?.disabled).toBeUndefined();
+  });
+
+  it('preset-standard 位于宿主新增行之前（官方组合序：preset 声明先于 host 行）', () => {    const presetIndex = rows.findIndex((row) => row.id === 'preset-standard');
+    const uiCuaIndex = rows.findIndex((row) => row.id === 'ui-cua');
+    expect(presetIndex).toBeGreaterThan(-1);
+    expect(uiCuaIndex).toBeGreaterThan(presetIndex);
   });
 });

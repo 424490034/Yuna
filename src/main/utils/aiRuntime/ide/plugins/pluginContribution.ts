@@ -67,8 +67,8 @@ export interface PluginCommandItem {
   slash: string;
   /** 命令正文（支持 {{args}}） */
   body: string;
-  /** prompt = 正文按需注入的命令说明 */
-  invocation?: 'template' | 'prompt';
+  /** prompt = 正文按需注入的命令说明；handler = 官方 CommandRuntime 直调（无正文） */
+  invocation?: 'template' | 'prompt' | 'handler';
   /** 来源域 */
   origin: 'user' | 'project';
   /** 命令文件所在目录（解析相对资源用） */

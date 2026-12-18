@@ -154,7 +154,7 @@ function createScopedProxy(
 }
 
 /** 作用域外调用会产生孤儿贡献的注册/写入类方法 */
-const SCOPE_REQUIRED_METHODS = new Set(['register', 'registerProvider', 'setExecutor', 'guard']);
+const SCOPE_REQUIRED_METHODS = new Set(['register', 'registerProvider', 'setExecutor', 'guard', 'registerFileReceiptResolver']);
 
 /** tools 服务转发的方法名 */
 export const LEGACY_TOOLS_METHODS = [
@@ -172,7 +172,13 @@ export const LEGACY_TOOLS_METHODS = [
 ] as const;
 
 /** commands 服务转发的方法名 */
-const COMMANDS_METHODS = ['register', 'list', 'find', 'execute'] as const;
+const COMMANDS_METHODS = [
+  'register',
+  'list',
+  'find',
+  'execute',
+  'registerFileReceiptResolver',
+] as const;
 
 /** skills 服务转发的方法名 */
 const SKILLS_METHODS = ['register', 'registerProvider', 'list', 'snapshot', 'get'] as const;
@@ -218,6 +224,14 @@ export interface AttachCordisServicesOptions {
    * 是否挂载旧式宿主 tools 适配器（缺省 true；bundle 行模式由官方 tools 服务接管）
    */
   legacyTools?: boolean;
+  /**
+   * 是否跳过自建 commands 提供（bundle 行模式官方 CommandRuntime 接管）
+   *
+   * 官方命令面按 scope 分层（根面 global 层 / preset 子行 scope 层），自建扁平
+   * 全局表会让多 preset 各自的 `/compact` 在同一层撞名（历史事故），bundle 模式
+   * 必须交官方。
+   */
+  skipCommands?: boolean;
 }
 
 /**
@@ -234,7 +248,9 @@ export function attachCordisServices(ctx: Context, options: AttachCordisServices
   if (options.legacyTools !== false) {
     reflect.call(ctx, 'tools', createScopedProxy(currentToolsService, LEGACY_TOOLS_METHODS));
   }
-  reflect.call(ctx, 'commands', createScopedProxy(currentCommandsService, COMMANDS_METHODS));
+  if (options.skipCommands !== true) {
+    reflect.call(ctx, 'commands', createScopedProxy(currentCommandsService, COMMANDS_METHODS));
+  }
   reflect.call(ctx, 'skills', createScopedProxy(currentSkillsService, SKILLS_METHODS));
   // info 扩展运行时 API：后台 job / 外部子代理 / context breakdown 接到真实下游
   const extRuntime = createExtensionRuntimeServices({

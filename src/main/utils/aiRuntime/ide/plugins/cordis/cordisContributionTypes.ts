@@ -41,10 +41,10 @@ export interface CordisCommandContribution extends CordisGatedItem {
   name: string;
   /** 描述 */
   description: string;
-  /** 命令正文（prompt 型注入内容） */
+  /** 命令正文（prompt/template 型注入内容；handler 型为空） */
   body: string;
-  /** 调用方式 */
-  invocation: 'template' | 'prompt';
+  /** 调用方式（handler = 官方 CommandRuntime 执行，不注入正文） */
+  invocation: 'template' | 'prompt' | 'handler';
   /** 插件来源 id */
   pluginId: string;
 }

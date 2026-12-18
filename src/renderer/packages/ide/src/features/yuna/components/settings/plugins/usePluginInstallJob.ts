@@ -102,6 +102,8 @@ export function usePluginInstallJob(options: UsePluginInstallJobOptions): UsePlu
 	const timerRef = useRef<number | null>(null);
 	const mountedRef = useRef(true);
 	const lastParamsRef = useRef<PluginInstallStartParams | null>(null);
+	// info 发起安装同步进行中标记：starting 状态更新滞后，连点会在同一 tick 重复 start
+	const startInFlightRef = useRef(false);
 	const succeededRef = useRef(options.onSucceeded);
 	succeededRef.current = options.onSucceeded;
 
@@ -156,9 +158,10 @@ export function usePluginInstallJob(options: UsePluginInstallJobOptions): UsePlu
 	/** 发起安装 */
 	const start = useCallback(
 		async (params: PluginInstallStartParams) => {
-			if (!shell || starting) {
+			if (!shell || starting || startInFlightRef.current) {
 				return;
 			}
+			startInFlightRef.current = true;
 			lastParamsRef.current = params;
 			setActiveParams(params);
 			setStarting(true);
@@ -207,6 +210,7 @@ export function usePluginInstallJob(options: UsePluginInstallJobOptions): UsePlu
 					});
 				}
 			} finally {
+				startInFlightRef.current = false;
 				if (mountedRef.current) {
 					setStarting(false);
 				}

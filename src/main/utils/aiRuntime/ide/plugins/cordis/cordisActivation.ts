@@ -23,6 +23,10 @@ import {
   startCordisRuntime,
 } from './cordisRuntime';
 import { cordisPluginIdFor } from './cordisPluginId';
+import {
+  registerCordisPluginRoot,
+  unregisterCordisPluginRoot,
+} from './cordisResolveHook';
 import { registerPluginConfigSchema } from './pluginConfigStore';
 import {
   clearActivationRecords,
@@ -99,6 +103,10 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
   }
   // info entry id 保持一致官方口径（settings ns = entry id = 包名；project 域加后缀）
   const packageName = readCordisPackageMetaSync(input.installDir)?.name ?? undefined;
+  // info 已安装插件根登记：bundle 子行以裸包名自引用插件内模块时由模块加载器按此定位
+  if (packageName) {
+    registerCordisPluginRoot(packageName, input.installDir);
+  }
   const pluginId = cordisPluginIdFor(input.installDir, {
     ...(packageName !== undefined ? { packageName } : {}),
     ...(input.scope !== undefined ? { scope: input.scope } : {}),
@@ -121,11 +129,20 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
       // info 登记插件声明的 Config schema：配置面板按此渲染字段与校验取值
       const exports = readPluginExports(pluginId);
       registerPluginConfigSchema(input.installDir, exports?.Config);
+    } else {
+      // info 激活未生效：插件根登记一并回收（脏映射会让加载器解析到未挂载目录）
+      if (packageName) {
+        unregisterCordisPluginRoot(packageName);
+      }
     }
     return { ok: true, active: result.active, ...(result.reason ? { reason: result.reason } : {}) };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     aiLogger.error(`[cordis] plugin "${pluginId}" activation failed: ${reason}`);
+    // info 激活异常：插件根登记一并回收
+    if (packageName) {
+      unregisterCordisPluginRoot(packageName);
+    }
     return { ok: false, active: false, reason };
   }
 }
@@ -150,6 +167,11 @@ export function deactivateCordisPlugin(installDir: string): Promise<boolean> {
   }
   const task = (async (): Promise<boolean> => {
     const record = getActivationRecord(installDir);
+    // info 注销插件根登记：停用后 bundle 子行的包名自引用不再指向该目录
+    const packageName = readCordisPackageMetaSync(installDir)?.name;
+    if (packageName) {
+      unregisterCordisPluginRoot(packageName);
+    }
     if (!record) {
       return false;
     }

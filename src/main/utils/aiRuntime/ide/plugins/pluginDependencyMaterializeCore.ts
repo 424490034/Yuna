@@ -163,3 +163,61 @@ export function buildPeerLinkPlan(
   }
   return plan;
 }
+
+/** 自链接检查结果 */
+export interface PluginSelfLinkPlan {
+  /** 需要创建的自链接（根 node_modules/<name> → 安装目录） */
+  needed: boolean;
+  /** 插件包名（清单不可读时 null） */
+  name: string | null;
+  /** 既有链接冲突（已存在同名链接但指向其他目录） */
+  conflict: boolean;
+}
+
+/**
+ * 构建插件自链接计划（bundle 插件以自身包名自引用内部模块的安装期物化）
+ *
+ * 官方组合数据面：bundle patch 子行常以裸包名（可带子路径）引用插件内模块，
+ * Node 解析要求插件根 node_modules 存在指向插件安装目录的自链接。
+ *
+ * @param installDir 插件安装目录
+ * @param root 插件根目录（共享 node_modules 所在）
+ * @returns 自链接计划
+ */
+export function buildPluginSelfLinkPlan(installDir: string, root: string): PluginSelfLinkPlan {
+  const name = readPackageNameSafe(installDir);
+  if (!name) {
+    return { needed: false, name: null, conflict: false };
+  }
+  const linkPath = path.join(root, 'node_modules', name);
+  const resolvedInstall = path.resolve(installDir);
+  if (fs.existsSync(path.join(linkPath, 'package.json'))) {
+    // info 已有同名链接：指向本目录即幂等满足；指向其他目录视为冲突（不覆盖，交告警）
+    let target: string;
+    try {
+      target = fs.realpathSync(linkPath);
+    } catch {
+      target = path.resolve(linkPath);
+    }
+    const sameTarget = target.toLowerCase() === resolvedInstall.toLowerCase();
+    return { needed: false, name, conflict: !sameTarget };
+  }
+  return { needed: true, name, conflict: false };
+}
+
+/**
+ * 读取目录 package.json 的 name（容错；Core 层不依赖 pluginEntryResolve 以免环）
+ *
+ * @param dir 目录
+ * @returns 包名；不可读时 null
+ */
+function readPackageNameSafe(dir: string): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as {
+      name?: unknown;
+    };
+    return typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : null;
+  } catch {
+    return null;
+  }
+}

@@ -84,6 +84,7 @@ const HOST_SERVICE_PACKAGES = [
   '@deepseek-ai/dsh-session-store',
   '@deepseek-ai/dsh-host-webserver',
   '@deepseek-ai/dsh-agent-default-model',
+  '@deepseek-ai/dsh-api-settings-controller',
 ] as const;
 
 /** 已挂载的宿主服务实例引用（跨 chunk 共享单例） */
@@ -158,6 +159,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     mcpManager,
     webServer,
     agentDefaultModel,
+    modelControllerModule,
   ] = await Promise.all([
     // info 统一用非字面量说明符导入：字面量会把官方包的声明文件拉进本仓类型程序，
     // info 其模块增强（针对新版线 llm/session）会污染 bridge 侧仍在使用的 rc.1 协议类型
@@ -194,6 +196,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     // info 插件高频依赖：webServer 承载插件 HTTP 面板，agentDefaultModel 提供默认模型选择
     requiredImport('@deepseek-ai/dsh-host-webserver'),
     requiredImport('@deepseek-ai/dsh-agent-default-model'),
+    // info 官方模型目录控制器（modelController：provider 分组目录 + 默认选择；消费宿主 llm registry=IDE 内部模型）
+    optionalImport('@deepseek-ai/dsh-api-settings-controller'),
   ]);
 
   // info PTC 代码运行时（服务键 ptcRuntime）
@@ -233,6 +237,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     ...(mcpManager ? { mcpManager } : {}),
     ...(webServer ? { webServer } : {}),
     ...(agentDefaultModel ? { agentDefaultModel } : {}),
+    ...(modelControllerModule ? { modelController: modelControllerModule } : {}),
   } as unknown as DshHostServiceModules;
 };
 
@@ -455,6 +460,11 @@ export async function mountDshHostServices(
       }) as never,
     );
   }
+  // info 官方模型目录控制器：catalog/initializeDefaultModel 消费 llm registry 与 agentDefaultModel
+  if (modules.modelController) {
+    const ctor = asServiceConstructor(modules.modelController.default);
+    new ctor(ctx, resolveServiceConfig(ctor, {}) as never);
+  }
   // info 子代理传输提供者：官方以插件形态向 ctx.subagents 注册（缺省 fork 继承上下文）
   // info 缺它时 tool-subagent 的 `provider` 配置永远解析不到，工具不会注册
   for (const rawProvider of [modules.subagentSpawn, modules.subagentFork]) {
@@ -547,7 +557,8 @@ function attachCordisWebServerAuthorize(ctx: Context): void {
  * 顺序保持一致官方依赖面：
  *   1. 组合外前置行（fs/shell 本地后端）——官方 base 行（如 shell-env）依赖 shell 能力
  *   2. 官方组合行（dsh-base patch + 宿主 overlay）
- *   3. 组合外后置行（webserver / agent-default-model / mcp-manager——官方 web 层才有的行）
+ *   3. 组合外后置行（webserver / directory-picker-auto / workspace / file-upload /
+ *      session-controller / workspace-controller / mcp-manager——官方 web 层才有的行）
  *   4. 宿主自研适配器（官方行 overlay 禁用的服务键由宿主实现提供）
  *
  * @param ctx cordis 根 Context（须已挂 Loader；profileContext/dshHomePath 已由入口提供）
@@ -587,10 +598,22 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   const postRows: CordisBundlePatchRow[] = [
     // info 插件 Web 服务器：官方 web bundle 层的行；host 127.0.0.1 / port 0 系统分配
     { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
+    // info 目录选择器后端：必须早于 workspace-controller 行并最终激活（提供 directoryPicker 服务）
+    { id: 'directory-picker-auto', name: '@deepseek-ai/dsh-host-directory-picker-auto', config: {} },
+    // info 工作区注册表（官方 dsh-workspace 默认导出）
+    { id: 'workspace', name: '@deepseek-ai/dsh-workspace', config: {} },
+    // info 文件上传服务（构造期依赖宿主 commands/connection 适配面）
+    { id: 'file-upload', name: '@deepseek-ai/dsh-client-file-upload', config: {} },
+    // info 会话控制器（提供 sessionController 服务；依赖 preset 注册表/agents/workspaceRegistry 等）
+    { id: 'session-controller', name: '@deepseek-ai/dsh-api-session-controller', config: {} },
+    // info 工作区控制器（提供 workspaceController 服务；依赖 directoryPicker/workspaceRegistry）
+    { id: 'workspace-controller', name: '@deepseek-ai/dsh-api-workspace-controller', config: {} },
     // info 代理默认模型：官方 base 行承载（loader 挂载带 activation record，saveSelection 可持久化；
     //      IDE 默认模型由 cordisLlmPiAiBridge 投影写入）
     // info MCP 服务器管理器：官方 web 层带 inject [credentials]；依赖缺席时行保持等待（不挂住装载队列）
     { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager' },
+    // info 官方模型目录控制器（modelController）：catalog 消费 llm registry（IDE 内部模型）与 agentDefaultModel
+    { id: 'model-controller', name: '@deepseek-ai/dsh-api-settings-controller', config: {} },
   ];
   await mountBundleRows(ctx, postRows);
 
@@ -638,9 +661,28 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   ensureTypertCodecCompat(ctx);
   // info 设置命名空间句柄兼容（插件按新版 `settings.register` 写法编译）
   ensureSettingsRegisterCompat(ctx);
+  // info ui-theme 行初值同步：IDE 配色模式写入 settings 文档（dsh-orb watchAppearance 消费）
+  await syncInitialUiThemeProjection();
   aiLogger.info(
     `[cordis] host services mounted from bundle rows (${baseResult.created.length} base rows, ${baseResult.failed.length} failed)`,
   );
+}
+
+/**
+ * ui-theme 行初值同步：读 IDE 设置 ui.colorMode 写入 ui-theme 行（fire-and-forget 失败静默）
+ *
+ */
+async function syncInitialUiThemeProjection(): Promise<void> {
+  try {
+    const { readIdeUiColorMode } = await import('./cordisUiThemeSource');
+    const { projectIdeColorModeToUiTheme } = await import('./cordisUiThemeProjection');
+    await projectIdeColorModeToUiTheme(readIdeUiColorMode());
+  } catch (error) {
+    // info 投影缺席不阻断挂载主流程（行未挂载/jest 环境属常态）
+    aiLogger.warn(
+      `[cordis] ui-theme 初值同步失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 /**
@@ -860,8 +902,11 @@ export function ensureTypertCodecCompat(ctx: Context): void {
   if (typert[marker] === true) {
     return;
   }
-  const original = (typert.register as (descriptor: unknown) => unknown).bind(typert);
-  typert.register = (descriptor: unknown) => original(normalizeTypertRegistration(descriptor));
+  const original = typert.register as (this: unknown, descriptor: unknown) => unknown;
+  // info 必须透传动态 this：cordis traceable 代理以调用方上下文遮蔽服务方法的 this.ctx
+  typert.register = function (this: unknown, descriptor: unknown): unknown {
+    return original.call(this, normalizeTypertRegistration(descriptor));
+  };
   typert[marker] = true;
   aiLogger.info('[cordis] typert strict codec 兼容归一已接线');
 }
@@ -873,8 +918,8 @@ export function ensureTypertCodecCompat(ctx: Context): void {
  * @returns 服务键集合
  */
 function collectBundleProvidedServiceKeys(ctx: Context): string[] {
+  // info commands 在 bundle 模式由官方 CommandRuntime 行提供，非固定键；按 ctx 实际探测
   const fixedKeys = [
-    'commands',
     'skills',
     'jobs',
     'approval',
@@ -893,6 +938,9 @@ function collectBundleProvidedServiceKeys(ctx: Context): string[] {
   const keys = [...new Set([...fixedKeys, ...probed])];
   if (hasCordisToolsService(ctx)) {
     keys.unshift('tools');
+  }
+  if (probeTarget['commands'] !== undefined) {
+    keys.unshift('commands');
   }
   return keys;
 }
@@ -958,6 +1006,7 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
     ['cliAccounts', 'cliAccounts'],
     ['upstreamSkills', 'upstreamSkills'],
     ['mcpManager', 'mcpManager'],
+    ['modelController', 'modelController'],
   ];
   for (const [moduleKey, serviceKey] of optionalKeys) {
     if (modules[moduleKey]) {

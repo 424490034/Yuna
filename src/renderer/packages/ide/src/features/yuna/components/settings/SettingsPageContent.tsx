@@ -718,6 +718,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 										t,
 									}}
 									pluginId={activePluginSection.pluginId}
+									only={activePluginSection.sectionId}
 								/>
 							) : null}
 

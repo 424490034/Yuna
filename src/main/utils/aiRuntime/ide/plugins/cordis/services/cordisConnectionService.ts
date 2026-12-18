@@ -123,6 +123,11 @@ export interface CordisConnectionService {
   readonly requestRejection: (
     request: CordisConnectionRequestLike,
   ) => CordisAdmitVerdict['rejection'] | undefined;
+  /**
+   * 官方鉴权探针：请求是否通过 fence 裁决（等价 admit 无 rejection）
+   * dsh-orb 等生态插件以 `connection.isAuthenticated(request)` 判定路由准入。
+   */
+  readonly isAuthenticated: (request: CordisConnectionRequestLike) => boolean;
 }
 
 /** 宿主 Express 路由挂载点（由 nodeServer 注入） */
@@ -229,6 +234,8 @@ export function createCordisConnectionService(
     admit,
 
     requestRejection: (request) => admit(request).rejection,
+
+    isAuthenticated: (request) => admit(request).rejection === undefined,
 
     fetch: {
       register(route: CordisFetchRoute): () => Promise<void> {

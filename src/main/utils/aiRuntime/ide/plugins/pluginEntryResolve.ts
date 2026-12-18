@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { isPathInsidePluginRoot } from './pluginProjectScopeCore';
+import { findHostPackageDirSync } from './pluginDependencyMaterializeCore';
+import { resolveHostBase } from './pluginDependencyMaterialize';
 
 /**
  * 判断入口声明是否为本地路径形态（相对/绝对/file URL/盘符）
@@ -86,7 +88,7 @@ function pickExportsTarget(value: unknown, depth = 0): string | null {
  * @param exportsField package.json 的 exports 字段
  * @returns 入口相对路径；未声明根入口时 null
  */
-function readExportsRootEntry(exportsField: unknown): string | null {
+export function readExportsRootEntry(exportsField: unknown): string | null {
   if (typeof exportsField === 'string') {
     return exportsField.trim() || null;
   }
@@ -106,7 +108,7 @@ function readExportsRootEntry(exportsField: unknown): string | null {
 }
 
 /** 包 specifier 拆分结果 */
-interface PackageSpecifier {
+export interface PackageSpecifier {
   /** 包名（含作用域，如 `dsh-mnemon` / `@scope/name`） */
   packageName: string;
   /** 子路径（`.` 或 `./bundle`） */
@@ -119,7 +121,7 @@ interface PackageSpecifier {
  * @param specifier 入口声明
  * @returns 拆分结果；非包形态（本地路径/带脚本扩展名的文件）时 null
  */
-function splitPackageSpecifier(specifier: string): PackageSpecifier | null {
+export function splitPackageSpecifier(specifier: string): PackageSpecifier | null {
   if (!specifier || isPathLikeSpecifier(specifier)) {
     return null;
   }
@@ -173,7 +175,7 @@ function readPackageName(pkgDir: string): string | null {
  * @param subpath 子路径（`.` 或 `./x`）
  * @returns 入口文件绝对路径；无法解析时 null
  */
-function resolvePackageSubpathEntry(pkgDir: string, subpath: string): string | null {
+export function resolvePackageSubpathEntry(pkgDir: string, subpath: string): string | null {
   let parsed: { main?: unknown; exports?: unknown };
   try {
     parsed = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
@@ -212,13 +214,26 @@ function resolvePackageSubpathEntry(pkgDir: string, subpath: string): string | n
 }
 
 /**
- * 按包 specifier 解析入口文件（插件自带依赖优先，其次安装目录即包根）
+ * 入口解析选项（宿主基准目录可注入以隔离测试环境）
+ */
+export interface PluginEntryResolveOptions {
+  /** 宿主基准目录（宿主 node_modules 回退解析锚点；缺省取应用根） */
+  hostBase?: string;
+}
+
+/**
+ * 按包 specifier 解析入口文件（插件自带依赖 → 安装目录自引用 → 宿主 node_modules 回退）
  *
  * @param installDir 插件安装目录
  * @param specifier 包 specifier（可带子路径）
+ * @param options 解析选项
  * @returns 入口文件绝对路径；无法解析时 null
  */
-function resolvePackageEntry(installDir: string, specifier: string): string | null {
+function resolvePackageEntry(
+  installDir: string,
+  specifier: string,
+  options: PluginEntryResolveOptions = {},
+): string | null {
   const parsed = splitPackageSpecifier(specifier);
   if (!parsed) {
     return null;
@@ -234,7 +249,19 @@ function resolvePackageEntry(installDir: string, specifier: string): string | nu
   // info 形态二：插件包本身就是该包（安装目录即包根，官方 patch 行常见自引用写法）
   const selfName = readPackageName(installDir);
   if (selfName && selfName === parsed.packageName) {
-    return resolvePackageSubpathEntry(installDir, parsed.subpath);
+    const self = resolvePackageSubpathEntry(installDir, parsed.subpath);
+    if (self) {
+      return self;
+    }
+  }
+  // info 形态三：宿主 node_modules 回退（官方 @deepseek-ai/* 等宿主作用域包）
+  const hostBase = options.hostBase ?? resolveHostBase();
+  const hostDir = findHostPackageDirSync(parsed.packageName, hostBase);
+  if (hostDir) {
+    const fromHost = resolvePackageSubpathEntry(hostDir, parsed.subpath);
+    if (fromHost) {
+      return fromHost;
+    }
   }
   return null;
 }
@@ -244,14 +271,19 @@ function resolvePackageEntry(installDir: string, specifier: string): string | nu
  *
  * @param installDir 插件安装目录
  * @param entryModule 入口声明
+ * @param options 解析选项（宿主基准目录可注入）
  * @returns 入口文件绝对路径；无法解析时 null
  */
-export function resolvePluginEntryModulePath(installDir: string, entryModule: string): string | null {
+export function resolvePluginEntryModulePath(
+  installDir: string,
+  entryModule: string,
+  options: PluginEntryResolveOptions = {},
+): string | null {
   if (isPathLikeSpecifier(entryModule)) {
     return path.resolve(installDir, entryModule);
   }
   // info 包 specifier（含子路径导出，如 `dsh-mnemon/bundle`）按 Node 语义解析
-  const fromPackage = resolvePackageEntry(installDir, entryModule);
+  const fromPackage = resolvePackageEntry(installDir, entryModule, options);
   if (fromPackage) {
     return fromPackage;
   }
@@ -269,4 +301,61 @@ export function resolvePluginEntryModulePath(installDir: string, entryModule: st
  */
 export function isEntryInsidePluginRoot(installDir: string, entryPath: string): boolean {
   return isPathInsidePluginRoot(entryPath, installDir);
+}
+
+/**
+ * 尝试读取路径的真实形态（不存在或失败时返回解析后的绝对路径）
+ *
+ * @param target 目标路径
+ * @returns 真实路径
+ */
+function safeRealpath(target: string): string {
+  const resolved = path.resolve(target);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/**
+ * 判断入口路径是否落在宿主 node_modules 内（安全边界：外部宿主包行允许挂载）
+ *
+ * 沿宿主基准目录祖先链检查每一级 `node_modules`（按真实路径比对，兼容
+ * node_modules 为符号链接与 pnpm 包软链场景）。
+ *
+ * @param entryPath 入口文件绝对路径
+ * @param hostBase 宿主基准目录（缺省取应用根）
+ * @returns 是否在宿主 node_modules 内
+ */
+export function isHostModulePath(entryPath: string, hostBase?: string): boolean {
+  const realEntry = safeRealpath(entryPath);
+  const base = path.resolve(hostBase ?? resolveHostBase());
+  for (let dir = base; ; dir = path.dirname(dir)) {
+    const nodeModulesDir = path.join(dir, 'node_modules');
+    if (fs.existsSync(nodeModulesDir)) {
+      if (isPathInsidePluginRoot(realEntry, safeRealpath(nodeModulesDir))) {
+        return true;
+      }
+    }
+    if (path.dirname(dir) === dir) {
+      return false;
+    }
+  }
+}
+
+/**
+ * 判断入口路径是否在插件允许的挂载边界内（插件根内或宿主 node_modules 内）
+ *
+ * @param installDir 插件安装目录
+ * @param entryPath 入口文件绝对路径
+ * @param options 解析选项
+ * @returns 是否允许挂载
+ */
+export function isEntryAllowedForPlugin(
+  installDir: string,
+  entryPath: string,
+  options: PluginEntryResolveOptions = {},
+): boolean {
+  return isEntryInsidePluginRoot(installDir, entryPath) || isHostModulePath(entryPath, options.hostBase);
 }

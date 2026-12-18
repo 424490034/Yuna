@@ -17,6 +17,7 @@ import { app } from 'electron';
 import { aiLogger } from '../../../logger';
 import {
   buildPeerLinkPlan,
+  buildPluginSelfLinkPlan,
   findMissingPackagesSync,
   mergeDependencyMaps,
   readPluginDependencyManifestSync,
@@ -159,6 +160,48 @@ function linkHostPeersSync(root: string, hostBase: string, peers: Record<string,
 }
 
 /**
+ * 在插件根 node_modules 建立插件自链接（Windows junction / POSIX 目录符号链接）
+ *
+ * bundle 插件以自身包名自引用内部模块（官方 bundle patch 子行常见形态）时，
+ * Node 解析要求插件根 node_modules 存在指向安装目录的自链接。
+ *
+ * @param installDir 插件安装目录
+ * @param root 插件根目录
+ * @returns 自链接状态（created=本次创建；conflict=既有链接指向其他目录）
+ */
+function ensurePluginSelfLinkSync(
+  installDir: string,
+  root: string,
+): { created?: boolean; conflict?: boolean } {
+  const plan = buildPluginSelfLinkPlan(installDir, root);
+  if (!plan.name) {
+    return {};
+  }
+  if (plan.conflict) {
+    aiLogger.warn(
+      `[ide-plugin] 自链接冲突（既有链接指向其他目录，不覆盖） ${plan.name}: ${root}`,
+    );
+    return { conflict: true };
+  }
+  if (!plan.needed) {
+    return {};
+  }
+  const linkPath = path.join(root, 'node_modules', plan.name);
+  try {
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(path.resolve(installDir), linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    aiLogger.info(`[ide-plugin] 插件自链接完成 ${plan.name} → ${path.resolve(installDir)}`);
+    return { created: true };
+  } catch (error) {
+    // info 自链接失败不阻断激活（hook 兜底仍可按锚点解析），仅告警
+    aiLogger.warn(
+      `[ide-plugin] 插件自链接失败 ${plan.name}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return {};
+  }
+}
+
+/**
  * 确保插件依赖已物化到插件根（激活前调用；幂等 + 单飞 + 同指纹失败记忆）
  *
  * @param installDir 插件安装目录
@@ -170,6 +213,9 @@ export function ensurePluginDependenciesMaterializedAsync(
   options: DependencyMaterializeOptions = {},
 ): Promise<DependencyMaterializeResult> {
   const root = path.dirname(path.resolve(installDir));
+  // info 自链接在任何短路（单飞/失败记忆）之前保证：廉价幂等文件操作，
+  //      bundle 插件子行按包名自引用依赖它，与依赖安装流程解耦
+  ensurePluginSelfLinkSync(installDir, root);
   const inflight = inflightByRoot.get(root);
   if (inflight) {
     return inflight;

@@ -125,6 +125,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	const [revealBusyKey, setRevealBusyKey] = useState<string | null>(null);
 	// info 定位目录进行中键集合：同一目标请求完成前拦截重复触发
 	const revealInFlightRef = useRef<Set<string>>(new Set());
+	// info 面板动作进行中键：同步拦截同一 tick 内的连续触发（busyKey 状态更新异步，无法拦住二连点）
+	const actionInFlightRef = useRef<string | null>(null);
 	const [toast, setToast] = useState<ToastState>(null);
 	// info 升级 dry-run 预览弹窗（预览确认后才触发真实升级）
 	const [upgradePreview, setUpgradePreview] = useState<{
@@ -158,6 +160,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	const [bundleRowsTarget, setBundleRowsTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
 	const [bundleRows, setBundleRows] = useState<PluginBundleRowRow[]>([]);
 	const [bundleRowsBusyId, setBundleRowsBusyId] = useState<string | null>(null);
+	// info 行级开关进行中标记：同步拦截同一行连续点击
+	const bundleRowsInFlightRef = useRef(false);
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
@@ -345,9 +349,10 @@ export function SettingsPluginsPanel({ shell }: Props) {
 			payload: Record<string, unknown>,
 			successText?: string
 		) => {
-			if (!shell) {
+			if (!shell || actionInFlightRef.current !== null) {
 				return false;
 			}
+			actionInFlightRef.current = busy;
 			setBusyKey(busy);
 			try {
 				const result = (await shell.invoke(channel, payload)) as { ok?: boolean; error?: string };
@@ -364,6 +369,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
 				return false;
 			} finally {
+				actionInFlightRef.current = null;
 				setBusyKey(null);
 			}
 		},
@@ -477,9 +483,10 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	// info 改写行级开关（主进程写入 disabled 后热重载生效，返回新行视图刷新列表）
 	const handleToggleBundleRow = useCallback(
 		async (installDir: string, rowId: string, disabled: boolean) => {
-			if (!shell) {
+			if (!shell || bundleRowsInFlightRef.current) {
 				return;
 			}
+			bundleRowsInFlightRef.current = true;
 			setBundleRowsBusyId(rowId);
 			try {
 				const result = (await shell.invoke('plugins:setBundleRowDisabled', { installDir, rowId, disabled })) as {
@@ -497,6 +504,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 			} catch (error) {
 				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
 			} finally {
+				bundleRowsInFlightRef.current = false;
 				setBundleRowsBusyId(null);
 			}
 		},
@@ -505,7 +513,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 
 	const handleUninstall = useCallback(
 		async (installDir: string, pluginName: string) => {
-			if (!shell) {
+			if (!shell || actionInFlightRef.current !== null) {
 				return;
 			}
 			// info 卸载前 dry-run：与真实卸载共用引用保护判定，提前告知目录是否保留

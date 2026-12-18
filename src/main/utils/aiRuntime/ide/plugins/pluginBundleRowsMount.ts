@@ -11,7 +11,8 @@
  *     patch 中解析结果与主入口相同模块的行去重跳过
  *   - 行内 `!!js` 表达式（disabled/config）原样透传，求值归 Loader 官方语义
  *   - 行名解析：相对路径与裸自包名经共享解析器定位到插件目录内文件；
- *     解析不到的行跳过并记录（外部依赖行不在本宿主语义内）
+ *     宿主作用域包（@deepseek-ai/* 等）回退宿主 node_modules 解析并允许挂载
+ *     （安全边界：插件根内或宿主 node_modules 内）；解析不到的行跳过并记录
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,8 +23,13 @@ import {
   type CordisBundlePatchRow,
 } from './cordis/cordisBaseBundlePatch';
 import { mountBundleRows, type CordisBundleMountResult } from './cordis/services/cordisBundleMount';
+import { applyPresetRowHostDiffs } from './cordis/services/cordisBundleOverlay';
 import { getRootCtx } from './cordis/cordisRuntime';
-import { resolvePluginEntryModulePath } from './pluginEntryResolve';
+import {
+  isEntryAllowedForPlugin,
+  resolvePluginEntryModulePath,
+  type PluginEntryResolveOptions,
+} from './pluginEntryResolve';
 
 /** 收集结果 */
 export interface PluginBundleRows {
@@ -74,27 +80,34 @@ export function readDshBundlePatchPath(installDir: string): string | null {
  *
  * @param installDir 插件安装目录
  * @param skipModulePath 主入口已挂载的模块绝对路径（同模块行去重）
+ * @param options 解析选项（宿主基准目录可注入）
  * @returns 收集结果
  */
-export function collectPluginBundleRows(installDir: string, skipModulePath?: string): PluginBundleRows {
+export function collectPluginBundleRows(
+  installDir: string,
+  skipModulePath?: string,
+  options: PluginEntryResolveOptions = {},
+): PluginBundleRows {
   const result: PluginBundleRows = { rows: [], dedupedEntryRowIds: [], unresolved: [] };
   const patchPath = readDshBundlePatchPath(installDir);
   if (!patchPath) {
     return result;
   }
   const normalizedSkip = skipModulePath ? path.resolve(skipModulePath).toLowerCase() : undefined;
-  for (const row of readBundlePatchRowsFromFile(patchPath)) {
+  for (const rawRow of readBundlePatchRowsFromFile(patchPath)) {
+    // info preset 组合行先过宿主差异（决策表禁用子行；须在 name 被模块路径替换前应用）
+    const row = applyPresetRowHostDiffs(rawRow);
     // info 布尔禁用行在收集期剔除（数据每次激活重算，等价官方「禁用不删行」）
     if (row.disabled === true) {
       continue;
     }
-    const resolved = resolvePluginEntryModulePath(installDir, row.name);
+    const resolved = resolvePluginEntryModulePath(installDir, row.name, options);
     if (!resolved) {
       result.unresolved.push({ id: row.id, reason: `模块名不可解析: ${row.name}` });
       continue;
     }
     const resolvedAbsolute = path.resolve(resolved);
-    if (!resolvedAbsolute.toLowerCase().startsWith(path.resolve(installDir).toLowerCase())) {
+    if (!isEntryAllowedForPlugin(installDir, resolvedAbsolute, options)) {
       result.unresolved.push({ id: row.id, reason: `模块越界插件根: ${row.name}` });
       continue;
     }
@@ -107,6 +120,9 @@ export function collectPluginBundleRows(installDir: string, skipModulePath?: str
       name: resolvedAbsolute,
       ...(row.config !== undefined ? { config: row.config } : {}),
       ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
+      ...(row.group !== undefined ? { group: row.group } : {}),
+      ...(row.inject !== undefined ? { inject: row.inject } : {}),
+      ...(row.isolate !== undefined ? { isolate: row.isolate } : {}),
     });
   }
   return result;
@@ -129,11 +145,13 @@ export interface PluginEntryRow {
  *
  * @param installDir 插件安装目录
  * @param entryModulePath 主入口模块绝对路径
+ * @param options 解析选项（宿主基准目录可注入）
  * @returns 主入口行；patch 层缺失或无匹配行时 null
  */
 export function readEntryRowConfig(
   installDir: string,
   entryModulePath: string,
+  options: PluginEntryResolveOptions = {},
 ): PluginEntryRow | null {
   const patchPath = readDshBundlePatchPath(installDir);
   if (!patchPath) {
@@ -141,7 +159,7 @@ export function readEntryRowConfig(
   }
   const normalizedEntry = path.resolve(entryModulePath).toLowerCase();
   for (const row of readBundlePatchRowsFromFile(patchPath)) {
-    const resolved = resolvePluginEntryModulePath(installDir, row.name);
+    const resolved = resolvePluginEntryModulePath(installDir, row.name, options);
     if (!resolved || path.resolve(resolved).toLowerCase() !== normalizedEntry) {
       continue;
     }
@@ -158,13 +176,15 @@ export type PluginBundleRowsMountResult = CordisBundleMountResult;
  *
  * @param installDir 插件安装目录
  * @param skipModulePath 主入口已挂载的模块绝对路径
+ * @param options 解析选项（宿主基准目录可注入）
  * @returns 挂载结果；无 patch 层或运行时未启动时 undefined
  */
 export async function mountPluginBundleRows(
   installDir: string,
   skipModulePath?: string,
+  options: PluginEntryResolveOptions = {},
 ): Promise<PluginBundleRowsMountResult | undefined> {
-  const collected = collectPluginBundleRows(installDir, skipModulePath);
+  const collected = collectPluginBundleRows(installDir, skipModulePath, options);
   if (collected.rows.length === 0 && collected.unresolved.length === 0) {
     return undefined;
   }

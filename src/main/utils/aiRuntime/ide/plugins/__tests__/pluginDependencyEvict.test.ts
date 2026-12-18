@@ -149,6 +149,36 @@ describe('evictPluginDependencies', () => {
     expect(fs.existsSync(path.join(root, 'package.json'))).toBe(false);
   });
 
+  it('无依赖声明也移除自链接（先于早期返回）', async () => {
+    const root = path.join(tmpRoot, 'plugins-self-evict');
+    const dir = path.join(root, 'dsh-orb');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'dsh-orb' }), 'utf8');
+    // info 预置自链接（模拟激活期物化产物）
+    const linkPath = path.join(root, 'node_modules', 'dsh-orb');
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(dir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    const result = await evictPluginDependencies(dir);
+    expect(result.skipped).toBe(true);
+    expect(fs.existsSync(linkPath)).toBe(false);
+  });
+
+  it('自链接指向其他目录时不触碰', async () => {
+    const root = path.join(tmpRoot, 'plugins-conflict-evict');
+    const dir = path.join(root, 'dsh-orb');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'dsh-orb' }), 'utf8');
+    // info 冲突链接指向兄弟目录：卸载不得破坏他人链接
+    const other = path.join(root, 'other');
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, 'package.json'), '{"name":"dsh-orb"}', 'utf8');
+    const linkPath = path.join(root, 'node_modules', 'dsh-orb');
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(other, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    await evictPluginDependencies(dir);
+    expect(fs.realpathSync(linkPath).toLowerCase()).toBe(fs.realpathSync(other).toLowerCase());
+  });
+
   it('摘除未声明依赖键并 reconcile 根（兄弟声明保留）', async () => {
     const dir = makePlugin('gone', { zod: '^4.0.0', openai: '^7.0.0' });
     const sibling = makePlugin('keeper', { openai: '^7.0.0' });

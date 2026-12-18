@@ -7,6 +7,7 @@
  * 用途：`plugins:getClientEntries` RPC 供渲染层启动时批量拉取并激活槽位。
  * 高频只读结果（声明/入口状态/视图/行包）按文件戳缓存，文件变化后自动重建。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -190,6 +191,12 @@ export function readPluginClientEntryRev(entryFile: string): string | undefined 
   return readEntryFileState(entryFile).state.rev;
 }
 
+/** 判断行是否为官方 dsh-base 行（按真实包名判定，兼容绝对路径行名） */
+function isDshBaseRow(row: ResolvedBundleRow): boolean {
+  const packageName = row.packageName ?? row.name;
+  return packageName === '@deepseek-ai/dsh-base' || packageName.startsWith('@deepseek-ai/dsh-base/');
+}
+
 /**
  * 组装单个插件的客户端入口描述符
  *
@@ -292,8 +299,10 @@ const requireForBundleRows = createRequire(__filename);
 interface ResolvedBundleRow {
   /** 行 id */
   id: string;
-  /** 行包名 */
+  /** 行名（裸包名 / 绝对目录 / 绝对入口文件路径） */
   name: string;
+  /** 真实包名（绝对入口文件路径行回填 package.json name） */
+  packageName?: string;
   /** package.json 绝对路径 */
   packageJsonPath: string;
   /** 行包目录 */
@@ -301,7 +310,15 @@ interface ResolvedBundleRow {
 }
 
 /**
- * 解析当前已挂载行对应的行包目录
+ * 解析已挂载行对应的包目录（兼容三种行名形态）
+ *
+ * 行名形态：
+ *   1. 裸包名（如 `@deepseek-ai/dsh-client-ui-plugin-market`）→ 宿主依赖树解析；
+ *   2. 绝对目录（既有测试与部分行形态）→ 目录自身含 package.json 即采信；
+ *   3. 绝对入口文件路径（用户插件 patch 行经 collectPluginBundleRows 解析为绝对路径）
+ *      → 向上定位含 package.json 的包目录。
+ *
+ * 说明：本函数只做 stat/目录定位，不读取 package.json 内容（保持缓存读取次数口径）。
  *
  * @returns 解析成功的行清单（不可解析行跳过）
  */
@@ -312,16 +329,86 @@ function resolveMountedBundleRowDirs(): { rows: ResolvedBundleRow[]; files: stri
     if (!row.name || typeof row.name !== 'string') {
       continue;
     }
-    try {
-      const packageJsonPath = requireForBundleRows.resolve(`${row.name}/package.json`);
-      const packageDir = path.dirname(packageJsonPath);
-      rows.push({ id: row.id, name: row.name, packageJsonPath, packageDir });
-      files.push(packageJsonPath);
-    } catch {
-      // info 行包未落到宿主依赖树（如仅 Host 服务行）时跳过：该行本无 client 源码面
+    const resolved = resolveMountedRowPackage(row.id, row.name);
+    if (!resolved) {
+      continue;
     }
+    rows.push(resolved);
+    files.push(resolved.packageJsonPath);
   }
   return { rows, files };
+}
+
+/**
+ * 解析单个已挂载行的包目录
+ *
+ * @param rowId 行 id
+ * @param rowName 行名（裸包名 / 绝对目录 / 绝对入口文件路径）
+ * @returns 包解析结果；不可解析时 null
+ */
+function resolveMountedRowPackage(rowId: string, rowName: string): ResolvedBundleRow | null {
+  const absoluteLike = path.isAbsolute(rowName) || /^[A-Za-z]:[\\/]/.test(rowName) || rowName.startsWith('\\\\');
+  if (absoluteLike) {
+    // info 形态三：绝对入口文件路径 → 向上定位含 package.json 的包目录
+    const fromFile = locatePackageDirFromPath(path.resolve(rowName));
+    if (!fromFile) {
+      return null;
+    }
+    // info 绝对文件路径行回填真实包名（目录行保持既有口径，避免重复读 package.json）
+    const packageName = fromFile.targetIsDirectory
+      ? undefined
+      : readPluginClientPackageName(fromFile.packageDir);
+    return {
+      id: rowId,
+      name: rowName,
+      ...(packageName ? { packageName } : {}),
+      packageJsonPath: fromFile.packageJsonPath,
+      packageDir: fromFile.packageDir,
+    };
+  }
+  try {
+    const packageJsonPath = requireForBundleRows.resolve(`${rowName}/package.json`);
+    const packageDir = path.dirname(packageJsonPath);
+    return { id: rowId, name: rowName, packageName: rowName, packageJsonPath, packageDir };
+  } catch {
+    // info 行包未落到宿主依赖树（如仅 Host 服务行）时跳过：该行本无 client 源码面
+    return null;
+  }
+}
+
+/**
+ * 由绝对路径（目录或文件）向上定位最近的含 package.json 的包目录
+ *
+ * @param target 绝对路径（目录或文件）
+ * @returns 包目录、package.json 路径与目标是否为目录；未找到时 null
+ */
+function locatePackageDirFromPath(
+  target: string,
+): { packageDir: string; packageJsonPath: string; targetIsDirectory: boolean } | null {
+  let current: string;
+  let targetIsDirectory: boolean;
+  try {
+    const stat = fs.statSync(target);
+    targetIsDirectory = stat.isDirectory();
+    current = targetIsDirectory ? target : path.dirname(target);
+  } catch {
+    // info 目标路径不存在时视为不可解析行（避免不存在的路径误匹配上级包目录）
+    return null;
+  }
+  for (let dir = path.resolve(current); ; dir = path.dirname(dir)) {
+    const packageJsonPath = path.join(dir, 'package.json');
+    try {
+      if (fs.statSync(packageJsonPath).isFile()) {
+        return { packageDir: dir, packageJsonPath, targetIsDirectory };
+      }
+    } catch {
+      // info 当前层无 package.json：继续向上
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+  }
 }
 
 /** 计算挂载行集合签名（行 id/名 + 包路径；仅用于缓存分桶） */
@@ -387,7 +474,7 @@ export function buildBundleRowClientEntries(params: {
   const entries: PluginClientEntryView[] = [];
   const watchedFiles: string[] = [...files];
   for (const row of rows) {
-    if (row.name.startsWith('@deepseek-ai/dsh-base')) {
+    if (isDshBaseRow(row)) {
       continue;
     }
     const declaration = readPluginClientDeclaration(row.packageDir);
@@ -414,7 +501,7 @@ export function buildBundleRowClientEntries(params: {
     entries.push({
       pluginId: `bundle:${row.id}`,
       pluginName: row.id,
-      packageName: row.name,
+      packageName: row.packageName ?? row.name,
       installDir: row.packageDir,
       entryUrl,
       declaredSlots: declaration.slots,

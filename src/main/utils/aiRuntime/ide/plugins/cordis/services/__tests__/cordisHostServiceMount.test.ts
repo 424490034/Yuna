@@ -258,6 +258,50 @@ describe('官方能力服务挂载', () => {
     expect(await readPluginPromptSections()).toEqual([]);
   });
 
+  it('bundle 行模式挂载组合外后置行（directory-picker-auto / workspace / file-upload / session-controller / workspace-controller）', async () => {
+    const { ctx } = makeContextStub();
+    const created: Array<{ name: string; config?: unknown }> = [];
+    (ctx as unknown as { loader: unknown }).loader = {
+      create: async (entry: { name: string; config?: unknown }) => {
+        created.push(entry);
+        return 'entry-id';
+      },
+      await: async () => undefined,
+    };
+    // info 自定义 electron mock 无 getAppPath：按目录词表动态探测路径须保持可选链降级
+    await mountDshHostServices(ctx, importer, { bundleRows: true });
+    const names = created.map((entry) => entry.name);
+    // info 后置行按依赖顺序位于组合行之后（webserver 之后）
+    expect(names).toContain('@deepseek-ai/dsh-host-webserver');
+    const webserverIndex = names.indexOf('@deepseek-ai/dsh-host-webserver');
+    const pickerIndex = names.indexOf('@deepseek-ai/dsh-host-directory-picker-auto');
+    const workspaceIndex = names.indexOf('@deepseek-ai/dsh-workspace');
+    const fileUploadIndex = names.indexOf('@deepseek-ai/dsh-client-file-upload');
+    const sessionIndex = names.indexOf('@deepseek-ai/dsh-api-session-controller');
+    const workspaceControllerIndex = names.indexOf('@deepseek-ai/dsh-api-workspace-controller');
+    expect(pickerIndex).toBeGreaterThan(webserverIndex);
+    expect(workspaceIndex).toBeGreaterThan(pickerIndex);
+    expect(fileUploadIndex).toBeGreaterThan(workspaceIndex);
+    expect(sessionIndex).toBeGreaterThan(fileUploadIndex);
+    expect(workspaceControllerIndex).toBeGreaterThan(sessionIndex);
+  });
+
+  it('官方模型目录控制器挂载（modelController：catalog 消费 llm registry 与 agentDefaultModel）', async () => {
+    const { ctx } = makeContextStub();
+    const created: Array<{ name: string; config?: unknown }> = [];
+    (ctx as unknown as { loader: unknown }).loader = {
+      create: async (entry: { name: string; config?: unknown }) => {
+        created.push(entry);
+        return 'entry-id';
+      },
+      await: async () => undefined,
+    };
+    await mountDshHostServices(ctx, importer, { bundleRows: true });
+    const names = created.map((entry) => entry.name);
+    // info 官方包行被挂载（目录数据源为宿主 llm registry = IDE 内部模型）
+    expect(names).toContain('@deepseek-ai/dsh-api-settings-controller');
+  });
+
   it('webServer 鉴权接线：回环请求放行（共享宿主 Peer），非回环不裁决', async () => {
     const { ctx } = makeContextStub();
     /** authorize 监听器（接线后可捕获） */
