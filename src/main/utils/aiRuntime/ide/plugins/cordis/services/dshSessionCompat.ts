@@ -2183,6 +2183,25 @@ export function getOfficialToolsService(): DshOfficialToolsService | undefined {
 
 /** 官方 attachments 服务最小调用面 */
 export interface DshOfficialAttachmentsService {
+  /** 保存图片附件（返回归一化引用） */
+  saveImage?: (input: {
+    data: Uint8Array;
+    mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+    name?: string;
+  }) => Promise<{
+    attachmentId: string;
+    mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+    bytes: number;
+    width: number;
+    height: number;
+    name?: string;
+  }>;
+  /** 保存文件附件（原样存储） */
+  saveFile?: (input: { data: Uint8Array; name?: string }) => Promise<{
+    attachmentId: string;
+    name: string;
+    bytes: number;
+  }>;
   /** 读取图片附件内容与引用元数据 */
   readImage?: (
     ref: unknown,
@@ -2210,7 +2229,12 @@ export function getOfficialAttachmentsService(): DshOfficialAttachmentsService |
   if (!service || typeof service !== 'object') {
     return undefined;
   }
-  if (typeof service.readImage !== 'function' && typeof service.readImageRequest !== 'function') {
+  if (
+    typeof service.readImage !== 'function' &&
+    typeof service.readImageRequest !== 'function' &&
+    typeof service.saveImage !== 'function' &&
+    typeof service.saveFile !== 'function'
+  ) {
     return undefined;
   }
   return service;

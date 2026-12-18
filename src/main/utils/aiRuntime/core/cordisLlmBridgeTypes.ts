@@ -30,6 +30,48 @@ export interface CordisLlmFinishReason {
   failure?: CordisLlmFailure;
 }
 
+/** 官方内容附件：图片引用（窄面，同官方 ImageAttachmentRef 形态） */
+export interface CordisLlmImageAttachmentRef {
+  /** 附件存储标识 */
+  attachmentId: string;
+  /** 归一化媒体类型 */
+  mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  /** 字节数 */
+  bytes: number;
+  /** 宽度 */
+  width: number;
+  /** 高度 */
+  height: number;
+  /** 展示名称 */
+  name?: string;
+}
+
+/** 官方内容附件：文件引用（窄面，同官方 FileAttachmentRef 形态） */
+export interface CordisLlmFileAttachmentRef {
+  /** 附件存储标识 */
+  attachmentId: string;
+  /** 展示文件名 */
+  name: string;
+  /** 字节数 */
+  bytes: number;
+}
+
+/** 官方 TokenUsage（消费面；input/output 必填，其余可选） */
+export interface CordisLlmUsage {
+  /** 未命中缓存的输入 token 数 */
+  inputTokens: number;
+  /** 输出 token 数（含推理 token） */
+  outputTokens: number;
+  /** 全链路总 token 数（可选） */
+  totalTokens?: number;
+  /** 缓存读取 token 数 */
+  cacheReadTokens?: number;
+  /** 缓存写入 token 数 */
+  cacheWriteTokens?: number;
+  /** 推理 token 数（输出子集） */
+  reasoningTokens?: number;
+}
+
 /** 官方 StreamChunk（消费面子集；block-start 宿主零消费但保留类型完整性） */
 export type CordisLlmStreamChunk =
   | { type: 'block-start'; index: number; blockType: string }
@@ -37,14 +79,18 @@ export type CordisLlmStreamChunk =
   | { type: 'reasoning-delta'; index: number; text: string }
   | { type: 'tool-call-delta'; index: number; id: string; name?: string; argumentsDelta: string }
   | { type: 'block-end'; index: number; block: unknown }
-  | { type: 'usage'; usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } }
-  | { type: 'finish'; reason: CordisLlmFinishReason; usage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } };
+  | { type: 'usage'; usage: CordisLlmUsage }
+  | { type: 'finish'; reason: CordisLlmFinishReason };
 
-/** 官方内容块（桥消费子集：文本/思考/工具调用） */
+/** 官方内容块（桥消费子集：文本/思考/图片/文件/工具调用/工具变更） */
 export type CordisLlmContentBlock =
   | { type: 'text'; text: string }
   | { type: 'reasoning'; text: string }
-  | { type: 'tool-call'; id: string; name: string; arguments: string };
+  | { type: 'image'; attachment: CordisLlmImageAttachmentRef; offloaded?: true }
+  | { type: 'file'; attachment: CordisLlmFileAttachmentRef }
+  | { type: 'tool-call'; id: string; name: string; arguments: string }
+  | { type: 'tool-addition'; toolName: string }
+  | { type: 'tool-removal'; toolName: string };
 
 /** 官方单次请求用户消息（无持久身份/来源） */
 export interface CordisLlmUserMessage {
@@ -52,6 +98,30 @@ export interface CordisLlmUserMessage {
   role: 'user';
   /** 消息内容块数组（官方 RequestMessage.content 必为块数组） */
   content: CordisLlmContentBlock[];
+}
+
+/** 官方系统消息（中段系统提示原位保留时使用：带稳定身份与来源） */
+export interface CordisLlmSystemMessage {
+  /** 稳定消息 id */
+  id: string;
+  /** 消息角色 */
+  role: 'system';
+  /** 消息内容块数组 */
+  content: CordisLlmContentBlock[];
+  /** 系统提示来源 */
+  source: { kind: 'system-prompt' };
+}
+
+/** 官方开发者消息（工具变更历史；桥无 ai-sdk 来源，保留契约兼容） */
+export interface CordisLlmDeveloperMessage {
+  /** 稳定消息 id */
+  id: string;
+  /** 消息角色 */
+  role: 'developer';
+  /** 消息内容块数组 */
+  content: CordisLlmContentBlock[];
+  /** 任意消息来源 */
+  source: { kind: string };
 }
 
 /** 官方助手消息（必须携带模型来源：LlmRuntime.forAdapter 读取 source.replayState） */
@@ -85,10 +155,74 @@ export interface CordisLlmToolMessage {
 /** 官方 GenerateOptions.messages 消费面（消息/系统提示/工具调用历史） */
 export type CordisLlmRequestMessage =
   | CordisLlmUserMessage
+  | CordisLlmSystemMessage
+  | CordisLlmDeveloperMessage
   | CordisLlmAssistantMessage
   | CordisLlmToolMessage;
 
-/** 官方 GenerateOptions 消费面（provider/model/messages 必填） */
+/** 官方工具声明（窄面：桥下发字段；description 必填 string） */
+export interface CordisLlmToolSchema {
+  /** 延迟加载声明（保真透传） */
+  deferLoading?: true;
+  /** 工具名 */
+  name: string;
+  /** 工具说明 */
+  description: string;
+  /** JSON Schema 参数表 */
+  parameters: Record<string, unknown>;
+}
+
+/** 官方工具变更历史（developer 消息解析可信声明用；桥默认不下发） */
+export interface CordisLlmToolHistory {
+  /** 历史起点的完整工具声明 */
+  tools: CordisLlmToolSchema[];
+  /** 按顺序的 developer 更新记录 */
+  updates: Array<{
+    /** 对应 developer 消息 id */
+    messageId: string;
+    /** 该条更新激活的工具声明 */
+    additions: CordisLlmToolSchema[];
+  }>;
+}
+
+/** 官方推理档位项（窄面） */
+export interface CordisLlmReasoningEffortInfo {
+  /** 稳定档位 id */
+  id: string;
+  /** 展示名 */
+  name: string;
+  /** 可选说明 */
+  description?: string;
+}
+
+/** 官方模型解析信息（resolveModelInfo 返回值窄面） */
+export interface CordisLlmResolvedModelInfo {
+  /** provider 路由 id */
+  provider: string;
+  /** 模型 id */
+  id: string;
+  /** 展示名 */
+  name: string;
+  /** 可选说明 */
+  description?: string;
+  /** 输入模态能力（缺省 = 未知；显式缺失 = 负能力） */
+  inputModalities?: readonly string[];
+  /** 上下文窗口 */
+  context?: { contextWindow: number };
+  /** 默认输出上限 */
+  defaultMaxTokens?: number;
+  /** 可选推理档位 */
+  reasoning?: {
+    efforts: readonly CordisLlmReasoningEffortInfo[];
+    defaultEffort?: string;
+  };
+  /** 中段系统提示处理能力 */
+  systemPromptUpdate?: 'in-history';
+  /** 中段工具声明变更能力 */
+  toolUpdate?: 'in-history' | 'addition-only';
+}
+
+/** 官方 GenerateOptions 消费面（provider/model/messages 必填；绝不下发 stop） */
 export interface CordisLlmStreamOptions {
   /** provider 路由 id */
   provider: string;
@@ -98,15 +232,32 @@ export interface CordisLlmStreamOptions {
   messages: CordisLlmRequestMessage[];
   /** 顶层系统提示（与消息内系统块等价） */
   system?: string;
+  /** 工具声明清单（空则不下发） */
+  tools?: CordisLlmToolSchema[];
+  /** 工具变更历史（默认不下发） */
+  toolHistory?: CordisLlmToolHistory;
   /** 思考档位 */
   reasoningEffort?: string;
+  /** 输出上限 */
+  maxTokens?: number;
+  /** 采样温度 */
+  temperature?: number;
+  /** 会话 id */
+  sessionId?: string;
+  /** 请求用途 */
+  purpose?: string;
   /** 中止信号 */
   signal?: AbortSignal;
 }
 
-/** 官方 llm 服务 stream 消费面（ctx.llm.stream） */
+/** 官方 llm 服务 stream 消费面（ctx.llm.stream + 可选精确模型解析） */
 export interface CordisLlmStreamSource {
   stream: (options: CordisLlmStreamOptions) => AsyncIterable<CordisLlmStreamChunk>;
+  resolveModelInfo?: (
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ) => Promise<CordisLlmResolvedModelInfo>;
 }
 
 /** stream 源（宿主挂载点注入；进程级单例） */
@@ -118,11 +269,19 @@ let streamSource: CordisLlmStreamSource | undefined;
  * @param ctx cordis ctx（读取 llm 服务面）
  */
 export function setCordisLlmStreamSource(ctx: unknown): void {
-  const llm = (ctx as { llm?: { stream?: unknown } } | null)?.llm;
-  streamSource =
-    llm && typeof (llm as { stream?: unknown }).stream === 'function'
-      ? { stream: (llm as { stream: CordisLlmStreamSource['stream'] }).stream.bind(llm) }
+  const llm = (ctx as { llm?: { stream?: unknown; resolveModelInfo?: unknown } } | null)?.llm;
+  if (!llm || typeof llm.stream !== 'function') {
+    streamSource = undefined;
+    return;
+  }
+  const resolveModelInfo =
+    typeof llm.resolveModelInfo === 'function'
+      ? (llm.resolveModelInfo as NonNullable<CordisLlmStreamSource['resolveModelInfo']>).bind(llm)
       : undefined;
+  streamSource = {
+    stream: (llm as { stream: CordisLlmStreamSource['stream'] }).stream.bind(llm),
+    ...(resolveModelInfo ? { resolveModelInfo } : {}),
+  };
 }
 
 /** 清空 stream 源（运行时整体关闭时调用） */
