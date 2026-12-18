@@ -36,8 +36,10 @@ import {
   DshIconWindowOutline,
 } from './dshPrimitivesIconsCua';
 import { DshDisclosureRow, DshTextShimmer } from './dshPrimitivesDisclosure';
+import { DshMenu } from './dshPrimitivesMenu';
 import { DshSwitch } from './dshPrimitivesSwitch';
 import { DshToast } from './dshPrimitivesToast';
+import { DshTooltip } from './dshPrimitivesTooltip';
 
 /** 遮罩层（全屏固定，继承 dsw 别名遮罩令牌） */
 const Overlay = styled.div`
@@ -359,6 +361,8 @@ const dshPrimitivesBase: Record<string, unknown> = {
   Toast: DshToast,
   DisclosureRow: DshDisclosureRow,
   TextShimmer: DshTextShimmer,
+  Menu: DshMenu,
+  Tooltip: DshTooltip,
   modalSelector,
   observeComposition,
   IconQueueOutlineRegular: DshIconQueueOutlineRegular,

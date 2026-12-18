@@ -68,6 +68,38 @@ describe('listPluginBundleRowViews', () => {
     expect(byId.get('outside')).toMatchObject({ moduleResolved: false, insidePluginRoot: false });
   });
 
+  it('宿主 node_modules 包行可解析且可开关（外部宿主包行语义）', () => {
+    const hostBase = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-row-toggle-host-'));
+    try {
+      const hostPkgDir = path.join(hostBase, 'node_modules', '@deepseek-ai', 'dsh-host-row');
+      fs.mkdirSync(path.join(hostPkgDir, 'lib'), { recursive: true });
+      fs.writeFileSync(
+        path.join(hostPkgDir, 'package.json'),
+        JSON.stringify({ name: '@deepseek-ai/dsh-host-row', main: 'lib/index.js' }),
+        'utf8',
+      );
+      fs.writeFileSync(path.join(hostPkgDir, 'lib', 'index.js'), 'export {}', 'utf8');
+      fs.appendFileSync(
+        path.join(dir, 'cordis.patch.yml'),
+        '- insert:\n  - id: host-row\n    name: "@deepseek-ai/dsh-host-row"\n',
+        'utf8',
+      );
+      const rows = listPluginBundleRowViews(dir, { hostBase });
+      expect(rows.find((row) => row.id === 'host-row')).toMatchObject({
+        moduleResolved: true,
+        moduleAllowed: true,
+        insidePluginRoot: false,
+      });
+      expect(setPluginBundleRowDisabled(dir, 'host-row', true, { hostBase })).toEqual({ ok: true });
+      expect(listPluginBundleRowViews(dir, { hostBase }).find((row) => row.id === 'host-row')).toMatchObject({
+        disabled: true,
+        disabledKind: 'boolean',
+      });
+    } finally {
+      fs.rmSync(hostBase, { recursive: true, force: true });
+    }
+  });
+
   it('未声明 patch 层返回空集', () => {
     const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-row-empty-'));
     try {

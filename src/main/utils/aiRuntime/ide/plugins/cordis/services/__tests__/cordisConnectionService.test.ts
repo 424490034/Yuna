@@ -8,6 +8,7 @@
 import {
   configureCordisConnectionMount,
   createCordisConnectionService,
+  dispatchCordisConnectionRpc,
   resetCordisConnection,
 } from '../cordisConnectionService';
 
@@ -223,6 +224,81 @@ describe('createCordisConnectionService', () => {
       // 最后 ctx.connection.admit——三个成员都必须是函数
       expect(typeof service.requestRejection).toBe('function');
       expect(typeof service.admit).toBe('function');
+    });
+
+    it('isAuthenticated：回环放行 true、非回环 false、无 socket false、allowsRemoteAuthorities 放行', () => {
+      const service = createCordisConnectionService();
+      expect(service.isAuthenticated({ socket: { remoteAddress: '127.0.0.1' } })).toBe(true);
+      expect(service.isAuthenticated({ socket: { remoteAddress: '::1' } })).toBe(true);
+      expect(service.isAuthenticated({ socket: { remoteAddress: '192.168.1.9' } })).toBe(false);
+      expect(service.isAuthenticated({})).toBe(false);
+      const remoteService = createCordisConnectionService({ allowsRemoteAuthorities: true });
+      expect(remoteService.isAuthenticated({ socket: { remoteAddress: '192.168.1.9' } })).toBe(true);
+    });
+  });
+
+  describe('rpc（官方 Host Connection RPC 面）', () => {
+    /** 构造默认服务实例（每例独立，共享注册表由 afterEach 复位） */
+    function makeService() {
+      return createCordisConnectionService();
+    }
+
+    it('handle 登记 channel 后经 dispatch 可达，注销后不可达', async () => {
+      const service = makeService();
+      const dispose = service.rpc.handle('/dsh-test-read', async (endpoint, payload) => ({ endpoint, payload }));
+      const reply = await dispatchCordisConnectionRpc('/dsh-test-read', 'status', { n: 1 });
+      expect(reply).toEqual({ ok: true, value: { endpoint: 'status', payload: { n: 1 } } });
+      dispose();
+      dispose();
+      const after = await dispatchCordisConnectionRpc('/dsh-test-read', 'status', {});
+      expect(after.ok).toBe(false);
+      if (!after.ok) {
+        expect(after.error.code).toBe('gateway/not-found');
+      }
+    });
+
+    it('handle 非法 channel 与重复注册 fail-loud', () => {
+      const service = makeService();
+      expect(() => service.rpc.handle('dsh-test', async () => null)).toThrow('invalid rpc channel');
+      expect(() => service.rpc.handle('/api', async () => null)).toThrow('invalid rpc channel');
+      service.rpc.handle('/dsh-dup', async () => null);
+      expect(() => service.rpc.handle('/dsh-dup', async () => null)).toThrow('already registered');
+    });
+
+    it('dispatch 非法 channel/endpoint 按官方 not-found 拒绝', async () => {
+      const service = makeService();
+      service.rpc.handle('/dsh-ok', async () => 'v');
+      const badChannel = await dispatchCordisConnectionRpc('no-slash', 'status', {});
+      const badEndpoint = await dispatchCordisConnectionRpc('/dsh-ok', 'a/b', {});
+      expect(badChannel.ok).toBe(false);
+      expect(badEndpoint.ok).toBe(false);
+    });
+
+    it('handler 抛错归一为 gateway/remote-threw（不抛到桥层）', async () => {
+      const service = makeService();
+      service.rpc.handle('/dsh-boom', async () => {
+        throw new Error('boom');
+      });
+      const reply = await dispatchCordisConnectionRpc('/dsh-boom', 'status', {});
+      expect(reply.ok).toBe(false);
+      if (!reply.ok) {
+        expect(reply.error.code).toBe('gateway/remote-threw');
+        expect(reply.error.message).toBe('boom');
+      }
+    });
+
+    it('intercept 仅接受 /api，命中判定生效且重复注册 fail-loud', async () => {
+      const service = makeService();
+      expect(() => service.rpc.intercept('/other', () => true, async () => null)).toThrow('invalid shared rpc channel');
+      const dispose = service.rpc.intercept('/api', (endpoint) => endpoint.startsWith('mnemon/'), async (endpoint) => endpoint);
+      expect(() => service.rpc.intercept('/api', () => true, async () => null)).toThrow('already has an interceptor');
+      const miss = await dispatchCordisConnectionRpc('/api', 'other/x', {});
+      const hit = await dispatchCordisConnectionRpc('/api', 'mnemon/read', {});
+      expect(miss.ok).toBe(false);
+      expect(hit).toEqual({ ok: true, value: 'mnemon/read' });
+      dispose();
+      const after = await dispatchCordisConnectionRpc('/api', 'mnemon/read', {});
+      expect(after.ok).toBe(false);
     });
   });
 });

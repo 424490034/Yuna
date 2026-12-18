@@ -243,7 +243,7 @@ describe('wrapOfficialToolsService', () => {
     expect(findCordisTool({ pluginId: 'conflict', name: 'dup_official' })).toBeUndefined();
   });
 
-  it('投影冲突时回滚官方注册且不计数', () => {
+  it('跨作用域同名注册共享目录投影（官方 per-agent 变体语义）', () => {
     const disposers: Array<() => void> = [];
     const { service } = makeOfficialService(() => {
       const dispose = jest.fn();
@@ -254,18 +254,28 @@ describe('wrapOfficialToolsService', () => {
     const wrapped = service.register as (this: unknown, definition: unknown) => () => void;
     const ctxA = makeCallerCtx({ pluginId: 'plugin-a' }).ctx;
     const ctxB = makeCallerCtx({ pluginId: 'plugin-b' }).ctx;
-    wrapped.call({ ctx: ctxA }, { name: 'shared_name', description: '', execute: () => ({}) });
+    const cleanupA = wrapped.call({ ctx: ctxA }, { name: 'shared_name', description: '', execute: () => ({}) });
+    expect(isOfficialRegisteredToolName('shared_name')).toBe(true);
+    expect(findCordisTool({ pluginId: 'plugin-a', name: 'shared_name' })).toBeDefined();
+
+    // info 跨作用域合法变体不抛错：目录投影共享（首定义占据目录槽位）
+    const cleanupB = wrapped.call({ ctx: ctxB }, { name: 'shared_name', description: '', execute: () => ({}) });
+    expect(disposers).toHaveLength(2);
     expect(isOfficialRegisteredToolName('shared_name')).toBe(true);
 
-    expect(() =>
-      wrapped.call({ ctx: ctxB }, { name: 'shared_name', description: '', execute: () => ({}) }),
-    ).toThrow();
-    expect(disposers[1]).toHaveBeenCalledTimes(1);
+    // info 首个注册者注销后共享投影仍由剩余变体持有（官方计数递减为 1）
+    cleanupA();
     expect(isOfficialRegisteredToolName('shared_name')).toBe(true);
+    expect(findCordisTool({ pluginId: 'plugin-a', name: 'shared_name' })).toBeDefined();
 
+    // info 官方 disposer 直接调用不递减宿主计数（由宿主 cleanup 统一管理）
     disposers[0]();
-    // info 宿主投影仍存在时直接调用官方 disposer 不会递减宿主计数（由宿主 cleanup 统一管理）
     expect(isOfficialRegisteredToolName('shared_name')).toBe(true);
+
+    // info 末位注销：共享投影与官方计数一并回收
+    cleanupB();
+    expect(isOfficialRegisteredToolName('shared_name')).toBe(false);
+    expect(findCordisTool({ pluginId: 'plugin-a', name: 'shared_name' })).toBeUndefined();
   });
 
   it('绑定 callerCtx.effect，在 fiber 销毁时自动回收投影与计数', () => {

@@ -15,7 +15,7 @@
 - **参考项目搬运优先**：当用户明确要求搬运/移植参考项目时，后续实现优先复用参考项目已有实现与调用链；除存在不可行、冲突或用户另行指定外，直接按参考实现推进，不再进行其他方案比较或选择。
 - **交互必须节流防重复**：所有点击类交互（按钮、菜单项、图标、表单提交、快捷键、双击/拖拽落点）在触发异步操作或状态变更时必须做节流/防抖或进行中禁用，禁止出现同一动作被重复触发导致重复请求、重复建窗、重复提交、队列堆积；请求期间必须提供 loading 或禁用反馈。
 - **操作按钮默认 icon + title**：非特殊指定，后续交互操作默认使用纯图标按钮 + 原生 title 文本（并补 aria-label），不额外堆叠可见文字；表单主/次提交等特殊场景可保留文字按钮。
-- 后端逻辑层main,采用TDD模型进行代码生成
+- **核心文件测试强制**：`utils/`、`hooks/`、`services/`、`models/` 纯逻辑层与 `src/main/` 主进程核心逻辑，新增或改动必须配套 jest 测试（不强制先写测试的 TDD 流程，测试先写后写不限）；UI 组件/页面不强制单测，按验收驱动
 
 ## Project Structure
 
@@ -294,7 +294,7 @@ Idea 提供 Shell 脚本辅助状态管理（位于 .trae/skills/idea/scripts/�
 | 需求与评审 | [docs/rules/requirements.md](./docs/rules/requirements.md)           | 撰写 proposal.md、需求评审、/spec Phase 0~1                  |
 | 角色与治理 | [docs/rules/governance.md](./docs/rules/governance.md)               | 变更启动选治理模式、设计评审门控、/spec Phase 4              |
 | 迭代管理   | [docs/rules/iteration.md](./docs/rules/iteration.md)                 | 新建变更目录、tasks.md 维护、变更回顾                        |
-| 开发流程   | [docs/rules/development.md](./docs/rules/development.md)             | 子任务启动开发、TDD 编码、ide yuna 调试与上下文缓存验证、判定轻量变更 hotfix/tweak/solution |
+| 开发流程   | [docs/rules/development.md](./docs/rules/development.md)             | 子任务启动开发、测试编写（核心文件必须有测试）、ide yuna 调试与上下文缓存验证、判定轻量变更 hotfix/tweak/solution |
 | 分支管理   | [docs/rules/branch.md](./docs/rules/branch.md)                       | 创建分支、PR 合并、文档快照                                  |
 | 评审与验收 | [docs/rules/review-acceptance.md](./docs/rules/review-acceptance.md) | 提交 PR、代码审查、功能验收、登记技术债、DoD                 |
 | 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.pulse.yaml      |

@@ -94,7 +94,7 @@ function collectActiveDirs(): Map<string, ActivePluginDir> {
   return map;
 }
 
-/** 收集插件入口及 bundle 子行模块绝对路径（模块重载候选入口） */
+/** 收集插件入口及 bundle 子行模块绝对路径（模块重载候选入口；仅保留插件根内路径） */
 function collectEntryPaths(installDir: string): string[] {
   let entryPath: string | undefined;
   try {
@@ -118,7 +118,8 @@ function collectEntryPaths(installDir: string): string[] {
   } catch {
     // info bundle patch 解析失败时以入口为候选
   }
-  return [...new Set(paths.map((item) => path.resolve(item)))];
+  // info 宿主 node_modules 包路径不进入重载事务（只监听插件根内文件变化）
+  return [...new Set(paths.map((item) => path.resolve(item)))].filter((item) => isSameOrInside(item, installDir));
 }
 
 /** 判定变更文件是否命中插件目录 */

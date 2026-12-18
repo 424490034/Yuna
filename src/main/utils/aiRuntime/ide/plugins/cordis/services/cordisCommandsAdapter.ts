@@ -43,6 +43,15 @@ interface CommandRecord {
   pluginId: string;
 }
 
+/** 文件回执解析器（官方契约：单槽，跨插件全局共享） */
+type FileReceiptResolver = (receipt: string) => unknown;
+
+/** 文件回执解析槽（跨 chunk 共享单例；owner 用于卸载清理） */
+const fileReceiptState = getSharedPluginState('cordisCommandsAdapter.fileReceipt', () => ({
+  resolver: undefined as FileReceiptResolver | undefined,
+  owner: undefined as string | undefined,
+}));
+
 /** 全局命令表（slash → 记录；跨 chunk 共享单例） */
 const commands: Map<string, CommandRecord> = getSharedPluginState(
   'cordisCommandsAdapter.commands',
@@ -176,7 +185,33 @@ export function createCordisCommandsService(pluginId: string): Record<string, un
     return executeCordisCommand({ slash, args });
   };
 
-  return { register, list, find, execute };
+  /**
+   * 注册文件回执解析器（官方契约：全局单槽，重复注册抛错）
+   *
+   * @param resolver 回执解析器
+   * @returns 幂等 disposer（仅清理本插件注册的槽位）
+   */
+  const registerFileReceiptResolver = (resolver: FileReceiptResolver): (() => void) => {
+    if (typeof resolver !== 'function') {
+      throw new TypeError('commands.registerFileReceiptResolver requires a resolver function');
+    }
+    if (fileReceiptState.resolver !== undefined) {
+      throw new Error('commands: a file receipt resolver is already registered');
+    }
+    fileReceiptState.resolver = resolver;
+    fileReceiptState.owner = pluginId;
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      if (fileReceiptState.resolver === resolver) {
+        fileReceiptState.resolver = undefined;
+        fileReceiptState.owner = undefined;
+      }
+    };
+  };
+
+  return { register, list, find, execute, registerFileReceiptResolver };
 }
 
 /**
@@ -190,6 +225,11 @@ export function disposeCordisCommands(pluginId: string): void {
       commands.delete(slash);
     }
   }
+  // info 同步回收本插件注册的文件回执解析器槽位
+  if (fileReceiptState.owner === pluginId) {
+    fileReceiptState.resolver = undefined;
+    fileReceiptState.owner = undefined;
+  }
 }
 
 /**
@@ -197,4 +237,6 @@ export function disposeCordisCommands(pluginId: string): void {
  */
 export function resetCordisCommands(): void {
   commands.clear();
+  fileReceiptState.resolver = undefined;
+  fileReceiptState.owner = undefined;
 }

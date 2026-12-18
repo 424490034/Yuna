@@ -53,6 +53,42 @@ export interface CordisConnectionAuthentication {
   register: (verifier: CordisConnectionAuthenticator) => () => void;
 }
 
+/** Host Connection RPC channel handler（官方 rpc.handle 消费面） */
+export type CordisRpcHandler = (
+  endpoint: string,
+  payload: unknown,
+  signal?: AbortSignal,
+) => Promise<unknown>;
+
+/** /api 共享通道拦截器（官方 intercept：endpoint 匹配器 + 处理器） */
+export interface CordisRpcInterceptor {
+  /** endpoint 命中判定（官方 matches(endpoint)） */
+  matches: (endpoint: string) => boolean;
+  /** 命中后的处理器 */
+  handler: CordisRpcHandler;
+}
+
+/** connection.rpc 服务面（官方 HostConnectionService.rpc 同构） */
+export interface CordisConnectionRpc {
+  /**
+   * 注册 channel handler（官方 handle：channel 校验 + 重复注册 fail-loud）
+   *
+   * @param channel channel 名（`/dsh-mnemon-read` 等，匹配 `/[A-Za-z0-9._~-]+`，禁 `/api`）
+   * @param handler endpoint 分发器
+   * @returns 注销函数（幂等）
+   */
+  handle: (channel: string, handler: CordisRpcHandler) => () => void;
+  /**
+   * 注册 /api 共享通道拦截器（官方 intercept：仅 `/api`；同通道重复注册 fail-loud）
+   *
+   * @param channel 共享通道名（仅接受 `/api`）
+   * @param matches endpoint 命中判定
+   * @param handler 处理器
+   * @returns 注销函数（幂等）
+   */
+  intercept: (channel: string, matches: (endpoint: string) => boolean, handler: CordisRpcHandler) => () => void;
+}
+
 /** 官方 admit 裁决（拒绝时携带 rejection，放行时无该键） */
 export interface CordisAdmitVerdict {
   /** 拒绝响应（官方语义：verdict 带 rejection 键即拒绝） */
@@ -70,6 +106,8 @@ export interface CordisConnectionService {
   readonly fetch: CordisConnectionFetch;
   /** 请求鉴别器注册表 */
   readonly authentication: CordisConnectionAuthentication;
+  /** Host Connection RPC channel 注册表（官方 connection.rpc 消费面） */
+  readonly rpc: CordisConnectionRpc;
   /** 是否允许非回环来源（IDE 默认 false） */
   readonly allowsRemoteAuthorities: boolean;
   /**
@@ -85,6 +123,11 @@ export interface CordisConnectionService {
   readonly requestRejection: (
     request: CordisConnectionRequestLike,
   ) => CordisAdmitVerdict['rejection'] | undefined;
+  /**
+   * 官方鉴权探针：请求是否通过 fence 裁决（等价 admit 无 rejection）
+   * dsh-orb 等生态插件以 `connection.isAuthenticated(request)` 判定路由准入。
+   */
+  readonly isAuthenticated: (request: CordisConnectionRequestLike) => boolean;
 }
 
 /** 宿主 Express 路由挂载点（由 nodeServer 注入） */
@@ -113,8 +156,18 @@ const connectionState = getSharedPluginState('cordisConnectionService.state', ()
   hostMount: null as CordisConnectionMount | null,
   registeredPaths: new Set<string>(),
   authenticators: new Set<CordisConnectionAuthenticator>(),
+  /** Host Connection RPC channel handler 表（官方 rpc.handle 注册面） */
+  rpcHandlers: new Map<string, CordisRpcHandler>(),
+  /** /api 共享通道拦截器（官方 rpc.intercept；同通道至多一个） */
+  apiInterceptor: null as CordisRpcInterceptor | null,
 }));
 const { registeredPaths, authenticators } = connectionState;
+
+/** 官方 Host Connection channel 校验（`/段` 单段；`/api` 仅 intercept 使用） */
+const RPC_CHANNEL_PATTERN = /^\/[A-Za-z0-9._~-]+$/;
+
+/** 官方 endpoint 段校验（非空、无 `/`；`.`/`..` 由段结构天然排除） */
+const RPC_ENDPOINT_PATTERN = /^[A-Za-z0-9_$.-]+$/;
 
 /**
  * 注入宿主挂载点（nodeServer 初始化时调用）
@@ -181,6 +234,8 @@ export function createCordisConnectionService(
     admit,
 
     requestRejection: (request) => admit(request).rejection,
+
+    isAuthenticated: (request) => admit(request).rejection === undefined,
 
     fetch: {
       register(route: CordisFetchRoute): () => Promise<void> {
@@ -250,7 +305,119 @@ export function createCordisConnectionService(
         };
       },
     },
+
+    rpc: {
+      handle(channel: string, handler: CordisRpcHandler): () => void {
+        if (typeof channel !== 'string' || !RPC_CHANNEL_PATTERN.test(channel) || channel === '/api') {
+          throw new Error(`connection: invalid rpc channel ${JSON.stringify(channel)}`);
+        }
+        if (typeof handler !== 'function') {
+          throw new TypeError(`connection: rpc channel ${JSON.stringify(channel)} handler must be a function`);
+        }
+        if (connectionState.rpcHandlers.has(channel)) {
+          throw new Error(`connection: rpc channel ${JSON.stringify(channel)} is already registered`);
+        }
+        connectionState.rpcHandlers.set(channel, handler);
+        let removed = false;
+        return () => {
+          if (removed) return;
+          removed = true;
+          // info 幂等注销：仅当登记仍为本 handler 时移除（不覆盖后注册者）
+          if (connectionState.rpcHandlers.get(channel) === handler) {
+            connectionState.rpcHandlers.delete(channel);
+          }
+        };
+      },
+
+      intercept(channel: string, matches: (endpoint: string) => boolean, handler: CordisRpcHandler): () => void {
+        if (channel !== '/api') {
+          throw new Error(`connection: invalid shared rpc channel ${JSON.stringify(channel)}`);
+        }
+        if (typeof matches !== 'function' || typeof handler !== 'function') {
+          throw new TypeError('connection: rpc interceptor requires matches() and handler functions');
+        }
+        if (connectionState.apiInterceptor !== null) {
+          throw new Error('connection: shared rpc channel "/api" already has an interceptor');
+        }
+        connectionState.apiInterceptor = { matches, handler };
+        return () => {
+          if (connectionState.apiInterceptor?.handler === handler) {
+            connectionState.apiInterceptor = null;
+          }
+        };
+      },
+    },
   };
+}
+
+/** 官方 Host Connection RPC 应答 envelope（fullResponse 同构） */
+export type CordisConnectionRpcReply =
+  | { ok: true; value: unknown }
+  | { ok: false; error: { code: string; message: string } };
+
+/**
+ * 分派一次 Host Connection RPC 调用（nodeServer 桥入口）
+ *
+ * 渲染层 connection.rpc.call 经 nodeServer 中转到主进程登记的 channel handler；
+ * envelope 与官方 fullResponse 同构：成功 `{ok,value}`，失败 `{ok,error:{code,message}}`。
+ *
+ * @param channel channel 名（`/dsh-mnemon-read` 等；`/api` 走拦截器）
+ * @param endpoint endpoint 段（`status` 等）
+ * @param payload 调用载荷
+ * @returns 应答 envelope（不抛错：处理器异常归一为 gateway/remote-threw）
+ */
+export async function dispatchCordisConnectionRpc(
+  channel: string,
+  endpoint: string,
+  payload: unknown,
+): Promise<CordisConnectionRpcReply> {
+  if (typeof channel !== 'string' || !RPC_CHANNEL_PATTERN.test(channel)) {
+    return { ok: false, error: { code: 'gateway/not-found', message: `invalid rpc channel ${JSON.stringify(channel)}` } };
+  }
+  if (typeof endpoint !== 'string' || !endpoint) {
+    return { ok: false, error: { code: 'gateway/not-found', message: `invalid rpc endpoint ${JSON.stringify(endpoint)}` } };
+  }
+  if (channel === '/api') {
+    // info 共享通道 endpoint 自带路径形态（`dshMnemon/read` 等）：不做单段校验，命中判定交拦截器
+    const interceptor = connectionState.apiInterceptor;
+    if (!interceptor || !interceptor.matches(endpoint)) {
+      return { ok: false, error: { code: 'gateway/not-found', message: `rpc endpoint not found: /api/${endpoint}` } };
+    }
+    return invokeRpcHandler(interceptor.handler, endpoint, payload);
+  }
+  // info 精确 channel 的 endpoint 为单段（官方 ENDPOINT_SEGMENT_PATTERN）
+  if (!RPC_ENDPOINT_PATTERN.test(endpoint)) {
+    return { ok: false, error: { code: 'gateway/not-found', message: `invalid rpc endpoint ${JSON.stringify(endpoint)}` } };
+  }
+  const handler = connectionState.rpcHandlers.get(channel);
+  if (!handler) {
+    return { ok: false, error: { code: 'gateway/not-found', message: `rpc channel ${JSON.stringify(channel)} is not available` } };
+  }
+  return invokeRpcHandler(handler, endpoint, payload);
+}
+
+/**
+ * 调用 RPC 处理器并归一应答（异常归一为 gateway/remote-threw，不抛到桥层）
+ *
+ * @param handler 处理器
+ * @param endpoint endpoint 段
+ * @param payload 调用载荷
+ * @returns 应答 envelope
+ */
+async function invokeRpcHandler(
+  handler: CordisRpcHandler,
+  endpoint: string,
+  payload: unknown,
+): Promise<CordisConnectionRpcReply> {
+  try {
+    const value = await handler(endpoint, payload);
+    return { ok: true, value: value ?? null };
+  } catch (error) {
+    return {
+      ok: false,
+      error: { code: 'gateway/remote-threw', message: error instanceof Error ? error.message : String(error) },
+    };
+  }
 }
 
 /**
@@ -259,5 +426,7 @@ export function createCordisConnectionService(
 export function resetCordisConnection(): void {
   registeredPaths.clear();
   authenticators.clear();
+  connectionState.rpcHandlers.clear();
+  connectionState.apiInterceptor = null;
   connectionState.hostMount = null;
 }

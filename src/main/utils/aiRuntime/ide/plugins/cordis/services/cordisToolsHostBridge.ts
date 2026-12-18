@@ -22,6 +22,65 @@ let wrappedServices = new WeakSet<object>();
 /** 经官方 ToolsService 注册的工具名引用计数（宿主执行分流：官方工具走官方 execute） */
 const officialRegisteredToolCounts = new Map<string, number>();
 
+/** 同名工具的共享投影条目（跨作用域合法变体共用一条目录投影，引用计数回收） */
+interface SharedToolProjection {
+  /** 引用计数（含首个注册者） */
+  refs: number;
+  /** 目录投影撤销函数 */
+  dispose: () => void;
+}
+
+/** 共享投影表（工具名 → 投影条目） */
+const sharedToolProjections = new Map<string, SharedToolProjection>();
+
+/**
+ * 生成引用计数型撤销闭包（末位注销时才真正撤销目录投影）
+ *
+ * @param entry 共享投影条目
+ * @param name 工具名（表键）
+ * @returns 撤销函数
+ */
+function disposeSharedToolProjection(entry: SharedToolProjection, name: string): () => void {
+  return (): void => {
+    entry.refs -= 1;
+    if (entry.refs <= 0 && sharedToolProjections.get(name) === entry) {
+      sharedToolProjections.delete(name);
+      entry.dispose();
+    }
+  };
+}
+
+/**
+ * 共享投影一次工具注册：已有同名投影时仅累加引用；否则新建投影并占位
+ *
+ * 官方同作用域同名注册已在官方层 fail-loud，能走到投影的同名注册必然是
+ * 跨作用域合法变体（官方 per-agent 语义）；目录投影按名共享，首个定义占据
+ * 目录槽位，官方执行分发仍按 agent 作用域解析具体变体。
+ *
+ * @param name 工具名
+ * @param projection 投影载荷（归属/描述/schema/定义）
+ * @returns 引用计数型撤销函数
+ */
+function shareToolProjection(
+  name: string,
+  projection: {
+    pluginId: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    definition: CordisToolDefinitionLike;
+  },
+): () => void {
+  const existing = sharedToolProjections.get(name);
+  if (existing) {
+    existing.refs += 1;
+    return disposeSharedToolProjection(existing, name);
+  }
+  const dispose = projectCordisTool({ name, ...projection });
+  const entry: SharedToolProjection = { refs: 1, dispose };
+  sharedToolProjections.set(name, entry);
+  return disposeSharedToolProjection(entry, name);
+}
+
 /** 调用方上下文最小结构契约 */
 interface CallerContextLike {
   fiber?: {
@@ -432,9 +491,8 @@ export function wrapOfficialToolsService(service: unknown): boolean {
     const disposeOfficial = typeof rawDisposer === 'function' ? rawDisposer : (): void => undefined;
     let disposeProjection: (() => void) | undefined;
     try {
-      disposeProjection = projectCordisTool({
+      disposeProjection = shareToolProjection(name, {
         pluginId,
-        name,
         description,
         inputSchema,
         definition: hostDefinition,
@@ -522,4 +580,5 @@ export function isOfficialRegisteredToolName(name: string): boolean {
 export function resetOfficialToolsCompatForTest(): void {
   wrappedServices = new WeakSet<object>();
   officialRegisteredToolCounts.clear();
+  sharedToolProjections.clear();
 }

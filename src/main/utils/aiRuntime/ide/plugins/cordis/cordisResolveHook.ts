@@ -12,11 +12,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { createRequire, register } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { builtinModules, createRequire, register } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app } from 'electron';
 
 import { aiLogger } from '../../../../logger';
+import { resolvePackageSubpathEntry, splitPackageSpecifier } from '../pluginEntryResolve';
 
 /** 本模块文件的 require 构造器（按包名定位宿主依赖副本） */
 const requireFromHere = createRequire(__filename);
@@ -37,6 +38,63 @@ export interface CordisResolveHookOptions {
 /** 进程级注册标记（module.register 每进程仅一次） */
 let registered = false;
 
+/** 已安装插件根注册表：包名 → 安装目录（激活/停用动态维护，模块加载器解析时查询） */
+const pluginRootDirs = new Map<string, string>();
+
+/**
+ * 登记已安装插件根（激活链调用；同名后到覆盖，目录以最新激活为准）
+ *
+ * @param packageName 插件包名（package.json name）
+ * @param installDir 插件安装目录
+ */
+export function registerCordisPluginRoot(packageName: string, installDir: string): void {
+  if (!packageName) {
+    return;
+  }
+  pluginRootDirs.set(packageName, path.resolve(installDir));
+}
+
+/**
+ * 注销已安装插件根（停用/卸载链调用）
+ *
+ * @param packageName 插件包名
+ */
+export function unregisterCordisPluginRoot(packageName: string): void {
+  pluginRootDirs.delete(packageName);
+}
+
+/**
+ * 重置插件根注册表（测试用）
+ */
+export function resetCordisPluginRoots(): void {
+  pluginRootDirs.clear();
+}
+
+/**
+ * 规范化 Loader 解析基址为本地目录（兼容目录路径与官方 file URL 两种形态）
+ *
+ * 官方 Loader 的 baseUrl 可能为带尾斜杠的 file URL（preset 子行装配依赖）；
+ * 相对解析与 createRequire 锚点都要求本地目录路径。
+ *
+ * @param baseUrl 解析基址（目录路径或 file URL）
+ * @returns 本地目录绝对路径；无法解析时回落进程工作目录
+ */
+function normalizeLoaderBaseUrl(baseUrl?: string): string {
+  if (!baseUrl) {
+    return process.cwd();
+  }
+  if (baseUrl.startsWith('file:')) {
+    try {
+      // info 官方口径：baseUrl 是目录语义（尾斜杠结尾）；补尾斜杠后取目录段，避免丢末段
+      const withSlash = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+      return fileURLToPath(new URL('.', withSlash));
+    } catch {
+      return process.cwd();
+    }
+  }
+  return path.resolve(baseUrl);
+}
+
 /**
  * 宿主模块加载器（供 cordis Loader 的 internal.import 使用）
  *
@@ -54,6 +112,85 @@ export interface CordisHostModuleLoader {
   import(specifier: string, baseUrl?: string): Promise<unknown>;
 }
 
+/** 模块地址解析结果 */
+export type CordisModuleAddress =
+  /** 按地址导入（file URL） */
+  | { kind: 'url'; href: string }
+  /** 交原生动态 import 解析（裸 specifier 最后回落） */
+  | { kind: 'native' };
+
+/**
+ * 解析 cordis Loader 的模块地址（纯函数；导入面与解析面分离以便单测）
+ *
+ * 裸 specifier 解析序：已安装插件根（官方 bundle 行自引用包名，如
+ * `dsh-orb/computer-use`）→ 解析锚点内标准解析（插件自带副本 / 宿主 peer 链接）
+ * → 原生动态 import（宿主依赖面兜底）。
+ *
+ * @param specifier 模块标识（相对路径 / 绝对路径 / file URL / 裸包名）
+ * @param baseUrl 解析基址（目录路径或官方 file URL；可缺省）
+ * @param compatModules 裸 specifier → 兼容模块 file URL（命中即短路）
+ * @param pluginRoots 已安装插件根映射（包名 → 安装目录）
+ * @returns 解析结果
+ */
+export function resolveCordisModuleAddress(
+  specifier: string,
+  baseUrl: string | undefined,
+  compatModules: Record<string, string>,
+  pluginRoots: Map<string, string>,
+): CordisModuleAddress {
+  if (Object.prototype.hasOwnProperty.call(compatModules, specifier)) {
+    return { kind: 'url', href: compatModules[specifier] };
+  }
+  // info 绝对路径 / 盘符 / file URL：直接按地址导入
+  if (specifier.startsWith('file:')) {
+    return { kind: 'url', href: specifier };
+  }
+  if (path.isAbsolute(specifier) || /^[A-Za-z]:[\\/]/.test(specifier)) {
+    return { kind: 'url', href: pathToFileURL(specifier).href };
+  }
+  const base = normalizeLoaderBaseUrl(baseUrl);
+  // info 相对路径：以解析锚点目录为基准
+  if (specifier.startsWith('.')) {
+    return { kind: 'url', href: pathToFileURL(path.resolve(base, specifier)).href };
+  }
+  // info 已安装插件根：包名（可带子路径）落在登记的插件目录内时按 Node 语义定位
+  const parsed = splitPackageSpecifier(specifier);
+  if (parsed) {
+    // info Node 内置模块（node:fs / fs）不走包解析：交原生 import
+    const bareName = parsed.subpath === '.' ? parsed.packageName : null;
+    if (bareName && isNodeBuiltinSpecifier(specifier)) {
+      return { kind: 'native' };
+    }
+    const pluginDir = pluginRoots.get(parsed.packageName);
+    if (pluginDir) {
+      const pluginEntry = resolvePackageSubpathEntry(pluginDir, parsed.subpath);
+      if (pluginEntry) {
+        return { kind: 'url', href: pathToFileURL(pluginEntry).href };
+      }
+    }
+  }
+  // info 裸包名：先在解析锚点内按包规范定位（插件自带副本 / 宿主 peer 链接），失败回落宿主自身
+  if (baseUrl && !isNodeBuiltinSpecifier(specifier)) {
+    try {
+      const requireFromBase = createRequire(path.join(base, 'index.mjs'));
+      return { kind: 'url', href: pathToFileURL(requireFromBase.resolve(specifier)).href };
+    } catch {
+      // info 锚点内不可解析：回落宿主依赖面
+    }
+  }
+  return { kind: 'native' };
+}
+
+/**
+ * 判定是否 Node 内置模块 specifier（`node:` 前缀显式 或 核心模块名单命中）
+ *
+ * @param specifier 模块标识
+ * @returns 是否内置模块
+ */
+function isNodeBuiltinSpecifier(specifier: string): boolean {
+  return specifier.startsWith('node:') || builtinModules.includes(specifier);
+}
+
 /**
  * 创建宿主模块加载器（兼容映射优先，其余按 Node 语义解析后走公共 import）
  *
@@ -65,31 +202,9 @@ export function createCordisHostModuleLoader(
 ): CordisHostModuleLoader {
   return {
     async import(specifier: string, baseUrl?: string): Promise<unknown> {
-      if (Object.prototype.hasOwnProperty.call(compatModules, specifier)) {
-        return import(/* @vite-ignore */ compatModules[specifier]);
-      }
-      // info 绝对路径 / 盘符 / file URL：直接按地址导入
-      if (specifier.startsWith('file:')) {
-        return import(/* @vite-ignore */ specifier);
-      }
-      if (path.isAbsolute(specifier) || /^[A-Za-z]:[\\/]/.test(specifier)) {
-        return import(/* @vite-ignore */ pathToFileURL(specifier).href);
-      }
-      // info 相对路径：以解析锚点目录为基准
-      if (specifier.startsWith('.')) {
-        const base = baseUrl ? path.resolve(baseUrl) : process.cwd();
-        return import(/* @vite-ignore */ pathToFileURL(path.resolve(base, specifier)).href);
-      }
-      // info 裸包名：先在解析锚点内按包规范定位（插件自带副本 / 宿主 peer 链接），失败回落宿主自身
-      if (baseUrl) {
-        try {
-          const requireFromBase = createRequire(path.join(path.resolve(baseUrl), 'index.mjs'));
-          return await import(/* @vite-ignore */ pathToFileURL(requireFromBase.resolve(specifier)).href);
-        } catch {
-          // info 锚点内不可解析：回落宿主依赖面
-        }
-      }
-      return import(/* @vite-ignore */ specifier);
+      const address = resolveCordisModuleAddress(specifier, baseUrl, compatModules, pluginRootDirs);
+      // info 原生回落走公共动态 import（生效于 resolve hook 线程，宿主依赖面兜底）
+      return import(/* @vite-ignore */ address.kind === 'native' ? specifier : address.href);
     },
   };
 }
@@ -130,11 +245,77 @@ export function settingsNamespace(name) {
  * @returns 兼容模块映射
  */
 export function ensureCordisCompatModules(hookDir?: string): Record<string, string> {
-  const compatPath = ensureSettingsNamespaceCompatModule(hookDir ?? defaultHookDir());
-  if (!compatPath) {
-    return {};
+  const map: Record<string, string> = {};
+  const settingsPath = ensureSettingsNamespaceCompatModule(hookDir ?? defaultHookDir());
+  if (settingsPath) {
+    map['@deepseek-ai/dsh-settings'] = pathToFileURL(settingsPath).href;
   }
-  return { '@deepseek-ai/dsh-settings': pathToFileURL(compatPath).href };
+  // info 官方 ui-theme 行模块：宿主自有实现（官方生态以独立行包承载，npm 树未含该包）；
+  //      行 id=ui-theme（= settings ns），Config schema {preference}，dsh-orb watchAppearance 消费
+  const uiThemePath = ensureUiThemeCompatModule(hookDir ?? defaultHookDir());
+  if (uiThemePath) {
+    map['@deepseek-ai/dsh-client-ui-theme'] = pathToFileURL(uiThemePath).href;
+  }
+  return map;
+}
+
+/**
+ * 生成宿主自有 ui-theme 行模块（官方 dsh-client-locale 同款模式）
+ *
+ * 官方语义：settings 文档 ns = 行 id（ui-theme），schema = 行插件 runtime 的
+ * Config（volatile {preference}），值变更经 loader.update 热更并广播
+ * settings/document-updated；dsh-orb watchAppearance 读 `preference`
+ * （light/dark/system）投影到 helper nativeTheme.themeSource。
+ * apply 关闭该行 auto 表单（宿主侧无独立偏好 UI，仅作为数据行承载）。
+ *
+ * @param hookDir 落盘目录
+ * @returns 模块绝对路径；写入失败时 null（行不挂载，功能降级不阻断）
+ */
+export function ensureUiThemeCompatModule(hookDir: string): string | null {
+  const compatDir = path.join(hookDir, 'compat');
+  const compatPath = path.join(compatDir, 'dsh-client-ui-theme.mjs');
+  const source = `/**
+ * 宿主自有 ui-theme 行模块（由 IDE 运行时生成，勿手改）。
+ * 官方 dsh-client-locale 同款模式：行 id 即 settings ns，Config volatile 投影。
+ */
+import z from '@deepseek-ai/schemastery';
+
+/** 偏好取值域（官方 ui-theme 语义：light / dark / system） */
+const PREFERENCES = ['light', 'dark', 'system'];
+
+/** preference 字段 schema（volatile 标记：settings 表单可热编辑） */
+const Preference = z.string().default('system').volatile();
+
+/** 行插件 Config：{preference} 对象本身不 volatile，仅字段级 volatile（官方同款：外层 volatile 会挂载失败） */
+const Config = z.object({
+  preference: Preference,
+});
+
+export { Config };
+
+/**
+ * 行插件 apply：关闭本行 auto 表单（宿主侧无独立偏好 UI，行仅作数据承载）
+ *
+ * @param ctx cordis Context
+ */
+export function apply(ctx) {
+  ctx.inject(['settings'], (child) => {
+    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber));
+  });
+}
+`;
+  try {
+    fs.mkdirSync(compatDir, { recursive: true });
+    if (!fs.existsSync(compatPath) || fs.readFileSync(compatPath, 'utf8') !== source) {
+      fs.writeFileSync(compatPath, source, 'utf8');
+    }
+    return compatPath;
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] ui-theme 行模块写入失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
 }
 
 /**

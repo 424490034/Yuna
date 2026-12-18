@@ -1,13 +1,14 @@
 /**
  * pluginManagerTool — IDE 对话模型的 plugin_manager 工具（官方 dsh tool-plugin-manager 同构）。
  *
- * 官方语义：单一工具 + `action` 枚举（list_plugins / list_bundles / set_plugin /
- * set_bundle / install_bundle / remove_bundle / list_version_exemptions /
+ * 官方语义：单一工具 + `action` 枚举（list_plugins / list_bundles / refresh /
+ * set_plugin / set_bundle / install_bundle / remove_bundle / list_version_exemptions /
  * set_version_exemption）；结果 JSON 序列化返回，变更动作附 nextStep 下一步文案。
  *
  * 内核映射：
  *   - list_plugins → 已安装插件记录（getPluginPanelState.installed）
  *   - list_bundles → 已安装插件 + bundle patch 行视图
+ *   - refresh → 强制重扫磁盘插件清单（refreshPluginDiscovery，不热重载）
  *   - set_plugin   → 启停插件（setPluginEnabled，双写+回滚）
  *   - set_bundle   → 启停插件或（携带 rowId 时）改写 bundle patch 行级开关（热重载生效）
  *   - install_bundle → 市场安装（target 支持 `pluginName` / `pluginName@marketplaceName`）
@@ -23,6 +24,7 @@ import { aiLogger } from '../../../logger';
 const ACTIONS = [
   'list_plugins',
   'list_bundles',
+  'refresh',
   'set_plugin',
   'set_bundle',
   'install_bundle',
@@ -168,6 +170,7 @@ async function runPluginManagerAction(input: z.infer<typeof inputSchema>): Promi
               disabled: row.disabled,
               disabledKind: row.disabledKind,
               moduleResolved: row.moduleResolved,
+              moduleAllowed: row.moduleAllowed,
             })),
           };
         }),
@@ -260,6 +263,17 @@ async function runPluginManagerAction(input: z.infer<typeof inputSchema>): Promi
         withNextStep(
           { application: 'applied', plugin: hit.pluginName, kept: removed.kept === true },
           removed.kept === true ? 'kept on disk (referenced by other registry); records cleared.' : 'uninstalled; version exemptions for this package were revoked.',
+        ),
+      );
+    }
+
+    case 'refresh': {
+      // info 强制重扫磁盘清单（官方 discovery rescan 语义）：仅刷新列表，不触发热重载
+      const result = await PluginManagerService.refreshPluginDiscovery();
+      return JSON.stringify(
+        withNextStep(
+          { application: 'applied', installed: result.installed },
+          'manifest rescan complete; run list_plugins to see the refreshed entries.',
         ),
       );
     }

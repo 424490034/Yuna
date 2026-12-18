@@ -28,6 +28,28 @@ export type PluginSlotKind = 'single' | 'list' | 'keyed' | 'chain' | 'hoc';
 /** 槽位 scope（官方三档；session 槽组件必收会话标准套件） */
 export type PluginSlotScope = 'root' | 'session-maybe' | 'session';
 
+/** 槽位声明描述（官方 slot spec：kind + scope） */
+export interface PluginSlotSpec {
+  /** 槽位形态 */
+  kind: PluginSlotKind;
+  /** 槽位作用域 */
+  scope: PluginSlotScope;
+}
+
+/** 官方条目元数据（StoredEntry.options 精确形状：仅写入已定义字段） */
+export interface PluginSlotEntryOptions {
+  /** keyed/hoc 格键 */
+  key?: string;
+  /** list/hoc 条目 id */
+  id?: string;
+  /** 同优先级次级排序 */
+  order?: number;
+  /** 展示名（字符串或读取时解析的 thunk） */
+  label?: string | (() => string | undefined);
+  /** 排序优先级（数值越小越靠前） */
+  priority?: number;
+}
+
 /** 槽位标准 props：宿主注入的会话上下文（插件组件按需取用） */
 export interface PluginSlotContext {
   /** 当前会话（线程）id（无会话为 null） */
@@ -98,7 +120,19 @@ export interface PluginSlotInjectHooksFace {
   readonly [hookName: string]: ((sessionId?: string) => unknown) | undefined;
 }
 
-/** 槽位注册项 */
+/** 子槽位声明（官方 children 表值：kind/scope/name 及扩展字段） */
+export interface PluginSlotChildDeclaration {
+  /** 子槽官方名（声明表可省略，键即名） */
+  name?: string;
+  /** 子槽形态 */
+  kind?: PluginSlotKind;
+  /** 子槽作用域 */
+  scope?: PluginSlotScope;
+  /** 其他官方声明字段 */
+  [field: string]: unknown;
+}
+
+/** 槽位注册项（同时承载宿主字段与官方 StoredEntry 字段） */
 export interface PluginSlotRegistration {
   /** 槽位 id */
   slotId: string;
@@ -114,6 +148,10 @@ export interface PluginSlotRegistration {
   order?: number;
   /** 插件提供的渲染组件（由插件客户端模块导出） */
   renderer: (context: PluginSlotContext) => unknown;
+  /** 官方 StoredEntry.component（与 renderer 同源；插件消费面直接读取） */
+  component?: unknown;
+  /** 官方 StoredEntry.options（key/id/order/label/priority；仅已定义字段） */
+  options?: PluginSlotEntryOptions;
   /** 注册条目 id（官方 descriptor.id；settings.section.icon 按分区 id 过滤渲染） */
   entryId?: string;
   /** keyed 槽位键（官方 descriptor.key；keyed 出口按格渲染） */
@@ -128,6 +166,8 @@ export interface PluginSlotRegistration {
    * 非空才渲染；专用面传真实 owner）。返回 undefined/null 视为弃权。
    */
   elect?: (owner: unknown) => unknown;
+  /** 官方 StoredEntry.select（与 elect 同源） */
+  select?: (owner: unknown) => unknown;
   /** chain 选项（官方 ChainRenderOpts）：fallback 兜底渲染 / overlay 保活 */
   chain?: {
     /** 全员弃权时的兜底渲染（owner 载荷传入） */
@@ -146,11 +186,19 @@ export interface PluginSlotRegistration {
   /** inject hooks 名表（注册期解析；渲染期注入 use<Name>，PluginSlotOutlet 消费） */
   injectHooks?: PluginSlotInjectHooksFace;
   /** children 子槽位声明表（键 → 子槽注册描述；声明即授权 renderSlot） */
-  children?: Readonly<Record<string, { name: string; [field: string]: unknown }>>;
+  children?: Readonly<Record<string, PluginSlotChildDeclaration>>;
   /** children 键 → 宿主子槽位 id 映射（注册期由 shim 解析；Outlet renderSlot 消费） */
   childrenSlotNames?: ReadonlyMap<string, string>;
+  /** 本次注册声明的子槽位 id 列表（注销时折叠这些子槽的声明与贡献） */
+  declaredSlotIds?: readonly string[];
+  /** 本次注册首次创建 spec 的子槽位 id（注销时折叠声明；宿主预声明槽不折叠） */
+  ownedChildSlotIds?: readonly string[];
   /** locale 字典命名空间（组件 t seat 绑定用；shim 侧消费） */
   locale?: string;
+  /** 官方 StoredEntry.registrant（贡献归属标识，宿主用插件 id） */
+  registrant?: string;
+  /** 官方 StoredEntry.module（插件模块标识，宿主可选写入） */
+  module?: unknown;
   /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
   meta?: PluginSlotMeta;
 }
@@ -178,6 +226,20 @@ export interface PluginSlotMeta {
   iconRenderer?: (props: PluginSlotIconProps) => unknown;
 }
 
+/** 条目错误上报信息（官方 reportEntryError info 子集） */
+export interface PluginSlotEntryErrorInfo {
+  /** 是否崩溃弃位 */
+  abdicate?: boolean;
+}
+
+/** 条目错误监听回调 */
+export type PluginSlotEntryErrorListener = (
+  key: string,
+  entry: PluginSlotRegistration,
+  error: unknown,
+  info: { abdicated: boolean },
+) => void;
+
 /**
  * 读取注册项标题（官方 resolveSlotLabel 同构：读取时解析 thunk，失败视为未声明）
  *
@@ -204,7 +266,41 @@ export interface PluginSlotRegistry {
    */
   register: (registration: PluginSlotRegistration) => () => void;
   /**
-   * 读取某槽位的全部贡献（按优先级与注册序排序）
+   * 声明槽位 spec（kind/scope；子槽 children 声明或宿主内置声明使用）
+   *
+   * @param slotId 槽位 id
+   * @param spec 槽位声明（缺省字段保持已有声明）
+   */
+  declareSpec: (slotId: string, spec: Partial<PluginSlotSpec>) => void;
+  /** 复位注册表（测试用：清空全部记录、Factory 表与订阅者） */
+  resetRegistryForTest: () => void;
+  /** 订阅声明生命周期边界（官方 subscribeDeclaration：声明创建/折叠同步通知） */
+  subscribeDeclaration: (slotId: string, listener: () => void) => () => void;
+  /** 读取声明生命周期纪元（官方 declarationEpoch：未声明为 0） */
+  declarationEpoch: (slotId: string) => number;
+  /**
+   * 读取某槽位的全部原始贡献（官方 entries：按官方排序，含弃位条目，变更前引用稳定）
+   *
+   * @param slotId 槽位 id
+   * @returns 排序后的注册项数组（无记录时为共享冻结空数组）
+   */
+  entries: (slotId: string) => readonly PluginSlotRegistration[];
+  /**
+   * 读取某槽位按格去重后的有效贡献（官方 entriesOfSlot：跳过弃位，keyed/list/hoc 按格取头）
+   *
+   * @param slotId 槽位 id
+   * @returns 有效贡献数组（chain 直接返回全部条目）
+   */
+  entriesOfSlot: (slotId: string) => readonly PluginSlotRegistration[];
+  /**
+   * 读取槽位声明（官方 spec/specDynamic 等价面）
+   *
+   * @param slotId 槽位 id
+   * @returns 槽位声明；未声明为 undefined
+   */
+  spec: (slotId: string) => PluginSlotSpec | undefined;
+  /**
+   * 读取某槽位的全部贡献（按优先级与注册序排序，跳过弃位）
    *
    * @param slotId 槽位 id
    * @returns 排序后的注册项
@@ -255,6 +351,27 @@ export interface PluginSlotRegistry {
    */
   abdicate: (slotId: string, registration: PluginSlotRegistration) => void;
   /**
+   * 上报条目异常（官方 reportEntryError：按 info.abdicate 决定弃位并通知错误监听）
+   *
+   * @param slotId 槽位 id
+   * @param entry 异常条目
+   * @param error 异常
+   * @param info 上报信息
+   */
+  reportEntryError: (
+    slotId: string,
+    entry: PluginSlotRegistration,
+    error: unknown,
+    info: PluginSlotEntryErrorInfo,
+  ) => void;
+  /**
+   * 订阅条目错误（官方 onEntryError）
+   *
+   * @param listener 错误回调
+   * @returns 取消订阅函数
+   */
+  onEntryError: (listener: PluginSlotEntryErrorListener) => () => void;
+  /**
    * 按插件回收全部贡献
    *
    * @param pluginId 插件 id
@@ -262,11 +379,12 @@ export interface PluginSlotRegistry {
    */
   dispose: (pluginId: string) => number;
   /**
-   * 当前注册表版本号（每次注册/注销单调递增）
+   * 当前注册表版本号（每次注册/注销单调递增）；传 key 时返回该槽位局部版本
    *
+   * @param key 可选槽位 id
    * @returns 版本号
    */
-  getVersion: () => number;
+  getVersion: (key?: string) => number;
   /**
    * 广播一次注册表版本（不增删条目）
    *
@@ -276,12 +394,22 @@ export interface PluginSlotRegistry {
    */
   touch: () => void;
   /**
-   * 订阅注册表变更（渲染层响应式刷新用）
+   * 订阅注册表变更（无参：全局同步通知；传 key：该槽位微任务批量通知）
    *
    * @param listener 变更回调
    * @returns 取消订阅函数
    */
-  subscribe: (listener: () => void) => () => void;
+  subscribe: {
+    (listener: () => void): () => void;
+    (key: string, listener: () => void): () => void;
+  };
+  /**
+   * 订阅注册表变更事件（官方 onMutate：每次变更同步触发，参数为槽位 id）
+   *
+   * @param listener 变更回调
+   * @returns 取消订阅函数
+   */
+  onMutate: (listener: (key: string) => void) => () => void;
 }
 
 /** 缺省优先级（官方 SlotCore：priority 缺省 0） */
@@ -289,6 +417,9 @@ const DEFAULT_PRIORITY = 0;
 
 /** 单格槽位的唯一格键（single 语义：一格只有一份占位） */
 const SINGLE_CELL_KEY = '\u0000single';
+
+/** 共享冻结空条目表（官方 NO_ENTRIES 等价：稳定引用） */
+const NO_ENTRIES: readonly PluginSlotRegistration[] = Object.freeze([]);
 
 /**
  * 注册项的格身份（官方 same-cell 判定面：list 按 id，keyed 按 key，hoc 按 id+key，single 唯一格）
@@ -313,13 +444,69 @@ function registrationCellKey(registration: PluginSlotRegistration): string | und
   }
 }
 
-
 /** 单个槽位的注册项（含注册序号，用于同优先级稳定排序） */
 interface SlotEntry {
-  /** 注册项 */
+  /** 注册项（已补齐官方 StoredEntry 字段） */
   registration: PluginSlotRegistration;
   /** 注册序号（单调递增） */
   seq: number;
+}
+
+/** 单个槽位的记录（官方 record 等价面：原始条目 + spec + 版本 + 监听） */
+interface SlotRecord {
+  /** 原始条目（每次变更生成新数组，变更前引用稳定） */
+  entries: SlotEntry[];
+  /** 槽位声明 */
+  spec: PluginSlotSpec | undefined;
+  /** 声明生命周期纪元（声明创建/折叠时递增；条目增删不变） */
+  declarationEpoch: number;
+  /** 槽位局部版本号 */
+  version: number;
+  /** 该槽位监听者 */
+  listeners: Set<() => void>;
+  /** 声明生命周期监听者（同步通知） */
+  declarationListeners: Set<() => void>;
+  /** 条目缓存（变更前引用稳定） */
+  cache: readonly PluginSlotRegistration[] | null;
+  /** spec 缓存（变更前引用稳定） */
+  specCache?: PluginSlotSpec;
+  /** 按格去重后的有效条目缓存（变更前引用稳定；dshmarket reconcile 身份比较依赖） */
+  effectiveCache: readonly PluginSlotRegistration[] | null;
+}
+
+/**
+ * 补齐官方 StoredEntry 字段（保留宿主扩展字段；options 精确按已定义字段写入）
+ *
+ * @param registration 原始注册项
+ * @returns 带官方字段的注册项
+ */
+function normalizeStoredRegistration(registration: PluginSlotRegistration): PluginSlotRegistration {
+  const options = registration.options ?? {};
+  const priority = options.priority ?? registration.priority;
+  const order = options.order ?? registration.order;
+  const key = options.key ?? registration.cellKey ?? (registration.kind === 'hoc' ? registration.hocKey : undefined);
+  const id = options.id ?? registration.entryId;
+  const label = options.label ?? registration.meta?.title;
+  const normalizedOptions: PluginSlotEntryOptions = {
+    ...(key !== undefined ? { key } : {}),
+    ...(id !== undefined ? { id } : {}),
+    ...(order !== undefined ? { order } : {}),
+    ...(label !== undefined ? { label } : {}),
+    ...(priority !== undefined ? { priority } : {}),
+  };
+  const component = registration.component ?? registration.renderer;
+  const select = registration.select ?? registration.elect;
+  const inject = registration.rawInject ?? registration.inject;
+  return {
+    ...registration,
+    component,
+    options: normalizedOptions,
+    ...(select !== undefined ? { select } : {}),
+    ...(inject !== undefined ? { inject } : {}),
+    ...(registration.registrant !== undefined || registration.pluginId
+      ? { registrant: registration.registrant ?? registration.pluginId }
+      : {}),
+  };
 }
 
 /**
@@ -328,37 +515,152 @@ interface SlotEntry {
  * @returns 注册表实例
  */
 export function createPluginSlotRegistry(): PluginSlotRegistry {
-  const bySlot = new Map<string, SlotEntry[]>();
+  /** 槽位记录表 */
+  const records = new Map<string, SlotRecord>();
   /** Factory 贡献（factory 名 → 条目；独立轴，不与槽位混表） */
   const byFactory = new Map<string, SlotEntry[]>();
   /** 已弃位条目集合（abdicate 后出口跳过；官方 abdicate 语义） */
   const abdicated = new WeakSet<PluginSlotRegistration>();
   let seq = 0;
-  /** 注册表版本号（注册/注销时递增） */
+  /** 注册表全局版本号（注册/注销时递增） */
   let version = 0;
-  /** 变更订阅者 */
+  /** 全局变更订阅者（宿主响应式渲染用；保持同步通知语义） */
   const listeners = new Set<() => void>();
+  /** 变更事件监听者（官方 onMutate） */
+  const mutateListeners = new Set<(key: string) => void>();
+  /** 条目错误监听者（官方 onEntryError） */
+  const entryErrorListeners = new Set<PluginSlotEntryErrorListener>();
+  /** 待批量通知的槽位键 */
+  const dirtyKeys = new Set<string>();
+  /** 是否已排队微任务批量通知 */
+  let flushScheduled = false;
 
-  /** 版本递增并广播 */
-  const notify = (): void => {
+  /** 定时批量通知各槽位监听者（官方微任务批量语义） */
+  const scheduleFlush = (): void => {
+    if (flushScheduled) {
+      return;
+    }
+    flushScheduled = true;
+    queueMicrotask(() => {
+      flushScheduled = false;
+      const keys = [...dirtyKeys];
+      dirtyKeys.clear();
+      for (const key of keys) {
+        const record = records.get(key);
+        if (!record) {
+          continue;
+        }
+        for (const listener of [...record.listeners]) {
+          try {
+            listener();
+          } catch (error) {
+            console.warn('[plugin-slots] 槽位监听抛错', error);
+          }
+        }
+      }
+    });
+  };
+
+  /**
+   * 读取或创建槽位记录
+   *
+   * @param key 槽位 id
+   * @returns 槽位记录
+   */
+  const recordOf = (key: string): SlotRecord => {
+    let record = records.get(key);
+    if (!record) {
+      record = {
+        entries: [],
+        spec: undefined,
+        declarationEpoch: 0,
+        version: 0,
+        listeners: new Set(),
+        declarationListeners: new Set(),
+        cache: null,
+        effectiveCache: null,
+      };
+      records.set(key, record);
+    }
+    return record;
+  };
+
+  /** 同步通知某槽位声明生命周期监听者 */
+  const notifyDeclaration = (record: SlotRecord): void => {
+    for (const listener of [...record.declarationListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[plugin-slots] 声明监听抛错', error);
+      }
+    }
+  };
+
+  /** 写入槽位 spec（缓存引用稳定；无变化不推进纪元） */
+  const setSpec = (record: SlotRecord, spec: PluginSlotSpec | undefined): void => {
+    if (record.spec === spec) {
+      return;
+    }
+    record.spec = spec;
+    record.specCache = spec;
+  };
+
+  /**
+   * 取槽位记录（不自动创建）
+   *
+   * @param key 槽位 id
+   * @returns 槽位记录或 undefined
+   */
+  const findRecord = (key: string): SlotRecord | undefined => records.get(key);
+
+  /**
+   * 槽位变更标记（官方 markDirty）：递增局部/全局版本、同步触发 onMutate、排队槽位通知
+   *
+   * @param key 槽位 id
+   */
+  const markDirty = (key: string): void => {
+    const record = recordOf(key);
+    record.version += 1;
+    record.cache = null;
+    record.effectiveCache = null;
+    for (const listener of [...mutateListeners]) {
+      try {
+        listener(key);
+      } catch (error) {
+        console.warn('[plugin-slots] onMutate 监听抛错', error);
+      }
+    }
+    dirtyKeys.add(key);
+    scheduleFlush();
+  };
+
+  /** 全局版本递增并同步广播（宿主传输层旧语义） */
+  const notifyGlobal = (): void => {
     version += 1;
-    for (const listener of listeners) {
-      listener();
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[plugin-slots] 注册表监听抛错', error);
+      }
     }
   };
 
   /** 按优先级与次级排序稳定排序（官方语义：priority 升序，list/hoc 同级按 order，末位注册序） */
-  const sortEntries = (entries: readonly SlotEntry[]): SlotEntry[] =>
+  const sortEntries = (entries: readonly SlotEntry[], kind?: PluginSlotKind): SlotEntry[] =>
     [...entries].sort((a, b) => {
       const pa = a.registration.priority ?? DEFAULT_PRIORITY;
       const pb = b.registration.priority ?? DEFAULT_PRIORITY;
       if (pa !== pb) {
         return pa - pb;
       }
-      const oa = a.registration.order ?? 0;
-      const ob = b.registration.order ?? 0;
-      if (oa !== ob) {
-        return oa - ob;
+      // info 官方仅 list/hoc 以 order 作同优先级次级排序；其余 kind 稳定保留注册序
+      if (kind === 'list' || kind === 'hoc') {
+        const oa = a.registration.order ?? 0;
+        const ob = b.registration.order ?? 0;
+        if (oa !== ob) {
+          return oa - ob;
+        }
       }
       return a.seq - b.seq;
     });
@@ -366,18 +668,59 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
   /** 条目是否可用（未被弃位） */
   const isLive = (entry: SlotEntry): boolean => !abdicated.has(entry.registration);
 
+  /**
+   * 槽位生效 kind（显式声明优先，其次取条目 kind，缺省 list）
+   *
+   * @param record 槽位记录
+   * @returns kind
+   */
+  const effectiveKind = (record: SlotRecord | undefined): PluginSlotKind => {
+    if (!record) {
+      return 'list';
+    }
+    if (record.spec?.kind) {
+      return record.spec.kind;
+    }
+    for (const entry of record.entries) {
+      if (entry.registration.kind) {
+        return entry.registration.kind;
+      }
+    }
+    return 'list';
+  };
+
+  /**
+   * 取槽位缓存原始条目（官方 entries：变更前引用稳定）
+   *
+   * @param key 槽位 id
+   * @returns 排序后的注册项数组
+   */
+  const readRawEntries = (key: string): readonly PluginSlotRegistration[] => {
+    const record = records.get(key);
+    if (!record || record.entries.length === 0) {
+      return NO_ENTRIES;
+    }
+    if (record.cache === null) {
+      record.cache = Object.freeze(
+        sortEntries(record.entries, effectiveKind(record)).map((entry) => entry.registration),
+      );
+    }
+    return record.cache;
+  };
+
   /** 通用注册进表（槽位轴或 Factory 轴共用；返回注销闭包） */
   const registerInto = (
     table: Map<string, SlotEntry[]>,
     key: string,
     registration: PluginSlotRegistration,
+    onRemove?: () => void,
   ): (() => void) => {
     seq += 1;
-    const entry: SlotEntry = { registration, seq };
+    const stored = normalizeStoredRegistration(registration);
+    const entry: SlotEntry = { registration: stored, seq };
     const list = table.get(key) ?? [];
     list.push(entry);
     table.set(key, list);
-    notify();
     let disposed = false;
     return () => {
       if (disposed) {
@@ -394,57 +737,339 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
       } else {
         table.set(key, next);
       }
-      notify();
+      onRemove?.();
+    };
+  };
+
+  /**
+   * 级联释放某条目声明的子槽（官方 releaseEntry/releaseChildren 语义）
+   *
+   * 本次注册首次创建的子槽：清空声明与全部贡献、推进声明纪元并同步通知，递归释放其条目；
+   * 已由宿主预声明的子槽：仅移除本插件贡献，保留宿主声明。
+   *
+   * @param registration 被移除的注册项
+   */
+  const releaseOwnedChildren = (registration: PluginSlotRegistration): void => {
+    const ownedIds = new Set(registration.ownedChildSlotIds ?? []);
+    /** 递归折叠嵌套子槽（清空声明与条目、推进纪元并同步通知） */
+    const collapseNested = (currentId: string): void => {
+      const nestedRecord = findRecord(currentId);
+      if (!nestedRecord) {
+        return;
+      }
+      const doomed = nestedRecord.entries;
+      setSpec(nestedRecord, undefined);
+      nestedRecord.declarationEpoch += 1;
+      nestedRecord.entries = [];
+      markDirty(currentId);
+      notifyDeclaration(nestedRecord);
+      for (const dead of doomed) {
+        releaseOwnedChildren(dead.registration);
+      }
+    };
+    for (const childSlotId of registration.declaredSlotIds ?? []) {
+      if (ownedIds.has(childSlotId)) {
+        collapseNested(childSlotId);
+        continue;
+      }
+      const childRecord = findRecord(childSlotId);
+      if (!childRecord) {
+        continue;
+      }
+      const kept = childRecord.entries.filter(
+        (item) => item.registration.pluginId !== registration.pluginId,
+      );
+      if (kept.length !== childRecord.entries.length) {
+        childRecord.entries = kept;
+        markDirty(childSlotId);
+      }
+    }
+  };
+
+  /**
+   * 注册槽位贡献（返回幂等注销函数；同插件同格幂等替换）
+   *
+   * @param registration 注册项
+   * @returns 注销函数
+   */
+  const register = (registration: PluginSlotRegistration): (() => void) => {
+    const slotId = registration.slotId.trim();
+    if (!slotId || !registration.pluginId.trim()) {
+      // info 非法注册不抛错：插件缺陷不应中断宿主渲染
+      return () => undefined;
+    }
+    const record = recordOf(slotId);
+    // info 槽位声明：首次注册的 kind/scope 写入记录（已存在声明保持权威，不降级）
+    const inferredKind = registration.kind ?? 'list';
+    const inferredScope = registration.scope ?? 'root';
+    let createdSpec = false;
+    if (!record.spec) {
+      setSpec(record, { kind: inferredKind, scope: inferredScope });
+      record.declarationEpoch += 1;
+      createdSpec = true;
+    } else if (record.spec.kind === 'list' && inferredKind !== 'list') {
+      // info 宿主未显式声明时，允许更强的形态声明（chain/keyed/hoc/single）补齐
+      setSpec(record, { ...record.spec, kind: inferredKind });
+    }
+    // info children 声明：子槽位 spec 写入记录（kind/scope 来自官方 children 声明）；
+    //      已由宿主预声明的子槽保持既有声明，不重复推进声明纪元
+    const declaredChildRecords: Array<[string, SlotRecord]> = [];
+    const declaredSlotIds: string[] = [];
+    if (registration.children && typeof registration.children === 'object') {
+      const childNames = registration.childrenSlotNames;
+      for (const [childKey, declaration] of Object.entries(registration.children)) {
+        if (!declaration || typeof declaration !== 'object') {
+          continue;
+        }
+        const childSlotId =
+          childNames?.get(childKey)
+          ?? (typeof declaration.name === 'string' && declaration.name
+            ? declaration.name
+            : childKey);
+        if (!childSlotId) {
+          continue;
+        }
+        declaredSlotIds.push(childSlotId);
+        if (declaration.kind || declaration.scope) {
+          const childRecord = recordOf(childSlotId);
+          if (!childRecord.spec) {
+            setSpec(childRecord, {
+              kind: declaration.kind ?? 'list',
+              scope: declaration.scope ?? 'root',
+            });
+            childRecord.declarationEpoch += 1;
+            declaredChildRecords.push([childSlotId, childRecord]);
+          }
+        }
+      }
+    }
+    // info 官方同格同 priority 为冲突（SlotCore 对 same id+priority 抛错）。宿主维持崩溃隔离：
+    //      同一插件重复注册同一格 → 幂等替换（并发激活交叠 / 热更新重注册不产生两份 UI）；
+    //      跨插件同格 → 软告警并保留（插件缺陷不应中断宿主渲染，也不应吞掉他人贡献）
+    const cellKey = registrationCellKey(registration);
+    let replacedEntries: SlotEntry[] = [];
+    if (cellKey !== undefined) {
+      const existing = record.entries;
+      const sameCell = existing.filter(
+        (entry) =>
+          registrationCellKey(entry.registration) === cellKey
+          && (entry.registration.priority ?? DEFAULT_PRIORITY)
+            === (registration.priority ?? DEFAULT_PRIORITY),
+      );
+      const samePlugin = sameCell.filter(
+        (entry) => entry.registration.pluginId === registration.pluginId,
+      );
+      if (samePlugin.length > 0) {
+        // info 幂等替换：剔除同插件同格旧条目（旧注销闭包退化为空操作，不影响新条目）
+        replacedEntries = samePlugin;
+        record.entries = existing.filter((entry) => !samePlugin.includes(entry));
+      } else if (sameCell.length > 0) {
+        console.warn(
+          `[plugin-slots] 槽位 ${slotId} 格 "${cellKey}" 已被插件 ${sameCell[0]!.registration.pluginId} 注册（官方语义为冲突抛错；宿主降级为并存）`,
+        );
+      }
+    }
+    seq += 1;
+    const ownedChildSlotIds = declaredChildRecords.map(([id]) => id);
+    const stored = normalizeStoredRegistration({
+      ...registration,
+      slotId,
+      ...(declaredSlotIds.length > 0 ? { declaredSlotIds } : {}),
+      ...(ownedChildSlotIds.length > 0 ? { ownedChildSlotIds } : {}),
+    });
+    const entry: SlotEntry = { registration: stored, seq };
+    record.entries = [...record.entries, entry];
+    markDirty(slotId);
+    notifyGlobal();
+    // info 首次声明：同步通知本槽声明生命周期监听者（官方 declarationEpoch 边界语义）
+    if (createdSpec) {
+      notifyDeclaration(record);
+    }
+    // info 被同插件同格幂等替换的旧条目：级联释放其声明子槽
+    for (const replaced of replacedEntries) {
+      releaseOwnedChildren(replaced.registration);
+    }
+    // info 子槽声明提交：先全部写 spec 再通知（同步监听者可注册进同批声明的兄弟槽）
+    for (const [childSlotId] of declaredChildRecords) {
+      markDirty(childSlotId);
+    }
+    for (const [, childRecord] of declaredChildRecords) {
+      notifyDeclaration(childRecord);
+    }
+    let disposed = false;
+    return () => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      const current = findRecord(slotId);
+      if (!current) {
+        return;
+      }
+      const next = current.entries.filter((item) => item !== entry);
+      if (next.length === current.entries.length) {
+        return;
+      }
+      current.entries = next;
+      markDirty(slotId);
+      notifyGlobal();
+      // info 注销级联：折叠本次声明创建的子槽（清空声明与全部贡献、推进声明纪元并同步通知）
+      releaseOwnedChildren(stored);
+    };
+  };
+
+  /**
+   * 读取槽位原始条目（含弃位条目）
+   *
+   * @param slotId 槽位 id
+   * @returns 原始注册项数组
+   */
+  const entries = (slotId: string): readonly PluginSlotRegistration[] => readRawEntries(slotId.trim());
+
+  /**
+   * 读取槽位按格去重后的有效条目
+   *
+   * @param slotId 槽位 id
+   * @returns 有效条目数组
+   */
+  const entriesOfSlot = (slotId: string): readonly PluginSlotRegistration[] => {
+    const key = slotId.trim();
+    const record = records.get(key);
+    if (!record?.spec) {
+      return NO_ENTRIES;
+    }
+    if (record.entries.length === 0) {
+      return NO_ENTRIES;
+    }
+    // info 有效条目缓存（变更前引用稳定；与 entries 的 record.cache 同一失效节奏）
+    if (record.effectiveCache) {
+      return record.effectiveCache;
+    }
+    const kind = record.spec.kind;
+    if (kind === 'chain') {
+      // info 官方 chain 语义：直接返回排序后的原始条目表（含全部占位，不做格去重）
+      return readRawEntries(key);
+    }
+    const sorted = sortEntries(record.entries, kind);
+    const heads: PluginSlotRegistration[] = [];
+    // info 官方格去重：single 与无 id 的 list 条目共享 undefined 格（Set<string | undefined>）
+    const seenCells = new Set<string | undefined>();
+    for (const entry of sorted) {
+      if (abdicated.has(entry.registration)) {
+        continue;
+      }
+      const options = entry.registration.options;
+      const cell =
+        kind === 'keyed'
+          ? options?.key
+          : kind === 'list'
+            ? options?.id
+            : kind === 'hoc'
+              ? JSON.stringify([options?.key ?? null, options?.id ?? null])
+              : undefined;
+      if (seenCells.has(cell)) {
+        continue;
+      }
+      seenCells.add(cell);
+      heads.push(entry.registration);
+    }
+    // info 缓存后返回（冻结保证外部不可突变穿透）
+    record.effectiveCache = Object.freeze(heads);
+    return record.effectiveCache;
+  };
+
+  /**
+   * 声明槽位 spec（子槽/宿主内置声明）
+   *
+   * @param slotId 槽位 id
+   * @param spec 槽位声明片段
+   */
+  const declareSpec = (slotId: string, spec: Partial<PluginSlotSpec>): void => {
+    const key = slotId.trim();
+    if (!key) {
+      return;
+    }
+    const record = recordOf(key);
+    const next: PluginSlotSpec = {
+      kind: spec.kind ?? record.spec?.kind ?? 'list',
+      scope: spec.scope ?? record.spec?.scope ?? 'root',
+    };
+    if (!record.spec || record.spec.kind !== next.kind || record.spec.scope !== next.scope) {
+      setSpec(record, next);
+      // info 声明生命周期：创建或声明变更都推进纪元并同步通知（官方 declarationEpoch 语义）
+      record.declarationEpoch += 1;
+      markDirty(key);
+      notifyDeclaration(record);
+    }
+  };
+
+  /** 缺失槽位读取 spec：返回 undefined（保持官方缺声明语义；引用按内容稳定） */
+  const spec = (slotId: string): PluginSlotSpec | undefined => {
+    const record = records.get(slotId.trim());
+    return record?.spec;
+  };
+
+  /** 条目返回列表（排序并过滤弃位） */
+  const liveSorted = (slotId: string): SlotEntry[] => {
+    const key = slotId.trim();
+    const record = records.get(key);
+    if (!record || record.entries.length === 0) {
+      return [];
+    }
+    return sortEntries(record.entries, effectiveKind(record)).filter(isLive);
+  };
+
+  /** 合并监听注册（重载：无参全局 / 传 key 槽位） */
+  const subscribeImpl = (
+    first: string | (() => void),
+    second?: () => void,
+  ): (() => void) => {
+    if (typeof first === 'string') {
+      const listener = second;
+      if (typeof listener !== 'function') {
+        return () => undefined;
+      }
+      const record = recordOf(first.trim());
+      record.listeners.add(listener);
+      return () => {
+        record.listeners.delete(listener);
+      };
+    }
+    listeners.add(first);
+    return () => {
+      listeners.delete(first);
     };
   };
 
   return {
-    register: (registration) => {
-      const slotId = registration.slotId.trim();
-      if (!slotId || !registration.pluginId.trim()) {
-        // info 非法注册不抛错：插件缺陷不应中断宿主渲染
-        return () => undefined;
-      }
-      // info 官方同格同 priority 为冲突（SlotCore 对 same id+priority 抛错）。宿主维持崩溃隔离：
-      //      同一插件重复注册同一格 → 幂等替换（并发激活交叠 / 热更新重注册不产生两份 UI）；
-      //      跨插件同格 → 软告警并保留（插件缺陷不应中断宿主渲染，也不应吞掉他人贡献）
-      const cellKey = registrationCellKey(registration);
-      if (cellKey !== undefined) {
-        const existing = bySlot.get(slotId) ?? [];
-        const sameCell = existing.filter(
-          (entry) =>
-            registrationCellKey(entry.registration) === cellKey
-            && (entry.registration.priority ?? DEFAULT_PRIORITY)
-              === (registration.priority ?? DEFAULT_PRIORITY),
-        );
-        const samePlugin = sameCell.filter(
-          (entry) => entry.registration.pluginId === registration.pluginId,
-        );
-        if (samePlugin.length > 0) {
-          // info 幂等替换：剔除同插件同格旧条目（旧注销闭包退化为空操作，不影响新条目）
-          bySlot.set(
-            slotId,
-            existing.filter((entry) => !samePlugin.includes(entry)),
-          );
-        } else if (sameCell.length > 0) {
-          console.warn(
-            `[plugin-slots] 槽位 ${slotId} 格 "${cellKey}" 已被插件 ${sameCell[0]!.registration.pluginId} 注册（官方语义为冲突抛错；宿主降级为并存）`,
-          );
-        }
-      }
-      return registerInto(bySlot, slotId, { ...registration, slotId });
+    register,
+    declareSpec,
+    resetRegistryForTest: (): void => {
+      records.clear();
+      byFactory.clear();
+      listeners.clear();
+      mutateListeners.clear();
+      entryErrorListeners.clear();
+      // info 弃位集合是 WeakSet：条目随 records 清空不可达，无需也不能 clear
+      version = 0;
+      seq = 0;
+      dirtyKeys.clear();
     },
-    list: (slotId) => {
-      const entries = bySlot.get(slotId.trim());
-      return entries ? sortEntries(entries).filter(isLive).map((entry) => entry.registration) : [];
+    subscribeDeclaration: (slotId, listener) => {
+      const record = recordOf(slotId.trim());
+      record.declarationListeners.add(listener);
+      return () => {
+        record.declarationListeners.delete(listener);
+      };
     },
+    declarationEpoch: (slotId) => findRecord(slotId.trim())?.declarationEpoch ?? 0,
+    entries,
+    entriesOfSlot,
+    spec,
+    list: (slotId) => liveSorted(slotId).map((entry) => entry.registration),
     listKeyed: (slotId, cellKey) => {
-      const entries = bySlot.get(slotId.trim());
-      if (!entries) {
-        return undefined;
-      }
       // info keyed shadowing：同格后到者胜（官方 cell shadowing 语义，格键 = cellKey/entryId）
-      const sorted = sortEntries(entries).filter(isLive);
+      const sorted = liveSorted(slotId);
       const sameCell = sorted.filter(
         (entry) => (entry.registration.cellKey ?? entry.registration.entryId) === cellKey,
       );
@@ -454,24 +1079,16 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
       return sameCell[sameCell.length - 1]!.registration;
     },
     listSingle: (slotId) => {
-      const entries = bySlot.get(slotId.trim());
-      if (!entries) {
-        return undefined;
-      }
       // info single shadowing：同 priority 后到者胜；带 elect 的条目仍由出口按 owner 门槛过滤
-      const sorted = sortEntries(entries).filter(isLive);
+      const sorted = liveSorted(slotId);
       if (sorted.length === 0) {
         return undefined;
       }
       return sorted[sorted.length - 1]!.registration;
     },
     listHoc: (slotId) => {
-      const entries = bySlot.get(slotId.trim());
-      if (!entries) {
-        return [];
-      }
       // info hoc 层叠（官方语义：低 order 在外层；同 id 精确 hocKey 条目替换同 id 通配层）
-      const sorted = sortEntries(entries).filter(isLive);
+      const sorted = liveSorted(slotId);
       const preciseIds = new Set(
         sorted
           .filter((entry) => typeof entry.registration.hocKey === 'string')
@@ -490,50 +1107,111 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
       if (!trimmed || !registration.pluginId.trim()) {
         return () => undefined;
       }
-      return registerInto(byFactory, trimmed, registration);
+      const dispose = registerInto(byFactory, trimmed, registration, () => {
+        notifyGlobal();
+      });
+      notifyGlobal();
+      return dispose;
     },
     listFactory: (name) => {
-      const entries = byFactory.get(name.trim());
-      return entries ? sortEntries(entries).filter(isLive).map((entry) => entry.registration) : [];
+      const entriesOfFactory = byFactory.get(name.trim());
+      return entriesOfFactory ? sortEntries(entriesOfFactory).filter(isLive).map((entry) => entry.registration) : [];
     },
-    abdicate: (_slotId, registration) => {
+    abdicate: (slotId, registration) => {
       // info 弃位即从出口可见面消失（WeakSet 标记 + 版本广播触发重渲染），条目本体保留可恢复
+      if (abdicated.has(registration)) {
+        return;
+      }
       abdicated.add(registration);
-      notify();
+      markDirty(slotId.trim());
+      notifyGlobal();
+    },
+    reportEntryError: (slotId, entry, error, info) => {
+      if (info.abdicate) {
+        if (abdicated.has(entry)) {
+          return;
+        }
+        abdicated.add(entry);
+        // info 官方语义：仅记录存在时推进版本（不因错误上报凭空创建槽位记录）
+        if (records.has(slotId.trim())) {
+          markDirty(slotId.trim());
+          notifyGlobal();
+        }
+      }
+      for (const listener of [...entryErrorListeners]) {
+        try {
+          listener(slotId, entry, error, { abdicated: info.abdicate === true });
+        } catch (listenerError) {
+          console.warn('[plugin-slots] onEntryError 监听抛错', listenerError);
+        }
+      }
+    },
+    onEntryError: (listener) => {
+      entryErrorListeners.add(listener);
+      return () => {
+        entryErrorListeners.delete(listener);
+      };
     },
     dispose: (pluginId) => {
       const target = pluginId.trim();
       let removed = 0;
-      for (const table of [bySlot, byFactory]) {
-        for (const [key, entries] of [...table.entries()]) {
-          const kept = entries.filter((entry) => {
-            const keep = entry.registration.pluginId !== target;
-            if (!keep) {
-              removed += 1;
-            }
-            return keep;
-          });
-          if (kept.length === 0) {
-            table.delete(key);
-          } else {
-            table.set(key, kept);
+      const touchedKeys = new Set<string>();
+      const removedRegistrations: PluginSlotRegistration[] = [];
+      for (const [key, record] of records) {
+        const kept = record.entries.filter((entry) => {
+          const keep = entry.registration.pluginId !== target;
+          if (!keep) {
+            removed += 1;
+            removedRegistrations.push(entry.registration);
           }
+          return keep;
+        });
+        if (kept.length !== record.entries.length) {
+          record.entries = kept;
+          touchedKeys.add(key);
+        }
+      }
+      for (const [key, entriesOfFactory] of [...byFactory.entries()]) {
+        const kept = entriesOfFactory.filter((entry) => {
+          const keep = entry.registration.pluginId !== target;
+          if (!keep) {
+            removed += 1;
+          }
+          return keep;
+        });
+        if (kept.length === 0) {
+          byFactory.delete(key);
+        } else {
+          byFactory.set(key, kept);
         }
       }
       if (removed > 0) {
-        notify();
+        for (const key of touchedKeys) {
+          markDirty(key);
+        }
+        // info 按插件回收：一并级联释放其条目声明的子槽（官方 releaseEntry 语义）
+        for (const registration of removedRegistrations) {
+          releaseOwnedChildren(registration);
+        }
+        notifyGlobal();
       }
       return removed;
     },
-    getVersion: () => version,
+    getVersion: (key?: string) => {
+      if (typeof key === 'string') {
+        return findRecord(key.trim())?.version ?? 0;
+      }
+      return version;
+    },
     touch: () => {
       // info 只广播版本：消费面（rail/设置导航）按版本重读动态 meta，注册序不变
-      notify();
+      notifyGlobal();
     },
-    subscribe: (listener) => {
-      listeners.add(listener);
+    subscribe: subscribeImpl,
+    onMutate: (listener) => {
+      mutateListeners.add(listener);
       return () => {
-        listeners.delete(listener);
+        mutateListeners.delete(listener);
       };
     },
   };
@@ -564,6 +1242,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'conversation.chat.flow',
   'conversation.chat.node',
   'conversation.chat.user.before',
+  'conversation.chat.user-actions',
   'conversation.chat.aside',
   'conversation.chat.text-interaction',
   'conversation.chat.commandview',
@@ -593,7 +1272,9 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'conversation.hero.brand.mark',
   'conversation.hero.agentPreset',
   'conversation.hero.options',
+  'conversation.view',
   // ── 侧栏余量 ──
+  'sidebar.panellist',
   'sidebar.workspaces',
   'sidebar.settings',
   'sidebar.footer.action',
@@ -634,6 +1315,11 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'contextMenu.icon',
   'contextMenu.content',
   'deliverables.file.actions',
+  // ── 生态插件自定义槽位（扩展组件设置/状态与来源页；同名直达） ──
+  'mnemon.component.settings',
+  'mnemon.component.status',
+  'mnemon.source.page',
+  'configuration',
 ];
 
 /** Factory 宿主承认名（官方 Factory 体系首例 + 宿主扩展点） */
@@ -690,4 +1376,14 @@ export function resolveDeclaredSlots(declared: readonly string[]): {
     }
   }
   return { supported, unsupported };
+}
+
+/**
+ * 复位注册表（测试用）
+ *
+ * 清空全部槽位记录、Factory 表与订阅者：测试间声明（declareSpec）常驻宿主级状态会
+ * 泄漏到后续用例（官方 spec 声明即宿主常驻），测试环境以全量复位隔离。
+ */
+export function resetPluginSlotRegistryForTest(): void {
+  resetRegistryForTest();
 }

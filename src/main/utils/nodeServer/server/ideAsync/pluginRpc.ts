@@ -27,6 +27,7 @@ import {
   readIndexedProjectPluginRoots,
   readPluginMcpOverrides,
   refreshMarketplaces,
+  refreshPluginDiscovery,
   removeMarketplace,
   reloadPluginRuntime,
   runMarketplaceUpdates,
@@ -212,6 +213,12 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     case 'plugins:getState': {
       const state = await getPluginPanelState(yunaWinId);
       return { ok: true, ...state };
+    }
+
+    // info 强制重扫插件清单（面板头部「刷新」；仅列表刷新，不触发热重载）
+    case 'plugins:refresh': {
+      const result = await refreshPluginDiscovery(yunaWinId);
+      return { ok: true, ...result };
     }
 
     // info 运行态（启用插件的技能/命令/MCP 贡献聚合）
@@ -731,6 +738,18 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           },
         };
       }
+    }
+
+    // info Host Connection RPC 桥（官方 connection.rpc 调用经 nodeServer 中转主进程 channel handler）
+    case 'cordis:connectionCall': {
+      const { dispatchCordisConnectionRpc } = await import(
+        '../../../aiRuntime/ide/plugins/cordis/services/cordisConnectionService'
+      );
+      return await dispatchCordisConnectionRpc(
+        String(payloadField(payload, 'channel') ?? ''),
+        String(payloadField(payload, 'endpoint') ?? ''),
+        payloadField(payload, 'payload'),
+      );
     }
 
     // info 读取宿主组合行配置（如 ui-cua 开关与偏好；配置面板与 configForms 桥数据面）

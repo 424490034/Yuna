@@ -61,6 +61,12 @@ export interface DshConfigForm {
   set(field: string, value: unknown): Promise<boolean>;
   /** 单字段删除（回落默认值） */
   unset(field: string): Promise<boolean>;
+  /**
+   * 主动重读权威配置（官方 refresh 语义；mnemon 订阅 revision 变化后逐 form 调用）
+   *
+   * 重读推进 revision 并广播快照；幂等（并发调用合并为单次重读）。
+   */
+  refresh(): Promise<void>;
 }
 
 /** 官方 SettingsNamespaceView 消费面（describe 文档中的一行） */
@@ -254,6 +260,8 @@ class DshConfigFormController implements DshConfigForm {
                 .filter((secret) => secret.path.length === 1 && secret.set === true)
                 .map((secret) => secret.path[0]),
             );
+            // info 数据面变化推进修订号：refresh()/recover 重读按官方语义广播新 revision
+            this.revision += 1;
             this.state = 'ready';
           } else {
             this.state = 'unavailable';
@@ -330,6 +338,21 @@ class DshConfigFormController implements DshConfigForm {
     if (this.disposed) {
       return;
     }
+    this.initialLoad = null;
+    await this.ensureLoaded();
+  }
+
+  /**
+   * 主动重读权威配置（官方 refresh 语义）
+   *
+   * mnemon 消费面：订阅 configForms revision 变化后对依赖 form 逐个 refresh()。
+   * 重读推进 revision 并广播快照；并发调用合并为单次重读（initialLoad 去重）。
+   */
+  async refresh(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    // info 强制走一次重读：置空首读去重后复用 ensureLoaded（并发调用共享同一 Promise）
     this.initialLoad = null;
     await this.ensureLoaded();
   }
@@ -846,16 +869,87 @@ export function bindDshConfigFormsShell(shell: ShellApi): void {
  *   同名插件在 user / project 两处安装也不会串到对方配置
  * @returns 服务面；shell 完全缺位时返回 undefined（插件自行降级只读）
  */
+/**
+ * 降级 ConfigForms service（shell 缺位时服务 unavailable 快照）
+ *
+ * 官方插件消费面（mnemon 等）以 `configForms.get(ns)` 取 form 后读快照/订阅/mutate；
+ * 非平台环境无 RPC 载体，controller 退化为 unavailable 快照（writable:false），
+ * mutate 返回 false、refresh 为空操作——消费面按官方「不可用」分支降级，不再崩溃。
+ */
+function createDshConfigFormsFallbackService(): DshConfigFormsService {
+  /** 降级 controller 共享表（同 entryId 复用同一实例，官方 get 语义） */
+  const fallbackControllers = new Map<string, DshConfigForm>();
+  const ensure = (entryId: string): DshConfigForm => {
+    let controller = fallbackControllers.get(entryId);
+    if (!controller) {
+      controller = createDshConfigFormFallbackController();
+      fallbackControllers.set(entryId, controller);
+    }
+    return controller;
+  };
+  return {
+    get: (entryId: string) =>
+      ensure(typeof entryId === 'string' ? entryId : '') as unknown as DshConfigForm & {
+        state: { getSnapshot(): DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] };
+      },
+    describe: () => createDshSettingsDescribeFallback(),
+  };
+}
+
+/** 降级 controller（unavailable 快照；mutate 恒 false；refresh 空操作） */
+function createDshConfigFormFallbackController(): DshConfigForm {
+  /** 降级快照（进程级稳定引用；useSyncExternalStore 契约） */
+  const snapshot: DshConfigFormSnapshot = Object.freeze({
+    status: 'unavailable',
+    value: undefined,
+    base: undefined,
+    user: undefined,
+    revision: 0,
+    writable: false,
+    mode: 'memory',
+  });
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      void listener;
+      return () => undefined;
+    },
+    mutate: () => Promise.resolve(false),
+    set: () => Promise.resolve(false),
+    unset: () => Promise.resolve(false),
+    refresh: () => Promise.resolve(),
+  };
+}
+
+/** 降级 describe 镜像（空命名空间清单） */
+function createDshSettingsDescribeFallback(): DshSettingsDescribeFace {
+  /** 降级快照（ready 空文档；稳定引用） */
+  const snapshot: DshSettingsMirrorSnapshot = Object.freeze({
+    status: 'ready',
+    view: Object.freeze({ namespaces: [] }),
+    error: null,
+  });
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => undefined,
+    load: () => Promise.resolve(),
+    ensure: () => Promise.resolve(),
+    acceptView: () => undefined,
+  };
+}
+
 export function getDshConfigFormsService(
   shellFallback?: ShellApi | null,
   ownerPluginId?: string,
 ): DshConfigFormsService | undefined {
   const shell = boundShell ?? shellFallback ?? null;
-  if (!shell) {
-    return undefined;
-  }
   const ownerId = typeof ownerPluginId === 'string' ? ownerPluginId.trim() : '';
   const ownerInstallDir = ownerId ? resolveDshConfigInstallDir(ownerId) : '';
+  // info shell 缺位（非平台环境/测试裸环境）返回降级 service：controller 以 unavailable
+  //      快照服务（官方插件降级只读语义），消费面不再因 service 缺失崩溃（mnemon 设置页挂载）
+  if (!shell) {
+    return createDshConfigFormsFallbackService();
+  }
   return {
     get: (entryId: string) => {
       // info 宿主组合行（ui-cua 等）没有插件安装目录：按行 id 走宿主行配置 RPC，

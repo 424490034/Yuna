@@ -112,4 +112,46 @@ describe('SettingsPluginsPanel 定位目录', () => {
 
 		expect(await screen.findByRole('alert')).toHaveTextContent('无法定位目标位置: ipc failed');
 	});
+
+	it('同步连点启用/停用按钮只发出一次 plugins:setEnabled', async () => {
+		let resolveToggle: (value: unknown) => void = () => undefined;
+		const state = buildPluginState();
+		const plugin = {
+			id: 'user:/tmp/yuna-user-plugins/demo',
+			pluginName: 'demo',
+			displayName: 'demo',
+			version: '1.0.0',
+			description: 'demo',
+			enabled: true,
+			scope: 'user',
+			sourceKind: 'local',
+			installDir: '/tmp/yuna-user-plugins/demo',
+		};
+		const shell = {
+			invoke: jest.fn((channel: string) => {
+				if (channel === 'plugins:getState') {
+					return Promise.resolve({ ...state, installed: [plugin] });
+				}
+				if (channel === 'plugins:getRuntimeState') {
+					return Promise.resolve({ ok: true, plugins: [], contributionConflicts: [] });
+				}
+				if (channel === 'plugins:setEnabled') {
+					return new Promise((resolve) => {
+						resolveToggle = resolve;
+					});
+				}
+				return Promise.resolve({ ok: true });
+			}),
+		};
+		renderPanel(shell);
+		const button = await screen.findByRole('button', { name: '停用' });
+		fireEvent.click(button);
+		fireEvent.click(button);
+		expect(shell.invoke.mock.calls.filter((call: unknown[]) => call[0] === 'plugins:setEnabled')).toHaveLength(1);
+		expect(button).toBeDisabled();
+		resolveToggle({ ok: true });
+		await waitFor(() => {
+			expect(button).toBeEnabled();
+		});
+	});
 });

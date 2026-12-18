@@ -7,6 +7,7 @@ import {
   disposeCordisCommands,
   executeCordisCommand,
   findCordisCommand,
+  resetCordisCommands,
 } from '../cordisCommandsAdapter';
 import { disposeCordisContributions } from '../../cordisContributionRegistry';
 
@@ -14,6 +15,7 @@ afterEach(() => {
   disposeCordisContributions();
   disposeCordisCommands('demo');
   disposeCordisCommands('other');
+  resetCordisCommands();
 });
 
 describe('cordisCommandsAdapter', () => {
@@ -76,5 +78,28 @@ describe('cordisCommandsAdapter', () => {
     const other = createCordisCommandsService('other') as { register: (def: unknown) => () => void };
     other.register({ name: 'foreign', body: 'x' });
     await expect(service.execute('foreign')).rejects.toThrow(/not owned/);
+  });
+
+  it('registerFileReceiptResolver 全局单槽：重复注册抛错，disposer 与插件回收释放槽位', () => {
+    const first = createCordisCommandsService('demo') as {
+      registerFileReceiptResolver: (resolver: (receipt: string) => unknown) => () => void;
+    };
+    const second = createCordisCommandsService('other') as {
+      registerFileReceiptResolver: (resolver: (receipt: string) => unknown) => () => void;
+    };
+    const resolver = (receipt: string): string => `resolved:${receipt}`;
+    const dispose = first.registerFileReceiptResolver(resolver);
+    expect(() => second.registerFileReceiptResolver((receipt) => receipt)).toThrow(
+      'commands: a file receipt resolver is already registered',
+    );
+    dispose();
+    // info 幂等：重复调用不抛错
+    dispose();
+    const next = second.registerFileReceiptResolver((receipt) => `next:${receipt}`);
+    // info 插件回收释放本插件槽位
+    disposeCordisCommands('other');
+    const again = first.registerFileReceiptResolver(resolver);
+    again();
+    next();
   });
 });

@@ -38,6 +38,17 @@ function writePatch(dir: string, yml: string, patchPath = './cordis.patch.yml'):
 }
 
 describe('collectPluginBundleRows', () => {
+  /** 隔离的宿主基准目录（不含任何宿主包，避免用例受真实宿主 node_modules 影响） */
+  let isolatedHostBase: string;
+
+  beforeEach(() => {
+    isolatedHostBase = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-bundle-rows-host-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(isolatedHostBase, { recursive: true, force: true });
+  });
+
   it('主入口行去重，相对路径与带 config 子行可挂载，布尔禁用行剔除', () => {
     const { dir, entry, extra } = makePluginDir();
     writePatch(
@@ -55,7 +66,7 @@ describe('collectPluginBundleRows', () => {
         '      disabled: true',
       ].join('\n'),
     );
-    const result = collectPluginBundleRows(dir, entry);
+    const result = collectPluginBundleRows(dir, entry, { hostBase: isolatedHostBase });
     expect(result.dedupedEntryRowIds).toEqual(['fixture-bundle']);
     expect(result.unresolved).toEqual([]);
     expect(result.rows).toHaveLength(1);
@@ -63,6 +74,32 @@ describe('collectPluginBundleRows', () => {
       id: 'fixture-extra',
       name: path.resolve(extra),
       config: { mode: 'onboard' },
+    });
+  });
+
+  it('组行与 inject/isolate 字段透传到收集结果', () => {
+    const { dir, entry } = makePluginDir();
+    writePatch(
+      dir,
+      [
+        '- insert:',
+        '    - id: fixture-group',
+        "      name: './lib/extra.cjs'",
+        '      group: true',
+        '      inject:',
+        '        - enabled',
+        '      isolate:',
+        '        tools: plugin',
+      ].join('\n'),
+    );
+    const result = collectPluginBundleRows(dir, entry, { hostBase: isolatedHostBase });
+    expect(result.unresolved).toEqual([]);
+    expect(result.rows[0]).toEqual({
+      id: 'fixture-group',
+      name: path.resolve(dir, 'lib', 'extra.cjs'),
+      group: true,
+      inject: ['enabled'],
+      isolate: { tools: 'plugin' },
     });
   });
 
@@ -80,11 +117,42 @@ describe('collectPluginBundleRows', () => {
         "      name: '../outside.cjs'",
       ].join('\n'),
     );
-    const result = collectPluginBundleRows(dir, entry);
+    const result = collectPluginBundleRows(dir, entry, { hostBase: isolatedHostBase });
     // info 裸自包名解析到 package main = 主入口：正确走去重而非挂载
     expect(result.dedupedEntryRowIds).toEqual(['fixture-self']);
     expect(result.rows).toHaveLength(0);
     expect(result.unresolved.map((item) => item.id)).toEqual(['fixture-foreign', 'fixture-escape']);
+  });
+
+  it('宿主 node_modules 包行可解析并允许挂载（外部宿主包行语义）', () => {
+    const { dir, entry } = makePluginDir();
+    // info 构造宿主 node_modules 下的宿主包
+    const hostPkgDir = path.join(isolatedHostBase, 'node_modules', '@deepseek-ai', 'dsh-host-row');
+    fs.mkdirSync(path.join(hostPkgDir, 'lib'), { recursive: true });
+    fs.writeFileSync(
+      path.join(hostPkgDir, 'package.json'),
+      JSON.stringify({ name: '@deepseek-ai/dsh-host-row', main: 'lib/index.js' }),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(hostPkgDir, 'lib', 'index.js'), 'export default {};\n', 'utf8');
+    writePatch(
+      dir,
+      [
+        '- insert:',
+        '    - id: fixture-self',
+        "      name: 'fixture-bundle'",
+        '    - id: fixture-host-row',
+        "      name: '@deepseek-ai/dsh-host-row'",
+      ].join('\n'),
+    );
+    const result = collectPluginBundleRows(dir, entry, { hostBase: isolatedHostBase });
+    expect(result.unresolved).toEqual([]);
+    expect(result.dedupedEntryRowIds).toEqual(['fixture-self']);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]?.id).toBe('fixture-host-row');
+    expect(path.resolve(result.rows[0]?.name ?? '')).toBe(
+      path.join(fs.realpathSync(isolatedHostBase), 'node_modules', '@deepseek-ai', 'dsh-host-row', 'lib', 'index.js'),
+    );
   });
 
   it('无 patch 声明或文件缺失时空收集', () => {

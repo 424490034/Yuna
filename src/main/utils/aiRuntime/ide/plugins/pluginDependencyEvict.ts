@@ -28,6 +28,60 @@ export interface DependencyEvictResult {
   installError?: string;
 }
 
+/**
+ * 移除插件自链接（仅当既有链接指向本插件目录；冲突链接不碰）
+ *
+ * @param installDir 待卸载插件目录
+ * @param root 插件根目录
+ */
+function removePluginSelfLinkSync(installDir: string, root: string): void {
+  const name = readSelfLinkName(installDir);
+  if (!name) {
+    return;
+  }
+  const linkPath = path.join(root, 'node_modules', name);
+  if (!fs.existsSync(path.join(linkPath, 'package.json'))) {
+    return;
+  }
+  // info 只摘指向本目录的链接：指向其他目录的链接属于兄弟插件，不碰
+  let target: string;
+  try {
+    target = fs.realpathSync(linkPath);
+  } catch {
+    return;
+  }
+  if (target.toLowerCase() !== path.resolve(installDir).toLowerCase()) {
+    aiLogger.warn(`[ide-plugin] 自链接指向其他目录（卸载不触碰） ${name}: ${target}`);
+    return;
+  }
+  try {
+    fs.rmSync(linkPath, { recursive: true, force: true });
+  } catch (error) {
+    aiLogger.warn(
+      `[ide-plugin] 自链接移除失败（不阻断卸载） ${name}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return;
+  }
+  aiLogger.info(`[ide-plugin] 插件自链接已移除 ${name}`);
+}
+
+/**
+ * 读取插件目录 package.json 的 name（容错）
+ *
+ * @param dir 目录
+ * @returns 包名；不可读时 null
+ */
+function readSelfLinkName(dir: string): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as {
+      name?: unknown;
+    };
+    return typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 读取插件根 package.json 的 dependencies（缺失/损坏返回空表） */
 function readRootDependencies(root: string): Record<string, string> {
   try {
@@ -66,6 +120,8 @@ export async function evictPluginDependencies(
   const root = path.dirname(path.resolve(installDir));
   // info 记忆失效放最前：即便后续失败，旧失败记忆也不可复用（清单即将变化）
   evictDependencyMemoByRoot(root);
+  // info 自链接回收不依赖依赖声明：无 deps 插件同样要清理（先于早期返回）
+  removePluginSelfLinkSync(installDir, root);
   if (!manifest || Object.keys(manifest.dependencies).length === 0) {
     result.skipped = true;
     return result;

@@ -2950,11 +2950,13 @@ function AppMainWorkspaceInner() {
   const canEditSelectAll =
     monacoTextFocused || !!activeDomEditable || pageSelectionText.length > 0;
 
-  /** UI 缩放应用到 body（卸载时复位） */
+  /** UI 缩放应用到 body（卸载时复位；同步 --void-ui-zoom 供宿主 CSS 反向归一） */
   useEffect(() => {
     document.body.style.zoom = String(uiZoom);
+    document.body.style.setProperty('--void-ui-zoom', String(uiZoom));
     return () => {
       document.body.style.zoom = '1';
+      document.body.style.setProperty('--void-ui-zoom', '1');
     };
   }, [uiZoom]);
 

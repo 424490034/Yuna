@@ -13,6 +13,7 @@
  *   - ctx.plugin(Loader) 是异步的，必须 await 后才能取 ctx.loader
  */
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { app } from 'electron';
 import type { Context } from '@deepseek-ai/cordis';
 import Loader from '@deepseek-ai/cordis-plugin-loader';
@@ -20,6 +21,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader';
 import { aiLogger } from '../../../../logger';
 import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
 import { installOfficialToolsCompat } from './services/cordisToolsHostBridge';
+import { installOfficialCommandsCompat } from './services/cordisCommandsHostBridge';
 import { installOfficialSubprocessCompat } from './services/cordisSubprocessHostBridge';
 import { mountCordisLogger } from './cordisLoggerAdapter';
 import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
@@ -65,6 +67,8 @@ const runtimeState = getSharedPluginState('cordisRuntime.state', () => ({
   projectionRefreshTask: undefined as Promise<void> | undefined,
   /** 官方 tools 服务包装监听取消函数 */
   disposeOfficialToolsCompat: undefined as (() => void) | undefined,
+  /** 官方 commands 服务包装监听取消函数 */
+  disposeOfficialCommandsCompat: undefined as (() => void) | undefined,
   /** 官方 subprocess 服务包装监听取消函数 */
   disposeOfficialSubprocessCompat: undefined as (() => void) | undefined,
 }));
@@ -461,6 +465,19 @@ function safeAppAnchor(): string {
 }
 
 /**
+ * Loader 解析基址（官方目录 file URL 口径，尾斜杠结尾）
+ *
+ * preset 装配链（mountPreset 的 prepareProfileEntries parentURL、
+ * EntryTree 内部解析）要求 URL 形态；宿主模块加载器已兼容目录路径与 file URL。
+ *
+ * @param dir 基址目录
+ * @returns 带尾斜杠的 file URL
+ */
+function toLoaderBaseUrl(dir: string): string {
+  return `${pathToFileURL(path.resolve(dir)).href}/`;
+}
+
+/**
  * 启动 cordis 运行时（幂等单例，并发调用共享同一次初始化）
  *
  * @param options 运行时选项（cordis.yml 路径与模块解析基址）
@@ -484,7 +501,9 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     await registerCordisResolveHook({ anchorDir: safeAppAnchor() });
     // info 挂载 Loader 作为 Service（await 后 ctx.loader 才可用）
     // info Loader.Config 只接受 baseUrl：作为相对 specifier 的解析基址
-    await ctx.plugin(Loader, { baseUrl: options.baseDir });
+    // info 官方语义是目录 file URL（尾斜杠）：preset 装配的 createRequire(parentURL)
+    //      与 mountPreset 的 parentURL 消费点都要求 URL 形态；宿主模块加载器兼容两种形态
+    await ctx.plugin(Loader, { baseUrl: toLoaderBaseUrl(options.baseDir) });
     // info 官方 Loader 内置载体（cordis:group / cordis:include）：group 型 bundle 依赖
     await registerLoaderBuiltins(ctx);
     // info GUI 结构化工具 builtin：必须早于 bundle 行挂载——preset 定义（preset-gui 行）
@@ -493,12 +512,16 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     registerGuiToolsBuiltinSafe(ctx);
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
     // info bundle 行模式由官方 dsh-tools 提供 tools 服务，宿主仅保留 commands/skills；旧直挂路径保留旧式 tools 适配器
+    // info commands 在 bundle 模式交官方 CommandRuntime（scope 分层），仅旧直挂路径保留自建适配器
     const bundleRows = options.bundleRowMount !== false;
-    attachCordisServices(ctx, { legacyTools: !bundleRows });
+    attachCordisServices(ctx, { legacyTools: !bundleRows, skipCommands: bundleRows });
     if (bundleRows) {
       // info 在官方行挂载前安装监听：同步捕获 ToolsService 实例并包装 register（兼容宿主简化工具 + 投影贡献表）
       runtimeState.disposeOfficialToolsCompat?.();
       runtimeState.disposeOfficialToolsCompat = installOfficialToolsCompat(ctx);
+      // info 同步捕获 CommandRuntime 实例并包装 register（官方 scope 分层注册 + 投影贡献表）
+      runtimeState.disposeOfficialCommandsCompat?.();
+      runtimeState.disposeOfficialCommandsCompat = installOfficialCommandsCompat(ctx);
       // info 同步捕获 SubprocessRuntime 实例并包装 spawn：Electron 主进程内以 node 模式拉起官方子进程
       runtimeState.disposeOfficialSubprocessCompat?.();
       runtimeState.disposeOfficialSubprocessCompat = installOfficialSubprocessCompat(ctx);
@@ -522,6 +545,8 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
       // info 启动期间已被 dispose：丢弃本次结果并回收刚建好的 fiber
       runtimeState.disposeOfficialToolsCompat?.();
       runtimeState.disposeOfficialToolsCompat = undefined;
+      runtimeState.disposeOfficialCommandsCompat?.();
+      runtimeState.disposeOfficialCommandsCompat = undefined;
       runtimeState.disposeOfficialSubprocessCompat?.();
       runtimeState.disposeOfficialSubprocessCompat = undefined;
       await ctx.fiber.dispose().catch(() => undefined);
@@ -615,6 +640,8 @@ export async function disposeCordisRuntime(): Promise<void> {
   runtimeState.startingPromise = undefined;
   runtimeState.disposeOfficialToolsCompat?.();
   runtimeState.disposeOfficialToolsCompat = undefined;
+  runtimeState.disposeOfficialCommandsCompat?.();
+  runtimeState.disposeOfficialCommandsCompat = undefined;
   runtimeState.disposeOfficialSubprocessCompat?.();
   runtimeState.disposeOfficialSubprocessCompat = undefined;
   if (!runtimeState.rootCtx) {
@@ -758,6 +785,26 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
   }
 }
 
+/** 读取插件命名空间的标准导出对象（兼容 default / __esModule 互操作形态） */
+function normalizePluginModuleNamespace(namespace: unknown): Record<string, unknown> | undefined {
+  if (!namespace || (typeof namespace !== 'object' && typeof namespace !== 'function')) {
+    return undefined;
+  }
+  const namespaceRecord = namespace as Record<string, unknown>;
+  let normalized: unknown = namespaceRecord.default ?? namespaceRecord;
+  if (normalized && typeof normalized === 'object') {
+    const normalizedRecord = normalized as Record<string, unknown>;
+    if (normalizedRecord.__esModule) {
+      normalized = normalizedRecord.default ?? normalizedRecord;
+    }
+  }
+  const merged: Record<string, unknown> = { ...namespaceRecord };
+  if (normalized && (typeof normalized === 'object' || typeof normalized === 'function')) {
+    Object.assign(merged, normalized as Record<string, unknown>);
+  }
+  return merged;
+}
+
 /**
  * 读取已激活插件的模块导出（用于取插件声明的 Config schema 等静态项）
  *
@@ -775,13 +822,20 @@ export function readPluginExports(id: string): Record<string, unknown> | undefin
   }
   try {
     const entry = loader.resolve(loaderId) as unknown as {
-      fiber?: { runtime?: { callback?: unknown } };
+      fiber?: { runtime?: { Config?: unknown } };
+      moduleNamespace?: unknown;
     };
-    const callback = entry.fiber?.runtime?.callback;
-    if (!callback || typeof callback !== 'object') {
+    const namespaceExports = normalizePluginModuleNamespace(entry.moduleNamespace);
+    const runtimeConfig = entry.fiber?.runtime?.Config;
+    if (!namespaceExports && runtimeConfig === undefined) {
       return undefined;
     }
-    return callback as Record<string, unknown>;
+    const exported: Record<string, unknown> = { ...(namespaceExports ?? {}) };
+    // info 运行时 schema 以 registry 记录的 Config 为准（unwrapExports 丢失命名导出时仍可读取）
+    if (runtimeConfig !== undefined) {
+      exported.Config = runtimeConfig;
+    }
+    return exported;
   } catch {
     return undefined;
   }

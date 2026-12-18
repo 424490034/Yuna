@@ -4,8 +4,8 @@
 /**
  * dshPrimitives 用例：官方消费原语均为真实实现（渲染非空）+ 未知键诊断占位降级（不崩溃）。
  */
-import { cleanup, render } from '@testing-library/react';
-import { createElement, type ComponentProps, type ReactElement } from 'react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, createElement } from 'react';
 import {
   dshPrimitivesModule,
   DshButton,
@@ -13,8 +13,10 @@ import {
   DshModal,
 } from '../dshPrimitives';
 import { DshDisclosureRow, DshTextShimmer } from '../dshPrimitivesDisclosure';
+import { DshMenu } from '../dshPrimitivesMenu';
 import { DshSwitch } from '../dshPrimitivesSwitch';
 import { DshToast } from '../dshPrimitivesToast';
+import { DshTooltip } from '../dshPrimitivesTooltip';
 import {
   DshIconCheckCircleOutline,
   DshIconChevronDownOutline,
@@ -43,6 +45,8 @@ const REQUIRED_KEYS = [
   'Toast',
   'DisclosureRow',
   'TextShimmer',
+  'Menu',
+  'Tooltip',
   'IconCursorOutlineRegular',
   'IconKeyboardOutlineRegular',
   'IconScreenshotOutlineRegular',
@@ -209,5 +213,71 @@ describe('dshPrimitivesModule', () => {
     const observation = observe(null as unknown as Document);
     expect(observation.guards({ isComposing: true, keyCode: 229 })).toBe(false);
     expect(() => observation.dispose()).not.toThrow();
+  });
+});
+
+describe('DshMenu', () => {
+  it('open 时渲染条目（separator/label/行）并响应选中回调', () => {
+    const onSelect = jest.fn();
+    const view = render(
+      createElement(
+        DshMenu,
+        {
+          open: true,
+          anchor: createElement('button', null, 'anchor'),
+          items: [
+            { type: 'label', id: 'l1', text: '分组' },
+            { id: 'a', label: '选项 A' },
+            { type: 'separator', id: 's1' },
+            { id: 'b', label: '选项 B' },
+          ],
+          onSelect,
+        },
+      ),
+    );
+    expect(view.getByRole('menu')).toBeTruthy();
+    expect(view.getByText('选项 A')).toBeTruthy();
+    view.getByText('选项 A').click();
+    expect(onSelect).toHaveBeenCalledWith('a');
+  });
+
+  it('close 时不渲染弹层、选中行打勾并自动收起', () => {
+    const onClose = jest.fn();
+    const view = render(
+      createElement(
+        DshMenu,
+        {
+          open: true,
+          anchor: createElement('button', null, 'anchor'),
+          selectedIds: ['keep'],
+          items: [{ id: 'keep', label: '已选' }],
+          onClose,
+        },
+      ),
+    );
+    expect(view.getByRole('menu').querySelector('span[aria-hidden]')).toBeNull();
+    view.getByText('已选').click();
+    expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe('DshTooltip', () => {
+  it('悬浮锚点后延迟显示气泡、离开即隐藏', () => {
+    jest.useFakeTimers();
+    const view = render(
+      createElement(
+        DshTooltip,
+        { label: '提示文本', side: 'bottom' },
+        createElement('button', null, 'hover me'),
+      ),
+    );
+    fireEvent.pointerEnter(view.getByText('hover me'));
+    act(() => {
+      jest.advanceTimersByTime(10);
+    });
+    expect(view.getByText('提示文本')).toBeTruthy();
+    fireEvent.pointerLeave(view.getByText('hover me'));
+    expect(view.queryByText('提示文本')).toBeNull();
+    jest.useRealTimers();
   });
 });

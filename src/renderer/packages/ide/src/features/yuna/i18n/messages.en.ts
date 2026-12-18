@@ -3000,6 +3000,8 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.uninstallPluginTitle': 'Uninstall plugin',
   'settings.plugins.pluginUninstalled': 'Plugin uninstalled.',
   'settings.plugins.installedTitle': 'Installed plugins',
+  'settings.plugins.refresh': 'Rescan plugin manifest',
+  'settings.plugins.refreshDone': 'Plugin manifest refreshed',
   'settings.plugins.installedDesc': 'This section shows plugins discovered in both the user-level and project-level plugin directories.',
   'settings.plugins.officialItemsTitle': 'Built-in plugins',
   'settings.plugins.officialItemsDesc': 'Official capability modules bundled with the application.',

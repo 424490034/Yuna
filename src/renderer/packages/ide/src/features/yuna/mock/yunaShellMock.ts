@@ -665,6 +665,7 @@ const invokeIdeContentSearchRpc = async (
 const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:getState',
   'plugins:getRuntimeState',
+  'plugins:refresh',
   'plugins:addMarketplace',
   'plugins:importCliMarketplaces',
   'plugins:refreshMarketplace',
@@ -699,6 +700,8 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   // info 宿主组合行配置与 Host Remote 桥（ui-cua 配置面板 / cuaAccess 权限读取）
   'plugins:getHostRowConfig',
   'plugins:saveHostRowConfig',
+  // info Host Connection RPC 桥（mnemon/vision 等 main 侧 channel handler 中转）
+  'cordis:connectionCall',
   'cordis:remoteCall',
 ]);
 
@@ -2330,6 +2333,9 @@ const invokeHandler = async (
       };
     case channel === 'plugins:getRuntimeState':
       return { plugins: [], skills: [], commands: [], mcpServers: [] };
+    case channel === 'plugins:refresh':
+      // info 浏览器演示态：重扫为空操作（无插件根），直接成功
+      return { ok: true, installed: 0 };
     case channel === 'plugins:importCliMarketplaces':
       // info 非平台环境无 CLI 配置可导入，静默空结果
       return { ok: true, imported: [], failed: [], skipped: [] };
@@ -2393,6 +2399,12 @@ const invokeHandler = async (
       return {
         ok: false,
         error: { code: 'gateway/unavailable', message: 'cordis runtime not available in browser mock' },
+      };
+    case channel === 'cordis:connectionCall':
+      // info 浏览器演示态无主进程 channel handler：按官方 envelope 形态返回不可用
+      return {
+        ok: false,
+        error: { code: 'gateway/not-found', message: 'connection rpc channel is not available in browser mock' },
       };
 
     // info 主题

@@ -19,6 +19,8 @@ export interface PluginBundleRowRow {
 	moduleResolved: boolean;
 	/** 模块是否落在插件目录内 */
 	insidePluginRoot: boolean;
+	/** 模块是否在允许挂载边界内（插件根内或宿主 node_modules 内，缺省回落 insidePluginRoot） */
+	moduleAllowed?: boolean;
 	/** 当前布尔终值（表达式行恒 false） */
 	disabled: boolean;
 	/** disabled 声明形态 */
@@ -52,11 +54,11 @@ export function PluginBundleRowsModal({
 }: PluginBundleRowsModalProps) {
 	const { t } = useI18n();
 
-	/** 行开关是否可写：表达式行归 Loader 求值、不可解析行不参与挂载 */
+	/** 行开关是否可写：表达式行归 Loader 求值、不可解析或越界行不参与挂载；任一行写入中时全部锁定 */
 	const toggleable = useCallback(
 		(row: PluginBundleRowRow): boolean =>
-			row.disabledKind !== 'expression' && row.moduleResolved && row.insidePluginRoot && busyRowId === null,
-		[busyRowId],
+			row.disabledKind !== 'expression' && row.moduleResolved && (row.moduleAllowed ?? row.insidePluginRoot),
+		[],
 	);
 
 	return (
@@ -81,7 +83,7 @@ export function PluginBundleRowsModal({
 								{row.disabledKind === 'expression' ? (
 									<span className="ref-settings-plugins-badge">{t('settings.plugins.bundleRowExpression')}</span>
 								) : null}
-								{!row.moduleResolved || !row.insidePluginRoot ? (
+								{!row.moduleResolved || !(row.moduleAllowed ?? row.insidePluginRoot) ? (
 									<span className="ref-settings-plugins-badge">{t('settings.plugins.bundleRowUnresolved')}</span>
 								) : null}
 							</div>
@@ -89,7 +91,7 @@ export function PluginBundleRowsModal({
 								type="button"
 								className="ref-settings-plugins-marketplace-action-btn"
 								onClick={() => onToggle(row.id, !row.disabled)}
-								disabled={!toggleable(row)}
+								disabled={!toggleable(row) || busyRowId !== null}
 								title={row.disabled ? t('settings.plugins.enable') : t('settings.plugins.disable')}
 							>
 								<span>{row.disabled ? t('settings.plugins.enable') : t('settings.plugins.disable')}</span>

@@ -16,6 +16,7 @@ import path from 'node:path';
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include';
 
 import { parseBundlePatchDocument } from './cordisBaseBundlePatch';
+import { readExportsRootEntry } from '../pluginEntryResolve';
 
 import {
   isRecognizedPluginDirectorySync,
@@ -36,7 +37,8 @@ export interface ConvertedPluginManifest {
   version: string | null;
   /**
    * 入口模块标识符：
-   *   dsh-bundle → cordis.patch.yml 首个 insert 行的 name，
+   *   dsh-bundle → 优先本包 package.json 的 exports["."] / main；
+   *                无自身入口时回退 cordis.patch.yml 首个 insert 行的 name；
    *                或 cordis 插件包的 package.json.main；
    *   claude-plugin / skills-only → null（纯资源，无代码入口）
    */
@@ -137,6 +139,21 @@ function firstInsertedModuleName(patchPath: string): string | null {
 }
 
 /**
+ * 读取本包自身声明的代码入口（exports["."] 优先，其次 main）
+ *
+ * @param pkg package.json 解析结果
+ * @returns 入口声明；无自身入口时 null
+ */
+function readOwnPackageEntry(pkg: Record<string, unknown>): string | null {
+  const fromExports = readExportsRootEntry(pkg.exports);
+  if (fromExports) {
+    return fromExports;
+  }
+  const main = pkg.main;
+  return typeof main === 'string' && main.trim().length > 0 ? main.trim() : null;
+}
+
+/**
  * 判定 package.json 是否为 cordis 插件包（无 bundle 清单时的标准形态）
  *
  * 判据为机械特征：声明 `@deepseek-ai/cordis` 作为 peerDependency 且有模块入口。
@@ -212,7 +229,13 @@ export function convertPluginManifest(pluginDir: string): ConvertedPluginManifes
     if (!isPathInsideRoot(patchPath, pluginDir)) {
       throw new Error(`dsh.bundle.patch 指向插件目录之外: ${dshPatch}`);
     }
-    const entryModule = firstInsertedModuleName(patchPath);
+    if (!fs.existsSync(patchPath)) {
+      throw new Error(`dsh.bundle.patch 指向的 cordis.patch.yml 不存在: ${patchPath}`);
+    }
+    // info 入口优先取本包自身 package.json 的 exports["."] / main：
+    //      patch 首行常是依赖子行（如 @deepseek-ai/dsh-agent-preset），不能当插件主入口
+    const ownEntry = readOwnPackageEntry(pkg);
+    const entryModule = ownEntry ?? firstInsertedModuleName(patchPath);
     return {
       format: 'dsh-bundle',
       packageName,

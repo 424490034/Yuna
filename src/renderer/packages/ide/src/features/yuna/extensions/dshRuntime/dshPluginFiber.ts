@@ -317,7 +317,8 @@ export function createScopedDshEffect(
 ): (body: () => unknown, label?: string) => DshDisposable {
   return (body: () => unknown, label?: string): DshDisposable => {
     void label;
-    const disposable = runDshEffect(body);
+    // info effect 体内注册的槽位/事件等资源归属当前作用域（嵌套反代/槽位注入随作用域级联回收）
+    const disposable = runInDshBag(bag, () => runDshEffect(body));
     bag.push(() => disposable());
     return disposable;
   };
