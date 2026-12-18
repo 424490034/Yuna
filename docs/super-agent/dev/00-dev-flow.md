@@ -123,7 +123,7 @@ flowchart TB
 | 规则 | 来源 |
 |---|---|
 | 一个 Task = 实现 + 集成（禁止拆分） | `docs/rules/development.md` 一·2 |
-| 主进程逻辑 TDD | `AGENTS.md` 核心行为准则 |
+| 主进程核心逻辑必须有测试 | `AGENTS.md` 核心行为准则 |
 | 渲染层强制 `useRequest` / `usePageRequest` | `AGENTS.md` 请求封装 |
 | 与后端通信的按钮必须有 loading | `AGENTS.md` Loading 强制规则 |
 | 禁止 any、禁止内联样式、禁止硬编码颜色 | `AGENTS.md` Coding Style |
