@@ -72,6 +72,19 @@ if (prepareResult.error) {
   console.warn(`start-debug: CUA 原生产物检查未能启动：${prepareResult.error.message}`);
 }
 
+// info 开发启动前校验/按需重建 IDE 工具 worker 产物，避免 read/glob 等工具因入口缺失不可用
+const workerResult = spawnSync(
+  process.execPath,
+  ['scripts/prepare-ide-worker-artifacts.mjs'],
+  { stdio: 'inherit', env },
+);
+if (workerResult.error || workerResult.status !== 0) {
+  console.error(
+    `start-debug: IDE worker 产物准备失败：${workerResult.error?.message ?? `退出码 ${String(workerResult.status)}`}`,
+  );
+  process.exit(workerResult.status ?? 1);
+}
+
 const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js'], {
   stdio: 'inherit',
   env,

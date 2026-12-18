@@ -147,7 +147,26 @@ async function handleOcr(msg) {
   const buffer = fs.readFileSync(msg.imagePath)
   const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
   const result = await service.recognize(arrayBuffer)
-  parentPort.postMessage({ type: 'result', id: msg.id, text: result.text })
+  const lines = []
+  if (Array.isArray(result.lines)) {
+    for (const entry of result.lines) {
+      const items = Array.isArray(entry) ? entry : [entry]
+      for (const item of items) {
+        if (!item || typeof item.text !== 'string' || !item.box) continue
+        const box = item.box
+        if (![box.x, box.y, box.width, box.height].every((n) => typeof n === 'number' && Number.isFinite(n))) continue
+        lines.push({
+          text: item.text,
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+          confidence: typeof item.confidence === 'number' ? item.confidence : undefined,
+        })
+      }
+    }
+  }
+  parentPort.postMessage({ type: 'result', id: msg.id, text: result.text, lines })
 }
 
 // 语音转写管线缓存（按仓库 + 模型目录复用）

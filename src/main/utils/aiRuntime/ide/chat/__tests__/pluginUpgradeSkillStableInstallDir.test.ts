@@ -69,7 +69,11 @@ describe('插件升级稳定 installDir：技能读取覆盖验证', () => {
       await writePluginSkill(installDir, 'alpha', '# alpha\n');
       const meta = makePluginSkill(installDir, 'alpha');
       setProcessSkills([meta]);
-      await fs.rm(path.dirname(meta.filePath), { recursive: true, force: true });
+      const skillFilePath = meta.filePath;
+      if (!skillFilePath) {
+        throw new Error('expected plugin skill filePath');
+      }
+      await fs.rm(path.dirname(skillFilePath), { recursive: true, force: true });
       // info 新版本重发现不再提供该技能：无替身时按普通 Unknown skill 结算
       setSkillRediscoveryHook(async () => []);
       await expect(handler.resolve(parseInternalUrl('skill://alpha'))).rejects.toThrow(

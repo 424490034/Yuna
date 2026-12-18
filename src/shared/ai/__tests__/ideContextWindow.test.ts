@@ -10,10 +10,10 @@ import {
 } from '../ideContextWindow';
 
 describe('heuristicContextWindowTokens 模型家族上下文窗口启发式', () => {
-  it('deepseek-v4 系列（含带后缀版本号）为 200k', () => {
-    expect(heuristicContextWindowTokens('deepseek-v4-flash')).toBe(200_000);
-    expect(heuristicContextWindowTokens('deepseek-v4.1-flash')).toBe(200_000);
-    expect(heuristicContextWindowTokens('deepseek-v4.2')).toBe(200_000);
+  it('deepseek-v4 系列（含带后缀版本号）为 1M', () => {
+    expect(heuristicContextWindowTokens('deepseek-v4-flash')).toBe(1_048_576);
+    expect(heuristicContextWindowTokens('deepseek-v4.1-flash')).toBe(1_048_576);
+    expect(heuristicContextWindowTokens('deepseek-v4.2')).toBe(1_048_576);
   });
 
   it('deepseek 其余系列为 128k', () => {
@@ -71,7 +71,7 @@ describe('heuristicContextWindowTokens 模型家族上下文窗口启发式', ()
   });
 
   it('大小写不敏感', () => {
-    expect(heuristicContextWindowTokens('DeepSeek-V4-Flash')).toBe(200_000);
+    expect(heuristicContextWindowTokens('DeepSeek-V4-Flash')).toBe(1_048_576);
     expect(heuristicContextWindowTokens('GLM-4-PLUS')).toBe(128_000);
   });
 
@@ -81,7 +81,7 @@ describe('heuristicContextWindowTokens 模型家族上下文窗口启发式', ()
   });
 
   it('带 provider 前缀的请求名取尾段匹配（本地 provider 路径口径一致）', () => {
-    expect(heuristicContextWindowTokens('custom-abc/deepseek-v4.1-flash')).toBe(200_000);
+    expect(heuristicContextWindowTokens('custom-abc/deepseek-v4.1-flash')).toBe(1_048_576);
     expect(heuristicContextWindowTokens('ocp-account-1/deepseek-v3.2-flash')).toBe(128_000);
     expect(heuristicContextWindowTokens('custom-abc/glm-5.3-flash')).toBe(1_000_000);
     expect(heuristicContextWindowTokens('custom-abc/gemini-2.5-pro')).toBe(1_000_000);

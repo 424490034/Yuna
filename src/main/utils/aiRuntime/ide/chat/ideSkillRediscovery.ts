@@ -135,7 +135,8 @@ export function findStaleSkillStandIn(
 	skills: readonly UrlSkillMeta[],
 ): UrlSkillMeta | undefined {
 	const staleRoot = stale.containRoot ? normalizeForComparison(stale.containRoot) : undefined;
-	const staleRelative = staleRoot ? pathInsideRoot(staleRoot, stale.filePath) : undefined;
+	const staleRelative =
+		staleRoot && stale.filePath ? pathInsideRoot(staleRoot, stale.filePath) : undefined;
 	let sameRootName: UrlSkillMeta | undefined;
 	let samePath: UrlSkillMeta | undefined;
 	let relocatedName: UrlSkillMeta | undefined;
@@ -151,6 +152,7 @@ export function findStaleSkillStandIn(
 				candidateRoot !== undefined &&
 				staleRelative !== undefined &&
 				staleRelative !== '' &&
+				candidate.filePath !== undefined &&
 				staleRelative === pathInsideRoot(candidateRoot, candidate.filePath)
 			) {
 				samePath ??= candidate;
@@ -178,12 +180,15 @@ export function findStaleSkillStandIn(
  * @returns 已取代 true
  */
 export function isSkillSuperseded(
-	skill: Pick<UrlSkillMeta, 'name' | 'filePath' | 'containRoot'>,
+	skill: Pick<UrlSkillMeta, 'name' | 'filePath' | 'containRoot' | 'inlineContent'>,
 	holder: SkillRediscoveryHost,
 ): boolean {
 	if (holder.refreshSkills === undefined) return false;
 	const fresh = findStaleSkillStandIn(skill, holder.skills);
-	return fresh !== undefined && fresh.filePath !== skill.filePath;
+	return (
+		fresh !== undefined &&
+		(fresh.filePath !== skill.filePath || fresh.inlineContent !== skill.inlineContent)
+	);
 }
 
 /**
@@ -233,7 +238,12 @@ async function rePointFixedList(
 ): Promise<UrlSkillMeta[]> {
 	const repointed: UrlSkillMeta[] = [];
 	for (const skill of held) {
-		if (!(await isMissingFile(skill.filePath))) {
+		// info 内联技能无磁盘目录：无需文件 stat，原样保留
+		if (skill.inlineContent !== undefined && !skill.filePath && !skill.baseDir) {
+			repointed.push(skill);
+			continue;
+		}
+		if (skill.filePath && !(await isMissingFile(skill.filePath))) {
 			repointed.push(skill);
 			continue;
 		}
@@ -325,6 +335,8 @@ function skillNamespaceOf(skill: UrlSkillMeta): string | undefined {
 		const fromRoot = sanitizeNamespaceSegment(path.basename(path.resolve(skill.containRoot)));
 		if (fromRoot && !fromRoot.startsWith('.')) return fromRoot;
 	}
+	// info 内联技能无磁盘路径：不参与路径派生命名空间
+	if (!skill.filePath) return undefined;
 	// info 路径派生：拥有 skills/ 的目录段，否则技能目录的上级段
 	const segments = skill.filePath.replace(/\\/g, '/').split('/');
 	const skillsIndex = segments.lastIndexOf('skills');

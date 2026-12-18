@@ -1,7 +1,7 @@
 /**
  * ToolApprovalInlineCard 审批作用域与操作顺序测试：
- * 按钮顺序为「允许 → 始终允许 → 拒绝」；允许作用域随会话勾选在「单次/本会话」间切换；
- * 始终允许不携带会话作用域，二者互不混用。
+ * 按钮顺序为「允许 → 允许始终 → 拒绝」；允许作用域随会话勾选在「单次/本会话」间切换；
+ * 始终允许按钮以「始终」徽标区分且不携带会话作用域，二者互不混用。
  */
 import { act, fireEvent, render } from '@testing-library/react';
 import React from 'react';
@@ -26,7 +26,7 @@ const labels = {
 	title: '允许执行此操作？',
 	allowLabel: '允许',
 	denyLabel: '拒绝',
-	allowAlwaysLabel: '始终允许',
+	allowAlwaysLabel: '允许',
 };
 
 /** 判断元素是否含指定 class 令牌（避免 --allow 命中 --allow-always） */
@@ -35,7 +35,7 @@ function hasClassToken(className: string, token: string): boolean {
 }
 
 describe('ToolApprovalInlineCard 作用域与顺序', () => {
-	it('按钮顺序为「允许 → 始终允许 → 拒绝」', () => {
+	it('按钮顺序为「允许 → 允许始终 → 拒绝」', () => {
 		const { container } = render(
 			<I18nProvider>
 				<ToolApprovalInlineCard
@@ -90,10 +90,10 @@ describe('ToolApprovalInlineCard 作用域与顺序', () => {
 		);
 	});
 
-	it('始终允许不携带会话作用域：勾选会话后点击不变更允许回调', async () => {
+	it('允许始终不携带会话作用域：勾选会话后点击不变更允许回调', async () => {
 		const onAllow = jest.fn();
 		const onAllowAlways = jest.fn();
-		const { getByText } = render(
+		const { container, getByText } = render(
 			<I18nProvider>
 				<ToolApprovalInlineCard
 					{...labels}
@@ -105,8 +105,12 @@ describe('ToolApprovalInlineCard 作用域与顺序', () => {
 			</I18nProvider>,
 		);
 		fireEvent.click(getByText('本会话内同类操作不再询问'));
+		const alwaysButton = container.querySelector<HTMLButtonElement>(
+			'.ref-tool-approval-btn--allow-always',
+		);
+		expect(alwaysButton).not.toBeNull();
 		await act(async () => {
-			fireEvent.click(getByText('始终允许'));
+			fireEvent.click(alwaysButton as HTMLButtonElement);
 		});
 		expect(onAllowAlways).toHaveBeenCalledTimes(1);
 		expect(onAllow).not.toHaveBeenCalled();

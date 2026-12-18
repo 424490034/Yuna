@@ -1007,7 +1007,7 @@ async function runLeadPlanningWithClarification(
   ];
   const planSystem = buildLeadPlanSystem(ctx.settings.experts ?? []);
   // info 规划只读探查工具（覆盖主对话只读全集）：lead 拆任务前可读文件/图片/网页/LSP/MCP 资源核实现状；
-  // info Task 族与 tool_search 为主对话/延迟装配专属，规划单轮场景不注册
+  // info Task 族为主对话专属，规划单轮场景不注册
   const readOnlyTools: Record<string, unknown> = {};
   try {
     const fullTools = await buildTeamToolSet(ctx);
@@ -3478,8 +3478,6 @@ async function buildTeamToolSet(
     ctx.workspaceRoot,
     ctx.record.threadId,
     interaction,
-    undefined,
-    undefined,
     undefined,
     undefined,
     undefined,

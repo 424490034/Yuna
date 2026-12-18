@@ -148,7 +148,14 @@ describe('cordisEventBus（无 cordis 运行时）', () => {
     const messages = [{ role: 'user' }];
     const signal = new AbortController().signal;
     await expect(
-      emitCordisAgentPreStep({ threadId: 't', messages, turn: 1, step: 0, signal }),
+      emitCordisAgentPreStep({
+        modelSelection: { provider: 'test', model: 'test-model' },
+        threadId: 't',
+        messages,
+        turn: 1,
+        step: 0,
+        signal,
+      }),
     ).resolves.toBe(messages);
     await expect(
       emitCordisAgentRequestError({
@@ -364,6 +371,10 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
       'agent/pre-step': [
         (payload) => {
           expect((payload as { turn: number }).turn).toBe(2);
+          expect((payload as { modelSelection?: unknown }).modelSelection).toEqual({
+            provider: 'test',
+            model: 'test-model',
+          });
           return { kind: 'reject' };
         },
       ],
@@ -372,6 +383,7 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
 
     await expect(
       emitCordisAgentPreStep({
+        modelSelection: { provider: 'test', model: 'test-model' },
         threadId: 'thread-p1',
         messages: [{ role: 'user' }],
         turn: 2,
@@ -388,6 +400,7 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
 
     await expect(
       emitCordisAgentPreStep({
+        modelSelection: { provider: 'test', model: 'test-model' },
         threadId: 'thread-p2',
         messages,
         turn: 1,
@@ -413,6 +426,7 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
 
     await expect(
       emitCordisAgentPreStep({
+        modelSelection: { provider: 'test', model: 'test-model' },
         threadId: 'thread-p3',
         messages: [{ role: 'user' }],
         turn: 1,
@@ -521,6 +535,7 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
     ).not.toThrow();
     await expect(
       emitCordisAgentPreStep({
+        modelSelection: { provider: 'test', model: 'test-model' },
         threadId: 'thread-x1',
         messages,
         turn: 1,
@@ -604,6 +619,7 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
 
     const messages = [{ role: 'user' }];
     const result = await emitCordisAgentPreStep({
+      modelSelection: { provider: 'test', model: 'test-model' },
       threadId: 'thread-wf',
       messages,
       turn: 1,
@@ -631,6 +647,7 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
     mockCtx = ctx;
     const messages = [{ role: 'user' }];
     const result = await emitCordisAgentPreStep({
+      modelSelection: { provider: 'test', model: 'test-model' },
       threadId: 'thread-err',
       messages,
       turn: 1,
@@ -785,7 +802,14 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     });
     const agent = seen.agent as { id?: string };
     expect(agent.id).toBe('thread-inbox');
-    expect((seen.message as { role?: string }).role).toBe('user');
+    const message = seen.message as {
+      role?: string;
+      content?: unknown;
+      source?: { kind?: string };
+    };
+    expect(message.role).toBe('user');
+    expect(message.content).toEqual([{ type: 'text', text: 'hi' }]);
+    expect(message.source).toEqual({ kind: 'user' });
   });
 
   it('agent/request 瀑布合入插件改写且锁定 provider/model', async () => {

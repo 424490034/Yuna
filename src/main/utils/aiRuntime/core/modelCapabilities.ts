@@ -72,13 +72,12 @@ const PATTERN_RULES: PatternRule[] = [
   { patterns: ['gemini-*'], caps: { contextWindow: 1_000_000, supportsVision: true, supportsTopK: false, temperatureRange: [0, 2] } },
 
   // ── DeepSeek ──
-  // info deepseek-v4 系列实际有效上下文窗口为 200K；声明 1M 会使压缩阈值按 80% 抬到 800K
-  // info 导致生产会话远超有效上限也不触发压缩（上下文计量 UI 与真实注入同时失真）
+  // info deepseek-v4 系列官方口径为 1M 窗口（1_048_576）且支持图片输入；
   // info 思考模式（V4 默认开启）要求历史 assistant 消息回传 reasoning_content：带 tools 时所有轮次都必须有该键，
   // info 缺键直接 400「The reasoning_content in the thinking mode must be passed back to the API」
   // info 官方口径：请求带 tools 时所有历史轮次都要回传（未发生工具调用的轮次同样要带）；不带 tools 时该字段被忽略
   // info Anthropic 兼容端点思考模式下当前轮缺思考块整体 400（requiresThinkingPresence 门控补占位）
-  { patterns: ['deepseek-v4*'], caps: { contextWindow: 200_000, supportsReasoning: true, maxOutputTokens: 32_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '', requiresThinkingPresence: true } },
+  { patterns: ['deepseek-v4*'], caps: { contextWindow: 1_048_576, supportsReasoning: true, supportsVision: true, maxOutputTokens: 32_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '', requiresThinkingPresence: true } },
   { patterns: ['deepseek-v3*'], caps: { contextWindow: 128_000, maxOutputTokens: 8_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '', requiresThinkingPresence: true } },
   // info R1 系列（含 deepseek-reasoner 别名）同样是思考模型：多轮场景必须回传 reasoning_content，
   // info 该 400 正是「未回传」导致，R1 并不排斥该字段
@@ -105,6 +104,8 @@ const PATTERN_RULES: PatternRule[] = [
   { patterns: ['kimi-k2*', 'kimi*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsVision: true, maxOutputTokens: 8_000, replayReasoningContentWhenAvailable: true } },
 
   // ── GLM（智谱）──
+  // info GLM-5.2/5.3 起提供 1M 上下文，须先于通用 glm-5 规则命中（与渲染层共享窗口表同口径）
+  { patterns: ['glm-5.2*', 'glm-5.3*'], caps: { contextWindow: 1_000_000, supportsReasoning: true, supportsVision: true } },
   { patterns: ['glm-5*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsVision: true } },
   { patterns: ['glm-4*'], caps: { contextWindow: 128_000, supportsVision: true } },
   { patterns: ['glm-*', 'glm*'], caps: { contextWindow: 128_000, supportsVision: true } },

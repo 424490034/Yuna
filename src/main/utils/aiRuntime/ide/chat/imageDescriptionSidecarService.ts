@@ -31,9 +31,9 @@ const DEFAULT_CONCURRENCY = 4;
 /** 内存缓存条目上限 */
 const DEFAULT_MEMORY_ENTRIES = 512;
 
-/** 默认 sidecar 根目录 */
+/** 默认 sidecar 根目录（v2：带像素框 OCR 描述，旧无坐标文本缓存不再复用） */
 function defaultSidecarRoot(): string {
-  return path.join(os.tmpdir(), 'yuna-image-descriptions');
+  return path.join(os.tmpdir(), 'yuna-image-descriptions-v2');
 }
 
 /** 计算字节 sha256 */

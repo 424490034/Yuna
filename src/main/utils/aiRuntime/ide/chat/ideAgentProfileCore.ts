@@ -160,9 +160,8 @@ export function applyIdeAgentToolPolicy(
       delete tools[name];
     }
   }
-  // info 白名单生效时移除 MCP 发现/资源读取入口，防止绕过白名单访问其它 server
+  // info 白名单生效时移除 MCP 资源读取入口，防止绕过白名单访问其它 server
   if (profile.mcps.length > 0) {
-    delete tools['tool_search'];
     delete tools['list_mcp_resources'];
     delete tools['read_mcp_resource'];
   }

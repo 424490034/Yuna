@@ -344,6 +344,12 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'tool_approval_dismissed';
+			/** 已落定/取消的审批门 id（渲染层据此撤卡） */
+			approvalId: string;
+	  }
+	| {
+			threadId: string;
 			type: 'cfg_approval_request';
 			approvalId: string;
 			path: string;
@@ -364,6 +370,12 @@ type ChatStreamPayloadCore =
 			type: 'user_input_request';
 			request: AgentUserInputRequest;
 			teamRoleScope?: TeamRoleScope;
+	  }
+	| {
+			threadId: string;
+			type: 'user_input_dismissed';
+			/** 已落定/取消的提问门 id（渲染层据此撤卡） */
+			requestId: string;
 	  }
 	| {
 			threadId: string;

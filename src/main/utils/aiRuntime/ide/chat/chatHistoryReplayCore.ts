@@ -19,6 +19,8 @@ import {
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
 import { stripToolRenderDetailsMarker } from '../../../../../shared/ide/toolRenderDetails';
+// info 已外置图片引用前缀（外置引用回放必须降级为文本，禁止再伪装成 media 块发送）
+import { EXTERNALIZED_IMAGE_REF_PREFIX } from './assistantPayloadSpillCore';
 
 /** 中断工具调用的合成结果文案 */
 export const INTERRUPTED_TOOL_RESULT = '工具调用被中断，未获得执行结果';
@@ -28,17 +30,56 @@ type AiSdkContentBlock =
   | { type: 'text'; text: string }
   | { type: 'media'; data: string; mediaType: string };
 
+/** 外置图片引用解析结果（回放时从工具产物文件恢复多模态图片块） */
+export interface ExternalizedImagePayload {
+  /** 图片 base64 载荷（不含 data URL 前缀） */
+  data: string;
+  /** 图片 MIME 类型 */
+  mediaType: string;
+}
+
+/** 外置图片引用解析器（由 IO 层注入；返回 null 时沿用文本降级） */
+export type ExternalizedImageResolver = (ref: string) => ExternalizedImagePayload | null;
+
+/** 结构化助手回放选项 */
+export interface AssistantReplayOptions {
+  /** 外置图片引用解析回调（缺省时外置引用降级为文本） */
+  resolveExternalizedImage?: ExternalizedImageResolver;
+}
+
 /** 结构化结果块 → AI SDK content 输出块（text 直转；image → media；tool_reference 降级文本占位） */
-function contentBlockFromStructured(block: AgentToolResultContentBlock): AiSdkContentBlock {
+function contentBlockFromStructured(
+  block: AgentToolResultContentBlock,
+  options?: AssistantReplayOptions,
+): AiSdkContentBlock {
   if (block.type === 'text') {
     return { type: 'text', text: stripToolRenderDetailsMarker(block.text) };
   }
   if (block.type === 'image') {
-    // info Anthropic base64 source → AI SDK media 块（多模态结果发回 provider）
     const src = (block.source ?? {}) as Record<string, unknown>;
+    const data = typeof src.data === 'string' ? src.data : '';
+    const trimmed = data.trim();
+    if (trimmed.startsWith(EXTERNALIZED_IMAGE_REF_PREFIX)) {
+      // info 已外置引用：工具产物文件仍存在时恢复多模态图片块，文件缺失/未注入解析器时降级文本
+      const resolved = options?.resolveExternalizedImage?.(trimmed);
+      if (resolved && resolved.data.length > 0) {
+        return {
+          type: 'media',
+          data: resolved.data,
+          mediaType:
+            resolved.mediaType.startsWith('image/') ? resolved.mediaType : 'image/png',
+        };
+      }
+      return { type: 'text', text: trimmed };
+    }
+    // info 空载荷不是可发送图片：降级为文本占位，避免空 media 块被 provider 拒绝
+    if (!trimmed) {
+      return { type: 'text', text: '[image omitted]' };
+    }
+    // info 内联 base64 图片 source → AI SDK media 块（多模态结果发回 provider，后续统一提升/裁剪）
     return {
       type: 'media',
-      data: typeof src.data === 'string' ? src.data : '',
+      data,
       mediaType: typeof src.media_type === 'string' ? src.media_type : 'application/octet-stream',
     };
   }
@@ -101,7 +142,10 @@ export function stripEditDiffFenceFromModelMessages(messages: ModelMessage[]): M
 }
 
 /** 工具块 → 标准ToolResultOutput（中断/失败合成 error-text；结构化多模态走 content；其余回放文本值） */
-function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
+function toolResultOutput(
+  part: AgentAssistantToolPart,
+  options?: AssistantReplayOptions,
+): ToolResultOutput {
   if (part.result === '') {
     return { type: 'error-text', value: INTERRUPTED_TOOL_RESULT };
   }
@@ -113,7 +157,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   if (Array.isArray(part.resultStructured) && part.resultStructured.length > 0) {
     return {
       type: 'content',
-      value: part.resultStructured.map(contentBlockFromStructured),
+      value: part.resultStructured.map((block) => contentBlockFromStructured(block, options)),
     };
   }
   // info edit 回执剥离展示用 diff 围栏与历史渲染尾注（渲染层从落库全文提取，LLM 回放不携带）
@@ -123,11 +167,13 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   };
 }
 
-/** 结构化（或纯文本）助手内容 → ModelMessage 数组 */export function buildAssistantModelMessages(
+/** 结构化（或纯文本）助手内容 → ModelMessage 数组 */
+export function buildAssistantModelMessages(
   content: string,
   // info 跨消息 toolCallId 全局去重（apiConversationRepair globalSeenToolCallIds）：
   // 消息分支/恢复/复制场景的跨消息重复 id 会触发 provider tool_use 冲突，由调用方跨消息持有共享 set
   seenToolCallIds?: Set<string>,
+  options?: AssistantReplayOptions,
 ): ModelMessage[] {
   if (!isStructuredAssistantMessage(content)) {
     return [{ role: 'assistant', content }];
@@ -249,7 +295,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
       toolCallId: part.toolUseId,
       toolName: canonicalName,
       input: part.args,
-      output: toolResultOutput(part),
+      output: toolResultOutput(part, options),
     });
   }
   // info 落定最后一个助手响应（ToolResultPart 不含观察性 input 字段，output 为标准联合类型，桥接保留类型安全的最小 cast）

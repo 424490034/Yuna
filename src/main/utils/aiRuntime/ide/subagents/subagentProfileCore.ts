@@ -44,6 +44,11 @@ export type RuntimeSubagentDefinition = {
   thinkingLevel: string;
   /** 派生允许名单：false 禁止；true/缺省不限制；字符串为逗号分隔允许名单 */
   spawns?: string | boolean | null;
+  /**
+   * 主能力继承开关（缺省/false = 旧行为；true = 继承主对话核心提示、技能索引、全量规则、
+   * MCP 指令与插件提示段，并与主对话共享系统输入授权门面）
+   */
+  inheritMainCapabilities?: boolean;
   /** 结构化输出 schema（缺省/ null = 纯文本输出） */
   output?: SubagentOutputSchema | null;
   /** AgentManager 扩展运行时配置（缺省 = 旧定义，无扩展字段） */
@@ -86,6 +91,20 @@ function normalizeSpawns(v: unknown): string | boolean | null | undefined {
     return false;
   }
   return text;
+}
+
+/**
+ * 归一主能力继承开关：布尔 true 或字符串 'true' 视为开启；
+ * 其余值（false/缺省/非法）返回 false，保持旧定义形状不写入字段。
+ */
+function normalizeInheritMainCapabilities(v: unknown): boolean {
+  if (typeof v === 'boolean') {
+    return v;
+  }
+  if (typeof v === 'string') {
+    return v.trim().toLowerCase() === 'true';
+  }
+  return false;
 }
 
 /**
@@ -138,6 +157,7 @@ export function normalizeSubagent(
   const toolsResult = normalizeAgentToolsDeclaration(rec.tools, name);
   const thinkingRaw = readString(rec.thinkingLevel).toLowerCase();
   const spawns = normalizeSpawns(rec.spawns);
+  const inheritMainCapabilities = normalizeInheritMainCapabilities(rec.inheritMainCapabilities);
   const output = normalizeOutput(rec.output);
   return {
     id,
@@ -153,6 +173,7 @@ export function normalizeSubagent(
     thinkingLevel: THINKING_LEVELS.includes(thinkingRaw) ? thinkingRaw : '',
     // info 仅声明时携带（旧定义保持原形状，向后兼容）
     ...(spawns !== undefined ? { spawns } : {}),
+    ...(inheritMainCapabilities ? { inheritMainCapabilities: true } : {}),
     ...(output ? { output } : {}),
     // info 仅当携带扩展字段时生成 runtime（旧定义保持原形状，向后兼容）
     ...(hasSubagentRuntimeInput(rec)

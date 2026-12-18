@@ -18,7 +18,7 @@ import { resolveImageCountBudget } from './providerImageCountBudgetCore';
 export { IMAGE_OMISSION_TEXT, type ImageBudgetMessageLike } from './providerImageBudgetClampCore';
 export { GLOBAL_IMAGE_COUNT_FLOOR, resolveImageCountBudget } from './providerImageCountBudgetCore';
 
-/** 全局内联图片字节预算（未知 provider / 非预算宿主的保守地板） */
+/** 全局内联图片原始字节预算（未知 provider / 非预算宿主的保守地板；按编码后原始字节计） */
 export const GLOBAL_INLINE_IMAGE_BYTE_BUDGET = 4 * 1024 * 1024;
 
 /** 全局请求体字节上限（主流官方接口最严文档化上限，兜底未知宿主） */
@@ -47,8 +47,11 @@ export interface ProviderImageBudget {
   requestBodyByteLimit: number;
 }
 
-/** 宿主判定模式：官方端点（official）或托管网关自有端点（catalog-endpoint） */
-type BudgetHostMode = 'official' | 'catalog-endpoint';
+/**
+ * 宿主判定模式：official 官方端点、catalog-endpoint 托管网关自有端点、
+ * any-https 任意合法 HTTPS 自定义网关（缺省 baseUrl 视为抵达）。
+ */
+type BudgetHostMode = 'official' | 'catalog-endpoint' | 'any-https';
 
 /** 已知 provider 预算行（各自预算仅在该 provider 自有宿主上生效） */
 interface ProviderImageBudgetRow {
@@ -59,12 +62,21 @@ interface ProviderImageBudgetRow {
   requestBodyByteLimit?: number;
   apiProtocols?: readonly string[];
   oauthProvider?: string;
+  /** 仅匹配未声明 oauthProvider 的普通自定义网关 */
+  noOAuthProvider?: boolean;
 }
+
+/** 通用 custom openai-completions 网关单图编码后原始字节预算（默认 3/4MiB = 786,432 字节） */
+export const CUSTOM_GATEWAY_INLINE_IMAGE_BYTE_BUDGET = 786_432;
+
+/** 通用 custom openai-completions 网关请求体字节上限（默认 20MiB 图片预算） */
+export const CUSTOM_GATEWAY_REQUEST_BODY_BYTE_LIMIT = 20 * 1024 * 1024;
 
 /**
  * 预算表：anthropic 官方 32MB 请求体扣 8MB 文本/框架预留 → 内联 24MB；deepseek
  * 48MiB 请求体扣 8MiB 预留 → 内联 40MiB；factory-droid 托管路由内联 3.5MB、
- * 请求体 4.5MB（超限 413）；codex 托管后端内联沿用 24MB 档。
+ * 请求体 4.5MB（超限 413）；codex 托管后端内联 24MB 档；通用 custom
+ * openai-completions 网关（无 OAuth 路由）按默认档保守限流。
  */
 const PROVIDER_IMAGE_BUDGET_ROWS: readonly ProviderImageBudgetRow[] = [
   { vendorId: 'anthropic', apiProtocols: ['anthropic-messages'], hostMode: 'official', endpointHosts: ['api.anthropic.com'], inlineImageByteBudget: 24_000_000 },
@@ -72,6 +84,15 @@ const PROVIDER_IMAGE_BUDGET_ROWS: readonly ProviderImageBudgetRow[] = [
   { vendorId: 'deepseek', hostMode: 'catalog-endpoint', endpointHosts: ['api.deepseek.com'], inlineImageByteBudget: 41_943_040 },
   { vendorId: 'factory-droid', hostMode: 'catalog-endpoint', endpointHosts: ['api.factory.ai', 'api.eu.factory.ai'], inlineImageByteBudget: 3_500_000, requestBodyByteLimit: 4_500_000 },
   { vendorId: 'custom', oauthProvider: 'codex', hostMode: 'official', endpointHosts: ['chatgpt.com'], inlineImageByteBudget: 24_000_000 },
+  {
+    vendorId: 'custom',
+    apiProtocols: ['openai-completions'],
+    noOAuthProvider: true,
+    hostMode: 'any-https',
+    endpointHosts: [],
+    inlineImageByteBudget: CUSTOM_GATEWAY_INLINE_IMAGE_BYTE_BUDGET,
+    requestBodyByteLimit: CUSTOM_GATEWAY_REQUEST_BODY_BYTE_LIMIT,
+  },
 ];
 
 /** 按身份匹配预算行（厂商 + 协议限定 + OAuth 限定全部命中） */
@@ -80,13 +101,15 @@ function findBudgetRow(identity: ProviderImageBudgetIdentity): ProviderImageBudg
     (row) =>
       row.vendorId === identity.vendorId &&
       (!row.apiProtocols || (identity.apiProtocol !== undefined && row.apiProtocols.includes(identity.apiProtocol))) &&
-      (!row.oauthProvider || row.oauthProvider === identity.oauthProvider),
+      (!row.oauthProvider || row.oauthProvider === identity.oauthProvider) &&
+      (!row.noOAuthProvider || identity.oauthProvider === undefined),
   );
 }
 
 /**
  * 判定请求是否抵达预算行描述的自有宿主：缺省 baseUrl 走 provider 默认端点视为抵达；
- * 显式 baseUrl 仅在 https 且 host 命中登记端点时视为抵达（自定义网关保留自身限额）。
+ * 显式 baseUrl 仅在 https 且 host 命中登记端点时视为抵达（自定义网关保留自身限额）；
+ * any-https 模式下任意合法 https 网关均视为抵达，显式非 https 或非法 URL 判定为否。
  */
 export function reachesBudgetedHost(identity: ProviderImageBudgetIdentity): boolean {
   const row = findBudgetRow(identity);
@@ -96,13 +119,14 @@ export function reachesBudgetedHost(identity: ProviderImageBudgetIdentity): bool
   try {
     const parsed = new URL(baseUrl);
     if (parsed.protocol !== 'https:') return false;
+    if (row.hostMode === 'any-https') return true;
     return row.endpointHosts.includes(parsed.hostname.toLowerCase());
   } catch {
     return false;
   }
 }
 
-/** 解析内联图片字节预算：预算宿主返回各自预算，否则回退全局保守值 4MB */
+/** 解析内联图片原始字节预算：预算宿主返回各自预算，否则回退全局保守值 4MB */
 export function resolveInlineImageByteBudget(identity: ProviderImageBudgetIdentity): number {
   const row = findBudgetRow(identity);
   if (row && reachesBudgetedHost(identity)) return row.inlineImageByteBudget;
@@ -185,8 +209,32 @@ export function clampMessagesToImagePayloadLimits<T extends ImageBudgetMessageLi
   if (blocks.length === 0) return messages;
   const droppedKeys = new Set<string>();
   for (const block of blocks) {
-    if (block.bytes > maxImagePayloadBytes) droppedKeys.add(block.key);
+    // info 端点单图上限按编码后原始字节判定（请求体体积另由 base64 字节轴管理）
+    if (block.rawBytes > maxImagePayloadBytes) droppedKeys.add(block.key);
   }
   if (droppedKeys.size === 0) return messages;
   return messages.map((message, index) => rebuildMessageWithDrops(message, index, droppedKeys) ?? message);
+}
+
+/** 单步请求保留历史图片数量上限：仅保留最新少量截图，其余改文本占位 */
+export const STEP_REQUEST_IMAGE_WINDOW = 2;
+
+/**
+ * 发送前按数量窗口截断历史图片块：仅保留最新 maxImages 张图片，
+ * 其余按最旧优先剔除并替换为占位文本（保留消息与工具配对骨架）。
+ * 用于抑制同一轮多步工具调用中截图逐轮累积导致的请求体线性膨胀。
+ */
+export function clampMessagesToImageCountWindow<T extends ImageBudgetMessageLike>(
+  messages: T[],
+  maxImages: number,
+): T[] {
+  if (!Number.isFinite(maxImages) || maxImages <= 0) return messages;
+  const limit = Math.floor(maxImages);
+  const { blocks } = listAllImageBlocks(messages);
+  if (blocks.length <= limit) return messages;
+  const droppedKeys = resolveCountDroppedKeys(blocks, limit);
+  if (droppedKeys.size === 0) return messages;
+  return messages.map(
+    (message, index) => rebuildMessageWithDrops(message, index, droppedKeys) ?? message,
+  );
 }

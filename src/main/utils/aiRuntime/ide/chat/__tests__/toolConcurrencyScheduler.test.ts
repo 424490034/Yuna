@@ -232,7 +232,7 @@ describe('wrapToolsWithConcurrencySchedule', () => {
   });
 });
 
-describe('createIdeConcurrencyScheduler tool_search 动态回填支撑', () => {
+describe('createIdeConcurrencyScheduler wrapTool 单工具包装支撑', () => {
   it('wrapTool 包装单工具且保留描述/schema 字段', () => {
     const { wrapTool } = createIdeConcurrencyScheduler();
     const original = makeTool(async () => 'mcp-ok');
@@ -255,7 +255,7 @@ describe('createIdeConcurrencyScheduler tool_search 动态回填支撑', () => {
     await expect(wrapped.execute({}, {})).resolves.toBe('result-1');
   });
 
-  it('同一调度器实例的初始工具与回填工具共享屏障（exclusive 互斥）', async () => {
+  it('同一调度器实例包装的工具共享屏障（exclusive 互斥）', async () => {
     const { wrapTool } = createIdeConcurrencyScheduler();
     let exclusiveRunning = false;
     let overlapDetected = false;

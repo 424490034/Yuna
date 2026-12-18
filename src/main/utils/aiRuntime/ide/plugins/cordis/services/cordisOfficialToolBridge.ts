@@ -9,7 +9,20 @@
  */
 import type { ToolResultOutput } from '@ai-sdk/provider-utils';
 
-import { getOfficialAttachmentsService, getOfficialToolsService } from './dshSessionCompat';
+import { describeImageOcrForModel } from '../../../chat/imageOcrLayoutRuntime';
+import { preprocessImageForSendOffMain } from '../../../chat/imagePreprocessWorker';
+import { preprocessToolResultMediaBlocks } from '../../../chat/toolResultImagePreprocessCore';
+import {
+  extractToolErrorCode,
+  formatToolCallLog,
+  formatToolMediaLog,
+} from '../../../chat/cuaMetricsLogCore';
+import type { ProviderImageBudgetIdentity } from '../../../../core/providerImageBudgetCore';
+import { aiLogger } from '../../../../../logger';
+import { getOfficialAttachmentsService, getOfficialToolsService, readDshAgentComposedPreset } from './dshSessionCompat';
+
+/** 非视觉模型图片 OCR 失败时的占位文本 */
+const IMAGE_OMITTED_OCR_UNAVAILABLE = '[image omitted: model does not support vision; OCR unavailable]';
 
 /** 官方工具列表项（模型可见投影） */
 export interface OfficialToolListItem {
@@ -98,10 +111,30 @@ function normalizeOfficialToolList(raw: unknown): OfficialToolListItem[] {
   return items;
 }
 
+/** GUI 预设会话的模型工具面隐藏名单（原生面由结构化 gui_* 工具封装承载） */
+const GUI_PRESET_HIDDEN_TOOL_NAMES = new Set(['cua', 'cua_run_code']);
+
+/**
+ * 判定作用域是否为 GUI 预设代理门面（官方 composedPreset==='gui'）
+ *
+ * @param scope 代理门面作用域
+ * @returns 是否 GUI 预设会话
+ */
+function isGuiPresetScope(scope: unknown): boolean {
+  if (!isRecord(scope)) {
+    return false;
+  }
+  try {
+    return readDshAgentComposedPreset(scope as never) === 'gui';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 列出指定作用域（当前会话代理门面）可见的官方工具
  *
- * @param scope 代理门面作用域
+ * @param scope 官方 scope key（compat 里即代理门面对象本身，createScope 以其登记 scope 链）
  * @returns 工具列表项数组；服务不可用时为空
  */
 export async function listOfficialAgentTools(scope: unknown): Promise<OfficialToolListItem[]> {
@@ -110,8 +143,17 @@ export async function listOfficialAgentTools(scope: unknown): Promise<OfficialTo
     return [];
   }
   try {
+    // info 官方 getAll(scope) 入参为 scope key——compat 里即门面对象本身
+    //      （createScope(ctx, key=facade)）。门面虽带 ctx 属性但禁止解包：
+    //      解包后的纯 ctx 未在 scopeParents 登记，selectRoot 沿链取不到
+    //      agent scope 挂载的根注册表，工具面恒为空
     const raw = await Promise.resolve(service.getAll(scope));
-    return normalizeOfficialToolList(raw);
+    const items = normalizeOfficialToolList(raw);
+    // info GUI 预设会话：隐藏原生 cua/cua_run_code（模型只见结构化 gui_* 工具面）
+    if (isGuiPresetScope(scope)) {
+      return items.filter((item) => !GUI_PRESET_HIDDEN_TOOL_NAMES.has(item.name));
+    }
+    return items;
   } catch {
     // info 作用域尚无可用根注册表时按空工具面处理
     return [];
@@ -125,10 +167,10 @@ export async function listOfficialAgentTools(scope: unknown): Promise<OfficialTo
  * @param signal 取消信号
  * @returns AI SDK media 内容块
  */
-async function readAttachmentAsMedia(
+async function readAttachmentImage(
   attachment: unknown,
   signal?: AbortSignal,
-): Promise<OfficialToolContentBlock> {
+): Promise<{ data: Buffer; mediaType: string }> {
   const attachments = getOfficialAttachmentsService();
   if (!attachments || typeof attachments.readImage !== 'function') {
     throw new Error('附件服务不可用，无法读取工具结果的图片内容');
@@ -140,10 +182,18 @@ async function readAttachmentAsMedia(
       : isRecord(attachment) && typeof attachment.mediaType === 'string'
         ? attachment.mediaType
         : 'image/png';
+  return { data: Buffer.from(stored.data), mediaType };
+}
+
+async function readAttachmentAsMedia(
+  attachment: unknown,
+  signal?: AbortSignal,
+): Promise<OfficialToolContentBlock> {
+  const image = await readAttachmentImage(attachment, signal);
   return {
     type: 'media',
-    data: Buffer.from(stored.data).toString('base64'),
-    mediaType,
+    data: image.data.toString('base64'),
+    mediaType: image.mediaType,
   };
 }
 
@@ -157,6 +207,7 @@ async function readAttachmentAsMedia(
 async function convertContentBlocks(
   rawContent: unknown,
   signal?: AbortSignal,
+  options?: { imageTextOnly?: boolean },
 ): Promise<OfficialToolContentBlock[]> {
   if (!Array.isArray(rawContent)) {
     return [];
@@ -171,6 +222,21 @@ async function convertContentBlocks(
       continue;
     }
     if (raw.type === 'image' && isRecord(raw.attachment)) {
+      if (options?.imageTextOnly === true) {
+        // info 纯文本模型无法消费图片块：转为带像素框的本地 OCR 文本
+        try {
+          const image = await readAttachmentImage(raw.attachment, signal);
+          const ocrText = await describeImageOcrForModel({
+            data: image.data,
+            mediaType: image.mediaType,
+            ...(signal ? { signal } : {}),
+          });
+          blocks.push({ type: 'text', text: ocrText || IMAGE_OMITTED_OCR_UNAVAILABLE });
+        } catch {
+          blocks.push({ type: 'text', text: IMAGE_OMITTED_OCR_UNAVAILABLE });
+        }
+        continue;
+      }
       blocks.push(await readAttachmentAsMedia(raw.attachment, signal));
       continue;
     }
@@ -257,31 +323,59 @@ export async function runOfficialToolCall(params: {
   callId: string;
   /** 代理门面作用域 */
   agent: unknown;
+  /** 目标模型无视觉时把图片结果转为带坐标 OCR 文本 */
+  imageTextOnly?: boolean;
+  /** 当前 provider 图片预算身份（提供时对出站媒体块按预算重编码） */
+  providerIdentity?: ProviderImageBudgetIdentity;
+  /** 线程 id（结构化指标日志分组用） */
+  threadId?: string;
 }): Promise<OfficialToolCallOutcome> {
   const service = getOfficialToolsService();
   const execute = service?.execute;
   if (!service || typeof execute !== 'function') {
     throw new Error('官方工具服务不可用');
   }
-  const rawBatch = await Promise.resolve(
-    execute.call(service, {
-      calls: [
-        {
-          id: params.callId,
-          name: params.name,
-          arguments: JSON.stringify(params.args ?? {}),
-        },
-      ],
-      ...(params.signal ? { signal: params.signal } : {}),
-      ...(params.agent !== undefined ? { agent: params.agent } : {}),
-    }),
-  );
+  const startedAt = Date.now();
+  /** 发出工具调用指标日志 */
+  const emitCallLog = (isError: boolean, errorCode?: string): void => {
+    aiLogger.info(
+      formatToolCallLog({
+        ...(params.threadId ? { threadId: params.threadId } : {}),
+        toolName: params.name,
+        callId: params.callId,
+        durationMs: Date.now() - startedAt,
+        isError,
+        ...(errorCode ? { errorCode } : {}),
+      }),
+    );
+  };
+  let rawBatch: unknown;
+  try {
+    rawBatch = await Promise.resolve(
+      execute.call(service, {
+        calls: [
+          {
+            id: params.callId,
+            name: params.name,
+            arguments: JSON.stringify(params.args ?? {}),
+          },
+        ],
+        ...(params.signal ? { signal: params.signal } : {}),
+        ...(params.agent !== undefined ? { agent: params.agent } : {}),
+      }),
+    );
+  } catch (error) {
+    emitCallLog(true, extractToolErrorCode(error));
+    throw error;
+  }
   const batch = isRecord(rawBatch) ? rawBatch : {};
   const rawResults = Array.isArray(batch.results) ? batch.results : [];
   const entry =
     rawResults.find((item) => isRecord(item) && item.callId === params.callId) ?? rawResults[0];
   if (!isRecord(entry) || !isRecord(entry.result)) {
-    throw new Error(`官方工具 "${params.name}" 未返回执行结果`);
+    const missingError = new Error(`官方工具 "${params.name}" 未返回执行结果`);
+    emitCallLog(true, extractToolErrorCode(missingError));
+    throw missingError;
   }
   const result = entry.result;
   const additionalContextTexts = extractAdditionalContextTexts(batch.additionalContexts);
@@ -292,6 +386,7 @@ export async function runOfficialToolCall(params: {
       typeof errorRecord.message === 'string' && errorRecord.message.length > 0
         ? errorRecord.message
         : `工具 "${params.name}" 执行失败`;
+    emitCallLog(true, extractToolErrorCode(errorRecord) ?? extractToolErrorCode(errorMessage));
     return {
       isError: true,
       errorMessage,
@@ -300,7 +395,34 @@ export async function runOfficialToolCall(params: {
       concluded,
     };
   }
-  const content = await convertContentBlocks(result.content, params.signal);
+  let content = await convertContentBlocks(result.content, params.signal, {
+    imageTextOnly: params.imageTextOnly === true,
+  });
+  // info 出站前图片预处理：官方工具返回的原始截图在进入模型可见消息前按 provider 预算重编码
+  if (params.imageTextOnly !== true && params.providerIdentity) {
+    const preprocessed = await preprocessToolResultMediaBlocks(
+      content,
+      preprocessImageForSendOffMain,
+      { providerIdentity: params.providerIdentity },
+    );
+    content = preprocessed.blocks;
+    const { stats } = preprocessed;
+    if (stats.total > 0 && (stats.processed > 0 || stats.failed > 0)) {
+      aiLogger.info(
+        formatToolMediaLog({
+          ...(params.threadId ? { threadId: params.threadId } : {}),
+          toolName: params.name,
+          images: stats.total,
+          reencoded: stats.processed,
+          skipped: stats.skipped,
+          failed: stats.failed,
+          inputBytes: stats.inputBytes,
+          outputBytes: stats.outputBytes,
+        }),
+      );
+    }
+  }
+  emitCallLog(false);
   return {
     isError: false,
     content,

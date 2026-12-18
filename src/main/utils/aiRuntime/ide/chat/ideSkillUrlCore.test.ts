@@ -98,6 +98,36 @@ describe('skill:// handler', () => {
 		}
 	});
 
+	it('内联正文技能：裸 skill:// 可读、子路径明确不可用、locate 无磁盘落点且读取打点', async () => {
+		const hits: string[] = [];
+		try {
+			setProcessSkills([
+				{
+					name: 'computer-use',
+					description: '操作规范',
+					inlineContent: '# computer-use 规则正文',
+				},
+			]);
+			setSkillReadUsageHook((skill) => {
+				hits.push(skill.name);
+			});
+			const body = await handler.resolve(parseInternalUrl('skill://computer-use'));
+			expect(body.content).toBe('# computer-use 规则正文');
+			expect(body.contentType).toBe('text/markdown');
+			expect(hits).toEqual(['computer-use']);
+			await expect(handler.resolve(parseInternalUrl('skill://computer-use/ref.md'))).rejects.toThrow(
+				/unavailable for inline skill/,
+			);
+			expect(await handler.locate(parseInternalUrl('skill://computer-use'))).toBeNull();
+			expect(await handler.complete()).toEqual([
+				{ value: 'computer-use', description: '操作规范' },
+			]);
+		} finally {
+			setSkillReadUsageHook(undefined);
+			setProcessSkills([]);
+		}
+	});
+
 	it('未知名 MCP 兜底：命中返回资源（unbounded 关闭）；未命中保持原诊断', async () => {
 		const { root, skills } = await makeSkillRoot();
 		try {
@@ -141,7 +171,9 @@ describe('skill:// handler', () => {
 			const target = await handler.locate(parseInternalUrl('skill://alpha/new-note.md'), undefined, {
 				create: true,
 			});
-			expect(target).toBe(path.join(skills[0].baseDir, 'new-note.md'));
+			const alphaBaseDir = skills[0]?.baseDir ?? '';
+			expect(alphaBaseDir).not.toBe('');
+			expect(target).toBe(path.join(alphaBaseDir, 'new-note.md'));
 			await expect(fs.stat(target!)).rejects.toThrow();
 		} finally {
 			setProcessSkills([]);

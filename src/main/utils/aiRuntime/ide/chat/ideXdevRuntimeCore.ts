@@ -626,7 +626,7 @@ interface SkillLike {
 	name?: string;
 	/** 描述 */
 	description?: string;
-	/** 技能正文（AgentPrepSkill 携带；本映射不使用） */
+	/** 技能正文（AgentPrepSkill / PluginSkillItem 携带；无磁盘目录时编译为内联技能） */
 	content?: string;
 	/** 磁盘技能基目录（AgentPrepSkill） */
 	skillDir?: string;
@@ -640,7 +640,8 @@ interface SkillLike {
 
 /**
  * 把装配侧技能清单编译为 skill:// 元数据并注入进程级注册。
- * 兼容磁盘技能（AgentPrepSkill：skillDir）与插件技能（PluginSkillItem：skillBaseDirAbs/pluginRootAbs）。
+ * 兼容磁盘技能（AgentPrepSkill：skillDir）、插件技能（PluginSkillItem：skillBaseDirAbs/pluginRootAbs）
+ * 以及无磁盘目录的运行时内联技能（仅 content：如官方 content-only 技能）。
  * @param skills 装配技能清单
  * @returns skill:// 元数据列表
  */
@@ -650,18 +651,31 @@ export function syncProcessSkills(skills: readonly SkillLike[]): UrlSkillMeta[] 
 		// info 基目录：插件技能优先 skillBaseDirAbs，磁盘技能用 skillDir
 		const baseDir = (skill.skillBaseDirAbs ?? skill.skillDir)?.replace(/\\/g, '/');
 		const name = skill.name || skill.slug;
-		if (!baseDir || !name) continue;
-		const meta: UrlSkillMeta = {
-			name,
-			description: skill.description,
-			// info SKILL.md 路径（skill://<name> 定位目标）
-			filePath: `${baseDir.replace(/[\\/]+$/, '')}/SKILL.md`,
-			baseDir,
-			// info 插件技能包裹根（插件包根；解析目标必须落在其中）
-			...(skill.pluginRootAbs ? { containRoot: skill.pluginRootAbs.replace(/\\/g, '/') } : {}),
-			// info hide 透传：隐藏技能不进模型清单，但仍可经 skill:// 寻址
-			...(skill.hide === true ? { hide: true } : {}),
-		};
+		if (!name) continue;
+		let meta: UrlSkillMeta;
+		if (baseDir) {
+			meta = {
+				name,
+				description: skill.description,
+				// info SKILL.md 路径（skill://<name> 定位目标）
+				filePath: `${baseDir.replace(/[\\/]+$/, '')}/SKILL.md`,
+				baseDir,
+				// info 插件技能包裹根（插件包根；解析目标必须落在其中）
+				...(skill.pluginRootAbs ? { containRoot: skill.pluginRootAbs.replace(/\\/g, '/') } : {}),
+				// info hide 透传：隐藏技能不进模型清单，但仍可经 skill:// 寻址
+				...(skill.hide === true ? { hide: true } : {}),
+			};
+		} else if (typeof skill.content === 'string' && skill.content.trim().length > 0) {
+			// info 无磁盘目录但有正文：内联技能（skill://<name> 直接返回正文）
+			meta = {
+				name,
+				description: skill.description,
+				inlineContent: skill.content,
+				...(skill.hide === true ? { hide: true } : {}),
+			};
+		} else {
+			continue;
+		}
 		metas.push(meta);
 		// info 技能索引以 slug 广播（read skill://<slug>）；展示名与 slug 不同时补 slug 别名，
 		// info 防 frontmatter name ≠ 目录 slug 时寻址落空（插件命名空间名保留为主键）

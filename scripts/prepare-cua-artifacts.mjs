@@ -2,7 +2,7 @@
 // 开发态由 dev / start:debug 启动前以 --optional 方式自动检查；打包流程仍由 package-timer.mjs 串行构建。
 // 用法：node scripts/prepare-cua-artifacts.mjs [--arch x64|arm64] [--force] [--optional]
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,6 +85,8 @@ printIssues(inspection);
 if (force) {
   console.log('prepare-cua-artifacts: --force 强制重建 CUA 原生产物');
 }
+// 重建前移除旧时间戳，避免重建完成后的校验仍按旧 stamp 判定 source-changed
+rmSync(join(outputRoot, artifactsPrepare.CUA_ARTIFACTS_STAMP_FILENAME), { force: true });
 
 /** 串行执行构建命令并返回失败信息 */
 const runBuildStep = (label, args) => {

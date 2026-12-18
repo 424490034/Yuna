@@ -60,7 +60,6 @@ const READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   'TaskCreate',
   'list_mcp_resources',
   'read_mcp_resource',
-  'tool_search',
   'web__search',
   'web__fetch',
   'begin_outcome',

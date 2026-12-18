@@ -55,6 +55,16 @@ export interface OcrModelPaths {
   charactersDictionary: string
 }
 
+// OCR 单行文本与像素框（坐标基于被识别图片的像素）
+export interface OcrTextLine {
+  text: string
+  x: number
+  y: number
+  width: number
+  height: number
+  confidence?: number
+}
+
 // OCR 识别
 export interface OcrRecognizeMessage {
   type: 'ocr.recognize'
@@ -110,6 +120,7 @@ export interface InferenceResultMessage {
   id: string
   embeddings?: number[][] | null
   text?: string | null
+  lines?: OcrTextLine[] | null
   tokenCounts?: number[] | null
 }
 

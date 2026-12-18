@@ -13,11 +13,12 @@ export interface ImageBudgetMessageLike {
   content: unknown;
 }
 
-/** 可剔除图片块定位（块键 = 消息:块[:内层]）与 inline 字节数 */
+/** 可剔除图片块定位（块键 = 消息:块[:内层]）、请求体内联字节（base64）与原始编码字节 */
 export interface ImageBlockRef {
   key: string;
   messageIndex: number;
   bytes: number;
+  rawBytes: number;
   isUserMessage: boolean;
   isToolMessage: boolean;
 }
@@ -35,15 +36,52 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-/** 单个图片块 inline 字节数（http(s) 引用不计入；data URL 取 base64 载荷；二进制按线上 base64 形态估算） */
-function imagePartBytes(part: Record<string, unknown>): number {
+/** base64 载荷长度换算为解码后原始字节数（去 padding；忽略空白） */
+function decodedBase64Bytes(base64: string): number {
+  const compact = base64.replace(/\s+/g, '');
+  const padding = compact.endsWith('==') ? 2 : compact.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
+}
+
+/** 从 data URL 提取 base64 载荷（非 data URL 返回原串） */
+function base64PayloadOf(value: string): string {
+  const marker = ';base64,';
+  const idx = value.indexOf(marker);
+  return idx >= 0 ? value.slice(idx + marker.length) : value;
+}
+
+/** 单个图片块请求体内联字节（base64 长度）与解码后原始字节 */
+function imagePartMetrics(part: Record<string, unknown>): { bytes: number; rawBytes: number } | null {
   const image = part.image;
   if (typeof image === 'string') {
-    if (!image.startsWith('data:')) return 0;
-    const idx = image.indexOf(';base64,');
-    return idx >= 0 ? image.length - idx - 8 : 0;
+    if (!image.startsWith('data:')) return null;
+    const payload = base64PayloadOf(image);
+    return { bytes: payload.length, rawBytes: decodedBase64Bytes(payload) };
   }
-  return image instanceof Uint8Array ? Math.ceil(image.length / 3) * 4 : 0;
+  if (image instanceof Uint8Array) {
+    return { bytes: Math.ceil(image.length / 3) * 4, rawBytes: image.length };
+  }
+  return null;
+}
+
+/** 列表扫描用：逐块累计图片块指标（assistant 输出图片与 system 块不计入） */
+function pushBlock(
+  blocks: ImageBlockRef[],
+  key: string,
+  messageIndex: number,
+  metrics: { bytes: number; rawBytes: number },
+  role: string,
+  toolMessage: boolean,
+): void {
+  if (metrics.bytes <= 0) return;
+  blocks.push({
+    key,
+    messageIndex,
+    bytes: metrics.bytes,
+    rawBytes: metrics.rawBytes,
+    isUserMessage: role === 'user',
+    isToolMessage: toolMessage,
+  });
 }
 
 /** 列出全部消息的可剔除图片块与 assistant 未发送图片字节（后者占请求体但不占预算） */
@@ -58,10 +96,12 @@ export function listAllImageBlocks(messages: readonly ImageBudgetMessageLike[]):
     if (!message || !Array.isArray(message.content)) continue;
     const role = String(message.role);
     const content = message.content as ReadonlyArray<unknown>;
-    // info assistant 图片是模型输出不回读：占请求体但不参与计费与剔除
+    // info assistant 图片是模型输出不回读：按请求体 base64 字节占位，不参与计费与剔除
     if (role === 'assistant') {
       for (const part of content) {
-        if (isRecord(part) && part.type === 'image') unsentAssistantBytes += imagePartBytes(part);
+        if (!isRecord(part) || part.type !== 'image') continue;
+        const metrics = imagePartMetrics(part);
+        if (metrics) unsentAssistantBytes += metrics.bytes;
       }
       continue;
     }
@@ -70,9 +110,9 @@ export function listAllImageBlocks(messages: readonly ImageBudgetMessageLike[]):
       const part = content[partIndex];
       if (!isRecord(part)) continue;
       if (part.type === 'image') {
-        const bytes = imagePartBytes(part);
-        if (bytes > 0) {
-          blocks.push({ key: `${i}:${partIndex}`, messageIndex: i, bytes, isUserMessage: role === 'user', isToolMessage: false });
+        const metrics = imagePartMetrics(part);
+        if (metrics) {
+          pushBlock(blocks, `${i}:${partIndex}`, i, metrics, role, false);
         }
         continue;
       }
@@ -88,13 +128,15 @@ export function listAllImageBlocks(messages: readonly ImageBudgetMessageLike[]):
         ) {
           continue;
         }
-        blocks.push({
-          key: `${i}:${partIndex}:${valueIndex}`,
-          messageIndex: i,
-          bytes: sub.data.length,
-          isUserMessage: false,
-          isToolMessage: true,
-        });
+        const payload = base64PayloadOf(sub.data);
+        pushBlock(
+          blocks,
+          `${i}:${partIndex}:${valueIndex}`,
+          i,
+          { bytes: payload.length, rawBytes: decodedBase64Bytes(payload) },
+          role,
+          true,
+        );
       }
     }
   }

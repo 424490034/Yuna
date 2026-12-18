@@ -9,8 +9,12 @@
 import { isChromiumTransientNetError } from './networkErrorCopy';
 import { parseGoogleRpcRateLimitReason } from './googleRpcErrorCore';
 import { buildRpcEnvelopeText } from './inBandStreamErrorCore';
-import { getHeadersFromError, getShouldRetryFromError } from './retryAfterCore';
+import { getHeadersFromError, getRetryAfterMsFromHeaders, getShouldRetryFromError } from './retryAfterCore';
 import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
+import {
+  decideTransportRetryDelayMs,
+  TRANSPORT_RETRY_MAX_DELAY_MS,
+} from './transportRetryPolicyCore';
 
 /** 限流/额度类错误细分原因 */
 export type RateLimitReason =
@@ -325,8 +329,8 @@ export function extractErrorMessage(e: unknown): string {
   return typeof e === 'string' ? e : String(e);
 }
 
-/** 传输层退避上限（对话轮次内等待需有界，超出上限的退避直接快速失败更合理） */
-export const TRANSPORT_BACKOFF_CAP_MS = 15_000;
+/** 传输层退避上限（对话轮次内等待需有界，与步级重试策略封顶同源 10s） */
+export const TRANSPORT_BACKOFF_CAP_MS = TRANSPORT_RETRY_MAX_DELAY_MS;
 
 /**
  * 重试决策结果
@@ -426,14 +430,19 @@ export function decideTransportRetry(
     return { retryable: false, delayMs: 0, reason: 'auth' };
   }
 
+  // info 服务端建议重试时延：与步级重试策略同源，超过本地封顶时忽略回落本地退避
+  const retryAfterMs = getRetryAfterMsFromHeaders(getHeadersFromError(e));
+
   // info 服务端显式 x-should-retry 压过其余状态码与文案启发式
   const shouldRetryVerdict = getShouldRetryFromError(e);
   if (shouldRetryVerdict !== undefined) {
+    // info Retry-After 超本地封顶：normal 模式拒绝本次重试（不回落本地退避）
+    const retryDecision = shouldRetryVerdict
+      ? decideTransportRetryDelayMs(attempt + 1, retryAfterMs)
+      : { retryable: false, delayMs: 0 };
     return {
-      retryable: shouldRetryVerdict,
-      delayMs: shouldRetryVerdict
-        ? Math.min(8000, 400 * 2 ** attempt) + Math.floor(Math.random() * 250)
-        : 0,
+      retryable: retryDecision.retryable,
+      delayMs: retryDecision.delayMs,
       reason: 'transport',
     };
   }
@@ -449,9 +458,10 @@ export function decideTransportRetry(
   const transientStatus =
     typeof status === 'number' && ([408, 409].includes(status) || (status >= 500 && status <= 599));
   if (transportMatch || transientStatus) {
+    const retryDecision = decideTransportRetryDelayMs(attempt + 1, retryAfterMs);
     return {
-      retryable: true,
-      delayMs: Math.min(8000, 400 * 2 ** attempt) + Math.floor(Math.random() * 250),
+      retryable: retryDecision.retryable,
+      delayMs: retryDecision.delayMs,
       reason: 'transport',
     };
   }
@@ -463,9 +473,20 @@ export function decideTransportRetry(
       : 'UNKNOWN';
   if (status === 429 || reason !== 'UNKNOWN') {
     const resolved: RateLimitReason = reason === 'UNKNOWN' ? 'RATE_LIMIT_EXCEEDED' : reason;
+    // info Retry-After 超本地封顶：normal 模式拒绝本次重试（不回落本地限流退避）
+    if (retryAfterMs !== undefined && retryAfterMs > TRANSPORT_RETRY_MAX_DELAY_MS) {
+      return { retryable: false, delayMs: 0, reason: resolved };
+    }
+    const rateDelayMs = Math.min(
+      TRANSPORT_BACKOFF_CAP_MS,
+      calculateRateLimitBackoffMs(resolved),
+    );
     return {
       retryable: true,
-      delayMs: Math.min(TRANSPORT_BACKOFF_CAP_MS, calculateRateLimitBackoffMs(resolved)),
+      delayMs:
+        retryAfterMs !== undefined && retryAfterMs > 0
+          ? Math.ceil(retryAfterMs)
+          : rateDelayMs,
       reason: resolved,
     };
   }

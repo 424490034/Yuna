@@ -68,21 +68,21 @@ describe('ToolApprovalInlineCard interrupted', () => {
 		expect(container.querySelector('.ref-tool-approval-inline-notice')).toBeNull();
 	});
 
-	it('提供 allowAlways 文案与回调时渲染「始终允许」按钮并可点击', async () => {
+	it('提供 allowAlways 文案与回调时渲染「允许」+「始终」按钮并可点击', async () => {
 		const onAllowAlways = jest.fn();
 		const { container } = render(
 			<I18nProvider>
 				<ToolApprovalInlineCard
 					{...labels}
 					payload={makeApproval()}
-					allowAlwaysLabel="始终允许"
+					allowAlwaysLabel="允许"
 					onAllowAlways={onAllowAlways}
 				/>
 			</I18nProvider>,
 		);
 		const btn = container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow-always');
 		expect(btn).not.toBeNull();
-		expect(btn?.textContent).toContain('始终允许');
+		expect(btn?.textContent).toContain('允许');
 		expect(btn?.textContent).toContain('始终');
 		expect(btn?.disabled).toBe(false);
 		// info 点击经异步回写门闩复位，需在 act 内等待微任务收敛
@@ -92,14 +92,14 @@ describe('ToolApprovalInlineCard interrupted', () => {
 		expect(onAllowAlways).toHaveBeenCalledTimes(1);
 	});
 
-	it('降级态下「始终允许」按钮禁用', () => {
+	it('降级态下「允许」+「始终」按钮禁用', () => {
 		const onAllowAlways = jest.fn();
 		const { container } = render(
 			<I18nProvider>
 				<ToolApprovalInlineCard
 					{...labels}
 					payload={makeApproval({ interruptedReason: '恢复失败：上下文缺失' })}
-					allowAlwaysLabel="始终允许"
+					allowAlwaysLabel="允许"
 					onAllowAlways={onAllowAlways}
 				/>
 			</I18nProvider>,
@@ -108,7 +108,7 @@ describe('ToolApprovalInlineCard interrupted', () => {
 		expect(btn?.disabled).toBe(true);
 	});
 
-	it('未提供 allowAlways 时不渲染「始终允许」按钮', () => {
+	it('未提供 allowAlways 时不渲染「允许」+「始终」按钮', () => {
 		const { container } = render(
 			<I18nProvider>
 				<ToolApprovalInlineCard {...labels} payload={makeApproval()} />

@@ -29,6 +29,7 @@ internal static class DesktopWindows
     private const int EInvalidArgument = unchecked((int)0x80070057);
     private const int EInvalidWindowHandle = unchecked((int)0x80070578);
     private const int MaximumIdentityBuffer = 1_048_576;
+    private const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
 
     internal static object[] ListApps(RequestContext context)
     {
@@ -255,28 +256,60 @@ internal static class DesktopWindows
         return new(windows.ToArray(), denied, gone);
     }
 
+    internal static bool IsExcludedWindowClass(string className)
+        => string.Equals(className, CoreWindowClass, StringComparison.OrdinalIgnoreCase);
+
     internal static bool Eligible(nint window)
     {
+        if (!EligibleSurface(window, out var extended, out var processId, out var className)) return false;
+        var foregroundRoot = Win32.GetAncestor(Win32.GetForegroundWindow(), 2);
+        if (!WindowEligibility.IsToolWindow(extended)) return true;
+        Win32.GetWindowThreadProcessId(foregroundRoot, out var foregroundProcessId);
+        return Admits(window, extended, processId, className, foregroundRoot, ProcessFamily.FamilyOf(foregroundProcessId));
+    }
+
+    // Checks top-level, visibility, bounds, session and class constraints before any tool-window policy applies.
+    private static bool EligibleSurface(nint window, out long extended, out uint processId, out string className)
+    {
         // EnumWindows yields top-level windows; the explicit Resolve path also checks the root ancestor.
+        extended = 0;
+        processId = 0;
+        className = string.Empty;
         if (Win32.GetAncestor(window, 2) != window) return false;
-        var extended = (long)Win32.GetWindowLongPtr(window, -20);
-        if ((extended & 0x80) != 0) return false;
+        extended = (long)Win32.GetWindowLongPtr(window, -20);
         if (!Win32.IsWindowVisible(window)) return false;
         if (!Win32.GetWindowRect(window, out var bounds) || bounds.Width <= 0 || bounds.Height <= 0) return false;
-        Win32.GetWindowThreadProcessId(window, out var processId);
+        Win32.GetWindowThreadProcessId(window, out processId);
         if (processId == 0 || processId > int.MaxValue) return false;
-        return Win32.ProcessIdToSessionId(processId, out var session) && session == Applications.SessionId;
+        if (!Win32.ProcessIdToSessionId(processId, out var session) || session != Applications.SessionId) return false;
+        // Unconditionally exclude top-level CoreWindow handles to filter out transient UWP content windows
+        // before ApplicationFrameHost reparents them as well as unhosted Windows system shell windows.
+        var buffer = new StringBuilder(257);
+        var length = Win32.GetClassName(window, buffer, buffer.Capacity);
+        if (length <= 0) return false;
+        className = buffer.ToString(0, length);
+        return !IsExcludedWindowClass(className);
     }
+
+    private static bool Admits(nint window, long extended, uint processId, string className, nint foregroundRoot, HashSet<uint> foregroundFamily)
+        => !WindowEligibility.IsToolWindow(extended)
+            || WindowEligibility.AdmitsToolWindow(window == foregroundRoot, foregroundFamily.Contains(processId),
+                WindowEligibility.HasMeaningfulSurface(window, className), Win32.GetWindow(window, Win32.GW_OWNER) != 0);
 
     private static IReadOnlyList<nint> EnumerateHandles(RequestContext context, ISet<nint>? knownWindows)
     {
         var handles = new List<nint>();
-        var enumerated = Win32.EnumWindows((window, _) =>
+        var foregroundRoot = Win32.GetAncestor(Win32.GetForegroundWindow(), 2);
+        Win32.GetWindowThreadProcessId(foregroundRoot, out var foregroundProcessId);
+        var foregroundFamily = ProcessFamily.FamilyOf(foregroundProcessId);
+        var enumerated = Win32.EnumWindows((window, lParam) =>
         {
             // Cancellation cannot throw across the unmanaged callback; stop, then rethrow outside it.
             if (context.Cancellation.IsCancellationRequested) return false;
             if (knownWindows?.Contains(window) == true) return true;
-            if (Eligible(window)) handles.Add(window);
+            if (!EligibleSurface(window, out var extended, out var processId, out var className)) return true;
+            if (!Admits(window, extended, processId, className, foregroundRoot, foregroundFamily)) return true;
+            handles.Add(window);
             return true;
         }, 0);
         context.Check();

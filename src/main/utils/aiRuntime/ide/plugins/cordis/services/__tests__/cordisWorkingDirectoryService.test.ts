@@ -40,6 +40,14 @@ function buildCtx(
 }
 
 describe('createCordisWorkingDirectoryService', () => {
+  it('本地执行宿主的 host 契约返回 undefined', () => {
+    const service = createCordisWorkingDirectoryService(buildCtx(), {
+      defaultDirectory: tempDir,
+    });
+    expect(service.host({})).toBeUndefined();
+    expect(service.host(undefined)).toBeUndefined();
+  });
+
   it('未登记的会话读取部署缺省目录', () => {
     const service = createCordisWorkingDirectoryService(buildCtx(), {
       defaultDirectory: tempDir,

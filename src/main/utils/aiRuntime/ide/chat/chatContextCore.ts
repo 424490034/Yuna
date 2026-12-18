@@ -4,8 +4,7 @@
  * 1. 单轮工具结果字符预算（超限的历史结果替换为占位摘要）
  * 2. 跨轮工具结果 token 总预算（压缩区内合计不超过有效窗口 × 15%，从最旧整条替换）
  * 3. 历史消息 token 估算与压缩（从最旧开始替换为系统摘要标记）
- * 4. MCP 工具延迟装配（超阈值剥离 MCP 工具 + tool_search 发现工具骨架）
- * 5. superseded read 裁剪（压缩已触发时同路径旧读结果替换为短占位，与 IDE supersede 语义一致）
+ * 4. superseded read 裁剪（压缩已触发时同路径旧读结果替换为短占位，与 IDE supersede 语义一致）
  */
 
 import {
@@ -63,6 +62,8 @@ export const MIN_PRUNE_SAVINGS_TOKENS = 20_000;
  */
 export { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
 import { LAST_TOOL_RESULT_MAX_CHARS, middleTruncateToolResult } from './structuredAssistantCore';
+// info 结构化 assistant 载荷内图片外置前缀（估算时识别已外置引用，按文本而非图片计价）
+import { EXTERNALIZED_IMAGE_REF_PREFIX } from './assistantPayloadSpillCore';
 // info 统一计量门面（按编码族路由到精确/近似/校准层；缺省上下文时回退字符级启发式）
 import { countTextTokens, countTokensSync } from './tokenizer/tokenizerFacade';
 // info provider/model 图片计价规则解析（未知 provider 回退既有固定档）
@@ -102,20 +103,38 @@ export function extractToolResultRanges(
 export interface TurnToolResultBudgetOptions {
   /**
    * 确定性中段裁剪开关：开启后在预算判定前对超阈值结果保留首尾、中段替换为固定标记
-   * （无模型第一档，幂等；缺省关闭以保持既有预算占位行为不变）
+   * （无模型第一档，幂等；缺省启用默认档 8192/4096/1024，传 false 关闭，传对象覆盖档位）
    */
   deterministicPrune?: boolean | ToolResultPruneConfig;
 }
 
-/** 解析单轮预算的确定性裁剪配置（关闭时返回 null） */
+/** 解析单轮预算的确定性裁剪配置（缺省启用默认档，仅显式 false 关闭） */
 function resolveTurnDeterministicPrune(
   options?: TurnToolResultBudgetOptions,
 ): ToolResultPruneConfig | null {
   const option = options?.deterministicPrune;
-  if (!option) {
+  if (option === false) {
     return null;
   }
-  return option === true ? {} : option;
+  return typeof option === 'object' ? option : {};
+}
+
+/** 判定工具结果文本是否已裁剪（轮内占位或确定性中段标记，防二次裁剪） */
+function isToolResultPrunedText(text: string): boolean {
+  return text.startsWith(MID_TURN_TRIM_MARKER) || hasToolResultPruneMarker(text);
+}
+
+/** 判定结构化工具结果内容块文本是否已含确定性裁剪标记 */
+function contentBlocksHavePruneMarker(blocks: readonly unknown[]): boolean {
+  for (const block of blocks) {
+    if (block && typeof block === 'object') {
+      const text = (block as { text?: unknown }).text;
+      if (typeof text === 'string' && hasToolResultPruneMarker(text)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** 对结构化助手消息的工具结果执行确定性中段裁剪（无变化返回原 payload 引用） */
@@ -129,13 +148,17 @@ function pruneStructuredPayloadDeterministic(
       return part;
     }
     let nextPart = part;
-    if (typeof part.result === 'string' && part.result.length > 0) {
+    if (
+      typeof part.result === 'string' &&
+      part.result.length > 0 &&
+      !isToolResultPrunedText(part.result)
+    ) {
       const pruned = pruneToolResultText(part.result, config);
       if (pruned) {
         nextPart = { ...nextPart, result: pruned.text };
       }
     }
-    if (Array.isArray(part.resultStructured)) {
+    if (Array.isArray(part.resultStructured) && !contentBlocksHavePruneMarker(part.resultStructured)) {
       const outcome = pruneToolResultContentBlocks(part.resultStructured, config);
       if (outcome) {
         nextPart = { ...nextPart, resultStructured: outcome.blocks };
@@ -170,6 +193,9 @@ function pruneXmlToolResultsDeterministic(
       continue;
     }
     const body = content.slice(bodyStart, bodyEnd);
+    if (isToolResultPrunedText(body)) {
+      continue;
+    }
     const pruned = pruneToolResultText(body, config);
     if (!pruned) {
       continue;
@@ -245,6 +271,115 @@ function applyDeterministicToolResultPrune(
     items: items ?? (history as CompactHistoryItem[]),
     changed: items !== null,
     prunedResultCount,
+  };
+}
+
+/** 轮内确定性裁剪结果（copy-on-write 消息序列 + 裁剪记账载荷） */
+interface DeterministicStepPruneResult {
+  /** 裁剪后的消息数组（无变化与入参同引用） */
+  messages: ModelMessage[];
+  /** 被裁剪的工具结果条数 */
+  trimmedResultCount: number;
+  /** 被裁剪结果的 toolCallId 列表 */
+  trimmedToolCallIds: string[];
+  /** 被裁剪结果的精确替换载荷 */
+  trimmedReplacements: Array<{ toolCallId: string; output: unknown }>;
+  /** 释放 token 估算 */
+  freedTokens: number;
+}
+
+/**
+ * 对轮内 step 消息的每个工具结果执行确定性中段裁剪（不依赖整体是否超窗）：
+ * 文本输出（text/error-text）与 content 输出中的文本块超阈值即保留头尾并替换中段，
+ * 非文本块按原序完整保留；无命中时原数组引用直通。
+ */
+function pruneDeterministicToolResultsForStep(
+  messages: readonly ModelMessage[],
+  imageTokensPerBlock: number,
+  config?: ToolResultPruneConfig,
+): DeterministicStepPruneResult {
+  let nextMessages: ModelMessage[] | null = null;
+  const trimmedToolCallIds: string[] = [];
+  const trimmedReplacements: Array<{ toolCallId: string; output: unknown }> = [];
+  let trimmedResultCount = 0;
+  let freedTokens = 0;
+  for (let msgIdx = 0; msgIdx < messages.length; msgIdx += 1) {
+    const message = messages[msgIdx];
+    if (message.role !== 'tool' || typeof message.content === 'string') {
+      continue;
+    }
+    const toolMessage = message as Extract<ModelMessage, { role: 'tool' }>;
+    let nextContent: typeof toolMessage.content | null = null;
+    for (let partIdx = 0; partIdx < toolMessage.content.length; partIdx += 1) {
+      const part = toolMessage.content[partIdx];
+      if (part.type !== 'tool-result') {
+        continue;
+      }
+      const output = part.output as { type?: string; value?: unknown };
+      if (
+        (output.type === 'text' || output.type === 'error-text') &&
+        typeof output.value === 'string'
+      ) {
+        const beforeValue = output.value;
+        if (isToolResultPrunedText(beforeValue)) {
+          continue;
+        }
+        const pruned = pruneToolResultText(beforeValue, config);
+        if (!pruned) {
+          continue;
+        }
+        const replacementOutput = { ...part.output, value: pruned.text } as typeof part.output;
+        if (nextContent === null) {
+          nextContent = [...toolMessage.content];
+        }
+        nextContent[partIdx] = { ...part, output: replacementOutput };
+        trimmedToolCallIds.push(part.toolCallId);
+        trimmedReplacements.push({ toolCallId: part.toolCallId, output: replacementOutput });
+        trimmedResultCount += 1;
+        freedTokens += Math.max(
+          0,
+          estimateTextTokens(beforeValue) - estimateTextTokens(pruned.text),
+        );
+        continue;
+      }
+      if (output.type === 'content' && Array.isArray(output.value)) {
+        const blocks = output.value as ReadonlyArray<Record<string, unknown>>;
+        if (contentBlocksHavePruneMarker(blocks)) {
+          continue;
+        }
+        const beforeSummary = estimateToolResultContentTokens(blocks, imageTokensPerBlock);
+        const outcome = pruneToolResultContentBlocks(
+          blocks as ReadonlyArray<Record<string, unknown> & { type: string }>,
+          config,
+        );
+        if (!outcome) {
+          continue;
+        }
+        const afterSummary = estimateToolResultContentTokens(outcome.blocks, imageTokensPerBlock);
+        const replacementOutput = { ...part.output, value: outcome.blocks } as typeof part.output;
+        if (nextContent === null) {
+          nextContent = [...toolMessage.content];
+        }
+        nextContent[partIdx] = { ...part, output: replacementOutput };
+        trimmedToolCallIds.push(part.toolCallId);
+        trimmedReplacements.push({ toolCallId: part.toolCallId, output: replacementOutput });
+        trimmedResultCount += 1;
+        freedTokens += Math.max(0, beforeSummary.tokens - afterSummary.tokens);
+      }
+    }
+    if (nextContent !== null) {
+      if (nextMessages === null) {
+        nextMessages = messages.slice();
+      }
+      nextMessages[msgIdx] = { ...toolMessage, content: nextContent } as ModelMessage;
+    }
+  }
+  return {
+    messages: nextMessages ?? (messages as ModelMessage[]),
+    trimmedResultCount,
+    trimmedToolCallIds,
+    trimmedReplacements,
+    freedTokens,
   };
 }
 
@@ -447,6 +582,8 @@ export function planBudgetTrimPersist(
     tokenLimit: number;
     recentKeep: number;
     toolResultBudgetTokens?: number;
+    /** 确定性中段裁剪开关：缺省启用默认档，显式 false 关闭，对象覆盖阈值档位 */
+    deterministicPrune?: boolean | ToolResultPruneConfig;
   },
 ): BudgetTrimPersistPlan {
   const toolResultBudgetTokens =
@@ -466,13 +603,32 @@ export function planBudgetTrimPersist(
     return empty;
   }
   // info 常规单轮工具结果预算（与发送期同款：超长单结果正文截断）
+  // info 确定性中段裁剪先于预算统一执行，预算裁剪不再重复执行确定性裁剪
   let base = history;
+  let deterministicTrimmedCount = 0;
+  let deterministicChanged = false;
+  const deterministicConfig =
+    options.deterministicPrune === false
+      ? null
+      : typeof options.deterministicPrune === 'object'
+        ? options.deterministicPrune
+        : {};
+  if (deterministicConfig) {
+    const deterministicPrune = applyDeterministicToolResultPrune(history, deterministicConfig);
+    if (deterministicPrune.changed) {
+      base = deterministicPrune.items;
+      deterministicChanged = true;
+      deterministicTrimmedCount = deterministicPrune.prunedResultCount;
+    }
+  }
   for (let i = 0; i < base.length; i += 1) {
     const h = base[i];
     if (h.role !== 'assistant') {
       continue;
     }
-    const trimmed = applyTurnToolResultBudget(h.content);
+    const trimmed = applyTurnToolResultBudget(h.content, undefined, {
+      deterministicPrune: false,
+    });
     if (trimmed !== h.content) {
       if (base === history) {
         base = [...base];
@@ -499,7 +655,7 @@ export function planBudgetTrimPersist(
       trimmedResultCount: globalBudget.trimmedResultCount + deepTrim.trimmedResultCount,
     };
   }
-  if (!globalBudget.changed) {
+  if (!deterministicChanged && !globalBudget.changed) {
     return empty;
   }
   // info superseded read 裁剪：同路径旧读占位（压缩已触发，与发送期口径一致）
@@ -519,7 +675,7 @@ export function planBudgetTrimPersist(
   }
   return {
     changes,
-    trimmedResultCount: globalBudget.trimmedResultCount,
+    trimmedResultCount: deterministicTrimmedCount + globalBudget.trimmedResultCount,
     freedTokens: Math.max(0, estimateHistoryTokens(history) - estimateHistoryTokens(pruned)),
     changed: true,
   };
@@ -1280,22 +1436,78 @@ export function estimateTextTokens(text: string, context?: TokenEstimateContext)
   return estimateSharedTextTokens(text);
 }
 
+/** 图片型工具结果占位文本（与 provider 图片预算钳制同源） */
+import { IMAGE_OMISSION_TEXT } from '../../core/providerImageBudgetClampCore';
+
+/**
+ * 投影历史条目内容用于 token 估算：
+ * 结构化 assistant 载荷内工具结果图片的内联 base64 从文本剥离并按图片块单独计价，
+ * 避免 base64 字节串被当普通文本重复计费；已外置引用保持文本原样。
+ */
+function projectStructuredHistoryContentForEstimate(content: string): {
+  text: string;
+  imageCount: number;
+} {
+  if (content.length < 512 || !isStructuredAssistantMessage(content)) {
+    return { text: content, imageCount: 0 };
+  }
+  const payload = parseAgentAssistantPayload(content);
+  if (!payload) {
+    return { text: content, imageCount: 0 };
+  }
+  let imageCount = 0;
+  let changed = false;
+  const parts = payload.parts.map((part) => {
+    if (part.type !== 'tool' || !Array.isArray(part.resultStructured)) {
+      return part;
+    }
+    let blockChanged = false;
+    const blocks = part.resultStructured.map((block) => {
+      if (block.type !== 'image') {
+        return block;
+      }
+      const source = block.source ?? {};
+      const data = typeof source.data === 'string' ? source.data : '';
+      const trimmed = data.trim();
+      if (!trimmed || trimmed.startsWith(EXTERNALIZED_IMAGE_REF_PREFIX)) {
+        return block;
+      }
+      imageCount += 1;
+      blockChanged = true;
+      return { ...block, source: { ...source, data: '' } };
+    });
+    if (!blockChanged) {
+      return part;
+    }
+    changed = true;
+    return { ...part, resultStructured: blocks };
+  });
+  if (!changed) {
+    return { text: content, imageCount };
+  }
+  return {
+    text: stringifyAgentAssistantPayload({ ...payload, parts }),
+    imageCount,
+  };
+}
+
 /**
  * 历史消息 token 估算（CJK 加权混合启发式）：
  * CJK 表意字符按 1 token/字计，其余字符维持 chars/4（纯英文口径与渲染层 contextMeterFormat 一致）；
  * 渲染层 meter 仅做字符级显示粗估，压缩触发判定以本函数为准
- * parts 中 image_ref 按目标 provider 的未知尺寸图片预算逐图计入；
+ * parts 中 image_ref 与结构化载荷内联图片均按目标 provider 的未知尺寸图片预算逐图计入；
  * 未知 provider 或未提供上下文时回退既有 256 固定档
  */
-/** 图片型工具结果占位文本（与 provider 图片预算钳制同源） */
-import { IMAGE_OMISSION_TEXT } from '../../core/providerImageBudgetClampCore';
-
 export function estimateHistoryTokens(
   items: Array<{ role: string; content: string; parts?: unknown[] }>,
   context?: TokenEstimateContext,
   imageTokensPerRefOverride?: number,
 ): number {
-  const contents = items.map((item) => item.content ?? '');
+  // info 结构化载荷图片投影：内联图片 base64 从文本剥离，改按图片块计价
+  const projections = items.map((item) =>
+    projectStructuredHistoryContentForEstimate(item.content ?? ''),
+  );
+  const contents = projections.map((projection) => projection.text);
   let textTokens = 0;
   if (context?.modelId) {
     // info 走统一计量门面：按编码族路由到精确/近似/校准层（一次批量计数，避免逐条开销）
@@ -1311,7 +1523,7 @@ export function estimateHistoryTokens(
       textTokens += estimateTextTokens(content);
     }
   }
-  let imageCount = 0;
+  let imageCount = projections.reduce((acc, projection) => acc + projection.imageCount, 0);
   for (const h of items) {
     // info 多模态图片按 low-detail 下限档计入（主进程无尺寸信息，保守估计）
     imageCount +=
@@ -1649,6 +1861,47 @@ function projectModelMessageContentForEstimate(
   };
 }
 
+/**
+ * 出站 ModelMessage[] token 估算（与轮内 step 裁剪同口径）：
+ * 图片载荷（用户 image / 工具结果 media、file-data）从 JSON 投影剥离并按图片块数单独计价。
+ */
+export function estimateModelMessagesTokens(
+  messages: readonly ModelMessage[],
+  context?: TokenEstimateContext,
+  imageTokensPerRefOverride?: number,
+): number {
+  const imageTokensPerBlock =
+    imageTokensPerRefOverride ??
+    (context?.modelId
+      ? resolveUnknownImageTokens({
+          modelId: context.modelId,
+          vendorId: context.vendorId,
+        }) ?? IMAGE_LOW_DETAIL_TOKENS
+      : IMAGE_LOW_DETAIL_TOKENS);
+  return estimateHistoryTokens(
+    messages.map((message) => {
+      const projection = projectModelMessageContentForEstimate(
+        message.content,
+        imageTokensPerBlock,
+      );
+      return {
+        role: message.role,
+        content: projection.text,
+        ...(projection.imageCount > 0
+          ? {
+              parts: Array.from({ length: projection.imageCount }, () => ({
+                kind: 'image_ref',
+              })),
+            }
+          : {}),
+        usage: (message as { usage?: HistoryUsageAnchor }).usage,
+      };
+    }),
+    context,
+    imageTokensPerBlock,
+  );
+}
+
 /** AI SDK 工具结果 content 输出块类型（与 tool-result.output 契约一致） */
 type ToolResultContentBlock = Extract<
   Extract<
@@ -1727,13 +1980,30 @@ export function compactModelMessagesForStep(
         vendorId: options.tokenContext.vendorId,
       }) ?? IMAGE_LOW_DETAIL_TOKENS
     : IMAGE_LOW_DETAIL_TOKENS;
+  // info 确定性中段裁剪（无模型第一档，缺省启用）：逐条工具结果文本超阈值即保留头尾，
+  // info 不要求整请求超窗；显式 false 关闭，对象配置覆盖阈值档位
+  const deterministicConfig: ToolResultPruneConfig | undefined =
+    typeof options.deterministicPrune === 'object' ? options.deterministicPrune : undefined;
+  const deterministic =
+    options.deterministicPrune === false
+      ? null
+      : pruneDeterministicToolResultsForStep(messages, imageTokensPerBlock, deterministicConfig);
+  const deterministicMessages =
+    deterministic && deterministic.trimmedResultCount > 0 ? deterministic.messages : null;
+  const effectiveMessages: readonly ModelMessage[] = deterministicMessages ?? messages;
+  const deterministicTrimmedCount = deterministic?.trimmedResultCount ?? 0;
+  const deterministicTrimmedToolCallIds = deterministic?.trimmedToolCallIds ?? [];
+  const deterministicTrimmedReplacements = deterministic?.trimmedReplacements ?? [];
+  const deterministicFreedTokens = deterministic?.freedTokens ?? 0;
+  /** 本次确定性预裁剪命中的 toolCallId（预算循环仍可对其继续占位，不再被标记跳过） */
+  const deterministicPrunedIds = new Set(deterministicTrimmedToolCallIds);
   // info 宽松投影估算（与轮启动压缩同口径；usage 锚透传，JSON content 摊平近似计量，
   // 图片载荷从投影剥离并按图片块数单独计价，避免 base64 被当作纯文本重复计费）
-  const messageProjections = messages.map((m) =>
+  const messageProjections = effectiveMessages.map((m) =>
     projectModelMessageContentForEstimate(m.content, imageTokensPerBlock),
   );
   const estimateBefore = estimateHistoryTokensAnchored(
-    messages.map((m, index) => {
+    effectiveMessages.map((m, index) => {
       const projection = messageProjections[index] as {
         text: string;
         imageCount: number;
@@ -1752,6 +2022,20 @@ export function compactModelMessagesForStep(
     undefined,
     imageTokensPerBlock,
   );
+  // info 仅确定性裁剪命中（预算循环无需再裁）时的返回
+  const buildDeterministicResult = (): MidTurnTrimResult | null => {
+    if (deterministicTrimmedCount === 0 || deterministicMessages === null) {
+      return null;
+    }
+    return {
+      messages: deterministicMessages,
+      trimmedResultCount: deterministicTrimmedCount,
+      trimmedToolCallIds: deterministicTrimmedToolCallIds,
+      trimmedReplacements: deterministicTrimmedReplacements,
+      freedTokens: deterministicFreedTokens,
+      deadEnd: estimateBefore > options.tokenLimit,
+    };
+  };
   // info 收集工具结果候选（最旧优先；末位结果为最新轮恒保留；已裁剪标记跳过）
   interface ToolCandidate {
     msgIdx: number;
@@ -1783,7 +2067,7 @@ export function compactModelMessagesForStep(
   // info 仅计划保护上下文存在时构建（无保护路径零开销，行为与既有完全一致）
   const callInputsById = new Map<string, unknown>();
   if (options.planProtection) {
-    for (const m of messages) {
+    for (const m of effectiveMessages) {
       if (m.role !== 'assistant' || typeof m.content === 'string') continue;
       for (const part of m.content) {
         if (part.type === 'tool-call') {
@@ -1794,8 +2078,8 @@ export function compactModelMessagesForStep(
   }
   // info 最后一条 tool 消息的下标（其全部结果视为最新轮，恒保留不裁）
   let lastToolMessageIdx = -1;
-  for (let i = 0; i < messages.length; i += 1) {
-    const m = messages[i];
+  for (let i = 0; i < effectiveMessages.length; i += 1) {
+    const m = effectiveMessages[i];
     if (m.role !== 'tool' || typeof m.content === 'string') continue;
     lastToolMessageIdx = i;
     m.content.forEach((part, j) => {
@@ -1817,7 +2101,8 @@ export function compactModelMessagesForStep(
         toolResultTokens += estimateTextTokens(part.output.value);
         if (
           part.output.value.startsWith(MID_TURN_TRIM_MARKER) ||
-          hasToolResultPruneMarker(part.output.value)
+          (hasToolResultPruneMarker(part.output.value) &&
+            !deterministicPrunedIds.has(part.toolCallId))
         ) {
           return;
         }
@@ -1838,7 +2123,7 @@ export function compactModelMessagesForStep(
         toolResultTokens += summary.tokens;
         if (
           summary.text.startsWith(MID_TURN_TRIM_MARKER) ||
-          hasToolResultPruneMarker(summary.text)
+          (hasToolResultPruneMarker(summary.text) && !deterministicPrunedIds.has(part.toolCallId))
         ) {
           return;
         }
@@ -1890,18 +2175,18 @@ export function compactModelMessagesForStep(
           (c.outputKind === 'content' && c.imageCount > 0),
       )
     : candidates.filter((c) => !c.isProtected);
-  // info 快路径：未硬超窗且工具结果未超保护窗口时无需裁剪
+  // info 快路径：未硬超窗且工具结果未超保护窗口时无需预算裁剪（确定性裁剪仍返回）
   if (!hardOver && toolResultTokens <= effectiveToolBudget) {
-    return null;
+    return buildDeterministicResult();
   }
   if (trimmable.length === 0) {
-    return null;
+    return buildDeterministicResult();
   }
   // info 最小收益门禁：常规路径下收益不足 20k 不裁（与 最小裁剪收益同口径）
   if (!hardOver) {
     const potentialSavings = trimmable.reduce((acc, c) => acc + c.tokens, 0);
     if (potentialSavings < minSavingsTokens) {
-      return null;
+      return buildDeterministicResult();
     }
   }
   // info 裁剪循环：从最旧开始替换直至「工具结果总量回到预算内 且 整体估算回到上限内」
@@ -1911,7 +2196,7 @@ export function compactModelMessagesForStep(
   const trimmedToolCallIds: string[] = [];
   // info 被裁剪结果的精确替换载荷（供条目账本按 toolCallId 回放）
   const trimmedReplacements: Array<{ toolCallId: string; output: unknown }> = [];
-  const nextMessages: ModelMessage[] = messages.slice();
+  const nextMessages: ModelMessage[] = effectiveMessages.slice();
   // info 按需拷贝缓存：同一条 tool 消息的多个结果被裁时只拷贝一次
   const clonedByIndex = new Map<number, Extract<ModelMessage, { role: 'tool' }>>();
   // info 热前缀后缀阈值：逐候选计算其后全部消息 token 合计，
@@ -1926,16 +2211,16 @@ export function compactModelMessagesForStep(
     warmThreshold === undefined
       ? null
       : (() => {
-          const per = messages.map((_m, index) => {
+          const per = effectiveMessages.map((_m, index) => {
             const projection = messageProjections[index] as {
               text: string;
               imageTokens: number;
             };
             return estimateTextTokens(projection.text) + projection.imageTokens;
           });
-          const suffix = new Array<number>(messages.length).fill(0);
+          const suffix = new Array<number>(effectiveMessages.length).fill(0);
           let run = 0;
-          for (let i = messages.length - 1; i >= 0; i -= 1) {
+          for (let i = effectiveMessages.length - 1; i >= 0; i -= 1) {
             suffix[i] = run;
             run += per[i];
           }
@@ -1956,7 +2241,7 @@ export function compactModelMessagesForStep(
       // info 守卫口径经 warmSuffixTokens/lookbackMargin 显式透传，非计划内容决策与既有实现逐字节一致
       const elide = shouldElideUselessResult({
         // 候选之后剩余位置数（provider 位置计数口径的消息数近似）
-        suffixPositions: messages.length - 1 - cand.msgIdx,
+        suffixPositions: effectiveMessages.length - 1 - cand.msgIdx,
         ...(options.cacheLookbackPositions !== undefined
           ? { lookback: options.cacheLookbackPositions }
           : {}),
@@ -2159,13 +2444,32 @@ export function compactModelMessagesForStep(
       output: replacementPart.output,
     });
   }
-  if (trimmedCount === 0) return null;
+  if (trimmedCount === 0) return buildDeterministicResult();
+  // info 合并两阶段替换载荷：同一 toolCallId 以后一阶段（预算裁剪）结果为准，
+  // info 计数按受影响结果去重，避免同一结果在确定性裁剪与预算占位中被重复计数
+  const mergedOutputs = new Map<string, unknown>();
+  const mergedIds: string[] = [];
+  for (const replacement of deterministicTrimmedReplacements) {
+    if (!mergedOutputs.has(replacement.toolCallId)) {
+      mergedIds.push(replacement.toolCallId);
+    }
+    mergedOutputs.set(replacement.toolCallId, replacement.output);
+  }
+  for (const replacement of trimmedReplacements) {
+    if (!mergedOutputs.has(replacement.toolCallId)) {
+      mergedIds.push(replacement.toolCallId);
+    }
+    mergedOutputs.set(replacement.toolCallId, replacement.output);
+  }
   return {
     messages: nextMessages,
-    trimmedResultCount: trimmedCount,
-    trimmedToolCallIds,
-    trimmedReplacements,
-    freedTokens: Math.max(0, freed),
+    trimmedResultCount: mergedIds.length,
+    trimmedToolCallIds: mergedIds,
+    trimmedReplacements: mergedIds.map((toolCallId) => ({
+      toolCallId,
+      output: mergedOutputs.get(toolCallId),
+    })),
+    freedTokens: deterministicFreedTokens + Math.max(0, freed),
     // info 死路结论：候选耗尽后残余估算仍超上限（仅预算达标、整体仍超限同样算死路）
     deadEnd: estimateBefore - freed > options.tokenLimit,
   };
@@ -2723,6 +3027,11 @@ export function compactHistoryForSend(
     force?: boolean;
     /** provider/model 身份：用于按厂商规则计入历史 image_ref（缺省走固定档） */
     imageTokenTarget?: ImageTokenTarget;
+    /**
+     * 确定性工具结果中段裁剪开关：缺省启用默认档（8192/4096/1024），
+     * 传 false 关闭，传对象覆盖阈值档位；在主路径早退前对全部历史执行
+     */
+    deterministicPrune?: boolean | ToolResultPruneConfig;
   },
 ): CompactResult {
   const { tokenLimit, recentKeep, summaryText, force } = options;
@@ -2732,6 +3041,14 @@ export function compactHistoryForSend(
   if (history.length === 0) {
     return { items: history, level: 'none', skipReason: 'no-messages' };
   }
+  // info 确定性中段裁剪（无模型第一档，缺省启用）：逐条工具结果文本超阈值即保留头尾，
+  // info 不要求整请求超窗；显式 false 关闭，对象配置覆盖阈值档位
+  const deterministicConfig: ToolResultPruneConfig | null =
+    options.deterministicPrune === false
+      ? null
+      : typeof options.deterministicPrune === 'object'
+        ? options.deterministicPrune
+        : {};
   // info 压缩预算预扫：历史条目只分词一次，各阶段按变更条目增量复算
   const budget = createCompactionTokenBudget({
     items: history,
@@ -2746,13 +3063,23 @@ export function compactHistoryForSend(
   // info 压缩区间起点（token 预算保留尾部 + 前移到 user 消息边界）——跨轮预算与 L1 共用切点
   const keepStart = budget.retainStart(recentKeep, tokenLimit);
   // info 常规单轮工具结果预算：超长结果正文裁剪（无变化保持原引用，满足"原样"语义）
+  // info 确定性中段裁剪已在预算裁剪前统一执行，预算裁剪不再重复执行确定性裁剪
   let base = history;
+  const deterministicPrune = deterministicConfig
+    ? applyDeterministicToolResultPrune(base, deterministicConfig)
+    : { items: history, changed: false, prunedResultCount: 0 };
+  if (deterministicPrune.changed) {
+    base = deterministicPrune.items;
+  }
+  const deterministicPruned = base !== history;
   for (let i = 0; i < base.length; i += 1) {
     const h = base[i];
     if (h.role !== 'assistant') {
       continue;
     }
-    const trimmed = applyTurnToolResultBudget(h.content);
+    const trimmed = applyTurnToolResultBudget(h.content, undefined, {
+      deterministicPrune: false,
+    });
     if (trimmed !== h.content) {
       if (base === history) {
         base = [...base];
@@ -2785,7 +3112,7 @@ export function compactHistoryForSend(
   // info 发生过任一体量裁剪时标记 budget 级别，供外层观测与持久化判断
   // info 判定口径与计量条/外层门禁同源（usage 锚定 + 非消息前缀）：本地估算不含 system prompt
   // 与工具定义，锚定超限而本地未超限时若在此早退，压缩将永远不执行（每轮全量重发滚雪球）
-  const budgetLevelChanged = globalBudget.changed || supersededPruned;
+  const budgetLevelChanged = deterministicPruned || globalBudget.changed || supersededPruned;
   if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
     return {
       items: base,
@@ -2801,14 +3128,8 @@ export function compactHistoryForSend(
   // info 压缩已触发：superseded read 裁剪作为 budget 级补充步骤（同路径旧读替换占位；
   // info 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀）
   base = applySupersededReadPruning(base);
-  // info 确定性中段裁剪（无模型第一档）：仅在压力/强制路径且前序预算未达标时启用，
-  // info 保留头尾、完整路径与恢复指引，避免直接落到整条占位/摘要
-  const deterministicPrune = applyDeterministicToolResultPrune(base);
-  if (deterministicPrune.changed) {
-    base = deterministicPrune.items;
-  }
-  budget.reconcile(base);
   // info 补充裁剪后达标（非 force）：budget 级即为终点（省去 L1 收紧）
+  budget.reconcile(base);
   if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
     return {
       items: base,
@@ -2830,7 +3151,9 @@ export function compactHistoryForSend(
       if (h.role !== 'assistant') {
         continue;
       }
-      const trimmed = applyTurnToolResultBudget(h.content, budgetChars);
+      const trimmed = applyTurnToolResultBudget(h.content, budgetChars, {
+        deterministicPrune: false,
+      });
       if (trimmed !== h.content) {
         next[i] = { ...h, content: trimmed };
         roundChanged = true;
@@ -2855,7 +3178,7 @@ export function compactHistoryForSend(
   if (keepStart <= 0) {
     return {
       items: tightened,
-      level: globalBudget.changed ? 'budget' : 'none',
+      level: deterministicPruned || globalBudget.changed ? 'budget' : 'none',
       nonMessagePrefixTokens: prefixTokens,
       skipReason: 'no-compactable-range',
     };
@@ -3069,61 +3392,6 @@ export function formatMessageForSummary(
     return `${head}:\n${inner}`.slice(0, maxChars);
   }
   return `${head}: ${content}`.slice(0, maxChars);
-}
-
-/** MCP 工具名前缀（buildToolName 命名规则：mcp__<serverName>__<toolName>） */
-const MCP_TOOL_NAME_PREFIX = 'mcp__';
-
-/** tool_search 发现工具名（延迟装配时注入工具集的固定键） */
-const TOOL_SEARCH_NAME = 'tool_search';
-
-/** tool_search 发现工具定义骨架（纯函数零依赖产出；服务层以 aiTool 构造覆盖并注入 execute） */
-const TOOL_SEARCH_STUB: Record<string, unknown> = {
-  description: '按关键词搜索可用的 MCP 工具（名称/描述匹配），返回工具清单及其参数概要。',
-  inputSchema: {
-    type: 'object',
-    properties: { query: { type: 'string', description: '搜索关键词' } },
-    required: ['query'],
-  },
-};
-
-/** MCP 工具延迟装配结果 */
-export interface DeferredMcpToolsResult {
-  /** 延迟装配后的工具集（deferred=false 时与输入同引用） */
-  tools: Record<string, unknown>;
-  /** 是否触发延迟装配（true 时已剥离 MCP 工具并注入 tool_search） */
-  deferred: boolean;
-}
-
-/**
- * MCP 工具延迟装配（纯函数；不修改输入对象）：
- * mcp__ 前缀工具数超阈值时剥离全部 MCP 工具并注入 tool_search 发现工具骨架，
- * 防多 server 场景每轮请求 schema 爆炸；discovered 名单内的 MCP 工具跨轮保留在初始集直接可用。
- * 【有意偏离】对全部 mcp__ 工具无条件 defer（agentToolPool shouldDefer 恒 true）；
- * IDE 保留「少量 MCP 工具直接内联」以省一次发现往返，阈值由调用方传入，属有意设计（有测试固化）
- */
-export function deferredMcpTools(
-  tools: Record<string, unknown>,
-  options: { threshold: number; discovered?: string[] },
-): DeferredMcpToolsResult {
-  // info 统计 mcp__ 前缀工具数（仅统计动态 MCP 工具，内置工具不参与计数）
-  const mcpNames = Object.keys(tools).filter((k) => k.startsWith(MCP_TOOL_NAME_PREFIX));
-  // info 未超阈值：原样返回（deferred=false）
-  if (mcpNames.length <= options.threshold) {
-    return { tools, deferred: false };
-  }
-  // info 超阈值：构建剥离副本（discovered 名单内的 MCP 工具保留，其余 MCP 工具与全部内置工具不动）
-  const discovered = new Set(options.discovered ?? []);
-  const next: Record<string, unknown> = {};
-  for (const [name, def] of Object.entries(tools)) {
-    if (name.startsWith(MCP_TOOL_NAME_PREFIX) && !discovered.has(name)) {
-      continue;
-    }
-    next[name] = def;
-  }
-  // info 注入 tool_search 发现工具骨架（execute 由服务层以 aiTool 构造覆盖）
-  next[TOOL_SEARCH_NAME] = { ...TOOL_SEARCH_STUB };
-  return { tools: next, deferred: true };
 }
 
 /** 跨轮摘要缓存（compactState 持久化形状；lastSummary 缺失按无缓存处理自然迁移） */

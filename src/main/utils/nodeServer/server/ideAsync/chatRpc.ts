@@ -1139,8 +1139,6 @@ interface IdeChatSnapshot {
    * 使 @ 展开 + 模板 + 轮次上下文注入的字节跨轮稳定（护 provider 前缀缓存）。
    */
   modelContentByMessage?: Record<string, string>;
-  /** 每线程 ToolSearch 已发现的 MCP 工具全名名单（跨轮免重复发现；下轮延迟装配保留集） */
-  discoveredTools: Record<string, string[]>;
   /** 每线程 xd 挂载 notice 历史（resume 重播种源；保留最近 50 条） */
   xdevMountNotices?: Record<string, string[]>;
   /** 每线程技能抽取跨轮累计（completed=累计工具调用数 baseline=上次抽取基线） */
@@ -1190,7 +1188,6 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   agentSessions: {},
   compactState: {},
   compactionReuse: {},
-  discoveredTools: {},
   skillToolState: {},
   subAgentTasks: {},
   pendingInteractions: {},
@@ -1472,7 +1469,6 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: normalizeCompactStateMap(raw?.compactState),
     compactionReuse: normalizeCompactionReuseStateMap(raw?.compactionReuse),
-    discoveredTools: raw?.discoveredTools ?? EMPTY_SNAPSHOT().discoveredTools,
     skillToolState:
       raw?.skillToolState && typeof raw.skillToolState === 'object'
         ? raw.skillToolState
@@ -3942,7 +3938,6 @@ export async function resetIdeAcpThreadAfterDelete(threadId: string): Promise<{ 
   clearApprovedPlanReference(threadId);
   delete snapshot.compactState[threadId];
   delete snapshot.compactionReuse[threadId];
-  delete snapshot.discoveredTools[threadId];
   delete snapshot.skillToolState[threadId];
   delete snapshot.agentSessions[threadId];
   delete snapshot.memoryState[threadId];
@@ -8485,14 +8480,6 @@ function dispatchTurn(
         ...(payload.usage ? { usage: payload.usage } : {}),
       });
     },
-    discoveredTools: snapshot.discoveredTools[threadId] ?? [],
-    onDiscoverTools: (names) => {
-      // info ToolSearch 发现持久化（跨轮免重复发现；下轮延迟装配时保留在初始集直接可用）
-      const next = readSnapshot();
-      const existing = next.discoveredTools[threadId] ?? [];
-      next.discoveredTools[threadId] = [...new Set([...existing, ...names])];
-      writeSnapshot(next);
-    },
     // info 技能抽取跨轮累计透传与落库
     skillToolState: snapshot.skillToolState[threadId],
     onSkillToolState: (state) => {
@@ -10709,7 +10696,12 @@ function startChatSendCore(
   emitCordisAgentInboxInserted({
     threadId,
     ...(thread.workspaceRoot ? { cwd: thread.workspaceRoot } : {}),
-    message: { id: userId, role: 'user', content: userVisible },
+    message: {
+      id: userId,
+      role: 'user',
+      content: [{ type: 'text', text: userVisible }],
+      source: { kind: 'user' },
+    },
   });
   // info 用户消息落库即置位（列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
   // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
@@ -11954,11 +11946,10 @@ async function executeChatRpcAction(
       delete snapshot.executedPlanKeys[threadId];
       delete snapshot.planApprovals[threadId];
       clearApprovedPlanReference(threadId);
-      // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
+      // info 联动清理轮次扩展状态（压缩基线/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
       // info 联动清理压缩复用快照（线程已删，preserve/中止锚点随之失效）
       delete snapshot.compactionReuse[threadId];
-      delete snapshot.discoveredTools[threadId];
       delete snapshot.skillToolState[threadId];
       delete snapshot.agentSessions[threadId];
       // info 联动清理记忆抽取节奏基线
@@ -13020,8 +13011,12 @@ async function executeChatRpcAction(
         timedOut: payload.timedOut,
         aborted: payload.aborted,
       });
-      if (resolved) {
+      if (resolved === 'resolved') {
         return { ok: true };
+      }
+      // info 表单校验未通过：等待器仍在，返回可重试错误让前端保留卡片
+      if (resolved === 'invalid') {
+        return { ok: false, error: 'invalid-answer', retryable: true };
       }
       return respondRestoredGate('user_input', requestId, payload, 'request-not-pending');
     }

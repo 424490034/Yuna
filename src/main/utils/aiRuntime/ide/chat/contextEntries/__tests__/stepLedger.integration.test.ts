@@ -137,4 +137,135 @@ describe('step 账本集成', () => {
       expect.objectContaining({ role: 'assistant', content: '新增回答' }),
     );
   });
+
+  it('累计响应中的历史工具结果文本差异不重复追加工具调用', () => {
+    const step1: ModelMessage[] = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'call-9', toolName: 'edit', input: { path: 'a.ts' } },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-9',
+            toolName: 'edit',
+            output: { type: 'text', value: '已更新' },
+          },
+        ],
+      },
+    ];
+    let ledger = initEntryLedger([{ role: 'user', content: '修改文件' }], 1000);
+    ledger = appendStepMessages(ledger, step1, 2000);
+    ledger = appendStepMessages(
+      ledger,
+      [
+        // info SDK 累计响应保留未剥离展示尾注的旧工具结果
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool-call', toolCallId: 'call-9', toolName: 'edit', input: { path: 'a.ts' } },
+          ],
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call-9',
+              toolName: 'edit',
+              output: { type: 'text', value: '已更新\n历史渲染尾注' },
+            },
+          ],
+        },
+        { role: 'assistant', content: '已修改完成' },
+      ],
+      3000,
+    );
+
+    const messageEntries = ledger.filter((entry) => entry.kind === 'message');
+    expect(messageEntries).toHaveLength(4);
+    const toolCalls = messageEntries.flatMap((entry) =>
+      entry.kind === 'message' && entry.blocks
+        ? entry.blocks.flatMap((block) =>
+            block.type === 'tool-call' ? [block.toolCallId] : [],
+          )
+        : [],
+    );
+    expect(toolCalls).toEqual(['call-9']);
+  });
+
+  it('工具结果 output 字符串与文本包装视为同一块语义', () => {
+    let ledger = initEntryLedger([{ role: 'user', content: '执行' }], 1000);
+    const step: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-3',
+            toolName: 'lookup',
+            output: '结果正文',
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    ledger = appendStepMessages(ledger, step, 2000);
+    ledger = appendStepMessages(
+      ledger,
+      [
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call-3',
+              toolName: 'lookup',
+              output: { type: 'text', value: '结果正文' },
+            },
+          ],
+        },
+      ],
+      3000,
+    );
+
+    expect(ledger.filter((entry) => entry.kind === 'message')).toHaveLength(2);
+  });
+
+  it('并行工具结果入账前按调用序归一，与发送视图核验一致', () => {
+    const assistantCall = {
+      role: 'assistant' as const,
+      content: [
+        { type: 'tool-call' as const, toolCallId: 'call-a', toolName: 'lookup', input: {} },
+        { type: 'tool-call' as const, toolCallId: 'call-b', toolName: 'lookup', input: {} },
+      ],
+    } as unknown as ModelMessage;
+    const makeResult = (toolCallId: string, value: string) => ({
+      type: 'tool-result' as const,
+      toolCallId,
+      toolName: 'lookup',
+      output: { type: 'text' as const, value },
+    });
+    // info SDK 按完成序回填：call-b 先完成，入账必须归一为调用序（call-a 在首）
+    const toolCompletionOrder = {
+      role: 'tool' as const,
+      content: [makeResult('call-b', 'B'), makeResult('call-a', 'A')],
+    } as unknown as ModelMessage;
+    let ledger = initEntryLedger([{ role: 'user', content: '查询' }], 1000);
+    ledger = appendStepMessages(ledger, [assistantCall, toolCompletionOrder], 2000);
+    const toolEntry = ledger.find(
+      (entry) => entry.kind === 'message' && entry.role === 'tool',
+    );
+    expect(toolEntry?.kind).toBe('message');
+    const ids =
+      toolEntry?.kind === 'message'
+        ? (toolEntry.blocks ?? []).flatMap((block) =>
+            block.type === 'tool-result' ? [block.toolCallId] : [],
+          )
+        : [];
+    expect(ids).toEqual(['call-a', 'call-b']);
+  });
 });

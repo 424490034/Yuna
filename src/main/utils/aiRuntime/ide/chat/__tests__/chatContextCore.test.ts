@@ -20,7 +20,6 @@ import {
   COMPACTION_RECOVERY_BAND,
   computeReserveTokens,
   DEFAULT_RESERVE_TOKENS,
-  deferredMcpTools,
   estimatePrunedSavings,
   estimateHistoryTokens,
   LAST_TOOL_RESULT_MAX_CHARS,
@@ -324,6 +323,7 @@ describe('compactHistoryForSend 三级压缩', () => {
       recentKeep: 8,
       toolResultBudgetTokens: 10_000,
       summaryText: null,
+      deterministicPrune: false,
     });
     // info 未超限时保持原历史，不因工具结果预算改写前缀
     expect(result.level).toBe('none');
@@ -660,6 +660,7 @@ describe('estimatePrunedSavings / MIN_PRUNE_TOKENS 裁剪收益地板', () => {
       recentKeep: 3,
       // info 预算只够折最旧一条：限额阶段折 1 条后即达额，剩余全靠深度折叠
       toolResultBudgetTokens: 11_000,
+      deterministicPrune: false,
     });
     expect(plan.changed).toBe(true);
     // info 实际被占位替换的条数（独立于被测实现，直接数落库结果）
@@ -1051,6 +1052,7 @@ describe('深度工具结果折叠（丢条前的最后一道防线）', () => {
       tokenLimit: 20_000,
       recentKeep: 3,
       summaryText: '这是历史摘要',
+      deterministicPrune: false,
     });
     // info 核心不变量：走 budget 级而非 summary/fallback
     expect(result.level).toBe('budget');
@@ -1065,6 +1067,7 @@ describe('深度工具结果折叠（丢条前的最后一道防线）', () => {
     const result = compactHistoryForSend(history, {
       tokenLimit: 20_000,
       recentKeep: 3,
+      deterministicPrune: false,
     });
     expect(result.level).toBe('budget');
     // info 至少有一条工具结果被折叠，且占位为固定形态
@@ -1082,6 +1085,7 @@ describe('深度工具结果折叠（丢条前的最后一道防线）', () => {
     const result = compactHistoryForSend(history, {
       tokenLimit: 20_000,
       recentKeep: 3,
+      deterministicPrune: false,
     });
     // info 用户消息不被折叠触碰
     const users = result.items.filter((m) => m.role === 'user').map((m) => m.content);
@@ -1107,6 +1111,7 @@ describe('深度工具结果折叠（丢条前的最后一道防线）', () => {
     const result = compactHistoryForSend(history, {
       tokenLimit: 20_000,
       recentKeep: 3,
+      deterministicPrune: false,
     });
     const toolMeta = (raw: string): Array<{ id: string; name: string }> => {
       if (!raw.trimStart().startsWith('{')) {
@@ -1210,6 +1215,7 @@ describe('compactModelMessagesForStep', () => {
       toolResultBudgetTokens: 20_000,
       protectTokens: 0,
       minSavingsTokens: 0,
+      deterministicPrune: false,
     });
     expect(result).not.toBeNull();
     // info 仅裁最旧的 a 即回到预算内（b 与最新轮 c 保留）
@@ -1243,6 +1249,7 @@ describe('compactModelMessagesForStep', () => {
       toolResultBudgetTokens: 20_000,
       protectTokens: 0,
       minSavingsTokens: 0,
+      deterministicPrune: false,
     };
     const first = compactModelMessagesForStep(messages, opts);
     expect(first).not.toBeNull();
@@ -1269,6 +1276,7 @@ describe('compactModelMessagesForStep', () => {
       toolResultBudgetTokens: 20_000,
       protectTokens: 0,
       minSavingsTokens: 0,
+      deterministicPrune: false,
     });
     expect(result).not.toBeNull();
     expect(result!.trimmedResultCount).toBe(1);
@@ -1297,6 +1305,7 @@ describe('compactModelMessagesForStep', () => {
     const result = compactModelMessagesForStep(messages, {
       tokenLimit: 10_000,
       toolResultBudgetTokens: 100_000,
+      deterministicPrune: false,
     });
     expect(result).not.toBeNull();
     // info 仅 a 可裁（b 为最新轮恒保留）；裁后整体估算仍超上限 → 死路结论
@@ -1362,6 +1371,7 @@ describe('compactModelMessagesForStep', () => {
         tokenLimit: 1_000_000,
         toolResultBudgetTokens: 20_000,
         cacheWarmSuffixTokens: 0,
+        deterministicPrune: false,
       }),
     ).toBeNull();
   });
@@ -1382,6 +1392,7 @@ describe('compactModelMessagesForStep', () => {
       protectTokens: 0,
       minSavingsTokens: 0,
       cacheWarmSuffixTokens: 100,
+      deterministicPrune: false,
     });
     expect(result).not.toBeNull();
     expect(result!.trimmedResultCount).toBe(1);
@@ -1430,6 +1441,7 @@ describe('compactModelMessagesForStep', () => {
       minSavingsTokens: 0,
       cacheWarmSuffixTokens: 0,
       cacheCold: true,
+      deterministicPrune: false,
     });
     expect(result).not.toBeNull();
     expect(result!.trimmedResultCount).toBeGreaterThan(0);
@@ -1450,6 +1462,7 @@ describe('compactModelMessagesForStep', () => {
       toolResultBudgetTokens: 20_000,
       cacheWarmSuffixTokens: 100,
       cacheLookbackPositions: 1,
+      deterministicPrune: false,
     });
     expect(result).toBeNull();
   });
@@ -1499,6 +1512,7 @@ describe('compactModelMessagesForStep', () => {
         toolResultBudgetTokens: 5_000,
         protectTokens: 0,
         minSavingsTokens: 0,
+        deterministicPrune: false,
       }),
     ).not.toBeNull();
     // info 有保护时计划读取结果保留 → 无候选可裁 → 返回 null
@@ -1509,6 +1523,7 @@ describe('compactModelMessagesForStep', () => {
         protectTokens: 0,
         minSavingsTokens: 0,
         planProtection,
+        deterministicPrune: false,
       }),
     ).toBeNull();
   });
@@ -1540,6 +1555,7 @@ describe('compactModelMessagesForStep', () => {
       protectTokens: 0,
       minSavingsTokens: 0,
       planProtection,
+      deterministicPrune: false,
     });
     expect(result).not.toBeNull();
     expect(result!.trimmedResultCount).toBe(1);
@@ -1573,6 +1589,7 @@ describe('compactModelMessagesForStep', () => {
         tokenLimit: 1_000_000,
         toolResultBudgetTokens: 5_000,
         planProtection,
+        deterministicPrune: false,
       }),
     ).toBeNull();
   });
@@ -1608,6 +1625,7 @@ describe('compactModelMessagesForStep', () => {
       toolResultBudgetTokens: 16_000,
       cacheWarmSuffixTokens: 0,
       cacheCold: true,
+      deterministicPrune: false,
     });
     expect(result).not.toBeNull();
     expect(result!.trimmedResultCount).toBeGreaterThan(0);
@@ -1626,6 +1644,7 @@ describe('compactModelMessagesForStep', () => {
       toolResultBudgetTokens: 16_000,
       cacheWarmSuffixTokens: 0,
       cacheCold: true,
+      deterministicPrune: false,
     };
     const first = compactModelMessagesForStep(messages, options);
     expect(first).not.toBeNull();
@@ -1638,46 +1657,12 @@ describe('compactModelMessagesForStep', () => {
   });
 });
 
-describe('deferredMcpTools 延迟装配', () => {
-  /** 构造带 mcp__ 前缀的工具集 */
-  const mcpTools = (names: string[]): Record<string, unknown> => {
-    const set: Record<string, unknown> = { builtin_tool: { desc: 'builtin' } };
-    for (const n of names) set[n] = { desc: n };
-    return set;
-  };
-
-  it('未超阈值时原样返回不剥离', () => {
-    const tools = mcpTools(['mcp__a__x', 'mcp__a__y']);
-    const result = deferredMcpTools(tools, { threshold: 10, discovered: [] });
-    expect(result.deferred).toBe(false);
-    expect(result.tools).toBe(tools);
-  });
-
-  it('超阈值时剥离未发现 MCP 工具并注入 tool_search，发现名单内工具保留', () => {
-    const tools = mcpTools([
-      'mcp__a__x',
-      'mcp__b__y',
-      'mcp__b__z',
-    ]);
-    const result = deferredMcpTools(tools, {
-      threshold: 2,
-      discovered: ['mcp__b__y'],
-    });
-    expect(result.deferred).toBe(true);
-    expect(result.tools['mcp__a__x']).toBeUndefined();
-    // info 名单内工具跨轮保留直接可用
-    expect(result.tools['mcp__b__y']).toEqual({ desc: 'mcp__b__y' });
-    expect(result.tools['mcp__b__z']).toBeUndefined();
-    expect(result.tools['tool_search']).toBeDefined();
-    // info 内置工具不参与剥离
-    expect(result.tools['builtin_tool']).toEqual({ desc: 'builtin' });
-  });
-});
-
 describe('applyTurnToolResultBudget 超长结果截断', () => {
   it('保留首尾并标注中段省略（命令结论不被丢弃）', () => {
     const body = 'HEAD-MARK-' + 'x'.repeat(100_000) + '-TAIL-MARK';
-    const out = applyTurnToolResultBudget(toolMsg(body).content, 40_000);
+    const out = applyTurnToolResultBudget(toolMsg(body).content, 40_000, {
+      deterministicPrune: false,
+    });
     expect(out).toContain('HEAD-MARK-');
     expect(out).toContain('-TAIL-MARK');
     expect(out).toContain('中间省略');
@@ -1732,11 +1717,42 @@ describe('确定性工具结果中段裁剪接入', () => {
     expect(parsed.parts[1]).toMatchObject({ type: 'tool', toolUseId: 'c1', name: 'run_command' });
   });
 
-  it('applyTurnToolResultBudget 默认关闭：不引入确定性裁剪标记（既有行为不变）', () => {
-    const raw = structuredPayload(persistentBody());
+  it('applyTurnToolResultBudget 默认启用确定性裁剪：保留路径头与恢复指引尾且幂等', () => {
+    const body = persistentBody();
+    const raw = structuredPayload(body);
     const out = applyTurnToolResultBudget(raw, 40_000);
+    expect(out).not.toBe(raw);
+    const parsed = parseAgentAssistantPayload(out)!;
+    const toolPart = parsed.parts[1] as { result: string };
+    expect(toolPart.result).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(toolPart.result).toContain('Path: /tmp/yuna-output.txt');
+    expect(toolPart.result).toContain('(Full output saved to the path above');
+    expect(toolPart.result.length).toBeLessThanOrEqual(8192);
+    // info 二次调用逐字节稳定（幂等）
+    expect(applyTurnToolResultBudget(out, 40_000)).toBe(out);
+  });
+
+  it('applyTurnToolResultBudget 显式 false 关闭确定性裁剪，默认未超限原样直通', () => {
+    const small = structuredPayload('短结果');
+    expect(applyTurnToolResultBudget(small, 40_000)).toBe(small);
+    const raw = structuredPayload(persistentBody());
+    const out = applyTurnToolResultBudget(raw, 40_000, { deterministicPrune: false });
     expect(out).toBe(raw);
     expect(out).not.toContain('tool result middle pruned');
+  });
+
+  it('applyTurnToolResultBudget 对象配置覆盖阈值/头尾字符数', () => {
+    const raw = structuredPayload('a'.repeat(500));
+    const out = applyTurnToolResultBudget(raw, 40_000, {
+      deterministicPrune: { thresholdChars: 200, headChars: 50, tailChars: 20 },
+    });
+    expect(out).not.toBe(raw);
+    const parsed = parseAgentAssistantPayload(out)!;
+    const toolPart = parsed.parts[1] as { result: string };
+    expect(toolPart.result).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(toolPart.result.startsWith('a'.repeat(50))).toBe(true);
+    expect(toolPart.result.endsWith('a'.repeat(20))).toBe(true);
+    expect(toolPart.result.length).toBeLessThanOrEqual(200);
   });
 
   it('结构化多模态结果：仅裁剪文本块，非文本块按原顺序保留', () => {
@@ -1974,5 +1990,171 @@ describe('确定性工具结果中段裁剪接入', () => {
     } else {
       throw new Error('最新图片型工具结果应保留 content 输出形态并替换图片块');
     }
+  });
+
+  it('compactModelMessagesForStep 默认逐条确定性裁剪（不要求整请求超窗）', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '任务' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-a', toolName: 'read', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'text', value: 'HEAD-' + 'a'.repeat(20_000) + '-TAIL' },
+          },
+        ],
+      },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-b', toolName: 'grep', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-b',
+            toolName: 'grep',
+            output: { type: 'text', value: 'b'.repeat(12_000) + '-END' },
+          },
+        ],
+      },
+    ];
+    const options = {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 1_000_000,
+    };
+    const result = compactModelMessagesForStep(messages, options);
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(2);
+    expect(result!.trimmedToolCallIds).toEqual(['call-a', 'call-b']);
+    expect(result!.trimmedReplacements).toHaveLength(2);
+    expect(result!.deadEnd).toBe(false);
+    expect(result!.freedTokens).toBeGreaterThan(0);
+    const toolA = result!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const partA = toolA.content[0];
+    if (partA.type === 'tool-result' && partA.output.type === 'text') {
+      expect(partA.output.value.startsWith('HEAD-')).toBe(true);
+      expect(partA.output.value).toContain(TOOL_RESULT_PRUNE_MARKER);
+      expect(partA.output.value).not.toContain('[tool result trimmed]');
+    } else {
+      throw new Error('call-a 应为文本工具结果');
+    }
+    const toolB = result!.messages[4] as Extract<ModelMessage, { role: 'tool' }>;
+    const partB = toolB.content[0];
+    if (partB.type === 'tool-result' && partB.output.type === 'text') {
+      expect(partB.output.value.endsWith('-END')).toBe(true);
+      expect(partB.output.value).toContain(TOOL_RESULT_PRUNE_MARKER);
+    } else {
+      throw new Error('call-b 应为文本工具结果');
+    }
+    // info 无变更消息保持原引用，二次调用幂等返回 null
+    expect(result!.messages[0]).toBe(messages[0]);
+    expect(compactModelMessagesForStep(result!.messages, options)).toBeNull();
+  });
+
+  it('compactModelMessagesForStep 显式 false 关闭默认确定性裁剪', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '任务' },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'text', value: 'a'.repeat(20_000) },
+          },
+        ],
+      },
+    ];
+    expect(
+      compactModelMessagesForStep(messages, {
+        tokenLimit: 1_000_000,
+        toolResultBudgetTokens: 1_000_000,
+        deterministicPrune: false,
+      }),
+    ).toBeNull();
+  });
+
+  it('compactModelMessagesForStep 对象配置覆盖默认阈值档位', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '任务' },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'text', value: 'z'.repeat(300) },
+          },
+        ],
+      },
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 1_000_000,
+      deterministicPrune: { thresholdChars: 100, headChars: 20, tailChars: 10 },
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(1);
+    const tool = result!.messages[1] as Extract<ModelMessage, { role: 'tool' }>;
+    const part = tool.content[0];
+    if (part.type === 'tool-result' && part.output.type === 'text') {
+      expect(part.output.value).toContain(TOOL_RESULT_PRUNE_MARKER);
+      expect(part.output.value.startsWith('z'.repeat(20))).toBe(true);
+      expect(part.output.value.endsWith('z'.repeat(10))).toBe(true);
+      expect(part.output.value.length).toBeLessThanOrEqual(100);
+    } else {
+      throw new Error('应为文本工具结果');
+    }
+  });
+
+  it('compactHistoryForSend 非压力路径默认启用确定性裁剪并标记 budget', () => {
+    const raw = structuredPayload(persistentBody());
+    const history: CompactHistoryItem[] = [
+      msg('user', '任务开始'),
+      { role: 'assistant', content: raw },
+      msg('user', '继续'),
+      msg('assistant', '好的'),
+    ];
+    const snapshot = history.map((item) => item.content);
+    const options = { tokenLimit: 1_000_000, recentKeep: 2, summaryText: '不应使用的摘要' };
+    const result = compactHistoryForSend(history, options);
+    expect(result.level).toBe('budget');
+    expect(result.items).toHaveLength(history.length);
+    expect(result.retainedFrom).toBeUndefined();
+    expect(result.summarizedUpTo).toBeUndefined();
+    const pruned = parseAgentAssistantPayload(result.items[1].content)!;
+    const resultText = (pruned.parts[1] as { result: string }).result;
+    expect(resultText).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(resultText).toContain('Path: /tmp/yuna-output.txt');
+    expect(resultText.length).toBeLessThanOrEqual(8192);
+    expect(history.map((item) => item.content)).toEqual(snapshot);
+    // info 显式 false 关闭：无改写、无压缩
+    const disabled = compactHistoryForSend(history, { ...options, deterministicPrune: false });
+    expect(disabled.level).toBe('none');
+    expect(disabled.items[1].content).toBe(history[1].content);
+  });
+
+  it('compactHistoryForSend 对象配置覆盖默认阈值档位', () => {
+    const history: CompactHistoryItem[] = [
+      msg('user', '任务'),
+      { role: 'assistant', content: structuredPayload('q'.repeat(300)) },
+      msg('assistant', '完成'),
+    ];
+    const result = compactHistoryForSend(history, {
+      tokenLimit: 1_000_000,
+      recentKeep: 2,
+      deterministicPrune: { thresholdChars: 100, headChars: 20, tailChars: 10 },
+    });
+    expect(result.level).toBe('budget');
+    const parsed = parseAgentAssistantPayload(result.items[1].content)!;
+    const text = (parsed.parts[1] as { result: string }).result;
+    expect(text).toContain(TOOL_RESULT_PRUNE_MARKER);
+    expect(text.startsWith('q'.repeat(20))).toBe(true);
+    expect(text.endsWith('q'.repeat(10))).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(100);
   });
 });

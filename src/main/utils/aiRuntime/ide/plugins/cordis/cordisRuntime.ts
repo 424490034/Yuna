@@ -35,6 +35,9 @@ import { startPluginClientModuleRegistry, stopPluginClientModuleRegistry } from 
 import { clearActivationRecords } from './cordisActivationRegistry';
 import { resetMountedBundleRows } from './services/cordisBundleMount';
 import { invalidateClientEntriesResponseCache } from '../pluginClientRuntimeCache';
+import { registerGuiToolsBuiltin, resetGuiToolsBuiltin } from './gui/guiToolsBuiltin';
+// info GuiToolsHost 类型引用（resolveGuiToolsHost 返回契约；type-only 无运行时回路）
+import type { GuiToolsHost } from './gui/guiPlugin';
 import { getSharedPluginState } from '../sharedPluginState';
 import type {
   CordisModuleLoader,
@@ -336,6 +339,103 @@ async function registerLoaderBuiltins(ctx: Context): Promise<void> {
 }
 
 /**
+ * 注册 GUI 结构化工具 builtin（cordis:gui-tools；Loader builtins 就绪后、bundle 行挂载前调用）
+ *
+ * 注册必须早于 bundle 行挂载：preset 定义（preset-gui 行）在行挂载期 eager activate，
+ * 届时 PresetTree 经 ctx.loader.builtins 解析 `cordis:gui-tools`，晚注册会让行导入
+ * 永远 miss（entry 死亡，audit 报 never started）。宿主依赖（官方 tools 服务 +
+ * sharp 裁剪）由插件 inject ['tools'] 声明官方 pending 语义惰性等待。
+ *
+ * @param ctx 根 Context（须已挂载 Loader 服务）
+ */
+function registerGuiToolsBuiltinSafe(ctx: Context): void {
+  try {
+    // info 必须传官方 Loader 实例：tree.import 经 ctx.loader.builtins 解析 cordis: 名称；
+    //      传 ctx 会在 ctx 对象上另建 builtins 表，preset 导入永远查不到
+    const registered = registerGuiToolsBuiltin(ctx.loader, {
+      resolveHost: () => resolveGuiToolsHost(ctx),
+    });
+    if (registered) {
+      const builtins = (ctx.loader as unknown as { builtins?: Record<string, unknown> }).builtins;
+      aiLogger.info(
+        `[cordis] gui-tools builtin 已注册（builtins: ${builtins ? Object.keys(builtins).join(',') : '∅'}）`,
+      );
+    }
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] gui-tools builtin 注册失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/** sharp 截图裁剪（gui_zoom 宿主实现；动态导入失败时 gui_zoom 报 CROP_UNAVAILABLE） */
+type SharpCropModule = (
+  input: Buffer,
+) => {
+  extract: (region: { left: number; top: number; width: number; height: number }) => {
+    png: () => { toBuffer: () => Promise<Buffer> };
+  };
+};
+
+/** 懒加载的 sharp 模块（裁剪用；失败缓存 undefined） */
+let sharpModule: SharpCropModule | undefined;
+
+/**
+ * 解析 sharp 裁剪模块（动态导入；失败返回 undefined 并告警一次）
+ *
+ * @returns sharp 模块或 undefined
+ */
+async function loadSharpCrop(): Promise<SharpCropModule | undefined> {
+  if (sharpModule !== undefined) {
+    return sharpModule;
+  }
+  try {
+    const mod = (await import(/* @vite-ignore */ 'sharp')) as { default?: SharpCropModule };
+    sharpModule = mod.default ?? (mod as unknown as SharpCropModule);
+    return sharpModule;
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] gui-tools 裁剪依赖 sharp 加载失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * 解析 GUI 工具宿主依赖（官方 tools 服务 + sharp 裁剪封装）
+ *
+ * @param ctx 根 Context
+ * @returns 宿主依赖；tools 服务未就绪时 undefined
+ */
+function resolveGuiToolsHost(ctx: Context): GuiToolsHost | undefined {
+  const toolsService = (ctx as unknown as Record<string, unknown>).tools;
+  if (!toolsService || typeof (toolsService as { execute?: unknown }).execute !== 'function') {
+    return undefined;
+  }
+  return {
+    // info 根 ctx.tools 即官方 ToolsService 单例（运行时形态满足 GuiToolsHost 契约）
+    toolsService: toolsService as GuiToolsHost['toolsService'],
+    // info sharp 裁剪封装：gui_zoom 宿主实现（模块懒加载，失败时缺省行为）
+    cropImage: async (input) => {
+      const sharp = await loadSharpCrop();
+      if (!sharp) {
+        throw new Error('sharp 裁剪模块不可用');
+      }
+      const buf = await sharp(input.data)
+        .extract({ left: Math.round(input.region.x), top: Math.round(input.region.y), width: Math.round(input.region.width), height: Math.round(input.region.height) })
+        .png()
+        .toBuffer();
+      return { data: buf, width: Math.round(input.region.width), height: Math.round(input.region.height) };
+    },
+  };
+}
+
+/** 重置 GUI 工具 builtin（runtime dispose 时调用） */
+function resetGuiToolsBuiltinSafe(): void {
+  resetGuiToolsBuiltin();
+}
+
+/**
  * 把自定义模块加载器挂到 Loader 上（Loader 内部导入优先走 internal.import）
  *
  * @param ctx 根 Context
@@ -406,6 +506,10 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     await ctx.plugin(Loader, { baseUrl: toLoaderBaseUrl(options.baseDir) });
     // info 官方 Loader 内置载体（cordis:group / cordis:include）：group 型 bundle 依赖
     await registerLoaderBuiltins(ctx);
+    // info GUI 结构化工具 builtin：必须早于 bundle 行挂载——preset 定义（preset-gui 行）
+    //      在行挂载期 eager activate，届时 tree.import('cordis:gui-tools') 需查 builtins；
+    //      注册失败只告警（fail-closed）
+    registerGuiToolsBuiltinSafe(ctx);
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
     // info bundle 行模式由官方 dsh-tools 提供 tools 服务，宿主仅保留 commands/skills；旧直挂路径保留旧式 tools 适配器
     // info commands 在 bundle 模式交官方 CommandRuntime（scope 分层），仅旧直挂路径保留自建适配器
@@ -549,6 +653,7 @@ export async function disposeCordisRuntime(): Promise<void> {
     resetDshHostServices();
     resetFsObservations();
     resetCordisModuleReloadState();
+    resetGuiToolsBuiltinSafe();
     return;
   }
   const ctx = runtimeState.rootCtx;
@@ -576,6 +681,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   resetDshHostServices();
   resetFsObservations();
   resetCordisModuleReloadState();
+  resetGuiToolsBuiltinSafe();
   // info 端点发现文件随 runtime 回收（pid 匹配才删，生态插件不再命中已关闭的端口）
   clearDshPetRuntimeState();
   // info 投影过程态回收：签名缓存重置（下次启动必然投影），in-flight 刷新作废

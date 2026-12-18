@@ -17,6 +17,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils';
 import {
   buildModelHttpError,
   fetchWithTransportRetry,
+  isOpencodeSessionMissingResponse,
   isTransportRetryExhaustedResponse,
   type NativeLanguageModelConfig,
 } from '../nativeLanguageModel';
@@ -56,13 +57,50 @@ describe('fetchWithTransportRetry 建连阶段重试（反转语义）', () => {
   });
 
   it('未知形态 reject 持续失败 → 耗尽尝试后抛出最后一次原始错误', async () => {
-    const boom = new TypeError('Failed to fetch');
-    const impl = jest.fn().mockRejectedValue(boom);
-    await expect(
-      fetchWithTransportRetry('Test', 'https://example.test/v1/chat', { body: '{"a":1}' }, impl as unknown as FetchFunction),
-    ).rejects.toBe(boom);
-    // info 缺省 YUNA_LLM_TRANSPORT_MAX_ATTEMPTS=3
-    expect(impl).toHaveBeenCalledTimes(3);
+    const previous = process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS;
+    process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS = '3';
+    try {
+      const boom = new TypeError('Failed to fetch');
+      const impl = jest.fn().mockRejectedValue(boom);
+      await expect(
+        fetchWithTransportRetry('Test', 'https://example.test/v1/chat', { body: '{"a":1}' }, impl as unknown as FetchFunction),
+      ).rejects.toBe(boom);
+      // info 显式覆盖为 3 次尝试
+      expect(impl).toHaveBeenCalledTimes(3);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS;
+      } else {
+        process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS = previous;
+      }
+    }
+  });
+
+  it('缺省尝试次数为 6（首次 + 5 次重试），尝试耗尽后抛出最后错误', async () => {
+    jest.useFakeTimers();
+    const previous = process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS;
+    delete process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS;
+    try {
+      const boom = new TypeError('Failed to fetch');
+      const impl = jest.fn().mockRejectedValue(boom);
+      const pending = fetchWithTransportRetry(
+        'Test',
+        'https://example.test/v1/chat',
+        { body: '{"a":1}' },
+        impl as unknown as FetchFunction,
+      );
+      const assertion = expect(pending).rejects.toBe(boom);
+      await jest.runAllTimersAsync();
+      await assertion;
+      expect(impl).toHaveBeenCalledTimes(6);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS;
+      } else {
+        process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS = previous;
+      }
+      jest.useRealTimers();
+    }
   });
 
   it('signal 已中止 → 立即抛出不重试', async () => {
@@ -88,6 +126,47 @@ describe('fetchWithTransportRetry 建连阶段重试（反转语义）', () => {
       fetchWithTransportRetry('Test', 'https://example.test/v1/chat', {}, impl as unknown as FetchFunction),
     ).rejects.toBe(abortErr);
     expect(impl).toHaveBeenCalledTimes(1);
+  });
+
+  it('响应头超时（普通 Error）→ 建连阶段退避重试后成功', async () => {
+    jest.useFakeTimers();
+    const previous = process.env.YUNA_LLM_CONNECT_TIMEOUT_MS;
+    process.env.YUNA_LLM_CONNECT_TIMEOUT_MS = '20';
+    try {
+      // info 挂起 fetch 收到响应头超时信号后 reject，模拟网关零字节静默
+      const hangingFetch = (
+        _url: string | URL | globalThis.Request,
+        init?: RequestInit,
+      ): Promise<Response> =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) return;
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      const impl = jest
+        .fn()
+        .mockImplementationOnce(hangingFetch as unknown as FetchFunction)
+        .mockResolvedValueOnce(makeResponse(200));
+      const pending = fetchWithTransportRetry(
+        'Test',
+        'https://example.test/v1/chat',
+        { body: '{"a":1}' },
+        impl as unknown as FetchFunction,
+      );
+      // info 20ms 响应头超时 + 首次退避 500ms（含抖动上限 550ms）
+      await jest.advanceTimersByTimeAsync(20);
+      await jest.advanceTimersByTimeAsync(2_000);
+      const res = await pending;
+      expect(res.ok).toBe(true);
+      expect(impl).toHaveBeenCalledTimes(2);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.YUNA_LLM_CONNECT_TIMEOUT_MS;
+      } else {
+        process.env.YUNA_LLM_CONNECT_TIMEOUT_MS = previous;
+      }
+      jest.useRealTimers();
+    }
   });
 
   it('流式 body（ReadableStream）不可重放 → 单次尝试不重试', async () => {
@@ -214,7 +293,7 @@ describe('fetchWithTransportRetry onProviderRetry 观察者', () => {
       delayMs: number;
     };
     expect(retry.attempt).toBe(1);
-    expect(retry.maxAttempts).toBe(3);
+    expect(retry.maxAttempts).toBe(6);
     expect(retry.status).toBe(429);
     expect(retry.delayMs).toBeGreaterThan(0);
   });
@@ -236,5 +315,123 @@ describe('fetchWithTransportRetry onProviderRetry 观察者', () => {
     );
     expect(res.ok).toBe(true);
     expect(impl).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** 构造缺会话头 400 响应（opencode 系网关 MissingSessionID 口径） */
+const makeMissingSessionResponse = (): Response =>
+  new Response(
+    JSON.stringify({
+      error: {
+        message: 'Request is missing x-opencode-session and cannot be routed efficiently.',
+        type: 'MissingSessionID',
+      },
+    }),
+    { status: 400, headers: { 'content-type': 'application/json' } },
+  );
+
+/** 读取请求头（兼容 Headers 实例与普通记录） */
+const readHeader = (init: RequestInit | undefined, name: string): string | undefined => {
+  const headers = init?.headers;
+  if (!headers) return undefined;
+  const lower = name.toLowerCase();
+  if (headers instanceof Headers) {
+    return headers.get(name) ?? undefined;
+  }
+  if (Array.isArray(headers)) {
+    const hit = headers.find((pair) => pair[0].toLowerCase() === lower);
+    return hit?.[1];
+  }
+  const record = headers as Record<string, string>;
+  const key = Object.keys(record).find((k) => k.toLowerCase() === lower);
+  return key ? record[key] : undefined;
+};
+
+describe('fetchWithTransportRetry 缺 x-opencode-session 自动补齐', () => {
+  it('判定函数仅识别 400 且声明缺会话头的响应体', () => {
+    const body = '{"error":{"message":"Request is missing x-opencode-session","type":"MissingSessionID"}}';
+    expect(isOpencodeSessionMissingResponse(400, body)).toBe(true);
+    expect(isOpencodeSessionMissingResponse(400, '{"type":"MissingSessionID"}')).toBe(true);
+    expect(isOpencodeSessionMissingResponse(401, body)).toBe(false);
+    expect(isOpencodeSessionMissingResponse(400, '{"error":{"message":"bad request"}}')).toBe(false);
+    expect(isOpencodeSessionMissingResponse(400, '')).toBe(false);
+  });
+
+  it('400 MissingSessionID → 自动注入 x-opencode-session 并原样重放成功', async () => {
+    const url = 'https://example.test/v1/chat-missing-session-a';
+    const impl = jest
+      .fn()
+      .mockResolvedValueOnce(makeMissingSessionResponse())
+      .mockResolvedValueOnce(makeResponse(200));
+    const res = await fetchWithTransportRetry(
+      'Test',
+      url,
+      { method: 'POST', body: '{"a":1}', headers: { Authorization: 'Bearer k' } },
+      impl as unknown as FetchFunction,
+    );
+    expect(res.status).toBe(200);
+    expect(impl).toHaveBeenCalledTimes(2);
+    expect(readHeader(impl.mock.calls[0]?.[1] as RequestInit, 'x-opencode-session')).toBeUndefined();
+    const injected = readHeader(impl.mock.calls[1]?.[1] as RequestInit, 'x-opencode-session');
+    expect(injected).toMatch(/^ses_/);
+    expect(readHeader(impl.mock.calls[1]?.[1] as RequestInit, 'Authorization')).toBe('Bearer k');
+    // info 同一线程/会话种子两次得到同一会话 id（上游路由稳定）
+    const retryWithSeed = jest
+      .fn()
+      .mockResolvedValueOnce(makeMissingSessionResponse())
+      .mockResolvedValueOnce(makeResponse(200));
+    await fetchWithTransportRetry(
+      'Test',
+      'https://example.test/v1/chat-missing-session-b',
+      { method: 'POST', body: '{"a":1}' },
+      retryWithSeed as unknown as FetchFunction,
+      undefined,
+      { opencodeSessionSeed: 'thread-stable-1' },
+    );
+    const retryWithSeed2 = jest
+      .fn()
+      .mockResolvedValueOnce(makeMissingSessionResponse())
+      .mockResolvedValueOnce(makeResponse(200));
+    await fetchWithTransportRetry(
+      'Test',
+      'https://example.test/v1/chat-missing-session-c',
+      { method: 'POST', body: '{"a":1}' },
+      retryWithSeed2 as unknown as FetchFunction,
+      undefined,
+      { opencodeSessionSeed: 'thread-stable-1' },
+    );
+    expect(readHeader(retryWithSeed.mock.calls[1]?.[1] as RequestInit, 'x-opencode-session')).toBe(
+      readHeader(retryWithSeed2.mock.calls[1]?.[1] as RequestInit, 'x-opencode-session'),
+    );
+  });
+
+  it('端点确认要求会话头后，后续请求发送前预注入（不再先吃 400）', async () => {
+    const url = 'https://example.test/v1/chat-missing-session-remember';
+    const impl = jest
+      .fn()
+      .mockResolvedValueOnce(makeMissingSessionResponse())
+      .mockResolvedValueOnce(makeResponse(200))
+      .mockResolvedValueOnce(makeResponse(200));
+    const init = { method: 'POST', body: '{"a":1}', headers: { 'Content-Type': 'application/json' } };
+    await fetchWithTransportRetry('Test', url, init, impl as unknown as FetchFunction);
+    const nextInit = { method: 'POST', body: '{"a":1}', headers: { 'Content-Type': 'application/json' } };
+    const res = await fetchWithTransportRetry('Test', url, nextInit, impl as unknown as FetchFunction);
+    expect(res.status).toBe(200);
+    expect(impl).toHaveBeenCalledTimes(3);
+    expect(readHeader(impl.mock.calls[1]?.[1] as RequestInit, 'x-opencode-session')).toMatch(/^ses_/);
+    expect(readHeader(impl.mock.calls[2]?.[1] as RequestInit, 'x-opencode-session')).toMatch(/^ses_/);
+  });
+
+  it('非缺会话头的 400 保持不重试', async () => {
+    const url = 'https://example.test/v1/chat-bad-request';
+    const impl = jest.fn().mockResolvedValueOnce(makeResponse(400));
+    const res = await fetchWithTransportRetry(
+      'Test',
+      url,
+      { method: 'POST', body: '{"a":1}' },
+      impl as unknown as FetchFunction,
+    );
+    expect(res.status).toBe(400);
+    expect(impl).toHaveBeenCalledTimes(1);
   });
 });

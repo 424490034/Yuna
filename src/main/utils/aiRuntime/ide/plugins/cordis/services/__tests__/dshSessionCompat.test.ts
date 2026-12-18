@@ -1,15 +1,20 @@
 /**
  * @jest-environment node
  */
-// info DSH 会话兼容层测试：todo/write 投影 / 未知事件回退 / 无会话不注入 / 作用域隔离。
+// info DSH 会话兼容层测试：事件只入日志/广播不注入模型上下文、作用域隔离与门面契约。
 import {
+  appendDshSessionLogEvent,
+  configureDshNativeRegistryPluginLoader,
   configureDshSessionCwdResolver,
   configureDshSessionEventBroadcaster,
   configureDshSessionScopeResolver,
   createDshSessionCompat,
   createDshToolRunContext,
   getDshAgentFacade,
+  mountDshAgentGuiPreset,
+  mountDshNativeToolRegistry,
   normalizeDshSessionOrigin,
+  readDshAgentComposedPreset,
   resetDshAgentFacades,
   runWithDshSessionScope,
 } from '../dshSessionCompat';
@@ -21,11 +26,12 @@ import {
 
 afterEach(() => {
   configureDshSessionScopeResolver(() => null);
+  configureDshNativeRegistryPluginLoader(null);
   clearHookAdditionalContext();
 });
 
 describe('dshSessionCompat', () => {
-  it('todo/write 事件投影为任务清单并进入会话上下文队列', () => {
+  it('会话事件只写入日志，不注入模型附加上下文', () => {
     configureDshSessionScopeResolver(() => 'thread-1');
     const session = createDshSessionCompat();
     session.append('todo/write', {
@@ -35,57 +41,52 @@ describe('dshSessionCompat', () => {
         { content: '补文档', status: 'pending' },
       ],
     });
-    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-1' }));
-    expect(contexts).toHaveLength(1);
-    expect(contexts[0]).toContain('【任务清单】');
-    expect(contexts[0]).toContain('- [x] 写实现');
-    expect(contexts[0]).toContain('- [~] 跑验证');
-    expect(contexts[0]).toContain('- [ ] 补文档');
+    session.append('custom/event', { foo: 'bar' });
+    const logged = getDshAgentFacade('thread-1', null).session.snapshotEvents();
+    expect(logged.map((event) => event.type)).toEqual(['todo/write', 'custom/event']);
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-1' }))).toEqual([]);
   });
 
-  it('未知事件按通用 JSON 投影（不静默丢弃）', () => {
-    configureDshSessionScopeResolver(() => 'thread-2');
-    createDshSessionCompat().append('custom/event', { foo: 'bar' });
-    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-2' }));
-    expect(contexts[0]).toContain('【插件事件 custom/event】');
-    expect(contexts[0]).toContain('"foo": "bar"');
+  it('宿主追加会话日志事件不进入模型上下文', () => {
+    const facade = getDshAgentFacade('thread-host', null);
+    appendDshSessionLogEvent(facade, 'tool/ptc-dispatch', {
+      name: 'cua_run_code',
+      content: '大段工具输出',
+    });
+    expect(facade.session.eventAt(0)?.type).toBe('tool/ptc-dispatch');
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-host' }))).toEqual([]);
   });
 
-  it('无活动会话时不注入任何上下文', () => {
+  it('无活动会话时不写入任何门面日志', () => {
     configureDshSessionScopeResolver(() => null);
     createDshSessionCompat().append('todo/write', { todos: [{ content: 'x', status: 'pending' }] });
+    expect(getDshAgentFacade('any', null).session.seq).toBe(0);
     expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'any' }))).toEqual([]);
   });
 
-  it('不同会话作用域互不串扰', () => {
+  it('不同会话作用域各自写入对应会话日志且互不串扰', () => {
     configureDshSessionScopeResolver(() => 'thread-a');
     createDshSessionCompat().append('todo/write', { todos: [{ content: 'A', status: 'pending' }] });
     configureDshSessionScopeResolver(() => 'thread-b');
     createDshSessionCompat().append('todo/write', { todos: [{ content: 'B', status: 'pending' }] });
 
-    const a = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-a' }));
-    const b = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-b' }));
-    expect(a[0]).toContain('A');
-    expect(a[0]).not.toContain('B');
-    expect(b[0]).toContain('B');
-    expect(b[0]).not.toContain('A');
+    const a = getDshAgentFacade('thread-a', null).session.eventAt(0);
+    const b = getDshAgentFacade('thread-b', null).session.eventAt(0);
+    expect(JSON.stringify(a?.data)).toContain('A');
+    expect(JSON.stringify(a?.data)).not.toContain('B');
+    expect(JSON.stringify(b?.data)).toContain('B');
+    expect(JSON.stringify(b?.data)).not.toContain('A');
   });
 
-  it('空 todos 不产生上下文条目', () => {
-    configureDshSessionScopeResolver(() => 'thread-3');
-    createDshSessionCompat().append('todo/write', { todos: [] });
-    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-3' }))).toEqual([]);
-  });
-
-  it('工具执行上下文补齐 agent.session 兼容面', () => {
+  it('工具执行上下文补齐 agent.session 兼容面且事件不注入模型上下文', () => {
     configureDshSessionScopeResolver(() => 'thread-4');
     const ctx = createDshToolRunContext({}) as {
       agent?: { session?: { append?: (type: string, data?: unknown) => void } };
     };
     expect(typeof ctx.agent?.session?.append).toBe('function');
     ctx.agent?.session?.append?.('todo/write', { todos: [{ content: 'T', status: 'completed' }] });
-    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-4' }));
-    expect(contexts[0]).toContain('- [x] T');
+    expect(getDshAgentFacade('thread-4', null).session.eventAt(0)?.type).toBe('todo/write');
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-4' }))).toEqual([]);
   });
 
   it('工具执行上下文透传取消信号', () => {
@@ -139,12 +140,14 @@ describe('dshSessionCompat', () => {
       });
     await Promise.all([runTool('thread-p1', '并行一'), runTool('thread-p2', '并行二')]);
 
-    const p1 = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p1' }));
-    const p2 = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p2' }));
-    expect(p1.join('\n')).toContain('并行一');
-    expect(p1.join('\n')).not.toContain('并行二');
-    expect(p2.join('\n')).toContain('并行二');
-    expect(p2.join('\n')).not.toContain('并行一');
+    const p1 = getDshAgentFacade('thread-p1', null).session.eventAt(0);
+    const p2 = getDshAgentFacade('thread-p2', null).session.eventAt(0);
+    expect(JSON.stringify(p1?.data)).toContain('并行一');
+    expect(JSON.stringify(p1?.data)).not.toContain('并行二');
+    expect(JSON.stringify(p2?.data)).toContain('并行二');
+    expect(JSON.stringify(p2?.data)).not.toContain('并行一');
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p1' }))).toEqual([]);
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p2' }))).toEqual([]);
   });
 
   it('header.origin 仅接受官方枚举值，普通会话不写入来源', () => {
@@ -202,7 +205,7 @@ describe('dshSessionCompat 门面会话官方 Session 契约', () => {
     expect(session.isOwnSeq(2)).toBe(false);
   });
 
-  it('插件 session.append 同步广播 session/event 且上下文投影保持生效', () => {
+  it('插件 session.append 同步广播 session/event 且不注入模型上下文', () => {
     const broadcasts: Array<{ sessionId: string; type: string; seq: number }> = [];
     configureDshSessionEventBroadcaster((session, event) => {
       broadcasts.push({ sessionId: session.id, type: event.type, seq: event.seq });
@@ -210,8 +213,7 @@ describe('dshSessionCompat 门面会话官方 Session 契约', () => {
     const facade = getDshAgentFacade('thread-bc');
     facade.session.append('custom/event', { x: 1 });
     expect(broadcasts).toEqual([{ sessionId: 'thread-bc', type: 'custom/event', seq: 0 }]);
-    const contexts = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-bc' }));
-    expect(contexts[0]).toContain('【插件事件 custom/event】');
+    expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-bc' }))).toEqual([]);
   });
 
   it('surface/requestHeader/toolHistory/deriveMessages 提供完整读取面', () => {
@@ -230,5 +232,57 @@ describe('dshSessionCompat 门面会话官方 Session 契约', () => {
       model: 'm',
       contextWindow: 128000,
     });
+  });
+
+  it('GUI 预设挂载：无注册表时返回 undefined 且不抛错', async () => {
+    const facade = getDshAgentFacade('thread-gui-preset');
+    // info 测试环境无根上下文（agentPresets 未绑定）：挂载与读取均安全降级
+    await expect(mountDshAgentGuiPreset(facade)).resolves.toBeUndefined();
+    expect(readDshAgentComposedPreset(facade)).toBeUndefined();
+  });
+
+  it('原生根注册表挂载：ctx 缺 plugin 方法时安全降级返回 false', async () => {
+    // info 无 plugin 方法的空 ctx：挂载不可用但不得抛错
+    await expect(mountDshNativeToolRegistry('agent-1', {})).resolves.toBe(false);
+    // info ctx 缺省（未升级 scope）：同样安全降级
+    await expect(mountDshNativeToolRegistry('agent-2', undefined)).resolves.toBe(false);
+  });
+
+  it('原生根注册表挂载：经 ctx.plugin 透传官方插件形状且幂等', async () => {
+    // info jest 拦截 require 加载不了 ESM 官方包：经加载缝注入官方形状夹具
+    //      （与生产加载的官方导出面同形：name/inject/apply）
+    const officialApply = () => undefined;
+    configureDshNativeRegistryPluginLoader(() => ({
+      name: 'native-tool-registry',
+      inject: ['tools'],
+      apply: officialApply,
+    }));
+    // info 记录 plugin 调用参数，验证透传官方 {name, inject, apply} 形状
+    const pluginCalls: Array<Record<string, unknown>> = [];
+    const ctx = {
+      plugin: (plugin: unknown) => {
+        pluginCalls.push(plugin as Record<string, unknown>);
+        return Promise.resolve();
+      },
+    };
+    await expect(mountDshNativeToolRegistry('agent-native', ctx)).resolves.toBe(true);
+    expect(pluginCalls).toHaveLength(1);
+    const passed = pluginCalls[0] as { name?: unknown; inject?: unknown; apply?: unknown };
+    // info 官方 native-tool-registry 插件契约：名称、tools 注入与 apply 安装面
+    expect(passed.name).toBe('native-tool-registry');
+    expect(Array.isArray(passed.inject)).toBe(true);
+    expect(passed.inject as string[]).toContain('tools');
+    expect(passed.apply).toBe(officialApply);
+    // info 同一 scope ctx 重复挂载幂等：不再触发 ctx.plugin
+    await expect(mountDshNativeToolRegistry('agent-native', ctx)).resolves.toBe(true);
+    expect(pluginCalls).toHaveLength(1);
+  });
+
+  it('原生根注册表挂载：ctx.plugin 拒绝时返回 false 且不抛错', async () => {
+    // info scope 已有根注册表时官方 setRoot 抛错：按失败降级
+    const ctx = {
+      plugin: () => Promise.reject(new Error('scope already has a live root')),
+    };
+    await expect(mountDshNativeToolRegistry('agent-dup', ctx)).resolves.toBe(false);
   });
 });

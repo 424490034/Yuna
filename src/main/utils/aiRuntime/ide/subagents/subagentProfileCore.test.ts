@@ -170,6 +170,36 @@ describe('normalizeSubagent', () => {
     expect(def?.enabled).toBe(true);
     expect(def?.instructions).toBe('');
   });
+
+  it('inheritMainCapabilities 仅显式 true 写入，旧定义保持原形状', () => {
+    const legacy = normalizeSubagent({ id: 'legacy', name: 'legacy' }, 'user');
+    expect(legacy).not.toHaveProperty('inheritMainCapabilities');
+    const offBool = normalizeSubagent(
+      { id: 'off-b', name: 'off-b', inheritMainCapabilities: false },
+      'user',
+    );
+    expect(offBool).not.toHaveProperty('inheritMainCapabilities');
+    const offStr = normalizeSubagent(
+      { id: 'off-s', name: 'off-s', inheritMainCapabilities: 'false' },
+      'disk',
+    );
+    expect(offStr).not.toHaveProperty('inheritMainCapabilities');
+    const onBool = normalizeSubagent(
+      { id: 'on-b', name: 'on-b', inheritMainCapabilities: true },
+      'user',
+    );
+    expect(onBool?.inheritMainCapabilities).toBe(true);
+    const onStr = normalizeSubagent(
+      { id: 'on-s', name: 'on-s', inheritMainCapabilities: ' true ' },
+      'disk',
+    );
+    expect(onStr?.inheritMainCapabilities).toBe(true);
+    const invalid = normalizeSubagent(
+      { id: 'bad', name: 'bad', inheritMainCapabilities: 1 },
+      'user',
+    );
+    expect(invalid).not.toHaveProperty('inheritMainCapabilities');
+  });
 });
 
 describe('mergeDefinitionSources', () => {

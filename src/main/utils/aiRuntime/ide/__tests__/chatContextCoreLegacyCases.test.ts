@@ -10,7 +10,6 @@ import {
   applyTurnToolResultBudget,
   computeCompactTokenLimit,
   computeHistoryToolResultBudgetTokens,
-  deferredMcpTools,
   estimateHistoryTokens,
   estimateHistoryTokensAnchored,
   expandRuleImports,
@@ -101,7 +100,7 @@ describe('chatContextCore applyTurnToolResultBudget', () => {
   it('结构化消息：最新结果超单条硬上限时尾部截断（防单结果撑爆请求体）', () => {
     // info 40 万字符的单一结果（预算 40000 内不会被整体替换路径命中，但超单条上限）
     const raw = structuredContent(400_000);
-    const out = applyTurnToolResultBudget(raw, 40_000);
+    const out = applyTurnToolResultBudget(raw, 40_000, { deterministicPrune: false });
     const p = parseAgentAssistantPayload(out)!;
     const result = (p.parts[1] as { result: string }).result;
     // info 截断后总长恒 ≤ 单条硬上限（80k 字符；幂等：重复压缩不再变化）
@@ -112,7 +111,7 @@ describe('chatContextCore applyTurnToolResultBudget', () => {
   it('旧 XML 消息：最新结果超单条硬上限同样尾部截断', () => {
     const huge = 'x'.repeat(400_000);
     const content = `<tool_result tool="big" success="true">${huge}</tool_result>\n`;
-    const out = applyTurnToolResultBudget(content, 40_000);
+    const out = applyTurnToolResultBudget(content, 40_000, { deterministicPrune: false });
     // info 正文按单条硬上限截断（允许容器标签开销），不再保留 40 万字符原文
     expect(out.length).toBeLessThan(huge.length);
     expect(out.length).toBeLessThanOrEqual(LAST_TOOL_RESULT_MAX_CHARS + 200);
@@ -275,86 +274,6 @@ describe('chatContextCore 三级压缩', () => {
     expect(result.level).toBe('budget');
     expect(result.items).toHaveLength(6);
     expect(result.summarizedUpTo).toBeUndefined();
-  });
-});
-
-/** 构建假工具定义（形状仅要求可判等，纯函数不解析内容） */
-function fakeTool(desc: string): Record<string, unknown> {
-  return { description: desc };
-}
-
-/** 构建 MCP 工具集：n 个 mcp__ 前缀工具 + 固定内置工具 */
-function mcpToolSet(count: number): Record<string, unknown> {
-  const set: Record<string, unknown> = {
-    web__search: fakeTool('内置搜索'),
-    read_file: fakeTool('内置读取'),
-  };
-  for (let i = 0; i < count; i += 1) {
-    set[`mcp__srv-${i}__tool`] = fakeTool(`MCP 工具 ${i}`);
-  }
-  return set;
-}
-
-/** deferredMcpTools：MCP 工具延迟装配纯函数 */
-describe('chatContextCore deferredMcpTools', () => {
-  it('用例1：无 MCP 工具原样返回且不注入 tool_search', () => {
-    const set = mcpToolSet(0);
-    const out = deferredMcpTools(set, { threshold: 10 });
-    expect(out.deferred).toBe(false);
-    // info 原样返回（同引用）
-    expect(out.tools).toBe(set);
-  });
-
-  it('用例2：MCP 工具数等于阈值原样返回', () => {
-    const set = mcpToolSet(10);
-    const out = deferredMcpTools(set, { threshold: 10 });
-    expect(out.deferred).toBe(false);
-    expect(out.tools).toBe(set);
-  });
-
-  it('用例3：超阈值剥离 MCP 工具并注入 tool_search', () => {
-    const set = mcpToolSet(12);
-    const out = deferredMcpTools(set, { threshold: 10 });
-    expect(out.deferred).toBe(true);
-    // info 全部 mcp__ 工具被剥离
-    const remainMcp = Object.keys(out.tools).filter((k) => k.startsWith('mcp__'));
-    expect(remainMcp).toHaveLength(0);
-    // info 注入 tool_search 发现工具
-    expect(Object.keys(out.tools)).toContain('tool_search');
-    // info 内置工具保留
-    expect(Object.keys(out.tools)).toContain('web__search');
-    expect(Object.keys(out.tools)).toContain('read_file');
-  });
-
-  it('用例4：超阈值时 discovered 名单内的 MCP 工具保留', () => {
-    const set = mcpToolSet(11);
-    const keep = 'mcp__srv-0__tool';
-    const out = deferredMcpTools(set, { threshold: 10, discovered: [keep] });
-    expect(out.deferred).toBe(true);
-    // info 仅 discovered 名单内的 MCP 工具保留，其余剥离
-    const remainMcp = Object.keys(out.tools).filter((k) => k.startsWith('mcp__'));
-    expect(remainMcp).toEqual([keep]);
-    expect(Object.keys(out.tools)).toContain('tool_search');
-  });
-
-  it('用例5：内置工具（非 mcp__ 前缀）永不被剥离', () => {
-    const set: Record<string, unknown> = {
-      web__search: fakeTool('搜索'),
-      web__fetch: fakeTool('抓取'),
-      memory_read: fakeTool('记忆'),
-      read_file: fakeTool('读取'),
-      write_file: fakeTool('写入'),
-      mcp__x__a: fakeTool('a'),
-      mcp__x__b: fakeTool('b'),
-    };
-    const out = deferredMcpTools(set, { threshold: 1 });
-    expect(out.deferred).toBe(true);
-    // info 所有非 mcp__ 前缀工具全部保留
-    for (const builtin of ['web__search', 'web__fetch', 'memory_read', 'read_file', 'write_file']) {
-      expect(out.tools[builtin]).toBeDefined();
-    }
-    expect(out.tools['mcp__x__a']).toBeUndefined();
-    expect(out.tools['mcp__x__b']).toBeUndefined();
   });
 });
 
@@ -524,6 +443,7 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
       tokenLimit: 20_000,
       recentKeep: 8,
       toolResultBudgetTokens: 10_000,
+      deterministicPrune: false,
     });
     // info 全局预算裁剪后已回到 tokenLimit 内：level=budget 收尾，不再降级丢条
     expect(result.level).toBe('budget');
@@ -552,6 +472,7 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
       tokenLimit: Number.MAX_SAFE_INTEGER,
       recentKeep: 8,
       toolResultBudgetTokens: 20_000,
+      deterministicPrune: false,
     });
     expect(result.level).toBe('none');
     expect(result.items).toBe(history);
@@ -559,7 +480,7 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
 
   it('裁剪结果确定性：同输入两次运行输出逐字节一致（前缀缓存稳定性前提）', () => {
     const history = buildHistory(4, 30_000);
-    const options = { tokenLimit: 20_000, recentKeep: 8, toolResultBudgetTokens: 10_000 };
+    const options = { tokenLimit: 20_000, recentKeep: 8, toolResultBudgetTokens: 10_000, deterministicPrune: false };
     const a = compactHistoryForSend(history, options);
     const b = compactHistoryForSend(history, options);
     // info 先确认确实发生裁剪，避免退化为「两边都原样」的空断言
@@ -571,7 +492,7 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
     // info 第一轮：3×28k 字符（约 21k token）超 15k 预算 → 裁掉最旧 1 条，剩 2 条原文合计约 14k
     // info 初始估算约 28.2k 超 tokenLimit 25k，裁剪最旧一条后达标返回 budget
     const history = buildHistory(3, 28_000);
-    const options = { tokenLimit: 25_000, recentKeep: 8, toolResultBudgetTokens: 15_000 };
+    const options = { tokenLimit: 25_000, recentKeep: 8, toolResultBudgetTokens: 15_000, deterministicPrune: false };
     const round1 = compactHistoryForSend(history, options);
     expect(round1.level).toBe('budget');
     // info 第二轮输入为第一轮输出（含占位）：占位条目跳过计量，2 条原文合计 = 预算内 → 不再裁剪
@@ -596,6 +517,7 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
       tokenLimit: 20_000,
       recentKeep: 8,
       toolResultBudgetTokens: 12_000,
+      deterministicPrune: false,
     });
     expect(result.level).toBe('budget');
     // info 最旧一条 XML 结果被替换为 budget-trimmed 占位，第二条保留
@@ -619,6 +541,7 @@ describe('chatContextCore 跨轮工具结果总预算', () => {
       tokenLimit: 20_000,
       recentKeep: 8,
       toolResultBudgetTokens: 24_999,
+      deterministicPrune: false,
     });
     expect(trimmed.level).toBe('budget');
     expect(trimmed.items[1].content).toContain('budget-trimmed');

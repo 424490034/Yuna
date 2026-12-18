@@ -44,7 +44,7 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'agentLoop', level: 'L2', providedBy: 'core/agent-loop', summary: 'agent 轮次循环（宿主自有轮次体系）' },
   // info 官方包已随宿主无条件挂载（dsh-host-webserver / dsh-agent-default-model），升级 L1
   { key: 'agentDefaultModel', level: 'L1', providedBy: '@deepseek-ai/dsh-agent-default-model', summary: '代理默认模型服务（会话默认模型选择）' },
-  { key: 'agentPresets', level: 'L3', providedBy: 'preset/agent-preset-registry', summary: 'agent 预设（宿主 agent 体系自有）' },
+  { key: 'agentPresets', level: 'L1', providedBy: '@deepseek-ai/dsh-agent-preset-registry（bundle 行 agent-preset-registry，缺省预设 gui）', summary: 'agent 预设注册表（GUI 会话经官方 mount 绑定预设）' },
   { key: 'agentTeams', level: 'L3', providedBy: 'team/agent-team', summary: 'agent 团队编排' },
   { key: 'subagentModelSelection', level: 'L2', providedBy: 'subagent/tool-subagent', summary: '子代理模型选择策略' },
   { key: 'planMode', level: 'L3', providedBy: 'plan/plan-mode', summary: '计划模式（官方构造需强制 section 配置）' },

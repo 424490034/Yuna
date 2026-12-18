@@ -43,12 +43,22 @@ export interface CordisWorkingDirectoryAccessRequest {
   signal: AbortSignal;
 }
 
+/** 远程执行宿主句柄（本地执行宿主返回 undefined） */
+export interface CordisWorkingDirectoryHost {
+  /** 执行宿主标识 */
+  readonly id: string;
+  /** 该宿主上的绝对工作目录 */
+  readonly cwd: string;
+}
+
 /** 目录服务对象形状 */
 export interface CordisWorkingDirectoryService {
   /** 部署缺省目录（无记录会话的回落） */
   readonly defaultDirectory: string;
   /** 读取已提交目录 */
   get(session: unknown): string;
+  /** 读取会话选中的远程执行宿主句柄；本地宿主返回 undefined */
+  host(session: unknown): CordisWorkingDirectoryHost | undefined;
   /** 校验并（必要时恢复）目录 */
   ensure(agent: { session?: unknown } | unknown, signal?: AbortSignal): Promise<string>;
   /** 移动到指定目录 */
@@ -192,6 +202,12 @@ export function createCordisWorkingDirectoryService(
 
     get(session: unknown): string {
       return readCommitted(session && typeof session === 'object' ? (session as object) : undefined);
+    },
+
+    host(session: unknown): CordisWorkingDirectoryHost | undefined {
+      // info IDE 宿主只支持本地执行宿主，与官方服务在本地工作区时返回 undefined 的契约一致
+      void session;
+      return undefined;
     },
 
     async ensure(agent: unknown, signal?: AbortSignal): Promise<string> {

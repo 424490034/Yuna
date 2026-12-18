@@ -4,6 +4,10 @@ import type {
 } from '@ai-sdk/provider';
 import type { ModelCapabilities } from './types';
 import { toOpenAiTools, toImageUrl, isReasoningModelFixedTemperature } from './nativeRequestBody';
+import {
+  projectToolResultOutput,
+  type ToolResultImageAttachment,
+} from './toolResultContentCore';
 // info 端点思考密文能力（include 枚举门控，未知端点不带）
 import { resolveModelCapabilities } from './modelCapabilities';
 // info strict 工具 schema 预检隔离（坏工具单工具剔除，防整轮 400）
@@ -21,47 +25,6 @@ import { applyGatewayRoutingParams, isOpenRouterBaseUrl, supportsStoreParam } fr
 import { shouldStripNativeTools, stripNativeToolsFromBody } from './toolCapabilityStrip';
 // info 服务等级降级判定（族钳制 + 端点声明门控 + 成本计数）
 import { resolveServiceTierForRequest } from './serviceTierCore';
-
-// info 将工具返回输出转为 Responses API 可接收的字符串
-function stringifyToolOutput(output: unknown): string {
-  if (!output || typeof output !== 'object') {
-    return String(output ?? '');
-  }
-
-  const record = output as {
-    type?: string;
-    value?: unknown;
-    text?: string;
-  };
-
-  if (record.type === 'text' || record.type === 'error-text') {
-    return String(record.value ?? '');
-  }
-
-  if (record.type === 'json' || record.type === 'error-json') {
-    return JSON.stringify(record.value ?? null);
-  }
-
-  if (record.type === 'content' && Array.isArray(record.value)) {
-    return record.value
-      .map((item) => {
-        if (!item || typeof item !== 'object') {
-          return String(item ?? '');
-        }
-        const contentItem = item as { type?: string; text?: string };
-        return contentItem.type === 'text'
-          ? (contentItem.text ?? '')
-          : JSON.stringify(item);
-      })
-      .join('\n');
-  }
-
-  if (typeof record.text === 'string') {
-    return record.text;
-  }
-
-  return JSON.stringify(output);
-}
 
 // info 将未知工具输入转为 JSON 字符串
 function stringifyToolInput(input: unknown): string {
@@ -181,8 +144,29 @@ export function toResponsesInput(
   const requiresReasoningItem = options?.requiresReasoningItem;
   const capabilities = options?.capabilities;
   const dropEncryptedReasoning = options?.dropEncryptedReasoning === true;
+  // info 视觉能力：工具结果 content 内的图片按该位决定提升到多模态通道或保留占位文本
+  const supportsVision = capabilities?.supportsVision === true;
+  // info 工具结果图片提升挂起队列：同一组连续 tool 消息结束后统一补一条用户图片消息
+  const hoistedToolImages: ToolResultImageAttachment[] = [];
+  /** 把挂起的工具结果图片落成紧随工具结果组的用户多模态消息 */
+  const flushHoistedToolImages = (): void => {
+    if (hoistedToolImages.length === 0) {
+      return;
+    }
+    input.push({
+      role: 'user',
+      content: hoistedToolImages.splice(0).map((image) => ({
+        type: 'input_image',
+        image_url: image.url,
+      })),
+    });
+  };
 
   for (const message of prompt) {
+    // info 非 tool 消息到达前先落定挂起的工具图片，保证工具结果组连续且配对合法
+    if (message.role !== 'tool') {
+      flushHoistedToolImages();
+    }
     if (message.role === 'system') {
       if (message.content.trim()) {
         instructions.push(message.content);
@@ -194,7 +178,6 @@ export function toResponsesInput(
       // info 多模态支持：文本 → input_text，图片 file part → input_image
       // info 视觉守卫：capabilities 未声明视觉的端点剥离 input_image 并注入占位文本
       // info （模型可感知图片被省略，比静默丢弃或上游 400 更优）
-      const supportsVision = capabilities?.supportsVision === true;
       const content: Array<Record<string, unknown>> = [];
       const text = readTextParts(message.content, 'text');
       if (text) {
@@ -290,15 +273,23 @@ export function toResponsesInput(
         if (part.type !== 'tool-result') {
           continue;
         }
-
+        const projection = projectToolResultOutput(part.output, {
+          supportsVision,
+          hoistImages: true,
+        });
+        if (projection.images.length > 0) {
+          hoistedToolImages.push(...projection.images);
+        }
         input.push({
           type: 'function_call_output',
           call_id: part.toolCallId,
-          output: stringifyToolOutput(part.output),
+          output: projection.text,
         });
       }
     }
   }
+  // info 末尾工具结果组的图片同样需要在请求收尾前补一条用户图片消息
+  flushHoistedToolImages();
 
   return {
     instructions: instructions.length > 0 ? instructions.join('\n\n') : undefined,

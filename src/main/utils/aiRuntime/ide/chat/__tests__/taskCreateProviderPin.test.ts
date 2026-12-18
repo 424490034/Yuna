@@ -128,8 +128,6 @@ async function buildTaskSet(
     undefined,
     undefined,
     undefined,
-    undefined,
-    undefined,
     parentProviderPin,
   )) as Record<string, unknown>;
 }

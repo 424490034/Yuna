@@ -10,6 +10,7 @@ import {
   IMAGE_OMISSION_TEXT,
   REQUEST_ENVELOPE_BYTES,
   clampMessagesToImageBodyBudget,
+  clampMessagesToImageCountWindow,
   clampMessagesToImagePayloadLimits,
   reachesBudgetedHost,
   resolveInlineImageByteBudget,
@@ -22,6 +23,11 @@ import {
 /** 构造 data URL 形态图片块（base64 载荷 size 字节） */
 function imagePart(size: number): Record<string, unknown> {
   return { type: 'image', image: `data:image/png;base64,${'A'.repeat(size)}` };
+}
+
+/** 构造指定原始字节数的 data URL 图片块（标准 base64 含 padding） */
+function rawImagePart(rawBytes: number): Record<string, unknown> {
+  return { type: 'image', image: `data:image/png;base64,${Buffer.alloc(rawBytes, 0x41).toString('base64')}` };
 }
 
 /** 构造纯文本块 */
@@ -142,6 +148,68 @@ describe('resolveInlineImageByteBudget（AI1 预算解析）', () => {
     );
     expect(resolveInlineImageByteBudget({ vendorId: 'deepseek' })).toBe(41_943_040);
   });
+
+  it('通用 custom openai-completions 网关（无 OAuth）返回保守 768KiB 内联与 20MiB 请求体上限', () => {
+    expect(
+      resolveProviderImageBudget({
+        vendorId: 'custom',
+        apiProtocol: 'openai-completions',
+        baseUrl: 'https://gateway.example.com/v1',
+      }),
+    ).toEqual({ inlineImageByteBudget: 786_432, requestBodyByteLimit: 20 * 1024 * 1024 });
+  });
+
+  it('通用 custom 行不覆盖 claude/codex 专属行与其他协议', () => {
+    expect(
+      resolveInlineImageByteBudget({
+        vendorId: 'custom',
+        apiProtocol: 'openai-completions',
+        oauthProvider: 'claude',
+        baseUrl: 'https://api.anthropic.com/v1',
+      }),
+    ).toBe(24_000_000);
+    expect(
+      resolveInlineImageByteBudget({
+        vendorId: 'custom',
+        apiProtocol: 'openai-completions',
+        oauthProvider: 'codex',
+        baseUrl: 'https://chatgpt.com/backend-api',
+      }),
+    ).toBe(24_000_000);
+    expect(
+      resolveInlineImageByteBudget({
+        vendorId: 'custom',
+        apiProtocol: 'anthropic-messages',
+        baseUrl: 'https://gateway.example.com/v1',
+      }),
+    ).toBe(GLOBAL_INLINE_IMAGE_BYTE_BUDGET);
+    expect(
+      resolveInlineImageByteBudget({
+        vendorId: 'custom',
+        baseUrl: 'https://gateway.example.com/v1',
+      }),
+    ).toBe(GLOBAL_INLINE_IMAGE_BYTE_BUDGET);
+  });
+
+  it('通用 custom openai-completions 网关：显式非 https 或非法 URL 回退全局保守值', () => {
+    expect(
+      resolveProviderImageBudget({
+        vendorId: 'custom',
+        apiProtocol: 'openai-completions',
+        baseUrl: 'http://gateway.example.com/v1',
+      }),
+    ).toEqual({
+      inlineImageByteBudget: GLOBAL_INLINE_IMAGE_BYTE_BUDGET,
+      requestBodyByteLimit: GLOBAL_REQUEST_BODY_BYTE_LIMIT,
+    });
+    expect(
+      resolveInlineImageByteBudget({
+        vendorId: 'custom',
+        apiProtocol: 'openai-completions',
+        baseUrl: 'not-a-url',
+      }),
+    ).toBe(GLOBAL_INLINE_IMAGE_BYTE_BUDGET);
+  });
 });
 
 describe('reachesBudgetedHost（AI2 预算宿主判定）', () => {
@@ -181,6 +249,19 @@ describe('reachesBudgetedHost（AI2 预算宿主判定）', () => {
   it('缺省 baseUrl 视为抵达自有宿主；非法 URL 判定为非预算宿主', () => {
     expect(reachesBudgetedHost({ vendorId: 'deepseek' })).toBe(true);
     expect(reachesBudgetedHost({ vendorId: 'deepseek', baseUrl: 'not-a-url' })).toBe(false);
+  });
+
+  it('通用 custom openai-completions 网关（any-https）：仅缺失 baseUrl 或合法 https 视为预算宿主', () => {
+    const base = { vendorId: 'custom', apiProtocol: 'openai-completions' };
+    expect(reachesBudgetedHost({ ...base, baseUrl: 'https://gateway.example.com/v1' })).toBe(true);
+    expect(reachesBudgetedHost({ ...base, baseUrl: 'https://gateway.example.com/v1' })).toBe(true);
+    expect(reachesBudgetedHost(base)).toBe(true);
+    expect(reachesBudgetedHost({ ...base, baseUrl: '   ' })).toBe(true);
+    expect(reachesBudgetedHost({ ...base, baseUrl: 'http://gateway.example.com/v1' })).toBe(false);
+    expect(reachesBudgetedHost({ ...base, baseUrl: 'not-a-url' })).toBe(false);
+    expect(reachesBudgetedHost({ ...base, oauthProvider: 'claude', baseUrl: 'https://api.anthropic.com/v1' })).toBe(
+      true,
+    );
   });
 });
 
@@ -307,7 +388,20 @@ describe('resolveRequestBodyByteLimit（请求体上限解析）', () => {
   });
 });
 
-describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () => {
+describe('clampMessagesToImagePayloadLimits（端点单图原始字节上限）', () => {
+  it('按解码后原始字节判定：恰好等于上限保留、超 1 字节剔除', () => {
+    // info 5,000,000 raw 字节对应 base64 6,666,668 字符（含 padding）
+    const atLimit: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [rawImagePart(5_000_000)] },
+    ];
+    expect(clampMessagesToImagePayloadLimits(atLimit, 5_000_000)).toBe(atLimit);
+    const overLimit: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [rawImagePart(5_000_001)] },
+    ];
+    const clamped = clampMessagesToImagePayloadLimits(overLimit, 5_000_000);
+    expect(clamped[0]?.content).toEqual([{ type: 'text', text: IMAGE_OMISSION_TEXT }]);
+  });
+
   it('未声明上限时逐位返回原数组（零开销直通）', () => {
     const messages: ImageBudgetMessageLike[] = [
       { role: 'user', content: [imagePart(10_000_000)] },
@@ -324,7 +418,7 @@ describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () =
 
   it('超限图片块替换为占位文本且保留同消息其余内容', () => {
     const messages: ImageBudgetMessageLike[] = [
-      { role: 'user', content: [textPart('前文'), imagePart(6_000_000)] },
+      { role: 'user', content: [textPart('前文'), rawImagePart(6_000_000)] },
       { role: 'assistant', content: [textPart('回复')] },
     ];
     const clamped = clampMessagesToImagePayloadLimits(messages, 5_000_000);
@@ -337,7 +431,7 @@ describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () =
 
   it('图片全被剔除的消息补占位文本（防空 content 被序列化层丢弃）', () => {
     const messages: ImageBudgetMessageLike[] = [
-      { role: 'user', content: [imagePart(6_000_000)] },
+      { role: 'user', content: [rawImagePart(6_000_000)] },
     ];
     const clamped = clampMessagesToImagePayloadLimits(messages, 5_000_000);
     expect(clamped[0]?.content).toEqual([{ type: 'text', text: IMAGE_OMISSION_TEXT }]);
@@ -345,7 +439,7 @@ describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () =
 
   it('工具结果内超限图片剔除后保留 tool-result 配对结构', () => {
     const messages: ImageBudgetMessageLike[] = [
-      { role: 'tool', content: [toolResultPart(6_000_000)] },
+      { role: 'tool', content: [toolResultPart(8_000_000)] },
     ];
     const clamped = clampMessagesToImagePayloadLimits(messages, 5_000_000);
     const first = clamped[0]?.content as ReadonlyArray<Record<string, unknown>>;
@@ -365,7 +459,7 @@ describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () =
               type: 'content',
               value: [
                 textPart('截图结果'),
-                { type: 'media', data: 'A'.repeat(6_000_000), mediaType: 'image/png' },
+                { type: 'media', data: 'A'.repeat(8_000_000), mediaType: 'image/png' },
               ],
             },
           },
@@ -376,5 +470,72 @@ describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () =
     const first = clamped[0]?.content as ReadonlyArray<Record<string, unknown>>;
     const toolResult = first[0] as { output?: { value?: Array<Record<string, unknown>> } };
     expect(toolResult.output?.value?.map((block) => block.type)).toEqual(['text']);
+  });
+});
+
+describe('clampMessagesToImageCountWindow（单步请求历史图片数量窗口）', () => {
+  it('超过窗口时仅保留最新 maxImages 张，旧图最旧优先替换为文本占位', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      {
+        role: 'tool',
+        content: [{ ...toolResultPart(16), toolCallId: 'call-old-1' }],
+      },
+      {
+        role: 'tool',
+        content: [{ ...toolResultPart(16), toolCallId: 'call-old-2' }],
+      },
+      {
+        role: 'tool',
+        content: [{ ...toolResultPart(16), toolCallId: 'call-newest' }],
+      },
+    ];
+    const clamped = clampMessagesToImageCountWindow(messages, 2);
+    expect(clamped).not.toBe(messages);
+    // info 最旧一条图片被剔除，工具配对与文本保留
+    const oldContent = clamped[0]?.content as ReadonlyArray<Record<string, unknown>>;
+    const oldResult = oldContent[0] as { output?: { value?: Array<Record<string, unknown>> } };
+    expect(oldResult.output?.value?.map((block) => block.type)).toEqual(['text']);
+    // info 较新两条图片保留
+    for (const index of [1, 2]) {
+      const content = clamped[index]?.content as ReadonlyArray<Record<string, unknown>>;
+      const result = content[0] as { output?: { value?: Array<Record<string, unknown>> } };
+      expect(result.output?.value?.some((block) => block.type === 'file-data')).toBe(true);
+    }
+  });
+
+  it('未超过窗口或无有效图片时返回原数组引用', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [imagePart(128), imagePart(256)] },
+      { role: 'assistant', content: [textPart('回答')] },
+    ];
+    expect(clampMessagesToImageCountWindow(messages, 2)).toBe(messages);
+    expect(clampMessagesToImageCountWindow(messages, 0)).toBe(messages);
+    expect(clampMessagesToImageCountWindow(messages, Number.NaN)).toBe(messages);
+  });
+
+  it('跨 user 图片与工具结果图片统一按最新顺序收敛，保留最新 user 与最新工具结果', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [textPart('最初截图'), imagePart(128)] },
+      { role: 'assistant', content: [textPart('收到')] },
+      { role: 'tool', content: [toolResultPart(128)] },
+      { role: 'tool', content: [{ ...toolResultPart(128), toolCallId: 'call-2' }] },
+    ];
+    const clamped = clampMessagesToImageCountWindow(messages, 2);
+    // info 最新 user 图片保留
+    const first = clamped[0]?.content as ReadonlyArray<Record<string, unknown>>;
+    expect(first.some((part) => part.type === 'image')).toBe(true);
+    // info 较早工具结果图片被剔除，最新工具结果图片保留
+    const olderTool = clamped[2]?.content as ReadonlyArray<Record<string, unknown>>;
+    expect(
+      (olderTool[0] as { output?: { value?: Array<{ type?: string }> } }).output?.value?.some(
+        (block) => block.type === 'file-data',
+      ),
+    ).toBe(false);
+    const newestTool = clamped[3]?.content as ReadonlyArray<Record<string, unknown>>;
+    expect(
+      (newestTool[0] as { output?: { value?: Array<{ type?: string }> } }).output?.value?.some(
+        (block) => block.type === 'file-data',
+      ),
+    ).toBe(true);
   });
 });

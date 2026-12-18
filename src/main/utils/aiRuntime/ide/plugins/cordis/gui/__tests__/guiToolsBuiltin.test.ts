@@ -1,0 +1,96 @@
+/**
+ * registerGuiToolsBuiltin 单测：内置插件注册进 loader.builtins。
+ *
+ * 覆盖：
+ *   - 注册后 loader.builtins['gui-tools'] 存在且插件 apply 可安装 13 个工具
+ *   - 依赖解析失败：注册不跳过，插件激活时抛错（fail-closed）
+ *   - 无 resolver 时注册跳过（告警）
+ *   - 幂等：重复注册不覆盖
+ */
+import { registerGuiToolsBuiltin, resetGuiToolsBuiltin } from '../guiToolsBuiltin';
+import type { GuiToolsHost } from '../guiPlugin';
+
+/** 构造 loader 替身（builtins 表） */
+function makeLoader(): { builtins: Record<string, unknown> } {
+  return { builtins: {} as Record<string, unknown> };
+}
+
+/** 构造宿主依赖替身（tools 服务 + computerUse 锚点由 ctx 提供） */
+function makeHost(): GuiToolsHost {
+  return {
+    toolsService: {
+      get: () => ({ name: 'cua' }),
+      execute: async () => ({ results: [], additionalContexts: [], concluded: false }),
+    },
+  };
+}
+
+/** 构造 preset scope ctx 替身（tools.register + computerUse 锚点） */
+function makeCtx(): { ctx: Record<string, unknown>; registered: string[] } {
+  const registered: string[] = [];
+  const ctx = {
+    computerUse: { providerName: 'dsh-cua' },
+    tools: {
+      register: (def: { name: string }) => {
+        registered.push(def.name);
+        return () => {
+          const index = registered.indexOf(def.name);
+          if (index >= 0) {
+            registered.splice(index, 1);
+          }
+        };
+      },
+    },
+  };
+  return { ctx, registered };
+}
+
+describe('registerGuiToolsBuiltin', () => {
+  afterEach(() => {
+    resetGuiToolsBuiltin();
+  });
+
+  it('注册后插件声明 inject tools 并以 apply 安装 13 个工具（官方 pending 语义 + apply 形状契约）', () => {
+    const loader = makeLoader();
+    const registeredOk = registerGuiToolsBuiltin(loader, { resolveHost: () => makeHost() });
+    expect(registeredOk).toBe(true);
+    const plugin = loader.builtins['gui-tools'] as {
+      inject?: string[];
+      apply: (ctx: unknown) => () => void;
+    };
+    expect(plugin).toBeDefined();
+    // info inject ['tools','computerUse']：官方 pending 语义——宿主服务未就绪时 entry
+    //      保持 pending，audit 在宿主 loader settle 后重审计；preset scope 隔离域禁止
+    //      未声明 inject 的服务属性读取
+    expect(plugin.inject).toContain('tools');
+    expect(plugin.inject).toContain('computerUse');
+    const { ctx, registered } = makeCtx();
+    const dispose = plugin.apply(ctx);
+    expect(registered).toHaveLength(13);
+    dispose();
+    expect(registered).toHaveLength(0);
+  });
+
+  it('依赖解析失败：激活时抛错（fail-closed）', () => {
+    const loader = makeLoader();
+    registerGuiToolsBuiltin(loader, { resolveHost: () => undefined });
+    const plugin = loader.builtins['gui-tools'] as { apply: (ctx: unknown) => () => void };
+    expect(plugin).toBeDefined();
+    const { ctx } = makeCtx();
+    expect(() => plugin.apply(ctx)).toThrow(/宿主依赖解析为空/);
+  });
+
+  it('无 resolver 时注册跳过', () => {
+    const loader = makeLoader();
+    expect(registerGuiToolsBuiltin(loader, {})).toBe(false);
+    expect(loader.builtins['gui-tools']).toBeUndefined();
+  });
+
+  it('幂等：重复注册不覆盖', () => {
+    const loader = makeLoader();
+    const first = { apply: (): void => undefined };
+    loader.builtins['gui-tools'] = first;
+    registerGuiToolsBuiltin(loader, { resolveHost: () => makeHost() });
+    expect(loader.builtins['gui-tools']).toBe(first);
+  });
+});

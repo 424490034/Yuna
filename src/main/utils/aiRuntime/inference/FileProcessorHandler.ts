@@ -2,6 +2,8 @@
 export interface OcrResult {
   text: string
   confidence?: number
+  /** OCR 文本行与像素框（引擎支持时提供） */
+  lines?: import('./inferenceProtocol').OcrTextLine[]
 }
 
 /** Markdown 转换结果 */

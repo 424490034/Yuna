@@ -19,12 +19,13 @@ export class LocalPaddleOcrDocumentHandler implements FileProcessorHandler {
   async imageToText(
     filePath: string,
     _options?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<OcrResult> {
     const { ocrInferenceService } = await import('./OcrInferenceService')
     const { ocrModelPaths } = await import('./ocrModelPaths')
     const paths = ocrModelPaths()
-    const text = await ocrInferenceService.recognize(paths, filePath)
-    return { text }
+    const result = await ocrInferenceService.recognizeLayout(paths, filePath, signal)
+    return { text: result.text, lines: result.lines }
   }
 
   async documentToMarkdown(

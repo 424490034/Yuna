@@ -502,6 +502,7 @@ export function createLanguageModel(
           baseUrl: resolvedBaseUrl,
           headers: { ...opencodeSessionHeaders, ...sessionAffinityHeaders, ...(headers ?? {}) },
           provider: vendorId || 'openai-compatible',
+          sessionAffinityId: config.sessionAffinityId,
           compatContext,
           capabilities: config.capabilities,
           traceContext,

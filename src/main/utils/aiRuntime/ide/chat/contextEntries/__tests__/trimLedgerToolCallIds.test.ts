@@ -69,6 +69,7 @@ describe('轮内裁剪记账按 toolCallId 精确定位', () => {
       toolResultBudgetTokens: 1_000,
       cacheWarmSuffixTokens: 0,
       cacheCold: true,
+      deterministicPrune: false,
     });
 
     expect(trimmed).not.toBeNull();
@@ -88,6 +89,7 @@ describe('轮内裁剪记账按 toolCallId 精确定位', () => {
       toolResultBudgetTokens: 1_000,
       cacheWarmSuffixTokens: 0,
       cacheCold: true,
+      deterministicPrune: false,
     };
     const firstMessages = deriveStepMessages({ mode: 'entry', entries, legacyMessages: [] });
     const trimmed = compactModelMessagesForStep(firstMessages, options);
@@ -128,21 +130,29 @@ describe('轮内裁剪记账按 toolCallId 精确定位', () => {
       cacheCold: true,
     };
     const firstMessages = deriveStepMessages({ mode: 'entry', entries, legacyMessages: [] });
-    const trimmed = compactModelMessagesForStep(firstMessages, options);
+    const trimmed = compactModelMessagesForStep(firstMessages, {
+      tokenLimit: 12_000,
+      toolResultBudgetTokens: 100_000,
+      cacheWarmSuffixTokens: 0,
+      cacheCold: true,
+    });
     expect(trimmed).not.toBeNull();
-    expect(trimmed!.trimmedResultCount).toBe(1);
+    // info 默认确定性裁剪逐条处理超阈值结果（含最新轮），三条均保留头尾标记
+    expect(trimmed!.trimmedResultCount).toBe(3);
     expect(trimmed!.deadEnd).toBe(false);
-    expect(trimmed!.trimmedReplacements).toHaveLength(1);
-    const replacement = trimmed!.trimmedReplacements[0];
-    expect(replacement.output).toMatchObject({ type: 'text' });
-    const replacementText =
-      replacement.output && typeof replacement.output === 'object' && 'value' in replacement.output
-        ? String((replacement.output as { value?: unknown }).value ?? '')
-        : '';
-    expect(replacementText).toContain(TOOL_RESULT_PRUNE_MARKER);
-    expect(replacementText).not.toContain(MID_TURN_TRIM_LEDGER_PLACEHOLDER);
+    expect(trimmed!.trimmedReplacements).toHaveLength(3);
+    for (const replacement of trimmed!.trimmedReplacements) {
+      expect(replacement.output).toMatchObject({ type: 'text' });
+      const replacementText =
+        replacement.output && typeof replacement.output === 'object' && 'value' in replacement.output
+          ? String((replacement.output as { value?: unknown }).value ?? '')
+          : '';
+      expect(replacementText).toContain(TOOL_RESULT_PRUNE_MARKER);
+      expect(replacementText).not.toContain(MID_TURN_TRIM_LEDGER_PLACEHOLDER);
+    }
 
     const trimmedEntryIds = resolveEntryIdsByToolCallIds(entries, trimmed!.trimmedToolCallIds);
+    expect(trimmedEntryIds).toHaveLength(3);
     entries = recordTrimIntoLedger(entries, {
       targetTokens: options.tokenLimit,
       freedTokens: trimmed!.freedTokens,

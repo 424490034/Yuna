@@ -558,10 +558,12 @@ export interface UrlSkillMeta {
 	name: string;
 	/** 技能描述 */
 	description?: string;
-	/** SKILL.md 绝对路径 */
-	filePath: string;
-	/** 技能基目录（相对路径寻址根） */
-	baseDir: string;
+	/** SKILL.md 绝对路径（磁盘技能；内联正文技能缺省） */
+	filePath?: string;
+	/** 技能基目录（相对路径寻址根；内联正文技能缺省） */
+	baseDir?: string;
+	/** 内联正文（无磁盘目录的运行时技能，skill://<name> 直接返回该内容） */
+	inlineContent?: string;
 	/** true 时不进 system 清单但可经 skill:// 读取 */
 	hide?: boolean;
 	/**
