@@ -11,6 +11,7 @@ import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 
 import { resolveRelayDiscoveryPath, writeRelayDiscovery } from '../nativeHost';
+import { createRelayTargetBinding } from '../browserTargetIdentity';
 
 jest.setTimeout(20000);
 
@@ -153,5 +154,42 @@ describe('Browser Relay v2 原生主机握手', () => {
     const received = waitForSocketText(socket, 'from-extension');
     child.stdin.write(encodeFrame({ t: 'relay', line: 'from-extension' }));
     await received;
+  });
+
+  it('目标凭证不匹配时拒绝接入并明确回执', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'yuna-host-binding-'));
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => server?.once('listening', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('WebSocket 服务未监听');
+    }
+    await writeRelayDiscovery({
+      targetPath: resolveRelayDiscoveryPath(tempRoot),
+      port: address.port,
+      token: 'target-binding-token',
+      pid: process.pid,
+      targetIdentity: { browserId: 'chrome', profileKey: 'profile-a' },
+    });
+
+    child = spawn(process.execPath, [HOST_SCRIPT], {
+      env: { ...process.env, YUNA_USER_DATA_DIR: tempRoot },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    child.stdin.write(
+      encodeFrame({
+        t: 'link',
+        extensionId: 'a'.repeat(32),
+        targetBinding: createRelayTargetBinding({
+          targetId: 'restore-target',
+          expiresAt: Date.now() + 60_000,
+          nonce: 'mismatch-nonce',
+          identity: { browserId: 'edge', profileKey: 'profile-b' },
+        }),
+      }),
+    );
+
+    const rejected = await waitForFrame(child, (message) => message.t === 'unlinked');
+    expect(rejected.reason).toBe('target-binding-mismatch');
   });
 });

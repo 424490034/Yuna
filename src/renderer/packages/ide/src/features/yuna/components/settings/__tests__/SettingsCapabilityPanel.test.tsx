@@ -22,7 +22,7 @@ import {
 } from '../testUtils/capabilityStyleGuard';
 
 /** 默认能力设置 */
-const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', externalBrowserMode: 'auto', relayBrowser: 'auto' };
+const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', externalBrowserMode: 'auto', relayBrowser: 'auto', useDedicatedProfile: false };
 
 /** 渲染面板（包 i18n Provider） */
 function renderPanel(
@@ -94,7 +94,7 @@ describe('SettingsCapabilityPanel', () => {
 	});
 
 	it('当前引擎档位标记为选中', () => {
-		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto' });
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto', useDedicatedProfile: false });
 		expectEngineChecked(/外置浏览器/, true);
 		expectEngineChecked(/内置浏览器/, false);
 		expect(screen.queryByRole('switch', { name: /电脑操作/ })).not.toBeInTheDocument();
@@ -167,7 +167,7 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 	});
 
 	it('选中档位的卡片带选中态标记', () => {
-		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto' });
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto', useDedicatedProfile: false });
 		expect(screen.getByRole('radio', { name: /外置浏览器/ }).className).toContain(
 			'is-selected',
 		);
@@ -177,7 +177,7 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 	});
 
 	it('浏览器卡片选中态只随浏览器引擎切换', () => {
-		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto' });
+		renderPanel({ browserEngine: 'external', externalBrowserMode: 'auto', relayBrowser: 'auto', useDedicatedProfile: false });
 		const selectedCards = screen
 			.getAllByRole('radio')
 			.filter((radio) => radio.className.includes('is-selected'));

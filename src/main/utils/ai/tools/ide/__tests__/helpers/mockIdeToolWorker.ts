@@ -24,6 +24,8 @@ export interface MockOmpWorker {
   emitLspEvent(event: 'deferred-diagnostics' | 'startup', payload: unknown): void;
   /** 发送任意原始 stdout 文本（含损坏行） */
   emitRaw(text: string): void;
+  /** 发送一行编码后的 stdout 帧（反向帧等语义化写入入口） */
+  emitLine(text: string): void;
   /** 发送 stderr 输出 */
   emitStderr(text: string): void;
   /** 触发进程退出事件 */
@@ -120,6 +122,7 @@ export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: IdeTo
       emitLine(encodeOmpFrame({ type: 'lsp-event', event, payload }));
     },
     emitRaw: emitLine,
+  emitLine,
     emitStderr: (text) => {
       stderr.emit('data', text);
     },

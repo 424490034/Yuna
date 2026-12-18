@@ -2,6 +2,8 @@
 
 import type { SpawnOptions } from 'node:child_process';
 
+import type { BrowserInvocationPreferences } from '../../../../../shared/ide/capabilitySettings';
+
 import {
   ENGINE_PROCESS_MARKER_KEY,
   ENGINE_RUNTIME_KEY,
@@ -77,8 +79,12 @@ export interface IdeToolCallInput {
   params: unknown;
   /** 活跃模型名（IDE classifyModel 分档挂点） */
   model?: string;
-  /** 外置浏览器登录态策略 */
+  /** 旧版外置浏览器登录态策略 */
   browserMode?: 'auto' | 'dedicated';
+  /** 本次调用的实时浏览器偏好快照 */
+  browserPreferences?: BrowserInvocationPreferences;
+  /** 本次调用强制跳过外置与 CUA，直接走内置浏览器 */
+  forceBuiltinBrowser?: boolean;
   /** 本请求超时（毫秒，覆盖默认值） */
   timeoutMs?: number;
   /** 外部中止信号（触发 cancel 帧并立即拒绝） */

@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
+import { isBrowserTargetIdentity, type BrowserTargetIdentity } from './browserTargetIdentity';
 import {
   BROWSER_RELAY_NATIVE_HOST_NAME,
   NATIVE_HOST_PROTOCOL_VERSION,
@@ -109,6 +110,10 @@ export interface RelayDiscoveryInfo {
   pid: number;
   /** 写入时间 */
   updatedAt: number;
+  /** 本机受保护的目标凭证（可选，供原生主机校验目标扩展） */
+  targetBinding?: string;
+  /** 目标身份（可选，仅保存在受信主进程与原生主机链路） */
+  targetIdentity?: BrowserTargetIdentity;
 }
 
 /** 发现文件读取结果 */
@@ -240,6 +245,8 @@ export async function writeRelayDiscovery(input: {
   port: number;
   token: string;
   pid: number;
+  targetBinding?: string;
+  targetIdentity?: BrowserTargetIdentity;
   now?: () => number;
 }): Promise<RelayDiscoveryInfo> {
   if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) {
@@ -254,6 +261,8 @@ export async function writeRelayDiscovery(input: {
     token: input.token,
     pid: input.pid,
     updatedAt: (input.now ?? Date.now)(),
+    ...(input.targetBinding ? { targetBinding: input.targetBinding } : {}),
+    ...(input.targetIdentity ? { targetIdentity: input.targetIdentity } : {}),
   };
   await fsp.mkdir(path.dirname(input.targetPath), { recursive: true });
   await fsp.writeFile(input.targetPath, `${JSON.stringify(info, null, 2)}\n`, {
@@ -291,6 +300,9 @@ export async function readRelayDiscovery(input: {
   const pid = record.pid;
   const updatedAt = record.updatedAt;
   const protocolVersion = record.protocolVersion;
+  const targetBinding = record.targetBinding;
+  const targetIdentity = record.targetIdentity;
+  const isTargetIdentity = isBrowserTargetIdentity(targetIdentity);
   if (
     typeof port !== 'number' ||
     !Number.isInteger(port) ||
@@ -320,7 +332,15 @@ export async function readRelayDiscovery(input: {
   }
   return {
     ok: true,
-    info: { protocolVersion, port, token, pid, updatedAt },
+    info: {
+      protocolVersion,
+      port,
+      token,
+      pid,
+      updatedAt,
+      ...(typeof targetBinding === 'string' && targetBinding.length > 0 ? { targetBinding } : {}),
+      ...(isTargetIdentity ? { targetIdentity } : {}),
+    },
   };
 }
 

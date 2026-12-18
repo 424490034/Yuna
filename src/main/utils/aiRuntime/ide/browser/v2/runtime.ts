@@ -6,6 +6,7 @@ import { access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { BrowserTargetIdentity } from './browserTargetIdentity';
 import {
   BROWSER_RELAY_NATIVE_HOST_DIR,
   readRelayDiscovery,
@@ -51,6 +52,8 @@ export async function publishRelayEndpoint(input: {
   port: number;
   token: string;
   pid?: number;
+  targetBinding?: string;
+  targetIdentity?: BrowserTargetIdentity;
   now?: () => number;
 }): Promise<{ discoveryPath: string; info: RelayDiscoveryInfo; release: () => Promise<void> }> {
   const discoveryPath = resolveRelayDiscoveryPath(input.sharedDir);
@@ -59,6 +62,8 @@ export async function publishRelayEndpoint(input: {
     port: input.port,
     token: input.token,
     pid: input.pid ?? process.pid,
+    ...(input.targetBinding ? { targetBinding: input.targetBinding } : {}),
+    ...(input.targetIdentity ? { targetIdentity: input.targetIdentity } : {}),
     now: input.now,
   });
   return {

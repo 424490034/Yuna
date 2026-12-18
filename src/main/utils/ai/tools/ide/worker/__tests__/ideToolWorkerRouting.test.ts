@@ -44,6 +44,9 @@ jest.mock(
   { virtual: true },
 );
 
+// info 内核 LSP overrides 读取器替身：浏览器桥接测试不注入真实 LSP 能力域
+const lspOverrides = (): undefined => undefined;
+
 // info browser.relayUrl 设置句柄替身：worker 能力会话构造会引用该设置面
 jest.mock(
   '@oh-my-pi/pi-coding-agent/tools/browser/settings',
@@ -55,6 +58,19 @@ jest.mock(
   }),
   { virtual: true },
 );
+
+// info 浏览器中继探活替身状态（可变，不同用例切换外置可用性）
+const mockRelayState = { connected: true, endpointUrl: 'http://127.0.0.1:42521' };
+
+jest.mock('../browserRelayHost', () => ({
+  ensureYunaBrowserRelay: async () => ({ ok: true }),
+  probeYunaBrowserRelay: async () => ({
+    reachable: true,
+    running: true,
+    connected: mockRelayState.connected,
+    endpointUrl: mockRelayState.endpointUrl,
+  }),
+}));
 
 jest.mock(
   '@oh-my-pi/pi-coding-agent/tools/browser',
@@ -107,6 +123,104 @@ describe('IDE worker 帧分发', () => {
     const frame = frames[0] as { type: string; result: { content: { text: string }[] } };
     expect(frame.type).toBe('ok');
     expect(frame.result.content[0].text).toBe('browser-ok');
+  });
+
+  it('能力调用透传实时偏好与强制内置标记', async () => {
+    const frames: IdeToolWorkerToMainFrame[] = [];
+    const seen: { signal?: AbortSignal; preferences?: unknown; force?: boolean }[] = [];
+    const runtime = createWorkerRuntime((frame) => frames.push(frame), {
+      getLspOverrides: lspOverrides,
+      createCapabilityTool: (input) => ({
+        name: 'browser',
+        description: 'test',
+        parameters: {},
+        invoke: async (_params, signal, preferences) => {
+          seen.push({ signal, preferences, force: input.forceBuiltinBrowser });
+          return { content: [{ type: 'text', text: 'ok' }], isError: false, outcome: 'success' };
+        },
+      }),
+    });
+    runtime.dispatch({
+      op: 'call',
+      id: 11,
+      sessionKey: 's1',
+      cwd: process.cwd(),
+      tool: 'browser',
+      params: { action: 'status' },
+      browserPreferences: { relayBrowser: 'edge', useDedicatedProfile: true },
+      forceBuiltinBrowser: true,
+    });
+    await flush();
+    expect(seen[0]).toMatchObject({
+      preferences: { relayBrowser: 'edge', useDedicatedProfile: true },
+      force: true,
+    });
+    expect(seen[0]?.signal?.aborted).toBe(false);
+  });
+
+  it('worker 主机请求等待主进程应答并回包', async () => {
+    const frames: IdeToolWorkerToMainFrame[] = [];
+    const runtime = createWorkerRuntime((frame) => frames.push(frame), {
+      getLspOverrides: lspOverrides,
+      createCapabilityTool: () => ({
+        name: 'browser',
+        description: 'test',
+        parameters: {},
+        invoke: async (_params, _signal, _preferences, bridge) => {
+          if (!bridge) throw new Error('缺少主机桥');
+          const value = await bridge.requestHost('builtin', { action: 'snapshot' });
+          return { content: [{ type: 'text', text: String(value) }], isError: false, outcome: 'success' };
+        },
+      }),
+    });
+    runtime.dispatch({
+      op: 'call',
+      id: 12,
+      sessionKey: 's1',
+      cwd: process.cwd(),
+      tool: 'browser',
+      params: { action: 'snapshot' },
+    });
+    await flush();
+    const builtinFrame = frames[0] as { type: string; invokeId: string; target: string };
+    expect(builtinFrame.type).toBe('host-invoke');
+    expect(builtinFrame.target).toBe('builtin');
+    runtime.dispatch({ type: 'host-invoke-result', invokeId: builtinFrame.invokeId, ok: true, result: 42 });
+    await flush();
+    expect(builtinFrame).toBeDefined();
+    expect(frames).toHaveLength(2);
+    expect(frames[1]).toMatchObject({ type: 'ok', id: 12, result: { content: [{ type: 'text', text: '42' }] } });
+  });
+
+  it('worker 主机失败应答转为调用错误', async () => {
+    const frames: IdeToolWorkerToMainFrame[] = [];
+    const runtime = createWorkerRuntime((frame) => frames.push(frame), {
+      getLspOverrides: lspOverrides,
+      createCapabilityTool: () => ({
+        name: 'browser',
+        description: 'test',
+        parameters: {},
+        invoke: async (_params, _signal, _preferences, bridge) => {
+          if (!bridge) throw new Error('缺少主机桥');
+          await bridge.requestHost('cua', { action: 'status' });
+          return { content: [], isError: false, outcome: 'success' };
+        },
+      }),
+    });
+    runtime.dispatch({
+      op: 'call',
+      id: 13,
+      sessionKey: 's1',
+      cwd: process.cwd(),
+      tool: 'browser',
+      params: {},
+    });
+    await flush();
+    const hostFrame = frames[0] as { type: string; invokeId: string };
+    runtime.dispatch({ type: 'host-invoke-result', invokeId: hostFrame.invokeId, ok: false, error: 'cua disabled' });
+    await flush();
+    expect(frames).toHaveLength(2);
+    expect(frames[1]).toMatchObject({ type: 'error', id: 13, code: 'TOOL_ERROR', message: 'cua disabled' });
   });
 
   it('已下线的电脑操作工具名回 UNKNOWN_TOOL', async () => {

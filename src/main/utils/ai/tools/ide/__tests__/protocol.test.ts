@@ -161,6 +161,59 @@ describe('类型守卫', () => {
     expect(isMainToWorkerFrame(frame)).toBe(true);
   });
 
+  it('call 帧接受强制内置浏览器标记', () => {
+    expect(
+      isMainToWorkerFrame({
+        op: 'call',
+        id: 2,
+        sessionKey: 's',
+        cwd: 'D:\\w',
+        tool: 'browser',
+        params: { action: 'status' },
+        forceBuiltinBrowser: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('worker 反向主机请求帧按关键字段校验', () => {
+    const frame = {
+      type: 'host-invoke',
+      id: 3,
+      invokeId: 'browser-1',
+      sessionKey: 's',
+      target: 'builtin',
+      request: { action: 'snapshot' },
+      preferences: { relayBrowser: 'chrome', useDedicatedProfile: false },
+    };
+    expect(isWorkerToMainFrame(frame)).toBe(true);
+    expect(
+      isWorkerToMainFrame({
+        type: 'host-invoke-result',
+        invokeId: 'browser-1',
+        ok: true,
+        result: { content: [] },
+      }),
+    ).toBe(true);
+    expect(
+      isWorkerToMainFrame({
+        type: 'host-invoke-result',
+        invokeId: 'browser-1',
+        ok: false,
+        error: 'engine missing',
+      }),
+    ).toBe(true);
+    expect(isWorkerToMainFrame({ ...frame, target: 'desktop' })).toBe(false);
+    expect(isWorkerToMainFrame({ ...frame, preferences: { relayBrowser: 'chrome' } })).toBe(false);
+    expect(isWorkerToMainFrame({ type: 'host-invoke-result', id: 3, ok: true })).toBe(false);
+    expect(
+      isWorkerToMainFrame({
+        type: 'host-invoke-result',
+        invokeId: 'browser-1',
+        ok: false,
+      }),
+    ).toBe(false);
+  });
+
   it('describe 帧接受能力工具名', () => {
     expect(isMainToWorkerFrame({ op: 'describe', id: 2, tool: 'browser' })).toBe(true);
     expect(isMainToWorkerFrame({ op: 'describe', id: 3, tool: 'computer' })).toBe(false);

@@ -2,6 +2,7 @@
 // info 帧格式：每行一个 JSON 对象（转义行/段分隔符保证值内无裸换行），\n 分隔，容忍 \r\n
 // info 差异点：init 帧并入 worker 启动即发的 ready 帧
 
+import type { BrowserInvocationPreferences } from '../../../../../shared/ide/capabilitySettings';
 import { stringifyJsonLine } from '../../utils/jsonLineCore';
 
 /** IDE 工具白名单（文件套件 + 内核 LSP + 扩展 ast_grep/bash/eval/think/debug，与工具引擎白名单保持一致） */
@@ -55,8 +56,12 @@ export type IdeToolCallFrame = {
   tool: IdeToolName;
   params: unknown;
   timeoutMs?: number;
-  /** 外置浏览器登录态策略（缺省 auto） */
+  /** 旧版外置浏览器登录态策略（兼容旧帧） */
   browserMode?: IdeExternalBrowserMode;
+  /** 本次调用的实时浏览器偏好快照 */
+  browserPreferences?: BrowserInvocationPreferences;
+  /** 本次调用强制跳过外置与 CUA，直接走内置浏览器 */
+  forceBuiltinBrowser?: boolean;
 };
 
 // info 主进程 → worker：取工具动态描述（edit 按模型分档）
@@ -211,6 +216,39 @@ export type IdeAsyncResultFrame = {
   text: string;
 };
 
+/** 能力工具反向主机目标：内置浏览器 / CUA 官方工具 / 首选浏览器恢复 */
+export type IdeCapabilityHostTarget = 'builtin' | 'cua' | 'restore';
+
+/** worker → 主进程：能力工具反向主机动作请求（不关联 RPC id，按 invokeId 收口） */
+export type IdeCapabilityHostInvokeFrame = {
+  type: 'host-invoke';
+  /** 帧序号（观测与诊断；反向请求按 invokeId 收口） */
+  id: number;
+  /** 本次反向调用唯一键 */
+  invokeId: string;
+  /** 能力会话键（主轮即线程键，用于定位登记上下文） */
+  sessionKey: string;
+  /** 主机执行目标 */
+  target: IdeCapabilityHostTarget;
+  /** 目标执行载荷 */
+  request: unknown;
+  /** 单次浏览器偏好快照（可省） */
+  preferences?: BrowserInvocationPreferences;
+};
+
+/** 反向主机动作应答：主进程 → worker，按 invokeId 收口 */
+export type IdeCapabilityHostInvokeResultFrame = {
+  type: 'host-invoke-result';
+  /** 本次反向调用唯一键 */
+  invokeId: string;
+  /** true=业务结果 / false=执行失败 */
+  ok: boolean;
+  /** 成功载荷 */
+  result?: unknown;
+  /** 失败原因 */
+  error?: string;
+};
+
 /** worker → 主进程：内核 LSP 管理操作应答（与 lsp-manage/lsp-sync/lsp-save 帧按 id 关联） */
 export type IdeLspManageResultFrame = {
   type: 'lsp-manage-result';
@@ -260,7 +298,8 @@ export type IdeToolMainToWorkerFrame =
   | IdeLspManageFrame
   | IdeLspSyncFrame
   | IdeLspSaveFrame
-  | IdeSnapcompactFrame;
+  | IdeSnapcompactFrame
+  | IdeToolMainToWorkerResultFrame;
 
 // info worker → 主进程：启动握手（版本 + 工具清单）
 export type IdeToolReadyFrame = {
@@ -299,7 +338,12 @@ export type IdeToolWorkerToMainFrame =
   | IdeToolLogFrame
   | IdeLspEventFrame
   | IdeLspManageResultFrame
-  | IdeAsyncResultFrame;
+  | IdeAsyncResultFrame
+  | IdeCapabilityHostInvokeFrame
+  | IdeCapabilityHostInvokeResultFrame;
+
+/** 主进程 → worker 的反向应答帧（与常规 RPC 帧的 op 判别不同，按 type 收口） */
+export type IdeToolMainToWorkerResultFrame = IdeCapabilityHostInvokeResultFrame;
 
 /** worker → 主进程合法帧类型白名单（未知类型仅观测忽略，不崩溃） */
 const WORKER_TO_MAIN_FRAME_TYPES: readonly string[] = [
@@ -311,6 +355,7 @@ const WORKER_TO_MAIN_FRAME_TYPES: readonly string[] = [
   'lsp-event',
   'lsp-manage-result',
   'async-result',
+  'host-invoke',
 ];
 
 /** 安全读取帧 type（非对象/缺 type/非字符串返回 null，永不抛错） */
@@ -411,6 +456,33 @@ export function isWorkerToMainFrame(
       }
       return true;
     }
+    case 'host-invoke': {
+      if (
+        typeof frame.id !== 'number' ||
+        typeof frame.invokeId !== 'string' ||
+        typeof frame.sessionKey !== 'string' ||
+        (frame.target !== 'builtin' && frame.target !== 'cua' && frame.target !== 'restore') ||
+        !('request' in frame)
+      ) {
+        return false;
+      }
+      // info 偏好快照必须完整，避免半截形状被目标侧误读为默认策略
+      if (frame.preferences === undefined) return true;
+      const preferences = frame.preferences as Record<string, unknown>;
+      return (
+        (preferences.relayBrowser === 'auto' ||
+          ['chrome', 'chromium', 'edge', 'brave', 'helium'].includes(
+            preferences.relayBrowser as string,
+          )) &&
+        typeof preferences.useDedicatedProfile === 'boolean'
+      );
+    }
+    case 'host-invoke-result':
+      return (
+        typeof frame.invokeId === 'string' &&
+        typeof frame.ok === 'boolean' &&
+        (frame.ok ? true : typeof frame.error === 'string')
+      );
     default:
       return false;
   }
@@ -422,6 +494,14 @@ export function isMainToWorkerFrame(
 ): value is IdeToolMainToWorkerFrame {
   if (typeof value !== 'object' || value === null) return false;
   const frame = value as Record<string, unknown>;
+  // info 反向应答与常规 RPC 帧不同，按 type 收口
+  if (frame.type === 'host-invoke-result') {
+    return (
+      typeof frame.invokeId === 'string' &&
+      typeof frame.ok === 'boolean' &&
+      (frame.ok ? true : typeof frame.error === 'string')
+    );
+  }
   switch (frame.op) {
     case 'call':
       return (

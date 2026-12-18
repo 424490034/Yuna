@@ -409,15 +409,16 @@ import {
   PDF_PAGE_MAX_BYTES,
   renderPdfPageImage,
 } from './tools/readMedia/pdfPageImageService';
-// info 能力调用高风险入参边界校验（可执行文件白名单 / 调试端点回环限制）
-import { checkCapabilityInput } from './capabilityInputGuard';
-// info IDE 接管端点提示：主进程解析真实 CDP 端口后追加到模型可见描述
-import { appendIdeBrowserTargetHint } from './ideBrowserTargetHint';
 import { readCapabilitySettings } from '../settings/capabilitySettingsCore';
 import {
   BROWSER_CAPABILITY_DESCRIPTION,
 } from '../../../ai/tools/ide/capabilityToolCatalog';
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+// info 浏览器能力主进程反向外发执行器：登记线程上下文 + 安装 host-invoke 处理器
+import {
+  registerCapabilityHostContext,
+  installCapabilityHostExecutor,
+} from '../../../ai/tools/ide/capabilityHostExecutor';
 // info 能力调用超时与错误转译（主进程侧策略：超时按能力包动作预算换算，工具级失败转可读结果）
 import {
   resolveCapabilityRpcTimeoutMs,
@@ -17791,17 +17792,9 @@ export async function buildIdeToolSet(
       // info 能力结果含图片 content 时原样下发（禁止 SDK 默认 json 包装泄漏 base64）
       toModelOutput: ({ output }) => resolveToolResultModelOutput(output),
       // info 描述取提示词目录条目（用户可在提示词面板覆盖；缺失走内置回落）
-      // info 端点可用时追加 IDE 接管提示，保证模型可见的 app 取值含真实 CDP URL
-      description: appendIdeBrowserTargetHint(
-        catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
-      ),
+      description: catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
       inputSchema: browserCapabilityInputSchema,
       execute: async (input: unknown) => {
-        // info 高风险入参边界校验：不合规入参直接拒绝，不进入审批门
-        const inputCheck = checkCapabilityInput('browser', input);
-        if (!inputCheck.ok) {
-          return `error: ${inputCheck.reason ?? '浏览器能力入参不合规。'}`;
-        }
         // info 浏览器动作审批门：仅标签列举放行，其余动作（启动 / 释放 / 页面脚本 / 页面交互）按权限规则判定
         if (!isReadOnlyCapabilityCall('browser', input)) {
           // info 无交互上下文时无法取得批准：按拒绝处理（浏览器自动化不可静默放行）
@@ -17844,12 +17837,24 @@ export async function buildIdeToolSet(
           }
         }
         try {
+          // info 浏览器动作需要主进程反向外发：按会话登记线程上下文并安装执行器
+          registerCapabilityHostContext(resolveCapabilitySessionKey(threadId, interaction), {
+            threadId,
+            workspaceRoot,
+          });
+          await installCapabilityHostExecutor();
+          // info 每次调用读取设置快照，避免长会话中设置变更后仍用旧值
+          const capabilitySettings = readCapabilitySettings();
           const output = await getIdeToolWorkerClient().call({
             sessionKey: resolveCapabilitySessionKey(threadId, interaction),
             cwd: workspaceRoot ?? process.cwd(),
             tool: 'browser',
             params: input,
-            browserMode: readCapabilitySettings().externalBrowserMode,
+            browserPreferences: {
+              relayBrowser: capabilitySettings.relayBrowser ?? 'auto',
+              useDedicatedProfile: capabilitySettings.useDedicatedProfile,
+            },
+            forceBuiltinBrowser: capabilityPlan.forceBuiltinBrowser,
             // info 显式超时：主进程收口晚于能力包动作预算（缺省 120s / 上限 300s），防合法长动作被提前判超时
             timeoutMs: resolveCapabilityRpcTimeoutMs(input),
           });
@@ -27490,7 +27495,6 @@ export async function runIdeChatTurn(
         case 'text-delta': {
           // info 本步已产出模型输出：禁止 step 级重放
           stepHadOutput = true;
-          // info 流中规则：先过规则状态机，命中替换后的文本才下发
           const ttsrText = pushTtsrText(evt.content);
           if (ttsrText.text) {
             pushIdeChatEvent(yunaWinId, {

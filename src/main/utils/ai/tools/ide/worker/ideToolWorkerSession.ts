@@ -3,7 +3,7 @@
 
 import type { IdeToolVendorTool, IdeToolVendorToolSession } from '@oh-my-pi/pi-coding-agent';
 
-import type { IdeCapabilityToolName, IdeToolName } from '../protocol';
+import type { IdeToolName } from '../protocol';
 import type {
   CapabilityToolHandler,
   CapabilityToolSession,
@@ -70,13 +70,11 @@ export interface WorkerSession {
   /** 常驻工具实例缓存 */
   tools: Map<IdeToolName, IdeToolVendorTool>;
   /** 能力工具实例缓存（桌面会话控制器随会话复用） */
-  capabilityTools: Map<IdeCapabilityToolName, CapabilityToolHandler>;
+  capabilityTools: Map<string, CapabilityToolHandler>;
   /** 暂存预览队列（ast_edit 等工具注册待应用动作，resolve/reject 消费） */
   pendingQueue: PendingPreviewQueue;
   /** 活跃模型名（分档挂点） */
   activeModel?: string;
-  /** 外置浏览器登录态策略 */
-  browserMode?: 'auto' | 'dedicated';
 }
 
 /** describe 会话桶：按活跃模型隔离（session 闭包捕获本桶模型，杜绝并发 describe 帧的全局竞态） */

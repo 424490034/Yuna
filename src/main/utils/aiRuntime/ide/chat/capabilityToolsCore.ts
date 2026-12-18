@@ -1,5 +1,5 @@
 // info 能力工具核心（主进程侧）：工具注册计划 + 结果转译 + 只读判定
-// info 能力执行在 Bun worker 内完成，主进程只做门控、审批与结果转译
+// info 能力执行在 Bun worker 内完成，主进程只做门控、审批、路由与结果转译
 // info 只读判定与 worker 侧共用同一份动作分档策略，保证两侧结论一致
 // info 审批卡动作摘要（完整动作链 + 关键风险入参）实现于 capabilityActionSummary，本文件合并导出
 
@@ -12,8 +12,10 @@ export { chainActionLabels } from './capabilityActionLabels';
 
 /** 能力工具注册计划 */
 export interface CapabilityToolPlan {
-  /** 是否注册外置浏览器工具 */
+  /** 统一浏览器工具是否对模型可见 */
   browserTool: boolean;
+  /** 本次会话是否强制只使用内置浏览器 */
+  forceBuiltinBrowser: boolean;
 }
 
 /** 模型可见内容块（文本） */
@@ -37,12 +39,14 @@ export type ModelToolContent = {
 
 /** 依据能力设置解析工具注册计划 */
 export function resolveCapabilityToolPlan(
-  settings: CapabilitySettings,
-  options?: { forceBuiltinBrowser?: boolean }
+  _settings: CapabilitySettings,
+  options?: { forceBuiltinBrowser?: boolean },
 ): CapabilityToolPlan {
   return {
-    // info Edge 内嵌浏览器窗口始终使用内置 webview，不受全局外置引擎设置影响
-    browserTool: options?.forceBuiltinBrowser ? false : settings.browserEngine === 'external',
+    // info 模型始终看到同一工具面，运行时再根据能力可用性选择执行路径
+    browserTool: true,
+    // info 强制内置入口仅限制路由，不移除模型可见工具
+    forceBuiltinBrowser: options?.forceBuiltinBrowser === true,
   };
 }
 
@@ -54,17 +58,14 @@ export function isReadOnlyCapabilityCall(toolName: string, params: unknown): boo
   return false;
 }
 
-/**
- * 判定外置浏览器动作是否只读
- * - tabs / console / errors：仅读取受管标签页或捕获缓冲，无副作用，观察类
- * - open / close / run / call：会启动或释放浏览器、执行页面脚本、触发页面交互，执行类
- */
+/** 判定统一浏览器动作是否只读 */
 export function isReadOnlyBrowserAction(params: unknown): boolean {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
     return false;
   }
   const action = (params as { action?: unknown }).action;
-  return action === 'tabs' || action === 'console' || action === 'errors';
+  // info 状态、页面快照和截图只观察当前页面
+  return action === 'status' || action === 'snapshot' || action === 'screenshot';
 }
 
 /** 能力结果转模型可见内容（文本 + 图片） */
@@ -93,4 +94,3 @@ export function toModelToolContent(result: unknown): ModelToolContent {
   }
   return { type: 'content', value };
 }
-
