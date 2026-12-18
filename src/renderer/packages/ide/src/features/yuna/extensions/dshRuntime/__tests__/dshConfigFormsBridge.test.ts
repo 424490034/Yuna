@@ -48,7 +48,7 @@ describe('dshConfigFormsBridge', () => {
     const beforeRevision = form.getSnapshot().revision;
     await form.refresh();
     const after = form.getSnapshot();
-    expect(after.revision).toBeGreaterThan(beforeRevision);
+    expect(after.revision).toBeGreaterThan(beforeRevision ?? 0);
     expect(after.value).toEqual({ title: 'v2' });
     expect(notified).toBeGreaterThan(0);
     off();

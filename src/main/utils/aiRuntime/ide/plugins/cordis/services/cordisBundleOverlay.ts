@@ -66,7 +66,7 @@ function buildHostOverlay(): CordisBundleOverlay {
     'config-editor': { disabled: true },
     // ── 2. IDE 特有配置覆盖 ──
     // info 启用官方 agent preset 注册表：桌面控制与外部 preset（如 dsh-orb）依赖
-    //      ctx.agentPresets 与 preset 子行装配；默认 preset 取 standard
+    //      ctx.agentPresets 与 preset 子行装配；主会话缺省仍取 standard
     'agent-preset-registry': { disabled: false, config: { default: 'standard' } },
     'system-prompt': {
       config: {
@@ -114,9 +114,6 @@ function buildHostOverlay(): CordisBundleOverlay {
     'web-search-deepseek': { disabled: true },
     'web-deepseek-api': { disabled: true },
     'web-fetch-http': { disabled: true },
-    // info 预设注册表启用：GUI 自动化会话按需挂载 gui 预设（结构化 GUI 工具面），
-    //      缺省值满足注册表 Config 必填要求；主会话与其余子代理不挂预设（程序模式 cua_run_code 可用）
-    'agent-preset-registry': { disabled: false, config: { default: 'gui' } },
   };
 }
 
@@ -236,6 +233,8 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       id: 'ui-theme',
       name: '@deepseek-ai/dsh-client-ui-theme',
       config: { preference: 'system' },
+    },
+    {
       // info GUI 预设声明：preset 子插件只有内置结构化 GUI 工具面（cordis:gui-tools，
       //      loader.builtins 注册），preset scope 内注册不发布根域服务
       id: 'preset-gui',

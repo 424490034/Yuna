@@ -1513,18 +1513,18 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         //      store.create() 钉住唯一存活实例，actions.openSection(id) 打开设置分区
         return [{ store: getDshSettingsShellStore() }];
       }
-      return pluginSlotRegistry.entries(key) as ReadonlyArray<Record<string, unknown>>;
+      return pluginSlotRegistry.entries(key) as unknown as ReadonlyArray<Record<string, unknown>>;
     },
     // info 官方 entriesOfSlot(key)：按格去重后的有效贡献（依赖槽位 spec；未声明为空）
     entriesOfSlot: (key: string): ReadonlyArray<Record<string, unknown>> =>
-      pluginSlotRegistry.entriesOfSlot(key) as ReadonlyArray<Record<string, unknown>>,
+      pluginSlotRegistry.entriesOfSlot(key) as unknown as ReadonlyArray<Record<string, unknown>>,
     // info 官方 subscribe：无参全局通知 / 传 key 槽位批量通知（透传注册表同语义）
     subscribe: (first: unknown, second?: unknown): (() => void) => {
       if (typeof first === 'string' && typeof second === 'function') {
-        return pluginSlotRegistry.subscribe(first, second);
+        return pluginSlotRegistry.subscribe(first, second as () => void);
       }
       if (typeof first === 'function') {
-        return pluginSlotRegistry.subscribe(first);
+        return pluginSlotRegistry.subscribe(first as () => void);
       }
       return () => undefined;
     },
@@ -1532,7 +1532,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     getVersion: (key?: string): number => pluginSlotRegistry.getVersion(key),
     // info 官方 onMutate：每次变更同步触发（参数为槽位 id）
     onMutate: (listener: unknown): (() => void) =>
-      typeof listener === 'function' ? pluginSlotRegistry.onMutate(listener) : () => undefined,
+      typeof listener === 'function' ? pluginSlotRegistry.onMutate(listener as (key: string) => void) : () => undefined,
     // info 官方 reportEntryError：按 info.abdicate 决定弃位并通知错误监听
     reportEntryError: (slotId: string, entry: unknown, error: unknown, info?: { abdicate?: boolean }): void => {
       const target = entry as PluginSlotRegistration | undefined;
@@ -1543,7 +1543,16 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     },
     // info 官方 onEntryError：条目异常监听（返回退订函数）
     onEntryError: (listener: unknown): (() => void) =>
-      typeof listener === 'function' ? pluginSlotRegistry.onEntryError(listener) : () => undefined,
+      typeof listener === 'function'
+        ? pluginSlotRegistry.onEntryError(
+            listener as (
+              key: string,
+              entry: PluginSlotRegistration,
+              error: unknown,
+              info: { abdicated: boolean },
+            ) => void,
+          )
+        : () => undefined,
     // info 官方 declareSpec：声明槽位 kind/scope（子槽 children 或宿主预声明使用）
     declareSpec: (slotId: string, spec: unknown): void => {
       if (typeof slotId !== 'string' || !slotId.trim() || !spec || typeof spec !== 'object') {
@@ -1557,7 +1566,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     },
     // info 官方 subscribeDeclaration / declarationEpoch：声明生命周期边界与纪元
     subscribeDeclaration: (slotId: string, listener: unknown): (() => void) =>
-      typeof listener === 'function' ? pluginSlotRegistry.subscribeDeclaration(slotId, listener) : () => undefined,
+      typeof listener === 'function' ? pluginSlotRegistry.subscribeDeclaration(slotId, listener as () => void) : () => undefined,
     declarationEpoch: (slotId: string): number =>
       typeof slotId === 'string' ? pluginSlotRegistry.declarationEpoch(slotId) : 0,
     // info 官方 spec(key)：读槽位声明形态（含 scope）。宿主未显式声明的槽回落官方 catalog 缺省

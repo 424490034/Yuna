@@ -5,7 +5,7 @@
  * dshPrimitives 用例：官方消费原语均为真实实现（渲染非空）+ 未知键诊断占位降级（不崩溃）。
  */
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import { act, createElement } from 'react';
+import { act, createElement, type ComponentProps, type ReactElement } from 'react';
 import {
   dshPrimitivesModule,
   DshButton,
@@ -267,8 +267,11 @@ describe('DshTooltip', () => {
     const view = render(
       createElement(
         DshTooltip,
-        { label: '提示文本', side: 'bottom' },
-        createElement('button', null, 'hover me'),
+        {
+          label: '提示文本',
+          side: 'bottom',
+          children: createElement('button', null, 'hover me'),
+        } satisfies ComponentProps<typeof DshTooltip>,
       ),
     );
     fireEvent.pointerEnter(view.getByText('hover me'));
