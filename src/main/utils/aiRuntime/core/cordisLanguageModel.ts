@@ -9,8 +9,8 @@
  * 把 StreamChunk 流适配回 ai-sdk 流事件，供 IDE 对话轮、judge、压缩等
  * 调用方零改动消费。
  *
- * 口径：请求面映射（工具声明/选择、思考档位解析与提前校验、采样参数、
- * 绝不下发 stop、会话路由经 providerOptions.cordis）；消息面转换（system
+ * 口径：请求面映射（工具声明/选择、思考档位解析与提前校验、采样参数含 stop、
+ * 会话路由经 providerOptions.cordis）；消息面转换（system
  * 位置、附件落库、工具结果块展开）；流面三段式契约（懒 start/end、工具
  * id 全链一致、独立 usage 缓存、终态失败先透出再 finish）。
  * llm 服务未挂载：抛 AiRuntimeError（插件路由失败无备选语义）。
@@ -146,6 +146,7 @@ export function createCordisLanguageModel(
         ...(effort !== undefined ? { reasoningEffort: effort } : {}),
         ...(typeof options.maxOutputTokens === 'number' ? { maxTokens: options.maxOutputTokens } : {}),
         ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
+        ...(options.stopSequences && options.stopSequences.length > 0 ? { stop: [...options.stopSequences] } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(purpose !== undefined ? { purpose } : {}),
         ...(options.abortSignal ? { signal: options.abortSignal } : {}),

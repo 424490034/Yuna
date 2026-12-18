@@ -171,17 +171,27 @@ describe('工具选择语义', () => {
 });
 
 describe('采样与会话路由', () => {
-  it('maxOutputTokens/temperature 映射且 stop 序列绝不下发', async () => {
+  it('maxOutputTokens/temperature/stopSequences 映射到官方采样字段', async () => {
     installSource();
     const model = createCordisLanguageModel('acme', 'm1', 'Acme');
     await readStreamParts(model, {
       prompt: TEXT_PROMPT,
       maxOutputTokens: 2048,
       temperature: 0.3,
-      stopSequences: ['END'],
+      stopSequences: ['END', 'STOP_ALL'],
     });
     expect(captured?.maxTokens).toBe(2048);
     expect(captured?.temperature).toBe(0.3);
+    expect(captured?.stop).toEqual(['END', 'STOP_ALL']);
+  });
+
+  it('stopSequences 缺省时不下发 stop 字段', async () => {
+    installSource();
+    const model = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model, {
+      prompt: TEXT_PROMPT,
+      maxOutputTokens: 2048,
+    });
     expect((captured as unknown as Record<string, unknown>).stop).toBeUndefined();
   });
 

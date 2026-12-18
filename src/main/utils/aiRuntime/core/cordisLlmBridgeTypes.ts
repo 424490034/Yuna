@@ -222,7 +222,7 @@ export interface CordisLlmResolvedModelInfo {
   toolUpdate?: 'in-history' | 'addition-only';
 }
 
-/** 官方 GenerateOptions 消费面（provider/model/messages 必填；绝不下发 stop） */
+/** 官方 GenerateOptions 消费面（provider/model/messages 必填；采样面含 stop 序列） */
 export interface CordisLlmStreamOptions {
   /** provider 路由 id */
   provider: string;
@@ -242,6 +242,8 @@ export interface CordisLlmStreamOptions {
   maxTokens?: number;
   /** 采样温度 */
   temperature?: number;
+  /** 停止序列（生成命中任一字符串即中止，官方 OpenAI stop 等价映射） */
+  stop?: string[];
   /** 会话 id */
   sessionId?: string;
   /** 请求用途 */
