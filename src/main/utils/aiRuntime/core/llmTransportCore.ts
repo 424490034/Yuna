@@ -7,6 +7,7 @@
 
 // info 重试决策纯核心（错误细分分类 + 差异化退避）
 import { decideTransportRetry } from './llmErrorClassifyCore';
+import { TRANSPORT_RETRY_MAX_RETRIES } from './transportRetryPolicyCore';
 import { AiRuntimeError } from './types';
 // info Chromium/Electron 网络栈瞬态错误码（net::ERR_* 形态，与 errno 同口径）
 // info 家族兜底：白名单瞬态码 + 未收录码排除确定性码后默认瞬态
@@ -14,13 +15,13 @@ import { isChromiumTransientNetError } from './networkErrorCopy';
 // info 首事件预算缺省下限（与流看门狗同口径单一事实源）
 import { DEFAULT_FIRST_EVENT_TIMEOUT_MS } from './streamIdleIteratorCore';
 
-/** 与 OpenAI/Anthropic SDK 默认「最多 3 次尝试」同量级；环境变量可覆盖（≤8） */
+/** 缺省最大尝试次数：首次请求 + 5 次步级重试；环境变量可覆盖（≤16） */
 export function parseTransportMaxAttempts(): number {
   const n = parseInt(process.env.YUNA_LLM_TRANSPORT_MAX_ATTEMPTS || '', 10);
   if (Number.isFinite(n) && n >= 1) {
-    return Math.min(8, n);
+    return Math.min(16, n);
   }
-  return 3;
+  return TRANSPORT_RETRY_MAX_RETRIES + 1;
 }
 
 /**
@@ -104,7 +105,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * 传输层重试包装（指数退避 + 随机抖动；上限 8 次）
+ * 传输层重试包装（步级退避 + 抖动；缺省 6 次尝试）
  * 仅在「建立连接/拿到流」阶段调用；流已开始读取后勿再包装（避免重复生成）
  */
 export async function withLlmTransportRetry<T>(
@@ -160,15 +161,19 @@ type FetchLike = (
 ) => Promise<Response>;
 
 /**
- * 连接层响应头超时缺省上限（45s，落在 30-60s 区间）：
+ * 连接层响应头超时缺省上限（60s）：
  * 仅用于「发起请求 → 响应头返回」窗口，防网关零字节挂死长期占用；
- * fetch resolve 后立即解除，不影响流式正文读取。
+ * fetch resolve 后立即解除，不影响流式正文读取；等待超过 30s 发出慢响应告警不中止。
+ * 60s 覆盖正常 slow-thinking 首包等待，同时可在 ~60-70s 网关静默内触发重试。
  */
-export const DEFAULT_CONNECTION_TIMEOUT_MS = 45_000;
+export const DEFAULT_CONNECTION_TIMEOUT_MS = 60_000;
+
+/** 响应头慢等待告警阈值（毫秒，仅告警不中止） */
+export const HEADERS_SLOW_WARN_MS = 30_000;
 
 /**
  * 解析连接层响应头超时上限：env YUNA_LLM_CONNECT_TIMEOUT_MS 显式覆盖
- * （0/负数 = 关闭连接层上限，沿用请求级预算）；未配置回落 45s。
+ * （0/负数 = 关闭连接层上限，沿用请求级预算）；未配置回落 60s。
  */
 export function resolveConnectionTimeoutMs(): number {
   const raw = process.env.YUNA_LLM_CONNECT_TIMEOUT_MS;
@@ -187,8 +192,8 @@ export function resolveConnectionTimeoutMs(): number {
  * env YUNA_API_TIMEOUT_MS（部署级显式覆盖，最高）> env YUNA_AGENT_STREAM_FIRST_CHUNK_MS
  * （正值同源收窄；0 只关闭流首包看门狗，不关闭本预算）> 首事件预算基线
  * （300s 下限与空闲预算取大）。
- * info 未显式配置时再套连接层上限（45s，YUNA_LLM_CONNECT_TIMEOUT_MS 可覆盖/关闭）：
- * info 首包等待属于「零字节挂死」同链路阶段，连接层上限把响应头黑洞的最长占用压到 30-60s；
+ * info 未显式配置时再套连接层上限（60s，YUNA_LLM_CONNECT_TIMEOUT_MS 可覆盖/关闭）：
+ * info 首包等待属于「零字节挂死」同链路阶段，连接层上限把响应头黑洞的最长占用压到 60s；
  * info 显式配置（YUNA_API_TIMEOUT_MS / 正值 FIRST_CHUNK_MS）原样尊重，不再被上限收窄；
  * info 0/非法值不产生裸奔：请求级预算独立兜底，连接层上限兜底最坏挂死窗口
  */
@@ -222,6 +227,7 @@ export async function fetchWithHeadersTimeout(
   fetchFn: FetchLike,
   url: string | URL | globalThis.Request,
   init: RequestInit,
+  onSlowHeaders?: (elapsedMs: number) => void,
 ): Promise<Response> {
   const timeoutMs = resolveHeadersTimeoutMs();
   if (!(timeoutMs > 0)) {
@@ -233,6 +239,18 @@ export async function fetchWithHeadersTimeout(
   }, timeoutMs);
   // info N10: unref 防止定时器阻止进程退出
   timer.unref?.();
+  // info 慢响应告警：超过阈值仅提示不中止，便于定位网关长静默
+  let slowTimer: ReturnType<typeof setTimeout> | null = null;
+  if (timeoutMs > HEADERS_SLOW_WARN_MS && onSlowHeaders) {
+    slowTimer = setTimeout(() => {
+      try {
+        onSlowHeaders(HEADERS_SLOW_WARN_MS);
+      } catch {
+        /* 告警回调异常不影响请求 */
+      }
+    }, HEADERS_SLOW_WARN_MS);
+    slowTimer.unref?.();
+  }
   const outer = init.signal ?? undefined;
   // info 组合外部中止信号与响应头超时信号（任一触发即中止请求）
   const combined = outer ? AbortSignal.any([outer, headersAc.signal]) : headersAc.signal;
@@ -246,6 +264,9 @@ export async function fetchWithHeadersTimeout(
     throw err;
   } finally {
     clearTimeout(timer);
+    if (slowTimer !== null) {
+      clearTimeout(slowTimer);
+    }
   }
 }
 
@@ -255,7 +276,7 @@ export type StreamTimeoutConfig = {
   idleMs: number;
   /** 是否启用空闲 watchdog */
   idleWatchdogEnabled: boolean;
-  /** 单轮硬超时（缺省 1h 轮级墙钟；0 显式关闭，>0 才装载，纯墙钟末级兜底且不早于 idle） */
+  /** 单轮硬超时（缺省 4h 轮级墙钟；0 显式关闭，>0 才装载，纯墙钟末级兜底且不早于 idle） */
   hardMs: number;
   /**
    * 首包预警（默认 120s；0=关闭）：流建立后首个 chunk（含 thinking 增量）未到达时打预警日志，
@@ -320,12 +341,15 @@ export function resolveStreamTimeoutConfig(
   };
 }
 
-/** 单轮硬超时缺省值（1 小时轮级墙钟末级兜底；重试不延长调用方时限，env/设置域可覆盖，0 显式关闭） */
-export const DEFAULT_ROUND_HARD_TIMEOUT_MS = 3_600_000;
+/**
+ * 单轮硬超时缺省值（4 小时轮级墙钟末级兜底，避免长工具链任务被短墙钟误杀；
+ * 重试不延长调用方时限，env/设置域可覆盖，0 显式关闭）
+ */
+export const DEFAULT_ROUND_HARD_TIMEOUT_MS = 14_400_000;
 
 /**
- * 解析单轮硬超时（毫秒）：轮级墙钟末级兜底，缺省 1 小时（0 显式关闭，非法值回落）。
- * 优先级：env（YUNA_AGENT_ROUND_HARD_MS，0 显式关闭）> 设置域 roundHardTimeoutMs > 缺省 3_600_000。
+ * 解析单轮硬超时（毫秒）：轮级墙钟末级兜底，缺省 4 小时（0 显式关闭，非法值回落）。
+ * 优先级：env（YUNA_AGENT_ROUND_HARD_MS，0 显式关闭）> 设置域 roundHardTimeoutMs > 缺省 14_400_000。
  */
 export function resolveRoundHardTimeoutMs(
   settings?: Record<string, unknown>,

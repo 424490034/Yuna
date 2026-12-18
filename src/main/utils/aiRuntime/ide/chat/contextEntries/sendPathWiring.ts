@@ -12,19 +12,21 @@
  * 切到 `entry` 需实机验证后再启用（见执行报告「待人工决策」）。
  */
 import type { ModelMessage } from 'ai';
+import { sameMessageBlocks } from './blockComparison';
 import { buildContext, deriveContextView } from './buildContext';
 import { createBudgetTrimEntry } from './applyBudgetTrim';
 import { applyCompaction } from './applyCompaction';
 import {
   blocksFromModelMessage,
+  blocksFromText,
   comparableMessageContent,
-  comparableTextOfBlocks,
 } from './messageBlocks';
 import {
   CONTEXT_ENTRY_VERSION,
   isMessageEntry,
   type BudgetTrimReplacement,
   type ContextEntry,
+  type MessageContentBlock,
   type MessageContextEntry,
 } from './types';
 
@@ -124,6 +126,36 @@ export function resolveKeptEntryIdByViewIndex(
   }
   const item = deriveContextView(entries).items[viewIndex];
   return item?.entryId ?? '';
+}
+
+/**
+ * 解析轮内压缩的首个保留条目 id
+ *
+ * 必须在消息数组 splice 替换摘要段之前调用：按「保留区首条消息」的正文锚点定位账本条目，
+ * 优先核对派生视图同下标条目，锚点失配时回退正文查找与视图下标解析。
+ *
+ * @param input 解析输入（账本 / 压缩前消息序列 / 保留区起始下标）
+ * @returns 首个保留条目 id（无法定位时返回空串）
+ */
+export function resolveCompactionKeptEntryId(input: {
+  entries: readonly ContextEntry[];
+  messages: readonly ModelMessage[];
+  keptIndex: number;
+}): string {
+  const firstKeptMessage = input.messages[input.keptIndex];
+  if (!Number.isInteger(input.keptIndex) || input.keptIndex < 0 || !firstKeptMessage) {
+    return '';
+  }
+  const content = projectContent(firstKeptMessage);
+  const viewItem = deriveContextView(input.entries).items[input.keptIndex];
+  if (viewItem && viewItem.content === content) {
+    return viewItem.entryId;
+  }
+  return (
+    entryIdByContent(input.entries, content) ||
+    viewItem?.entryId ||
+    ''
+  );
 }
 
 /**
@@ -371,9 +403,10 @@ export function resolveEntryIdsByToolCallIds(
  * 把 legacy 尾部消息同步进条目账本
  *
  * 口径：
- * - withSteer 可能含合并进来的历史消息，它们不在账本内，对其裁剪无法持久化，
- *   会导致派生视图缺条目（missing-entry）与每步重复裁剪；
- * - 按正文与既有条目比对（已存在即跳过），只补 message 条目，不动 steer / compaction；
+ * - withSteer 含初始消息、SDK 累积响应与逐 step 重注入的 steer / 钩子上下文文本；
+ *   已由 steer 条目承载的注入正文不再登记为 message 条目，避免派生视图重复与重叠失配；
+ * - 账本既有消息按出现顺序游标匹配（语义块比较），未命中者才补 message 条目；
+ * - 同 toolCallId 已入账的调用/结果跳过，防展示剥离导致的文本差异重复登记；
  * - 幂等：同一批 legacy 消息重复同步不产生新条目。
  *
  * @param entries 当前账本
@@ -389,28 +422,59 @@ export function syncLegacyTailIntoLedger(
   if (legacyMessages.length === 0) {
     return entries as ContextEntry[];
   }
-  /** 账本已有正文的多重计数（同一正文可能合法出现多次） */
-  const remaining = new Map<string, number>();
-  entries.forEach((entry) => {
-    if (isMessageEntry(entry)) {
-      // info 自定义消息条目没有结构化块，按存量正文参与去重
-      const content = entry.kind === 'message' && entry.blocks !== undefined
-        ? comparableTextOfBlocks(entry.blocks)
-        : entry.content;
-      remaining.set(content, (remaining.get(content) ?? 0) + 1);
+  /** 账本既有消息条目（按键序不敏感的语义比较） */
+  const messageEntries = entries.filter(
+    (entry): entry is MessageContextEntry => entry.kind === 'message',
+  );
+  /** 当前轮 steer 条目已承载的注入正文集合 */
+  const steerContents = new Set(
+    entries.flatMap((entry) => (entry.kind === 'steer' ? [entry.content] : [])),
+  );
+  /** 账本已入账的工具调用 id / 工具结果 id */
+  const knownCallIds = new Set<string>();
+  const knownResultIds = new Set<string>();
+  for (const entry of messageEntries) {
+    if (entry.kind !== 'message' || !entry.blocks) {
+      continue;
     }
-  });
+    for (const block of entry.blocks) {
+      if (block.type === 'tool-call' && block.toolCallId) {
+        knownCallIds.add(block.toolCallId);
+      } else if (block.type === 'tool-result' && block.toolCallId) {
+        knownResultIds.add(block.toolCallId);
+      }
+    }
+  }
+  /** 按出现顺序推进的账本消息游标 */
+  let cursor = 0;
   /** 待追加的 legacy 消息（账本未覆盖的部分） */
   const pending: ModelMessage[] = [];
-  legacyMessages.forEach((message) => {
-    const content = comparableMessageContent(message);
-    const left = remaining.get(content) ?? 0;
-    if (left > 0) {
-      remaining.set(content, left - 1);
-      return;
+  for (const message of legacyMessages) {
+    const role = projectMessageRole(message);
+    const projected = blocksFromModelMessage(message);
+    // info 有序游标优先匹配账本既有消息，已入账消息不重复追加
+    let matchedIndex = -1;
+    for (let index = cursor; index < messageEntries.length; index += 1) {
+      const entry = messageEntries[index];
+      if (entry.role === role && sameMessageBlocks(entryBlocksOf(entry), projected.blocks)) {
+        matchedIndex = index;
+        break;
+      }
+    }
+    if (matchedIndex >= 0) {
+      cursor = matchedIndex + 1;
+      continue;
+    }
+    // info 轮内 steer / 钩子上下文注入文本由 steer 条目承载，不再登记为消息条目
+    if (role === 'user' && steerContents.has(projected.content)) {
+      continue;
+    }
+    // info 工具调用 / 结果 id 已入账时跳过（展示剥离等文本差异不产生重复工具消息）
+    if (isKnownToolMessage(role, projected.blocks, knownCallIds, knownResultIds)) {
+      continue;
     }
     pending.push(message);
-  });
+  }
   if (pending.length === 0) {
     return entries as ContextEntry[];
   }
@@ -433,4 +497,34 @@ export function syncLegacyTailIntoLedger(
     parentId = id;
   });
   return result;
+}
+
+/** 取条目用于语义比较的块数组（旧数据缺 blocks 时按正文投影） */
+function entryBlocksOf(entry: MessageContextEntry): readonly MessageContentBlock[] {
+  return entry.blocks && entry.blocks.length > 0 ? entry.blocks : blocksFromText(entry.content);
+}
+
+/** 判断消息中的工具调用 / 结果 id 是否全部已入账 */
+function isKnownToolMessage(
+  role: MessageContextEntry['role'],
+  blocks: readonly MessageContentBlock[],
+  knownCallIds: ReadonlySet<string>,
+  knownResultIds: ReadonlySet<string>,
+): boolean {
+  const callIds: string[] = [];
+  const resultIds: string[] = [];
+  for (const block of blocks) {
+    if (block.type === 'tool-call' && block.toolCallId) {
+      callIds.push(block.toolCallId);
+    } else if (block.type === 'tool-result' && block.toolCallId) {
+      resultIds.push(block.toolCallId);
+    }
+  }
+  if (role === 'assistant' && callIds.length > 0) {
+    return callIds.every((id) => knownCallIds.has(id));
+  }
+  if (role === 'tool' && resultIds.length > 0) {
+    return resultIds.every((id) => knownResultIds.has(id));
+  }
+  return false;
 }

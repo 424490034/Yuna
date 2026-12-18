@@ -1600,6 +1600,25 @@ function AppMainWorkspaceInner() {
     [setRootUserInputRequest],
   );
 
+  /** 按请求 id 精确撤卡（主进程提问门落定/取消事件驱动，防误清同线程已更新的新请求） */
+  const dismissRootUserInputRequest = useCallback(
+    (threadId: string, requestId: string) => {
+      if (!threadId) {
+        return;
+      }
+      setRootUserInputRequestsByThread((prev) => {
+        const current = prev[threadId];
+        if (!current || current.requestId !== requestId) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[threadId];
+        return next;
+      });
+    },
+    [],
+  );
+
   /** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状一致） */
   type PendingInteractionSnapshot =
     | {
@@ -1876,6 +1895,7 @@ function AppMainWorkspaceInner() {
     setToolApprovalRequest,
     setCfgApprovalRequest,
     setRootUserInputRequest,
+    dismissRootUserInputRequest,
     setPlanQuestion,
     setPlanQuestionRequestId,
     setMistakeLimitRequest,

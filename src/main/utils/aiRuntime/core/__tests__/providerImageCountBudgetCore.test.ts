@@ -96,6 +96,28 @@ describe('resolveImageCountBudget（条数预算表）', () => {
     );
     expect(resolveImageCountBudget({ vendorId: 'zai' }, false)).toBe(GLOBAL_IMAGE_COUNT_FLOOR);
   });
+
+  it('通用 custom openai-completions 网关（无 OAuth）按默认档 20 张', () => {
+    const gateway = { vendorId: 'custom', apiProtocol: 'openai-completions', baseUrl: 'https://gateway.example.com/v1' };
+    expect(resolveImageCountBudget(gateway, true)).toBe(20);
+    expect(resolveImageCountBudget(gateway, false)).toBe(20);
+    // info 其他协议与 claude/codex 专属行语义不受影响
+    expect(
+      resolveImageCountBudget({ vendorId: 'custom', apiProtocol: 'anthropic-messages' }, false),
+    ).toBe(GLOBAL_IMAGE_COUNT_FLOOR);
+    expect(
+      resolveImageCountBudget(
+        { vendorId: 'custom', apiProtocol: 'openai-completions', oauthProvider: 'claude', modelId: 'claude-opus-4-6' },
+        true,
+      ),
+    ).toBe(600);
+    expect(
+      resolveImageCountBudget(
+        { vendorId: 'custom', apiProtocol: 'openai-completions', oauthProvider: 'codex', baseUrl: 'https://chatgpt.com/backend-api' },
+        true,
+      ),
+    ).toBe(2000);
+  });
 });
 
 describe('clampMessagesToImageBodyBudget 条数轴（保最新剔最旧）', () => {

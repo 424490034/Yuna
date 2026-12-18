@@ -7,11 +7,14 @@
  * - 追加只写新条目，不改动既有条目内容（消费标记按不可变复制更新）。
  */
 import type { ModelMessage } from 'ai';
-import { blocksFromModelMessage } from './messageBlocks';
+import { canonicalizeToolResultOrder } from '../chatHistoryReplayCore';
+import { sameMessageBlocks } from './blockComparison';
+import { blocksFromModelMessage, blocksFromText } from './messageBlocks';
 import { projectMessageRole } from './sendPathWiring';
 import {
   CONTEXT_ENTRY_VERSION,
   type ContextEntry,
+  type MessageContentBlock,
   type MessageContextEntry,
 } from './types';
 
@@ -31,19 +34,35 @@ export function appendStepMessages(
   if (messages.length === 0) {
     return entries as ContextEntry[];
   }
-  const projectedList = messages.map((message) => ({
+  // info 入账前按出站同口径归一并列工具结果顺序，避免完成序与调用序差异造成账本/派生视图误报
+  const normalizedMessages = canonicalizeToolResultOrder(messages);
+  const projectedList = normalizedMessages.map((message) => ({
     role: projectMessageRole(message),
     ...blocksFromModelMessage(message),
   }));
   // info prepareStep 覆盖消息后，SDK 的 response.messages 会带上已产出的历史前缀；
-  // info 以账本尾部与响应前缀的最大重合度跳过重复部分，保证追加幂等
+  // info 以账本尾部与响应前缀的最大语义重合度跳过重复部分，保证追加幂等
   const overlap = findOverlap(entries, projectedList);
   if (overlap >= projectedList.length) {
     return entries as ContextEntry[];
   }
+  // info 已入账工具调用与结果 id：语义比较仍有差异时按 id 兜底防重复追加
+  const knownCallIds = new Set<string>();
+  const knownResultIds = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === 'message' && entry.blocks) {
+      collectToolIds(entry.blocks, knownCallIds, knownResultIds);
+    }
+  }
+  const pending = projectedList
+    .slice(overlap)
+    .filter((projected) => !isDuplicateByToolIds(projected, knownCallIds, knownResultIds));
+  if (pending.length === 0) {
+    return entries as ContextEntry[];
+  }
   const result = [...entries];
   let parentId = result.length > 0 ? result[result.length - 1].id : null;
-  projectedList.slice(overlap).forEach((projected, index) => {
+  pending.forEach((projected, index) => {
     const id = `s_${now.toString(36)}_${result.length}_${index}`;
     result.push({
       id,
@@ -60,13 +79,60 @@ export function appendStepMessages(
   return result;
 }
 
+/** 取消息条目用于语义比较的块数组（旧数据缺 blocks 时按正文投影） */
+function entryBlocksOf(entry: MessageContextEntry): readonly MessageContentBlock[] {
+  return entry.blocks && entry.blocks.length > 0 ? entry.blocks : blocksFromText(entry.content);
+}
+
+/** 收集块中的工具调用 id 与工具结果 id */
+function collectToolIds(
+  blocks: readonly MessageContentBlock[],
+  callIds: Set<string>,
+  resultIds: Set<string>,
+): void {
+  for (const block of blocks) {
+    if (block.type === 'tool-call' && block.toolCallId) {
+      callIds.add(block.toolCallId);
+    } else if (block.type === 'tool-result' && block.toolCallId) {
+      resultIds.add(block.toolCallId);
+    }
+  }
+}
+
+/** 按工具调用 / 结果 id 判断投影消息是否已入账（防止同 id 重复追加） */
+function isDuplicateByToolIds(
+  projected: {
+    role: MessageContextEntry['role'];
+    blocks: readonly MessageContentBlock[];
+  },
+  knownCallIds: ReadonlySet<string>,
+  knownResultIds: ReadonlySet<string>,
+): boolean {
+  const callIds: string[] = [];
+  const resultIds: string[] = [];
+  for (const block of projected.blocks) {
+    if (block.type === 'tool-call' && block.toolCallId) {
+      callIds.push(block.toolCallId);
+    } else if (block.type === 'tool-result' && block.toolCallId) {
+      resultIds.push(block.toolCallId);
+    }
+  }
+  if (projected.role === 'assistant' && callIds.length > 0) {
+    return callIds.every((id) => knownCallIds.has(id));
+  }
+  if (projected.role === 'tool' && resultIds.length > 0) {
+    return resultIds.every((id) => knownResultIds.has(id));
+  }
+  return false;
+}
+
 /** 账本尾部与响应前缀的最大重合条数 */
 function findOverlap(
   entries: readonly ContextEntry[],
   projected: readonly {
     role: MessageContextEntry['role'];
     content: string;
-    blocks: MessageContextEntry['blocks'];
+    blocks: MessageContentBlock[];
   }[],
 ): number {
   // info 只比较消息条目：steer/notice 等插入记录不打断历史重合判定，
@@ -82,7 +148,7 @@ function findOverlap(
       const target = projected[index];
       if (
         entry.role !== target.role ||
-        JSON.stringify(entry.blocks ?? []) !== JSON.stringify(target.blocks ?? [])
+        !sameMessageBlocks(entryBlocksOf(entry), target.blocks)
       ) {
         matched = false;
         break;

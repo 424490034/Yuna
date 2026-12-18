@@ -95,8 +95,6 @@ async function buildWithPlan(
 		undefined,
 		undefined,
 		undefined,
-		undefined,
-		undefined,
 		activePlan,
 	)) as Record<string, unknown>;
 }

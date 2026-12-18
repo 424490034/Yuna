@@ -24,6 +24,7 @@ export interface InferenceProgress {
 interface InferenceResult {
   embeddings?: number[][] | null
   text?: string | null
+  lines?: import('./inferenceProtocol').OcrTextLine[] | null
   tokenCounts?: number[] | null
 }
 
@@ -141,6 +142,7 @@ export abstract class InferenceServiceBase {
         pending.resolve({
           embeddings: msg.embeddings ?? null,
           text: msg.text ?? null,
+          lines: msg.lines ?? null,
           tokenCounts: msg.tokenCounts ?? null,
         })
         return

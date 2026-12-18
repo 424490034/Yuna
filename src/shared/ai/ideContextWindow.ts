@@ -153,7 +153,7 @@ const CONTEXT_WINDOW_RULES: IdeContextWindowRule[] = [
   { patterns: ['gemini-1.5*'], contextWindow: 1_000_000 },
   { patterns: ['gemini-*'], contextWindow: 1_000_000 },
   // ── DeepSeek ──
-  { patterns: ['deepseek-v4*'], contextWindow: 200_000 },
+  { patterns: ['deepseek-v4*'], contextWindow: 1_048_576 },
   { patterns: ['deepseek-v3*'], contextWindow: 128_000 },
   { patterns: ['deepseek-r1*'], contextWindow: 128_000 },
   { patterns: ['deepseek-*'], contextWindow: 128_000 },

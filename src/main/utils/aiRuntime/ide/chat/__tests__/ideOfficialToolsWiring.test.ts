@@ -192,8 +192,6 @@ describe('buildIdeToolSet 官方工具装配', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
-      undefined,
       onConcluded,
     )) as unknown as Record<string, unknown>;
 
@@ -206,12 +204,15 @@ describe('buildIdeToolSet 官方工具装配', () => {
     expect(mockAwaitDshAgentAnnounced).toHaveBeenCalledWith('thread-official', '/w');
     expect(mockListOfficialAgentTools).toHaveBeenCalledWith(mockFacade);
     expect(mockRunWithCordisInteraction).toHaveBeenCalledTimes(1);
+    // info threadId 现为恒传（官方执行线程归属显式化，GUI 任务门面同形）
     expect(mockRunOfficialToolCall).toHaveBeenCalledWith({
       name: 'cua_run_code',
       args: { code: 'inspect(1);' },
       signal,
       callId: 'call-1',
       agent: mockFacade,
+      imageTextOnly: false,
+      threadId: 'thread-official',
     });
     expect(output).toEqual({ type: 'content', value: content });
     expect(onConcluded).toHaveBeenCalledTimes(1);
@@ -220,6 +221,56 @@ describe('buildIdeToolSet 官方工具装配', () => {
       '补充上下文一',
       '补充上下文二',
     ]);
+  });
+
+  it('图片桥接选项透传 provider 图片预算身份与纯文本模式', async () => {
+    mockListOfficialAgentTools.mockResolvedValue([
+      { name: 'cua_run_code', description: '', parameters: { type: 'object', properties: {} } },
+    ]);
+    mockRunOfficialToolCall.mockResolvedValue({
+      isError: false,
+      content: [],
+      additionalContextTexts: [],
+      concluded: false,
+    });
+    mockToOfficialToolModelOutput.mockReturnValue({ type: 'text', value: 'ok' });
+    const providerIdentity = {
+      vendorId: 'custom',
+      apiProtocol: 'openai-completions',
+      modelId: 'test-model',
+      baseUrl: 'https://api.example.com/v1',
+    };
+    const set = (await buildIdeToolSet(
+      '/w',
+      'thread-official',
+      makeInteraction('thread-official'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { imageTextOnly: true, providerIdentity },
+    )) as unknown as Record<string, unknown>;
+
+    await getTool(set, 'cua_run_code').execute({}, { toolCallId: 'call-pi' });
+
+    expect(mockRunOfficialToolCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'cua_run_code',
+        callId: 'call-pi',
+        imageTextOnly: true,
+        providerIdentity,
+      }),
+    );
   });
 
   it('官方工具失败结果抛出错误且不触发 concluded', async () => {
@@ -242,8 +293,6 @@ describe('buildIdeToolSet 官方工具装配', () => {
       '/w',
       'thread-official',
       makeInteraction('thread-official'),
-      undefined,
-      undefined,
       undefined,
       undefined,
       undefined,

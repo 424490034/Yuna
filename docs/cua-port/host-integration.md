@@ -154,6 +154,31 @@ cua-provider-registry（提供 computerUse）
 
 ---
 
+### 3.6 GUI 预设子代理（方案 B：结构化 gui_* 工具面）
+
+- 目标：`builtin:cua` 子代理改用 13 个结构化 GUI 工具（`gui_observe/gui_zoom/gui_click/gui_right_click/gui_double_click/gui_drag/gui_scroll/gui_key/gui_type/gui_set_value/gui_list_windows/gui_desktop/gui_launch`）操作桌面应用；模型工具面隐藏原生 `cua` 与 `cua_run_code`。
+- 官方机制（源码核对）：preset 插件（`@deepseek-ai/dsh-agent-preset`）经 `bindScopeParent` 使 preset scope 成为 agent scope 的**父链**（子继承父，父不见子）；preset 子插件只允许 `ctx.tools.register`（根域服务发布抛 `Preset services require isolate realms`）。官方 cua provider 按 `composedPreset(agent.ctx) === config.agentPreset` 判定 raw 模式，并为该 agent 在其子 scope 注册原生 `cua`（供 gui_* 工具嵌套 `tools.execute` 调用）。
+- 落点：
+
+| 组件 | 职责 |
+|---|---|
+| `gui/guiToolCore.ts` | 快照/token（e1…）/TTL/元素树解析/zoom 坐标换算 |
+| `gui/guiToolDefs.ts` | 13 个工具定义（bound-call 风格；结果映射与错误透传） |
+| `gui/guiPlugin.ts` | 装配层：fail-closed 探测（`tools.get+execute`、`ctx.tools.register`、`ctx.computerUse.providerName`）后在 preset scope 注册 13 工具 |
+| `gui/guiToolsBuiltin.ts` | `cordis:gui-tools` builtin 注册器（行名解析；宿主依赖经 resolveHost 注入） |
+| `services/cordisBundleOverlay.ts` | 启用 `agent-preset-registry` 行（`default: 'gui'`）+ `preset-gui` 额外行 + cua provider 行注入 `agentPreset: 'gui'` |
+| `cordisRuntime.ts` | `registerGuiToolsBuiltinSafe`（mountDshHostServices 后注册；sharp 裁剪实现；dispose 复位） |
+| `services/dshSessionCompat.ts` | `mountDshAgentGuiPreset`（官方 agentPresets.mount 绑定任务门面 scope）与 `readDshAgentComposedPreset`；scope 锚点注入面含 `agentPresets` |
+| `chat/ideChatService.ts` | 子代理路径：`builtin:cua` 任务 → 按 `task.id` 门面 + 预设挂载 + `guiPresetAgent` 标记（官方工具按任务门面列出/执行/落会话） |
+| `services/cordisOfficialToolBridge.ts` | `listOfficialAgentTools` 对 GUI 预设会话过滤 `cua`/`cua_run_code`（模型只见结构化面） |
+| `subagents/builtinAgents.ts` | `CUA_INSTRUCTIONS` 重写为 13 工具操作纪律 |
+
+- 数据流：`gui_launch` → `gui_list_windows` → `gui_observe`（token 列表 + snapshotId）→ `gui_click`（element token 或 point+zoomId）→ 官方 cua 原生执行 → 结果/错误码映射回模型。
+- 错误码：`STALE_SNAPSHOT`（token 过期，重新观察）/ `UNKNOWN_ELEMENT` / `UNKNOWN_ZOOM` / `INVALID_REGION` / `INVALID_ARGUMENT` / `NATIVE_FAILED` / `CROP_UNAVAILABLE`（sharp 缺失）/ `NO_AGENT`。
+- 前置条件：设置页 ui-cua 启用（provider 行激活 → `computerUse.providerName` 就绪）；未启用时 gui-tools 插件激活 fail-closed（告警跳过，GUI 工具不注册）。
+
+---
+
 ## 四、渲染层落点
 
 ### 4.1 运行时垫片（⑥）
@@ -352,6 +377,13 @@ P3 阶段先按 1 落地，验收时再决定是否需要 2。
 | 事件 | 每次请求一次 `submit`；无 prepare 监听者时不带 `prepare:true` |
 | RPC | 新路由入参校验；未知 action 被拒；错误码映射到响应 |
 | helperPath 解析 | `app.isPackaged` 为真时指向 `process.resourcesPath` |
+| `guiToolCore`（方案 B） | 快照解析/token 映射/zoom 坐标换算/TTL 过期报 `STALE_SNAPSHOT` |
+| `guiToolDefs`（方案 B） | 13 工具定义形参校验（`INVALID_ARGUMENT`/`INVALID_REGION`/`UNKNOWN_ZOOM`）与结果映射 |
+| `guiPlugin`（方案 B） | 缺 tools 服务/缺 register/缺 computerUse 锚点时 fail-closed 且 13 工具不注册；嵌套失败透传 |
+| `guiToolsBuiltin`（方案 B） | builtin 注册幂等；无 resolver 跳过；宿主依赖缺失激活抛错 |
+| `cordisBundleOverlay`（方案 B） | `agent-preset-registry` 启用行 + `preset-gui` 额外行 + provider 行 `agentPreset:'gui'` |
+| `dshSessionCompat`（方案 B） | `mountDshAgentGuiPreset` 无注册表时安全降级；`readDshAgentComposedPreset` 返回 undefined 不抛错 |
+| `ideOfficialToolsWiring`（方案 B） | `guiPresetAgent` 交互按任务门面列出/执行官方工具；threadId 恒传落任务命名空间 |
 
 ### 7.2 渲染层
 
@@ -392,6 +424,9 @@ P3 阶段先按 1 落地，验收时再决定是否需要 2。
 | 两个应用交错操作 | 会话应用活动同时出现两项，图标正确 |
 | 空输入 / 超长文本 / 特殊字符 | `typeText` / `paste` 不崩、不截断异常 |
 | 锁屏 | `sessionLocked` 反映正确，操作被拒而非静默失败 |
+| GUI 预设子代理（方案 B）：「打开记事本输入一段文字」经 builtin:cua 派发 | 模型工具面只有 gui_* 13 个（无 `cua`/`cua_run_code`）；观察→点击→输入按 token 流推进；`ai.log` 出现 `GUI preset 已挂载: preset=gui` |
+| GUI 会话 token 过期重试（方案 B） | 首次 gui_click 报 `STALE_SNAPSHOT` 后模型重新 gui_observe 再操作成功 |
+| 非 GUI 会话不受影响（方案 B） | 主对话工具面仍含 `cua_run_code`（program 模式），GUI 过滤只作用于任务门面 scope |
 
 ### 8.3 记录要求
 

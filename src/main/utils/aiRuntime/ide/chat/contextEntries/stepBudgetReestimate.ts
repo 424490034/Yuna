@@ -15,8 +15,10 @@ import { estimateHistoryTokens, type TokenEstimateContext } from '../chatContext
 export interface StepEstimateItem {
   /** 角色 */
   role: string;
-  /** 文本正文（结构化正文序列化后的稳定文本） */
+  /** 文本正文（结构化正文序列化后的稳定文本，图片二进制载荷已剥离） */
   content: string;
+  /** 图片引用计数占位（按目标 provider 单图 token 档计入，不再按 base64 字符计费） */
+  parts?: Array<{ kind: 'image_ref' }>;
 }
 
 /** 区段替换重估入参 */
@@ -43,19 +45,80 @@ export interface TrimmedViewReestimateInput {
   context?: TokenEstimateContext;
 }
 
+/** 判定结构化内容块是否携带图片二进制载荷 */
+function isImageMediaType(mediaType: unknown): boolean {
+  return typeof mediaType === 'string' && mediaType.startsWith('image/');
+}
+
+/**
+ * 结构化内容估算净化：剥离图片/文件二进制 base64 载荷并按图片引用计数
+ *
+ * 图片载荷若按字符计入估算会虚增数十万 token，令每个 step 都误判超限并反复触发
+ * 轮内压缩/裁剪；这里保留文本语义与结构骨架，图片统一折算为图片引用由估算层按
+ * provider 单图 token 档计价。
+ *
+ * @param value 待净化值
+ * @param imageRefs 图片引用计数收集器
+ * @returns 净化后的值
+ */
+function sanitizeEstimateContent(value: unknown, imageRefs: Array<{ kind: 'image_ref' }>): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeEstimateContent(item, imageRefs));
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const type = typeof record.type === 'string' ? record.type : '';
+  /** 跳过二进制载荷键并递归净化其余字段 */
+  const sanitizeFields = (skipKeys: ReadonlySet<string>): Record<string, unknown> => {
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(record)) {
+      if (skipKeys.has(key)) {
+        continue;
+      }
+      sanitized[key] = sanitizeEstimateContent(item, imageRefs);
+    }
+    return sanitized;
+  };
+  // info 媒体/文件块：图片块计数后剥离数据载荷，非图片文件仅保留元信息
+  if (type === 'media' || type === 'file-data' || type === 'image-data') {
+    if (isImageMediaType(record.mediaType)) {
+      imageRefs.push({ kind: 'image_ref' });
+    }
+    return sanitizeFields(new Set(['data']));
+  }
+  // info 多模态分片：图片/图片文件块剥离内联 image 载荷
+  if (type === 'image' || type === 'file') {
+    if (type === 'image' || isImageMediaType(record.mediaType)) {
+      imageRefs.push({ kind: 'image_ref' });
+    }
+    return sanitizeFields(new Set(['image', 'data']));
+  }
+  return sanitizeFields(new Set());
+}
+
 /**
  * 消息 → 估算投影（与 prepareStep 基线估算同口径）
  *
- * 字符串正文直取；结构化正文 JSON 序列化为稳定文本。
+ * 字符串正文直取；结构化正文 JSON 序列化为稳定文本，内联图片 base64 剥离为图片
+ * 引用计数（无图片时逐字节保持既有序列化口径）。
  *
  * @param message 消息
  * @returns 估算投影项
  */
 export function projectStepEstimateItem(message: ModelMessage): StepEstimateItem {
+  if (typeof message.content === 'string') {
+    return { role: message.role, content: message.content };
+  }
+  const structured = message.content ?? [];
+  const imageRefs: Array<{ kind: 'image_ref' }> = [];
+  const sanitized = sanitizeEstimateContent(structured, imageRefs);
+  const changed = JSON.stringify(sanitized) !== JSON.stringify(structured);
   return {
     role: message.role,
-    content:
-      typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? ''),
+    content: JSON.stringify(changed ? sanitized : structured),
+    ...(imageRefs.length > 0 ? { parts: imageRefs } : {}),
   };
 }
 

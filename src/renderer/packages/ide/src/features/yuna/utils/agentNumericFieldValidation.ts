@@ -36,8 +36,8 @@ export const AGENT_NUMERIC_FIELD_SPECS: Readonly<Record<AgentNumericFieldKey, Ag
 	maxToolRounds: { min: 0, max: 10000, defaultValue: 50, integer: true },
 	/** 常驻服务注册表条目上限：1-64，默认 16 */
 	serviceRegistryLimit: { min: 1, max: 64, defaultValue: 16, integer: true },
-	/** 单轮硬超时（ms）：0=不限制，默认 1 小时 */
-	roundHardTimeoutMs: { min: 0, max: 86_400_000, defaultValue: 3_600_000, integer: true },
+	/** 单轮硬超时（ms）：0=不限制，默认 4 小时 */
+	roundHardTimeoutMs: { min: 0, max: 86_400_000, defaultValue: 14_400_000, integer: true },
 	/** 工具审批空闲超时（ms）：0=关闭，默认关闭 */
 	toolApprovalIdleTimeoutMs: { min: 0, max: 3_600_000, defaultValue: 0, integer: true },
 	/** ask 表单超时（秒）：0=关闭，默认关闭，主进程上限 3600 */

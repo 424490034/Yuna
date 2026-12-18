@@ -1353,13 +1353,6 @@ export declare class VcsRepo {
 export declare function __yunaInstallTokioRuntime(): void
 
 /**
- * Points the addon at the directory holding downloaded wasm grammars
- * (`<dir>/<file>`). The loader (`native/loader-state.js`) calls this once
- * with `<natives dir>/grammars`; grammars then load lazily from it.
- */
-export declare function __yunaSetGrammarDir(dir: string): void
-
-/**
  * Release version stamped into this `.node` after linking.
  *
  * `None` for an unstamped build. The JS loader compares it against
@@ -1367,6 +1360,13 @@ export declare function __yunaSetGrammarDir(dir: string): void
  * with an actionable error instead of a later `<sym> is not a function` crash.
  */
 export declare function __yunaNativesBuildVersion(): string | null
+
+/**
+ * Points the addon at the directory holding downloaded wasm grammars
+ * (`<dir>/<file>`). The loader (`native/loader-state.js`) calls this once
+ * with `<natives dir>/grammars`; grammars then load lazily from it.
+ */
+export declare function __yunaSetGrammarDir(dir: string): void
 
 /** Parses and classifies a bash or zsh command for `bash` tool approval. */
 export declare function analyzeBashApproval(command: string, dialect?: 'bash' | 'zsh'): BashApprovalAnalysis

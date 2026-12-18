@@ -3,25 +3,13 @@
  *
  * 背景：DSH 生态插件通过 `agent.session.append(type, data)` 写事件溯源会话日志，
  * 而 IDE 的会话模型不是事件日志。为了让这些插件不改一行代码即可运行，
- * 本层提供事件日志、只读视图、代理门面与作用域上下文兼容面，并把已知事件
- * 投影为宿主可消费的上下文文本，交给 IDE 既有「钩子附加上下文」管道注入模型。
+ * 本层提供事件日志、只读视图、代理门面与作用域上下文兼容面。会话日志事件只做记录与广播，
+ * 不自动进入模型上下文；模型可见注入只走显式通道（工具附加上下文、钩子附加上下文与 pre-step 消息）。
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire } from 'node:module';
 
-import {
-  buildHookContextScopeKey,
-  enqueueHookAdditionalContext,
-} from '../../../hooks/hookContextCore';
 import { aiLogger } from '../../../../../logger';
-
-/** DSH 会话事件（type + data） */
-interface DshSessionEvent {
-  /** 事件类型（如 todo/write） */
-  type: string;
-  /** 事件数据 */
-  data?: unknown;
-}
 
 /** 已提交的会话事件（官方 SessionEvent 契约：type/seq/time/data + 可选 surface 元数据） */
 export interface DshSessionRecordedEvent {
@@ -63,7 +51,7 @@ interface DshSessionController {
     surfaceOp?: unknown;
     sourceEventSeqs?: unknown;
   }) => DshSessionRecordedEvent;
-  /** 插件 session.append 入口：记录 + 上下文投影 + 广播 */
+  /** 插件 session.append 入口：记录 + 广播 */
   appendPluginEvent: (
     type: string,
     data?: unknown,
@@ -285,14 +273,6 @@ function foldSessionToolHistory(
   return deepFreezeValue(history);
 }
 
-/** 待办条目（todo/write 事件形状） */
-interface DshTodoItem {
-  /** 任务内容 */
-  content?: unknown;
-  /** 任务状态 */
-  status?: unknown;
-}
-
 /** 会话作用域解析器（返回当前 IDE 会话线程 id；无会话时返回 null） */
 export type DshSessionScopeResolver = () => string | null;
 
@@ -423,90 +403,10 @@ export function configureDshAgentMessageDeliverer(
   deliverer = next ?? (() => false);
 }
 
-/**
- * 把 todo/write 事件投影为任务清单文本
- *
- * @param data 事件数据
- * @returns 投影文本；数据非法时 null
- */
-function renderTodoWrite(data: unknown): string | null {
-  const todos = (data as { todos?: unknown } | null)?.todos;
-  if (!Array.isArray(todos) || todos.length === 0) {
-    return null;
-  }
-  const lines = todos.map((raw) => {
-    const item = (raw ?? {}) as DshTodoItem;
-    const content = typeof item.content === 'string' ? item.content : '';
-    const status = typeof item.status === 'string' ? item.status : 'pending';
-    const mark = status === 'completed' ? '[x]' : status === 'in_progress' ? '[~]' : '[ ]';
-    return `- ${mark} ${content}`;
-  });
-  return ['【任务清单】', ...lines].join('\n');
-}
-
-/**
- * 把任意事件投影为文本（已知类型优先，未知类型回退 JSON）
- *
- * @param event 会话事件
- * @returns 投影文本；无法投影时 null
- */
-function renderSessionEvent(event: DshSessionEvent): string | null {
-  if (event.type === 'todo/write') {
-    return renderTodoWrite(event.data);
-  }
-  try {
-    return [`【插件事件 ${event.type}】`, JSON.stringify(event.data, null, 2)].join('\n');
-  } catch {
-    return `【插件事件 ${event.type}】`;
-  }
-}
-
-/**
- * 把会话事件投影为钩子附加上下文（作用域为空时只记录不注入）
- *
- * @param event 会话事件
- * @param threadId 目标会话线程 id（null 时跳过）
- */
-function projectSessionEventToContext(event: DshSessionEvent, threadId: string | null): void {
-  const rendered = renderSessionEvent(event);
-  if (!rendered || !threadId) {
-    return;
-  }
-  enqueueHookAdditionalContext(buildHookContextScopeKey({ threadId }), [rendered]);
-}
-
-/** 宿主内部生命周期事件类型（写日志但不投影到模型上下文） */
-const INTERNAL_SESSION_EVENT_TYPES = new Set([
-  'turn/start',
-  'turn/end',
-  'step/start',
-  'step/end',
-  'model/selection',
-  'request/header',
-  'request/context',
-  'message/append',
-  'message.append',
-  'session/placeholder',
-]);
-
-/**
- * 追加事件投影并进入会话上下文队列（内部生命周期事件跳过）
- *
- * @param threadId 会话线程 id
- * @param type 事件类型
- * @param data 事件数据
- */
-function enqueueSessionProjection(threadId: string, type: string, data: unknown): void {
-  if (INTERNAL_SESSION_EVENT_TYPES.has(type)) {
-    return;
-  }
-  projectSessionEventToContext({ type, data }, threadId || null);
-}
-
 /** 兼容的 DSH 会话面 */
 export interface DshSessionCompat {
   /**
-   * 追加一条会话事件（投影为下一 step 的附加上下文）
+   * 追加一条会话事件（只写事件日志与广播，不直接注入模型上下文）
    *
    * @param type 事件类型
    * @param data 事件数据
@@ -515,15 +415,18 @@ export interface DshSessionCompat {
 }
 
 /**
- * 创建 DSH 会话兼容面（插件 exec.agent.session 使用）
+ * 创建 DSH 会话兼容面（按当前会话作用域写入对应门面日志）
  *
  * @returns 会话兼容对象
  */
 export function createDshSessionCompat(): DshSessionCompat {
   return {
     append(type: string, data?: unknown): void {
-      // info 无活动会话时只记录投影结果（不注入，避免跨会话串扰）
-      projectSessionEventToContext({ type, data }, currentSessionThreadId());
+      const threadId = currentSessionThreadId();
+      if (!threadId) {
+        return;
+      }
+      getDshAgentFacade(threadId, null).session.append(type, data);
     },
   };
 }
@@ -620,7 +523,7 @@ export interface DshAgentSessionFacade extends DshSessionCompat {
   /** 同步通知期间正在发布的批次事件（非发布期 undefined） */
   readonly currentBatchPublication: DshSessionRecordedEvent | undefined;
   /**
-   * 追加一条会话事件（记录日志 + 上下文投影 + 广播 session/event）
+   * 追加一条会话事件（记录日志 + 广播 session/event，不注入模型上下文）
    *
    * @param type 事件类型
    * @param data 事件数据
@@ -908,8 +811,6 @@ function createFacadeSession(
           ? { sourceEventSeqs: opts.sourceEventSeqs }
           : {}),
       });
-      // info 插件写入的事件仍投影为下一 step 的附加上下文（保持既有行为）
-      projectSessionEventToContext({ type: event.type, data: event.data }, threadId);
       // info 广播 session/event（官方 append 后同步通知监听器）
       const broadcaster = readSessionBroadcaster();
       if (broadcaster) {
@@ -1214,6 +1115,8 @@ const FACADE_SCOPE_INJECT_CANDIDATES = [
   'sandboxPolicy',
   'resources',
   'mcpResources',
+  // info GUI 预设挂载：preset 子树经 agent scope 父链对模型可见（agentPresets 由 bundle 行提供）
+  'agentPresets',
 ] as const;
 
 /** 根上下文绑定槽（含门面 scope 锚点） */
@@ -1567,14 +1470,14 @@ function dispatchFacadeScopedListeners(
  * @param facade 代理门面
  * @param type 事件类型
  * @param data 事件数据
- * @param options 写入选项（是否投影、是否派发）
+ * @param options 写入选项（是否派发）
  * @returns 已写入的冻结事件
  */
 export function appendDshSessionLogEvent(
   facade: DshAgentFacade,
   type: string,
   data?: unknown,
-  options?: { seq?: unknown; project?: boolean; dispatch?: boolean },
+  options?: { seq?: unknown; dispatch?: boolean },
 ): DshSessionLogEvent {
   const session = facade.session;
   const controller = readSessionController(session);
@@ -1589,9 +1492,6 @@ export function appendDshSessionLogEvent(
         time: Date.now(),
         ...(data !== undefined ? { data: cloneSessionValue(data) } : {}),
       });
-  if (options?.project !== false) {
-    enqueueSessionProjection(facade.id, type, data);
-  }
   if (options?.dispatch !== false) {
     dispatchFacadeSessionEvent(facade, event);
   }
@@ -2145,6 +2045,197 @@ export async function awaitDshAgentAnnounced(
     }
   }
   return agentAnnounceStates.get(threadId) === 'announced';
+}
+
+/** 官方 native-tool-registry 插件模块形状（@deepseek-ai/dsh-tool-registry-native 导出面） */
+interface DshNativeRegistryPlugin {
+  /** cordis 插件名 */
+  name?: string;
+  /** 服务注入声明 */
+  inject?: string[];
+  /** 安装函数：ctx.tools.setRoot(new NativeToolRegistry()) */
+  apply?: (ctx: unknown) => unknown;
+}
+
+/** native-tool-registry 模块缓存槽（同步 require 失败时异步导入兜底） */
+const nativeRegistryModuleSlot: {
+  loaded: boolean;
+  plugin?: DshNativeRegistryPlugin;
+  /** 配置缝：外部提供的模块加载器（jest 拦截 require 的测试环境注入官方形状夹具） */
+  loader?: () => DshNativeRegistryPlugin | undefined;
+} = {
+  loaded: false,
+  plugin: undefined,
+  loader: undefined,
+};
+
+/**
+ * 配置 native-tool-registry 模块加载缝
+ *
+ * @param loader 加载器（传 null 复位为内置 require/import 兜底）
+ */
+export function configureDshNativeRegistryPluginLoader(
+  loader: (() => DshNativeRegistryPlugin | undefined) | null,
+): void {
+  nativeRegistryModuleSlot.loader = loader ?? undefined;
+  nativeRegistryModuleSlot.loaded = false;
+  nativeRegistryModuleSlot.plugin = undefined;
+}
+
+/** 已挂原生根注册表的 scope ctx（幂等去重：重复挂载官方 setRoot 会抛错） */
+const NATIVE_REGISTRY_MOUNTED_SCOPES = new WeakSet<object>();
+
+/**
+ * 同步加载官方 native-tool-registry 插件模块（配置缝优先，失败时安排异步导入兜底）
+ *
+ * @returns 插件形状或 undefined（异步兜底尚未就绪）
+ */
+function loadDshNativeRegistryPlugin(): DshNativeRegistryPlugin | undefined {
+  if (nativeRegistryModuleSlot.loaded) {
+    return nativeRegistryModuleSlot.plugin;
+  }
+  nativeRegistryModuleSlot.loaded = true;
+  if (nativeRegistryModuleSlot.loader) {
+    nativeRegistryModuleSlot.plugin = nativeRegistryModuleSlot.loader();
+    return nativeRegistryModuleSlot.plugin;
+  }
+  try {
+    const localRequire = createRequire(__filename);
+    const loaded = localRequire('@deepseek-ai/dsh-tool-registry-native') as DshNativeRegistryPlugin;
+    if (loaded && typeof loaded.apply === 'function') {
+      nativeRegistryModuleSlot.plugin = loaded;
+      return loaded;
+    }
+  } catch {
+    // info 同步 require 失败时走异步导入兜底
+  }
+  void import(/* @vite-ignore */ '@deepseek-ai/dsh-tool-registry-native')
+    .then((loaded: unknown) => {
+      const plugin = loaded as DshNativeRegistryPlugin;
+      if (plugin && typeof plugin.apply === 'function') {
+        nativeRegistryModuleSlot.plugin = plugin;
+      }
+    })
+    .catch(() => undefined);
+  return undefined;
+}
+
+/**
+ * 为门面 agent scope 挂载官方原生根工具注册表（native-tool-registry）
+ *
+ * 官方语义：scope 未挂根注册表时 `tools.getAll(scope)` 为空——preset 子树经
+ * `ctx.tools.register` 登记的 gui_* 工具无处路由，模型工具面缺失。官方
+ * native-tool-registry 插件在挂载 scope 执行 `ctx.tools.setRoot(new
+ * NativeToolRegistry())`，承接本 scope 及后代 scope（preset 子树）的工具
+ * 注册并按 scope 链对外可见。仅在 GUI 预设挂载路径调用，非 GUI 会话不受影响。
+ *
+ * @param facadeId 门面 id（仅用于日志）
+ * @param ctx 门面 scope 上下文（缺省表示未升级真实 scope）
+ * @returns 是否可用（已挂过视为成功；模块未就绪或挂载失败为 false）
+ */
+export async function mountDshNativeToolRegistry(
+  facadeId: string,
+  ctx: Record<string, unknown> | undefined,
+): Promise<boolean> {
+  if (!ctx) {
+    return false;
+  }
+  if (NATIVE_REGISTRY_MOUNTED_SCOPES.has(ctx)) {
+    return true;
+  }
+  const plugin = loadDshNativeRegistryPlugin();
+  if (!plugin || typeof plugin.apply !== 'function') {
+    aiLogger.warn(`[dsh-session] 原生根注册表挂载跳过: agent=${facadeId} 模块未就绪`);
+    return false;
+  }
+  // info ctx.plugin 为 cordis 上下文挂载 API（同 cordisRuntime ctx.plugin(Loader) 范式）：
+  //      创建 fiber 执行 apply → ctx.tools.setRoot(new NativeToolRegistry())
+  const pluginMount = (ctx as { plugin?: (p: unknown, config?: unknown) => Promise<unknown> }).plugin;
+  if (typeof pluginMount !== 'function') {
+    aiLogger.warn(`[dsh-session] 原生根注册表挂载跳过: agent=${facadeId} ctx.plugin 不可用`);
+    return false;
+  }
+  try {
+    // info 透传官方插件形状 { name, inject, apply }，保持官方安装语义
+    await pluginMount.call(ctx, { name: plugin.name, inject: plugin.inject, apply: plugin.apply });
+  } catch (error) {
+    aiLogger.warn(
+      `[dsh-session] 原生根注册表挂载失败: agent=${facadeId} ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  }
+  NATIVE_REGISTRY_MOUNTED_SCOPES.add(ctx);
+  aiLogger.info(`[dsh-session] 原生根注册表已挂载: agent=${facadeId}`);
+  return true;
+}
+
+/**
+ * 为门面挂载 GUI 预设（方案 B：builtin:cua 子代理专用）
+ *
+ * 经官方 agentPresets.mount 绑定 preset scope：preset 子树（gui-tools 插件注册的
+ * 13 个结构化工具）挂在 agent scope 父链上对模型可见；官方 cua provider 检测
+ * composedPreset(agent.ctx)==='gui' 后按 raw 模式注册原生 cua（模型工具面不含 cua_run_code）。
+ *
+ * 幂等：同一门面重复挂载走官方 rebind 快路径（同 generation 直接返回）。
+ *
+ * @param facade 代理门面（须已升级真实 scope）
+ * @param presetId 预设 id（缺省 'gui'）
+ * @returns 预设 id；未挂载（无注册表/无 scope/失败）时 undefined
+ */
+export async function mountDshAgentGuiPreset(
+  facade: DshAgentFacade,
+  presetId = 'gui',
+): Promise<string | undefined> {
+  const state = stateOf(facade);
+  if (!state.scope) {
+    aiLogger.warn(`[dsh-session] GUI preset 挂载跳过：门面 "${facade.id}" 尚无真实 scope`);
+    return undefined;
+  }
+  const root = readBoundRootContext();
+  const registry = root ? readRootService<{ mount?: unknown }>(root, 'agentPresets') : undefined;
+  if (!registry || typeof registry.mount !== 'function') {
+    aiLogger.warn(`[dsh-session] GUI preset 挂载跳过：agentPresets 服务不可用（bundle 行未启用）`);
+    return undefined;
+  }
+  // info 先挂官方原生根注册表：preset 子树的 gui_* 注册经 scope 链路由进该根，
+  //      否则 agent scope 无根时 getAll 为空、模型工具面缺失 gui_* 工具
+  await mountDshNativeToolRegistry(facade.id, state.scope.ctx);
+  try {
+    const preset = (await (registry.mount as (ctx: unknown, id: string) => Promise<{ id?: string }>)(
+      state.scope.ctx,
+      presetId,
+    )) as { id?: string };
+    aiLogger.info(`[dsh-session] GUI preset 已挂载: agent=${facade.id} preset=${preset?.id ?? presetId}`);
+    return preset?.id ?? presetId;
+  } catch (error) {
+    aiLogger.warn(
+      `[dsh-session] GUI preset 挂载失败: agent=${facade.id} ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * 读取门面当前绑定的预设 id（官方 composedPreset 语义）
+ *
+ * @param facade 代理门面
+ * @returns 预设 id；未绑定或注册表不可用时 undefined
+ */
+export function readDshAgentComposedPreset(facade: DshAgentFacade): string | undefined {
+  const state = stateOf(facade);
+  if (!state.scope) {
+    return undefined;
+  }
+  const root = readBoundRootContext();
+  const registry = root ? readRootService<{ composedPreset?: unknown }>(root, 'agentPresets') : undefined;
+  if (!registry || typeof registry.composedPreset !== 'function') {
+    return undefined;
+  }
+  try {
+    return (registry.composedPreset as (ctx: unknown) => string | undefined)(state.scope.ctx);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

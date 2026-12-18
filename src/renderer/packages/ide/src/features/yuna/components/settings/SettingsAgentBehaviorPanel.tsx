@@ -41,8 +41,8 @@ import { useSettingsProvenance } from '../../hooks/useSettingsProvenance';
 import { AGENT_BEHAVIOR_PROVENANCE_KEYS } from './agentBehaviorProvenanceKeys';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
-/** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
-const DEFAULT_ROUND_HARD_TIMEOUT_OPTION = 3_600_000;
+/** 单轮硬超时未设置时的展示缺省（4 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
+const DEFAULT_ROUND_HARD_TIMEOUT_OPTION = 14_400_000;
 
 /** 行为分组来源键清单（模块级固定，避免 Hook 依赖每次渲染重建） */
 const AGENT_BEHAVIOR_PROVENANCE_KEY_IDS = AGENT_BEHAVIOR_PROVENANCE_KEYS.map(
@@ -238,6 +238,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 			{ value: '1800000', label: t('agentSettings.roundHardTimeout30m') },
 			{ value: '3600000', label: t('agentSettings.roundHardTimeout1h') },
 			{ value: '7200000', label: t('agentSettings.roundHardTimeout2h') },
+			{ value: '14400000', label: t('agentSettings.roundHardTimeout4h') },
 		];
 		// info 外部配置写入的非档位值补进选项，保证显示可回选
 		return withCurrentNumericOption(base, String(v.roundHardTimeoutMs ?? DEFAULT_ROUND_HARD_TIMEOUT_OPTION));

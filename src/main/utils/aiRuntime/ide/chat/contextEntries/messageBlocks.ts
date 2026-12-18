@@ -109,7 +109,38 @@ function safeJsonText(value: unknown): string {
   }
 }
 
-/** 工具结果输出转可比较文本：text/json 包装归一为底层文本 */
+/** 工具结果图片占位行（发送前预算剔除/多模态提升产生的非语义占位，不参与正文比对） */
+const IGNORED_TOOL_IMAGE_PLACEHOLDERS = new Set([
+  '[image omitted: provider image limit]',
+  '[image omitted: model does not support vision]',
+  '[image attached in following message]',
+  '[image omitted]',
+]);
+
+/**
+ * 工具结果多模态 content 输出转可比较文本：
+ * 只保留文本块语义，图片/文件二进制载荷不参与比对（预算剔除与多模态提升会造成
+ * 发送视图与条目的图片块存在性差异，但正文文本必须一致，不能误报正文漂移）。
+ */
+function toolContentOutputText(value: readonly unknown[]): string {
+  const lines: string[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const block = item as Record<string, unknown>;
+    if (block.type !== 'text' || typeof block.text !== 'string') {
+      continue;
+    }
+    if (IGNORED_TOOL_IMAGE_PLACEHOLDERS.has(block.text.trim())) {
+      continue;
+    }
+    lines.push(block.text);
+  }
+  return lines.join('\n');
+}
+
+/** 工具结果输出转可比较文本：text/json 包装归一为底层文本，content 输出仅保留文本语义 */
 function toolResultOutputText(output: unknown): string {
   if (typeof output === 'string') {
     return output;
@@ -121,6 +152,9 @@ function toolResultOutputText(output: unknown): string {
     }
     if (record.type === 'json') {
       return typeof record.value === 'string' ? record.value : safeJsonText(record.value);
+    }
+    if (record.type === 'content' && Array.isArray(record.value)) {
+      return toolContentOutputText(record.value);
     }
   }
   return safeJsonText(output);

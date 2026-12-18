@@ -38,6 +38,45 @@ export type InteractionApprovalRequest = {
 /** 审批记录终态（通过/拒绝/取消/超时） */
 export type ToolApprovalRecordOutcome = 'approved' | 'denied' | 'cancelled' | 'timeout';
 
+/** 工具审批等待终态（含会话记忆命中路径） */
+export type ToolApprovalWaitOutcome =
+  | ToolApprovalRecordOutcome
+  | 'session-memory';
+
+/** 工具审批等待详细结果（通过判定、终态与等待耗时） */
+export interface ToolApprovalWaitResult {
+  /** 是否放行 */
+  approved: boolean;
+  /** 结算终态 */
+  outcome: ToolApprovalWaitOutcome;
+  /** 从发起等待到结算的耗时（毫秒，含排队时间） */
+  waitedMs: number;
+}
+
+/** 审批等待参数 */
+export interface WaitToolApprovalParams {
+  /** 线程 id */
+  threadId: string;
+  /** 取消信号 */
+  signal: AbortSignal;
+  /** 审批请求下发回调 */
+  emit: (req: InteractionApprovalRequest) => void;
+  /** 工具名 */
+  toolName: string;
+  /** 命令文本（展示与记忆键） */
+  command?: string;
+  /** 文件路径（展示与记忆键） */
+  path?: string;
+  /** 可读动作摘要（能力工具等无命令/路径形态的工具在审批卡展示） */
+  detail?: string;
+  /** 调用入参（approve-for-session 参数模式记忆键；对象/数组按稳定序列化摘要） */
+  args?: Record<string, unknown>;
+  /** 子任务审批标识（存在时渲染层审批卡标注「来自子任务」，跨线程恢复时透传） */
+  agentId?: string;
+  /** 决策超时窗口（毫秒；>0 启用，超时按中止默认拒绝结算） */
+  decisionTimeoutMs?: number;
+}
+
 /** 审批记录事件（供持久化观察者消费；不含 IO） */
 export type ToolApprovalRecordEvent =
 	| {
@@ -156,8 +195,11 @@ export type MistakeLimitDecision =
 /** 首包预警决策（渲染层弹窗二选一：继续等待 / 立即终止） */
 export type FirstChunkGateDecision = { action: 'continue' } | { action: 'stop' };
 
-/** 工具审批等待器 */
-type ApprovalWaiter = (approved: boolean) => void;
+/** 工具审批等待器（等待器结算时回传通过与终态） */
+type ApprovalWaiter = (
+  approved: boolean,
+  outcome: Exclude<ToolApprovalWaitOutcome, 'timeout' | 'session-memory'>,
+) => void;
 /** ask 等待器（表单数据；超时/取消标记可选） */
 type UserInputWaiter = (payload: AskSubmission) => void;
 /** 计划提问等待器 */
@@ -494,7 +536,7 @@ export function abortInteractionWaitersForThread(threadId: string): void {
         outcome: 'cancelled',
         reason: '交互门已中止',
       });
-      entry.fn(false);
+      entry.fn(false, 'cancelled');
     }
   }
   for (const [id, entry] of [...userInputWaiters]) {
@@ -575,27 +617,24 @@ function promoteNextApproval(threadId: string): void {
   activeApprovalIdByThread.delete(threadId);
 }
 
-/** 发起工具审批等待（返回 Promise；用户响应/中止/决策超时后 resolve） */
-export function waitToolApproval(params: {
-  threadId: string;
-  signal: AbortSignal;
-  emit: (req: InteractionApprovalRequest) => void;
-  toolName: string;
-  command?: string;
-  path?: string;
-  /** 可读动作摘要（能力工具等无命令/路径形态的工具在审批卡展示） */
-  detail?: string;
-  /** 调用入参（approve-for-session 参数模式记忆键；对象/数组按稳定序列化摘要） */
-  args?: Record<string, unknown>;
-  /** 子任务审批标识（存在时渲染层审批卡标注「来自子任务」，跨线程恢复时透传） */
-  agentId?: string;
-  /** 决策超时窗口（毫秒；>0 启用，超时按中止默认拒绝结算） */
-  decisionTimeoutMs?: number;
-}): Promise<boolean> {
+/** 发起工具审批等待（返回 Promise<boolean> 兼容包装） */
+export async function waitToolApproval(params: WaitToolApprovalParams): Promise<boolean> {
+  const result = await waitToolApprovalDetailed(params);
+  return result.approved;
+}
+
+/** 发起工具审批等待（详细结果：通过判定、终态与等待耗时） */
+export function waitToolApprovalDetailed(
+  params: WaitToolApprovalParams,
+): Promise<ToolApprovalWaitResult> {
   const id = key(params.threadId, 'ta', waitToolApprovalSeq++);
-  return new Promise<boolean>((resolve) => {
+  const startedAt = Date.now();
+  return new Promise<ToolApprovalWaitResult>((resolve) => {
+    const finish = (approved: boolean, outcome: ToolApprovalWaitOutcome): void => {
+      resolve({ approved, outcome, waitedMs: Math.max(0, Date.now() - startedAt) });
+    };
     if (params.signal.aborted) {
-      resolve(false);
+      finish(false, 'cancelled');
       return;
     }
     // info 会话记忆键（工具+参数模式）：命中与记录的统一键（命令/路径并入模式）
@@ -607,7 +646,7 @@ export function waitToolApproval(params: {
     // info 会话记忆命中：本会话内同类操作已获批（approve-for-session）→ 免审批直接放行
     // info 不 emit 不进快照（无审批卡），与「命中后免审批」语义一致
     if (hasSessionApprovalKey(params.threadId, sessionKey)) {
-      resolve(true);
+      finish(true, 'session-memory');
       return;
     }
     // info 已中止轮次不再下发审批载荷（先查 aborted 再 emit），防悬空审批卡
@@ -655,7 +694,7 @@ export function waitToolApproval(params: {
           outcome: 'timeout',
           reason: '等待用户决策超时，已自动拒绝',
         });
-        resolve(false);
+        finish(false, 'timeout');
         promoteNextApproval(params.threadId);
       });
       const onAbort = () => {
@@ -680,12 +719,12 @@ export function waitToolApproval(params: {
         });
         denyQueuedApprovals(params.threadId);
         settle(() => {
-          resolve(false);
+          finish(false, 'cancelled');
         });
       };
       params.signal.addEventListener('abort', onAbort, { once: true });
       approvalWaiters.set(id, {
-        fn: (approved) => {
+        fn: (approved, outcome) => {
           params.signal.removeEventListener('abort', onAbort);
           approvalWaiters.delete(id);
           if (activeApprovalIdByThread.get(params.threadId) === id) {
@@ -693,7 +732,7 @@ export function waitToolApproval(params: {
           }
           // info 活门完成后提升队头：串行下 UI 依次展示下一张审批卡
           settle(() => {
-            resolve(approved);
+            finish(approved, outcome);
             promoteNextApproval(params.threadId);
           });
         },
@@ -724,7 +763,7 @@ export function waitToolApproval(params: {
         settled: false,
         activate,
         deny: () => {
-          resolve(false);
+          finish(false, 'cancelled');
         },
       };
       const queue = approvalQueuesByThread.get(params.threadId) ?? [];
@@ -741,7 +780,7 @@ export function waitToolApproval(params: {
         if (queueNow && idx >= 0) {
           queueNow.splice(idx, 1);
         }
-        resolve(false);
+        finish(false, 'cancelled');
       };
       params.signal.addEventListener('abort', onAbortQueued, { once: true });
       return;
@@ -795,7 +834,7 @@ export function resolveToolApproval(
     approved,
     outcome: approved ? 'approved' : 'denied',
   });
-  entry.fn(approved);
+  entry.fn(approved, approved ? 'approved' : 'denied');
   return true;
 }
 
@@ -885,9 +924,13 @@ export function waitUserInput(params: {
 }
 let waitUserInputSeq = 0;
 
+/** 提问提交解析结果：已结算 / 未命中等待器 / 表单校验未通过 */
+export type ResolveUserInputOutcome = 'resolved' | 'not-pending' | 'invalid';
+
 /**
- * 由 RPC 通道解析 ask 提交（无对应等待器时返回 false）。
- * 主进程按解析后的表单做权威校验：未通过时保留等待器，交由前端修正后重提。
+ * 由 RPC 通道解析 ask 提交。
+ * 主进程按解析后的表单做权威校验：校验未通过（invalid）保留等待器交由前端修正后重提；
+ * 未命中等待器（not-pending）交由上层决定是否走恢复态门续跑。
  */
 export function resolveUserInput(
   requestId: string,
@@ -901,10 +944,10 @@ export function resolveUserInput(
     /** 是否由用户取消 */
     aborted?: unknown;
   },
-): boolean {
+): ResolveUserInputOutcome {
   const entry = userInputWaiters.get(requestId);
   if (!entry) {
-    return false;
+    return 'not-pending';
   }
   if (payload.aborted === true) {
     userInputWaiters.delete(requestId);
@@ -915,7 +958,7 @@ export function resolveUserInput(
       threadId: entry.threadId,
     });
     entry.fn({ data: {}, aborted: true });
-    return true;
+    return 'resolved';
   }
   const data = coerceFormData(payload.data);
   for (const field of entry.request.form.fields) {
@@ -923,7 +966,7 @@ export function resolveUserInput(
       continue;
     }
     if (fieldError(field, data[field.name])) {
-      return false;
+      return 'invalid';
     }
   }
   const notes = coerceOptionNotes(payload.optionNotes);
@@ -939,7 +982,7 @@ export function resolveUserInput(
     ...(notes.length > 0 ? { optionNotes: notes } : {}),
     ...(payload.timedOut === true ? { timedOut: true } : {}),
   });
-  return true;
+  return 'resolved';
 }
 
 // ── 计划提问门 ──
@@ -1275,7 +1318,7 @@ export function abortMainThreadWaitersForThread(threadId: string): void {
         outcome: 'cancelled',
         reason: '轮次已结束',
       });
-      entry.fn(false);
+      entry.fn(false, 'cancelled');
     }
   }
   for (const [id, entry] of [...userInputWaiters]) {

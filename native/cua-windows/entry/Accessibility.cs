@@ -63,25 +63,43 @@ internal static class Accessibility
                 elements.Add(runtimeId, new(element, target, center));
                 if (eventRows.ContainsKey(runtimeId)) eventRows[runtimeId] = row[2..];
             });
+        var treeUnavailable = false;
         try
         {
-            var root = context.Ax(() => AutomationElement.FromHandle(target.Handle).GetUpdatedCache(cache));
-            if (showDiff)
+            AutomationElement? root = null;
+            try
             {
-                batch = context.Ax(() => notifications!.Begin(root,
-                    new(target, maximumElements, maximumDepth, includeMenus, details), previous?.Id, Properties));
-                if (batch?.Notices is { } notices)
-                    foreach (var notice in notices)
-                        if (notice.Id is { } id) eventRows.TryAdd(id, null);
+                root = context.Ax(() => AutomationElement.FromHandle(target.Handle).GetUpdatedCache(cache));
             }
-            traversal.Walk(root);
+            catch (ElementNotAvailableException) when (Win32.IsWindow(target.Handle) && Win32.IsWindowVisible(target.Handle))
+            {
+                // Some native popups expose no UI Automation root while remaining visible and interactive; report an
+                // empty observation instead of a stale-snapshot error so the caller can continue from a screenshot.
+                treeUnavailable = true;
+            }
+            if (root is not null)
+            {
+                if (showDiff)
+                {
+                    batch = context.Ax(() => notifications!.Begin(root,
+                        new(target, maximumElements, maximumDepth, includeMenus, details), previous?.Id, Properties));
+                    if (batch?.Notices is { } notices)
+                        foreach (var notice in notices)
+                            if (notice.Id is { } id) eventRows.TryAdd(id, null);
+                }
+                traversal.Walk(root);
+            }
+            else
+            {
+                Add("[No accessibility tree is exposed for this window; use its screenshot and pointer coordinates.]");
+            }
         }
         catch (ElementNotAvailableException) { throw new NativeFailure("STALE_SNAPSHOT", "The window's accessibility root disappeared; read fresh state without repeating input"); }
         var after = target.Geometry(app, context);
         if (after.Pixels.Width != geometry.Pixels.Width || after.Pixels.Height != geometry.Pixels.Height || after.Dpi != geometry.Dpi)
             throw new NativeFailure("WINDOW_CHANGED", "The window changed during AX observation; read fresh state");
         var truncated = traversal.Truncated;
-        var hasUnreadableElements = traversal.HasUnreadableElements;
+        var hasUnreadableElements = treeUnavailable || traversal.HasUnreadableElements;
         // A partial tree is shown in full and never becomes the baseline of a later diff.
         var complete = !truncated && !hasUnreadableElements;
         if (truncated) Add($"[truncated: maxElements={maximumElements}, maxDepth={maximumDepth}]");

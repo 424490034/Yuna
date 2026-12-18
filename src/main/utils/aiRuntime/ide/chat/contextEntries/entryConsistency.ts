@@ -12,12 +12,9 @@
  * - 压缩遮蔽范围与派生不一致（被遮蔽内容仍被发送）→ shadow-mismatch。
  */
 import type { ModelMessage } from 'ai';
+import { sameMessageBlocks } from './blockComparison';
 import { deriveContextView } from './buildContext';
-import {
-  blocksFromModelMessage,
-  comparableMessageContent,
-  comparableTextOfBlocks,
-} from './messageBlocks';
+import { blocksFromModelMessage, comparableTextOfBlocks } from './messageBlocks';
 import { isMessageEntry, type ContextEntry, type MessageContentBlock } from './types';
 
 /** 一致性问题码 */
@@ -57,6 +54,50 @@ function messageFingerprint(role: string, content: string): string {
   return `${role}\u0000${content}`;
 }
 
+/** 读取工具结果块的调用 id（非工具结果块返回空串） */
+function toolResultIdOf(block: MessageContentBlock): string {
+  return block.type === 'tool-result' && typeof block.toolCallId === 'string'
+    ? block.toolCallId
+    : '';
+}
+
+/**
+ * 按 toolCallId 归一工具结果块顺序
+ *
+ * 并行工具调用完成序不固定，同一组工具结果仅排列不同不应判为正文不一致；
+ * 仅当全部块均为带 id 的工具结果时按 id 升序归一，其余块序保持原样以保留差异检测。
+ */
+function normalizeToolResultBlocks(
+  blocks: readonly MessageContentBlock[],
+): readonly MessageContentBlock[] {
+  if (blocks.length < 2) {
+    return blocks;
+  }
+  const allToolResults = blocks.every(
+    (block) => block.type === 'tool-result' && toolResultIdOf(block).length > 0,
+  );
+  if (!allToolResults) {
+    return blocks;
+  }
+  return [...blocks].sort((left, right) => {
+    const leftId = toolResultIdOf(left);
+    const rightId = toolResultIdOf(right);
+    return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+  });
+}
+
+/** 读取模型消息的结构化块（tool 消息按 toolCallId 归一顺序，字符串消息返回 null） */
+function readNormalizedMessageBlocks(
+  message: ModelMessage,
+): readonly MessageContentBlock[] | null {
+  if (typeof message.content === 'string') {
+    return null;
+  }
+  const blocks = blocksFromModelMessage(message).blocks;
+  // info 仅工具结果消息参与并发完成序归一，其余角色保持原始块序
+  return message.role === 'tool' ? normalizeToolResultBlocks(blocks) : blocks;
+}
+
 /**
  * 消息正文文本（与账本条目同一投影口径）
  *
@@ -68,70 +109,20 @@ function readMessageText(message: ModelMessage): string {
     return message.content;
   }
   // info 工具结果 text/json 包装差异按底层文本归一，避免同源输出被误判为不一致
-  return comparableMessageContent(message);
+  return comparableTextOfBlocks(readNormalizedMessageBlocks(message) ?? []);
+}
+
+/** 读取账本条目的结构化块（有 blocks 时按 toolCallId 归一，否则返回 undefined） */
+function readEntryBlocks(item: {
+  blocks?: readonly MessageContentBlock[];
+}): readonly MessageContentBlock[] | undefined {
+  return item.blocks !== undefined ? normalizeToolResultBlocks(item.blocks) : undefined;
 }
 
 /** 读取账本条目的可比较文本：有结构化块时按块归一，否则用存量正文投影。 */
 function readEntryText(item: { content: string; blocks?: readonly MessageContentBlock[] }): string {
-  return item.blocks !== undefined ? comparableTextOfBlocks(item.blocks) : item.content;
-}
-
-/** 稳定序列化：对象键排序后再比较，忽略 JSON 键顺序差异。 */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => stableJson(item)).join(',')}]`;
-  }
-  if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(value ?? null);
-}
-
-/** 规整工具结果 output：字符串与 {type:'text',value} 视为同一投影。 */
-function normalizeToolOutput(value: unknown): unknown {
-  if (typeof value === 'string') {
-    return { type: 'text', value };
-  }
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const record = value as Record<string, unknown>;
-    if (record.type === 'text' || record.type === 'error-text') {
-      return { type: record.type, value: typeof record.value === 'string' ? record.value : '' };
-    }
-    if (record.type === 'json') {
-      return { type: 'json', value: record.value };
-    }
-    if (record.type === 'execution-denied') {
-      return value;
-    }
-  }
-  // info 其余对象/数组按 SDK 工具结果默认投影为 json，避免账本裸对象与出站 json 包装误判
-  return { type: 'json', value };
-}
-
-/** 生成用于语义比较的块投影。 */
-function comparableBlocks(blocks: readonly MessageContentBlock[]): unknown[] {
-  return blocks.map((block) =>
-    block.type === 'tool-result'
-      ? {
-          type: block.type,
-          toolCallId: block.toolCallId,
-          toolName: block.toolName,
-          output: normalizeToolOutput(block.output),
-        }
-      : block,
-  );
-}
-
-/** 结构化块语义相等：忽略对象键顺序、SDK 私有字段与 output 字符串/对象差异。 */
-function sameMessageBlocks(
-  expected: readonly MessageContentBlock[],
-  actual: readonly MessageContentBlock[],
-): boolean {
-  return stableJson(comparableBlocks(expected)) === stableJson(comparableBlocks(actual));
+  const blocks = readEntryBlocks(item);
+  return blocks !== undefined ? comparableTextOfBlocks(blocks) : item.content;
 }
 
 /** 统计指纹出现次数 */
@@ -207,12 +198,14 @@ export function checkEntryConsistency(
       }
       const actualText = readMessageText(message);
       const expectedText = readEntryText(expected);
-      const actualBlocks = typeof message.content === 'string' ? null : blocksFromModelMessage(message).blocks;
+      const actualBlocks = readNormalizedMessageBlocks(message);
       // info 文本投影受对象键顺序影响；结构化块语义相等时不算正文漂移
       if (
         expectedText === actualText ||
         expected.trimmed ||
-        (expected.blocks !== undefined && actualBlocks !== null && sameMessageBlocks(expected.blocks, actualBlocks))
+        (expected.blocks !== undefined &&
+          actualBlocks !== null &&
+          sameMessageBlocks(readEntryBlocks(expected) ?? expected.blocks, actualBlocks))
       ) {
         continue;
       }
@@ -276,15 +269,30 @@ export function checkEntryConsistency(
       });
     }
 
-    // info 压缩遮蔽范围：被遮蔽条目的内容不应出现在派生序列中
+    // info 压缩遮蔽范围：被遮蔽条目的内容不应出现在派生序列中；
+    // info 保留区允许存在同正文条目（重复消息），须先扣除保留区条目的合法出现次数再判定泄漏
     const shadowed = new Set(view.shadowedEntryIds);
+    /** 扣除保留区合法消息后的剩余出现次数 */
+    const remainingAfterKept = new Map(actualCounts);
+    for (const item of view.items) {
+      if (item.summary || shadowed.has(item.entryId)) {
+        continue;
+      }
+      const keptKey = messageFingerprint(item.role, readEntryText(item));
+      const keptCount = remainingAfterKept.get(keptKey) ?? 0;
+      if (keptCount > 0) {
+        remainingAfterKept.set(keptKey, keptCount - 1);
+      }
+    }
     for (const entry of entries) {
       if (!isMessageEntry(entry) || !shadowed.has(entry.id)) {
         continue;
       }
       const entryText = readEntryText(entry);
       const key = messageFingerprint(entry.role, entryText);
-      if ((actualCounts.get(key) ?? 0) > 0) {
+      const leakedCount = remainingAfterKept.get(key) ?? 0;
+      if (leakedCount > 0) {
+        remainingAfterKept.set(key, leakedCount - 1);
         issues.push({
           code: 'shadow-mismatch',
           entryId: entry.id,

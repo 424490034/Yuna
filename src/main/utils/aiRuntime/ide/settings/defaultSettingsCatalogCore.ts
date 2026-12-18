@@ -237,7 +237,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 行为设置数值字段：单轮步数上限（0=不限制，未设置默认 50）
   { id: 'agent.maxToolRounds', type: 'number', default: 50, description: '单轮最大工具步数', normalize: normalizeNonNegativeInt },
   // info 整轮墙钟硬超时（毫秒；0=不限制，未设置默认 1 小时）
-  { id: 'agent.roundHardTimeoutMs', type: 'number', default: 3_600_000, description: '单轮硬超时（毫秒）', normalize: normalizeNonNegativeInt },
+  { id: 'agent.roundHardTimeoutMs', type: 'number', default: 14_400_000, description: '单轮硬超时（毫秒）', normalize: normalizeNonNegativeInt },
   // info 工具审批空闲超时（毫秒；0=关闭，未设置默认关闭）
   { id: 'agent.toolApprovalIdleTimeoutMs', type: 'number', default: 0, description: '工具审批空闲超时（毫秒）', normalize: normalizeNonNegativeInt },
   // info ask 表单超时（秒；0=关闭，未设置默认关闭）

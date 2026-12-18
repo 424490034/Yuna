@@ -114,6 +114,31 @@ describe('loadDiskSubagents', () => {
     expect(defs.find((d) => d.name === 'novelist')?.description).toBe('写作代理');
   });
 
+  it('frontmatter inheritMainCapabilities 透传为布尔 true', async () => {
+    const ws = await makeTmpWorkspace();
+    await writeAgentMd(
+      ws,
+      '.yuna',
+      'cua.md',
+      '---\nname: cua\ndescription: 桌面代理\ninheritMainCapabilities: true\nspawns: false\n---\n操作真实界面。',
+    );
+
+    const defs = await loadDiskSubagents(ws);
+
+    expect(defs).toHaveLength(1);
+    expect(defs[0]?.inheritMainCapabilities).toBe(true);
+    expect(defs[0]?.spawns).toBe(false);
+  });
+
+  it('未声明 inheritMainCapabilities 的旧磁盘定义不写入该字段', async () => {
+    const ws = await makeTmpWorkspace();
+    await writeAgentMd(ws, '.yuna', 'plain.md', '---\nname: plain\n---\n正文');
+
+    const defs = await loadDiskSubagents(ws);
+
+    expect(defs[0]).not.toHaveProperty('inheritMainCapabilities');
+  });
+
   it('无 agents 目录时返回空数组', async () => {
     const ws = await makeTmpWorkspace();
     expect(await loadDiskSubagents(ws)).toEqual([]);

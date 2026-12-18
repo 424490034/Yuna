@@ -89,7 +89,7 @@ export type AgentRightSidebarProps = {
 	/** 面板内切换子任务（顶部导航 chips；不改右栏开合状态） */
 	onSelectAgent: (agentId: string) => void;
 	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
-	onSubmitAgentUserInput: (requestId: string, submission: AgentUserInputSubmission) => Promise<void>;
+	onSubmitAgentUserInput: (requestId: string, submission: AgentUserInputSubmission) => Promise<boolean>;
 	onWaitAgent: (agentId: string) => Promise<boolean>;
 	onResumeAgent: (agentId: string) => Promise<boolean>;
 	onCloseAgent: (agentId: string) => Promise<boolean>;

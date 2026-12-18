@@ -78,10 +78,14 @@ interface StructuredContentBlock {
   [key: string]: unknown;
 }
 
+/** 已外置图片引用标记前缀（回放/估算据此识别，不作为 base64 发送） */
+export const EXTERNALIZED_IMAGE_REF_PREFIX = '[图片已外置:';
+
 /**
  * 处理多模态结构化结果：把图片块的 base64 外置为引用标记（返回 null 时保留原内容）。
+ * 已外置的引用标记跳过，保证入账外置与落库序列化重复调用幂等。
  */
-function spillStructuredImage(
+export function spillStructuredImage(
   content: unknown,
   spillImage: StructuredImageSpiller | undefined,
 ): { content: unknown; spilled: number } {
@@ -95,7 +99,11 @@ function spillStructuredImage(
       return block;
     }
     const base64 = typed.source?.data;
-    if (typeof base64 !== 'string' || base64.length === 0) {
+    if (
+      typeof base64 !== 'string' ||
+      base64.length === 0 ||
+      base64.trimStart().startsWith(EXTERNALIZED_IMAGE_REF_PREFIX)
+    ) {
       return block;
     }
     const result = spillImage({ base64, mimeType: typed.source?.media_type ?? '' });

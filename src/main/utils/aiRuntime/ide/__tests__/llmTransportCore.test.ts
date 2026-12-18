@@ -48,7 +48,7 @@ describe('toPositiveMs', () => {
 });
 
 describe('resolveStreamTimeoutConfig', () => {
-  it('无 env 无设置时使用默认值（idle 900s / hard 缺省 1h / watchdog 开）', () => {
+  it('缺省无 env 无设置时使用默认值（idle 900s / hard 缺省 4h / watchdog 开）', () => {
     withEnv(
       {
         YUNA_AGENT_STREAM_IDLE_MS: undefined,
@@ -253,11 +253,11 @@ describe('resolveSubStreamIdleTimeoutMs', () => {
 });
 
 describe('resolveRoundHardTimeoutMs', () => {
-  it('缺省/非法值默认 1h 轮级墙钟', () => {
+  it('缺省/非法值默认 4h 轮级墙钟', () => {
     withEnv({ YUNA_AGENT_ROUND_HARD_MS: undefined }, () => {
-      expect(resolveRoundHardTimeoutMs()).toBe(3_600_000);
-      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 'abc' })).toBe(3_600_000);
-      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: -1 })).toBe(3_600_000);
+      expect(resolveRoundHardTimeoutMs()).toBe(14_400_000);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 'abc' })).toBe(14_400_000);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: -1 })).toBe(14_400_000);
     });
   });
 

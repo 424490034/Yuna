@@ -12,10 +12,12 @@ import {
   initEntryLedger,
   recordCompactionIntoLedger,
   recordTrimIntoLedger,
+  resolveCompactionKeptEntryId,
   resolveKeptEntryIdByViewIndex,
   resolveSendPathMode,
   SEND_PATH_ENV,
 } from '../sendPathWiring';
+import { checkEntryConsistency } from '../entryConsistency';
 
 /** 构造消息序列 */
 function makeMessages(count: number): ModelMessage[] {
@@ -104,6 +106,34 @@ describe('发送路径 · 记录追加', () => {
     expect(updated).toHaveLength(entries.length + 1);
     expect(updated[updated.length - 1].kind).toBe('compaction');
     expect(updated.slice(0, entries.length)).toHaveLength(entries.length);
+  });
+
+  it('压缩锚点在摘要段 splice 前解析，保留区不被截短且核验一致', () => {
+    const messages = makeMessages(300);
+    const entries = initEntryLedger(messages, 1000);
+    const keptIndex = 142;
+    // info 与运行时一致：先在压缩前消息序列上解析首个保留条目，再 splice 摘要段
+    const keptEntryId = resolveCompactionKeptEntryId({
+      entries,
+      messages,
+      keptIndex,
+    });
+    expect(keptEntryId).toBe(entries[keptIndex].id);
+    const compacted = [...messages];
+    compacted.splice(0, keptIndex, { role: 'user', content: '[历史摘要]\n摘要' });
+    const withCompaction = recordCompactionIntoLedger(entries, {
+      summary: '摘要',
+      firstKeptEntryId: keptEntryId,
+      tokensBefore: 5000,
+    });
+    const derived = deriveStepMessages({
+      mode: 'entry',
+      entries: withCompaction,
+      legacyMessages: compacted,
+    });
+    expect(derived).toHaveLength(1 + (messages.length - keptIndex));
+    expect(derived[1]).toMatchObject({ role: 'user', content: messages[keptIndex].content });
+    expect(checkEntryConsistency(withCompaction, derived).ok).toBe(true);
   });
 
   it('裁剪记录带目标与释放量', () => {

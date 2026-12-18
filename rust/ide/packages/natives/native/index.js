@@ -61,8 +61,8 @@ export const VcsRepo = nativeBindings.VcsRepo ?? missingNativeClass("VcsRepo");
 
 // functions
 export const __yunaInstallTokioRuntime = nativeBindings.__yunaInstallTokioRuntime ?? missingNativeExport("__yunaInstallTokioRuntime");
-export const __yunaSetGrammarDir = nativeBindings.__yunaSetGrammarDir ?? missingNativeExport("__yunaSetGrammarDir");
 export const __yunaNativesBuildVersion = nativeBindings.__yunaNativesBuildVersion;
+export const __yunaSetGrammarDir = nativeBindings.__yunaSetGrammarDir ?? missingNativeExport("__yunaSetGrammarDir");
 export const analyzeBashApproval = nativeBindings.analyzeBashApproval ?? missingNativeExport("analyzeBashApproval");
 export const appleFmAvailability = nativeBindings.appleFmAvailability ?? missingNativeExport("appleFmAvailability");
 export const appleFmCancel = nativeBindings.appleFmCancel ?? missingNativeExport("appleFmCancel");

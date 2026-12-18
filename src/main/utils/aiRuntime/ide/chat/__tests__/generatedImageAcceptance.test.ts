@@ -56,7 +56,7 @@ describe('生成图片验收', () => {
     if (!preprocessed.ok) {
       return;
     }
-    expect(Math.max(preprocessed.width, preprocessed.height)).toBeLessThanOrEqual(2048);
+    expect(Math.max(preprocessed.width, preprocessed.height)).toBeLessThanOrEqual(2000);
     expect(preprocessed.width / preprocessed.height).toBeCloseTo(3, 1);
   });
 });

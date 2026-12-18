@@ -103,6 +103,15 @@ describe('native read 图片内联', () => {
 		if (!isContentResult(result)) {
 			throw new Error('图片 read 应返回 content 多模态结果');
 		}
+		// info 模型输出归一必须保持 content 形状（不得被 SDK 默认 json 包装序列化进工具正文）
+		const toModelOutput = (
+			readTool as unknown as {
+				toModelOutput?: (options: { output: unknown }) => { type?: string };
+			}
+		).toModelOutput;
+		expect(toModelOutput).toBeDefined();
+		const modelOutput = toModelOutput?.({ output: result });
+		expect(modelOutput?.type).toBe('content');
 		const fileData = result.value.filter((block) => block.type === 'file-data');
 		expect(fileData).toHaveLength(1);
 		expect(fileData[0]?.mediaType).toBe('image/png');

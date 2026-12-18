@@ -40,6 +40,15 @@ Check(original.Id != ApplicationAuthorization.Create("Fixture.Editor!Other", "Ot
     "Distinct application identifiers do not share consent even at the same executable path");
 Check(original.Id == Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
     System.Text.Encoding.UTF8.GetBytes("windows-aumid\0" + editorId))), "Existing AUMID authorization keys remain stable");
+Check(WindowEligibility.IsToolWindow(0x80), "The tool-window extended style is recognized");
+Check(!WindowEligibility.IsToolWindow(0x100), "Ordinary extended styles are not tool windows");
+Check(!WindowEligibility.AdmitsToolWindow(false, false, true), "An inactive tool window stays out of discovery even when its process has a regular window");
+Check(WindowEligibility.AdmitsToolWindow(true, false, false), "A foreground tool window is observable as the active transient surface");
+Check(!WindowEligibility.AdmitsToolWindow(false, true, false), "A related tool window without title or popup class stays out of discovery");
+Check(WindowEligibility.AdmitsToolWindow(false, true, true), "A titled or popup class tool window of the foreground application family is observable");
+Check(WindowEligibility.AdmitsToolWindow(false, true, false, true), "An owned tool-window popup of the foreground application family is observable even without a title");
+Check(!WindowEligibility.AdmitsToolWindow(false, true, false, false), "An unrelated ownerless tool window stays out of discovery");
+Check(!WindowEligibility.AdmitsToolWindow(false, false, false, true), "A foreign family popup is not admitted through ownership alone");
 Check(ApplicationAuthorization.Create(originalPath, "Editor", originalPath).Id
     != ApplicationAuthorization.Create(movedPath, "Editor", movedPath).Id,
     "Unidentified applications use separate canonical paths");
@@ -160,6 +169,13 @@ foreach (var query in new string?[] { "", null, " \t\n", "Editor" })
 Refuses(() => NativeRequest.Parse(WireJson.Parse("""{"id":"search","method":"findApps","params":{"maxAppMatches":1}}""")), "INVALID_ARGUMENT");
 Refuses(() => WireJson.Parse("""{"id":"one","id":"two"}"""), "INVALID_REQUEST");
 Refuses(() => WireJson.Parse("""{"params":{"x":1,"x":2}}"""), "INVALID_REQUEST");
+Check(WireJson.TryReadFrameId("""{"id":"one","method":"getState","params":{"appHandle":"app","maxElements":20001,"maxDepth":5}}""") == "one",
+    "Malformed request frames still carry their id into the refusal reply");
+Check(WireJson.TryReadFrameId("""{"id":"two","method":"getState","params":{"appHandle":"app","maxElements":20,"maxDepth":101}}""") == "two",
+    "Out-of-range traversal frames keep their id for the refusal reply");
+Check(WireJson.TryReadFrameId("""{"id":42,"method":"getState"}""") is null, "Only string ids correlate refusals");
+Check(WireJson.TryReadFrameId("""{"method":"getState"}""") is null, "Frames without an id return no correlation id");
+Check(WireJson.TryReadFrameId("""{"id":"broken" """) is null, "Invalid JSON yields no correlation id");
 foreach (var path in new[] { @"C:\Tools\Editor.exe", @"D:\Portable Apps\编辑器.exe", @"\\server\tools\Editor.exe" })
 {
     var selection = NativeRequest.Parse(WireJson.Parse(System.Text.Json.JsonSerializer.Serialize(new
@@ -448,6 +464,9 @@ Check(KeyChord.ModifiersForPress("+", []).Length == 0, "Bare plus has no modifie
 Check(KeyChord.ModifiersForPress("a", ["SHIFT", "Control", "ctrl", "ALT"]).SequenceEqual(["shift", "ctrl", "alt"]),
     "Application shortcuts normalize aliases and preserve modifier order");
 Check(KeyChord.NormalizeModifier("win") == "win", "Pointer gestures accept the Win modifier");
+foreach (var standalone in new[] { "Alt", "ctrl", "shift", "win", "control", "fn" })
+    Check(KeyChord.IsModifierName(standalone), "A modifier key name can be pressed standalone: " + standalone);
+Check(!KeyChord.IsModifierName("a") && !KeyChord.IsModifierName("enter"), "Ordinary key names stay ordinary keys");
 foreach (var key in new[] { "r", "l", "d", "a" })
     Refuses(() => KeyChord.ModifiersForPress(key, ["shift", "WIN"]), "UNSUPPORTED");
 Refuses(() => KeyChord.ModifiersForPress("Tab", ["alt"]), "UNSUPPORTED");

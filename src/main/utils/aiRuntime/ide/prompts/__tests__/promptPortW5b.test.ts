@@ -149,10 +149,15 @@ describe('单一蓝本提示词契约', () => {
     const enabled = renderCore(['read', 'cua_run_code']);
     expect(enabled).toContain('Desktop UI change');
     expect(enabled).toContain('skill://computer-use');
+    expect(enabled).toContain('Popups, dropdowns, and dialogs are usually separate top-level windows');
+    expect(enabled).toContain('useSystemInput: true');
+    expect(enabled).toContain('WPS Presentation via UI');
+    expect(enabled).toContain('Save progress after each completed page');
     expect(enabled).not.toContain('# Computer Use');
     const disabled = renderCore(['read']);
     expect(disabled).not.toContain('Desktop UI change');
     expect(disabled).not.toContain('skill://computer-use');
+    expect(disabled).not.toContain('WPS Presentation via UI');
     expect(enabled).not.toContain('{{');
   });
 

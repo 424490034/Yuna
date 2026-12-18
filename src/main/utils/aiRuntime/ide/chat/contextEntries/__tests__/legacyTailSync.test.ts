@@ -7,6 +7,7 @@
 import type { ModelMessage } from 'ai';
 import { buildContext, deriveContextView } from '../buildContext';
 import { checkEntryConsistency } from '../entryConsistency';
+import { appendSteerEntry, appendStepMessages } from '../stepLedger';
 import { initEntryLedger, syncLegacyTailIntoLedger } from '../sendPathWiring';
 import type { ContextEntry } from '../types';
 
@@ -88,5 +89,116 @@ describe('syncLegacyTailIntoLedger · 账号外消息入账', () => {
   it('空尾部返回原账本', () => {
     const ledger = initEntryLedger([userMessage('开始')]);
     expect(syncLegacyTailIntoLedger(ledger, [])).toBe(ledger);
+  });
+
+  it('steer 注入正文已由 steer 条目承载时不再登记为消息条目', () => {
+    const ledger = appendSteerEntry(
+      initEntryLedger([userMessage('任务')], 1),
+      '【钩子附加上下文】\n事件',
+      2,
+    );
+    const synced = syncLegacyTailIntoLedger(
+      ledger,
+      [userMessage('任务'), userMessage('【钩子附加上下文】\n事件')],
+      3,
+    );
+
+    expect(synced).toBe(ledger);
+    const view = deriveContextView(synced);
+    expect(view.items.filter((item) => item.content === '【钩子附加上下文】\n事件')).toHaveLength(1);
+  });
+
+  it('多步累积响应与 steer 穿插时只追加新增响应，不重复工具调用', () => {
+    const step1: ModelMessage[] = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'call-1', toolName: 'lookup', input: { query: 'x' } },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'r1' },
+          },
+        ],
+      },
+    ];
+    let ledger = initEntryLedger([userMessage('查询')], 1000);
+    ledger = appendStepMessages(ledger, step1, 2000);
+    // info 模拟第二步 prepareStep：先登记待注入 steer，再同步 SDK 累积响应与注入文本
+    ledger = appendSteerEntry(ledger, '钩子上下文', 2100);
+    const synced = syncLegacyTailIntoLedger(
+      ledger,
+      [userMessage('查询'), ...step1, userMessage('钩子上下文')],
+      2200,
+    );
+    expect(synced).toBe(ledger);
+    // info 第二步响应：SDK 返回第一步累积前缀 + 本步新文本
+    ledger = appendStepMessages(
+      synced,
+      [...step1, { role: 'assistant', content: [{ type: 'text', text: '完成' }] }],
+      3000,
+    );
+
+    const messageEntries = ledger.filter((entry) => entry.kind === 'message');
+    expect(messageEntries).toHaveLength(4);
+    const toolCallIds = messageEntries.flatMap((entry) =>
+      entry.kind === 'message' && entry.blocks
+        ? entry.blocks.flatMap((block) =>
+            block.type === 'tool-call' ? [block.toolCallId] : [],
+          )
+        : [],
+    );
+    expect(toolCallIds).toEqual(['call-1']);
+    expect(deriveContextView(ledger).items.map((item) => item.content)).toEqual([
+      '查询',
+      'lookup({"query":"x"})',
+      '{"type":"text","value":"r1"}',
+      '完成',
+      '钩子上下文',
+    ]);
+  });
+
+  it('同 toolCallId 的展示剥离差异不重复登记工具消息', () => {
+    const base = initEntryLedger(
+      [
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call-1',
+              toolName: 'read',
+              output: { type: 'text', value: '已读取正文' },
+            },
+          ],
+        },
+      ],
+      1,
+    );
+    const synced = syncLegacyTailIntoLedger(
+      base,
+      [
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call-1',
+              toolName: 'read',
+              output: { type: 'text', value: '已读取正文\n渲染尾注' },
+            },
+          ],
+        },
+      ],
+      2,
+    );
+
+    expect(synced).toBe(base);
   });
 });

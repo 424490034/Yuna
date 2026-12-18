@@ -233,6 +233,8 @@ export type StreamingSubscriptionRuntime = {
 		} | null>
 	>;
 	setRootUserInputRequest: (threadId: string, request: AgentUserInputRequest | null) => void;
+	/** 按请求 id 精确撤卡（主进程提问门落定/中止事件驱动；缺省回落整线程清空） */
+	dismissRootUserInputRequest?: (threadId: string, requestId: string) => void;
 	clearRootUserInputRequest: (threadId?: string | null) => void;
 	setPlanQuestion: Dispatch<SetStateAction<PlanQuestion | null>>;
 	setPlanQuestionRequestId: Dispatch<SetStateAction<string | null>>;
@@ -1535,6 +1537,22 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						detail: payload.detail,
 						...(payload.agentId ? { agentId: payload.agentId } : {}),
 					});
+				}
+				return;
+			}
+			if (payload.type === 'tool_approval_dismissed') {
+				// info 主进程审批门已落定/取消（含超时与其他窗口响应）：按 id 撤卡，旁路 inFlight 门控
+				rt.setToolApprovalRequest((prev) =>
+					prev && prev.approvalId === payload.approvalId ? null : prev,
+				);
+				return;
+			}
+			if (payload.type === 'user_input_dismissed') {
+				// info 主进程提问门已落定/取消（含超时与其他窗口响应）：按请求 id 撤卡，旁路 inFlight 门控
+				if (rt.dismissRootUserInputRequest) {
+					rt.dismissRootUserInputRequest(payload.threadId, payload.requestId);
+				} else if (payload.threadId === rt.currentIdRef.current) {
+					rt.setRootUserInputRequest(payload.threadId, null);
 				}
 				return;
 			}

@@ -32,6 +32,10 @@ import {
 } from './dialect/historyEncoder';
 import { isValidToolName } from './dialect/encoder';
 import type { DialectId, DialectToolCall } from './dialect/types';
+import {
+  projectToolResultOutput,
+  type ToolResultImageAttachment,
+} from './toolResultContentCore';
 import { aiLogger } from '../../logger';
 
 /** user 消息内容块（V3 契约为数组；异常形态由 normalizeMessageContent 归一化） */
@@ -71,47 +75,6 @@ function normalizeMessageContent<T>(
     `[nativeRequestBody] ${role} 消息 content 非数组已归一化: index=${messageIndex} type=${typeof content} preview=${text.slice(0, 160)}`,
   );
   return text ? ([{ type: 'text', text }] as T[]) : [];
-}
-
-// info 将 assistant/tool 消息中的输出统一转为字符串
-function stringifyToolOutput(output: unknown): string {
-  if (!output || typeof output !== 'object') {
-    return String(output ?? '');
-  }
-
-  const record = output as {
-    type?: string;
-    value?: unknown;
-    text?: string;
-  };
-
-  if (record.type === 'text' || record.type === 'error-text') {
-    return String(record.value ?? '');
-  }
-
-  if (record.type === 'json' || record.type === 'error-json') {
-    return JSON.stringify(record.value ?? null);
-  }
-
-  if (record.type === 'content' && Array.isArray(record.value)) {
-    return record.value
-      .map((item) => {
-        if (!item || typeof item !== 'object') {
-          return String(item ?? '');
-        }
-        const contentItem = item as { type?: string; text?: string };
-        return contentItem.type === 'text'
-          ? (contentItem.text ?? '')
-          : JSON.stringify(item);
-      })
-      .join('\n');
-  }
-
-  if (typeof record.text === 'string') {
-    return record.text;
-  }
-
-  return JSON.stringify(output);
 }
 
 // info 将图片 part 的 data 转为 OpenAI image_url 可用的 URL
@@ -250,6 +213,23 @@ export function toOpenAiMessages(
   } = {},
 ): Array<Record<string, unknown>> {
   const { capabilities, hasTools = false, modelId, historyDialect } = options;
+  // info 视觉能力：content 输出内的图片按该位决定提升到多模态通道或保留占位文本
+  const supportsVision = capabilities?.supportsVision === true;
+  // info 工具结果图片提升挂起队列：同一组连续 tool 消息结束后统一补一条用户图片消息
+  const hoistedToolImages: ToolResultImageAttachment[] = [];
+  /** 把挂起的工具结果图片落成紧随工具结果组的用户多模态消息 */
+  const flushHoistedToolImages = (): void => {
+    if (hoistedToolImages.length === 0) {
+      return;
+    }
+    result.push({
+      role: 'user',
+      content: hoistedToolImages.splice(0).map((image) => ({
+        type: 'image_url',
+        image_url: { url: image.url },
+      })),
+    });
+  };
   // info 字段兼容轴视角：supportsDeveloperRole 声明端点接受 developer 角色发送 system 提示
   const axesCaps = capabilities as
     | (ModelCapabilities & {
@@ -269,6 +249,10 @@ export function toOpenAiMessages(
 
   for (let messageIndex = 0; messageIndex < prompt.length; messageIndex += 1) {
     const message = prompt[messageIndex]!;
+    // info 非 tool 消息到达前先落定挂起的工具图片，保证工具结果组连续且配对合法
+    if (message.role !== 'tool') {
+      flushHoistedToolImages();
+    }
     if (message.role === 'system') {
       result.push({
         role: systemRole,
@@ -279,7 +263,6 @@ export function toOpenAiMessages(
 
     if (message.role === 'user') {
       // info 仅视觉模型才内联 image_url；纯文本模型（如 glm-5.1）发送 image_url 会触发 HTTP 400
-      const supportsVision = capabilities?.supportsVision === true;
       const userParts = normalizeMessageContent<UserContentPart>(message.content, 'user', messageIndex);
       const imageCount = userParts.filter(
         (part) => part.type === 'file' && part.mediaType.startsWith('image/'),
@@ -430,7 +413,10 @@ export function toOpenAiMessages(
             }
             entries.push({
               name: part.toolName,
-              text: stringifyToolOutput(part.output),
+              text: projectToolResultOutput(part.output, {
+                supportsVision: false,
+                hoistImages: false,
+              }).text,
               index: entries.length,
             });
           }
@@ -447,15 +433,23 @@ export function toOpenAiMessages(
         if (part.type !== 'tool-result') {
           continue;
         }
-
+        const projection = projectToolResultOutput(part.output, {
+          supportsVision,
+          hoistImages: true,
+        });
+        if (projection.images.length > 0) {
+          hoistedToolImages.push(...projection.images);
+        }
         result.push({
           role: 'tool',
           tool_call_id: part.toolCallId,
-          content: stringifyToolOutput(part.output),
+          content: projection.text,
         });
       }
     }
   }
+  // info 末尾工具结果组的图片同样需要在请求收尾前补一条用户图片消息
+  flushHoistedToolImages();
 
   return result;
 }

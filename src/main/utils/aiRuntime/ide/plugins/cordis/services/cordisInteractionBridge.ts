@@ -9,18 +9,23 @@
  *   - 事件推送函数由调用方注入，本模块不依赖聊天服务（避免循环引用）
  *   - 决策取消、超时、拒绝一律映射为拒绝，绝不因异常放行
  */
-import { waitToolApproval, waitUserInput } from '../../../chat/agentInteractionCore';
+import { waitToolApprovalDetailed, waitUserInput } from '../../../chat/agentInteractionCore';
 import type {
   InteractionApprovalRequest,
   InteractionUserInputRequest,
+  ToolApprovalWaitOutcome,
 } from '../../../chat/agentInteractionCore';
+import { formatApprovalWaitLog } from '../../../chat/cuaMetricsLogCore';
+import { aiLogger } from '../../../../../logger';
 import { parseAskForm } from '../../../../../../../shared/ide/askForm/parse';
 import {
   configureCordisApprovalResolver,
+  type CordisApprovalOutcome,
   type CordisApprovalRequest,
   type CordisApprovalResolver,
 } from './cordisApprovalService';
 import {
+  CordisUserQuestionError,
   configureCordisUserQuestionAnswerer,
   type CordisUserQuestionAnswer,
   type CordisUserQuestionAnswerer,
@@ -33,6 +38,10 @@ import {
 } from './cordisWorkingDirectoryService';
 import { configureDshAgentMessageDeliverer } from './dshSessionCompat';
 import { deliverCordisAgentMessage } from '../cordisAgentMessaging';
+import {
+  syncCordisSessionPermission,
+  type CordisShellPermissionMode,
+} from './cordisPermissionSync';
 
 /** 交互门来源（轮次身份与事件推送） */
 export interface CordisInteractionSource {
@@ -46,8 +55,47 @@ export interface CordisInteractionSource {
   agentId?: string;
   /** 子任务标题 */
   agentTitle?: string;
+  /** IDE 命令权限三档（同步到 dsh 会话沙箱/审批策略） */
+  shellPermissionMode?: CordisShellPermissionMode;
   /** 事件推送到渲染层 */
   emit: (payload: Record<string, unknown>) => void;
+  /** 审批决策超时窗口（毫秒；缺省读 YUNA_GATE_DECISION_TIMEOUT_MS，默认 30 分钟，0 关闭） */
+  approvalTimeoutMs?: number;
+}
+
+/**
+ * 解析 cordis 审批决策超时窗口（毫秒）
+ *
+ * @returns 超时毫秒数；0 表示关闭
+ */
+function resolveApprovalDecisionTimeoutMs(): number {
+  const raw = process.env.YUNA_GATE_DECISION_TIMEOUT_MS;
+  if (raw !== undefined) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return 30 * 60 * 1000;
+}
+
+/**
+ * 把宿主审批等待终态映射为官方四态审批结论
+ *
+ * @param outcome 宿主审批等待终态
+ * @returns 官方四态审批结论
+ */
+export function mapToolApprovalWaitOutcome(
+  outcome: ToolApprovalWaitOutcome,
+): CordisApprovalOutcome {
+  if (outcome === 'approved' || outcome === 'session-memory') {
+    return 'allowed-once';
+  }
+  if (outcome === 'denied') {
+    return 'rejected';
+  }
+  // info 超时与轮次取消语义一致：按取消结算，不伪装成用户显式拒绝
+  return 'cancelled';
 }
 
 /**
@@ -145,22 +193,47 @@ export function createCordisApprovalResolver(
   source: CordisInteractionSource,
 ): CordisApprovalResolver {
   return async (request: CordisApprovalRequest) => {
+    /** 已下发审批卡 id（等待落定后推送撤卡事件） */
+    let approvalId: string | null = null;
     // info 复用既有审批门：会话记忆命中免弹卡、轮次取消自动拒绝、超时自动拒绝
-    const approved = await waitToolApproval({
+    const waited = await waitToolApprovalDetailed({
       threadId: source.threadId,
       signal: request.signal ?? source.signal,
-      emit: (req: InteractionApprovalRequest) =>
+      emit: (req: InteractionApprovalRequest) => {
+        approvalId = req.approvalId;
         source.emit({
           type: 'tool_approval_request',
           threadId: source.threadId,
           ...(source.agentId ? { agentId: source.agentId } : {}),
           ...(req as Record<string, unknown>),
           toolName: request.toolName,
-        }),
+        });
+      },
       toolName: request.toolName,
       ...(request.reason ? { detail: request.reason } : {}),
+      decisionTimeoutMs: source.approvalTimeoutMs ?? resolveApprovalDecisionTimeoutMs(),
     });
-    return approved ? 'allowed-once' : 'rejected';
+    const mappedOutcome = mapToolApprovalWaitOutcome(waited.outcome);
+    aiLogger.info(
+      formatApprovalWaitLog({
+        threadId: source.threadId,
+        toolName: request.toolName,
+        ...(approvalId ? { approvalId } : {}),
+        outcome: waited.outcome,
+        waitedMs: waited.waitedMs,
+        mappedOutcome,
+        ...(source.agentId ? { agentId: source.agentId } : {}),
+      }),
+    );
+    if (approvalId) {
+      // info 审批门已落定（含取消/中止/其他窗口响应）：推送撤卡事件，避免渲染层残留失效审批卡
+      source.emit({
+        type: 'tool_approval_dismissed',
+        threadId: source.threadId,
+        approvalId,
+      });
+    }
+    return mappedOutcome;
   };
 }
 
@@ -175,15 +248,19 @@ export function createCordisUserQuestionAnswerer(
 ): CordisUserQuestionAnswerer {
   return async (request: CordisUserQuestionRequest): Promise<CordisUserQuestionAnswer> => {
     const html = renderQuestionsForm(request.questions);
+    /** 已下发提问卡 id（等待落定后推送撤卡事件） */
+    let requestId: string | null = null;
     const submission = await waitUserInput({
       threadId: source.threadId,
       signal: request.signal ?? source.signal,
-      emit: (req: InteractionUserInputRequest) =>
+      emit: (req: InteractionUserInputRequest) => {
+        requestId = req.requestId;
         source.emit({
           type: 'user_input_request',
           threadId: source.threadId,
           request: req,
-        }),
+        });
+      },
       html,
       form: parseAskForm(html),
       questions: request.questions,
@@ -191,6 +268,21 @@ export function createCordisUserQuestionAnswerer(
         ? { agentId: source.agentId, agentTitle: source.agentTitle ?? source.agentId }
         : {}),
     });
+    if (requestId) {
+      // info 提问门已落定（含取消/中止/其他窗口响应）：推送撤卡事件，避免渲染层残留失效提问卡
+      source.emit({
+        type: 'user_input_dismissed',
+        threadId: source.threadId,
+        requestId,
+      });
+    }
+    if (submission.aborted) {
+      // info 与官方同口径：等待被中止按 ASK_ABORTED 抛错，不伪造空选择答案
+      throw new CordisUserQuestionError(
+        'ask_user_question was aborted before the user answered',
+        'ASK_ABORTED',
+      );
+    }
     const answers = request.questions.map((question) =>
       toAnswerItem(question, submission.data[question.id]),
     );
@@ -212,6 +304,12 @@ export async function runWithCordisInteraction<T>(
   source: CordisInteractionSource,
   task: () => Promise<T>,
 ): Promise<T> {
+  // info 交互门前同步命令权限：三档权限落实到会话沙箱与审批策略
+  syncCordisSessionPermission({
+    threadId: source.threadId,
+    workspaceRoot: source.workspaceRoot,
+    shellPermissionMode: source.shellPermissionMode,
+  });
   configureCordisApprovalResolver(createCordisApprovalResolver(source));
   configureCordisUserQuestionAnswerer(createCordisUserQuestionAnswerer(source));
   // info 会话目录来源：插件 ctx.workingDirectory 读到当前会话工作区根

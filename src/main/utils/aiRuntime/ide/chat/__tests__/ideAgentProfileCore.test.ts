@@ -267,10 +267,9 @@ describe('applyIdeAgentToolPolicy', () => {
     expect(tools).toEqual({ read: 5 });
   });
 
-  it('MCP 白名单仅保留指定服务器，并移除发现/资源读取入口', () => {
+  it('MCP 白名单仅保留指定服务器，并移除资源读取入口', () => {
     const tools: Record<string, unknown> = {
       read: 1,
-      tool_search: 2,
       list_mcp_resources: 3,
       read_mcp_resource: 4,
       'mcp__git__status': 5,
@@ -286,7 +285,6 @@ describe('applyIdeAgentToolPolicy', () => {
 
   it('MCP 白名单为空时不做限制', () => {
     const tools: Record<string, unknown> = {
-      tool_search: 1,
       list_mcp_resources: 2,
       read_mcp_resource: 3,
       'mcp__git__status': 4,
@@ -297,7 +295,6 @@ describe('applyIdeAgentToolPolicy', () => {
       permissionMode: 'default',
     });
     expect(tools).toEqual({
-      tool_search: 1,
       list_mcp_resources: 2,
       read_mcp_resource: 3,
       'mcp__git__status': 4,
@@ -310,7 +307,6 @@ describe('applyIdeAgentToolPolicy', () => {
       run_command: 2,
       write_file: 3,
       edit_file: 4,
-      tool_search: 5,
       'mcp__git__status': 6,
     };
     applyIdeAgentToolPolicy(tools, {

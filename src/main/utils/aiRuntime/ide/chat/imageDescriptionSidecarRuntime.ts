@@ -14,14 +14,14 @@ import {
   buildImageDescriptionFallback,
 } from './imageDescriptionTextCore';
 
-/** 默认描述器：复用本机图片转文字能力（失败返回 null） */
+/** 默认描述器：复用本机带像素框的 OCR 布局识别（失败返回 null） */
 async function describeWithLocalImageToText(input: ImageDescribeInput): Promise<string | null> {
-  if (!input.filePath) {
-    return null;
-  }
   try {
-    const { ocrImageToText } = await import('../../core/ocrImageToText');
-    const text = await ocrImageToText(input.filePath);
+    const { describeImageOcrForModel } = await import('./imageOcrLayoutRuntime');
+    const text = await describeImageOcrForModel({
+      data: input.bytes,
+      mediaType: input.mimeType,
+    });
     return text.trim() || null;
   } catch {
     return null;

@@ -146,6 +146,7 @@ describe('shakeHistoryForModelSend', () => {
       tokenLimit: 2000,
       recentKeep: 2,
       summaryText: null,
+      deterministicPrune: false,
     });
     expect(result.level).toBe('budget');
     expect(result.items).toHaveLength(history.length);

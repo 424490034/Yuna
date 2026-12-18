@@ -8,6 +8,9 @@
 /** 全局图片条数预算地板（条数无规则宿主与未知 provider 的保守回退） */
 export const GLOBAL_IMAGE_COUNT_FLOOR = 5;
 
+/** 通用 custom openai-completions 网关图片条数预算（默认 20 张） */
+export const CUSTOM_GATEWAY_IMAGE_COUNT_BUDGET = 20;
+
 /**
  * 条数预算身份入参（预算身份的条数轴子集：厂商 + OAuth 类型 + 模型 id）；
  * apiProtocol/baseUrl 为身份统一字段，条数解析本身不消费（宿主判定由调用方
@@ -25,6 +28,10 @@ export interface ProviderImageCountBudgetIdentity {
 interface ProviderImageCountBudgetRow {
   vendorId: string;
   oauthProvider?: string;
+  /** 仅匹配未声明 oauthProvider 的普通自定义网关 */
+  noOAuthProvider?: boolean;
+  /** 协议限定（如通用 custom openai-completions 网关行） */
+  apiProtocols?: readonly string[];
   /** 通用档：自定义网关与非预算宿主生效 */
   imageCountBudget: number;
   /** 官方端点档：请求抵达自有宿主时替代通用档 */
@@ -45,7 +52,8 @@ type Revision = readonly [number, number, number];
 /**
  * 条数预算表：anthropic 官方 600、4.6 前 200k 窗版本 100、网关通用 90；
  * codex 官方 2000、网关 200；deepseek 自有宿主 600、网关保守 5；cursor
- * 通用 60、default 路由与 Claude 系模型 20；gemini-cli 200。
+ * 通用 60、default 路由与 Claude 系模型 20；gemini-cli 200；通用 custom
+ * openai-completions 网关（无 OAuth 路由）保守 20。
  */
 const PROVIDER_IMAGE_COUNT_BUDGET_ROWS: readonly ProviderImageCountBudgetRow[] = [
   { vendorId: 'anthropic', imageCountBudget: 90, officialImageCountBudget: 600, officialNarrowWindowImageCountBudget: 100, narrowWindowMatch: isNarrowWindowClaudeModelId },
@@ -54,6 +62,7 @@ const PROVIDER_IMAGE_COUNT_BUDGET_ROWS: readonly ProviderImageCountBudgetRow[] =
   { vendorId: 'deepseek', imageCountBudget: 5, officialImageCountBudget: 600 },
   { vendorId: 'cursor', imageCountBudget: 60, modelTierImageCountBudget: 20, modelTierMatch: isCursorTwentyImageModelId },
   { vendorId: 'google-gemini-cli', imageCountBudget: 200 },
+  { vendorId: 'custom', apiProtocols: ['openai-completions'], noOAuthProvider: true, imageCountBudget: CUSTOM_GATEWAY_IMAGE_COUNT_BUDGET },
 ];
 
 /** 版本三元组字典序比较：负/零/正 */
@@ -119,7 +128,10 @@ export function resolveImageCountBudget(identity: ProviderImageCountBudgetIdenti
   const row = PROVIDER_IMAGE_COUNT_BUDGET_ROWS.find(
     (candidate) =>
       candidate.vendorId === identity.vendorId &&
-      (!candidate.oauthProvider || candidate.oauthProvider === identity.oauthProvider),
+      (!candidate.oauthProvider || candidate.oauthProvider === identity.oauthProvider) &&
+      (!candidate.noOAuthProvider || identity.oauthProvider === undefined) &&
+      (!candidate.apiProtocols ||
+        (identity.apiProtocol !== undefined && candidate.apiProtocols.includes(identity.apiProtocol))),
   );
   if (!row) return GLOBAL_IMAGE_COUNT_FLOOR;
   // info 官方端点档：仅预算宿主生效；窄窗口模型按版本再降档

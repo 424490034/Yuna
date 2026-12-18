@@ -1,6 +1,6 @@
 /**
  * imagePreprocessCore — 发送前图片预处理（洋葱圈 Core 层）
- * imagePreprocess 定义：长边 2048 内缩放 + 4MB 目标体积 + JPEG 质量阶梯，
+ * imagePreprocess 定义：长边 2000 内缩放 + 1MiB 目标体积 + JPEG 质量阶梯，
  * 防止超大图/截图以 base64 直发触发 provider 限制（Anthropic base64 5MB / 8000px 直接 400）。
  * sharp 内存变换与文件 IO；GIF 直接穿透（保留动画帧）。
  */
@@ -53,6 +53,10 @@ export interface SharpPipelineLike {
   png(options?: { compressionLevel?: number }): SharpPipelineLike;
   /** 输出 JPEG */
   jpeg(options?: { quality?: number; mozjpeg?: boolean }): SharpPipelineLike;
+  /** 输出 WebP（透明图保留 alpha 通道） */
+  webp(options?: { quality?: number }): SharpPipelineLike;
+  /** 读取像素统计（判断 alpha 通道是否实际透明） */
+  stats(): Promise<{ isOpaque?: boolean }>;
   /** 输出到内存 */
   toBuffer(): Promise<Buffer>;
 }
@@ -60,8 +64,8 @@ export interface SharpPipelineLike {
 /** sharp 工厂（worker 内通过 createRequire 解析后注入） */
 export type SharpFactory = (input: Buffer) => SharpPipelineLike;
 
-/** 全局目标体积上限（字节） */
-const IMAGE_TARGET_BYTES = 4 * 1024 * 1024;
+/** 全局目标体积上限（字节；单图默认 1MiB 硬上限） */
+export const IMAGE_TARGET_BYTES = 1024 * 1024;
 
 /** 取正数预算（含 undefined 判定） */
 function positiveBudget(value?: number): number | undefined {
@@ -71,7 +75,7 @@ function positiveBudget(value?: number): number | undefined {
 }
 
 /**
- * 解析生效目标体积：显式预算、provider 预算与全局 4MB 取最小。
+ * 解析生效目标体积：显式预算、provider 预算与全局 1MiB 取最小。
  * @param requested 显式目标体积
  * @param identity provider 身份（缺省不参与收紧）
  * @returns 目标字节数
@@ -107,11 +111,11 @@ export async function preprocessImageBuffer(
   targetBytes: number,
 ): Promise<ImagePreprocessResult> {
   // info 算法内常量随函数序列化进 worker，保证主进程与 worker 口径一致
-  const longEdgeCap = 2048;
+  const longEdgeCap = 2000;
   const resizeShrinkFactor = 0.75;
   const minLongEdge = 512;
   const maxCompressRounds = 6;
-  const supportedFormats = new Set(['png', 'jpeg', 'jpg', 'webp']);
+  const supportedFormats = new Set(['png', 'jpeg', 'jpg', 'webp', 'gif']);
   const qualities: number[] = [];
   for (let q = 85; q >= 40; q -= 15) {
     qualities.push(q);
@@ -163,7 +167,20 @@ export async function preprocessImageBuffer(
     };
   }
 
-  const hasAlpha = meta.hasAlpha === true;
+  const hasAlphaChannel = meta.hasAlpha === true;
+  // info 元数据仅声明存在 alpha 通道，不代表像素实际透明：统计确认全不透明时按不透明走 JPEG，
+  // info 仅真实含透明像素的图片走 WebP 保 alpha；全不透明图片走 JPEG 编码以压低体积
+  let hasAlpha = hasAlphaChannel;
+  if (hasAlphaChannel) {
+    try {
+      const stats = await sharpFactory(raw).stats();
+      if (stats && stats.isOpaque === true) {
+        hasAlpha = false;
+      }
+    } catch {
+      // info 统计失败保留 alpha 编码路径，避免透明图被错误压成不透明图
+    }
+  }
   // info 长边超限先等比缩放（inside 不放大小图）
   const longEdge = Math.max(srcWidth, srcHeight);
   const scaleDown = longEdge > longEdgeCap ? longEdgeCap / longEdge : 1;
@@ -182,15 +199,11 @@ export async function preprocessImageBuffer(
         fit: 'inside',
         withoutEnlargement: true,
       });
-      // info 有透明通道保 PNG，不透明统一转 JPEG（输出策略）
+      // info 有实际透明像素保 alpha 走 WebP，不透明走 JPEG（质量阶梯共用）
+      const quality = qualities[Math.min(round, qualities.length - 1)];
       out = hasAlpha
-        ? await pipeline.png({ compressionLevel: 9 }).toBuffer()
-        : await pipeline
-            .jpeg({
-              quality: qualities[Math.min(round, qualities.length - 1)],
-              mozjpeg: true,
-            })
-            .toBuffer();
+        ? await pipeline.webp({ quality }).toBuffer()
+        : await pipeline.jpeg({ quality, mozjpeg: true }).toBuffer();
     } catch (err) {
       return {
         ok: false,
@@ -201,7 +214,7 @@ export async function preprocessImageBuffer(
     if (out.length <= targetBytes) {
       return {
         ok: true,
-        mimeType: hasAlpha ? 'image/png' : 'image/jpeg',
+        mimeType: hasAlpha ? 'image/webp' : 'image/jpeg',
         buffer: out,
         width: curWidth,
         height: curHeight,
@@ -229,10 +242,10 @@ export async function preprocessImageBuffer(
 }
 
 /**
- * 图片预处理：长边缩放到 2048 内 → GIF 直通 / alpha 通道走 PNG、其余 JPEG →
+ * 图片预处理：长边缩放到 2000 内 → GIF 直通 / 真实透明走 WebP 保 alpha、不透明走 JPEG →
  * 最多六轮降质与尺寸缩低压到目标体积内（外部预算更严时按预算收紧，机制不回退）
  * @param raw 原始图片字节
- * @param options 预算入参（显式预算/provider 身份；缺省走全局 4MB）
+ * @param options 预算入参（显式预算/provider 身份；缺省走全局 1MiB）
  */
 export async function preprocessImageForSend(
   raw: Buffer,

@@ -41,10 +41,9 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   'TaskGet',
   'TaskOutput',
   'TaskCreate',
-  // info MCP 资源与工具发现
+  // info MCP 资源
   'list_mcp_resources',
   'read_mcp_resource',
-  'tool_search',
   // info Web 只读
   'web__search',
   'web__fetch',
@@ -102,7 +101,7 @@ function scheduleWaitsFor(
 
 /**
  * 创建副作用依赖调度器实例（在途登记随闭包存活，生命周期与一轮对话一致）。
- * 单独导出以便 tool_search 动态回填场景复用同一调度状态。
+ * 单独导出以便单工具包装场景复用同一调度状态。
  * @param options.maxSharedConcurrency 同时执行上限（默认 10）
  * @returns wrapTool 单工具包装函数（保持原工具描述/schema，仅调度 execute）
  */

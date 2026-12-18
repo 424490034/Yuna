@@ -124,6 +124,21 @@ describe('projectIdeProvidersToCordis', () => {
     expect(route.models.find((model) => model.id === 'mock-chat')?.input).toEqual(['text', 'image']);
   });
 
+  it('按模型显式开启多模态：仅对应模型声明 text+image 输入模态', async () => {
+    const stub = makeCtxStub();
+    await projectIdeProvidersToCordis(stub.ctx, {
+      accounts: [{ ...VALID_ACCOUNT, visionModels: ['mock-vision'] }],
+      defaultAccountId: 'custom-e2emock',
+    });
+    const providers = (stub.replaceCalls[0]?.section as { providers: Record<string, unknown> }).providers;
+    const route = providers['custom-e2emock'] as { models: Array<{ id: string; input?: string[] }> };
+    expect(route.models.find((model) => model.id === 'mock-vision')?.input).toEqual([
+      'text',
+      'image',
+    ]);
+    expect(route.models.find((model) => model.id === 'mock-chat')?.input).toBeUndefined();
+  });
+
   it('不完整账号跳过：无 key / 无端点 / 协议外 / 无模型目录都不进 profiles', async () => {
     const stub = makeCtxStub();
     keyStore.set('no-key', undefined);

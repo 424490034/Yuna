@@ -1547,6 +1547,16 @@ export function renderAlwaysRuleBlocks(rules: AgentConfiguredRule[]): string[] {
     );
 }
 
+/**
+ * 全量启用配置规则块渲染（继承主能力子代理：always/glob/manual 全部 scope 全文注入）。
+ * 与 renderAlwaysRuleBlocks 共用同一规则头格式，调用方负责聚合预算裁剪。
+ */
+export function renderAllConfiguredRuleBlocks(rules: AgentConfiguredRule[]): string[] {
+  return rules
+    .filter((r) => r.enabled)
+    .map((r) => `#### Rule: ${ruleNameWithOrigin(r.name, r.origin)}\n${r.content}`);
+}
+
 /** 配置规则 glob 命中筛取（atPaths 任一路径命中模式即命中；供渲染与清单互斥共用） */
 export function matchConfiguredGlobRules(
   rules: AgentConfiguredRule[],

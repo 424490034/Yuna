@@ -46,7 +46,7 @@ export type UseAgentSessionActionsResult = {
 	onSubmitAgentUserInput: (
 		requestId: string,
 		submission: AgentUserInputSubmission
-	) => Promise<void>;
+	) => Promise<boolean>;
 	onWaitAgent: (agentId: string) => Promise<boolean>;
 	onResumeAgent: (agentId: string) => Promise<boolean>;
 	onCloseAgent: (agentId: string) => Promise<boolean>;
@@ -152,9 +152,9 @@ export function useAgentSessionActions(
 	);
 
 	const onSubmitAgentUserInput = useCallback(
-		async (requestId: string, submission: AgentUserInputSubmission) => {
+		async (requestId: string, submission: AgentUserInputSubmission): Promise<boolean> => {
 			if (!currentId || !shell) {
-				return;
+				return false;
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId,
@@ -169,9 +169,11 @@ export function useAgentSessionActions(
 					false,
 					result?.error || result?.message || result?.code || t('app.chatSendFailed'),
 				);
-				return;
+				// info 提交失败返回 false：待答交互据此保留可答状态，不误判已关闭
+				return false;
 			}
 			showTransientToast(true, t('agent.userInput.submittedToast'));
+			return true;
 		},
 		[currentId, shell, showTransientToast, t]
 	);

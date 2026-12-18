@@ -34,3 +34,29 @@ describe('requiresThinkingPresence 能力位', () => {
     expect(caps.supportsVision).toBe(true);
   });
 });
+
+describe('deepseek-v4 系列能力口径', () => {
+  it('deepseek-v4 系列声明 1M 窗口与视觉输入能力', () => {
+    const caps = resolveModelCapabilities('deepseek-v4.1-flash', 'custom', 'openai-completions');
+    expect(caps.contextWindow).toBe(1_048_576);
+    expect(caps.supportsVision).toBe(true);
+    expect(caps.supportsReasoning).toBe(true);
+    expect(caps.requiresReasoningContentForToolCalls).toBe(true);
+    expect(caps.requiresThinkingPresence).toBe(true);
+  });
+});
+
+describe('GLM-5.2/5.3 上下文窗口口径', () => {
+  it('glm-5.2/5.3 系列为 1M（与共享窗口表一致，早于通用 glm-5 规则命中）', () => {
+    expect(resolveModelCapabilities('glm-5.3', 'zai').contextWindow).toBe(1_000_000);
+    expect(resolveModelCapabilities('glm-5.3-flash', 'zhipu').contextWindow).toBe(1_000_000);
+    expect(resolveModelCapabilities('glm-5.2', 'custom').contextWindow).toBe(1_000_000);
+    expect(resolveModelCapabilities('glm-5.2-flash', 'custom').contextWindow).toBe(1_000_000);
+  });
+
+  it('其余 glm-5/glm-4 仍按 128k 处理', () => {
+    expect(resolveModelCapabilities('glm-5', 'zai').contextWindow).toBe(128_000);
+    expect(resolveModelCapabilities('glm-5.1', 'custom').contextWindow).toBe(128_000);
+    expect(resolveModelCapabilities('glm-4-plus', 'zhipu').contextWindow).toBe(128_000);
+  });
+});

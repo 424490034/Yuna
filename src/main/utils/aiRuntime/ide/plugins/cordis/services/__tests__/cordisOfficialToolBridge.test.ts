@@ -4,6 +4,20 @@
 /**
  * 官方工具桥测试：列表归一、执行分流、content 转换、附加上下文与结论信号。
  */
+// info 图片预处理执行器替身：记录调用并避免单测启动 worker 线程
+const mockPreprocessImageOffMain = jest.fn(
+  async (_raw: Buffer, _options: unknown): Promise<unknown> => ({
+    ok: false,
+    kind: 'decode_failed',
+    detail: 'unset',
+  }),
+);
+
+jest.mock('../../../../chat/imagePreprocessWorker', () => ({
+  preprocessImageForSendOffMain: (raw: Buffer, options: unknown) =>
+    mockPreprocessImageOffMain(raw, options),
+}));
+
 import {
   listOfficialAgentTools,
   runOfficialToolCall,
@@ -76,6 +90,16 @@ describe('listOfficialAgentTools', () => {
       { type: 'object', properties: {} },
       { type: 'object', properties: {} },
     ]);
+  });
+
+  it('scope 入参原样透传官方 getAll（门面对象即 scope key，禁止解包 ctx）', async () => {
+    // info 门面对象被 createScope(ctx, key=facade) 登记为 scope key：
+    //      官方 getAll 沿 scope 链找根注册表，传解包后的纯 ctx 会取空工具面
+    const facade = { id: 'ta-1', ctx: { marker: 'ctx' } };
+    const getAll = jest.fn(() => []);
+    bindRoot({ tools: { getAll } });
+    await listOfficialAgentTools(facade);
+    expect(getAll).toHaveBeenCalledWith(facade);
   });
 
   it('服务缺失或 getAll 抛错时返回空列表', async () => {
@@ -192,6 +216,98 @@ describe('runOfficialToolCall', () => {
     await expect(
       runOfficialToolCall({ name: 't', args: {}, callId: 'c1', agent: {} }),
     ).rejects.toThrow('附件服务不可用');
+  });
+
+  it('携带 provider 预算身份时对出站超预算媒体块重编码', async () => {
+    const readImage = jest.fn(async () => ({
+      ref: { mediaType: 'image/png' },
+      data: new Uint8Array(786_433),
+    }));
+    bindRoot({
+      tools: {
+        execute: () => ({
+          results: [
+            {
+              callId: 'c1',
+              result: {
+                isError: false,
+                content: [{ type: 'image', attachment: { id: 'att-big', mediaType: 'image/png' } }],
+              },
+            },
+          ],
+        }),
+      },
+      attachments: { readImage },
+    });
+    mockPreprocessImageOffMain.mockClear();
+    mockPreprocessImageOffMain.mockResolvedValueOnce({
+      ok: true,
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from([1, 2, 3, 4]),
+      width: 8,
+      height: 8,
+      reencoded: true,
+    });
+    const providerIdentity = {
+      vendorId: 'custom',
+      apiProtocol: 'openai-completions',
+      baseUrl: 'https://api.example.com/v1',
+    };
+    const outcome = await runOfficialToolCall({
+      name: 'cua_run_code',
+      args: {},
+      callId: 'c1',
+      agent: {},
+      providerIdentity,
+    });
+    expect(mockPreprocessImageOffMain).toHaveBeenCalledTimes(1);
+    expect(mockPreprocessImageOffMain.mock.calls[0]?.[1]).toEqual({ providerIdentity });
+    expect(outcome.content).toEqual([
+      {
+        type: 'media',
+        data: Buffer.from([1, 2, 3, 4]).toString('base64'),
+        mediaType: 'image/jpeg',
+      },
+    ]);
+  });
+
+  it('预算内图片不触发重编码且未携带身份时保持原图', async () => {
+    const readImage = jest.fn(async () => ({
+      ref: { mediaType: 'image/png' },
+      data: new Uint8Array([1, 2, 3]),
+    }));
+    bindRoot({
+      tools: {
+        execute: () => ({
+          results: [
+            {
+              callId: 'c1',
+              result: {
+                isError: false,
+                content: [{ type: 'image', attachment: { id: 'att-small', mediaType: 'image/png' } }],
+              },
+            },
+          ],
+        }),
+      },
+      attachments: { readImage },
+    });
+    mockPreprocessImageOffMain.mockClear();
+    const withIdentity = await runOfficialToolCall({
+      name: 'cua_run_code',
+      args: {},
+      callId: 'c1',
+      agent: {},
+      providerIdentity: {
+        vendorId: 'custom',
+        apiProtocol: 'openai-completions',
+        baseUrl: 'https://api.example.com/v1',
+      },
+    });
+    expect(mockPreprocessImageOffMain).not.toHaveBeenCalled();
+    expect(withIdentity.content).toEqual([
+      { type: 'media', data: Buffer.from([1, 2, 3]).toString('base64'), mediaType: 'image/png' },
+    ]);
   });
 
   it('失败结果返回错误消息且优先取匹配 callId 的条目', async () => {

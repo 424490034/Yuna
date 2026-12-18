@@ -17,7 +17,7 @@ export function stableToolOrder(names: Iterable<string>): string[] {
 }
 
 /** 动态尾部工具名白名单（MCP 资源/发现工具；集合随连接与发现名单变化，位置固定贴尾） */
-const DYNAMIC_TAIL_TOOL_NAMES = new Set(['list_mcp_resources', 'read_mcp_resource', 'tool_search']);
+const DYNAMIC_TAIL_TOOL_NAMES = new Set(['list_mcp_resources', 'read_mcp_resource']);
 
 /**
  * 判定动态尾部工具名：mcp__ 前缀映射工具 + MCP 资源/发现工具。

@@ -99,7 +99,7 @@ export function isModeWithoutMcpTools(mode: IdeComposerMode | undefined): boolea
   return mode === 'ask' || mode === 'debug';
 }
 
-/** 是否为应剥离的工具名（MCP 动态工具 mcp__* 前缀 + 延迟发现入口 tool_search） */
+/** 是否为应剥离的工具名（MCP 动态工具 mcp__* 前缀） */
 export function shouldStripMcpToolName(toolName: string): boolean {
-  return toolName === 'tool_search' || toolName.startsWith('mcp__');
+  return toolName.startsWith('mcp__');
 }

@@ -508,6 +508,16 @@ export function emitCordisAgentLifecycle(
   emitCordisEvent(eventName, { agent, status });
 }
 
+/** 官方 pre-step 的模型选择载荷（ModelSelection：provider/model 必填，推理强度可选） */
+export interface CordisAgentModelSelection {
+  /** 路由 provider 标识 */
+  provider: string;
+  /** 模型标识 */
+  model: string;
+  /** 推理强度（缺省沿用适配器默认） */
+  reasoningEffort?: string;
+}
+
 /** 代理 pre-step 决策（官方形状） */
 export interface CordisAgentPreStepDecision {
   /** 决策类型：reject 跳过本步，enter 进入本步 */
@@ -531,6 +541,7 @@ export async function emitCordisAgentPreStep(params: {
   turn: number;
   step: number;
   signal: AbortSignal;
+  modelSelection: CordisAgentModelSelection;
 }): Promise<unknown[] | null> {
   // info 官方 pre-step 的 messages 是 UserMessage（带 source.kind）：插件普遍直接读
   // info message.source.kind；宿主消息无该字段时投影一层，派发后按需还原，绝不回写宿主消息
@@ -560,6 +571,7 @@ export async function emitCordisAgentPreStep(params: {
       turn: params.turn,
       step: params.step,
       signal: params.signal,
+      modelSelection: params.modelSelection,
     },
     // info 官方默认决策：next() 即进入本步并沿用原消息
     async (): Promise<CordisAgentPreStepDecision> => ({
@@ -930,9 +942,21 @@ export function emitCordisAgentInboxInserted(params: {
   cwd?: string;
   message: Record<string, unknown>;
 }): void {
+  // info 官方 UserMessage 契约：content 为内容块数组、source.kind 必有（插件直接读 source.kind）
+  const raw = params.message;
+  const message: Record<string, unknown> = { ...raw };
+  if (typeof message.content === 'string') {
+    message.content = [{ type: 'text', text: message.content }];
+  }
+  if (!Array.isArray(message.content)) {
+    message.content = [];
+  }
+  if (!message.source || typeof message.source !== 'object') {
+    message.source = { kind: 'user' };
+  }
   emitCordisEvent('agent/inbox/inserted', {
     agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
-    message: params.message,
+    message,
   });
 }
 
