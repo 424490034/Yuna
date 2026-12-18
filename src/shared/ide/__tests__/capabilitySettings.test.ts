@@ -9,14 +9,16 @@ import {
 import { DEFAULT_PHASE7_CAPABILITY_SETTINGS } from '../capabilityPhase7Settings';
 
 describe('capabilitySettings', () => {
-  it('缺省输入回落默认值', () => {
+  it('缺省输入回落外置优先与常用资料目录', () => {
     expect(normalizeCapabilitySettings(undefined)).toEqual(DEFAULT_CAPABILITY_SETTINGS);
     expect(normalizeCapabilitySettings(null)).toEqual(DEFAULT_CAPABILITY_SETTINGS);
     expect(normalizeCapabilitySettings([])).toEqual(DEFAULT_CAPABILITY_SETTINGS);
     expect(normalizeCapabilitySettings('x')).toEqual(DEFAULT_CAPABILITY_SETTINGS);
+    expect(DEFAULT_CAPABILITY_SETTINGS.browserEngine).toBe('external');
+    expect(DEFAULT_CAPABILITY_SETTINGS.useDedicatedProfile).toBe(false);
   });
 
-  it('浏览器引擎模式非法值回落内置', () => {
+  it('浏览器引擎旧字段归一化保持兼容', () => {
     expect(normalizeBrowserEngineMode('external')).toBe('external');
     expect(normalizeBrowserEngineMode('builtin')).toBe('builtin');
     expect(normalizeBrowserEngineMode('remote')).toBe('builtin');
@@ -35,18 +37,31 @@ describe('capabilitySettings', () => {
     expect(normalizeExternalBrowserMode(undefined)).toBe('auto');
   });
 
-  it('组合字段逐项归一化', () => {
+  it('旧双入口设置迁移到外置优先和专用目录开关', () => {
     const result = normalizeCapabilitySettings({
-      browserEngine: 'external',
+      browserEngine: 'builtin',
       externalBrowserMode: 'dedicated',
+      relayBrowser: 'edge',
       computerEnabled: true,
     });
     expect(result).toEqual({
       browserEngine: 'external',
       externalBrowserMode: 'dedicated',
-      relayBrowser: 'auto',
+      relayBrowser: 'edge',
+      useDedicatedProfile: true,
       phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
+  });
+
+  it('新的专用目录开关优先于旧登录态字段', () => {
+    const result = normalizeCapabilitySettings({
+      externalBrowserMode: 'dedicated',
+      useDedicatedProfile: false,
+      relayBrowser: 'helium',
+    });
+    expect(result.externalBrowserMode).toBe('auto');
+    expect(result.useDedicatedProfile).toBe(false);
+    expect(result.relayBrowser).toBe('helium');
   });
 
   it('中继目标浏览器偏好归一化', () => {
@@ -60,7 +75,7 @@ describe('capabilitySettings', () => {
     ).toBe('helium');
   });
 
-  it('外置引擎判定', () => {
+  it('外置引擎判定兼容旧调用方', () => {
     expect(isExternalBrowserEngine('external')).toBe(true);
     expect(isExternalBrowserEngine('builtin')).toBe(false);
   });

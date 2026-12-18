@@ -9,7 +9,6 @@ import {
   SUMMARY_TEXT_LIMIT,
   truncateSummaryText,
 } from './capabilityActionLabels';
-import { BROWSER_APP_KEYWORDS as BROWSER_APP_KEYWORD_LIST } from '../../../ai/tools/ide/capabilityToolCatalog';
 
 /** 能力调用参数视图（只读取已知字段，未知字段一律忽略） */
 export interface CapabilityActionParams {
@@ -29,7 +28,7 @@ export interface CapabilityActionParams {
   chain?: unknown;
   /** console/errors 捕获条数上限 */
   limit?: unknown;
-  /** 浏览器后端：关键字 / CDP 端点 URL / 可执行文件路径 */
+  /** 旧版参数兼容视图：当前统一浏览器不再暴露浏览器后端入参 */
   app?: unknown;
   /** 可执行文件启动参数 */
   argv?: unknown;
@@ -39,32 +38,9 @@ export interface CapabilityActionParams {
   insecure?: unknown;
 }
 
-/** 浏览器后端关键字（关键字不指向可执行文件或端点） */
-const BROWSER_APP_KEYWORDS = new Set<string>(BROWSER_APP_KEYWORD_LIST);
-
-/** scheme:// 形态（CDP 端点；Windows 盘符 C:\ 不匹配） */
-const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
-
 /** 生成浏览器打开页的关键风险入参提示（逐项类型守卫，非法入参一律忽略） */
 function browserOpenRiskNotes(view: CapabilityActionParams): string[] {
   const notes: string[] = [];
-  const app = typeof view.app === 'string' ? view.app.trim() : '';
-  if (app && !BROWSER_APP_KEYWORDS.has(app)) {
-    if (URL_SCHEME.test(app)) {
-      notes.push(`接管既有调试端点 ${truncateSummaryText(app, SUMMARY_PATH_LIMIT)}`);
-    } else {
-      notes.push(`启动应用 ${truncateSummaryText(app, SUMMARY_PATH_LIMIT)}`);
-    }
-  }
-  if (Array.isArray(view.argv)) {
-    const argv = view.argv.filter((item): item is string => typeof item === 'string' && item.length > 0);
-    if (argv.length > 0) {
-      notes.push(`启动参数 ${truncateSummaryText(argv.join(' '), SUMMARY_PATH_LIMIT)}`);
-    }
-  }
-  if (app === 'relay') {
-    notes.push('接管用户自己的浏览器');
-  }
   if (typeof view.target === 'string' && view.target) {
     notes.push(`选择页面 ${truncateSummaryText(view.target, SUMMARY_PATH_LIMIT)}`);
   }

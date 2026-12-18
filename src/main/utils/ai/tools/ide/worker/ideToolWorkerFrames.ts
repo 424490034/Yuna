@@ -4,6 +4,8 @@
 import { toolWireSchema } from '@oh-my-pi/pi-ai';
 import type { IdeToolVendorTool } from '@oh-my-pi/pi-coding-agent';
 
+import type { BrowserInvocationPreferences } from '../../../../../../shared/ide/capabilitySettings';
+
 import {
   BROWSER_CAPABILITY_DESCRIPTION,
   BROWSER_CAPABILITY_PARAMETERS,
@@ -12,6 +14,7 @@ import {
   isIdeCapabilityToolName,
   isIdeToolName,
   type IdeCapabilityToolName,
+  type IdeCapabilityHostInvokeResultFrame,
   type IdeLspManageFrame,
   type IdeSnapcompactFrame,
   type IdeSnapcompactResult,
@@ -35,6 +38,13 @@ function readFrameOp(frame: unknown): string {
   }
   const op = (frame as Record<string, unknown>).op;
   return typeof op === 'string' ? op : 'unknown';
+}
+
+/** 判定反向主机应答帧：与 op 帧使用不同判别字段，需显式收窄 */
+function isHostInvokeResultFrame(
+  frame: IdeToolMainToWorkerFrame,
+): frame is IdeCapabilityHostInvokeResultFrame {
+  return (frame as Record<string, unknown>).type === 'host-invoke-result';
 }
 
 /** 能力工具静态契约（描述 + 参数 schema） */
@@ -81,7 +91,6 @@ export interface WorkerFrameContext {
     sessionKey: string,
     cwd: string,
     model?: string,
-    browserMode?: 'auto' | 'dedicated',
   ) => WorkerSession;
   /** 取常驻工具实例 */
   getTool: (
@@ -92,6 +101,7 @@ export interface WorkerFrameContext {
   getCapabilityTool: (
     entry: WorkerSession,
     toolName: IdeCapabilityToolName,
+    forceBuiltinBrowser?: boolean,
   ) => CapabilityToolHandler;
   /** 取 describe 会话桶 */
   getDescribeBucket: (model: string | undefined) => DescribeBucket;
@@ -101,12 +111,39 @@ export interface WorkerFrameContext {
   getLspCapability: () => LspCapability;
 }
 
+/** 归一化单次调用偏好，兼容尚未发送新字段的旧帧 */
+function resolveInvocationPreferences(
+  preferences: BrowserInvocationPreferences | undefined,
+  legacyMode: 'auto' | 'dedicated' | undefined,
+): BrowserInvocationPreferences {
+  // info 新帧完整携带实时快照，旧帧按专用资料目录旧策略降级
+  if (
+    preferences &&
+    (preferences.relayBrowser === 'auto' ||
+      ['chrome', 'chromium', 'edge', 'brave', 'helium'].includes(preferences.relayBrowser)) &&
+    typeof preferences.useDedicatedProfile === 'boolean'
+  ) {
+    return preferences;
+  }
+  return {
+    relayBrowser: 'auto',
+    useDedicatedProfile: legacyMode === 'dedicated',
+  };
+}
+
 /** 创建帧处理器 */
 export function createFrameHandlers(context: WorkerFrameContext): {
   dispatch: (frame: IdeToolMainToWorkerFrame) => void;
 } {
   /** 进行中调用的中止控制器（cancel 帧透传） */
   const pending = new Map<number, AbortController>();
+  /** 反向主机请求等待表（按 invokeId 收口） */
+  const pendingHostInvokes = new Map<
+    string,
+    (result: IdeCapabilityHostInvokeResultFrame) => void
+  >();
+  /** 反向主机调用自增器 */
+  let nextHostInvokeId = 1;
 
   /** 发送错误帧（统一收口） */
   const sendError = (
@@ -124,14 +161,31 @@ export function createFrameHandlers(context: WorkerFrameContext): {
       sendError(frame.id, 'UNKNOWN_TOOL', `未知工具: ${String(frame.tool)}`, false);
       return;
     }
-    const entry = context.touchSession(frame.sessionKey, frame.cwd, frame.model, frame.browserMode);
+    const entry = context.touchSession(frame.sessionKey, frame.cwd, frame.model);
+    const preferences = resolveInvocationPreferences(frame.browserPreferences, frame.browserMode);
     const controller = new AbortController();
     pending.set(frame.id, controller);
     try {
       // info 能力工具走独立处理器（宿主动作桥），不经上游工具工厂
       if (isIdeCapabilityToolName(frame.tool)) {
-        const handler = context.getCapabilityTool(entry, frame.tool);
-        const result = await handler.invoke(frame.params, controller.signal);
+        const handler = context.getCapabilityTool(entry, frame.tool, frame.forceBuiltinBrowser);
+        /** 当前调用的反向主机桥（按主调用 id 生成唯一 invokeId） */
+        const bridge = {
+          requestHost: (target: 'restore' | 'builtin' | 'cua', request: unknown): Promise<unknown> =>
+            requestHostInvoke(
+              target,
+              request,
+              `browser-${frame.id}-${nextHostInvokeId++}`,
+              frame.sessionKey,
+              preferences,
+            ),
+        };
+        const result = await handler.invoke(
+          frame.params,
+          controller.signal,
+          preferences,
+          bridge,
+        );
         context.send({ type: 'ok', id: frame.id, result });
         return;
       }
@@ -156,6 +210,41 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     } finally {
       pending.delete(frame.id);
     }
+  };
+
+  /** 发起反向主机请求并等待主进程应答 */
+  const requestHostInvoke = (
+    target: 'restore' | 'builtin' | 'cua',
+    request: unknown,
+    invokeId: string,
+    sessionKey: string,
+    preferences: BrowserInvocationPreferences,
+  ): Promise<unknown> =>
+    new Promise<unknown>((resolve, reject) => {
+      pendingHostInvokes.set(invokeId, (frame) => {
+        if (frame.ok) {
+          resolve(frame.result);
+          return;
+        }
+        reject(new Error(frame.error ?? '主机调用失败'));
+      });
+      context.send({
+        type: 'host-invoke',
+        id: Date.now(),
+        invokeId,
+        sessionKey,
+        target,
+        request,
+        preferences,
+      });
+    });
+
+  /** 处理主进程反向主机应答：按 invokeId 收口；未知应答忽略 */
+  const handleHostInvokeResult = (frame: IdeCapabilityHostInvokeResultFrame): void => {
+    const settle = pendingHostInvokes.get(frame.invokeId);
+    if (!settle) return;
+    pendingHostInvokes.delete(frame.invokeId);
+    settle(frame);
   };
 
   /** 处理 describe：取工具动态描述与参数 schema（edit 按活跃模型分档产出对应变体） */
@@ -315,6 +404,11 @@ export function createFrameHandlers(context: WorkerFrameContext): {
   };
 
   const dispatch = (frame: IdeToolMainToWorkerFrame): void => {
+    // info 反向主机应答先于 op 分发：host-invoke-result 使用 type 判别，与 op 帧类型不同
+    if (isHostInvokeResultFrame(frame)) {
+      handleHostInvokeResult(frame);
+      return;
+    }
     switch (frame.op) {
       case 'call':
         void handleCall(frame).catch((error: unknown) => {

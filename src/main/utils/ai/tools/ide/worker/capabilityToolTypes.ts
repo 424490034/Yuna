@@ -1,6 +1,8 @@
 // info 能力工具共用契约：外置浏览器在 worker 内的执行面
 // info 能力依赖随 worker 打包链路分发的上游包，主进程与渲染层不可引用
 
+import type { BrowserInvocationPreferences } from '../../../../../../shared/ide/capabilitySettings';
+
 /** 能力工具文本内容块 */
 export interface CapabilityTextBlock {
   type: 'text';
@@ -22,6 +24,14 @@ export interface CapabilityToolResult {
   content: CapabilityContentBlock[];
   details?: unknown;
   isError?: boolean;
+  /** 供主进程路由使用的可信能力结果分类 */
+  outcome?: 'success' | 'unavailable' | 'business-error';
+}
+
+/** 能力工具反向主机桥（内置浏览器 / CUA / 首选浏览器恢复由主进程执行） */
+export interface CapabilityHostBridge {
+  /** 请求主机执行目标动作；失败时抛错 */
+  requestHost(target: 'restore' | 'builtin' | 'cua', request: unknown): Promise<unknown>;
 }
 
 /** 能力工具处理器 */
@@ -33,7 +43,12 @@ export interface CapabilityToolHandler {
   /** 参数 wire JSON Schema */
   parameters: Record<string, unknown>;
   /** 执行入口 */
-  invoke(params: unknown, signal?: AbortSignal): Promise<CapabilityToolResult>;
+  invoke(
+    params: unknown,
+    signal?: AbortSignal,
+    preferences?: BrowserInvocationPreferences,
+    bridge?: CapabilityHostBridge,
+  ): Promise<CapabilityToolResult>;
   /** 释放资源（会话结束时调用；不持有外部资源的处理器可不实现） */
   close?(): Promise<void> | void;
 }

@@ -50,10 +50,27 @@ export interface WorkerRuntime {
 export function createWorkerRuntime(
   send: (frame: IdeToolWorkerToMainFrame) => void,
   /** yuna lsp overrides 读取器（设置变更后返回新值；缺省为 omp 默认值） */
-  getLspOverrides: () => YunaLspOverrides | undefined = () => undefined,
+  getLspOverrides:
+    | (() => YunaLspOverrides | undefined)
+    | {
+        /** yuna lsp overrides 读取器 */
+        getLspOverrides?: () => YunaLspOverrides | undefined;
+        /** 能力工具工厂（测试/扩展注入；force 值随调用变化） */
+        createCapabilityTool?: (input: { forceBuiltinBrowser: boolean }) => CapabilityToolHandler;
+      } = () => undefined,
 ): WorkerRuntime {
+  /** 展开兼容参数：老调用传函数，新调用传依赖对象 */
+  const runtimeOptions = typeof getLspOverrides === 'function'
+    ? { getLspOverrides, createCapabilityTool: undefined }
+    : {
+        getLspOverrides: getLspOverrides.getLspOverrides ?? (() => undefined),
+        createCapabilityTool: getLspOverrides.createCapabilityTool,
+      };
   /** 内核 LSP 能力域（管理操作/共享开关/事件回推） */
-  const lspCapability = createLspCapability({ send, getOverrides: getLspOverrides });
+  const lspCapability = createLspCapability({
+    send,
+    getOverrides: runtimeOptions.getLspOverrides,
+  });
   /** eval 后台作业运行时（会话级管理器 + 结算结果回推帧） */
   const evalJobs = createEvalAsyncJobRuntime(send);
   /** 会话表（Map 插入序即 LRU 序） */
@@ -115,20 +132,17 @@ export function createWorkerRuntime(
     sessionKey: string,
     cwd: string,
     model?: string,
-    browserMode?: 'auto' | 'dedicated',
   ): WorkerSession => {
     const existing = sessions.get(sessionKey);
     if (existing) {
       sessions.delete(sessionKey);
       sessions.set(sessionKey, existing);
       if (model !== undefined) existing.activeModel = model;
-      if (browserMode !== undefined) existing.browserMode = browserMode;
       return existing;
     }
     // info 模型分档挂点：activeModel 由 call/describe 帧刷新，IDE 内部 classifyModel 据此自动分档
     const created: WorkerSession = {
       activeModel: model,
-      browserMode,
       tools: new Map(),
       capabilityTools: new Map(),
       pendingQueue: new PendingPreviewQueue(),
@@ -146,7 +160,7 @@ export function createWorkerRuntime(
         // info 后台窗口由内核统一管理，不再注入 eval 自动转后台键
         settings: Settings.isolated(lspCapability.getOmpOverrides()),
         // info 内核 LSP 工具与 edit/write writethrough 的总开关（与能力域同源判定）
-        enableLsp: isYunaLspEnabled(getLspOverrides()),
+        enableLsp: isYunaLspEnabled(runtimeOptions.getLspOverrides()),
         // info 延迟诊断入队：omp writethrough 延迟通道 → lsp-event 帧回推主进程（携带会话键供线程路由）
         queueDeferredDiagnostics: (entry) => {
           lspCapability.emitDeferredDiagnostics({ sessionKey, entry });
@@ -162,7 +176,6 @@ export function createWorkerRuntime(
         cwd,
         sessionKey,
         getActiveModel: () => created.activeModel,
-        getExternalBrowserMode: () => created.browserMode ?? 'auto',
       }),
     };
     sessions.set(sessionKey, created);
@@ -207,11 +220,15 @@ export function createWorkerRuntime(
   const getCapabilityTool = (
     entry: WorkerSession,
     _toolName: IdeCapabilityToolName,
+    forceBuiltinBrowser = false,
   ): CapabilityToolHandler => {
-    const cached = entry.capabilityTools.get('browser');
+    const cacheKey = forceBuiltinBrowser ? 'browser:forced' : 'browser';
+    const cached = entry.capabilityTools.get(cacheKey);
     if (cached) return cached;
-    const handler = createBrowserCapabilityTool(entry.capabilitySession);
-    entry.capabilityTools.set('browser', handler);
+    const handler = runtimeOptions.createCapabilityTool
+      ? runtimeOptions.createCapabilityTool({ forceBuiltinBrowser })
+      : createBrowserCapabilityTool(entry.capabilitySession, undefined, { forceBuiltinBrowser });
+    entry.capabilityTools.set(cacheKey, handler);
     return handler;
   };
 
@@ -229,7 +246,8 @@ export function createWorkerRuntime(
     send,
     touchSession,
     getTool,
-    getCapabilityTool,
+    getCapabilityTool: (entry, _toolName, forceBuiltinBrowser) =>
+      getCapabilityTool(entry, 'browser', forceBuiltinBrowser),
     getDescribeBucket,
     disposeSession,
     getLspCapability: () => lspCapability,

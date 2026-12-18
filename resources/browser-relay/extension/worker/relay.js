@@ -35,6 +35,8 @@
     var hostError;
     var reconnectTimer = null;
     var disposed = false;
+    // info 原生主机已接受的短时目标凭证，发 hello 时回传给 relay 校验身份
+    var pendingTargetBinding;
 
     /** 上报状态 */
     function reportStatus() {
@@ -121,6 +123,9 @@
         if (typeof install.build === 'string') {
           hello.ompBuild = install.build;
         }
+        if (pendingTargetBinding !== undefined) {
+          hello.targetBinding = pendingTargetBinding;
+        }
         post(hello);
       } catch (error) {
         post({ t: 'busy', busy: false });
@@ -174,6 +179,8 @@
         return;
       }
       if (message.t === 'linked') {
+        pendingTargetBinding =
+          typeof message.targetBinding === 'string' ? message.targetBinding : undefined;
         linked = true;
         mode = 'native';
         hostError = undefined;
@@ -188,9 +195,6 @@
         releaseAttachments();
         calls.failAll('中继链路已断开');
         reportStatus();
-        if (websocket === null) {
-          startLegacy();
-        }
         scheduleReconnect();
         return;
       }
@@ -245,7 +249,6 @@
       try {
         port = chrome.runtime.connectNative(nativeHost);
       } catch (error) {
-        startLegacy();
         scheduleReconnect();
         return;
       }
@@ -265,9 +268,6 @@
         releaseAttachments();
         calls.failAll(hostError || '原生消息主机已断开');
         reportStatus();
-        if (websocket === null) {
-          startLegacy();
-        }
         scheduleReconnect();
       });
       // info 主机未注册时端口已断开，postMessage 会抛错；此时回退旧 WebSocket 中继
@@ -286,53 +286,12 @@
         mode = 'none';
         hostError = error && error.message ? error.message : '原生消息端口不可用';
         reportStatus();
-        startLegacy();
+        scheduleReconnect();
         return;
       }
       chrome.runtime
         .sendMessage({ omp: 'relay-status', status: { connected: false, mode: 'native' } })
         .catch(function () {});
-    }
-
-    /** 回退旧版 WebSocket 中继 */
-    function startLegacy() {
-      if (disposed || websocket) {
-        return;
-      }
-      var socket;
-      try {
-        // info 中继服务只接受 /ext 升级路径，缺省会连到根路径导致握手失败
-        socket = new WebSocket('ws://127.0.0.1:' + String(legacyPort) + '/ext');
-      } catch (error) {
-        scheduleReconnect();
-        return;
-      }
-      websocket = socket;
-      socket.onopen = function () {
-        linked = true;
-        mode = 'legacy';
-        reportStatus();
-        void sendHello();
-      };
-      socket.onmessage = function (event) {
-        if (typeof event.data === 'string') {
-          handleRelayLine(event.data);
-        }
-      };
-      socket.onclose = function () {
-        if (websocket === socket) {
-          websocket = null;
-        }
-        linked = false;
-        mode = 'none';
-        releaseAttachments();
-        calls.failAll('旧版中继已断开');
-        reportStatus();
-        scheduleReconnect();
-      };
-      socket.onerror = function () {
-        // 关闭事件会统一处理
-      };
     }
 
     /** 建立连接 */
@@ -401,7 +360,6 @@
       getStatus: getStatus,
       sendRelayMessage: sendRelayMessage,
       call: callRelay,
-      startLegacy: startLegacy,
       postPanel: postPanel,
     };
   }

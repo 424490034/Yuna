@@ -7,10 +7,10 @@ import {
 } from './capabilityPhase7Settings';
 import { normalizePhase7CapabilitySettings } from './capabilityPhase7Normalize';
 
-/** 浏览器引擎：内置（IDE 自带浏览器窗口）/ 外置（独立 Chromium 实例） */
+/** 浏览器引擎兼容字段：运行时统一外置优先，保留字段用于读取旧设置 */
 export type BrowserEngineMode = 'builtin' | 'external';
 
-/** 外置浏览器登录态模式：优先常用浏览器 / 仅 Yuna 专用 profile */
+/** 外置浏览器登录态兼容字段：由专用资料目录开关派生 */
 export type ExternalBrowserMode = 'auto' | 'dedicated';
 
 /** 中继目标浏览器标识（对应 browser.relayBrowser 的命名浏览器） */
@@ -19,12 +19,14 @@ export type RelayBrowserId = 'chrome' | 'chromium' | 'edge' | 'brave' | 'helium'
 /** 中继目标浏览器偏好：auto 自动识别 / 指定某个已安装浏览器 */
 export type RelayBrowserPreference = 'auto' | RelayBrowserId;
 
-/** 工具能力设置（浏览器引擎 + 登录态策略） */
+/** 工具能力设置（浏览器偏好 + 专用资料目录开关） */
 export type CapabilitySettings = {
-  /** 浏览器引擎模式 */
+  /** 浏览器引擎兼容字段：始终归一化为外置优先 */
   browserEngine: BrowserEngineMode;
-  /** 外置浏览器登录态策略 */
+  /** 外置浏览器登录态兼容字段：由专用资料目录开关派生 */
   externalBrowserMode: ExternalBrowserMode;
+  /** 用户主动启用 Yuna 专用资料目录 */
+  useDedicatedProfile: boolean;
   /** 中继目标浏览器偏好（可选；旧设置缺省按 auto 处理） */
   relayBrowser?: RelayBrowserPreference;
   /** 七期能力设置（可选；旧设置文件缺省时读取安全默认） */
@@ -33,8 +35,9 @@ export type CapabilitySettings = {
 
 /** 工具能力设置默认值 */
 export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
-  browserEngine: 'builtin',
+  browserEngine: 'external',
   externalBrowserMode: 'auto',
+  useDedicatedProfile: false,
   relayBrowser: 'auto',
   phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
 };
@@ -81,7 +84,15 @@ export function normalizeExternalBrowserMode(raw: unknown): ExternalBrowserMode 
   return raw === 'dedicated' ? 'dedicated' : 'auto';
 }
 
-/** 归一化工具能力设置：非法字段回落默认值 */
+/** 归一化专用资料目录开关：新字段优先，缺省读取旧登录态字段 */
+function normalizeUseDedicatedProfile(obj: Record<string, unknown>): boolean {
+  if (typeof obj.useDedicatedProfile === 'boolean') {
+    return obj.useDedicatedProfile;
+  }
+  return normalizeExternalBrowserMode(obj.externalBrowserMode) === 'dedicated';
+}
+
+/** 归一化工具能力设置：旧入口迁移到外置优先与常用资料目录 */
 export function normalizeCapabilitySettings(raw?: unknown): CapabilitySettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
@@ -90,9 +101,11 @@ export function normalizeCapabilitySettings(raw?: unknown): CapabilitySettings {
     };
   }
   const obj = raw as Record<string, unknown>;
+  const useDedicatedProfile = normalizeUseDedicatedProfile(obj);
   return {
-    browserEngine: normalizeBrowserEngineMode(obj.browserEngine),
-    externalBrowserMode: normalizeExternalBrowserMode(obj.externalBrowserMode),
+    browserEngine: 'external',
+    externalBrowserMode: useDedicatedProfile ? 'dedicated' : 'auto',
+    useDedicatedProfile,
     relayBrowser: normalizeRelayBrowserPreference(obj.relayBrowser),
     phase7: normalizePhase7CapabilitySettings(obj.phase7),
   };
@@ -101,4 +114,12 @@ export function normalizeCapabilitySettings(raw?: unknown): CapabilitySettings {
 /** 判定是否外置浏览器引擎 */
 export function isExternalBrowserEngine(mode: BrowserEngineMode): boolean {
   return mode === 'external';
+}
+
+/** 单次浏览器调用使用的实时偏好快照 */
+export interface BrowserInvocationPreferences {
+  /** 用户选择的外置浏览器；auto 表示系统默认 Chromium */
+  relayBrowser: RelayBrowserPreference;
+  /** 本次调用是否只使用 Yuna 专用资料目录 */
+  useDedicatedProfile: boolean;
 }

@@ -50,35 +50,6 @@ describe('describeCapabilityAction', () => {
     expect(summary).not.toContain('读取');
   });
 
-  it('浏览器打开页展示可执行文件路径与启动参数', () => {
-    const summary = describeCapabilityAction('browser', {
-      action: 'open',
-      url: 'https://x.dev',
-      app: 'C:\\apps\\chrome.exe',
-      argv: ['--remote-debugging-port=9222'],
-    });
-    expect(summary).toContain('C:\\apps\\chrome.exe');
-    expect(summary).toContain('--remote-debugging-port=9222');
-  });
-
-  it('浏览器打开页提示接管既有调试端点', () => {
-    const summary = describeCapabilityAction('browser', {
-      action: 'open',
-      url: 'https://x.dev',
-      app: 'http://127.0.0.1:9222',
-    });
-    expect(summary).toContain('接管既有调试端点');
-  });
-
-  it('浏览器打开页提示接管用户自己的浏览器', () => {
-    const summary = describeCapabilityAction('browser', {
-      action: 'open',
-      url: 'https://x.dev',
-      app: 'relay',
-    });
-    expect(summary).toContain('接管用户自己的浏览器');
-  });
-
   it('浏览器打开页提示页面选择与证书忽略', () => {
     const summary = describeCapabilityAction('browser', {
       action: 'open',
@@ -104,10 +75,10 @@ describe('describeCapabilityAction', () => {
 
   it('浏览器打开页非法风险入参被忽略', () => {
     expect(() =>
-      describeCapabilityAction('browser', { action: 'open', app: 'bad', insecure: 'yes' }),
+      describeCapabilityAction('browser', { action: 'open', insecure: 'yes' }),
     ).not.toThrow();
     expect(
-      describeCapabilityAction('browser', { action: 'open', app: 'bad', insecure: 'yes' }),
+      describeCapabilityAction('browser', { action: 'open', insecure: 'yes' }),
     ).not.toContain('忽略 HTTPS 证书错误');
   });
 });

@@ -69,6 +69,9 @@ function flushPanelOutbox() {
 /** 启动时由命令行提供的恢复会话路径 */
 let startupResume = null;
 
+/** link 消息携带的目标凭证 */
+let startupTargetBinding;
+
 /** 构造会话恢复允许目录：用户主目录、临时目录与用户数据目录 */
 function resumeRoots(home) {
   const roots = [home, os.tmpdir()];
@@ -122,6 +125,12 @@ function notifyUnlinked(reason) {
     linked = false;
     send({ t: 'unlinked', reason: reason });
   }
+}
+
+/** 通知扩展链路接入被拒绝；未进入 linked 前也必须显式回执 */
+function notifyLinkRejected(reason) {
+  linked = false;
+  send({ t: 'unlinked', reason: reason });
 }
 
 /** 打开 relay WebSocket */
@@ -206,15 +215,40 @@ async function linkLoop() {
       await sleep(RECONNECT_MS);
       continue;
     }
-    socket = candidate;
-    linked = true;
-    send({ t: 'linked' });
-    log('已连接 relay，端口 ' + String(discovery.info.port));
-    const reason = await pump(candidate);
-    if (socket === candidate) {
-      socket = null;
+    // info relay 端口接入后先声明凭证，等发现目标身份校验通过再通知扩展
+    try {
+      candidate.send(
+        JSON.stringify({
+          t: 'hostHello',
+          token: discovery.info.token,
+          ...(discovery.info.targetBinding ? { targetBinding: discovery.info.targetBinding } : {}),
+        }),
+      );
+    } catch (error) {
+      if (socket === candidate) {
+        socket = null;
+      }
+      candidate.close();
+      notifyUnlinked('relay-unreachable');
+      if (!closed) {
+        await sleep(RECONNECT_MS);
+      }
+      continue;
     }
-    notifyUnlinked(reason);
+    socket = candidate;
+    if (core.verifyLinkTargetBinding(startupTargetBinding, discovery.info.targetIdentity)) {
+      linked = true;
+      send({ t: 'linked', targetBinding: startupTargetBinding });
+      log('已连接 relay，端口 ' + String(discovery.info.port));
+      const reason = await pump(candidate);
+      if (socket === candidate) {
+        socket = null;
+      }
+      notifyUnlinked(reason);
+    } else {
+      candidate.close();
+      notifyLinkRejected('target-binding-mismatch');
+    }
     if (!closed) {
       await sleep(RECONNECT_MS);
     }
@@ -484,6 +518,9 @@ function handleMessage(message) {
     return;
   }
   if (message.t === 'link') {
+    if (typeof message.targetBinding === 'string') {
+      startupTargetBinding = message.targetBinding;
+    }
     startLink();
     startPanelLink();
     return;

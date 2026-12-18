@@ -19,6 +19,7 @@ const DEFAULT_VALUE: CapabilitySettings = {
   browserEngine: 'builtin',
   externalBrowserMode: 'auto',
   relayBrowser: 'auto',
+  useDedicatedProfile: false,
 };
 
 /** Relay 状态替身 */

@@ -56,7 +56,7 @@ jest.mock(
 // info 浏览器中继宿主与孤儿回收替身：单测不启动真实中继服务/枚举进程
 jest.mock('../browserRelayHost', () => ({
   ensureYunaBrowserRelay: async () => ({ ok: true }),
-  probeYunaBrowserRelay: async () => ({ connected: false }),
+  probeYunaBrowserRelay: async () => ({ connected: true, endpointUrl: 'http://127.0.0.1:42521' }),
 }));
 
 jest.mock('../orphanBrowserReaper', () => ({

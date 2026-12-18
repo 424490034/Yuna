@@ -34,6 +34,9 @@ const SESSION_PATH_CONTROL = /[\u0000-\u001f\u007f]/;
 /** 路径中的 URL 协议前缀 */
 const SESSION_PATH_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 
+/** base64url 字符白名单 */
+const TARGET_BINDING_PATTERN = /^[A-Za-z0-9_-]+$/;
+
 /** 共享数据目录名 */
 const SHARED_DIR_NAME = 'Yuna';
 
@@ -166,7 +169,12 @@ function isToHostMessage(value) {
     return false;
   }
   if (value.t === 'link') {
-    return typeof value.extensionId === 'string' && value.extensionId.length > 0;
+    return (
+      typeof value.extensionId === 'string' &&
+      value.extensionId.length > 0 &&
+      (value.targetBinding === undefined ||
+        (typeof value.targetBinding === 'string' && value.targetBinding.length > 0))
+    );
   }
   if (value.t === 'open') {
     // info resume 为可选会话路径；旧消息不带该字段时保持兼容
@@ -185,6 +193,48 @@ function isToHostMessage(value) {
     return value.frame !== null && typeof value.frame === 'object';
   }
   return false;
+}
+
+/**
+ * 解码 base64url 文本；格式非法时返回 null
+ * @param {string} value base64url 文本
+ * @returns {string|null} UTF-8 文本或 null
+ */
+function decodeRelayTargetBinding(value) {
+  if (!TARGET_BINDING_PATTERN.test(value)) {
+    return null;
+  }
+  return Buffer.from(value, 'base64url').toString('utf8');
+}
+
+/**
+ * 校验 link 消息携带的目标凭证
+ * @param {string|undefined} binding link 消息中的凭证
+ * @param {object|undefined} expectedIdentity 发现文件中的目标身份
+ * @returns {boolean} 是否一致
+ */
+function verifyLinkTargetBinding(binding, expectedIdentity) {
+  if (!expectedIdentity || !expectedIdentity.browserId || !expectedIdentity.profileKey) {
+    return true;
+  }
+  if (!binding) {
+    return false;
+  }
+  const raw = decodeRelayTargetBinding(binding);
+  if (!raw) {
+    return false;
+  }
+  try {
+    const payload = JSON.parse(raw);
+    return Boolean(
+      payload &&
+        payload.identity &&
+        payload.identity.browserId === expectedIdentity.browserId &&
+        payload.identity.profileKey === expectedIdentity.profileKey,
+    );
+  } catch (error) {
+    return false;
+  }
 }
 
 /**
@@ -582,7 +632,19 @@ function validateDiscovery(value, now) {
   if (protocolVersion !== PROTOCOL_VERSION) {
     return null;
   }
-  return { protocolVersion, port, token, pid, updatedAt };
+  return {
+    protocolVersion,
+    port,
+    token,
+    pid,
+    updatedAt,
+    ...(typeof value.targetBinding === 'string' && value.targetBinding.length > 0
+      ? { targetBinding: value.targetBinding }
+      : {}),
+    ...(value.targetIdentity && value.targetIdentity.browserId && value.targetIdentity.profileKey
+      ? { targetIdentity: value.targetIdentity }
+      : {}),
+  };
 }
 
 /**
@@ -688,6 +750,7 @@ module.exports = {
   encodeFrame,
   lineFrames,
   isToHostMessage,
+  verifyLinkTargetBinding,
   expandHomePath,
   resolveSessionCwd,
   validateSessionPath,

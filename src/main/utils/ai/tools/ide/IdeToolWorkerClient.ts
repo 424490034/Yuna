@@ -33,6 +33,7 @@ import {
   type IdeToolName,
   type IdeToolResolveAction,
   type IdeToolWorkerToMainFrame,
+  type IdeCapabilityHostInvokeFrame,
 } from './protocol';
 import { resolveIdeToolWorkerEntry } from './workerPaths';
 import type { BrowserRelayEnsureResult } from './worker/browserRelayHost';
@@ -102,6 +103,10 @@ export class IdeToolWorkerClient {
   private readonly lspEventListeners = new Set<(frame: IdeLspEventFrame) => void>();
   /** 后台作业结果监听器（async-result 帧广播；返回退订函数） */
   private readonly asyncResultListeners = new Set<(frame: IdeAsyncResultFrame) => void>();
+  /** 反向主机动作处理器（host-invoke 帧单播；未注册时直接回失败） */
+  private hostInvokeHandler:
+    | ((request: IdeCapabilityHostInvokeFrame) => Promise<unknown>)
+    | null = null;
 
   constructor(options: IdeToolWorkerClientOptions = {}) {
     this.options = options;
@@ -133,6 +138,8 @@ export class IdeToolWorkerClient {
         cwd: input.cwd,
         model: input.model,
         browserMode: input.browserMode,
+        browserPreferences: input.browserPreferences,
+        forceBuiltinBrowser: input.forceBuiltinBrowser,
         tool: input.tool,
         params: input.params,
       }),
@@ -150,6 +157,45 @@ export class IdeToolWorkerClient {
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
     return result as { description: string; parameters: unknown };
+  }
+
+  /** 注册能力工具反向主机动作处理器；处理器异常统一转为失败应答 */
+  onHostInvoke(handler: (request: IdeCapabilityHostInvokeFrame) => Promise<unknown>): () => void {
+    this.hostInvokeHandler = handler;
+    return () => {
+      if (this.hostInvokeHandler === handler) {
+        this.hostInvokeHandler = null;
+      }
+    };
+  }
+
+  /** 处理 worker 发起的反向主机调用：执行并按 invokeId 回包（不进入 RPC 超时表） */
+  private async handleHostInvoke(frame: IdeCapabilityHostInvokeFrame): Promise<void> {
+    if (!this.hostInvokeHandler) {
+      this.writeFrame({
+        type: 'host-invoke-result',
+        invokeId: frame.invokeId,
+        ok: false,
+        error: '主机处理器未注册',
+      });
+      return;
+    }
+    try {
+      const result = await this.hostInvokeHandler(frame);
+      this.writeFrame({
+        type: 'host-invoke-result',
+        invokeId: frame.invokeId,
+        ok: true,
+        ...(result === undefined ? {} : { result }),
+      });
+    } catch (error) {
+      this.writeFrame({
+        type: 'host-invoke-result',
+        invokeId: frame.invokeId,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** 释放 worker 端会话（EditStore/快照清理） */
@@ -394,6 +440,10 @@ export class IdeToolWorkerClient {
             this.log('warn', `后台作业结果监听器异常: ${String(error)}`);
           }
         }
+        break;
+      case 'host-invoke':
+        // info 反向主机请求独立收口，异常由 handleHostInvoke 转为失败应答
+        void this.handleHostInvoke(frame);
         break;
       default:
         // info 未来帧类型防御：忽略并留 debug 观测，不让分发循环崩溃

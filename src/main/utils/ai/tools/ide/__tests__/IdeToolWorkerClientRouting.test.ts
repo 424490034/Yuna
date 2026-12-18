@@ -2,6 +2,7 @@
 
 import { IdeToolWorkerClient } from '../IdeToolWorkerClient';
 import { IdeToolRpcError, type IdeToolWorkerClientOptions } from '../clientTypes';
+import { encodeOmpFrame } from '../protocol';
 import { createMockOmpWorker, type MockOmpWorker } from './helpers/mockIdeToolWorker';
 
 /** 轮询等待条件成立（jest 真实定时器） */
@@ -178,5 +179,47 @@ describe('IdeToolWorkerClient 请求路由', () => {
     expect(error.code).toBe('TOOL_ERROR');
     expect(error.recoverable).toBe(false);
     expect(error.message).toBe('文件不存在');
+  });
+
+  it('worker 反向主机请求分发给注册处理器并按 invokeId 回包', async () => {
+    const { worker } = createMockOmpWorker();
+    const client = makeClient(worker);
+    await handshake(worker, client);
+    const results: unknown[] = [];
+    const errors: Error[] = [];
+    client.onHostInvoke(async (request) => {
+      results.push(request);
+      if (request.target === 'cua') throw new Error('engine missing');
+      return { content: [] };
+    });
+    worker.emitLine(encodeOmpFrame({
+      type: 'host-invoke',
+      id: 101,
+      invokeId: 'browser-1',
+      sessionKey: 's1',
+      target: 'builtin',
+      request: 'ok',
+      preferences: { relayBrowser: 'chrome', useDedicatedProfile: false },
+    }));
+    worker.emitLine(encodeOmpFrame({
+      type: 'host-invoke',
+      id: 102,
+      invokeId: 'browser-2',
+      sessionKey: 's1',
+      target: 'cua',
+      request: 'fail',
+    }));
+    await waitFor(() => results.length === 2);
+    expect(results).toMatchObject([
+      { invokeId: 'browser-1', target: 'builtin', request: 'ok' },
+      { invokeId: 'browser-2', target: 'cua', request: 'fail' },
+    ]);
+    await waitFor(() => worker.frames().filter((frame) => (frame as { type?: string }).type === 'host-invoke-result').length === 2);
+    const resultFrames = worker.frames().filter(
+      (frame) => (frame as { type?: string }).type === 'host-invoke-result',
+    ) as { invokeId: string; ok: boolean; result?: unknown; error?: string }[];
+    expect(resultFrames[0]).toMatchObject({ invokeId: 'browser-1', ok: true, result: { content: [] } });
+    expect(resultFrames[1]).toMatchObject({ invokeId: 'browser-2', ok: false, error: 'engine missing' });
+    expect(errors).toHaveLength(0);
   });
 });
