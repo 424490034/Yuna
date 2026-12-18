@@ -131,7 +131,7 @@ export function readBundlePatchRowsFromFile(patchPath: string): CordisBundlePatc
         : undefined;
       const group = entry.group === true ? true : undefined;
       const inject = Array.isArray(entry.inject)
-        ? entry.inject.filter((name): name is string => typeof name === 'string')
+        ? (entry.inject as unknown[]).filter((name: unknown): name is string => typeof name === 'string')
         : undefined;
       const isolate = isPlainRecord(entry.isolate)
         ? (entry.isolate as Record<string, string | boolean>)
