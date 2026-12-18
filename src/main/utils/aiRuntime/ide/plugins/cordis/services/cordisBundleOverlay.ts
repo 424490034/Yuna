@@ -65,9 +65,6 @@ function buildHostOverlay(): CordisBundleOverlay {
     //      （根面 global 层 / preset 子行 scope 层就近遮蔽），自建扁平表替代之
     'config-editor': { disabled: true },
     // ── 2. IDE 特有配置覆盖 ──
-    // info 启用官方 agent preset 注册表：桌面控制与外部 preset（如 dsh-orb）依赖
-    //      ctx.agentPresets 与 preset 子行装配；默认 preset 取 standard
-    'agent-preset-registry': { disabled: false, config: { default: 'standard' } },
     'system-prompt': {
       config: {
         // info 宿主身份与运行时上下文由 IDE 自有体系提供（与官方 desktop persona 不同）
@@ -236,6 +233,8 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       id: 'ui-theme',
       name: '@deepseek-ai/dsh-client-ui-theme',
       config: { preference: 'system' },
+    },
+    {
       // info GUI 预设声明：preset 子插件只有内置结构化 GUI 工具面（cordis:gui-tools，
       //      loader.builtins 注册），preset scope 内注册不发布根域服务
       id: 'preset-gui',

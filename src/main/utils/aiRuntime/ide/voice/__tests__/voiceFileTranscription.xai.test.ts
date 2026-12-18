@@ -32,6 +32,14 @@ jest.mock('../voiceSettingsCore', () => ({
     mockResolveVoiceSttSettings(...args),
   resolveVoiceSttLanguageCode: (language: string) =>
     language === 'auto' ? undefined : language,
+  isDshSttEngine: (settings: { sttEngine: string }) => settings.sttEngine === 'dsh',
+}));
+
+// info dsh 语音服务含 electron/sherpa 原生依赖，测试内按替身注入（默认不可用）
+jest.mock('../../plugins/cordis/services/dshSpeechService', () => ({
+  transcribeWithDshStt: jest.fn(async () => {
+    throw new Error('dsh-stt-unavailable');
+  }),
 }));
 
 jest.mock('../localSttRuntime', () => {

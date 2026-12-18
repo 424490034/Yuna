@@ -100,6 +100,8 @@ export const LOCAL_MODEL_PACK_DIRS = {
     kokoro: 'tts/kokoro',
     'piper-zh': 'tts/piper-zh',
     gptsovits: 'tts/gptsovits',
+    // info dsh 档无整合包资源（模型与悬浮球共用 ~/.dsh 下的本地文件），占位路径仅满足键完整性
+    'dsh-matcha': 'tts/dsh-matcha',
   },
   embedding: 'embedding/qwen3-embedding-0.6b',
   ocr: 'ocr/paddleocr',

@@ -8,6 +8,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   LOCAL_TTS_MODELS,
@@ -62,6 +63,12 @@ export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<bool
   // info GPT-SoVITS 需引擎与默认音色同时就绪
   if (model === 'gptsovits') {
     return isGptSovitsTtsReady();
+  }
+  // info dsh 档：悬浮球语音模型文件本体即就绪判定（与悬浮球共用，无独立下载面）
+  if (model === 'dsh-matcha') {
+    const zh = path.join(os.homedir(), '.dsh', 'dsh-orb', 'voice', 'tts', 'matcha-icefall-zh-baker', 'model-steps-3.onnx');
+    const en = path.join(os.homedir(), '.dsh', 'dsh-orb', 'voice', 'tts', 'matcha-icefall-en_US-ljspeech', 'model-steps-3.onnx');
+    return fs.existsSync(zh) || fs.existsSync(en);
   }
   if (peekTtsPipeline(model)) {
     return true;

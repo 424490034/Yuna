@@ -42,6 +42,7 @@ import { listCatalogServiceKeys } from '../cordisServiceCatalog';
 import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher, resetCordisLlmRuntimeSource } from '../cordisLlmModelsRegistry';
 import { resetCordisLlmStreamSource, setCordisLlmStreamSource } from '../../../../core/cordisLlmBridgeTypes';
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
+import { createDshSpeechService } from './dshSpeechService';
 import { sanitizePersistedConfig, unwrapVolatileConfig } from './cordisConfigAdapter';
 import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
 import { getSharedPluginState } from '../../sharedPluginState';
@@ -347,6 +348,8 @@ export async function mountDshHostServices(
   }
   // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
   reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
+  // info 语音模型服务：官方 harness `speechToText` 契约（prepare/snapshot），悬浮球 ASR 与 IDE dsh 引擎共用
+  reflectProvide(ctx, 'speechToText', createDshSpeechService());
   // info 工具审批面：策略判定 + approval/request 瀑布 + 回落宿主审批卡
   reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
   // info 用户提问面：入参校验 + user-questions/request 瀑布 + 回落宿主问答门
@@ -581,6 +584,8 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
   configureCordisSkillsWorkspaceDirectory(() => mountedHostServices.mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
   reflectProvide(ctx, 'connection', createCordisConnectionService());
+  // info 语音模型服务：官方 harness `speechToText` 契约（prepare/snapshot），悬浮球 ASR 与 IDE dsh 引擎共用
+  reflectProvide(ctx, 'speechToText', createDshSpeechService());
   const preRows: CordisBundlePatchRow[] = [
     // info 文件系统服务由官方 fs-sandbox 行提供（沙箱策略约束写路径，与 PTC 程序运行时共用策略）；
     //      不再直挂 fs-local，避免与 fs-sandbox 争用 fs 服务键

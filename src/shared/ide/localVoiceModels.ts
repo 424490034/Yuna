@@ -22,11 +22,11 @@ export interface LocalSttModelSpec {
   description: string
 }
 
-/** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务；kokoro=神经语音） */
-export type LocalTtsBackend = 'transformers' | 'gptsovits' | 'kokoro' | 'piper'
+/** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务；kokoro=神经语音；dsh=悬浮球同款 Matcha） */
+export type LocalTtsBackend = 'transformers' | 'gptsovits' | 'kokoro' | 'piper' | 'dsh'
 
 /** 本地 TTS 模型标识 */
-export type LocalTtsModelId = 'mms-en' | 'gptsovits' | 'kokoro' | 'piper-zh'
+export type LocalTtsModelId = 'mms-en' | 'gptsovits' | 'kokoro' | 'piper-zh' | 'dsh-matcha'
 
 /** 本地 TTS 模型规格 */
 export interface LocalTtsModelSpec {
@@ -115,6 +115,15 @@ export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
     approxSizeMb: 63,
     label: 'Piper 中文 · huayan',
     description: '轻量中文女声，CPU 实时合成，适合弱性能设备',
+    supportsVoice: false,
+  },
+  'dsh-matcha': {
+    id: 'dsh-matcha',
+    backend: 'dsh',
+    repo: 'dsh-orb voice/tts（matcha-icefall-zh-baker / en_US-ljspeech + vocos）',
+    approxSizeMb: 195,
+    label: 'dsh 悬浮球同款语音',
+    description: '悬浮球语音合成同款 Matcha 模型，与悬浮球共用本地文件',
     supportsVoice: false,
   },
 }

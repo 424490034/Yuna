@@ -67,10 +67,12 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
   /** 语音模型体积文案 */
   const sttSize = LOCAL_STT_MODELS[controller.sttTier].approxSizeMb;
   const ttsSize = LOCAL_TTS_MODELS[controller.ttsModel].approxSizeMb;
-  /** 语音模型官方下载页 */
+  /** 语音模型官方下载页（dsh 档无独立下载页：模型与悬浮球共用本地文件） */
+  const ttsIsDsh = controller.ttsModel === 'dsh-matcha';
   const sttDownloadUrl = huggingFaceRepoUrl(LOCAL_STT_MODELS[controller.sttTier].repo);
-  const ttsDownloadUrl =
-    controller.ttsModel === 'gptsovits'
+  const ttsDownloadUrl = ttsIsDsh
+    ? ''
+    : controller.ttsModel === 'gptsovits'
       ? 'https://github.com/RVC-Boss/GPT-SoVITS/releases'
       : controller.ttsModel === 'piper-zh'
         ? 'https://huggingface.co/rhasspy/piper-voices/tree/main/zh/zh_CN/huayan/medium'

@@ -51,11 +51,11 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(row?.config).toMatchObject({ includeHarnessIdentity: false, personaPrefix: '' });
   });
 
-  it('agent-preset-registry 行启用且默认 preset 为 standard', () => {
+  it('agent-preset-registry 行启用且默认 preset 为 gui', () => {
     const row = rows.find((entry) => entry.id === 'agent-preset-registry');
     expect(row).toBeDefined();
     expect(row?.disabled === undefined || row?.disabled === false).toBe(true);
-    expect(row?.config).toEqual({ default: 'standard' });
+    expect(row?.config).toEqual({ default: 'gui' });
   });
 
   it('repeat-tool-reminder 官方行保持启用且携带阈值配置', () => {
@@ -225,10 +225,12 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(source.plugins.find((child) => child.id === 'tool-web')?.disabled).toBeUndefined();
   });
 
-  it('preset-standard 位于宿主新增行之前（官方组合序：preset 声明先于 host 行）', () => {    const presetIndex = rows.findIndex((row) => row.id === 'preset-standard');
+  it('preset-standard 位于宿主新增行之前（官方组合序：preset 声明先于 host 行）', () => {
+    const presetIndex = rows.findIndex((row) => row.id === 'preset-standard');
     const uiCuaIndex = rows.findIndex((row) => row.id === 'ui-cua');
     expect(presetIndex).toBeGreaterThan(-1);
     expect(uiCuaIndex).toBeGreaterThan(presetIndex);
+  });
 
   it('agent-preset-registry 启用且缺省预设指向 gui', () => {
     const registry = rows.find((row) => row.id === 'agent-preset-registry');
@@ -247,6 +249,5 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const plugins = (config?.plugins ?? []) as Array<Record<string, unknown>>;
     // info 预设子插件：结构化 GUI 工具面（内置 cordis:gui-tools）
     expect(plugins.some((plugin) => plugin.name === 'cordis:gui-tools')).toBe(true);
-
   });
 });

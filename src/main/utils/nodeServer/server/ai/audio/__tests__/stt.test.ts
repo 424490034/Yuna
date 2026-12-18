@@ -20,6 +20,13 @@ jest.mock('../../../../../aiRuntime/ide/voice/voiceSettingsCore', () => ({
   resolveVoiceSttSettings: (...args: unknown[]) => mockResolveVoiceSttSettings(...args),
   resolveVoiceSttLanguageCode: (language: string) =>
     language === 'auto' ? undefined : language,
+  isDshSttEngine: (settings: { sttEngine: string }) => settings.sttEngine === 'dsh',
+}));
+
+// info dsh 语音服务含 electron/sherpa 原生依赖，测试内按替身注入（默认不可用）
+const mockTranscribeWithDshStt = jest.fn();
+jest.mock('../../../../../aiRuntime/ide/plugins/cordis/services/dshSpeechService', () => ({
+  transcribeWithDshStt: (...args: unknown[]) => mockTranscribeWithDshStt(...args),
 }));
 
 jest.mock('../../../../../aiRuntime/ide/voice/localSttRuntime', () => {

@@ -25,6 +25,12 @@ export enum NodeIPCServerUrl {
   AIAudioSTT = '/ai/audio/stt',
   AIAudioSTTEndpoint = '/ai/audio/sttEndpoint',
   AIAudioSTTPreview = '/ai/audio/sttPreview',
+  /** dsh 语音模型状态（SenseVoice 就绪判定 + 准备快照） */
+  AIAudioDshSpeechStatus = '/ai/audio/dshSpeechStatus',
+  /** dsh 语音模型准备（宿主 speechToText 服务 prepare 幂等入口） */
+  AIAudioDshSpeechPrepare = '/ai/audio/dshSpeechPrepare',
+  /** dsh 语音模型准备取消（下载中可中断） */
+  AIAudioDshSpeechCancel = '/ai/audio/dshSpeechCancel',
   /** 语音讨论设置测试连接 */
   AiDiscussionVoiceTest = '/ai/discussion/voiceTest',
   /** 语音讨论会话指令（start/end/depth/setMuted） */
