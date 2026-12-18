@@ -11,7 +11,7 @@ import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 
 import { resolveRelayDiscoveryPath, writeRelayDiscovery } from '../nativeHost';
-import { createRelayTargetBinding } from '../../browserTargetIdentity';
+import { createRelayTargetBinding } from '../browserTargetIdentity';
 
 jest.setTimeout(20000);
 

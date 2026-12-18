@@ -6,7 +6,7 @@ import { access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { BrowserTargetIdentity } from '../browserTargetIdentity';
+import type { BrowserTargetIdentity } from './browserTargetIdentity';
 import {
   BROWSER_RELAY_NATIVE_HOST_DIR,
   readRelayDiscovery,

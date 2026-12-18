@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
-import { isBrowserTargetIdentity, type BrowserTargetIdentity } from '../browserTargetIdentity';
+import { isBrowserTargetIdentity, type BrowserTargetIdentity } from './browserTargetIdentity';
 import {
   BROWSER_RELAY_NATIVE_HOST_NAME,
   NATIVE_HOST_PROTOCOL_VERSION,

@@ -8,7 +8,7 @@ import {
   verifyRelayTargetBinding,
   RELAY_TARGET_BROWSER_IDS,
   type BrowserTargetIdentity,
-} from '../browserTargetIdentity';
+} from '../../v2/browserTargetIdentity';
 
 /** 构造目标身份 */
 function identityOf(browserId: BrowserTargetIdentity['browserId'], profileKey: string): BrowserTargetIdentity {
