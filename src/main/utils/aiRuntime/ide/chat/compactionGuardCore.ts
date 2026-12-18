@@ -14,6 +14,8 @@
 
 import { isUsageBackedOverflow } from './systemPromptGovernanceCore';
 import { isMediaLimitPayloadRejection } from './mediaLimitDeadEndCore';
+import { isContextOverflowByCode } from '../../core/llmErrorTaxonomyCore';
+import { isContextOverflowError, isContextOverflowErrorText } from '../../runtimes/dsh/dshSessionMaintenance';
 
 /** 判定结论：overflow=确证 token 溢出；payload-rejection=载荷拒绝；indeterminate=证据不足 */
 export type PayloadRejectionVerdict = 'overflow' | 'payload-rejection' | 'indeterminate';
@@ -30,6 +32,10 @@ export interface PayloadRejectionInput {
   usage?: { input: number; cacheRead?: number; cacheWrite?: number } | null;
   /** 本地对待发请求的 token 估算（已知窗口时用于余量判定） */
   localEstimateTokens?: number;
+  /** 原始错误对象（沿 cause 链识别显式溢出证据/结构化错误码） */
+  error?: unknown;
+  /** 结构化错误码（无 error 对象时由调用方提取，如 context_length_exceeded） */
+  errorCode?: string;
 }
 
 /** 载荷拒绝分类结论 */
@@ -65,10 +71,27 @@ function totalUsage(usage: { input: number; cacheRead?: number; cacheWrite?: num
 
 /**
  * 载荷拒绝分类（纯函数）：区分 token 溢出与字节/媒体型载荷拒绝。
- * 判别优先级：provider 用量确证溢出 > 已知窗口余量充足 > 媒体上限证据 > 窗口未知兜底。
+ * 判别优先级：显式溢出证据（错误对象/cause 链/错误码/溢出文案）> provider 用量确证溢出
+ * > 媒体上限载荷证据 > 载荷拒绝信号（413/请求体过大）> 已知窗口余量判定 > 窗口未知兜底。
  */
 export function classifyPayloadRejection(input: PayloadRejectionInput): PayloadRejectionDecision {
   const window = input.windowTokens && input.windowTokens > 0 ? input.windowTokens : 0;
+  const errorText = input.errorText ?? '';
+  const status = input.status;
+  // info 显式溢出证据优先于本地余量推断：prompt is too long / 结构化溢出码等即使估算有误也归溢出，
+  // info 允许压缩并自动恢复续跑（此前被已知窗口余量误判为载荷拒绝而阻断）
+  const overflowEvidence =
+    (input.error !== undefined && isContextOverflowError(input.error)) ||
+    isContextOverflowByCode({ status, code: input.errorCode }) ||
+    (status !== 429 && status !== 402 && isContextOverflowErrorText(errorText));
+  if (overflowEvidence) {
+    return {
+      verdict: 'overflow',
+      allowShrink: true,
+      blockAutoContinue: false,
+      reason: '错误携带显式上下文溢出证据，确证为 token 溢出',
+    };
+  }
   const usage = input.usage ?? null;
   // info provider 用量确证溢出：始终允许缩小上下文
   if (usage && isUsageBackedOverflow(usage, window)) {
@@ -79,7 +102,15 @@ export function classifyPayloadRejection(input: PayloadRejectionInput): PayloadR
       reason: 'provider 用量已超出模型窗口，确证为 token 溢出',
     };
   }
-  const errorText = input.errorText ?? '';
+  // info 媒体数量/尺寸上限证据：压缩无法提高该上限，判为载荷拒绝
+  if (isMediaLimitPayloadRejection(errorText)) {
+    return {
+      verdict: 'payload-rejection',
+      allowShrink: false,
+      blockAutoContinue: true,
+      reason: '媒体数量/尺寸上限拒绝，压缩无法提高该上限',
+    };
+  }
   const knownWindow = window > 0;
   const used = usage ? totalUsage(usage) : 0;
   const estimate = typeof input.localEstimateTokens === 'number' ? input.localEstimateTokens : undefined;
@@ -87,21 +118,29 @@ export function classifyPayloadRejection(input: PayloadRejectionInput): PayloadR
   const hasHeadroom =
     knownWindow && estimate !== undefined && estimate <= window * (1 - PAYLOAD_REJECTION_HEADROOM_RATIO);
   const usageWithinWindow = knownWindow && (!usage || used <= window);
+  if (isPayloadRejectionSignal(status, errorText)) {
+    // info 窗口未知或本地估算已接近窗口：413/请求体过大可能是被包装的溢出，允许压缩尝试
+    if (!knownWindow || (estimate !== undefined && !hasHeadroom)) {
+      return {
+        verdict: 'indeterminate',
+        allowShrink: true,
+        blockAutoContinue: false,
+        reason: '载荷拒绝信号但窗口未知或本地估算已接近窗口，允许尝试压缩恢复',
+      };
+    }
+    return {
+      verdict: 'payload-rejection',
+      allowShrink: false,
+      blockAutoContinue: true,
+      reason: '请求被载荷预算拒绝（413/请求体过大），压缩上下文无法提高该上限',
+    };
+  }
   if (hasHeadroom && usageWithinWindow) {
     return {
       verdict: 'payload-rejection',
       allowShrink: false,
       blockAutoContinue: true,
-      reason: '窗口内仍有 ≥10% 余量，请求被载荷预算拒绝而非 token 溢出',
-    };
-  }
-  // info 媒体数量/尺寸上限证据且无用量确证溢出：同样判为载荷拒绝
-  if (isMediaLimitPayloadRejection(errorText)) {
-    return {
-      verdict: 'payload-rejection',
-      allowShrink: false,
-      blockAutoContinue: true,
-      reason: '媒体数量/尺寸上限拒绝，压缩无法提高该上限',
+      reason: '非溢出错误且窗口内仍有 ≥10% 余量，压缩无法改变该请求失败原因',
     };
   }
   // info 窗口未知：可尝试一次可运行方法；是否有进展由压缩进度守卫兜底

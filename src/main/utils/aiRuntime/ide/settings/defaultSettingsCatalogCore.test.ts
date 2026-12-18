@@ -27,7 +27,7 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.workpoolMaxConcurrency')?.default).toBe(4);
     expect(lookupSetting('agent.providerMaxConcurrency')?.default).toBe(4);
     expect(lookupSetting('agent.maxToolRounds')?.default).toBe(50);
-    expect(lookupSetting('agent.roundHardTimeoutMs')?.default).toBe(3_600_000);
+    expect(lookupSetting('agent.roundHardTimeoutMs')?.default).toBe(14_400_000);
     expect(lookupSetting('agent.toolApprovalIdleTimeoutMs')?.default).toBe(0);
     expect(lookupSetting('agent.askTimeoutSeconds')?.default).toBe(0);
   });

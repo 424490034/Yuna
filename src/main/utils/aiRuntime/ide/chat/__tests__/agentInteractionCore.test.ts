@@ -10,6 +10,7 @@ import {
 	waitMistakeLimit,
 	waitPlanQuestion,
 	waitToolApproval,
+	waitToolApprovalDetailed,
 	waitUserInput,
 } from '../agentInteractionCore';
 import type { PendingGateEvent } from '../gateResumeCore';
@@ -241,10 +242,31 @@ describe('user_input / plan_question / mistake_limit pending snapshot', () => {
 		if (items[0]?.kind === 'user_input') {
 			expect(items[0].request.agentId).toBe('agent-9');
 			expect(items[0].request.form.fields).toHaveLength(1);
-			expect(resolveUserInput(items[0].id, { data: { q1: 'A' } })).toBe(true);
+			expect(resolveUserInput(items[0].id, { data: { q1: 'A' } })).toBe('resolved');
 		}
 		expect(listPendingInteractionsForThread('t5')).toHaveLength(0);
 		return expect(promise).resolves.toEqual({ data: { q1: 'A' } });
+	});
+
+	it('user_input 校验失败返回 invalid 且保留等待器，未命中返回 not-pending', async () => {
+		const html =
+			'<form><p>选一个</p><label><input type="radio" name="q1" value="A" required> A</label><label><input type="radio" name="q1" value="B"> B</label></form>';
+		const promise = waitUserInput({
+			threadId: 't5-invalid',
+			signal: new AbortController().signal,
+			emit: () => {},
+			html,
+			form: parseAskForm(html),
+		});
+		const items = listPendingInteractionsForThread('t5-invalid');
+		expect(items).toHaveLength(1);
+		const id = (items[0] as { id: string }).id;
+		expect(resolveUserInput(id, { data: {} })).toBe('invalid');
+		// info 校验失败不消费等待器：仍可修正后重提
+		expect(listPendingInteractionsForThread('t5-invalid')).toHaveLength(1);
+		expect(resolveUserInput(id, { data: { q1: 'A' } })).toBe('resolved');
+		await expect(promise).resolves.toEqual({ data: { q1: 'A' } });
+		expect(resolveUserInput(id, { data: { q1: 'A' } })).toBe('not-pending');
 	});
 
 	it('plan_question registers question payload', () => {
@@ -568,6 +590,106 @@ describe('gate decision timeout', () => {
 		await expect(promise).resolves.toEqual({ answerText: '', skipped: true });
 		expect(listPendingInteractionsForThread('dto6')).toHaveLength(0);
 		expect(events[1]).toMatchObject({ action: 'remove', kind: 'plan_question' });
+	});
+});
+
+/** 详细审批等待结果：终态、耗时与各路径映射 */
+describe('waitToolApprovalDetailed', () => {
+	it('通过路径返回 approved 终态与耗时', async () => {
+		const items: string[] = [];
+		const promise = waitToolApprovalDetailed({
+			threadId: 'wd1',
+			signal: new AbortController().signal,
+			emit: (req) => items.push(req.approvalId),
+			toolName: 'run_command',
+		});
+		expect(resolveToolApproval(items[0], true)).toBe(true);
+		const result = await promise;
+		expect(result.approved).toBe(true);
+		expect(result.outcome).toBe('approved');
+		expect(result.waitedMs).toBeGreaterThanOrEqual(0);
+	});
+
+	it('拒绝路径返回 denied 终态', async () => {
+		const items: string[] = [];
+		const promise = waitToolApprovalDetailed({
+			threadId: 'wd2',
+			signal: new AbortController().signal,
+			emit: (req) => items.push(req.approvalId),
+			toolName: 'run_command',
+		});
+		expect(resolveToolApproval(items[0], false)).toBe(true);
+		await expect(promise).resolves.toMatchObject({ approved: false, outcome: 'denied' });
+	});
+
+	it('决策超时返回 timeout 终态并记录耗时', async () => {
+		jest.useFakeTimers();
+		const promise = waitToolApprovalDetailed({
+			threadId: 'wd3',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+			decisionTimeoutMs: 1000,
+		});
+		jest.advanceTimersByTime(1000);
+		const result = await promise;
+		expect(result).toMatchObject({ approved: false, outcome: 'timeout', waitedMs: 1000 });
+		jest.useRealTimers();
+	});
+
+	it('中止路径返回 cancelled 终态（已中止信号直接结算）', async () => {
+		await expect(
+			waitToolApprovalDetailed({
+				threadId: 'wd4',
+				signal: abortedSignal(),
+				emit: () => {},
+				toolName: 'run_command',
+			}),
+		).resolves.toEqual({ approved: false, outcome: 'cancelled', waitedMs: 0 });
+
+		const controller = new AbortController();
+		const promise = waitToolApprovalDetailed({
+			threadId: 'wd5',
+			signal: controller.signal,
+			emit: () => {},
+			toolName: 'run_command',
+		});
+		controller.abort();
+		await expect(promise).resolves.toMatchObject({ approved: false, outcome: 'cancelled' });
+	});
+
+	it('排队审批随轮次中止返回 cancelled 终态', async () => {
+		const controller = new AbortController();
+		const first = waitToolApprovalDetailed({
+			threadId: 'wd6',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+		});
+		const second = waitToolApprovalDetailed({
+			threadId: 'wd6',
+			signal: controller.signal,
+			emit: () => {},
+			toolName: 'run_command',
+		});
+		controller.abort();
+		await expect(second).resolves.toMatchObject({ approved: false, outcome: 'cancelled' });
+		const items = listPendingInteractionsForThread('wd6');
+		expect(resolveToolApproval((items[0] as { id: string }).id, true)).toBe(true);
+		await expect(first).resolves.toMatchObject({ approved: true, outcome: 'approved' });
+	});
+
+	it('会话记忆命中返回 session-memory 终态且等待耗时为 0', async () => {
+		clearAllSessionApprovals();
+		markApprovalForSession('wd7', 'run_command', { command: 'pnpm test' });
+		const result = await waitToolApprovalDetailed({
+			threadId: 'wd7',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+			command: 'pnpm test',
+		});
+		expect(result).toEqual({ approved: true, outcome: 'session-memory', waitedMs: 0 });
 	});
 });
 

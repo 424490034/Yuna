@@ -20,6 +20,7 @@ import { getOpenClawProviderKeyForType } from '../../../../../openclaw/utils/pro
 import { getApiKey } from '../../../../../openclaw/utils/secure-storage';
 import type { ProviderAccount } from '../../../../../openclaw/shared/providers/types';
 import { normalizeRoleModels } from '../../../chat/ideRoleModels';
+import { isIdeModelMultimodalEnabled } from '../../../chat/modelMultimodalCore';
 import type { IdeModelEntrySnapshot, IdeModelSettingsSnapshot } from '../../../chat/ideChatService';
 import { getIdeYunaSettingsStore } from '../../../chat/ideYunaSettingsStore';
 import { StoreStorageKey } from '../../../../../../consts';
@@ -46,6 +47,8 @@ export interface ProviderAccountProjection {
   enabled?: boolean;
   /** 是否启用视觉（多模态）输入能力（账户级开关） */
   enableVision?: boolean;
+  /** 逐个模型显式开启多模态的模型 id 列表（选择模型器按条目写入） */
+  visionModels?: readonly string[] | undefined;
 }
 
 /** 投影输入（可注入，测试用） */
@@ -239,6 +242,7 @@ export async function projectIdeProvidersToCordis(
       ) {
         modelIds.push(input.pluginModelSelection.modelId);
       }
+      const visionModels = new Set(account.visionModels ?? []);
       providers[account.id] = {
         apiKeyEnv: ref,
         displayName: account.label ?? account.id,
@@ -250,7 +254,9 @@ export async function projectIdeProvidersToCordis(
         models: modelIds.map((id) => ({
           id,
           name: id,
-          ...(account.enableVision ? { input: ['text', 'image'] } : {}),
+          ...(account.enableVision || visionModels.has(id)
+            ? { input: ['text', 'image'] }
+            : {}),
         })),
       };
     } catch (error) {
@@ -273,6 +279,7 @@ export async function projectIdeProvidersToCordis(
       account.id,
       account.model ?? null,
       account.enableVision === true,
+      account.visionModels ?? [],
     ]),
   });
   if (projectionSignature === projectionState.lastProjectionSignature) {
@@ -356,6 +363,35 @@ export async function syncIdeProvidersToCordis(ctx: unknown): Promise<void> {
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
   const pluginModelSelection = resolvePluginModelSelection(settingsSnapshot);
+  /**
+   * 读取账户下显式开启多模态的模型请求名列表：
+   * 平台桥接条目按 `ocp-<账户id>` 归属，迁移条目按 provider 的迁移目标账户归属。
+   */
+  const visionModelsByAccount = new Map<string, string[]>();
+  const providers = settingsSnapshot?.models?.providers ?? [];
+  for (const entry of settingsSnapshot?.models?.entries ?? []) {
+    if (!entry?.id || !entry.requestName) {
+      continue;
+    }
+    if (!isIdeModelMultimodalEnabled(entry.id, settingsSnapshot)) {
+      continue;
+    }
+    const providerId = entry.providerId?.trim() ?? '';
+    const migratedAccountId = providers
+      .find((provider) => provider.id === providerId)
+      ?.migratedToAccountId?.trim();
+    const accountId = providerId.startsWith('ocp-') && providerId.length > 4
+      ? providerId.slice(4)
+      : migratedAccountId;
+    if (!accountId) {
+      continue;
+    }
+    const list = visionModelsByAccount.get(accountId) ?? [];
+    if (!list.includes(entry.requestName)) {
+      list.push(entry.requestName);
+    }
+    visionModelsByAccount.set(accountId, list);
+  }
   await projectIdeProvidersToCordis(ctx, {
     accounts: accounts.map((account) => ({
       id: account.id,
@@ -368,6 +404,9 @@ export async function syncIdeProvidersToCordis(ctx: unknown): Promise<void> {
       customModels: account.metadata?.customModels,
       enabled: account.enabled,
       enableVision: account.metadata?.enableVision === true,
+      ...(visionModelsByAccount.has(account.id)
+        ? { visionModels: visionModelsByAccount.get(account.id) }
+        : {}),
     })),
     defaultAccountId,
     pluginModelSelection: pluginModelSelection ?? undefined,

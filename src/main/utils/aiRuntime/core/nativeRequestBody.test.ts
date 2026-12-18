@@ -347,3 +347,108 @@ describe('异常 content 归一化（防 provider 组装崩溃）', () => {
     expect(messages[0]!.content).toBe('{"nested":1}');
   });
 });
+
+describe('工具结果图片投影与提升', () => {
+  const imageBase64 = 'A'.repeat(512);
+  const visionCaps: ModelCapabilities = {
+    contextWindow: 128_000,
+    supportsTools: true,
+    supportsReasoning: false,
+    supportsVision: true,
+  };
+  const textOnlyCaps: ModelCapabilities = { ...visionCaps, supportsVision: false };
+
+  /** 构造带图片块工具结果的历史消息 */
+  function makeToolImageOptions(): LanguageModelV3CallOptions {
+    return {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: '看图' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool-call', toolCallId: 'tc1', toolName: 'view_image', input: {} },
+          ],
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'tc1',
+              toolName: 'view_image',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: '截图结果' },
+                  { type: 'image-data', data: imageBase64, mediaType: 'image/png' },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    } as unknown as LanguageModelV3CallOptions;
+  }
+
+  it('视觉模型：工具结果图片提升到后续用户 image_url 消息，tool 正文不含 base64', () => {
+    const body = buildChatCompletionsBody('glm-5.3', makeToolImageOptions(), false, visionCaps);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    const serialized = JSON.stringify(body);
+    expect(serialized.split(imageBase64).length - 1).toBe(1);
+    const toolMessage = messages.find((message) => message.role === 'tool');
+    expect(typeof toolMessage?.content).toBe('string');
+    expect(String(toolMessage?.content)).toContain('[image attached in following message]');
+    expect(String(toolMessage?.content)).not.toContain(imageBase64);
+    const hoisted = messages.find(
+      (message) =>
+        message.role === 'user' &&
+        Array.isArray(message.content) &&
+        (message.content as Array<{ type?: string }>).some((part) => part.type === 'image_url'),
+    );
+    expect(hoisted).toBeDefined();
+    expect(JSON.stringify(hoisted?.content)).toContain(`data:image/png;base64,${imageBase64}`);
+  });
+
+  it('非视觉模型：不提升图片且 tool 正文只留占位，无 base64 外泄', () => {
+    const body = buildChatCompletionsBody('glm-5.1', makeToolImageOptions(), false, textOnlyCaps);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain(imageBase64);
+    const toolMessage = messages.find((message) => message.role === 'tool');
+    expect(String(toolMessage?.content)).toContain('[image omitted: model does not support vision]');
+    expect(messages.some((message) => message.role === 'user' && Array.isArray(message.content))).toBe(
+      false,
+    );
+  });
+
+  it('已外置引用标记保持文本占位，不提升为图片', () => {
+    const ref = '[图片已外置: .yuna/local/tool-results/t/1.image.png（128 字节）]';
+    const options = {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: '看图' }] },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'tc1', toolName: 'view_image', input: {} }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'tc1',
+              toolName: 'view_image',
+              output: {
+                type: 'content',
+                value: [{ type: 'image-data', data: ref, mediaType: 'image/png' }],
+              },
+            },
+          ],
+        },
+      ],
+    } as unknown as LanguageModelV3CallOptions;
+    const body = buildChatCompletionsBody('glm-5.3', options, false, visionCaps);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    const toolMessage = messages.find((message) => message.role === 'tool');
+    expect(String(toolMessage?.content)).toContain('[图片已外置:');
+    expect(messages.some((message) => message.role === 'user' && Array.isArray(message.content))).toBe(
+      false,
+    );
+  });
+});

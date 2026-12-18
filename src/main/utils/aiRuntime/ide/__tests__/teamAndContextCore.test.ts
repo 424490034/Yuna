@@ -86,7 +86,7 @@ describe('chatContextCore 上下文治理', () => {
 describe('agentInteractionCore 交互门', () => {
   it('resolve 系列函数对未知 id 返回 false', () => {
     expect(resolveToolApproval('nope', true)).toBe(false);
-    expect(resolveUserInput('nope', {})).toBe(false);
+    expect(resolveUserInput('nope', {})).toBe('not-pending');
     expect(resolveMistakeLimit('nope', 'continue', '')).toBe(false);
   });
 

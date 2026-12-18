@@ -789,6 +789,8 @@ export function createOpenAIResponsesLanguageModel(
           signal,
         },
         fetchFn,
+        undefined,
+        { opencodeSessionSeed: config.sessionAffinityId },
       );
 
     // info 会话记忆命中：直接应用降级档（若有）后首发

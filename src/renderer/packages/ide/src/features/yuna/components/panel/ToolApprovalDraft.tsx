@@ -14,6 +14,7 @@ const ScopeRow = styled.label<{ $degraded: boolean }>`
   display: flex;
   align-items: center;
   gap: ${Spacing.XS};
+  margin: 0 16px 10px;
   font-size: ${FontSize.Small};
   color: ${(props) => (props.$degraded ? 'var(--void-fg-3)' : 'var(--void-fg-2)')};
   cursor: ${(props) => (props.$degraded ? 'not-allowed' : 'pointer')};

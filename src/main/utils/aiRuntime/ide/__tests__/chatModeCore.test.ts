@@ -47,19 +47,20 @@ describe('chatModeCore 会话模式纯核心', () => {
     expect(isModeWithoutMcpTools(undefined)).toBe(false);
   });
 
-  it('shouldStripMcpToolName 命中 mcp__ 前缀与 tool_search 入口', () => {
+  it('shouldStripMcpToolName 仅命中 mcp__ 前缀工具', () => {
     expect(shouldStripMcpToolName('mcp__feishu__send_message')).toBe(true);
     expect(shouldStripMcpToolName('mcp__x')).toBe(true);
-    expect(shouldStripMcpToolName('tool_search')).toBe(true);
+    expect(shouldStripMcpToolName('mcp_resource')).toBe(false);
     expect(shouldStripMcpToolName('read_file')).toBe(false);
     expect(shouldStripMcpToolName('list_mcp_resources')).toBe(false);
     expect(shouldStripMcpToolName('web__search')).toBe(false);
   });
 
   it('ask/debug 提示词块包含模式关键语义', () => {
-    // info Ask：无工作区工具 / 依赖粘贴 / 解释优先 / 不主动改仓库
+    // info Ask：只读语义 / 解释优先 / 不主动改仓库（现文案允许只读工具查看代码）
     expect(IDE_ASK_MODE_PROMPT).toContain('问答模式');
-    expect(IDE_ASK_MODE_PROMPT).toContain('没有工作区工具');
+    expect(IDE_ASK_MODE_PROMPT).toContain('只读工具');
+    expect(IDE_ASK_MODE_PROMPT).toContain('禁止任何写操作');
     expect(IDE_ASK_MODE_PROMPT).toContain('不要假设用户想改动仓库');
     // info Debug：根因 / 最小复现 / 最小修复 / 验证
     expect(IDE_DEBUG_MODE_PROMPT).toContain('调试模式');

@@ -107,15 +107,12 @@ describe('buildIdeToolSet — 智能体配置接线', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
-      undefined,
       { disabledTools: [], mcps: ['git'], permissionMode: 'plan', envVars: {} },
     )) as Record<string, unknown>;
     expect(set.read).toBeDefined();
     expect(set.run_command).toBeUndefined();
     expect(set.write).toBeUndefined();
     expect(set.edit).toBeUndefined();
-    expect(set.tool_search).toBeUndefined();
     expect(set['mcp__git__status']).toBeUndefined();
   }, 30_000);
 });

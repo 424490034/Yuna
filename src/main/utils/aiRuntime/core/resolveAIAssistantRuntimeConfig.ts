@@ -242,12 +242,11 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
       baseUrl: /\/v\d+(\/|$)/.test(aiUrl) ? aiUrl : `${aiUrl}/v1`,
       apiKey,
       apiProtocol: 'openai-completions',
-      // info legacy 路径无账户信息，视觉能力未知 → 默认关闭（纯文本安全，避免误发 image_url 触发 400）
       // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断
+      // info 视觉能力按模式/发现能力推断（未知模型缺省关闭，不硬覆盖推断结果）
       capabilities: {
         ...resolveModelCapabilities(modelId, 'custom', 'openai-completions'),
         ...overrideContextWindowCaps(`legacy/${modelId}`, modelId),
-        supportsVision: false,
       },
     };
   }
@@ -361,7 +360,7 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
     // info 压缩专用端点/模型覆盖（opt-in，缺省关闭）
     ...(account.remoteCompaction ? { remoteCompaction: account.remoteCompaction } : {}),
-    // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
+    // info 视觉能力：账户「多模态」开关开启时强制启用，未开启时保留模式/发现能力推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
       ...resolveModelCapabilities(
@@ -372,7 +371,7 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
         endpointType,
       ),
       ...overrideContextWindowCaps(`${providerKey}/${resolvedModelId}`, resolvedModelId),
-      supportsVision: account.metadata?.enableVision === true,
+      ...(account.metadata?.enableVision === true ? { supportsVision: true } : {}),
     },
   };
 }
@@ -531,7 +530,7 @@ export async function resolveRuntimeConfigForAccount(
     ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
     // info 压缩专用端点/模型覆盖（opt-in，缺省关闭）
     ...(account.remoteCompaction ? { remoteCompaction: account.remoteCompaction } : {}),
-    // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
+    // info 视觉能力：账户「多模态」开关开启时强制启用，未开启时保留模式/发现能力推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
       ...resolveModelCapabilities(
@@ -542,7 +541,7 @@ export async function resolveRuntimeConfigForAccount(
         endpointType,
       ),
       ...overrideContextWindowCaps(`${providerKey}/${modelId}`, modelId),
-      supportsVision: account.metadata?.enableVision === true,
+      ...(account.metadata?.enableVision === true ? { supportsVision: true } : {}),
     },
   };
 }

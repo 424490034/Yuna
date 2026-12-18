@@ -9,6 +9,7 @@
 
 // info 落库载荷内工具结果截断（洋葱圈 Core 层；防单条载荷数百 KB 撑爆会话历史）
 import {
+  spillStructuredImage,
   truncateAssistantPayloadParts,
   type StructuredImageSpiller,
 } from './assistantPayloadSpillCore';
@@ -702,7 +703,13 @@ export function createStructuredTurnBuilder(options?: {
           p.result = result;
           p.success = success;
           if (resultStructured !== undefined) {
-            p.resultStructured = resultStructured;
+            // info 入账即外置图片 base64：内存 part 与落库/回放载荷同形，避免实时轮与落库链路各存一份巨型 base64
+            const spilled = options?.spillImage
+              ? spillStructuredImage(resultStructured, options.spillImage)
+              : { content: resultStructured, spilled: 0 };
+            p.resultStructured = (
+              spilled.spilled > 0 ? spilled.content : resultStructured
+            ) as AgentToolResultContent;
           }
           if (media?.mediaPath) {
             p.mediaPath = media.mediaPath;

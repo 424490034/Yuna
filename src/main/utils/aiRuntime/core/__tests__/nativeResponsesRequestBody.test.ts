@@ -592,3 +592,84 @@ describe('buildResponsesBody（上游参数兼容）', () => {
     expect(metaNode).not.toHaveProperty('required');
   });
 });
+
+describe('Responses 工具结果图片投影与提升', () => {
+  const imageBase64 = 'A'.repeat(512);
+
+  /** 构造带图片块工具结果的 Responses 输入 */
+  function makeImagePrompt(): LanguageModelV3Prompt {
+    return [
+      { role: 'user', content: [{ type: 'text', text: '看图' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'call_img', toolName: 'view_image', input: {} }],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_img',
+            toolName: 'view_image',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: '截图结果' },
+                { type: 'image-data', data: imageBase64, mediaType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      },
+    ] as unknown as LanguageModelV3Prompt;
+  }
+
+  it('视觉模型：function_call_output 不含 base64，图片提升为后续 input_image 用户项', () => {
+    const { input } = toResponsesInput(makeImagePrompt(), {
+      capabilities: {
+        contextWindow: 128_000,
+        supportsTools: true,
+        supportsReasoning: false,
+        supportsVision: true,
+      },
+    });
+    const output = input.find((item) => item.type === 'function_call_output') as
+      | { output?: string }
+      | undefined;
+    expect(output?.output).toContain('[image attached in following message]');
+    expect(output?.output).not.toContain(imageBase64);
+    const hoisted = input.find(
+      (item) =>
+        item.role === 'user' &&
+        Array.isArray(item.content) &&
+        (item.content as Array<{ type?: string }>).some((part) => part.type === 'input_image'),
+    );
+    expect(hoisted).toBeDefined();
+    expect(JSON.stringify(hoisted)).toContain(`data:image/png;base64,${imageBase64}`);
+    expect(JSON.stringify(input).split(imageBase64).length - 1).toBe(1);
+  });
+
+  it('非视觉模型：仅保留占位文本且不提升图片', () => {
+    const { input } = toResponsesInput(makeImagePrompt(), {
+      capabilities: {
+        contextWindow: 128_000,
+        supportsTools: true,
+        supportsReasoning: false,
+        supportsVision: false,
+      },
+    });
+    expect(JSON.stringify(input)).not.toContain(imageBase64);
+    const output = input.find((item) => item.type === 'function_call_output') as
+      | { output?: string }
+      | undefined;
+    expect(output?.output).toContain('[image omitted: model does not support vision]');
+    expect(
+      input.some(
+        (item) =>
+          item.role === 'user' &&
+          Array.isArray(item.content) &&
+          (item.content as Array<{ type?: string }>).some((part) => part.type === 'input_image'),
+      ),
+    ).toBe(false);
+  });
+});

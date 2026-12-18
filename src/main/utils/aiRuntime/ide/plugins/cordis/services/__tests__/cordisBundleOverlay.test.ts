@@ -60,18 +60,18 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     });
   });
 
-  it('CUA provider 行固定 screenshotTarget 目标（2048 长边 / 2MiB）', () => {
+  it('CUA provider 行固定 screenshotTarget 目标（2000 长边 / 768KiB）', () => {
     const groupRow = rows.find((row) => row.id === 'cua-runtime');
     const children = (groupRow?.config ?? []) as Array<Record<string, unknown>>;
     const windows = children.find((child) => child.id === 'cua-windows');
     const macOS = children.find((child) => child.id === 'cua-macos');
     expect((windows?.config as Record<string, unknown>)?.screenshotTarget).toEqual({
-      longEdge: 2048,
-      maxBytes: 2_097_152,
+      longEdge: 2000,
+      maxBytes: 786_432,
     });
     expect((macOS?.config as Record<string, unknown>)?.screenshotTarget).toEqual({
-      longEdge: 2048,
-      maxBytes: 2_097_152,
+      longEdge: 2000,
+      maxBytes: 786_432,
     });
   });
 
@@ -112,11 +112,11 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     ]);
     // info 全部子行以开关为激活条件：关闭时官方组过滤整组
     expect(children.every((child) => (child.inject as string[]).includes('cuaEnabled'))).toBe(true);
-    // info provider 行按平台禁用，且不覆盖 agentPreset 配置（默认走 ptc 程序模式）；
+    // info provider 行按平台禁用；agentPreset 指向 gui 预设（GUI 会话走 raw cua + 结构化工具面）
     // 本仓已落位 helper 时可注入 helperPath 指向本地原生产物
     const windows = children.find((child) => child.id === 'cua-windows');
     const windowsConfig = windows?.config as Record<string, unknown> | undefined;
-    expect(windowsConfig?.agentPreset).toBeUndefined();
+    expect(windowsConfig?.agentPreset).toBe('gui');
     expect(windowsConfig?.offerSkill).toBe(true);
     expect(
       windowsConfig?.helperPath === undefined || String(windowsConfig.helperPath).endsWith('dsh-cua-windows.exe'),
@@ -124,6 +124,7 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(windows?.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" });
     const macOS = children.find((child) => child.id === 'cua-macos');
     const macOSConfig = macOS?.config as Record<string, unknown> | undefined;
+    expect(macOSConfig?.agentPreset).toBe('gui');
     expect(macOSConfig?.offerSkill).toBe(true);
     expect(macOS?.disabled).toEqual({ __jsExpr: "process.platform !== 'darwin'" });
     // info provider 技能配置不得写入 ui-cua 开关行（四项开关契约保持独立）
@@ -136,5 +137,24 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const uiCuaIndex = rows.findIndex((row) => row.id === 'ui-cua');
     expect(lastBase).toBeGreaterThan(-1);
     expect(uiCuaIndex).toBeGreaterThan(lastBase);
+  });
+
+  it('agent-preset-registry 启用且缺省预设指向 gui', () => {
+    const registry = rows.find((row) => row.id === 'agent-preset-registry');
+    expect(registry).toBeDefined();
+    // info 显式 false 覆盖官方禁用态（挂载引擎按布尔传递）
+    expect(registry?.disabled).toBe(false);
+    const config = registry?.config as Record<string, unknown> | undefined;
+    expect(config?.default).toBe('gui');
+  });
+
+  it('追加 gui 预设行：引用内置 gui-tools 插件', () => {
+    const preset = rows.find((row) => row.id === 'preset-gui');
+    expect(preset?.name).toBe('@deepseek-ai/dsh-agent-preset');
+    const config = preset?.config as Record<string, unknown> | undefined;
+    expect(config?.id).toBe('gui');
+    const plugins = (config?.plugins ?? []) as Array<Record<string, unknown>>;
+    // info 预设子插件：结构化 GUI 工具面（内置 cordis:gui-tools）
+    expect(plugins.some((plugin) => plugin.name === 'cordis:gui-tools')).toBe(true);
   });
 });

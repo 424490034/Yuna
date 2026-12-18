@@ -157,8 +157,6 @@ describe('buildIdeToolSet 定义稳定性', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
-      undefined,
       refRoots,
     )) as Record<string, { description?: string }>;
     expect(String(withRefs.list_dir.description)).toContain('D:/ref-one');
@@ -166,8 +164,6 @@ describe('buildIdeToolSet 定义稳定性', () => {
     // info 新指纹二次构建同样稳定
     const withRefsAgain = (await buildIdeToolSet(
       workspaceRoot,
-      undefined,
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -254,8 +250,6 @@ describe('buildIdeToolSet 定义稳定性', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
-      undefined,
       { disabledTools: ['write'], mcps: ['git'] },
     )) as Record<string, unknown>;
 
@@ -283,17 +277,26 @@ describe('buildIdeToolSet 定义稳定性', () => {
     expect(allowedGit.result.text).toContain('ok');
   });
 
-  it('MCP 工具超阈值：顶层无 mcp__，tool_search 保留延迟发现入口', async () => {
+  it('MCP 工具超阈值：顶层无 mcp__，全部经 xd:// 设备承载', async () => {
     mockMcpTools.current = Array.from({ length: 12 }, (_, i) => ({
       serverId: 's1',
       name: `tool${String(i).padStart(2, '0')}`,
       description: 'T',
       inputSchema: { type: 'object', properties: {} },
     }));
-    const set = (await buildIdeToolSet(os.tmpdir())) as Record<string, unknown>;
+    const set = (await buildIdeToolSet(os.tmpdir(), 'thread-mcp-defer')) as Record<string, unknown>;
     const keys = Object.keys(set);
-    // info MCP 超阈值统一延迟装配：顶层无 mcp__，tool_search 作为关键词发现入口保留
+    // info MCP 恒 discoverable 统一 xd:// 设备承载：顶层无 mcp__（发现经设备目录，无 tool_search 关键词检索）
     expect(keys.some((k) => k.startsWith('mcp__'))).toBe(false);
-    expect(keys).toContain('tool_search');
+    expect(keys).not.toContain('tool_search');
+    // info 全部挂载为设备（mountedNames 含 MCP 12 个 + 其余 discoverable 内置工具）
+    // info 注册名按 server 显示名 demo 铸造（createMcpToolName('demo', ...)）
+    const runtime = getThreadXdevRuntime('thread-mcp-defer');
+    expect(runtime).toBeTruthy();
+    for (let i = 0; i < 12; i++) {
+      expect(
+        runtime?.state.mountedNames.has(createMcpToolName('demo', `tool${String(i).padStart(2, '0')}`)),
+      ).toBe(true);
+    }
   });
 });

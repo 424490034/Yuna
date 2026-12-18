@@ -153,3 +153,8 @@ build/nas-*/
 resources/filee/
 assets/ffprobe.exe
 assets/video.exe
+
+# 调试实例运行时产物（不入库）
+/cache/
+/attachments/
+/rust/ide/packages/natives/native/*.node

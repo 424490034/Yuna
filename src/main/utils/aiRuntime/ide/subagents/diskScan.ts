@@ -92,6 +92,7 @@ async function scanAgentDir(
             tools: frontmatter.tools,
             thinkingLevel: frontmatter.thinkingLevel ?? '',
             spawns: frontmatter.spawns,
+            inheritMainCapabilities: frontmatter.inheritMainCapabilities,
             output: frontmatter.output,
           },
           'disk',

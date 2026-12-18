@@ -9,7 +9,7 @@
  * 引用格式与既有工具产物一致：工作区内相对路径 + local:// 稳定地址。
  */
 
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 产物相对目录（工作区内） */
@@ -136,5 +136,75 @@ export class ToolArtifactStore {
       return false;
     }
     return existsSync(join(this.root, ...displayPath.split('/')));
+  }
+}
+
+/** 外置图片回放的单图字节上限（超限时保持文本引用，避免异常大文件撑爆请求） */
+const MAX_REPLAY_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** 外置图片回放解析结果 */
+export interface ResolvedToolArtifactImage {
+  /** 图片 base64 载荷（不含 data URL 前缀） */
+  data: string;
+  /** 图片 MIME 类型 */
+  mediaType: string;
+}
+
+/** 外置引用标记解析：提取相对产物路径 */
+const EXTERNALIZED_REF_PATH_RE = /^\[图片已外置:\s*([^\s（(]+)/;
+
+/** 按产物文件扩展名推断图片 MIME 类型 */
+function mimeTypeForArtifactPath(displayPath: string): string {
+  const lower = displayPath.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  return 'image/png';
+}
+
+/**
+ * 解析外置图片引用并从工作区产物文件恢复 base64 图片。
+ *
+ * @param ref 落库载荷内的外置引用标记文本
+ * @param workspaceRoot 工作区根目录
+ * @returns 图片载荷与 MIME 类型；引用非法、文件缺失或超限时返回 null
+ */
+export function resolveExternalizedImageRef(
+  ref: string,
+  workspaceRoot?: string | null,
+): ResolvedToolArtifactImage | null {
+  if (!workspaceRoot || typeof ref !== 'string') {
+    return null;
+  }
+  const trimmed = ref.trim();
+  if (!trimmed.startsWith('[图片已外置:')) {
+    return null;
+  }
+  const match = EXTERNALIZED_REF_PATH_RE.exec(trimmed);
+  const displayPath = match?.[1]?.trim() ?? '';
+  if (
+    !displayPath.startsWith(`${TOOL_ARTIFACT_REL_DIR}/`) ||
+    displayPath.includes('\\') ||
+    displayPath.includes(':')
+  ) {
+    return null;
+  }
+  const segments = displayPath.split('/');
+  if (segments.includes('..') || segments.includes('.') || segments.includes('')) {
+    return null;
+  }
+  try {
+    const fullPath = join(workspaceRoot, ...segments);
+    const buffer = readFileSync(fullPath);
+    if (buffer.length === 0 || buffer.length > MAX_REPLAY_IMAGE_BYTES) {
+      return null;
+    }
+    return {
+      data: buffer.toString('base64'),
+      mediaType: mimeTypeForArtifactPath(displayPath),
+    };
+  } catch {
+    return null;
   }
 }

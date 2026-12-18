@@ -81,7 +81,7 @@ describe('AG6 图像/Blob 验收', () => {
       baseUrl: 'https://api.factory.ai/v1',
     };
     expect(resolveInlineImageByteBudget(identity)).toBe(3_500_000);
-    expect(resolvePreprocessTargetBytes(undefined, identity)).toBe(3_500_000);
+    expect(resolvePreprocessTargetBytes(undefined, identity)).toBe(1024 * 1024);
 
     const noisy = await sharp({
       create: { width: 1400, height: 1400, channels: 3, background: { r: 90, g: 120, b: 60 } },
@@ -93,7 +93,7 @@ describe('AG6 图像/Blob 验收', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.buffer.length).toBeLessThanOrEqual(budget);
-    expect(Math.max(result.width, result.height)).toBeLessThanOrEqual(2048);
+    expect(Math.max(result.width, result.height)).toBeLessThanOrEqual(2000);
   }, 30_000);
 
   it('格式识别按文件头且删除会话后孤儿清理保留活跃引用', async () => {

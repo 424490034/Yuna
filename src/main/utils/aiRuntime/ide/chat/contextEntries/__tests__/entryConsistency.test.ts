@@ -284,6 +284,25 @@ describe('checkEntryConsistency · 工具配对与遮蔽范围', () => {
     expect(report.issues.some((issue) => issue.code === 'shadow-mismatch')).toBe(true);
   });
 
+  it('保留区存在同正文条目时不误报遮蔽泄漏', () => {
+    const entries: ContextEntry[] = [
+      messageEntry('m1', 'user', '重复正文'),
+      messageEntry('m2', 'user', '重复正文'),
+      {
+        id: 'k1',
+        parentId: 'm2',
+        timestamp: 3,
+        version: 1,
+        kind: 'compaction',
+        summary: '历史摘要',
+        firstKeptEntryId: 'm2',
+        tokensBefore: 100,
+      },
+    ];
+    const report = checkEntryConsistency(entries, buildContext(entries).messages);
+    expect(report.issues.some((issue) => issue.code === 'shadow-mismatch')).toBe(false);
+  });
+
   it('遮蔽范围一致时无遮蔽告警', () => {
     const entries: ContextEntry[] = [
       messageEntry('m1', 'user', '被遮蔽的正文'),
@@ -362,6 +381,150 @@ describe('checkEntryConsistency · 问题码覆盖', () => {
     expect(codes.has('content-mismatch')).toBe(true);
     expect(codes.has('broken-tool-pair')).toBe(true);
     expect(issuesOfCode(entries, derived, 'missing-entry')).toBeGreaterThan(0);
+  });
+
+  it('工具结果多模态图片载荷差异不误报正文漂移', () => {
+    const imageData = 'QUJDREVGR0g='.repeat(40);
+    const entry: ContextEntry = {
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      version: 1,
+      kind: 'message',
+      role: 'tool',
+      content: '图片 assets/01-cover.jpg（image/jpeg）已加载到上下文。',
+      blocks: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          toolName: 'read',
+          output: {
+            type: 'content',
+            value: [
+              { type: 'text', text: '图片 assets/01-cover.jpg（image/jpeg）已加载到上下文。' },
+              { type: 'file-data', data: imageData, mediaType: 'image/jpeg' },
+            ],
+          },
+        },
+      ],
+    };
+    // info 发送视图经图片预算剔除图片块后只剩文本块：正文语义未漂移，不应告警
+    const derived = [
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'call-1',
+            toolName: 'read',
+            output: {
+              type: 'content' as const,
+              value: [{ type: 'text' as const, text: '图片 assets/01-cover.jpg（image/jpeg）已加载到上下文。' }],
+            },
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    const report = checkEntryConsistency([entry], derived);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
+    expect(report.ok).toBe(true);
+  });
+
+  it('仅图片工具结果被预算剔除后补占位不误报正文漂移', () => {
+    const entry: ContextEntry = {
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      version: 1,
+      kind: 'message',
+      role: 'tool',
+      content: '',
+      blocks: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          toolName: 'screenshot',
+          output: {
+            type: 'content',
+            value: [{ type: 'file-data', data: 'QUJD'.repeat(80), mediaType: 'image/png' }],
+          },
+        },
+      ],
+    };
+    const derived = [
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'call-1',
+            toolName: 'screenshot',
+            output: {
+              type: 'content' as const,
+              value: [{ type: 'text' as const, text: '[image omitted: provider image limit]' }],
+            },
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    const report = checkEntryConsistency([entry], derived);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
+  });
+
+  it('并行工具结果完成序不同不误报正文漂移', () => {
+    const makeResult = (toolCallId: string, value: string) => ({
+      type: 'tool-result' as const,
+      toolCallId,
+      toolName: 'read',
+      output: { type: 'text' as const, value },
+    });
+    const entry: ContextEntry = {
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      version: 1,
+      kind: 'message',
+      role: 'tool',
+      content: '',
+      blocks: [makeResult('call-a', '结果A'), makeResult('call-b', '结果B')],
+    };
+    // info 派生出站按完成序（call-b 先于 call-a）回填，与账本调用序不同
+    const derived = [
+      {
+        role: 'tool' as const,
+        content: [makeResult('call-b', '结果B'), makeResult('call-a', '结果A')],
+      },
+    ] as unknown as ModelMessage[];
+    const report = checkEntryConsistency([entry], derived);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
+    expect(report.ok).toBe(true);
+  });
+
+  it('并行工具结果归一后仍检测正文差异', () => {
+    const makeResult = (toolCallId: string, value: string) => ({
+      type: 'tool-result' as const,
+      toolCallId,
+      toolName: 'read',
+      output: { type: 'text' as const, value },
+    });
+    const entry: ContextEntry = {
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      version: 1,
+      kind: 'message',
+      role: 'tool',
+      content: '',
+      blocks: [makeResult('call-a', '结果A'), makeResult('call-b', '结果B')],
+    };
+    const derived = [
+      {
+        role: 'tool' as const,
+        content: [makeResult('call-b', '结果B'), makeResult('call-a', '结果漂移')],
+      },
+    ] as unknown as ModelMessage[];
+    const report = checkEntryConsistency([entry], derived);
+    expect(report.issues.some((issue) => issue.code === 'content-mismatch')).toBe(true);
   });
 
   it('问题码集合与规格一致', () => {

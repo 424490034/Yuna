@@ -16,6 +16,9 @@ import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import { AiRuntimeError, type ModelCapabilities, type ProviderRetry } from './types';
+import { getRetryAfterMsFromHeaders } from './retryAfterCore';
+import { summarizeRequestBodyScale } from './requestBodyScaleCore';
+import { decideTransportRetryDelayMs } from './transportRetryPolicyCore';
 // info 网关耗尽上游凭证判定：该类 502 不做传输重试与调用层重试
 import {
   GATEWAY_CREDENTIALS_EXHAUSTED_CODE,
@@ -74,6 +77,8 @@ import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
 import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 import { summarizeHtmlErrorBody } from './htmlBodyCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
+// info opencode 系网关强制要求 x-opencode-session：按会话种子派生稳定会话 id 供缺头兜底补齐
+import { buildOpencodeSessionHeaders } from './responsesEndpointCore';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
 import { wrapFetchForRequestCompression } from './requestCompressionFetch';
@@ -120,6 +125,8 @@ export interface NativeLanguageModelConfig {
   credentialRedaction?: boolean;
   // info 观察传输层自行发起的重试（在退避等待前回调；诊断用）
   onProviderRetry?: (retry: ProviderRetry) => void;
+  // info 会话亲和标识（线程/会话级稳定 id）：缺 x-opencode-session 时按此派生稳定会话头
+  sessionAffinityId?: string;
 }
 
 // info 传输重试观察者（诊断用，回调异常被忽略）
@@ -164,19 +171,9 @@ function isRetryableHttpStatus(status: number): boolean {
   );
 }
 
-// info Retry-After 独立上限（毫秒）：异常网关可能下发超大退避值（如 3600s），
-// info 不设上限会让传输重试挂等 1 小时；与 TRANSPORT_BACKOFF_CAP_MS（正常退避上限）独立口径
-const RETRY_AFTER_MAX_MS = 60_000;
-
-// info 解析 Retry-After 响应头为毫秒（仅支持秒数形式；结果钳到 60s 上限；解析失败返回 undefined）
+// info 解析 Retry-After 响应头为毫秒（秒数/日期/多种限流重置头；结果由步级策略决定是否采纳）
 function parseRetryAfterMs(headers: Headers): number | undefined {
-  const value = headers.get('retry-after');
-  if (!value) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.min(seconds * 1000, RETRY_AFTER_MAX_MS);
-  }
-  return undefined;
+  return getRetryAfterMsFromHeaders(headers);
 }
 
 /** 可中止的退避 sleep（abort 已触发或期间触发时立即抛 AbortError，避免中止后仍排队重试） */
@@ -237,12 +234,96 @@ export function isTransportRetryExhaustedResponse(response: Response): boolean {
   return transportExhaustedResponses.has(response);
 }
 
+// info opencode 系网关缺会话头判定：400 且错误体声明缺失 x-opencode-session（MissingSessionID）
+const OPENCODE_SESSION_HEADER = 'x-opencode-session';
+// info 已确认要求该头的端点（origin+pathname → true）：后续请求直接预注入，避免每次先吃一个 400
+const opencodeSessionRequiredEndpoints = new Set<string>();
+
+/** 判定响应是否为「缺 x-opencode-session」的 400（纯函数，供传输层兜底与单测复用） */
+export function isOpencodeSessionMissingResponse(status: number, bodyText: string): boolean {
+	if (status !== 400 || !bodyText) {
+		return false;
+	}
+	return /MissingSessionID/i.test(bodyText) || /missing\s+x-opencode-session/i.test(bodyText);
+}
+
+/** 端点键归一（去掉 query/hash，仅按 origin+pathname 记忆；非法 URL 原样返回） */
+function normalizeEndpointKey(url: string): string {
+	try {
+		const parsed = new URL(url);
+		return `${parsed.origin}${parsed.pathname}`;
+	} catch {
+		return url;
+	}
+}
+
+/** 请求头归一为普通记录（兼容 Headers / 二元组数组 / 记录三种 HeadersInit 形态） */
+function headersInitToRecord(headers: HeadersInit | undefined): Record<string, string> {
+	if (!headers) {
+		return {};
+	}
+	if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+		const out: Record<string, string> = {};
+		headers.forEach((value, key) => {
+			out[key] = value;
+		});
+		return out;
+	}
+	if (Array.isArray(headers)) {
+		const out: Record<string, string> = {};
+		for (const pair of headers) {
+			out[pair[0]] = pair[1];
+		}
+		return out;
+	}
+	return { ...(headers as Record<string, string>) };
+}
+
+/** 判定请求头中是否已有目标头名（大小写不敏感） */
+function hasHeaderIgnoreCase(headers: HeadersInit | undefined, name: string): boolean {
+	const lower = name.toLowerCase();
+	return Object.keys(headersInitToRecord(headers)).some((key) => key.toLowerCase() === lower);
+}
+
+/** 解析兜底会话头值：优先按会话种子复用同一 ses_ id，缺省按端点稳定复用 */
+function resolveOpencodeSessionId(url: string, seed?: string): string {
+	const normalizedSeed = seed?.trim();
+	if (normalizedSeed) {
+		return buildOpencodeSessionHeaders(normalizedSeed, true)[OPENCODE_SESSION_HEADER]!;
+	}
+	const endpoint = normalizeEndpointKey(url);
+	const cached = opencodeSessionIdByEndpoint.get(endpoint);
+	if (cached) {
+		return cached;
+	}
+	const generated = buildOpencodeSessionHeaders(endpoint, true)[OPENCODE_SESSION_HEADER]!;
+	opencodeSessionIdByEndpoint.set(endpoint, generated);
+	return generated;
+}
+
+/** 端点兜底会话头缓存（无会话种子时同端点复用同一会话 id；上限淘汰防泄漏） */
+const opencodeSessionIdByEndpoint = new Map<string, string>();
+
+/** 就地补齐 x-opencode-session 头（保留原有请求头） */
+function injectOpencodeSessionHeader(init: RequestInit, sessionId: string): void {
+	const headers = headersInitToRecord(init.headers);
+	headers[OPENCODE_SESSION_HEADER] = sessionId;
+	init.headers = headers;
+}
+
+/** 传输层可选的网关兼容参数 */
+export interface TransportRetryOptions {
+	// info 会话种子（线程/会话亲和 id）：缺 x-opencode-session 时派生稳定会话头
+	opencodeSessionSeed?: string;
+}
+
 /**
  * 建连阶段传输重试（SDK/原生请求不自带可重试语义时由本层兜底）
  * 网络异常反转默认：fetch reject = 响应未受理，字节级重放不重复任何产出 → 一律有界重试
  * （不再枚举错误形态——报错形态五花八门，枚举永远漏网；确定性失败仅多付出有界退避，换全部未知瞬态自愈），
  * 仅豁免中止（用户取消/看门狗终止）；429/408/5xx 响应仍按状态退避重试（Retry-After 优先），尝试次数走
- * YUNA_LLM_TRANSPORT_MAX_ATTEMPTS（缺省 3）；拿到 ok 响应（流已开始）后不再重试；
+ * YUNA_LLM_TRANSPORT_MAX_ATTEMPTS（缺省 6 = 首次请求 + 5 次重试，退避 500ms 起倍增封顶 10s、±10% 抖动、
+ * 尊重上限内 Retry-After）；拿到 ok 响应（流已开始）后不再重试；
  * 流式 body（ReadableStream）仅能消费一次 → 降级单次尝试
  * nativeLanguageModel 与 nativeResponsesLanguageModel 共享
  */
@@ -252,11 +333,24 @@ export async function fetchWithTransportRetry(
   init: RequestInit,
   fetchFn: FetchFunction,
   observer?: TransportRetryObserver,
+  retryOptions?: TransportRetryOptions,
 ): Promise<Response> {
   const maxAttempts = parseTransportMaxAttempts();
   // info 请求体可重放预判：流式 body 重放必然二次失败并掩盖原始错误 → 单次尝试
-  const effectiveMaxAttempts = isReplayableRequestBody(init.body) ? maxAttempts : 1;
+  const replayableBody = isReplayableRequestBody(init.body);
+  const effectiveMaxAttempts = replayableBody ? maxAttempts : 1;
   const signal = init.signal ?? undefined;
+  // info 端点已确认要求 x-opencode-session：后续请求发送前预注入，省去首个 400 往返
+  const endpointKey = normalizeEndpointKey(url);
+  if (
+    replayableBody &&
+    opencodeSessionRequiredEndpoints.has(endpointKey) &&
+    !hasHeaderIgnoreCase(init.headers, OPENCODE_SESSION_HEADER)
+  ) {
+    injectOpencodeSessionHeader(init, resolveOpencodeSessionId(url, retryOptions?.opencodeSessionSeed));
+  }
+  // info 缺会话头自动补齐标记：同一请求最多补齐重放一次（不消耗传输重试次数）
+  let sessionHeaderRetried = false;
   // info wire 层字节证明（Phase 2 缓存诊断）：真实 HTTP body hash + 全文落盘，
   // 关闭 AI SDK 序列化层的最后不确定性（与前缀快照同开关，未启用零开销）
   void dumpWireRequest({
@@ -275,7 +369,35 @@ export async function fetchWithTransportRetry(
     try {
       // info 响应头超时注入：防建连黑洞/响应头等待永久挂起，
       // info fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
-      const response = await fetchWithHeadersTimeout(fetchFn, url, init);
+      const response = await fetchWithHeadersTimeout(fetchFn, url, init, (elapsedMs) => {
+        aiLogger.warn(
+          `[${label}] 响应头等待超过 ${Math.round(elapsedMs / 1000)}s（慢响应告警，不中止请求）`,
+        );
+      });
+      // info 上游 400 明确声明缺 x-opencode-session（opencode 系 / 兼容网关）：
+      // info 自动补齐会话头并原样重放一次；成功经验按端点记忆，后续请求直接预注入
+      if (
+        !sessionHeaderRetried &&
+        replayableBody &&
+        !hasHeaderIgnoreCase(init.headers, OPENCODE_SESSION_HEADER) &&
+        response.status === 400
+      ) {
+        const missingSessionText = await response.clone().text().catch(() => '');
+        if (isOpencodeSessionMissingResponse(response.status, missingSessionText)) {
+          sessionHeaderRetried = true;
+          opencodeSessionRequiredEndpoints.add(endpointKey);
+          injectOpencodeSessionHeader(
+            init,
+            resolveOpencodeSessionId(url, retryOptions?.opencodeSessionSeed),
+          );
+          aiLogger.warn(
+            `[${label}] 上游要求 x-opencode-session（400 MissingSessionID），已自动补齐会话头并重放请求`,
+          );
+          // info 直接以同一 attempt 重放（跳过 for 自增，不占用传输重试次数与退避）
+          attempt -= 1;
+          continue;
+        }
+      }
       // info 429 零额度：套餐对该模型无任何配额，等待窗口不会恢复 → 建连阶段直接返回
       const zeroAllowanceHeader =
         response.status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
@@ -302,8 +424,16 @@ export async function fetchWithTransportRetry(
         return response;
       }
       const retryAfter = parseRetryAfterMs(response.headers);
-      const backoff =
-        retryAfter ?? Math.min(8000, 400 * 2 ** (attempt - 1)) + Math.random() * 250;
+      // info Retry-After 超本地封顶：normal 模式拒绝本次重试并标记耗尽，交调用层直接失败
+      const retryDecision = decideTransportRetryDelayMs(attempt, retryAfter);
+      if (!retryDecision.retryable) {
+        transportExhaustedResponses.add(response);
+        aiLogger.warn(
+          `[${label}] 传输重试拒绝: status=${response.status}, retryAfter=${Math.round(retryAfter ?? 0)}ms 超过本地封顶，不再重放`,
+        );
+        return response;
+      }
+      const backoff = retryDecision.delayMs;
       aiLogger.warn(
         `[${label}] 传输重试 ${attempt}/${effectiveMaxAttempts}: status=${response.status}, backoff=${Math.round(backoff)}ms`,
       );
@@ -324,7 +454,7 @@ export async function fetchWithTransportRetry(
       if (isLast || signal?.aborted || isAbortLikeError(err)) {
         throw err;
       }
-      const backoff = Math.min(8000, 400 * 2 ** (attempt - 1)) + Math.random() * 250;
+      const backoff = decideTransportRetryDelayMs(attempt).delayMs;
       const reason = retryReason(err instanceof Error ? err.message : String(err));
       aiLogger.warn(
         `[${label}] 传输重试 ${attempt}/${effectiveMaxAttempts}: ${err instanceof Error ? err.message : String(err)}, backoff=${Math.round(backoff)}ms`,
@@ -556,12 +686,299 @@ function describeRequestHeadersForLog(
   return `model=${modelId}, headerNames=[${names}], opencode=[${opencode || 'none'}]`;
 }
 
-// info 请求体诊断串（失败日志用）：消息角色/内容形态摘要 + 受限正文预览，定位上游 400 的具体消息
-function describeRequestBodyForLog(body: Record<string, unknown>): string {
-  const serialized = JSON.stringify(body);
-  const messages = Array.isArray(body.messages)
-    ? (body.messages as Array<Record<string, unknown>>)
+/** 请求体日志预览 base64 脱敏（内联 data URL / 长 base64 串只留长度占位） */
+function redactBase64ForLog(text: string): string {
+  return text
+    .replace(
+      /(data:[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+;base64,)([A-Za-z0-9+/=]{128,})/g,
+      (_match, prefix: string, payload: string) => `${prefix}<base64:${payload.length}>`,
+    )
+    .replace(
+      /(^|[^A-Za-z0-9+/=])([A-Za-z0-9+/]{256,}={0,2})(?![A-Za-z0-9+/=])/g,
+      (_match, lead: string, payload: string) => `${lead}<base64:${payload.length}>`,
+    );
+}
+
+/** 请求体日志诊断统计（分段体积 + 消息/工具/推理/图片分项） */
+export interface RequestBodyLogStats {
+  /** 顶层各分段字节 */
+  segments: { system: number; messages: number; tools: number; other: number };
+  /** 消息条数 */
+  messageCount: number;
+  /** 各角色消息 JSON 字节 */
+  roleBytes: Record<string, number>;
+  /** 工具结果条数与字符数 */
+  toolResultCount: number;
+  toolResultChars: number;
+  /** 工具调用条数与参数字符数 */
+  toolCallCount: number;
+  toolCallArgChars: number;
+  /** 思考/推理正文字符数 */
+  reasoningChars: number;
+  /** 图片块数量与内联 base64 字节数 */
+  imageCount: number;
+  imageBase64Bytes: number;
+}
+
+/** 统计字符串或对象数组中的推理正文字符数 */
+function reasoningTextChars(value: unknown): number {
+  if (typeof value === 'string') {
+    return value.length;
+  }
+  if (Array.isArray(value)) {
+    return value.reduce((acc, entry) => acc + reasoningTextChars(entry), 0);
+  }
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    const text = rec.text ?? rec.thinking ?? rec.content ?? rec.summary;
+    return typeof text === 'string' ? text.length : reasoningTextChars(text);
+  }
+  return 0;
+}
+
+/** 递归统计请求体内的图片块与内联 base64 字节（data URL / image / media / file-data / image-data） */
+function collectImageStats(value: unknown, stats: { count: number; bytes: number }): void {
+  if (typeof value === 'string') {
+    const matches = value.match(/data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi);
+    if (!matches) {
+      return;
+    }
+    for (const match of matches) {
+      const idx = match.indexOf(';base64,');
+      stats.count += 1;
+      stats.bytes += Math.max(0, match.length - idx - 8);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectImageStats(entry, stats);
+    }
+    return;
+  }
+  if (!value || typeof value !== 'object') {
+    return;
+  }
+  const rec = value as Record<string, unknown>;
+  const type = typeof rec.type === 'string' ? rec.type : '';
+  if (type === 'image_url' || type === 'input_image') {
+    const urlValue = rec.image_url ?? rec.url;
+    const url =
+      typeof urlValue === 'string'
+        ? urlValue
+        : urlValue && typeof urlValue === 'object'
+          ? (urlValue as Record<string, unknown>).url
+          : undefined;
+    if (typeof url === 'string') {
+      if (url.startsWith('data:image/')) {
+        const idx = url.indexOf(';base64,');
+        stats.count += 1;
+        stats.bytes += Math.max(0, url.length - idx - 8);
+      } else if (url.startsWith('http')) {
+        stats.count += 1;
+      }
+      return;
+    }
+  }
+  if (
+    type === 'media' ||
+    type === 'image-data' ||
+    type === 'file-data' ||
+    (type === 'file' &&
+      typeof rec.mediaType === 'string' &&
+      rec.mediaType.startsWith('image/'))
+  ) {
+    const data = rec.data;
+    const mediaType = typeof rec.mediaType === 'string' ? rec.mediaType : '';
+    if (
+      typeof data === 'string' &&
+      data.length > 0 &&
+      !data.startsWith('[图片已外置:') &&
+      (type !== 'file-data' || mediaType.startsWith('image/') || mediaType === '')
+    ) {
+      stats.count += 1;
+      stats.bytes += data.length;
+    }
+    return;
+  }
+  if (type === 'image') {
+    const source = rec.source;
+    if (source && typeof source === 'object') {
+      const src = source as Record<string, unknown>;
+      const data = src.data;
+      if (
+        typeof data === 'string' &&
+        data.length > 0 &&
+        !data.startsWith('[图片已外置:')
+      ) {
+        stats.count += 1;
+        stats.bytes += data.length;
+        return;
+      }
+      if (typeof src.url === 'string') {
+        collectImageStats({ type: 'image_url', image_url: src.url }, stats);
+        return;
+      }
+    }
+    const data = rec.data;
+    if (
+      typeof data === 'string' &&
+      data.length > 0 &&
+      !data.startsWith('[图片已外置:')
+    ) {
+      stats.count += 1;
+      stats.bytes += data.length;
+      return;
+    }
+  }
+  for (const entry of Object.values(rec)) {
+    collectImageStats(entry, stats);
+  }
+}
+
+/** 统计消息 content 数组内文本/工具结果/推理/工具调用分项（原生与 Responses 形态共用） */
+function collectMessageContentStats(
+  content: unknown,
+  stats: RequestBodyLogStats,
+): void {
+  if (typeof content === 'string') {
+    return;
+  }
+  if (!Array.isArray(content)) {
+    return;
+  }
+  for (const entry of content) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const part = entry as Record<string, unknown>;
+    const type = typeof part.type === 'string' ? part.type : '';
+    if (type === 'tool-result') {
+      const output = part.output;
+      const outputLength =
+        typeof output === 'string'
+          ? output.length
+          : (JSON.stringify(output)?.length ?? 0);
+      stats.toolResultCount += 1;
+      stats.toolResultChars += outputLength;
+    } else if (type === 'reasoning' || type === 'thinking') {
+      stats.reasoningChars += reasoningTextChars(
+        part.text ?? part.thinking ?? part.content ?? part.summary,
+      );
+    }
+  }
+}
+
+/** 扫描消息/输入项数组收集分项统计 */
+function collectArrayEntryStats(entries: unknown, stats: RequestBodyLogStats): void {
+  if (!Array.isArray(entries)) {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const message = entry as Record<string, unknown>;
+    const role = typeof message.role === 'string' ? message.role : '';
+    if (role) {
+      stats.roleBytes[role] = (stats.roleBytes[role] ?? 0) + (JSON.stringify(entry)?.length ?? 0);
+    }
+    // info Responses 输入项（function_call / function_call_output / reasoning / message）
+    const itemType = typeof message.type === 'string' ? message.type : '';
+    if (itemType === 'function_call') {
+      stats.toolCallCount += 1;
+      stats.toolCallArgChars +=
+        typeof message.arguments === 'string' ? message.arguments.length : 0;
+      continue;
+    }
+    if (itemType === 'function_call_output') {
+      const output = message.output;
+      stats.toolResultCount += 1;
+      stats.toolResultChars +=
+        typeof output === 'string' ? output.length : (JSON.stringify(output)?.length ?? 0);
+      continue;
+    }
+    if (itemType === 'reasoning') {
+      stats.reasoningChars += reasoningTextChars(
+        message.summary ?? message.content ?? message.text,
+      );
+      continue;
+    }
+    if (role === 'tool') {
+      const content = message.content;
+      if (typeof content === 'string') {
+        stats.toolResultCount += 1;
+        stats.toolResultChars += content.length;
+      } else if (Array.isArray(content)) {
+        stats.toolResultCount += 1;
+        stats.toolResultChars += JSON.stringify(content)?.length ?? 0;
+      }
+    }
+    collectMessageContentStats(message.content, stats);
+    // info assistant 推理正文（chat/completions 的 reasoning_content / reasoning 字段）
+    for (const key of ['reasoning_content', 'reasoning', 'reasoning_text']) {
+      const value = message[key];
+      if (typeof value === 'string') {
+        stats.reasoningChars += value.length;
+      }
+    }
+    // info assistant 工具调用参数
+    if (Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) {
+        if (!call || typeof call !== 'object') {
+          continue;
+        }
+        const callRec = call as Record<string, unknown>;
+        const fn = callRec.function;
+        const args =
+          fn && typeof fn === 'object'
+            ? (fn as Record<string, unknown>).arguments
+            : callRec.arguments;
+        stats.toolCallCount += 1;
+        stats.toolCallArgChars += typeof args === 'string' ? args.length : 0;
+      }
+    }
+  }
+}
+
+/**
+ * 请求体结构化诊断（分段体积 + 消息/工具/推理/图片分项）：
+ * 失败日志据此一次定位超限来自 system、历史工具结果、工具参数、推理还是 base64 图片。
+ */
+export function describeRequestBodyForLog(body: Record<string, unknown>): string {
+  const serialized = JSON.stringify(body) ?? '';
+  const messagesValue = body.messages ?? body.input;
+  const messages = Array.isArray(messagesValue)
+    ? (messagesValue as Array<Record<string, unknown>>)
     : [];
+  const stats: RequestBodyLogStats = {
+    segments: { system: 0, messages: 0, tools: 0, other: 0 },
+    messageCount: messages.length,
+    roleBytes: {},
+    toolResultCount: 0,
+    toolResultChars: 0,
+    toolCallCount: 0,
+    toolCallArgChars: 0,
+    reasoningChars: 0,
+    imageCount: 0,
+    imageBase64Bytes: 0,
+  };
+  const systemValue = body.system ?? body.instructions;
+  stats.segments.system = systemValue === undefined ? 0 : (JSON.stringify(systemValue)?.length ?? 0);
+  stats.segments.messages = messagesValue === undefined ? 0 : (JSON.stringify(messagesValue)?.length ?? 0);
+  stats.segments.tools = body.tools === undefined ? 0 : (JSON.stringify(body.tools)?.length ?? 0);
+  for (const [key, value] of Object.entries(body)) {
+    if (key === 'system' || key === 'instructions' || key === 'messages' || key === 'input' || key === 'tools') {
+      continue;
+    }
+    stats.segments.other += JSON.stringify(value)?.length ?? 0;
+  }
+  collectArrayEntryStats(messages, stats);
+  const imageStats = { count: 0, bytes: 0 };
+  collectImageStats(messagesValue, imageStats);
+  collectImageStats(body.tools, imageStats);
+  stats.imageCount = imageStats.count;
+  stats.imageBase64Bytes = imageStats.bytes;
   const shape = messages
     .slice(0, 30)
     .map((message) => {
@@ -580,7 +997,21 @@ function describeRequestBodyForLog(body: Record<string, unknown>): string {
       return `${String(message.role)}:${kind}${toolCalls}`;
     })
     .join('|');
-  return `bodyBytes=${serialized.length}, msgs=[${shape}], bodyHead=${serialized.slice(0, 4000)}`;
+  const roleChars = Object.entries(stats.roleBytes)
+    .map(([role, bytes]) => `${role}:${bytes}`)
+    .join(',');
+  return [
+    `bodyBytes=${serialized.length}`,
+    `segments={system:${stats.segments.system},messages:${stats.segments.messages},tools:${stats.segments.tools},other:${stats.segments.other}}`,
+    `msgs=${stats.messageCount}`,
+    `roleBytes={${roleChars}}`,
+    `toolResults={count:${stats.toolResultCount},chars:${stats.toolResultChars}}`,
+    `toolCalls={count:${stats.toolCallCount},argsChars:${stats.toolCallArgChars}}`,
+    `reasoningChars=${stats.reasoningChars}`,
+    `images={count:${stats.imageCount},base64Bytes:${stats.imageBase64Bytes}}`,
+    `msgsShape=[${shape}]`,
+    `bodyHead=${redactBase64ForLog(serialized.slice(0, 4000))}`,
+  ].join(', ');
 }
 
 // info 解析 fetch 实现 — 根据 traceContext 决定是否包装为 traced fetch
@@ -920,6 +1351,7 @@ export function createNativeLanguageModel(
         },
         compressionFetch,
         { onProviderRetry: config.onProviderRetry },
+        { opencodeSessionSeed: config.sessionAffinityId },
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
@@ -1012,24 +1444,32 @@ export function createNativeLanguageModel(
       // info 模型特定 body 清洗（DeepSeek: 移除 tool_choice；Grok: 移除 tool_choice）
       sanitizeBodyForModel(finalBody, config.modelId);
 
+      const requestBodyJson = JSON.stringify(finalBody);
+      const requestScale = summarizeRequestBodyScale(finalBody, requestBodyJson);
       aiLogger.info(
-        `[NativeModel/${config.provider}] doStream url=${chatUrl}, bodyKeys=[${Object.keys(finalBody).join(', ')}], tool_stream=${String(finalBody.tool_stream)}`,
+        `[NativeModel/${config.provider}] doStream url=${chatUrl}, bodyKeys=[${Object.keys(finalBody).join(', ')}], tool_stream=${String(finalBody.tool_stream)}, bodyBytes=${requestScale.totalBytes}, messages=${requestScale.messageCount}, images=${requestScale.imageCount}, imageBase64Bytes=${requestScale.imageBase64Bytes}, tools=${requestScale.toolCount}`,
       );
 
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
       // info compressionFetch：大请求体按声明压缩上传（流式与非流式同链路一致）
       const requestHeaders = buildRequestHeaders(config);
+      const headersStartedAt = Date.now();
       const response = await fetchWithTransportRetry(
         `NativeModel/${config.provider}`,
         chatUrl,
         {
           method: 'POST',
           headers: requestHeaders,
-          body: JSON.stringify(finalBody),
+          body: requestBodyJson,
           signal: options.abortSignal,
         },
         compressionFetch,
         { onProviderRetry: config.onProviderRetry },
+        { opencodeSessionSeed: config.sessionAffinityId },
+      );
+      // info 响应头等待耗时观测：定位首 token 前网关/预填充慢响应
+      aiLogger.info(
+        `[NativeModel/${config.provider}] doStream 响应头返回: elapsedMs=${Date.now() - headersStartedAt}`,
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(

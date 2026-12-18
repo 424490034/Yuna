@@ -84,4 +84,25 @@ describe('IDE 内置子代理', () => {
     expect(init?.spawns).toBe('scout');
     expect(init?.instructions).toContain('AGENTS.md');
   });
+
+  it('内置 cua 桌面代理默认启用、继承主能力、不派生且缺省全量工具', () => {
+    const cua = IDE_BUILTIN_SUBAGENTS.find((def) => def.name === 'cua');
+    expect(cua).toBeDefined();
+    expect(cua?.enabled).toBe(true);
+    expect(cua?.origin).toBe('builtin');
+    expect(cua?.memoryScope).toBe('none');
+    expect(cua?.model).toBe('');
+    expect(cua?.inheritMainCapabilities).toBe(true);
+    expect(cua?.spawns).toBe(false);
+    expect(cua?.tools).toBeUndefined();
+    // info 指令为新 13 工具结构化流程（禁原生面），描述标明 GUI 预设会话
+    expect(cua?.instructions).toContain('gui_observe');
+    expect(cua?.description).toContain('GUI 预设会话');
+    expect(cua?.instructions).toContain('禁止派生');
+  });
+
+  it('TaskCreate 工具目录与按名匹配均包含内置 cua', () => {
+    expect(buildSubagentsToolCatalog(IDE_BUILTIN_SUBAGENTS)).toContain('`cua`');
+    expect(matchSubagentByType(IDE_BUILTIN_SUBAGENTS, 'cua')?.name).toBe('cua');
+  });
 });

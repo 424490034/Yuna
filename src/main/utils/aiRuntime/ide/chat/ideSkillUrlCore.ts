@@ -217,9 +217,14 @@ async function skillTargetPath(
 	create = false,
 	contain = false,
 ): Promise<SkillTarget> {
+	const baseDir = skill.baseDir;
+	const filePath = skill.filePath;
+	if (!baseDir || !filePath) {
+		throw new Error(`skill has no disk location: ${url.href}`);
+	}
 	let resolvedPath: string;
 	if (!urlPath || urlPath === '/') {
-		resolvedPath = path.resolve(directory ? skill.baseDir : skill.filePath);
+		resolvedPath = path.resolve(directory ? baseDir : filePath);
 	} else {
 		let relativePath: string;
 		try {
@@ -228,8 +233,8 @@ async function skillTargetPath(
 			throw new Error(`Invalid URL encoding in skill:// path: ${url.href}`);
 		}
 		validateRelativePath(relativePath, 'skill');
-		resolvedPath = path.resolve(skill.baseDir, relativePath);
-		const resolvedBaseDir = path.resolve(skill.baseDir);
+		resolvedPath = path.resolve(baseDir, relativePath);
+		const resolvedBaseDir = path.resolve(baseDir);
 		if (!resolvedPath.startsWith(resolvedBaseDir + path.sep) && resolvedPath !== resolvedBaseDir) {
 			throw new UrlContainmentError(`skill:// path escapes skill base dir (Path traversal is not allowed): ${url.href}`);
 		}
@@ -237,11 +242,11 @@ async function skillTargetPath(
 
 	if (!skill.containRoot && !contain) return { skill, path: resolvedPath };
 	// info 包裹根先 realpath（共享校验要求真实根；失败即拒绝，fail-closed，不回退词法根）
-	const containRoot = await fs.realpath(skill.containRoot ?? skill.baseDir);
+	const containRoot = await fs.realpath(skill.containRoot ?? baseDir);
 	// info 本地技能根自身可为 symlink：把词法子路径重基到真实根上再走共享校验
 	const containmentPath = skill.containRoot
 		? resolvedPath
-		: path.resolve(containRoot, path.relative(path.resolve(skill.baseDir), resolvedPath));
+		: path.resolve(containRoot, path.relative(path.resolve(baseDir), resolvedPath));
 	const escape = `skill:// path resolves outside the ${skill.containRoot ? 'plugin' : 'skill'} root: ${url.href}`;
 	// info 包裹逃逸必须上抛（读路径同样拒绝），仅「目标不存在」走 create/词法回退
 	const contained = await containedRealPath(containmentPath, containRoot, 'skill', url.href);
@@ -288,12 +293,19 @@ function contextRediscoveryHost(skills: readonly UrlSkillMeta[]): SkillRediscove
 	};
 }
 
-/** 已定位的 skill:// 目标；stats 为 null 表示目标不存在 */
+/** 已定位的 skill:// 目标；stats 为 null 表示目标不存在或内联技能 */
 interface LocatedSkillTarget {
 	path: string;
 	stats: Awaited<ReturnType<typeof fs.stat>> | null;
 	/** 持有目标的技能元数据（SKILL.md 读取打点依据） */
 	skill: UrlSkillMeta;
+	/** 内联技能正文（无磁盘目录的 content-only 技能直接返回该内容） */
+	inlineContent?: string;
+}
+
+/** 是否为无磁盘目录的内联正文技能 */
+function isInlineSkill(skill: UrlSkillMeta): boolean {
+	return !skill.filePath && !skill.baseDir && typeof skill.inlineContent === 'string';
 }
 
 /**
@@ -310,7 +322,7 @@ async function isStaleTarget(
 	host: SkillRediscoveryHost,
 ): Promise<boolean> {
 	// info 技能本体缺失（仅 ENOENT 判缺；EACCES/EIO 不下结论）即陈旧
-	if (!stats && (await isMissingFile(target.skill.filePath))) return true;
+	if (!stats && target.skill.filePath && (await isMissingFile(target.skill.filePath))) return true;
 	return isSkillSuperseded(target.skill, host);
 }
 
@@ -337,6 +349,18 @@ async function locateSkillTarget(
 	const skills = context?.skills ?? getProcessSkills();
 	const host = contextRediscoveryHost(skills);
 	const named = await findUrlSkillAnew(url, skills, host);
+	// info 内联正文技能无磁盘目录：裸 skill://<name> 直接读取正文，子路径不可用
+	if (isInlineSkill(named.skill)) {
+		if (named.urlPath && named.urlPath !== '/') {
+			throw new Error(`skill:// resource is unavailable for inline skill: ${url.href}`);
+		}
+		return {
+			path: '',
+			stats: null,
+			skill: named.skill,
+			inlineContent: named.skill.inlineContent,
+		};
+	}
 	let target = await skillTargetPath(url, named, directory, create, contain);
 	let stats = await statIfExists(target.path);
 	if (await isStaleTarget(target, stats, host)) {
@@ -362,6 +386,16 @@ async function locateSkillTarget(
  * @returns 资源
  */
 async function readSkillTarget(url: InternalUrl, target: LocatedSkillTarget): Promise<InternalResource> {
+	if (target.inlineContent !== undefined) {
+		notifySkillReadUsage(target.skill);
+		return {
+			url: url.href,
+			content: target.inlineContent,
+			contentType: contentTypeForPath('SKILL.md'),
+			size: Buffer.byteLength(target.inlineContent, 'utf-8'),
+			notes: [],
+		};
+	}
 	const { path: targetPath, stats } = target;
 	if (!stats) throw new Error(`File not found: ${targetPath}`);
 
@@ -375,7 +409,10 @@ async function readSkillTarget(url: InternalUrl, target: LocatedSkillTarget): Pr
 	const content = await fs.readFile(targetPath, 'utf8');
 	// info 自主读取正文打点：成功返回 SKILL.md 内容（locate+read 全通）时记一次使用；
 	// info 带路径资源（ref.md 等）不计数（正文使用统计口径）
-	if (path.resolve(targetPath) === path.resolve(target.skill.filePath)) {
+	if (
+		target.skill.filePath &&
+		path.resolve(targetPath) === path.resolve(target.skill.filePath)
+	) {
 		notifySkillReadUsage(target.skill);
 	}
 	return {
@@ -482,6 +519,8 @@ export class IdeSkillUrlHandler implements ProtocolHandler {
 			if (error instanceof UnknownSkillError && !options?.localOnly && getMcpResourceProvider()) return null;
 			throw error;
 		}
+		// info 内联技能无磁盘路径：locate 恒无本地落点
+		if (target.inlineContent !== undefined) return null;
 		return options?.create || target.stats ? target.path : null;
 	}
 

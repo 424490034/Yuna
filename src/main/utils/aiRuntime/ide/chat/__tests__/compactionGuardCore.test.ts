@@ -79,6 +79,96 @@ describe('classifyPayloadRejection', () => {
     expect(d.blockAutoContinue).toBe(false);
   });
 
+  it('显式 prompt is too long 即使本地余量充足也判为 overflow（不得误阻断）', () => {
+    const d = classifyPayloadRejection({
+      status: 400,
+      errorText: 'prompt is too long: 1050000 tokens > 1000000 maximum',
+      windowTokens: 1_000_000,
+      localEstimateTokens: 500_000,
+      usage: { input: 400_000 },
+    });
+    expect(d.verdict).toBe('overflow');
+    expect(d.allowShrink).toBe(true);
+    expect(d.blockAutoContinue).toBe(false);
+  });
+
+  it('400 显式溢出文案与结构化溢出码优先于载荷拒绝', () => {
+    expect(
+      classifyPayloadRejection({
+        status: 400,
+        errorText: 'input is too long for requested model',
+        windowTokens: 128_000,
+        localEstimateTokens: 10_000,
+      }).verdict,
+    ).toBe('overflow');
+    expect(
+      classifyPayloadRejection({
+        status: 400,
+        errorCode: 'context_length_exceeded',
+        errorText: 'bad request',
+        windowTokens: 128_000,
+        localEstimateTokens: 10_000,
+      }).verdict,
+    ).toBe('overflow');
+  });
+
+  it('错误对象 cause 链上的溢出证据同样优先判 overflow', () => {
+    const cause = Object.assign(new Error('prompt is too long'), { code: 'bad_request' });
+    const error = Object.assign(new Error('AI 请求被上游拒绝'), { status: 400, cause });
+    const d = classifyPayloadRejection({
+      status: 400,
+      error,
+      errorText: error.message,
+      windowTokens: 1_000_000,
+      localEstimateTokens: 400_000,
+      usage: { input: 300_000 },
+    });
+    expect(d.verdict).toBe('overflow');
+    expect(d.blockAutoContinue).toBe(false);
+  });
+
+  it('429/402 限流语义不按文本误判为溢出', () => {
+    expect(
+      classifyPayloadRejection({
+        status: 429,
+        errorText: 'too many tokens per minute',
+        windowTokens: 100_000,
+        localEstimateTokens: 50_000,
+      }).verdict,
+    ).toBe('payload-rejection');
+    expect(
+      classifyPayloadRejection({
+        status: 402,
+        errorText: 'context length exceeded billing',
+        windowTokens: 100_000,
+        localEstimateTokens: 50_000,
+      }).verdict,
+    ).toBe('payload-rejection');
+  });
+
+  it('413 且本地估算接近窗口时判 indeterminate（允许压缩尝试）', () => {
+    const d = classifyPayloadRejection({
+      status: 413,
+      errorText: 'Payload Too Large',
+      windowTokens: 100_000,
+      localEstimateTokens: 95_000,
+    });
+    expect(d.verdict).toBe('indeterminate');
+    expect(d.allowShrink).toBe(true);
+    expect(d.blockAutoContinue).toBe(false);
+  });
+
+  it('413 载荷信号且有充足余量仍判 payload-rejection', () => {
+    const d = classifyPayloadRejection({
+      status: 413,
+      errorText: 'Payload Too Large',
+      windowTokens: 100_000,
+      localEstimateTokens: 50_000,
+    });
+    expect(d.verdict).toBe('payload-rejection');
+    expect(d.blockAutoContinue).toBe(true);
+  });
+
   it('本地余量阈值常量为 0.1', () => {
     expect(PAYLOAD_REJECTION_HEADROOM_RATIO).toBe(0.1);
   });

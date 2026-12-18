@@ -119,8 +119,8 @@ const summaryConfig: AIAssistantRuntimeConfig = {
 const CONTEXT_WINDOW = 200_000;
 const MAX_OUTPUT = 8_000;
 
-/** 单条工具结果字符数（超单条硬上限 30000，发送期必被截断，故每条折算约 7.5k token） */
-const TOOL_BODY_CHARS = 40_000;
+/** 单条工具结果字符数（低于确定性裁剪阈值 8192，确保跨轮预算路径独立生效；每条约 2k token） */
+const TOOL_BODY_CHARS = 8_000;
 
 /**
  * 构造超限历史：n 条大工具结果 + 3 条尾部短消息。
@@ -146,8 +146,8 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
       CONTEXT_WINDOW,
       MAX_OUTPUT,
     );
-    // info 30 条大工具结果 ≈ 225k token，为阈值（约 115k）的 2 倍，落入重度超限区
-    const history = historyWithBigToolResults(30);
+    // info 140 条大工具结果 ≈ 280k token，超过阈值（约 163k）的 1.5 倍，落入重度超限区
+    const history = historyWithBigToolResults(140);
     const estimateBefore = estimateHistoryTokens(history);
     // 前置断言：本用例必须真的重度超限，否则门限分支未被覆盖
     expect(estimateBefore).toBeGreaterThanOrEqual(
@@ -185,7 +185,7 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
   });
 
   it('budget 落库计划与入参等长：消息条数与 role 序列完整保留（历史对话不丢）', async () => {
-    const history = historyWithBigToolResults(30);
+    const history = historyWithBigToolResults(140);
     const compacted = await compactHistoryForModelSend(
       history,
       summaryConfig,
@@ -203,7 +203,7 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
   });
 
   it('budget 落库保留用户消息正文与 assistant 文本（仅工具结果被占位替换）', async () => {
-    const history = historyWithBigToolResults(30);
+    const history = historyWithBigToolResults(140);
     const compacted = await compactHistoryForModelSend(
       history,
       summaryConfig,
@@ -240,7 +240,7 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     // info 在压缩区间内插入一条 TaskCreate 消息（原消息会被整条丢弃的场景）
     const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
       { role: 'user', content: '任务开始' },
-      ...Array.from({ length: 28 }, (_, i) => toolMsg('r'.repeat(TOOL_BODY_CHARS), i + 1)),
+      ...Array.from({ length: 135 }, (_, i) => toolMsg('r'.repeat(TOOL_BODY_CHARS), i + 1)),
       {
         role: 'assistant',
         content: JSON.stringify({
@@ -279,8 +279,8 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
 
   it('轻度超限（<1.5 倍阈值）不落库 budget：不回传 retainedFrom（保原文，走 LLM 摘要）', async () => {
     const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
-    // info 17 条大工具结果 ≈ 171k token，落在 (阈值 163200, 阈值×1.5) 的轻度超限区
-    const history = historyWithBigToolResults(17);
+    // info 85 条大工具结果 ≈ 172k token，落在 (阈值 163200, 阈值×1.5) 的轻度超限区
+    const history = historyWithBigToolResults(85);
     const estimateBefore = estimateHistoryTokens(history);
     // 前置断言：确实落在轻度超限区间且预算裁剪后可达标，否则本用例覆盖不到门限分支
     expect(estimateBefore).toBeGreaterThan(tokenLimit);

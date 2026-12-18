@@ -24,17 +24,16 @@ describe('stableToolOrder', () => {
 });
 
 describe('isDynamicTailToolName', () => {
-  it('mcp__ 前缀与 MCP 资源/发现工具判为动态', () => {
+  it('mcp__ 前缀与 MCP 资源工具判为动态', () => {
     expect(isDynamicTailToolName('mcp__demo__alpha')).toBe(true);
     expect(isDynamicTailToolName('list_mcp_resources')).toBe(true);
     expect(isDynamicTailToolName('read_mcp_resource')).toBe(true);
-    expect(isDynamicTailToolName('tool_search')).toBe(true);
   });
 
   it('内置/前缀相似名判为静态', () => {
     expect(isDynamicTailToolName('read_file')).toBe(false);
     expect(isDynamicTailToolName('mcp_resource')).toBe(false);
-    expect(isDynamicTailToolName('tool_search2')).toBe(false);
+    expect(isDynamicTailToolName('mcp_resource2')).toBe(false);
     expect(isDynamicTailToolName('memory_read')).toBe(false);
   });
 });
@@ -42,20 +41,21 @@ describe('isDynamicTailToolName', () => {
 describe('orderedToolNamesForWire', () => {
   it('静态段排序在前，动态段排序贴尾（MCP 抖动不挪静态位置）', () => {
     const names = [
-      'tool_search',
       'write',
       'mcp__demo__beta',
       'read',
       'list_mcp_resources',
+      'read_mcp_resource',
       'mcp__demo__alpha',
     ];
     expect(orderedToolNamesForWire(names)).toEqual([
       'read',
       'write',
+      // info 动态段整体字典序：list（l）< mcp__（m）< read_mcp_resource（r）
       'list_mcp_resources',
       'mcp__demo__alpha',
       'mcp__demo__beta',
-      'tool_search',
+      'read_mcp_resource',
     ]);
   });
 
@@ -65,8 +65,8 @@ describe('orderedToolNamesForWire', () => {
   });
 
   it('与插入顺序无关（字节稳定）', () => {
-    const a = orderedToolNamesForWire(['glob', 'mcp__x__y', 'read', 'tool_search']);
-    const b = orderedToolNamesForWire(['tool_search', 'read', 'mcp__x__y', 'glob']);
+    const a = orderedToolNamesForWire(['glob', 'mcp__x__y', 'read', 'list_mcp_resources']);
+    const b = orderedToolNamesForWire(['list_mcp_resources', 'read', 'mcp__x__y', 'glob']);
     expect(a).toEqual(b);
   });
 

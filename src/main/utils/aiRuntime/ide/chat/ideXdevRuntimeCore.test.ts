@@ -7,11 +7,13 @@ import {
 	onThreadEnded,
 	registerThreadXdevRuntime,
 	setActiveToolNameResolver,
+	syncProcessSkills,
 	toSessionXdevState,
 	trackXdevMountDelta,
 	clearThreadXdevRuntime,
 	type IdeXdevRuntime,
 } from './ideXdevRuntimeCore';
+import { setProcessSkills } from './ideSkillUrlCore';
 import { dispatchXdevTool, resolveXdevTool, xdevDocs } from './ideXdevCore';
 import { makeXdevTool } from './ideXdevCore.testHelpers';
 import { writeIdeXdevEnabled, readIdeXdevSettings } from './ideXdevSettingsCore';
@@ -47,6 +49,28 @@ describe('xd 装配运行时与 docs 段', () => {
 		expect(Object.keys(runtime?.plan.topTools ?? {})).toEqual(['read', 'write', 'grep']);
 		expect(runtime?.state.mountedNames.size).toBe(3);
 		expect(runtime?.settings.enabled).toBe(true);
+	});
+
+	it('syncProcessSkills：无磁盘目录的插件内联正文技能生成内联元数据', () => {
+		const metas = syncProcessSkills([
+			{
+				slug: 'computer-use',
+				name: 'computer-use',
+				description: '操作规范',
+				content: '# computer-use 规则正文',
+				hide: true,
+			},
+		]);
+		expect(metas).toHaveLength(1);
+		expect(metas[0]).toMatchObject({
+			name: 'computer-use',
+			description: '操作规范',
+			inlineContent: '# computer-use 规则正文',
+			hide: true,
+		});
+		expect(metas[0].filePath).toBeUndefined();
+		expect(metas[0].baseDir).toBeUndefined();
+		setProcessSkills([]);
 	});
 
 	it('Zod inputSchema 归一后 docs 渲染出参数 schema（不再为空对象）', () => {

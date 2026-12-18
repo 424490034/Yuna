@@ -27,6 +27,45 @@ describe('projectStepEstimateItem · 基线同源投影', () => {
     expect(projected.role).toBe('assistant');
     expect(projected.content).toBe(JSON.stringify(message.content));
   });
+  it('结构化正文图片载荷剥离并按图片引用计数，不按 base64 字符虚增', () => {
+    const message: ModelMessage = {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          toolName: 'read',
+          output: {
+            type: 'content',
+            value: [
+              { type: 'text', text: '图片已加载' },
+              { type: 'file-data', data: 'QUJDREVGR0g='.repeat(20000), mediaType: 'image/jpeg' },
+            ],
+          },
+        },
+      ],
+    } as unknown as ModelMessage;
+    const projected = projectStepEstimateItem(message);
+    expect(projected.content).toContain('图片已加载');
+    expect(projected.content).not.toContain('QUJDREVGR0g=');
+    expect(projected.parts).toEqual([{ kind: 'image_ref' }]);
+    expect(estimateHistoryTokens([projected])).toBeLessThan(1000);
+  });
+
+  it('用户图片分片剥离内联 base64 并按图片引用计数', () => {
+    const message: ModelMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: '看这张图' },
+        { type: 'image', image: `data:image/png;base64,${'QUJD'.repeat(30000)}`, mediaType: 'image/png' },
+      ],
+    } as unknown as ModelMessage;
+    const projected = projectStepEstimateItem(message);
+    expect(projected.content).toContain('看这张图');
+    expect(projected.content).not.toContain('QUJDQUJD');
+    expect(projected.parts).toEqual([{ kind: 'image_ref' }]);
+    expect(estimateHistoryTokens([projected])).toBeLessThan(1000);
+  });
 });
 
 describe('reestimateAfterSegmentReplace · 区段替换增量', () => {

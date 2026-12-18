@@ -14,6 +14,7 @@ type SubscriptionRuntime = Parameters<typeof useStreamingChatSubscription>[0];
 function buildRuntime(options: { threadId: string | null }) {
   let chatHandler: ((raw: unknown) => void) | null = null;
   const setToolApprovalRequest = jest.fn();
+  const dismissRootUserInputRequest = jest.fn();
   const runtime = {
     shell: {
       subscribeChat: jest.fn((cb: (raw: unknown) => void) => {
@@ -42,6 +43,7 @@ function buildRuntime(options: { threadId: string | null }) {
     setToolApprovalRequest,
     setCfgApprovalRequest: jest.fn(),
     setRootUserInputRequest: jest.fn(),
+    dismissRootUserInputRequest,
     clearRootUserInputRequest: jest.fn(),
     setPlanQuestion: jest.fn(),
     setPlanQuestionRequestId: jest.fn(),
@@ -79,6 +81,7 @@ function buildRuntime(options: { threadId: string | null }) {
   return {
     runtime,
     setToolApprovalRequest,
+    dismissRootUserInputRequest,
     /** 向已挂载的订阅推送一条 chat 流事件 */
     push: (payload: unknown) => chatHandler?.(payload),
   };
@@ -154,5 +157,28 @@ describe('useStreamingChatSubscription 子任务审批卡跨轮保留', () => {
     });
 
     expect(ctx.setToolApprovalRequest).not.toHaveBeenCalled();
+  });
+
+  it('tool_approval_dismissed 按审批 id 精确撤卡（不误清其他审批卡）', () => {
+    const ctx = buildRuntime({ threadId: 'thread-1' });
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    ctx.push({ type: 'tool_approval_dismissed', threadId: 'thread-1', approvalId: 'ta:thread-1:9' });
+
+    const dismissCall = ctx.setToolApprovalRequest.mock.calls.at(-1)?.[0] as (prev: unknown) => unknown;
+    const matched = { approvalId: 'ta:thread-1:9', toolName: 'run_command' };
+    const other = { approvalId: 'ta:thread-1:10', toolName: 'run_command' };
+    expect(dismissCall(matched)).toBeNull();
+    expect(dismissCall(other)).toBe(other);
+  });
+
+  it('user_input_dismissed 按请求 id 精确撤卡且旁路 in-flight 门控', () => {
+    // info 线程不在渲染层 in-flight 路由表内也必须能撤卡（主进程门已落定）
+    const ctx = buildRuntime({ threadId: null });
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    ctx.push({ type: 'user_input_dismissed', threadId: 'thread-1', requestId: 'req-9' });
+
+    expect(ctx.dismissRootUserInputRequest).toHaveBeenCalledWith('thread-1', 'req-9');
   });
 });

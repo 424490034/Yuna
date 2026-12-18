@@ -113,6 +113,8 @@ import {
 	VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES,
 	VIEW_IMAGE_MAX_BYTES,
 } from './viewImageCore';
+// info 工具结果多模态输出归一：content 形状原样交请求投影层，防 SDK 默认 json 包装泄漏图片 base64
+import { resolveToolResultModelOutput } from '../../core/toolResultContentCore';
 // info 图像文件头识别（扩展名无关）与 HEIF 外部解码、发送前整形
 import { sniffImageHeader } from './imageFormatCore';
 import { decodeHeifStillToJpeg } from './heifDecodeService';
@@ -744,6 +746,8 @@ function buildIdeNativeTool(
     inputSchema: resolveToolInputSchema(parameters) as Parameters<
       typeof aiTool
     >[0]['inputSchema'],
+    // info 结果输出归一：read 的多模态 content 块原样下发，禁止 SDK 默认 json 包装把图片 base64 写入工具正文
+    toModelOutput: ({ output }) => resolveToolResultModelOutput(output),
     execute: async (
       rawParams: Record<string, unknown>,
       sdkOptions?: { toolCallId?: string },

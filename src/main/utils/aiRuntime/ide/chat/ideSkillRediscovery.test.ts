@@ -12,7 +12,7 @@ import {
 import type { UrlSkillMeta } from './ideUrlRouterTypes';
 
 /** 构造技能元数据 */
-function makeSkill(overrides: Partial<UrlSkillMeta> & Pick<UrlSkillMeta, 'name' | 'filePath'>): UrlSkillMeta {
+function makeSkill(overrides: Partial<UrlSkillMeta> & { name: string; filePath: string }): UrlSkillMeta {
 	return { baseDir: path.dirname(overrides.filePath), ...overrides };
 }
 
@@ -120,6 +120,18 @@ describe('ideSkillRediscovery：陈旧判定与重发现', () => {
 		const host = { skills: [newSkill], refreshSkills: async () => [newSkill] };
 		expect(isSkillSuperseded(oldSkill, host)).toBe(true);
 		expect(isSkillSuperseded(newSkill, host)).toBe(false);
+	});
+
+	it('内联技能：同正文不判取代，正文更新判取代', () => {
+		const inline = { name: 'computer-use', inlineContent: 'v1' };
+		const same = { name: 'computer-use', inlineContent: 'v1' };
+		const updated = { name: 'computer-use', inlineContent: 'v2' };
+		const host = {
+			skills: [same],
+			refreshSkills: async () => [same],
+		};
+		expect(isSkillSuperseded(inline, host)).toBe(false);
+		expect(isSkillSuperseded(inline, { ...host, skills: [updated] })).toBe(true);
 	});
 
 	it('rediscoverSkills：缺省返回宿主清单；注入回调时返回新鲜清单', async () => {

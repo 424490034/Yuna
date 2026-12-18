@@ -104,9 +104,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	plan_submit_draft: true,
 	ask_plan_question: true,
 	list_dir: true,
-	// info 技能与 MCP 发现入口（藏进设备后无发现通道）
+	// info 技能与 MCP 管理入口（藏进设备后无发现通道）
 	manage_skill: true,
-	tool_search: true,
 	web_search: true,
 	// info CUA 主入口：仅在 CUA 开启并注册工具时出现，常驻顶层避免经设备二次发现
 	cua_run_code: true,

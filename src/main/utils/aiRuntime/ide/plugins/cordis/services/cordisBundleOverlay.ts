@@ -66,8 +66,7 @@ function buildHostOverlay(): CordisBundleOverlay {
         includeRuntimeContext: false,
         personaPrefix: '',
       },
-    },
-    'shell-env': { config: { dshHome: process.cwd() } },
+    },    'shell-env': { config: { dshHome: process.cwd() } },
     'attachment-local': { config: { dshHome: process.cwd() } },
     'credentials': {
       config: {
@@ -106,6 +105,9 @@ function buildHostOverlay(): CordisBundleOverlay {
     'web-search-deepseek': { disabled: true },
     'web-deepseek-api': { disabled: true },
     'web-fetch-http': { disabled: true },
+    // info 预设注册表启用：GUI 自动化会话按需挂载 gui 预设（结构化 GUI 工具面），
+    //      缺省值满足注册表 Config 必填要求；主会话与其余子代理不挂预设（程序模式 cua_run_code 可用）
+    'agent-preset-registry': { disabled: false, config: { default: 'gui' } },
   };
 }
 
@@ -136,12 +138,15 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
   };
   // info 打包态 provider helper 路径（指向 process.resourcesPath/binaries 下的原生产物）
   const cuaHelperPath = resolveCuaHelperPath();
-  // info 统一截图目标：固定长边 2048 与 2MiB 字节上限，不依赖模型路由声明图片输入
-  const cuaScreenshotTarget = { longEdge: 2048, maxBytes: 2_097_152 };
+  // info 统一截图目标：固定长边 2000 与 768KiB 字节上限，不依赖模型路由声明图片输入
+  const cuaScreenshotTarget = { longEdge: 2000, maxBytes: 786_432 };
+  // info GUI 预设标记：preset 绑定会话以 raw 模式注册 cua（结构化 gui_* 工具面经预设子插件挂载）
+  const guiAgentPreset = { agentPreset: 'gui' };
   // info 平台匹配时注入 helperPath 配置，开发态保持官方默认解析；
   // info provider 开启 computer-use 运行时技能，使模型技能索引包含完整操作规范
   const macosHelperConfig = {
     config: {
+      ...guiAgentPreset,
       offerSkill: true,
       screenshotTarget: cuaScreenshotTarget,
       ...(cuaHelperPath !== undefined && process.platform === 'darwin' ? { helperPath: cuaHelperPath } : {}),
@@ -149,6 +154,7 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
   };
   const windowsHelperConfig = {
     config: {
+      ...guiAgentPreset,
       offerSkill: true,
       screenshotTarget: cuaScreenshotTarget,
       ...(cuaHelperPath !== undefined && process.platform === 'win32' ? { helperPath: cuaHelperPath } : {}),
@@ -212,6 +218,22 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
           inject: ['cuaEnabled'],
         },
       ],
+    },
+    {
+      // info GUI 预设声明：preset 子插件只有内置结构化 GUI 工具面（cordis:gui-tools，
+      //      loader.builtins 注册），preset scope 内注册不发布根域服务
+      id: 'preset-gui',
+      name: '@deepseek-ai/dsh-agent-preset',
+      config: {
+        id: 'gui',
+        order: 5,
+        plugins: [
+          {
+            id: 'gui-tools',
+            name: 'cordis:gui-tools',
+          },
+        ],
+      },
     },
   ];
 }
