@@ -14,16 +14,22 @@
  *   models/sensevoice-onnx/tokens.txt          315894
  *   models/silero/silero_vad.onnx            1807522
  *
+ * 下载源：官方 release tarball（顶层平铺 model.int8.onnx + tokens.txt，不含 VAD）+
+ * 独立 silero_vad.onnx release 直链；hf-mirror 为 model/tokens 备源。
+ * tarball 落盘后复用，不重复下载。
+ *
  * 同目录的模型同时供 IDE 语音识别「dsh」引擎（sttEngines dsh 路）与悬浮球 ASR 共用。
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
 import { app } from 'electron';
 import { aiLogger } from '../../../../../logger';
 import { decodeToPcm, readPcm } from '../../../voice/localSttAudio';
+import { resolveSherpaReadablePath } from '../../../voice/sherpaPathAlias';
 
 /** sensevoice provider 固定 id（官方 officialAsrFrom hard-code 消费） */
 const PROVIDER_ID = 'sensevoice-local';
@@ -41,9 +47,10 @@ const ASR_FILES: ReadonlyArray<readonly [string, number]> = [
 /** 文件总字节（present 判定汇总值） */
 const ASR_TOTAL_BYTES = ASR_FILES.reduce((sum, [, bytes]) => sum + bytes, 0);
 
-/** 下载源（官方 tarball 含全部三文件且字节精确；hf-mirror 提供 model+tokens 直链） */
+/** 下载源（tarball 顶层平铺 model.int8/tokens；VAD 用字节精确镜像源；hf-mirror 备源） */
 const DOWNLOAD_SOURCES = [
   'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2',
+  'https://hf-mirror.com/vibeus/sherpa-onnx-int8/resolve/main/silero_vad.onnx',
   'https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx',
   'https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt',
 ];
@@ -160,12 +167,14 @@ async function extractTarball(tarballPath: string, root: string): Promise<void> 
       },
     );
   });
-  // 解包后目录含 test_wavs/ 与 models/；按清单从 models/ 拷贝
+  // 解包后顶层平铺（--strip-components=1 剥去日期目录）；按文件名直接定位
   for (const [rel] of ASR_FILES) {
-    const src = path.join(tmpDir, rel);
+    // info tarball 只含 model.int8.onnx 与 tokens.txt；VAD 独立直链补齐
+    const fileName = path.basename(rel);
+    const src = path.join(tmpDir, fileName);
     const dest = path.join(root, rel);
     if (!fs.existsSync(src)) {
-      throw new Error(`解包缺少 ${rel}`);
+      throw new Error(`解包缺少 ${fileName}`);
     }
     await fsp.mkdir(path.dirname(dest), { recursive: true });
     await fsp.copyFile(src, dest);
@@ -247,26 +256,34 @@ async function runPreparation(): Promise<void> {
   const tmpDir = path.join(root, '.download');
   await fsp.mkdir(tmpDir, { recursive: true });
 
-  // 路线 1：官方 tarball（字节精确含 VAD）
+  // 路线 1：官方 tarball（顶层平铺 model.int8.onnx + tokens.txt）+ VAD 独立直链补齐
   const tarballPath = path.join(tmpDir, 'sensevoice.tar.bz2');
   try {
-    let lastReport = 0;
-    await downloadDirect(
-      DOWNLOAD_SOURCES[0],
-      tarballPath,
-      0, // tarball 无固定字节基线（官方 release 可能更新），完成后按清单校验
-      (received) => {
-        // 进度按已完成字节近似推进（tarball 占大头）
-        const now = Date.now();
-        if (now - lastReport < 200) return;
-        lastReport = now;
-        sharedState.preparation = {
-          ...sharedState.preparation,
-          completedBytes: Math.min(baseline + received, ASR_TOTAL_BYTES),
-        };
-      },
-    );
+    // info tarball 已完整在盘时直接复用，避免 1GB 重复下载
+    if (!fs.existsSync(tarballPath)) {
+      let lastReport = 0;
+      await downloadDirect(
+        DOWNLOAD_SOURCES[0],
+        tarballPath,
+        0, // tarball 无固定字节基线（官方 release 可能更新），完成后按清单校验
+        (received) => {
+          // 进度按已完成字节近似推进（tarball 占大头）
+          const now = Date.now();
+          if (now - lastReport < 200) return;
+          lastReport = now;
+          sharedState.preparation = {
+            ...sharedState.preparation,
+            completedBytes: Math.min(baseline + received, ASR_TOTAL_BYTES),
+          };
+        },
+      );
+    }
     await extractTarball(tarballPath, root);
+    // VAD 不在 tarball 内：独立 release 直链补齐（已就位则跳过）
+    const vadDest = path.join(root, 'models/silero/silero_vad.onnx');
+    if (!fileMatches(vadDest, ASR_FILES[2][1])) {
+      await downloadDirect(DOWNLOAD_SOURCES[1], vadDest, ASR_FILES[2][1], () => undefined);
+    }
     if (isDshAsrModelReady()) {
       setPhase('ready');
       return;
@@ -282,13 +299,13 @@ async function runPreparation(): Promise<void> {
     );
   }
 
-  // 路线 2：hf-mirror 直链（model + tokens；VAD 走 freddyaboulton 镜像）
+  // 路线 2：hf-mirror 直链（model + tokens）+ VAD 官方 release 直链
   try {
     const modelPath = path.join(root, 'models/sensevoice-onnx/model.int8.onnx');
     const tokensPath = path.join(root, 'models/sensevoice-onnx/tokens.txt');
     const vadPath = path.join(root, 'models/silero/silero_vad.onnx');
     await downloadDirect(
-      DOWNLOAD_SOURCES[1],
+      DOWNLOAD_SOURCES[2],
       modelPath,
       ASR_FILES[0][1],
       (received) => {
@@ -298,11 +315,10 @@ async function runPreparation(): Promise<void> {
         };
       },
     );
-    await downloadDirect(DOWNLOAD_SOURCES[2], tokensPath, ASR_FILES[1][1], () => undefined);
-    // VAD 文件字节要求精确（1807522）：近似字节版本会被消费方 sameSize 校验拒绝，
-    // 直链源只提供模型与词表，VAD 缺席时必须经 tarball 源补齐
+    await downloadDirect(DOWNLOAD_SOURCES[3], tokensPath, ASR_FILES[1][1], () => undefined);
+    // VAD 字节要求精确（1807522）：官方 release 直链与 tarball 同源发布
     if (!fileMatches(vadPath, ASR_FILES[2][1])) {
-      throw new Error('VAD v4 需经 tarball 源补齐');
+      await downloadDirect(DOWNLOAD_SOURCES[1], vadPath, ASR_FILES[2][1], () => undefined);
     }
     if (isDshAsrModelReady()) {
       setPhase('ready');
@@ -343,9 +359,10 @@ export function createDshSpeechService(): {
         setPhase('ready');
         return;
       }
+      // info 僵尸态清理：上次任务异常遗留 downloading/cancelled/failed 时允许重新发起
       const controller = new AbortController();
       sharedState.job = controller;
-      setPhase('downloading');
+      setPhase('downloading', '');
       void runPreparation()
         .catch((error) => {
           const message = error instanceof Error ? error.message : String(error);
@@ -397,9 +414,60 @@ let cachedRecognizer: SherpaOfflineRecognizer | null | undefined;
 let recognizeChain: Promise<unknown> = Promise.resolve();
 
 /**
+ * 钉住宿主 ONNX Runtime（先于 sherpa 驻留进程）
+ *
+ * Windows 按模块名去重 DLL：若 sherpa 的 ORT（1.24.4 构建）先驻留，宿主
+ * onnxruntime-node binding 再加载会失败（%1）。宿主 binding 先加载则两者
+ * 同属 ORT 1.24 C API、ABI 兼容可互换服务（实测全通）。
+ * transformers 未安装或加载失败时静默跳过（不影响 sherpa 独立可用）。
+ */
+function pinHostOnnxRuntime(): void {
+  // info jest 环境跳过：真实 transformers 加载过重且无意义
+  if (process.env.JEST_WORKER_ID) {
+    return;
+  }
+  try {
+    // info 宿主 STT/TTS 本地线同款依赖（@huggingface/transformers → onnxruntime-node），
+    //      预加载即完成 ORT C API DLL 驻留，sherpa 复用该模块
+    createRequire(__filename)('@huggingface/transformers');
+  } catch {
+    // info 静默跳过：transformers 缺失不影响 dsh 档自身推理线
+  }
+}
+
+/**
+ * 加载 sherpa-onnx-node 模块（profile 目录优先，宿主链兜底）
+ *
+ * 官方插件 profile 根（~/.dsh/profiles）是行包依赖的安装处；sherpa-onnx-node
+ * 作为语音行包的可选原生依赖装在该目录，不进宿主 package.json。
+ * 两处都不可用时抛错（调用方回落云端/系统语音）。
+ */
+function requireSherpaOnnxNode(): unknown {
+  // info 先钉住宿主 ORT：保证「宿主先驻留」顺序，规避 DLL 按名去重的加载冲突
+  pinHostOnnxRuntime();
+  const candidates: Array<() => NodeRequire> = [];
+  // info jest 环境跳过 profile 候选：~/.dsh/profiles 装有真原生绑定，测试沙箱
+  //      内真加载会崩溃；宿主链候选保留（jest 下解析失败走既有回落）
+  if (!process.env.JEST_WORKER_ID) {
+    candidates.push(() => createRequire(path.join(homedir(), '.dsh', 'profiles', 'package.json')));
+  }
+  // info 宿主链兜底：打包态 embedding 或未来宿主直接声明时仍可解析
+  candidates.push(() => createRequire(__filename));
+  let lastError: unknown;
+  for (const buildRequire of candidates) {
+    try {
+      return buildRequire()('sherpa-onnx-node');
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+/**
  * 加载 SenseVoice 识别器（进程级单例）
  *
- * sherpa-onnx-node 为插件同款可选依赖（2.0.4），缺失或加载失败返回 null。
+ * sherpa-onnx-node 为语音行包可选原生依赖（2.0.4），缺失或加载失败返回 null。
  */
 async function loadRecognizer(): Promise<SherpaOfflineRecognizer | null> {
   if (cachedRecognizer !== undefined) {
@@ -411,18 +479,20 @@ async function loadRecognizer(): Promise<SherpaOfflineRecognizer | null> {
   try {
     const root = resolveModelRoot();
     // info 原生绑定按需加载：宿主未安装 sherpa-onnx-node 时回落 null（不阻断进程）；
-    //      createRequire 绕开 TS 模块解析（该依赖不在宿主 package.json）
-    const requireNative = createRequire(__filename);
-    const sherpa = requireNative('sherpa-onnx-node') as SherpaOnnxNodeModule;
+    //      该依赖装在插件 profile 目录（~/.dsh/profiles）而非宿主 package.json，
+    //      先按 profile 根解析，缺失时再退宿主模块链
+    const sherpa = requireSherpaOnnxNode() as SherpaOnnxNodeModule;
     const recognizer = new sherpa.OfflineRecognizer({
       featConfig: { sampleRate: 16000, featureDim: 80 },
       modelConfig: {
         senseVoice: {
-          model: path.join(root, 'models/sensevoice-onnx/model.int8.onnx'),
+          // info 模型路径过别名层：非 ASCII 目录经 %PUBLIC% junction 透传，
+          //      规避 sherpa 窄字符 API 的「路径不存在」误判
+          model: resolveSherpaReadablePath(path.join(root, 'models/sensevoice-onnx/model.int8.onnx')),
           language: 'auto',
           useInverseTextNormalization: 1,
         },
-        tokens: path.join(root, 'models/sensevoice-onnx/tokens.txt'),
+        tokens: resolveSherpaReadablePath(path.join(root, 'models/sensevoice-onnx/tokens.txt')),
         numThreads: 2,
         provider: 'cpu',
         debug: 0,

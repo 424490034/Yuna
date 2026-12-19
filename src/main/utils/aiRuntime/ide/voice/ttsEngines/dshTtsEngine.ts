@@ -23,6 +23,7 @@ import {
 import { encodeWav } from './ttsWav';
 import { applyWavRate, rateToTempo } from './ttsRate';
 import { playWavFile, stopWavPlayback } from './playAudio';
+import { resolveSherpaReadablePath } from '../sherpaPathAlias';
 
 /** 悬浮球 TTS 模型根目录（悬浮球 helper 的 dshHomePath('dsh-orb', 'voice', 'tts') 落点） */
 function resolveDshVoiceTtsRoot(): string {
@@ -32,7 +33,7 @@ function resolveDshVoiceTtsRoot(): string {
 /** sherpa OfflineTts 最小类型面（any 禁令下按 unknown 收窄） */
 interface SherpaOfflineTts {
   /** 同步合成一段文本 */
-  generate: (input: { text: string; sid: number; speed: number }) => {
+  generate: (input: { text: string; sid: number; speed: number; enableExternalBuffer?: boolean }) => {
     samples: Float32Array;
     sampleRate: number;
   };
@@ -80,13 +81,47 @@ function resolveLang(text: string): 'zh' | 'en' {
   return /[\u4e00-\u9fff\u3400-\u4dbf]/.test(text) ? 'zh' : 'en';
 }
 
-/** 加载 sherpa-onnx-node（缺失抛 LOCAL_TTS_NOT_READY） */
+/**
+ * 钉住宿主 ONNX Runtime（先于 sherpa 驻留进程）
+ *
+ * Windows 按模块名去重 DLL：宿主 onnxruntime-node binding 先加载后，
+ * sherpa（ORT 1.24.4 构建）复用该驻留模块；顺序反转会导致宿主 binding
+ * 加载失败。transformers 缺失时静默跳过（不影响 dsh TTS 独立可用）。
+ */
+function pinHostOnnxRuntime(): void {
+  // info jest 环境跳过：真实 transformers 加载过重且无意义
+  if (process.env.JEST_WORKER_ID) {
+    return;
+  }
+  try {
+    // info 宿主 STT/TTS 本地线同款依赖，预加载完成 ORT DLL 驻留
+    createRequire(__filename)('@huggingface/transformers');
+  } catch {
+    // info 静默跳过：transformers 缺失不影响 dsh TTS 自身推理线
+  }
+}
+
+/** 加载 sherpa-onnx-node（profile 目录优先，宿主链兜底；缺失抛 LOCAL_TTS_NOT_READY） */
 function loadSherpaModule(): SherpaOnnxTtsModule {
   try {
-    // info 原生绑定按需加载（悬浮球插件自带该依赖；宿主侧缺失时报未就绪而非崩溃）；
-    //      createRequire 绕开 TS 模块解析（该依赖不在宿主 package.json）
-    const requireNative = createRequire(__filename);
-    return requireNative('sherpa-onnx-node') as SherpaOnnxTtsModule;
+    // info 先钉住宿主 ORT：保证「宿主先驻留」顺序，规避 DLL 按名去重的加载冲突
+    pinHostOnnxRuntime();
+    // info jest 环境跳过 profile 候选：~/.dsh/profiles 装有真原生绑定，测试沙箱
+    //      内真加载会崩溃；宿主链候选保留（测试经 mock createRequire 缝合）
+    const candidates: Array<() => NodeRequire> = [];
+    if (!process.env.JEST_WORKER_ID) {
+      candidates.push(() => createRequire(path.join(os.homedir(), '.dsh', 'profiles', 'package.json')));
+    }
+    candidates.push(() => createRequire(__filename));
+    let lastError: unknown;
+    for (const buildRequire of candidates) {
+      try {
+        return buildRequire()('sherpa-onnx-node') as SherpaOnnxTtsModule;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new TtsEngineError(
@@ -120,30 +155,42 @@ function loadTtsEngine(lang: 'zh' | 'en'): SherpaOfflineTts {
     );
   }
   const sherpa = loadSherpaModule();
+  // info 全部模型路径过别名层：非 ASCII 目录（如中文用户名）经 %PUBLIC% junction
+  //      透传给 sherpa 窄字符 API，避免「路径不存在」误判
   const matcha: SherpaMatchaConfig = {
-    acousticModel,
+    acousticModel: resolveSherpaReadablePath(acousticModel),
     vocoder: fs.existsSync(path.join(dir, 'vocoder.onnx'))
-      ? path.join(dir, 'vocoder.onnx')
-      : path.join(root, 'vocos-22khz-univ.onnx'),
-    tokens: path.join(dir, 'tokens.txt'),
+      ? resolveSherpaReadablePath(path.join(dir, 'vocoder.onnx'))
+      : resolveSherpaReadablePath(path.join(root, 'vocos-22khz-univ.onnx')),
+    tokens: resolveSherpaReadablePath(path.join(dir, 'tokens.txt')),
     numThreads: 4,
     provider: 'cpu',
   };
   if (lang === 'zh' && fs.existsSync(path.join(dir, 'lexicon.txt'))) {
-    matcha.lexicon = path.join(dir, 'lexicon.txt');
+    matcha.lexicon = resolveSherpaReadablePath(path.join(dir, 'lexicon.txt'));
   }
   if (lang === 'en' && fs.existsSync(path.join(dir, 'espeak-ng-data'))) {
-    matcha.dataDir = path.join(dir, 'espeak-ng-data');
+    matcha.dataDir = resolveSherpaReadablePath(path.join(dir, 'espeak-ng-data'));
   }
+  // info 规则 fst（日期/数字/电话归一）与 sherpa 内置 kaldifst 存在版本兼容差异：
+  //      带 fst 构造失败时去掉 fst 重试，保证合成主链路可用
   const ruleFsts = ['date.fst', 'number.fst', 'phone.fst']
     .map((name) => path.join(dir, name))
-    .filter((file) => fs.existsSync(file));
-  const tts = new sherpa.OfflineTts({
-    model: { matcha },
-    maxNumSentences: 1,
-    silenceScale: 0.2,
-    ...(ruleFsts.length > 0 ? { ruleFsts: ruleFsts.join(',') } : {}),
-  });
+    .filter((file) => fs.existsSync(file))
+    .map((file) => resolveSherpaReadablePath(file));
+  const buildTts = (fsts: string[]): SherpaOfflineTts =>
+    new sherpa.OfflineTts({
+      model: { matcha },
+      maxNumSentences: 1,
+      silenceScale: 0.2,
+      ...(fsts.length > 0 ? { ruleFsts: fsts.join(',') } : {}),
+    });
+  let tts: SherpaOfflineTts;
+  try {
+    tts = buildTts(ruleFsts);
+  } catch {
+    tts = buildTts([]);
+  }
   cachedTts.set(lang, tts);
   return tts;
 }
@@ -155,7 +202,7 @@ function synthPcm(
 ): { samples: Float32Array; sampleRate: number } {
   const lang = resolveLang(text);
   const tts = loadTtsEngine(lang);
-  const audio = tts.generate({ text, sid: 0, speed });
+  const audio = tts.generate({ text, sid: 0, speed, enableExternalBuffer: false });
   return { samples: audio.samples, sampleRate: audio.sampleRate || 22050 };
 }
 
