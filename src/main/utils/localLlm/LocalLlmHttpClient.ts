@@ -96,6 +96,14 @@ export interface LocalLlmChatStreamHandle {
   cancel(reason?: string): Promise<void>;
 }
 
+// 主进程网关使用的连接信息，只允许在内存中传递
+export interface LocalLlmGatewayConnectionInfo {
+  // 引擎 HTTP 基址
+  readonly baseUrl: string;
+  // 本次启动的鉴权令牌
+  readonly token: string;
+}
+
 // 单次请求的内部控制信号
 interface LocalLlmRequestControl {
   // 传给 fetch 的组合信号
@@ -150,6 +158,8 @@ export class LocalLlmHttpClient {
   readonly defaultTimeoutMs: number;
   // 鉴权请求头值，禁止写入日志
   private readonly authorizationHeader: string;
+  // 本次启动的鉴权令牌，只供主进程网关在内存中使用
+  private readonly token: string;
   // fetch 实现
   private readonly fetchImpl: LocalLlmFetch;
 
@@ -157,10 +167,16 @@ export class LocalLlmHttpClient {
   constructor(options: LocalLlmHttpClientOptions) {
     this.baseUrl = buildLocalLlmBaseUrl(options.port);
     this.authorizationHeader = buildLocalLlmAuthorizationHeader(options.token);
+    this.token = options.token;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? LOCAL_LLM_HTTP_DEFAULT_TIMEOUT_MS;
     this.fetchImpl =
       options.fetchImpl ??
       ((input, init) => (undiciFetch as unknown as LocalLlmFetch)(input, init));
+  }
+
+  // 读取主进程网关所需的连接信息；禁止把结果写入配置、日志或渲染层
+  getGatewayConnection(): LocalLlmGatewayConnectionInfo {
+    return { baseUrl: this.baseUrl, token: this.token };
   }
 
   // 健康检查
