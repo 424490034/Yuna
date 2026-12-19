@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "value": {
+    "id": "chatcmpl-fixture-1",
+    "object": "chat.completion",
+    "created": 1766102400,
+    "model": "qwen2.5-7b-instruct:q4_k_m",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Hello from the local model.",
+          "tool_calls": [
+            {
+              "id": "call_1",
+              "type": "function",
+              "function": {
+                "name": "get_weather",
+                "arguments": "{\"city\":\"Shanghai\"}"
+              }
+            }
+          ],
+          "reasoning_content": null
+        },
+        "finish_reason": "tool_calls",
+        "logprobs": null
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 24,
+      "completion_tokens": 12,
+      "total_tokens": 36
+    },
+    "system_fingerprint": "fixture-fp",
+    "custom_extension": true
+  }
+}
