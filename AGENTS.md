@@ -36,8 +36,8 @@ src/
 - pnpm start:debug # 模型自主调试模式（CDP/Inspector 端口 + ready.json 就绪探测，SOP 见 docs/agent-debug.md）
 - pnpm run start:debug:ide # ide yuna 调试模式（独立 CDP 9223/Inspector 9230 + ide 启动，ide yuna 改动调试必用）
 - pnpm run package # 生产打包
-- pnpm run lint # ESLint 检查
-- pnpm run typecheck # TypeScript 类型检查
+- pnpm run lint # ESLint 检查（全量走分片低内存执行；只查改动文件用 lint:changed）
+- pnpm run typecheck # TypeScript 类型检查（默认串行；--parallel 显式并行）
 
 ### dev 调试实例 worktree 隔离（强制）
 
@@ -150,6 +150,8 @@ src/
 
 **质量检查**
 
+- **本地检查分层（防大仓库拖垮机器）**：日常与提交走增量（`pnpm run check:fast`、`lint:changed`、`typecheck:changed`）；全量 `pnpm run check` 仅作显式低内存模式（默认最多 2 路并发、typecheck 串行、lint 分片），全量兜底交给 pre-push 与 CI
+- **门禁内存上限约束（禁止改回高内存默认）**：`typecheck` 默认串行单元（峰值约 2.5GB），`--parallel` 仅显式使用；全量 lint 走 `scripts/lint-shard.mjs` 分片（默认 4 片、2 并发、单分片堆上限 3072MB，可用 `LINT_SHARDS` / `LINT_CONCURRENCY` / `LINT_HEAP_MB` 调整）；`check-parallel` 未显式指定并发时按可用内存自动降为串行（`CHECK_CONCURRENCY` 显式覆盖）；Jest 默认最多 4 worker、空闲 worker 内存上限 1024MB
 - 代码检查仅在全部开发任务完成后集中执行一次（ts / eslint / typecheck），不要每完成一个子任务或每个节点都运行；存在报错必须修复，且只检查修改到的文件即可，无需全量检查
 - 除特殊情况外，禁止使用 eslint 注释关闭 eslint 校验
 - 代码检查必须串行执行：lint、typecheck、test、build 等门禁禁止并行，必须前一项完成并通过后再执行下一项，避免资源争抢与假结果

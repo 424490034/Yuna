@@ -64,8 +64,9 @@
     "package:extension": "node scripts/package-download-extension.mjs",
     "verify:extension": "node scripts/verify-download-extension.mjs",
     "gen:pet-voice": "node scripts/gen-pet-voice-cues.mjs",
-    "lint": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --cache --cache-location node_modules/.cache/eslint/",
-    "lint:fix": "cross-env NODE_ENV=development node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --fix --cache --cache-location node_modules/.cache/eslint/",
+    "lint": "cross-env NODE_ENV=development node scripts/lint-shard.mjs",
+    "lint:single": "cross-env NODE_ENV=development node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --cache --cache-location node_modules/.cache/eslint/",
+    "lint:fix": "cross-env NODE_ENV=development node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js . --ext .js,.jsx,.ts,.tsx --fix --cache --cache-location node_modules/.cache/eslint/",
     "lint:changed": "node scripts/lint-changed.mjs",
     "typecheck": "node scripts/typecheck-split.mjs",
     "typecheck:changed": "tsx scripts/typecheck-changed.ts",
@@ -211,6 +212,8 @@
     ]
   },
   "jest": {
+    "maxWorkers": 4,
+    "workerIdleMemoryLimit": "1024MB",
     "moduleDirectories": [
       "node_modules",
       "src"

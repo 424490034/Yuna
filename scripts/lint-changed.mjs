@@ -48,7 +48,7 @@ const BATCH_SIZE = 120;
  */
 function runBatch(batchFiles) {
   const args = [
-    '--max-old-space-size=8192',
+    '--max-old-space-size=4096',
     eslintBin,
     ...batchFiles,
     '--cache',

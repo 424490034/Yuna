@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 /** 任务名合法字符：仅允许脚本名常用字符，避免经 shell 拼接注入 */
 export const TASK_NAME_PATTERN = /^[a-zA-Z0-9:_-]+$/;
 
-/** 全量门禁任务：四项互不依赖，可完全并发 */
-export const FULL_TASKS = Object.freeze(['rules:check', 'docs:lint', 'i18n:check', 'lint', 'typecheck']);
+/** 全量门禁任务：显式手动全量入口；类型检查固定走串行单元，避免双 tsgo 并行拉高内存峰值 */
+export const FULL_TASKS = Object.freeze(['rules:check', 'docs:lint', 'i18n:check', 'lint', 'typecheck:serial']);
 
 /** 快速门禁任务（pre-commit）：全部降级为增量/定向；类型检查由 pre-push（typecheck:serial 全量）与 CI 兜底 */
 export const FAST_TASKS = Object.freeze(['rules:changed', 'docs:lint', 'i18n:check', 'lint:changed']);
@@ -32,8 +32,14 @@ export const MAX_ATTEMPTS = 3;
 /** 单任务输出保留上限（字符），超出后仅保留末尾内容 */
 export const MAX_OUTPUT_BYTES = 512 * 1024;
 
-/** 并发相对 CPU 核数的过订阅系数 */
-export const OVERSUBSCRIBE = 2;
+/** 默认并发上限：无论 CPU 核数多少，默认最多同时跑 2 个门禁任务，控制内存峰值 */
+export const MAX_DEFAULT_CONCURRENCY = 2;
+
+/** 单个并发任务的内存预算估算值（字节），用于按可用内存自动降并发 */
+export const TASK_MEMORY_BUDGET_BYTES = 2 * 1024 ** 3;
+
+/** 为系统保留的最小可用内存（字节），低于该值只允许单任务串行执行 */
+export const MIN_FREE_MEMORY_BYTES = 1.5 * 1024 ** 3;
 
 /** 单任务默认超时（秒） */
 export const DEFAULT_TIMEOUT_SECONDS = 600;
@@ -112,10 +118,33 @@ export function resolveTimeoutMs(env = process.env) {
 	return Number.isFinite(raw) && raw > 0 ? raw * 1000 : DEFAULT_TIMEOUT_SECONDS * 1000;
 }
 
-/** 并发预算：不低于 1，不超过任务数，按 CPU 核数放大 */
+/** 默认并发预算：不低于 1，取任务数、CPU 核数与默认上限三者最小值，避免默认一次性拉起全部重任务 */
 export function budgetedParallel(taskCount, cores = availableParallelism?.() ?? 1) {
 	const safeCores = Math.max(1, Number(cores) || 1);
-	return Math.max(1, Math.min(Math.max(1, taskCount), safeCores * OVERSUBSCRIBE));
+	return Math.max(1, Math.min(Math.max(1, taskCount), safeCores, MAX_DEFAULT_CONCURRENCY));
+}
+
+/**
+ * 内存感知的并发决策：显式指定的并发原样采用；未显式指定时按可用内存自动下调。
+ * 每个并发任务按 2GB 预算估算，并预留 1.5GB 给系统，可用内存不足时至少保留 1 路串行。
+ * @param {{ requested?: string | number | null, taskCount: number, cores?: number, freeMemBytes?: number | null }} input
+ * @returns {{ concurrency: number, degraded: boolean, reason: string }} 并发决策结果
+ */
+export function resolveMemoryAwareConcurrency({ requested, taskCount, cores = availableParallelism?.() ?? 1, freeMemBytes = null }) {
+	const explicit = requested !== undefined && requested !== null && requested !== '';
+	const planned = resolveConcurrency(explicit ? requested : null, taskCount, cores);
+	if (explicit) return { concurrency: planned, degraded: false, reason: '' };
+	if (!Number.isFinite(freeMemBytes) || freeMemBytes === null) return { concurrency: planned, degraded: false, reason: '' };
+	const usable = Number(freeMemBytes) - MIN_FREE_MEMORY_BYTES;
+	const allowed = usable >= TASK_MEMORY_BUDGET_BYTES ? Math.floor(usable / TASK_MEMORY_BUDGET_BYTES) : 1;
+	const concurrency = Math.max(1, Math.min(planned, allowed));
+	if (concurrency >= planned) return { concurrency, degraded: false, reason: '' };
+	const freeGb = (Number(freeMemBytes) / 1024 ** 3).toFixed(1);
+	return {
+		concurrency,
+		degraded: true,
+		reason: `可用内存 ${freeGb}GB，并发由 ${planned} 降为 ${concurrency}（每任务预算 2GB，系统保留 1.5GB；CHECK_CONCURRENCY 可强制指定）`,
+	};
 }
 
 /**

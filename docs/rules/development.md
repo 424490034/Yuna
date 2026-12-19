@@ -189,10 +189,12 @@
 **所有开发任务完成后**，集中执行一次以下检查（不要每完成一个子任务或每个节点都运行；仅检查修改到的文件）：
 
 ```
-pnpm run lint            # ESLint 检查
-pnpm run typecheck       # TypeScript 类型检查
+pnpm run lint            # ESLint 检查（全量默认分片低内存执行；只查改动文件用 lint:changed）
+pnpm run typecheck       # TypeScript 类型检查（默认串行单元，峰值约 2.5GB；--parallel 才并行）
 pnpm run test:coverage   # 测试 + 覆盖率门控（CI 强制）
 ```
+
+> 本地全量门禁默认最多 2 路并发，可用内存不足时自动降为串行；`CHECK_CONCURRENCY` 可显式覆盖。机器内存紧张时优先用 `pnpm run check:fast` / `lint:changed` / `typecheck:changed` 增量路径，全量交给 CI 或显式低内存模式。
 
 **集成完整性检查**：新增组件/功能时，使用 `idea check-integration` 命令自动检查组件是否被业务组件引用：
 

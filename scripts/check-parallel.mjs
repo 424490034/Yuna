@@ -20,7 +20,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, freemem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,7 +39,7 @@ import {
 	isMainModule,
 	parseArgs,
 	pickFailureHighlights,
-	resolveConcurrency,
+	resolveMemoryAwareConcurrency,
 	resolveTimeoutMs,
 	shouldUseColor,
 	spawnPlan,
@@ -236,13 +236,23 @@ async function main() {
 	// 命令行优先于环境变量；显式指定时即使处于流水线也允许并发
 	const requested = options.concurrency ?? process.env.CHECK_CONCURRENCY ?? null;
 	const explicit = requested !== null && requested !== '';
-	const concurrency = resolveConcurrency(requested, options.tasks.length, cores);
+	// 未显式指定并发时按当前可用内存自动降并发，避免多任务叠加把机器拖入换页
+	const decision = resolveMemoryAwareConcurrency({
+		requested,
+		taskCount: options.tasks.length,
+		cores,
+		freeMemBytes: freemem(),
+	});
+	const concurrency = decision.concurrency;
 	const pool = options.tasks.length > 1 && (!isCI() || explicit);
 
 	process.stdout.write(
 		`${paint(36, '[check]')} 任务 ${options.tasks.length} 项，并发宽度 ${pool ? concurrency : 1}（CPU ${cores} 核；` +
 			`CHECK_CONCURRENCY=all|<n> 调并发，CHECK_TIMEOUT=<秒> 调超时）\n`,
 	);
+	if (pool && decision.degraded) {
+		process.stdout.write(`${paint(33, '[check]')} 已自动降并发：${decision.reason}\n`);
+	}
 	if (options.dryRun) {
 		for (const task of options.tasks) process.stdout.write(`  · pnpm run ${task}\n`);
 		process.stdout.write(`  · 超时 ${formatDuration(timeoutMs)}，并发 ${pool ? concurrency : 1}\n`);

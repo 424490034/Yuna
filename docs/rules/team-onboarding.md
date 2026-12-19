@@ -96,6 +96,7 @@ pnpm run proxy:status           # 查看代理状态
 任一校验未通过，git commit 会被阻止。这是**双平台通用的本地门控**，确保无论推送到 GitHub 还是 Gitee，代码质量都有保障。
 
 > pre-commit 不做全量类型检查；pre-push 会执行 `typecheck:serial` 全量 + `rules:check` 全量兜底，CI 另有全量矩阵。
+> 本地全量门禁为低内存模式：默认最多 2 路并发、可用内存不足自动降串行、全量 lint 分片执行（详见 `docs/rules/development.md` 第七章）。
 > 如果需要紧急跳过（不建议），可使用 `git commit --no-verify`，但 PR 评审时会被拦截；强制重跑门禁可用 `pnpm run check:gate -- --force`。
 
 ### 2.4 智能推送（推荐）
