@@ -88,6 +88,7 @@ import {
   DshMarkdownText,
   DshInput,
   DshMenuItemButton,
+  DshPill,
   DshPluginArtworkDefault,
   DshPluginArtworkLoop,
   DshPluginArtworkSearch,
@@ -530,6 +531,7 @@ export function isBehindModal(anchor: HTMLElement | null): boolean {
 const dshPrimitivesBase: Record<string, unknown> = {
   Modal: DshModal,
   Button: DshButton,
+  Pill: DshPill,
   ImageLightbox: DshImageLightbox,
   Switch: DshSwitch,
   Checkbox: DshCheckbox,

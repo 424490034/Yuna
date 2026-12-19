@@ -78,6 +78,37 @@ describe('wrapOfficialToolsService', () => {
     expect(wrapOfficialToolsService(service)).toBe(false);
   });
 
+  it('tools.include(registry) 后向 registry 注册的工具同步投影并随清理回收', () => {
+    const { service } = makeOfficialService();
+    const included: unknown[] = [];
+    service.include = jest.fn((registry: unknown) => {
+      included.push(registry);
+      return jest.fn();
+    });
+    wrapOfficialToolsService(service);
+    const disposeOfficial = jest.fn();
+    const registry = { register: jest.fn(() => disposeOfficial) };
+
+    let cleanup: (() => void) | undefined;
+    runInPluginScope('registry-plugin', () => {
+      (service.include as unknown as (this: unknown, value: unknown) => () => void).call(service, registry);
+      cleanup = (registry.register as unknown as (value: unknown) => () => void)({
+        name: 'registry_tool',
+        description: 'registry tool',
+        parameters: { type: 'object', properties: {} },
+        execute: async () => ({ ok: true }),
+      });
+      expect(isOfficialRegisteredToolName('registry_tool')).toBe(true);
+      expect(findCordisTool({ pluginId: 'registry-plugin', name: 'registry_tool' })).toBeDefined();
+    });
+
+    expect(included).toEqual([registry]);
+    cleanup?.();
+    expect(disposeOfficial).toHaveBeenCalledTimes(1);
+    expect(isOfficialRegisteredToolName('registry_tool')).toBe(false);
+    expect(findCordisTool({ pluginId: 'registry-plugin', name: 'registry_tool' })).toBeUndefined();
+  });
+
   it('旧式定义归一为官方完整定义并投影进宿主执行表', async () => {
     const { service, registerCalls } = makeOfficialService();
     wrapOfficialToolsService(service);

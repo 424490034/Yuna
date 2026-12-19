@@ -1119,8 +1119,10 @@ export async function wrapCordisLlmStream<T>(params: {
       agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
       signal: params.signal,
     },
-    // info 默认决策：返回宿主默认流
-    async (): Promise<AsyncIterable<T>> => params.defaultStream(),
+    // info 官方 llm/stream 契约为同步瀑布：最内层 next() 必须直接返回 AsyncIterable。
+    //      cost-meter 等包装器会在拿到下游后立即取 Symbol.asyncIterator；若终止回调为
+    //      async，插件会拿到 Promise 并按非迭代流失败。
+    (): AsyncIterable<T> => params.defaultStream(),
   );
   if (decision && typeof (decision as AsyncIterable<T>)[Symbol.asyncIterator] === 'function') {
     return decision as AsyncIterable<T>;
