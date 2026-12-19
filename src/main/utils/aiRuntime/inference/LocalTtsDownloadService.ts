@@ -40,14 +40,25 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
     return this.selectedModel
   }
 
-  // info 就绪判定：原生后端需权重目录非空
+  // info 就绪判定：dsh 云端档无本地权重恒就绪；其余原生后端需权重目录非空
   protected override isReady(): boolean {
+    if (!LOCAL_TTS_MODELS[this.selectedModel].repo) {
+      return true
+    }
     return this.isTargetReady(this.resolveTarget())
   }
 
   // info TTS 下载失败保留分片与续传边车，避免每次重试从头开始；彻底清理走显式重置/删除
   protected override async cleanupAfterError(): Promise<void> {
     // info 故意不清理，等待用户重试或显式重置
+  }
+
+  // info dsh 云端档无本地权重文件：删除操作空处理，避免误触删除报错
+  override async remove(): Promise<{ removed: boolean }> {
+    if (!LOCAL_TTS_MODELS[this.selectedModel].repo) {
+      return { removed: false }
+    }
+    return super.remove()
   }
 
   protected resolveTarget(): VoiceDownloadTarget {

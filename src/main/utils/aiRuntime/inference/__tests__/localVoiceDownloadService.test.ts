@@ -180,4 +180,11 @@ describe('本地语音模型下载服务', () => {
     expect(() => localSttDownloadService.selectTier('large')).toThrow('Unknown STT tier');
     expect(() => localTtsDownloadService.selectModel('unknown')).toThrow('Unknown TTS model');
   });
+
+  it('dsh 云端档状态恒就绪且删除空处理，不触发权重解析', async () => {
+    localTtsDownloadService.selectModel('dsh-cloud');
+    expect(localTtsDownloadService.getStatus()).toBe('ready');
+    await expect(localTtsDownloadService.remove()).resolves.toEqual({ removed: false });
+    await expect(localTtsDownloadService.reset()).resolves.toEqual({ removed: false });
+  });
 });
