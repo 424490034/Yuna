@@ -22,11 +22,11 @@ export interface LocalSttModelSpec {
   description: string
 }
 
-/** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务；kokoro=神经语音；dsh=悬浮球同款 Matcha） */
-export type LocalTtsBackend = 'transformers' | 'gptsovits' | 'kokoro' | 'piper' | 'dsh'
+/** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务；kokoro=神经语音；dsh=Matcha 本地模型；dsh-cloud=dsh 云端语音） */
+export type LocalTtsBackend = 'transformers' | 'gptsovits' | 'kokoro' | 'piper' | 'dsh' | 'dsh-cloud'
 
-/** 本地 TTS 模型标识 */
-export type LocalTtsModelId = 'mms-en' | 'gptsovits' | 'kokoro' | 'piper-zh' | 'dsh-matcha'
+/** 本地 TTS 模型标识（dsh-cloud 为官方云端支撑，无本地下载面） */
+export type LocalTtsModelId = 'mms-en' | 'gptsovits' | 'kokoro' | 'piper-zh' | 'dsh-matcha' | 'dsh-cloud'
 
 /** 本地 TTS 模型规格 */
 export interface LocalTtsModelSpec {
@@ -122,8 +122,17 @@ export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
     backend: 'dsh',
     repo: 'dsh-orb voice/tts（matcha-icefall-zh-baker / en_US-ljspeech + vocos）',
     approxSizeMb: 195,
-    label: 'dsh 悬浮球同款语音',
-    description: '悬浮球语音合成同款 Matcha 模型，与悬浮球共用本地文件',
+    label: 'dsh 本地语音',
+    description: 'dsh Matcha 本地合成模型，中英双语',
+    supportsVoice: false,
+  },
+  'dsh-cloud': {
+    id: 'dsh-cloud',
+    backend: 'dsh-cloud',
+    repo: '',
+    approxSizeMb: 0,
+    label: 'dsh 云端语音',
+    description: 'dsh 官方云端合成（stella/tide 音色，凭据走 dsh 账号）',
     supportsVoice: false,
   },
 }

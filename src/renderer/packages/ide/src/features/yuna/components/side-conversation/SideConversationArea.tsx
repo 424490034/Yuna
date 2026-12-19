@@ -211,7 +211,7 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 					/>
 					{tabs.length === 0 ? (
 						<div className="ref-side-conversation-empty">
-							{/* 引导卡图标槽：与 yuna 空态图标同源的支线标识 */}
+							{/* 引导卡图标槽：与 yuna 空态图标同口径的支线标识 */}
 							<div className="ref-side-conversation-empty-icon" aria-hidden>
 								<svg viewBox="0 0 24 24" width="28" height="28">
 									<path

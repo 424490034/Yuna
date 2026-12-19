@@ -1,6 +1,6 @@
 // info 下载源设置对话框（GitHub 镜像 / npm / pip 源 / token / 签名校验）
 // info 字段留空 = 不覆盖（走中国区自动兜底或官方源）；verifySignatures 默认关闭（隔离环境 aqua 校验常失败）
-// info 平移改点：readLocal/writeLocal → useBinaryInstallPreference（nodeServer AIControl 读写，落主进程安装管线同源存储）
+// info 平移改点：readLocal/writeLocal → useBinaryInstallPreference（nodeServer AIControl 读写，落主进程安装管线同口径存储）
 import { useEffect, useState } from 'react';
 import { Alert, Button, Switch } from 'antd';
 import { EyeInvisibleOutlined, EyeOutlined } from '@ant-design/icons';
@@ -107,7 +107,7 @@ export function InstallSettingsDialog({ open, onClose, containerEl }: InstallSet
       setUrlError(t('settings.codeCli.dialog.installSettings.invalidUrl', { label: invalidUrl.label }));
       return;
     }
-    // info 写入 AIControl 存储（对象本身，不 JSON 序列化；后端安装管线同源读取）
+    // info 写入 AIControl 存储（对象本身，不 JSON 序列化；后端安装管线同口径读取）
     setSettings(draft);
     onClose();
   };

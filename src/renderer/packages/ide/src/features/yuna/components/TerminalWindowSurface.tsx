@@ -1653,7 +1653,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
   }, [shell, refreshList]);
 
   useEffect(() => {
-    // info 与主题提交同源同步：commitTheme 写完根属性与外观变量后立即通知订阅者，
+    // info 与主题提交同口径同步：commitTheme 写完根属性与外观变量后立即通知订阅者，
     // info 仅靠根属性 MutationObserver 会在变量尚未落盘时快照到上一套配色，导致终端配色滞后一态
     const syncThemeColors = () => {
       setThemeColors(readXtermThemeColors());
@@ -2273,7 +2273,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
     );
   }
 
-  // info 内置 Profile（含 codeCli 动态条目）首轮加载中：设置页同款 spinner 卡片，列表就绪后进入
+  // info 内置 Profile（含 codeCli 动态条目）首轮加载中：设置页相同 spinner 卡片，列表就绪后进入
   if (profilesLoading) {
     return (
       <div
@@ -2339,7 +2339,7 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
             />
           ))}
           <div className="ref-uterm-tabstrip-tail">
-            {/* 新建终端下拉菜单（常规 / mise），与编辑器终端面板同款交互 */}
+            {/* 新建终端下拉菜单（常规 / mise），与编辑器终端面板相同交互 */}
             <div
               className="ref-menu-dropdown-wrap"
               ref={newTerminalMenuWrapRef}

@@ -9,7 +9,7 @@
 /** 通道内容缓冲上限（字符数，约 10000 行 × 100 字符量级） */
 export const OUTPUT_CHANNEL_BUFFER_LIMIT = 1_000_000;
 
-/** 扩展通道命名计数器（扩展 id → 已分配序号；官方 MainThreadOutputService 同款池） */
+/** 扩展通道命名计数器（扩展 id → 已分配序号；官方 MainThreadOutputService 相同池） */
 const extensionIdPool = new Map<string, number>();
 
 /** 官方扩展通道 id 前缀 */
@@ -232,7 +232,7 @@ export function getIdeOutputLogStore(): IdeOutputLogStore {
 
 /**
  * 扩展通道命名：`extension-output-<extensionId>-#<counter>-<label>`。
- * 计数器按扩展维度自增（官方 MainThreadOutputService.$register 同款）。
+ * 计数器按扩展维度自增（官方 MainThreadOutputService.$register 相同）。
  */
 export function extensionChannelId(extensionId: string, label: string): string {
   const counter = (extensionIdPool.get(extensionId) ?? 0) + 1;

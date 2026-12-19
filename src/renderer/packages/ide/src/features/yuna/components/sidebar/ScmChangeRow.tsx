@@ -41,7 +41,7 @@ export type ScmRowSelection = {
 type Props = {
 	/** 工作区相对路径 */
 	rel: string;
-	/** porcelain XY 状态（文件树徽标同源） */
+	/** porcelain XY 状态（文件树徽标同口径） */
 	xy: string;
 	/** 分区：staged / unstaged / conflict / untracked（决定默认动作与徽标语义） */
 	section: 'staged' | 'unstaged' | 'conflict' | 'untracked';
@@ -56,7 +56,7 @@ type Props = {
 };
 
 /**
- * SCM 变更行（各分区共用，布局同源码管理视图）：
+ * SCM 变更行（各分区共用，布局同口径码管理视图）：
  * 文件图标 + 文件名（列表模式附目录次级文本）+ 行尾内联操作 + 右端状态徽标；
  * 点击行 = 打开 HEAD diff（只读对比视图），右键「打开文件」才进普通编辑。
  */
@@ -168,7 +168,7 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true, select
 				{showDir ? (
 					<span className="ref-scm-dir">{rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')}</span>
 				) : null}
-				{/* 行内操作（hover/focus 显示，同源码管理视图 inline actions）：打开更改 + 暂存/取消暂存 + 丢弃 */}
+				{/* 行内操作（hover/focus 显示，同口径码管理视图 inline actions）：打开更改 + 暂存/取消暂存 + 丢弃 */}
 				<button
 					type="button"
 					className="ref-scm-inline-btn"

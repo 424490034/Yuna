@@ -4,7 +4,7 @@
  * status：返回 SenseVoice 模型就绪判定 + 宿主 speechToText 服务快照（下载进度/失败信息）；
  * prepare：转发宿主 speechToText.prepare（幂等，重复触发安全）。
  *
- * 设置页「语音输入 → dsh 引擎」模型行消费；悬浮球 ASR 与 IDE dsh 引擎共用该模型目录。
+ * 设置页「语音输入 → dsh 引擎」模型行消费；dsh 辅助窗 ASR 与 IDE dsh 引擎共用该模型目录。
  */
 import type { LogicFuncProps } from '../../../router';
 import {

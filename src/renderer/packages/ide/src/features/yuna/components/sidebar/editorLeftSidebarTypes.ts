@@ -147,7 +147,7 @@ export interface EditorLeftSidebarProps {
 	onUnpinOpenEditor: (tabId: string) => void;
 	/** 外部文件拖入 Open Editors 分组 */
 	onDropOpenEditorsExternal: (payload: OpenEditorsExternalDropPayload) => void;
-	/** 新建未命名文件（文件菜单同款保存对话框通道） */
+	/** 新建未命名文件（文件菜单相同保存对话框通道） */
 	onNewUntitledFile: () => void;
 	/** 切换编辑器组布局（单组 ↔ 双列） */
 	onToggleEditorGroupLayout: () => void;

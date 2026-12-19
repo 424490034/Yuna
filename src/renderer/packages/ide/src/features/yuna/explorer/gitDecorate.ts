@@ -51,7 +51,7 @@ export function dirStatusOf(aggregated: Map<string, string>, dirRel: string): st
 }
 
 /**
- * 查询目录气泡的 tooltip 标题：取聚合状态中字典序首个（与聚合着色同源）状态的名称。
+ * 查询目录气泡的 tooltip 标题：取聚合状态中字典序首个（与聚合着色同口径）状态的名称。
  * @param aggregated aggregateDirStatus 产物
  * @param dirRel 目录相对路径
  * @param nameOf 状态字母 → 本地化名称映射

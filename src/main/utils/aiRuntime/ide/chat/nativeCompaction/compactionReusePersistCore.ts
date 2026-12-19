@@ -17,7 +17,7 @@ export interface CompactionUsage {
 
 /** 压缩复用 preserve 条目（持久化形状：复用缓存载荷 + 门禁字段） */
 export interface CompactionPreserveEntry {
-  /** 前缀指纹（与进程内复用缓存键同源） */
+  /** 前缀指纹（与进程内复用缓存键同口径） */
   cacheKey: string;
   /** 压缩摘要 */
   summary: string;
@@ -108,7 +108,7 @@ export function isCompactionPreserveReusable(
 }
 
 /**
- * 判定中止快照是否可续压缩（线程同源性由存储层按线程键保证）
+ * 判定中止快照是否可续压缩（线程同口径性由存储层按线程键保证）
  *
  * @param entry 持久化中止快照
  * @param guard 当前门禁（指纹/模型/工具集修订）

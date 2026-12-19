@@ -32,7 +32,7 @@ export function ModelsProviderIdentityFields(props: ModelsProviderIdentityFields
 	const { provider, identityPreset, globalProviderIdentity, identityOverrideSource, onPatchProviderIdentityOverride } = props;
 	const { t } = useI18n();
 
-	// info 身份解析取值源：平台提供商读独立覆盖层（与 preset 回显同源），本地读 provider 内嵌字段
+	// info 身份解析取值源：平台提供商读独立覆盖层（与 preset 回显同口径），本地读 provider 内嵌字段
 	const providerIdentityResolved =
 		identityPreset === 'inherit'
 			? resolveProviderIdentityWithOverride(globalProviderIdentity, identityOverrideSource)

@@ -3,7 +3,7 @@
 
 import { beforeEach, afterEach, describe, expect, it } from '@jest/globals';
 
-// info 初始化 electron-store mock（与 AgentSessionMessageBackend.test 同款结构）
+// info 初始化 electron-store mock（与 AgentSessionMessageBackend.test 相同结构）
 // info 通过模块级 storeData 保持数据，模拟进程重启后仍可恢复
 const storeData = new Map<string, Record<string, unknown>>();
 

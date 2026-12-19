@@ -93,7 +93,7 @@ const localNetworkCheck = (
 };
 
 // 尝试启动服务器的函数
-/** Vite dev server 端口（与 vite.config 的 PORT 同源） */
+/** Vite dev server 端口（与 vite.config 的 PORT 同口径） */
 const viteDevPort = Number(process.env.PORT) || 3000;
 /** Vite dev server 主机头 */
 const viteDevHost = `127.0.0.1:${viteDevPort}`;
@@ -229,7 +229,7 @@ export async function openServe(mainWindow: BrowserWindow) {
           req.path === '/osa-bridge' || req.path.startsWith('/osa-bridge/') ||
           isSharedFolderRoute(req.path) ||
           // info 插件路由已由上游反代中间件处理（未命中 origin 时也应留在本服务，不回打 vite）
-          // info 前缀与反代同源：标准段 + webServer 运行时注册的路由首段
+          // info 前缀与反代同域：标准段 + webServer 运行时注册的路由首段
           req.path === '/plugins' || req.path.startsWith('/plugins/') ||
           listCordisWebServerRoutePrefixes().some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`));
 

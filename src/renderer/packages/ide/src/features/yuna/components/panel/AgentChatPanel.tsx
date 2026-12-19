@@ -609,7 +609,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		[dividerAgentCustomization.toolApprovalIdleTimeoutMs]
 	);
 	// info 拒绝说明回传：先拒绝审批，再经既有用户消息通道发送说明
-	// info IDE 布局把发送动作放在 ComposerActionsContext（ChatComposer 同源取值），此处按同一优先级回退
+	// info IDE 布局把发送动作放在 ComposerActionsContext（ChatComposer 同口径取值），此处按同一优先级回退
 	const composerActions = useContext(ComposerActionsContext);
 	const sendTextToModel = sharedComposerProps.onSendText ?? composerActions?.onSendText;
 	// info 应用壳层（语音讨论 Brief 卡片落库/移除 RPC）
@@ -617,7 +617,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	// info 语音讨论：模态开合（收敛产物 Brief 以特殊消息内联持久化到当前线程消息流）
 	const [voiceDiscussionOpen, setVoiceDiscussionOpen] = useState(false);
 	const [voiceDiscussionResume, setVoiceDiscussionResume] = useState(false);
-	/** Brief 卡归属线程 ref：brief.sessionId 是讨论会话 id（disc-*），与聊天线程 id 不同源，按发起讨论时的线程 id 存取 */
+	/** Brief 卡归属线程 ref：brief.sessionId 是讨论会话 id（disc-*），与聊天线程 id 不同口径，按发起讨论时的线程 id 存取 */
 	const voiceDiscussionThreadRef = useRef<string | null>(null);
 	/** 移除讨论 API（删除会话 + 检查点文件） */
 	const removeDiscussion = useDiscussionRemove();

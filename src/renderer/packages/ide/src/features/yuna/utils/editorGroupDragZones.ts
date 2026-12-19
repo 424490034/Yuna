@@ -1,7 +1,7 @@
 /**
  * editorGroupDragZones：编辑器组拖拽落点命中矩阵（纯函数）。
  * center 门槛：编辑器拖拽 10% / 组拖拽偏好方向 30%（组拖拽更易触发拆分）；
- * split 分界 1/3 处；overlay 视觉区块与 split 方向同源（四方向半区 + center 全区）。
+ * split 分界 1/3 处；overlay 视觉区块与 split 方向同口径（四方向半区 + center 全区）。
  */
 
 /** overlay 命中区块（center=整组移动/并入组） */

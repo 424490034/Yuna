@@ -53,7 +53,7 @@ export const recentsHandlers: WorkspaceHandlerMap = {
     );
     // info refsByPath：身份键 → 目录存在的参考项目记忆（供 agent 侧栏树级展示，避免 N+1 拉取；
     // 存量裸键迁移为 folder 身份键后输出，键形统一）
-    // info 取值与键集均与 folders 同源：值走清单文件优先通道（folder 态仓库内 .yuna/references.json 为权威，
+    // info 取值与键集均与 folders 同口径：值走清单文件优先通道（folder 态仓库内 .yuna/references.json 为权威，
     // 跨实例一致），键集在 store 现存键之外补齐最近目录与当前主根——
     // 否则另一实例仅写入清单文件、本实例 store 无该键时，folders 可见而 refsByPath 缺项（展示与权威分叉）
     const refsByPath: Record<string, string[]> = {};

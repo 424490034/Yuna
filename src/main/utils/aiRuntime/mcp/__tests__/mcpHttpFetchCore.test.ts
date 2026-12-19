@@ -108,7 +108,7 @@ describe('createMcpFetch 请求头策略', () => {
 
 // info 锁源请求：配置头只发往服务器自身源，跨源与重定向不得转发
 describe('createMcpFetch 同源头策略', () => {
-  // info 同源请求正常附带配置头
+  // info 同域请求正常附带配置头
   it('同源请求附带静态头与鉴权头', async () => {
     const { fetchImpl, calls } = makeRecordingFetch();
     const mcpFetch = createMcpFetch({
@@ -146,7 +146,7 @@ describe('createMcpFetch 同源头策略', () => {
     expect(headers['Content-Type']).toBe('application/json');
   });
 
-  // info 同源重定向逐跳都附带配置头
+  // info 同域重定向逐跳都附带配置头
   it('同源重定向逐跳附带配置头', async () => {
     const calls: FetchCall[] = [];
     const fetchImpl: FetchLike = async (url, init) => {

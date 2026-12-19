@@ -1,8 +1,8 @@
 /**
- * dsh TTS 引擎：悬浮球同款 Matcha 语音合成（sherpa-onnx OfflineTts）
+ * dsh TTS 引擎：dsh Matcha 本地语音合成（sherpa-onnx OfflineTts）
  *
  * 口径：
- * - 模型文件与悬浮球共用 `~/.dsh/dsh-orb/voice/tts/`（悬浮球 TTS 已下载即就绪，无需重复下载）；
+ * - 模型文件位于 `~/.dsh/dsh-orb/voice/tts/`（dsh 语音模型标准落点，已存在即就绪）；
  * - 中文 zh-baker / 英文 en_US-ljspeech 按文本首字符脚本自动选择引擎；
  * - 生成走 `generate()` 同步路径（主进程 Node 环境，官方 worker 的 generateAsync 分块路径
  *   为 Electron-as-Node external ArrayBuffer 规避方案，主进程无此限制）；
@@ -25,7 +25,7 @@ import { applyWavRate, rateToTempo } from './ttsRate';
 import { playWavFile, stopWavPlayback } from './playAudio';
 import { resolveSherpaReadablePath } from '../sherpaPathAlias';
 
-/** 悬浮球 TTS 模型根目录（悬浮球 helper 的 dshHomePath('dsh-orb', 'voice', 'tts') 落点） */
+/** dsh TTS 模型根目录（dshHomePath('dsh-orb', 'voice', 'tts') 标准落点） */
 function resolveDshVoiceTtsRoot(): string {
   return path.join(os.homedir(), '.dsh', 'dsh-orb', 'voice', 'tts');
 }
@@ -94,7 +94,7 @@ function pinHostOnnxRuntime(): void {
     return;
   }
   try {
-    // info 宿主 STT/TTS 本地线同款依赖，预加载完成 ORT DLL 驻留
+    // info 宿主本地识别线依赖，预加载完成 ORT DLL 驻留
     createRequire(__filename)('@huggingface/transformers');
   } catch {
     // info 静默跳过：transformers 缺失不影响 dsh TTS 自身推理线
@@ -151,7 +151,7 @@ function loadTtsEngine(lang: 'zh' | 'en'): SherpaOfflineTts {
     cachedTts.set(lang, null);
     throw new TtsEngineError(
       'LOCAL_TTS_NOT_READY',
-      'dsh TTS 模型未就绪（悬浮球语音模型未下载）',
+      'dsh TTS 模型未就绪（dsh 语音模型未下载）',
     );
   }
   const sherpa = loadSherpaModule();
@@ -207,7 +207,7 @@ function synthPcm(
 }
 
 /**
- * 创建 dsh Matcha TTS 引擎（官方悬浮球同款模型与合成参数）
+ * 创建 dsh Matcha TTS 引擎（dsh 本地语音）
  *
  * @returns TtsEngine（speak/stop；prepare/discardPrepared 未实现由调度层跳过）
  */
@@ -226,7 +226,7 @@ export function createDshTtsEngine(): TtsEngine {
       const rawPath = path.join(os.tmpdir(), `${baseName}-raw.wav`);
       const filePath = path.join(os.tmpdir(), `${baseName}.wav`);
       try {
-        // info profile.rate → 合成 speed（悬浮球 speed 同语义）；rate 缺席用模型原速
+        // info profile.rate → 合成 speed（与 TTS 语速同语义）；rate 缺席用模型原速
         const tempo = rateToTempo(profile.rate);
         const modelSpeed = tempo === null ? 1 : tempo;
         // info 串行排队合成（ONNX 会话非并发安全）

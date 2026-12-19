@@ -46,12 +46,12 @@ function makeTool(
   return { name, description, inputSchema: schema };
 }
 
-/** 构造冻结身份输入（与现算入参同源） */
+/** 构造冻结身份输入（与现算入参同口径） */
 function makeInput(system: string, tools: unknown[]): StablePrefixIdentityInput {
   return { system, tools };
 }
 
-/** 现算冻结产物（与冻结器 build 闭包同源口径） */
+/** 现算冻结产物（与冻结器 build 闭包同口径口径） */
 function compute(input: StablePrefixIdentityInput, toolsRevision = 'r1'): StablePrefix {
   return computeStablePrefix({ system: input.system, tools: [...input.tools], toolsRevision });
 }

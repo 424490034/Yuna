@@ -42,7 +42,7 @@ export interface GeneralPetAiFieldsProps {
 	modelEntries: UserModelEntry[];
 }
 
-/** 由条目构建下拉选项（值形如 provider::model，与 ai 配置两字段同源） */
+/** 由条目构建下拉选项（值形如 provider::model，与 ai 配置两字段同口径） */
 export const buildModelOptions = (
 	providers: UserLlmProvider[],
 	entries: UserModelEntry[],

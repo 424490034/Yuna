@@ -10,7 +10,7 @@ export const VIEW_BREAK_INDEX_VERSION = 2;
 // info 源文件指纹采样字节数（首尾各取一段，兼顾同尺寸同 mtime 的整体重写判定）
 const VIEW_BREAK_INDEX_SAMPLE_BYTES = 4096;
 
-// info 视图破坏类 kind 的原始值标记（与既有早停扫描同源；行内出现即视为破坏条目）
+// info 视图破坏类 kind 的原始值标记（与既有早停扫描同口径；行内出现即视为破坏条目）
 export const VIEW_BREAKING_MARKERS: readonly string[] = [
   '"compaction"',
   '"branch_summary"',

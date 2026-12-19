@@ -35,7 +35,7 @@ export interface DshRuntimeInventory {
   skills: DshInstalledSkill[];
 }
 
-/** 默认 DSH home（与托管服务 deepSeekHarnessConfigDir 同源语义） */
+/** 默认 DSH home（与托管服务 deepSeekHarnessConfigDir 同口径语义） */
 function defaultDshHome(): string {
   return path.join(os.homedir(), '.dsh');
 }

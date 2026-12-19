@@ -316,7 +316,7 @@ export interface ConflictWriteResult {
 // info 写前剥离 hashline 快照头的回执文案（模型可知内容被自动清理过）
 const STRIPPED_NOTE = 'Note: auto-stripped hashline display prefixes from content before writing.';
 
-// info read 输出的 hashline 快照头（首行 `[path#hash]`；与派发层剥离规则同源）
+// info read 输出的 hashline 快照头（首行 `[path#hash]`；与派发层剥离规则同口径）
 const HASHLINE_HEADER_RE = /^\s*\[[^\][\n#]+#[^\][\n]+\]\s*\r?\n/;
 
 /**

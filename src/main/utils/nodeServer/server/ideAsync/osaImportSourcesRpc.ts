@@ -8,9 +8,9 @@
  * （平台账户的 key 在 electron-store / openclaw auth-profiles），直连导入创建
  * 出的提供商没有 API Key（「还没填 API Key」）。
  *
- * 本 RPC 以上游同源数据为准聚合一份导入源：
+ * 本 RPC 以上游同口径数据为准聚合一份导入源：
  * - 账户 id / baseUrl / apiProtocol 取 providerService.listAccounts()（与网关
- *   resolveGatewayModelAddress、直连运行时 resolveRuntimeConfigForAccount 同源，
+ *   resolveGatewayModelAddress、直连运行时 resolveRuntimeConfigForAccount 同口径，
  *   由此产生的网关绑定 id 与模型地址必然可解析）；
  * - 明文 key 取 resolveAccountApiKey（与运行时同口径：electron-store 优先，
  *   miss 回退 openclaw auth-profiles）；
@@ -100,7 +100,7 @@ function findIdeEntryByModelId(
   });
 }
 
-/** /ide/osa-import/sources 入口：聚合上游同源的账户 + 明文 key + 模型清单 */
+/** /ide/osa-import/sources 入口：聚合上游同口径的账户 + 明文 key + 模型清单 */
 export default async function (
   _props: LogicFuncProps<Record<string, unknown>, unknown>,
 ): Promise<OsaImportSourcesResp> {

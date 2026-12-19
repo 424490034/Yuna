@@ -155,7 +155,7 @@ function isWindows(): boolean {
 
 // info 将托管库中的 skill 镜像到 SDK 配置目录
 // info Windows 使用目录拷贝(权限/打包限制),其他平台使用符号链接
-// info 幂等操作:已存在且指向相同源时跳过,否则先删除再重建
+// info 幂等操作:已存在且指向相同口径时跳过,否则先删除再重建
 async function linkMirror(folderName: string): Promise<void> {
   const sourceDir = getSkillPath(folderName);
   const rootDir = path.resolve(SKILLS_MIRROR_DIR);
@@ -181,7 +181,7 @@ async function linkMirror(folderName: string): Promise<void> {
   try {
     await fs.promises.mkdir(rootDir, { recursive: true });
 
-    // info 非 Windows 平台:检查符号链接是否已指向相同源
+    // info 非 Windows 平台:检查符号链接是否已指向相同口径
     if (!isWindows()) {
       const stat = await fs.promises.lstat(targetDir).catch(() => null);
       if (stat?.isSymbolicLink()) {

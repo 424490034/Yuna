@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 // info C8 缓存/压缩端到端验收：真实稳定前缀、断点注入、逐轮指标、阈值与压缩分相核心
-// info S1 输入取既有基线证据的真实 wire 用量，不构造虚构 token；S4 压缩轮同源
+// info S1 输入取既有基线证据的真实 wire 用量，不构造虚构 token；S4 压缩轮同口径
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

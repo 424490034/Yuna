@@ -93,7 +93,7 @@ class IdeWebviewService {
     return element;
   }
 
-  /** 创建 overlay 实例（本实现与普通实例同源） */
+  /** 创建 overlay 实例（本实现与普通实例同口径） */
   createWebviewOverlay(initInfo: WebviewInitInfo): IdeWebviewElement {
     return this.createWebviewElement(initInfo);
   }

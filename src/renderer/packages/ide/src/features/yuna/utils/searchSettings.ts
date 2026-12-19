@@ -1,7 +1,7 @@
 /**
  * searchSettings — 搜索设置的渲染层读写与 UI 辅助。
  *
- * 类型、默认值与归一逻辑来自共享模型（与主进程检索工具同源）；
+ * 类型、默认值与归一逻辑来自共享模型（与主进程检索工具同口径）；
  * 本模块只负责本地缓存读写（已由主进程偏好存储承载）与设置面板辅助函数。
  */
 import { flushLocalStore, readLocal, writeLocal } from './localStore';

@@ -111,7 +111,7 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 	const providerBodyId = `settings-provider-body-${provider.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 	const identityPreset = props.providerIdentityOverridePreset(provider);
 	const proxyMode = props.providerProxyOverrideMode(provider);
-	// info 身份解析取值源：平台提供商读独立覆盖层（与 preset 回显同源），本地读 provider 内嵌字段
+	// info 身份解析取值源：平台提供商读独立覆盖层（与 preset 回显同口径），本地读 provider 内嵌字段
 	const identityOverrideSource = isPlatformManaged
 		? props.providerIdentityOverrides?.[provider.id]
 		: provider.providerIdentity;

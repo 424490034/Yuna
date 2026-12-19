@@ -327,7 +327,7 @@ const registeredFileDisposables = new Map<string, IDisposable[]>();
  *
  * 由宿主编排在**服务构造前**按官方 `extensions.webWorker: 'auto'` 口径定型，构造后无法更改
  * （该开关是 `IExtensionService` 的构造入参）。取值同时决定桌面语义选择器的
- * `hasWebWorkerExtHost`（web 类型分支是否可达），两处必须同源，否则选择器会给出不存在的宿主。
+ * `hasWebWorkerExtHost`（web 类型分支是否可达），两处必须同域，否则选择器会给出不存在的宿主。
  */
 let workerExtensionHostEnabled = true;
 
@@ -420,7 +420,7 @@ export function ensureExtHostInitialized(
 		// info 与官方桌面语义一致（官方桌面版也不会为它们拉起浏览器扩展宿主）。
 		// info Node 进程宿主模式才做此判定：Worker 宿主模式（extHostNode=0）下它是唯一宿主，必须启用。
 		const logInitRaw = deps?.log ?? ((message: string) => console.log(message));
-		// info 引导日志双写 Output 内置「Extension Host」通道（官方 MainThreadConsole 同源语义）
+		// info 引导日志双写 Output 内置「Extension Host」通道（官方 MainThreadConsole 同域语义）
 		const logInit = (message: string) => {
 			forwardConsoleToOutputChannel('info', [message]);
 			logInitRaw(message);
@@ -498,7 +498,7 @@ export function ensureExtHostInitialized(
 				...getModelServiceOverride(),
 				// info 编辑器实例桥：官方 wrapOpenEditor 在本仓编辑器集合找不到目标模型时调此 fallback，
 				// info 把「模型已解析但无编辑器展示」的资源路由到 IDE 既有 tab 打开链路（extEditorServiceBridge）。
-				// info IDE 的 monaco 实例与官方服务同源，已展示文件的 activeTextEditor/visibleTextEditors
+				// info IDE 的 monaco 实例与官方服务同口径，已展示文件的 activeTextEditor/visibleTextEditors
 				// info /selection 等能力由官方 mainThreadDocumentsAndEditors 顾客自动生效
 				...getEditorServiceOverride(resolveIdeCodeEditor),
 				...getTextmateServiceOverride(),
@@ -537,7 +537,7 @@ export function ensureExtHostInitialized(
 		// info 完成注册表包装，否则扩展按原始 languageId 声明的 provider 匹配不到本 IDE 的模型语言
 		await installExtLanguageSelectorBridge();
 		// info 桌面语义选择器分两级落点：
-		// info ① 主路径——构造前原型改写（上方已完成）：注册闸门与运行位置分配天然同源，首次分配即桌面语义；
+		// info ① 主路径——构造前原型改写（上方已完成）：注册闸门与运行位置分配天然同口径，首次分配即桌面语义；
 		// info ② 回退路径——改写不可用时替换服务与运行位置追踪器上的选择器实例：只对「替换之后」的注册
 		// info    生效，替换前已缓存的运行位置不再重算，故仍需宿主开关收敛兜底。
 		// info 官方 browser 版选择器对「本地安装且只声明 main」的扩展判定为 null（注册闸门直接丢弃、不报错）；
@@ -549,7 +549,7 @@ export function ensureExtHostInitialized(
 		} else {
 			try {
 				const extensionService = await getService(IExtensionService);
-				// info 选择器与宿主开关同源：浏览器宿主不存在时 web 类型分支不可达（官方 hasWebWorkerExtHost 门控），
+				// info 选择器与宿主开关同域：浏览器宿主不存在时 web 类型分支不可达（官方 hasWebWorkerExtHost 门控），
 				// info 否则选择器会给出一个没有宿主的运行位置——闸门放行、分配阶段无人承载
 				desktopKindPickerInstalled = installDesktopHostKindPicker(extensionService, getForcedExtensionHostKind, {
 					hasWebWorkerExtHost: workerExtensionHostEnabled,

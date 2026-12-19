@@ -2,7 +2,7 @@
  * OutputPanel — 底部面板「输出」视图（通道下拉 + 内容预览）。
  *
  * 官方语义（outputView.ts）：通道下拉切换（selector）+ 单通道内容视图 + 自动滚动到底部；
- * 通道来源：IdeOutputService 注册表（内置 + 扩展通道合并），内容读同源通道缓冲。
+ * 通道来源：IdeOutputService 注册表（内置 + 扩展通道合并），内容读同口径通道缓冲。
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';

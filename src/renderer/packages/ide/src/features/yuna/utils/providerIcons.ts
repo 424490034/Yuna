@@ -1,5 +1,5 @@
 /**
- * 平台供应商图标映射 — 与主应用 openclaw 的 model-icons 同源
+ * 平台供应商图标映射 — 与主应用 openclaw 的 model-icons 同口径
  * （@lobehub/icons 单色 SVG，深色主题下整体反色适配）
  *
  * 资产随 yuna feature 打包（import.meta.glob），dev/prod 均按打包 URL 解析，

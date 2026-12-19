@@ -22,7 +22,7 @@ import type {
 // 终端输出缓存最大长度
 const TERMINAL_OUTPUT_BUFFER_LIMIT = 200000;
 
-// 输出广播攒批上限字符数（与 terminalSessionService 的同款机制）
+// 输出广播攒批上限字符数（与 terminalSessionService 的相同机制）
 const MAX_BROADCAST_CHUNK_CHARS = 64 * 1024;
 
 // 默认终端列数

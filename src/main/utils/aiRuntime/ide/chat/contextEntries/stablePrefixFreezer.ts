@@ -20,7 +20,7 @@ import {
 export interface StablePrefixIdentityInput {
   /** system 正文（按值比较） */
   system: string;
-  /** 工具定义集合（与现算入参同源；schema 按内容引用判定） */
+  /** 工具定义集合（与现算入参同口径；schema 按内容引用判定） */
   tools: readonly unknown[];
   /** 工具集修订号（变化即身份失效；缺省为空串） */
   toolsRevision?: string;
@@ -87,7 +87,7 @@ interface FrozenEntry {
   system: string;
   /** 工具集修订号身份 */
   toolsRevision: string;
-  /** 工具身份快照（与产物构建同源） */
+  /** 工具身份快照（与产物构建同口径） */
   tools: ToolIdentity[];
 }
 
@@ -129,7 +129,7 @@ function readToolIdentity(tool: unknown): ToolIdentity {
 }
 
 /**
- * 提取身份快照（与冻结产物构建同源）
+ * 提取身份快照（与冻结产物构建同口径）
  *
  * @param input 身份输入
  * @returns 工具身份快照

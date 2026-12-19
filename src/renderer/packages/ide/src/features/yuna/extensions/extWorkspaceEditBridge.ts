@@ -10,7 +10,7 @@
  *
  * 桥接口径：替换 IBulkEditService（initialize overrides 同范式），
  * 文本编辑「模型存在 → 官方语义走模型 pushEditOperations；模型缺失 → 读盘→建模→应用→落盘→释放」；
- * 资源文件操作（create/rename/delete）映射 IDE 既有 fs 通道（与资源管理器写链路同源）。
+ * 资源文件操作（create/rename/delete）映射 IDE 既有 fs 通道（与资源管理器写链路同口径）。
  */
 
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';

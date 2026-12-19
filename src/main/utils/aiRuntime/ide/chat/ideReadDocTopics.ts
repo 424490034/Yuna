@@ -46,7 +46,7 @@ export function buildReadSourcesDoc(): string {
 
 /**
  * 构建 read 设备的按需文档主题。
- * urls 只包含当前会话已注册 scheme 的长尾语法（可用性门禁与 promptDoc 同源）。
+ * urls 只包含当前会话已注册 scheme 的长尾语法（可用性门禁与 promptDoc 同口径）。
  * @returns 主题名 → 文档正文
  */
 export function buildReadDocTopics(): Record<string, string> {

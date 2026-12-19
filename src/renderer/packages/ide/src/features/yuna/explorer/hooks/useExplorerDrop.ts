@@ -159,7 +159,7 @@ export function useExplorerDrop(p: UseExplorerDropParams): (e: DragEvent, row: E
 				if (!payload || row?.isTruncationMarker) {
 					return;
 				}
-				// info 二次门禁（与 dragover 判定同源）：兜底拦截跨根投放与目录拖进自身/子目录
+				// info 二次门禁（与 dragover 判定同口径）：兜底拦截跨根投放与目录拖进自身/子目录
 				if (
 					!canDropInternalInto({
 						payload,

@@ -79,7 +79,7 @@ export type UseExplorerModelResult = {
 	truncatedTotal: (rootKey: string, rel: string) => number;
 	/** 根目录加载失败集合（根行渲染错误标记用） */
 	rootErrorKeys: ReadonlySet<string>;
-	/** 根失联集合（exists=false / folderMissing；与 rootErrorKeys 同源于模型根状态表） */
+	/** 根失联集合（exists=false / folderMissing；与 rootErrorKeys 同口径于模型根状态表） */
 	missingRootKeys: ReadonlySet<string>;
 	/** 目录子项名集合（外部拖入同名冲突预判用；未加载返回空集） */
 	childNamesOf: (rootKey: string, rel: string) => ReadonlySet<string>;

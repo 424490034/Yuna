@@ -52,6 +52,10 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
 
   protected resolveTarget(): VoiceDownloadTarget {
     const spec = LOCAL_TTS_MODELS[this.selectedModel]
+    // info dsh 云端档无本地下载面：repo 为空时抛错防误触（UI 已不给下载入口）
+    if (!spec.repo) {
+      throw new Error(`TTS model ${spec.id} has no downloadable weights`)
+    }
     return {
       modelId: spec.id,
       repo: spec.repo,

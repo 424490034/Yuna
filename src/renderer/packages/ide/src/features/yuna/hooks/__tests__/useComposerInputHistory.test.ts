@@ -33,7 +33,7 @@ function textOf(parts: UserMessagePart[] | undefined): string {
 	return first && first.kind === 'text' ? first.text : '';
 }
 
-/** 与渲染层内容检测同源的键派生（parts → segments → wire 文本） */
+/** 与渲染层内容检测同口径的键派生（parts → segments → wire 文本） */
 function keyOf(parts: UserMessagePart[]): string {
 	return segmentsToWireText(partsToSegments(parts));
 }

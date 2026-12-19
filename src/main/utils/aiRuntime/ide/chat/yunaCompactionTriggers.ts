@@ -50,7 +50,7 @@ export interface CompactionTriggerEvaluation {
 
 /**
  * 机制层触发原因集：band 档位（budget/summary/阈值未知）+ 触发形态（mid-turn/idle）。
- * band 档位与 contextBandCore 同源（85%/95% 刻度），不另立第二套阈值口径。
+ * band 档位与 contextBandCore 同口径（85%/95% 刻度），不另立第二套阈值口径。
  */
 function resolveTriggerReasons(input: CompactionTriggerEvaluationInput): string[] {
   const reasons: string[] = [];
@@ -101,7 +101,7 @@ export async function evaluateCompactionTrigger(
     { tokenRatio, wouldTrigger: shouldCompact, reasons },
     {},
   );
-  // info 运行时事件同源登记：指标核对按事件窗口读取压缩评估次数与字段
+  // info 运行时事件同口径登记：指标核对按事件窗口读取压缩评估次数与字段
   emitRuntimeEvent('compaction.evaluated', {
     tokenRatio,
     wouldTrigger: shouldCompact,

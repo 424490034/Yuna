@@ -1,5 +1,5 @@
 /**
- * localTtsReadiness dsh-matcha 分支单测：悬浮球模型目录文件判定
+ * localTtsReadiness dsh-matcha 分支单测：dsh 语音模型目录文件判定
  *
  * electron/logger/pipeline 依赖均按替身注入，homedir 指向临时结构隔离真实机器状态。
  *
@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** 悬浮球 pipeline 替身（非 dsh 分支用） */
+/** transformers pipeline 替身（非 dsh 分支用） */
 jest.mock('../../../inference/localVoicePipeline', () => ({
   peekTtsPipeline: jest.fn(() => null),
 }));

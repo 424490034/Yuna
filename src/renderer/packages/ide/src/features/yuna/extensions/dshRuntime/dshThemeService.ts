@@ -209,7 +209,7 @@ export function createDshThemeService(
   };
 }
 
-/** 进程级共享服务实例（所有插件 ctx.theme 同源） */
+/** 进程级共享服务实例（所有插件 ctx.theme 同口径） */
 let sharedService: DshThemeService | null = null;
 
 /**

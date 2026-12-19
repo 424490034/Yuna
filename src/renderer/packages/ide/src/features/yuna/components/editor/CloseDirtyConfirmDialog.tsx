@@ -15,7 +15,7 @@ type Props = {
 
 /**
  * 关闭未保存标签确认弹窗：保存并关闭 / 直接关闭 / 取消 三键。
- * 复用 ws-modal 系列既有样式范式（与 OpenWorkspaceModal 同源），由父组件内联渲染在当前窗口容器内。
+ * 复用 ws-modal 系列既有样式范式（与 OpenWorkspaceModal 同口径），由父组件内联渲染在当前窗口容器内。
  */
 export function CloseDirtyConfirmDialog({ open, fileName, t, onSaveAndClose, onDiscard, onCancel }: Props) {
 	/** 保存落盘进行中：期间禁用全部按钮防重复提交 */

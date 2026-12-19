@@ -1,4 +1,4 @@
-// info 统一浏览器能力 schema 一致性测试：主进程 zod 与 worker wire 必须同源
+// info 统一浏览器能力 schema 一致性测试：主进程 zod 与 worker wire 必须同口径
 
 import { z } from 'zod';
 

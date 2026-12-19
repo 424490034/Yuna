@@ -200,7 +200,7 @@ export class GatewayConnectionMonitor {
             this.consecutivePortFailures = 0;
           } else {
             this.consecutivePortFailures += 1;
-            // info 显示值钳制在 max，防越界（与 RPC 探针同款）
+            // info 显示值钳制在 max，防越界（与 RPC 探针相同）
             const shown = Math.min(this.consecutivePortFailures, maxConsecutiveFailures);
             logger.warn(
               `Gateway port probe failed: ${options.host}:${options.port} unreachable ` +

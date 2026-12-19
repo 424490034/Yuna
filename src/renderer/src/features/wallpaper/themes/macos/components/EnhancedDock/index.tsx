@@ -639,7 +639,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
   // info ─── WacOS Dock 放大（dock.rs:882-1040,3527-3530）──────────────────────
   // 放大上限 = WacOS large 尺寸 128px（m = 128/tile，见 magnifyScaleOf）；
   // reach = 3.5 槽（Tahoe）；曲线 cos²；放大量按 τ=0.05s 指数逼近（≈150ms 到位）。
-  // info reduce-motion：放大目标强制 0（dock.rs:3535-3537 reveal snaps 同源降级）
+  // info reduce-motion：放大目标强制 0（dock.rs:3535-3537 reveal snaps 同口径降级）
   const shouldReduceMotionMag = useWacosReducedMotion();
   // info 壁纸挂起时停止 Dock 放大动画循环
   const suspended = useWallpaperSuspended();

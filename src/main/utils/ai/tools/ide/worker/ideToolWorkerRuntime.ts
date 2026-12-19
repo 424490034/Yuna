@@ -92,7 +92,7 @@ export function createWorkerRuntime(
         hasUI: false,
         getSessionFile: () => null,
         getSessionSpawns: () => null,
-        // info 描述面与执行会话同源：overrides 仅注入 lsp.*（后台窗口由内核统一管理）
+        // info 描述面与执行会话同口径：overrides 仅注入 lsp.*（后台窗口由内核统一管理）
         settings: Settings.isolated(lspCapability.getOmpOverrides()),
         // info 闭包捕获本桶模型：IDE resolveEditMode/classifyModel 据此分档，与真实 agent 的 per-session 语义一致
         getActiveModelString: () => model,
@@ -159,7 +159,7 @@ export function createWorkerRuntime(
         // info 内核 LSP：overrides 注入 lsp.* 设置键（enabled/lazy/formatOnWrite 等 8 项）
         // info 后台窗口由内核统一管理，不再注入 eval 自动转后台键
         settings: Settings.isolated(lspCapability.getOmpOverrides()),
-        // info 内核 LSP 工具与 edit/write writethrough 的总开关（与能力域同源判定）
+        // info 内核 LSP 工具与 edit/write writethrough 的总开关（与能力域同口径判定）
         enableLsp: isYunaLspEnabled(runtimeOptions.getLspOverrides()),
         // info 延迟诊断入队：omp writethrough 延迟通道 → lsp-event 帧回推主进程（携带会话键供线程路由）
         queueDeferredDiagnostics: (entry) => {

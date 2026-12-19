@@ -121,7 +121,7 @@ describe('技能重发现 hook 注入（B1 架构适配）', () => {
   it('装配侧 syncProcessSkills 后注入重发现 hook（重跑收集 + 刷新进程快照）', () => {
     const idx = indexOfOrThrow('setSkillRediscoveryHook(async () => syncProcessSkills(');
     const block = chatServiceSource.slice(idx - 400, idx + 200);
-    // info 装配点并入项目已安装技能补位后再编译 URL 元数据（与轮次装配同源）
+    // info 装配点并入项目已安装技能补位后再编译 URL 元数据（与轮次装配同域）
     expect(block).toContain('syncProcessSkills(await recollectAssemblySkills(workspaceRoot))');
     expect(block).toContain('recollectAssemblySkills(workspaceRoot)');
   });

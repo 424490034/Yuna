@@ -438,7 +438,7 @@ declare module '@oh-my-pi/pi-coding-agent/tools/browser/settings' {
 
 declare module '@oh-my-pi/pi-ai' {
   /**
-   * 把 IDE 工具参数（ArkType 可调用校验器）转为 JSON wire schema（与 LLM 请求同源）
+   * 把 IDE 工具参数（ArkType 可调用校验器）转为 JSON wire schema（与 LLM 请求同域）
    */
   export function toolWireSchema(tool: { parameters: unknown }): Record<string, unknown>;
 }

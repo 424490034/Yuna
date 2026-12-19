@@ -79,7 +79,7 @@ export function filterApplicableFeatures(scope: RequestScope): RequestFeature[] 
   const applicable: RequestFeature[] = [];
 
   for (const feature of INTERNAL_FEATURES) {
-    // info 统一走用户级开关：全局禁用与单 Feature 开关同源
+    // info 统一走用户级开关：全局禁用与单 Feature 开关同口径
     if (!isFeatureEnabled(feature.name)) continue;
 
     if (feature.applies) {

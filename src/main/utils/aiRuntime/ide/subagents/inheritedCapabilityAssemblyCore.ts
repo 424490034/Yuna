@@ -2,7 +2,7 @@
  * inheritedCapabilityAssemblyCore — 继承主能力的子代理系统段装配（纯函数）
  * 语义：inheritMainCapabilities=true 的子代理复用主轮能力面
  * （主核心提示 / 技能索引 / 全量规则 / 规则索引 / MCP 指令 / 插件提示段），
- * 仅做块序收敛与空块过滤，不改写各段正文，保证与主轮注入口径同源。
+ * 仅做块序收敛与空块过滤，不改写各段正文，保证与主轮注入口径同口径。
  */
 
 import type {

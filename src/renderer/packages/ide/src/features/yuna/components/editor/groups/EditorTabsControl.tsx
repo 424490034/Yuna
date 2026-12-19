@@ -41,7 +41,7 @@ export type EditorTabsControlProps = {
 	titleActions?: ReactNode;
 	showTabIndex?: boolean;
 	wrapTabs?: boolean;
-	/** tab 模型 uri 解析（badge 聚合键；返回空则无角标）与工作区 markers（badge 数据源，同源问题面板） */
+	/** tab 模型 uri 解析（badge 聚合键；返回空则无角标）与工作区 markers（badge 数据源，同口径问题面板） */
 	resolveTabModelUri?: (tab: EditorTab) => string | null;
 	markers?: readonly TabMarkerLike[];
 	/** 滚轮切换判定回调（父级 hook 节流；direction=滚动方向，shiftKey=修饰键；返回是否已消费切换） */

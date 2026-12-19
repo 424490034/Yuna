@@ -2,7 +2,7 @@
  * 本地 TTS PCM 流 IPC 订阅注册
  *
  * 渲染窗口按需声明订阅（播放前 attach、停止后 detach），主进程按 webContents
- * 推送帧；替代每个窗口常驻一条 HTTP SSE 长连接，避免占满 Chromium 同源连接池。
+ * 推送帧；替代每个窗口常驻一条 HTTP SSE 长连接，避免占满 Chromium 同口径连接池。
  */
 
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';

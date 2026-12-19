@@ -1454,7 +1454,7 @@ export enum NodeIPCServerUrl {
   IdeBrowserRelayRpc = '/ide/browser-relay/rpc',
   // info IDE 应用设置读写（语言/配色/编辑器等，独立窗口共享）
   IdeSettingsRpc = '/ide/settings/rpc',
-  // info SA 从 IDE 导入模型的数据源聚合（上游同源账户 id + 明文 key + 模型清单）
+  // info SA 从 IDE 导入模型的数据源聚合（上游同口径账户 id + 明文 key + 模型清单）
   IdeOsaImportSourcesRpc = '/ide/osa-import/sources',
   // info SA 删除从 IDE 导入的模型服务（清网关标记/投影排除 + 重写 config.yaml + 重启 osa-server）
   IdeOsaImportRemoveRpc = '/ide/osa-import/remove',

@@ -7,7 +7,7 @@
  * - 目录 → 单层列表（isDirectory 标记使 search 拒绝 grep 列表文本；readDirectory 结构化遍历）
  * - 文件 → UTF-8 文本（≤1MiB；二进制/非 UTF-8 与特殊文件显式拒绝）
  *
- * 宿主体系：复用终端 Profile（与终端面板 SFTP 同源）；连接经连接管理器按 Profile 复用
+ * 宿主体系：复用终端 Profile（与终端面板 SFTP 同口径）；连接经连接管理器按 Profile 复用
  * （空闲超时/失败重连/中止联动/进程退出清理），远端操作全程消费 AbortSignal。
  *
  * 安全收窄（既定策略）：未配置 Profile 的任意 OpenSSH 目的地不放开，

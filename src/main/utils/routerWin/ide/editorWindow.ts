@@ -17,7 +17,7 @@ import { attachPreventUnloadConfirm, registerYunaHostWindow } from './yunaAppWin
 import { BOOT_ANIM_URL_PARAM } from './bootAnimGate';
 import { resolveIdePackagePageUrl, waitForIdePageOrigin } from './idePageUrl';
 
-/** 拖出窗口 IPC 通道名（与 IpcMainKey 枚举同源，避免多处字面量） */
+/** 拖出窗口 IPC 通道名（与 IpcMainKey 枚举同口径，避免多处字面量） */
 export const IDE_EDITOR_WINDOW_CREATE_CHANNEL = IpcMainKey.IdeEditorWindowCreate;
 
 /** 拖出新窗入参（渲染层 dragOutWindow 判定后提交） */
@@ -42,7 +42,7 @@ const EDITOR_WIN_MIN_HEIGHT = 600;
 const EDITOR_WIN_DEFAULT_WIDTH = 1024;
 const EDITOR_WIN_DEFAULT_HEIGHT = 768;
 
-/** 读取持久化设置中的 UI 外观域（与既有 IDE 窗同源口径） */
+/** 读取持久化设置中的 UI 外观域（与既有 IDE 窗同口径口径） */
 const readIdeUiSettings = (): Record<string, unknown> => {
   try {
     const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
@@ -91,7 +91,7 @@ export function createEditorWindow(params: EditorWindowCreateParams): number {
       contextIsolation: true,
       sandbox: false,
       webviewTag: true,
-      // info 拖出编辑器窗口后台遮挡时保持 RPC 实时性，与 IDE 主窗同款禁用节流
+      // info 拖出编辑器窗口后台遮挡时保持 RPC 实时性，与 IDE 主窗相同禁用节流
       backgroundThrottling: false,
       preload: PreloadPath,
     },
@@ -99,7 +99,7 @@ export function createEditorWindow(params: EditorWindowCreateParams): number {
   // info 注册宿主窗口身份并挂载关闭确认（与既有 IDE 窗同链路）
   const yunaWinId = registerYunaHostWindow(win);
   attachPreventUnloadConfirm(win);
-  // 页面地址：统一走 HTTP（dev 走 Vite，打包态走 nodeServer 静态托管，与既有 IDE 窗同源）
+  // 页面地址：统一走 HTTP（dev 走 Vite，打包态走 nodeServer 静态托管，与既有 IDE 窗同口径）
   const baseUrl = resolveIdePackagePageUrl('ide');
   const url = new URL(baseUrl);
   url.searchParams.set('yunaWinId', yunaWinId);

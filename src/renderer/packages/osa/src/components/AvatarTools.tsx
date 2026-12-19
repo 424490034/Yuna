@@ -70,7 +70,7 @@ export function AvatarImageTools({ prompt, onImage }: { prompt: string; onImage:
   )
 }
 
-// info 预设头像：本软件自带的 16 张角色头像（IDE yuna 同源资产，已压到 256px / ≤17KB），点一张直接存为头像。
+// info 预设头像：本软件自带的 16 张角色头像（IDE yuna 同口径资产，已压到 256px / ≤17KB），点一张直接存为头像。
 // info 构建期内联成 data URL：prod 里页面是 file:// 源且 webSecurity 开着，file:// 的 fetch 和画布导出都靠不住（污染画布抛 SecurityError）；
 // info data URL 没有跨源问题，CSP 的 img-src 也放行，dev / 打包双环境行为一致，服务端 save 只收 PNG/JPG/WebP（webp 正好）。
 const presetFiles = import.meta.glob<string>('../assets/avatars/*.webp', { eager: true, query: '?inline', import: 'default' })

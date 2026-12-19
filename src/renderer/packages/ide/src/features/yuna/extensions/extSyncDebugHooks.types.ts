@@ -2,7 +2,7 @@
  * 扩展同步 CDP 调试钩子的类型面（供钩子实现与页面侧 window 扩展共用）。
  */
 
-/** 输出通道描述（面板下拉同源字段） */
+/** 输出通道描述（面板下拉同口径字段） */
 export interface OutputDebugChannel {
   /** 通道 id */
   id: string;

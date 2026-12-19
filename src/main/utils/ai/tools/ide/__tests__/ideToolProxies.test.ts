@@ -215,7 +215,7 @@ describe('IDE 代理工具', () => {
 });
 
 describe('debug（DAP）action 分级审批', () => {
-  /** 引擎同源只读 action 清单（与 DEBUG_READONLY_ACTIONS 断言 1:1） */
+  /** 引擎同口径只读 action 清单（与 DEBUG_READONLY_ACTIONS 断言 1:1） */
   const ENGINE_READONLY_ACTIONS = [
     'output',
     'threads',

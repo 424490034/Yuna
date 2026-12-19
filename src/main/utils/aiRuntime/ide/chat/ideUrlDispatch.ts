@@ -495,7 +495,7 @@ export async function executeInternalUrlWriteContent(
 			}
 		}
 		// info 审批归属：挂载设备与非 xd scheme 由外层 URL 门审批；
-		// info 顶层激活工具（未挂载）保留自身 execute 内审批门（直调同源），外层不重复弹卡
+		// info 顶层激活工具（未挂载）保留自身 execute 内审批门（直调同口径），外层不重复弹卡
 		const outerApprovalOwned = options.readonlyMode || xdTarget === null || deviceMounted;
 		// info 审批回调（tier=read 恒放行；上层未注入回调时 write/exec 请求视为未批准）
 		if (tier !== 'read' && outerApprovalOwned) {

@@ -191,7 +191,7 @@ export type YunaPanelProps = Omit<
   onModelChange?: (modelId: string) => void | Promise<void>;
 };
 
-// info 单个发送片段（与 yuna ComposerSegment 契约同源）
+// info 单个发送片段（与 yuna ComposerSegment 契约同口径）
 export type YunaPanelSendSegment = ComposerSegment;
 
 // info 发送片段列表
@@ -211,5 +211,5 @@ export interface UseYunaShellProvidersParams {
   workspacePath?: string;
 }
 
-// info 面板组件类型引用，保证适配层与 panelEntry 契约同源
+// info 面板组件类型引用，保证适配层与 panelEntry 契约同口径
 export type YunaAgentChatPanel = typeof AgentChatPanel;

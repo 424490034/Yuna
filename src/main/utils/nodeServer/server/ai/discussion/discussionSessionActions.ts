@@ -442,7 +442,7 @@ export async function runSegmentTurn(
 /** 附件消息 id 序号（attach-<n>，进程内单调递增保证唯一） */
 let attachmentSeq = 0;
 
-/** 上行附件：仅 listening 有效 → file 消息入历史并广播 → 置 agent-speaking 触发 LLM 回合（复用 handleSegment 尾段同款回合启动路径） */
+/** 上行附件：仅 listening 有效 → file 消息入历史并广播 → 置 agent-speaking 触发 LLM 回合（复用 handleSegment 尾段相同回合启动路径） */
 export async function handleSessionAttachment(
   ctx: SessionAttachmentContext,
   sessionId: string,
@@ -465,7 +465,7 @@ export async function handleSessionAttachment(
   };
   state.messages.push(message);
   ctx.publish({ type: 'message', message }, sessionId);
-  // info 置 agent-speaking（回合开始即播报态）并启动回合（复用语音段同款回合运行路径）
+  // info 置 agent-speaking（回合开始即播报态）并启动回合（复用语音段相同回合运行路径）
   state.phase = 'agent-speaking';
   // info 发言段边界：残句计数按本回合清零（打断截断归属不跨回合累计）
   state.ttsQueue.beginSpeech();

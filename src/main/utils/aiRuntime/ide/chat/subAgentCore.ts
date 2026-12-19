@@ -898,7 +898,7 @@ export function listSubagentAssistantOutputs(
 }
 
 /**
- * 子代理最终报告口径：全部 assistant 轮产出 join（完成通知与读取两侧同源）
+ * 子代理最终报告口径：全部 assistant 轮产出 join（完成通知与读取两侧同域）
  * @param messages 子代理对话骨架
  * @param fallback 无 assistant 产出时的回退文本（终态结果等）
  */

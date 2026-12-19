@@ -488,7 +488,7 @@ export interface CompactResult {
   /**
    * 非消息前缀（system prompt + 工具定义）token 估算（从历史内锚推导）：
    * 供调用方把计量条 usedTokens 下发为「本地历史 + prefix」真实残余口径，
-   * 避免压缩清锚后计量条低估至接近零（与触发判定同源）
+   * 避免压缩清锚后计量条低估至接近零（与触发判定同口径）
    */
   nonMessagePrefixTokens?: number;
   /** 手动压缩无操作原因（仅 /compact 手动路径消费） */
@@ -602,7 +602,7 @@ export function planBudgetTrimPersist(
     // 无压缩区间：无从裁剪，也不该落库
     return empty;
   }
-  // info 常规单轮工具结果预算（与发送期同款：超长单结果正文截断）
+  // info 常规单轮工具结果预算（与发送期相同：超长单结果正文截断）
   // info 确定性中段裁剪先于预算统一执行，预算裁剪不再重复执行确定性裁剪
   let base = history;
   let deterministicTrimmedCount = 0;
@@ -1436,7 +1436,7 @@ export function estimateTextTokens(text: string, context?: TokenEstimateContext)
   return estimateSharedTextTokens(text);
 }
 
-/** 图片型工具结果占位文本（与 provider 图片预算钳制同源） */
+/** 图片型工具结果占位文本（与 provider 图片预算钳制同口径） */
 import { IMAGE_OMISSION_TEXT } from '../../core/providerImageBudgetClampCore';
 
 /**
@@ -1673,7 +1673,7 @@ export const MID_TURN_TRIM_MARKER = '[tool result trimmed]';
 
 /**
  * 记账用统一裁剪占位：必须带幂等标记，
- * 使账本回放后的派生视图与轮内裁剪的「已裁」判定同源，避免下一步重复裁剪。
+ * 使账本回放后的派生视图与轮内裁剪的「已裁」判定同口径，避免下一步重复裁剪。
  */
 export const MID_TURN_TRIM_LEDGER_PLACEHOLDER =
   `${MID_TURN_TRIM_MARKER} 早期工具结果已按上下文预算裁剪，如需重新获取请重跑对应工具。`;
@@ -1694,7 +1694,7 @@ export const MID_TURN_TRIM_IDLE_FLUSH_MS = 90 * 60_000;
 
 /**
  * 轮内裁剪回看位置余量（1）：
- * 与既有 lookbackMinIdx 判定同源（候选 msgIdx ≥ messages.length - lookback 才允许改写），
+ * 与既有 lookbackMinIdx 判定同口径（候选 msgIdx ≥ messages.length - lookback 才允许改写），
  * 经 shouldElideUselessResult 的 lookbackMargin 参数复现，保证非计划内容裁剪行为零变化。
  */
 export const MID_TURN_TRIM_LOOKBACK_MARGIN = 1;
@@ -2256,7 +2256,7 @@ export function compactModelMessagesForStep(
             : {}),
           ...(options.planProtection ? { planRoots: options.planProtection.planRoots } : {}),
         }),
-        // 轮内守卫口径：阈值显式透传（null=无守卫），余量 1 与既有 lookbackMinIdx 判定同源
+        // 轮内守卫口径：阈值显式透传（null=无守卫），余量 1 与既有 lookbackMinIdx 判定同口径
         warmSuffixTokens: warmThreshold === undefined ? null : warmThreshold,
         ...(allowWarm ? { allowWarmRewrite: true } : {}),
         lookbackMargin: MID_TURN_TRIM_LOOKBACK_MARGIN,
@@ -3110,7 +3110,7 @@ export function compactHistoryForSend(
   budget.reconcile(base);
   // info 未超限（非 force）：常规预算 + 跨轮预算 + 尾部 superseded 裁剪即为终点
   // info 发生过任一体量裁剪时标记 budget 级别，供外层观测与持久化判断
-  // info 判定口径与计量条/外层门禁同源（usage 锚定 + 非消息前缀）：本地估算不含 system prompt
+  // info 判定口径与计量条/外层门禁同口径（usage 锚定 + 非消息前缀）：本地估算不含 system prompt
   // 与工具定义，锚定超限而本地未超限时若在此早退，压缩将永远不执行（每轮全量重发滚雪球）
   const budgetLevelChanged = deterministicPruned || globalBudget.changed || supersededPruned;
   if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
@@ -3268,7 +3268,7 @@ export function compactHistoryForSend(
     };
   }
   // info L3 fallback：丢最旧直到 token 达标（不越过保留区间），注入压缩标记说明
-  // info remaining 初始值 = 本地历史 + 非消息前缀（真实残余口径，与触发判定同源）；
+  // info remaining 初始值 = 本地历史 + 非消息前缀（真实残余口径，与触发判定同口径）；
   // 逐条扣减用本地单条估算——prefix 部分不受丢条影响，天然留底（保守少丢）
   let compactCount = 0;
   let remaining = budget.totalTokens() + prefixTokens;

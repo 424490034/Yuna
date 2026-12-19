@@ -33,7 +33,7 @@ export type IdeCapabilityToolName = (typeof IDE_CAPABILITY_TOOL_NAMES)[number];
 
 export type IdeToolName = IdeFileToolName | IdeCapabilityToolName;
 
-/** 外置浏览器登录态策略（与 capabilities.externalBrowserMode 同源） */
+/** 外置浏览器登录态策略（与 capabilities.externalBrowserMode 同域） */
 export type IdeExternalBrowserMode = 'auto' | 'dedicated';
 
 /** RPC 错误码；recoverable=true 表示重启/重试/降级 legacy 可能成功，false 表示工具级真实失败 */

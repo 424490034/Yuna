@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry = mockActualSubAgentCore.createSubAgentRegistry();
 

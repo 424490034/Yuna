@@ -1,5 +1,5 @@
 // info 启动能力解析核心测试：per-provider 能力开关与模型元数据的合并口径（多模态 / 1M 上下文）
-// info 及启动副指令的 trim + 白名单校验（与面板提交、启动器同源语义）
+// info 及启动副指令的 trim + 白名单校验（与面板提交、启动器同域语义）
 
 import { resolveLaunchCapability } from '../launchCapabilityCore';
 import { CLI_MAX_CONTEXT_TOKENS } from '../../../../../shared/types/codeCli';

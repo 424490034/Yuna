@@ -11,11 +11,11 @@ export interface PageDialog {
   text: string;
   /** 对话框内可见按钮文案（文档顺序） */
   buttons: string[];
-  /** 承载它的同源 frame 地址；主帧缺省 */
+  /** 承载它的同域 frame 地址；主帧缺省 */
   frame?: string;
 }
 
-/** 页内脚本：主文档与同源 frame 中当前展示、且最外层的对话框 */
+/** 页内脚本：主文档与同域 frame 中当前展示、且最外层的对话框 */
 const SHOWN_DIALOGS_SOURCE = `(() => {
 	const SHOWN = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal.in, .modal.show, dialog[open]';
 	const BUTTONS = 'button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], a.btn';
@@ -98,7 +98,7 @@ const SHOWN_DIALOGS_SOURCE = `(() => {
 /** 读取当前展示对话框的表达式（不含内部 id） */
 export const PAGE_DIALOGS_EXPRESSION = `${SHOWN_DIALOGS_SOURCE}.map(({ id, ...dialog }) => dialog)`;
 
-/** 读取页面当前展示的页面内对话框（主帧与同源 frame） */
+/** 读取页面当前展示的页面内对话框（主帧与同域 frame） */
 export async function listPageDialogs(page: Page): Promise<PageDialog[]> {
   const value = await page.evaluate(PAGE_DIALOGS_EXPRESSION);
   return Array.isArray(value) ? (value as PageDialog[]) : [];

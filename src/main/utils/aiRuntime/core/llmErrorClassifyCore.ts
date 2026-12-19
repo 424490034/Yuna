@@ -329,7 +329,7 @@ export function extractErrorMessage(e: unknown): string {
   return typeof e === 'string' ? e : String(e);
 }
 
-/** 传输层退避上限（对话轮次内等待需有界，与步级重试策略封顶同源 10s） */
+/** 传输层退避上限（对话轮次内等待需有界，与步级重试策略封顶同域 10s） */
 export const TRANSPORT_BACKOFF_CAP_MS = TRANSPORT_RETRY_MAX_DELAY_MS;
 
 /**
@@ -430,7 +430,7 @@ export function decideTransportRetry(
     return { retryable: false, delayMs: 0, reason: 'auth' };
   }
 
-  // info 服务端建议重试时延：与步级重试策略同源，超过本地封顶时忽略回落本地退避
+  // info 服务端建议重试时延：与步级重试策略同域，超过本地封顶时忽略回落本地退避
   const retryAfterMs = getRetryAfterMsFromHeaders(getHeadersFromError(e));
 
   // info 服务端显式 x-should-retry 压过其余状态码与文案启发式

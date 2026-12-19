@@ -217,7 +217,7 @@ export interface ToolTierDeclarations {
 /**
  * 给工具条目就地附加档位声明并返回同一对象。
  * 工具库的条目类型不含 loadMode/approvalTier，直接写进字面量会触发多余属性检查，
- * 经本函数收口后装配侧统一以声明形态挂载（分层与设备审批档同源）。
+ * 经本函数收口后装配侧统一以声明形态挂载（分层与设备审批档同口径）。
  * @param entry 工具条目（aiTool 产物）
  * @param declarations 分层档位与设备审批档声明
  * @returns 携带声明的同一对象

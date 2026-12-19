@@ -2,7 +2,7 @@ import type { ComposerImageMeta, ComposerSegment } from '../utils/composerSegmen
 import { skillInvocationWire, slashCommandWire } from '../utils/composerSegments';
 import { isImagePath, type UserMessagePart } from '../utils/messageParts';
 import { isStructuredAssistantMessage, parseAgentAssistantPayload } from '../utils/agentStructuredMessage';
-// info 与主进程共享模块同源：缺省窗口 / 1M 上限 / 模型家族启发式 / 压缩阈值（计量条与压缩侧口径一致）
+// info 与主进程共享模块同口径：缺省窗口 / 1M 上限 / 模型家族启发式 / 压缩阈值（计量条与压缩侧口径一致）
 import {
   clampIdeMaxOutputTokens,
   computeCompactTokenLimit,
@@ -17,7 +17,7 @@ import { estimateTokensFromCjkStats } from '../../../../../../../shared/ai/token
 import { resolveContextLevelDetail, type ContextLevelDetail } from './contextLevel';
 import { formatTokenCountShort } from './tokenFormat';
 
-/** 模型家族上下文窗口启发式（透传共享模块；主进程压缩侧同源） */
+/** 模型家族上下文窗口启发式（透传共享模块；主进程压缩侧同口径） */
 export { heuristicContextWindowTokens };
 
 /** 模型条目窗口解析所需的最小形状（仅取窗口折算用到的字段，避免此处耦合完整条目类型） */
@@ -64,7 +64,7 @@ export function resolveContextWindowForMeter(args: {
   const raw = entry?.contextWindowTokens;
   const configuredBase =
     raw != null && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
-  // info 模型家族启发式（与主进程压缩窗口同源）：requestName 取尾段纯模型名后判定
+  // info 模型家族启发式（与主进程压缩窗口同口径）：requestName 取尾段纯模型名后判定
   const pureModelId = (entry?.requestName ?? '').split('/').pop() ?? '';
   // info 窗口优先级与主进程一致：[1m] 后缀(1M) > 条目手填 > 家族启发式 > 缺省
   const base = /\[1m\]/i.test(pureModelId)

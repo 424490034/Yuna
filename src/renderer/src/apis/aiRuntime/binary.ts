@@ -47,7 +47,7 @@ export const useBinaryPreferenceReset = () =>
     { manual: true },
   );
 
-/** 添加自定义工具（后端 BinaryManager 同源校验：preset 冲突 → 语法 → 重名） */
+/** 添加自定义工具（后端 BinaryManager 同域校验：preset 冲突 → 语法 → 重名） */
 export const useCustomToolAdd = () =>
   useRequest<{ data: { ok: boolean; message?: string } }, CustomToolDefinition>(
     {

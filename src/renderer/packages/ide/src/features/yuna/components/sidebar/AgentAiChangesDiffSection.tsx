@@ -41,7 +41,7 @@ export const AgentAiChangesDiffSection = memo(function AgentAiChangesDiffSection
 	/** 无 diff 内容时的占位文案（宿主注入，组件内不做硬编码文案） */
 	emptyLabel: string;
 }) {
-	// info diff 编辑器主题跟随应用外观（亮暗方案 + 用户自定义预设），与主编辑器同源
+	// info diff 编辑器主题跟随应用外观（亮暗方案 + 用户自定义预设），与主编辑器同口径
 	const { monacoChromeTheme } = useAppShellChromeTheme();
 	// info git diff 为空（untracked/无 diff 权限）时回退对话解析出的合成 diff
 	const effectiveDiff = diffText.trim() ? diffText : (change.diff ?? '');

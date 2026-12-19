@@ -169,7 +169,7 @@ export type StreamingSendRuntime = {
 	refreshThreads: () => Promise<unknown> | void;
 	restoreAgentSession: (threadId: string, snapshot: AgentSessionSnapshot | null | undefined) => void;
 	defaultModel: string;
-	/** 当前线程的会话级模型覆盖（空 = 回落全局默认；与外层发送解析链保持同源） */
+	/** 当前线程的会话级模型覆盖（空 = 回落全局默认；与外层发送解析链保持同口径） */
 	currentThreadModelId: string;
 	/** per-model 速度档（模型选择器写入；发送时拼接到条目 id 尾部，主进程解析为服务等级） */
 	speedByModelId?: Record<string, ModelSpeedId>;
@@ -729,7 +729,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				}
 				return;
 			}
-			// info text + 图片可用；文件/知识库等其余结构化引用显式拒绝（与主进程约束同源）
+			// info text + 图片可用；文件/知识库等其余结构化引用显式拒绝（与主进程约束同口径）
 			if (
 				partsPayload &&
 				partsPayload.some((p) => p.kind !== 'text' && p.kind !== 'image_ref')
@@ -1400,7 +1400,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 			if (payload.type === 'queue_dispatched') {
 				// info 队列自动派发轮：主进程绕过渲染层发送路径直接开轮，需重挂该线程 in-flight 路由，
-				// 否则后续流式事件被下方门控丢弃（与 async_result/steer 同款重挂逻辑）
+				// 否则后续流式事件被下方门控丢弃（与 async_result/steer 相同重挂逻辑）
 				// info 队首已开跑：摘掉「等后台任务」标记，避免壳头仍停在「后台任务运行中」
 				rt.markAwaitingAsyncWork(payload.threadId, false);
 				rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
@@ -1571,7 +1571,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 			if (payload.type === 'continuation_scheduled') {
 				// info 通用续跑轮：主进程 800ms 后派发新轮（无用户气泡）。先重挂该线程 in-flight 路由，
-				// info 否则该轮 delta/done 会被 inFlight 门控丢弃；窗口级等待/流式态仅当前线程改（与 async_job_update 同款门控）
+				// info 否则该轮 delta/done 会被 inFlight 门控丢弃；窗口级等待/流式态仅当前线程改（与 async_job_update 相同门控）
 				rt.ipcInFlightChatThreadIdRef.current.add(payload.threadId);
 				if (payload.threadId === rt.currentIdRef.current) {
 					rt.setStreamingThreadId(payload.threadId);
@@ -1655,7 +1655,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			if (payload.type === 'cfg_approval_request') {
-				// info cfg 设置写审批（三态卡）：仅当前线程展示；审批门在轮内挂起，故与工具审批同款旁路
+				// info cfg 设置写审批（三态卡）：仅当前线程展示；审批门在轮内挂起，故与工具审批相同旁路
 				if (payload.threadId === rt.currentIdRef.current) {
 					rt.setCfgApprovalRequest({
 						approvalId: payload.approvalId,
@@ -1669,7 +1669,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			if (payload.type === 'user_input_request') {
-				// info 子任务提问旁路 inFlight 门控：主轮 done 后子 agent 的提问跨轮可达，不被门控丢弃（与审批卡同款旁路）；
+				// info 子任务提问旁路 inFlight 门控：主轮 done 后子 agent 的提问跨轮可达，不被门控丢弃（与审批卡相同旁路）；
 				// info 主轮提问（agentId=ide-agent）与团队提问（teamRoleScope）维持门内原路径，行为不变
 				const isTeamScopedQuestion =
 					'teamRoleScope' in payload && !!payload.teamRoleScope;
@@ -1686,7 +1686,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 			if (payload.type === 'agent_mistake_limit') {
 				// info 错误上限门旁路 inFlight 门控：主轮 done/error 清路由后或线程切换/刷新后
-				// info 事件仍可能到达，门内处理会被丢弃且永不重试；仅当前线程展示（与审批卡同款旁路）
+				// info 事件仍可能到达，门内处理会被丢弃且永不重试；仅当前线程展示（与审批卡相同旁路）
 				if (payload.threadId === rt.currentIdRef.current) {
 					rt.setMistakeLimitRequest({
 						recoveryId: payload.recoveryId,
@@ -1697,7 +1697,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			if (payload.type === 'agent_first_chunk_gate') {
-				// info 首包预警门旁路 inFlight 门控（与错误上限门同款）：预警事件在流建立早期到达，
+				// info 首包预警门旁路 inFlight 门控（与错误上限门相同）：预警事件在流建立早期到达，
 				// 路由表已有线程但门内 nonce 核对可能拦不住跨窗口场景；仅当前线程弹窗（防串线程）
 				if (payload.threadId === rt.currentIdRef.current) {
 					rt.setFirstChunkGateRequest({
@@ -1805,7 +1805,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						rt.setFileChangesDismissed(false);
 						rt.setDismissedFiles(new Set());
 					}
-					// info 终态刷新持久化消息与线程列表（与 done 分支同款语义）：主进程在推送本事件的
+					// info 终态刷新持久化消息与线程列表（与 done 分支相同语义）：主进程在推送本事件的
 					// 同一同步块内紧邻执行 onFinish 落库（pushIdeChatEvent 为同步 send，渲染层处理事件
 					// 时跨进程已到下一任务），此处 IPC 回读时快照必已更新；不刷新会让 messages 缺失
 					// assistant 终答 → 上下文计量条停留在发送前估值

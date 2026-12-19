@@ -76,7 +76,7 @@ export type UseExplorerDragDropParams = {
 	onOpenFile?: (rel: string, rootKey: string, opts?: { pinned?: boolean; preserveFocus?: boolean }) => void;
 	/** 树滚动容器（拖拽边缘自动滚动宿主） */
 	scrollContainer?: () => HTMLElement | null;
-	/** 错误提示通道（投放失败时与 Ctrl+V 同源提示） */
+	/** 错误提示通道（投放失败时与 Ctrl+V 同口径提示） */
 	notifyError?: (msg: string) => void;
 	/** 翻译函数（投放失败文案本地化；缺省使用内置中文） */
 	t?: TFunction;

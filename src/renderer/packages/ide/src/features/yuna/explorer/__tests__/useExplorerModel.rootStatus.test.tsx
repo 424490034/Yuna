@@ -1,5 +1,5 @@
 /**
- * useExplorerModel 根状态单测 — 加载失败与根失联同源于模型根状态表。
+ * useExplorerModel 根状态单测 — 加载失败与根失联同口径于模型根状态表。
  */
 
 import { renderHook, waitFor } from '@testing-library/react';

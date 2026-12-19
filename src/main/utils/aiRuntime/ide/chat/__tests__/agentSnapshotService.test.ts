@@ -134,7 +134,7 @@ describe('agentSnapshotService 补丁应用过期放行', () => {
   it('显式传入工作区根（窗口/线程级）：按该根解析，不读全局「上次工作区」', async () => {
     // info 清空前序用例的调用计数：本次全程不得回落全局根
     readRootMock.mockClear();
-    // info 全局根与传入根不同源：写盘必须落在传入根下，证明按调用方根解析
+    // info 全局根与传入根不同口径：写盘必须落在传入根下，证明按调用方根解析
     readRootMock.mockReturnValue('/global-ws');
     stubDisk('l1\nl2');
     await registerSnapshotBeforeWrite('t-scope', 'd.ts', 'D:/proj');

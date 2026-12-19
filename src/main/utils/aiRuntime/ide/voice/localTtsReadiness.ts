@@ -64,11 +64,15 @@ export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<bool
   if (model === 'gptsovits') {
     return isGptSovitsTtsReady();
   }
-  // info dsh 档：悬浮球语音模型文件本体即就绪判定（与悬浮球共用，无独立下载面）
+  // info dsh 档：dsh 语音模型文件本体即就绪判定（无独立下载面）
   if (model === 'dsh-matcha') {
     const zh = path.join(os.homedir(), '.dsh', 'dsh-orb', 'voice', 'tts', 'matcha-icefall-zh-baker', 'model-steps-3.onnx');
     const en = path.join(os.homedir(), '.dsh', 'dsh-orb', 'voice', 'tts', 'matcha-icefall-en_US-ljspeech', 'model-steps-3.onnx');
     return fs.existsSync(zh) || fs.existsSync(en);
+  }
+  // info dsh 云端档：无模型文件，凭据服务就绪即视为可用（合成时凭据缺失再报错）
+  if (model === 'dsh-cloud') {
+    return true;
   }
   if (peekTtsPipeline(model)) {
     return true;

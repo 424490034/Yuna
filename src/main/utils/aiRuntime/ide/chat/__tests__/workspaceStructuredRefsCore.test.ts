@@ -18,7 +18,7 @@ import {
   normalizeStructuredRootKey,
 } from '../workspaceContextCore';
 
-/** 归一化展示路径（与 label 生成同款：反斜杠转正斜杠 + 去尾部分隔符） */
+/** 归一化展示路径（与 label 生成相同：反斜杠转正斜杠 + 去尾部分隔符） */
 const toFwd = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '');
 
 describe('expandStructuredUserRefsWithWorkspaceFiles', () => {

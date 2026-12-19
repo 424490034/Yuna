@@ -5,7 +5,7 @@
  * 能力开启时声明 model 字段，未知模型在派发前拒绝且不产生子代理任务。
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry: SubAgentRegistry =
   mockActualSubAgentCore.createSubAgentRegistry();

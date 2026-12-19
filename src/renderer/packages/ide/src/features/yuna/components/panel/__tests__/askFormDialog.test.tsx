@@ -163,7 +163,7 @@ describe('AskFormDialog', () => {
 				<label><input type="radio" name="slogan" value="乙"> 乙</label>
 			</form>
 		`;
-		// info 模拟跨进程快照：JSON 序列化后 block.field 与 fields 数组不再同源
+		// info 模拟跨进程快照：JSON 序列化后 block.field 与 fields 数组不再同口径
 		const request: AgentUserInputRequest = {
 			requestId: 'ui:t:1',
 			agentId: 'agent-1',

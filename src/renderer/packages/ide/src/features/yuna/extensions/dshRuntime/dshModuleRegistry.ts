@@ -45,7 +45,7 @@ type CordisSymbolKey =
   | 'mergeIntercept'
   | 'resolveIntercept';
 
-/** 取用 cordis 共享符号（按全局键保证跨模块副本同源） */
+/** 取用 cordis 共享符号（按全局键保证跨模块副本同口径） */
 function cordisSymbol(key: CordisSymbolKey): symbol {
   return Symbol.for(`cordis.${key}`);
 }

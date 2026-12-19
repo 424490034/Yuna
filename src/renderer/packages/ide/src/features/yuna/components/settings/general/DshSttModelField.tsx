@@ -2,7 +2,7 @@
  * dsh 语音识别模型状态字段：展示 SenseVoice 模型准备状态 + 触发下载
  *
  * 数据链：useRequest → nodeServer dshSpeechStatus/dshSpeechPrepare；
- * 悬浮球 ASR 与 IDE dsh 引擎共用该模型目录。
+ * dsh 辅助窗 ASR 与 IDE dsh 引擎共用该模型目录。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'antd';

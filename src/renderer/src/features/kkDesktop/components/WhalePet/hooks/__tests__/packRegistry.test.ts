@@ -2,7 +2,7 @@
  * packRegistry 单测：注册表刷新、pack 动画存在性检索、素材 URL 解析与内置回落。
  */
 
-// info animations 模块含 import.meta.glob（ts-jest CJS 环境不支持），stub 隔离（既有测试同款）
+// info animations 模块含 import.meta.glob（ts-jest CJS 环境不支持），stub 隔离（既有测试相同）
 jest.mock('../../consts/animations', () => ({
   getAnimationUrl: jest.fn(() => 'blob:mock-url'),
   shouldMirror: jest.fn(() => false),

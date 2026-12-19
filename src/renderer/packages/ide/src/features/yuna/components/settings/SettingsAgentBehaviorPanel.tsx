@@ -41,7 +41,7 @@ import { useSettingsProvenance } from '../../hooks/useSettingsProvenance';
 import { AGENT_BEHAVIOR_PROVENANCE_KEYS } from './agentBehaviorProvenanceKeys';
 import { dedupeToolPermissionRules } from '../../utils/toolPermissionRules';
 
-/** 单轮硬超时未设置时的展示缺省（4 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
+/** 单轮硬超时未设置时的展示缺省（4 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同口径语义） */
 const DEFAULT_ROUND_HARD_TIMEOUT_OPTION = 14_400_000;
 
 /** 行为分组来源键清单（模块级固定，避免 Hook 依赖每次渲染重建） */

@@ -12,7 +12,7 @@ import type {
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { YunaPanelProps } from './types';
 
-// info 面板翻译函数类型（与 yuna 面板 props 同源）
+// info 面板翻译函数类型（与 yuna 面板 props 同口径）
 export type Translate = YunaPanelProps['t'];
 
 // info 从设置快照派生面板模型选择项（沿用 yuna 模型目录的启用与展示规则）

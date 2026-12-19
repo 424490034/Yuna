@@ -111,7 +111,7 @@ const ideIconPath = path.join(
 /**
  * 生成 IDE 页面访问地址
  * 统一走 HTTP：dev 由 Vite 提供，打包态由 nodeServer 静态托管打包产物
- * （页面 origin 必须是 http，插件客户端的相对请求与同源语义才成立）
+ * （页面 origin 必须是 http，插件客户端的相对请求与同域语义才成立）
  */
 const createIdeUrl = (params?: IdeOpenWindowParams): string => {
   const baseUrl = resolveIdePackagePageUrl('ide');

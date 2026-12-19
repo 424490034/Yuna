@@ -75,7 +75,7 @@ export function isPriceMarkupMode(raw: unknown): raw is PriceMarkupMode {
 
 /**
  * 归一化 provider key：去掉平台目录的 `ocp-` 前缀，
- * 使设置页选择的提供商与用量事件里的运行时 providerKey 同源。
+ * 使设置页选择的提供商与用量事件里的运行时 providerKey 同口径。
  */
 export function normalizeProviderKey(raw: string): string {
   return String(raw ?? '').trim().replace(/^ocp-/, '');

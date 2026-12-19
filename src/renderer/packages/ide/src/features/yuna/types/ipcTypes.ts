@@ -250,7 +250,7 @@ type ChatStreamPayloadCore =
 			errorCode?: string;
 			/** 是否可重试 */
 			retryable?: boolean;
-			/** 上游原始错误详情（与日志同源，界面展开显示） */
+			/** 上游原始错误详情（与日志同口径，界面展开显示） */
 			detail?: string;
 			/** 规范错误类别（主进程透传时优先采用） */
 			kind?: ChatErrorKind;
@@ -274,7 +274,7 @@ type ChatStreamPayloadCore =
 			type: 'context_usage';
 			/** 产出该用量的会话模型条目 id（渲染层据此判定是否仍可采信） */
 			modelId: string;
-			/** 压缩后历史 token（权威「已用」口径：usage 锚定估算，与压缩判定同源） */
+			/** 压缩后历史 token（权威「已用」口径：usage 锚定估算，与压缩判定同口径） */
 			usedTokens: number;
 			/** 压缩前历史 token（供 UI 标注本轮发生了压缩及压缩释放量） */
 			preCompactTokens: number;

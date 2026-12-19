@@ -101,7 +101,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 	);
 	const { effectiveScheme, setTransitionOrigin } = useAppColorScheme({ colorMode });
 	// info 目标外观：按当前方案重算内置/预设配色（自定义按迁移门槛），渲染期即得到确定值，
-	// info 保证属性与内联变量同源，避免「旧设置 + 新方案」的中间态或冷启动首帧错配
+	// info 保证属性与内联变量同口径，避免「旧设置 + 新方案」的中间态或冷启动首帧错配
 	const schemeAlignedAppearance = useMemo(
 		() => resolveAppearanceForScheme(appearanceSettings, effectiveScheme),
 		[appearanceSettings, effectiveScheme]

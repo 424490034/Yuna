@@ -265,7 +265,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 /** 组装搜索选项（payload → RgSearchParams 兼容形状） */
 function buildOptions(payload: Record<string, unknown>): ContentSearchOptions {
 	const raw = payload as unknown as ContentSearchOptions;
-	// info 缺省字段回落主进程用户搜索设置（渲染层面板入参优先，主进程兜底同源）
+	// info 缺省字段回落主进程用户搜索设置（渲染层面板入参优先，主进程兜底同口径）
 	const settings = readSearchSettingsFromPreferences();
 	const pickBoolean = (value: unknown, fallback: boolean): boolean =>
 		typeof value === 'boolean' ? value : fallback;

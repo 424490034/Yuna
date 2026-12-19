@@ -190,7 +190,7 @@ export function resolveConnectionTimeoutMs(): number {
 /**
  * 解析请求级首包超时（覆盖「发起请求 → 响应头返回」阶段）：
  * env YUNA_API_TIMEOUT_MS（部署级显式覆盖，最高）> env YUNA_AGENT_STREAM_FIRST_CHUNK_MS
- * （正值同源收窄；0 只关闭流首包看门狗，不关闭本预算）> 首事件预算基线
+ * （正值同口径收窄；0 只关闭流首包看门狗，不关闭本预算）> 首事件预算基线
  * （300s 下限与空闲预算取大）。
  * info 未显式配置时再套连接层上限（60s，YUNA_LLM_CONNECT_TIMEOUT_MS 可覆盖/关闭）：
  * info 首包等待属于「零字节挂死」同链路阶段，连接层上限把响应头黑洞的最长占用压到 60s；

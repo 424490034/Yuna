@@ -85,7 +85,7 @@ export function useConfigEditSubmit(
       setConfigError(t('settings.codeCli.dialog.invalidJson'));
       return;
     }
-    // info 启动参数去空白后过白名单，不安全直接拦截（主进程启动器同源校验兜底）
+    // info 启动参数去空白后过白名单，不安全直接拦截（主进程启动器同域校验兜底）
     const trimmedParameters = parameters.trim();
     if (trimmedParameters && !isSafeLaunchParameters(trimmedParameters)) {
       setConfigError(t('settings.codeCli.dialog.launch.parametersUnsafe'));

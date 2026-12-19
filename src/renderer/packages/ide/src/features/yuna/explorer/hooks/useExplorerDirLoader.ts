@@ -45,7 +45,7 @@ export type UseExplorerDirLoaderParams = {
 export type UseExplorerDirLoaderResult = {
 	/** 根目录加载失败集合 */
 	rootErrorKeys: ReadonlySet<string>;
-	/** 根失联集合（exists=false / folderMissing；与加载失败同源于根状态表） */
+	/** 根失联集合（exists=false / folderMissing；与加载失败同口径于根状态表） */
 	missingRootKeys: ReadonlySet<string>;
 	/** 拉取目录并合入模型（失败不缓存空态，保持可重试；并发同目录请求合并） */
 	fetchDir: (rootKey: string, rel: string) => Promise<TreeRestoreLoadStatus>;

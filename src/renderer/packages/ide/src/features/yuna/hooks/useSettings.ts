@@ -417,7 +417,7 @@ export function useSettings(
 	// info 辅助角色模型（标题/记忆/摘要；空 = 继承会话模型）
 	const [roleModelSettings, setRoleModelSettings] = useState<RoleModelSettings>({});
 	const [botIntegrations, setBotIntegrations] = useState<BotIntegrationConfig[]>([]);
-	// info 能力设置（浏览器引擎）：与常驻设置域同源持久化（capabilities 子键）
+	// info 能力设置（浏览器引擎）：与常驻设置域同口径持久化（capabilities 子键）
 	const [capabilitySettings, setCapabilitySettingsState] = useState<CapabilitySettings>(
 		DEFAULT_CAPABILITY_SETTINGS,
 	);

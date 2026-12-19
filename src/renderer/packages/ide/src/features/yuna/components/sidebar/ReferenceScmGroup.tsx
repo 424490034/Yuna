@@ -86,7 +86,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		};
 	}, []);
 
-	// 四分区列表（与主项目 parseGitStatusZ 规则同源推导）
+	// 四分区列表（与主项目 parseGitStatusZ 规则同口径推导）
 	const sections = useMemo(() => buildSections(paths, pathStatus), [paths, pathStatus]);
 	// 冲突路径集合（暂存拦截用）
 	const conflictSet = useMemo(() => new Set(sections.conflictRels.map(normalizeScmRel)), [sections.conflictRels]);

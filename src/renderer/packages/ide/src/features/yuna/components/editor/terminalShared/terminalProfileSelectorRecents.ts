@@ -107,7 +107,7 @@ export type BuildTerminalProfileSelectorModelParams = {
 	isBuiltinId?(profileId: string): boolean;
 };
 
-/** 默认内置 id 判定：与渲染层 BUILTIN_PROFILE_PREFIX 同源的 builtin: 前缀 */
+/** 默认内置 id 判定：与渲染层 BUILTIN_PROFILE_PREFIX 同口径的 builtin: 前缀 */
 function defaultIsBuiltinId(profileId: string): boolean {
 	return profileId.startsWith('builtin:');
 }

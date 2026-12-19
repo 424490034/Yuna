@@ -348,7 +348,7 @@ function formatStructuredLineRangeSuffix(range: StructuredRefLineRange): string 
 }
 
 /**
- * 生成单条结构化引用的内容块（复用 @ 引用同款规则：图片内联、文本截断、二进制报元信息）
+ * 生成单条结构化引用的内容块（复用 @ 引用相同规则：图片内联、文本截断、二进制报元信息）
  * @param lineRange 行范围快照（编辑器选区添加）：仅对文本文件生效，命中有效行数时注入选中行并标注行号后缀
  * @returns 引用块；路径不存在/读取失败返回 null（安全跳过）
  */

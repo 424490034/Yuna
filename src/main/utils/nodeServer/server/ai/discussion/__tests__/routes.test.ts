@@ -113,7 +113,7 @@ describe('discussionSessionHandler（接通会话核心）', () => {
     const started: DiscussionSessionResponse = await discussionSessionHandler(
       makeSessionProps({ action: 'start' }),
     );
-    // info 白盒注入一条 pending 变更（经 resetForTest 同款内部 Map 引用）
+    // info 白盒注入一条 pending 变更（经 resetForTest 相同内部 Map 引用）
     const internals = discussionSessionCore as unknown as {
       sessions: Map<string, { pending: { id: string; oldQuestion: string; newQuestion: string; status: string } }>;
     };

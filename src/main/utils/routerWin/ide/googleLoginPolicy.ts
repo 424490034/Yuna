@@ -96,7 +96,7 @@ const shouldInterceptGoogleLoginNavigation = (
   try {
     const current = new URL(currentUrl);
     const target = new URL(targetUrl);
-    // 同源跳转放行（登录流程域内跳转）
+    // 同域跳转放行（登录流程域内跳转）
     if (current.origin === target.origin) {
       return false;
     }

@@ -86,7 +86,7 @@ export async function createThreadBridge(
   const runAction = deps?.runAction ?? defaultRunAction;
   const subscribe = deps?.subscribe ?? subscribeIdeChatThreadEvents;
   // info 新建主对话线程：createScoped 必带 scopeRoot（归属当前窗口工作区身份；不切换窗口焦点线程）。
-  // info 窗口根解析与 chatRpc 同源（readIdeIdentityForWindow 含 untitled/file 形态身份键，优先于裸根）；
+  // info 窗口根解析与 chatRpc 同口径（readIdeIdentityForWindow 含 untitled/file 形态身份键，优先于裸根）；
   // info 窗口未挂工作区（blank 窗口，解析为空）回退全局快照根——语音讨论不应因空工作区窗口不可用
   let scopeRoot = '';
   try {

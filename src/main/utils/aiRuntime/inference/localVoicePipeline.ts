@@ -40,9 +40,9 @@ export type VoiceProgressHandler = (payload: {
   loaded?: number
   total?: number
   file?: string
-  /** 实时速度（字节/秒），与下载中心同源 */
+  /** 实时速度（字节/秒），与下载中心同口径 */
   bytesPerSecond?: number
-  /** 预计剩余秒数，与下载中心同源 */
+  /** 预计剩余秒数，与下载中心同口径 */
   etaSeconds?: number
 }) => void
 
@@ -235,6 +235,10 @@ export async function loadTtsPipeline(params: {
   if (pending) return (await pending) as TtsPipelineCallable
 
   const spec = LOCAL_TTS_MODELS[params.id]
+  // info Kokoro/Piper 走独立运行时；dsh 系后端不经 transformers pipeline（本地 sherpa/云端 HTTP）
+  if (spec.backend === 'dsh' || spec.backend === 'dsh-cloud') {
+    throw new Error(`TTS backend ${spec.backend} has no transformers pipeline`)
+  }
   // info Kokoro/Piper 走独立运行时，其余后端复用 transformers 原生 pipeline
   const task =
     spec.backend === 'kokoro'

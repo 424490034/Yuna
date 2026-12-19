@@ -38,7 +38,7 @@ function assertSafeRel(rel: string): string {
 
 /**
  * ref 安全校验：允许 HEAD、HEAD^/~ 修饰、40 位 hash、分支/tag 名；
- * 拒绝空白/引号/选项注入（`-` 开头、`..` 区间等由分支名校验同款规则覆盖）
+ * 拒绝空白/引号/选项注入（`-` 开头、`..` 区间等由分支名校验相同规则覆盖）
  */
 export function assertSafeRef(ref: string): string {
 	const n = ref.trim();

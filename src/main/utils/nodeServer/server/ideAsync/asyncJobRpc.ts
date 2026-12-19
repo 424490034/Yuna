@@ -182,7 +182,7 @@ export async function handleAsyncJobRpc(
     const now = Date.now();
     // info 编辑日志按线程只读一次：本线程全部任务共享，避免逐任务重复读盘
     const records = ownerScope ? await readJournalCached(ownerScope) : [];
-    // info 客户端状态与投递事件同源：快照同时带出已投递/待投递标记与文件变更摘要
+    // info 客户端状态与投递事件同口径：快照同时带出已投递/待投递标记与文件变更摘要
     const mainSources = manager
       ? manager
           .list()

@@ -649,7 +649,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     return classified;
   }
   const statusCode = extractStatusCode(error);
-  // info 复核与分类同源：账单专属文案也按额度墙处理，RPC details 信封一并参与
+  // info 复核与分类同口径：账单专属文案也按额度墙处理，RPC details 信封一并参与
   const usageLimitKind = classifyUsageLimitKind(
     statusCode,
     buildClassifyText(error, extractErrorBodyText(error)),
@@ -691,7 +691,7 @@ export function describeStreamError(
   code: string;
   retryable?: boolean;
   statusCode?: number;
-  /** 上游原始错误详情（供事件透传与界面展开，与日志同源） */
+  /** 上游原始错误详情（供事件透传与界面展开，与日志同口径） */
   detail?: string;
   /** 结构化处置标志（供回退链判定与界面分类消费） */
   flags?: StreamErrorFlags;

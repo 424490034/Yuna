@@ -439,7 +439,7 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
   /** 打开 Super-agent（OSA）窗口（与 IDE 平级，全局单例复用） */
   ipcMainHandle(IpcMainKey.OsaWindowOpen, async (event) => {
     const hostYunaWinId = getYunaWindowIdByWebContentsId(event.sender.id);
-    // info 注入首帧主题快照：与 IDE 同源避免冷启动闪色
+    // info 注入首帧主题快照：与 IDE 同口径避免冷启动闪色
     const extraParams = { initialWindowTheme: buildInitialWindowThemeParam() };
     openYunaOsaWindow({
       hostYunaWinId: hostYunaWinId ?? undefined,

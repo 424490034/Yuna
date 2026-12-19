@@ -79,7 +79,7 @@ export function SettingsCompactionThresholdsCard({ value, onChange }: Props) {
 		[value.compactionModelThresholds],
 	);
 
-	/** 行派生的合法条目（抽屉空态提示与保存载荷同源） */
+	/** 行派生的合法条目（抽屉空态提示与保存载荷同口径） */
 	const validEntries = useMemo(
 		() => rows.map(toEntry).filter((entry): entry is AgentCompactionModelThresholdEntry => entry !== null),
 		[rows],

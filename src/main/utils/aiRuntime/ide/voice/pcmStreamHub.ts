@@ -6,7 +6,7 @@
  * - 无订阅者时合成端回退既有 WAV 播放，不产生孤儿流；
  * - 开始新流先发送 stop，避免上一段残留队列叠加。
  * - 订阅方为渲染窗口（webContents），走 IPC 推送而非 HTTP 长连接，
- *   避免每个窗口常驻 SSE 占用 Chromium 同源 6 连接上限导致其他接口饿死。
+ *   避免每个窗口常驻 SSE 占用 Chromium 同口径 6 连接上限导致其他接口饿死。
  */
 
 import type { PcmStreamFrame } from '../../../../../shared/ide/pcmStream';

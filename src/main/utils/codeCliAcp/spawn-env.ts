@@ -18,10 +18,10 @@ export interface AcpSpawnEnvOptions {
 }
 
 // info 合成 ACP spawn env（托管安装默认分支）：
-// info - 隔离 MISE_*（binaryEnv 同源，与用户系统级 mise 环境隔离）
+// info - 隔离 MISE_*（binaryEnv 同口径，与用户系统级 mise 环境隔离）
 // info - 凭证 env 叠加（provider 解析产物）
 // info - PATH 固定大写键：mise shims + mise bin 前置（裸名解析优先命中平台安装二进制），
-// info   ambient PATH 兜底；系统安装分支同款前置（否则 GUI 快照 PATH 缺平台目录时裸名
+// info   ambient PATH 兜底；系统安装分支相同前置（否则 GUI 快照 PATH 缺平台目录时裸名
 // info   会被 ambient 里的同名 cmd wrapper 劫持，实测 npm 全局 wrapper 的 acp 握手静默卡死）
 // info ambient 非路径 env 不混入（ambient 基底由 spawner 组装，此处只负责注入层）
 export function buildAcpSpawnEnv(

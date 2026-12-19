@@ -33,7 +33,7 @@ async function getMonaco(): Promise<typeof import('monaco-editor')> {
 }
 
 /**
- * 解析当前窗口外观对应的编辑器主题名（与主编辑器同源，避免全局 setTheme 相互覆盖）：
+ * 解析当前窗口外观对应的编辑器主题名（与主编辑器同口径，避免全局 setTheme 相互覆盖）：
  * 优先窗口查询串快照，回退 localStorage 快照；无快照时回退出厂主题。
  */
 function resolveCurrentEditorThemeName(): string {

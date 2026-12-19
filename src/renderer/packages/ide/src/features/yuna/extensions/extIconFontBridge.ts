@@ -84,7 +84,7 @@ export function collectIconFonts(manifest: Record<string, unknown>): Array<{ fon
 
 /** 预注册参数 */
 export interface ExtIconFontPreloadOptions {
-	/** 扩展 id（`publisher.name`，与官方 getFontId 的 identifier.value 同源） */
+	/** 扩展 id（`publisher.name`，与官方 getFontId 的 identifier.value 同口径） */
 	extensionId: string;
 	/** 扩展清单（读取 contributes.icons） */
 	manifest: Record<string, unknown>;

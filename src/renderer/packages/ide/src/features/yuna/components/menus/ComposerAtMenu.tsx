@@ -8,7 +8,7 @@ import { estimateAtMenuContentHeightPx } from '../../utils/pretextLayout';
 import { useI18n } from '../../i18n';
 import { AtIcon } from './composerAtMenuIcons';
 
-/** 辅助角色行显示名 i18n 键映射（与设置页角色行同源，未收录角色回退原始 key） */
+/** 辅助角色行显示名 i18n 键映射（与设置页角色行同口径，未收录角色回退原始 key） */
 const ROLE_LABEL_KEYS: Record<string, string> = {
 	title: 'settings.roleModels.title.label',
 	memory: 'settings.roleModels.memory.label',

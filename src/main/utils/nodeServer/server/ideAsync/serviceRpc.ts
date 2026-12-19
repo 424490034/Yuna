@@ -86,7 +86,7 @@ async function getRegistry(
 }
 
 /**
- * 解析常驻服务所在的工作区根：优先用线程归属的工作区根（与对话侧同源），
+ * 解析常驻服务所在的工作区根：优先用线程归属的工作区根（与对话侧同口径），
  * 无线程参数时回落窗口根；未打开工作区时为 null。
  */
 function resolveServiceWorkspaceRoot(

@@ -233,7 +233,7 @@ function hashString(input: string): string {
 	return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-/** 出厂 void 主题数据（monacoSetup 以此注册，确保派生主题与出厂主题同源） */
+/** 出厂 void 主题数据（monacoSetup 以此注册，确保派生主题与出厂主题同口径） */
 export function buildVoidThemeData(scheme: 'light' | 'dark'): MonacoThemeData {
 	return {
 		base: scheme === 'light' ? 'vs' : 'vs-dark',

@@ -81,7 +81,7 @@ async function resolvePluginClientFile(
 export default async function (props: Props): Promise<void> {
   const req = props.requestBody;
   const res = props.responseBody;
-  // info 加固：仅接受本机回环 Host，阻断恶意网页经 DNS rebinding 同源后读取插件源码
+  // info 加固：仅接受本机回环 Host，阻断恶意网页经 DNS rebinding 同域后读取插件源码
   if (!isLoopbackHost(req.headers.host)) {
     res.status(403).json({ ok: false, error: 'forbidden-host' });
     return;

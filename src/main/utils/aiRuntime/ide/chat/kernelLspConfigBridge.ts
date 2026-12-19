@@ -28,7 +28,7 @@ export function toKernelConfigPayload(
     out[name] = {
       command: config.command,
       ...(config.args && config.args.length > 0 ? { args: config.args } : {}),
-      // info 内核 normalizeStringArray 空数组判 invalid 剔除整条配置：缺省补 ['.']（rootMarkers 同款通配语义）
+      // info 内核 normalizeStringArray 空数组判 invalid 剔除整条配置：缺省补 ['.']（rootMarkers 相同通配语义）
       ...(config.fileTypes && config.fileTypes.length > 0
         ? { fileTypes: config.fileTypes }
         : { fileTypes: ['.'] }),

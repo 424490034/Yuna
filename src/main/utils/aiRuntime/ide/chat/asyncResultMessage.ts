@@ -78,7 +78,7 @@ export interface BuiltAsyncResultMessage {
   }>;
   /** 是否多条合并（渲染层区分单条/批量文案） */
   multiple: boolean;
-  /** 批次透传的模型 id（取首条，同批次同源） */
+  /** 批次透传的模型 id（取首条，同批次同口径） */
   modelId?: string;
   /** 投递消息身份（系统事件通知） */
   origin: typeof ASYNC_RESULT_ORIGIN;
@@ -168,7 +168,7 @@ export function buildAsyncResultBatchMessage(
     multiple,
     ...(modelId ? { modelId } : {}),
     origin: ASYNC_RESULT_ORIGIN,
-    // info 批次代次取首条：同批条目同源（入队时刻同一代次），代次由抽干时的一致性保证
+    // info 批次代次取首条：同批条目同口径（入队时刻同一代次），代次由抽干时的一致性保证
     epoch: entries[0].epoch,
     // info 任一条目豁免代次守卫即整批豁免（常驻服务完成通知与后台任务结果不同批）
     epochExempt: entries.some((entry) => entry.epochExempt === true),

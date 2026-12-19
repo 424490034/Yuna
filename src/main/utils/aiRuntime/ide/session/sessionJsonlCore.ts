@@ -351,7 +351,7 @@ export function getCachedSessionHeader(file: string): ParsedSessionHeader | unde
   return sessionEntriesCache.get(sessionCacheKey(file))?.header;
 }
 
-// info 读取文件当前 stat 并生成缓存（体积/mtime 同源）
+// info 读取文件当前 stat 并生成缓存（体积/mtime 同口径）
 async function statCacheBaseline(file: string): Promise<{ sizeBytes: number; updatedAt: number }> {
   const stat = await fs.stat(file);
   return { sizeBytes: stat.size, updatedAt: stat.mtimeMs };

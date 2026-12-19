@@ -709,6 +709,6 @@ export async function* parseResponsesSseStream(
     reader.releaseLock();
   }
 
-  // info 收尾（未闭合块兜底 + finish）走共享实现，WebSocket 通道同源
+  // info 收尾（未闭合块兜底 + finish）走共享实现，WebSocket 通道同口径
   yield* finalizeResponsesStream(state);
 }

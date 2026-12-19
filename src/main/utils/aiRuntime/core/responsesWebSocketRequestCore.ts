@@ -1,7 +1,7 @@
 /**
  * responsesWebSocketRequestCore — Responses WebSocket 请求准备
  *
- * 与 fetch 链路同源的请求前置处理：
+ * 与 fetch 链路同域的请求前置处理：
  * - 鉴权选择：复用鉴权池/轮次钉/粘性（选中兄弟账户时改写鉴权头）；
  * - provider 文件引用：占位 URL 改写为原生 file_id（与 fetch 改写同一实现）；
  * - 鉴权指纹：provider + 账号 Key + 鉴权头变体的不可逆 hash（作为连接池键一员）。

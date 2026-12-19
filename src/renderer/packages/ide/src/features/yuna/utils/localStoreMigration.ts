@@ -2,7 +2,7 @@
  * localStoreMigration — 历史 localStorage 偏好一次性迁移读取与清理。
  */
 
-/** 历史 localStorage 迁移键前缀（仅迁移 IDE 自身命名空间，避免误伤同源应用数据） */
+/** 历史 localStorage 迁移键前缀（仅迁移 IDE 自身命名空间，避免误伤同口径应用数据） */
 const LEGACY_KEY_PREFIXES = ['yuna', 'void-shell:', 'async.', 'YUNA_', 'ASYNC_', 'yuanx:'];
 
 /** 历史 localStorage 迁移精确键（IDE 本地存储枚举项 + 浏览器 mock 配置） */

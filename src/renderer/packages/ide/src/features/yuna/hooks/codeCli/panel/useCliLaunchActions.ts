@@ -124,7 +124,7 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
   // info 启动工具（组装启动参数并调用后端；gateway 走网关转发，own-login 不注入凭据）
   const handleLaunch = useCallback(async () => {
     if (!directory || !activeMeta) return;
-    // info 启动副指令读当前 providerConfig（配置编辑弹窗维护）：去空白后过白名单，不安全直接拦截（主进程启动器同源校验兜底）
+    // info 启动副指令读当前 providerConfig（配置编辑弹窗维护）：去空白后过白名单，不安全直接拦截（主进程启动器同域校验兜底）
     const trimmedParameters = (currentProviderConfig?.parameters ?? '').trim();
     if (trimmedParameters && !isSafeLaunchParameters(trimmedParameters)) {
       messageRef.current.error(t('settings.codeCli.dialog.launch.parametersUnsafe'));

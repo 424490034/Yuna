@@ -5,7 +5,7 @@
  * - 基线是 prepareStep 对发送前消息数组的整段估算（`estimateHistoryTokens`）；
  * - 轮内压缩 / 裁剪改变派生视图后，只对**被替换区段**重估差值并校正基线，
  *   不做全量历史重估（性能红线：失效粒度到区段）；
- * - 估算统一走 `estimateHistoryTokens` 门面（与基线同源；文本段复用
+ * - 估算统一走 `estimateHistoryTokens` 门面（与基线同口径；文本段复用
  *   tokenizerEstimateCache 指纹缓存，占位文本跨 step 命中缓存）。
  */
 import type { ModelMessage } from 'ai';
@@ -29,19 +29,19 @@ export interface SegmentReplaceReestimateInput {
   removed: readonly StepEstimateItem[];
   /** 替换后区段（投影项，估算后加回） */
   replacements: readonly StepEstimateItem[];
-  /** 计量上下文（与基线估算同源；缺省走字符级启发式） */
+  /** 计量上下文（与基线估算同口径；缺省走字符级启发式） */
   context?: TokenEstimateContext;
 }
 
 /** 裁剪视图重估入参 */
 export interface TrimmedViewReestimateInput {
-  /** 裁剪前消息数组（与基线估算同源输入） */
+  /** 裁剪前消息数组（与基线估算同口径输入） */
   before: readonly ModelMessage[];
   /** 裁剪后消息数组（copy-on-write：未变消息共享引用） */
   after: readonly ModelMessage[];
   /** 裁剪前的估算基线（token） */
   baselineTokens: number;
-  /** 计量上下文（与基线估算同源） */
+  /** 计量上下文（与基线估算同口径） */
   context?: TokenEstimateContext;
 }
 

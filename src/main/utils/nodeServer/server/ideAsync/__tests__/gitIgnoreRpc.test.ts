@@ -18,7 +18,7 @@ const writeFileMock = (jest.requireMock('node:fs/promises') as { default: { writ
 /** action 执行上下文（主根仓库） */
 const ctx: GitActionContext = { cwd: 'D:/repo', topLevel: 'D:/repo', rootKey: 'main' };
 
-/** 目标 .gitignore 绝对路径（与实现同源解析） */
+/** 目标 .gitignore 绝对路径（与实现同口径解析） */
 const ignorePath = path.resolve('D:/repo', '.gitignore');
 
 /** 取处理器（缺失直接报错） */

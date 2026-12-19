@@ -5,7 +5,7 @@
  * 提交补登 seen；无会话时直通常规执行。
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源（factory 引用约定 mock 前缀）
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径（factory 引用约定 mock 前缀）
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry = mockActualSubAgentCore.createSubAgentRegistry();
 
@@ -142,7 +142,7 @@ describe('推测读端到端接线', () => {
     ).toBe(true);
     const abs = path.resolve(root, 'hello.ts');
     const stat = await fs.stat(abs);
-    // info 已读登记按工具会话作用域隔离：主轮作用域内校验（与工具执行期同源）
+    // info 已读登记按工具会话作用域隔离：主轮作用域内校验（与工具执行期同域）
     const mainScopeKey = resolveToolConversationScopeKey({ threadId: 'thread-int' });
     expect(
       await runInToolConversationScope(mainScopeKey, async () => hasSeenCurrentVersion(abs, stat)),

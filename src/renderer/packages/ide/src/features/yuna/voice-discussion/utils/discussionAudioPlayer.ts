@@ -131,7 +131,7 @@ export class DiscussionAudioPlayer {
 
   /** 句子转投 audio 降级队列（逐帧一条，顺序播放即还原多帧整句） */
   private enqueueAudio(buf: SentenceBuffer, generation: number): void {
-    // info 入队前世代复核（与解码完成复核同源的竞态窗口）
+    // info 入队前世代复核（与解码完成复核同口径的竞态窗口）
     if (buf.epoch < this.epoch) {
       return;
     }

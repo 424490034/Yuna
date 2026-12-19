@@ -5,7 +5,7 @@
  */
 import { axiosInstance } from './setupAxios';
 
-/** IDE 设置 RPC 端点（与 yunaShell 的 settings:get 通道同源） */
+/** IDE 设置 RPC 端点（与 yunaShell 的 settings:get 通道同口径） */
 const IDE_SETTINGS_RPC_URL = '/ide/settings/rpc';
 
 /**

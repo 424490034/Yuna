@@ -137,7 +137,7 @@ describe('installPluginFromDirectory 安装域', () => {
     const globalRoot = await createTempDir('yuna-plugin-global-');
     const winRoot = await createTempDir('yuna-plugin-win-');
     const sourceDir = await createSourcePlugin('win-plug');
-    // info 全局根与窗口根不同源：安装必须落窗口根，证明按调用窗口解析
+    // info 全局根与窗口根不同口径：安装必须落窗口根，证明按调用窗口解析
     mockReadIdeWorkspaceRoot.mockReturnValue(globalRoot);
     mockReadIdeRootForWindow.mockImplementation((winId: string) =>
       winId === 'win-x' ? winRoot : null,

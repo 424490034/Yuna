@@ -1,7 +1,7 @@
 /**
  * 媒体预览文件端点（GET /ide/media/file）。
  * 仅接受本窗口签发的一次性 token；按 MIME + Range 流式返回，不暴露文件绝对路径。
- * 仅允许本机回环 Host（阻断 DNS rebinding 让恶意网页同源读取本地文件）。
+ * 仅允许本机回环 Host（阻断 DNS rebinding 让恶意网页同域读取本地文件）。
  */
 
 import { createReadStream } from 'node:fs';

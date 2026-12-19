@@ -654,7 +654,7 @@
 	padding: 0 0 10px;
 }
 
-/* info 多根工作区：参考项目 section（样式与主 section 同源，全部走主题变量） */
+/* info 多根工作区：参考项目 section（样式与主 section 同口径，全部走主题变量） */
 .ref-reference-section {
 	margin-top: 10px;
 	border-top: 1px solid var(--void-border-soft);

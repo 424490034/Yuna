@@ -58,7 +58,7 @@ export function resolvePlanHandoffSummary(
     }
   }
   return {
-    // info 标题缺省回落「执行计划」（与计划落盘命名同源）
+    // info 标题缺省回落「执行计划」（与计划落盘命名同口径）
     title: input.title?.trim() || '执行计划',
     ...(input.absPath?.trim() ? { absPath: input.absPath.trim() } : {}),
     ...(relPath ? { relPath } : {}),

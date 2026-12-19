@@ -73,7 +73,7 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeBrowserRpc]: ideBrowserRpc,
   [NodeIPCServerUrl.IdeBrowserRelayRpc]: ideBrowserRelayRpc,
   [NodeIPCServerUrl.IdeSettingsRpc]: ideSettingsRpc,
-  // info SA 从 IDE 导入模型的数据源聚合（上游同源账户 id + 明文 key + 模型清单）
+  // info SA 从 IDE 导入模型的数据源聚合（上游同口径账户 id + 明文 key + 模型清单）
   [NodeIPCServerUrl.IdeOsaImportSourcesRpc]: osaImportSourcesRpc,
   // info SA 删除从 IDE 导入的模型服务（宿主侧治本：清标记/投影排除 + 重写 config + 重启 osa-server）
   [NodeIPCServerUrl.IdeOsaImportRemoveRpc]: osaImportRemoveRpc,

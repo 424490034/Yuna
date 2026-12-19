@@ -1,7 +1,7 @@
 /**
  * tabMarkers — tab 角标（error/warning 数字）聚合纯函数。
  *
- * 数据源与问题面板同源（Monaco markers，即官方 marker service 同源数据），
+ * 数据源与问题面板同口径（Monaco markers，即官方 marker service 同口径数据），
  * 按 tab 的模型 uri 串聚合严重度计数；badge 视觉由渲染层按 error/warning 分色。
  */
 

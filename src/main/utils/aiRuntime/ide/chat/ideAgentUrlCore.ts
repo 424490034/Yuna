@@ -853,7 +853,7 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 	}
 
 	/**
-	 * 任务 id 补全候选（内存任务 + 磁盘产物合并，与 resolve 同源）。
+	 * 任务 id 补全候选（内存任务 + 磁盘产物合并，与 resolve 同口径）。
 	 * @param _query 未用查询
 	 * @param context 调用上下文
 	 * @returns 候选列表

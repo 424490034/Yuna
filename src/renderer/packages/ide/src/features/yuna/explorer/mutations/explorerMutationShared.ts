@@ -9,7 +9,7 @@ import type { ExplorerReadonlyGlobs } from '../explorerReadonly';
 export type ExplorerWriteOptions = {
 	/** 参考根键（主项目不写） */
 	rootKey?: string;
-	/** 只读 glob 配置（与渲染端判定同源） */
+	/** 只读 glob 配置（与渲染端判定同口径） */
 	readonlyGlobs?: { include: string[]; exclude: string[] };
 };
 

@@ -24,7 +24,7 @@
 	color: var(--void-fg-1);
 }
 
-/* info profile 目录首轮加载：设置页同款 spinner 卡片居中展示 */
+/* info profile 目录首轮加载：设置页相同 spinner 卡片居中展示 */
 .ref-uterm-root--profiles-loading {
 	align-items: center;
 	justify-content: center;

@@ -158,7 +158,7 @@ export function useYunaComposerProps(
     flashComposerAttachErr,
   });
 
-  // info 发送：wire 文本与结构化片段同源交给宿主，片段不降级为纯文本
+  // info 发送：wire 文本与结构化片段同口径交给宿主，片段不降级为纯文本
   const handleSend = useCallback(() => {
     // info 锁定期间忽略发送（防快捷指令建会与输入区并发发送）
     if (lockedRef.current) {

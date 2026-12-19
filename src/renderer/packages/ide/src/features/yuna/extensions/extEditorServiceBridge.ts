@@ -60,7 +60,7 @@ export async function openIdeResource(resourceUri: string): Promise<boolean> {
  *
  * 官方语义（mainThreadDocumentsAndEditors `_updateState`）：扩展可见的编辑器集合
  * 即 ICodeEditorService.listCodeEditors()（过滤 simple widget 与过大模型）。
- * IDE 的 monaco 实例与官方服务同源创建，天然出现在该集合——实例可见性由官方机制承担，
+ * IDE 的 monaco 实例与官方服务同口径创建，天然出现在该集合——实例可见性由官方机制承担，
  * 本函数是活动编辑器投影与运行态探针的取数口。
  */
 export async function listOfficialCodeEditors(): Promise<MonacoEditorNS.IStandaloneCodeEditor[]> {

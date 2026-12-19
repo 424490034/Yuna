@@ -33,7 +33,7 @@ export interface FrozenCompactionPrefix {
 export interface FrozenTurnPrefix {
   /** system 线上文本（空时缺省） */
   systemText?: string;
-  /** wire 工具定义数组（与实际发送同源） */
+  /** wire 工具定义数组（与实际发送同口径） */
   tools: unknown[];
 }
 
@@ -41,9 +41,9 @@ export interface FrozenTurnPrefix {
 export interface StablePrefixTurnReuseRequest {
   /** 作用域（threadId|modelId；模型切换即隔离失效） */
   scope: string;
-  /** system 身份文本（与线上 system 文本同源） */
+  /** system 身份文本（与线上 system 文本同口径） */
   system: string;
-  /** wire 工具定义（与发送工具同源；数组顺序即线上序） */
+  /** wire 工具定义（与发送工具同口径；数组顺序即线上序） */
   tools: readonly unknown[];
   /** 工具集修订号（变化即前缀身份失效；缺省为空串） */
   toolsRevision?: string;

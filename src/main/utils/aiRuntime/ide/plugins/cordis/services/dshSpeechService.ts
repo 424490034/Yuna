@@ -1,14 +1,14 @@
 /**
  * dshSpeechService - 宿主实现官方 harness `speechToText` 服务
  *
- * 官方契约（悬浮球 helper `officialAsrFrom(ctx.get('speechToText'))` 消费面）：
+ * 官方契约（`officialAsrFrom(ctx.get('speechToText'))` 消费面）：
  *   prepare(providerId)      → 触发模型准备（下载/解压）
  *   snapshot()               → { providers: [{ id, downloadSources, preparation: { phase, completedBytes, totalBytes, message } }] }
  *
- * provider 固定 `sensevoice-local`（悬浮球 helper 固定消费该 id），phase 语义：
+ * provider 固定 `sensevoice-local`（官方 helper 固定消费该 id），phase 语义：
  *   unprepared / downloading / ready / failed / cancelled
  *
- * 模型落盘 `<userData>/speech-to-text/sensevoice/`，三文件字节为悬浮球语音识别
+ * 模型落盘 `<userData>/speech-to-text/sensevoice/`，三文件字节为 dsh 语音识别
  * 模块声明的精确期望值（sum=241357257）：
  *   models/sensevoice-onnx/model.int8.onnx  239233841
  *   models/sensevoice-onnx/tokens.txt          315894
@@ -18,7 +18,7 @@
  * 独立 silero_vad.onnx release 直链；hf-mirror 为 model/tokens 备源。
  * tarball 落盘后复用，不重复下载。
  *
- * 同目录的模型同时供 IDE 语音识别「dsh」引擎（sttEngines dsh 路）与悬浮球 ASR 共用。
+ * 同目录的模型同时供 IDE 语音识别「dsh」引擎（sttEngines dsh 路）消费。
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -37,7 +37,7 @@ const PROVIDER_ID = 'sensevoice-local';
 /** 模型根目录（userData 相对，与官方 dshHomePath 同构） */
 const MODEL_ROOT_SEGMENTS = ['speech-to-text', 'sensevoice'];
 
-/** 期望文件清单：相对路径 → 精确字节数（dsh-orb ASR_FILES 同源） */
+/** 期望文件清单：相对路径 → 精确字节数（dsh-orb ASR_FILES 声明值） */
 const ASR_FILES: ReadonlyArray<readonly [string, number]> = [
   ['models/sensevoice-onnx/model.int8.onnx', 239_233_841],
   ['models/sensevoice-onnx/tokens.txt', 315_894],
@@ -316,7 +316,7 @@ async function runPreparation(): Promise<void> {
       },
     );
     await downloadDirect(DOWNLOAD_SOURCES[3], tokensPath, ASR_FILES[1][1], () => undefined);
-    // VAD 字节要求精确（1807522）：官方 release 直链与 tarball 同源发布
+    // VAD 字节要求精确（1807522）：官方 release 直链与 tarball 为同一发布物
     if (!fileMatches(vadPath, ASR_FILES[2][1])) {
       await downloadDirect(DOWNLOAD_SOURCES[1], vadPath, ASR_FILES[2][1], () => undefined);
     }
@@ -377,7 +377,7 @@ export function createDshSpeechService(): {
   };
 }
 
-/** 下载中取消（悬浮球无该入口；供设置页/诊断用） */
+/** 下载中取消（供设置页/诊断用） */
 export function cancelDshSpeechPreparation(): void {
   sharedState.job?.abort();
 }
@@ -427,7 +427,7 @@ function pinHostOnnxRuntime(): void {
     return;
   }
   try {
-    // info 宿主 STT/TTS 本地线同款依赖（@huggingface/transformers → onnxruntime-node），
+    // info 宿主本地识别线依赖（@huggingface/transformers → onnxruntime-node），
     //      预加载即完成 ORT C API DLL 驻留，sherpa 复用该模块
     createRequire(__filename)('@huggingface/transformers');
   } catch {
@@ -520,12 +520,12 @@ export async function transcribeWithDshStt(audioPath: string): Promise<string> {
   if (!recognizer) {
     throw new Error('dsh-stt-unavailable');
   }
-  // info 复用本地引擎同款解码线：任意容器 → 16k mono f32le 临时文件 → Float32
+  // info 复用本地引擎解码线：任意容器 → 16k mono f32le 临时文件 → Float32
   const tempPcm = `${audioPath}.dsh.pcm`;
   try {
     await decodeToPcm(audioPath, tempPcm);
     const samples = await readPcm(tempPcm);
-    // info 串行排队：识别器实例非并发安全（官方 worker 单线程消费同款约束）
+    // info 串行排队：识别器实例非并发安全（官方 worker 单线程消费同约束）
     const run = async (): Promise<string> => {
       const stream = recognizer.createStream();
       stream.acceptWaveform({ sampleRate: 16000, samples });

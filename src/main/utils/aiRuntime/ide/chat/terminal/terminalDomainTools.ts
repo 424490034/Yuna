@@ -14,14 +14,14 @@ import { detectCriticalShellCommand } from '../commandCriticalGuard';
 import { normalizeMsysDrivePath } from '../msysPathCore';
 import type { TerminalDomainInput } from '../terminalDomain';
 
-/** 终端回读最大字符数（与终端域既有回读上限同源） */
+/** 终端回读最大字符数（与终端域既有回读上限同口径） */
 const TERMINAL_OUTPUT_MAX_CHARS = 30_000;
 
-/** 回读截断前缀（与终端域既有回读文案同源，{dropped} 为省略字符数） */
+/** 回读截断前缀（与终端域既有回读文案同口径，{dropped} 为省略字符数） */
 const OUTPUT_TRUNCATED_PREFIX =
   '（终端输出过长，已省略前 {dropped} 字符，仅保留末尾内容；如需完整输出请缩小查询范围）\n';
 
-/** 命令写入后等待输出稳定的时长（毫秒，与终端域既有节奏同源） */
+/** 命令写入后等待输出稳定的时长（毫秒，与终端域既有节奏同口径） */
 const WRITE_COMMAND_SETTLE_MS = 1_500;
 
 /** 会话缓冲读取上限（字节，与终端会话环形缓冲同量级） */
@@ -52,7 +52,7 @@ export function truncateTerminalOutput(
     text.slice(-maxChars);
 }
 /**
- * 路径同源比较（分隔符归一 + Windows 大小写不敏感）
+ * 路径同口径比较（分隔符归一 + Windows 大小写不敏感）
  * @param left 左路径
  * @param right 右路径
  */

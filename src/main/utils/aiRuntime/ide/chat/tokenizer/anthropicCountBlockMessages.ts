@@ -1,7 +1,7 @@
 /**
  * 官方计数请求的块结构构造
  *
- * 把落库历史（含结构化助手载荷）展开为与真实发送同源的
+ * 把落库历史（含结构化助手载荷）展开为与真实发送同口径的
  * tool_use/tool_result 块序列，保证计数口径与线上请求一致；
  * 构造失败时给出回退原因，由调用方降级字符串口径并记录日志。
  */
@@ -132,7 +132,7 @@ class AlternatingMessageList {
 /**
  * 单条落库历史 → 官方可计数消息（零或多条）
  *
- * user 走文本快照；assistant 经真实发送同源回放展开后转官方块格式；
+ * user 走文本快照；assistant 经真实发送同口径回放展开后转官方块格式；
  * 配对异常抛错由外层捕获收敛为回退原因。
  */
 function appendHistoryItem(input: {
@@ -235,7 +235,7 @@ function appendHistoryItem(input: {
 /**
  * 构造官方计数请求的块结构消息
  *
- * 与真实发送同源（同一回放内核），保证 tool_use/tool_result 块参与计数；
+ * 与真实发送同口径（同一回放内核），保证 tool_use/tool_result 块参与计数；
  * 任何构造异常（配对缺失/序列非法）都收敛为回退原因，不向上抛出。
  */
 export function buildBlockCountMessages(

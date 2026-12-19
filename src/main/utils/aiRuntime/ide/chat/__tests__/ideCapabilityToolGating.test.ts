@@ -5,7 +5,7 @@
  * 旧电脑操作工具已下线不再注册。
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源（factory 引用约定 mock 前缀）
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径（factory 引用约定 mock 前缀）
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry = mockActualSubAgentCore.createSubAgentRegistry();
 

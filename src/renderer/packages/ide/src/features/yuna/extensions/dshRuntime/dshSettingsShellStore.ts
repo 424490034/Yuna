@@ -16,7 +16,7 @@
  *     })
  *     ctx.slots.register({ name: 'sidebar.settings', store: shellStore, … })
  *
- * 插件读取路径（两插件同款 openThroughStoreSeat）：
+ * 插件读取路径（两插件相同 openThroughStoreSeat）：
  *   `ctx.slots.entries('sidebar.settings')[0].store.create().actions.openSection(id)`
  *
  * `create()` 钉住唯一存活实例（官方注释原文：a bare handle would mint a FRESH

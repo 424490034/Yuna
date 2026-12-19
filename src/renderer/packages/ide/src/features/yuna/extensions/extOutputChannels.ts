@@ -94,7 +94,7 @@ function wrapOutputLogger(logger: ILogger, resourceKey: string): ILogger {
   };
 }
 
-/** 扩展日志通道（log: true）登记进输出服务（官方 OutputService 同款语义） */
+/** 扩展日志通道（log: true）登记进输出服务（官方 OutputService 相同语义） */
 function registerLogChannel(resource: URI, options?: ILoggerOptions): void {
   const extensionId = options?.extensionId;
   if (!extensionId || options.hidden || !options.id) {

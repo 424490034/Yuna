@@ -147,7 +147,7 @@ maybe('IDE worker 真实冒烟', () => {
   });
 
   it('describe 分档：edit 按活跃模型动态产出变体（IDE 原生 classifyModel 机制）', async () => {
-    // info 无模型/非分档模型 → full 密度 hashline 变体（与 catalog dump 同源）；deepseek 族 → 自动回落 replace
+    // info 无模型/非分档模型 → full 密度 hashline 变体（与 catalog dump 同口径）；deepseek 族 → 自动回落 replace
     const [defaultVariant, deepseekVariant, claudeVariant] = await Promise.all([
       client.describe('edit'),
       client.describe('edit', 'deepseek-chat'),

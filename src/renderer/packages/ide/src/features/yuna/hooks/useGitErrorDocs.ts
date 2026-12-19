@@ -50,7 +50,7 @@ function newDocId(): string {
 	return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** 组装文档正文：命令回显 + 空行 + stderr 全文（与命令输出视图同款排版） */
+/** 组装文档正文：命令回显 + 空行 + stderr 全文（与命令输出视图相同排版） */
 export function buildGitErrorDocContent(command: string, stderr: string): string {
 	const head = `> ${command || 'git'}`;
 	return stderr ? `${head}\n${stderr}` : head;

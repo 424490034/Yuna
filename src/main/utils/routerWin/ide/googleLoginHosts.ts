@@ -1,4 +1,4 @@
-/** 主进程侧 Google 登录域名判断（纯函数，不得 import electron；与渲染层 googleLoginHosts 同源） */
+/** 主进程侧 Google 登录域名判断（纯函数，不得 import electron；与渲染层 googleLoginHosts 同域） */
 
 const GOOGLE_SENSITIVE_HOSTS = new Set([
 	'accounts.google.com',

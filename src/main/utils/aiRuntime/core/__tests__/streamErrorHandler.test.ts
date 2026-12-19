@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 // info streamErrorHandler 单元测试
-// info 覆盖：上游原始错误详情（detail）与状态码透出，供错误事件与界面和日志同源展示
+// info 覆盖：上游原始错误详情（detail）与状态码透出，供错误事件与界面和日志同口径展示
 
 import {
   classifyStreamError,

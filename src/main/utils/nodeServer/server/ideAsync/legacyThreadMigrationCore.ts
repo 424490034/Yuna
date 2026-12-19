@@ -75,7 +75,7 @@ export function migrateLegacyThreadsCore(
     if (!isLegacyWorkspaceRoot(thread.workspaceRoot, homeRoot)) {
       continue;
     }
-    /** 旧工作区键（与 sessionFilePath 的 workspaceKey 同源） */
+    /** 旧工作区键（与 sessionFilePath 的 workspaceKey 同口径） */
     const oldKey = thread.workspaceRoot ?? 'untitled';
     if (oldKey === legacyKey) {
       continue;

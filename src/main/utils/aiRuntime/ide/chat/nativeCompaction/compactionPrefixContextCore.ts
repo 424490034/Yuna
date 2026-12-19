@@ -122,7 +122,7 @@ export function toAnthropicCompactionTools(
   );
 }
 
-/** 装配压缩前缀（system + tools 同源转换） */
+/** 装配压缩前缀（system + tools 同口径转换） */
 export function buildCompactionPrefixContext(
   source: CompactionPrefixSource,
 ): CompactionPrefixContext {

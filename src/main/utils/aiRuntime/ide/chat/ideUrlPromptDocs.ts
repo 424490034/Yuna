@@ -218,7 +218,7 @@ export interface SchemeHostFacts {
 let memoryBackendReader: (() => string) | undefined;
 
 /**
- * 注入记忆后端读取器（装配侧接线：与 memory:// 提供方 backendId 同源）。
+ * 注入记忆后端读取器（装配侧接线：与 memory:// 提供方 backendId 同口径）。
  * @param reader 读取实现；undefined 解除注入
  */
 export function setSchemeHostMemoryBackendReader(reader: (() => string) | undefined): void {
@@ -227,7 +227,7 @@ export function setSchemeHostMemoryBackendReader(reader: (() => string) | undefi
 
 /**
  * 读取 security 设置（agent.securityEnabled；未注册/非布尔回退设置默认 false）。
- * 与 security:// handler 的默认解析器同源（设置存储 + 注册表默认值）。
+ * 与 security:// handler 的默认解析器同口径（设置存储 + 注册表默认值）。
  * @returns 设置生效值
  */
 function readSecurityEnabledSetting(): boolean {
@@ -269,7 +269,7 @@ export function buildSchemeHost(facts?: SchemeHostFacts, context?: ResolveContex
 		ruleCount: context?.rules?.length ?? 0,
 		// info 记忆后端同步真实值（装配侧注入提供方 backendId；缺省 local）
 		memoryBackend: memoryBackendReader?.() ?? 'local',
-		// info security:// 广告与 handler 门禁同源（agent.securityEnabled 设置）
+		// info security:// 广告与 handler 门禁同口径（agent.securityEnabled 设置）
 		securityEnabled: readSecurityEnabledSetting(),
 		// info out:// 广告与回复通道可达性同口径（有交互 UI 才可回复用户）
 		outReplies: facts?.hasInteractiveUi === true,

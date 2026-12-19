@@ -1389,7 +1389,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         order: nextOrder,
         ...(kind !== 'list' ? { kind } : {}),
         ...(scope !== 'root' ? { scope } : {}),
-        // info 官方 StoredEntry.component（与 renderer 同源；插件消费面直接读取）
+        // info 官方 StoredEntry.component（与 renderer 同口径；插件消费面直接读取）
         component: component as ComponentType<Record<string, unknown>>,
         // info 官方 StoredEntry.options（key/id/order/label/priority；仅已定义字段写入）
         options: {
@@ -1782,7 +1782,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'remote') {
         return ctxTarget.remote;
       }
-      // info slots 服务与 ctx.slots 同一实例（官方 ctx.get('slots') 同源语义；插件
+      // info slots 服务与 ctx.slots 同一实例（官方 ctx.get('slots') 同口径语义；插件
       //      openThroughStoreSeat 经 ctx.get('slots').entries('sidebar.settings') 读取）
       if (name === 'slots') {
         return ctx.slots;
@@ -2088,7 +2088,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       info: (...parts: unknown[]): void => console.info(...parts),
       error: (...parts: unknown[]): void => console.error(...parts),
     },
-    // info cordis ctx.set 与 provide 同源（插件 set 命名服务后 get/属性访问可取回）
+    // info cordis ctx.set 与 provide 同口径（插件 set 命名服务后 get/属性访问可取回）
     set: (name: string, value: unknown): void => {
       providedServices.set(name, value);
       ownProvidedServices.set(name, value);
@@ -2300,7 +2300,7 @@ function getDshRootStandardHookSources(): Record<string, { getSnapshot: () => un
     workspace: { getSnapshot: (): unknown => undefined, subscribe: (): (() => void) => () => undefined },
     /** 远端访问源（官方 remoteAccess 快照面：owner/remote 判定恒本机 owner） */
     remoteAccess: { getSnapshot: (): unknown => ({ owner: true, remote: false }), subscribe: (): (() => void) => () => undefined },
-    /** 主题源（官方 theme 快照面；与主题服务同源，经宿主事件表跟随 theme/change） */
+    /** 主题源（官方 theme 快照面；与主题服务同口径，经宿主事件表跟随 theme/change） */
     theme: {
       getSnapshot: (): unknown => getDshThemeService(emitDshHostEvent).getTheme(),
       subscribe: (listener: () => void): (() => void) => {
@@ -2315,7 +2315,7 @@ function getDshRootStandardHookSources(): Record<string, { getSnapshot: () => un
         };
       },
     },
-    /** locale 源（官方 locale 快照面；与 locale 桥同源） */
+    /** locale 源（官方 locale 快照面；与 locale 桥同口径） */
     locale: {
       getSnapshot: (): unknown => getDshHostLocaleSnapshot(),
       subscribe: (listener: () => void): (() => void) => subscribeDshHostLocale(listener),

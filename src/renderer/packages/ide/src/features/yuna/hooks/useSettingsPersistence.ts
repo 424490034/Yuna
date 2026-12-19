@@ -72,7 +72,7 @@ export type UseSettingsPersistenceParams = {
 	layoutPinnedBySurface: boolean;
 	/** 默认启动窗口偏好（并入全量保存，修复 preferences 副本漂移） */
 	startupWindowPreference: StartupWindowPreference;
-	/** 会话自动滚动开关（并入全量保存，与域级写入同源） */
+	/** 会话自动滚动开关（并入全量保存，与域级写入同口径） */
 	chatAutoScrollEnabled: boolean;
 	/** 全局轻提示（保存成功/失败反馈复用现有 toast 通道） */
 	showTransientToast?: (ok: boolean, text: string, durationMs?: number) => void;

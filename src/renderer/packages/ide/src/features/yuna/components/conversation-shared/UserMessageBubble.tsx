@@ -1,4 +1,4 @@
-// 用户消息气泡：主对话与侧边对话同源的已发送 user 消息外壳（button.ref-msg-user + UserMessageRich）
+// 用户消息气泡：主对话与侧边对话同口径的已发送 user 消息外壳（button.ref-msg-user + UserMessageRich）
 import { useMemo } from 'react';
 import { UserMessageRich } from '../panel/UserMessageRich';
 import { UserMessageMediaStrip, stripUserMediaSegments } from './UserMessageMediaStrip';

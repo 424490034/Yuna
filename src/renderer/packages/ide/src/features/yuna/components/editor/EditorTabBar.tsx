@@ -67,9 +67,9 @@ type Props = {
 };
 
 export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
-	// info 主项目 tab 的 git 状态着色（与文件树徽标同源；参考项目 tab 不参与主项目状态表）
+	// info 主项目 tab 的 git 状态着色（与文件树徽标同口径；参考项目 tab 不参与主项目状态表）
 	const { gitPathStatus } = useAppShellGitFiles();
-	// i18n（Provider 外回退英文原文，与 EditorTabItem 同款）
+	// i18n（Provider 外回退英文原文，与 EditorTabItem 相同）
 	const i18n = useI18nOptional();
 	if (tabs.length === 0) {
 		return null;

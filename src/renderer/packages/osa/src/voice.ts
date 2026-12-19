@@ -6,7 +6,7 @@ import { t } from './i18n'
 // info 语音合成走 /api/ide/voice/speak（system/edge/local 引擎、避让、缓存都由 IDE 侧处理）。
 // info IDE 不在时（独立运行 Super Agent 网页）这些接口不可达，前端按能力降级：识别回浏览器听写，朗读按钮隐藏。
 
-/** nodeServer 的 API 基址（与 osa-server 反代同源同端口，只是不带 /osa 前缀） */
+/** nodeServer 的 API 基址（与 osa-server 反代同域同端口，只是不带 /osa 前缀） */
 const ideApi = (path: string) => OSA_BASE() + '/api' + path
 
 /** nodeServer 的 HTTP RPC：express.json 解析后 req.body 就是业务字段（不像 socket 链路还有一层 body 包裹） */

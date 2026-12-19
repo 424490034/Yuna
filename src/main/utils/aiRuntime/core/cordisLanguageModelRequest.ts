@@ -15,7 +15,7 @@ import type {
   CordisLlmUsage,
 } from './cordisLlmBridgeTypes';
 
-/** budget→effort 反查锚（与宿主产出比例 EFFORT_RATIO 同源刻度） */
+/** budget→effort 反查锚（与宿主产出比例 EFFORT_RATIO 同口径刻度） */
 const BUDGET_EFFORT_RATIO: Record<string, number> = {
   minimal: 0.05,
   low: 0.05,

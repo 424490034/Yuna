@@ -1,6 +1,6 @@
 // info Edge 独立浏览器动作执行器
 // info 职责：把 browser_control 的语义动作直接落到 Edge 原生 WebContentsView（不经渲染层 IPC 往返）
-// info 页面脚本与 yuna 内置浏览器同源（shared/browser/browserPageOpsScript），保证读页/操作语义一致
+// info 页面脚本与 yuna 内置浏览器同口径（shared/browser/browserPageOpsScript），保证读页/操作语义一致
 
 import type { BrowserWindow } from 'electron';
 import {

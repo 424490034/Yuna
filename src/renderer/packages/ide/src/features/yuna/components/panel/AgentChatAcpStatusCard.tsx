@@ -57,7 +57,7 @@ export const AgentChatAcpStatusCard = memo(function AgentChatAcpStatusCard() {
       });
   }, [bound?.cliId, bound?.model, starting, fetchStart, message, t]);
 
-  // info 无绑定或已 active：不渲染（active 后状态卡消失，由 aionui 同款语义）
+  // info 无绑定或已 active：不渲染（active 后状态卡消失，由 aionui 相同语义）
   if (!bound || !state || state === 'active') {
     return null;
   }

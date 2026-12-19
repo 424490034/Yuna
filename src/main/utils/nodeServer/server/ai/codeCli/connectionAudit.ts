@@ -38,7 +38,7 @@ export interface ConnectionComparison {
   onDisk: DiskConnection | null;
 }
 
-// info 受管 provider key（写配置侧 providerKey 同源规则：语义名加平台前缀）
+// info 受管 provider key（写配置侧 providerKey 同口径规则：语义名加平台前缀）
 function managedKey(providerName: string): string {
   return providerKey(providerName);
 }
@@ -231,7 +231,7 @@ export function extractConnectionFromFiles(
   }
 }
 
-// info 模型比对：剥离 gemini 网关哨兵后比较（写盘与网关解析同源规则）
+// info 模型比对：剥离 gemini 网关哨兵后比较（写盘与网关解析同口径规则）
 // info 地址型升级兼容：expected 为 providerId:modelId 地址时，磁盘裸名（旧版写入）视为等价，
 // info 避免升级后存量配置立即误报漂移（裸名与地址在网关按优先级路由时语义一致）
 function modelsEqual(expected: string, onDisk: string | null): boolean {

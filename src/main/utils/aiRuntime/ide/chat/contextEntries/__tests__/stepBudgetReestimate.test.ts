@@ -2,7 +2,7 @@
  * step 预算增量重算单测
  *
  * 锁定区段级重估口径：仅对被替换区段估算差值，
- * 基线与投影同源（prepareStep 基线估算的 role + 文本口径）。
+ * 基线与投影同口径（prepareStep 基线估算的 role + 文本口径）。
  */
 import type { ModelMessage } from 'ai';
 import { estimateHistoryTokens } from '../../../chat/chatContextCore';

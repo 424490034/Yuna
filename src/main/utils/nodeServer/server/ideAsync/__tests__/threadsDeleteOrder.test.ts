@@ -88,7 +88,7 @@ async function deleteThread(threadId: string, winId = 'win-a'): Promise<{ ok?: b
   };
 }
 
-/** 会话文件路径（与 sessionStoreContext 同源：userData/yuna-sessions） */
+/** 会话文件路径（与 sessionStoreContext 同口径：userData/yuna-sessions） */
 function threadSessionFile(threadId: string, workspaceKey: string): string {
   return sessionFilePath({
     root: path.join(app.getPath('userData'), 'yuna-sessions'),

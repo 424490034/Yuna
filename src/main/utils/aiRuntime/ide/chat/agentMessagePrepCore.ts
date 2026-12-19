@@ -1225,7 +1225,7 @@ export function prepareAgentUserTurn(args: {
   );
   const configuredRuleBlocks = configuredRuleBudget.blocks;
 
-  // info 7. 磁盘 glob 规则命中块：@ 路径命中时注入全文（同款单条截断 + 聚合预算护栏）
+  // info 7. 磁盘 glob 规则命中块：@ 路径命中时注入全文（相同单条截断 + 聚合预算护栏）
   const matchedDiskGlob = renderDiskGlobRuleBlocks(diskGlobRules, atPaths);
   const diskGlobBudget = enforceConfiguredRuleBlocksBudget(
     matchedDiskGlob.map((block) => {
@@ -1293,7 +1293,7 @@ export function prepareAgentUserTurn(args: {
   }
 
   // info 9. 当前上下文段笔记自动注入块：仅非空且未被既有前缀包含时渲染；
-  // info 与稳定段同源去重（规则/技能索引/记忆块），避免同一正文重复占前缀
+  // info 与稳定段同口径去重（规则/技能索引/记忆块），避免同一正文重复占前缀
   const contextNotesBlock = args.contextNotes
     ? renderContextNotesInjectionBlock({
         text: args.contextNotes.text,

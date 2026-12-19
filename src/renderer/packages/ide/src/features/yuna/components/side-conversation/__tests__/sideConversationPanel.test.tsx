@@ -144,13 +144,13 @@ it('渲染标题、上下文标签与消息列表（用户气泡 / 助手 ChatMa
 	expect(screen.getByText('支线一')).toBeInTheDocument();
 	expect(screen.getByText('来自主对话')).toBeInTheDocument();
 	expect(screen.getByText('帮我看下这段')).toBeInTheDocument();
-	// info user 气泡与主对话同源：外壳为 conversation-shared UserMessageBubble（ref-msg-user 类）
+	// info user 气泡与主对话同口径：外壳为 conversation-shared UserMessageBubble（ref-msg-user 类）
 	expect(screen.getByText('帮我看下这段').closest('button')).toHaveClass('ref-msg-user');
 	const markdowns = screen.getAllByTestId('chat-markdown');
 	expect(markdowns).toHaveLength(1);
 	expect(markdowns[0]?.dataset.content).toBe('好的，结论如下');
 	expect(markdowns[0]?.dataset.thinking).toBe('先梳理上下文');
-	// info assistant 正文外壳与主对话同源：conversation-shared AssistantMessageBody
+	// info assistant 正文外壳与主对话同口径：conversation-shared AssistantMessageBody
 	expect(markdowns[0]?.closest('.ref-msg-assistant-body')).not.toBeNull();
 });
 

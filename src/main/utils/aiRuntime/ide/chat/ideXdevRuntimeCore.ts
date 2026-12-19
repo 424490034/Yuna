@@ -374,7 +374,7 @@ export function buildIdeXdevRuntime(
 			toXdevToolInstance(
 				{ name, tool: entryLike, summary: name, dynamic: !builtInNames.has(name) },
 				extractJsonSchema(entryLike),
-				// info 顶层工具档位与直调审批同源（自声明/needsApproval/族兜底），不硬编码 read
+				// info 顶层工具档位与直调审批同口径（自声明/needsApproval/族兜底），不硬编码 read
 				resolveDeviceApprovalTier(name, entryLike),
 			),
 		);

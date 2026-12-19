@@ -103,7 +103,7 @@ export function isReadonlyLspAction(action: LspAction): boolean {
 /**
  * 解析 lsp 设备写审批档位（xd:// 设备档位管线消费的同步决策）。
  * 只读 action 免审（read）；写类 action 与非法/缺省 action 一律 fail-closed 到 exec，
- * 分流口径与 lsp 执行器内联的写类审批闸一致（isReadonlyLspAction 同源判定）。
+ * 分流口径与 lsp 执行器内联的写类审批闸一致（isReadonlyLspAction 同口径判定）。
  * @param args 设备写 payload 解析后的参数
  * @returns 审批档位
  */

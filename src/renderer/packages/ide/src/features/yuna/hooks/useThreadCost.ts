@@ -84,7 +84,7 @@ export type ThreadCostState = {
 	forkBaseline: ThreadCostForkBaseline | null;
 };
 
-/** 从窗口地址解析 yunaWinId（与 platformYunaShell 同款口径） */
+/** 从窗口地址解析 yunaWinId（与 platformYunaShell 相同口径） */
 const readYunaWinId = (): string => {
 	try {
 		return new URLSearchParams(window.location.search).get('yunaWinId') ?? '';

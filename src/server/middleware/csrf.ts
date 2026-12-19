@@ -27,10 +27,10 @@ const isAcceptedFetchSite = (value: string): boolean => {
 };
 
 /**
- * 判断 Origin 是否与请求同源
+ * 判断 Origin 是否与请求同域
  * @param origin 原始 Origin
  * @param req 请求
- * @returns 是否同源
+ * @returns 是否同口径
  */
 const isSameOrigin = (origin: string, req: Request): boolean => {
   if (!origin || origin === 'null') {

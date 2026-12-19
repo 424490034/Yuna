@@ -1664,7 +1664,7 @@ const AgentRightSidebarBrowserPanel = memo(
           nextConfig = normalizeBrowserSidebarConfig(rawConfig, prev);
           return nextConfig;
         });
-        // info UA 双保险：自定义优先，否则统一回落权威 Chrome UA（与 session 层同源，覆盖
+        // info UA 双保险：自定义优先，否则统一回落权威 Chrome UA（与 session 层同口径，覆盖
         // node.setUserAgent 与 webview attribute 两条生效路径；不读 mock 下发的宿主脏 UA）
         const nextUserAgent =
           nextConfig.userAgent.trim() || resolveChromeLikeUserAgent();
@@ -4304,7 +4304,7 @@ const AgentRightSidebarBrowserPanel = memo(
           t('app.tabBrowser')
       : t('app.tabBrowser');
     const headerUrl = activeTab?.currentUrl ?? '';
-    // info UA 属性双保险：自定义优先，否则统一回落权威 Chrome UA（与 session 层同源；
+    // info UA 属性双保险：自定义优先，否则统一回落权威 Chrome UA（与 session 层同口径；
     // 空值会让 webview 属性被 React 省略，guest 回落到 Electron 默认 UA 被站点风控识别）
     const userAgentProp =
       browserConfig.userAgent.trim() || resolveChromeLikeUserAgent();

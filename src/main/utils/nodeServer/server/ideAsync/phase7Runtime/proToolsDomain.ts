@@ -36,7 +36,7 @@ function readProToolsStatus(): Record<string, unknown> {
   };
 }
 
-/** 专业工具域动作表（status 与 health 同源） */
+/** 专业工具域动作表（status 与 health 同口径） */
 const proToolsActions: Record<string, Phase7DomainAction> = {
   status: readProToolsStatus,
   health: readProToolsStatus,

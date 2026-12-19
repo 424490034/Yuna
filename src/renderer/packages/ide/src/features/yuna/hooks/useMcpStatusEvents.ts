@@ -5,8 +5,8 @@
  * （整体替换本地映射），之后接收增量状态事件（按 serverId upsert）。相较一次性
  * mcp:getStatuses 轮询，本 hook 让侧栏 MCP 状态点实时反映连接/重连/错误变化。
  *
- * 使用 IPC 而非 HTTP SSE：避免每个窗口常驻一条长连接占满 Chromium 同源 6 连接上限，
- * 导致同源其他接口请求排队饿死（表现为整片接口 canceled）。
+ * 使用 IPC 而非 HTTP SSE：避免每个窗口常驻一条长连接占满 Chromium 同口径 6 连接上限，
+ * 导致同域其他接口请求排队饿死（表现为整片接口 canceled）。
  *
  * 失败语义：通道不可用视为未连接，暴露 reconnect() 供重连；
  * 单个 server 连接失败可经 retryServer(serverId) 复用 /mcp/retry 端点重试。

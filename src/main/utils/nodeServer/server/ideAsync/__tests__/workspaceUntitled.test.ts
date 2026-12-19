@@ -219,7 +219,7 @@ describe('untitled 组合工作区生命周期', () => {
 });
 
 describe('pickSaveUntitledPath 原生保存对话框', () => {
-  // info 与 workspaceRpc 同源引用（moduleNameMapper 单例）：直接改写 dialog.showSaveDialog
+  // info 与 workspaceRpc 同口径引用（moduleNameMapper 单例）：直接改写 dialog.showSaveDialog
   const saveDialog = (electron as unknown as {
     dialog: { showSaveDialog: unknown };
   }).dialog;
@@ -258,7 +258,7 @@ describe('pickSaveUntitledPath 原生保存对话框', () => {
 });
 
 describe('workspace:pickDirectory 纯选择语义', () => {
-  // info 与 workspaceRpc 同源引用（moduleNameMapper 单例）：直接改写 dialog.showOpenDialog
+  // info 与 workspaceRpc 同口径引用（moduleNameMapper 单例）：直接改写 dialog.showOpenDialog
   const openDialog = (electron as unknown as {
     dialog: { showOpenDialog: unknown };
   }).dialog;

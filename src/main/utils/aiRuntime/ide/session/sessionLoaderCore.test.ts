@@ -42,7 +42,7 @@ function chainEntries(contents: string[]): SessionEntry[] {
   return entries;
 }
 
-// info 会话 header（与既有用例同源）
+// info 会话 header（与既有用例同口径）
 const TEST_HEADER = { threadId: 't', workspaceKey: 'w', title: 'x', createdAt: 1 };
 
 jest.mock('../../../logger', () => ({

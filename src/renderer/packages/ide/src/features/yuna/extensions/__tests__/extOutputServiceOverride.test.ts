@@ -135,7 +135,7 @@ const EXTENSION_DESCRIPTOR: MockDescriptor = {
   source: { resource: { toString: () => 'log:///demo.log' } },
 };
 
-/** 通道缓冲文本读取（面板同源） */
+/** 通道缓冲文本读取（面板同口径） */
 function readBufferText(channelId: string): string {
   return getOutputChannelBufferRegistry().getChannelBuffer(channelId)?.getValue() ?? '';
 }

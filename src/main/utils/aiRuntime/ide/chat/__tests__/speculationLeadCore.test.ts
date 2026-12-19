@@ -12,7 +12,7 @@ import {
   shouldArmSpeculation,
 } from '../speculationLeadCore';
 
-/** 按窗口解析压缩触发阈值（与触发链同源口径） */
+/** 按窗口解析压缩触发阈值（与触发链同口径口径） */
 function thresholdOf(windowTokens: number): number {
   return resolveModelCompactionThreshold(windowTokens, 16_384).thresholdTokens;
 }

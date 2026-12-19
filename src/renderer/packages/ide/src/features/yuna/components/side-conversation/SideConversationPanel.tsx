@@ -132,7 +132,7 @@ export function SideConversationPanel({
 	/** 编辑重发提示态（输入区上方提示行显隐） */
 	const [editingResend, setEditingResend] = useState(false);
 
-	/** 回退/分叉编排（复用主对话同款 hook；回退后回读本线程消息） */
+	/** 回退/分叉编排（复用主对话相同 hook；回退后回读本线程消息） */
 	const rewindSession = useRewindSession({
 		threadId: tab.threadId,
 		messages: chat.messages,
@@ -184,7 +184,7 @@ export function SideConversationPanel({
 		scopedSegments.setMain([]);
 	}, [scopedSegments]);
 
-	/** 消息操作栏编排（复制/编辑重发/重试/继续/回退/分叉，与主对话同源） */
+	/** 消息操作栏编排（复制/编辑重发/重试/继续/回退/分叉，与主对话同口径） */
 	const turnActions = useTurnActions({
 		t,
 		messages: chat.messages,
@@ -197,7 +197,7 @@ export function SideConversationPanel({
 		onFork: (messageId) => void rewindSession.forkFrom(messageId),
 	});
 
-	/** 实时思考/分析元信息：思考阶段展示正文与耗时，与主对话同源结构 */
+	/** 实时思考/分析元信息：思考阶段展示正文与耗时，与主对话同口径结构 */
 	const liveThoughtMeta = useMemo<SideLiveThoughtMeta | null>(() => {
 		if (!chat.isStreaming || chat.streamStartedAt == null) {
 			return null;
@@ -462,7 +462,7 @@ export function SideConversationPanel({
 					/>
 				</div>
 			</ComposerActionsProvider>
-			{/* info 回退面板：与主对话同源组件，确认后截断本侧边线程后续轮次 */}
+			{/* info 回退面板：与主对话同口径组件，确认后截断本侧边线程后续轮次 */}
 			{rewindSession.panel ? (
 				<RewindPanel
 					messages={chat.messages}

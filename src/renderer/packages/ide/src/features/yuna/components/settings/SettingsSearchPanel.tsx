@@ -40,7 +40,7 @@ const MAX_FILE_SIZE_OPTIONS: ReadonlyArray<{ value: string; labelKey: string }> 
 export function SettingsSearchPanel() {
 	// 当前语言包
 	const { t } = useI18n();
-	// 持久化配置（挂载时读取一次；草稿与设置同源，避免重复读存储）
+	// 持久化配置（挂载时读取一次；草稿与设置同口径，避免重复读存储）
 	const [initial] = useState<SearchSettings>(() => readSearchSettings());
 	const [settings, setSettings] = useState<SearchSettings>(initial);
 	// 排除项文本框草稿（失焦时才落到设置，避免逐字符触发全局重搜）

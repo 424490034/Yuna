@@ -226,10 +226,10 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       ],
     },
     {
-      // info 官方 ui-theme 行（宿主自有模块承载，官方 dsh-client-locale 同款模式）：
+      // info 官方 ui-theme 行（宿主自有模块承载，官方 dsh-client-locale 相同模式）：
       //      settings 文档 ui-theme ns（preference: light/dark/system），
       //      dsh-orb watchAppearance 消费后同步 helper nativeTheme.themeSource，
-      //      悬浮球/聊天窗口深浅色跟随 IDE 设置（原生 select 弹层配色随之正确）
+      //      dsh 辅助窗口深浅色跟随 IDE 设置（原生 select 弹层配色随之正确）
       id: 'ui-theme',
       name: '@deepseek-ai/dsh-client-ui-theme',
       config: { preference: 'system' },

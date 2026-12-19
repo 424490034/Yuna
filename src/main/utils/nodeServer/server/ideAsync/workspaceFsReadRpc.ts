@@ -36,7 +36,7 @@ export const fsReadHandlers: WorkspaceHandlerMap = {
     }
     try {
       const dirents = await fs.readdir(target.abs, { withFileTypes: true });
-      // info 用户 files.exclude 模式 + 打开文件祖先豁免（explorer.autoReveal 同源可见性）
+      // info 用户 files.exclude 模式 + 打开文件祖先豁免（explorer.autoReveal 同口径可见性）
       const excludePatterns = Array.isArray(listOptions.excludePatterns)
         ? listOptions.excludePatterns.filter((p): p is string => typeof p === 'string')
         : [];

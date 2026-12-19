@@ -284,7 +284,7 @@ export function setCachedNativeReadResult(
   text: string,
 ): void {
   nativeReadCache.delete(key);
-  // info 作用域取写入时刻环境作用域：与调用方缓存键同源，切分回读一致
+  // info 作用域取写入时刻环境作用域：与调用方缓存键同口径，切分回读一致
   const bytes = Math.max(1, Buffer.byteLength(text, 'utf8'));
   nativeReadCache.set(key, {
     threadId,

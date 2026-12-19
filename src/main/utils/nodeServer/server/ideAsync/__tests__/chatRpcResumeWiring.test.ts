@@ -140,7 +140,7 @@ function makeChatProps(action: string, args: unknown[], winId = 'w1'): ChatProps
   } as unknown as ChatProps;
 }
 
-/** 会话存储根（与主进程 sessionStoreRoot 同源：userData/yuna-sessions） */
+/** 会话存储根（与主进程 sessionStoreRoot 同口径：userData/yuna-sessions） */
 function sessionRoot(): string {
   return path.join(app.getPath('userData'), 'yuna-sessions');
 }
@@ -151,12 +151,12 @@ async function createThread(): Promise<string> {
   return String(res.id ?? '');
 }
 
-/** 线程会话 JSONL 文件路径（workspaceKey 与主进程 sessionStoreContext 同源） */
+/** 线程会话 JSONL 文件路径（workspaceKey 与主进程 sessionStoreContext 同口径） */
 function threadSessionFile(threadId: string): string {
   return sessionFilePath({ root: sessionRoot(), workspaceKey: threadWorkspaceKey(threadId), threadId });
 }
 
-/** 线程会话工作区键（与主进程 sessionStoreContext 同源：workspaceRoot 缺省 untitled） */
+/** 线程会话工作区键（与主进程 sessionStoreContext 同口径：workspaceRoot 缺省 untitled） */
 function threadWorkspaceKey(threadId: string): string {
   const thread = readSnapshot().threads.find((t) => t.id === threadId);
   return thread?.workspaceRoot ?? 'untitled';

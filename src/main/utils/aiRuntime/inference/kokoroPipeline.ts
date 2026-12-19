@@ -47,7 +47,7 @@ interface KokoroTransformers {
     allowRemoteModels: boolean;
     allowLocalModels: boolean;
     remoteHost: string;
-    /** 自定义下载实现（接入下载中心后与 IDE 进度同源） */
+    /** 自定义下载实现（接入下载中心后与 IDE 进度同口径） */
     fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   };
 }

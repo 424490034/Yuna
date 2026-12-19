@@ -1,7 +1,7 @@
 /**
  * 工具命令宿主：把已挂载的会话设备按命令语义执行。
  *
- * 执行顺序与直接工具调用同源：schema 校验 → 自身审批档位 → 工具执行。
+ * 执行顺序与直接工具调用同域：schema 校验 → 自身审批档位 → 工具执行。
  * 命令执行记录按次产出，供 bash 结果汇总（toolCommands）。
  */
 import {
@@ -156,7 +156,7 @@ export async function runToolCommand(input: ToolCommandRunInput): Promise<ToolCo
 			stdin: input.stdin ?? '',
 			...(input.signal ? { signal: input.signal } : {}),
 		});
-		// info schema 校验与直接工具调用同源：复用设备参数校验器
+		// info schema 校验与直接工具调用同域：复用设备参数校验器
 		const validation = validateDeviceArgs(tool.jsonSchema, args);
 		if (!validation.ok) {
 			throw new ToolCommandUsageError(validation.message);

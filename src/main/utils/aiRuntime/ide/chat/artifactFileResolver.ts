@@ -1,7 +1,7 @@
 /**
  * artifactFileResolver — artifact:// 承载文件定位（不读取内容）。
  *
- * 产物目录 = `<工作区根>/.yuna/shell-output`（与命令输出溢出落盘同源）；
+ * 产物目录 = `<工作区根>/.yuna/shell-output`（与命令输出溢出落盘同口径）；
  * 文件名 `<id>.<toolType>.log`。多会话宿主按调用方固定目录优先，
  * 只读聚焦会话仅扫「自身 + 被咨询源」两个目录。
  */
@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import type { InternalUrl, ResolveContext } from './ideUrlRouterTypes';
 import { artifactsDirsFromRegistry } from '../registry/registryHelpersCore';
 
-/** 产物目录相对路径（与命令输出溢出落盘同源） */
+/** 产物目录相对路径（与命令输出溢出落盘同口径） */
 export const ARTIFACT_REL_DIR = '.yuna/shell-output';
 
 /** id 无任何产物文件支撑（locate 映射 null，resolve 暴露诊断） */

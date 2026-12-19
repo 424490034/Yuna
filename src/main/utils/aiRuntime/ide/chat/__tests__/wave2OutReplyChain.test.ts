@@ -163,7 +163,7 @@ describe('shell 重定向回复投递（onReply 走同一注入缝）', () => {
 		const session = new IdeUrlShellFsSession({
 			context: { cwd: os.tmpdir(), session: { threadId: 't1' } },
 			tier: 'exec',
-			// info 与 run_command 装配同款：deliver 回调走线程注入缝
+			// info 与 run_command 装配相同：deliver 回调走线程注入缝
 			onReply: createOutReplyDeliverer((text) => {
 				deliverOutReply('t1', text);
 			}),

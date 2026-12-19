@@ -186,7 +186,7 @@ export function isLocalSttEngine(settings: VoiceSttSettings): boolean {
   return settings.sttEngine === 'local';
 }
 
-/** 是否走 dsh 引擎（dsh 悬浮球同款 SenseVoice，模型与悬浮球语音共用） */
+/** 是否走 dsh 引擎（dsh 官方 SenseVoice 本地识别） */
 export function isDshSttEngine(settings: VoiceSttSettings): boolean {
   return settings.sttEngine === 'dsh';
 }

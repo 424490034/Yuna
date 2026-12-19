@@ -10,7 +10,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 
-/** 清单文件相对主项目根的路径（.yuna 目录与记忆/附件目录约定同源） */
+/** 清单文件相对主项目根的路径（.yuna 目录与记忆/附件目录约定同口径） */
 export const WORKSPACE_REFS_FILE_REL = path.join('.yuna', 'references.json');
 
 /** 清单文件形状（预留扩展字段，避免后续加元数据时破坏兼容） */

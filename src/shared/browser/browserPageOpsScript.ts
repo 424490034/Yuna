@@ -1,4 +1,4 @@
-// info 浏览器页面操作脚本（渲染层 webview 与主进程 WebContentsView 同源共用）
+// info 浏览器页面操作脚本（渲染层 webview 与主进程 WebContentsView 同口径共用）
 // info 该模块只产出注入页面的纯 JS 字符串，不依赖 electron/react，两套宿主可直接执行
 
 /** 读页文本默认上限 */

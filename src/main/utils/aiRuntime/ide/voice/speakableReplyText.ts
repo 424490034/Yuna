@@ -7,7 +7,7 @@ import {
   type AgentAssistantPart,
 } from '../chat/structuredAssistantCore';
 
-/** 工具结果正文是否包含 begin_outcome 切分标记（渲染层 outcome 切分同源） */
+/** 工具结果正文是否包含 begin_outcome 切分标记（渲染层 outcome 切分同口径） */
 function isBeginOutcomeTool(part: AgentAssistantPart): boolean {
   return part.type === 'tool' && part.name === 'begin_outcome';
 }

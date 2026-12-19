@@ -8,7 +8,7 @@
  * （tsserver / eslint 诊断均无波浪线，probe-tslf-live 实测）。
  *
  * 修复口径：在宿主服务初始化前，把官方 `UriIdentityService` 实现注册进同一服务注册表。
- * 服务集合与主编辑器同源（standalone 服务集合），顾客写入的 markers 即编辑器渲染源。
+ * 服务集合与主编辑器同口径（standalone 服务集合），顾客写入的 markers 即编辑器渲染源。
  * 注册失败仅降级为告警（维持既有「诊断缺失但不阻断 IDE」的可用性口径）。
  */
 

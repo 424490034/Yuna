@@ -1,4 +1,4 @@
-// info Edge Electron E2E 诊断构造测试：会话标识与 yunaThreadId 同源
+// info Edge Electron E2E 诊断构造测试：会话标识与 yunaThreadId 同口径
 import { buildEdgeE2EDiagnostics } from '../e2eDiagnostics';
 
 describe('buildEdgeE2EDiagnostics', () => {

@@ -5,7 +5,7 @@
  * 恢复路径显式回传的钉住优先；上游无钉住时不产生钉住字段。
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry: SubAgentRegistry =
   mockActualSubAgentCore.createSubAgentRegistry();

@@ -40,7 +40,7 @@ export interface LoopChatBridgeDeps {
   threadExists: (threadId: string) => boolean;
   /** 派发一轮对话（循环体以普通用户消息派发，走既有管线） */
   startTurn: (threadId: string, text: string) => { ok: boolean; error?: string };
-  /** 命令结果落会话流并推送（与 /compact 结果同款形态由调用方实现） */
+  /** 命令结果落会话流并推送（与 /compact 结果相同形态由调用方实现） */
   appendResult: (threadId: string, resultText: string) => void;
   /** 结构化事件推送（loop_state 聚合事件；与渲染层事件联合类型同形） */
   pushEvent: (payload: Record<string, unknown>) => void;
@@ -193,7 +193,7 @@ export function handleLoopCommand(deps: LoopChatBridgeDeps, threadId: string, ar
     deps.appendResult(threadId, describeLoopStatus(threadId));
     return { ok: true };
   }
-  // start：线程存在性校验（与普通发送同款）
+  // start：线程存在性校验（与普通发送相同）
   if (!deps.threadExists(threadId)) {
     return { ok: false, error: 'thread-not-found' };
   }

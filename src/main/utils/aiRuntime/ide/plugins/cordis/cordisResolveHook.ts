@@ -260,7 +260,7 @@ export function ensureCordisCompatModules(hookDir?: string): Record<string, stri
 }
 
 /**
- * 生成宿主自有 ui-theme 行模块（官方 dsh-client-locale 同款模式）
+ * 生成宿主自有 ui-theme 行模块（官方 dsh-client-locale 相同模式）
  *
  * 官方语义：settings 文档 ns = 行 id（ui-theme），schema = 行插件 runtime 的
  * Config（volatile {preference}），值变更经 loader.update 热更并广播
@@ -276,7 +276,7 @@ export function ensureUiThemeCompatModule(hookDir: string): string | null {
   const compatPath = path.join(compatDir, 'dsh-client-ui-theme.mjs');
   const source = `/**
  * 宿主自有 ui-theme 行模块（由 IDE 运行时生成，勿手改）。
- * 官方 dsh-client-locale 同款模式：行 id 即 settings ns，Config volatile 投影。
+ * 官方 dsh-client-locale 相同模式：行 id 即 settings ns，Config volatile 投影。
  */
 import z from '@deepseek-ai/schemastery';
 
@@ -286,7 +286,7 @@ const PREFERENCES = ['light', 'dark', 'system'];
 /** preference 字段 schema（volatile 标记：settings 表单可热编辑） */
 const Preference = z.string().default('system').volatile();
 
-/** 行插件 Config：{preference} 对象本身不 volatile，仅字段级 volatile（官方同款：外层 volatile 会挂载失败） */
+/** 行插件 Config：{preference} 对象本身不 volatile，仅字段级 volatile（官方相同：外层 volatile 会挂载失败） */
 const Config = z.object({
   preference: Preference,
 });

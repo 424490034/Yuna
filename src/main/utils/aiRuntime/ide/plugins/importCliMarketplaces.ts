@@ -6,7 +6,7 @@
  *   2. installLocation 本地物化存在 → directory 源原位接入（零网络请求）
  *   3. installLocation 缺失时回落到 CLI 市场缓存目录（marketplaces/<name>）
  *   4. 无本地物化 → 按 CLI source 类型映射 github/git/url/directory 源走常规添加
- *   5. IDE 已存在同名市场或已登记同源市场则跳过（幂等，可重复触发）
+ *   5. IDE 已存在同名市场或已登记同口径市场则跳过（幂等，可重复触发）
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -39,7 +39,7 @@ export interface CliMarketplaceImportResult {
 	imported: Array<{ name: string; mode: 'local' | 'remote' }>;
 	/** 导入失败的市场（含原因，软失败不抛错） */
 	failed: Array<{ name: string; error: string }>;
-	/** 幂等跳过项（已存在同名或已登记同源） */
+	/** 幂等跳过项（已存在同名或已登记同口径） */
 	skipped: Array<{ name: string; reason: 'already-exists' | 'duplicate-source' }>;
 }
 

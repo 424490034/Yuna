@@ -36,7 +36,7 @@ const TINY_PNG = Buffer.from(
   'base64',
 );
 
-/** 附件存储目录名（userData 下，与实现同源语义） */
+/** 附件存储目录名（userData 下，与实现同口径语义） */
 const ATTACHMENT_DIR_NAME = 'yuna-ide-attachments';
 
 let userDataDir = '';

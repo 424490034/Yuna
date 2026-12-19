@@ -13,7 +13,7 @@ import { apiKeyManager } from '../../../nodeServer/server/gateway/ApiKeyManager'
 /**
  * 获取 API Key 配置
  * 优先复用 GATEWAY_API_KEY 环境变量，否则读取持久化 key（首次自动生成），
- * 与 settingsBuilder 注入 CLI env 的 key 同源，避免 fail-closed 导致网关模式全部 401。
+ * 与 settingsBuilder 注入 CLI env 的 key 同口径，避免 fail-closed 导致网关模式全部 401。
  */
 function getApiKey(): string {
   return ensureGatewayApiKey()

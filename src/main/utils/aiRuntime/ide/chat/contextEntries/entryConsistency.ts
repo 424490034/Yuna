@@ -108,7 +108,7 @@ function readMessageText(message: ModelMessage): string {
   if (typeof message.content === 'string') {
     return message.content;
   }
-  // info 工具结果 text/json 包装差异按底层文本归一，避免同源输出被误判为不一致
+  // info 工具结果 text/json 包装差异按底层文本归一，避免同口径输出被误判为不一致
   return comparableTextOfBlocks(readNormalizedMessageBlocks(message) ?? []);
 }
 

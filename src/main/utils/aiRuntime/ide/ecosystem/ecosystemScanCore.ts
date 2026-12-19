@@ -140,7 +140,7 @@ export function dedupeEcosystemItems(
 /**
  * 扫描技能目录（目录自身与一级子目录）
  *
- * @param source 来源目录集合（技能根与 provider 同源）
+ * @param source 来源目录集合（技能根与 provider 同口径）
  * @param errors 错误收集器
  * @returns 技能条目
  */

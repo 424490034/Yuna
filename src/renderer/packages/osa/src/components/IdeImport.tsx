@@ -1,6 +1,6 @@
 // 从 IDE 导入模型：读 IDE 已配好的提供商和模型，挑一个接到 Super Agent。
-// 数据源走 nodeServer /api/ide/osa-import/sources（上游同源聚合）：账户 id/baseUrl 与
-// 网关上游解析、直连运行时完全同源，网关绑定 id 与模型地址必然可被上游解析；
+// 数据源走 nodeServer /api/ide/osa-import/sources（上游同口径聚合）：账户 id/baseUrl 与
+// 网关上游解析、直连运行时完全同口径，网关绑定 id 与模型地址必然可被上游解析；
 // 明文 key 与运行时同口径读取（此前读 IDE 设置快照，其提供商 id 是 ocp-<平台账户id>
 // 形态，与上游 openclaw 账户 id 不是一套体系，且不含明文 key，导致网关调用报
 // Provider 未找到、直连导入的提供商缺 API Key）。
@@ -87,7 +87,7 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
 
   // 网关导入：复用/快捷生成绑定该账户的本地模型网关，SA provider 指向 127.0.0.1:<端口>/v1，
   // api_key 用网关自己的 key（不出本机）。模型名原样传给网关，网关按模型名路由到底层供应商。
-  // 绑定的 providerId 用上游真实账户 id（与本 RPC 同源），网关按地址路由时必然解析得到。
+  // 绑定的 providerId 用上游真实账户 id（与本 RPC 同口径），网关按地址路由时必然解析得到。
   // 账户选定：网关绑定了多个账户时用导入时选的模型名反查所属账户，选不了取第一个。
   const importViaGateway = async (): Promise<string> => {
     const list = await nodePost<{ gateways?: LocalModelGatewayView[] }>('/api/ai/local-model-gateway/list', {})
@@ -160,7 +160,7 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
     return name
   }
 
-  // 直连导入：账户的地址和密钥都来自上游同源聚合（密钥与运行时同口径），直接建/复用 OSA provider
+  // 直连导入：账户的地址和密钥都来自上游同口径聚合（密钥与运行时同口径），直接建/复用 OSA provider
   const importDirect = async (p: ImportProvider): Promise<string> => {
     const norm = (u?: string) => (u || '').replace(/\/$/, '')
     const found = s.providers.find(x => x.name === p.accountId.replace(/\W/g, '-'))

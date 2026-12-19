@@ -123,9 +123,9 @@ export interface CountTokensRequestParams {
   model: string;
   /** 已过滤的消息体 */
   messages: readonly AnthropicCountMessage[];
-  /** 系统提示（与常规轮同源，参与官方计量） */
+  /** 系统提示（与常规轮同口径，参与官方计量） */
   system?: string;
-  /** 工具定义（与常规轮同源，参与官方计量） */
+  /** 工具定义（与常规轮同口径，参与官方计量） */
   tools?: readonly unknown[];
 }
 

@@ -2,7 +2,7 @@
  * 结构化消息块语义比较（账本追加 / 一致性核验 / legacy 尾部同步共用）
  *
  * 口径：对象键顺序、工具结果 output 的字符串与 `{type:'text',value}` 包装差异
- * 以及 SDK 私有字段差异不视为内容变化，保证同源消息经不同投影路径后仍判等。
+ * 以及 SDK 私有字段差异不视为内容变化，保证同口径消息经不同投影路径后仍判等。
  */
 import type { MessageContentBlock } from './types';
 

@@ -86,7 +86,7 @@ export interface YunaShellAPI {
       threadId?: string;
       /** 归属工作区身份键（缺省表示不限定） */
       workspaceRoot?: string | null;
-      /** 发起窗口 id（同源广播可忽略，发起窗口已有本地刷新链） */
+      /** 发起窗口 id（同口径广播可忽略，发起窗口已有本地刷新链） */
       sourceWinId?: string;
     }) => void,
   ): () => void;

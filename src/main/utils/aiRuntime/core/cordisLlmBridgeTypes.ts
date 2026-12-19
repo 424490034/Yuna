@@ -3,7 +3,7 @@
  *
  * 官方 llm 服务类型不进主仓类型图（避免 import 官方包），本模块以结构类型
  * 声明 stream 消费面与 StreamChunk 形态（口径 = 官方 packages/llm types.ts）。
- * stream 源的注入/读取由 cordisLlmModelsRegistry 同源的宿主挂载点负责。
+ * stream 源的注入/读取由 cordisLlmModelsRegistry 同口径的宿主挂载点负责。
  */
 
 /** 官方 LlmFailure（终态失败事实；口径 = 官方 packages/llm LlmFailure） */

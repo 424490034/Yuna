@@ -152,7 +152,7 @@ async function runTranscription(
 ): Promise<VoiceFileTranscriptionResult> {
   const settings = resolveVoiceSttSettings();
   const tier = settings.sttLocalModel;
-  // info dsh 引擎：悬浮球同款 SenseVoice 模型（speechToText 服务下载），失败回落云端不静默换引擎
+  // info dsh 引擎：dsh 官方 SenseVoice 模型（speechToText 服务下载），失败回落云端不静默换引擎
   if (isDshSttEngine(settings)) {
     try {
       const text = await transcribeWithDshStt(audioPath);

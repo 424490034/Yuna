@@ -1,5 +1,5 @@
 /**
- * 压缩前缀装配单测：system/tools 与常规轮线上形状同源。
+ * 压缩前缀装配单测：system/tools 与常规轮线上形状同口径。
  */
 import {
   buildCompactionPrefixContext,

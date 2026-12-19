@@ -108,7 +108,7 @@ export type PlaywrightToolContext = {
   }>;
 };
 
-/** 工具支持的 action 全集（chat 层 schema 枚举应与此保持同源） */
+/** 工具支持的 action 全集（chat 层 schema 枚举应与此保持同口径） */
 export const PLAYWRIGHT_TOOL_ACTIONS = [
   "status",
   "navigate",

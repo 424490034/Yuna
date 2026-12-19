@@ -102,7 +102,7 @@ export function isWorkspaceIdentityKey(value: string): boolean {
 
 /**
  * 绑定值 → 身份键（threads[].workspaceRoot 既可能是身份键，也可能是存量裸路径）：
- * 身份键原样返回；裸路径归一为 folder: 键（与 addReference / 线程创建写入同源）；
+ * 身份键原样返回；裸路径归一为 folder: 键（与 addReference / 线程创建写入同口径）；
  * 空值/非字符串/纯空白返回 null。
  */
 export function normalizeIdentityKey(bound: string | null | undefined): string | null {
@@ -118,7 +118,7 @@ export function normalizeIdentityKey(bound: string | null | undefined): string |
 
 /**
  * 工作区身份解析优先级：线程绑定 → 调用窗口 → 全局快照。
- * 参考项目根与工具只读白名单必须与调用方（线程归属）同源：
+ * 参考项目根与工具只读白名单必须与调用方（线程归属）同口径：
  * editor 独立窗口下窗口身份 ≠ 全局身份，用全局身份取 refs 会得到空清单，
  * 模型因此读不到用户已添加的参考项目（表现为「模型说无法读取参考项目文件」）。
  */

@@ -56,7 +56,7 @@ export type TerminalToolCreateOpts = {
 	passwordAutofill?: string;
 };
 
-/** SSH 算法默认选项（与渲染层 TERMINAL_SSH_ALGORITHM_OPTIONS 同源） */
+/** SSH 算法默认选项（与渲染层 TERMINAL_SSH_ALGORITHM_OPTIONS 同口径） */
 const SSH_ALGORITHM_DEFAULTS = {
 	cipher: ['chacha20-poly1305@openssh.com', 'aes256-gcm@openssh.com', 'aes256-ctr', 'aes192-ctr', 'aes128-ctr'],
 	kex: [
@@ -161,7 +161,7 @@ async function resolveStoredProfile(profileNeedle?: string | null): Promise<{
 	};
 }
 
-/** 将 args 字符串按 shell 风格切分（支持 "..." / '...' 引号；与渲染层 parseArgsString 同源） */
+/** 将 args 字符串按 shell 风格切分（支持 "..." / '...' 引号；与渲染层 parseArgsString 同口径） */
 function parseArgsString(s: string): string[] {
 	const trimmed = s.trim();
 	if (!trimmed) {
@@ -176,7 +176,7 @@ function parseArgsString(s: string): string[] {
 	return out;
 }
 
-/** 每行 KEY=VAL；返回 undefined 表示没有自定义项（与渲染层 parseEnvString 同源） */
+/** 每行 KEY=VAL；返回 undefined 表示没有自定义项（与渲染层 parseEnvString 同口径） */
 function parseEnvString(s: string): Record<string, string> | undefined {
 	const lines = s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 	if (lines.length === 0) {
@@ -213,7 +213,7 @@ function matchesAlgorithmDefault(items: string[], defaults: string[]): boolean {
 	return items.length === defaults.length && items.every((item, index) => item === defaults[index]);
 }
 
-/** 追加 SSH 算法参数（与渲染层 appendSshAlgorithmArgs 同源） */
+/** 追加 SSH 算法参数（与渲染层 appendSshAlgorithmArgs 同口径） */
 function appendSshAlgorithmArgs(
 	args: string[],
 	algorithms: TerminalProfileRecord['sshAlgorithms'],
@@ -242,7 +242,7 @@ function appendSshAlgorithmArgs(
 	}
 }
 
-/** 追加端口转发参数（与渲染层 appendSshForwardingArgs 同源） */
+/** 追加端口转发参数（与渲染层 appendSshForwardingArgs 同口径） */
 function appendSshForwardingArgs(args: string[], forwards: TerminalProfileRecord['sshForwardedPorts']): void {
 	for (const forward of forwards) {
 		if (forward.type === 'dynamic' && forward.port > 0) {
@@ -301,7 +301,7 @@ function buildSshControlArgsForProfile(
   return plan.args;
 }
 
-/** 构建 SSH 连接参数（与渲染层 buildSshConnectionArgs 同源） */
+/** 构建 SSH 连接参数（与渲染层 buildSshConnectionArgs 同口径） */
 function buildSshConnectionArgs(
 	profile: TerminalProfileRecord,
 	options: {
@@ -442,7 +442,7 @@ function buildTerminalProfileTarget(profile: TerminalProfileRecord): string {
 	return profile.shell.trim();
 }
 
-/** 根据配置生成终端会话创建参数（SSH 缺少必填项时退回本地逻辑；与渲染层 buildTermSessionCreatePayload 同源） */
+/** 根据配置生成终端会话创建参数（SSH 缺少必填项时退回本地逻辑；与渲染层 buildTermSessionCreatePayload 同口径） */
 function buildTermSessionCreatePayload(
 	profile: TerminalProfileRecord,
 ): Record<string, unknown> {
@@ -556,7 +556,7 @@ export function syncTerminalSettings(raw: unknown): { profileCount: number } {
 
 /**
  * 按名称/id/host 解析 profile 并映射为 SFTP 连接快照（找不到或非 ssh 返回 null）。
- * 供 internal-URL 的 ssh:// handler 复用（与终端面板 SFTP 同源 profile 体系）。
+ * 供 internal-URL 的 ssh:// handler 复用（与终端面板 SFTP 同口径 profile 体系）。
  * @param needle 名称/id/host 片段；缺省取默认 profile
  * @returns SFTP profile 快照；未命中 null
  */

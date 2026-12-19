@@ -41,7 +41,7 @@ export const EditorDropOverlay = memo(function EditorDropOverlay({
 	if (!region) {
 		return null;
 	}
-	// center 且未禁拆分时全区也走同款高亮（官方 overlay center=全区 + 提示并入）
+	// center 且未禁拆分时全区也走相同高亮（官方 overlay center=全区 + 提示并入）
 	const style = overlayStyleFor(region);
 	return (
 		<div className="ref-editor-drop-overlay-root" style={offsetTop > 0 ? { top: offsetTop } : undefined} aria-hidden>
