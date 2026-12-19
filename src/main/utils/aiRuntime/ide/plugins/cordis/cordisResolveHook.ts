@@ -239,6 +239,64 @@ export function settingsNamespace(name) {
 }
 
 /**
+ * 生成 session-store 兼容模块源码。
+ *
+ * 官方 appendPluginRecord 只接受真实 SessionStore 拥有的会话；IDE 门面会话
+ * 通过进程级桥改走线程快照权威。非 IDE 会话仍回退宿主官方实现以保持身份和语义。
+ *
+ * @param hostEntryPath 宿主 dsh-session-store 入口文件绝对路径
+ * @returns 兼容模块源码
+ */
+export function buildSessionStoreCompatModuleSource(hostEntryPath: string): string {
+  const hostUrl = pathToFileURL(hostEntryPath).href;
+  return `/**
+ * 宿主兼容层（由 IDE 运行时生成，勿手改）：接管 IDE 会话的官方插件记录入口。
+ */
+import * as hostSessionStore from ${JSON.stringify(hostUrl)};
+export * from ${JSON.stringify(hostUrl)};
+export { default } from ${JSON.stringify(hostUrl)};
+
+/** 官方 appendPluginRecord：IDE 门面走线程快照，宿主会话保持官方实现。 */
+export function appendPluginRecord(session, type, data) {
+  const bridge = globalThis[Symbol.for('yuna.dsh.session.append-plugin-record')];
+  if (typeof bridge === 'function') {
+    const seq = bridge(session, type, data);
+    if (seq !== undefined) return seq;
+  }
+  return hostSessionStore.appendPluginRecord(session, type, data);
+}
+`;
+}
+
+/**
+ * 写入 session-store 兼容模块并返回 file URL。
+ *
+ * @param hookDir 兼容模块落盘目录
+ * @returns 兼容模块地址；宿主包不可解析或写入失败时 undefined
+ */
+export function ensureSessionStoreCompatModule(hookDir: string): string | undefined {
+  try {
+    const hostEntry = requireFromHere.resolve('@deepseek-ai/dsh-session-store');
+    if (!fs.existsSync(hostEntry)) return undefined;
+    const compatDir = path.join(hookDir, 'compat');
+    const compatPath = path.join(compatDir, 'dsh-session-store.mjs');
+    const source = buildSessionStoreCompatModuleSource(hostEntry);
+    fs.mkdirSync(compatDir, { recursive: true });
+    if (!fs.existsSync(compatPath) || fs.readFileSync(compatPath, 'utf8') !== source) {
+      fs.writeFileSync(compatPath, source, 'utf8');
+    }
+    return pathToFileURL(compatPath).href;
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] session-store 兼容模块生成失败: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
+}
+
+/**
  * 生成宿主兼容模块映射（裸 specifier → 兼容模块 file URL；无需兼容时为空对象）
  *
  * @param hookDir 落盘目录（缺省 userData/cordis-hooks）
@@ -255,6 +313,10 @@ export function ensureCordisCompatModules(hookDir?: string): Record<string, stri
   const uiThemePath = ensureUiThemeCompatModule(hookDir ?? defaultHookDir());
   if (uiThemePath) {
     map['@deepseek-ai/dsh-client-ui-theme'] = pathToFileURL(uiThemePath).href;
+  }
+  const sessionStoreUrl = ensureSessionStoreCompatModule(hookDir ?? defaultHookDir());
+  if (sessionStoreUrl) {
+    map['@deepseek-ai/dsh-session-store'] = sessionStoreUrl;
   }
   return map;
 }

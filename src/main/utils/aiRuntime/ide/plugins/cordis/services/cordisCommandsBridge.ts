@@ -133,3 +133,40 @@ export async function executeCordisCommandBridge(
   }
   return executeCordisCommand({ slash, args });
 }
+
+/**
+ * 按 DSH `Session.command` 的完整命令行语义执行并只报告是否解析到定义。
+ *
+ * 官方 CommandRuntime 受理后，即使命令 handler 抛出业务错误也必须继续向上抛，
+ * 不能回落为旧适配器或伪装成未匹配。只有官方严格解析不到定义时，才继续复用
+ * IDE 旧命令表，使 IDE 已有命令与 DSH 插件命令共享同一公开入口。
+ *
+ * @param threadId IDE 线程与官方 agent scope 的身份
+ * @param line 保留原始空白的完整命令行
+ * @returns 至少一个真实命令定义是否受理了该行
+ */
+export async function executeCordisCommandLineBridge(
+  threadId: string,
+  line: string,
+): Promise<{ readonly matched: boolean }> {
+  const official = readOfficialCommands();
+  if (official) {
+    // info 官方服务存在时，门面不可用属于真实执行失败，不能静默落到另一张命令表。
+    const facade = getDshAgentFacade(threadId);
+    const execution = await official.execute(
+      facade,
+      line,
+      [],
+      new AbortController().signal,
+    );
+    if (execution !== undefined) return { matched: true };
+  }
+
+  const parsed = /^\/([a-z][a-z0-9_-]*)(?=$|[\t\n\r ])/u.exec(line);
+  const slash = parsed?.[1];
+  if (parsed === null || slash === undefined || findCordisCommand(slash) === undefined) {
+    return { matched: false };
+  }
+  await executeCordisCommand({ slash, args: line.slice(parsed[0].length) });
+  return { matched: true };
+}

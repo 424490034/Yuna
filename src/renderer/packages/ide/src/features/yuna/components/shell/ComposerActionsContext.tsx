@@ -1,13 +1,16 @@
 import { createContext, type ReactNode } from 'react';
 import type { ComposerHistoryHit } from '../../hooks/useComposerInputHistory';
-import type { ComposerLineRange } from '../../utils/composerSegments';
+import type { ComposerLineRange, ComposerSegment } from '../../utils/composerSegments';
 import type { TerminalSelectionSnapshot } from '../../utils/terminalSnapshot';
 
 /** 聊天输入区核心动作：由 App 注入，避免经 sharedComposerProps 每层传递新函数引用 */
 export type ComposerActionsValue = {
-	onSend: () => void;
+	/** 发送当前草稿；需要等待宿主接受结果时返回 Promise。 */
+	onSend: () => void | Promise<void>;
 	/** 以指定文本直接发送（语音转写等纯文本入口；可返回 Promise 以支持失败回退） */
 	onSendText?: (text: string) => void | Promise<void>;
+	/** 以指定结构化片段直接发送；DSH 模型化提交用它避免先把 chip 降级回草稿。 */
+	onSendSegments?: (segments: ComposerSegment[]) => void | Promise<void>;
 	onAbort: () => void;
 	onNewThread: () => void;
 	onExplorerOpenFile: (rel: string, lineRange?: ComposerLineRange) => void;

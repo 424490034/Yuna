@@ -1,4 +1,4 @@
-import { FocusEvent, memo, useCallback } from 'react';
+import { memo, useCallback } from 'react';
 import styled from 'styled-components';
 import { Search } from '@icon-park/react';
 import { IconPack } from '../../../../../../../../../components/Icon';

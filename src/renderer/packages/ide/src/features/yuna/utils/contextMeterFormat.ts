@@ -209,6 +209,9 @@ export function estimateComposerSegmentsCharLength(segments: ReadonlyArray<Compo
 		} else if (s.kind === 'paste') {
 			// info 粘贴附件：发送时全文注入正文，按 wire token + 全文计入
 			n += s.name.length + 14 + s.text.length;
+		} else if (s.kind === 'dsh_reference') {
+			// DSH 插件引用按展示标签近似计入
+			n += s.label.length + 4;
 		} else {
 			// info 知识库引用（整库/文档）：按名称长度近似计入
 			n += s.name.length + 4;
@@ -381,6 +384,10 @@ function estimateComposerSegmentsTextStats(segments: ReadonlyArray<ComposerSegme
 			// info 粘贴附件：发送时全文注入正文，按 wire token + 全文计入文本量
 			chars += s.name.length + 14 + s.text.length;
 			cjk += countCjkChars(s.name) + countCjkChars(s.text);
+		} else if (s.kind === 'dsh_reference') {
+			// DSH 插件引用按展示标签近似计入
+			chars += s.label.length + 4;
+			cjk += countCjkChars(s.label);
 		} else {
 			// info 知识库引用（整库/文档）：按名称长度近似计入
 			chars += s.name.length + 4;

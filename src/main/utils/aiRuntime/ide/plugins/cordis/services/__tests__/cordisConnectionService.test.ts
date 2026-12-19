@@ -201,9 +201,8 @@ describe('createCordisConnectionService', () => {
     it('非回环请求拒绝：admit 带 rejection、requestRejection 返回 403', () => {
       const service = createCordisConnectionService();
       const verdict = service.admit({ socket: { remoteAddress: '192.168.1.9' } });
-      expect(verdict.rejection).toBeDefined();
-      expect(verdict.rejection?.status).toBe(403);
-      expect(service.requestRejection({ socket: { remoteAddress: '10.0.0.2' } })?.status).toBe(403);
+      expect(verdict.rejection).toBe(403);
+      expect(service.requestRejection({ socket: { remoteAddress: '10.0.0.2' } })).toBe(403);
     });
 
     it('allowsRemoteAuthorities 时非回环也放行', () => {
@@ -212,10 +211,11 @@ describe('createCordisConnectionService', () => {
       expect('rejection' in verdict).toBe(false);
     });
 
-    it('无 socket 信息的请求按拒绝处理（fail-closed）', () => {
+    it('旧版插件只传 headers 时按本机回环服务放行', () => {
       const service = createCordisConnectionService();
-      expect(service.admit({}).rejection).toBeDefined();
-      expect(service.admit({ socket: {} }).rejection).toBeDefined();
+      expect(service.admit({}).rejection).toBeUndefined();
+      expect(service.admit({ socket: {} }).rejection).toBeUndefined();
+      expect(service.requestRejection({})).toBeUndefined();
     });
 
     it('fence 两形态共存：dsh 生态插件的探测路径全部可用', () => {
@@ -226,12 +226,12 @@ describe('createCordisConnectionService', () => {
       expect(typeof service.admit).toBe('function');
     });
 
-    it('isAuthenticated：回环放行 true、非回环 false、无 socket false、allowsRemoteAuthorities 放行', () => {
+    it('isAuthenticated：回环与旧版 headers-only 请求放行、非回环拒绝、allowsRemoteAuthorities 放行', () => {
       const service = createCordisConnectionService();
       expect(service.isAuthenticated({ socket: { remoteAddress: '127.0.0.1' } })).toBe(true);
       expect(service.isAuthenticated({ socket: { remoteAddress: '::1' } })).toBe(true);
       expect(service.isAuthenticated({ socket: { remoteAddress: '192.168.1.9' } })).toBe(false);
-      expect(service.isAuthenticated({})).toBe(false);
+      expect(service.isAuthenticated({})).toBe(true);
       const remoteService = createCordisConnectionService({ allowsRemoteAuthorities: true });
       expect(remoteService.isAuthenticated({ socket: { remoteAddress: '192.168.1.9' } })).toBe(true);
     });

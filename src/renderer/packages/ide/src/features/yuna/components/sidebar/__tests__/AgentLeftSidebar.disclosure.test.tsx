@@ -51,6 +51,7 @@ function makeProps(overrides?: Partial<AgentLeftSidebarProps>): AgentLeftSidebar
 		openQuickOpen: noop,
 		openPluginSettings: noop,
 		openGeneralSettings: noop,
+		openDshOnboarding: noop,
 		...overrides,
 	};
 }

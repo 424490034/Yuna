@@ -28,6 +28,8 @@ import { OpenWorkspaceModal } from '../sidebar/OpenWorkspaceModal';
 import { AsyncJobsPanel } from '../asyncJobs/AsyncJobsPanel';
 import { QuickOpenPalette } from '../common/quickOpenPalette';
 import { executeExtensionCommand, listExtensionCommands } from '../../extensions/extCommandRuntime';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import type { DshSettingsOnboardingStep } from '../../extensions/dshRuntime/useDshSettingsOnboarding';
 import type { QuickOpenSearchFn } from '../../hooks/useWorkspaceManager';
 import { SlashCommandsHelpPop } from '../panel/SlashCommandsHelpPop';
 import { SettingsErrorBoundary } from './SettingsErrorBoundary';
@@ -47,6 +49,7 @@ import { IconArrowUpRight, IconFolderPlus, IconPencil, IconTrash } from '../comm
 import type { AgentSidebarWorkspace } from '../sidebar/AgentLeftSidebar';
 import type { ShellLayoutMode } from './shellLayoutStorage';
 import { useAppShellGitActions, useAppShellGitMeta } from './appShellContexts';
+import { DshContextMenuOverlay } from './DshContextMenuOverlay';
 
 const SettingsPage = lazy(() => import('../settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
@@ -146,6 +149,11 @@ export type AppShellOverlaysProps = {
 	settingsOpenPending: boolean;
 	closeSettingsPage: () => void | Promise<void>;
 	settingsPageProps: SettingsPageProps;
+	/** 当前需要由插件自身接管的设置引导步骤。 */
+	onboardingActiveStep: DshSettingsOnboardingStep | null;
+	onboardingExplicit: boolean;
+	onboardingComplete: () => void;
+	onboardingOpenSection: (id: string) => void;
 	/** 布局切换遮罩 */
 	layoutSwitchPending: boolean;
 	layoutSwitchTarget: ShellLayoutMode | null;
@@ -293,6 +301,10 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	settingsOpenPending,
 	closeSettingsPage,
 	settingsPageProps,
+	onboardingActiveStep,
+	onboardingExplicit,
+	onboardingComplete,
+	onboardingOpenSection,
 	layoutSwitchPending,
 	layoutSwitchTarget,
 	plusMenuOpen,
@@ -401,6 +413,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	);
 	return (
 		<>
+			<DshContextMenuOverlay />
 			{activeWorkspaceMenuItem && workspaceMenuPosition ? (
 				<div
 					ref={workspaceMenuRef}
@@ -512,6 +525,25 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				referenceNames={referenceNames}
 				t={t}
 			/>
+
+			{onboardingActiveStep ? (
+				<PluginSlotOutlet
+					slotId="settings.onboarding"
+					context={{
+						threadId: null,
+						workspaceRoot: workspace,
+						activeWorkflowId: null,
+						t,
+					}}
+					ownerProps={{
+						stepId: onboardingActiveStep.id,
+						explicit: onboardingExplicit,
+						complete: onboardingComplete,
+						openSection: onboardingOpenSection,
+					}}
+					only={onboardingActiveStep.id}
+				/>
+			) : null}
 
 			<Activity mode={settingsPageOpen || settingsOpenPending ? 'visible' : 'hidden'}>
 				<div className="ref-settings-backdrop" role="presentation" onClick={() => void closeSettingsPage()}>

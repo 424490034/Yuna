@@ -161,7 +161,16 @@ export function ComposerRichInput({
 			}
 			el.focus();
 			for (const att of attachments) {
-				insertFileChipAtCaret(el, att.relPath, newSegmentId(), domHandlers, att.imageMeta);
+				insertFileChipAtCaret({
+					root: el,
+					relPath: att.relPath,
+					segId: newSegmentId(),
+					handlers: domHandlers,
+					imageMeta: att.imageMeta,
+					source: att.source,
+					attachmentId: att.attachmentId,
+					name: att.name,
+				});
 			}
 		},
 		[innerRef, onComposerAttachFiles, domHandlers]

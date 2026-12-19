@@ -67,6 +67,35 @@ export interface PluginClientEntryView {
   config?: Record<string, unknown>;
 }
 
+/**
+ * 合并插件与 bundle 行客户端入口，并按安装目录去重。
+ *
+ * 同一个插件包可能同时来自「已安装插件记录」和 bundle patch 的多个组合行（主行、
+ * 子路径行都会解析回同一个 package.json）。客户端声明属于包而非 loader 行，重复下发
+ * 会让同一模块 apply 两次并触发槽位冲突；这里保留先出现的描述符，让已安装插件记录
+ * 携带的同步配置优先。
+ *
+ * @param primary 已安装插件入口
+ * @param additional bundle 行入口
+ * @returns 目录唯一的客户端入口清单
+ */
+export function mergePluginClientEntries(
+  primary: readonly PluginClientEntryView[],
+  additional: readonly PluginClientEntryView[],
+): PluginClientEntryView[] {
+  const seen = new Set<string>();
+  const merged: PluginClientEntryView[] = [];
+  for (const entry of [...primary, ...additional]) {
+    const key = getNormalizedDirKey(entry.installDir);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(entry);
+  }
+  return merged;
+}
+
 /** 目录客户端声明相关文件集合（清单候选 + package.json 兜底） */
 function declarationStampFiles(installDir: string): string[] {
   return [

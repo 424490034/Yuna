@@ -948,6 +948,10 @@ export default defineConfig({
       // eslint-disable-next-line no-console
       console.log(`[vite] 插件路由反代目标 nodeServer: ${target}`);
       return {
+        // info 官方插件客户端常把同源 API 写死为 /api/<plugin>/*；开发页 origin 是 Vite，
+        //      必须交给 nodeServer 由「宿主路由优先 + webServer 已登记路由」统一裁决。
+        //      生产页本就由 nodeServer 承载，此规则只补齐 dev 语义差异。
+        '^/api(/|$)': { target, changeOrigin: true },
         '^/plugins(/|$)': { target, changeOrigin: true },
         '^/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
         // info 点前缀插件路由（如 dsh-orb 的 /.dsh-orb）：首段以点开头，dsh-* 规则不命中，单列转发

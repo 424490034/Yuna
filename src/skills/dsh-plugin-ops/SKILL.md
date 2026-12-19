@@ -30,6 +30,40 @@ modify IDE source, and does not disable fail-loud gates.
    cordis event bus (emit/parallel/serial/waterfall) plus agent-scoped dispatch
    filtered by facade identity. Listener failures are logged, never fatal.
 
+## Step 0 — Pre-install model precheck (模型预检)
+
+Before installing a DSH plugin, run a pre-install precheck and give the user a
+predicted support level **before** touching the install pipeline. Do not install
+when the verdict is 暂不支持 (unsupported).
+
+1. **Read the package** — `package.json` (`name`, `version`, `engines.dsh`,
+   `peerDependencies`, `dsh.client`, `dsh.bundle.patch`) and the entry module's
+   static exports (`name`, `inject`, `Config`, `apply`).
+2. **Classify each `inject` key** against `references/support-matrix.md`:
+   - Provided (host mounts an implementation) → supported.
+   - Client UI (renderer-only) → handled by the IDE client compatibility layer;
+     not counted as missing.
+   - Missing / explicitly unavailable → the plugin cannot run as-is.
+3. **Check consumed client surfaces** (for client-UI plugins) against the compat
+   audit: slots (host alias map), primitives (all 78 referenced primitives are
+   implemented), gateway streams, and the known-limitation list below.
+4. **Check model requirements** — a plugin that registers an LLM adapter
+   (`llm`), overrides `agentDefaultModel`, or declares model/provider names must
+   be satisfied by the IDE's configured models. State which model(s) it needs and
+   whether they are configured; a missing model is 部分支持, not a crash.
+5. **Produce the verdict**:
+   - **完全支持 (full)** — every required service/surface is provided and no known
+     limitation is hit.
+   - **部分支持 (partial)** — installable and runs, but hits a known limitation or an
+     approximate slot mapping; list exactly what is partial.
+   - **暂不支持 (unsupported)** — a required service is missing/explicitly
+     unavailable, the manifest is unrecognized, or `engines.dsh` fails.
+6. Report the verdict with evidence **before** installing. Never bypass the
+   install gate or fabricate support for a missing key.
+
+The same three-way label is shown on the plugin card in the plugin panel
+(支持级别徽标), derived from the `plugins:doctor` report (ignoring activation).
+
 ## Step 1 — Install a plugin
 
 1. Identify the package form: a directory with `package.json` + entry module

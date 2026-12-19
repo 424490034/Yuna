@@ -89,10 +89,10 @@ export interface CordisConnectionRpc {
   intercept: (channel: string, matches: (endpoint: string) => boolean, handler: CordisRpcHandler) => () => void;
 }
 
-/** 官方 admit 裁决（拒绝时携带 rejection，放行时无该键） */
+/** 官方 admit 裁决（拒绝时携带数字 HTTP 状态，放行时无该键） */
 export interface CordisAdmitVerdict {
-  /** 拒绝响应（官方语义：verdict 带 rejection 键即拒绝） */
-  rejection?: { status: number; message: string };
+  /** 拒绝状态（官方语义：verdict 带 rejection 数字即拒绝） */
+  rejection?: number;
 }
 
 /** 官方 fence 面的请求形状（插件传原生 http.IncomingMessage，仅用 remoteAddress） */
@@ -122,7 +122,7 @@ export interface CordisConnectionService {
    */
   readonly requestRejection: (
     request: CordisConnectionRequestLike,
-  ) => CordisAdmitVerdict['rejection'] | undefined;
+  ) => number | undefined;
   /**
    * 官方鉴权探针：请求是否通过 fence 裁决（等价 admit 无 rejection）
    * dsh-orb 等生态插件以 `connection.isAuthenticated(request)` 判定路由准入。
@@ -222,18 +222,24 @@ export function createCordisConnectionService(
   const allowsRemoteAuthorities = options.allowsRemoteAuthorities === true;
   // info 官方 fence 裁决：回环放行（verdict 无 rejection 键）；非回环拒绝（403）。
   //      allowsRemoteAuthorities 时非回环也放行（官方 remote authorities 语义）
+  const rejectionFor = (request: CordisConnectionRequestLike): number | undefined => {
+    if (allowsRemoteAuthorities) return undefined;
+    const remote = request?.socket?.remoteAddress;
+    // info 旧版插件（如 dsh-browser-cdp）按官方 requestRejection(request) 只传 headers，
+    //      不携带 socket；裸 webServer 仅绑定 127.0.0.1，因此缺席 socket 不等同远端请求。
+    if (remote === undefined || isLoopbackRemote(remote)) return undefined;
+    return 403;
+  };
   const admit = (request: CordisConnectionRequestLike): CordisAdmitVerdict => {
-    if (allowsRemoteAuthorities) return {};
-    const remote = request?.socket?.remoteAddress ?? '';
-    if (isLoopbackRemote(remote)) return {};
-    return { rejection: { status: 403, message: 'forbidden' } };
+    const rejection = rejectionFor(request);
+    return rejection === undefined ? {} : { rejection };
   };
   return {
     allowsRemoteAuthorities,
 
     admit,
 
-    requestRejection: (request) => admit(request).rejection,
+    requestRejection: (request) => rejectionFor(request),
 
     isAuthenticated: (request) => admit(request).rejection === undefined,
 

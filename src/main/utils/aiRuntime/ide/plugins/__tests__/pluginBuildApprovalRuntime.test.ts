@@ -100,6 +100,38 @@ describe('runPluginBuildGate', () => {
     expect(result).toEqual({ hasBuildScripts: true, decision: 'deny', executedScripts: [] });
   });
 
+  it('预构建包跳过 prepare，仅保留安装期脚本审批', async () => {
+    const asker = jest.fn();
+    const result = await runPluginBuildGate({
+      pluginDir: pluginDir({ prepare: 'node -e "process.exit(7)"' }),
+      pluginName: 'demo',
+      marketplaceName: 'gate-market',
+      prebuiltPackage: true,
+      askBuildApproval: asker,
+    });
+    expect(result).toEqual({ hasBuildScripts: true, decision: 'not-needed', executedScripts: [] });
+    expect(asker).not.toHaveBeenCalled();
+  });
+
+  it('预构建包仍对 postinstall 执行显式审批', async () => {
+    const asker = jest.fn().mockResolvedValue({ decision: 'deny', remember: false });
+    const result = await runPluginBuildGate({
+      pluginDir: pluginDir({
+        prepare: 'node -e "process.exit(7)"',
+        postinstall: 'node -e "process.exit(8)"',
+      }),
+      pluginName: 'demo',
+      marketplaceName: 'gate-market',
+      prebuiltPackage: true,
+      askBuildApproval: asker,
+    });
+    expect(result.decision).toBe('deny');
+    expect(asker).toHaveBeenCalledWith({
+      pluginName: 'demo',
+      scripts: [{ name: 'postinstall', command: 'node -e "process.exit(8)"' }],
+    });
+  });
+
   it('已记住拒绝时直接跳过且不再询问', async () => {
     rememberPluginBuildDecision('gate-market', 'demo', 'deny');
     const asker = jest.fn();

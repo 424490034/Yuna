@@ -20,6 +20,12 @@ export type ScmMenuItem = {
 	checked?: boolean;
 	/** 图标（存在时以图标替代勾选列） */
 	icon?: ScmCodiconName;
+	/** 由上下文菜单插件贡献渲染的自定义图标节点。 */
+	customIcon?: ReactNode;
+	/** 仅用于展示的在线快捷键键帽，不负责执行命令。 */
+	shortcut?: ReactNode;
+	/** 执行动作前是否由菜单统一关闭；DSH 动作由共享解析实例自行关闭。 */
+	closeOnSelect?: boolean;
 	/** 该项之前渲染分隔线（菜单分组） */
 	separatorBefore?: boolean;
 	/** 子菜单（存在时该项作为容器项，hover 展开；仅支持一层） */
@@ -33,6 +39,14 @@ type Props = {
 	onClose: () => void;
 	/** 层级（缺省 12000；需要盖住快速选择浮层时传入更高值） */
 	zIndex?: number;
+	/** 插件组件贡献区，位于普通动作之后、footer 动作之前。 */
+	content?: ReactNode;
+	/** 位于插件内容之后的动作；与普通动作共享菜单行和子菜单能力。 */
+	footerItems?: readonly ScmMenuItem[];
+	/** 保留动作声明的首个分隔线，DSH 契约要求按声明位置精确呈现。 */
+	preserveLeadingSeparator?: boolean;
+	/** DSH 共享菜单的退场阶段；阶段结束时由服务从统一状态中移除弹层。 */
+	exiting?: 'replace' | 'dismiss' | null;
 };
 
 /** 子菜单面板宽度估算（与 .ref-explorer-ctx-menu min-width 一致，用于左侧翻转与视口钳制） */
@@ -42,7 +56,7 @@ const SUB_WIDTH = 220;
  * SCM 右键菜单（轻量自绘，复用资源管理器菜单样式与视口钳制模式）。
  * 支持勾选态、分隔线与一层子菜单（hover 展开，fixed 定位不受父级滚动裁剪）。
  */
-export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
+export function ScmContextMenu({ x, y, items, onClose, zIndex, content, footerItems, preserveLeadingSeparator, exiting }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
 	// 子菜单 portal 根（渲染于 document.body，脱离菜单根的 backdrop-filter/overflow 影响）
@@ -111,6 +125,10 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 			const target = e.target as Node;
 			// info 子菜单 portal 渲染于菜单根之外，外点关闭判定需同时覆盖两个根
 			if (menuRef.current?.contains(target) || subPortalRef.current?.contains(target)) {
+				return;
+			}
+			// 显式触发按钮自己负责开关；先关闭会破坏同一个按钮的 toggle 语义。
+			if ((e.target as Element | null)?.closest?.('[data-context-menu-trigger]')) {
 				return;
 			}
 			onClose();
@@ -183,7 +201,9 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 	/** 渲染单条菜单项内容（勾选前缀 + 标签） */
 	const renderItemContent = (item: ScmMenuItem): ReactNode => (
 		<>
-			{item.icon ? (
+			{item.customIcon !== undefined ? (
+				<span className="ref-explorer-ctx-item-icon">{item.customIcon}</span>
+			) : item.icon ? (
 				<span className="ref-explorer-ctx-item-icon">
 					<ScmCodicon name={item.icon} />
 				</span>
@@ -191,6 +211,7 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 				<span className="ref-explorer-ctx-check">{item.checked ? '✓' : ''}</span>
 			)}
 			<span className="ref-explorer-ctx-item-label">{item.label}</span>
+			{item.shortcut !== undefined ? <span className="ref-dsh-ctx-shortcut">{item.shortcut}</span> : null}
 		</>
 	);
 
@@ -212,7 +233,7 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 				role="menuitem"
 				className={cls}
 				onClick={() => {
-					onClose();
+					if (item.closeOnSelect !== false) onClose();
 					item.onClick?.();
 				}}
 			>
@@ -221,16 +242,18 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 		);
 	};
 
-	/** 渲染顶层项列表（separatorBefore 项前插分组分隔线；子菜单容器 hover 展开，叶子项 hover 即时收起子菜单） */
-	const renderItems = (): ReactNode =>
-		items.map((item, index) => {
-			const prev = items[index - 1];
+	/** 渲染一个动作区；子区保留自己的首项分隔语义，不借用前后区的前一项。 */
+	const renderItems = (list: readonly ScmMenuItem[], separateFirst = false): ReactNode =>
+		list.map((item, index) => {
+			const prev = list[index - 1];
+			const hasLeadingDivider = separateFirst || preserveLeadingSeparator === true;
 			const divider =
-				item.separatorBefore && prev ? <div key={`${item.key}-sep`} className="ref-explorer-ctx-divider" role="separator" /> : null;
+				item.separatorBefore && (prev !== undefined || hasLeadingDivider)
+					? <div key={`${item.key}-sep`} className="ref-explorer-ctx-divider" role="separator" />
+					: null;
 			const node: ReactNode = item.children ? (
 				<div
 					key={item.key}
-					// info 子菜单容器：hover 展开子面板（矩形取容器行本身，与按钮同尺寸）
 					onMouseEnter={(e) => enterSub(item.key, e.currentTarget.getBoundingClientRect())}
 					onMouseLeave={leaveSub}
 				>
@@ -254,13 +277,17 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 
 	// 当前展开的子菜单数据源与触发行矩形（父项被移除/重开时自然不渲染）
 	const openSubParent = openSub ? items.find((it) => it.key === openSub.key) : undefined;
+	const openSubFooterParent = openSub ? footerItems?.find((it) => it.key === openSub.key) : undefined;
+	const openSubOwner = openSubParent ?? openSubFooterParent;
 	const openSubRect = openSub?.rect;
 
 	return createPortal(
 		<div
 			ref={menuRef}
-			className="ref-explorer-ctx-menu ref-scm-ctx"
+			className={`ref-explorer-ctx-menu ref-scm-ctx${exiting ? ` is-exiting is-exiting--${exiting}` : ''}`}
 			role="menu"
+			data-context-menu=""
+			data-dsh-menu-phase={exiting ?? 'enter'}
 			style={{
 				left: pos?.left ?? x,
 				top: pos?.top ?? y,
@@ -271,10 +298,12 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 			onMouseDown={(e) => e.stopPropagation()}
 			aria-label={t('scm.contextMenuLabel')}
 		>
-			{renderItems()}
+			{renderItems(items)}
+			{content}
+			{footerItems?.length ? <div className="ref-dsh-ctx-footer">{renderItems(footerItems, true)}</div> : null}
 			{/* 子菜单面板：portal 渲染到 body —— 主题会给菜单根加 backdrop-filter（成为 fixed 后代的包含块），
 			    在菜单根内渲染会被其 overflow 裁剪并撑出滚动区；portal 到 body 后 fixed 定位回归视口基准 */}
-			{openSubParent?.children && activeSubLayout && openSubRect
+			{openSubOwner?.children && activeSubLayout && openSubRect
 				? createPortal(
 						<div
 							ref={(node) => {
@@ -291,11 +320,11 @@ export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 								...(zIndex ? { zIndex: zIndex + 100 } : null),
 							}}
 							onMouseDown={(e) => e.stopPropagation()}
-							onMouseEnter={() => enterSub(openSubParent.key, openSubRect)}
+							onMouseEnter={() => enterSub(openSubOwner.key, openSubRect)}
 							onMouseLeave={leaveSub}
 						>
 							{/* info 子面板内项不绑定 collapseSub（否则 hover 即关闭所在面板） */}
-							{openSubParent.children.map((child) => (
+							{openSubOwner.children.map((child) => (
 								<div key={child.key}>{renderLeafInner(child)}</div>
 							))}
 						</div>,

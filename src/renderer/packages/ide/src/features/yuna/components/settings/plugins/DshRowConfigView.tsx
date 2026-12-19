@@ -17,6 +17,7 @@
 import { useSyncExternalStore, useMemo, type ReactNode } from 'react';
 
 import {
+  isRenderablePluginSlotRegistration,
   pluginSlotRegistry,
   type PluginSlotContext,
 } from '../../../extensions/pluginSlotsCore';
@@ -84,6 +85,7 @@ function useRowConfigContributions(pluginId: string): RowConfigContribution[] {
   void version;
   return pluginSlotRegistry
     .list('settings.plugins.rowConfig')
+    .filter(isRenderablePluginSlotRegistration)
     .filter((registration) => registration.pluginId === pluginId)
     .map((registration, index) => ({
       key: `${registration.pluginId}#${index}`,
@@ -248,6 +250,11 @@ export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
         ) : null}
         {description ? <p className="ref-dsh-rowconfig-desc">{description}</p> : null}
       </div>
+      <PluginSlotOutlet
+        slotId="plugins.bundle.activation"
+        context={baseContext}
+        owner={resolvedDetailOwner}
+      />
       {/* 官方 detailSections：summary（行无描述时）/ page（配置表单），分区间距 32px */}
       <div className="ref-dsh-rowconfig-sections" data-plugin-config>
         {/* info 官方语义：行元数据缺 description 才渲染 summary（行简介回落） */}

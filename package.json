@@ -265,6 +265,8 @@
     "testPathIgnorePatterns": [
       "dist",
       "dist-electron",
+      "<rootDir>/work/",
+      "<rootDir>/rust/",
       "nodeServer/server/.+/test\\.ts$",
       "__tests__/helpers/",
       "ci/superpowers/",

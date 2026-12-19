@@ -4,10 +4,18 @@
 /**
  * 官方 SlotCore 语义保持一致用例（块3深度）：order 次级排序 / select 选举 / 同 cell 重复告警。
  */
-import { createPluginSlotRegistry, type PluginSlotRegistration } from '../pluginSlotsCore';
+import {
+  createPluginSlotRegistry,
+  type PluginSlotRegistration,
+  type RenderablePluginSlotRegistration,
+} from '../pluginSlotsCore';
 
 /** 建注册项（省略公共字段） */
-function reg(slotId: string, pluginId: string, overrides: Partial<PluginSlotRegistration> = {}): PluginSlotRegistration {
+function reg(
+  slotId: string,
+  pluginId: string,
+  overrides: Partial<RenderablePluginSlotRegistration> = {},
+): RenderablePluginSlotRegistration {
   return {
     slotId,
     pluginId,

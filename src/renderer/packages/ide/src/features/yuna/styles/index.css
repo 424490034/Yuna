@@ -2681,12 +2681,32 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 }
 
 .ref-left-agent-nest {
+  position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+/* 官方 settings.notice 不占 launcher 行高度，内容浮在工作区列表底部。 */
+.ref-agent-settings-notice {
+  position: relative;
+  grid-row: 2;
+  height: 0;
+  min-width: 0;
+  z-index: 2;
+}
+
+.ref-agent-settings-notice > * {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+}
+
+.ref-left-footer--agent {
+  grid-row: 2;
 }
 
 /* Agent 布局左栏：略收紧字号、图标与间距（相对编辑器侧栏更密） */
@@ -18115,6 +18135,126 @@ body.is-resizing-browser-capture-dock {
   text-overflow: ellipsis;
 }
 
+/** DSH 上下文菜单显式触发按钮。 */
+.ref-dsh-ctx-trigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--void-radius-xs);
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+}
+
+.ref-dsh-ctx-trigger > svg {
+  width: 14px;
+  height: 14px;
+}
+
+/** 列表行动作保持 16px 布局占位，同时把 24px 点击区域居中覆盖其上。 */
+.ref-dsh-ctx-trigger--row {
+  margin: -4px;
+}
+
+/** 工具栏紧凑按钮与 IDE 28px 工具按钮尺寸一致。 */
+.ref-dsh-ctx-trigger--toolbar {
+  width: 28px;
+  height: 28px;
+}
+
+.ref-dsh-ctx-trigger--toolbar > svg {
+  width: 15px;
+  height: 15px;
+}
+
+@media (hover: hover) {
+  .ref-dsh-ctx-trigger:hover:not(:disabled) {
+    background: var(--void-bg-3);
+    color: var(--void-fg-0);
+  }
+}
+
+.ref-dsh-ctx-trigger:focus-visible {
+  outline: 1px solid var(--void-accent);
+  outline-offset: -2px;
+}
+
+.ref-dsh-ctx-trigger:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* DSH 上下文菜单动作快捷键：只展示当前绑定，点击仍由动作自身执行。 */
+.ref-dsh-ctx-shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--void-fg-3);
+  font-size: 11px;
+}
+
+.ref-dsh-ctx-shortcut kbd {
+  min-width: 18px;
+  padding: 1px 4px;
+  border: 1px solid var(--void-border);
+  border-radius: 3px;
+  background: var(--void-bg-2);
+  font: inherit;
+  text-align: center;
+}
+
+.ref-dsh-ctx-footer {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--void-border);
+}
+
+/* footer 首项显式声明分隔线时，由该项分隔线承担分组边界，避免双线。 */
+.ref-dsh-ctx-footer:has(> .ref-explorer-ctx-divider:first-child) {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* DSH 共享菜单沿用基础菜单的进入/退场节奏；退场阶段禁止继续触发动作。 */
+.ref-scm-ctx[data-dsh-menu-phase='enter'] {
+  animation: ref-dsh-ctx-menu-in 40ms ease-out;
+}
+
+.ref-scm-ctx[data-dsh-menu-phase='dismiss'],
+.ref-scm-ctx[data-dsh-menu-phase='replace'] {
+  pointer-events: none;
+  animation: ref-dsh-ctx-menu-out 80ms ease-in both;
+}
+
+.ref-scm-ctx[data-dsh-menu-phase='replace'] {
+  animation-duration: 10ms;
+}
+
+@keyframes ref-dsh-ctx-menu-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ref-dsh-ctx-menu-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ref-scm-ctx[data-dsh-menu-phase] {
+    animation-duration: 0ms;
+  }
+}
+
 /* 子菜单展开箭头 */
 .ref-explorer-ctx-item-arrow {
   flex-shrink: 0;
@@ -24365,6 +24505,12 @@ button.ref-scm-section-head--toggle:hover {
 .ref-settings-plugins-badge--warn {
   border-color: color-mix(in srgb, var(--void-status-warning) 34%, var(--void-border-soft));
   background: color-mix(in srgb, var(--void-status-warning) 12%, var(--void-bg-2));
+  color: var(--void-fg-1);
+}
+
+.ref-settings-plugins-badge--danger {
+  border-color: color-mix(in srgb, var(--void-status-danger) 34%, var(--void-border-soft));
+  background: color-mix(in srgb, var(--void-status-danger) 12%, var(--void-bg-2));
   color: var(--void-fg-1);
 }
 
@@ -51379,4 +51525,64 @@ button.ref-session-activity-row-body {
 
 [data-document-portal] {
   display: contents;
+}
+
+/* DSH action-card frame：复用会话面板的卡片与间距 token。 */
+.ref-dsh-action-card {
+  margin: 10px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+}
+
+.ref-dsh-action-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ref-dsh-action-card-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ref-dsh-action-card-brief {
+  margin: 0;
+  color: var(--void-fg-2);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.ref-dsh-action-card-toggle,
+.ref-dsh-action-card-footer button {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ref-dsh-action-card-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--void-accent);
+}
+
+.ref-dsh-action-card-footer button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ref-dsh-action-card-status {
+  margin: 0;
+  color: var(--void-fg-3);
+  font-size: 12px;
+  line-height: 1.5;
 }

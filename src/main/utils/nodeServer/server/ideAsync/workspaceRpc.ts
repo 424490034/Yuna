@@ -33,6 +33,8 @@ import { assetsHandlers } from './workspaceAssetsRpc';
 import { lspHandlers } from './workspaceLspRpc';
 import { shellHandlers } from './workspaceShellRpc';
 import { miscHandlers } from './workspaceMiscRpc';
+import { dshWorkspaceHandlers } from './dshWorkspaceRpc';
+import { clearDshWorkspaceRegistry } from './dshWorkspaceRegistry';
 
 /** 读取当前工作区根与身份键（re-export 供 chatRpc 等兄弟服务兼容；新代码直接从 workspaceSnapshot 导入） */
 export {
@@ -69,6 +71,7 @@ const handlerMaps: WorkspaceHandlerMap[] = [
   lspHandlers,
   shellHandlers,
   miscHandlers,
+  dshWorkspaceHandlers,
 ];
 
 /** 扁平化后的动作处理器索引 */
@@ -80,6 +83,7 @@ const handlers = new Map<string, WorkspaceActionHandler>(
 export function clearIdeWorkspaceStore(): void {
   clearSymbolIndexStore();
   clearWorkspaceSnapshotStore();
+  clearDshWorkspaceRegistry();
 }
 
 /** RPC 入口 props 类型 */
