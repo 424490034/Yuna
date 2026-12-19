@@ -1,0 +1,11 @@
+{
+  "ok": false,
+  "fault": {
+    "code": "model_load_failed",
+    "detail": {
+      "stage": "load_weights",
+      "exit_code": 1,
+      "retryable": false
+    }
+  }
+}
