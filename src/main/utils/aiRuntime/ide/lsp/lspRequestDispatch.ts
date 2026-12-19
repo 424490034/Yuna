@@ -86,7 +86,7 @@ export async function requestEachForDocument<P>(input: {
 				shouldRetry: () => false,
 				signal: options.signal,
 			};
-			// info 取消信号以本次分发为准，避免调用方遗漏同源信号
+			// info 取消信号以本次分发为准，避免调用方遗漏同口径信号
 			const retryPolicy: LspRetryPolicy = { ...policy, signal: options.signal ?? policy.signal };
 			const outcome = await runWithRetry({
 				attempt: async () => session.request(options.type, options.params, options.timeoutMs),

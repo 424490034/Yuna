@@ -225,7 +225,7 @@ function singleLine(text: string): string {
 }
 
 /**
- * 渲染 TaskCreate 工具描述中的 Available Agents 段（omp 同款：清单随工具 schema，不占 system 静态主体）。
+ * 渲染 TaskCreate 工具描述中的 Available Agents 段（omp 相同：清单随工具 schema，不占 system 静态主体）。
  * 仅保留 name + 单行描述；origin/memoryScope 不进入选择面，避免固定前缀膨胀。
  * @param pool 子代理定义池
  * @returns 工具描述追加段；空池返回空串

@@ -313,7 +313,7 @@ export async function getExtensionDetail(
 		license: readString(data, 'license') ?? '',
 		readmeUrl: files ? readString(files, 'readme') : null,
 		downloadUrl: assertTrustedDownloadUrl(downloadUrl, base),
-		// info 详情头部同源展示字段：与搜索条目一致按缺失不出现
+		// info 详情头部同口径展示字段：与搜索条目一致按缺失不出现
 		...readMarketEnrichment(data, files),
 	};
 }

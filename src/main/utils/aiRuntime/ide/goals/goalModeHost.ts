@@ -191,7 +191,7 @@ export function readGoalThreadUsageSnapshot(threadId: string): GoalTokenUsage {
   return { ...(threadUsage.get(threadId) ?? ZERO_USAGE) };
 }
 
-/** 线程挂载的工作区身份键读面（命令通道 list/show 落库键同源；未挂载返回 null） */
+/** 线程挂载的工作区身份键读面（命令通道 list/show 落库键同口径；未挂载返回 null） */
 export function readGoalThreadWorkspaceId(threadId: string): string | null {
   return threadMounts.get(threadId)?.workspaceId ?? null;
 }

@@ -43,7 +43,7 @@ it('iframe 使用脚本白名单沙箱并携带 srcDoc', async () => {
 	});
 	const frame = container.querySelector('iframe');
 	expect(frame).not.toBeNull();
-	// info 沙箱仅允许脚本执行，禁止同源触达宿主 DOM/存储
+	// info 沙箱仅允许脚本执行，禁止同口径触达宿主 DOM/存储
 	expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
 	expect(frame?.getAttribute('srcdoc')).toContain('data-dynamic-ui-widget');
 });

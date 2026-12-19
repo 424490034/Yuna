@@ -1,5 +1,5 @@
 // info buildAcpSpawnEnv 测试：mise shims 前置 PATH / 隔离 MISE_* 注入 / 凭证保留 / PATH 去重
-// info 系统安装语义（isSystemInstall）：不注入隔离 MISE_*，保留 ambient MISE_*（组装层）；PATH 同款前置平台目录
+// info 系统安装语义（isSystemInstall）：不注入隔离 MISE_*，保留 ambient MISE_*（组装层）；PATH 相同前置平台目录
 
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -40,7 +40,7 @@ describe('buildAcpSpawnEnv', () => {
     expect(segments).toContain(join('C:', 'ambient', 'bin'));
   });
 
-  // info 隔离 MISE_* 注入：与用户系统级 mise 环境隔离（binaryEnv 同源）
+  // info 隔离 MISE_* 注入：与用户系统级 mise 环境隔离（binaryEnv 同口径）
   it('托管安装：注入隔离 MISE_* 变量', () => {
     const env = buildAcpSpawnEnv({});
     expect(env.MISE_DATA_DIR).toBe(join(MISE_BIN_DIR, 'mise'));

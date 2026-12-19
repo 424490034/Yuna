@@ -781,7 +781,7 @@ function buildIdeNativeTool(
           rawPath = translated;
         }
       }
-      // info native bash 能力开关：与 run_command 同源设置，关闭时显式拒绝（不静默忽略）
+      // info native bash 能力开关：与 run_command 同口径设置，关闭时显式拒绝（不静默忽略）
       if (proxyTool.name === 'bash') {
         const bashParams = params as {
           pty?: unknown;
@@ -1351,7 +1351,7 @@ function buildIdeNativeTool(
           return `error: ${effectiveGate.reason ?? '用户未批准此次文件写入。'}`;
         }
       }
-      // info debug（DAP）按 action 分级审批门（与写类门同款两级判定）：
+      // info debug（DAP）按 action 分级审批门（与写类门相同两级判定）：
       // info ① 权限规则（「始终允许」落 ruleContent=action，放行后同类 action 不再弹卡）
       // info ② 审批等待（command 字段携带调试摘要 action+program/adapter，供审批卡展示）
       if (proxyTool.name === 'debug' && options.interaction && !isDebugReadonlyAction(params.action)) {

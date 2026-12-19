@@ -8,7 +8,7 @@
  *
  * 本模块把 standalone 主题的 `rules`（Monaco token 名 + 可省略 `#` 的 hex）翻译成引擎要求的形态：
  * - `tokenColors`：VS Code 作用域着色规则（Monaco token 名映射为 TextMate 作用域选择器）
- * - `tokenColorMap`：`#RRGGBB` 大写颜色表（与规则同源，保证引擎按色值查表必命中）
+ * - `tokenColorMap`：`#RRGGBB` 大写颜色表（与规则同口径，保证引擎按色值查表必命中）
  */
 
 /** 引擎消费的单条 VS Code 风格 token 着色规则 */

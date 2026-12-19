@@ -417,10 +417,10 @@ export interface CordisModuleReloadTransaction {
   commit: () => void;
 }
 
-/** CJS 模块缓存直接读写（不拦截缓存命中检查：Module._load 运行时优先查 require.cache 同源内部表） */
+/** CJS 模块缓存直接读写（不拦截缓存命中检查：Module._load 运行时优先查 require.cache 同口径内部表） */
 type CjsCacheRecord = Record<string, NodeModule | undefined>;
 
-/** 访问 CJS 模块缓存（优先 Node 内部 Module._cache，保证与 require 真实查表同源） */
+/** 访问 CJS 模块缓存（优先 Node 内部 Module._cache，保证与 require 真实查表同口径） */
 function cjsCache(): CjsCacheRecord {
   const moduleInternals = nodeRequire('node:module') as { _cache?: CjsCacheRecord };
   if (moduleInternals._cache) {

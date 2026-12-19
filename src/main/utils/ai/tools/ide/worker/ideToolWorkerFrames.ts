@@ -437,7 +437,7 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         context.send({ type: 'ok', id: frame.id, result: { disposed: frame.sessionKey } });
         break;
       case 'freeze':
-        // info 回合结束冻结：停止该会话外部浏览器标签页的动画占用（上游同款语义）
+        // info 回合结束冻结：停止该会话外部浏览器标签页的动画占用（上游相同语义）
         void freezeSessionTabs(frame.sessionKey).then((frozen) => {
           context.send({ type: 'ok', id: frame.id, result: { frozen } });
         });

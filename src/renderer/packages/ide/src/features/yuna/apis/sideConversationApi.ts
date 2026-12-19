@@ -5,7 +5,7 @@ import { NodeIPCServerUrl } from '../../../consts/request';
 import type { SideConversationCreateRequest } from '../types/ipcTypes';
 import type { ThreadInfo } from '../types/threadTypes';
 
-/** 从窗口地址解析 yunaWinId（与既有 cost 接口同款口径） */
+/** 从窗口地址解析 yunaWinId（与既有 cost 接口相同口径） */
 const readYunaWinId = (): string => {
 	try {
 		return new URLSearchParams(window.location.search).get('yunaWinId') ?? '';

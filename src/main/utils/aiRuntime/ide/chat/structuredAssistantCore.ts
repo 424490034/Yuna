@@ -120,7 +120,7 @@ export function isStructuredAssistantMessage(raw: string): boolean {
   return s.startsWith('{') && s.includes('"_asyncAssistant":1');
 }
 
-/** 结构化结果内容校验（与渲染层 agentStructuredMessage 同款规则；畸形返回 false） */
+/** 结构化结果内容校验（与渲染层 agentStructuredMessage 相同规则；畸形返回 false） */
 export function isValidStructuredToolResultContent(value: unknown): value is AgentToolResultContent {
   if (typeof value === 'string') {
     return true;
@@ -238,11 +238,11 @@ export function buildFailedTurnStructuredContent(text: string): string {
   });
 }
 
-/** 包络闭合样式的候选截断点（从尾部向头部回扫；与渲染层 agentStructuredMessage 同款） */
+/** 包络闭合样式的候选截断点（从尾部向头部回扫；与渲染层 agentStructuredMessage 相同） */
 const STRUCTURED_CLOSE_PATTERN = /"\}?\]?\}|\]\}/g;
 
 /**
- * 修复性解析（与渲染层 agentStructuredMessage.parseAgentAssistantPayloadRepaired 同款）：
+ * 修复性解析（与渲染层 agentStructuredMessage.parseAgentAssistantPayloadRepaired 相同）：
  * 历史数据可能存在「合法包络 + 尾部裸文本」（旧版脚注裸拼等污染），整体 parse 失败时
  * 从尾部向头部回扫包络闭合边界取最长可解析前缀恢复；严格 parse 成功原样返回；
  * 非结构化内容返回 null。

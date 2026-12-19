@@ -68,7 +68,7 @@ export function registerOsaProxyUpgrade(server: import('node:http').Server): voi
 		}
 		// info osa-server 的 same_origin 检查比对 Origin 与 Host 头；页面 Origin 是 nodeServer/vite 的
 		// info 端口，直接透传会被判跨域拒绝（WS 一直 CONNECTING、发送按钮失效）。改写 Origin 与
-		// info Host 一致后上游视为同源（反代是 osa 部署形态的标准用法，语义等同浏览器直连）。
+		// info Host 一致后上游视为同域（反代是 osa 部署形态的标准用法，语义等同浏览器直连）。
 		const headers = { ...req.headers, host: `127.0.0.1:${port}` };
 		if (headers.origin) {
 			headers.origin = `http://127.0.0.1:${port}`;

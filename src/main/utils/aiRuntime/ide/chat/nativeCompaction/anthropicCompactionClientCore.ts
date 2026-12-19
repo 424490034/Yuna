@@ -2,7 +2,7 @@
  * 原生压缩客户端（Anthropic Messages 压缩 beta）
  *
  * 口径：
- * - 裸 HTTP + beta 头；请求体只含「待摘要前缀」，与常规轮同源构造；
+ * - 裸 HTTP + beta 头；请求体只含「待摘要前缀」，与常规轮同域构造；
  * - 5xx / 429 走退避重试（上限可配），4xx 判失败不重试；
  * - 返回值区分「成功」「可重试失败」「不可重试失败」，调用方据此决定回退本地摘要。
  */
@@ -23,11 +23,11 @@ export interface AnthropicCompactionRequestInput {
   apiKey: string;
   /** 模型标识 */
   model: string;
-  /** 系统提示（可与常规轮同源） */
+  /** 系统提示（可与常规轮同口径） */
   system?: string;
   /** 待摘要消息（已切分） */
   messages: readonly unknown[];
-  /** 工具定义（可选，必须与常规轮同源） */
+  /** 工具定义（可选，必须与常规轮同口径） */
   tools?: readonly unknown[];
   /** 压缩指令 */
   instructions?: string;

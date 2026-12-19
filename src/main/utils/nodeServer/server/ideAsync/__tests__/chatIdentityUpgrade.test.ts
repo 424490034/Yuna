@@ -222,7 +222,7 @@ describe('窗口级线程列出与身份迁移（窗口身份 ≠ 全局身份�
     unregisterWindowRoot(saveWinId);
   });
 
-  /** 全局挂载 mainRoot（folder 身份），与下述窗口身份不同源 */
+  /** 全局挂载 mainRoot（folder 身份），与下述窗口身份不同口径 */
   function seedGlobalFolderWorkspace(): void {
     writeWorkspaceSnapshotV2({
       root: mainRoot,
@@ -307,12 +307,12 @@ describe('file 身份线程的工作区主根解析（描述符 → folders[0]�
     unregisterWindowRoot(wsWinId);
   });
 
-  /** 全局挂载 folder 身份工作区（与窗口 file 身份不同源，验证解析按线程绑定身份走） */
+  /** 全局挂载 folder 身份工作区（与窗口 file 身份不同口径，验证解析按线程绑定身份走） */
   function seedGlobalWorkspace(): void {
     writeWorkspaceSnapshotV2({
       root: mainRoot,
       recents: [mainRoot],
-      // info file 身份槽预置参考记忆（refs 走快照记忆而非描述符解析，验证主根与参考根同源）
+      // info file 身份槽预置参考记忆（refs 走快照记忆而非描述符解析，验证主根与参考根同口径）
       refsByProject: { [`file:${normKeyOf(wsFile)}`]: [wsRef] },
       untitledConfigPath: null,
       identity: `folder:${normKeyOf(mainRoot)}`,
@@ -344,7 +344,7 @@ describe('file 身份线程的工作区主根解析（描述符 → folders[0]�
     };
     // info 主根为描述符 folders[0]（回归：曾错误返回描述符文件路径本身）
     expect(opts.workspaceRoot).toBe(wsMain);
-    // info 参考根按同一身份解析，与主根同源
+    // info 参考根按同一身份解析，与主根同口径
     expect(opts.referenceRoots).toEqual([wsRef]);
   });
 

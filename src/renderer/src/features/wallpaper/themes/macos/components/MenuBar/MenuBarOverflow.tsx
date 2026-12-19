@@ -25,7 +25,7 @@ type MenuBarOverflowProps = {
 
 /** 横向子项间距（与 Container 横向 gap 一致） */
 const ITEM_GAP = 2;
-/** 溢出触发器保留的最小右缘空隙（menubar.rs:1839 r−8 同源收紧） */
+/** 溢出触发器保留的最小右缘空隙（menubar.rs:1839 r−8 同口径收紧） */
 const EDGE_RESERVE = 8;
 /** 溢出按钮自身宽度预算（图标 14 + 左右 padding 8×2） */
 const OVERFLOW_BTN_WIDTH = 34;
@@ -268,7 +268,7 @@ const ItemSlot = styled.div<{ $vertical: boolean }>`
       : ''}
 `;
 
-/* info 溢出面板：Golden Gate » 弹出菜单容器（menubar.rs:1817 同源），
+/* info 溢出面板：Golden Gate » 弹出菜单容器（menubar.rs:1817 同口径），
    玻璃底圆角 + 纵向排列折叠项 */
 const OverflowPanel = styled.div`
   display: flex;

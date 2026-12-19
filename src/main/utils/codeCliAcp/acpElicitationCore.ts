@@ -13,7 +13,7 @@ import type {
   AcpElicitationValue,
 } from '../../../shared/types/codeCliAcp';
 
-// info 对外复用共享类型（渲染层与主进程同源）
+// info 对外复用共享类型（渲染层与主进程同口径）
 export type {
   AcpElicitationAction,
   AcpElicitationField,

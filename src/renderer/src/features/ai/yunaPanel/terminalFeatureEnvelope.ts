@@ -3,7 +3,7 @@
 // info 平台 yuna 壳类型（主窗口安装后才有值）
 export type YunaShellApi = NonNullable<Window['yunaShell']>;
 
-// info 终端工作模式（与终端模式选择器/主进程信封白名单同源）
+// info 终端工作模式（与终端模式选择器/主进程信封白名单同口径）
 export type TerminalAiMode = 'resident' | 'claude' | 'opencode';
 
 // info 终端上下文输入（终端抽屉按当前会话实时提供）

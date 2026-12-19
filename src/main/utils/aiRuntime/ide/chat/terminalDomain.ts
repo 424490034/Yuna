@@ -36,7 +36,7 @@ export interface TerminalDomainTurn {
   contextBlock: string;
 }
 
-/** 上下文块快照上限（与 featureRouting 轮次注入上限同源：该常量未导出，此处同值） */
+/** 上下文块快照上限（与 featureRouting 轮次注入上限同口径：该常量未导出，此处同值） */
 export const TERMINAL_SNAPSHOT_CONTEXT_LIMIT = 4_000;
 
 /** 快照截断标注（与 featureRouting 轮次注入同文案） */

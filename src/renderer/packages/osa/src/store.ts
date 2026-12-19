@@ -169,7 +169,7 @@ export function toLogin() {
 /** osa-server 请求基址：直连 nodeServer（127.0.0.1:<servePort>），/osa 前缀由其反代到 osa-server 动态端口。
  *  path 由调用方自带 /osa 前缀（全仓 56 处 api('/osa/...')），此处只补协议+主机+端口。
  *  页面在 Electron 里跑（dev 是 vite origin、生产是 file://），相对路径两者都到不了 nodeServer，
- *  故与 features/harness/apis/harnessHttp.ts 同源：优先读 electron-store 的 LocalServePort，按环境兜底。 */
+ *  故与 features/harness/apis/harnessHttp.ts 同口径：优先读 electron-store 的 LocalServePort，按环境兜底。 */
 const osaServePort = (): number => {
   const stored = (window as unknown as { electron?: { store?: { get: (k: string) => unknown } } }).electron?.store?.get('LOCAL_SERVE_PORT')
   const n = typeof stored === 'number' ? stored : NaN
@@ -178,7 +178,7 @@ const osaServePort = (): number => {
 }
 
 /** osa-server 的页面地址：img/href/iframe 这些不走 api() 的直接 URL 也得带上 /osa 前缀（裸 /api/... 会打到 nodeServer 自己的 404 上）。
- *  从上游 web 版移植时页面和接口同源，路径写的是 /api/...；搬进 Electron 后必须经 nodeServer 的 /osa 反代，这里统一归一化。
+ *  从上游 web 版移植时页面和接口同域，路径写的是 /api/...；搬进 Electron 后必须经 nodeServer 的 /osa 反代，这里统一归一化。
  *  返回绝对地址：页面 origin（vite :3000 / file://）与 nodeServer 端口不一致，相对 /osa/... 会被
  *  vite 兜底成 HTML（下载/iframe 全坏），必须像 assetUrl 一样带上 OSA_BASE。 */
 export const osaUrl = (path: string): string => {

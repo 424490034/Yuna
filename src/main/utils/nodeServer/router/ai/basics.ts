@@ -48,6 +48,7 @@ import AIAudioTTSFunc from '../../server/ai/audio/tts';
 import AIAudioSTTFunc from '../../server/ai/audio/stt';
 import AIAudioSTTEndpointFunc from '../../server/ai/audio/sttEndpoint';
 import AIAudioSTTPreviewFunc from '../../server/ai/audio/sttPreview';
+import DshSpeechFunc, { dshSpeechPrepare, dshSpeechCancel } from '../../server/ai/audio/dshSpeech';
 
 import PetDesktopStatusFunc from '../../server/ai/petDesktop/status';
 import PetDesktopCloseFunc from '../../server/ai/petDesktop/close';
@@ -94,6 +95,9 @@ export default {
   [NodeIPCServerUrl.AIAudioSTT]: AIAudioSTTFunc,
   [NodeIPCServerUrl.AIAudioSTTEndpoint]: AIAudioSTTEndpointFunc,
   [NodeIPCServerUrl.AIAudioSTTPreview]: AIAudioSTTPreviewFunc,
+  [NodeIPCServerUrl.AIAudioDshSpeechStatus]: DshSpeechFunc,
+  [NodeIPCServerUrl.AIAudioDshSpeechPrepare]: dshSpeechPrepare,
+  [NodeIPCServerUrl.AIAudioDshSpeechCancel]: dshSpeechCancel,
 
   [NodeIPCServerUrl.AIControlQuery]: AIControlQueryFunc,
   [NodeIPCServerUrl.AIControlEdit]: AIControlEditFunc,

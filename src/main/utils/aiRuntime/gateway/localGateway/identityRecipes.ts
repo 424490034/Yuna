@@ -1,5 +1,5 @@
 // info 本地模型网关身份配方表：按模型绑定行的提供商标识生成上游身份头（纯函数）
-// info 配方复用供应商身份预设（providerIdentityRuntime），与 IDE 直连链路的客户端指纹同源
+// info 配方复用供应商身份预设（providerIdentityRuntime），与 IDE 直连链路的客户端指纹同口径
 
 import type { LocalModelGatewayProviderIdentity } from '../../../../../shared/ide/localModelGateway';
 import { isLocalModelGatewayProviderIdentity } from '../../../../../shared/ide/localModelGateway';

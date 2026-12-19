@@ -162,7 +162,7 @@ export const announcePetVoice = (
 
 /** 碎碎念播报入参 */
 export interface PetWhisperAnnounceInput {
-	/** 碎碎念正文（与气泡同源） */
+	/** 碎碎念正文（与气泡同口径） */
 	text: string;
 	/** 是否手动触发（周期自动为 false，不念出） */
 	manual: boolean;

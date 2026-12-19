@@ -58,7 +58,7 @@ const DEFAULT_PROVIDER_MAP: Partial<
 };
 
 /**
- * 失败源记录转响应详情（同源同类失败只保留一条）
+ * 失败源记录转响应详情（同口径同类失败只保留一条）
  * @param failures 引擎/扇出失败记录
  * @returns 去重后的失败源详情
  */

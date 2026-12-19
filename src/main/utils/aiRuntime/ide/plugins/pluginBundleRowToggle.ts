@@ -198,7 +198,7 @@ export function setPluginBundleRowDisabled(
 /**
  * 热更子行配置（官方 override config 语义：最后一条匹配 id 的行写入 config 整段替换）。
  *
- * 与 disabled 改写同源：节点级改写保留格式；写盘成功后尝试对已挂载的 Loader 条目
+ * 与 disabled 改写同口径：节点级改写保留格式；写盘成功后尝试对已挂载的 Loader 条目
  * 做配置热更（`loader.update`，volatile-only 字段直写不重启、普通字段重挂）。
  *
  * @param installDir 插件安装目录

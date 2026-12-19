@@ -36,7 +36,7 @@ function formatBytes(n: number): string {
 /**
  * 诊断与帮助设置面板（请求前缀快照/wire 落盘）：
  * 开启前需选择存放文件夹；开启后请求快照持续写入，用户可将该文件夹整体提供给支持排错。
- * 与「统计与用量」同款交互模式（开关 → 选目录 → 持久化 settings.diagnostics）。
+ * 与「统计与用量」相同交互模式（开关 → 选目录 → 持久化 settings.diagnostics）。
  */
 export function SettingsDiagnosticsPanel({ shell }: Props) {
 	const { t } = useI18n();

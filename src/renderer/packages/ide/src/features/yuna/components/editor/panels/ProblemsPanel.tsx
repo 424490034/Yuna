@@ -1,7 +1,7 @@
 /**
- * ProblemsPanel — 底部面板「问题」视图（markers 同源聚合）。
+ * ProblemsPanel — 底部面板「问题」视图（markers 同口径聚合）。
  *
- * 与侧栏 Problems 分节双入口同源：数据链路复用 useWorkspaceProblems
+ * 与侧栏 Problems 分节双入口同口径：数据链路复用 useWorkspaceProblems
  * （订阅 Monaco markers → 工作区归属过滤 → 错误优先排序），点击行跳转编辑器。
  */
 
@@ -68,7 +68,7 @@ function groupByFile(problems: WorkspaceProblem[]): PanelProblemGroup[] {
   return groups;
 }
 
-/** 问题面板（分组树 + 严重度徽标 + 行跳转；与侧栏双入口同源） */
+/** 问题面板（分组树 + 严重度徽标 + 行跳转；与侧栏双入口同域） */
 export const ProblemsPanel = memo(function ProblemsPanel({
   folders,
   workspace,
@@ -77,7 +77,7 @@ export const ProblemsPanel = memo(function ProblemsPanel({
 }: ProblemsPanelProps) {
   // 折叠分组集合（默认全展开）
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  // info markers 同源订阅：与侧栏 Problems 分节共用 useWorkspaceProblems 数据链路
+  // info markers 同口径订阅：与侧栏 Problems 分节共用 useWorkspaceProblems 数据链路
   const { problems } = useWorkspaceProblems(folders, workspace);
 
   // 分组视图

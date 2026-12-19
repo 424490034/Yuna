@@ -2224,7 +2224,7 @@ export const WhalePet: React.FC<WhalePetProps> = ({ petId: selfPetIdOption }) =>
           onClick={handlePeekWake}
         />
       )}
-      {/* ⚪ 精灵球形态（复用同一套本地交互；菜单与鲸鱼娘同源） */}
+      {/* ⚪ 精灵球形态（复用同一套本地交互；菜单与鲸鱼娘同口径） */}
       {isOrb && (
         <OrbPet
           layout={petLayout}

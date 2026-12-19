@@ -23,6 +23,8 @@ import {
   LocalSttError,
   transcribeWithLocalStt,
 } from './localSttRuntime';
+import { isDshSttEngine } from './voiceSettingsCore';
+import { transcribeWithDshStt } from '../plugins/cordis/services/dshSpeechService';
 import { voiceTranscriptionScheduler } from './voiceTranscriptionScheduler';
 import { transcribeCloudVoice } from './voiceCloudTranscription';
 import { VoiceCapabilityError } from './xaiVoiceConfig';
@@ -61,7 +63,7 @@ export interface VoiceFileTranscriptionResult {
   /** 转写文本 */
   text: string;
   /** 实际使用的识别引擎 */
-  engine: 'local' | 'cloud';
+  engine: 'local' | 'cloud' | 'dsh';
   /** 云端用量（xAI 返回计费秒数） */
   usage?: VoiceAudioUsage;
 }
@@ -150,6 +152,15 @@ async function runTranscription(
 ): Promise<VoiceFileTranscriptionResult> {
   const settings = resolveVoiceSttSettings();
   const tier = settings.sttLocalModel;
+  // info dsh 引擎：dsh 官方 SenseVoice 模型（speechToText 服务下载），失败回落云端不静默换引擎
+  if (isDshSttEngine(settings)) {
+    try {
+      const text = await transcribeWithDshStt(audioPath);
+      return { text, engine: 'dsh' };
+    } catch (error) {
+      aiLogger.warn('[voiceTranscription] dsh 引擎转写失败，回退云端', error);
+    }
+  }
   if (settings.sttEngine === 'local') {
     if (!isLocalSttAvailable(tier)) {
       aiLogger.info('[voiceTranscription] 本地模型不可用，回退云端');

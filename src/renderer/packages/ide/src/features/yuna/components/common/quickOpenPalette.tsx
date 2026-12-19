@@ -854,7 +854,7 @@ export function QuickOpenPalette({
 				) : null}
 				<div className="ref-quick-open-list-wrap">
 					{fileSearchLoading ? (
-						// info 文件搜索进行中：结果区居中展示加载卡片（与设置页获取参数时的 loading 同款）
+						// info 文件搜索进行中：结果区居中展示加载卡片（与设置页获取参数时的 loading 相同）
 						<div className="ref-settings-open-loading" role="status" aria-live="polite">
 							<span className="ref-settings-open-loading-spinner" aria-hidden />
 							<span>{t('search.searching')}</span>

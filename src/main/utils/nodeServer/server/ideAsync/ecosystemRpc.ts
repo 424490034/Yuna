@@ -102,7 +102,7 @@ async function buildState(options: BuildStateOptions): Promise<IdeEcosystemRpcRe
     discoverEcosystem(workspaceRoot, {
       ...(options.force ? { force: true } : {}),
       providerOverrides,
-      // info 能力源禁用与 provider 禁用同源：发现清单同步遮蔽，避免禁用来源回流
+      // info 能力源禁用与 provider 禁用同口径：发现清单同步遮蔽，避免禁用来源回流
       capabilityOverrides: overrides,
     }),
     readWorkspaceHooksStatus({ workspaceRoot, enabled }),

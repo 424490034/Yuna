@@ -53,7 +53,7 @@ export interface ChatStreamAdapterOptions {
   transformText?: (text: string) => string;
   // info 流式增量文本变换（仅正文/思考帧；用于跨帧半截凭据脱敏）
   transformDeltaText?: (text: string) => string;
-  // info 心跳续期回调：确认为保活语义且在预算内的帧触发（供外层超时管理器同源续期）
+  // info 心跳续期回调：确认为保活语义且在预算内的帧触发（供外层超时管理器同口径续期）
   onKeepalive?: () => void;
   // info 停滞信号：触发时把在飞请求标记为流停滞（可重试），而非调用方中止
   stallSignal?: AbortSignal;
@@ -346,7 +346,7 @@ export async function* adaptChatStream(
         break;
       }
 
-      // info 保活帧：不产出事件；预算内回调外层超时管理器同源续期（超预算时不续，停滞兜底接管）
+      // info 保活帧：不产出事件；预算内回调外层超时管理器同口径续期（超预算时不续，停滞兜底接管）
       if (isKeepalivePart(part)) {
         if (keepaliveBudget.allowsRenewal()) {
           options.onKeepalive?.();
@@ -569,7 +569,7 @@ export async function* adaptChatStream(
         accumulator?.setError(msg);
         // info 从 AiRuntimeError 提取结构化字段（classifyStreamError 已分类过）
         const errorCode = err instanceof AiRuntimeError ? err.code : 'PROVIDER_ERROR';
-        // info 非 AiRuntimeError 透传其携带的 HTTP 状态码（SSE in-band 错误帧/HTTP 错误 part 同源），
+        // info 非 AiRuntimeError 透传其携带的 HTTP 状态码（SSE in-band 错误帧/HTTP 错误 part 同口径），
         // info 供下游既有错误分类判定可重试性（429/5xx 可重试）
         const errRecord = toRecord(err);
         const plainStatusCode =
@@ -581,7 +581,7 @@ export async function* adaptChatStream(
         const statusCode = err instanceof AiRuntimeError ? err.statusCode : plainStatusCode;
         const retryable = err instanceof AiRuntimeError ? err.retryable : undefined;
         const retryAfterMs = err instanceof AiRuntimeError ? err.retryAfterMs : undefined;
-        // info 上游原始错误详情（与日志同源），供事件透传到界面展开
+        // info 上游原始错误详情（与日志同口径），供事件透传到界面展开
         const detail = err instanceof AiRuntimeError ? err.detail : undefined;
         // info 流内错误帧的结构化字段：供下游重试门重建统一分类（RPC details / x-should-retry）
         const providerErrorCode =

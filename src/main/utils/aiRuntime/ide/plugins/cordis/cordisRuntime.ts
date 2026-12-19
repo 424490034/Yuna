@@ -22,6 +22,7 @@ import { aiLogger } from '../../../../logger';
 import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
 import { installOfficialToolsCompat } from './services/cordisToolsHostBridge';
 import { installOfficialCommandsCompat } from './services/cordisCommandsHostBridge';
+import { installOfficialSkillsCompat } from './services/cordisSkillsHostBridge';
 import { installOfficialSubprocessCompat } from './services/cordisSubprocessHostBridge';
 import { mountCordisLogger } from './cordisLoggerAdapter';
 import { clearDshPetRuntimeState } from './cordisWebServerOrigin';
@@ -69,6 +70,8 @@ const runtimeState = getSharedPluginState('cordisRuntime.state', () => ({
   disposeOfficialToolsCompat: undefined as (() => void) | undefined,
   /** 官方 commands 服务包装监听取消函数 */
   disposeOfficialCommandsCompat: undefined as (() => void) | undefined,
+  /** 官方 skills 服务包装监听取消函数 */
+  disposeOfficialSkillsCompat: undefined as (() => void) | undefined,
   /** 官方 subprocess 服务包装监听取消函数 */
   disposeOfficialSubprocessCompat: undefined as (() => void) | undefined,
 }));
@@ -511,10 +514,9 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     //      注册失败只告警（fail-closed）
     registerGuiToolsBuiltinSafe(ctx);
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
-    // info bundle 行模式由官方 dsh-tools 提供 tools 服务，宿主仅保留 commands/skills；旧直挂路径保留旧式 tools 适配器
-    // info commands 在 bundle 模式交官方 CommandRuntime（scope 分层），仅旧直挂路径保留自建适配器
+    // info bundle 行模式由官方 dsh-tools/dsh-commands/dsh-skill 提供对应服务，宿主不重复 provide；旧直挂路径保留旧式适配器
     const bundleRows = options.bundleRowMount !== false;
-    attachCordisServices(ctx, { legacyTools: !bundleRows, skipCommands: bundleRows });
+    attachCordisServices(ctx, { legacyTools: !bundleRows, skipCommands: bundleRows, skipSkills: bundleRows });
     if (bundleRows) {
       // info 在官方行挂载前安装监听：同步捕获 ToolsService 实例并包装 register（兼容宿主简化工具 + 投影贡献表）
       runtimeState.disposeOfficialToolsCompat?.();
@@ -522,6 +524,9 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
       // info 同步捕获 CommandRuntime 实例并包装 register（官方 scope 分层注册 + 投影贡献表）
       runtimeState.disposeOfficialCommandsCompat?.();
       runtimeState.disposeOfficialCommandsCompat = installOfficialCommandsCompat(ctx);
+      // info 同步捕获 SkillRegistry 实例并包装 register（官方 SkillRegistry 契约 + 投影贡献表）
+      runtimeState.disposeOfficialSkillsCompat?.();
+      runtimeState.disposeOfficialSkillsCompat = installOfficialSkillsCompat(ctx);
       // info 同步捕获 SubprocessRuntime 实例并包装 spawn：Electron 主进程内以 node 模式拉起官方子进程
       runtimeState.disposeOfficialSubprocessCompat?.();
       runtimeState.disposeOfficialSubprocessCompat = installOfficialSubprocessCompat(ctx);
@@ -547,6 +552,8 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
       runtimeState.disposeOfficialToolsCompat = undefined;
       runtimeState.disposeOfficialCommandsCompat?.();
       runtimeState.disposeOfficialCommandsCompat = undefined;
+      runtimeState.disposeOfficialSkillsCompat?.();
+      runtimeState.disposeOfficialSkillsCompat = undefined;
       runtimeState.disposeOfficialSubprocessCompat?.();
       runtimeState.disposeOfficialSubprocessCompat = undefined;
       await ctx.fiber.dispose().catch(() => undefined);
@@ -642,6 +649,8 @@ export async function disposeCordisRuntime(): Promise<void> {
   runtimeState.disposeOfficialToolsCompat = undefined;
   runtimeState.disposeOfficialCommandsCompat?.();
   runtimeState.disposeOfficialCommandsCompat = undefined;
+  runtimeState.disposeOfficialSkillsCompat?.();
+  runtimeState.disposeOfficialSkillsCompat = undefined;
   runtimeState.disposeOfficialSubprocessCompat?.();
   runtimeState.disposeOfficialSubprocessCompat = undefined;
   if (!runtimeState.rootCtx) {

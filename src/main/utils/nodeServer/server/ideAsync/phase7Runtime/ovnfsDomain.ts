@@ -5,7 +5,7 @@
 import { ovnfsWriteActions, readOvnfsStatus } from './ovnfsRuntime';
 import type { Phase7DomainAction, Phase7DomainDefinition } from './types';
 
-/** OVNFS 域动作表（status 与 health 同源） */
+/** OVNFS 域动作表（status 与 health 同口径） */
 const ovnfsActions: Record<string, Phase7DomainAction> = {
   status: readOvnfsStatus,
   health: readOvnfsStatus,

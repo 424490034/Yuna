@@ -28,6 +28,14 @@ import { isLocalTtsModelReady } from '../localTtsReadiness';
 import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
 import { playWavFile, stopWavPlayback } from './playAudio';
 import { kokoroTtsEngine } from './kokoroTtsEngine';
+import { createDshTtsEngine } from './dshTtsEngine';
+import { createDshTtsCloudEngine } from './dshTtsCloudEngine';
+
+/** dsh 引擎进程级单例（无状态依赖，直接共享） */
+const dshTtsEngine = createDshTtsEngine();
+
+/** dsh 云端引擎进程级单例（凭据经 cordis deepseekAuth） */
+const dshTtsCloudEngine = createDshTtsCloudEngine();
 import { PreparedAudioCache } from './preparedAudioCache';
 import {
   applyWavRate,
@@ -328,6 +336,16 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
         await kokoroTtsEngine.speak(context);
         return;
       }
+      // info dsh 档：dsh Matcha 本地模型（独立引擎实例，不经 transformers pipeline）
+      if (model === 'dsh-matcha') {
+        await dshTtsEngine.speak(context);
+        return;
+      }
+      // info dsh 云端档：官方 deepseek TTS 支撑（/v1/tools/tts PCM），凭据走 dsh 凭据链
+      if (model === 'dsh-cloud') {
+        await dshTtsCloudEngine.speak(context);
+        return;
+      }
       const current = generation + 1;
       generation = current;
       // info 缓存策略：系统设置开启时命中缓存直接播放
@@ -434,6 +452,8 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       generation += 1;
       stopPlayback();
       kokoroTtsEngine.stop();
+      dshTtsEngine.stop();
+      dshTtsCloudEngine.stop();
       void stopGptSovitsPlayback();
       // info 中断时丢弃预合成产物，避免临时文件与内存滞留
       for (const entry of prepared.clear()) {

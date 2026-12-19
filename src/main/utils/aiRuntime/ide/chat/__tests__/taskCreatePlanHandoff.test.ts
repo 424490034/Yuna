@@ -5,7 +5,7 @@
  * 无活动计划时零变化（不注入）。
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源（factory 引用约定 mock 前缀）
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径（factory 引用约定 mock 前缀）
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry: SubAgentRegistry =
   mockActualSubAgentCore.createSubAgentRegistry();
@@ -57,7 +57,7 @@ import { buildIdeToolSet } from '../ideChatService';
 // info 注册表类型标注（requireActual 工厂产物为宽松形态，显式类型供用例内回调推断）
 import type { SubAgentRegistry } from '../subAgentCore';
 
-/** 构造放行派发的交互上下文（与 terminalRunInSession 同款最小形态） */
+/** 构造放行派发的交互上下文（与 terminalRunInSession 相同最小形态） */
 function makeInteraction(threadId: string) {
 	return {
 		yunaWinId: 'win-1',

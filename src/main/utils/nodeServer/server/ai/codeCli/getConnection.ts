@@ -157,7 +157,7 @@ async function auditWithProvider(
   const files = await readAllConfigFiles(targets);
   const onDisk = extractConnectionFromFiles(toolId, files);
 
-  // info expected.baseUrl 按写盘侧同款归一化（否则 baseUrl 带版本段/缺 /v1 时对账恒误报）
+  // info expected.baseUrl 按写盘侧相同归一化（否则 baseUrl 带版本段/缺 /v1 时对账恒误报）
   const expectedBaseUrl = normalizeExpectedBaseUrl(toolId, resolved);
 
   const comparison = buildConnectionComparison(
@@ -183,7 +183,7 @@ async function auditWithProvider(
   };
 }
 
-// info expected.baseUrl 归一化（与各工具写盘 builder 一一对应，保证对账两侧同源）
+// info expected.baseUrl 归一化（与各工具写盘 builder 一一对应，保证对账两侧同口径）
 function normalizeExpectedBaseUrl(
   toolId: string,
   resolved: { baseUrl: string | null; apiProtocol?: string },
@@ -198,7 +198,7 @@ function normalizeExpectedBaseUrl(
       // info codex 写盘：base_url 走 formatApiHost 补 /v1
       return formatApiHost(raw);
     case 'hermes':
-      // info hermes 写盘：anthropic 去版本段，其余协议补 /v1（与 builder 同源）
+      // info hermes 写盘：anthropic 去版本段，其余协议补 /v1（与 builder 同口径）
       return resolveHermesApiMode(resolved.apiProtocol) === 'anthropic_messages'
         ? withoutTrailingApiVersion(formatApiHost(raw, false))
         : formatApiHost(raw);
@@ -208,7 +208,7 @@ function normalizeExpectedBaseUrl(
       // info openai 系写盘：formatApiHost 补 /v1（已含版本段原样）
       return formatApiHost(raw);
     case 'minimax-code':
-      // info MiniMax 写盘按 api 类型归一化：anthropic 去版本段，其余补 /v1（与 builder 同源）
+      // info MiniMax 写盘按 api 类型归一化：anthropic 去版本段，其余补 /v1（与 builder 同口径）
       return resolveMinimaxApi(resolved.apiProtocol) === 'anthropic-messages'
         ? withoutTrailingApiVersion(formatApiHost(raw, false))
         : formatApiHost(raw);

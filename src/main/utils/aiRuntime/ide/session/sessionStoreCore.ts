@@ -103,7 +103,7 @@ export function sanitizeSegment(value: string): string {
   return cleaned || '_';
 }
 
-// info 续写副本路由表（源会话文件 → 最新续写副本；进程内解析一次后读写同源）
+// info 续写副本路由表（源会话文件 → 最新续写副本；进程内解析一次后读写同口径）
 const continuationFileByBase = new Map<string, string>();
 
 // info 会话基础文件路径（<root>/<workspaceKey>/<threadId>.jsonl，不含续写路由）

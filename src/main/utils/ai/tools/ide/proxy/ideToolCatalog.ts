@@ -1,4 +1,4 @@
-// info IDE 工具目录类型化加载：dump 脚本产物（name/description/wire JSON Schema 与 LLM wire 同源）
+// info IDE 工具目录类型化加载：dump 脚本产物（name/description/wire JSON Schema 与 LLM wire 同口径）
 // info 重新生成：bun build/ide-tool-poc/dump-tools.ts → 拷贝 generated/ide-tool-catalog.json 到本目录
 
 import catalog from './ide-tool-catalog.json';

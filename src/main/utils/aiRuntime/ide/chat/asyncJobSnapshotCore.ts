@@ -81,7 +81,7 @@ export interface IdeAsyncJobSnapshot {
   progressText: string;
   /** 输出/结果是否被截断 */
   truncated: boolean;
-  /** 结果是否已投递或已被前台消费（客户端状态与投递事件同源） */
+  /** 结果是否已投递或已被前台消费（客户端状态与投递事件同口径） */
   delivered: boolean;
   /** 结果是否仍在自动投递队列中 */
   deliveryPending: boolean;

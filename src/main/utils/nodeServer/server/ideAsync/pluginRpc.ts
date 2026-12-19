@@ -197,7 +197,7 @@ async function ensureHostRuntimeForBuiltinRows(): Promise<string | null> {
 
 /** /ide/plugin/rpc 入口 */
 export default async function (props: Props): Promise<IdePluginRpcResp> {
-  // info 加固：仅接受本机回环 Host——全局 CORS 为 *，恶意网页可经 DNS rebinding 同源
+  // info 加固：仅接受本机回环 Host——全局 CORS 为 *，恶意网页可经 DNS rebinding 同域
   // info 直达管理端点（安装/构建审批链可达宿主权限执行）
   if (!isLoopbackHost(props.requestBody.headers?.host)) {
     return { ok: false, error: 'forbidden-host' };

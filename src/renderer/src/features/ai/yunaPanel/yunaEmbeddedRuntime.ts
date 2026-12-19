@@ -113,7 +113,7 @@ export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaE
       resendRef.current =
         typeof action === 'function' ? action(prev) : action;
     },
-    // info 编辑重发稳定消息 id：与索引同源 ref，发送失败时 hook 可回写
+    // info 编辑重发稳定消息 id：与索引同口径 ref，发送失败时 hook 可回写
     get resendMessageId(): string | null {
       return resendMessageIdRef?.current ?? null;
     },

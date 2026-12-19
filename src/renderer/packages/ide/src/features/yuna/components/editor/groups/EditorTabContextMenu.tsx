@@ -103,7 +103,7 @@ export function EditorTabContextMenu({ x, y, tab, onAction, onClose }: EditorTab
 			{ id: 'copyToNewWindow', label: label('editor.tabMenu.copyToNewWindow', 'Copy into New Window') },
 		{ id: 'copyPath', label: label('editor.tabMenu.copyPath', 'Copy Path') },
 		...(tab.preview ? [{ id: 'keepOpen' as const, label: label('editor.tabMenu.keepOpen', 'Keep Open') }] : []),
-		// info 资源管理器右键同款保留项置尾（外部/虚拟文档无归属根，不展示）
+		// info 资源管理器右键相同保留项置尾（外部/虚拟文档无归属根，不展示）
 		...(tab.filePath && tab.rootKey !== EXTERNAL_ROOT_KEY && !tab.virtualContent
 			? [
 					{ id: 'addToChat' as const, label: label('explorer.ctx.addToChat', 'Add File to Yuna Chat') },

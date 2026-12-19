@@ -1,4 +1,4 @@
-// info Edge Electron E2E 诊断：仅消费 yuna 线程探针，会话标识与线程 id 同源
+// info Edge Electron E2E 诊断：仅消费 yuna 线程探针，会话标识与线程 id 同口径
 import type { EdgeYunaProbeSnapshot } from '../components/AiSidebar/utils/edgeYunaProbe';
 
 // info 诊断输入

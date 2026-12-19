@@ -21,7 +21,7 @@ export type PetOpenSettingsResult = {
 /** 新开窗口场景的广播重试延迟（毫秒） */
 const SETTINGS_RETRY_DELAYS_MS = [300, 1000, 2500];
 
-/** 判定窗口是否为 ide 宿主页面（与 petFocusThread 同款特征） */
+/** 判定窗口是否为 ide 宿主页面（与 petFocusThread 相同特征） */
 const isIdeHostWindow = (win: BrowserWindow): boolean => {
   if (win.isDestroyed()) {
     return false;

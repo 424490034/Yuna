@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-// info 记忆/计划接线契约（条7 local 迁移 / 条10 会话注册表 / 条14 结构化命中 / 后端同源）：
+// info 记忆/计划接线契约（条7 local 迁移 / 条10 会话注册表 / 条14 结构化命中 / 后端同口径）：
 // info chatRpc 顶层依赖无法在 jest 直接加载，接线断言走源码契约（既有范式，同 urlSchemeGroundWiring）
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

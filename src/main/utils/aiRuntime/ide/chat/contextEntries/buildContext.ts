@@ -317,7 +317,7 @@ export function deriveContextView(entries: readonly ContextEntry[], options: Bui
       continue;
     }
     if (entry.kind === 'branch_summary') {
-      // info 分叉投影走共享判定核心（与会话视图层折叠规则同源；空摘要不生成卡片）
+      // info 分叉投影走共享判定核心（与会话视图层折叠规则同口径；空摘要不生成卡片）
       const decision = decideBranchFold(items, entry, (item) => item.entryId);
       for (const droppedItem of items.slice(decision.kept.length)) {
         if (!droppedItem.summary) {

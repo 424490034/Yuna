@@ -49,9 +49,9 @@ export interface OfficialEndpointConfig {
   timeoutMs?: number;
   /** 请求实现（可注入替身，便于测试与离线环境） */
   fetchImpl?: AnthropicFetchImpl;
-  /** 系统提示（与常规轮同源，参与官方计量） */
+  /** 系统提示（与常规轮同口径，参与官方计量） */
   system?: string;
-  /** 工具定义（与常规轮同源，参与官方计量） */
+  /** 工具定义（与常规轮同口径，参与官方计量） */
   tools?: readonly unknown[];
 }
 

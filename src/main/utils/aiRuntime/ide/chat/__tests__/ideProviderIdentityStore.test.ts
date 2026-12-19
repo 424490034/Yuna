@@ -53,7 +53,7 @@ describe('readProviderIdentitySettings', () => {
     getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, {
       providerIdentity: identity,
     });
-    // 与 ideChatService 内部 ideSettingsStore 同源（globalThis 挂载单例）
+    // 与 ideChatService 内部 ideSettingsStore 同口径（globalThis 挂载单例）
     expect(
       getIdeYunaSettingsStore().get(StoreStorageKey.IdeYunaSettingsStore),
     ).toMatchObject({ providerIdentity: identity });

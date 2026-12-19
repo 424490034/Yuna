@@ -6,6 +6,7 @@ import {
   DEFAULT_EDGE_VOICE,
   DEFAULT_VOICE_STT_SETTINGS,
   DEFAULT_VOICE_TTS_SETTINGS,
+  isDshSttEngine,
   isLocalSttEngine,
   normalizeVoiceSttSettings,
   normalizeVoiceTtsSettings,
@@ -63,7 +64,9 @@ describe('voiceSettingsCore 语音转写设置', () => {
   it('引擎判定与渲染映射值稳定', () => {
     expect(isLocalSttEngine({ ...DEFAULT_VOICE_STT_SETTINGS, sttEngine: 'local' })).toBe(true);
     expect(isLocalSttEngine({ ...DEFAULT_VOICE_STT_SETTINGS, sttEngine: 'cloud' })).toBe(false);
-    expect(VOICE_STT_ENGINE_VALUES).toEqual(['local', 'cloud']);
+    expect(isDshSttEngine({ ...DEFAULT_VOICE_STT_SETTINGS, sttEngine: 'dsh' })).toBe(true);
+    expect(isDshSttEngine({ ...DEFAULT_VOICE_STT_SETTINGS, sttEngine: 'local' })).toBe(false);
+    expect(VOICE_STT_ENGINE_VALUES).toEqual(['local', 'cloud', 'dsh']);
     expect(VOICE_STT_MODEL_VALUES).toEqual(['tiny', 'base', 'small']);
     expect(VOICE_STT_LANGUAGE_VALUES).toEqual(['auto', 'zh', 'en']);
   });

@@ -22,7 +22,7 @@ export const isExternalBrowserEnvironment = (): boolean =>
 const isExternalBrowser = isExternalBrowserEnvironment;
 
 // info TOTP 状态/验证端点为根路径公开接口（不经过 localNetworkCheck 与 totpGateway）
-// info 外部浏览器访问时与页面同源，避免 getPublicApiBaseURL 回退 localhost 导致局域网 IP 访问失败
+// info 外部浏览器访问时与页面同口径，避免 getPublicApiBaseURL 回退 localhost 导致局域网 IP 访问失败
 const buildTotpApiUrl = (url: NodeIPCServerUrl) => {
   if (isExternalBrowser()) {
     return `${window.location.origin}${url}`;

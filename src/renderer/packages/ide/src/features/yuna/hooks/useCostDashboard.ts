@@ -6,7 +6,7 @@ import { resolveUsagePeriodRange, type UsagePeriod } from '../../../../../../../
 import type { CostDashboardResponse } from '../types/costDashboard';
 import { PRICING_CHANGED_EVENT } from './usePricingCurrency';
 
-/** 从窗口地址解析 yunaWinId（与 platformYunaShell 同款口径） */
+/** 从窗口地址解析 yunaWinId（与 platformYunaShell 相同口径） */
 const readYunaWinId = (): string => {
 	try {
 		return new URLSearchParams(window.location.search).get('yunaWinId') ?? '';

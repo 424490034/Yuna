@@ -186,8 +186,13 @@ export function isLocalSttEngine(settings: VoiceSttSettings): boolean {
   return settings.sttEngine === 'local';
 }
 
+/** 是否走 dsh 引擎（dsh 官方 SenseVoice 本地识别） */
+export function isDshSttEngine(settings: VoiceSttSettings): boolean {
+  return settings.sttEngine === 'dsh';
+}
+
 /** 渲染映射：引擎下拉选项值 */
-export const VOICE_STT_ENGINE_VALUES = ['local', 'cloud'] as const;
+export const VOICE_STT_ENGINE_VALUES = ['local', 'cloud', 'dsh'] as const;
 
 /** 渲染映射：本地模型档位下拉选项值 */
 export const VOICE_STT_MODEL_VALUES = ['tiny', 'base', 'small'] as const;

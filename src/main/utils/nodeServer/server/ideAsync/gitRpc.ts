@@ -370,7 +370,7 @@ type ResolveProbeResult =
 
 /**
  * 解析 rootKey 并探测 git 上下文：
- * 键未命中返回 unknown-root；参考根非 git 仓库按 statusForRoot 同款降级（ok:true + isRepo:false）；
+ * 键未命中返回 unknown-root；参考根非 git 仓库按 statusForRoot 相同降级（ok:true + isRepo:false）；
  * 主根维持现有失败语义（ok:false + 归类文案）
  */
 async function resolveAndProbeGitRoot(

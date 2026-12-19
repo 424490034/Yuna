@@ -78,7 +78,7 @@ export function scoreMemoryCandidate(input: MemoryScoreInput): number {
     nameHits * 4 +
     TYPE_WEIGHTS[input.type] * 2 +
     freshness * 2;
-  // info 自进化使用增益（skillSelfImproveCore 同款反馈回路）：
+  // info 自进化使用增益（skillSelfImproveCore 相同反馈回路）：
   // 被召回选中过的记忆按使用次数对数增益（封顶 3）+「使用续命」分型 Weibull 权重（以最近使用时间而非
   // 写入时间为新鲜度源）——使用越频繁/越近，排名越稳，LLM 精选随置信度提升自动降频
   const nowMs = input.nowMs ?? Date.now();

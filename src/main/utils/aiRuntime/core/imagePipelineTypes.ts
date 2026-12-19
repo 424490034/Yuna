@@ -44,7 +44,7 @@ export const MAX_EDGE_PX = 8192;
 /** 不支持 WebP 的模型收到的显式占位文案（图被换成显式文本而非凭空消失） */
 export const WEBP_OMISSION_TEXT = '[image omitted: WebP could not be decoded for this model]';
 
-/** 构造 WebP 占位文本块（与占位文案同源，调用方直接取 text 挂载） */
+/** 构造 WebP 占位文本块（与占位文案同口径，调用方直接取 text 挂载） */
 export function createWebpOmissionText(): string {
   return WEBP_OMISSION_TEXT;
 }

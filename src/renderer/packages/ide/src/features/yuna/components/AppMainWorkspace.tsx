@@ -958,7 +958,7 @@ function AppMainWorkspaceInner() {
   );
 
   /**
-   * 会话覆盖失效回落（显示/发送/胶囊同源）：覆盖的模型已不在全量模型列表
+   * 会话覆盖失效回落（显示/发送/胶囊同口径）：覆盖的模型已不在全量模型列表
    * （被删除/平台账户已移除）时视为空，自动回落全局默认，设置变更即时生效。
    * 插件模型（plm-*）按当前插件模型目录校验：插件禁用或切换项目后目录已变，
    * 旧项目的插件模型覆盖回落全局默认，防止跨项目/跨启停残留。
@@ -1832,7 +1832,7 @@ function AppMainWorkspaceInner() {
     refreshThreads,
     restoreAgentSession,
     defaultModel,
-    // info 会话级模型覆盖透传：内层发送解析链与外层同源，会话选择的模型不再被全局默认屏蔽
+    // info 会话级模型覆盖透传：内层发送解析链与外层同口径，会话选择的模型不再被全局默认屏蔽
     currentThreadModelId,
     composerMode,
     selectedKnowledgeBaseIds: composerKnowledgeBases.selectedIds,
@@ -2124,7 +2124,7 @@ function AppMainWorkspaceInner() {
       }))
       .filter((g) => g.tabIds.length > 0);
     const grid = serializeGrid(layoutGridSnapshotRef.current);
-    // info 保存侧收敛：复用 load 端同款净化剪除无组孤儿叶并回退悬空活动组，写侧不再产出脏布局
+    // info 保存侧收敛：复用 load 端相同净化剪除无组孤儿叶并回退悬空活动组，写侧不再产出脏布局
     // info（组数据全空时净化返回 null，落原始快照交由 load 端兜底回落全新单组）
     const cleaned = sanitizeSavedLayout(grid, groups, layoutActiveGroupSnapshotRef.current);
     saveEditorLayout(storageKey, {
@@ -2154,7 +2154,7 @@ function AppMainWorkspaceInner() {
     if (!workspace || !layoutRestoreRef.current) {
       return;
     }
-    // info 保存键与恢复键同源（按工作区根派生），保证「关窗后重开」命中同一份布局
+    // info 保存键与恢复键同口径（按工作区根派生），保证「关窗后重开」命中同一份布局
     const timer = window.setTimeout(() => {
       persistEditorLayoutForRoot(workspace);
     }, 800);
@@ -3291,7 +3291,7 @@ function AppMainWorkspaceInner() {
       return;
     }
     return shell.subscribeThreadsChanged((payload) => {
-      // info 发起窗口自身已有 performThreadDelete/refreshThreads 等既有刷新链，同源广播忽略
+      // info 发起窗口自身已有 performThreadDelete/refreshThreads 等既有刷新链，同口径广播忽略
       if (payload?.sourceWinId && payload.sourceWinId === readWindowStorageId()) {
         return;
       }
@@ -3320,7 +3320,7 @@ function AppMainWorkspaceInner() {
       // info 外观域同步（主题预设/配色/字体）：补丁须与外观键有交集，纯布局键补丁不参与
       if (raw?.ui && typeof raw.ui === 'object') {
         const patch = raw.ui as Record<string, unknown>;
-        // info 外观键交集基准与 appearanceToUiPatch 持久化字段同源，避免键列表漂移；hasOwn 防原型链键误放行
+        // info 外观键交集基准与 appearanceToUiPatch 持久化字段同域，避免键列表漂移；hasOwn 防原型链键误放行
         const appearanceKeys = appearanceToUiPatch(
           appearanceSettings,
           colorMode,
@@ -4193,7 +4193,7 @@ function AppMainWorkspaceInner() {
         // info ACP 超时按 CLI 握手预算派生（≥3×handshake：initialize 重试×2 + session/new；上限 480s 防 claude 系长握手被 abort）
         const handshakeMs = CODE_CLI_TOOL_PRESET_MAP[cliId as CodeCli]?.acp?.handshakeTimeoutMs ?? 120_000;
         const startTimeoutMs = Math.min(handshakeMs * 3, 480_000);
-        // info 占位绑定先于 start 写入（参考项目 conversation 先于 agent 启动的同款时序）：
+        // info 占位绑定先于 start 写入（参考项目 conversation 先于 agent 启动的相同时序）：
         // info start 握手期间主进程即推送 state_change(active)/session_assigned 事件，
         // info handleAcpEvent 按绑定门控入库——绑定晚于事件会让 active 事件被丢弃，状态卡永久停在 connecting
         codeCliAcpBindingsRef.current = {
@@ -4715,7 +4715,7 @@ function AppMainWorkspaceInner() {
     };
   }, [refreshThreads, setCurrentId, loadMessages, currentIdRef, setInlineResendSegments, setResendFromUserIndex, setResendMessageId]);
 
-  /** 订阅桌宠跳转会话事件（主进程 petFocusThread 广播；转派同款 CustomEvent 复用既有聚焦逻辑） */
+  /** 订阅桌宠跳转会话事件（主进程 petFocusThread 广播；转派相同 CustomEvent 复用既有聚焦逻辑） */
   useEffect(() => {
     const unsubscribe = window.electron?.ipcRenderer.on(
       'pet:focus-thread',
@@ -4979,7 +4979,7 @@ function AppMainWorkspaceInner() {
     (): string | null => folders.find((f) => f.rootKey === MAIN_ROOT_KEY && f.absPath)?.absPath ?? workspace,
     [folders, workspace],
   );
-  /** tab → 共享模型 uri 串（按归属根拼接，与面板 modelUri 同源） */
+  /** tab → 共享模型 uri 串（按归属根拼接，与面板 modelUri 同口径） */
   const modelUriForTab = useCallback(
     (
       tab: { filePath: string; rootKey?: string } | undefined,
@@ -6176,7 +6176,7 @@ function AppMainWorkspaceInner() {
   });
 
   /**
-   * 打开 tab 磁盘对账（VS Code 同款外部变更处理）：
+   * 打开 tab 磁盘对账（VS Code 相同外部变更处理）：
    * - 缓冲与磁盘一致 → 清提示（无变化）；
    * - 本地无未保存修改 → 静默重载磁盘最新内容（共享模型即缓冲，刷新即生效）；
    * - 本地有未保存修改 → 不覆盖本地编辑，记入提示条由用户选择重新加载/忽略。
@@ -6995,7 +6995,7 @@ function AppMainWorkspaceInner() {
     };
   }, [modelEntries, modelProviders, roleModelSettings]);
 
-  /** 模型下拉速度选择器数据源：条目 id → 可用速度（未知=全允许；与模型提及补全同源投影） */
+  /** 模型下拉速度选择器数据源：条目 id → 可用速度（未知=全允许；与模型提及补全同口径投影） */
   const speedsByModelEntryId = useMemo<Record<string, readonly ModelSpeedId[] | undefined>>(() => {
     const providerById = new Map(modelProviders.map((provider) => [provider.id, provider]));
     const out: Record<string, readonly ModelSpeedId[] | undefined> = {};
@@ -7078,7 +7078,7 @@ function AppMainWorkspaceInner() {
     }),
     [t],
   );
-  /** 斜杠菜单扩展动作：客户端命令（/settings 等）/MCP 提示模板与资源，与面板路径同源 */
+  /** 斜杠菜单扩展动作：客户端命令（/settings 等）/MCP 提示模板与资源，与面板路径同口径 */
   const slashExtras = useComposerSlashExtras({
     composerMode,
     onSelectMode: setComposerModePersist,
@@ -7601,7 +7601,7 @@ function AppMainWorkspaceInner() {
 
   /**
    * 上下文用量估算（上下文计量条数据）
-   * 1) 窗口/阈值按「会话生效模型」解析（会话覆盖优先于全局默认，与实际发送链路同源）
+   * 1) 窗口/阈值按「会话生效模型」解析（会话覆盖优先于全局默认，与实际发送链路同口径）
    * 2) 阈值复用主进程 computeCompactTokenLimit：已用到达上限 = 主进程即将触发压缩
    * 3) 已用优先取主进程下发的权威值（usage 锚定估算），未下发时才回退本地字符级估算
    */
@@ -9160,7 +9160,7 @@ function AppMainWorkspaceInner() {
         }
         case 'addToChat':
         case 'addToNewChat': {
-          // info 资源管理器右键同款：文件引用写入 composer（新对话先建线程再写入），根按 tab 归属解析
+          // info 资源管理器右键相同：文件引用写入 composer（新对话先建线程再写入），根按 tab 归属解析
           const targetTab = openTabs.find((t2) => t2.id === tabId);
           if (!targetTab?.filePath || targetTab.virtualContent || targetTab.rootKey === EXTERNAL_ROOT_KEY) {
             break;
@@ -9218,7 +9218,7 @@ function AppMainWorkspaceInner() {
         // info 仅脏态变化时广播扩展事件：每次按键转发会让扩展宿主空转
         if (tabDirtyNotifiedRef.current.get(tabId) !== isDirty) {
           tabDirtyNotifiedRef.current.set(tabId, isDirty);
-          // info 广播官方 dirty 事件（扩展 onDidChangeTextDocument 脏标记数据源，按模型 uri 同源）
+          // info 广播官方 dirty 事件（扩展 onDidChangeTextDocument 脏标记数据源，按模型 uri 同口径）
           void notifyIdeDocumentDirtyChanged(model.uri.toString(), isDirty);
         }
         setOpenTabs((prev) => {
@@ -9288,7 +9288,7 @@ function AppMainWorkspaceInner() {
     [openFileAtLocation]
   );
 
-  // info 辅助侧栏 Problems 容器 props 注入（问题数据与侧栏同源，行跳转复用 openFileAtLocation）
+  // info 辅助侧栏 Problems 容器 props 注入（问题数据与侧栏同域，行跳转复用 openFileAtLocation）
   installProblemsAuxPropsProvider(() => ({
     folders,
     workspace,
@@ -9662,7 +9662,7 @@ function AppMainWorkspaceInner() {
     return () => window.removeEventListener(TAB_INTERACTION_SETTINGS_CHANGED_EVENT, reloadTabSettings);
   }, []);
 
-  /** 工作区问题（markers 同源）：转为 tab 角标输入形态（severity 数值与 Monaco 诊断等级一致） */
+  /** 工作区问题（markers 同口径）：转为 tab 角标输入形态（severity 数值与 Monaco 诊断等级一致） */
   const workspaceProblemsState = useWorkspaceProblems(folders, workspace);
   const tabBadgeMarkers = useMemo<TabMarkerLike[]>(
     () =>
@@ -9878,7 +9878,7 @@ function AppMainWorkspaceInner() {
         return r?.ok === true;
       },
     });
-    // info 文档保存桥写盘依赖：扩展 document.save() 落盘走 IDE fs 通道（与 WorkspaceEdit 落盘同源）
+    // info 文档保存桥写盘依赖：扩展 document.save() 落盘走 IDE fs 通道（与 WorkspaceEdit 落盘同口径）
     installIdeDocumentSaveWriter({
       writeFile: async (absPath, content) => {
         const rel = resolveWorkspaceRel(absPath);
@@ -10114,7 +10114,7 @@ function AppMainWorkspaceInner() {
               </div>
             );
           }
-          // info 面板模型标识与共享模型登记键同源（modelUriForTab）：主项目按工作区拼接、
+          // info 面板模型标识与共享模型登记键同口径（modelUriForTab）：主项目按工作区拼接、
           // info 参考项目按其归属根、外部文件按其绝对路径，避免拼出指向不存在路径的 uri
           // info（那样会破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算）
           const modelUrlStr = modelUriForTab(tab) ?? fp.replace(/\\/g, '/');
@@ -10448,7 +10448,7 @@ function AppMainWorkspaceInner() {
     workspaceRoot: workspace,
     revertedPaths: revertedFiles,
     revertedChangeKeys,
-    // info 底部 Problems 面板数据源与行跳转（与侧栏同源）
+    // info 底部 Problems 面板数据源与行跳转（与侧栏同域）
     folders,
     workspace,
     onOpenProblem: handleOpenProblem,

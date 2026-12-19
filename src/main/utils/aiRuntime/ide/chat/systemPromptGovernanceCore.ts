@@ -216,9 +216,9 @@ export function estimateSystemTokens(totalBytes: number): number {
 
 // ─── 装配层窗口预算（GAP-5：预防式逃逸「超限即死路」） ───
 
-/** 死路公式：保留区常量（与 ideChatService compactHistoryForModelSend 的 incompressible 判定同源） */
+/** 死路公式：保留区常量（与 ideChatService compactHistoryForModelSend 的 incompressible 判定同口径） */
 const INCOMPRESSIBLE_RECENT_KEEP_TOKENS = 20_000;
-/** 死路公式：摘要开销常量（同源） */
+/** 死路公式：摘要开销常量（同口径） */
 const INCOMPRESSIBLE_SUMMARY_OVERHEAD_TOKENS = 1_000;
 /** system 段占「死路不可达前缀安全上限」的份额（余量留给工具定义，工具预算裁剪另步实施） */
 const SYSTEM_PREFIX_SHARE_RATIO = 0.7;
@@ -229,7 +229,7 @@ const SYSTEM_PREFIX_SHARE_RATIO = 0.7;
  * 死路公式（compactHistoryForModelSend）：前缀 P + min(RECENT, 0.4·limit) + SUMMARY > limit 即不可压缩。
  * 反推「死路不可达」的前缀安全上限 P_safe = limit − min(RECENT, 0.4·limit) − SUMMARY；
  * 再取 system 应占份额（其余留给工具定义），使 system 段不至独占前缀。
- * limit 与死路判定同源（computeCompactTokenLimit 同参），预算恰好贴合阈值不至死路。
+ * limit 与死路判定同口径（computeCompactTokenLimit 同参），预算恰好贴合阈值不至死路。
  *
  * @param contextWindowTokens 模型上下文窗口（缺省/非正数返回 undefined，调用方回退固定预算）
  * @param maxOutputTokens 输出上限（透传 computeCompactTokenLimit，与死路判定同参）

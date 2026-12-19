@@ -142,7 +142,7 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 	const selectedAgent = latestAgent(session);
 	// info 当前界面语言：缺少 I18nProvider 时回落简体中文，用于日期格式
 	const locale = useI18nOptional()?.locale ?? 'zh-CN';
-	// info 子任务导航 chips：多个子任务时顶部横向切换（数据源与卡片投影同源，过滤宿主条目）
+	// info 子任务导航 chips：多个子任务时顶部横向切换（数据源与卡片投影同口径，过滤宿主条目）
 	const navAgents = useMemo(() => {
 		const candidates = Object.values(session?.agentsById ?? {})
 			.filter((agent) => agent.parentAgentId === null && hasSubAgentContent(agent))
@@ -177,7 +177,7 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 
 	const isWorking = selectedAgent?.status === 'running' || selectedAgent?.status === 'waiting_input';
 	const liveThinking = selectedAgent?.liveThinking?.trim() ?? '';
-	// info 运行中实时轨迹：legacy 工具标记正文优先，回退纯文本输出（与主对话 preflight 同源）
+	// info 运行中实时轨迹：legacy 工具标记正文优先，回退纯文本输出（与主对话 preflight 同口径）
 	const livePreflightContent = selectedAgent?.liveAssistantContent?.trim() || selectedAgent?.liveOutput?.trim() || '';
 	const sessionMessages = selectedAgent?.messages ?? [];
 	// info 终态兜底正文：消息表为空但存档了完整助手内容时仍可回放

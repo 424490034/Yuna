@@ -568,10 +568,10 @@ const createYunaWindow = (opts: {
       registerWindowRoot(yunaWinId, seed.root, resolveStartupConfigPath(seed));
     }
   }
-  // info 与主窗口 setWindowOpenHandler 处理方法保持一致（main.ts openExternal 同款）：
+  // info 与主窗口 setWindowOpenHandler 处理方法保持一致（main.ts openExternal 相同）：
   // 拦截本窗口 embedder 层新窗口请求：Google 登录 URL 强拦截外开；
   // 其余转发渲染层 browserNewWindow（webview guest 弹窗另由 web-contents-created
-  // 钩子的同款 handler 转发，见 webview/index.ts）
+  // 钩子的相同 handler 转发，见 webview/index.ts）
   win.webContents.setWindowOpenHandler(({ url, disposition }) => {
     if (isGoogleLoginUrl(url)) {
       void shell.openExternal(url);

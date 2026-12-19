@@ -43,7 +43,7 @@ export function markBuiltinOutputChannels(ids: readonly string[]): void {
   }
 }
 
-/** 通道具柄（官方 IOutputChannel 面 + 面板同源文本读取） */
+/** 通道具柄（官方 IOutputChannel 面 + 面板同口径文本读取） */
 export interface IdeOutputChannel extends IOutputChannel {
   /** 当前缓冲文本（面板 / 自检读取） */
   getValue(): string;
@@ -55,7 +55,7 @@ function singleSource(descriptor: IOutputChannelDescriptor): IOutputContentSourc
   return source && !Array.isArray(source) ? (source as IOutputContentSource) : undefined;
 }
 
-/** 建通道：内容同步进本地注册表缓冲（与 OutputPanel 同源；resourceKey 为空表示内置通道） */
+/** 建通道：内容同步进本地注册表缓冲（与 OutputPanel 同口径；resourceKey 为空表示内置通道） */
 function createOutputChannel(
   id: string,
   label: string,
@@ -125,7 +125,7 @@ export class IdeOutputService {
   private readonly descriptors = new Map<string, IOutputChannelDescriptor>();
   /** 建通道中的 id 集合（注册事件同步回调的重入保护） */
   private readonly creatingIds = new Set<string>();
-  /** 本地注册表（描述与内容缓冲，面板同源） */
+  /** 本地注册表（描述与内容缓冲，面板同口径） */
   private readonly localRegistry = getOutputChannelBufferRegistry();
   /** 事件源集合（活动通道 / 选择 / 注册 / 注销） */
   private readonly events = {

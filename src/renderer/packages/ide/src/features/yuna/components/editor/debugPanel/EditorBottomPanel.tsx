@@ -158,7 +158,7 @@ function readMaximized(): boolean {
   return readLocal<boolean>(PANEL_MAXIMIZED_KEY, false) === true;
 }
 
-/** 终端会话拖拽 payload（与独立终端窗口 TerminalWindowSurface 同款） */
+/** 终端会话拖拽 payload（与独立终端窗口 TerminalWindowSurface 相同） */
 const TERMINAL_SESSION_DND_MIME = 'application/x-ref-terminal-session';
 
 /** 布局持久化防抖（对应 TerminalWindowSurface 快照节流） */
@@ -310,7 +310,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   // ---- 终端 pane 树（n-pane 布局） ----
   // pane 树：叶子 = 会话组（一组会话共用 pane，activeIndex 指向展示会话），分支 = 方向节点
   const [paneTree, setPaneTree] = useState<TerminalPaneTree>(null);
-  // 当前工作区键（与持久化键同源规范化）：工作区切换时重置面板本地终端布局并重新读取持久化树
+  // 当前工作区键（与持久化键同口径规范化）：工作区切换时重置面板本地终端布局并重新读取持久化树
   const workspaceKey = editorTerminalPaneTreeStorageKey(workspace) ?? '';
   // 上一次生效的工作区键：仅真正切换工作区时终止收养会话，首次挂载不误杀
   const previousWorkspaceKeyRef = useRef(workspaceKey);
@@ -1290,7 +1290,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
           </button>
         </div>
         <div className="ref-editor-terminal-stack">
-          {/* Problems 面板（markers 同源；folders 可用才挂载） */}
+          {/* Problems 面板（markers 同口径；folders 可用才挂载） */}
           {activeTab === 'problems' && problemsReady && onOpenProblem ? (
             <div className="ref-editor-terminal-pane is-active">
               <ProblemsPanel folders={folders ?? []} workspace={workspace ?? null} t={t} onOpenProblem={onOpenProblem} />

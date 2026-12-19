@@ -2,7 +2,7 @@
 // info 职责：轮次正常结束后按阈值检查上下文占用并派发 /compact；
 // info 轮次错误归类为上下文溢出时触发恢复压缩；
 // info DSH 内置压缩插件（composition 80% 阈值）是第一道防线，本模块在其未触发或失败时兜底
-// info 阈值公式：与渲染层计量条同源（shared computeCompactTokenLimit：有效窗口−预留，≈85% 窗口触发）
+// info 阈值公式：与渲染层计量条同口径（shared computeCompactTokenLimit：有效窗口−预留，≈85% 窗口触发）
 
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
 import {

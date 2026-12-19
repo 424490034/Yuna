@@ -61,9 +61,9 @@ export interface AnthropicCountTokensBackendOptions {
   timeoutMs?: number;
   /** 请求实现（可注入替身，不触网） */
   fetchImpl?: AnthropicFetchImpl;
-  /** 系统提示（与常规轮同源） */
+  /** 系统提示（与常规轮同口径） */
   system?: string;
-  /** 工具定义（与常规轮同源） */
+  /** 工具定义（与常规轮同口径） */
   tools?: readonly unknown[];
   /** 429 退避重试配置（缺省用默认值） */
   retry429?: CountTokensRetry429Options;

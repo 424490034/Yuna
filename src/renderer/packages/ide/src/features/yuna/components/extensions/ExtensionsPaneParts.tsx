@@ -18,7 +18,7 @@ export function ExtensionsEmpty({ text }: { text: string }) {
 	return <div className="ref-extensions-empty">{text}</div>;
 }
 
-/** 加载态（居中卡片，与设置页获取参数时同款） */
+/** 加载态（居中卡片，与设置页获取参数时相同） */
 export function ExtensionsLoading({ text }: { text: string }) {
 	return (
 		<div className="ref-extensions-loading" role="status" aria-live="polite">

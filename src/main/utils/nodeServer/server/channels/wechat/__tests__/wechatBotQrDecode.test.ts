@@ -30,7 +30,7 @@ function gfMul(a: number, b: number): number {
 }
 
 /**
- * L 级各版本分块表（与被测实现独立书写，避免同源错误相互掩盖）。
+ * L 级各版本分块表（与被测实现独立书写，避免同口径错误相互掩盖）。
  * dataWords 为该版本数据码字总数，eccWords 为每块纠错码字数。
  */
 const L_BLOCKS: Array<{ groups: number; dataWords: number; eccWords: number }> = [

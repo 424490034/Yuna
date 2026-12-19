@@ -612,7 +612,7 @@ function parseLeadPlan(raw: string): LeadPlanJson | null {
   } catch {
     return null;
   }
-  // info 任务条目必填校验（决策工具 schema 同款约束）：缺任务描述或承接专家的条目整条丢弃，
+  // info 任务条目必填校验（决策工具 schema 相同约束）：缺任务描述或承接专家的条目整条丢弃，
   // info 防脏计划静默流入调度；全部非法且非直答/澄清模式时视为解析失败走重试
   if (Array.isArray(parsed.tasks)) {
     const validTasks = (parsed.tasks ?? []).filter((t) => {
@@ -1128,7 +1128,7 @@ async function runLeadPlanningWithClarification(
     try {
       // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
       const thinkingOptions = thinkingOptionsForResolution(resolution);
-      // info 传输重试与主循环同源：建连瞬时失败（429/5xx/连接错误）指数退避重试
+      // info 传输重试与主循环同口径：建连瞬时失败（429/5xx/连接错误）指数退避重试
       await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
       const res = await withLlmTransportRetry(
         async () =>
@@ -1324,7 +1324,7 @@ async function runExpertCompletion(
     }
     // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
-    // info 传输重试与主循环同源：建连瞬时失败指数退避重试（agentLoop 每轮重试）
+    // info 传输重试与主循环同口径：建连瞬时失败指数退避重试（agentLoop 每轮重试）
     await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
     const result = await withLlmTransportRetry(
       async () =>
@@ -1752,7 +1752,7 @@ async function runExpertTask(
     // info 传输可靠性：建连阶段指数退避重试（专家执行与单 agent 同栈韧性）
     // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
-    // info 流超时配置（团队专家与主对话同源设置；idle 档 + watchdog 开关）
+    // info 流超时配置（团队专家与主对话同口径设置；idle 档 + watchdog 开关）
     const expertTimeoutConfig = resolveStreamTimeoutConfig(readAgentSettingsSnapshot());
     await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
     const streamResult = await withLlmTransportRetry(
@@ -1919,7 +1919,7 @@ async function runExpertTask(
         throw new Error(evt.message);
       }
     }
-    // info 按 step 累加 token 用量并落盘（与单 agent 轮次同源，用量面板含团队消耗）
+    // info 按 step 累加 token 用量并落盘（与单 agent 轮次同口径，用量面板含团队消耗）
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
@@ -3871,5 +3871,5 @@ export function reconcileTeamSessionsOnBoot(): void {
   }
 }
 
-// info 模块加载即执行 boot reconcile（与 chatRpc agent-session reconcile 同款语义）
+// info 模块加载即执行 boot reconcile（与 chatRpc agent-session reconcile 相同语义）
 reconcileTeamSessionsOnBoot();

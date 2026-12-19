@@ -1,7 +1,7 @@
 /**
  * idePageUrl 用例：IDE 页面地址必须落在 HTTP origin 上。
  *
- * 打包态页面走 nodeServer 静态托管（插件客户端的相对请求与同源语义依赖 http origin），
+ * 打包态页面走 nodeServer 静态托管（插件客户端的相对请求与同域语义依赖 http origin），
  * dev 态走 Vite；两者路径结构一致，仅端口来源不同。
  */
 

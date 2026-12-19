@@ -101,7 +101,7 @@ interface AssembledPlugins {
 /** 跨插件受限并发上限（单插件内部仍由激活层串行链保证互斥） */
 export const PLUGIN_CLIENT_ACTIVATION_CONCURRENCY = 4;
 
-/** combo 分片请求并发上限（避免占满同源连接池） */
+/** combo 分片请求并发上限（避免占满同域连接池） */
 const COMBO_FETCH_CONCURRENCY = 4;
 
 /** 当前仍持有贡献的装配代次 */

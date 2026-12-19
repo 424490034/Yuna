@@ -7,7 +7,7 @@ type Props = {
 	onConfirm: (scope: 'user' | 'project') => void;
 };
 
-/** /create-subagent 发送前：选择子代理适用范围（与 Skill / Rule 向导同款：先选中再高亮，再点继续） */
+/** /create-subagent 发送前：选择子代理适用范围（与 Skill / Rule 向导相同：先选中再高亮，再点继续） */
 export function SubagentScopeDialog({ workspaceOpen, onCancel, onConfirm }: Props) {
 	const { t } = useI18n();
 	const [scope, setScope] = useState<'user' | 'project'>('user');

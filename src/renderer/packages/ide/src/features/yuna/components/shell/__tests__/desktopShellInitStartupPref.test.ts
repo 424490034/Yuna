@@ -1,5 +1,5 @@
 /**
- * desktopShellInitStartupPref.test.ts — 二次布局决策同源优先并自愈缓存缺失
+ * desktopShellInitStartupPref.test.ts — 二次布局决策同口径优先并自愈缓存缺失
  */
 import { runDesktopShellInit } from '../desktopShellInit';
 import * as shellLayoutStorage from '../shellLayoutStorage';

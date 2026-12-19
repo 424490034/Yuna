@@ -45,8 +45,8 @@ export async function buildCodeCliTerminalOrder(
     return null;
   }
   const resolved = await resolveToolProvider(preset.id);
-  // info 启动副指令：读取当前供应商配置块（与面板同源存储），trim + 白名单校验，
-  // info 不安全直接抛错拒绝构建（防命令注入，与启动器同源拒绝语义）
+  // info 启动副指令：读取当前供应商配置块（与面板同域存储），trim + 白名单校验，
+  // info 不安全直接抛错拒绝构建（防命令注入，与启动器同口径拒绝语义）
   const providerConfigBlock = await resolveProviderConfigBlock(preset.id);
   const { parameters } = resolveLaunchCapability({
     providerConfig: providerConfigBlock,

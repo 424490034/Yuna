@@ -2,7 +2,7 @@
  * 会话续写链核心与存储接线测试
  *
  * 覆盖：仅 header 预筛解析、直接续写筛选、最新副本链选择（含环保护）、
- * 以及 loadSession 跟随续写副本后读写同源。
+ * 以及 loadSession 跟随续写副本后读写同口径。
  */
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';

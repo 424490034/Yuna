@@ -47,7 +47,7 @@ interface SuperAgentGatewayMarker {
   gatewayId?: string;
   /** 网关展示名（config.yaml title 用） */
   gatewayName?: string;
-  /** SA 侧生成的 provider 名（vault 密钥键与桥接同名同源） */
+  /** SA 侧生成的 provider 名（vault 密钥键与桥接同名同口径） */
   providerName?: string;
   /** 用户导入时选的模型名（roles 四角色用） */
   model?: string;

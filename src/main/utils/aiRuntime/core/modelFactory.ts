@@ -336,7 +336,7 @@ export function createLanguageModel(
           ...buildAnthropicApiVersionHeaders(config.anthropicApiVersion, resolvedBaseUrl),
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
-        // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）
+        // info 调试 dump 内层复用相同重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）
         fetch: anthropicFetch,
       });
       // info 官方端点后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
@@ -468,7 +468,7 @@ export function createLanguageModel(
       }
 
       const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
-      // info opencode Go 网关强制 x-opencode-session：completions 与 responses 同源注入，
+      // info opencode Go 网关强制 x-opencode-session：completions 与 responses 同口径注入，
       // info 缺少时上游返回 400 MissingSessionID；用户显式 headers 覆盖自动注入
       const opencodeSessionHeaders = isOpencodeGatewayVendor(vendorId, resolvedBaseUrl)
         ? buildOpencodeSessionHeaders(config.sessionAffinityId, true)

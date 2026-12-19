@@ -331,7 +331,7 @@ export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
       // info flush=false（批量写延迟模式）不走延迟通道：诊断由轮末 flush 调用统一采集
       return null;
     }
-    // info 内联窗口未取到诊断：后台再等一轮（延迟预算 = max(12s, requestTimeout)，omp 同款语义），
+    // info 内联窗口未取到诊断：后台再等一轮（延迟预算 = max(12s, requestTimeout)，omp 相同语义），
     // 到达后经 lsp-event 帧回推主进程
     void (async () => {
       try {

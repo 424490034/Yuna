@@ -49,7 +49,7 @@ export function useYunaPanelModelSend(params: {
     [chat, resolveSendModelId],
   );
 
-  // info 编辑重发包装：与普通发送同源解析模型并透传结构化片段
+  // info 编辑重发包装：与普通发送同口径解析模型并透传结构化片段
   const editResendWithModel = useCallback(
     (
       visibleIndex: number,

@@ -37,7 +37,7 @@ export const ScmTreeView = memo(function ScmTreeView({ paths, pathStatus, sectio
 	const { t } = useI18n();
 	// 构建压缩后的文件夹树（路径变化时重建；仅树模式消费，列表模式跳过建树开销）
 	const tree = useMemo(() => (viewMode === 'tree' ? buildScmTree(paths, true) : []), [viewMode, paths]);
-	// 列表模式排序结果（状态标签作 status 排序键，与行徽标同源）
+	// 列表模式排序结果（状态标签作 status 排序键，与行徽标同口径）
 	const sortedPaths = useMemo(
 		() => (viewMode === 'list' ? sortScmPaths(paths, sortKey, (rel) => pathStatus[rel]?.label ?? '') : []),
 		[viewMode, sortKey, paths, pathStatus],

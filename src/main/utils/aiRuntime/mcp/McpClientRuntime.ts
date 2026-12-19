@@ -1041,7 +1041,7 @@ class McpClientRuntimeClass {
     }
   }
 
-  // info 持久化授权资源线索：challenge 同源地址优先，否则按 RFC 9728 路径推导；
+  // info 持久化授权资源线索：challenge 同域地址优先，否则按 RFC 9728 路径推导；
   // info 保存前先脱敏（只保留地址与 scope，不含任何凭据原文）
   private async persistAuthChallengeHint(
     config: McpServerConfig,

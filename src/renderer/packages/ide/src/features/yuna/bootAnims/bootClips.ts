@@ -2,7 +2,7 @@
  * DeepSeek 开机动画片库清单
  *
  * 片源以构建期静态资产引入（vite 产出带 hash 的 assets URL，dev/prod 一致），
- * 文件位于仓库根 assets/boot-clips/（随 extraResources 分发约定同源）。
+ * 文件位于仓库根 assets/boot-clips/（随 extraResources 分发约定同口径）。
  * 顺序即设置面板展示顺序；首项为默认片源。
  */
 

@@ -1,7 +1,7 @@
 import * as z from 'zod';
 // info 引擎层抽至 nodeServer searchRgCore（agent 工具与渲染层搜索 RPC 共用同一 rg 封装）
 import { DEFAULT_MAX_FILE_SIZE, runRgSearch } from '../../../nodeServer/server/ideAsync/searchRgCore';
-// info 用户搜索设置：排除项/忽略文件/符号链接/编码/文件大小上限与设置面板同源
+// info 用户搜索设置：排除项/忽略文件/符号链接/编码/文件大小上限与设置面板同口径
 import { readSearchSettingsFromPreferences } from '../../../nodeServer/server/ideAsync/searchSettingsCore';
 import { resolveAiRetrievalScope } from '../../../aiRuntime/ide/chat/tools/aiRetrievalScopeCore';
 import { toMaxFileSizeBytes } from '../../../../../shared/ide/searchSettings';

@@ -8,7 +8,7 @@
  *
  * 映射要点（与服务端实现一致）：
  * - catalog 的 provider 字段 = providerService.listAccounts() 的 account.id（zai/openrouter-uuid 等），
- *   与 providers/list 的 id 同源，因此按 account.id 建立归属关系；
+ *   与 providers/list 的 id 同口径，因此按 account.id 建立归属关系；
  * - catalog 的 id 已被服务端归一化为 "provider/model"，映射 requestName 时剥离该前缀。
  */
 import { axiosInstance } from '../../../../config/setupAxios';
@@ -34,7 +34,7 @@ export interface OpenClawCatalogItem {
   /** "provider/model" 复合格式（服务端已归一化） */
   id?: string;
   name?: string;
-  /** 归属 account.id（与 providers/list 的 id 同源） */
+  /** 归属 account.id（与 providers/list 的 id 同口径） */
   provider?: string;
   contextWindow?: number;
 }

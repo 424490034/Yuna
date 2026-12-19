@@ -1,7 +1,7 @@
 ﻿/**
  * providerTokenRefreshCore — OAuth provider token 刷新纯逻辑（可注入 fetch，无 Electron 依赖）
  *
- * 三通道刷新端点（与各登录流程同源）：
+ * 三通道刷新端点（与各登录流程同口径）：
  * - codex：https://auth.openai.com/oauth/token（form；access/refresh 轮换）
  * - claude：https://platform.claude.com/v1/oauth/token（JSON；refresh 每次轮换）
  * - antigravity：https://oauth2.googleapis.com/token（form；refresh 不轮换）
@@ -156,7 +156,7 @@ async function postTokenRequest(
 }
 
 /**
- * codex token 刷新（client_id 与宿主 openai-codex-oauth 同源，CLI 公开值）
+ * codex token 刷新（client_id 与宿主 openai-codex-oauth 同口径，CLI 公开值）
  */
 export async function refreshCodexToken(
   refreshToken: string,
@@ -183,7 +183,7 @@ export interface ClaudeRefreshOptions {
 }
 
 /**
- * claude token 刷新（client_id 与 claudeOauth 同源；JSON 请求体 + 六项 scope）。
+ * claude token 刷新（client_id 与 claudeOauth 同域；JSON 请求体 + 六项 scope）。
  * 400 invalid_scope 时按 RFC 6749 §6 去掉 scope 重试一次（旧授权未持有新 scope）。
  */
 export async function refreshClaudeToken(
@@ -218,7 +218,7 @@ export async function refreshClaudeToken(
 }
 
 /**
- * antigravity token 刷新（client credentials 与 antigravityOauth 同源，CLI 内置 base64 对）
+ * antigravity token 刷新（client credentials 与 antigravityOauth 同口径，CLI 内置 base64 对）
  */
 export async function refreshAntigravityToken(
   refreshToken: string,

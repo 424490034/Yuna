@@ -357,7 +357,7 @@ export function mergeHydratedThreadMessages<T extends { id?: string }>(
     appended.push(message);
   }
   const messages = [...viewMessages, ...appended];
-  // info 序列比对：长度或任一位 id 不同即判变更（内容一致性由同源写入保证）
+  // info 序列比对：长度或任一位 id 不同即判变更（内容一致性由同口径写入保证）
   const changed = messages.length !== snapshotList.length
     || messages.some((message, index) => message.id !== snapshotList[index]?.id);
   return {

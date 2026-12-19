@@ -31,7 +31,7 @@ const ROOT = 'folder:d:/repo/acp-delete';
 /** 已写入的会话文件（用例结束清理） */
 const seededFiles: string[] = [];
 
-/** 会话文件路径（与 sessionStoreContext 同源） */
+/** 会话文件路径（与 sessionStoreContext 同口径） */
 function threadSessionFile(threadId: string): string {
   return sessionFilePath({
     root: path.join(app.getPath('userData'), 'yuna-sessions'),

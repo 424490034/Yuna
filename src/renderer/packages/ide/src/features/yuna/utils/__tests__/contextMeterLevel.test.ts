@@ -1,5 +1,5 @@
 /**
- * info 上下文计量环与底栏用量条同源测试
+ * info 上下文计量环与底栏用量条同口径测试
  * 覆盖分级纯函数一致性、压缩阈值满格语义、缺数据回退与用量文案格式化
  */
 import { describe, expect, it } from '@jest/globals';

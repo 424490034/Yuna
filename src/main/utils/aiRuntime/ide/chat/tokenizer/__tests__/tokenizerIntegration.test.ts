@@ -1,7 +1,7 @@
 /**
  * 计量层三链路接入单测
  *
- * 覆盖：① 上下文估算 ② 输出预算拟合 ③ 计量条（同源估算）三条链路统一走计量门面。
+ * 覆盖：① 上下文估算 ② 输出预算拟合 ③ 计量条（同口径估算）三条链路统一走计量门面。
  */
 import { estimateHistoryTokens, estimateTextTokens } from '../../../chat/chatContextCore';
 import { fitRuntimeOutputTokens } from '../../../../core/outputBudgetWiring';

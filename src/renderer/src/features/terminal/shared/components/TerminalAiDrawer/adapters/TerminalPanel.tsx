@@ -1,5 +1,5 @@
 // info TerminalPanel — 终端 AI 抽屉内容：YunaScope + I18n + 壳 Provider + 统一对话抽屉
-// info 线程与对话同源 IDE 编辑器右抽屉；终端差异仅在发送时注入 feature 信封
+// info 线程与对话同口径 IDE 编辑器右抽屉；终端差异仅在发送时注入 feature 信封
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {

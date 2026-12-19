@@ -213,7 +213,7 @@ export interface UselessElisionInput {
   warmSuffixTokens?: number | null;
   /** 已允许改写热前缀（硬超窗等由上层判定）：跳过 lookback/热前缀守卫直接置空 */
   allowWarmRewrite?: boolean;
-  /** 回看位置余量（缺省 PROMPT_CACHE_LOOKBACK_MARGIN；轮内裁剪传 1 与既有判定同源） */
+  /** 回看位置余量（缺省 PROMPT_CACHE_LOOKBACK_MARGIN；轮内裁剪传 1 与既有判定同口径） */
   lookbackMargin?: number;
 }
 

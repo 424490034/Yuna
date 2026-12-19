@@ -264,7 +264,7 @@ export class IdeUrlShellFsSession {
 	}
 
 	/**
-	 * 组装变更上下文（rename/link 共用；门禁字段与操作数上下文同源）。
+	 * 组装变更上下文（rename/link 共用；门禁字段与操作数上下文同口径）。
 	 * @returns 变更上下文
 	 */
 	#mutateContext(): UrlShellMutateContext {

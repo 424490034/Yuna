@@ -572,7 +572,7 @@ export interface ExtConfigurationContribution {
 /**
  * 读取全部「已启用扩展」的解析后清单。
  *
- * 与激活索引同源：注册表 installPath 来自磁盘，单扩展清单损坏/越界/结构非法时跳过该扩展，
+ * 与激活索引同口径：注册表 installPath 来自磁盘，单扩展清单损坏/越界/结构非法时跳过该扩展，
  * 不使整份结果失效。命令面板、设置归口等消费方共用本函数，避免各自重复实现容错。
  */
 async function readEnabledManifests(options: ExtRegistryOptions): Promise<ExtManifest[]> {

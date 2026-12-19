@@ -103,7 +103,7 @@ function gatewayOriginFromBaseUrl(baseUrl: string): string {
   return `${parsed.protocol}//${formattedHost}:${port}`;
 }
 
-// info 解析网关运行时（懒加载避免循环依赖，与 runtime.ts 同源）
+// info 解析网关运行时（懒加载避免循环依赖，与 runtime.ts 同口径）
 async function resolveApiGatewayRuntimeLazy(): Promise<{
   baseUrl: string;
   apiKey: string;

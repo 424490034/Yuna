@@ -5,7 +5,7 @@
  * send_input 排队受理、终态拒绝、interrupt 抢占中止 / explore 白名单同步
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源（factory 引用约定 mock 前缀）
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径（factory 引用约定 mock 前缀）
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry = mockActualSubAgentCore.createSubAgentRegistry();
 

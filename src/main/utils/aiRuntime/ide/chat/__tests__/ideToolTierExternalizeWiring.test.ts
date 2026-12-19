@@ -189,7 +189,7 @@ describe('C：只读门 device scope 收窄到挂载集', () => {
 	});
 
 	it('审批归属按挂载状态划分（激活未挂载工具不重复弹卡）', () => {
-		// info 未挂载的激活工具：外层不审批，由工具自身 execute 内门（直调同源）承担
+		// info 未挂载的激活工具：外层不审批，由工具自身 execute 内门（直调同口径）承担
 		expect(dispatchSource).toContain('const outerApprovalOwned = options.readonlyMode || xdTarget === null || deviceMounted;');
 		expect(dispatchSource).toContain('if (tier !== \'read\' && outerApprovalOwned) {');
 	});

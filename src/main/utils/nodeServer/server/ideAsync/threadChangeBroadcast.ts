@@ -12,7 +12,7 @@
 
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 
-/** 会话变更广播通道（与渲染层 subscribeThreadsChanged 同源，两处改动必须同步） */
+/** 会话变更广播通道（与渲染层 subscribeThreadsChanged 同口径，两处改动必须同步） */
 export const THREADS_CHANGED_CHANNEL = 'yuna-shell:threadsChanged';
 
 /** 会话变更原因：区分删行与整表更新的消费方处理 */
@@ -31,7 +31,7 @@ export type ThreadsChangedPayload = {
   threadId?: string;
   /** 受影响线程归属工作区身份键（缺省表示不限定，消费方全量刷新） */
   workspaceRoot?: string | null;
-  /** 发起窗口 id：发起窗口自身已有刷新链，收到同源广播时忽略 */
+  /** 发起窗口 id：发起窗口自身已有刷新链，收到同口径广播时忽略 */
   sourceWinId?: string;
 };
 

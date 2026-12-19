@@ -2,7 +2,7 @@
  * idePromptSyncCore — IDE 工具提示词目录同步纯核心（洋葱圈 Core 层，无 IO）。
  *
  * IDE 文件套件（read/write/edit/grep/glob/ast_grep）的模型 facing 提示词已随
- * ide-tool-catalog.json 搬入本仓库（与 LLM wire 同源）。本模块把目录条目
+ * ide-tool-catalog.json 搬入本仓库（与 LLM wire 同口径）。本模块把目录条目
  * 转换为提示词目录动态条目（key: tool.ide<Name>），供设置页提示词面板
  * 展示/覆盖编辑；IDE 工具目录升级时重新 dump catalog 后一键同步即可刷新。
  */

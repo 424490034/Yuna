@@ -4,7 +4,7 @@
  * 口径：
  * - 从 WWW-Authenticate challenge 提取 resource_metadata、scope 与 error；
  * - 依据服务器 URL 推导路径插入的 protected-resource 元数据地址；
- * - challenge 给出的地址仅在与服务器同源时采纳，防跨源探测；
+ * - challenge 给出的地址仅在与服务器同域时采纳，防跨源探测；
  * - 解析元数据中的 resource / scopes_supported / authorization_servers；
  * - 资源地址校验与 scope 选择保持确定性，供刷新与授权两条路径共用。
  */
@@ -119,7 +119,7 @@ export function buildProtectedResourceMetadataUrl(
 }
 
 /**
- * 解析生效的保护资源元数据地址：challenge 地址同源优先，否则按路径推导。
+ * 解析生效的保护资源元数据地址：challenge 地址同域优先，否则按路径推导。
  * @param input 服务器地址与 challenge 声明地址
  * @returns 生效地址；服务器地址非法返回 undefined
  */
@@ -172,7 +172,7 @@ export function parseProtectedResourceMetadata(
 }
 
 /**
- * 判断请求资源与元数据声明资源是否兼容（同源且路径前缀匹配）。
+ * 判断请求资源与元数据声明资源是否兼容（同域且路径前缀匹配）。
  * @param requested 本次请求的资源地址
  * @param configured 元数据声明的资源地址
  * @returns 兼容返回 true

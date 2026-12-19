@@ -26,7 +26,7 @@ export function clampIdeMaxOutputTokens(configuredMaxOutputTokens?: number): num
     : DEFAULT_IDE_MAX_OUTPUT_TOKENS;
 }
 
-// ─── 压缩触发阈值（主进程压缩侧与渲染层计量条同源） ───
+// ─── 压缩触发阈值（主进程压缩侧与渲染层计量条同口径） ───
 
 /** 最小压缩预算下限（token）：极小窗口兜底 */
 const MIN_COMPACT_TOKEN_LIMIT = 2_048;
@@ -115,7 +115,7 @@ export function computeCompactTokenLimit(
   );
 }
 
-// info CJK 判定与折算统一收敛到共享 token 核心，主进程压缩侧与渲染层计量条同源
+// info CJK 判定与折算统一收敛到共享 token 核心，主进程压缩侧与渲染层计量条同口径
 export { countCjkChars, estimateTextTokens } from './tokenCore';
 import { estimateTextTokens as estimateSharedTextTokens } from './tokenCore';
 

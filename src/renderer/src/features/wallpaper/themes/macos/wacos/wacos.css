@@ -220,7 +220,7 @@
   --wacos-capsule-bg: rgba(255, 255, 255, 0.075);
   --wacos-glass-tile: rgba(255, 255, 255, 0.1);
   --wacos-fallback-solid: rgb(36, 36, 38);
-  /* info 交通灯三色与亮色同源（macOS 暗色模式不换色）；
+  /* info 交通灯三色与亮色同口径（macOS 暗色模式不换色）；
      此前缺失导致暗色下 var() 解析为空、圆点全透明不可见 */
   --wacos-tl-red: rgb(255, 95, 87);
   --wacos-tl-yellow: rgb(254, 188, 46);

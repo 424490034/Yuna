@@ -37,7 +37,7 @@ export interface DshConfigFormSnapshot {
   status: 'loading' | 'ready' | 'unavailable';
   /** schema 已解析的配置值（键值对象） */
   value: Record<string, unknown> | undefined;
-  /** 宿主合并默认值后的值（unset 回落目标；宿主读取已含默认值，与 value 同源） */
+  /** 宿主合并默认值后的值（unset 回落目标；宿主读取已含默认值，与 value 同口径） */
   base: unknown;
   /** 原始用户层值（宿主无分层，同 value） */
   user: unknown;

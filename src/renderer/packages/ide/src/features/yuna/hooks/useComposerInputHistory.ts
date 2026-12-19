@@ -42,7 +42,7 @@ let historyStoreEpoch = 0;
 
 /**
  * 条目等价键（wire 文本，按内容字符串比较判定同一历史条目）。
- * 与渲染层内容检测键同源：parts → partsToSegments → segmentsToWireText，
+ * 与渲染层内容检测键同口径：parts → partsToSegments → segmentsToWireText，
  * 保证「浏览写回后的 DOM 回读键」与「命中条目键」严格一致（否则浏览态会被误杀）。
  */
 function entryKeyOf(parts: UserMessagePart[]): string {

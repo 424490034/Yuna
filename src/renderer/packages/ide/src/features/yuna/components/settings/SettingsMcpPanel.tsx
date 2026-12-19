@@ -1415,13 +1415,13 @@ export function SettingsMcpPanel({
 			if (connected) {
 				await shell.invoke('mcp:startServer', config.id);
 			}
-			// info 宿主配置与运行时状态同源刷新，保证开关状态回显真实持久化结果
+			// info 宿主配置与运行时状态同口径刷新，保证开关状态回显真实持久化结果
 			await Promise.all([onRefreshInheritedServers?.(), onRefreshInheritedStatuses()]);
 		},
 		[shell, inheritedStatusMap, onRefreshInheritedServers, onRefreshInheritedStatuses],
 	);
 
-	/** 信任未信任的 stdio server：宿主置 isTrusted 并自动连接，随后同源刷新配置与状态 */
+	/** 信任未信任的 stdio server：宿主置 isTrusted 并自动连接，随后同口径刷新配置与状态 */
 	const handleTrustServer = useCallback(
 		async (id: string) => {
 			if (!shell || pendingTrustIds.includes(id)) {
@@ -1677,7 +1677,7 @@ export function SettingsMcpPanel({
 	useEffect(() => {
 		onRefreshStatuses();
 		onRefreshInheritedStatuses();
-		// info 宿主列表同源刷新：工作区配置发现在该接口内完成，打开面板即可见
+		// info 宿主列表同口径刷新：工作区配置发现在该接口内完成，打开面板即可见
 		void onRefreshInheritedServers?.();
 	}, [onRefreshStatuses, onRefreshInheritedStatuses, onRefreshInheritedServers]);
 

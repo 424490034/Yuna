@@ -24,7 +24,7 @@ import {
   type AccountPoolsSettings,
   type ResolvedSubagentAccountPool,
 } from '../../core/accountPoolCore';
-// info 健康度与鉴权池冷却同源：账户成功/失败记录由 authPoolCore 维护，选择时读取
+// info 健康度与鉴权池冷却同口径：账户成功/失败记录由 authPoolCore 维护，选择时读取
 import { createAuthPool, type AuthPool } from '../../core/authPoolCore';
 
 /** 池配额租约开启等待上限（毫秒；超时回退主池并记录告警） */

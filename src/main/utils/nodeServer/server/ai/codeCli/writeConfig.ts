@@ -136,7 +136,7 @@ export async function writeForProvider(
         message: '所选本地模型网关未运行或模型不可用，请先在设置中启动该网关',
       };
     }
-    // info 协议必须与工具兼容（面板已过滤，主进程同源兜底）
+    // info 协议必须与工具兼容（面板已过滤，主进程同口径兜底）
     if (!isGatewayProtocolCompatibleWithCli(toolId, configuredGateway.protocol)) {
       return {
         ok: false,

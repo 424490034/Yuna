@@ -9,7 +9,7 @@ import type { ContextEntry } from '../../contextEntries/types';
 import { BUILTIN_PREWALK_STEPS, CONTEXT_BUDGET_STEP_ID, LEDGER_CONSISTENCY_STEP_ID } from '../prewalkSteps';
 import type { PrewalkStepContext } from '../prewalkTypes';
 
-/** 由消息序列构造账本（与生产发送基线同源） */
+/** 由消息序列构造账本（与生产发送基线同口径） */
 function buildEntries(messages: Array<{ role: 'user' | 'assistant'; content: string }>): ContextEntry[] {
   return initEntryLedger(messages.map((message) => ({ ...message })));
 }

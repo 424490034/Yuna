@@ -3,7 +3,7 @@
  *
  * 口径：
  * - 轮内装配时记录六类来源（system/tools/rules/memory/history/steer）的 token 估算；
- * - 记录值与计量条 usedTokens 同源（同一 history、同一 tokenizer 上下文）；
+ * - 记录值与计量条 usedTokens 同口径（同一 history、同一 tokenizer 上下文）；
  * - `/context` 命令读取快照生成占用分解，避免事后二次估算口径分叉；
  * - 分解以 usage 锚定 usedTokens 为权威总量，六类目按本地估算占比分摊，Σ类目恒等于总量。 */
 import {
@@ -37,7 +37,7 @@ export interface ThreadContextAttribution {
 export interface ThreadContextSnapshot {
   /** 六类来源 */
   parts: ThreadContextAttribution;
-  /** 计量条同源 usedTokens */
+  /** 计量条同口径 usedTokens */
   usedTokens: number;
   /** 上下文窗口 */
   contextWindow: number;
@@ -85,7 +85,7 @@ export function recordThreadContextSnapshot(
  * 注入时经 addThreadContextSteerTokens 吸收，不双算。
  *
  * @param threadId 线程 id
- * @param tokens 初始估算（估算门面同源产出）
+ * @param tokens 初始估算（估算门面同口径产出）
  */
 export function markThreadContextSteerPending(threadId: string, tokens: number): void {
   const current = snapshots.get(threadId);

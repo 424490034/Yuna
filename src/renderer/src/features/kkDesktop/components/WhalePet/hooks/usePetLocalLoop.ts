@@ -55,7 +55,7 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
   optionsRef.current = options;
   /** 当前阶段引用 */
   const phaseRef = useRef<PetLocalPhase>('idle');
-  /** 当前选中的睡姿套（入睡时写入；唤醒动画取该套 end 段保持入睡/唤醒同源） */
+  /** 当前选中的睡姿套（入睡时写入；唤醒动画取该套 end 段保持入睡/唤醒同口径） */
   const pickedSetRef = useRef<PickedSleepSet | null>(null);
   /** 上一条待机动画（避重复） */
   const lastIdleRef = useRef<string | null>(null);

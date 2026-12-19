@@ -52,7 +52,7 @@ export interface WorkerTurnToolDefinition {
   inputSchema: JSONSchema7;
 }
 
-/** 生成参数（与进程内 streamText 同源的采样 / 思考配置） */
+/** 生成参数（与进程内 streamText 同口径的采样 / 思考配置） */
 export interface WorkerTurnGeneration {
   /** 采样温度 */
   temperature?: number;

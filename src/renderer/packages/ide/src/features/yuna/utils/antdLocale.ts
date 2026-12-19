@@ -3,7 +3,7 @@
  *
  * App.tsx 的 ConfigProvider 在 I18nProvider 外层拿不到 locale 状态，
  * 经「setLocale 派发 DOM 自定义事件 → App 层监听」单向同步；
- * 初始值由 App 层挂载时直读 settings（与 monacoNls 同源）。
+ * 初始值由 App 层挂载时直读 settings（与 monacoNls 同口径）。
  */
 import type { Locale } from 'antd/es/locale';
 import zhCN from 'antd/locale/zh_CN';

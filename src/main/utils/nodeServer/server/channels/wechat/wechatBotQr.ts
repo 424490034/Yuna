@@ -1,7 +1,7 @@
 /**
  * wechatBotQr — 微信机器人二维码 PNG 渲染
  *
- * 说明：仓库内已有同款 QR 矩阵渲染实现（openclaw 侧 wechat-login.ts 通过
+ * 说明：仓库内已有相同 QR 矩阵渲染实现（openclaw 侧 wechat-login.ts 通过
  * createRequire 解析 openclaw 依赖目录的 qrcode-terminal 内部模块）。
  * 此处独立实现一份等价渲染，避免依赖外部目录布局，渲染产物为 PNG dataURL 供 UI 展示。
  */

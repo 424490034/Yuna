@@ -6,7 +6,7 @@
  * 超阈值延迟装配时 tool_search 贴尾且 mcp__ 工具全部内联剥离。
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源（factory 引用约定 mock 前缀）
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径（factory 引用约定 mock 前缀）
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry = mockActualSubAgentCore.createSubAgentRegistry();
 
@@ -110,7 +110,7 @@ import {
 } from '../ideXdevRuntimeCore';
 import { writeIdeXdevEnabled } from '../ideXdevSettingsCore';
 
-/** 工具定义序列化视图（与请求装配同源：description + jsonSchema 字节） */
+/** 工具定义序列化视图（与请求装配同域：description + jsonSchema 字节） */
 function defSignature(tool: unknown): string {
   const entry = tool as { description?: unknown; inputSchema?: unknown };
   return JSON.stringify({

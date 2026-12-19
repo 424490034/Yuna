@@ -18,7 +18,7 @@ import {
   writeWorkspaceSnapshotV2,
 } from './workspaceSnapshotStore';
 
-/** untitled 组合工作区临时文件目录（与 isUntitledConfigPath 的 workspaces 目录约定同源） */
+/** untitled 组合工作区临时文件目录（与 isUntitledConfigPath 的 workspaces 目录约定同口径） */
 const untitledWorkspacesDirOf = (): string => path.join(app.getPath('userData'), 'workspaces');
 
 /** 启动种子结算结果（诊断与测试断言用） */

@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const userDataDir = path.join(os.tmpdir(), `yuna-relay-test-${process.pid}`);
 
-/** 引擎版本与构建打包清单同源，避免断言随版本升级漂移 */
+/** 引擎版本与构建打包清单同口径，避免断言随版本升级漂移 */
 function readEngineVersionFixture(): string {
   const manifestPath = path.resolve(
     __dirname,

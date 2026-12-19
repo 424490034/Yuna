@@ -74,7 +74,7 @@ export function loadTabInteractionSettings(): TabInteractionSettings {
 	}
 }
 
-/** 设置变更事件名（同窗口宿主订阅后重读，保持 tab 栏与设置卡同源） */
+/** 设置变更事件名（同窗口宿主订阅后重读，保持 tab 栏与设置卡同口径） */
 export const TAB_INTERACTION_SETTINGS_CHANGED_EVENT = 'yuna:editor-tab-interaction-changed';
 
 /** 写入设置（localStore 自带防抖回写主进程；同步派发变更事件） */

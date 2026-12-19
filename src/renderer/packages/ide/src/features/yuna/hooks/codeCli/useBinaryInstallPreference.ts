@@ -1,7 +1,7 @@
 // info 二进制安装偏好 hook — 复刻旧 usePreference 元组语义
 // info 读：挂载时经 nodeServer AIControlQuery 拉取 AIControl 记录并提取安装偏好键
 // info 写：setValue 乐观更新本地值 + editRun 单键 patch，落主进程 AIControlModel 存储
-// info （后端安装管线 getBinaryInstallSettings 从同一 AIControl 存储读取，读写同源）
+// info （后端安装管线 getBinaryInstallSettings 从同一 AIControl 存储读取，读写同口径）
 // info 值直接存 BinaryInstallSettings 对象本身，不做 JSON 字符串化（与后端读取形状一致）
 import { useCallback, useEffect, useState } from 'react';
 import { BINARY_INSTALL_PREFERENCE_KEY } from '../../../../../../../../shared/data/presets/binaryTools';

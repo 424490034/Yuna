@@ -15,7 +15,7 @@ export interface SideLiveState {
 	thinking: string;
 	/** 工具预览 */
 	toolPreview: { name: string; partialJson: string; index: number } | null;
-	/** live 块（结构化正文，主对话同款渲染） */
+	/** live 块（结构化正文，主对话相同渲染） */
 	blocks: LiveAgentBlocksState;
 }
 

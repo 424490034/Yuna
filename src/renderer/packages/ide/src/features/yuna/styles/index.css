@@ -5481,7 +5481,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   margin-top: 4px;
 }
 
-/* 系统通知触发的回复标记：与中止标记同款轻量文案行，标注该回复来自后台任务结算通知 */
+/* 系统通知触发的回复标记：与中止标记相同轻量文案行，标注该回复来自后台任务结算通知 */
 .ref-msg-system-event-tag {
   font-size: 12px;
   color: var(--void-fg-2, rgba(255, 255, 255, 0.55));
@@ -6170,7 +6170,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-size: 11px;
 }
 
-/* 行内代码：与围栏代码块同源底色 + 细描边，保证与正文可区分且不挤压正文行高 */
+/* 行内代码：与围栏代码块同口径底色 + 细描边，保证与正文可区分且不挤压正文行高 */
 .ref-md-root :not(pre) > code {
   padding: 1px 5px;
   border: 1px solid var(--void-border-soft);
@@ -19985,7 +19985,7 @@ body.is-resizing-browser-capture-dock {
   font-weight: 400;
 }
 
-/* info SCM 可点击分区头（折叠/展开更改分组；多仓库聚合组头同款） */
+/* info SCM 可点击分区头（折叠/展开更改分组；多仓库聚合组头相同） */
 button.ref-scm-section-head--toggle {
   flex: 1;
   min-width: 0;
@@ -20269,7 +20269,7 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 12px;
 }
 
-/* info SCM 文件夹树：脏目录行尾圆点（目录装饰语义，同源码管理视图） */
+/* info SCM 文件夹树：脏目录行尾圆点（目录装饰语义，同口径码管理视图） */
 .ref-scm-tree-dir-dot {
   flex-shrink: 0;
   width: 6px;
@@ -20668,7 +20668,7 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-2);
 }
 
-/* info 提交按钮内联 loading（与 ref-scm-spin 同款，文字左侧留 gap） */
+/* info 提交按钮内联 loading（与 ref-scm-spin 相同，文字左侧留 gap） */
 .ref-scm-commit-btn {
   display: flex;
   align-items: center;
@@ -21301,7 +21301,7 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-3);
 }
 
-/* info 提交内容树：子级缩进由行内 ScmTreeIndent 承载（与变更树同款 VS Code 模型） */
+/* info 提交内容树：子级缩进由行内 ScmTreeIndent 承载（与变更树相同 VS Code 模型） */
 .ref-scm-commit-tree-children {
   display: block;
 }
@@ -24600,7 +24600,7 @@ button.ref-scm-section-head--toggle:hover {
   min-width: 0;
 }
 
-/* info 插件贡献经 .ref-plugin-slot-scope 渲染（Outlet 同款容器）：dsw 别名令牌在此生效 */
+/* info 插件贡献经 .ref-plugin-slot-scope 渲染（Outlet 相同容器）：dsw 别名令牌在此生效 */
 .ref-dsh-rowconfig-sections > .ref-dsh-rowconfig-slot > .ref-plugin-slot-scope,
 .ref-dsh-rowconfig-sections > .ref-plugin-slot-scope {
   display: contents;
@@ -42258,7 +42258,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	padding: 12px;
 }
 
-/* 空态引导卡：居中卡片（同源 ref-settings-agent-card 规格：1px border-soft + bg-1） */
+/* 空态引导卡：居中卡片（同口径 ref-settings-agent-card 规格：1px border-soft + bg-1） */
 .ref-side-conversation-empty {
 	margin: auto;
 	display: flex;
@@ -42355,7 +42355,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 /* 用户气泡：靠右的浅底圆角块 */
-/* info 侧边 user 气泡与 assistant 正文外壳已切换 conversation-shared 同源组件（ref-msg-user / ref-msg-assistant-body），自造类退役 */
+/* info 侧边 user 气泡与 assistant 正文外壳已切换 conversation-shared 同口径组件（ref-msg-user / ref-msg-assistant-body），自造类退役 */
 
 /* 消息行容器：user 行靠右、assistant 行贴左（行级布局） */
 .ref-side-conversation-msg {
@@ -42372,7 +42372,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	align-self: flex-start;
 }
 
-/* 消息操作栏：hover/focus 显示（与主对话同款动作条，侧栏复用定位规则） */
+/* 消息操作栏：hover/focus 显示（与主对话相同动作条，侧栏复用定位规则） */
 .ref-side-conversation-msg:hover .ref-turn-actions,
 .ref-side-conversation-msg:focus-within .ref-turn-actions {
 	opacity: 1;

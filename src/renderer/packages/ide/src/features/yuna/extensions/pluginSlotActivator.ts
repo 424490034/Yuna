@@ -230,7 +230,7 @@ async function activatePluginClientSlotsSerial(
 
   // info U-isolation script 域（官方 PackageRealms 同构）：隔离包 bundle 在独立
   //      iframe realm 内求值（factory 注册落共享 __ModuleLoader__）；realm 成功注册
-  //      factory 时主页面不再重复求值同源码，后续图求值物化 realm 产物。
+  //      factory 时主页面不再重复求值同口径码，后续图求值物化 realm 产物。
   //      realm 执行失败或未注册 factory 时降级主页面求值（功能正常性优先）。
   const wantsRealm = descriptor.isolation === 'script' || descriptor.isolation === 'scriptandstyle';
   let realmRegisteredFactories = false;
@@ -245,7 +245,7 @@ async function activatePluginClientSlotsSerial(
         if (realm.dispose) {
           realmDisposableByPlugin.set(pluginId, realm.dispose);
         }
-        // info 隔离域执行已注册 factory：主页面不再重复求值同源码，后续图求值物化 realm 产物
+        // info 隔离域执行已注册 factory：主页面不再重复求值同口径码，后续图求值物化 realm 产物
         realmRegisteredFactories = listPendingDshModuleIds().some((id) => !pendingBefore.has(id));
       }
     }

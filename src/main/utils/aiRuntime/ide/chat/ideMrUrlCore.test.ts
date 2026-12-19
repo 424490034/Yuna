@@ -138,7 +138,7 @@ describe('mr:// handler', () => {
 });
 
 describe('mr:// 缓存与跨 scheme 一致性', () => {
-	/** 双文件 unified diff 样本（与 pr:// 测试同源） */
+	/** 双文件 unified diff 样本（与 pr:// 测试同口径） */
 	const DIFF_SAMPLE = [
 		'diff --git a/src/a.ts b/src/a.ts',
 		'index 111..222 100644',

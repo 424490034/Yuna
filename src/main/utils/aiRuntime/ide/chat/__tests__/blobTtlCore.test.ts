@@ -36,7 +36,7 @@ function makeFixture(ttlMs: number): {
 		registry,
 		service,
 		now: () => current,
-		// info 以基准时间为原点推进（offset 毫秒），与落盘 mtime 同源可比
+		// info 以基准时间为原点推进（offset 毫秒），与落盘 mtime 同口径可比
 		setNow: (offsetMs: number) => {
 			current = base + offsetMs;
 		},

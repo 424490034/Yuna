@@ -325,7 +325,7 @@ export function createContinuationScheduler(deps: {
   const delay = deps.delayMs ?? 800;
   return {
     schedule(threadId: string): void {
-      // info 重复请求先取消旧定时（IDE #cancelGoalContinuation 同款）
+      // info 重复请求先取消旧定时（IDE #cancelGoalContinuation 相同）
       this.cancel(threadId);
       const timer = setTimer(() => {
         timers.delete(threadId);

@@ -3,7 +3,7 @@
  *
  * OAuth 提供商（codex/claude/antigravity）的凭证无法通过标准 /models 端点鉴权
  * （x-api-key / ?key= / Bearer 均不被对应官方端点接受，直打必 401）；
- * 此处改走登录同源的通道权威发现：
+ * 此处改走登录同口径的通道权威发现：
  * - codex：按 plan 静态表（planType 缺失时从 id_token claims 兜底）
  * - claude：静态全表
  * - antigravity：fetchAvailableModels 动态发现（走该提供商代理，与登录链路一致）

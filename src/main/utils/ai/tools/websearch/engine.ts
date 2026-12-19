@@ -202,7 +202,7 @@ export async function runEngineSearch(input: {
   return { providerId: '', results: [], failures };
 }
 
-// 判断是否为已注册源（与注册表同源，避免双写漂移）
+// 判断是否为已注册源（与注册表同口径，避免双写漂移）
 function isKnownProvider(id: string): boolean {
   return PROVIDER_IDS.has(id);
 }

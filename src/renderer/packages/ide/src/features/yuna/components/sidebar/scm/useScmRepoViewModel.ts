@@ -136,7 +136,7 @@ export function useScmRepoViewModel(params: ScmRepoViewModelParams): ScmRepoView
 	// 未跟踪文件展示方式与暂存分组常显偏好
 	const { untrackedChanges, alwaysShowStagedChangesGroup } = useScmViewPrefs();
 
-	/** 拉取仓库操作状态：与状态刷新同源触发，错误静默保留缺省值 */
+	/** 拉取仓库操作状态：与状态刷新同口径触发，错误静默保留缺省值 */
 	const reloadRepoState = useCallback(async () => {
 		if (!shell || !isRepo) {
 			return;

@@ -32,7 +32,7 @@ export interface LspInstallStateFile {
 	version: 1;
 	/** 各语言服务器状态 */
 	servers: Partial<Record<LspServerId, LspServerInstallState>>;
-	/** 语言支持总开关（与 settings 同源冗余，便于主进程快速判定） */
+	/** 语言支持总开关（与 settings 同口径冗余，便于主进程快速判定） */
 	enabled: boolean;
 	/** 工作区桥开关：把 IDE 工作区投射到扩展宿主的语言服务（实验性；默认关闭） */
 	workspaceBridge: boolean;

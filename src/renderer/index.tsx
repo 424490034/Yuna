@@ -62,7 +62,7 @@ function renderApp(App: React.ComponentType): void {
   );
 }
 
-// info 引导看门狗（对照 IDE 入口 ideEntry.tsx 的同款机制）：
+// info 引导看门狗（对照 IDE 入口 ideEntry.tsx 的相同机制）：
 // info dev 态 vite 按需编译偶发模块请求挂起/瞬时失败（实测依赖重优化窗口期语言包 import 直接 Failed to fetch），
 // info 旧实现 void (async ...) 没有 catch —— 任何一步失败整个 App 永不渲染且零日志（静默白屏）。
 // info 超时自动 reload 一次重试（sessionStorage 限一次防循环）；失败显式落 DOM 便于取证

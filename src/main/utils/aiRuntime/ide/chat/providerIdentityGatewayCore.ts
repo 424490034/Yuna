@@ -20,7 +20,7 @@ export function mapGatewayIdentityToIdentitySettings(
   identity: string | undefined,
 ): ProviderIdentitySettings | undefined {
   if (identity === 'opencode-go') {
-    // info OpenCode Go 底层与 opencode 预设同源：UA/x-opencode-session/流用量
+    // info OpenCode Go 底层与 opencode 预设同口径：UA/x-opencode-session/流用量
     return { preset: 'opencode' };
   }
   if (identity === 'claude-code') {

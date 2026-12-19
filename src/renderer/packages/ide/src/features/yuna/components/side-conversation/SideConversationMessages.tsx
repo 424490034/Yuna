@@ -1,4 +1,4 @@
-// 侧边对话消息列表：历史列表与流式尾部拆分渲染；user 气泡与 assistant 正文外壳复用 conversation-shared 同源组件；
+// 侧边对话消息列表：历史列表与流式尾部拆分渲染；user 气泡与 assistant 正文外壳复用 conversation-shared 同口径组件；
 // 滚动合帧且仅接近底部时跟随，避免逐帧强制布局
 import { memo, useEffect, useMemo, useRef } from 'react';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
@@ -14,7 +14,7 @@ import type { TFunction } from '../../i18n';
 /** onFileClick 未注入时的占位回调（保持 UserMessageBubble 契约必填） */
 const noopFileClick = () => undefined;
 
-/** 助手正文内文件 chip 打开回调（与主对话同源签名；未注入时不做交互） */
+/** 助手正文内文件 chip 打开回调（与主对话同口径签名；未注入时不做交互） */
 export type SideOpenAgentFile = (
 	relPath: string,
 	line?: number,
@@ -22,7 +22,7 @@ export type SideOpenAgentFile = (
 	options?: { diff?: string | null; allowReviewActions?: boolean }
 ) => void;
 
-/** 实时思考/分析元信息（与主对话 ChatMarkdown 同源结构） */
+/** 实时思考/分析元信息（与主对话 ChatMarkdown 同口径结构） */
 export interface SideLiveThoughtMeta {
 	/** 当前阶段 */
 	phase: 'thinking' | 'streaming' | 'done';

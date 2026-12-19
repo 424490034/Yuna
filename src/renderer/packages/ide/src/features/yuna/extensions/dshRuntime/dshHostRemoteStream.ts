@@ -2,7 +2,7 @@
  * dshHostRemoteStream — 渲染层消费 Host 服务远端流的 IPC 客户端。
  *
  * 官方 gateway 的流式 remote 端点由 Host 服务 async generator 提供；宿主禁止渲染层
- * 对 nodeServer 建立常驻 HTTP 长连接（Chromium 同源连接池 6 条上限），故流帧统一经
+ * 对 nodeServer 建立常驻 HTTP 长连接（Chromium 同口径连接池 6 条上限），故流帧统一经
  * Electron IPC 推送：
  *   1. 渲染层 invoke attach（streamId + namespace + method + args）
  *   2. 主进程调用 Host 服务生成器，逐帧 webContents.send 到渲染层

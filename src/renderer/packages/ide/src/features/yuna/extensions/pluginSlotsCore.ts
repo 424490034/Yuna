@@ -148,7 +148,7 @@ export interface PluginSlotRegistration {
   order?: number;
   /** 插件提供的渲染组件（由插件客户端模块导出） */
   renderer: (context: PluginSlotContext) => unknown;
-  /** 官方 StoredEntry.component（与 renderer 同源；插件消费面直接读取） */
+  /** 官方 StoredEntry.component（与 renderer 同口径；插件消费面直接读取） */
   component?: unknown;
   /** 官方 StoredEntry.options（key/id/order/label/priority；仅已定义字段） */
   options?: PluginSlotEntryOptions;
@@ -166,7 +166,7 @@ export interface PluginSlotRegistration {
    * 非空才渲染；专用面传真实 owner）。返回 undefined/null 视为弃权。
    */
   elect?: (owner: unknown) => unknown;
-  /** 官方 StoredEntry.select（与 elect 同源） */
+  /** 官方 StoredEntry.select（与 elect 同口径） */
   select?: (owner: unknown) => unknown;
   /** chain 选项（官方 ChainRenderOpts）：fallback 兜底渲染 / overlay 保活 */
   chain?: {

@@ -24,7 +24,7 @@ export interface ModelFallbackCause {
   reason?: string;
 }
 
-/** 错误处置标志（与流错误分类同源的最小子集） */
+/** 错误处置标志（与流错误分类同口径的最小子集） */
 export interface RuntimeErrorFlags {
   /** 额度上限 */
   usageLimit?: boolean;

@@ -65,7 +65,7 @@ export function useComposerSlashCommand(
 		promptTemplates?: PromptTemplateMenuItem[];
 		/** MCP 提示模板/资源条目（补位到命令组末尾，同名不抢占） */
 		mcpEntries?: SlashMenuEntry[];
-		/** 技能清单（合并菜单「技能」分组数据源，复用 Plus 菜单同源数据） */
+		/** 技能清单（合并菜单「技能」分组数据源，复用 Plus 菜单同口径数据） */
 		skills: ComposerPlusSkillItem[];
 		sectionLabels: { commands: string; skills: string };
 		/** 执行客户端动作命令（导航/模式切换） */

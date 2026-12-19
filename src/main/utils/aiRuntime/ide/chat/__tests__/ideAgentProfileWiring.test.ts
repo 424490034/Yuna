@@ -4,7 +4,7 @@
  * 覆盖：无智能体配置时工具面保持原样；plan 权限模式收敛为只读（写类/命令/MCP 全部移除）。
  */
 
-// info 共享注册表：ideChatService 模块内单例与测试用例同源
+// info 共享注册表：ideChatService 模块内单例与测试用例同口径
 const mockActualSubAgentCore = jest.requireActual('../subAgentCore');
 const mockSharedRegistry = mockActualSubAgentCore.createSubAgentRegistry();
 

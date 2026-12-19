@@ -26,12 +26,16 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(ids.has('session-telemetry-otel')).toBe(false);
   });
 
-  it('宿主等价实现覆盖的行被禁用（如 approval / jobs）；commands 官方行启用', () => {
+  it('宿主等价实现覆盖的行被禁用（如 approval / jobs）；commands/skills 官方行启用', () => {
     const ids = new Set(rows.map((row) => row.id));
     expect(ids.has('approval')).toBe(false);
     expect(ids.has('jobs')).toBe(false);
     // info commands 交官方 CommandRuntime（scope 分层遮蔽），宿主不再禁用官方行
     expect(ids.has('commands')).toBe(true);
+    // info skills 交官方 SkillRegistry（preset 子行消费官方 snapshot 契约），根面 filesystem/tool 行仍禁用
+    expect(ids.has('skill')).toBe(true);
+    expect(ids.has('skill-filesystem')).toBe(false);
+    expect(ids.has('tool-skill')).toBe(false);
   });
 
   it('表达式禁用行原样透传标记（求值归 Loader）', () => {

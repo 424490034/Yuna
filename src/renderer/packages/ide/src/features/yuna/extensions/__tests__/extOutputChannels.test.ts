@@ -159,7 +159,7 @@ function getMockLoggerService(): MockLoggerServiceFace {
   return (globalThis as Record<string, unknown>).__mockLoggerService as MockLoggerServiceFace;
 }
 
-/** 读取通道缓冲文本（面板同源） */
+/** 读取通道缓冲文本（面板同口径） */
 function readBufferText(channelId: string): string {
   return getOutputChannelBufferRegistry().getChannelBuffer(channelId)?.getValue() ?? '';
 }

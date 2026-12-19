@@ -118,7 +118,7 @@ describe('usePetInteractions 交互语音', () => {
       usePetInteractions({ animation, driver: makeDriver(), speakInteraction: speak }),
     );
 
-    // info 菜单强制喂食跳过冷却；播报与气泡同源
+    // info 菜单强制喂食跳过冷却；播报与气泡同口径
     act(() => result.current.feed({ force: true }));
     expect(speak).toHaveBeenCalledTimes(1);
     const bubble = (animation.playSpecial as jest.Mock).mock.calls.at(-1)?.[1] as string;

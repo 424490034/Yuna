@@ -153,7 +153,7 @@ function renderModal(
 const shellInvoke = jest.fn();
 
 beforeEach(() => {
-  // info #root 容器：EditorThemeModal 挂载点（入口同款）
+  // info #root 容器：EditorThemeModal 挂载点（入口相同）
   document.body.innerHTML = '<div id="root"></div>';
   shellInvoke.mockReset();
   shellInvoke.mockResolvedValue({});

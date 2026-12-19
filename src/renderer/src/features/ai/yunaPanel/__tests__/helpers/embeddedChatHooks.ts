@@ -216,7 +216,7 @@ export function useStreamingChatControls(runtime: {
       const knowledgeBaseIds = baseIds.length > 0 ? baseIds : undefined;
       const webSearchOption =
         opts?.webSearch !== undefined ? { webSearch: opts.webSearch } : {};
-      // info 发送模型解析顺序：显式模型 > 线程级模型（与真实发送契约同源）
+      // info 发送模型解析顺序：显式模型 > 线程级模型（与真实发送契约同口径）
       const effectiveModelId = (opts?.modelIdOverride || rt.currentThreadModelId || '').trim();
       const resendIdx = rt.resendFromUserIndex;
       // info 编辑重发：锚点存在时改走 chat:editResend，并复位锚点

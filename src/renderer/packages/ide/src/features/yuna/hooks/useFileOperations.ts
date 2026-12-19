@@ -505,7 +505,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				markTabLoadError(filePath.trim(), false, rootKey);
 				setEditorValue(r.content);
 				// info 重载后刷新磁盘基线与元信息，避免下一次保存误判为外部变更并按 mtime+size 短路
-				/** 读盘元信息键（与首次打开同源） */
+				/** 读盘元信息键（与首次打开同口径） */
 				const diskKey = editorDiskMetaKey(filePath.trim(), rootKey);
 				setEditorDiskBaseline(diskKey, r.content);
 				setEditorDiskMeta(diskKey, diskMetaFromRead(r));
@@ -1581,7 +1581,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			if (r?.ok && r.content !== undefined) {
 				setEditorValue(r.content);
 				// info 还原后刷新磁盘基线与元信息（下次保存/对账按最新磁盘状态短路）
-				/** 还原元信息键（与打开链路同源） */
+				/** 还原元信息键（与打开链路同口径） */
 				const diskKey = editorDiskMetaKey(filePath.trim(), activeRootKey);
 				setEditorDiskBaseline(diskKey, r.content);
 				setEditorDiskMeta(diskKey, diskMetaFromRead(r));

@@ -2045,7 +2045,7 @@ export function ensureWebViewHostHandler(): void {
             consoleLogs: entry.consoleLogs.length,
           });
         case 'enableElementSelection':
-          // info 元素选择脚本复用渲染层同源模块（跨层引用同 bundle，无运行时依赖）
+          // info 元素选择脚本复用渲染层同口径模块（跨层引用同 bundle，无运行时依赖）
           return import('../../../../../../renderer/src/features/edgeElectron/components/AiSidebar/utils/elementSelectionScript').then(
             (m) => wc.executeJavaScript(m.createElementSelectionScript()),
           );

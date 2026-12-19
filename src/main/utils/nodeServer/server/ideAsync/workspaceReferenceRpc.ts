@@ -33,7 +33,7 @@ export const referenceHandlers: WorkspaceHandlerMap = {
     if (key === MAIN_ROOT_KEY) {
       return { ok: false, error: 'cannot-remove-main' };
     }
-    // info 身份键必须与 addReference / folders 组装同源：按调用窗口解析（editor 窗口独立项目下
+    // info 身份键必须与 addReference / folders 组装同口径：按调用窗口解析（editor 窗口独立项目下
     // info 窗口身份 ≠ 全局身份，读全局身份会落到错误的 refs 键，导致「看得见却删不掉」报 not-referenced）
     const mainKey = readIdeIdentityForWindow(yunaWinId) ?? folderIdentityOf(root);
     // info 基底清单文件优先：另一实例写入文件的项在当前实例同样可见可删（防 store 分叉后 not-referenced）

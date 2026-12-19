@@ -738,7 +738,7 @@ export function createOpenAIResponsesLanguageModel(
   // info 官方端点复用标志（思考泄漏投影门控：官方结构化 thinking 不泄漏不包投影）
   const chainLikeOfficialEndpointRef = { current: chainEnabled };
 
-  // info 应用链式续接（HTTP 与 WebSocket 同源）：历史只增时仅发增量 input + previous_response_id
+  // info 应用链式续接（HTTP 与 WebSocket 同口径）：历史只增时仅发增量 input + previous_response_id
   const applyChainToPayload = (body: Record<string, unknown>): Record<string, unknown> => {
     const rawInput = body.input;
     if (!chainEnabled || !Array.isArray(rawInput)) {
@@ -1047,7 +1047,7 @@ export function createOpenAIResponsesLanguageModel(
           systemProxyActive,
         });
         if (eligibility.eligible) {
-          // info 与 fetch 同源：鉴权选择、provider 文件引用改写、鉴权指纹（连接池隔离）
+          // info 与 fetch 同口径：鉴权选择、provider 文件引用改写、鉴权指纹（连接池隔离）
           const prepared = prepareResponsesWebSocketRequest({
             provider: config.provider,
             url: responsesUrl,
@@ -1111,7 +1111,7 @@ export function createOpenAIResponsesLanguageModel(
             onAuthFailure: () => prepared.markFailure(),
             onOpenSuccess: () => prepared.markSuccess(),
           });
-          // info 与 SSE 路径同源：思考泄漏投影 + 响应 id 捕获 + 流断轮询恢复
+          // info 与 SSE 路径同口径：思考泄漏投影 + 响应 id 捕获 + 流断轮询恢复
           const healedWsStream = chainLikeOfficialEndpointRef.current
             ? wsStream
             : projectLeakedThinking(wsStream);

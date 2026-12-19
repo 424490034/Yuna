@@ -181,7 +181,7 @@ class PetSettingsStore {
   private constructor() {
     this.store = new Store<PetSettingsStoreSchema>({
       name: 'pet-settings',
-      // info 默认值取 petSettingsDefaults 单一来源，与测试工厂/渲染侧兜底同源
+      // info 默认值取 petSettingsDefaults 单一来源，与测试工厂/渲染侧兜底同口径
       defaults: { settings: DEFAULT_PET_SETTINGS },
     });
     this.runMigrations();

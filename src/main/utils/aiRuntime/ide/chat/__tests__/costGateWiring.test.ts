@@ -55,7 +55,7 @@ describe('成本闸接线（X3 轮末收口累计）', () => {
   it('累计点位于轮末成本归因之后，预算启用时并入累计器', () => {
     const costIdx = indexOfOrThrow('turnCost = attribution.total.cost;');
     const after = chatServiceSource.slice(costIdx, costIdx + 1800);
-    // info 启用门与轮前闸同源（costGateArmed），缺省两档 0 时零开销直通
+    // info 启用门与轮前闸同口径（costGateArmed），缺省两档 0 时零开销直通
     expect(after).toContain('if (costGateArmed)');
     expect(after).toContain('costGateStore.recordTurn({');
     expect(after).toContain('...resolveCostGatePricing(),');

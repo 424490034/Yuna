@@ -66,7 +66,7 @@ function normalizeQuickActions(input: ReadonlyArray<string> | undefined): string
   return actions;
 }
 
-// info 壁纸静态快捷动作文案（欢迎区发送文本，信封与面板同源）
+// info 壁纸静态快捷动作文案（欢迎区发送文本，信封与面板同口径）
 export function readWallpaperQuickActions(): string[] {
   return WALLPAPER_QUICK_ACTIONS.children.map((item) => item.description);
 }

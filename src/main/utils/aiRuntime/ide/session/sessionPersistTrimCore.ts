@@ -300,7 +300,7 @@ function createRegistryExternalizer(
 	if (!sessionFile) {
 		return undefined;
 	}
-	// info blob 目录与会话根同源派生（<会话根>/blobs），跨工作区共享去重
+	// info blob 目录与会话根同口径派生（<会话根>/blobs），跨工作区共享去重
 	const sessionsRoot = path.dirname(path.dirname(sessionFile));
 	const registry = new BlobRegistry({ dir: blobStoreDirForSessionsRoot(sessionsRoot) });
 	sweepIfDue(registry, ttlHours);

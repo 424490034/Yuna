@@ -181,7 +181,7 @@ async function queryDefinitionLocations(
     if (!r?.ok || !r.locations?.length) {
       return [];
     }
-    // info 跳转目标落在查询根内（worker 相对查询根返回路径）；归属键取响应回显，缺省同源
+    // info 跳转目标落在查询根内（worker 相对查询根返回路径）；归属键取响应回显，缺省同域
     const rootKey = typeof r.rootKey === 'string' && r.rootKey ? r.rootKey : target.rootKey;
     const rootAbs =
       ctx.getFolders?.().find((f) => f.rootKey === rootKey)?.absPath ?? target.rootAbs;

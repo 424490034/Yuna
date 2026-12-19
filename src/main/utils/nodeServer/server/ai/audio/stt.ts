@@ -17,7 +17,7 @@ export type AIAudioSTTRequest = {
 export type AIAudioSTTResponse = {
   text: string;
   /** 实际使用的识别引擎（前端可忽略） */
-  engine?: 'local' | 'cloud';
+  engine?: 'local' | 'cloud' | 'dsh';
   /** 云端用量（xAI 返回计费秒数） */
   usage?: VoiceAudioUsage;
 };

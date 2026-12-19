@@ -173,7 +173,7 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 		syncDesktopSidebarLayout(shell, clampSidebarLayout(s0.left, s0.right));
 	}
 	if (!layoutPinnedBySurface) {
-		// info 默认启动窗口偏好：首帧同源（localStore）显式偏好优先；
+		// info 默认启动窗口偏好：首帧同口径（localStore）显式偏好优先；
 		// info 首帧未定（system/缓存缺失）且设置存储有显式偏好时采用服务端值，避免缓存缺失丢偏好；
 		// info 均未定则跟随上次布局（读本地布局记录，无记录回落 agent）
 		const lsPref = normalizeStartupWindowPreference(readStartupWindowPreference());

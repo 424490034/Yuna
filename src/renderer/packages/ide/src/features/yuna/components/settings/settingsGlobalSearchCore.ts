@@ -64,7 +64,7 @@ export interface SettingsSearchGroup {
 	results: SettingsSearchResult[];
 }
 
-/** 页面标题 i18n key（与壳层主标题同源） */
+/** 页面标题 i18n key（与壳层主标题同口径） */
 export function settingsPageTitleKey(nav: SettingsNavId): string {
 	return `settings.title.${nav}`;
 }

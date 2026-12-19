@@ -1,4 +1,4 @@
-// info 四入口统一发送适配：文本与结构化片段同源，无片段时回退纯文本
+// info 四入口统一发送适配：文本与结构化片段同口径，无片段时回退纯文本
 import type { YunaChatEditResend, YunaPanelSendSegments } from './types';
 
 // info 归一化后的发送请求
@@ -9,7 +9,7 @@ export interface YunaSendRequest {
   segments?: YunaPanelSendSegments;
 }
 
-// info 宿主发送签名（与 YunaPanelChatSource.sendMessage 同源）
+// info 宿主发送签名（与 YunaPanelChatSource.sendMessage 同口径）
 export type YunaChatSend = (
   text: string,
   modelId?: string,

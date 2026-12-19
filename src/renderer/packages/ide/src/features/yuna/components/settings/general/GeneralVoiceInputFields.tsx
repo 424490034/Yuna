@@ -30,6 +30,7 @@ import {
   ActionsRow,
 } from './generalVoiceSection.styles';
 import { VoiceSubmitTriggerField } from './VoiceSubmitTriggerField';
+import { DshSttModelField } from './DshSttModelField';
 /** settings:get 响应中与本字段组相关的形状 */
 type SettingsSnapshot = {
   stt?: unknown;
@@ -129,7 +130,8 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
   /** 切换识别引擎 */
   const handleEngineChange = useCallback(
     (value: string) => {
-      const sttEngine: VoiceSttEngine = value === 'cloud' ? 'cloud' : 'local';
+      const sttEngine: VoiceSttEngine =
+        value === 'cloud' || value === 'dsh' ? value : 'local';
       persistVoice({ ...voice, sttEngine });
     },
     [voice, persistVoice],
@@ -199,10 +201,15 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
           options={[
             { value: 'local', label: t('settings.general.voiceInputEngineLocal') },
             { value: 'cloud', label: t('settings.general.voiceInputEngineCloud') },
+            { value: 'dsh', label: t('settings.general.voiceInputEngineDsh') },
           ]}
         />
         <FieldHint>{t('settings.general.voiceInputEngineHint')}</FieldHint>
       </FieldRow>
+
+      {voice.sttEngine === 'dsh' ? (
+        <DshSttModelField shell={shell} />
+      ) : null}
 
       <FieldRow>
         <FieldLabel>{t('settings.general.voiceInputModel')}</FieldLabel>

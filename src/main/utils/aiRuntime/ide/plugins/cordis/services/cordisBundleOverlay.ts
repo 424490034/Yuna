@@ -56,9 +56,13 @@ function buildHostOverlay(): CordisBundleOverlay {
     'jobs': { disabled: true },
     'user-questions': { disabled: true },
     'working-directory': { disabled: true },
+    // info approval/userQuestions/workingDirectory/jobs/commands/skills 等服务键在
+    //      bundle 模式由宿主适配器或官方行（commands/skills）提供，禁用的仅为宿主自研等价实现
     'approval': { disabled: true },
     'permission': { disabled: true },
-    'skill': { disabled: true },
+    // info skill 官方行启用：官方 SkillRegistry 提供 preset 子行（skill-filesystem / tool-skill）
+    //      消费的完整契约（snapshot → { skills, complete } 等）；根面 skill-filesystem/tool-skill
+    //      仍禁用（宿主主会话不自动挂官方技能提供者/技能加载工具）
     'skill-filesystem': { disabled: true },
     'tool-skill': { disabled: true },
     // info commands 官方行启用：官方 CommandRuntime 按 scope 分层注册
@@ -226,10 +230,10 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       ],
     },
     {
-      // info 官方 ui-theme 行（宿主自有模块承载，官方 dsh-client-locale 同款模式）：
+      // info 官方 ui-theme 行（宿主自有模块承载，官方 dsh-client-locale 相同模式）：
       //      settings 文档 ui-theme ns（preference: light/dark/system），
       //      dsh-orb watchAppearance 消费后同步 helper nativeTheme.themeSource，
-      //      悬浮球/聊天窗口深浅色跟随 IDE 设置（原生 select 弹层配色随之正确）
+      //      dsh 辅助窗口深浅色跟随 IDE 设置（原生 select 弹层配色随之正确）
       id: 'ui-theme',
       name: '@deepseek-ai/dsh-client-ui-theme',
       config: { preference: 'system' },

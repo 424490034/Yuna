@@ -33,7 +33,7 @@ export default function App() {
     ConfigProvider.config({ theme: antdThemeConfig });
   }, [antdThemeConfig]);
 
-  // info 挂载直读 IDE 语言设置初始化 antd 语言包（与 monacoNls 同源 settings.language；
+  // info 挂载直读 IDE 语言设置初始化 antd 语言包（与 monacoNls 同口径 settings.language；
   // info nodeServer 不可达或未保存过时保持 zh-CN 默认），之后由 setLocale 事件驱动同步
   useEffect(() => {
     let cancelled = false;

@@ -108,7 +108,7 @@ export function createExplorerMutationContext(params: CreateExplorerMutationsPar
 	/** fs 通道 options（参考根透传 rootKey） */
 	const rootOptions = isMain ? undefined : { rootKey: effectiveRootKey };
 
-	/** 写类通道 options：参考根键 + 只读 glob（主进程按同源规则强制校验） */
+	/** 写类通道 options：参考根键 + 只读 glob（主进程按同域规则强制校验） */
 	const writeOptions = buildExplorerWriteOptions({
 		isMain,
 		rootKey: effectiveRootKey,

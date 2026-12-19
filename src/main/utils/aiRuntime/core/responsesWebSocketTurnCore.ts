@@ -1,7 +1,7 @@
 /**
  * responsesWebSocketTurnCore — Responses WebSocket 单轮执行编排
  *
- * 与 fetch 执行链路同源的能力在 WS 上生效：
+ * 与 fetch 执行链路同口径的能力在 WS 上生效：
  * - 并发闸门：与 fetch 共用 provider 信号量（名额覆盖「建连 → 流结算」）；
  * - 凭据轮转：握手/错误帧识别凭据失败并记账，HTTP 回退按同池轮转；
  * - 推理力度降级：首轮被拒时归还连接、降级请求体后重试一次；

@@ -182,7 +182,7 @@ async function syncPredict(context: Phase7DomainContext): Promise<Record<string,
   };
 }
 
-/** 预测域动作表（status 与 health 同源） */
+/** 预测域动作表（status 与 health 同口径） */
 const predictActions: Record<string, Phase7DomainAction> = {
   status: readPredictStatus,
   health: readPredictStatus,

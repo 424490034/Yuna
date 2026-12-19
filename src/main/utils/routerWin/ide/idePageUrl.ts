@@ -12,7 +12,7 @@
 import { isDevelopment } from '../../../config/config';
 import { getNodeServePort, whenNodeServeReady } from '../../nodeServer/servePort';
 
-/** dev 态 Vite 缺省端口（与 vite.config 的 PORT 同源） */
+/** dev 态 Vite 缺省端口（与 vite.config 的 PORT 同口径） */
 const DEFAULT_DEV_PORT = 3000;
 
 /** 等待打包态页面源就绪的上限（毫秒）：超时仍加载，交由加载恢复链兜底 */

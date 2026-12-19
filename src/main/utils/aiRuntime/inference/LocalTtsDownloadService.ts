@@ -40,8 +40,11 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
     return this.selectedModel
   }
 
-  // info 就绪判定：原生后端需权重目录非空
+  // info 就绪判定：dsh 云端档无本地权重恒就绪；其余原生后端需权重目录非空
   protected override isReady(): boolean {
+    if (!LOCAL_TTS_MODELS[this.selectedModel].repo) {
+      return true
+    }
     return this.isTargetReady(this.resolveTarget())
   }
 
@@ -50,8 +53,20 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
     // info 故意不清理，等待用户重试或显式重置
   }
 
+  // info dsh 云端档无本地权重文件：删除操作空处理，避免误触删除报错
+  override async remove(): Promise<{ removed: boolean }> {
+    if (!LOCAL_TTS_MODELS[this.selectedModel].repo) {
+      return { removed: false }
+    }
+    return super.remove()
+  }
+
   protected resolveTarget(): VoiceDownloadTarget {
     const spec = LOCAL_TTS_MODELS[this.selectedModel]
+    // info dsh 云端档无本地下载面：repo 为空时抛错防误触（UI 已不给下载入口）
+    if (!spec.repo) {
+      throw new Error(`TTS model ${spec.id} has no downloadable weights`)
+    }
     return {
       modelId: spec.id,
       repo: spec.repo,

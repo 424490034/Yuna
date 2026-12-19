@@ -3,7 +3,7 @@
  *
  * 经 IDE axios 实例调用 nodeServer openclaw 账户路由（与主应用模型页同一数据源）：
  * - providers/list → 账户列表（含 hasKey/keyMasked，编辑表单预填与凭证状态展示）
- * - providers/vendors → 预设清单（与主进程注册表同源，IDE 侧动态渲染）
+ * - providers/vendors → 预设清单（与主进程注册表同口径，IDE 侧动态渲染）
  * - providers/upsert / del / validate、provider-accounts/default → 增删改/验证/设默认
  * 端点不可达时静默退化为空列表（功能不中断，仅平台分组不可用）。
  */

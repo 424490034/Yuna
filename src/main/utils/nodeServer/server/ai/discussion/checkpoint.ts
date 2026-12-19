@@ -1,5 +1,5 @@
 // info 语音讨论检查点落盘：<工作区根>/.yuna/discussions/<sessionId>/（brief.md + discussion.md + meta.json）
-// info 工作区根解析走 workspaceSnapshotStore 全局快照（与 workspaceRpc 同源）；测试可注入 workspaceRoot
+// info 工作区根解析走 workspaceSnapshotStore 全局快照（与 workspaceRpc 同口径）；测试可注入 workspaceRoot
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {

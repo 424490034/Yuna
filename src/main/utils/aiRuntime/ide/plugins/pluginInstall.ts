@@ -917,7 +917,7 @@ export async function validateManagedPluginPath(installDir: string, workspaceRoo
 /**
  * 直装源输入解析结果（dsh 原生「粘贴包名 / GitHub 地址」语义的归一形态）。
  *
- * 平台直装输入与市场条目 source 同源：本地目录原位安装；npm 包名（含 name@version、
+ * 平台直装输入与市场条目 source 同口径：本地目录原位安装；npm 包名（含 name@version、
  * `npm:` 前缀、tgz 直链）与 GitHub 仓库 / git 地址物化到临时目录后走同一安装管线。
  */
 export type PluginSourceInput =

@@ -867,7 +867,7 @@ export async function prunePackage(
 
 /**
  * 卸载预检：扫描 mise 全量已安装工具，返回移除 packageName 后会被牵连的其他工具。
- * 依赖模型统一在 `binary/depsModel`（与 BinaryManager 依赖扫描同源），本函数只做 mise 执行注入。
+ * 依赖模型统一在 `binary/depsModel`（与 BinaryManager 依赖扫描同口径），本函数只做 mise 执行注入。
  * fail-closed 语义：扫描失败（命令失败/输出异常）直接抛错，调用方必须拒绝继续破坏性卸载。
  */
 export async function findDependentPackages(

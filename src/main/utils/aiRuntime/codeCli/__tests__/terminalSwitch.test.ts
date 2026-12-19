@@ -129,7 +129,7 @@ describe('buildCodeCliTerminalOrder（win32 PowerShell 分支）', () => {
     mockResolveProviderConfigBlock.mockResolvedValue({ parameters: '--auto' });
     const result = await buildCodeCliTerminalOrder('claude-code');
     expect(result).not.toBeNull();
-    // info 完整命令串与短启动命令都携带副指令（与面板启动同源语义）
+    // info 完整命令串与短启动命令都携带副指令（与面板启动同口径语义）
     expect(result!.order).toContain('exec -- claude --auto');
     expect(result!.execOrder).toBe(
       '& "$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe" exec -- claude --auto',

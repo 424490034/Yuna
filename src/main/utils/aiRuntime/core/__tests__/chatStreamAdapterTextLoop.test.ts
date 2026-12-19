@@ -31,7 +31,7 @@ const collect = async (parts: Record<string, unknown>[]): Promise<EdgeChatSseEve
 // info 正文文本增量 part
 const textDelta = (delta: string): Record<string, unknown> => ({ type: 'text-delta', delta });
 
-// info 近重复段落样本（与思考通道测试同源，≥60 归一化字符）
+// info 近重复段落样本（与思考通道测试同口径，≥60 归一化字符）
 const LOOP_PARAGRAPH =
   'the quick brown fox jumps over the lazy dog while thinking about the next step carefully now';
 

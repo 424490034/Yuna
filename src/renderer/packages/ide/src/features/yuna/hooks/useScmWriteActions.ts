@@ -403,7 +403,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[shell, busy, rk, refreshGit],
 	);
 
-	/** 同步更改（pull → push，同源码管理视图 sync 语义；任一步失败即中断并提示） */
+	/** 同步更改（pull → push，同口径码管理视图 sync 语义；任一步失败即中断并提示） */
 	const sync = useCallback(async (): Promise<boolean> => {
 		if (!(await pull())) {
 			return false;

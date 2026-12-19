@@ -3,7 +3,7 @@
  *
  * 口径：
  * - 占用上下文（contextTokens）：provider 上报值优先；否则用计费总量减去供应商编排 token，
- *   与主会话上下文估算同源，供父线程按占用做预算。
+ *   与主会话上下文估算同口径，供父线程按占用做预算。
  * - 计费 token（billableTokens）：本轮累计计费总量，用于成本展示与归集。
  * - 预算只消费 contextTokens，billable 不参与占用预算。
  */

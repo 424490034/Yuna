@@ -252,7 +252,7 @@ import {
   formatContextSourceReport,
   formatTurnContextMetrics,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
-// info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
+// info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同口径）
 import {
   buildThreadContextBreakdown,
   buildThreadContextSourceReport,
@@ -738,7 +738,7 @@ import {
 } from './workspaceSnapshot';
 
 /**
- * 线程归属工作区身份键（参考根/只读白名单与线程作用域同源）：
+ * 线程归属工作区身份键（参考根/只读白名单与线程作用域同口径）：
  * 线程绑定身份优先（创建时按调用窗口身份写入），回落调用窗口身份，最后全局身份。
  */
 function resolveThreadWorkspaceIdentity(
@@ -755,7 +755,7 @@ function resolveThreadWorkspaceIdentity(
 
 /**
  * 参考项目根清单（多根工作区）：agent 读白名单/glob-grep 候选/工具提示数据源。
- * info 按线程归属身份键取 refs（与 workspaceRoot 同源）：editor 独立窗口下窗口身份不同于全局身份，
+ * info 按线程归属身份键取 refs（与 workspaceRoot 同口径）：editor 独立窗口下窗口身份不同于全局身份，
  * info 用全局身份取 refs 会恒为空清单，模型因此读不到用户已添加的参考项目。
  */
 function resolveReferenceRoots(
@@ -763,7 +763,7 @@ function resolveReferenceRoots(
   workspaceRoot?: string | null,
 ): string[] {
   const base = identity ? readRefsForIdentityWithFile(readWorkspaceSnapshotV2(), identity) : [];
-  // info 额外工作区目录（workspace.additionalDirectories）并入参考根：只读寻址同源，写权限沿用 referencesEditable 门禁
+  // info 额外工作区目录（workspace.additionalDirectories）并入参考根：只读寻址同口径，写权限沿用 referencesEditable 门禁
   const extraDirs = resolvePromptContextSettings(workspaceRoot).additionalDirectories;
   if (extraDirs.length === 0) {
     return base;
@@ -2069,7 +2069,7 @@ function persistCompactionDividerAndSavings(input: {
   if (!messages || messages.length === 0) {
     return;
   }
-  // info 落库时间戳（分隔线与节省账目同拍同源）
+  // info 落库时间戳（分隔线与节省账目同拍同口径）
   const at = Date.now();
   // info 分隔线消息写入（分隔线展示开关关闭时跳过；节省开关关闭时 meta 省略 freedTokens 节省数字段）
   if (showDivider) {
@@ -3604,7 +3604,7 @@ function ensureMemoryWired(): void {
       return '';
     }
   };
-  // info 记忆后端 id（设置域解析；提供方与会话注册表同源）
+  // info 记忆后端 id（设置域解析；提供方与会话注册表同口径）
   const resolveBackendId = (): string => resolveMemoryBackend(readIdeSettingsRootSnapshot()).id;
   setMemoryUrlProvider({
     backendId: resolveBackendId,
@@ -3612,7 +3612,7 @@ function ensureMemoryWired(): void {
     findById: (cwd, id) => findMnemopiHitById(agentDir(), cwd, id),
     listIds: (cwd) => listMnemopiIds(agentDir(), cwd),
   });
-  // info SchemeHost.memoryBackend 同源注入：scheme 文档段广告与提供方真实后端一致
+  // info SchemeHost.memoryBackend 同域注入：scheme 文档段广告与提供方真实后端一致
   setSchemeHostMemoryBackendReader(resolveBackendId);
   // info memory:// 会话注册表：活跃会话投影（threadId→sessionId、会话 JSONL→sessionFile、
   // info 工作区根→cwd（仅 folder: 身份键可剥前缀还原为归一路径）、后端设置→backendId）
@@ -4130,7 +4130,7 @@ function respondRestoredGate(
         return;
       }
       const assistantMessages = next.messages[foundThreadId] ?? [];
-      // info 续跑轮次思考落库（回放后的 reasoning 与正常轮同源提取；旧记录无 reasoning 不写字段）
+      // info 续跑轮次思考落库（回放后的 reasoning 与正常轮同口径提取；旧记录无 reasoning 不写字段）
       const resumedThinking = extractTurnThinking(structuredContent);
       assistantMessages.push({
         id: createIdeChatMessageId('assistant'),
@@ -4160,7 +4160,7 @@ export function clearIdeChatStore(): void {
   // info 丢弃挂起写入防清空后复活，再删盘上键并重置内存权威
   chatSnapshotPersist.cancel();
   chatStore.delete(StoreStorageKey.IdeYunaChatStore);
-  // info 原子镜像同源清理：防清空后下次启动从镜像恢复旧数据
+  // info 原子镜像同口径清理：防清空后下次启动从镜像恢复旧数据
   const mirrorFile = chatSnapshotMirrorFile();
   if (mirrorFile) {
     try {
@@ -5319,7 +5319,7 @@ function dispatchTeamTurn(
   // info 工作区根按线程归属解析：切工作区不漂移团队会话作用域
   const snapshot = readSnapshot();
   const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
-  // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源）——只读清单全量透传，可写根按 referencesEditable 门禁过滤
+  // info 多根参考根：按线程归属身份取（与 workspaceRoot 同口径）——只读清单全量透传，可写根按 referencesEditable 门禁过滤
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
     workspaceRoot,
@@ -5369,7 +5369,7 @@ function dispatchTeamTurn(
         target.updatedAt = Date.now();
         target.previewCount = assistantMessages.length;
         target.hasUserMessages = true;
-        // info 团队路径与单 agent 同款 titleSource 状态机（manual 锁定 + auto 落库）
+        // info 团队路径与单 agent 相同 titleSource 状态机（manual 锁定 + auto 落库）
         if (target.title === DEFAULT_THREAD_TITLE && target.titleSource !== 'manual') {
           target.title = deriveAutoTitle(text);
           target.titleSource = 'auto';
@@ -5429,7 +5429,7 @@ function startChatSendForTeam(
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
   }
-  // info 用户消息先行落库（与单 agent 同款语义）；记录 id 作为团队轮次锚点
+  // info 用户消息先行落库（与单 agent 相同语义）；记录 id 作为团队轮次锚点
   const history = snapshot.messages[threadId] ?? [];
   const userMessageId = createIdeChatMessageId('user');
   history.push({
@@ -7719,7 +7719,7 @@ function dispatchTurn(
       message: workspaceRecovery.warning,
     });
   }
-  // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源；否则 editor 窗口下全局身份槽为空导致模型读不到参考项目）
+  // info 多根参考根：按线程归属身份取（与 workspaceRoot 同口径；否则 editor 窗口下全局身份槽为空导致模型读不到参考项目）
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
     workspaceRoot,
@@ -8115,7 +8115,7 @@ function dispatchTurn(
       const target = next.threads.find((t) => t.id === threadId);
       if (target && hasPayload(structuredContent)) {
         const assistantMessages = next.messages[threadId] ?? [];
-        // info 中止/失败轮已产生的思考同样落库（与正常轮同源，不伪造）
+        // info 中止/失败轮已产生的思考同样落库（与正常轮同口径，不伪造）
         const partialThinking = extractTurnThinking(structuredContent);
         assistantMessages.push({
           id: createIdeChatMessageId('assistant'),
@@ -8360,7 +8360,7 @@ function dispatchTurn(
           { role: 'user', content: payload.summaryText },
           ...tail,
         ]);
-        // info 节省账目：优先采用轮内压缩账目（与压缩卡/逐轮指标同源），缺失时按同一构造器兜底
+        // info 节省账目：优先采用轮内压缩账目（与压缩卡/逐轮指标同口径），缺失时按同一构造器兜底
         const savings =
           payload.savings ??
           buildCompactionSavingsLedger({
@@ -8570,7 +8570,7 @@ function interceptGoalCommand(
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
   }
-  // info 用户消息先行落库（与普通轮同款语义；命令原文可见于会话流）
+  // info 用户消息先行落库（与普通轮相同语义；命令原文可见于会话流）
   const history = snapshot.messages[threadId] ?? [];
   history.push({
     id: createIdeChatMessageId('user'),
@@ -8627,7 +8627,7 @@ function interceptGoalCommand(
 }
 
 /**
- * /compact 命令结果落库 + 事件推送（结构化 assistant 消息，与 /goal 结果同款形态；
+ * /compact 命令结果落库 + 事件推送（结构化 assistant 消息，与 /goal 结果相同形态；
  * done 事件收尾保证渲染层 pending 态不挂起）
  */
 function appendCompactCommandResult(
@@ -8662,7 +8662,7 @@ function appendCompactCommandResult(
 
 /**
  * /loop 命令处理（chatRpc 拦截位）：用户命令消息落库 → 交由 loopChatBridge 处理 →
- * 处理结论以命令结果消息落库推送（与 /compact 结果同款形态）；命令不进 LLM 流。
+ * 处理结论以命令结果消息落库推送（与 /compact 结果相同形态）；命令不进 LLM 流。
  *
  * @param yunaWinId 窗口 id
  * @param threadId 线程 id
@@ -8673,13 +8673,13 @@ function interceptLoopCommand(
   threadId: string,
   text: string,
 ): IdeChatRpcResp {
-  // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
+  // info 命令原文落库（与 /compact 相同语义，命令可见于会话流）
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === threadId);
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
   }
-  // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
+  // info 命令原文落库（与 /compact 相同语义，命令可见于会话流）
   const history = snapshot.messages[threadId] ?? [];
   history.push({ id: createIdeChatMessageId('user'), role: 'user', content: text });
   snapshot.messages[threadId] = history;
@@ -8743,7 +8743,7 @@ function interceptCleanseCommand(
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
   }
-  // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
+  // info 命令原文落库（与 /compact 相同语义，命令可见于会话流）
   const history = snapshot.messages[threadId] ?? [];
   history.push({ id: createIdeChatMessageId('user'), role: 'user', content: text });
   snapshot.messages[threadId] = history;
@@ -8766,7 +8766,7 @@ function interceptCleanseCommand(
     );
     return result.ok ? { ok: true } : { ok: false, error: result.error ?? 'cleanse-stop-failed' };
   }
-  // info 工作区根按线程归属解析（与轮次派发同源；无归属根时空串交由服务端校验拒绝）
+  // info 工作区根按线程归属解析（与轮次派发同域；无归属根时空串交由服务端校验拒绝）
   const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId) ?? '';
   const deps: CleanseServiceDeps = {
     threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
@@ -8807,7 +8807,7 @@ function interceptCompactCommand(
   // info 命令执行前统计真实对话消息数（排除压缩卡与历史 /compact 命令原文）
   const history = snapshot.messages[threadId] ?? [];
   const compactableCount = countCompactableConversationMessages(history);
-  // info 用户消息先行落库（与普通轮/goal 同款语义；命令原文可见于会话流）
+  // info 用户消息先行落库（与普通轮/goal 相同语义；命令原文可见于会话流）
   history.push({
     id: createIdeChatMessageId('user'),
     role: 'user',
@@ -8835,7 +8835,7 @@ function interceptCompactCommand(
 }
 
 /**
- * 解析线程模型计数上下文（与轮内压缩/计量条同源）
+ * 解析线程模型计数上下文（与轮内压缩/计量条同口径）
  *
  * @param threadId 线程 id
  * @returns 计数上下文；模型配置不可用时返回 undefined
@@ -8855,7 +8855,7 @@ function resolveThreadTokenContext(threadId: string): TokenEstimateContext | und
 /**
  * cordis 插件命令分发：插件注册的 /slash 命令在发送入口拦截执行（不进 LLM 流）。
  *
- * 语义：handler 型命令直接调用并回显结果（与内置命令同款落库/推送通道）；
+ * 语义：handler 型命令直接调用并回显结果（与内置命令相同落库/推送通道）；
  * prompt/template 型返回正文原文回显。命令未注册时不拦截（走普通模型轮）。
  *
  * @param params 窗口 id、线程 id、原文、命令名与参数串
@@ -8910,7 +8910,7 @@ function interceptContextCommand(
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
   }
-  // info 用户消息先行落库（与 /compact 同款语义，命令原文可见于会话流）
+  // info 用户消息先行落库（与 /compact 相同语义，命令原文可见于会话流）
   const history = snapshot.messages[threadId] ?? [];
   history.push({
     id: createIdeChatMessageId('user'),
@@ -8922,7 +8922,7 @@ function interceptContextCommand(
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
 
-  // info 优先使用轮内归因快照：六类来源 + 窗口/缓冲/剩余，与计量条 usedTokens 同源
+  // info 优先使用轮内归因快照：六类来源 + 窗口/缓冲/剩余，与计量条 usedTokens 同口径
   const breakdown = buildThreadContextBreakdown(threadId);
   if (breakdown) {
     const lines = [buildContextReportText(breakdown)];
@@ -8970,7 +8970,7 @@ function interceptDirsCommand(
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
   }
-  // info 用户消息先行落库（与 /context 同款语义，命令原文可见于会话流）
+  // info 用户消息先行落库（与 /context 相同语义，命令原文可见于会话流）
   const history = snapshot.messages[threadId] ?? [];
   history.push({
     id: createIdeChatMessageId('user'),
@@ -9177,7 +9177,7 @@ function interceptDebugBundleCommand(
 
   const dir = path.join(app.getPath('userData'), 'runtime-debug');
   const storeRoot = sessionStoreRoot();
-  // info 会话文件与产物目录同源：<root>/<workspaceKey>/<threadId>.jsonl 与同名目录
+  // info 会话文件与产物目录同口径：<root>/<workspaceKey>/<threadId>.jsonl 与同名目录
   const sessionFile = storeRoot
     ? sessionFilePath({
         root: storeRoot,
@@ -10448,7 +10448,7 @@ function startChatSendCore(
   const threadId = asString(payload.threadId);
   const text = asString(payload.text);
   // info creator 向导轮：text 允许为空，userNote 为模型真实轮次输入；
-  // info 气泡文案经 bubbleText 透传供落库（渲染层乐观气泡同源，不进入模型用户轮）
+  // info 气泡文案经 bubbleText 透传供落库（渲染层乐观气泡同口径，不进入模型用户轮）
   const creatorRole = resolveCreatorBuiltinRole(payload);
   const creatorUserNote = creatorRole ? readCreatorUserNote(payload) : '';
   if (!threadId || (!text.trim() && !(creatorRole && creatorUserNote.trim()))) {
@@ -10931,7 +10931,7 @@ function buildDigestLines(dialog: readonly DigestDialogLine[], maxTurns: number)
 
 /** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
 async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
-  // info 摘要优先取当前快照消息（与 UI 展示同源），避免多轮后 JSONL 读盘/缓存滞后导致误判无内容
+  // info 摘要优先取当前快照消息（与 UI 展示同口径），避免多轮后 JSONL 读盘/缓存滞后导致误判无内容
   const snapshot = readSnapshot();
   const snapshotDialog: DigestDialogLine[] = (snapshot.messages[threadId] ?? [])
     .filter(
@@ -10954,7 +10954,7 @@ async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise
     return '';
   }
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
-  // info 快照无消息时回退会话文件：先同步未落盘消息，再从 JSONL 读历史（与 fork 同款通路）
+  // info 快照无消息时回退会话文件：先同步未落盘消息，再从 JSONL 读历史（与 fork 相同通路）
   try {
     await syncSnapshotToJsonl({
       root: ctx.root,
@@ -11336,7 +11336,7 @@ async function executeChatRpcAction(
     case 'threads:listDetails': {
       const snapshot = readSnapshot();
       const now = Date.now();
-      // info 与 listLight 同源按当前工作区身份键过滤；摘要缓存按全量清理防其他工作区命中抖动
+      // info 与 listLight 同口径按当前工作区身份键过滤；摘要缓存按全量清理防其他工作区命中抖动
       // info 身份按调用窗口解析（窗口级工作区隔离）
       const raw = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       const pinnedIds = new Set(loadPinnedSessionIds());
@@ -11902,7 +11902,7 @@ async function executeChatRpcAction(
       // info 侧路问答联动取消并清理侧路历史（防删除线程后仍在途推送）
       cancelBtwQuestion(threadId);
       clearBtwHistory(threadId);
-      // info 团队会话联动取消（与 chat:abort 同款语义；无团队会话时 no-op）
+      // info 团队会话联动取消（与 chat:abort 相同语义；无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
       // info 联动删除团队持久化记录（避免恢复链路读到孤儿团队快照）
       removeIdeTeamSessionRecord(threadId);
@@ -12703,12 +12703,12 @@ async function executeChatRpcAction(
       if (!threadId) {
         return { ok: false, error: 'invalid-cleanse-payload' };
       }
-      // info 工作区根缺省回落线程归属根（与轮次派发同源解析）
+      // info 工作区根缺省回落线程归属根（与轮次派发同口径解析）
       const resolvedRoot = workspaceRoot || resolveThreadWorkspaceRoot(readSnapshot(), threadId, yunaWinId) || '';
       const deps: CleanseServiceDeps = {
         threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
         pushEvent: (event) => pushIdeChatEvent(yunaWinId, event),
-        // info 终态报告落会话流（与 /compact /goal 结果同款形态，重载后可回看）
+        // info 终态报告落会话流（与 /compact /goal 结果相同形态，重载后可回看）
         appendResult: (threadId, text) => appendCompactCommandResult(yunaWinId, threadId, text),
       };
       return await startCleanseRun(deps, { workspaceRoot: resolvedRoot, threadId, ...(checkers ? { checkers } : {}), ...(maxRounds !== undefined ? { maxRounds } : {}) });
@@ -13281,7 +13281,7 @@ async function executeChatRpcAction(
       if (!threadId || (!messageId && (!Number.isInteger(visibleIndex) || visibleIndex < 0))) {
         return { ok: false, error: 'invalid-resend-payload' };
       }
-      // info 与 chat:send 同款运行中守卫：进行中重发会截断历史造成孤儿消息/乱序（含团队/终端 ACP）
+      // info 与 chat:send 相同运行中守卫：进行中重发会截断历史造成孤儿消息/乱序（含团队/终端 ACP）
       if (isThreadBusyIncludingAcp(threadId)) {
         return { ok: false, error: 'chat-in-flight' };
       }
@@ -13351,7 +13351,7 @@ async function executeChatRpcAction(
       // info messages[threadId] 为派生投影），再由 writeSnapshot 的镜像同步按 id 去重吸收，避免新消息被先挂到旧 leaf 尾部重复写入
       persistBranchEntry(threadId, history, resolvedIndex, resentMessage);
       writeSnapshot(snapshot);
-      // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
+      // info 与 chat:send 相同 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {
         return dispatchTeamTurn(
           yunaWinId,
@@ -13862,7 +13862,7 @@ async function executeChatRpcAction(
       }
       const dividerEntryId = asString(payload.dividerEntryId).trim() || undefined;
       const result = await resumeThreadFromSummary(threadId, dividerEntryId);
-      // info 回执落库（与 /rewind 同款命令结果形态；成功/失败文案进会话流并推送刷新）
+      // info 回执落库（与 /rewind 相同命令结果形态；成功/失败文案进会话流并推送刷新）
       appendCompactCommandResult(
         yunaWinId,
         threadId,

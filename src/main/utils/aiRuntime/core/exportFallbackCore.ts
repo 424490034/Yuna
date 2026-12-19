@@ -7,7 +7,7 @@
  * - 文本扫描只改写 `"fallback"` 后的平衡 JSON 对象，解析失败保持原样。
  */
 
-/** 已知回退触发原因（与运行期 model_change 同源） */
+/** 已知回退触发原因（与运行期 model_change 同口径） */
 const FALLBACK_TRIGGERS: ReadonlySet<string> = new Set([
   'request-error',
   'agent-loop',

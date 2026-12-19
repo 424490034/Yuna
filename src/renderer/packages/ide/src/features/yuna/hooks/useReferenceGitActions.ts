@@ -44,7 +44,7 @@ export type UseReferenceGitActionsResult = {
 	commit: (rootKey: string, message: string, includeUnstaged: boolean, options?: ScmCommitOptions) => Promise<boolean>;
 	/** 推送（有上游直推，无上游按当前分支建立上游后推送） */
 	push: (rootKey: string) => Promise<boolean>;
-	/** 同步更改（pull → push，同源码管理视图 sync 语义） */
+	/** 同步更改（pull → push，同口径码管理视图 sync 语义） */
 	sync: (rootKey: string) => Promise<boolean>;
 	/** 拉取（要求已建立上游） */
 	pull: (rootKey: string) => Promise<boolean>;
@@ -481,7 +481,7 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[t, executeForResult]
 	);
 
-	/** 同步更改（pull → push，同源码管理视图 sync 语义；任一步失败即中断并提示） */
+	/** 同步更改（pull → push，同口径码管理视图 sync 语义；任一步失败即中断并提示） */
 	const sync = useCallback(
 		async (rootKey: string): Promise<boolean> => {
 			if (!(await pull(rootKey))) {

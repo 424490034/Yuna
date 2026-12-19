@@ -42,7 +42,7 @@ export interface LaunchCapability {
 // info 解析生效启动能力：
 // info - 多模态：开关显式值（true/false）优先覆盖，缺省回落目录值，均缺省不注入键
 // info - 1M 上下文：开关开启时取目录窗口与 1M 的较大者（不缩短既有窗口），关闭或缺省保留原值
-// info - 启动副指令：trim 后过白名单，含不安全字符直接抛错（与启动器同源拒绝语义）
+// info - 启动副指令：trim 后过白名单，含不安全字符直接抛错（与启动器同口径拒绝语义）
 export function resolveLaunchCapability(
   input: LaunchCapabilityInput,
 ): LaunchCapability {

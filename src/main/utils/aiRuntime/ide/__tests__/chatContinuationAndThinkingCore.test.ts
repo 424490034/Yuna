@@ -112,7 +112,7 @@ describe('thinkingProviderOptionsCore thinking 档位映射纯核心', () => {
     expect(c).toBeDefined();
     expect(c!.temperature).toBe(1);
     expect(c!.maxOutputTokens).toBeDefined();
-    // info max_tokens 必须大于 budget_tokens（官方 API 校验），budget 计算与 providerOptions 同源
+    // info max_tokens 必须大于 budget_tokens（官方 API 校验），budget 计算与 providerOptions 同域
     const opts = buildIdeThinkingProviderOptions(
       'medium',
       'anthropic-messages',

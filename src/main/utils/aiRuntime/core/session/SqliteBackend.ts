@@ -514,7 +514,7 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     if (messageIds.length === 0) {
       return;
     }
-    // info 单条失败不影响其他（与 markMessagesError 同款容错）
+    // info 单条失败不影响其他（与 markMessagesError 相同容错）
     for (const id of messageIds) {
       try {
         await this.updateSql<Partial<MessageRow>>({

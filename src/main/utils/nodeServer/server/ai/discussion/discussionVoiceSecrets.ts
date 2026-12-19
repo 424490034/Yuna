@@ -4,7 +4,7 @@
  * 复用 Electron safeStorage：可用时以 `safe:` 前缀存密文；
  * 不可用时明确失败（不落明文/明码标注），由设置写入方提示用户；
  * 旧版明文与 `plain:` 标注仍可读取，safeStorage 恢复后迁移为密文。
- * 与 blobBroker 自托管令牌同款模式，域不同不共用实现。
+ * 与 blobBroker 自托管令牌相同模式，域不同不共用实现。
  */
 
 import { safeStorage } from 'electron';

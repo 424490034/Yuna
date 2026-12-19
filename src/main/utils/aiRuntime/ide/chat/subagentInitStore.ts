@@ -1,7 +1,7 @@
 /**
  * 子代理持久化记录存储：init sidecar、转录与墓碑读取。
  *
- * 目录口径统一为 `<userData>/subagent_transcripts/<threadId>/`（与工件目录、墓碑同源）。
+ * 目录口径统一为 `<userData>/subagent_transcripts/<threadId>/`（与工件目录、墓碑同口径）。
  */
 
 import fs from 'node:fs/promises';

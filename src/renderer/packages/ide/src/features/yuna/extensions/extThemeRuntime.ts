@@ -9,7 +9,7 @@
  * 适配方式：以 standalone 主题服务为基类，仅重写 `getColorTheme()`，在返回的主题视图上补齐引擎所需字段；
  * 主题对象其余能力（`getColor` / `defines` / `type` / `label` 等）经原型链原样透传，应用主题体系零改动。
  *
- * 官方实现中 `IThemeService` / `IStandaloneThemeService` / `IWorkbenchThemeService` 三个标识同源
+ * 官方实现中 `IThemeService` / `IStandaloneThemeService` / `IWorkbenchThemeService` 三个标识同口径
  * （均为 `themeService`），故本服务可同时满足编辑器侧与引擎侧的消费。
  */
 import { StandaloneThemeService } from '@codingame/monaco-vscode-api/vscode/vs/editor/standalone/browser/standaloneThemeService';

@@ -233,7 +233,7 @@ export class DiscussionSessionCore {
     }
     let modelLabel = '';
     try {
-      // info 线程桥模式：模型标签走主对话 agent 同源解析（经 chatDeps getter；与主对话 Rail 芯片一致）
+      // info 线程桥模式：模型标签走主对话 agent 同口径解析（经 chatDeps getter；与主对话 Rail 芯片一致）
       modelLabel = defaultDiscussionTurnDeps.getModelLabel?.() ?? '';
     } catch {
       // info 模型解析失败给空串（Rail 芯片只读展示）

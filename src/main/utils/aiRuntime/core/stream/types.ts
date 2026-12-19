@@ -36,7 +36,7 @@ export type ChatChunk =
       retryable?: boolean;
       /** 服务器建议重试等待（ms） */
       retryAfterMs?: number;
-      /** 上游原始错误详情（透传到界面供用户展开，与日志同源） */
+      /** 上游原始错误详情（透传到界面供用户展开，与日志同口径） */
       detail?: string;
       /** provider 原始错误码（流内错误帧的 code/type） */
       errorCode?: string;

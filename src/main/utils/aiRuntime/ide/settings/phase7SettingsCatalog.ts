@@ -17,7 +17,7 @@ function clampSetting(value: unknown, fallback: number, bound: Phase7SettingBoun
 
 /** 七期能力设置叶子键定义 */
 export function phase7SettingDefinitions(): readonly SettingDefinition[] {
-  // 七期默认值（与共享契约同源）
+  // 七期默认值（与共享契约同口径）
   const defaults = DEFAULT_PHASE7_CAPABILITY_SETTINGS;
   return [
     // info Eval 沙箱（默认关闭；语言与资源限额保守）

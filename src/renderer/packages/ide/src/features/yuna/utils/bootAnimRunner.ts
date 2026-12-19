@@ -16,7 +16,7 @@ import {
 import { findBootAnimation } from '../bootAnims/registry';
 import { readLocal, writeLocal } from './localStore';
 
-/** 启动偏好存储键（与设置持久化 ui.bootAnimation 同源） */
+/** 启动偏好存储键（与设置持久化 ui.bootAnimation 同口径） */
 export const BOOT_ANIM_STORAGE_KEY = 'yuna:boot-anim-v1';
 
 /** 开机动画放行参数名（主进程仅给本次应用运行首个 IDE 窗口下发 bootAnim=1） */

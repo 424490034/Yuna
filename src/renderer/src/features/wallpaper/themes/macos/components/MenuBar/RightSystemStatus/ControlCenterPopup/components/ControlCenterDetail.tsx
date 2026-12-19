@@ -7,7 +7,7 @@ import type { ControlCenterToggleModel } from '../types';
 type ControlCenterDetailProps = {
   title: string;
   model: ControlCenterToggleModel;
-  /** info 磁贴同款图标（详情主开关行圆标） */
+  /** info 磁贴相同图标（详情主开关行圆标） */
   Icon: React.FunctionComponent<IIconProps>;
   /** info 来源磁贴 rect（相对 CC 面板容器），展开动画起点 */
   tileRect: { x: number; y: number; w: number; h: number };

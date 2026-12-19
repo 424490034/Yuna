@@ -31,7 +31,7 @@ import { resolveLaunchCapability } from '../../../aiRuntime/codeCli/launchCapabi
 
 // info 面板工具状态存储（per-provider configBlob 读取）；静态 import 与 writeConfig 等模块一致，无加载期副作用
 import { BinaryPreferenceStore } from '../../store/ai/binaryPreference';
-// info 对话框条目驱动解析依赖：IDE 设置快照（模型条目/本地 provider）+ 平台账户缓存反解（与 ideChatService 同源）
+// info 对话框条目驱动解析依赖：IDE 设置快照（模型条目/本地 provider）+ 平台账户缓存反解（与 ideChatService 同口径）
 import { StoreStorageKey } from '../../../../consts';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import { resolveIdeModelFromPlatformAccounts } from '../../../aiRuntime/ide/chat/idePlatformModelResolver';
@@ -437,10 +437,10 @@ interface AcpCredentialOverride {
 // info 凭证覆盖暂存（threadId → 覆盖）：ensureSession 期间由 createConnection 读取，结束后清理
 const pendingCredentialOverrides = new Map<string, AcpCredentialOverride>();
 
-// info 对话框模型 id 的三种目录形态（与渲染层 UserModelEntry.id 同源）：
+// info 对话框模型 id 的三种目录形态（与渲染层 UserModelEntry.id 同口径）：
 // info ① uuid 本地条目 id ② ocm-<accountKey>-<model> 平台分组条目 ③ providerId/model 复合直传（CLI config id 场景）
 
-// info 写盘型 CLI 的结构化写盘准备（configBlob 读取 + 能力开关应用 + 网关同源判定 + enable 联动入参）
+// info 写盘型 CLI 的结构化写盘准备（configBlob 读取 + 能力开关应用 + 网关同口径判定 + enable 联动入参）
 async function prepareFileCliWrite(
   cliId: CodeCli,
   providerId: string,
@@ -463,7 +463,7 @@ async function prepareFileCliWrite(
     providerConfig: providerConfigBlock,
     modelMeta,
   });
-  // info 网关判定与 spawn 链路同源：网关运行时可用即走网关写盘（真实 key 不落盘）
+  // info 网关判定与 spawn 链路同口径：网关运行时可用即走网关写盘（真实 key 不落盘）
   const gateway = (await resolveGatewayRuntime()) !== null;
   // info 延迟加载配置写入模块（避免模块加载期拉入 ESM-only 网关依赖）
   const { writeForProvider } = await import('./codeCli/writeConfig');
@@ -481,7 +481,7 @@ async function prepareFileCliWrite(
   }
 }
 
-// info 解析对话框模型驱动的凭证来源（条目驱动，与 ideChatService 模型解析同源）：
+// info 解析对话框模型驱动的凭证来源（条目驱动，与 ideChatService 模型解析同口径）：
 // info ① 条目命中：平台账户条目经账户缓存反解 accountId → resolveProviderConfig（凭证+备用模型全量）；
 // info   本地 provider 条目用快照凭证 + requestName（本地 id 不在 CLI 面板账户体系，不联动 current）
 // info ② 条目缺失：含 '/' 按 providerId/model 直解兼容；ocm- 前缀条目失效明确报错；其余裸 id 沿用既有 setConfig 语义
@@ -635,7 +635,7 @@ async function getSpawnSpecInternal(
   // info adapter 型用 acpBinName（mise 解析），native 型用 CLI executable
   const command = acpPreset?.kind === 'adapter' && acpPreset.acpBinName ? acpPreset.acpBinName : toolPreset.executable;
   let args = acpPreset?.acpArgs ?? [];
-  // info ACP 启动副指令：对话框驱动用所选供应商，否则回落面板当前供应商（与面板/终端同源存储）；
+  // info ACP 启动副指令：对话框驱动用所选供应商，否则回落面板当前供应商（与面板/终端同口径存储）；
   // info 仅 native 形态（CLI 本体进程）追加——adapter 形态进程是协议桥接器，
   // info 透传 CLI 私有 flag 会被桥接器拒参导致 ACP 启动失败；不安全副指令经白名单校验直接拒绝 spawn
   if (acpPreset?.kind === 'native') {
@@ -719,7 +719,7 @@ function toErrorResponse(error: unknown): { error: { errorKind: AcpErrorKind; me
   return { error: { errorKind: 'unknown', message: String(error) } };
 }
 
-// info HTTP 通道入参解包：nodeServer registerRouter 统一传 { requestBody: { body } }（ideAsync rpc 同款形状）；
+// info HTTP 通道入参解包：nodeServer registerRouter 统一传 { requestBody: { body } }（ideAsync rpc 相同形状）；
 // info 兼容裸入参（单测直调与既有调用方），无 requestBody 键时原样返回
 function unwrapInput<T>(input: unknown): T {
   if (input && typeof input === 'object' && 'requestBody' in (input as Record<string, unknown>)) {

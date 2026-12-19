@@ -32,7 +32,7 @@ export type PeakHoursSpec = Array<{ start: number; end: number }>;
 export interface PetModelPrice {
   /** 价目录入币种（默认 USD；统计时按全局币种换算） */
   currency: PriceCurrency;
-  /** 提供商运行时 key（平台目录去 ocp- 前缀；与 usage 事件 providerId 同源） */
+  /** 提供商运行时 key（平台目录去 ocp- 前缀；与 usage 事件 providerId 同口径） */
   providerId: string;
   /** 提供商展示名（目录移除后回显用） */
   providerLabel?: string;

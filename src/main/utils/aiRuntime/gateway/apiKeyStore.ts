@@ -4,7 +4,7 @@
  * 修复 fail-closed 矛盾：此前 auth 中间件与 settingsBuilder 均只读
  * GATEWAY_API_KEY 环境变量，而全仓库无该变量的赋值点，导致网关模式
  * 默认全部 401。本模块统一 key 来源：优先复用环境变量，否则读取持久化
- * key，仍无则自动生成并持久化，保证中间件校验与 CLI env 注入同源。
+ * key，仍无则自动生成并持久化，保证中间件校验与 CLI env 注入同域。
  */
 
 import { randomUUID } from 'crypto';

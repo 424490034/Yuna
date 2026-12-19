@@ -94,7 +94,7 @@ describe('systemPromptAssembly 上下文文件承载（#4 运行时消费）', (
       stableBlocks: [`#### Rule: AGENTS.md\n\n${agentsBody}`],
       contextFiles: [{ path: 'AGENTS.md', content: agentsBody, depth: 0 }],
     }));
-    // info 同源正文已在规则全文块注入 → 上下文文件块剔除为零新增
+    // info 同口径正文已在规则全文块注入 → 上下文文件块剔除为零新增
     expect(result.contextFilesBlock).toBeNull();
     expect(result.systemPrompt).toEqual([`#### Rule: AGENTS.md\n\n${agentsBody}`]);
   });

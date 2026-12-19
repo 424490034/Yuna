@@ -2,7 +2,7 @@
  * goalModeHost 测试（宿主组装语义：挂载/复用/记账透传/恢复重挂）
  */
 
-// info 内存 KnexDatabase 替身（沿用 goalModeStore.test 同款形态）
+// info 内存 KnexDatabase 替身（沿用 goalModeStore.test 相同形态）
 jest.mock('../../../../sqlite3/knex', () => {
   type Row = Record<string, unknown>;
   const tables = new Map<string, Row[]>();

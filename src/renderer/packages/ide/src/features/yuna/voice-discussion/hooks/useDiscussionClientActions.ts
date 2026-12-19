@@ -51,7 +51,7 @@ function extractError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 读取当前窗口 id（URL query；主进程线程桥 chat:send 归属用，与 apis/service.ts 同源） */
+/** 读取当前窗口 id（URL query；主进程线程桥 chat:send 归属用，与 apis/service.ts 同口径） */
 function readYunaWinId(): string {
   if (typeof window === 'undefined') {
     return '';

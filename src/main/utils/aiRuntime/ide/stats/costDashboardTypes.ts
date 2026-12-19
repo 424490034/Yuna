@@ -4,7 +4,7 @@
  * 口径：
  * - 金额统一由 petUsageCost.computeEventCost 计算并折算到全局币种；
  * - token 分项按未缓存输入 / 输出 / 缓存读 / 缓存写四腿，total 为四腿之和；
- * - 日/周/月桶与用途分组均与用量事件同源，可相互对账。
+ * - 日/周/月桶与用途分组均与用量事件同口径，可相互对账。
  */
 
 import type { IdeUsageEvent } from '../chat/usageStatsService';

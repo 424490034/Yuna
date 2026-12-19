@@ -1,4 +1,4 @@
-import { FocusEvent, memo, useCallback } from 'react';
+import { memo, useCallback } from 'react';
 import styled from 'styled-components';
 import { Search } from '@icon-park/react';
 import { IconPack } from '../../../../../../../../../components/Icon';
@@ -60,7 +60,7 @@ const SearchWrap = styled.div`
   transition: border-color 120ms ease;
 
   &:focus-within {
-    /* info focus ring = accent @ .55, 3px, outset 1.5（panels.md settings search 同源） */
+    /* info focus ring = accent @ .55, 3px, outset 1.5（panels.md settings search 同口径） */
     box-shadow: 0 0 0 3px rgba(0, 99, 224, 0.55);
     border-color: transparent;
   }

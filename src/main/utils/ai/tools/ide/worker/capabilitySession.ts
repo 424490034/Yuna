@@ -10,7 +10,7 @@ import { cfgBrowserRelayUrl } from '@oh-my-pi/pi-coding-agent/tools/browser/sett
 
 import type { CapabilityToolSession } from './capabilityToolTypes';
 
-/** 会话产物目录（工作区相对；与主进程溢出落盘同源，产物可经 artifact:// 引用回读） */
+/** 会话产物目录（工作区相对；与主进程溢出落盘同口径，产物可经 artifact:// 引用回读） */
 const ARTIFACT_REL_DIR = '.yuna/shell-output';
 
 /** 浏览器截图产物目录（工作区相对；全分辨率原图可回溯，目录由上游按需创建） */

@@ -75,7 +75,7 @@ export function initEntryLedger(
 ): ContextEntry[] {
   const entries: ContextEntry[] = [];
   messages.forEach((message, index) => {
-    // info 结构与正文同源投影：块用于发送回放，正文用于旧消费方与定位
+    // info 结构与正文同口径投影：块用于发送回放，正文用于旧消费方与定位
     const projected = blocksFromModelMessage(message);
     entries.push({
       id: `m_${index}_${now.toString(36)}`,
@@ -481,7 +481,7 @@ export function syncLegacyTailIntoLedger(
   const result = [...entries];
   let parentId = result.length > 0 ? result[result.length - 1].id : null;
   pending.forEach((message, index) => {
-    // info 结构与正文同源投影，与 initEntryLedger 口径一致
+    // info 结构与正文同口径投影，与 initEntryLedger 口径一致
     const projected = blocksFromModelMessage(message);
     const id = `l_${now.toString(36)}_${result.length}_${index}`;
     result.push({

@@ -239,7 +239,7 @@ describe('权限门时序 / 并集派发 / 会话结束清理', () => {
 		expect(runtime.state.isActive('bash')).toBe(true);
 		expect(runtime.state.isActive('edit')).toBe(true);
 		expect(resolveXdevTool(runtime.state, 'bash')).toBeDefined();
-		// info 档位与直调审批同源：needsApproval=true → write；副作用内建兜底
+		// info 档位与直调审批同口径：needsApproval=true → write；副作用内建兜底
 		// info 命令族 → exec、只读模式剥离名单（edit/write）→ write，均不回落 read
 		expect(runtime.state.tools.get('bash')?.approvalTier?.({})).toBe('write');
 		expect(runtime.state.tools.get('edit')?.approvalTier?.({})).toBe('write');

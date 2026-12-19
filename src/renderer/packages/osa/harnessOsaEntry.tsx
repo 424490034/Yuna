@@ -42,7 +42,7 @@ applyOsaTheme(null);
 
 // info 主题同步：IDE 外观配色 → OSA 变量（强调色三元组 + 背景/前景中性色板）。
 // info OSA 与 IDE 外观原则上是同一套：用户在 IDE 外观里换主题色/背景/前景/预设，Super Agent 实时跟随。
-// info 从 IDE 的色板函数直接取值（与 IDE 自己的 DOM 变量同源），不在这里重复造色。
+// info 从 IDE 的色板函数直接取值（与 IDE 自己的 DOM 变量同口径），不在这里重复造色。
 // info 层次对应：--void-bg-0/1/2/3 → --bg/--bg2/--bg3/--card，--void-fg-0/1/2/3 → --fg/--fg2/--fg3，
 // info --void-border/-soft → --line2/--line；accent 同前。
 const THEME_KEYS: Array<[osaKey: string, voidKey: string]> = [
@@ -84,7 +84,7 @@ subscribeWindowTheme((state) => {
   const mode = state.colorMode;
   if (mode === 'light' || mode === 'dark' || mode === 'system') setThemePref(mode, true);
 });
-// info 跑 IDE 同款主题引导：读 URL 主题快照（打开窗口时主进程注入）落定初始明暗与外观，
+// info 跑 IDE 相同主题引导：读 URL 主题快照（打开窗口时主进程注入）落定初始明暗与外观，
 // info 并安装主进程广播监听——此后 IDE 侧改外观（主题色/明暗/预设）本窗口实时跟随
 void bootstrapWindowTheme({ logTag: 'osa-entry' });
 

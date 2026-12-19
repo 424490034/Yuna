@@ -218,7 +218,7 @@ export const usePetInteractions = ({
       sleepMarkRef.current.awake();
       animation.phaseRef.current = 'wake';
       animation.clearIdleTimer();
-      /** 唤醒回应文案（pack 层覆盖优先；气泡与语音同源） */
+      /** 唤醒回应文案（pack 层覆盖优先；气泡与语音同口径） */
       const wakeText =
         sleepPhrasePools.sleepWake && sleepPhrasePools.sleepWake.length > 0
           ? pickPhrase(sleepPhrasePools.sleepWake)
@@ -289,7 +289,7 @@ export const usePetInteractions = ({
       animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
       return;
     }
-    /** 单击回应文案（气泡与语音同源） */
+    /** 单击回应文案（气泡与语音同口径） */
     const clickText = pickPhrase(PET_PHRASES.click);
     speakThrottled(clickText);
     animation.playSpecial(
@@ -315,7 +315,7 @@ export const usePetInteractions = ({
         return;
       }
       lastFeedRef.current = now;
-      /** 喂食回应文案（气泡与语音同源） */
+      /** 喂食回应文案（气泡与语音同口径） */
       const feedText = pickPhrase(PET_PHRASES.feed);
       speakThrottled(feedText);
       animation.playSpecial(

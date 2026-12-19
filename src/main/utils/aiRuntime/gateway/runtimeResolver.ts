@@ -31,7 +31,7 @@ export async function resolveApiGatewayRuntime(): Promise<{
   const port = apiGatewayServiceInstance.getPort();
 
   // info 网关 API Key：优先复用 GATEWAY_API_KEY，否则读取持久化 key（首次自动生成），
-  // info 与网关中间件 auth.ts 同源校验，避免未配置时网关模式全部 401
+  // info 与网关中间件 auth.ts 同域校验，避免未配置时网关模式全部 401
   const apiKey = ensureGatewayApiKey();
 
   aiLogger.info('[ApiGatewayRuntime] ApiGateway 已就绪', { host, port });

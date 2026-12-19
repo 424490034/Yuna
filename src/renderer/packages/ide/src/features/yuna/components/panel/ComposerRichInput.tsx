@@ -277,7 +277,7 @@ export function ComposerRichInput({
 			return;
 		}
 		e.preventDefault();
-		// info VS Code 同款分流：大段"文档状"文本转虚拟粘贴附件（chip 承载全文），超长单行仍内联插入
+		// info VS Code 相同分流：大段"文档状"文本转虚拟粘贴附件（chip 承载全文），超长单行仍内联插入
 		const existingNames = segments
 			.filter((s): s is Extract<ComposerSegment, { kind: 'paste' }> => s.kind === 'paste')
 			.map((s) => s.name);

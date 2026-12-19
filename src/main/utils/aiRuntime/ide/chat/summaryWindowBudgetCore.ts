@@ -22,9 +22,9 @@ import {
 export const DEFAULT_SUMMARY_INPUT_WINDOW_TOKENS = 200_000;
 /** 溢出重试的最小输入窗口上限（token） */
 export const MIN_SUMMARY_INPUT_TOKENS = 16_384;
-/** 摘要输出硬上限（token；与压缩设置同源） */
+/** 摘要输出硬上限（token；与压缩设置同口径） */
 export const MAX_SUMMARY_TOKENS = COMPACTION_MAX_SUMMARY_TOKENS;
-/** 摘要输出预算缺省预留（与压缩设置同源） */
+/** 摘要输出预算缺省预留（与压缩设置同口径） */
 export const DEFAULT_SUMMARY_RESERVE_TOKENS = COMPACTION_DEFAULT_RESERVE_TOKENS;
 
 /** 摘要预算设置 */
@@ -111,7 +111,7 @@ export interface SummaryReserveInput {
 /**
  * 解析摘要有效预留：max(15% 有效窗口, configuredReserve ?? 16384)。
  *
- * 有效窗口 = 上下文窗口 − min(输出上限, 20k)，与压缩阈值同源。
+ * 有效窗口 = 上下文窗口 − min(输出上限, 20k)，与压缩阈值同口径。
  *
  * @param input 窗口/输出/显式预留
  * @returns 有效预留 token

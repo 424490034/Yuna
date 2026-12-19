@@ -9,7 +9,7 @@ import {
   YUNA_BUILTIN_SLASH_COMMANDS,
 } from '../agentSlashCommands';
 
-/** 平台内置命令的菜单形式（与实现导出的清单同源，避免新增命令后计数过期） */
+/** 平台内置命令的菜单形式（与实现导出的清单同口径，避免新增命令后计数过期） */
 const platformMenuCommands = YUNA_BUILTIN_SLASH_COMMANDS.map(
   (item) => `/${item.name}`,
 );

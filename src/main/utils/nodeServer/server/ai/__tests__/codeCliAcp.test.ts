@@ -631,7 +631,7 @@ describe('codeCliAcp handlers', () => {
     expect(spec.args).toEqual([]);
   });
 
-  // info ACP 启动副指令：不安全字符与启动器同源拒绝（spawn 构建直接失败）
+  // info ACP 启动副指令：不安全字符与启动器同口径拒绝（spawn 构建直接失败）
   it('getSpawnSpec 副指令不安全时拒绝构建', async () => {
     mockCliProviders[CodeCli.OPEN_CODE] = {
       'prov-spawn': { parameters: '--print; rm -rf /' },

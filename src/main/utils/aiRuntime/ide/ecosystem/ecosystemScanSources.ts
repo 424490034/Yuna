@@ -104,7 +104,7 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
       commandsRoot: path.join(home, '.claude', 'commands'),
       agentsRoot: path.join(home, '.claude', 'agents'),
     },
-    // info 用户级 .cursor 技能（provider 粒度启停与注入同源）
+    // info 用户级 .cursor 技能（provider 粒度启停与注入同口径）
     {
       source: 'user',
       provider: 'cursor',

@@ -54,7 +54,7 @@ export async function initGoalFrameworkOnBoot(): Promise<void> {
     // info onGoalStarted 接 chatRpc 续跑调度器（/goal start 成功后立即派发首轮 continuation）
     const commandDeps: GoalCommandDeps = {
       runtimeFor: (threadId) => getGoalModeRuntimeForThread(threadId),
-      // info workspaceId 与宿主挂载同源（chatRpc ensure 时解析的 folder: 键），防落库/查询键漂移
+      // info workspaceId 与宿主挂载同口径（chatRpc ensure 时解析的 folder: 键），防落库/查询键漂移
       workspaceIdFor: (threadId) =>
         readGoalThreadWorkspaceId(threadId) ?? `thread:${threadId}`,
       listStates: async (workspaceId) => listGoalStatesByWorkspace(workspaceId),

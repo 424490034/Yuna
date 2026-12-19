@@ -32,7 +32,7 @@ export type EditorTabItemProps = {
 	showTabIndex?: boolean;
 	/** 本 tab 模型 uri 串（badge 聚合键；空=不显示角标） */
 	modelUri?: string;
-	/** 工作区 markers（与问题面板同源数据引用） */
+	/** 工作区 markers（与问题面板同口径数据引用） */
 	markers?: readonly TabMarkerLike[];
 	/** 激活标签回调 */
 	onSelect: (groupId: string, tabId: string) => void;

@@ -87,7 +87,11 @@ export function LocalModelTtsSelector(props: TtsSelectorProps) {
     () =>
       Object.values(LOCAL_TTS_MODELS).map((spec) => ({
         value: spec.id,
-        label: `${spec.label} · ~${spec.approxSizeMb} MB${
+        label: `${spec.label} · ${
+          spec.approxSizeMb > 0
+            ? `~${spec.approxSizeMb} MB`
+            : t('settings.localModels.tts.noDownloadSize')
+        }${
           spec.id === 'gptsovits' && !gptSovitsInstalled
             ? t('settings.localModels.gptNotInstalledSuffix')
             : ''
@@ -116,7 +120,11 @@ export function LocalModelTtsSelector(props: TtsSelectorProps) {
         />
       </div>
       <div className="ref-local-model-selector-meta">
-        <span>{t('settings.localModels.sizeMb', { size: spec.approxSizeMb })}</span>
+        <span>
+          {spec.approxSizeMb > 0
+            ? t('settings.localModels.sizeMb', { size: spec.approxSizeMb })
+            : t('settings.localModels.tts.noDownloadSize')}
+        </span>
         <span>{description}</span>
       </div>
     </>

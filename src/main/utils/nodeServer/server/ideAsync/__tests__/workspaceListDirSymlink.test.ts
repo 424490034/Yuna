@@ -12,7 +12,7 @@ import path from 'node:path';
 // info 必须先于 workspaceRpc 依赖链执行（undici 7 需要 MessagePort 全局）
 import './helpers/messagePortPolyfill';
 
-// info 隔离重依赖链：与 workspaceFsRootKey 测试同源的依赖桩
+// info 隔离重依赖链：与 workspaceFsRootKey 测试同口径的依赖桩
 jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   ATTACHMENT_RELPATH_PREFIX: '.yuna/attachments/',
   getAttachmentDir: jest.fn(() => '/tmp/ws-symlink-test-attachments'),

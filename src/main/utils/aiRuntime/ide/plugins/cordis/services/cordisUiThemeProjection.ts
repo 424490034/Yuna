@@ -4,10 +4,10 @@
  * 官方链路：settings 文档 ns `ui-theme`（值 { preference: light|dark|system }）
  * → dsh-orb watchAppearance 读 describe() 行值 → DSH_ORB_APPEARANCE 环境变量
  * 与 socket appearance 推送 → helper `nativeTheme.themeSource` → 全部辅助窗口
- * `prefers-color-scheme`（悬浮球/聊天窗深浅色与原生 select 弹层配色随之正确）。
+ * `prefers-color-scheme`（dsh 辅助窗深浅色与原生 select 弹层配色随之正确）。
  *
  * ui-theme 行由宿主自有模块承载（cordisResolveHook 生成，官方 dsh-client-locale
- * 内部包同款模式：行 id 即 settings ns）。本模块负责把 IDE 设置 ui.colorMode 写进
+ * 内部包相同模式：行 id 即 settings ns）。本模块负责把 IDE 设置 ui.colorMode 写进
  * 该行：①宿主服务挂载完成后初值同步；②settingsRpc ui 域变更后 loader 热更
  * （volatile 行不重启，`settings/document-updated` 即时广播给 dsh-orb）。
  */

@@ -42,7 +42,7 @@ export function ComposerContextMeter({
 	t,
 }: ComposerContextMeterProps) {
 	const tokens = usedEstimate.tokens;
-	// info 环形比例以压缩阈值为满格，与等级判定同源
+	// info 环形比例以压缩阈值为满格，与等级判定同口径
 	const ratio = computeContextMeterRatio(tokens, maxTokens);
 	const dashOffset = C * (1 - ratio);
 	// info 分级与底栏用量条共用同一纯函数：百分比按压缩阈值（环形满格刻度）计算，绝对 token 兜底

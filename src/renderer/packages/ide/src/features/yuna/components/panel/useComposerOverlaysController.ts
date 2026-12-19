@@ -57,7 +57,7 @@ export function useComposerOverlaysController(
 	const settingsModelEntries = shellSettings?.modelEntries;
 	const settingsModelProviders = shellSettings?.modelProviders;
 	const { workspace, searchFiles } = useAppShellWorkspace();
-	// info 知识库列表与整库选中态（+ 菜单勾选，chip 与发送片段同源）
+	// info 知识库列表与整库选中态（+ 菜单勾选，chip 与发送片段同口径）
 	// info 宿主传入受控对象时优先使用；内部 hook 同时停止刷新，避免重复列表请求
 	const internalKnowledgeBases = useComposerKnowledgeBases(
 		params.knowledgeBases ? false : params.plusMenuOpen

@@ -1,190 +1,324 @@
 /**
- * cordisJobsService — cordis `ctx.jobs` 服务（宿主侧实现）。
+ * cordisJobsService — cordis `ctx.jobs` 服务（宿主侧实现）契约类型。
  *
- * 背景：`@deepseek-ai/dsh-jobs` 只提供抽象注册表（无本地实现包），
- * 生态插件（如 `dsh-tool-jobs`）通过 `ctx.jobs` 启动/读取/终止后台任务。
- * 本模块把 IDE 既有的异步任务管理器桥接为符合该契约的注册表实现。
- *
- * 口径：
- *   - 任务归属按 threadId 隔离；未提供归属时落宿主缺省作用域
- *   - 结算 first-wins；终止幂等；读取未结算任务返回空增量
- *   - 仅在宿主注入任务管理器后可用；未注入时注册即报错（fail-loud，不静默占位）
+ * 口径：与官方 `@deepseek-ai/dsh-jobs` 的 `JobRegistry` 服务定义一致，覆盖
+ * 任务身份、会话归属隔离、生命周期状态、有界输出环、事件流与控制器预检。
  */
 
-/** 任务生命周期状态（与 cordis 契约一致） */
+/** 任务错误码（与官方 dsh-jobs 错误码枚举一致） */
+export type IdeCordisJobErrorCode =
+  | 'JOB_CONTROLLER_UNAVAILABLE'
+  | 'JOB_NOT_FOUND'
+  | 'JOB_FOREIGN_SESSION'
+  | 'JOB_OWNER_NOT_LIVE'
+  | 'JOB_OWNER_REGISTRY_UNAVAILABLE'
+  | 'JOB_LIMIT_REACHED';
+
+/** 任务生命周期状态 */
 export type IdeCordisJobStatus = 'running' | 'stopping' | 'completed' | 'killed' | 'failed';
 
-/** 任务快照（交给监听器与工具，每次全新对象） */
-export interface IdeCordisJobSnapshot {
-  /** 注册表签发的 id（`<kind>-N`） */
-  id: string;
+/** 输出流标签 */
+export type IdeCordisJobChannel = 'stdout' | 'stderr' | 'log';
+
+/** 创建任务的工具调用标识 */
+export interface IdeCordisJobToolCall {
+  /** 精确调用 id */
+  readonly callId: string;
+  /** 根模型调用 id */
+  readonly rootCallId: string;
+}
+
+/** 生产方通过 done 提交的终态结果 */
+export interface IdeCordisJobOutcome {
+  /** 终态：完成 / 被取消 / 失败 */
+  status: 'completed' | 'killed' | 'failed';
+  /** 终态原因 */
+  detail?: string;
+  /** 进程退出码 */
+  exitCode?: number;
+  /** 非流式任务的最终结果，结算后的首次 read 交付一次 */
+  result?: string;
+}
+
+/** 拉取源的增量读取结果 */
+export interface IdeCordisJobSourceRead {
+  /** 自请求偏移以来的文本 */
+  text: string;
+  /** 下次读取的续读偏移 */
+  nextOffset: number;
+  /** 请求偏移已滑出保留窗口时为 true */
+  lossy: boolean;
+  /** 完整输出落盘路径（可选） */
+  spillPath?: string;
+}
+
+/** 由注册表按节拍拉取并写入输出环的源 */
+export interface IdeCordisJobOutputSource {
+  /** 流标签 */
+  channel?: IdeCordisJobChannel;
+  /** 从指定字节偏移读取增量（不消费） */
+  read(fromByte: number): IdeCordisJobSourceRead;
+}
+
+/** 追加输出块的选项 */
+export interface IdeCordisJobAppendOptions {
+  /** 流标签 */
+  channel?: IdeCordisJobChannel;
+  /** 标记本块之前存在丢失字节 */
+  gapBefore?: true;
+}
+
+/** 交给生产方 run 的任务句柄 */
+export interface IdeCordisJobHandle {
+  /** 注册表签发的任务 id */
+  readonly id: string;
+  /** 追加一个输出块 */
+  append(text: string, options?: IdeCordisJobAppendOptions): void;
+  /** 更新实时进度行 */
+  updateProgress(line: string): void;
+}
+
+/** 生产方返回的控制钩子 */
+export interface IdeCordisJobHooks {
+  /** 请求终止（同步、幂等） */
+  cancel(reason?: string): void;
+  /** 资源释放后 resolve 的终态 Promise（不得 reject） */
+  done: Promise<IdeCordisJobOutcome>;
+}
+
+/** 启动声明 */
+export interface IdeCordisJobSpec {
   /** 生产方类型（同时是 id 前缀） */
   kind: string;
   /** 一行标签 */
   label: string;
-  /** 归属会话 id（缺失表示无归属任务） */
-  ownerSession?: string;
-  /** 当前状态 */
-  status: IdeCordisJobStatus;
-  /** 类型特有状态描述 */
-  detail?: string;
-  /** 注册时刻（epoch ms） */
-  startedAt: number;
-  /** 结算时刻（epoch ms） */
-  finishedAt?: number;
-  /** 终态是否已被读取/终止/等待上报 */
-  reported: boolean;
+  /** 归属会话 id（缺省为无归属任务） */
+  owner?: string;
+  /** 创建工具调用标识 */
+  toolCall?: IdeCordisJobToolCall;
+  /** 单次模型可读输出的 UTF-8 字节上限 */
+  outputLimitBytes?: number;
+  /** 拉取源数组 */
+  output?: readonly IdeCordisJobOutputSource[];
+  /** 同步启动工作并返回控制钩子 */
+  run(job: IdeCordisJobHandle): IdeCordisJobHooks;
 }
 
-/** 生产方控制句柄 */
-export interface IdeCordisJobHooks {
-  /** 请求终止（同步、幂等） */
-  cancel(reason?: string): void;
-  /** 生产方释放资源后 resolve（不得 reject） */
-  done: Promise<{ status: 'completed' | 'killed' | 'failed'; detail?: string; output?: string }>;
-  /** 消费自上次读取以来的输出（缺省表示只给最终输出） */
-  readOutput?(): string;
+/** 输出环中的单个块 */
+export interface IdeCordisJobChunk {
+  /** 首字节绝对偏移 */
+  readonly at: number;
+  /** 块文本 */
+  readonly text: string;
+  /** 流标签 */
+  readonly channel?: IdeCordisJobChannel;
+  /** 本块之前存在丢失字节 */
+  readonly gapBefore?: true;
 }
 
-/** 启动声明 */
-export interface IdeCordisJobStart {
+/** 只读任务投影（每次全新对象） */
+export interface IdeCordisJobView {
+  /** 任务 id */
+  readonly id: string;
   /** 生产方类型 */
-  kind: string;
+  readonly kind: string;
   /** 一行标签 */
-  label: string;
+  readonly label: string;
   /** 归属会话 id */
-  ownerSession?: string;
-  /** 启动工作并同步返回控制句柄 */
-  run(): IdeCordisJobHooks;
+  readonly owner?: string;
+  /** 模型可读输出字节上限 */
+  readonly outputLimitBytes?: number;
+  /** 生命周期状态 */
+  readonly status: IdeCordisJobStatus;
+  /** 实时进度行 */
+  readonly progress?: string;
+  /** 终态原因 */
+  readonly detail?: string;
+  /** 进程退出码 */
+  readonly exitCode?: number;
+  /** 注册时刻（epoch ms） */
+  readonly startedAt: number;
+  /** 结算时刻（epoch ms） */
+  readonly finishedAt?: number;
+  /** 输出环坐标与落盘路径 */
+  readonly output: {
+    readonly total: number;
+    readonly earliest: number;
+    readonly spillPaths?: readonly string[];
+  };
 }
 
-/** 完成监听器 */
-export type IdeCordisJobDoneListener = (snapshot: IdeCordisJobSnapshot) => void | PromiseLike<void>;
+/** 模型消费读取结果 */
+export interface IdeCordisJobRead {
+  /** 自上次消费游标以来的块 */
+  chunks: readonly IdeCordisJobChunk[];
+  /** 游标已落后于保留窗口 */
+  lossy: boolean;
+  /** 终态结果（仅首次读取交付） */
+  result?: string;
+  /** 读取时的任务投影 */
+  job: IdeCordisJobView;
+}
 
-/**
- * 任务可见集变化监听器
- *
- * 语义：登记、进入 stopping、结算、归属清理都会触发；观察者据此重新读取列表，
- * 不累积增量。
- */
-export type IdeCordisJobsChangedListener = (ownerSession?: string) => void;
+/** 非消费读取结果 */
+export interface IdeCordisJobOutputRead {
+  /** 与请求区间重叠的保留块 */
+  chunks: readonly IdeCordisJobChunk[];
+  /** 续读偏移 */
+  next: number;
+  /** 请求偏移已滑出保留窗口 */
+  lossy: boolean;
+}
 
-/** 任务事件类型（新版官方工具插件按此分支处理） */
+/** 结算原因 */
+export type IdeCordisJobSettleCause = 'producer' | 'kill' | 'teardown';
+
+/** 任务事件 */
 export type IdeCordisJobEvent =
   | {
-      /** 事件类型：任务结算 */
-      type: 'settled';
-      /** 结算时快照 */
-      job: IdeCordisJobSnapshot;
-      /** 该结算是否已被 wait 消费 */
-      awaited: boolean;
+      /** 登记 / 进度 / 进入 stopping / 移出可见集 */
+      readonly type: 'registered' | 'progress' | 'stopping' | 'removed';
+      readonly job: IdeCordisJobView;
     }
   | {
-      /** 事件类型：任务被移除 */
-      type: 'removed';
-      /** 移除时快照 */
-      job: IdeCordisJobSnapshot;
+      /** 结算 */
+      readonly type: 'settled';
+      readonly job: IdeCordisJobView;
+      readonly cause: IdeCordisJobSettleCause;
+      readonly awaited: boolean;
+    }
+  | {
+      /** 输出环增长 */
+      readonly type: 'output';
+      readonly id: string;
+      readonly owner?: string;
+      readonly total: number;
     };
 
-/** 事件订阅选项 */
-export interface IdeCordisJobsSubscribeOptions {
-  /**
-   * 可见范围：
-   * - `scope`：仅订阅调用方作用域内可见的任务
-   * - `session`：仅订阅指定会话归属的任务
-   * - `all`：全部任务
-   */
-  owners?: 'scope' | 'session' | 'all';
-  /** 会话 id（owners 为 session 时使用） */
-  sessionId?: string;
-}
+/** 事件订阅过滤器 */
+export type IdeCordisJobEventFilter =
+  | {
+      /** 仅接收指定会话的任务与全部无归属任务 */
+      readonly owner: string;
+    }
+  | {
+      /** all：全部任务；scope：当前作用域（宿主无分层作用域，等同全部） */
+      readonly owners: 'all' | 'scope';
+    };
 
-/** 任务事件订阅面 */
-export interface IdeCordisJobsEvents {
+/** 事件回调 */
+export type IdeCordisJobEventListener = (event: IdeCordisJobEvent) => void;
+
+/** 事件订阅面 */
+export interface IdeCordisJobEvents {
   /**
    * 订阅任务事件
    *
-   * @param options 可见范围选项
-   * @param listener 事件监听器
+   * @param filter 过滤器
+   * @param listener 回调
    * @returns 取消订阅函数
    */
-  subscribe(
-    options: IdeCordisJobsSubscribeOptions,
-    listener: (event: IdeCordisJobEvent) => void,
-  ): () => void;
+  subscribe(filter: IdeCordisJobEventFilter, listener: IdeCordisJobEventListener): () => void;
 }
 
-/** 任务注册表接口（cordis `ctx.jobs` 的结构面） */
+/** 任务注册表接口（cordis `ctx.jobs` 结构面） */
 export interface IdeCordisJobRegistry {
-  /**
-   * 任务事件订阅面（新版官方工具插件依赖）
-   *
-   * 订阅者按事件驱动处理结算与移除，不再轮询 list。
-   */
-  events: IdeCordisJobsEvents;
+  /** 事件订阅面 */
+  readonly events: IdeCordisJobEvents;
   /**
    * 启动并注册任务
    *
    * @param spec 启动声明
-   * @returns 注册表签发的任务 id
+   * @returns 任务 id
    */
-  start(spec: IdeCordisJobStart): string;
+  start(spec: IdeCordisJobSpec): string;
   /**
-   * 列出指定归属可见的任务
+   * 列出调用方可见的归属任务与无归属任务
    *
-   * @param ownerSession 归属会话 id（缺省为宿主缺省作用域）
-   * @returns 快照数组
+   * @param caller 调用方会话 id
+   * @returns 任务投影数组
    */
-  list(ownerSession?: string): IdeCordisJobSnapshot[];
+  list(caller?: string): IdeCordisJobView[];
   /**
-   * 读取单个任务快照
-   *
-   * @param id 任务 id
-   * @returns 快照；未知任务抛错
-   */
-  get(id: string): IdeCordisJobSnapshot;
-  /**
-   * 读取输出增量（终态时幂等返回最终输出）
+   * 读取单个任务投影
    *
    * @param id 任务 id
-   * @returns 输出文本与读取时快照
+   * @param caller 调用方会话 id
+   * @returns 任务投影
    */
-  read(id: string): { text: string; snapshot: IdeCordisJobSnapshot };
+  get(id: string, caller?: string): IdeCordisJobView;
   /**
-   * 请求终止
+   * 从模型游标消费输出环
    *
    * @param id 任务 id
+   * @param caller 调用方会话 id
+   * @returns 增量块、丢失标记、最终结果与任务投影
+   */
+  read(id: string, caller?: string): IdeCordisJobRead;
+  /**
+   * 从绝对偏移非消费读取
+   *
+   * @param id 任务 id
+   * @param from 起始字节偏移
+   * @param caller 调用方会话 id
+   * @returns 重叠块、续读偏移与丢失标记
+   */
+  readAt(id: string, from: number, caller?: string): IdeCordisJobOutputRead;
+  /**
+   * 请求终止任务
+   *
+   * @param id 任务 id
+   * @param caller 调用方会话 id
    * @param reason 终止原因
-   * @returns 是否确有活动任务被请求终止
+   * @returns 是否发出终止请求
    */
-  kill(id: string, reason?: string): 'requested' | 'already-finished';
+  kill(id: string, caller?: string, reason?: string): 'requested' | 'already-finished';
   /**
    * 等待结算或超时（不取消任务）
    *
    * @param id 任务 id
    * @param timeoutMs 等待上限（毫秒）
-   * @returns 结算或超时时的快照
+   * @param caller 调用方会话 id
+   * @param signal 取消等待的信号
+   * @returns 结算或超时时的任务投影
    */
-  wait(id: string, timeoutMs: number): Promise<IdeCordisJobSnapshot>;
+  wait(id: string, timeoutMs: number, caller?: string, signal?: AbortSignal): Promise<IdeCordisJobView>;
   /**
-   * 注册完成监听器
+   * 移出已结算任务记录并广播 removed 事件
    *
-   * @param listener 监听器
-   * @returns 取消订阅函数
+   * @param id 已结算任务 id
+   * @param caller 调用方会话 id
    */
-  onJobDone(listener: IdeCordisJobDoneListener): () => void;
+  remove(id: string, caller?: string): void;
   /**
-   * 注册可见集变化监听器（变更后重新读取 list，不承载增量）
-   *
-   * @param listener 监听器（收到归属会话 id；无归属变化传 undefined）
-   * @returns 取消订阅函数
-   */
-  onJobsChanged(listener: IdeCordisJobsChangedListener): () => void;
-  /**
-   * 注册控制器（本实现无需额外资源，仅返回析构器）
+   * 挂接任务控制器
    *
    * @param name 诊断标签
    * @returns 摘除函数
    */
   attachController(name: string): () => void;
+}
+
+/** 归属代理的最小结构面 */
+export interface IdeCordisJobsAgent {
+  /** 代理 / 会话 id */
+  readonly id?: string;
+  /** 代理作用域上下文（提供 effect 生命周期钩子） */
+  readonly ctx?: {
+    effect?: (callback: () => unknown, label?: string) => unknown;
+  };
+  /** 会话日志（记录任务生命周期事件） */
+  readonly session?: {
+    append?: (type: string, data: unknown) => void;
+  };
+}
+
+/** 宿主上下文适配面（由宿主挂载入口注入） */
+export interface IdeCordisJobsHostContext {
+  /** 读取 cordis 服务 */
+  get(name: string): unknown;
+  /** 注册服务级效果与析构器 */
+  effect(callback: () => () => unknown, label: string): unknown;
+  /** 输出诊断日志 */
+  warn(message: string): void;
 }

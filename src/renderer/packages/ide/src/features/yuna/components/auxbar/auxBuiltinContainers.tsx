@@ -18,7 +18,7 @@ export function installProblemsAuxPropsProvider(provider: () => EditorProblemsSi
   problemsPropsProvider = provider;
 }
 
-/** Problems 容器视图（复用侧栏问题分节，与侧栏数据同源） */
+/** Problems 容器视图（复用侧栏问题分节，与侧栏数据同口径） */
 function ProblemsAuxView(_props: AuxViewProps): ReactNode {
   const problemsProps = problemsPropsProvider?.();
   if (!problemsProps) {

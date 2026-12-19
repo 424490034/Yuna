@@ -176,7 +176,7 @@ export type ChatErrorKind =
 	| 'empty_response'
 	| 'unknown';
 
-/** 失败轮结构化错误信息（与主进程日志同源）。
+/** 失败轮结构化错误信息（与主进程日志同口径）。
  * info 实时失败轮由 error 事件携带；落库后详情已并入 content，界面以 content 为准。 */
 export type ChatMessageErrorInfo = {
 	/** HTTP 状态码（如 429/401/503） */

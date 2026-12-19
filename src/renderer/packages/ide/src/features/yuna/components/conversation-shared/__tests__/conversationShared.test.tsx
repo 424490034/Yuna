@@ -1,5 +1,5 @@
 /**
- * 共享消息组件测试：UserMessageBubble（user 气泡同源渲染）与 AssistantMessageBody（assistant 正文外壳）
+ * 共享消息组件测试：UserMessageBubble（user 气泡同口径渲染）与 AssistantMessageBody（assistant 正文外壳）
  * 契约：主对话与侧边对话必须渲染出同一套类名与 chips（ref-msg-user / ref-msg-assistant-body）
  */
 import { fireEvent, render } from '@testing-library/react';

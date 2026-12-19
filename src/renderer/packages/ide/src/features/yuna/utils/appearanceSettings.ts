@@ -540,7 +540,7 @@ const LEGACY_CODEX_CHROME_SEED: AppearanceChromeSeed = {
 	translucentSidebar: true,
 };
 
-/** 与当前亮/暗模式一致的内置默认外观（配色与主题表同源） */
+/** 与当前亮/暗模式一致的内置默认外观（配色与主题表同口径） */
 export function defaultAppearanceSettingsForScheme(colorScheme: 'light' | 'dark'): AppAppearanceSettings {
 	const seed = BUILTIN_COLOR_SCHEME_APPEARANCE[colorScheme];
 	return {
@@ -583,7 +583,7 @@ export function isAppearanceFactoryDefault(appearance: AppAppearanceSettings, co
 	return keys.every((k) => n[k] === d[k]);
 }
 
-/** 外观设置全量字段（相等性比较用，与内置默认判定同源） */
+/** 外观设置全量字段（相等性比较用，与内置默认判定同口径） */
 const APPEARANCE_COMPARE_KEYS: (keyof AppAppearanceSettings)[] = [
 	'accentColor',
 	'backgroundColor',

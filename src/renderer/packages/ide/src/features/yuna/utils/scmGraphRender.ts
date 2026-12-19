@@ -126,7 +126,7 @@ export function buildGraphLaneGeometry(row: GraphLaneRow): GraphLaneGeometry {
 			}
 			continue;
 		}
-		// 非当前提交的泳道：与出泳道同源时贯穿或平移
+		// 非当前提交的泳道：与出泳道同口径时贯穿或平移
 		if (outputSwimlaneIndex < output.length && lane.id === output[outputSwimlaneIndex]!.id) {
 			if (index === outputSwimlaneIndex) {
 				paths.push({ d: `M ${SWIMLANE_WIDTH * (index + 1)} 0 V ${SWIMLANE_HEIGHT}`, colorSlot });

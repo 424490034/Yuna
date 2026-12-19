@@ -232,6 +232,14 @@ export interface AttachCordisServicesOptions {
    * 必须交官方。
    */
   skipCommands?: boolean;
+  /**
+   * 是否跳过自建 skills 提供（bundle 行模式官方 SkillRegistry 接管）
+   *
+   * preset 子行（skill-filesystem / tool-skill）按官方 SkillRegistry 契约消费
+   * ctx.skills（snapshot 返回 { skills, complete }、list 接收 lookup 选项）；
+   * 宿主简化适配器不满足该契约，bundle 模式必须交官方服务。
+   */
+  skipSkills?: boolean;
 }
 
 /**
@@ -251,7 +259,9 @@ export function attachCordisServices(ctx: Context, options: AttachCordisServices
   if (options.skipCommands !== true) {
     reflect.call(ctx, 'commands', createScopedProxy(currentCommandsService, COMMANDS_METHODS));
   }
-  reflect.call(ctx, 'skills', createScopedProxy(currentSkillsService, SKILLS_METHODS));
+  if (options.skipSkills !== true) {
+    reflect.call(ctx, 'skills', createScopedProxy(currentSkillsService, SKILLS_METHODS));
+  }
   // info 扩展运行时 API：后台 job / 外部子代理 / context breakdown 接到真实下游
   const extRuntime = createExtensionRuntimeServices({
     resolveExtensionId: getCurrentPluginId,

@@ -636,7 +636,7 @@ export interface XdevPromptListingOptions {
 }
 
 /**
- * system 段紧凑设备清单（omp catalog 同款：只广告发现入口，完整清单走 read xd://）。
+ * system 段紧凑设备清单（omp catalog 相同：只广告发现入口，完整清单走 read xd://）。
  * 非 MCP 设备逐条保留短摘要；MCP 设备按 server 分组只给数量，避免固定前缀被逐工具摘要撑大。
  * @param state 设备状态
  * @param options 清单选项（缺省广告 MCP 分组）

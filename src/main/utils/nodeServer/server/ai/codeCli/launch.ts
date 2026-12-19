@@ -124,7 +124,7 @@ export async function launchToolHandler({
         },
       };
     }
-    // info 协议必须与工具兼容（面板已过滤，主进程同源兜底）
+    // info 协议必须与工具兼容（面板已过滤，主进程同口径兜底）
     if (!isGatewayProtocolCompatibleWithCli(input.toolId, configured.protocol)) {
       return {
         data: {

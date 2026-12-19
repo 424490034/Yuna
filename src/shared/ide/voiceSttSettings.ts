@@ -10,8 +10,8 @@ export const LOCAL_STT_TIERS: readonly LocalSttTier[] = ['tiny', 'base', 'small'
 /** 默认本地模型档位（依赖契约未落地时的兜底值） */
 export const DEFAULT_LOCAL_STT_TIER: LocalSttTier = 'base'
 
-/** 语音识别引擎：local=本地 Whisper，cloud=云端接口 */
-export type VoiceSttEngine = 'local' | 'cloud'
+/** 语音识别引擎：local=本地 Whisper，cloud=云端接口，dsh=dsh 官方 SenseVoice 本地识别 */
+export type VoiceSttEngine = 'local' | 'cloud' | 'dsh'
 
 /** 语音识别语言：auto=自动检测，zh=中文，en=英文 */
 export type VoiceSttLanguage = 'auto' | 'zh' | 'en'
@@ -53,7 +53,7 @@ export function normalizeVoiceSttSettings(raw?: unknown): VoiceSttSettings {
   }
   const obj = raw as Record<string, unknown>;
   return {
-    sttEngine: obj.sttEngine === 'cloud' ? 'cloud' : 'local',
+    sttEngine: obj.sttEngine === 'cloud' || obj.sttEngine === 'dsh' ? obj.sttEngine : 'local',
     sttLocalModel: normalizeLocalSttTier(obj.sttLocalModel),
     sttLanguage: normalizeVoiceSttLanguage(obj.sttLanguage),
   };

@@ -79,7 +79,7 @@ export type IdeUsagePurpose =
 export interface IdeUsageEvent {
   at: number;
   modelId: string;
-  /** 运行时 provider key（与模型计价配置的 providerId 同源；旧事件可缺省） */
+  /** 运行时 provider key（与模型计价配置的 providerId 同口径；旧事件可缺省） */
   providerId?: string;
   /** 模型 api 名（判定类模型识别用；旧事件可缺省） */
   api?: string;
@@ -505,7 +505,7 @@ export function aggregateThreadCacheMetrics(
   let warmCacheReadTokens = 0;
   for (const event of events) {
     if (event.threadId !== threadId) continue;
-    // info 分类口径与成本看板同源：step 副调用不入主轮样本，background 与 subagent 分列
+    // info 分类口径与成本看板同口径：step 副调用不入主轮样本，background 与 subagent 分列
     const kind = classifyUsageEventKind(event);
     if (event.purpose === 'cache-warm') {
       // info 失败预热无缓存命中样本，不进入预热请求与命中量口径

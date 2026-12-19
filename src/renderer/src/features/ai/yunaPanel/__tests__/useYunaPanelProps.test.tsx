@@ -712,7 +712,7 @@ describe('useYunaPanelProps', () => {
     // info 模式切换回写器
     const setComposerMode = jest.fn();
     const chat = createSource({ composerMode: 'debug', setComposerMode });
-    // info 原生运行态（模式与对话源同源）
+    // info 原生运行态（模式与对话源同口径）
     const native: YunaPanelNativeRuntime = {
       persistedMessages: [],
       messagesThreadId: 'thread-native',

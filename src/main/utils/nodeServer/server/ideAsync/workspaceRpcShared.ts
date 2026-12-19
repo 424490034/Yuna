@@ -51,7 +51,7 @@ export type WorkspaceRpcCtx = {
   folders: YunaFolder[];
   /** 调用方窗口根注册表条目 */
   winRootEntry: WindowRootEntry | undefined;
-  /** 进入分发前的快照（与 actions 内读取的快照同源） */
+  /** 进入分发前的快照（与 actions 内读取的快照同口径） */
   snapshot: IdeWorkspaceSnapshotV2;
 };
 

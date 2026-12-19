@@ -13,7 +13,7 @@
 import { isDevEnv } from '../components/panel/devEnv';
 import { readLocal } from './localStore';
 
-/** localStorage 开关键（与 agentSegmentDebug 同款模式） */
+/** localStorage 开关键（与 agentSegmentDebug 相同模式） */
 const STORAGE_KEY = 'YUNA_DEBUG_LOG';
 
 /** 折叠窗口时长（毫秒） */

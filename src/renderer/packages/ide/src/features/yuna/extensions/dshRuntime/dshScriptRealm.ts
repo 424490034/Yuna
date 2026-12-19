@@ -2,7 +2,7 @@
  * dshScriptRealm — script 隔离域包的独立脚本执行环境（渲染层，U-isolation script 域）。
  *
  * 官方语义（dsh-client-script-realm-iframe 等价同步）：
- *   - hidden 同源 iframe（无 sandbox 属性 → 继承页面 origin，父可触达 contentWindow）
+ *   - hidden 同域 iframe（无 sandbox 属性 → 继承页面 origin，父可触达 contentWindow）
  *   - bundle 源码经 <script src=blobUrl> 在 iframe 文档内执行（官方 execute 同构）
  *   - 求值只做 factory 注册（官方 lazy CJS）；注册面经共享 __ModuleLoader__ 绑定
  *     回宿主注册表（官方 expose(bindings) 等价：只读、不可配置、不可写）

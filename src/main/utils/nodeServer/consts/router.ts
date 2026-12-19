@@ -25,6 +25,12 @@ export enum NodeIPCServerUrl {
   AIAudioSTT = '/ai/audio/stt',
   AIAudioSTTEndpoint = '/ai/audio/sttEndpoint',
   AIAudioSTTPreview = '/ai/audio/sttPreview',
+  /** dsh 语音模型状态（SenseVoice 就绪判定 + 准备快照） */
+  AIAudioDshSpeechStatus = '/ai/audio/dshSpeechStatus',
+  /** dsh 语音模型准备（宿主 speechToText 服务 prepare 幂等入口） */
+  AIAudioDshSpeechPrepare = '/ai/audio/dshSpeechPrepare',
+  /** dsh 语音模型准备取消（下载中可中断） */
+  AIAudioDshSpeechCancel = '/ai/audio/dshSpeechCancel',
   /** 语音讨论设置测试连接 */
   AiDiscussionVoiceTest = '/ai/discussion/voiceTest',
   /** 语音讨论会话指令（start/end/depth/setMuted） */
@@ -1448,7 +1454,7 @@ export enum NodeIPCServerUrl {
   IdeBrowserRelayRpc = '/ide/browser-relay/rpc',
   // info IDE 应用设置读写（语言/配色/编辑器等，独立窗口共享）
   IdeSettingsRpc = '/ide/settings/rpc',
-  // info SA 从 IDE 导入模型的数据源聚合（上游同源账户 id + 明文 key + 模型清单）
+  // info SA 从 IDE 导入模型的数据源聚合（上游同口径账户 id + 明文 key + 模型清单）
   IdeOsaImportSourcesRpc = '/ide/osa-import/sources',
   // info SA 删除从 IDE 导入的模型服务（清网关标记/投影排除 + 重写 config.yaml + 重启 osa-server）
   IdeOsaImportRemoveRpc = '/ide/osa-import/remove',

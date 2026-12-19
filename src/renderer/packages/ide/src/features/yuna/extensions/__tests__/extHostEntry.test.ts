@@ -57,7 +57,7 @@ jest.mock('@codingame/monaco-vscode-api', () => ({
 		},
 	}),
 	IExtensionService: { toString: () => 'IExtensionService' },
-	// info 诊断桥装配面（与 extDiagnosticsBridge 生产链路同源）：按「官方面缺失」口径打桩，
+	// info 诊断桥装配面（与 extDiagnosticsBridge 生产链路同口径）：按「官方面缺失」口径打桩，
 	// info 引导流程的桥装配走降级分支，不影响引导编排本身的断言
 	registerSingleton: undefined,
 	InstantiationType: undefined,
@@ -168,7 +168,7 @@ jest.mock('@codingame/monaco-vscode-html-default-extension', () => ({ whenReady:
 jest.mock('@codingame/monaco-vscode-javascript-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('@codingame/monaco-vscode-typescript-basics-default-extension', () => ({ whenReady: async () => undefined }));
 // info 扩展文件按需 provider 依赖官方文件服务（ESM 无法在 jest 加载），此处 mock 掉以断言引导编排本身；
-// info 磁盘注册扩展的安装目录登记与 file 方案回落能力同源，一并打桩
+// info 磁盘注册扩展的安装目录登记与 file 方案回落能力同口径，一并打桩
 jest.mock('../extHostFileProvider', () => ({
 	registerExtFileProvider: () => undefined,
 	registerExtDiskFileProvider: () => undefined,

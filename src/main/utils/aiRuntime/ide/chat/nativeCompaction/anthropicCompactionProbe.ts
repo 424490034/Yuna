@@ -63,7 +63,7 @@ export function buildAnthropicMessagesUrl(baseUrl: string): string {
 /**
  * 构造探针请求
  *
- * 请求体与常规轮同源，仅额外带上压缩指令位，便于核对服务端是否识别。
+ * 请求体与常规轮同域，仅额外带上压缩指令位，便于核对服务端是否识别。
  */
 export function buildAnthropicCompactionProbeRequest(
   params: AnthropicCompactionProbeRequestParams,

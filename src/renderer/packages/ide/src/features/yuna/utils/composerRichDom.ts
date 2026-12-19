@@ -897,7 +897,7 @@ function createStaticTagElement(token: string, label: string): HTMLSpanElement {
 	return span;
 }
 
-/** 静态提及 token → 展示 label（粘贴还原用；与菜单定义同源） */
+/** 静态提及 token → 展示 label（粘贴还原用；与菜单定义同口径） */
 const STATIC_TAG_LABELS: Record<string, string> = Object.fromEntries(
 	Object.values(STATIC_MENTION_DEFS).map((item) => [item.token, item.label])
 );
