@@ -6,7 +6,8 @@
  */
 import {
   forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef,
-  type InputHTMLAttributes, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject,
+  type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactElement,
+  type ReactNode, type RefObject,
 } from 'react';
 import styled from 'styled-components';
 
@@ -266,6 +267,59 @@ export interface DshTagProps {
  */
 export const DshTag = ({ tone = 'outline', className, children }: DshTagProps): ReactElement => (
   <TagBadge className={className} data-tone={tone}>{children}</TagBadge>
+);
+
+/** 可点击胶囊筛选按钮（官方 Pill：active 表达选中态）。 */
+const PillButton = styled.button<{ $active: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 4px 11px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 999px;
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+
+  &:hover {
+    border-color: var(--void-accent);
+    color: var(--void-fg-1);
+  }
+
+  &:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--void-accent) 45%, transparent);
+    outline-offset: 1px;
+  }
+
+  &[data-active='true'] {
+    border-color: color-mix(in srgb, var(--void-accent) 55%, var(--void-border-soft));
+    background: color-mix(in srgb, var(--void-accent) 12%, var(--void-bg-1));
+    color: var(--void-accent);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`;
+
+/** 胶囊按钮 props（保留原生 button 属性与 data-chip 等透传）。 */
+export interface DshPillProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
+  /** 是否处于激活筛选态 */
+  active?: boolean;
+  /** 按钮内容 */
+  children?: ReactNode;
+}
+
+/** 渲染官方 Pill 筛选按钮。 */
+export const DshPill = ({ active = false, type, ...props }: DshPillProps): ReactElement => (
+  <PillButton {...props} type={type ?? 'button'} data-active={active ? 'true' : 'false'} $active={active} />
 );
 
 /** 状态点语义（官方 StateDotState 全集） */

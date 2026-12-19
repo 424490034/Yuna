@@ -914,6 +914,28 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     expect(out2).toEqual(['d']);
   });
 
+  it('llm/stream 的最内层 next() 同步返回 AsyncIterable（包装器契约定界）', async () => {
+    const facade = getDshAgentFacade('thread-ls-sync-next');
+    registerScoped(facade, 'llm/stream', (_payload, next) => {
+      const downstream = next() as unknown as AsyncIterable<string>;
+      expect(typeof downstream[Symbol.asyncIterator]).toBe('function');
+      return (async function* wrapped() {
+        for await (const chunk of downstream) yield `wrapped:${chunk}`;
+      })();
+    });
+    const wrapped = await wrapCordisLlmStream<string>({
+      threadId: 'thread-ls-sync-next',
+      signal: new AbortController().signal,
+      defaultStream: () =>
+        (async function* () {
+          yield 'a';
+        })(),
+    });
+    const out: string[] = [];
+    for await (const chunk of wrapped) out.push(chunk);
+    expect(out).toEqual(['wrapped:a']);
+  });
+
   it('门面 session 经官方 sessions 服务登记（enter 调用与幂等）', async () => {
     // info 官方 SessionStore 契约：enter 注册 WeakMap + store；flush 等经 liveEntryFor 查表
     const entered: unknown[] = [];

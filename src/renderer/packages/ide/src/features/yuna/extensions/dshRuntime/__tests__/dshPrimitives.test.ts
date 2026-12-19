@@ -22,7 +22,7 @@ import {
   type DshTerminalBlockLabels,
 } from '../dshPrimitivesDoc';
 import {
-  DshCheckbox, DshDetailDocument, DshInput, DshMenuItemButton, DshQuotePreview, DshSegmentedTabs, DshStateDot, DshTag,
+  DshCheckbox, DshDetailDocument, DshInput, DshMenuItemButton, DshPill, DshQuotePreview, DshSegmentedTabs, DshStateDot, DshTag,
   useDetailDocumentLabels, type DshDetailDocumentCopy, type DshDetailDocumentLabels,
   useDismissOnOutsidePointer, useModalLayer,
 } from '../dshPrimitivesExtra';
@@ -49,6 +49,7 @@ const primitives = dshPrimitivesModule as Record<string, unknown>;
 const REQUIRED_KEYS = [
   'Modal',
   'Button',
+  'Pill',
   'ImageLightbox',
   'Switch',
   'Toast',
@@ -95,7 +96,16 @@ describe('dshPrimitivesModule', () => {
     expect(String((primitives.IconQueueOutlineRegular as { displayName?: string }).displayName ?? '')).not.toContain('placeholder');
   });
 
-  it('官方消费的 17 个原语与既有 7 键全部真实实现（无占位、渲染非空）', () => {
+  it('Pill 暴露 active 状态并响应点击', () => {
+    const onPick = jest.fn();
+    const view = render(createElement(DshPill, { active: true, onClick: onPick }, '全部'));
+    const button = view.getByRole('button', { name: '全部' });
+    expect(button.getAttribute('data-active')).toBe('true');
+    fireEvent.click(button);
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
+  it('官方消费的原语与图标全部真实实现（无占位、渲染非空）', () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     for (const key of REQUIRED_KEYS) {
       const value = primitives[key];
