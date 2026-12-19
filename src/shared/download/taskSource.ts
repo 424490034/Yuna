@@ -9,6 +9,7 @@ export type DownloadTaskSourceId =
   | 'ide.local-model.tts'
   | 'ide.local-model.ffmpeg'
   | 'ide.local-model.runtime'
+  | 'ide.local-model.llm'
   | 'ide.gptsovits.engine'
   | 'ide.gptsovits.metadata'
   | 'ide.filee.cli'
@@ -24,6 +25,7 @@ export const DOWNLOAD_TASK_SOURCE_IDS: readonly DownloadTaskSourceId[] = [
   'ide.local-model.tts',
   'ide.local-model.ffmpeg',
   'ide.local-model.runtime',
+  'ide.local-model.llm',
   'ide.gptsovits.engine',
   'ide.gptsovits.metadata',
   'ide.filee.cli',
