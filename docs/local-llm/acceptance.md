@@ -67,13 +67,14 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 ## 4. 待执行项
 
-### 4.1 自动门禁（由 lead 在集成后串行执行）
+### 4.1 自动门禁（lead 已在集成后串行执行，结果见 §7）
 
-- [ ] `lint`：待执行。
-- [ ] `typecheck`：待执行。
-- [ ] 全量 `jest`：待执行。
-- [ ] `cargo test --workspace`（外部引擎仓库）：待执行。
-- [ ] `build` / 打包：待执行。
+- [x] `lint`（本次变更文件范围）：通过。
+- [x] `typecheck`：通过。
+- [x] `jest`（本次变更文件 + 相关既有回归套件）：通过。
+- [x] `cargo test --workspace`（外部引擎仓库）：通过。
+- [x] `build`：通过。
+- [ ] `package` 正式打包与安装包内容检查：待执行（本轮的 `build` 不是安装包）。
 
 ### 4.2 真实 llama.cpp / GGUF / GPU 实机（明确未做）
 
@@ -140,3 +141,25 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 脚本冒烟使用的系统临时目录已删除；开发私钥仅位于 `D:\code\me\local-llm-dev-keys\dev-signing-key.pem`，不在仓库内。
 - 本轮未启动调试实例、未启动真实引擎、未创建后台常驻进程。
 - 本轮未修改 `docs/superpowers/**`、`openspec/**`、`.pulse.yaml`、lock 文件与 `src/shared/localLlm/**`。
+
+## 7. 集成门禁结果（2026-12-19，lead）
+
+执行位置：集成 worktree `D:\code\me\yuan-platform\.worktree\local-llm-integration`，分支 `feat/local-llm-integration`（含 W0–W8 全部提交与类型修复提交）。
+
+以下门禁按 lint → typecheck → jest → cargo test → build 顺序**串行**执行：
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| lint | `pnpm exec eslint <本次变更的 100 个 ts/tsx/js 文件> --no-cache` | exit 0（0 error）。全仓 `pnpm run lint` 另有 6 个既有 error，全部位于本次未修改的文件（`gifExport.test.ts`、`SettingsAgentItemDrawer.tsx`、`pasteArtifact.test.ts`、macOS 壁纸组件 2 个文件），按“只检查修改到的文件”口径不纳入本次修改。 |
+| typecheck | `node scripts/typecheck-split.mjs --serial`（main + renderer 两个编译单元） | exit 0 |
+| jest（变更文件） | `pnpm exec jest <28 个变更测试文件> --runInBand` | 28 suites / 309 tests 全通过 |
+| jest（相关既有回归） | `pnpm exec jest <gateway proxyStream、localGateway 全部、providerIdentityGatewayCore、codeCli、codeCliAcp、lazyGroups、shared/download 等 18 个套件> --runInBand` | 18 suites / 239 tests 全通过 |
+| cargo test | `cargo test --workspace --offline`（引擎仓库 `D:\code\me\local-llm-engine`，main 分支 `cbc0bd6`） | 99 passed / 0 failed（core 62+5+17、server 8+1+6） |
+| build | `pnpm run build` | exit 0（主进程、preload、renderer 构建成功） |
+| 规则检查 | `pnpm run rules:check` | exit 0 |
+
+说明：
+
+- 全仓 jest 未在本次门禁中执行，按仓库“只检查修改到的文件”口径执行变更文件与相关回归套件；以上 jest 数字均为实际执行结果。
+- `package` 正式安装包构建尚未执行；打包产物检查（不含引擎/运行时/模型、打包态公钥路径）仍为待执行项。
+- 真实 llama.cpp / GGUF / NVIDIA CUDA 实机、真实调试实例的 UI 交互与明暗主题验收仍未执行，见 §4.2–§4.4。
