@@ -23938,6 +23938,8 @@ export async function runIdeChatTurn(
       turn: cordisTurnNumber,
       step,
     });
+    // info 插件事件：步骤收口关闭助手流尝试（未提交会话日志时按官方 abandoned 语义放弃）
+    emitCordisAssistantStream({ threadId, kind: 'end' });
   };
   /** 结束本轮会话事件（未开始轮次时幂等跳过） */
   const finishCordisTurn = (reason: { kind: string } & Record<string, unknown>): void => {
@@ -27505,8 +27507,14 @@ export async function runIdeChatTurn(
             });
             feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
-            // info 插件事件：助手流文本增量（end 帧另有语义，不是回合终点）
-            emitCordisAssistantStream({ threadId, kind: 'text-delta', text: ttsrText.text });
+            // info 插件事件：助手流文本增量（官方密集帧，端帧由步骤收口派发）
+            emitCordisAssistantStream({
+              threadId,
+              kind: 'text-delta',
+              text: ttsrText.text,
+              turn: cordisTurnNumber,
+              step: stepIndex,
+            });
             // info 增量节流写检查点（1s 一次），kill 后可恢复已产出文本
             flushTurnCheckpoint();
           }

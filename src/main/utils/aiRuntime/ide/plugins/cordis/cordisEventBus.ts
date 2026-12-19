@@ -14,6 +14,10 @@
 import { aiLogger } from '../../../../logger';
 import { getRootCtx } from './cordisRuntime';
 import {
+  CordisAssistantStreamFrames,
+  type CordisAssistantStreamOutcome,
+} from './cordisAssistantStreamFrames';
+import {
   appendDshSessionLogEvent,
   configureDshSessionEventBroadcaster,
   getDshAgentEventCarrier,
@@ -468,6 +472,10 @@ export function emitCordisAgentLifecycle(
 ): void {
   const eventName =
     phase === 'created' ? 'agent/created' : phase === 'disposed' ? 'agent/disposed' : 'agent/status';
+  // info 会话销毁同步清理助手流帧状态，后续同 id 重建按新生命周期重置 revision
+  if (phase === 'disposed') {
+    assistantStreamFrames.dispose(payload.agentId);
+  }
   // info 根级无监听但 agent 作用域有监听时仍需派发（scoped 监听器独立可达）
   if (!shouldEmitCordisEvent(eventName) && !hasAgentScopedListeners(eventName)) {
     return;
@@ -681,30 +689,52 @@ export function emitCordisAgentError(params: {
 /** 助手流帧类型（只投影文本增量与非文本标记） */
 export type CordisAssistantStreamKind = 'text-delta' | 'end';
 
+/** 助手流密集帧状态机（按线程维护 revision/attemptId/index） */
+const assistantStreamFrames = new CordisAssistantStreamFrames();
+
 /**
  * 派发助手流帧事件
  *
- * 说明：DSH 语义中 `end` 帧不是回合终点，插件仅用于观测增量。
+ * 官方契约：载荷为 `{ agent, frame }` 密集帧（start/chunk/end），
+ * end 帧不是回合终点；调用方需在步骤收口/异常路径派发 end 帧闭合尝试。
  *
- * @param params 线程 id、帧类型与文本
+ * @param params 线程 id、帧类型、文本与生命周期元数据
  */
 export function emitCordisAssistantStream(params: {
   threadId: string;
   kind: CordisAssistantStreamKind;
   text?: string;
+  cwd?: string;
+  /** 当前轮次号（start 帧携带，缺省 0） */
+  turn?: number;
+  /** 当前步号（start 帧携带，缺省 0） */
+  step?: number;
+  /** 文本块索引（chunk 帧携带，缺省 0） */
+  blockIndex?: number;
+  /** 结束结果（end 帧携带，缺省 abandoned） */
+  outcome?: CordisAssistantStreamOutcome;
 }): void {
   if (!shouldEmitCordisEvent('agent/assistant-stream') && !hasAgentScopedListeners('agent/assistant-stream')) {
     return;
   }
-  emitCordisEvent('agent/assistant-stream', {
-    // info 官方 fused(payload) 向所有 agent/* 载荷注入 agent：scoped 监听器按此过滤
-    agent: getDshAgentFacade(params.threadId, null),
-    agentId: params.threadId,
-    kind: params.kind,
-    ...(params.text !== undefined ? { text: params.text } : {}),
-    // info end 帧显式标注非回合终点（与 DSH 语义一致）
-    ...(params.kind === 'end' ? { turnEnding: false } : {}),
-  });
+  const frames =
+    params.kind === 'end'
+      ? assistantStreamFrames.endAttempt(params.threadId, params.outcome ?? { kind: 'abandoned' })
+      : assistantStreamFrames.pushTextDelta({
+          threadId: params.threadId,
+          text: params.text ?? '',
+          turn: params.turn ?? 0,
+          step: params.step ?? 0,
+          ...(params.blockIndex !== undefined ? { blockIndex: params.blockIndex } : {}),
+        });
+  if (frames.length === 0) {
+    return;
+  }
+  // info 官方 fused 语义：每个帧载荷注入同一代理门面，scoped 监听器与根监听器一致可达
+  const agent = getDshAgentFacade(params.threadId, params.cwd ?? null);
+  for (const frame of frames) {
+    emitCordisEvent('agent/assistant-stream', { agent, frame });
+  }
 }
 
 /**

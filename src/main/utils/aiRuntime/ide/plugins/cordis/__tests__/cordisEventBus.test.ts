@@ -909,3 +909,80 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
     mockCtx = undefined;
   });
 });
+
+describe('cordisEventBus（agent/assistant-stream 密集帧契约）', () => {
+  beforeEach(() => {
+    resetDshAgentFacades();
+  });
+
+  afterEach(() => {
+    mockCtx = undefined;
+    resetDshAgentFacades();
+  });
+
+  it('载荷为官方 { agent, frame }，start/chunk/end 修订号连续且 end 清除活跃尝试', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { ctx } = makeCtx({
+      'agent/assistant-stream': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    emitCordisAssistantStream({ threadId: 'thread-stream-frames', kind: 'text-delta', text: '你', turn: 3, step: 2 });
+    emitCordisAssistantStream({ threadId: 'thread-stream-frames', kind: 'text-delta', text: '好', turn: 3, step: 2 });
+    emitCordisAssistantStream({ threadId: 'thread-stream-frames', kind: 'end' });
+
+    expect(seen).toHaveLength(4);
+    for (const payload of seen) {
+      // info 官方载荷只带 agent 与 frame，不再携带旧版扁平 kind/text
+      expect(Object.keys(payload).sort()).toEqual(['agent', 'frame']);
+      expect(payload.agent).toBe(getDshAgentFacade('thread-stream-frames'));
+    }
+    const frames = seen.map((payload) => payload.frame as Record<string, unknown>);
+    expect(frames.map((frame) => frame.type)).toEqual(['start', 'chunk', 'chunk', 'end']);
+    expect(frames.map((frame) => frame.revision)).toEqual([1, 2, 3, 4]);
+    expect(frames[0]).toMatchObject({ attemptId: 'thread-stream-frames:1', turn: 3, step: 2 });
+    expect(frames[1]).toMatchObject({
+      attemptId: 'thread-stream-frames:1',
+      index: 0,
+      chunk: { type: 'text-delta', index: 0, text: '你' },
+    });
+    expect(frames[2]).toMatchObject({
+      attemptId: 'thread-stream-frames:1',
+      index: 1,
+      chunk: { type: 'text-delta', index: 0, text: '好' },
+    });
+    expect(frames[3]).toMatchObject({
+      attemptId: 'thread-stream-frames:1',
+      index: 2,
+      outcome: { kind: 'abandoned' },
+    });
+    // info 重复 end 无活跃尝试时不再派发
+    emitCordisAssistantStream({ threadId: 'thread-stream-frames', kind: 'end' });
+    expect(seen).toHaveLength(4);
+  });
+
+  it('会话销毁清理帧状态，重建后修订号从 1 重新开始', () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { ctx } = makeCtx({
+      'agent/assistant-stream': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+        },
+      ],
+    });
+    mockCtx = ctx;
+
+    emitCordisAssistantStream({ threadId: 'thread-stream-reset', kind: 'text-delta', text: 'a', turn: 1, step: 1 });
+    emitCordisAgentLifecycle('disposed', { agentId: 'thread-stream-reset' });
+    emitCordisAssistantStream({ threadId: 'thread-stream-reset', kind: 'text-delta', text: 'b', turn: 2, step: 1 });
+
+    const frames = seen.map((payload) => payload.frame as Record<string, unknown>);
+    expect(frames.map((frame) => frame.type)).toEqual(['start', 'chunk', 'start', 'chunk']);
+    expect(frames.map((frame) => frame.revision)).toEqual([1, 2, 1, 2]);
+    expect(frames[2].attemptId).toBe('thread-stream-reset:1');
+  });
+});
