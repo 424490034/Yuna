@@ -88,7 +88,13 @@ export function createLocalLlmHandlers(
     async snapshot(context) {
       // 快照读取不依赖请求体
       void context;
-      return requireService(getService).getSnapshot();
+      const service = requireService(getService);
+      // 未就绪时没有可刷新的引擎状态，直接返回快照
+      if (service.getSnapshot().managerState !== 'ready') {
+        return service.getSnapshot();
+      }
+      const result = await service.refreshInstances();
+      return result.snapshot;
     },
     async selectModule(context) {
       const service = requireService(getService);
