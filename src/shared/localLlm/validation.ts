@@ -49,7 +49,7 @@ import {
   type LocalLlmChatResponseMessage,
   type LocalLlmChatStreamOptions,
   type LocalLlmChatToolChoice,
-  type LocalLlmChatToolDefinition,
+  type LocalLlmToolDefinition,
   type LocalLlmChatChunkChoice,
   type LocalLlmDataLayout,
   type LocalLlmDiagnosticDetail,
@@ -509,7 +509,7 @@ const localLlmToolCallSchema: z.ZodType<LocalLlmToolCall> = z
   .loose();
 
 // 请求工具定义中的函数校验 Schema，允许透传扩展字段
-const localLlmToolDefinitionFunctionSchema: z.ZodType<LocalLlmChatToolDefinition['function']> = z
+const localLlmToolDefinitionFunctionSchema: z.ZodType<LocalLlmToolDefinition['function']> = z
   .object({
     name: z.string().min(1),
     description: z.string().optional(),
@@ -518,7 +518,7 @@ const localLlmToolDefinitionFunctionSchema: z.ZodType<LocalLlmChatToolDefinition
   .loose();
 
 // 请求工具定义校验 Schema，允许透传扩展字段
-const localLlmToolDefinitionSchema: z.ZodType<LocalLlmChatToolDefinition> = z
+const localLlmToolDefinitionSchema: z.ZodType<LocalLlmToolDefinition> = z
   .object({
     type: z.literal('function'),
     function: localLlmToolDefinitionFunctionSchema,
@@ -835,58 +835,10 @@ const localLlmV1BundleSchema = z
   })
   .strict();
 
-// 生成 JSON Schema 时使用的命名 Schema 注册表
-const localLlmSchemaRegistry = z.registry<{ id: string }>();
-
-// 待注册的命名 Schema 清单，与根 Schema 引用的定义一一对应
-const localLlmRegisteredSchemas: z.ZodType[] = [
-  localLlmModuleManifestSchema,
-  localLlmManifestSignatureSchema,
-  localLlmDiagnosticDetailSchema,
-  localLlmFaultCodeSchema,
-  localLlmFaultSchema,
-  localLlmErrorEnvelopeSchema,
-  localLlmHandshakeSchema,
-  localLlmManagerStateSchema,
-  localLlmInstanceStateSchema,
-  localLlmHealthResponseSchema,
-  localLlmHealthResultSchema,
-  localLlmCapabilitiesResponseSchema,
-  localLlmCapabilitiesResultSchema,
-  localLlmModelRecordSchema,
-  localLlmModelsResponseSchema,
-  localLlmModelsResultSchema,
-  localLlmScanRequestSchema,
-  localLlmScanResultSchema,
-  localLlmLoadPresetSchema,
-  localLlmLoadRequestSchema,
-  localLlmInstanceInfoSchema,
-  localLlmLoadResponseSchema,
-  localLlmLoadResultSchema,
-  localLlmUnloadRequestSchema,
-  localLlmUnloadResponseSchema,
-  localLlmUnloadResultSchema,
-  localLlmInstancesResponseSchema,
-  localLlmInstancesResultSchema,
-  localLlmChatRequestSchema,
-  localLlmChatCompletionSchema,
-  localLlmChatCompletionResultSchema,
-  localLlmChatCompletionChunkSchema,
-  localLlmModelSummarySchema,
-  localLlmInstanceSnapshotSchema,
-  localLlmSnapshotSchema,
-];
-
-// 注册全部命名 Schema，保证 $defs 名称稳定
-for (const schema of localLlmRegisteredSchemas) {
-  localLlmSchemaRegistry.add(schema);
-}
-
-// 生成与 local-llm-v1.schema.json 完全等价的 JSON Schema 对象
+// 生成与 local-llm-v1.schema.json 完全等价的 JSON Schema 对象；命名定义来自各 Schema 的 meta.id
 export function buildLocalLlmV1JsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(localLlmV1BundleSchema, {
     target: 'draft-2020-12',
-    registry: localLlmSchemaRegistry,
   }) as unknown as Record<string, unknown>;
 }
 
