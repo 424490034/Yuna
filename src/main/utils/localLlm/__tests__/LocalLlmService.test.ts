@@ -69,6 +69,22 @@ function createResolvedModule(moduleId: string): ResolvedLocalLlmModule {
 interface SupervisorFake extends LocalLlmServiceSupervisor {
   // 对外发布快照
   publish(snapshot: LocalLlmSnapshot): void;
+  // 加载实例的 mock
+  loadInstance: jest.Mock;
+  // 刷新实例的 mock
+  refreshInstances: jest.Mock;
+  // 扫描模型的 mock
+  scanModels: jest.Mock;
+  // 卸载实例的 mock
+  unloadInstance: jest.Mock;
+  // 首次启动的 mock
+  start: jest.Mock;
+  // 切换模块的 mock
+  switchModule: jest.Mock;
+  // 重置监督器的 mock
+  reset: jest.Mock;
+  // 停止监督器的 mock
+  stop: jest.Mock;
 }
 
 // 创建监督器替身
@@ -107,7 +123,7 @@ function createSupervisorFake(): SupervisorFake {
 // 测试夹具集合
 function createHarness(options: {
   activeModule?: ResolvedLocalLlmModule | null;
-  resolveResult?: (selection: unknown) => LocalLlmResult<ResolvedLocalLlmModule>;
+  resolveResult?: (selection: unknown) => Promise<LocalLlmResult<ResolvedLocalLlmModule>>;
   saveResult?: LocalLlmResult<null>;
   startFault?: LocalLlmFault | null;
 } = {}) {
@@ -263,13 +279,13 @@ describe('LocalLlmService', () => {
   it('订阅快照去重广播，并在窗口销毁或释放时清理', async () => {
     const harness = createHarness();
     // 销毁回调捕获
-    let onDestroyed: (() => void) | null = null;
+    const destroyedListeners: Array<() => void> = [];
     const target: LocalLlmSubscriberTarget = {
       id: 7,
       send: jest.fn(),
       isDestroyed: () => false,
       once: (_event, listener) => {
-        onDestroyed = listener;
+        destroyedListeners.push(listener);
         return undefined;
       },
     };
@@ -284,7 +300,7 @@ describe('LocalLlmService', () => {
       snapshot,
     );
     // 触发窗口销毁自动退订
-    onDestroyed?.();
+    destroyedListeners.forEach((listener) => listener());
     expect(harness.service.getSubscriberCount()).toBe(0);
     harness.supervisor.publish(createSnapshot(3));
     expect(target.send).toHaveBeenCalledTimes(1);

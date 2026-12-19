@@ -418,8 +418,7 @@ export class LocalLlmProviderAdapter {
               item.modelId === modelId &&
               (READY_INSTANCE_STATES.has(item.state) ||
                 item.state === 'queued' ||
-                item.state === 'loading' ||
-                item.state === 'warming_up'),
+                item.state === 'loading'),
           );
           if (!loading) {
             cancel(new LocalLlmProviderError(result.fault));

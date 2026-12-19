@@ -11,6 +11,7 @@ import {
 } from '../../../../../../shared/localLlm/contracts';
 import { NodeIPCServerUrl } from '../../../consts/router';
 import type { LocalLlmService } from '../../../../localLlm/LocalLlmService';
+import type { LocalLlmSupervisorOperationResult } from '../../../../localLlm/LocalLlmSupervisor';
 import { createLocalLlmHandlers } from '../handlers';
 
 // 构造最小快照
@@ -34,7 +35,9 @@ function createSnapshot(revision = 1): LocalLlmSnapshot {
 // 创建服务替身与处理器
 function createHarness() {
   const snapshot = createSnapshot(2);
-  const ok = jest.fn(async () => ({ snapshot, fault: null }));
+  const ok = jest.fn(
+    async (): Promise<LocalLlmSupervisorOperationResult> => ({ snapshot, fault: null }),
+  );
   const service = {
     getSnapshot: jest.fn(() => snapshot),
     selectModule: ok,
