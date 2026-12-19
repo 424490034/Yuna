@@ -25,6 +25,8 @@ export interface IdeChatQueueItem {
 	knowledgeBaseIds?: number[];
 	/** 本轮选中的知识库文档项 id（随轮透传主进程注入） */
 	knowledgeItemIds?: string[];
+	/** DSH 提交关联标识；只用于回执对账。 */
+	dshRequestId?: string;
 }
 
 /** queue:enqueue 载荷（渲染层 → 主进程） */
@@ -45,6 +47,8 @@ export type IdeChatQueueEnqueuePayload = {
 	knowledgeBaseIds?: number[];
 	/** 本轮选中的知识库文档项 id（随轮透传主进程注入） */
 	knowledgeItemIds?: string[];
+	/** DSH 提交关联标识；只用于排队与持久消息回执对账。 */
+	dshRequestId?: string;
 };
 
 /** queue:reorder 载荷：按 orderedIds 重排同集合条目 */

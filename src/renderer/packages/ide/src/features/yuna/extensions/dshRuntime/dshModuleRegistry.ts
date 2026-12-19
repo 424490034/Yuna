@@ -21,6 +21,7 @@ import * as zodModule from 'zod';
 
 import { dshPrimitivesModule } from './dshPrimitives';
 import * as dshClientStoreModule from './dshClientStoreBridge';
+import { dshGatewayClientModule } from './dshGatewayClient';
 
 /** cordis 共享符号键（与官方 Context/Service 静态键一一对应） */
 type CordisSymbolKey =
@@ -155,6 +156,8 @@ interface DshModuleLoadSpec {
     /** 样式表（路径 → text() 延迟产出；官方 ClientModuleMeta.stylesheets 形态） */
     stylesheets?: Record<string, { text: (context: { asset: (reference: string) => string }) => string }>;
   };
+  /** 官方 provides：条目注册同时向模块表提供额外模块 id（仅立即阶段条目的入口注册可用） */
+  provides?: Record<string, (require: (moduleId: string) => unknown) => unknown>;
 }
 
 /** CLIENT_CHUNK_FILE：包内 chunk 文件名正则 */
@@ -227,6 +230,9 @@ interface PendingFactoryEntry {
 
 /** 待求值的模块图（注册键 → 条目，注册顺序保持） */
 const pendingFactories = new Map<string, PendingFactoryEntry>();
+
+/** 由条目注册提供的模块（provided id → 提供方条目；官方 provided 表同构，按需求值） */
+const providedFactories = new Map<string, PendingFactoryEntry>();
 
 /** 已求值模块的延迟元数据（注册键 → meta 工厂；样式收集面） */
 const moduleMetaFactories = new Map<string, NonNullable<DshModuleLoadSpec['meta']>>();
@@ -352,6 +358,8 @@ const sharedModules: Record<string, unknown> = {
   //      `<runtime>/client` 子路径消费 createSnapshotStore 等引擎面（实机 dsh-at-file
   //      激活实证；空占位会让 import_client.createSnapshotStore 抛 not a function）
   '@deepseek-ai/dsh-client-runtime': dshClientStoreModule,
+  // info 官方 gateway 客户端流协议面（RemoteSnapshotStream / RemoteStreamCarrierError 等）
+  '@deepseek-ai/dsh-api-gateway': dshGatewayClientModule,
   // info 以下模块在当前版本 dsh bundle 中声明但零消费，占位防宿主校验报错
   '@deepseek-ai/dsh-client-ui-settings': {},
   '@deepseek-ai/dsh-client-ui-slots': {},
@@ -387,6 +395,11 @@ const dshRequire = (moduleId: string): unknown => {
   const pending = pendingFactories.get(moduleId);
   if (pending) {
     evaluateModule(moduleId, pending);
+    return dshModules.get(moduleId);
+  }
+  const provided = providedFactories.get(moduleId);
+  if (provided) {
+    evaluateModule(moduleId, provided);
     return dshModules.get(moduleId);
   }
   throw new Error(`dsh-module-not-found: ${moduleId}`);
@@ -580,10 +593,42 @@ export function installDshModuleLoader(): void {
         if (Array.isArray(spec.deps)) {
           chunkFilesOf(spec.deps.map(String), chunkIdOf(id, spec.chunk));
         }
+        if (spec.provides !== undefined) {
+          throw new Error(`client-modules: chunk "${spec.chunk}" of "${id}" cannot provide module ids`);
+        }
         const chunkKey = chunkIdOf(id, spec.chunk);
         pendingFactories.set(chunkKey, { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
         moduleOwnerById.set(chunkKey, id);
       } else {
+        if (spec.provides !== undefined) {
+          if (typeof spec.provides !== 'object' || spec.provides === null) {
+            throw new Error(`client-modules: provides of "${id}" must be an object`);
+          }
+          for (const [providedId, factory] of Object.entries(spec.provides)) {
+            if (typeof providedId !== 'string' || !providedId.trim()) {
+              throw new Error(`client-modules: "${id}" cannot provide an empty module id`);
+            }
+            if (typeof factory !== 'function') {
+              throw new Error(`client-modules: "${id}" cannot provide "${providedId}": the factory must be a function`);
+            }
+            if (providedFactories.has(providedId)) {
+              throw new Error(
+                `client-modules: "${id}" cannot provide "${providedId}": "${providedFactories.get(providedId)?.ownerId}" already provides it`,
+              );
+            }
+            if (
+              Object.prototype.hasOwnProperty.call(sharedModules, providedId)
+              || pendingFactories.has(providedId)
+              || dshModules.has(providedId)
+            ) {
+              throw new Error(
+                `client-modules: "${id}" cannot provide "${providedId}": that id already names a registered module or a host module`,
+              );
+            }
+            providedFactories.set(providedId, { factory, ownerId: id });
+            moduleOwnerById.set(providedId, id);
+          }
+        }
         pendingFactories.set(id, { factory: spec.factory, ownerId: id, ...(meta ? { meta } : {}) });
         moduleOwnerById.set(id, id);
       }
@@ -675,6 +720,9 @@ export function evictDshModulesByOwners(owners: string | readonly string[]): num
     if (pendingFactories.delete(id)) {
       changed = true;
     }
+    if (providedFactories.delete(id)) {
+      changed = true;
+    }
     moduleMetaFactories.delete(id);
     moduleOwnerById.delete(id);
   }
@@ -706,8 +754,11 @@ export function evictDshModulesByOwners(owners: string | readonly string[]): num
  */
 export function evaluateDshModuleGraph(): Array<{ id: string; reason: string }> {
   const failures: Array<{ id: string; reason: string }> = [];
+  /** 本次实际求值的模块数（无变化时不广播图变更，避免订阅方反复触发求值循环）。 */
+  let evaluated = 0;
   for (const [id, entry] of [...pendingFactories.entries()]) {
     pendingFactories.delete(id);
+    evaluated += 1;
     try {
       evaluateModule(id, entry);
     } catch (error) {
@@ -715,7 +766,7 @@ export function evaluateDshModuleGraph(): Array<{ id: string; reason: string }> 
       failures.push({ id, reason: error instanceof Error ? error.message : String(error) });
     }
   }
-  notifyGraphChanged();
+  if (evaluated > 0) notifyGraphChanged();
   return failures;
 }
 
@@ -751,6 +802,7 @@ export function listPendingDshModuleIds(): string[] {
 export function resetDshModulesForTest(): void {
   dshModules.clear();
   pendingFactories.clear();
+  providedFactories.clear();
   moduleMetaFactories.clear();
   moduleOwnerById.clear();
   ownerMetaByKey.clear();

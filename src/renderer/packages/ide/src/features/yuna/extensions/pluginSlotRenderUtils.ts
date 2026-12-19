@@ -8,7 +8,11 @@
  */
 import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
-import { pluginSlotRegistry, type PluginSlotContext } from './pluginSlotsCore';
+import {
+	isRenderablePluginSlotRegistration,
+	pluginSlotRegistry,
+	type PluginSlotContext,
+} from './pluginSlotsCore';
 
 export type { PluginSlotContext };
 
@@ -57,7 +61,7 @@ export function usePluginModelLabelRenderers(): Map<
 		void version;
 		const map = new Map<string, (context: PluginSlotContext) => unknown>();
 		for (const entry of pluginSlotRegistry.list('chat.model.option.label')) {
-			if (typeof entry.renderer === 'function' && !map.has(entry.pluginId)) {
+			if (isRenderablePluginSlotRegistration(entry) && !map.has(entry.pluginId)) {
 				map.set(entry.pluginId, entry.renderer);
 			}
 		}

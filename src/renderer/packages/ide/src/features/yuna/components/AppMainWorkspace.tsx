@@ -60,6 +60,17 @@ import { readStartupWindowPreference } from '../utils/preferencesSettings';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
 import { usePluginSlotRegistrations } from '../extensions/usePluginSlotRegistrations';
+import { createDshIdeSessionCatalog } from '../extensions/dshRuntime/sessions/dshSessionCatalog';
+import { dshRetainedSessionService } from '../extensions/dshRuntime/sessions/dshRetainedSessionService';
+import { dshSessionStatusService } from '../extensions/dshRuntime/dshSessionStatusService';
+import { syncIdePendingInteractions } from '../extensions/dshRuntime/dshUiSessionPendingService';
+import { DshIdeSessionDriver } from '../extensions/dshRuntime/sessions/dshIdeSessionDriver';
+import { getDshWorkspacesHostService } from '../extensions/dshRuntime/dshWorkspaceHostAdapter';
+import {
+  publishDshWorkspaceNavigationSnapshot,
+  registerDshWorkspaceNavigationHost,
+} from '../extensions/dshRuntime/dshWorkspaceNavigationBridge';
+import { getDshSidebarRightService } from '../extensions/dshRuntime/dshSidebarRightService';
 import {
   isLocalStoreHydrated,
   readLocal,
@@ -323,7 +334,8 @@ import { useEditorDragOutWindow } from '../hooks/useEditorDragOutWindow';
 import { AuxBarHost } from './auxbar/AuxBarHost';
 import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
 import { useWorkspaceManager, WORKSPACE_BINDING_BLOCKED_EVENT, type WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
-import { useThreads } from '../hooks/useThreads';
+import { isKnownBlankThread, useThreads } from '../hooks/useThreads';
+import { useDshSettingsOnboarding } from '../extensions/dshRuntime/useDshSettingsOnboarding';
 import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 // info 侧边对话组合容器与命令式句柄（agent 三栏 / editor 覆盖层共用）
 import {
@@ -505,6 +517,8 @@ function isEditableDomTarget(target: EventTarget | null): boolean {
 
 /** 发送消息附加选项 */
 type OnSendOptions = {
+  /** 指定本次发送使用的已模型化片段；未传时读取当前 Composer 草稿。 */
+  segmentsOverride?: ComposerSegment[];
   threadId?: string;
   modeOverride?: ComposerMode;
   modelIdOverride?: string;
@@ -945,7 +959,59 @@ function AppMainWorkspaceInner() {
     restoreThreadStateForWorkspace,
     getCachedThreadsForWorkspace,
     resetThreadState,
+    threadDirectoryPhase,
+    messageLoadState,
   } = useThreads(shell);
+
+  /** IDE 原生线程目录与 DSH sessions 的公开目录保持同源。 */
+  useEffect(() => {
+    const cwdByThreadId = new Map<string, string>();
+    const catalogThreads = [...threads];
+    const seenThreadIds = new Set(catalogThreads.map((thread) => thread.id));
+    const actualPathByKey = new Map<string, string>();
+    for (const candidate of [workspace, ...homeRecents, ...folderRecents, ...Object.keys(workspaceAliases)]) {
+      if (candidate?.trim()) actualPathByKey.set(normWorkspaceRootKey(candidate), candidate);
+    }
+    for (const [workspaceKey, rows] of Object.entries(sidebarThreadsByPathKey)) {
+      const workspacePath = actualPathByKey.get(normWorkspaceRootKey(workspaceKey)) ?? workspaceKey;
+      for (const row of rows) {
+        cwdByThreadId.set(row.id, workspacePath);
+        if (!seenThreadIds.has(row.id)) {
+          seenThreadIds.add(row.id);
+          catalogThreads.push(row);
+        }
+      }
+    }
+    if (shell) {
+      for (const thread of catalogThreads) {
+        const driver = dshRetainedSessionService.getDriverSlot(
+          thread.id,
+          () => new DshIdeSessionDriver(thread.id, shell),
+        );
+        if (driver instanceof DshIdeSessionDriver) {
+          driver.update({
+            sessionId: thread.id,
+            thread,
+            messages: messagesThreadId === thread.id ? messages : undefined,
+          });
+        }
+      }
+    }
+    dshRetainedSessionService.syncCatalog(
+      createDshIdeSessionCatalog(catalogThreads, currentId ?? undefined, workspace ?? undefined, cwdByThreadId),
+    );
+  }, [
+    shell,
+    threads,
+    currentId,
+    messages,
+    messagesThreadId,
+    workspace,
+    sidebarThreadsByPathKey,
+    homeRecents,
+    folderRecents,
+    workspaceAliases,
+  ]);
 
   /** onSelectThread 内读取最新值：工作区打开路径已 loadMessages 后避免同线程重复 IPC */
   const messagesThreadIdRef = useRef(messagesThreadId);
@@ -1093,6 +1159,11 @@ function AppMainWorkspaceInner() {
       shellApi.setUnreadBadgeCount?.(count) ??
       shellApi.invoke('app:setUnreadBadgeCount', count)
     ).catch(() => {});
+  }, [unreadAgentThreadIds]);
+
+  /** 未读线程集合同步到 DSH sessionStatus（插件经 useSessionStatus 读取 completionUnread） */
+  useEffect(() => {
+    dshSessionStatusService.syncIdeUnread(unreadAgentThreadIds);
   }, [unreadAgentThreadIds]);
 
   // 开发环境：记录阻塞主线程 ≥50ms 的任务（与窗口拖动卡顿强相关）
@@ -1294,6 +1365,16 @@ function AppMainWorkspaceInner() {
   /** 每线程待用户输入请求（agent:userInputRequest 驱动） */
   const [rootUserInputRequestsByThread, setRootUserInputRequestsByThread] =
     useState<Record<string, AgentUserInputRequest>>({});
+  /** 挂起用户输入请求同步到 DSH uiSession.pendingInteractions（插件经 sessionStatus.pendingInteraction 读取） */
+  useEffect(() => {
+    syncIdePendingInteractions(
+      Object.entries(rootUserInputRequestsByThread).map(([threadId, request]) => ({
+        key: request.requestId || `ide-question-${threadId}`,
+        kind: 'question',
+        sessionId: threadId,
+      })),
+    );
+  }, [rootUserInputRequestsByThread]);
   /** 向导待确认状态 */
   const { wizardPending, setWizardPending } = useWizardPending();
   /** 右侧栏展开状态 */
@@ -2265,6 +2346,11 @@ function AppMainWorkspaceInner() {
   });
   /** 左侧栏展开状态 */
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
+  useEffect(() => {
+    const toggle = (): void => setLeftSidebarOpen((value) => !value);
+    window.addEventListener('yuna:dsh-layout-toggle-sidebar', toggle);
+    return () => window.removeEventListener('yuna:dsh-layout-toggle-sidebar', toggle);
+  }, []);
   /** 新建线程回调 ref（供托盘命令等旁路触发） */
   const onNewThreadRef = useRef<() => Promise<void>>(async () => {});
   const composerRichHeroRef = useRef<HTMLDivElement>(null);
@@ -4542,6 +4628,157 @@ function AppMainWorkspaceInner() {
     onNewThreadRef,
   });
 
+  /** 为 DSH uiWorkspace 提供稳定的 IDE 导航入口。 */
+  useEffect(() => registerDshWorkspaceNavigationHost({
+    openSession: async (sessionId, workspacePath) => {
+      await onSelectThread(sessionId, workspacePath);
+    },
+    openWorkspace: async (path) => openWorkspaceByPath(path),
+    createSession: async (workspacePath) => {
+      if (!shell) {
+        throw new Error('IDE shell is unavailable');
+      }
+      if (
+        workspacePath &&
+        (!workspace || normWorkspaceRootKey(workspacePath) !== normWorkspaceRootKey(workspace))
+      ) {
+        const opened = await openWorkspaceByPath(workspacePath);
+        if (!opened) {
+          throw new Error(`IDE could not open workspace: ${workspacePath}`);
+        }
+      }
+      const created = (await shell.invoke('threads:create')) as { id?: string };
+      if (!created?.id) {
+        throw new Error('IDE did not return a created session id');
+      }
+      await refreshThreads();
+      await onSelectThread(created.id, workspacePath);
+      return created.id;
+    },
+    clearSession: (sessionId) => {
+      if (currentId === sessionId || currentId === null) {
+        setCurrentId(null);
+        setMessages([]);
+        setMessagesThreadId(null);
+      }
+    },
+  }), [
+    shell,
+    workspace,
+    currentId,
+    openWorkspaceByPath,
+    onSelectThread,
+    refreshThreads,
+    setCurrentId,
+    setMessages,
+    setMessagesThreadId,
+  ]);
+
+  /** 官方 sessions create/refresh/fork 使用 IDE 现有线程持久化与 JSONL fork。 */
+  useEffect(() => dshRetainedSessionService.registerLifecycleHost({
+    refresh: async () => {
+      await Promise.all([refreshThreads(), refreshAgentSidebarThreads(agentSidebarThreadFetchPaths)]);
+    },
+    create: async (input) => {
+      if (!shell) {
+        throw new Error('IDE shell is unavailable');
+      }
+      const workspaces = getDshWorkspacesHostService().list.getSnapshot();
+      const workspacePath = input.workspaceId
+        ? workspaces.items.find((item) => item.workspaceId === input.workspaceId)?.path
+        : input.cwd;
+      if (input.workspaceId && !workspacePath) {
+        throw new Error(`unknown workspace: ${input.workspaceId}`);
+      }
+      if (input.sessionId) {
+        const reusable = dshRetainedSessionService.list.getSnapshot().byId[input.sessionId];
+        if (
+          reusable?.blank === true &&
+          (!workspacePath || !reusable.cwd || normWorkspaceRootKey(reusable.cwd) === normWorkspaceRootKey(workspacePath))
+        ) {
+          return input.sessionId;
+        }
+      }
+      if (
+        workspacePath &&
+        (!workspace || normWorkspaceRootKey(workspacePath) !== normWorkspaceRootKey(workspace))
+      ) {
+        const opened = await openWorkspaceByPath(workspacePath);
+        if (!opened) {
+          throw new Error(`IDE could not open workspace: ${workspacePath}`);
+        }
+      }
+      const created = (await shell.invoke('threads:create', {
+        ...(input.agentPreset ? { agentPreset: input.agentPreset } : {}),
+      })) as { id?: string };
+      if (!created?.id) {
+        throw new Error('IDE did not return a created session id');
+      }
+      await refreshThreads();
+      await refreshAgentSidebarThreads(agentSidebarThreadFetchPaths);
+      return created.id;
+    },
+    fork: async (input) => {
+      if (!shell) {
+        throw new Error('IDE shell is unavailable');
+      }
+      const result = (await shell.invoke('chat:dshForkSession', input)) as {
+        ok?: boolean;
+        id?: string;
+        error?: string;
+      };
+      if (!result.ok || !result.id) {
+        throw new Error(result.error || 'IDE session fork failed');
+      }
+      await refreshThreads();
+      await refreshAgentSidebarThreads(agentSidebarThreadFetchPaths);
+      return result.id;
+    },
+  }), [shell, workspace, openWorkspaceByPath, refreshThreads, refreshAgentSidebarThreads, agentSidebarThreadFetchPaths]);
+
+  /** 把 IDE 当前会话和它所属的 DSH 工作区同步给插件根 standard hooks。 */
+  useEffect(() => {
+    const workspaces = getDshWorkspacesHostService();
+    const publish = (): void => {
+      const workspacePath = workspace ?? undefined;
+      const workspaceId = workspacePath
+        ? workspaces.list.getSnapshot().items.find(
+            (item) => normWorkspaceRootKey(item.path) === normWorkspaceRootKey(workspacePath),
+          )?.workspaceId
+        : undefined;
+      publishDshWorkspaceNavigationSnapshot({
+        ...(currentId ? { sessionId: currentId } : {}),
+        ...(workspacePath ? { workspacePath } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+      });
+    };
+    publish();
+    return workspaces.list.subscribe(publish);
+  }, [currentId, workspace]);
+
+  /** 首次接入 DSH 时把 IDE 已有工作区与别名迁入官方工作区登记。 */
+  useEffect(() => {
+    if (!shell) return;
+    const normalized = (value: string): string => value.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const paths = new Set<string>();
+    if (workspace) paths.add(workspace);
+    for (const value of [...homeRecents, ...folderRecents, ...Object.keys(workspaceAliases)]) {
+      if (value?.trim()) paths.add(value);
+    }
+    const entries = [...paths].map((pathValue) => ({
+      identity: untitledConfigPath && pathValue === workspace
+        ? `untitled:${normalized(untitledConfigPath)}`
+        : `folder:${normalized(pathValue)}`,
+      path: pathValue,
+      title: workspaceAliases[pathValue]?.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+    }));
+    if (entries.length === 0) return;
+    void shell.invoke('workspace:dshImportLegacy', entries)
+      .then(() => getDshWorkspacesHostService().refresh())
+      .catch((error: unknown) => console.warn('DSH legacy workspace migration failed:', error));
+  }, [shell, workspace, untitledConfigPath, homeRecents, folderRecents, workspaceAliases]);
+
   /** 发送回调 ref（避免依赖抖动） */
   const onSendRef = useRef<
     (textOverride?: string, opts?: OnSendOptions) => Promise<void>
@@ -4550,7 +4787,9 @@ function AppMainWorkspaceInner() {
   onSendRef.current = async (textOverride?: string, opts?: OnSendOptions) => {
     const resendIdx = resendFromUserIndex;
     let segments =
-      resendIdx !== null ? getInlineResendSegments() : getComposerSegments();
+      resendIdx !== null
+        ? getInlineResendSegments()
+        : opts?.segmentsOverride ?? getComposerSegments();
     // info 发送兜底（前置于 wire text 生成）：非多模态模型剥离图片 segment 并提示
     // info（防静默丢图无感知；content 与 parts 双侧一致剥离，防 @relPath 残留误导模型）
     // info 解析链用 ||：currentThreadModelId 恒为字符串，?? 会让空串阻断全局默认回落
@@ -4606,6 +4845,7 @@ function AppMainWorkspaceInner() {
 
     const wizardSlug =
       resendIdx === null &&
+      opts?.segmentsOverride === undefined &&
       (typeof textOverride !== 'string' || textOverride.trim().length === 0)
         ? getLeadingWizardCommand(getComposerSegments())
         : null;
@@ -4669,8 +4909,8 @@ function AppMainWorkspaceInner() {
 
   /** 供快捷键上下文使用的发送动作 */
   const composerInvokeSend = useCallback(() => {
-    void onSend();
-  }, [onSend]);
+    return onSendRef.current();
+  }, []);
 
   /** 以给定文本直接发送（语音转写等纯文本入口） */
   const composerInvokeSendText = useCallback(
@@ -4678,6 +4918,12 @@ function AppMainWorkspaceInner() {
       void onSend(text);
     },
     [onSend],
+  );
+
+  /** DSH codec 已完成引用序列化，直接把该次模型化片段交给真实发送链。 */
+  const composerInvokeSendSegments = useCallback(
+    (segments: ComposerSegment[]) => onSendRef.current(undefined, { segmentsOverride: segments }),
+    [],
   );
 
   /** 订阅聚焦指定会话事件（托盘/其他窗口发起） */
@@ -6018,6 +6264,30 @@ function AppMainWorkspaceInner() {
     pluginTabRegistrations.length,
     hasAgentPlanSidebarContent,
   ]);
+
+  /** DSH sidebarRight 页面打开动作落到 IDE 现有右侧栏插件 tab。 */
+  useEffect(() => getDshSidebarRightService().registerHost({
+    openTab: ({ kind, implementationId }) => {
+      const registration = pluginTabRegistrations.find((item) => {
+        const meta = item.meta && typeof item.meta === 'object'
+          ? item.meta as { key?: unknown }
+          : undefined;
+        return item.pluginId === implementationId || item.entryId === implementationId
+          || item.cellKey === implementationId || item.hocKey === implementationId
+          || item.options?.key === implementationId || item.options?.id === implementationId
+          || meta?.key === kind || meta?.key === implementationId
+          || item.cellKey === kind || item.options?.key === kind;
+      }) ?? pluginTabRegistrations[0];
+      if (!registration) return;
+      setPluginTabPluginId(registration.pluginId);
+      setAgentRightSidebarView('plugin-tab');
+      setAgentRightSidebarOpen(true);
+    },
+    closeTab: ({ implementationId }) => {
+      if (pluginTabPluginId === implementationId) setAgentRightSidebarOpen(false);
+    },
+    setExpanded: (expanded) => setAgentRightSidebarOpen(expanded),
+  }), [pluginTabRegistrations, pluginTabPluginId]);
   /** Monaco 编辑器挂载计数（blame gutter 等实例消费者绑定信号） */
   const [monacoMountedTick, setMonacoMountedTick] = useState(0);
 
@@ -8126,6 +8396,14 @@ function AppMainWorkspaceInner() {
     await Promise.all([refreshFolders(), refreshWorkspaceRecents()]);
   }, [refreshFolders, refreshWorkspaceRecents]);
 
+  const onboardingActive =
+    threadDirectoryPhase === 'ready'
+    && isKnownBlankThread(currentId, messageLoadState, messages);
+  const dshSettingsOnboarding = useDshSettingsOnboarding({
+    onboardingActive,
+    setSettingsPageOpen,
+  });
+
   const agentLeftSidebarProps = useAgentLeftSidebarProps({
     t,
     agentSidebarWorkspaces,
@@ -8150,6 +8428,8 @@ function AppMainWorkspaceInner() {
     setWorkspacePickerOpen,
     openQuickOpen,
     openSettingsPage,
+    settingsPageOpen,
+    openDshOnboarding: dshSettingsOnboarding.openOnboarding,
     onRefreshWorkspaces: onRefreshSidebarWorkspaces,
     openUniversalTerminal: () => {
       void shell?.invoke('terminalWindow:open', { startPage: true });
@@ -10739,6 +11019,7 @@ function AppMainWorkspaceInner() {
     () => ({
       onSend: composerInvokeSend,
       onSendText: composerInvokeSendText,
+      onSendSegments: composerInvokeSendSegments,
       onAbort,
       onNewThread: composerInvokeNewThread,
       onExplorerOpenFile: composerExplorerOpenRel,
@@ -10749,6 +11030,7 @@ function AppMainWorkspaceInner() {
     [
       composerInvokeSend,
       composerInvokeSendText,
+      composerInvokeSendSegments,
       onAbort,
       composerInvokeNewThread,
       composerExplorerOpenRel,
@@ -11259,6 +11541,10 @@ function AppMainWorkspaceInner() {
             settingsOpenPending={settingsOpenPending}
             closeSettingsPage={closeSettingsPage}
             settingsPageProps={shellSettingsPageProps}
+            onboardingActiveStep={dshSettingsOnboarding.activeStep}
+            onboardingExplicit={dshSettingsOnboarding.explicit}
+            onboardingComplete={dshSettingsOnboarding.complete}
+            onboardingOpenSection={dshSettingsOnboarding.openSection}
             layoutSwitchPending={layoutSwitchPending}
             layoutSwitchTarget={layoutSwitchTarget}
             plusMenuOpen={plusMenuOpen}

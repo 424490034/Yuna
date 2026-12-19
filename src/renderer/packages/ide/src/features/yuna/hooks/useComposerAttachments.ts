@@ -10,6 +10,31 @@ import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 
 const LEADING_SKILL_INVOKE_RE = /^\s*\.\/[\w.-]+(?:\s+|$)/;
 
+/** 工作区附件接口响应；上传身份仅采用主进程返回值。 */
+type WorkspaceAttachmentResult = {
+	ok?: boolean;
+	relPath?: string;
+	attachmentId?: string;
+	source?: 'uploaded-attachment';
+	name?: string;
+	error?: string;
+	imageMeta?: ComposerImageMeta;
+};
+
+/** 将工作区响应收敛为组合器附件，保留上传身份字段。 */
+function toPersistedAttachment(value: WorkspaceAttachmentResult): PersistedComposerAttachment | null {
+	if (!value.ok || typeof value.relPath !== 'string' || value.relPath.trim().length === 0) {
+		return null;
+	}
+	return {
+		relPath: value.relPath,
+		...(value.imageMeta ? { imageMeta: value.imageMeta } : {}),
+		...(value.source === 'uploaded-attachment' && value.attachmentId && value.name
+			? { source: value.source, attachmentId: value.attachmentId, name: value.name }
+			: {}),
+	};
+}
+
 export type UseComposerAttachmentsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	workspace: string | null;
@@ -93,15 +118,12 @@ export function useComposerAttachments(
 				const droppedFilePath =
 					typeof sh.getPathForFile === 'function' ? sh.getPathForFile(f) : null;
 				if (droppedFilePath) {
-					const directRef = (await sh.invoke('workspace:resolveDroppedFilePath', {
+					const directRef = (await sh.invoke('workspace:resolveDroppedFile', {
 						fullPath: droppedFilePath,
-					})) as { ok?: boolean; relPath?: string; imageMeta?: ComposerImageMeta };
-					if (directRef?.ok && typeof directRef.relPath === 'string') {
-						out.push(
-							directRef.imageMeta
-								? { relPath: directRef.relPath, imageMeta: directRef.imageMeta }
-								: { relPath: directRef.relPath }
-						);
+					})) as WorkspaceAttachmentResult;
+					const attachment = toPersistedAttachment(directRef);
+					if (attachment) {
+						out.push(attachment);
 						continue;
 					}
 				}
@@ -118,16 +140,10 @@ export function useComposerAttachments(
 				const r = (await sh.invoke('workspace:saveAttachment', {
 					base64: b64,
 					fileName: f.name,
-				})) as {
-					ok?: boolean;
-					relPath?: string;
-					error?: string;
-					imageMeta?: ComposerImageMeta;
-				};
-				if (r?.ok && typeof r.relPath === 'string') {
-					out.push(
-						r.imageMeta ? { relPath: r.relPath, imageMeta: r.imageMeta } : { relPath: r.relPath }
-					);
+				})) as WorkspaceAttachmentResult;
+				const attachment = toPersistedAttachment(r);
+				if (attachment) {
+					out.push(attachment);
 				} else {
 					const err = r?.error;
 					if (err === 'too-large') {
@@ -158,8 +174,8 @@ export function useComposerAttachments(
 		(attachments: PersistedComposerAttachment[]) => {
 			const normalized = attachments
 				.map((att) => ({
+					...att,
 					relPath: att.relPath.replace(/\\/g, '/').trim(),
-					imageMeta: att.imageMeta,
 				}))
 				.filter((att) => att.relPath.length > 0);
 			if (normalized.length === 0) {
@@ -174,9 +190,15 @@ export function useComposerAttachments(
 					next.push({ id: newSegmentId(), kind: 'text', text: '\n' });
 				}
 				for (const att of normalized) {
-					const seg: ComposerSegment = att.imageMeta
-						? { id: newSegmentId(), kind: 'file', path: att.relPath, imageMeta: att.imageMeta }
-						: { id: newSegmentId(), kind: 'file', path: att.relPath };
+					const seg: ComposerSegment = {
+						id: newSegmentId(),
+						kind: 'file',
+						path: att.relPath,
+						...(att.imageMeta ? { imageMeta: att.imageMeta } : {}),
+						...(att.source ? { source: att.source } : {}),
+						...(att.attachmentId ? { attachmentId: att.attachmentId } : {}),
+						...(att.name ? { name: att.name } : {}),
+					};
 					next.push(seg);
 					next.push({ id: newSegmentId(), kind: 'text', text: '\n' });
 				}

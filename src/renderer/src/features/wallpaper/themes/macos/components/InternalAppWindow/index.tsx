@@ -425,7 +425,6 @@ export const InternalAppWindow = () => {
     );
 
     const windowState = openedInternalApp?.windowState ?? 'normal';
-    const isMinimized = windowState === 'minimized';
     const isZoomed = windowState === 'zoomed';
     // info 常规模式：用户 resize 过用 userSize，否则 safeArea 内 88% 居中
     const normalWidth = Math.min(

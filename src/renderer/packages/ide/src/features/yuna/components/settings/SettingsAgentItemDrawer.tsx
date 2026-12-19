@@ -3,7 +3,6 @@
  * 规则与命令走 agent 域即时落盘（编辑时字段变更立即回写），新增条目在抽屉内暂存草稿，
  * 确认后才写入列表，避免取消时留下占位脏条目。
  */
-import { useMemo } from 'react';
 import type {
 	AgentCommand,
 	AgentItemOrigin,
@@ -95,21 +94,17 @@ export function SettingsAgentItemDrawer({
 	};
 
 	// info 内置专家团模板目录（三套预设的全部专家，按「预设名 / 专家名」平铺；仅新建子代理时提供快捷填充）
-	const subagentTemplateOptions = useMemo(() => {
-		if (current.kind !== 'subagent' || current.mode !== 'create') {
-			return [];
-		}
-		const options: Array<{ value: string; label: string }> = [];
+	const subagentTemplateOptions: Array<{ value: string; label: string }> = [];
+	if (current.kind === 'subagent' && current.mode === 'create') {
 		for (const preset of TEAM_PRESET_LIBRARY) {
 			for (const expert of preset.experts) {
-				options.push({
+				subagentTemplateOptions.push({
 					value: `${preset.id}:${expert.id}`,
 					label: `${t(preset.titleKey)} · ${expert.name}`,
 				});
 			}
 		}
-		return options;
-	}, [current, t]);
+	}
 
 	/** 选中专家团模板：回填名称/描述/指示正文（均可继续手动改） */
 	const applySubagentTemplate = (value: string) => {

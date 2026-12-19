@@ -60,3 +60,35 @@ export function listCordisWebServerRoutePrefixes(): string[] {
   collect(mountedWebServerState.current?.prefixes);
   return [...prefixes];
 }
+
+/**
+ * 判断请求路径是否命中插件 webServer 自己登记的精确路由或具体前缀路由。
+ *
+ * nodeServer 默认保护宿主 `/api` 命名空间；但官方插件常把控制面固定写成
+ * `/api/<plugin>/*` 并通过 webServer 注册。这里只在插件确实声明了该路径（精确）
+ * 或至少两段的具体前缀（例如 `/api/bcdp`）时放行反代，避免宽泛的 `/api` 或
+ * `/mcp` 注册截胡宿主既有接口。
+ *
+ * @param reqPath 不含查询串的请求路径
+ * @returns 存在可安全优先转发的插件路由时返回 true
+ */
+export function hasCordisWebServerScopedRoute(reqPath: string): boolean {
+  if (!reqPath.startsWith('/')) {
+    return false;
+  }
+  const normalized = reqPath.length > 1 ? reqPath.replace(/\/+$/, '') : reqPath;
+  if (mountedWebServerState.current?.exact?.has(normalized)) {
+    return true;
+  }
+  for (const rawPrefix of mountedWebServerState.current?.prefixes?.keys() ?? []) {
+    const prefix = rawPrefix.length > 1 ? rawPrefix.replace(/\/+$/, '') : rawPrefix;
+    const segmentCount = prefix.split('/').filter(Boolean).length;
+    if (segmentCount < 2) {
+      continue;
+    }
+    if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
+      return true;
+    }
+  }
+  return false;
+}

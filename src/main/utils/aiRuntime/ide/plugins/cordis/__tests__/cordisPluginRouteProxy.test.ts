@@ -222,6 +222,36 @@ describe('createCordisPluginRouteProxy', () => {
     expect(requestCalls).toHaveLength(0);
   });
 
+  it('插件明确登记的 /api 精确路由按官方客户端路径反代', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    setCordisWebServerRoutes({
+      exact: new Map([['/api/bcdp/hello', {}]]),
+      prefixes: new Map(),
+    });
+    const pair = makePair('/api/bcdp/hello', {});
+    middleware(pair.req, pair.res, pair.next);
+    expect(pair.nextCalled()).toBe(false);
+    expect(requestCalls).toHaveLength(1);
+    expect(requestCalls[0]?.options.path).toBe('/api/bcdp/hello?q=1');
+  });
+
+  it('插件登记至少两段的 /api 前缀时只接管该子树，宽泛 /api 仍被保护', () => {
+    const middleware = createCordisPluginRouteProxy();
+    setCordisWebServerOrigin('http://127.0.0.1:40001');
+    setCordisWebServerRoutes({
+      exact: new Map(),
+      prefixes: new Map([['/api/custom', {}], ['/api', {}]]),
+    });
+    const pluginReq = makePair('/api/custom/status');
+    middleware(pluginReq.req, pluginReq.res, pluginReq.next);
+    expect(requestCalls).toHaveLength(1);
+    const hostReq = makePair('/api/ide/plugin/rpc');
+    middleware(hostReq.req, hostReq.res, hostReq.next);
+    expect(hostReq.nextCalled()).toBe(true);
+    expect(requestCalls).toHaveLength(1);
+  });
+
   it('宿主 /api 命名空间不被 /yuna 段截胡（窗口操作回归）', () => {
     const middleware = createCordisPluginRouteProxy();
     setCordisWebServerOrigin('http://127.0.0.1:40001');

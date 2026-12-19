@@ -42,6 +42,23 @@ type ThreadListRpcResult = {
 	removedIds?: string[];
 };
 
+export type ThreadDirectoryPhase = 'idle' | 'loading' | 'ready' | 'error';
+
+export type ThreadMessageLoadState = {
+	threadId: string | null;
+	phase: 'idle' | 'loading' | 'ready' | 'error';
+};
+
+/** 当前消息请求只有在成功完成后才能证明会话为空，加载或失败都不能触发首次引导。 */
+export function isKnownBlankThread(
+	currentId: string | null,
+	messageLoad: ThreadMessageLoadState,
+	messages: readonly ChatMessage[],
+): boolean {
+	return currentId === null
+		|| (messageLoad.threadId === currentId && messageLoad.phase === 'ready' && messages.length === 0);
+}
+
 type ThreadStateSnapshot = {
 	threads: ThreadInfo[];
 	currentId: string | null;
@@ -184,6 +201,8 @@ export function useThreads(
 	const scoped = options !== undefined;
 	const scopeRoot = options?.scopeRoot?.trim() ?? '';
 	const [threads, setThreads] = useState<ThreadInfo[]>([]);
+	/** 目录加载状态由当前请求代次维护，旧代次响应不得结算新作用域。 */
+	const [threadDirectoryPhase, setThreadDirectoryPhase] = useState<ThreadDirectoryPhase>('idle');
 	const threadsRef = useRef<ThreadInfo[]>([]);
 	threadsRef.current = threads;
 	const [threadSearch, setThreadSearch] = useState('');
@@ -209,6 +228,13 @@ export function useThreads(
 	msgStateRef.current = msgState;
 	const messagesRef = useRef(messages);
 	messagesRef.current = messages;
+	/** 当前线程消息来源的完成态；空数组只有在本状态为 ready 时才代表已确认空会话。 */
+	const [messageLoadState, setMessageLoadState] = useState<ThreadMessageLoadState>({
+		threadId: null,
+		phase: 'idle',
+	});
+	const messageLoadStateRef = useRef(messageLoadState);
+	messageLoadStateRef.current = messageLoadState;
 
 	/** Agent 侧栏：按工作区根路径归一化键索引的线程摘要（非当前工作区不经过 threads:list） */
 	const [sidebarThreadsByPathKey, setSidebarThreadsByPathKey] = useState<Record<string, ThreadInfo[]>>({});
@@ -313,6 +339,7 @@ export function useThreads(
 			resetThreadListVersions();
 		}
 		const gen = ++threadListFetchGenRef.current;
+		setThreadDirectoryPhase('loading');
 		const shouldApply = () => gen === threadListFetchGenRef.current && (!options?.shouldApply || options.shouldApply());
 		const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
 		const fullCalibration = needsFullCalibrationRef.current;
@@ -338,6 +365,9 @@ export function useThreads(
 		} catch (err) {
 			// info 传输失败（重连窗口期）：丢弃版本，下一次刷新强制全量校准
 			resetThreadListVersions();
+			if (gen === threadListFetchGenRef.current) {
+				setThreadDirectoryPhase('error');
+			}
 			throw err;
 		}
 		if (!shouldApply()) {
@@ -346,6 +376,7 @@ export function useThreads(
 			}
 			return currentIdRef.current;
 		}
+		setThreadDirectoryPhase('ready');
 		const lightRows = r.threads ?? [];
 		const incremental = r.incremental === true && Array.isArray(r.order);
 		const sameListVersion =
@@ -549,10 +580,14 @@ export function useThreads(
 		[shell]
 	);
 
-	/**
-	 * 同一线程并发 loadMessages 时复用同一 Promise（避免早退导致 await 在 IPC 完成前结束）。
-	 */
-	const loadMessagesInflightByIdRef = useRef<Map<string, Promise<void>>>(new Map());
+	type LoadMessagesInflight = {
+		generation: number;
+		promise: Promise<void>;
+	};
+
+	/** 同一线程并发 loadMessages 时复用同一物理请求；代次隔离重置前遗留的异步结果。 */
+	const loadMessagesInflightByIdRef = useRef<Map<string, LoadMessagesInflight>>(new Map());
+	const loadMessagesGenerationRef = useRef(0);
 
 	const loadMessages = useCallback(
 		async (
@@ -571,9 +606,18 @@ export function useThreads(
 			opts?: LoadMessagesOptions,
 		) => {
 			if (!shell) return;
+			const generation = loadMessagesGenerationRef.current;
 			let inflight = loadMessagesInflightByIdRef.current.get(id);
-			if (!inflight) {
-				inflight = (async () => {
+			if (!inflight || inflight.generation !== generation) {
+				if (currentIdRef.current === id) {
+					setMessageLoadState((previous) =>
+						previous.threadId === id && previous.phase === 'loading'
+							? previous
+							: { threadId: id, phase: 'loading' },
+					);
+				}
+				const record: LoadMessagesInflight = { generation, promise: Promise.resolve() };
+				record.promise = (async () => {
 					const dev = isDevEnv;
 					const tIpcStart = dev && typeof performance !== 'undefined' ? performance.now() : 0;
 					try {
@@ -589,6 +633,9 @@ export function useThreads(
 						const tIpcEnd = dev && typeof performance !== 'undefined' ? performance.now() : 0;
 						if (dev && tIpcStart) {
 							debugLog(`[perf] loadMessages: ipc=${(tIpcEnd - tIpcStart).toFixed(1)}ms`);
+						}
+						if (generation !== loadMessagesGenerationRef.current) {
+							return;
 						}
 						if (r.ok && r.messages) {
 							if (currentIdRef.current !== id) {
@@ -611,78 +658,67 @@ export function useThreads(
 								);
 							}
 							// startTransition：消息渲染是非紧急更新，React 可在渲染期间让出主线程给输入事件。
-							// 实测 76KB 内容 4 条消息渲染耗时 117ms，不用 transition 会触发 longtask 阻塞窗口拖动。
-							// onLoad 在同一 transition 内调用，使 fileChanges / planQuestion 等
-							// 状态与 messages 在同一批次渲染，消除 useLayoutEffect 级联的额外 render 轮次。
+							// onLoad 在同一 transition 内调用，使 messages 与附属快照在同一批次渲染。
 							startTransition(() => {
 								const incoming = r.messages!;
-							setMsgState((prev) => {
-								if (prev.threadId === id && chatMessagesListEqual(prev.messages, incoming)) {
-									return prev;
-								}
-								if (
-									prev.threadId === id &&
-									incomingMissesOnlyTrailingAssistantError(prev.messages, incoming)
-								) {
-									return keepPrevWithPersistedIds(prev, incoming, id);
-								}
-								// info 未落库失败轮守卫：发送失败保留的本地用户消息 + 失败气泡不被投影抹除
-								if (
-									prev.threadId === id &&
-									incomingMissesUnsentFailedRound(prev.messages, incoming)
-								) {
-									return keepPrevWithPersistedIds(prev, incoming, id);
-								}
-								// info 终态终答守卫（仅 done 刷新携带 preserveTrailingFinal 时生效）：
-								// info incoming 缺本轮终答（落库时序旧转录）时保留 prev，防终答被覆盖为空白
-								if (
-									prev.threadId === id &&
-									opts?.preserveTrailingFinal &&
-									incomingMissesTrailingFinalAssistant(prev.messages, incoming)
-								) {
-									return keepPrevWithPersistedIds(prev, incoming, id);
-								}
-								return { messages: incoming, threadId: id };
+								setMessageLoadState({ threadId: id, phase: 'ready' });
+								setMsgState((prev) => {
+									if (prev.threadId === id && chatMessagesListEqual(prev.messages, incoming)) {
+										return prev;
+									}
+									if (
+										prev.threadId === id &&
+										incomingMissesOnlyTrailingAssistantError(prev.messages, incoming)
+									) {
+										return keepPrevWithPersistedIds(prev, incoming, id);
+									}
+									if (
+										prev.threadId === id &&
+										incomingMissesUnsentFailedRound(prev.messages, incoming)
+									) {
+										return keepPrevWithPersistedIds(prev, incoming, id);
+									}
+									if (
+										prev.threadId === id &&
+										opts?.preserveTrailingFinal &&
+										incomingMissesTrailingFinalAssistant(prev.messages, incoming)
+									) {
+										return keepPrevWithPersistedIds(prev, incoming, id);
+									}
+									return { messages: incoming, threadId: id };
+								});
+								onLoad?.(incoming, id, {
+									teamSession: r.teamSession,
+									teamTurns: r.teamTurns,
+									agentSession: r.agentSession,
+									codeCliAcpBinding: r.codeCliAcpBinding,
+									liveTurn: r.liveTurn,
+								});
 							});
-							onLoad?.(incoming, id, {
-								teamSession: r.teamSession,
-								teamTurns: r.teamTurns,
-								agentSession: r.agentSession,
-								codeCliAcpBinding: r.codeCliAcpBinding,
-								liveTurn: r.liveTurn,
-							});
-						});
-							// info IPC 与状态更新已完成：先释放并发去重登记，避免后续回读复用旧 Promise
-							// info 而在窗口不可见（rAF 不触发）时永远拿不到新消息
-							loadMessagesInflightByIdRef.current.delete(id);
 							await awaitTransitionPaintCommitted();
-							if (dev && typeof performance !== 'undefined') {
-								const ipcEnd = tIpcEnd;
-								queueMicrotask(() => {
-									debugLog(
-										`[perf] loadMessages: microtask Δ=${(performance.now() - ipcEnd).toFixed(1)}ms after ipc (before paint)`
-									);
-								});
-								requestAnimationFrame(() => {
-									requestAnimationFrame(() => {
-										debugLog(
-											`[perf] loadMessages: toPaint Δ=${(performance.now() - ipcEnd).toFixed(1)}ms after ipc (≈after frame)`
-										);
-									});
-								});
-							}
+							return;
 						}
+						if (currentIdRef.current === id) {
+							setMessageLoadState({ threadId: id, phase: 'error' });
+						}
+					} catch (error) {
+						if (generation === loadMessagesGenerationRef.current && currentIdRef.current === id) {
+							setMessageLoadState({ threadId: id, phase: 'error' });
+						}
+						throw error;
 					} finally {
-						loadMessagesInflightByIdRef.current.delete(id);
+						if (loadMessagesInflightByIdRef.current.get(id) === record) {
+							loadMessagesInflightByIdRef.current.delete(id);
+						}
 					}
 				})();
-				loadMessagesInflightByIdRef.current.set(id, inflight);
+				inflight = record;
+				loadMessagesInflightByIdRef.current.set(id, record);
 			}
-			await inflight;
+			await inflight.promise;
 		},
 		[shell]
 	);
-
 	const cacheThreadStateForWorkspace = useCallback((workspaceRoot: string | null | undefined) => {
 		const key = workspaceSnapshotKey(workspaceRoot);
 		if (!key) {
@@ -715,6 +751,8 @@ export function useThreads(
 			messages: snapshot.messages,
 			threadId: snapshot.messagesThreadId,
 		});
+		setThreadDirectoryPhase('ready');
+		setMessageLoadState({ threadId: snapshot.messagesThreadId, phase: 'idle' });
 		setResendFromUserIndex(null);
 		setResendMessageId(null);
 		setConfirmDeleteId(null);
@@ -722,6 +760,7 @@ export function useThreads(
 		setEditingThreadTitleDraft('');
 		threadTitleDraftRef.current = '';
 		setThreadNavigation(snapshot.threadNavigation);
+		loadMessagesGenerationRef.current++;
 		loadMessagesInflightByIdRef.current.clear();
 		return true;
 	}, [cancelPendingThreadOrder, resetThreadListVersions]);
@@ -743,6 +782,8 @@ export function useThreads(
 		setThreads([]);
 		setCurrentId(null);
 		setMsgState({ messages: [], threadId: null });
+		setThreadDirectoryPhase('idle');
+		setMessageLoadState({ threadId: null, phase: 'idle' });
 		setResendFromUserIndex(null);
 		setResendMessageId(null);
 		setConfirmDeleteId(null);
@@ -750,6 +791,7 @@ export function useThreads(
 		setEditingThreadTitleDraft('');
 		threadTitleDraftRef.current = '';
 		setThreadNavigation({ history: [], index: -1 });
+		loadMessagesGenerationRef.current++;
 		if (!options?.keepSidebarThreads) {
 			sidebarFetchGenRef.current++;
 			sidebarThreadsByPathKeyRef.current = {};
@@ -784,11 +826,14 @@ export function useThreads(
 		},
 		messagesRef,
 		messagesThreadId,
+		threadDirectoryPhase,
+		messageLoadState,
 		setMessagesThreadId: (id: string | null | ((prev: string | null) => string | null)) => {
 			setMsgState((prev) => ({
 				...prev,
 				threadId: typeof id === 'function' ? id(prev.threadId) : id,
 			}));
+			setMessageLoadState({ threadId: null, phase: 'idle' });
 		},
 		resendFromUserIndex,
 		setResendFromUserIndex,

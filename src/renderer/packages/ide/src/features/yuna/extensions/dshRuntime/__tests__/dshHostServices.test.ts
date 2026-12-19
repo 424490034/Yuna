@@ -7,6 +7,7 @@
 import { createDshPluginContext, resetProvidedServicesForTest, resetSessionPanelActivitiesForTest } from '../dshContextShim';
 import { createSnapshotStore } from '../dshClientStoreBridge';
 import { PLUGIN_SETTINGS_OPEN_EVENT } from '../../pluginSlotsCore';
+import { publishDshWorkspaceNavigationSnapshot } from '../dshWorkspaceNavigationBridge';
 import {
   sessionPanelActivityHub,
   type DshSessionPanelActivityItem,
@@ -48,6 +49,22 @@ describe('宿主 ctx 服务面', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it('connection.state 提供官方连接状态快照与订阅（IDE 环回恒为 connected）', () => {
+    const bundle = createDshPluginContext('test:services');
+    const connection = bundle.ctx.connection as {
+      state: ReturnType<typeof createSnapshotStore<'connected' | 'disconnected' | 'connecting'>>;
+    };
+    expect(connection.state.getSnapshot()).toBe('connected');
+    const listener = jest.fn();
+    const unsubscribe = connection.state.subscribe(listener);
+    connection.state.set('disconnected');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(connection.state.getSnapshot()).toBe('disconnected');
+    unsubscribe();
+    connection.state.set('connected');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('sidebarRight.mounted 提供挂载会话快照与订阅', () => {
     const bundle = createDshPluginContext('test:services');
     const sidebarRight = bundle.ctx.sidebarRight as {
@@ -58,11 +75,11 @@ describe('宿主 ctx 服务面', () => {
     expect(sidebarRight.mounted.getSnapshot()).toBeUndefined();
     const listener = jest.fn();
     const unsubscribe = sidebarRight.mounted.subscribe(listener);
-    sidebarRight.mounted.set('thread-1');
+    publishDshWorkspaceNavigationSnapshot({ sessionId: 'thread-1' });
     expect(listener).toHaveBeenCalledTimes(1);
     expect(sidebarRight.mounted.getSnapshot()).toBe('thread-1');
     unsubscribe();
-    sidebarRight.mounted.set(undefined);
+    publishDshWorkspaceNavigationSnapshot({});
   });
 
   it('pluginNavigation.openItem 派发设置页打开事件', () => {
@@ -112,6 +129,179 @@ describe('宿主 ctx 服务面', () => {
       await Promise.resolve();
     }
     expect(source.getSnapshot().status).toBe('none');
+  });
+
+  it('scriptRealms 将 create 交给已注册 provider，释放后拒绝调用', async () => {
+    const bundle = createDshPluginContext('test:services');
+    const service = (bundle.ctx.get as (name: string) => unknown)('scriptRealms') as {
+      register: (name: string, factory: { create: (options: unknown) => Promise<unknown> }) => () => void;
+      create: (name: string, options: unknown) => Promise<unknown>;
+    };
+    const realm = { id: 'realm-1' };
+    const create = jest.fn().mockResolvedValue(realm);
+    const dispose = service.register('iframe', { create });
+    const signal = new AbortController().signal;
+    await expect(service.create('iframe', { id: 'realm-1', signal })).resolves.toBe(realm);
+    expect(create).toHaveBeenCalledWith({ id: 'realm-1', signal });
+    dispose();
+    await expect(service.create('iframe', { id: 'realm-1', signal })).rejects.toThrow('is not registered');
+  });
+
+  it('sandboxPolicy 返回官方模式枚举、绝对工作区根和本会话写权限', () => {
+    const bundle = createDshPluginContext('test:services');
+    const service = (bundle.ctx.get as (name: string) => unknown)('sandboxPolicy') as {
+      resolve: (request?: { session?: unknown; mode?: string }) => {
+        mode: string;
+        workspaceRoot: string;
+        sessionId?: string;
+        additionalWritableRoots?: readonly string[];
+      };
+      registerWritableRoot: (session: object, directory: string) => () => void;
+    };
+    const session = { id: 'session-1', header: { cwd: 'C:/workspace' } };
+    expect(service.resolve()).toMatchObject({ mode: 'danger-full-access' });
+    expect(service.resolve()).toMatchObject({ workspaceRoot: expect.stringMatching(/^(?:[A-Za-z]:[\\/]|\/)/) });
+    const dispose = service.registerWritableRoot(session, 'C:/extra');
+    expect(service.resolve({ session, mode: 'workspace-write' })).toMatchObject({
+      mode: 'workspace-write', workspaceRoot: 'C:/workspace', sessionId: 'session-1',
+      additionalWritableRoots: ['C:/extra'],
+    });
+    dispose();
+    expect(service.resolve({ session }).additionalWritableRoots).toBeUndefined();
+  });
+
+  it('desktopFiles 复用 IDE 的原生 reveal/open 通道并返回官方 opened 形状', async () => {
+    const invoke = jest.fn().mockResolvedValue({ ok: true });
+    const previous = (window as unknown as { yunaShell?: unknown }).yunaShell;
+    (window as unknown as { yunaShell?: unknown }).yunaShell = { invoke };
+    try {
+      const bundle = createDshPluginContext('test:services');
+      const service = (bundle.ctx.get as (name: string) => unknown)('desktopFiles') as {
+        canOpen: () => boolean;
+        hostDesktop: () => { available: boolean; fileManager: string | null; name: string };
+        open: (request: object) => Promise<{ opened: true }>;
+      };
+      expect(service.canOpen()).toBe(true);
+      expect(service.hostDesktop()).toMatchObject({ available: true });
+      await expect(service.open({ path: 'C:/workspace/a.txt', action: 'reveal' })).resolves.toEqual({ opened: true });
+      expect(invoke).toHaveBeenCalledWith('shell:revealAbsolutePath', 'C:/workspace/a.txt');
+    } finally {
+      (window as unknown as { yunaShell?: unknown }).yunaShell = previous;
+    }
+  });
+
+  it('workspaceChanges.summary 首次调用触发宿主拉取并缓存结果', async () => {
+    const invoke = jest.fn(async (channel: string, _payload?: unknown) => {
+      if (channel === 'cordis:remoteCall') {
+        return { ok: true, value: { turn: 2, cwd: 'C:/workspace', files: [], total: 0, added: 1, deleted: 0 } };
+      }
+      return null;
+    });
+    const previous = (window as unknown as { yunaShell?: unknown }).yunaShell;
+    (window as unknown as { yunaShell?: unknown }).yunaShell = { invoke };
+    try {
+      const bundle = createDshPluginContext('test:services');
+      const service = (bundle.ctx.get as (name: string) => unknown)('workspaceChanges') as {
+        summary: (sessionId: string, seq: number) => unknown;
+      };
+      expect(service.summary('summary-session', 9)).toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(service.summary('summary-session', 9)).toMatchObject({ turn: 2, added: 1 });
+      expect(invoke).toHaveBeenCalledTimes(1);
+      const payload = invoke.mock.calls[0]?.[1] as unknown as { namespace?: string; method?: string; args?: unknown[] };
+      expect(payload.namespace).toBe('workspaceChanges');
+      expect(payload.method).toBe('summary');
+      expect(payload.args).toEqual(['summary-session', 9]);
+    } finally {
+      (window as unknown as { yunaShell?: unknown }).yunaShell = previous;
+    }
+  });
+
+  it('workspace.follow 流首帧发布工作区 baseline', async () => {
+    const bundle = createDshPluginContext('test:services');
+    const remote = bundle.ctx.remote as unknown as {
+      workspace: { follow: (signal: AbortSignal) => AsyncIterable<unknown> };
+    };
+    const controller = new AbortController();
+    const iterator = remote.workspace.follow(controller.signal)[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.done).toBe(false);
+    expect(first.value).toMatchObject({
+      type: 'baseline',
+      value: { items: [], archivedSessionIds: [], pinnedSessionIds: [] },
+    });
+    controller.abort();
+  });
+
+  it('commandUi.candidates 由 IDE 斜杠命令目录生成候选行并按 query 过滤', async () => {
+    const bundle = createDshPluginContext('test:services');
+    const commandUi = (bundle.ctx.get as (name: string) => unknown)('commandUi') as {
+      candidates: (session: unknown, req: { query: string }) => Promise<Array<{ name: string; label?: string; description?: string }>>;
+      decorate: (spec: Record<string, unknown>) => () => void;
+    };
+    const all = await commandUi.candidates(undefined, { query: '' });
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.some((row) => row.name === 'create-skill')).toBe(true);
+    const filtered = await commandUi.candidates(undefined, { query: 'create-skill' });
+    expect(filtered.map((row) => row.name)).toContain('create-skill');
+    const undo = commandUi.decorate({ name: 'create-skill', label: '自建技能' });
+    const decorated = await commandUi.candidates(undefined, { query: 'create-skill' });
+    expect(decorated.find((row) => row.name === 'create-skill')?.label).toBe('自建技能');
+    undo();
+  });
+
+  it('fs.processPathFromHostPath 映射绝对路径、拒绝相对路径', () => {
+    const bundle = createDshPluginContext('test:services');
+    const fs = (bundle.ctx.get as (name: string) => unknown)('fs') as {
+      processPathFromHostPath: (path: string) => string | undefined;
+    };
+    expect(fs.processPathFromHostPath('C:/workspace/a.txt')).toBe('C:/workspace/a.txt');
+    expect(fs.processPathFromHostPath('/home/u/a.txt/')).toBe('/home/u/a.txt');
+    expect(fs.processPathFromHostPath('/')).toBe('/');
+    expect(fs.processPathFromHostPath('\\\\server\\share\\x')).toBe('\\\\server\\share\\x');
+    expect(fs.processPathFromHostPath('relative/a.txt')).toBeUndefined();
+    expect(fs.processPathFromHostPath('')).toBeUndefined();
+  });
+
+  it('loader 暴露 ClientModuleLoader 的 identity、entry options 与 dispose 面', async () => {
+    const bundle = createDshPluginContext('test:services');
+    const loader = (bundle.ctx.get as (name: string) => unknown)('loader') as {
+      internal: { version: string; activeRecords: () => Iterable<unknown> };
+      entries: () => Iterable<{ id: string; options: { name: string } }>;
+      resolve: (id: string) => { id: string; options: { name: string } };
+      ensureId: (options: { name: string }) => string;
+    };
+    expect(loader.internal.version).toBe('client');
+    expect(loader.resolve('demo')).toMatchObject({ id: 'demo', options: { name: 'demo' } });
+    expect(loader.ensureId({ name: 'demo' })).toBe('demo');
+    expect([...loader.entries()].every(entry => entry.options.name === entry.id)).toBe(true);
+    expect([...loader.internal.activeRecords()]).toBeInstanceOf(Array);
+  });
+
+  it('loader 暴露官方 ctx/logger/locate/unwrapExports 契约面', () => {
+    const bundle = createDshPluginContext('test:services');
+    const loader = (bundle.ctx.get as (name: string) => unknown)('loader') as {
+      ctx: Record<string, unknown>;
+      logger: Record<string, unknown>;
+      builtins: Record<string, unknown>;
+      locate: (fiber?: Record<string, unknown>) => string | undefined;
+      unwrapExports: (value: unknown) => unknown;
+    };
+    expect(typeof loader.ctx.on).toBe('function');
+    expect(typeof loader.ctx.effect).toBe('function');
+    expect(typeof loader.logger.info).toBe('function');
+    expect(typeof loader.logger.warn).toBe('function');
+    expect(typeof loader.logger.error).toBe('function');
+    expect(typeof loader.builtins).toBe('object');
+    const fiber = { parent: { fiber: { parent: { fiber: { entry: { id: 'demo' } } } } } };
+    expect(loader.locate(fiber)).toBe('demo');
+    expect(loader.locate({ parent: { fiber: {} } })).toBeUndefined();
+    expect(loader.locate()).toBeUndefined();
+    expect(loader.unwrapExports({ default: { apply() {} } })).toMatchObject({ apply: expect.any(Function) });
+    expect(loader.unwrapExports({ __esModule: true, default: 7 })).toBe(7);
+    expect(loader.unwrapExports({ __esModule: true, other: true })).toMatchObject({ other: true });
+    expect(loader.unwrapExports(null)).toBeNull();
   });
 
   it('sessionPanelActivities 提供 register/hold/entries/subscribe/registeredActivities/items', () => {

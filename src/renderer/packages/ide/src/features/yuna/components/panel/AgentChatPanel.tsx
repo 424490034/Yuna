@@ -50,10 +50,12 @@ import { SessionInfoPanel, type SessionInfoData } from './SessionInfoPanel';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+import { DshActionCardTail } from './DshActionCardView';
 // info 粘贴文本预览浮层（VS Code 风格虚拟粘贴附件 chip 的点击查看面）
 import { PasteTextPreviewModal, type PasteTextPreview } from './PasteTextPreviewModal';
 // info 插件槽位出口：chat.message.after（消息之后挂载点）与上下文类型
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { PluginSlotGroup } from '../../extensions/PluginSlotGroups';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 // info 侧边对话入口：正文选区浮层与消息工具栏按钮（宿主未注入回调时不启用）
 import { SideMessageSelectionPopover } from '../side-conversation/SideMessageSelectionPopover';
@@ -2477,6 +2479,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							{...modelPickerComposerProps}
 							composerScope={composerScope}
 							slot="inline"
+							sessionId={messagesThreadId ?? undefined}
 							canSendReady={composerSendReady}
 							extraClass="ref-capsule--inline-edit"
 							showGitBranchRow={false}
@@ -2577,6 +2580,18 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						{/* info 官方 conversation.chat.user.before 槽（第四轮 P1）：用户消息前置插件面 */}
 						<PluginSlotOutlet
 							slotId="conversation.chat.user.before"
+							context={{
+								...chatSlotContext,
+								messageId: m.id ?? null,
+								messageIndex: i,
+							}}
+						/>
+						<PluginSlotGroup
+							slotIds={[
+								'conversation.chat.user-actions',
+								'conversation.chat.user.images',
+								'conversation.user.text.node',
+							]}
 							context={{
 								...chatSlotContext,
 								messageId: m.id ?? null,
@@ -2852,6 +2867,25 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						{/* info 插件消息槽：助手消息动作行之后（插件可在消息下方挂载 UI） */}
 						<PluginSlotOutlet
 							slotId="chat.message.after"
+							context={{
+								...chatSlotContext,
+								messageId: m.id ?? null,
+								messageIndex: i,
+							}}
+						/>
+						{m.role === 'assistant' && m.id && messagesThreadId ? (
+							<DshActionCardTail sessionId={messagesThreadId} messageId={m.id} t={t} />
+						) : null}
+						<PluginSlotGroup
+							slotIds={[
+								'conversation.chat.aside',
+								'conversation.chat.commandview',
+								'conversation.chat.message.images',
+								'conversation.chat.node',
+								'conversation.chat.reasoning.body',
+								'conversation.trajectory.images',
+								'deliverables.review.file.actions',
+							]}
 							context={{
 								...chatSlotContext,
 								messageId: m.id ?? null,
@@ -3867,6 +3901,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{...modelPickerComposerProps}
 				composerScope={composerScope}
 				slot="hero"
+				sessionId={messagesThreadId ?? undefined}
 				variant="editor-hero"
 				canSendReady={composerSendReady}
 				showGitBranchRow
@@ -3889,6 +3924,20 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			<AgentChatAcpBadge />
 			{/* info 官方 conversation.hero.workspace 槽（第四轮 P1）：hero 工作区条插件扩展面（list） */}
 			<PluginSlotOutlet slotId="conversation.hero.workspace" context={chatSlotContext} />
+			<PluginSlotGroup
+				slotIds={[
+					'conversation.hero.frame',
+					'conversation.hero.brand.mark',
+					'conversation.hero.agentPreset',
+					'conversation.hero.options',
+					'conversation.hero.workspace.directoryFlow',
+					'conversation.hero.workspace.mark',
+					'conversation.view',
+					'conversation.session',
+					'main.conversation',
+				]}
+				context={chatSlotContext}
+			/>
 		</div>
 	) : null;
 
@@ -4249,4 +4298,3 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		</>
 	);
 });
-

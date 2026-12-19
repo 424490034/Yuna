@@ -58,6 +58,10 @@ export interface IdeFollowUpEntry {
   >;
   /** 投递轮透传的模型 id（回落原轮模型，防漂移默认模型） */
   modelId?: string;
+  /** 结构化用户消息片段；图片与文件引用随 steer / follow-up 完整落库。 */
+  parts?: unknown[];
+  /** DSH 提交关联 id；steer 落库后用于证明消息已被权威历史观察 */
+  dshRequestId?: string;
   /**
    * 系统事件信封（模型侧框架文本；落库 meta 供渲染层从正文剥离）。
    * 信封是写给模型的指令，不得出现在用户可见的卡片正文里。
@@ -112,7 +116,7 @@ export interface IdeAsyncJobsWiring {
   /** 落库 aside/steer 消息并派发新轮；抛错视为本轮派发失败（重试） */
   dispatchFollowUp: (entry: IdeFollowUpEntry) => Promise<void>;
   /** live steering 轮内消费的落库（仅写历史 + 推事件，不开新轮；可选，未装配时消费侧跳过落库） */
-  persistSteerConsumed?: (threadId: string, text: string) => void;
+  persistSteerConsumed?: (threadId: string, text: string, dshRequestId?: string, parts?: unknown[]) => void;
   /** 后台结果轮内消费的落库（仅写历史 + 推事件，不开新轮；可选，未装配时消费侧跳过落库） */
   persistAsyncResultConsumed?: (
     threadId: string,
@@ -860,8 +864,13 @@ export function takeSteerFollowUp(threadId: string): IdeFollowUpEntry | null {
  * 写历史 + 推事件，不开新轮——保证轮内消费的 steer 消息在会话历史中自洽
  * （工具结果标记引用了「随后的 steering 消息」，历史缺条会不自洽）。未装配钩子时 no-op。
  */
-export function persistSteerConsumedEntry(threadId: string, text: string): void {
-  wiring?.persistSteerConsumed?.(threadId, text);
+export function persistSteerConsumedEntry(
+  threadId: string,
+  text: string,
+  dshRequestId?: string,
+  parts?: unknown[],
+): void {
+  wiring?.persistSteerConsumed?.(threadId, text, dshRequestId, parts);
 }
 
 /**

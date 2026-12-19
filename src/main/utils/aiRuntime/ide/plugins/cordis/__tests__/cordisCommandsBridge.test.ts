@@ -7,13 +7,16 @@
  * 官方 commands 服务可达时 find/execute 交官方（scope 分层遮蔽）；
  * 官方未解析（undefined）或运行时未启动时回落自建适配器。
  */
-import { executeCordisCommandBridge, findCordisCommandBridge } from '../services/cordisCommandsBridge';
+import {
+  executeCordisCommandBridge, executeCordisCommandLineBridge, findCordisCommandBridge,
+} from '../services/cordisCommandsBridge';
 import {
   createCordisCommandsService,
   resetCordisCommands,
   type CordisCommandDefinitionLike,
 } from '../services/cordisCommandsAdapter';
 import { resetDependencyMaterializeMemoForTest } from '../../pluginDependencyMaterialize';
+import { disposeCordisContributions } from '../cordisContributionRegistry';
 
 // info 运行时模块只 mock getRootCtx / getDshAgentFacade 两个读取面，桥逻辑本体真实执行
 jest.mock('../cordisRuntime', () => ({
@@ -75,6 +78,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetCordisCommands();
+  disposeCordisContributions();
 });
 
 describe('findCordisCommandBridge', () => {
@@ -97,6 +101,74 @@ describe('findCordisCommandBridge', () => {
   it('运行时未启动时直接自建表判定', () => {
     bridgeTestState.rootCtx = undefined;
     expect(findCordisCommandBridge('thread-1', 'compact')).toBe(false);
+  });
+});
+
+
+describe('executeCordisCommandLineBridge', () => {
+  it('官方受理时只报告匹配并逐字转交完整命令行与空附件', async () => {
+    const execute = jest.fn(async () => ({ result: { kind: 'success', text: 'ok' } }));
+    bridgeTestState.rootCtx = {
+      commands: { find: () => undefined, execute },
+    };
+    await expect(executeCordisCommandLineBridge('thread-1', '  /compact\t原空白  '))
+      .resolves.toEqual({ matched: true });
+    expect(execute).toHaveBeenCalledWith(
+      bridgeTestState.facade,
+      '  /compact\t原空白  ',
+      [],
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('官方未匹配时复用旧 IDE 命令表并保留参数原空白', async () => {
+    const legacyService = createCordisCommandsService('legacy-plugin') as {
+      register: (definition: CordisCommandDefinitionLike) => () => void;
+    };
+    const handler = jest.fn(async () => ({ body: 'ok' }));
+    legacyService.register({ name: 'legacy-cmd', description: 'legacy', execute: handler });
+    bridgeTestState.rootCtx = {
+      commands: { find: () => undefined, execute: async () => undefined },
+    };
+
+    await expect(executeCordisCommandLineBridge('thread-1', '/legacy-cmd  first\tsecond'))
+      .resolves.toEqual({ matched: true });
+    expect(handler).toHaveBeenCalledWith('  first\tsecond', undefined);
+  });
+
+  it('官方已匹配后的 handler 抛错继续向上失败，绝不回落同名旧命令', async () => {
+    const legacyService = createCordisCommandsService('legacy-plugin') as {
+      register: (definition: CordisCommandDefinitionLike) => () => void;
+    };
+    const legacyHandler = jest.fn(async () => ({ body: 'legacy' }));
+    legacyService.register({ name: 'same', description: 'legacy', execute: legacyHandler });
+    bridgeTestState.rootCtx = {
+      commands: {
+        find: () => ({ name: 'same' }),
+        execute: async () => { throw new Error('official handler failed'); },
+      },
+    };
+
+    await expect(executeCordisCommandLineBridge('thread-1', '/same'))
+      .rejects.toThrow('official handler failed');
+    expect(legacyHandler).not.toHaveBeenCalled();
+  });
+
+  it('没有官方服务时回落旧命令表，并严格按官方空白与命令名语法解析', async () => {
+    const legacyService = createCordisCommandsService('legacy-plugin') as {
+      register: (definition: CordisCommandDefinitionLike) => () => void;
+    };
+    legacyService.register({
+      name: 'legacy-cmd', description: 'legacy', execute: async () => ({ body: 'ok' }),
+    });
+    bridgeTestState.rootCtx = undefined;
+
+    await expect(executeCordisCommandLineBridge('thread-1', '/legacy-cmd\targ'))
+      .resolves.toEqual({ matched: true });
+    await expect(executeCordisCommandLineBridge('thread-1', '/Legacy-Cmd'))
+      .resolves.toEqual({ matched: false });
+    await expect(executeCordisCommandLineBridge('thread-1', '/legacy-cmd:arg'))
+      .resolves.toEqual({ matched: false });
   });
 });
 

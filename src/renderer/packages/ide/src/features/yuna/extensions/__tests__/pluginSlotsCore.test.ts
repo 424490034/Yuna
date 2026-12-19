@@ -9,11 +9,13 @@ import {
   HOST_SLOT_IDS,
   resolveDeclaredSlots,
   resolvePluginSlotTitle,
-  type PluginSlotRegistration,
+  type RenderablePluginSlotRegistration,
 } from '../pluginSlotsCore';
 
 /** 造注册项 */
-function makeRegistration(overrides: Partial<PluginSlotRegistration> = {}): PluginSlotRegistration {
+function makeRegistration(
+  overrides: Partial<RenderablePluginSlotRegistration> = {},
+): RenderablePluginSlotRegistration {
   return {
     slotId: 'chat.composer.above',
     pluginId: 'plugin-a',

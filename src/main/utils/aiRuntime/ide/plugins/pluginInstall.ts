@@ -926,6 +926,29 @@ export type PluginSourceInput =
   | { kind: 'github'; repo: string; ref?: string }
   | { kind: 'git'; url: string; ref?: string };
 
+/**
+ * 判断本地目录是否来自 node_modules 安装产物。
+ *
+ * 用户经常直接把 DSH profile 中已安装的插件目录加入 IDE。此类目录携带发布时
+ * 生成的 entry/client 产物，不应在复制安装时再次执行 `prepare`；源码 checkout
+ * 不在 node_modules 下，仍保留构建门控。检查解析后的真实路径以覆盖 junction /
+ * symlink 入口。
+ *
+ * @param dir 用户输入的本地插件目录
+ * @returns 路径任一规范形态包含 node_modules 段时为 true
+ */
+export function isInstalledPackageSourceDirectory(dir: string): boolean {
+  const candidates = [path.resolve(dir)];
+  try {
+    candidates.push(fs.realpathSync.native(dir));
+  } catch {
+    // info 源不存在时由后续安装管线给出明确错误；此处只做来源分类
+  }
+  return candidates.some((candidate) =>
+    candidate.split(/[\\/]+/).some((segment) => segment.toLowerCase() === 'node_modules'),
+  );
+}
+
 /** 从 GitHub URL 中提取 owner/repo（非 GitHub 返回 null） */
 function githubRepoFromSourceInputUrl(url: string): string | null {
   try {

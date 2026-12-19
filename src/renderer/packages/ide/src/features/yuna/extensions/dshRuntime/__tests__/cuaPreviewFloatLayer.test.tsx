@@ -19,7 +19,8 @@ import { pluginSlotRegistry } from '../../pluginSlotsCore';
 import { PluginSlotOutlet } from '../../PluginSlotOutlet';
 import { resetDshModulesForTest } from '../dshModuleRegistry';
 import { resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
-import { createDshPluginContext, resetProvidedServicesForTest } from '../dshContextShim';
+import { resetProvidedServicesForTest } from '../dshContextShim';
+import { publishDshWorkspaceNavigationSnapshot } from '../dshWorkspaceNavigationBridge';
 
 /** 读取真实客户端 bundle 源码 */
 function readBundle(pkg: string): string {
@@ -137,11 +138,7 @@ afterEach(() => {
 describe('app-cast 预览浮层渲染', () => {
   it('收到窗口快照后在 shell.overlay 渲染真实浮层，关闭与失败重试可用', async () => {
     // 侧栏已挂载会话：app-cast 跟随该会话订阅窗口快照
-    const probe = createDshPluginContext('bundle:app-cast-mounted');
-    const sidebar = (probe.ctx.get as (name: string) => unknown)('sidebarRight') as {
-      mounted: { getSnapshot: () => string | undefined; set: (next: string | undefined) => void };
-    };
-    sidebar.mounted.set('session-1');
+    publishDshWorkspaceNavigationSnapshot({ sessionId: 'session-1' });
     // 共享纹理桥
     (globalThis as { dshDesktop?: unknown }).dshDesktop = {
       textures: { onFrame: () => () => undefined },
@@ -235,7 +232,7 @@ describe('app-cast 预览浮层渲染', () => {
       expect(settingsDetail).toEqual({ sectionId: 'ui-cua' });
     } finally {
       act(() => {
-        sidebar.mounted.set(undefined);
+        publishDshWorkspaceNavigationSnapshot({});
       });
     }
   });

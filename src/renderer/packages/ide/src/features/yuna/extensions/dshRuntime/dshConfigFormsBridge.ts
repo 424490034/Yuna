@@ -125,6 +125,52 @@ export interface DshConfigFormsService {
   };
   /** 取设置文档镜像（官方 ConfigForms.describe 契约面） */
   describe(): DshSettingsDescribeFace;
+  /** 任一所列命名空间被 Host 服务期间保持注册（官方 ConfigForms.whileServed 契约面） */
+  whileServed(
+    namespaces: readonly string[],
+    register: (served: ReadonlySet<string>) => () => void,
+  ): () => void;
+}
+
+/**
+ * 基于 describe 镜像生成官方 whileServed 语义：
+ * 任一所列命名空间出现在服务清单时调用 register，全部消失（或返回的 disposer 被调用）时撤销。
+ */
+function createConfigFormsWhileServed(
+  service: Pick<DshConfigFormsService, 'describe'>,
+): (namespaces: readonly string[], register: (served: ReadonlySet<string>) => () => void) => () => void {
+  return (namespaces, register) => {
+    if (!Array.isArray(namespaces) || typeof register !== 'function') {
+      throw new TypeError('configForms.whileServed requires namespaces and a register callback');
+    }
+    const describe = service.describe();
+    let off: (() => void) | undefined;
+    let disposed = false;
+    const readServed = (): Set<string> => new Set(
+      (describe.getSnapshot().view?.namespaces ?? []).map((view) => view.ns),
+    );
+    const sync = (): void => {
+      if (disposed) return;
+      const served = readServed();
+      const watched = namespaces.some((namespace) => served.has(namespace));
+      if (watched && off === undefined) {
+        off = register(served);
+      } else if (!watched && off !== undefined) {
+        off();
+        off = undefined;
+      }
+    };
+    const unsubscribe = describe.subscribe(sync);
+    void Promise.resolve(describe.ensure()).catch(() => undefined);
+    sync();
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      unsubscribe();
+      off?.();
+      off = undefined;
+    };
+  };
 }
 
 /** plugins:getConfig RPC 响应消费面 */
@@ -887,12 +933,16 @@ function createDshConfigFormsFallbackService(): DshConfigFormsService {
     }
     return controller;
   };
-  return {
+  const base = {
     get: (entryId: string) =>
       ensure(typeof entryId === 'string' ? entryId : '') as unknown as DshConfigForm & {
         state: { getSnapshot(): DshConfigFormSnapshot; mutate: DshConfigForm['mutate'] };
       },
     describe: () => createDshSettingsDescribeFallback(),
+  };
+  return {
+    ...base,
+    whileServed: createConfigFormsWhileServed(base),
   };
 }
 
@@ -941,7 +991,7 @@ function createDshSettingsDescribeFallback(): DshSettingsDescribeFace {
 export function getDshConfigFormsService(
   shellFallback?: ShellApi | null,
   ownerPluginId?: string,
-): DshConfigFormsService | undefined {
+): DshConfigFormsService {
   const shell = boundShell ?? shellFallback ?? null;
   const ownerId = typeof ownerPluginId === 'string' ? ownerPluginId.trim() : '';
   const ownerInstallDir = ownerId ? resolveDshConfigInstallDir(ownerId) : '';
@@ -950,7 +1000,7 @@ export function getDshConfigFormsService(
   if (!shell) {
     return createDshConfigFormsFallbackService();
   }
-  return {
+  const service = {
     get: (entryId: string) => {
       // info 宿主组合行（ui-cua 等）没有插件安装目录：按行 id 走宿主行配置 RPC，
       //      不参与插件安装目录别名解析
@@ -974,6 +1024,10 @@ export function getDshConfigFormsService(
       }
       return describeMirror;
     },
+  };
+  return {
+    ...service,
+    whileServed: createConfigFormsWhileServed(service),
   };
 }
 
