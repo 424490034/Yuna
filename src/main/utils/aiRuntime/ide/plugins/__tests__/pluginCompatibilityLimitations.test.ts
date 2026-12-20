@@ -15,6 +15,7 @@ describe('findDshPluginCompatibilityLimitations', () => {
       'const account = ctx.accountUi.getSnapshot()',
       'ctx.workspaceChanges.summary(sessionId, seq)',
       'ctx.webTerminals.list()',
+      'ctx.forgeChanges.lenses.subscribe(listener)',
       'slots.register("mnemon.source.page", Page)',
 
 
@@ -22,15 +23,15 @@ describe('findDshPluginCompatibilityLimitations', () => {
       'slots.register("sidebar.right.tab.preview", Tab)',
       'slots.register("deliverables.review.file.actions", Actions)',
 
-      'slots.register("forge.review.conversation", ReviewChat)',
+
     ].join('\n'));
     expect(limitations.map((item) => item.id)).toEqual([
       'account-ui',
       'workspace-summary',
       'web-terminals',
+      'forge-review-provider',
       'slot-mnemon',
       'slot-approximate',
-      'slot-missing-top-level',
     ]);
   });
 
@@ -41,6 +42,8 @@ describe('findDshPluginCompatibilityLimitations', () => {
       'defineConversationView({ target: "chat" })',
       'ctx.workspaceChanges.diff(sessionId, seq, 0)',
       'ctx.remote.$stream(options)',
+      'slots.register("forge.changes.toolbar", ForgeToolbar)',
+      'slots.register("forge.changes.file.menu", ForgeFileMenu)',
       'slots.register("connectors.actions", ConnectorAction)',
       'slots.register("sidebar.session.action", NewSessionHoc)',
       'children: { "app-cast.overlay": child, "conversation.chat.selection-actions": selection }',

@@ -29,6 +29,7 @@ import { ScmRepositoriesRepoInput, ScmRepositoriesRepoView } from './scm/reposit
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 import { getExtHostBootStatus, startExtHostBootstrap, subscribeExtHostBootStatus } from '../../extensions/extHostBoot';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { ForgeReviewExtensionCard } from './forge/ForgeCompatibilitySlots';
 import { getDshCurrentSessionSource } from '../../extensions/dshRuntime/dshUiWorkspaceService';
 
 /**
@@ -832,6 +833,11 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 				</div>
 				</>
 			)}
+			<ForgeReviewExtensionCard
+				t={t}
+				sessionId={dshCurrentSession.sessionId ?? null}
+				workspaceRoot={workspace ?? null}
+			/>
 			{/* Git 日志面板：常驻底部命令输出流（默认折叠，展开后增量追加并自动滚动） */}
 			{hasShellAndWorkspace ? (
 				<GitOutputPanel

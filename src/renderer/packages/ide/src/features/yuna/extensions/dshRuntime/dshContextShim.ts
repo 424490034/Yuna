@@ -53,6 +53,7 @@ import { dshUiSessionPendingInteractions } from './dshUiSessionPendingService';
 import { createDshWebTerminalsService } from './dshWebTerminalsService';
 import { dshUiConversationService } from './dshUiConversationService';
 import { EMPTY_CONVERSATION_SNAPSHOT, dshConversationRuntime } from './dshConversationRuntime';
+import { getDshForgeChangesCompatibilityService } from './dshForgeCompatibility';
 import { dshConversationService } from './dshConversationService';
 import { dshJobsService } from './dshJobsService';
 import { getDshCurrentWorkspaceSource } from './dshWorkspaceNavigationBridge';
@@ -2119,6 +2120,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     conversation: dshConversationService,
     conversationEvents: dshUiConversationService.events,
     conversationViews: dshUiConversationService.views,
+    forgeChanges: getDshForgeChangesCompatibilityService(),
     fileUpload: dshFileUploadService,
     settingsSchema: dshSettingsSchemaService,
     accountUi: dshAccountUiService,
@@ -2511,6 +2513,9 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       }
       if (name === 'conversationViews') {
         return dshUiConversationService.views;
+      }
+      if (name === 'forgeChanges') {
+        return getDshForgeChangesCompatibilityService();
       }
       // info layout 服务（官方 ui-layout 消费子集）：panelInfo 快照（activePanelId）与
       //      selectPanel 动作。dshmarket 清理时读 activePanelId 并 selectPanel(null)；mnemon

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
 	diffPathToWorkspaceRel,
 	extractDiffDisplayPath,
@@ -17,6 +17,8 @@ import { countAgentDiffLinesForPreviewPx } from '../../utils/pretextLayout';
 import { useI18n } from '../../i18n/I18nContext';
 import { AgentDiffLineList, IconChevronDiff } from './AgentDiffLineList';
 import { useParsedDiff } from './hooks/useAgentDiffParsed';
+import { ForgeDiffExtensionPanel } from '../sidebar/forge/ForgeCompatibilitySlots';
+import { getDshCurrentSessionSource } from '../../extensions/dshRuntime/dshUiWorkspaceService';
 
 /** 折叠预览区大致像素上限（长行折行后由 Pretext 按真实排版高度截断，替代固定行数） */
 const DIFF_PREVIEW_MAX_BODY_PX = 240;
@@ -48,6 +50,12 @@ type Props = {
 
 export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, onOpenFile }: Props) {
 	const { t } = useI18n();
+	const dshCurrentSessionSource = getDshCurrentSessionSource();
+	const dshCurrentSession = useSyncExternalStore(
+		dshCurrentSessionSource.subscribe,
+		dshCurrentSessionSource.getSnapshot,
+		dshCurrentSessionSource.getSnapshot,
+	);
 	const rawPath = extractDiffDisplayPath(diff);
 	const rel = diffPathToWorkspaceRel(rawPath, workspaceRoot);
 	const openTarget = (rel || rawPath.replace(/\\/g, '/')).trim();
@@ -233,6 +241,14 @@ export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, 
 					</div>
 				) : null}
 			</div>
+			<ForgeDiffExtensionPanel
+				t={t}
+				sessionId={dshCurrentSession.sessionId ?? null}
+				path={rel || openTarget}
+				startLine={Math.max(1, revealLine ?? 1)}
+				endLine={Math.max(1, revealLine ?? 1)}
+				digest={`ide:${openTarget}:${diff.length}:${diff.slice(0, 48)}`}
+			/>
 		</div>
 	);
 });
