@@ -154,7 +154,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 | typecheck | `node scripts/typecheck-split.mjs --serial`（main + renderer 两个编译单元） | exit 0 |
 | jest（变更文件） | `pnpm exec jest <28 个变更测试文件> --runInBand` | 28 suites / 309 tests 全通过 |
 | jest（相关既有回归） | `pnpm exec jest <gateway proxyStream、localGateway 全部、providerIdentityGatewayCore、codeCli、codeCliAcp、lazyGroups、shared/download 等 18 个套件> --runInBand` | 18 suites / 239 tests 全通过 |
-| cargo test | `cargo test --workspace --offline`（引擎仓库 `D:\code\me\local-llm-engine`） | 初轮 99 passed / 0 failed；GGUF 修复后复跑 100 passed / 0 failed（core 63+5+17、server 8+1+6） |
+| cargo test | `cargo test --workspace --offline`（引擎目录 `D:\code\me\yuna-platform-rust\localModels`） | 初轮 99 passed / 0 failed；GGUF 修复后复跑 100 passed / 0 failed（core 63+5+17、server 8+1+6） |
 | build | `pnpm run build` | exit 0（主进程、preload、renderer 构建成功） |
 | 规则检查 | `pnpm run rules:check` | exit 0 |
 
