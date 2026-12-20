@@ -11,6 +11,7 @@ import {
   type LocalLlmDraftKind,
   type LocalLlmDraftSampling,
   type LocalLlmKvCacheType,
+  type LocalLlmThinkingMode,
 } from '../../../../../../../shared/localLlm/contracts';
 import {
   getKvCacheOptions,
@@ -69,6 +70,13 @@ const CPU_MOE_OPTIONS: Array<{ value: LocalLlmCpuMoeMode; label: string }> = [
   { value: 'off', label: '关闭' },
   { value: 'all', label: '全部专家在 CPU' },
   { value: 'custom', label: '前 N 层专家在 CPU' },
+];
+
+// 思考模式选项
+const THINKING_OPTIONS: Array<{ value: LocalLlmThinkingMode; label: string }> = [
+  { value: 'auto', label: '自动' },
+  { value: 'on', label: '开启' },
+  { value: 'off', label: '关闭' },
 ];
 
 // 高级参数字段
@@ -329,7 +337,58 @@ export function AdvancedPresetFields(
         hint="首次请求就绪等待不得低于 300000 毫秒。"
         onChange={(readinessTimeoutMs) => onChange({ readinessTimeoutMs })}
       />
-      </FieldGrid>
+      {support?.mlock ? (
+        <BooleanField
+          label="锁定内存（mlock）"
+          value={form.mlock}
+          onChange={(mlock) => onChange({ mlock })}
+        />
+      ) : null}
+      {support?.thinking ? (
+        <SelectField<LocalLlmThinkingMode>
+          label="思考模式"
+          value={form.thinking}
+          options={THINKING_OPTIONS}
+          onChange={(thinking) => onChange({ thinking })}
+        />
+      ) : null}
+      {support?.thinking && form.thinking !== 'off' ? (
+        <Field>
+          <FieldLabel>思考强度</FieldLabel>
+          <Input
+            value={form.reasoningEffort ?? ''}
+            placeholder="例如 low / high"
+            aria-label="思考强度"
+            onChange={(event) => onChange({ reasoningEffort: event.target.value })}
+          />
+          <FieldHint>由模型聊天模板决定可用等级。</FieldHint>
+        </Field>
+      ) : null}
+      {support?.extraArgs ? (
+        <Field>
+          <FieldLabel>额外 llama-server 参数</FieldLabel>
+          <Input
+            value={form.extraArgs ?? ''}
+            placeholder="例如 --cache-reuse 256"
+            aria-label="额外 llama-server 参数"
+            onChange={(event) => onChange({ extraArgs: event.target.value })}
+          />
+          <FieldHint>空格分隔；带空格的参数请使用引号包裹。</FieldHint>
+        </Field>
+      ) : null}
+      {support?.chatTemplate ? (
+        <Field>
+          <FieldLabel>自定义聊天模板</FieldLabel>
+          <Input.TextArea
+            value={form.chatTemplate ?? ''}
+            autoSize={{ minRows: 2, maxRows: 6 }}
+            placeholder="Jinja 模板文本；留空使用模型自带模板"
+            aria-label="自定义聊天模板"
+            onChange={(event) => onChange({ chatTemplate: event.target.value })}
+          />
+        </Field>
+      ) : null}
+    </FieldGrid>
       {support?.lora ? (
         <LoraSelectionField
           files={loraFiles}
