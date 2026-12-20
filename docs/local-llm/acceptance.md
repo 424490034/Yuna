@@ -621,3 +621,10 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：localGatewayLocalLlm tests 18 tests 通过；ESLint exit 0、serial typecheck exit 0。
 
 仍未实现：真实 MoE/vision/投机解码推理验收。
+
+## 48. 部署功能补齐 1：LoRA 适配器列表窗口
+
+- 模型摘要栏新增“查看 LoRA 适配器”图标按钮；新增 `AdaptersDialog`，从当前快照 `snapshot.models[].resources.loraFiles` 汇总已配对的适配器路径与兼容模型列表，按路径排序，空状态给出提示。
+- 该窗口让用户可以在加载前查看适配器被哪些模型识别/配对；实际加载仍通过现有模型详情页的 LoRA 选择入口。
+- 尚未接入：适配器 GGUF 元数据（架构、LoRA alpha、基础模型）、PEFT → GGUF 转换，这两项目前仍未开发。
+- 验证：独立 worktree 内 ESLint exit 0、serial typecheck exit 0、`ModelLibrary.test.tsx` 4 tests 通过。

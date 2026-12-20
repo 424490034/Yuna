@@ -4,7 +4,7 @@
 import type { ReactElement } from 'react';
 import { useMemo } from 'react';
 import { Button, Popconfirm } from 'antd';
-import { DeleteOutlined, FileTextOutlined, ReloadOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, DeleteOutlined, FileTextOutlined, ReloadOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import type {
   LocalLlmActivity,
@@ -49,6 +49,8 @@ interface SummaryBarProps {
   onRefresh: () => void | Promise<void>;
   // 打开运行日志窗口
   onOpenLogs: () => void;
+  // 打开 LoRA 适配器列表窗口
+  onOpenAdapters: () => void;
 }
 
 // 描述当前硬件
@@ -139,6 +141,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<AppstoreOutlined />}
+          title="查看 LoRA 适配器"
+          aria-label="查看 LoRA 适配器"
+          onClick={props.onOpenAdapters}
         />
         <Button
           type="text"

@@ -23,6 +23,7 @@ import {
 } from '../utils/localLlmPreferences';
 import { LibraryToolbar } from './LibraryToolbar';
 import { ModelLogDialog } from './ModelLogDialog';
+import { AdaptersDialog } from './AdaptersDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -70,6 +71,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [labels, setLabels] = useState<Record<string, string>>(() => readModelLabels());
   // 运行日志窗口是否打开
   const [logsOpen, setLogsOpen] = useState(false);
+  // LoRA 适配器窗口是否打开
+  const [adaptersOpen, setAdaptersOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -136,6 +139,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenLogs = useCallback(() => setLogsOpen(true), []);
   // 关闭运行日志窗口
   const handleCloseLogs = useCallback(() => setLogsOpen(false), []);
+  // 打开 LoRA 适配器窗口
+  const handleOpenAdapters = useCallback(() => setAdaptersOpen(true), []);
+  // 关闭 LoRA 适配器窗口
+  const handleCloseAdapters = useCallback(() => setAdaptersOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -192,6 +199,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onClearModule={controller.clearModule}
         onRefresh={controller.refresh}
         onOpenLogs={handleOpenLogs}
+        onOpenAdapters={handleOpenAdapters}
       />
       <MainLayout>
         <LibraryColumn>
@@ -235,6 +243,11 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         />
       </MainLayout>
       <ModelLogDialog open={logsOpen} onClose={handleCloseLogs} />
+      <AdaptersDialog
+        open={adaptersOpen}
+        onClose={handleCloseAdapters}
+        models={snapshot.models}
+      />
     </>
   );
 }
