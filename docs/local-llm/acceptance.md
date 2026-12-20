@@ -510,3 +510,10 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 模型库将标签应用到模型表格与详情标题；详情头部新增“模型标签”输入框，输入即时更新并持久化。
 - 该批改动未继续提交到 `vite`，已迁移到独立工作区 `D:\code\me\yuan-platform-local-llm`（分支 `feat/local-llm-addon`），与主仓其他并行改动物理隔离。
 - 验证（独立 worktree 内）：`ModelLibrary.test.tsx`、`localLlmPreferences.test.ts` 共 8 tests 通过。
+
+## 34. 参考功能补齐 7：模型目录自动监听（独立 worktree）
+
+- 新增 `LocalLlmModelWatcher`：基于 `fs.watch(..., { recursive: true })` 监听模块 `models` 目录，对连续文件事件做 500ms 合并，触发一次强制重新扫描；监听失败静默退化，手动“重新扫描”仍可用。
+- `LocalLlmService` 在模块初始化成功或切换成功时按 `moduleRoot + manifest.dataLayout.modelsDir` 启动/重建监听；`clearModule` 与 `shutdown` 时停止监听；watcher 句柄 `unref()`，不阻止进程退出。
+- 新增 `LocalLlmModelWatcher.test.ts` 覆盖事件合并重启、停止后不回调与目录不可监听静默退化；`LocalLlmService.test.ts` 回归通过（2 suites / 14 tests）。
+- 独立 worktree 内 ESLint exit 0、serial typecheck exit 0。

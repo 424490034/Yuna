@@ -25,6 +25,7 @@ import {
 import { validateLocalLlmSnapshot } from '../../../shared/localLlm/validation';
 import { LocalLlmConfigStore } from './LocalLlmConfigStore';
 import { LocalLlmDiagnostics } from './LocalLlmDiagnostics';
+import { LocalLlmModelWatcher } from './LocalLlmModelWatcher';
 import { LocalLlmModuleInstaller } from './LocalLlmModuleInstaller';
 import type {
   LocalLlmInstalledModule,
@@ -140,6 +141,8 @@ export class LocalLlmService {
   private readonly unsubscribeSupervisor: () => void;
   // 实例处于过渡态时的刷新定时器
   private instanceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  // 模型目录监听器
+  private modelWatcher: LocalLlmModelWatcher | null = null;
   // 操作串行队列尾部
   private mutationChain: Promise<void> = Promise.resolve();
   // 初始化承诺，保证只执行一次
@@ -301,6 +304,7 @@ export class LocalLlmService {
         return this.failWithCurrent(result.fault);
       }
       this.lastResolvedModule = resolved.value;
+      this.restartModelWatcher(resolved.value);
       return result;
     });
   }
@@ -313,6 +317,7 @@ export class LocalLlmService {
         return this.failWithCurrent(cleared.fault);
       }
       this.lastResolvedModule = null;
+      this.stopModelWatcher();
       try {
         const result = await this.supervisor.reset();
         if (result.fault) {
@@ -377,6 +382,7 @@ export class LocalLlmService {
     }
     this.disposed = true;
     this.clearInstanceRefreshTimer();
+    this.stopModelWatcher();
     try {
       this.unsubscribeSupervisor();
     } catch {
@@ -410,6 +416,7 @@ export class LocalLlmService {
         return;
       }
       this.lastResolvedModule = resolved.value;
+      this.restartModelWatcher(resolved.value);
     } catch {
       await this.recordFault(
         createLocalLlmFault({ code: LOCAL_LLM_FAULT_CODES.internalError, detail: { stage: 'initialize' } }),
@@ -467,6 +474,30 @@ export class LocalLlmService {
     if (this.instanceRefreshTimer !== null) {
       clearTimeout(this.instanceRefreshTimer);
       this.instanceRefreshTimer = null;
+    }
+  }
+
+  // 停止模型目录监听
+  private stopModelWatcher(): void {
+    this.modelWatcher?.stop();
+    this.modelWatcher = null;
+  }
+
+  // 按当前模块重建模型目录监听；监听失败时保持手动扫描可用
+  private restartModelWatcher(module: ResolvedLocalLlmModule): void {
+    this.stopModelWatcher();
+    const modelsDir = path.join(
+      module.moduleRoot,
+      ...module.manifest.dataLayout.modelsDir.split(/[\\/]+/).filter(Boolean),
+    );
+    const watcher = new LocalLlmModelWatcher({
+      dir: modelsDir,
+      onChange: () => {
+        void this.scanModels({ force: true }).catch(() => undefined);
+      },
+    });
+    if (watcher.start()) {
+      this.modelWatcher = watcher;
     }
   }
 
