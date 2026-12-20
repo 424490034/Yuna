@@ -638,3 +638,12 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 说明：目前只有搜索/解析后端；Discover 页面 UI、量化文件大小与显存是否放得下的判断、实际下载/断点续传/哈希校验、模型更新通知仍未开发。
 
 Typecheck 备注：全量 typecheck 当前被工作区里并行产生的未跟踪 `src/main/utils/superAgent/SuperAgentService.ts` 编译错误阻塞（12 个 error，均为该无关文件）；本次改动的 Discover 相关文件在 typecheck 日志中没有报错。
+
+## 50. 部署功能补齐 3：Discover 搜索窗口 UI
+
+- 摘要栏新增“发现 GGUF 模型”图标按钮；新增 `DiscoverDialog`：输入关键词后调用 `LocalLlmApi.discoverModels`，展示仓库 ID、下载/点赞数、gated 状态、GGUF 文件数量与前几个文件名。
+- 搜索中按钮 loading 且禁止重复触发；空结果、失败与初始状态都有明确提示；Modal 使用 `getYunaRootPopupContainer`。
+- 尚未接入：下载模型、断点续传/哈希校验、量化项“能否放进显存”的判断、模型更新通知。
+- 验证：ESLint exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工作区中并行产生的未跟踪 `SuperAgentService.ts`；本次改动文件没有报错。

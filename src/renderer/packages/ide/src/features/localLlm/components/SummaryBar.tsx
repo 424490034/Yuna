@@ -4,7 +4,13 @@
 import type { ReactElement } from 'react';
 import { useMemo } from 'react';
 import { Button, Popconfirm } from 'antd';
-import { AppstoreOutlined, DeleteOutlined, FileTextOutlined, ReloadOutlined } from '@ant-design/icons';
+import {
+  AppstoreOutlined,
+  CompassOutlined,
+  DeleteOutlined,
+  FileTextOutlined,
+  ReloadOutlined,
+} from '@ant-design/icons';
 import styled from 'styled-components';
 import type {
   LocalLlmActivity,
@@ -51,6 +57,8 @@ interface SummaryBarProps {
   onOpenLogs: () => void;
   // 打开 LoRA 适配器列表窗口
   onOpenAdapters: () => void;
+  // 打开 Hugging Face 模型发现窗口
+  onOpenDiscover: () => void;
 }
 
 // 描述当前硬件
@@ -141,6 +149,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<CompassOutlined />}
+          title="发现 GGUF 模型"
+          aria-label="发现 GGUF 模型"
+          onClick={props.onOpenDiscover}
         />
         <Button
           type="text"

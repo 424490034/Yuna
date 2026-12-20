@@ -24,6 +24,7 @@ import {
 import { LibraryToolbar } from './LibraryToolbar';
 import { ModelLogDialog } from './ModelLogDialog';
 import { AdaptersDialog } from './AdaptersDialog';
+import { DiscoverDialog } from './DiscoverDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -73,6 +74,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [logsOpen, setLogsOpen] = useState(false);
   // LoRA 适配器窗口是否打开
   const [adaptersOpen, setAdaptersOpen] = useState(false);
+  // Hugging Face 模型发现窗口是否打开
+  const [discoverOpen, setDiscoverOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -143,6 +146,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenAdapters = useCallback(() => setAdaptersOpen(true), []);
   // 关闭 LoRA 适配器窗口
   const handleCloseAdapters = useCallback(() => setAdaptersOpen(false), []);
+  // 打开 Hugging Face 模型发现窗口
+  const handleOpenDiscover = useCallback(() => setDiscoverOpen(true), []);
+  // 关闭 Hugging Face 模型发现窗口
+  const handleCloseDiscover = useCallback(() => setDiscoverOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -200,6 +207,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onRefresh={controller.refresh}
         onOpenLogs={handleOpenLogs}
         onOpenAdapters={handleOpenAdapters}
+        onOpenDiscover={handleOpenDiscover}
       />
       <MainLayout>
         <LibraryColumn>
@@ -248,6 +256,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onClose={handleCloseAdapters}
         models={snapshot.models}
       />
+      <DiscoverDialog open={discoverOpen} onClose={handleCloseDiscover} />
     </>
   );
 }
