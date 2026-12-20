@@ -909,6 +909,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 结果：握手 `protocolVersion=1`、健康 `ready=true`、扫描 3 个模型；加载 `llama-3.2-1b-instruct:q4_k_m`（CPU/Q4_K_M）后实例进入 `ready`；真实 `chat/completions` 返回 `Hi.`（usage prompt 42 / completion 3，timings 约 55.8 tok/s）；随后卸载成功；脚本结束检查无残留 llama-server 进程，测试引擎进程已清理。
 - 这说明新引擎契约字段与模型加载/对话基础链路在当前代码版本下可用；视觉投影器、投机解码、MoE、GPU/CUDA 等专用路径仍未用对应模型做真实验收。
 
+## 83. 重建引擎后真实 CUDA 推理冒烟
+
+- 用同一份当前引擎代码构建的 debug `yuna-local-llm.exe` 配合已用 Windows 发布密钥签名的 CUDA 测试模块（`D:\code\me\yuna-test\local-llm-test-module-cuda`）运行 `smoke-debug-cuda-engine.ps1`。
+- 结果：健康 `ready=true`，能力 backends `cpu,cuda`，扫描 2 个模型；以 base preset `backend=cuda, gpuLayers=99` 加载 `llama-3.2-1b-instruct:q4_k_m`，实例进入 `ready`；真实 `chat/completions` 返回 `Hi.`（usage prompt 42 / completion 3，约 54.8 tok/s）；`unload` 返回 `unloaded`；脚本收尾 `LLAMA_PROCS_BEFORE_STOP=0` / `LLAMA_PROCS_AFTER_STOP=0`，本引擎进程已清理。
+- 说明：仍未用专用模型验证视觉投影器、投机解码、MoE；此次 CUDA 冒烟验证的是普通文本模型 + CUDA 后端。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
