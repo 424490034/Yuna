@@ -26,6 +26,7 @@ const { createRequire } = require('module');
 const semver = require('semver');
 const { verifyBundledBinaries, downloadForPlatform } = require('./download-binaries.js');
 const { getEngineArch, buildAria2ExtraResources } = require('./package-target.cjs');
+const { buildNativeExcludePatterns } = require('./package-native-filter.cjs');
 
 /**
  * 校验内置团队专家目录完整性；缺失/不足阈值时自动从上游拉取补齐
@@ -467,11 +468,20 @@ exports.default = async function (context) {
     console.log(`  ✅ ${pkg}`);
   }
 
-  // 6. 生成排除规则：排除非当前平台的所有平台包
+  // 6. 生成排除规则：静态已知包与依赖清单动态检测结果合并，覆盖新增的 DSH 原生包
   const excludePackages = PACKAGES.filter((p) => !currentKeepPackages.includes(p));
   // 使用 **/node_modules/ 前缀匹配任意深度的嵌套 node_modules
   // 例如部分依赖内部嵌套了全部平台变体作为 optionalDependencies
-  const excludePatterns = excludePackages.map((p) => `!**/node_modules/${p}/**`);
+  const nativeFilter = buildNativeExcludePatterns({
+    nodeModulesDir: join(__dirname, '..', 'node_modules'),
+    platform,
+    arch,
+    additionalPackageNames: excludePackages,
+  });
+  const excludePatterns = nativeFilter.patterns;
+  console.log(
+    `[before-pack] 动态检测到 ${nativeFilter.incompatiblePackageNames.length} 个不兼容平台包`,
+  );
 
   // 7. 将排除规则注入 electron-builder 配置
   // 使用 context.packager.config 直接修改运行时的打包配置
