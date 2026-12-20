@@ -557,3 +557,8 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：localGatewayLocalLlm tests 11 tests 通过（新增 echo 拼接与 n 透传）；ESLint exit 0、serial typecheck exit 0。
 
 仍未实现：`logprobs` 与 `/v1/embeddings`。
+
+## 40. legacy completions 数组 + echo
+
+- 解除“prompt 数组不能配合 echo”的限制：数组中的每个 prompt 分别拼接到自己对应的所有 choice 上；单 prompt echo 保持不变；流式 + 数组与流式 + echo 仍明确拒绝。
+- 验证：localGatewayLocalLlm tests 12 tests 通过（新增数组 echo 用例）；ESLint exit 0。

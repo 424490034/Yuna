@@ -97,9 +97,6 @@ export function buildChatCompletionRequestsFromCompletion(
     if (stream) {
       return { ok: false, message: 'streaming multiple prompts is not supported' };
     }
-    if (input.echo === true) {
-      return { ok: false, message: 'echo with multiple prompts is not supported' };
-    }
     const chatBodies: JsonRecord[] = [];
     for (const prompt of input.prompt) {
       const converted = buildChatCompletionRequestFromCompletion({ ...input, prompt });
@@ -113,7 +110,7 @@ export function buildChatCompletionRequestsFromCompletion(
       stream,
       chatBodies,
       prompts: input.prompt as string[],
-      echo: false,
+      echo: input.echo === true,
     };
   }
   const converted = buildChatCompletionRequestFromCompletion(input);
