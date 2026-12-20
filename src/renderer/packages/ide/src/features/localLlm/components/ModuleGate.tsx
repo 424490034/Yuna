@@ -13,6 +13,7 @@ import {
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 import { resolveLocalLlmGateStatus } from '../utils/gate';
 import { ModulePicker } from './ModulePicker';
+import { DistributionInstallList } from './DistributionInstallList';
 import {
   BodyText,
   CenterFill,
@@ -80,6 +81,11 @@ function BlockedView(props: {
             />
           </>
         ) : null}
+        <DistributionInstallList
+          modules={props.controller.installableModules}
+          pending={props.controller.pending}
+          onInstall={props.controller.installModule}
+        />
       </GateCard>
     </CenterFill>
   );

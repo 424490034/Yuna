@@ -11,6 +11,8 @@ import {
   LOCAL_LLM_FAULT_CODES,
   createLocalLlmFault,
   type LocalLlmFault,
+  type LocalLlmDistributionListing,
+  type LocalLlmInstallableModule,
   type LocalLlmLoadRequest,
   type LocalLlmModuleSelection,
   type LocalLlmResult,
@@ -23,7 +25,10 @@ import { validateLocalLlmSnapshot } from '../../../shared/localLlm/validation';
 import { LocalLlmConfigStore } from './LocalLlmConfigStore';
 import { LocalLlmDiagnostics } from './LocalLlmDiagnostics';
 import { LocalLlmModuleInstaller } from './LocalLlmModuleInstaller';
-import type { LocalLlmModuleDistribution } from './LocalLlmModuleDistribution';
+import type {
+  LocalLlmInstalledModule,
+  LocalLlmModuleDistribution,
+} from './LocalLlmModuleDistribution';
 import { resolveLocalLlmModule } from './LocalLlmModuleResolver';
 import type { LocalLlmTrustedPublicKeys } from './moduleSignature';
 import {
@@ -182,6 +187,45 @@ export class LocalLlmService {
   // 读取模块安装器；未装配时为 null
   getInstaller(): LocalLlmModuleInstaller | null {
     return this.installer;
+  }
+
+  /** 读取当前宿主平台与架构可安装的受信分发版本 */
+  getDistributionListing(): LocalLlmDistributionListing {
+    const entries = this.installer?.getDistributionEntries() ?? [];
+    const modules: LocalLlmInstallableModule[] = [];
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      if (entry.platform !== process.platform || entry.arch !== process.arch) {
+        continue;
+      }
+      const key = `${entry.moduleId}@${entry.moduleVersion}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      modules.push({ moduleId: entry.moduleId, moduleVersion: entry.moduleVersion });
+    }
+    return { modules };
+  }
+
+  /** 安装并激活受信分发清单中指定的模块版本 */
+  async installDistributionModule(input: {
+    moduleId: string;
+    moduleVersion: string;
+  }): Promise<LocalLlmResult<LocalLlmInstalledModule>> {
+    if (!this.installer) {
+      return {
+        ok: false,
+        fault: createLocalLlmFault({
+          code: LOCAL_LLM_FAULT_CODES.configInvalid,
+          detail: { field: 'distribution', reason: 'distribution_unavailable' },
+        }),
+      };
+    }
+    return this.installer.install({
+      moduleId: input.moduleId,
+      moduleVersion: input.moduleVersion,
+    });
   }
 
   // 读取受信配置路径，供诊断使用

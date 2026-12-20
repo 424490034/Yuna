@@ -7,6 +7,7 @@
 
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  type LocalLlmDistributionListing,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmModuleSelection,
   type LocalLlmScanRequest,
@@ -43,6 +44,12 @@ export interface LocalLlmRouteHandlers {
   // 卸载模型实例
   unloadInstance: (
     context?: LocalLlmHandlerContext<LocalLlmUnloadInstanceRequest>,
+  ) => Promise<LocalLlmSnapshot>;
+  // 读取受信分发清单中可安装的模块版本
+  distributionList: (context?: LocalLlmHandlerContext<unknown>) => Promise<LocalLlmDistributionListing>;
+  // 安装受信分发清单中的指定版本并返回最新快照
+  installModule: (
+    context?: LocalLlmHandlerContext<{ moduleId: string; moduleVersion: string }>,
   ) => Promise<LocalLlmSnapshot>;
 }
 
@@ -158,6 +165,32 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return result.snapshot;
+    },
+    async distributionList(context) {
+      // 列表读取不依赖请求体
+      void context;
+      return requireService(getService).getDistributionListing();
+    },
+    async installModule(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.moduleId !== 'string' ||
+        body.moduleId.length === 0 ||
+        typeof body.moduleVersion !== 'string' ||
+        body.moduleVersion.length === 0
+      ) {
+        throw unavailable();
+      }
+      const result = await service.installDistributionModule({
+        moduleId: body.moduleId,
+        moduleVersion: body.moduleVersion,
+      });
+      if (!result.ok) {
+        throw unavailable();
+      }
+      return service.getSnapshot();
     },
   };
 }

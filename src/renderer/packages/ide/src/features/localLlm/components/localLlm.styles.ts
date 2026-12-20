@@ -211,3 +211,25 @@ export const LibraryColumn = styled.div`
   display: flex;
   flex-direction: column;
 `;
+
+// 受信分发清单中的可安装版本区块
+export const DistributionSection = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+`;
+
+// 单个可安装版本的横向行
+export const DistributionRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+`;
+
+// 可安装版本文字
+export const DistributionLabel = styled.span`
+  color: ${theme.textSecondary};
+  font-size: var(--void-font-size-sm);
+`;

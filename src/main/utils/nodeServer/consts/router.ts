@@ -1102,6 +1102,8 @@ export enum NodeIPCServerUrl {
   LocalLlmScanModels = '/local-llm/models/scan',
   LocalLlmLoadInstance = '/local-llm/instances/load',
   LocalLlmUnloadInstance = '/local-llm/instances/unload',
+  LocalLlmDistributionList = '/local-llm/module/distribution',
+  LocalLlmInstallModule = '/local-llm/module/install',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

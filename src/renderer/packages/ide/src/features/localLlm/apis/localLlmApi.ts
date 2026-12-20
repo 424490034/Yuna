@@ -9,6 +9,7 @@ import {
   LOCAL_LLM_IPC_CHANNELS,
   LOCAL_LLM_MANAGEMENT_ROUTES,
   type LocalLlmLoadInstanceRequest,
+  type LocalLlmDistributionListing,
   type LocalLlmManagementRoutePath,
   type LocalLlmModulePickResult,
   type LocalLlmModuleSelection,
@@ -52,6 +53,10 @@ export interface LocalLlmApi {
   loadInstance: (request: LocalLlmLoadInstanceRequest) => Promise<LocalLlmSnapshot>;
   // 请求卸载模型实例
   unloadInstance: (request: LocalLlmUnloadInstanceRequest) => Promise<LocalLlmSnapshot>;
+  // 读取受信分发清单中可安装的模块版本
+  listInstallableModules: () => Promise<LocalLlmDistributionListing['modules']>;
+  // 安装受信分发清单中的指定版本并返回最新快照
+  installModule: (request: { moduleId: string; moduleVersion: string }) => Promise<LocalLlmSnapshot>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -121,11 +126,11 @@ function parseSelection(raw: unknown): LocalLlmModulePickResult {
   throw new Error('local_llm_selection_invalid');
 }
 
-// 向管理路由提交 JSON 并解析最新快照
-async function postManagement(
+// 向管理路由提交 JSON 并返回原始响应
+async function postManagementRaw(
   path: LocalLlmManagementRoutePath,
   body: unknown,
-): Promise<LocalLlmSnapshot> {
+): Promise<unknown> {
   // 单独的请求实例不经过全局提示拦截器，失败文案由页面统一映射
   const response = await axios.request({
     url: `http://127.0.0.1:${getServePort()}/api${path}`,
@@ -134,7 +139,36 @@ async function postManagement(
     timeout: 30000,
     adapter: 'fetch',
   });
-  return parseSnapshot(response.data);
+  return response.data;
+}
+
+// 向管理路由提交 JSON 并解析最新快照
+async function postManagement(
+  path: LocalLlmManagementRoutePath,
+  body: unknown,
+): Promise<LocalLlmSnapshot> {
+  return parseSnapshot(await postManagementRaw(path, body));
+}
+
+// 校验可安装版本列表响应
+function parseDistributionListing(input: unknown): LocalLlmDistributionListing {
+  const raw = input as { modules?: unknown } | null;
+  if (!raw || !Array.isArray(raw.modules)) {
+    throw new Error('local_llm_distribution_invalid');
+  }
+  const modules: LocalLlmDistributionListing['modules'] = [];
+  for (const item of raw.modules) {
+    const record = item as { moduleId?: unknown; moduleVersion?: unknown } | null;
+    if (
+      !record ||
+      typeof record.moduleId !== 'string' ||
+      typeof record.moduleVersion !== 'string'
+    ) {
+      throw new Error('local_llm_distribution_invalid');
+    }
+    modules.push({ moduleId: record.moduleId, moduleVersion: record.moduleVersion });
+  }
+  return { modules };
 }
 
 // 实际使用的管理数据访问实现
@@ -202,5 +236,17 @@ export const localLlmApi: LocalLlmApi = {
   async unloadInstance(request) {
     // 卸载请求体直接使用契约 DTO
     return postManagement(LOCAL_LLM_MANAGEMENT_ROUTES.unloadInstance.path, request);
+  },
+  async listInstallableModules() {
+    // 列表接口不包含下载地址或签名信息，只暴露模块标识与版本号
+    const raw = await postManagementRaw(
+      LOCAL_LLM_MANAGEMENT_ROUTES.listDistribution.path,
+      {},
+    );
+    return parseDistributionListing(raw).modules;
+  },
+  async installModule(request) {
+    // 安装成功后主进程已切换并激活模块，这里返回最新快照
+    return postManagement(LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path, request);
   },
 };

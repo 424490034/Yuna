@@ -40,12 +40,25 @@ function createHarness() {
   );
   const service = {
     getSnapshot: jest.fn(() => snapshot),
+    getDistributionListing: jest.fn(() => ({
+      modules: [{ moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0' }],
+    })),
     refreshInstances: jest.fn(async () => ({ snapshot, fault: null })),
     selectModule: ok,
     clearModule: ok,
     scanModels: ok,
     loadInstance: ok,
     unloadInstance: ok,
+    installDistributionModule: jest.fn(async (): Promise<unknown> => ({
+      ok: true,
+      value: {
+        moduleId: 'dev.yuna.local-llm-smoke',
+        moduleVersion: '0.1.0',
+        moduleRoot: 'C:\\modules\\dev.yuna.local-llm-smoke\\0.1.0',
+        selection: { kind: 'folder', path: 'C:\\modules\\dev.yuna.local-llm-smoke\\0.1.0' },
+        reusedExisting: false,
+      },
+    })),
   };
   const handlers = createLocalLlmHandlers(
     () => service as unknown as LocalLlmService,
@@ -62,6 +75,12 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmLoadInstance).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.loadInstance.path);
     expect(NodeIPCServerUrl.LocalLlmUnloadInstance).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.unloadInstance.path,
+    );
+    expect(NodeIPCServerUrl.LocalLlmDistributionList).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.listDistribution.path,
+    );
+    expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );
   });
 
@@ -143,6 +162,48 @@ describe('localLlm 管理路由处理器', () => {
     });
     await expect(
       handlers.unloadInstance({ requestBody: { body: { instanceId: '' } } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+  });
+
+  it('返回受信分发清单中的可安装版本列表', async () => {
+    const { handlers } = createHarness();
+    await expect(handlers.distributionList()).resolves.toEqual({
+      modules: [{ moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0' }],
+    });
+  });
+
+  it('安装模块只透传 moduleId 与 moduleVersion，成功返回最新快照', async () => {
+    const { handlers, service, snapshot } = createHarness();
+    await expect(
+      handlers.installModule({
+        requestBody: {
+          body: { moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0' },
+        },
+      }),
+    ).resolves.toBe(snapshot);
+    expect(service.installDistributionModule).toHaveBeenCalledWith({
+      moduleId: 'dev.yuna.local-llm-smoke',
+      moduleVersion: '0.1.0',
+    });
+    await expect(
+      handlers.installModule({ requestBody: { body: { moduleId: '', moduleVersion: '0.1.0' } } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    expect(service.installDistributionModule).toHaveBeenCalledTimes(1);
+  });
+
+  it('安装失败映射统一提示，不泄露底层下载或签名细节', async () => {
+    const { handlers, service } = createHarness();
+    service.installDistributionModule.mockResolvedValue({
+      ok: false,
+      fault: {
+        code: 'module_manifest_signature_invalid',
+        detail: { path: 'C:\\secret\\module', reason: 'bad_signature' },
+      },
+    });
+    await expect(
+      handlers.installModule({
+        requestBody: { body: { moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0' } },
+      }),
     ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
   });
 
