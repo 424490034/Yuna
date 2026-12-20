@@ -283,14 +283,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 5. `POST /v1/instances/inst-1/unload` force 成功；结束引擎后 `llama-server.exe` 进程数为 0。
 
 边界：本轮通过引擎 HTTP 接口验证 CUDA，未通过管理页面的推理后端下拉选 CUDA 走页面加载；未验证 GPU 失败/驱动异常路径、CUDA 多卡张量切分与其他高级参数。
-
-## 14. 真实适配器冷启动共享等待验证（2026-12-19，lead）
-
-通过一次性脚本直接使用真实 `LocalLlmSupervisor` + 真实 `LocalLlmProviderAdapter` + 真实 CPU 模块（SmolLM2），验证网关适配层的冷启动就绪等待：
-
-- 启动 supervisor 后实例数为 0；给 `supervisor.loadInstance` 加计数包装后，对同一模型并发调用两次 `adapter.ensureModelReady({ modelId })`；
-- 两次调用在 **833ms** 内共同等到 ready 连接：`LOAD_CALLS=1`（只触发一次加载）、两个连接返回的 `baseUrl` 相同且 `token` 相同（令牌未打印）、模型 ID 正确；
-- 实例列表为 1 个且状态为 `ready`；就绪后再次调用 `ensureModelReady` 不增加加载计数（`WARM_CALL_LOAD_CALLS=1`）；
-- `adapter.dispose()` 与 `supervisor.stop()` 后无 `yuna-local-llm.exe` / `llama-server.exe` 残留。
-
-验证范围说明：本轮验证了主进程适配器层的真实单飞冷启动与连接复用，Script 未完整穿越本地网关 `buildPinnedGatewayApp` → `streamSystemTurn` 的真实请求链路（该路径在纯 Node 下会拉起 Electron 主进程依赖；已有单元测试覆盖网关本地分支的拼接逻辑）。**本地网关 → IDE / Super Agent 的真实端到端对话仍待执行**。
