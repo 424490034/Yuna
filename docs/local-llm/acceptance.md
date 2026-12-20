@@ -112,7 +112,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 | --- | --- | --- |
 | 受信分发清单（下载中心安装）接入默认运行时 | 未完成 | `createLocalLlmService` 已支持注入 `distribution`/`installRoot`/`installer`，但 `LocalLlmServiceRuntime` 尚未注入受信分发配置；需 lead/发布侧提供受信配置并接入后验收 |
 | 正式发布公钥替换 | 待执行 | 当前资源是开发验收公钥；生产发布前由发布流程生成新密钥对并替换，见 [模块分发与信任](./module-distribution.md) |
-| 真实模型/GPU 验收 | 部分完成 | CPU/CUDA 引擎真实推理、流式取消、适配器冷启动与网关 HTTP E2E 已通过（§8、§12、§13、§14、§15）；IDE/Super Agent 页面共享调用与其余异常路径待执行 |
+| 真实模型/GPU 验收 | 部分完成 | CPU/CUDA 引擎真实推理与流式取消已通过（§8、§12、§13），页面加载/卸载见 §9；Gateway/IDE/Super Agent 共享调用与其余异常路径待执行 |
 | 主题与视觉验收 | 部分完成 | 亮色页面与暗色令牌切换已核对（§9），应用自身主题开关交互与并排视觉对照待执行 |
 | 打包验收 | 部分完成 | 真实打包、win-unpacked 内容与打包态引擎启动通过（§11）；NSIS 安装流程、打包态未配置前端、正式发布公钥仍待执行 |
 | 全量门禁与跨工作区集成 | 待执行 | 由 lead 合并后串行执行 |
@@ -294,17 +294,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - `adapter.dispose()` 与 `supervisor.stop()` 后无 `yuna-local-llm.exe` / `llama-server.exe` 残留。
 
 验证范围说明：本轮验证了主进程适配器层的真实单飞冷启动与连接复用，Script 未完整穿越本地网关 `buildPinnedGatewayApp` → `streamSystemTurn` 的真实请求链路（该路径在纯 Node 下会拉起 Electron 主进程依赖；已有单元测试覆盖网关本地分支的拼接逻辑）。**本地网关 → IDE / Super Agent 的真实端到端对话仍待执行**。
-
-（后续补测：本地网关 HTTP API 的真实 E2E 已在 §15 完成；IDE / Super Agent 页面中的共享调用仍待执行。）
-
-## 15. 真实本地网关 HTTP 端到端对话（2026-12-19，lead）
-
-运行中的 Electron 调试实例（隔离 env 同上；nodeServer 实际端口 13114）内完成：
-
-1. 通过 nodeServer `/api/local-llm/...` 管理接口加载真实模型 Qwen2.5-0.5B-Instruct Q4_K_M（32768 ctx，CPU）。**首次用 SmolLM2（8192 ctx）时网关对话返回 503 `chat_failed` / status 400**，llama-server 日志显示网关生成的请求 11096 tokens 超过 8192 上下文；换 Qwen 0.5B（32K 上下文）后，网关生成 24314 tokens 在 32768 上下文中正常执行。说明小上下文模型可能无法承载网关侧的长系统/工具提示词，需要选足够上下文的模型或提高上下文配置。
-2. 通过 nodeServer `/api/ai/local-model-gateway/create` 创建 `openai-chat` 本地网关（因校验要求至少一个 provider，创建了仅用于满足绑定校验的 dummy provider），并确认 list 返回 `running=true`、端口 23401、独立 apiKey（44 字符）。
-3. 真实网关 `GET /v1/models`（带网关 apiKey）返回 200，列表含 `local-llm:qwen2.5-0.5b-instruct:q4_k_m`（owned_by=local-llm），且不包含网关 apiKey/临时引擎端口。
-4. 向网关 `POST /v1/chat/completions` 发送 `model: "local-llm:qwen2.5-0.5b-instruct:q4_k_m"`、非流式、消息 “Say hello in one short word.”：**HTTP 200，耗时 88,553ms**，响应 `content:"Greetings!"`、`finish_reason:"stop"`、`prompt_tokens:24314`、`completion_tokens:4`、`model:"local-llm:qwen2.5-0.5b-instruct:q4_k_m"`。该请求经真实网关显式本地分支 → `LocalLlmProviderAdapter` → 真实 Rust 引擎 → llama.cpp 完成。
-5. 清理：停止并删除测试网关、force 卸载实例（快照 instances 回到 0）、停止调试实例；端口 23401/5390/13114/9391/9291 释放，无本次测试的引擎进程残留。
-
-边界：本轮用网关 HTTP API 直连，未通过 IDE / Super Agent 的页面/composer 发起同一请求；该轮网关请求使用已就绪实例（冷启动并发去重见 §14），未在网关内再次覆盖 GPU 后端；网关失败时由现有网关返回错误，本次成功响应的错误映射未在此用例验证。
