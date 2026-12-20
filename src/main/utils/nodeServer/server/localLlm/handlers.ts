@@ -7,6 +7,7 @@
 
 import {
   LOCAL_LLM_KV_CACHE_TYPES,
+  LOCAL_LLM_CPU_MOE_MODES,
   LOCAL_LLM_QUANTIZATION_TYPES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDistributionListing,
@@ -20,6 +21,7 @@ import {
   type LocalLlmQuantizeStatus,
   type LocalLlmQuantizationType,
   type LocalLlmKvCacheType,
+  type LocalLlmCpuMoeMode,
   type LocalLlmImatrixStatus,
   type LocalLlmAutoGpuLayersResponse,
   type LocalLlmHfConvertStatus,
@@ -208,6 +210,7 @@ export interface LocalLlmRouteHandlers {
       candidates: unknown;
       kvCacheTypes?: unknown;
       batchSizes?: unknown;
+      cpuMoeModes?: unknown;
       prompt?: unknown;
       maxTokens?: unknown;
     }>,
@@ -874,10 +877,26 @@ export function createLocalLlmHandlers(
         }
         batchSizes.push(...(body.batchSizes as number[]));
       }
+      const cpuMoeModes: LocalLlmCpuMoeMode[] = [];
+      if (body.cpuMoeModes !== undefined) {
+        if (
+          !Array.isArray(body.cpuMoeModes) ||
+          body.cpuMoeModes.length === 0 ||
+          body.cpuMoeModes.some(
+            (item) =>
+              typeof item !== 'string' ||
+              !LOCAL_LLM_CPU_MOE_MODES.includes(item as LocalLlmCpuMoeMode),
+          )
+        ) {
+          throw unavailable();
+        }
+        cpuMoeModes.push(...(body.cpuMoeModes as LocalLlmCpuMoeMode[]));
+      }
       if (
         candidateCount *
           Math.max(1, kvCacheTypes.length) *
-          Math.max(1, new Set(batchSizes).size) >
+          Math.max(1, new Set(batchSizes).size) *
+          Math.max(1, new Set(cpuMoeModes).size) >
         8
       ) {
         throw unavailable();
@@ -905,6 +924,7 @@ export function createLocalLlmHandlers(
         candidates: [...new Set(body.candidates as number[])],
         ...(kvCacheTypes.length > 0 ? { kvCacheTypes: [...new Set(kvCacheTypes)] } : {}),
         ...(batchSizes.length > 0 ? { batchSizes: [...new Set(batchSizes)] } : {}),
+        ...(cpuMoeModes.length > 0 ? { cpuMoeModes: [...new Set(cpuMoeModes)] } : {}),
         ...(typeof body.prompt === 'string' ? { prompt: body.prompt } : {}),
         ...(typeof body.maxTokens === 'number' ? { maxTokens: body.maxTokens } : {}),
       });

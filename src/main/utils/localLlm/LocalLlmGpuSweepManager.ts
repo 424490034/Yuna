@@ -60,21 +60,25 @@ export class LocalLlmGpuSweepManager {
     const taskId = `sw-${randomUUID()}`;
     const kvCacheTypes = request.kvCacheTypes?.length ? request.kvCacheTypes : [null];
     const batchSizes = request.batchSizes?.length ? request.batchSizes : [null];
+    const cpuMoeModes = request.cpuMoeModes?.length ? request.cpuMoeModes : [null];
     const task: SweepTask = {
       taskId,
       modelId: request.modelId,
       state: 'running',
       rows: request.candidates.flatMap((gpuLayers) =>
         kvCacheTypes.flatMap((kvCacheType) =>
-          batchSizes.map((batchSize) => ({
-            gpuLayers,
-            kvCacheType,
-            batchSize,
-            state: 'pending' as const,
-            elapsedMs: null,
-            tokensPerSecond: null,
-            error: null,
-          })),
+          batchSizes.flatMap((batchSize) =>
+            cpuMoeModes.map((cpuMoeMode) => ({
+              gpuLayers,
+              kvCacheType,
+              batchSize,
+              cpuMoeMode,
+              state: 'pending' as const,
+              elapsedMs: null,
+              tokensPerSecond: null,
+              error: null,
+            })),
+          ),
         ),
       ),
       error: null,
@@ -122,6 +126,7 @@ export class LocalLlmGpuSweepManager {
           gpuLayers: -1,
           kvCacheType: null,
           batchSize: null,
+          cpuMoeMode: null,
           state: 'failed',
           elapsedMs: null,
           tokensPerSecond: null,
@@ -134,6 +139,7 @@ export class LocalLlmGpuSweepManager {
         gpuLayers: -1,
         kvCacheType: null,
         batchSize: null,
+        cpuMoeMode: null,
       state: 'failed',
       elapsedMs: null,
       tokensPerSecond: null,
@@ -174,6 +180,7 @@ export class LocalLlmGpuSweepManager {
             gpuLayers: row.gpuLayers,
             ...(row.kvCacheType ? { kvCacheType: row.kvCacheType } : {}),
             ...(row.batchSize !== null ? { batchSize: row.batchSize } : {}),
+            ...(row.cpuMoeMode ? { cpuMoeMode: row.cpuMoeMode } : {}),
           },
         });
         if (loaded.fault) {

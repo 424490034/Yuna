@@ -7,9 +7,11 @@ import { Button, Input, InputNumber, Modal, Select } from 'antd';
 import styled from 'styled-components';
 import {
   LOCAL_LLM_KV_CACHE_TYPES,
+  LOCAL_LLM_CPU_MOE_MODES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmGpuSweepStatus,
   type LocalLlmKvCacheType,
+  type LocalLlmCpuMoeMode,
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
@@ -44,7 +46,7 @@ const ResultTable = styled.div`
 // 单行结果
 const ResultRow = styled.div`
   display: grid;
-  grid-template-columns: 52px 75px 60px 65px 75px 90px 1fr 80px;
+  grid-template-columns: 48px 68px 55px 55px 60px 68px 82px 1fr 70px;
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid ${theme.borderSoft};
@@ -131,6 +133,25 @@ function parseBatchSizes(input: string): number[] | null {
   return [...new Set(values)];
 }
 
+// 解析 CPU MoE 模式候选；空文本表示不增加这一维
+function parseCpuMoeModes(input: string): LocalLlmCpuMoeMode[] | null {
+  if (!input.trim()) {
+    return [];
+  }
+  const values = input
+    .split(/[\s,，]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (
+    values.some(
+      (value) => !LOCAL_LLM_CPU_MOE_MODES.includes(value as LocalLlmCpuMoeMode),
+    )
+  ) {
+    return null;
+  }
+  return [...new Set(values)] as LocalLlmCpuMoeMode[];
+}
+
 // GPU 层数扫描窗口
 export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
   // 可选模型
@@ -146,6 +167,8 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
   const [kvTypesText, setKvTypesText] = useState('');
   // 可选批次大小候选文本
   const [batchSizesText, setBatchSizesText] = useState('');
+  // 可选 CPU MoE 模式候选文本
+  const [moeModesText, setMoeModesText] = useState('');
   // 可选提示词
   const [prompt, setPrompt] = useState('');
   // 最多生成 token
@@ -208,13 +231,19 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
       setMessage('批次大小必须是 1–65536 的整数，用逗号或空格分隔');
       return;
     }
+    const cpuMoeModes = parseCpuMoeModes(moeModesText);
+    if (!cpuMoeModes) {
+      setMessage(`CPU MoE 模式只能使用：${LOCAL_LLM_CPU_MOE_MODES.join(', ')}`);
+      return;
+    }
     if (
       candidates.length *
         Math.max(1, kvCacheTypes.length) *
-        Math.max(1, batchSizes.length) >
+        Math.max(1, batchSizes.length) *
+        Math.max(1, cpuMoeModes.length) >
       8
     ) {
-      setMessage('GPU 层数、KV 缓存类型与批次大小组合总数不能超过 8 个');
+      setMessage('GPU 层数、KV 缓存类型、批次大小与 MoE 模式组合总数不能超过 8 个');
       return;
     }
     const model = props.snapshot.models.find((item) => item.id === selectedModelId);
@@ -236,6 +265,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
           candidates,
           ...(kvCacheTypes.length > 0 ? { kvCacheTypes } : {}),
           ...(batchSizes.length > 0 ? { batchSizes } : {}),
+          ...(cpuMoeModes.length > 0 ? { cpuMoeModes } : {}),
           ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
           ...(maxTokens !== null ? { maxTokens } : {}),
         }),
@@ -248,6 +278,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
   }, [
     candidatesText,
     batchSizesText,
+    moeModesText,
     kvTypesText,
     loading,
     maxTokens,
@@ -271,10 +302,11 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
         gpuLayers: row.gpuLayers,
         ...(row.kvCacheType ? { kvCacheType: row.kvCacheType } : {}),
         ...(row.batchSize !== null ? { batchSize: row.batchSize } : {}),
+        ...(row.cpuMoeMode ? { cpuMoeMode: row.cpuMoeMode } : {}),
       };
       writeSavedLoadForm(model.id, form);
       setMessage(
-        `已把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` / KV ${row.kvCacheType}` : ''}${row.batchSize !== null ? ` / batch ${row.batchSize}` : ''} 保存为 ${model.displayName} 的默认加载设置`,
+        `已把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` / KV ${row.kvCacheType}` : ''}${row.batchSize !== null ? ` / batch ${row.batchSize}` : ''}${row.cpuMoeMode ? ` / MoE ${row.cpuMoeMode}` : ''} 保存为 ${model.displayName} 的默认加载设置`,
       );
     },
     [props.snapshot.models, selectedModelId],
@@ -330,6 +362,15 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
+            <span>CPU MoE 模式候选（可选，逗号分隔；留空使用基础预设）</span>
+            <Input
+              value={moeModesText}
+              placeholder={LOCAL_LLM_CPU_MOE_MODES.join(', ')}
+              disabled={loading || running}
+              onChange={(event) => setMoeModesText(event.target.value)}
+            />
+          </FieldRow>
+          <FieldRow>
             <span>提示词（留空使用默认）</span>
             <Input
               value={prompt}
@@ -367,6 +408,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                 <span>GPU 层</span>
                 <span>KV 缓存</span>
                 <span>批次</span>
+                <span>MoE</span>
                 <span>状态</span>
                 <span>耗时(ms)</span>
                 <span>token/s</span>
@@ -375,11 +417,12 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
               </ResultHead>
               {task.rows.map((row) => (
                 <ResultRow
-                  key={`${row.gpuLayers}-${row.kvCacheType ?? 'base'}-${row.batchSize ?? 'base'}`}
+                  key={`${row.gpuLayers}-${row.kvCacheType ?? 'base'}-${row.batchSize ?? 'base'}-${row.cpuMoeMode ?? 'base'}`}
                 >
                   <span>{row.gpuLayers}</span>
                   <span>{row.kvCacheType ?? '-'}</span>
                   <span>{row.batchSize ?? '-'}</span>
+                  <span>{row.cpuMoeMode ?? '-'}</span>
                   <span>{row.state}</span>
                   <span>{row.elapsedMs ?? '-'}</span>
                   <span>{row.tokensPerSecond ?? '-'}</span>

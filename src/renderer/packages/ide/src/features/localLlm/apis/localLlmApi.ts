@@ -634,6 +634,7 @@ function parseGpuSweepStatus(input: unknown): LocalLlmGpuSweepStatus {
       typeof row.gpuLayers !== 'number' ||
       (row.kvCacheType !== null && typeof row.kvCacheType !== 'string') ||
       (row.batchSize !== null && typeof row.batchSize !== 'number') ||
+      (row.cpuMoeMode !== null && typeof row.cpuMoeMode !== 'string') ||
       typeof row.state !== 'string' ||
       !rowStates.includes(row.state) ||
       (row.elapsedMs !== null && typeof row.elapsedMs !== 'number') ||
@@ -646,6 +647,7 @@ function parseGpuSweepStatus(input: unknown): LocalLlmGpuSweepStatus {
       gpuLayers: row.gpuLayers,
       kvCacheType: row.kvCacheType as LocalLlmGpuSweepStatus['rows'][number]['kvCacheType'],
       batchSize: row.batchSize,
+      cpuMoeMode: row.cpuMoeMode as LocalLlmGpuSweepStatus['rows'][number]['cpuMoeMode'],
       state: row.state as LocalLlmGpuSweepStatus['rows'][number]['state'],
       elapsedMs: row.elapsedMs,
       tokensPerSecond: row.tokensPerSecond,

@@ -939,6 +939,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：MoE 维度、基准显存校准、build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收。
 
+## 87. 部署功能补齐 36：GPU 扫描增加 CPU MoE 模式维度
+
+- `LocalLlmGpuSweepRequest` 新增 `cpuMoeModes?: LocalLlmCpuMoeMode[]`；`LocalLlmGpuSweepRow` 新增 `cpuMoeMode`。manager 按 `gpuLayers × kvCacheTypes × batchSizes × cpuMoeModes` 展开候选，加载预设写入 `cpuMoeMode`。
+- handler 校验 MoE 模式在 `off/all/custom` 白名单内，四维组合总数 ≤ 8；API 解析新的 row 字段。
+- `GpuSweepDialog` 新增“CPU MoE 模式候选（可选，逗号分隔）”输入与结果表“MoE”列；行 key 包含 MoE 模式；“设为默认”同时保存 MoE 模式（该档非空时）。
+- 验证：gpu sweep / contracts / handlers 共 113 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：基准显存校准、build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

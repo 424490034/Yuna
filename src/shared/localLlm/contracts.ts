@@ -1765,6 +1765,8 @@ export interface LocalLlmGpuSweepRequest {
   kvCacheTypes?: LocalLlmKvCacheType[];
   // 可选批次大小候选（与其他维度组合后最多 8 档）
   batchSizes?: number[];
+  // 可选 CPU MoE 模式候选（与其他维度组合后最多 8 档）
+  cpuMoeModes?: LocalLlmCpuMoeMode[];
   // 可选速度测试提示词
   prompt?: string;
   // 最多生成 token 数
@@ -1779,6 +1781,8 @@ export interface LocalLlmGpuSweepRow {
   kvCacheType: LocalLlmKvCacheType | null;
   // 批次大小；null 表示使用基础预设
   batchSize: number | null;
+  // CPU MoE 模式；null 表示使用基础预设
+  cpuMoeMode: LocalLlmCpuMoeMode | null;
   // pending / running / done / failed
   state: 'pending' | 'running' | 'done' | 'failed';
   // 中位耗时（毫秒）
