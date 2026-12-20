@@ -1124,6 +1124,9 @@ export class LocalLlmSupervisor {
       ...process.env,
       [LOCAL_LLM_ENV_TOKEN]: token,
       [LOCAL_LLM_ENV_DATA_DIR]: this.dataDir,
+      // 管理页允许同时加载多个不同模型；仍受引擎内存预算约束
+      YUNA_LOCAL_LLM_MAX_ACTIVE_MODELS:
+        process.env.YUNA_LOCAL_LLM_MAX_ACTIVE_MODELS ?? '4',
     };
     let tree: LocalLlmProcessTreeHandle;
     try {

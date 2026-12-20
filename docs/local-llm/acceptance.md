@@ -526,3 +526,12 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：独立 worktree 内 contracts/handlers/LocalLlmLogTail/ModelLibrary 共 4 suites / 115 tests 通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
 
 注：仍未做真实打包环境/真实 UI 的日志窗口交互验收；多模型、API completions/embeddings 等仍待补。
+
+## 36. 参考功能补齐 9：多模型并发与显存不足时的空闲模型卸载（独立 worktree）
+
+- 主进程启动引擎时透传 `YUNA_LOCAL_LLM_MAX_ACTIVE_MODELS`，缺省给 `4`（外部环境变量存在时尊重外部值），让管理页可以同时加载多个不同模型；仍由引擎内存预算兜底。
+- `LocalLlmService.loadInstance` 在加载返回 `model_insufficient_memory` 时，会按 `lastUsedAt` 最旧优先，依次卸载 `activeRequests = 0`、`canUnload` 且为 ready/idle 的其他模型实例，然后重试加载；若加载成功即停止，其他类型的失败不触发卸载。
+- 新增服务测试覆盖“第一次重试仍不足 → 继续卸载下一个 → 第三次成功”与卸载顺序；补充 fake engine 能力字段（新高级参数）以继续通过 Supervisor 测试。
+- 验证：独立 worktree 内 LocalLlmService + LocalLlmSupervisor tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+说明：参考项目对腾挪卸载有确认弹窗；这里选择推荐方案实现为自动按 LRU 卸载空闲模型并重试，不改变活跃模型；若要改成确认框可后续调整。

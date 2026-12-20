@@ -340,8 +340,36 @@ export class LocalLlmService {
   }
 
   // 加载模型实例
-  loadInstance(request: LocalLlmLoadRequest): Promise<LocalLlmSupervisorOperationResult> {
-    return this.invokeSupervisor(() => this.supervisor.loadInstance(request));
+  async loadInstance(request: LocalLlmLoadRequest): Promise<LocalLlmSupervisorOperationResult> {
+    let result = await this.invokeSupervisor(() => this.supervisor.loadInstance(request));
+    if (!result.fault || result.fault.code !== 'model_insufficient_memory') {
+      return result;
+    }
+    // 显存不足时按最近最少使用顺序卸载空闲实例后重试
+    const candidates = this.supervisor
+      .getSnapshot()
+      .instances.filter(
+        (instance) =>
+          instance.modelId !== request.modelId &&
+          instance.activeRequests === 0 &&
+          instance.canUnload &&
+          (instance.state === 'ready' || instance.state === 'idle'),
+      )
+      .sort((left, right) => {
+        const leftTime = left.lastUsedAt ? Date.parse(left.lastUsedAt) : 0;
+        const rightTime = right.lastUsedAt ? Date.parse(right.lastUsedAt) : 0;
+        return leftTime - rightTime;
+      });
+    for (const instance of candidates) {
+      await this.invokeSupervisor(() =>
+        this.supervisor.unloadInstance({ instanceId: instance.id, force: false }),
+      );
+      result = await this.invokeSupervisor(() => this.supervisor.loadInstance(request));
+      if (!result.fault || result.fault.code !== 'model_insufficient_memory') {
+        return result;
+      }
+    }
+    return result;
   }
 
   // 按加载预设估算显存/内存占用，不创建实例

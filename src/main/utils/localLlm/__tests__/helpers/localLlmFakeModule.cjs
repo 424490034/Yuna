@@ -61,6 +61,13 @@ const advancedParameters = {
   ropeScaling: true,
   tensorSplit: false,
   lora: false,
+  visionProjector: true,
+  speculativeDecoding: true,
+  moeOffload: true,
+  mlock: true,
+  chatTemplate: true,
+  extraArgs: true,
+  thinking: true,
 };
 
 const modelRecord = {

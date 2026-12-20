@@ -276,6 +276,51 @@ describe('LocalLlmService', () => {
     });
   });
 
+  it('显存不足时按空闲实例使用时间顺序卸载并重试加载', async () => {
+    const harness = createHarness();
+    const snapshot = createSnapshot(3);
+    snapshot.instances = [
+      {
+        id: 'i-newer',
+        modelId: 'm-old',
+        state: 'idle',
+        backend: 'cuda',
+        progress: null,
+        activeRequests: 0,
+        queuedRequests: 0,
+        loadedAt: '2026-12-19T00:00:00.000Z',
+        lastUsedAt: '2026-12-19T00:02:00.000Z',
+        canUnload: true,
+      },
+      {
+        id: 'i-older',
+        modelId: 'm-old',
+        state: 'idle',
+        backend: 'cuda',
+        progress: null,
+        activeRequests: 0,
+        queuedRequests: 0,
+        loadedAt: '2026-12-19T00:00:00.000Z',
+        lastUsedAt: '2026-12-19T00:01:00.000Z',
+        canUnload: true,
+      },
+    ];
+    harness.supervisor.getSnapshot = () => snapshot;
+    const insufficient: LocalLlmFault = { code: 'model_insufficient_memory', detail: null };
+    harness.supervisor.loadInstance
+      .mockResolvedValueOnce({ snapshot, fault: insufficient })
+      .mockResolvedValueOnce({ snapshot, fault: insufficient })
+      .mockResolvedValueOnce({ snapshot, fault: null });
+    const result = await harness.service.loadInstance({ modelId: 'm-new', preset: {} });
+    expect(result.fault).toBeNull();
+    expect(harness.supervisor.unloadInstance.mock.calls.map((call) => call[0])).toEqual([
+      { instanceId: 'i-older', force: false },
+      { instanceId: 'i-newer', force: false },
+    ]);
+    // 第一次重试仍不足，继续卸载下一个空闲实例后再成功
+    expect(harness.supervisor.loadInstance).toHaveBeenCalledTimes(3);
+  });
+
   it('订阅快照去重广播，并在窗口销毁或释放时清理', async () => {
     const harness = createHarness();
     // 销毁回调捕获
