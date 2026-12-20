@@ -1,0 +1,38 @@
+# Super Agent 外部模块加载器（实施记录）
+
+## 交付结构
+
+- Rust 源码与模块构建：`D:\code\me\yuna-platform-rust\superAgent`；
+- 构建产物：`D:\code\me\yuna-platform-rust\build\superAgent`（模块根目录，含清单、签名与 `bin/`）；
+- 独立模块清单：`super-agent-module.json`；签名：`super-agent-module.sig.json`；
+- 受信公钥：`resources/super-agent/trusted-keys.json`（开发公钥 `yuna-super-agent-dev-20261220`，生产发布前替换）。
+
+## 宿主实现
+
+- 共享契约：`src/shared/superAgent/contracts.ts`、`validation.ts`；
+- 模块解析：`SuperAgentModuleResolver.ts`（清单、Ed25519、sha256、符号链接与路径边界）；
+- 配置与进程守护：`SuperAgentConfigStore.ts`、`SuperAgentService.ts`、`SuperAgentServiceRuntime.ts`；
+- 管理路由：`/super-agent/module/{snapshot,select,clear,start}`；
+- 文件夹选择 IPC：`super-agent:module:pick-folder`；
+- Super Agent 窗口门控：`src/renderer/packages/osa/src/components/SuperAgentModuleGate.tsx`，在 OSA App 挂载前处理未配置/校验中/启动中/失败/重试。
+
+## 生命周期
+
+- 未配置模块时，启动任务只初始化加载器，不启动 osa-server；
+- 已配置模块时按保存的文件夹解析并启动，启动前会走配置桥与 `OSA_IDE_BRIDGE_*` 注入；
+- 每次启动生成 `SUPER_AGENT_HOST_TOKEN`，osa-server 仅接受带 `x-yuna-host-token` 的请求；
+- nodeServer `/osa` HTTP 与 WebSocket 代理会注入该令牌；
+- `rust/osa` 已从本工作树删除；旧的 `build-osa-server.mjs`、`build-open-agent-docs.mjs` 与打包引用已移除，历史仍保留在 Git 历史。
+
+## 已验证
+
+- `superAgent` 独立 release 构建成功，签名模块通过真实解析器与公钥校验；
+- 构建出的模块启动 `/api/bootstrap` 成功，无令牌返回 401；
+- 新增 resolver/config/service 单测通过，类型检查与 ESLint 通过。
+
+## 待完成
+
+- 使用 `start:debug:ide` 实机走一遍 Super Agent 窗口的未配置→选文件夹→启动→进入 OSA 流程；
+- 实机检查明暗主题、按钮 loading/防重与卸载后清除；
+- `superAgent` 的 Rust board 测试有 3 个既有失败（依赖缺失的仓库根 `config.yaml`），与迁移无关；
+- 本地模型后端与 Super Agent 均需最终确认 `build/localModels` 与 `build/superAgent` 并列输出。
