@@ -420,19 +420,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
   - 单测覆盖 local-llm 模型地址、保留 providerId 与普通模型分支。`costGateCore.test.ts` + `costGateWiring.test.ts` 28 tests 通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
 
 结论：按用户确认，本地模型不经过云端账户/密钥解析，也不受成本配额/预算闸限制；其用量统计（usage）与开发者诊断不受影响。
-
-## 25. 开发版分发安装触发入口（2026-12-20，lead）
-
-按“开发版发布输入只需版本号”的约定，用已签名的测试模块 `dev.yuna.local-llm-smoke`（版本号 `0.1.0`）构造临时分发清单，并补齐了从管理页安装的入口：
-
-- 共享契约/主进程：`LOCAL_LLM_MANAGEMENT_ROUTES` 新增 `listDistribution`（`/local-llm/module/distribution`）与 `installModule`（`/local-llm/module/install`）；`LocalLlmService` 暴露 `getDistributionListing()` 与 `installDistributionModule()`；安装器提供分发条目读取；handler/router 完成接线。列表只返回模块标识与版本号，安装请求只接受 `moduleId + moduleVersion`，URL 与签名仍由主进程受信分发清单负责。
-- 管理页：门控/未配置页新增“可安装版本”列表与下载安装图标按钮；点击后走安装 API，安装期间按钮 loading 并禁用（防重复）；安装成功返回快照并进入正常激活流程。`LocalLlmApi`/controller 增加对应方法与 `installableModules` 状态；首次加载列表失败不阻断页面。
-- 验证：`LocalLlmModuleInstaller.test.ts`、`handlers.test.ts`、`useLocalLlmController.test.ts`、`ModuleGate.test.tsx` 共 4 suites / 46 tests 通过；变更文件 ESLint exit 0；serial typecheck exit 0；build exit 0；rules:check exit 0。
-
-真实 UI 流程尝试（临时本地 HTTP 服务提供已签名模块文件，`module-distribution.json` 只在测试时临时写入 `resources/local-llm/`，结束后已删除）：
-
-1. 清空模块后进入本地 LLM 页，页面出现“可安装版本：dev.yuna.local-llm-smoke · 0.1.0”，点击下载安装图标后主进程收到 `/local-llm/module/install` 请求。
-2. 安装失败返回统一不可用提示；临时抓到的 fault 为 `download_failed / stage=download`。日志为 `[Yuna-Aria2] engine client is not ready after retries`：**开发调试实例的 Aria2 引擎未就绪**（同一时刻没有本实例的 aria2c 进程）。
-3. 在安装器下载前增加 `ensureDownloadCenterReady()` 显式等待，避免下载中心未初始化时首个文件立即失败；重启重试后仍出现同一 Aria2 未就绪日志（调用耗时约 34s 后返回 `download_failed`）。因此“下载中心全链路安装成功”本轮仍未完成，卡点是测试实例的 Aria2 引擎初始化就绪问题，而不是分发清单校验或签名失败。
-
-当前状态：分发清单读取、可安装版本列表、UI 触发、安装请求校验与安装器接线已落地并通过测试；真实 aria2 下载安装需先排查 Aria2 引擎在调试实例中的启动/就绪问题（后续可沿 `Aria2Application.init/startEngine` 初始化链路继续）。

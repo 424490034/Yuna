@@ -7,7 +7,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
-  type LocalLlmDistributionListing,
   type LocalLlmLoadPreset,
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
@@ -21,7 +20,6 @@ export type LocalLlmAction =
   | 'scanModels'
   | 'loadInstance'
   | 'unloadInstance'
-  | 'installModule'
   | 'refresh';
 
 // 本地 LLM 控制器对外暴露的状态与操作
@@ -34,8 +32,6 @@ export interface LocalLlmController {
   failureMessage: string | null;
   // 当前进行中的动作集合
   pending: ReadonlySet<LocalLlmAction>;
-  // 受信分发清单中可安装的模块版本
-  installableModules: LocalLlmDistributionListing['modules'];
   // 选择模块文件夹
   selectFolder: () => Promise<void>;
   // 选择模块文件
@@ -48,8 +44,6 @@ export interface LocalLlmController {
   loadInstance: (modelId: string, preset: LocalLlmLoadPreset) => Promise<void>;
   // 卸载指定实例
   unloadInstance: (instanceId: string, force?: boolean) => Promise<void>;
-  // 下载、安装并激活受信分发清单中的指定模块版本
-  installModule: (moduleId: string, moduleVersion: string) => Promise<void>;
   // 主动刷新一次快照
   refresh: () => Promise<void>;
   // 关闭统一失败提示
@@ -68,10 +62,6 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
   const [pending, setPending] = useState<ReadonlySet<LocalLlmAction>>(() => new Set());
   // 同步记录进行中的动作，避免同一帧内的重复触发
   const pendingRef = useRef<Set<LocalLlmAction>>(new Set());
-  // 可安装的模块版本列表；加载失败时保持为空
-  const [installableModules, setInstallableModules] = useState<
-    LocalLlmDistributionListing['modules']
-  >([]);
   // 固定数据访问实现，避免调用方传入新对象时反复重订阅
   const apiRef = useRef(api);
   apiRef.current = api;
@@ -79,27 +69,6 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
   // 仅接受版本号不倒退的快照，防止旧响应覆盖新推送
   const applySnapshot = useCallback((next: LocalLlmSnapshot) => {
     setSnapshot((prev) => (prev && next.revision < prev.revision ? prev : next));
-  }, []);
-
-  // 首次进入页面时读取一次可安装版本列表；列表不存在不阻断页面
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const modules = await apiRef.current.listInstallableModules();
-        if (active) {
-          setInstallableModules(modules);
-        }
-      } catch {
-        if (active) {
-          setInstallableModules([]);
-        }
-      }
-    };
-    void load();
-    return () => {
-      active = false;
-    };
   }, []);
 
   // 执行互斥动作：相同动作进行中直接忽略，结束后统一收尾
@@ -219,14 +188,6 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
       ),
     [runExclusive],
   );
-  // 下载并列装受信分发清单中的模块版本
-  const installModule = useCallback(
-    (moduleId: string, moduleVersion: string) =>
-      runExclusive('installModule', () =>
-        apiRef.current.installModule({ moduleId, moduleVersion }),
-      ),
-    [runExclusive],
-  );
   // 主动读取一次管理快照
   const refresh = useCallback(
     () => runExclusive('refresh', () => apiRef.current.readSnapshot()),
@@ -241,14 +202,12 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
       booting,
       failureMessage,
       pending,
-      installableModules,
       selectFolder,
       selectFile,
       clearModule,
       scanModels,
       loadInstance,
       unloadInstance,
-      installModule,
       refresh,
       dismissFailure,
     }),
@@ -257,14 +216,12 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
       booting,
       failureMessage,
       pending,
-      installableModules,
       selectFolder,
       selectFile,
       clearModule,
       scanModels,
       loadInstance,
       unloadInstance,
-      installModule,
       refresh,
       dismissFailure,
     ],

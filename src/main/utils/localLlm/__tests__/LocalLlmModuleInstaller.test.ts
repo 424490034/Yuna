@@ -32,11 +32,6 @@ jest.mock('../../aiRuntime/downloadCenter/aria2Download', () => {
   };
 });
 
-// 下载中心就绪等待由安装器显式调用，定向测试中直接视为已就绪
-jest.mock('../../aiRuntime/downloadCenter/aria2Task', () => ({
-  ensureDownloadCenterReady: jest.fn(async () => ({})),
-}));
-
 import {
   aria2DownloadToFile,
   DownloadCenterAbortedError,

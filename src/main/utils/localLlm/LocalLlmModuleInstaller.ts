@@ -27,7 +27,6 @@ import {
   DownloadCenterAbortedError,
   type Aria2DownloadProgress,
 } from '../aiRuntime/downloadCenter/aria2Download';
-import { ensureDownloadCenterReady } from '../aiRuntime/downloadCenter/aria2Task';
 import { createDownloadGroup, withDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup';
 import {
   LOCAL_LLM_MODULE_DOWNLOAD_SOURCE,
@@ -160,11 +159,6 @@ export class LocalLlmModuleInstaller {
     this.options = options;
     this.installRoot = path.resolve(options.installRoot);
     this.host = options.host ?? null;
-  }
-
-  /** 读取受信分发清单条目，供管理页展示可安装的模块版本 */
-  getDistributionEntries(): readonly LocalLlmModuleDistributionEntry[] {
-    return this.options.distribution.entries;
   }
 
   /**
@@ -445,12 +439,6 @@ export class LocalLlmModuleInstaller {
     group: DownloadTaskGroupMeta;
     signal: AbortSignal;
   }): Promise<LocalLlmResult<void>> {
-    // 下载中心可能尚未在启动阶段拉起引擎；安装前显式等待其就绪，避免首个文件立即失败
-    try {
-      await ensureDownloadCenterReady();
-    } catch {
-      return createFailure(LOCAL_LLM_FAULT_CODES.downloadFailed, { stage: 'download' });
-    }
     const { entry, stagingDir, group, signal } = input;
     for (let index = 0; index < entry.files.length; index += 1) {
       // 当前待下载的文件条目

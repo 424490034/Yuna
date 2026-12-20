@@ -2,8 +2,6 @@
 import { NodeIPCServerUrl } from '../../consts/router';
 import {
   localLlmClearModuleHandler,
-  localLlmDistributionListHandler,
-  localLlmInstallModuleHandler,
   localLlmLoadInstanceHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -18,6 +16,4 @@ export default {
   [NodeIPCServerUrl.LocalLlmScanModels]: localLlmScanModelsHandler,
   [NodeIPCServerUrl.LocalLlmLoadInstance]: localLlmLoadInstanceHandler,
   [NodeIPCServerUrl.LocalLlmUnloadInstance]: localLlmUnloadInstanceHandler,
-  [NodeIPCServerUrl.LocalLlmDistributionList]: localLlmDistributionListHandler,
-  [NodeIPCServerUrl.LocalLlmInstallModule]: localLlmInstallModuleHandler,
 };

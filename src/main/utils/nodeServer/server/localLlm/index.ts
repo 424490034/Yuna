@@ -20,7 +20,3 @@ export const localLlmScanModelsHandler = handlers.scanModels;
 export const localLlmLoadInstanceHandler = handlers.loadInstance;
 // 卸载模型实例
 export const localLlmUnloadInstanceHandler = handlers.unloadInstance;
-// 读取可安装模块版本
-export const localLlmDistributionListHandler = handlers.distributionList;
-// 安装并激活模块
-export const localLlmInstallModuleHandler = handlers.installModule;

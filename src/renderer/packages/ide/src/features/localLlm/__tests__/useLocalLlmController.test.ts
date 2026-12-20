@@ -22,8 +22,6 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     scanModels: jest.fn(async () => READY_SNAPSHOT),
     loadInstance: jest.fn(async () => READY_SNAPSHOT),
     unloadInstance: jest.fn(async () => READY_SNAPSHOT),
-    listInstallableModules: jest.fn(async () => []),
-    installModule: jest.fn(async () => READY_SNAPSHOT),
     ...overrides,
   };
 }
@@ -203,42 +201,5 @@ describe('useLocalLlmController', () => {
 
     expect(result.current.snapshot).toBeNull();
     expect(result.current.failureMessage).toBe(LOCAL_LLM_UNAVAILABLE_MESSAGE);
-  });
-
-  it('启动时读取可安装版本列表，安装期间展示 pending 并防重', async () => {
-    let resolveInstall: ((snapshot: LocalLlmSnapshot) => void) | null = null;
-    const installPromise = new Promise<LocalLlmSnapshot>((resolve) => {
-      resolveInstall = resolve;
-    });
-    const installModule = jest.fn(() => installPromise);
-    const api = createApi({
-      listInstallableModules: jest.fn(async () => [
-        { moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0' },
-      ]),
-      installModule,
-    });
-    const { result } = renderHook(() => useLocalLlmController(api));
-    await waitFor(() => expect(result.current.booting).toBe(false));
-    await waitFor(() => expect(result.current.installableModules).toHaveLength(1));
-
-    let first = Promise.resolve();
-    let second = Promise.resolve();
-    act(() => {
-      first = result.current.installModule('dev.yuna.local-llm-smoke', '0.1.0');
-      second = result.current.installModule('dev.yuna.local-llm-smoke', '0.1.0');
-    });
-    expect(installModule).toHaveBeenCalledTimes(1);
-    expect(installModule).toHaveBeenCalledWith({
-      moduleId: 'dev.yuna.local-llm-smoke',
-      moduleVersion: '0.1.0',
-    });
-    expect(result.current.pending.has('installModule')).toBe(true);
-
-    await act(async () => {
-      resolveInstall?.(READY_SNAPSHOT);
-      await Promise.all([first, second]);
-    });
-    expect(result.current.pending.has('installModule')).toBe(false);
-    expect(result.current.snapshot).toEqual(READY_SNAPSHOT);
   });
 });

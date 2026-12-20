@@ -1256,10 +1256,6 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   loadInstance: { name: 'LocalLlmInstanceLoad', path: '/local-llm/instances/load' },
   // 请求卸载实例
   unloadInstance: { name: 'LocalLlmInstanceUnload', path: '/local-llm/instances/unload' },
-  // 读取受信分发清单中的可安装模块版本
-  listDistribution: { name: 'LocalLlmDistributionList', path: '/local-llm/module/distribution' },
-  // 请求安装受信分发清单中的模块并激活
-  installModule: { name: 'LocalLlmModuleInstall', path: '/local-llm/module/install' },
 } as const;
 
 // 管理路由名类型
@@ -1269,20 +1265,6 @@ export type LocalLlmManagementRouteName =
 // 管理路由路径类型
 export type LocalLlmManagementRoutePath =
   (typeof LOCAL_LLM_MANAGEMENT_ROUTES)[keyof typeof LOCAL_LLM_MANAGEMENT_ROUTES]['path'];
-
-// 受信分发清单中可在本机安装的模块版本
-export interface LocalLlmInstallableModule {
-  // 模块唯一标识
-  moduleId: string;
-  // 模块版本号
-  moduleVersion: string;
-}
-
-// 可安装模块版本列表响应
-export interface LocalLlmDistributionListing {
-  // 与当前宿主平台和架构匹配的条目
-  modules: LocalLlmInstallableModule[];
-}
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留
 export function buildLocalLlmModelAddress(modelId: string): string {
