@@ -10,6 +10,7 @@ import {
   DeleteOutlined,
   FileTextOutlined,
   ReloadOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import type {
@@ -59,6 +60,8 @@ interface SummaryBarProps {
   onOpenAdapters: () => void;
   // 打开 Hugging Face 模型发现窗口
   onOpenDiscover: () => void;
+  // 打开速度测试窗口
+  onOpenBenchmark: () => void;
 }
 
 // 描述当前硬件
@@ -149,6 +152,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<ThunderboltOutlined />}
+          title="运行速度测试"
+          aria-label="运行速度测试"
+          onClick={props.onOpenBenchmark}
         />
         <Button
           type="text"

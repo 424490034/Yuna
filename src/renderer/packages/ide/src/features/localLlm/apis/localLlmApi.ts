@@ -15,6 +15,7 @@ import {
   type LocalLlmDiscoverFile,
   type LocalLlmModelDownloadStatus,
   type LocalLlmModelUpdateResponse,
+  type LocalLlmBenchmarkResult,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -90,6 +91,12 @@ export interface LocalLlmApi {
   cancelDiscoverDownload: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
   // 检查已下载模型是否有远端更新
   checkModelUpdates: () => Promise<LocalLlmModelUpdateResponse>;
+  // 对已加载本地模型跑一次简短速度测试
+  benchmarkModel: (input: {
+    modelId: string;
+    prompt?: string;
+    maxTokens?: number;
+  }) => Promise<LocalLlmBenchmarkResult>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -407,6 +414,28 @@ function parseModelUpdateResponse(input: unknown): LocalLlmModelUpdateResponse {
   return { checkedAt: record.checkedAt, notices };
 }
 
+// 校验速度测试结果
+function parseBenchmarkResult(input: unknown): LocalLlmBenchmarkResult {
+  const record = input as Record<string, unknown> | null;
+  if (
+    !record ||
+    typeof record.elapsedMs !== 'number' ||
+    (record.promptTokens !== null && typeof record.promptTokens !== 'number') ||
+    (record.completionTokens !== null && typeof record.completionTokens !== 'number') ||
+    (record.tokensPerSecond !== null && typeof record.tokensPerSecond !== 'number') ||
+    typeof record.outputChars !== 'number'
+  ) {
+    throw new Error('local_llm_benchmark_invalid');
+  }
+  return {
+    elapsedMs: record.elapsedMs,
+    promptTokens: record.promptTokens,
+    completionTokens: record.completionTokens,
+    tokensPerSecond: record.tokensPerSecond,
+    outputChars: record.outputChars,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -543,5 +572,9 @@ export const localLlmApi: LocalLlmApi = {
   async checkModelUpdates() {
     const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.checkModelUpdates.path, {});
     return parseModelUpdateResponse(raw);
+  },
+  async benchmarkModel(input) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.benchmark.path, input);
+    return parseBenchmarkResult(raw);
   },
 };

@@ -14,6 +14,7 @@ import {
   type LocalLlmDiscoverFilesResponse,
   type LocalLlmModelDownloadStatus,
   type LocalLlmModelUpdateResponse,
+  type LocalLlmBenchmarkResult,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -37,6 +38,7 @@ import {
 } from '../../../localLlm/LocalLlmHubDiscover';
 import { LocalLlmModelDownloadManager } from '../../../localLlm/LocalLlmModelDownloadManager';
 import { checkLocalModelUpdates } from '../../../localLlm/LocalLlmModelUpdates';
+import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -106,6 +108,14 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<LocalLlmModelDownloadStatus>;
   // 检查已下载模型是否有远端更新
   checkModelUpdates: () => Promise<LocalLlmModelUpdateResponse>;
+  // 对已加载本地模型跑一次简短速度测试
+  benchmark: (
+    context?: LocalLlmHandlerContext<{
+      modelId: string;
+      prompt?: string;
+      maxTokens?: number;
+    }>,
+  ) => Promise<LocalLlmBenchmarkResult>;
 }
 
 // 构造统一不可用错误
@@ -400,6 +410,38 @@ export function createLocalLlmHandlers(
       }
       try {
         return await checkLocalModelUpdates(modelsDir);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async benchmark(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.modelId !== 'string' || !body.modelId) {
+        throw unavailable();
+      }
+      if (body.prompt !== undefined && typeof body.prompt !== 'string') {
+        throw unavailable();
+      }
+      if (
+        body.maxTokens !== undefined &&
+        (typeof body.maxTokens !== 'number' ||
+          !Number.isInteger(body.maxTokens) ||
+          body.maxTokens < 1 ||
+          body.maxTokens > 512)
+      ) {
+        throw unavailable();
+      }
+      const client = service.getSupervisor().getHttpClient();
+      if (!client) {
+        throw unavailable();
+      }
+      try {
+        return await runLocalLlmBenchmark(client, {
+          modelId: body.modelId,
+          ...(typeof body.prompt === 'string' ? { prompt: body.prompt } : {}),
+          ...(typeof body.maxTokens === 'number' ? { maxTokens: body.maxTokens } : {}),
+        });
       } catch {
         throw unavailable();
       }

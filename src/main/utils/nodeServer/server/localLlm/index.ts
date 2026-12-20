@@ -42,3 +42,5 @@ export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverSt
 export const localLlmDiscoverDownloadCancelHandler = handlers.cancelDiscoverDownload;
 // 检查已下载模型是否有远端更新
 export const localLlmDiscoverModelUpdatesHandler = handlers.checkModelUpdates;
+// 对已加载本地模型跑一次简短速度测试
+export const localLlmBenchmarkHandler = handlers.benchmark;

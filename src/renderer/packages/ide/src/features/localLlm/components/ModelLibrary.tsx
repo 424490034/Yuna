@@ -25,6 +25,7 @@ import { LibraryToolbar } from './LibraryToolbar';
 import { ModelLogDialog } from './ModelLogDialog';
 import { AdaptersDialog } from './AdaptersDialog';
 import { DiscoverDialog } from './DiscoverDialog';
+import { BenchmarkDialog } from './BenchmarkDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -76,6 +77,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [adaptersOpen, setAdaptersOpen] = useState(false);
   // Hugging Face 模型发现窗口是否打开
   const [discoverOpen, setDiscoverOpen] = useState(false);
+  // 速度测试窗口是否打开
+  const [benchmarkOpen, setBenchmarkOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -150,6 +153,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenDiscover = useCallback(() => setDiscoverOpen(true), []);
   // 关闭 Hugging Face 模型发现窗口
   const handleCloseDiscover = useCallback(() => setDiscoverOpen(false), []);
+  // 打开速度测试窗口
+  const handleOpenBenchmark = useCallback(() => setBenchmarkOpen(true), []);
+  // 关闭速度测试窗口
+  const handleCloseBenchmark = useCallback(() => setBenchmarkOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -208,6 +215,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenLogs={handleOpenLogs}
         onOpenAdapters={handleOpenAdapters}
         onOpenDiscover={handleOpenDiscover}
+        onOpenBenchmark={handleOpenBenchmark}
       />
       <MainLayout>
         <LibraryColumn>
@@ -257,6 +265,11 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         models={snapshot.models}
       />
       <DiscoverDialog open={discoverOpen} onClose={handleCloseDiscover} />
+      <BenchmarkDialog
+        open={benchmarkOpen}
+        onClose={handleCloseBenchmark}
+        snapshot={snapshot}
+      />
     </>
   );
 }

@@ -704,6 +704,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：模型更新后自动重新检查与模型重载提示、真正的暂停/任务组/批量下载、其它部署待办。
 
+## 58. 部署功能补齐 11：本地模型简短运行速度测试
+
+- 新增 `runLocalLlmBenchmark(client, input)`：通过已加载模型的引擎 HTTP 客户端发起一次非流式 chat completion，默认提示词、最多 512 token，返回耗时、输入/输出 token、token/s 与输出字符数；失败抛统一错误。
+- 新增管理路由 `/local-llm/benchmark` 与 `LocalLlmApi.benchmarkModel`；handler 校验 modelId、prompt 类型和 maxTokens 1–512。
+- 新增 `BenchmarkDialog`：选择已加载模型、可选提示词与 maxTokens，按钮 loading 防重；结果展示耗时/token/s/输入 token；无已加载模型时提示先加载。
+- 模型摘要栏新增“运行速度测试”图标按钮，接入该窗口。
+- 验证：`LocalLlmBenchmark.test.ts` 2 tests 通过（结果字段与上限截断、失败映射）；contracts/handlers 相关断言通过；ESLint exit 0、serial typecheck exit 0；ModelLibrary 4 tests 通过。
+
+说明：这是单个已加载模型的一次请求速度测试，不是参考项目的多参数组合 benchmark / 显存校准。
+
+仍未接入：多参数 sweep benchmark、量化、llama.cpp build 管理、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

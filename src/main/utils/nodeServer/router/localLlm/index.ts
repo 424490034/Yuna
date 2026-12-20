@@ -13,6 +13,7 @@ import {
   localLlmDiscoverDownloadStatusHandler,
   localLlmDiscoverDownloadCancelHandler,
   localLlmDiscoverModelUpdatesHandler,
+  localLlmBenchmarkHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -38,4 +39,5 @@ export default {
   [NodeIPCServerUrl.LocalLlmDiscoverDownloadStatus]: localLlmDiscoverDownloadStatusHandler,
   [NodeIPCServerUrl.LocalLlmDiscoverDownloadCancel]: localLlmDiscoverDownloadCancelHandler,
   [NodeIPCServerUrl.LocalLlmDiscoverModelUpdates]: localLlmDiscoverModelUpdatesHandler,
+  [NodeIPCServerUrl.LocalLlmBenchmark]: localLlmBenchmarkHandler,
 };

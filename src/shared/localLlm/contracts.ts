@@ -1400,6 +1400,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmDiscoverModelUpdates',
     path: '/local-llm/discover/updates',
   },
+  // 对已加载本地模型跑一次简短速度测试
+  benchmark: { name: 'LocalLlmBenchmark', path: '/local-llm/benchmark' },
 } as const;
 
 // 管理路由名类型
@@ -1547,6 +1549,30 @@ export interface LocalLlmModelUpdateResponse {
   checkedAt: number;
   // 每个已下载文件的结果
   notices: LocalLlmModelUpdateNotice[];
+}
+
+// 本地模型简短速度测试请求
+export interface LocalLlmBenchmarkRequest {
+  // 已加载的模型 ID
+  modelId: string;
+  // 可选提示词
+  prompt?: string;
+  // 最多生成 token 数
+  maxTokens?: number;
+}
+
+// 本地模型简短速度测试结果
+export interface LocalLlmBenchmarkResult {
+  // 总耗时（毫秒）
+  elapsedMs: number;
+  // 输入 token 数（引擎未返回时为 null）
+  promptTokens: number | null;
+  // 输出 token 数
+  completionTokens: number | null;
+  // 输出速度（token/s）
+  tokensPerSecond: number | null;
+  // 输出字符数
+  outputChars: number;
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留
