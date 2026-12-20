@@ -361,5 +361,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 提交后本轮立即返回失败，页面内容为“AI 用量已达上限，配额窗口重置后可恢复，请稍后重试”，并带 `{"error":{"message":"Forbidden","type":"forbidden_error","code":"forbidden"}}`；此时没有看到新的本地模型请求进入（snapshot 中没有实例状态记录，可能请求前即被应用的用量/配额门禁拦截）。
 
 结论：本轮因应用用量配额门禁未能重跑 IDE 对话，最终回答完成仍未验证；§19 的“请求达到本地引擎实例”结论来自上一轮实际运行的 `busy`/`activeRequests` 观察。再次按应用设置恢复 userData 备份并停止调试实例，无残留进程。需要确认：本地模型是否应当计入“AI 用量”配额；若应计入，需要等配额窗口重置/调整配额后才能继续该验收。
-
-补充定位（2026-12-20）：页面收到的 `{"error":{"message":"Forbidden","type":"forbidden_error","code":"forbidden"}}` 与本地网关 `gateway/errors.ts` 对 403 鉴权失败生成的 OpenAI 错误信封一致（而非云端配额系统的专属格式）；`AI 用量已达上限…` 只是 `streamErrorHandler` 对 403/use-limit 文本的通用展示映射。因此这次 403 更可能来自本地网关的 API Key 校验失败（provider 配置中的 apiKey 与重启后网关实际 apiKey 不一致），但本轮未保存重启后两者的比对证据；下一步应先用同一个 key 请求网关 `/v1/models` 验证，再决定是配额问题还是测试配置问题。
