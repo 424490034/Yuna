@@ -921,6 +921,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 结果：加载响应和 READY 实例中的 preset 保留 `ngramSimple: true`，实例进入 `ready`，真实 chat 返回 `Hi.`（约 55.7 tok/s），卸载成功，`LLAMA_PROCS_AFTER_STOP=0`。说明当前引擎按 `ngramSimple` 生成 `--spec-type ngram-simple` 后 llama-server 能接受该参数并完成真实推理。
 - 限制：未观察到 draft acceptance 指标，也不能据此完成 MoE/vision/draft 的真实推理验收。
 
+## 85. 部署功能补齐 34：GPU 扫描增加 KV 缓存类型维度
+
+- `LocalLlmGpuSweepRequest` 新增 `kvCacheTypes?: LocalLlmKvCacheType[]`；`LocalLlmGpuSweepRow` 新增 `kvCacheType`。manager 对 `gpuLayers × kvCacheTypes` 展开为候选行（未提供 KV 类型时保持原来的 GPU 单维扫描），加载预设时写入 `kvCacheType`。
+- handler 校验 KV 类型在白名单内，并限制 GPU 层数候选 × KV 类型候选总数 ≤ 8；API 解析新的 row 字段。
+- `GpuSweepDialog` 新增“KV 缓存类型候选（可选，逗号分隔）”输入与结果表“KV 缓存”列；行 key 改为 gpuLayers+kvCacheType；“设为默认”会同时保存该行 GPU 层数与 KV 类型。
+- 验证：gpu sweep / contracts / handlers 共 113 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：batch/MoE 等更多维度、基准显存校准、build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

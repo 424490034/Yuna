@@ -6,6 +6,7 @@
  */
 
 import {
+  LOCAL_LLM_KV_CACHE_TYPES,
   LOCAL_LLM_QUANTIZATION_TYPES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDistributionListing,
@@ -18,6 +19,7 @@ import {
   type LocalLlmBenchmarkResult,
   type LocalLlmQuantizeStatus,
   type LocalLlmQuantizationType,
+  type LocalLlmKvCacheType,
   type LocalLlmImatrixStatus,
   type LocalLlmAutoGpuLayersResponse,
   type LocalLlmHfConvertStatus,
@@ -204,6 +206,7 @@ export interface LocalLlmRouteHandlers {
       modelId: string;
       preset: unknown;
       candidates: unknown;
+      kvCacheTypes?: unknown;
       prompt?: unknown;
       maxTokens?: unknown;
     }>,
@@ -838,6 +841,24 @@ export function createLocalLlmHandlers(
       ) {
         throw unavailable();
       }
+      const kvCacheTypes: LocalLlmKvCacheType[] = [];
+      if (body.kvCacheTypes !== undefined) {
+        if (
+          !Array.isArray(body.kvCacheTypes) ||
+          body.kvCacheTypes.some(
+            (item) =>
+              typeof item !== 'string' ||
+              !LOCAL_LLM_KV_CACHE_TYPES.includes(item as LocalLlmKvCacheType),
+          )
+        ) {
+          throw unavailable();
+        }
+        kvCacheTypes.push(...(body.kvCacheTypes as LocalLlmKvCacheType[]));
+      }
+      const candidateCount = new Set(body.candidates as number[]).size;
+      if (candidateCount * Math.max(1, kvCacheTypes.length) > 8) {
+        throw unavailable();
+      }
       if (
         body.maxTokens !== undefined &&
         (typeof body.maxTokens !== 'number' ||
@@ -859,6 +880,7 @@ export function createLocalLlmHandlers(
         modelId: body.modelId,
         preset: validated.value.preset,
         candidates: [...new Set(body.candidates as number[])],
+        ...(kvCacheTypes.length > 0 ? { kvCacheTypes: [...new Set(kvCacheTypes)] } : {}),
         ...(typeof body.prompt === 'string' ? { prompt: body.prompt } : {}),
         ...(typeof body.maxTokens === 'number' ? { maxTokens: body.maxTokens } : {}),
       });

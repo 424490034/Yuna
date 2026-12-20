@@ -6,8 +6,10 @@ import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select } from 'antd';
 import styled from 'styled-components';
 import {
+  LOCAL_LLM_KV_CACHE_TYPES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmGpuSweepStatus,
+  type LocalLlmKvCacheType,
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
@@ -42,7 +44,7 @@ const ResultTable = styled.div`
 // 单行结果
 const ResultRow = styled.div`
   display: grid;
-  grid-template-columns: 60px 70px 90px 110px 1fr 90px;
+  grid-template-columns: 52px 75px 65px 75px 90px 1fr 80px;
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid ${theme.borderSoft};
@@ -91,6 +93,25 @@ function parseCandidates(input: string): number[] | null {
   return [...new Set(values)];
 }
 
+// 解析 KV 缓存类型候选；空文本表示不增加这一维
+function parseKvCacheTypes(input: string): LocalLlmKvCacheType[] | null {
+  if (!input.trim()) {
+    return [];
+  }
+  const values = input
+    .split(/[\s,，]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (
+    values.some(
+      (value) => !LOCAL_LLM_KV_CACHE_TYPES.includes(value as LocalLlmKvCacheType),
+    )
+  ) {
+    return null;
+  }
+  return [...new Set(values)] as LocalLlmKvCacheType[];
+}
+
 // GPU 层数扫描窗口
 export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
   // 可选模型
@@ -102,6 +123,8 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
   const [modelId, setModelId] = useState('');
   // 候选层数文本
   const [candidatesText, setCandidatesText] = useState('0,8,16,24,32');
+  // 可选 KV 缓存类型候选文本
+  const [kvTypesText, setKvTypesText] = useState('');
   // 可选提示词
   const [prompt, setPrompt] = useState('');
   // 最多生成 token
@@ -154,6 +177,15 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
       setMessage('请输入 1–8 个 0–200 的整数层数，用逗号或空格分隔');
       return;
     }
+    const kvCacheTypes = parseKvCacheTypes(kvTypesText);
+    if (!kvCacheTypes) {
+      setMessage(`KV 缓存类型只能使用：${LOCAL_LLM_KV_CACHE_TYPES.join(', ')}`);
+      return;
+    }
+    if (candidates.length * Math.max(1, kvCacheTypes.length) > 8) {
+      setMessage('GPU 层数候选与 KV 缓存类型组合总数不能超过 8 个');
+      return;
+    }
     const model = props.snapshot.models.find((item) => item.id === selectedModelId);
     if (!model || !props.snapshot.capabilities) {
       setMessage('当前模型能力信息不可用');
@@ -171,6 +203,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
           modelId: selectedModelId,
           preset: buildLoadPreset(form, props.snapshot.capabilities),
           candidates,
+          ...(kvCacheTypes.length > 0 ? { kvCacheTypes } : {}),
           ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
           ...(maxTokens !== null ? { maxTokens } : {}),
         }),
@@ -182,6 +215,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
     }
   }, [
     candidatesText,
+    kvTypesText,
     loading,
     maxTokens,
     prompt,
@@ -193,7 +227,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
 
   // 把某档 GPU 层数写入该模型的已保存默认加载表单
   const handleUseRow = useCallback(
-    (gpuLayers: number) => {
+    (row: LocalLlmGpuSweepStatus['rows'][number]) => {
       const model = props.snapshot.models.find((item) => item.id === selectedModelId);
       if (!model) {
         return;
@@ -201,10 +235,13 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
       const form = {
         ...createLoadPresetForm(model),
         ...(readSavedLoadForm(model.id) ?? {}),
-        gpuLayers,
+        gpuLayers: row.gpuLayers,
+        ...(row.kvCacheType ? { kvCacheType: row.kvCacheType } : {}),
       };
       writeSavedLoadForm(model.id, form);
-      setMessage(`已把 GPU 层数 ${gpuLayers} 保存为 ${model.displayName} 的默认加载设置`);
+      setMessage(
+        `已把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` / KV ${row.kvCacheType}` : ''} 保存为 ${model.displayName} 的默认加载设置`,
+      );
     },
     [props.snapshot.models, selectedModelId],
   );
@@ -238,6 +275,15 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
               value={candidatesText}
               disabled={loading || running}
               onChange={(event) => setCandidatesText(event.target.value)}
+            />
+          </FieldRow>
+          <FieldRow>
+            <span>KV 缓存类型候选（可选，逗号分隔；留空使用基础预设）</span>
+            <Input
+              value={kvTypesText}
+              placeholder={LOCAL_LLM_KV_CACHE_TYPES.join(', ')}
+              disabled={loading || running}
+              onChange={(event) => setKvTypesText(event.target.value)}
             />
           </FieldRow>
           <FieldRow>
@@ -276,6 +322,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
             <ResultTable aria-label="GPU 层数扫描结果">
               <ResultHead>
                 <span>GPU 层</span>
+                <span>KV 缓存</span>
                 <span>状态</span>
                 <span>耗时(ms)</span>
                 <span>token/s</span>
@@ -283,8 +330,9 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                 <span>操作</span>
               </ResultHead>
               {task.rows.map((row) => (
-                <ResultRow key={row.gpuLayers}>
+                <ResultRow key={`${row.gpuLayers}-${row.kvCacheType ?? 'base'}`}>
                   <span>{row.gpuLayers}</span>
+                  <span>{row.kvCacheType ?? '-'}</span>
                   <span>{row.state}</span>
                   <span>{row.elapsedMs ?? '-'}</span>
                   <span>{row.tokensPerSecond ?? '-'}</span>
@@ -295,8 +343,8 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                         type="text"
                         size="small"
                         title="设为默认 GPU 层数"
-                        aria-label={`把 GPU 层数 ${row.gpuLayers} 设为默认`}
-                        onClick={() => handleUseRow(row.gpuLayers)}
+                        aria-label={`把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` 和 KV ${row.kvCacheType}` : ''} 设为默认`}
+                        onClick={() => handleUseRow(row)}
                       >
                         设为默认
                       </Button>

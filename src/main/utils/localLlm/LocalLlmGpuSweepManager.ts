@@ -58,17 +58,21 @@ export class LocalLlmGpuSweepManager {
   // 开始扫描；候选最多 8 个并由调用方校验
   start(request: LocalLlmGpuSweepRequest): LocalLlmGpuSweepStatus {
     const taskId = `sw-${randomUUID()}`;
+    const kvCacheTypes = request.kvCacheTypes?.length ? request.kvCacheTypes : [null];
     const task: SweepTask = {
       taskId,
       modelId: request.modelId,
       state: 'running',
-      rows: request.candidates.map((gpuLayers) => ({
-        gpuLayers,
-        state: 'pending',
-        elapsedMs: null,
-        tokensPerSecond: null,
-        error: null,
-      })),
+      rows: request.candidates.flatMap((gpuLayers) =>
+        kvCacheTypes.map((kvCacheType) => ({
+          gpuLayers,
+          kvCacheType,
+          state: 'pending' as const,
+          elapsedMs: null,
+          tokensPerSecond: null,
+          error: null,
+        })),
+      ),
       error: null,
       request,
     };
@@ -111,7 +115,8 @@ export class LocalLlmGpuSweepManager {
       );
       if (failed) {
         return {
-          gpuLayers: -1,
+         gpuLayers: -1,
+          kvCacheType: null,
           state: 'failed',
           elapsedMs: null,
           tokensPerSecond: null,
@@ -121,7 +126,8 @@ export class LocalLlmGpuSweepManager {
       await sleep(200);
     }
     return {
-      gpuLayers: -1,
+        gpuLayers: -1,
+        kvCacheType: null,
       state: 'failed',
       elapsedMs: null,
       tokensPerSecond: null,
@@ -157,7 +163,11 @@ export class LocalLlmGpuSweepManager {
         row.state = 'running';
         const loaded = await this.host.loadInstance({
           modelId: request.modelId,
-          preset: { ...request.preset, gpuLayers: row.gpuLayers },
+          preset: {
+            ...request.preset,
+            gpuLayers: row.gpuLayers,
+            ...(row.kvCacheType ? { kvCacheType: row.kvCacheType } : {}),
+          },
         });
         if (loaded.fault) {
           row.state = 'failed';
