@@ -19,9 +19,13 @@ export function projectDshSessionList(
 ): DshSessionListState {
   const ids: string[] = [];
   const byId: Record<string, DshSessionSummary> = {};
+  const projectionsBySession: Record<string, unknown> = { ...previous.projectionsBySession };
   for (const entry of catalog.entries) {
     if (entry.id.length === 0 || byId[entry.id] !== undefined) continue;
     ids.push(entry.id);
+    if (entry.projectionValues !== undefined) {
+      projectionsBySession[entry.id] = { state: 'ready', values: entry.projectionValues };
+    }
     byId[entry.id] = {
       id: entry.id,
       displayTitle: entry.title?.trim() || entry.id,
@@ -38,7 +42,7 @@ export function projectDshSessionList(
   const items = ids.map(id => byId[id]).filter((item): item is DshSessionSummary => item !== undefined);
   const current = catalog.currentId === undefined ? undefined : { id: catalog.currentId };
   return {
-    ids, byId, phase: 'ready', projectionsBySession: previous.projectionsBySession, current, items,
+    ids, byId, phase: 'ready', projectionsBySession, current, items,
   };
 }
 

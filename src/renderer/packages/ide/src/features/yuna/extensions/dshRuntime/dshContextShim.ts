@@ -52,6 +52,7 @@ import { dshSessionStatusService } from './dshSessionStatusService';
 import { dshUiSessionPendingInteractions } from './dshUiSessionPendingService';
 import { createDshWebTerminalsService } from './dshWebTerminalsService';
 import { dshUiConversationService } from './dshUiConversationService';
+import { EMPTY_CONVERSATION_SNAPSHOT, dshConversationRuntime } from './dshConversationRuntime';
 import { dshConversationService } from './dshConversationService';
 import { dshJobsService } from './dshJobsService';
 import { getDshCurrentWorkspaceSource } from './dshWorkspaceNavigationBridge';
@@ -1278,7 +1279,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         input: dshInputFace,
         inputActions: dshInputActionsFace,
         useInput: dshUseInput,
-        useConversation: observableHook(dshConversationSnapshotSource),
+        useConversation: observableHook(
+          standardSessionBinding
+            ? dshConversationRuntime.sourceFor(standardSessionBinding)
+            : dshConversationSnapshotSource,
+        ),
         useProjection: (
           key: string,
           selector?: (value: unknown) => unknown,
@@ -2102,6 +2107,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
   /** 根 ctx 目标对象（Proxy 的静态属性面） */
   const ctxTarget: Record<string, unknown> = {
     conversation: dshConversationService,
+    conversationEvents: dshUiConversationService.events,
+    conversationViews: dshUiConversationService.views,
     fileUpload: dshFileUploadService,
     settingsSchema: dshSettingsSchemaService,
     accountUi: dshAccountUiService,
@@ -2488,6 +2495,12 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       }
       if (name === 'uiConversation') {
         return dshUiConversationService;
+      }
+      if (name === 'conversationEvents') {
+        return dshUiConversationService.events;
+      }
+      if (name === 'conversationViews') {
+        return dshUiConversationService.views;
       }
       // info layout 服务（官方 ui-layout 消费子集）：panelInfo 快照（activePanelId）与
       //      selectPanel 动作。dshmarket 清理时读 activePanelId 并 selectPanel(null)；mnemon
@@ -3504,12 +3517,8 @@ const dshAbsentProjectionSource: ObservableSnapshot<unknown> = {
   getSnapshot: () => undefined,
   subscribe: () => () => undefined,
 };
-const dshEmptyConversationSnapshot = Object.freeze({
-  views: { get: () => undefined, grouped: () => undefined },
-  activeTargets: new Set<string>(),
-});
 const dshConversationSnapshotSource: ObservableSnapshot<unknown> = {
-  getSnapshot: () => dshEmptyConversationSnapshot,
+  getSnapshot: () => EMPTY_CONVERSATION_SNAPSHOT,
   subscribe: () => () => undefined,
 };
 

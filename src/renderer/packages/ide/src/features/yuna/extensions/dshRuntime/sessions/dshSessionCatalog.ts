@@ -8,10 +8,15 @@ export function createDshIdeSessionCatalog(
   currentId?: string,
   workspace?: string,
   workspaceBySessionId?: ReadonlyMap<string, string>,
+  projectionValuesBySessionId?: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
 ): DshIdeSessionCatalog {
   return {
     entries: threads.map((thread) => {
       const cwd = workspaceBySessionId?.get(thread.id) ?? workspace;
+      const projectionValues = {
+        ...(thread.dshAgentPreset ? { agentPreset: thread.dshAgentPreset } : {}),
+        ...(projectionValuesBySessionId?.get(thread.id) ?? {}),
+      };
       return {
         id: thread.id,
         title: thread.title,
@@ -19,7 +24,7 @@ export function createDshIdeSessionCatalog(
         blank: thread.hasUserMessages !== true,
         running: thread.isAwaitingReply === true,
         ...(cwd ? { cwd } : {}),
-        ...(thread.dshAgentPreset ? { projectionValues: { agentPreset: thread.dshAgentPreset } } : {}),
+        ...(Object.keys(projectionValues).length > 0 ? { projectionValues } : {}),
         ...(thread.turnStatus ? { turnStatus: thread.turnStatus } : {}),
       };
     }),

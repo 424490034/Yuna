@@ -635,7 +635,7 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
       /** 逐层包装渲染（内层为 children） */
       const wrap = (index: number): ReactNode => {
         if (index >= hocRegistrations.length) {
-          return null;
+          return fallback !== undefined ? fallback : null;
         }
         const registration = hocRegistrations[index]!;
         const enhanced = composeEntryContext({

@@ -62,6 +62,7 @@ import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage'
 import { usePluginSlotRegistrations } from '../extensions/usePluginSlotRegistrations';
 import { createDshIdeSessionCatalog } from '../extensions/dshRuntime/sessions/dshSessionCatalog';
 import { dshRetainedSessionService } from '../extensions/dshRuntime/sessions/dshRetainedSessionService';
+import { createDshSubagentCatalogProjection, DSH_OPEN_SUBAGENT_SESSION_EVENT, type DshSubagentAddress } from '../extensions/dshRuntime/dshSubagentProjection';
 import { dshSessionStatusService } from '../extensions/dshRuntime/dshSessionStatusService';
 import { syncIdePendingInteractions } from '../extensions/dshRuntime/dshUiSessionPendingService';
 import { DshIdeSessionDriver } from '../extensions/dshRuntime/sessions/dshIdeSessionDriver';
@@ -963,6 +964,13 @@ function AppMainWorkspaceInner() {
     messageLoadState,
   } = useThreads(shell);
 
+  const {
+    sessionsByThread,
+    restoreAgentSession,
+    clearAgentSession,
+    setSelectedAgent,
+    getAgentSession,
+  } = useAgentSession();
   /** IDE 原生线程目录与 DSH sessions 的公开目录保持同源。 */
   useEffect(() => {
     const cwdByThreadId = new Map<string, string>();
@@ -997,9 +1005,18 @@ function AppMainWorkspaceInner() {
         }
       }
     }
-    dshRetainedSessionService.syncCatalog(
-      createDshIdeSessionCatalog(catalogThreads, currentId ?? undefined, workspace ?? undefined, cwdByThreadId),
+    const subagentProjection = createDshSubagentCatalogProjection(sessionsByThread, cwdByThreadId);
+    const catalog = createDshIdeSessionCatalog(
+      catalogThreads,
+      currentId ?? undefined,
+      workspace ?? undefined,
+      cwdByThreadId,
+      subagentProjection.projectionValuesBySessionId,
     );
+    dshRetainedSessionService.syncCatalog({
+      ...catalog,
+      entries: [...catalog.entries, ...subagentProjection.entries],
+    });
   }, [
     shell,
     threads,
@@ -1011,6 +1028,7 @@ function AppMainWorkspaceInner() {
     homeRecents,
     folderRecents,
     workspaceAliases,
+    sessionsByThread,
   ]);
 
   /** onSelectThread 内读取最新值：工作区打开路径已 loadMessages 后避免同线程重复 IPC */
@@ -1270,12 +1288,7 @@ function AppMainWorkspaceInner() {
     syncTeamSessionIfDrifted,
     markTeamPlanProposalDecided,
   } = useTeamSession();
-  const {
-    restoreAgentSession,
-    clearAgentSession,
-    setSelectedAgent,
-    getAgentSession,
-  } = useAgentSession();
+
   const {
     agentReviewPendingByThread,
     setAgentReviewPendingByThread,
@@ -1382,6 +1395,8 @@ function AppMainWorkspaceInner() {
   /** 右侧栏当前视图 */
   const [agentRightSidebarView, setAgentRightSidebarView] =
     useState<AgentRightSidebarView>('git');
+  /** DSH 插件发起、等待定位到 IDE 现有子代理抽屉的地址 */
+  const [pendingDshSubagent, setPendingDshSubagent] = useState<DshSubagentAddress | null>(null);
   /** 右栏选中插件 tab 的插件 id（null 表示未选中，面板回落首个注册项） */
   const [pluginTabPluginId, setPluginTabPluginId] = useState<string | null>(null);
   // ai-changes 面板定位状态：从折叠条点击进入时写入（轮 id / 文件路径 / 重新定位序号）
@@ -3629,6 +3644,52 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  useEffect(() => {
+    const openSubagent = (event: Event): void => {
+      const detail = (event as CustomEvent<DshSubagentAddress>).detail;
+      if (!detail || typeof detail.parentSessionId !== 'string' || typeof detail.childSessionId !== 'string') {
+        return;
+      }
+      setPendingDshSubagent(detail);
+    };
+    window.addEventListener(DSH_OPEN_SUBAGENT_SESSION_EVENT, openSubagent);
+    return () => window.removeEventListener(DSH_OPEN_SUBAGENT_SESSION_EVENT, openSubagent);
+  }, []);
+  useEffect(() => {
+    if (!pendingDshSubagent || !shell) return;
+    const { parentSessionId, childSessionId } = pendingDshSubagent;
+    let cancelled = false;
+    if (currentId !== parentSessionId) {
+      void (async () => {
+        await shell.invoke('threads:select', parentSessionId);
+        if (cancelled) return;
+        setCurrentId(parentSessionId);
+        await loadMessages(parentSessionId, onMessagesLoaded);
+      })().catch(() => undefined);
+      return () => {
+        cancelled = true;
+      };
+    }
+    const parentSession = sessionsByThread[parentSessionId];
+    if (!parentSession?.agentsById[childSessionId]) return;
+    setSelectedAgent(parentSessionId, childSessionId, [childSessionId]);
+    setAgentRightSidebarView('agents');
+    setAgentRightSidebarOpen(true);
+    setPendingDshSubagent(null);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentId,
+    getAgentSession,
+    loadMessages,
+    onMessagesLoaded,
+    pendingDshSubagent,
+    sessionsByThread,
+    setCurrentId,
+    setSelectedAgent,
+    shell,
+  ]);
   /** 会话切换后加载对应消息（与 onSelectThread 的手动调用去重） */
   useEffect(() => {
     if (!shell || !currentId) {

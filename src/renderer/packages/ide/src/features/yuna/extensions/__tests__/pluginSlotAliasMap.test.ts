@@ -26,6 +26,7 @@ describe('mapPluginSlotId', () => {
     expect(mapPluginSlotId('sidebar.right.pane.tab')).toBe('sidebar.right.tab');
     expect(mapPluginSlotId('main')).toBe('sidebar.right.tab');
     expect(mapPluginSlotId('shell.overlay')).toBe('shell.overlay');
+    expect(mapPluginSlotId('sidebar.session.action')).toBe('sidebar.session.action');
     // info 官方 SlotMap 词汇表补齐（ui-conversation/ui-layout/ui-chat 声明面）
     expect(mapPluginSlotId('conversation.input.dock')).toBe('chat.composer.above');
     expect(mapPluginSlotId('conversation.input.left')).toBe('chat.composer.actions');
@@ -129,7 +130,6 @@ describe('listUnmappedOfficialSlotIds', () => {
       'forge.diff.comment.actions',
       'forge.diff.line.annotation',
       'forge.review.conversation',
-      'sidebar.session.action',
     ]);
   });
 });

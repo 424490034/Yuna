@@ -5,6 +5,7 @@
  * dshContextShim 用例：槽位映射注册/回收、语言包绑定、effect 生命周期、命令执行事件桥。
  */
 import { createDshPluginContext } from '../dshContextShim';
+import { dshConversationRuntime } from '../dshConversationRuntime';
 import { pluginSlotRegistry, resolvePluginSlotTitle, PLUGIN_SETTINGS_OPEN_EVENT } from '../../pluginSlotsCore';
 import { setDshHostLocale } from '../dshLocaleBridge';
 import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
@@ -574,6 +575,16 @@ describe('第四轮 P0：官方槽位契约桥', () => {
     expect(entry?.childrenSlotNames?.get('label')).toBe('chat.model.option.label');
   });
 
+  it('conversationEvents / conversationViews 暴露宿主运行时注册表并支持 ctx 属性访问', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    expect(get('conversationEvents')).toBe(dshConversationRuntime.events);
+    expect(get('conversationViews')).toBe(dshConversationRuntime.views);
+    expect((bundle.ctx as unknown as { conversationEvents?: unknown }).conversationEvents)
+      .toBe(dshConversationRuntime.events);
+    expect((bundle.ctx as unknown as { conversationViews?: unknown }).conversationViews)
+      .toBe(dshConversationRuntime.views);
+  });
   it('registerFactory：Factory 贡献进独立轴并随插件回收', () => {
     const bundle = createDshPluginContext('user:p1');
     (bundle.ctx.slots as {
