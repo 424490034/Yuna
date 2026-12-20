@@ -70,6 +70,8 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
   const [prompt, setPrompt] = useState('');
   // 最多生成 token 数
   const [maxTokens, setMaxTokens] = useState<number | null>(64);
+  // 重复运行次数
+  const [runs, setRuns] = useState<number | null>(1);
   // 结果
   const [result, setResult] = useState<LocalLlmBenchmarkResult | null>(null);
   // 运行中
@@ -105,6 +107,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
           modelId: selectedModelId,
           ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
           ...(maxTokens !== null ? { maxTokens } : {}),
+          ...(runs !== null ? { runs } : {}),
         }),
       );
     } catch {
@@ -113,7 +116,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
     } finally {
       setLoading(false);
     }
-  }, [loading, maxTokens, prompt, selectedModelId]);
+  }, [loading, maxTokens, prompt, runs, selectedModelId]);
 
   return (
     <Modal
@@ -157,6 +160,16 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
               onChange={setMaxTokens}
             />
           </FieldRow>
+          <FieldRow>
+            <span>重复次数（1–5）</span>
+            <InputNumber
+              min={1}
+              max={5}
+              value={runs}
+              disabled={loading}
+              onChange={setRuns}
+            />
+          </FieldRow>
           <Button
             type="primary"
             loading={loading}
@@ -170,8 +183,9 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
           {failed ? <ResultText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</ResultText> : null}
           {result ? (
             <ResultText>
-              耗时 {result.elapsedMs} ms · 输出 {result.completionTokens ?? '未知'} tokens ·
-              速度 {result.tokensPerSecond ?? '未知'} token/s · 输入{' '}
+              {result.runs} 次中位：耗时 {result.medianElapsedMs} ms · 输出{' '}
+              {result.completionTokens ?? '未知'} tokens · 速度{' '}
+              {result.medianTokensPerSecond ?? '未知'} token/s · 输入{' '}
               {result.promptTokens ?? '未知'} tokens
             </ResultText>
           ) : null}

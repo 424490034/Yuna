@@ -1584,13 +1584,15 @@ export interface LocalLlmBenchmarkRequest {
   prompt?: string;
   // 最多生成 token 数
   maxTokens?: number;
+  // 重复次数（1–5，默认 1）
+  runs?: number;
 }
 
-// 本地模型简短速度测试结果
-export interface LocalLlmBenchmarkResult {
+// 单次速度测试采样
+export interface LocalLlmBenchmarkSample {
   // 总耗时（毫秒）
   elapsedMs: number;
-  // 输入 token 数（引擎未返回时为 null）
+  // 输入 token 数
   promptTokens: number | null;
   // 输出 token 数
   completionTokens: number | null;
@@ -1598,6 +1600,18 @@ export interface LocalLlmBenchmarkResult {
   tokensPerSecond: number | null;
   // 输出字符数
   outputChars: number;
+}
+
+// 本地模型简短速度测试结果
+export interface LocalLlmBenchmarkResult extends LocalLlmBenchmarkSample {
+  // 实际重复次数
+  runs: number;
+  // 每次采样的原始结果
+  samples: LocalLlmBenchmarkSample[];
+  // 中位耗时
+  medianElapsedMs: number;
+  // 中位输出速度
+  medianTokensPerSecond: number | null;
 }
 
 // 自动 GPU 层数查找结果

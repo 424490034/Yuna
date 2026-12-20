@@ -124,6 +124,7 @@ export interface LocalLlmRouteHandlers {
       modelId: string;
       prompt?: string;
       maxTokens?: number;
+      runs?: number;
     }>,
   ) => Promise<LocalLlmBenchmarkResult>;
   // 自动查找当前预算下可放下的最大 GPU 层数
@@ -512,6 +513,15 @@ export function createLocalLlmHandlers(
       ) {
         throw unavailable();
       }
+      if (
+        body.runs !== undefined &&
+        (typeof body.runs !== 'number' ||
+          !Number.isInteger(body.runs) ||
+          body.runs < 1 ||
+          body.runs > 5)
+      ) {
+        throw unavailable();
+      }
       const client = service.getSupervisor().getHttpClient();
       if (!client) {
         throw unavailable();
@@ -521,6 +531,7 @@ export function createLocalLlmHandlers(
           modelId: body.modelId,
           ...(typeof body.prompt === 'string' ? { prompt: body.prompt } : {}),
           ...(typeof body.maxTokens === 'number' ? { maxTokens: body.maxTokens } : {}),
+          ...(typeof body.runs === 'number' ? { runs: body.runs } : {}),
         });
       } catch {
         throw unavailable();

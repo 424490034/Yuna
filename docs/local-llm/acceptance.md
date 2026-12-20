@@ -801,6 +801,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：多参数 benchmark sweep / 显存校准、llama.cpp build 管理、按模式设置、生产签名、其他平台与真实推理验收。
 
+## 69. 部署功能补齐 22：速度测试支持重复运行与中位指标
+
+- `LocalLlmBenchmarkRequest` 新增 `runs?: number`（1–5）；结果新增 `runs`、`samples[]`、`medianElapsedMs`、`medianTokensPerSecond`，`elapsedMs` / `tokensPerSecond` 返回中位数；单次默认行为不变。
+- `runLocalLlmBenchmark` 循环请求同一提示词并计算中位耗时与中位 token/s；handler 校验 runs 并透传；API 解析新结果字段。
+- `BenchmarkDialog` 新增“重复次数（1–5）”输入，结果显示“N 次中位：耗时 … · 输出 … tokens · 速度 … token/s · 输入 … tokens”。
+- 验证：`LocalLlmBenchmark.test.ts` 3 tests 通过（单次结果、上游失败、3 次运行中位值 500ms / 8 token/s）；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：多参数 sweep / 显存校准（不同 gpuLayers、KV 类型、batch 等组合）、llama.cpp build 管理、按模式设置、生产签名与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

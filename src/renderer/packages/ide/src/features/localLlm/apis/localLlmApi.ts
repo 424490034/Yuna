@@ -103,6 +103,7 @@ export interface LocalLlmApi {
     modelId: string;
     prompt?: string;
     maxTokens?: number;
+    runs?: number;
   }) => Promise<LocalLlmBenchmarkResult>;
   // 自动查找当前预算下可放下的最大 GPU 层数
   autoGpuLayers: (request: LocalLlmLoadRequest) => Promise<LocalLlmAutoGpuLayersResponse>;
@@ -454,12 +455,25 @@ function parseBenchmarkResult(input: unknown): LocalLlmBenchmarkResult {
   ) {
     throw new Error('local_llm_benchmark_invalid');
   }
+  const samples = record.samples;
+  if (
+    !Array.isArray(samples) ||
+    typeof record.runs !== 'number' ||
+    typeof record.medianElapsedMs !== 'number' ||
+    (record.medianTokensPerSecond !== null && typeof record.medianTokensPerSecond !== 'number')
+  ) {
+    throw new Error('local_llm_benchmark_invalid');
+  }
   return {
     elapsedMs: record.elapsedMs,
     promptTokens: record.promptTokens,
     completionTokens: record.completionTokens,
     tokensPerSecond: record.tokensPerSecond,
     outputChars: record.outputChars,
+    runs: record.runs,
+    samples: samples as LocalLlmBenchmarkResult['samples'],
+    medianElapsedMs: record.medianElapsedMs,
+    medianTokensPerSecond: record.medianTokensPerSecond,
   };
 }
 
