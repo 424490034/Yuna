@@ -1099,6 +1099,12 @@ export interface LocalLlmModelSummary {
     hasDraft: boolean;
     // LoRA 数量
     loraCount: number;
+    // 视觉投影器文件相对路径；无或无旧数据时为 null / 缺省
+    mmprojFile?: string | null;
+    // 草稿模型文件相对路径；无或无旧数据时为 null / 缺省
+    draftFile?: string | null;
+    // LoRA 文件相对路径列表；无或无旧数据时缺省
+    loraFiles?: string[];
   };
   // 预计显存占用字节数
   estimatedMemoryBytes: number | null;

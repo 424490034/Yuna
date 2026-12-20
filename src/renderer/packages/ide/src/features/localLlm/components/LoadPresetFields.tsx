@@ -19,6 +19,8 @@ interface LoadPresetFieldsProps {
   form: LoadPresetFormState;
   // 当前模块能力
   capabilities: LocalLlmCapabilitiesResponse | null;
+  // 可选的 LoRA 文件相对路径
+  loraFiles: readonly string[];
   // 是否展开高级参数
   advancedOpen: boolean;
   // 更新表单片段
@@ -76,6 +78,7 @@ export function LoadPresetFields(props: LoadPresetFieldsProps): ReactElement {
         <AdvancedPresetFields
           form={form}
           capabilities={capabilities}
+          loraFiles={props.loraFiles}
           onChange={onChange}
         />
       ) : null}

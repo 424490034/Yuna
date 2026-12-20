@@ -530,6 +530,8 @@ describe('导出常量冻结', () => {
       scanModels: { name: 'LocalLlmModelsScan', path: '/local-llm/models/scan' },
       loadInstance: { name: 'LocalLlmInstanceLoad', path: '/local-llm/instances/load' },
       unloadInstance: { name: 'LocalLlmInstanceUnload', path: '/local-llm/instances/unload' },
+      listDistribution: { name: 'LocalLlmDistributionList', path: '/local-llm/module/distribution' },
+      installModule: { name: 'LocalLlmModuleInstall', path: '/local-llm/module/install' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

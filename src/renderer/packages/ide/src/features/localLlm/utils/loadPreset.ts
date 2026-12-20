@@ -10,6 +10,7 @@ import {
   type LocalLlmCapabilitiesResponse,
   type LocalLlmKvCacheType,
   type LocalLlmLoadPreset,
+  type LocalLlmLoraSelection,
   type LocalLlmModelSummary,
 } from '../../../../../../../shared/localLlm/contracts';
 import { BACKEND_LABELS } from './labels';
@@ -52,6 +53,8 @@ export interface LoadPresetFormState {
   idleTimeoutMs: number | null;
   // 首次请求就绪等待阈值（毫秒）
   readinessTimeoutMs: number | null;
+  // 选中的 LoRA 适配器及可选的缩放系数
+  lora: LocalLlmLoraSelection[];
 }
 
 // 后端下拉选项
@@ -88,6 +91,7 @@ export function createLoadPresetForm(model: LocalLlmModelSummary): LoadPresetFor
     numExpertsUsed: null,
     idleTimeoutMs: null,
     readinessTimeoutMs: null,
+    lora: [],
   };
 }
 
@@ -184,6 +188,15 @@ export function buildLoadPreset(
   }
   if (numExpertsUsed !== undefined && numExpertsUsed >= 0) {
     preset.numExpertsUsed = Math.trunc(numExpertsUsed);
+  }
+  // LoRA 选择；只在模块声明支持且确有选中项时发送
+  if (support?.lora && form.lora.length > 0) {
+    preset.lora = form.lora.map((item) => ({
+      file: item.file,
+      ...(typeof item.scale === 'number' && Number.isFinite(item.scale)
+        ? { scale: item.scale }
+        : {}),
+    }));
   }
   // 空闲卸载阈值
   const idleTimeoutMs = asFiniteNumber(form.idleTimeoutMs);

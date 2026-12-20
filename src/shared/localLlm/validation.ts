@@ -690,6 +690,9 @@ export const localLlmModelSummarySchema: z.ZodType<LocalLlmModelSummary> = z
         hasMmproj: z.boolean(),
         hasDraft: z.boolean(),
         loraCount: z.number().int().min(0),
+        mmprojFile: z.string().max(1024).nullable().optional(),
+        draftFile: z.string().max(1024).nullable().optional(),
+        loraFiles: z.array(z.string().max(1024)).optional(),
       })
       .strict(),
     estimatedMemoryBytes: z.number().int().min(0).nullable(),

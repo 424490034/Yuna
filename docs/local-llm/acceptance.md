@@ -454,3 +454,13 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 最终 `/local-llm/snapshot` 的 `module` 为 `{ moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0', platform: 'win32', arch: 'x64' }`，页面进入“本地模型 0 个模型 · 0 个实例”的工作区（分发清单不包含 models 目录，符合预期）。
 
 结论：**受信分发清单 → 管理页可安装版本 → aria2 下载中心 → 哈希/签名校验 → 激活模块** 的真实链路第一次完整走通。测试用临时 `module-distribution.json`、本地 HTTP 服务、脚本和调试实例已清理，测试 userData 已恢复。
+
+## 28. 参考功能补齐 1：LoRA 选择入口（2026-12-20，lead）
+
+按“全部补齐、chat 不需要”的目标，先补齐 P0 的 LoRA 缺口：
+
+- 快照模型摘要的 `resources` 新增可选 `loraFiles` / `mmprojFile` / `draftFile`（同步 zod 校验与 JSON Schema）；`LocalLlmSupervisor` 从引擎配对结果填充文件相对路径。
+- 加载表单新增 `lora: LocalLlmLoraSelection[]`；高级参数里按配对文件展示复选框与可选缩放系数（`LoraSelectionField`）；只有能力声明支持且确有选中项时才发送 `preset.lora`。
+- 验证：`loadPreset.test.ts` 7 tests 通过（新增 LoRA 能力支持/不支持分支）；`contracts.test.ts`（117 tests 含 supervisor/loadPreset）通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
+
+待继续：vision projector / draft / MoE CPU 卸载 / 参数与显存估算动态联动等。

@@ -12,6 +12,7 @@ import {
   getKvCacheOptions,
   type LoadPresetFormState,
 } from '../utils/loadPreset';
+import { LoraSelectionField } from './LoraSelectionField';
 import {
   BooleanField,
   Field,
@@ -28,6 +29,8 @@ interface AdvancedPresetFieldsProps {
   form: LoadPresetFormState;
   // 当前模块能力
   capabilities: LocalLlmCapabilitiesResponse | null;
+  // 可选的 LoRA 文件相对路径
+  loraFiles: readonly string[];
   // 更新表单片段
   onChange: (patch: Partial<LoadPresetFormState>) => void;
 }
@@ -37,7 +40,7 @@ export function AdvancedPresetFields(
   props: AdvancedPresetFieldsProps,
 ): ReactElement {
   // 解构表单与回调
-  const { form, capabilities, onChange } = props;
+  const { form, capabilities, loraFiles, onChange } = props;
   // 当前模块支持的高级参数
   const support = capabilities?.advancedParameters;
   // 键值缓存量化选项
@@ -46,7 +49,8 @@ export function AdvancedPresetFields(
   const gpuCount = capabilities?.hardware.gpus.length ?? 0;
 
   return (
-    <FieldGrid>
+    <>
+      <FieldGrid>
       {support?.batchSize ? (
         <NumberField
           label="批次大小"
@@ -164,6 +168,14 @@ export function AdvancedPresetFields(
         hint="首次请求就绪等待不得低于 300000 毫秒。"
         onChange={(readinessTimeoutMs) => onChange({ readinessTimeoutMs })}
       />
-    </FieldGrid>
+      </FieldGrid>
+      {support?.lora ? (
+        <LoraSelectionField
+          files={loraFiles}
+          value={form.lora}
+          onChange={(lora) => onChange({ lora })}
+        />
+      ) : null}
+    </>
   );
 }
