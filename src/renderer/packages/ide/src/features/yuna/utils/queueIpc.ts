@@ -7,7 +7,7 @@ import type {
 } from '../types/queueTypes';
 
 /** queue:enqueue 回包形状 */
-type QueueEnqueueResult = { ok?: boolean; queue?: IdeChatQueueItem[] };
+type QueueEnqueueResult = { ok?: boolean; queue?: IdeChatQueueItem[]; itemId?: string };
 
 /** queue:list 回包形状 */
 type QueueListResult = { ok?: boolean; queue?: IdeChatQueueItem[]; paused?: boolean };
@@ -22,19 +22,30 @@ type QueueTakeResult = { ok?: boolean; queue?: IdeChatQueueItem[]; item?: IdeCha
 export type QueueWriteState = { queue: IdeChatQueueItem[]; paused: boolean };
 
 /** 追加一条消息到会话等待队列；成功返回最新队列，失败返回 null 交由调用方兜底 */
-export async function enqueueChatQueueItem(
+export async function enqueueChatQueueItemWithReceipt(
 	shell: NonNullable<Window['yunaShell']>,
 	payload: IdeChatQueueEnqueuePayload,
-): Promise<IdeChatQueueItem[] | null> {
+): Promise<{ queue: IdeChatQueueItem[]; itemId?: string } | null> {
 	try {
 		const result = (await shell.invoke('queue:enqueue', payload)) as QueueEnqueueResult | null;
 		if (result && result.ok === true && Array.isArray(result.queue)) {
-			return result.queue;
+			return {
+				queue: result.queue,
+				...(typeof result.itemId === 'string' && result.itemId ? { itemId: result.itemId } : {}),
+			};
 		}
 	} catch {
 		// info 通道异常按失败处理，由调用方决定兜底路由
 	}
 	return null;
+}
+
+/** 追加一条消息到会话等待队列；兼容旧调用方只取最新队列。 */
+export async function enqueueChatQueueItem(
+	shell: NonNullable<Window['yunaShell']>,
+	payload: IdeChatQueueEnqueuePayload,
+): Promise<IdeChatQueueItem[] | null> {
+	return (await enqueueChatQueueItemWithReceipt(shell, payload))?.queue ?? null;
 }
 
 /** 拉取会话等待队列全量快照；失败返回 null（保留本地现有队列） */

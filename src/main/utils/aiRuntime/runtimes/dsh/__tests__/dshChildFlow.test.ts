@@ -21,7 +21,7 @@ import {
   dshStreamStart,
   dshToolCallData,
   dshToolResultData,
-} from './dshEventFixtures';
+} from './helpers/dshEventFixtures';
 
 // 构造子代理 sink 桩
 function createSink(): { sink: DshSubagentSink; emitFlowChunk: jest.Mock; recordChildUsage: jest.Mock } {

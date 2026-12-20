@@ -1,4 +1,4 @@
-﻿/**
+/**
  * cordisServiceCatalog — 服务面覆盖目录（诊断与插件面板用）。
  *
  * 作用：把「生态插件需要哪些服务」与「宿主已提供哪些服务」汇总成一张可查询的表，
@@ -216,11 +216,14 @@ export const CORDIS_CLIENT_UI_SERVICE_KEYS: readonly string[] = [
   'connectorAccounts',
   'contextMenus',
   'conversation',
+  'conversationEvents',
+  'conversationViews',
   'documentPreviews',
   'feedbackUi',
   'fileActions',
   'fileDrag',
   'fileUploads',
+  'forgeChanges',
   'inputTriggers',
   'layout',
   'locale',

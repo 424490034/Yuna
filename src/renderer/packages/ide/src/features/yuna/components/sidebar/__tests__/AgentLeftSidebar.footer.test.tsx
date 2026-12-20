@@ -53,12 +53,14 @@ function makeProps(overrides?: Partial<AgentLeftSidebarProps>): AgentLeftSidebar
 		openQuickOpen: noop,
 		openPluginSettings: noop,
 		openGeneralSettings: noop,
+		openDshOnboarding: noop,
 		...overrides,
 	};
 }
 
 afterEach(() => {
 	pluginSlotRegistry.dispose('user:footer');
+	pluginSlotRegistry.dispose('user:session-action');
 });
 
 describe('AgentLeftSidebar 底部设置行', () => {
@@ -72,6 +74,23 @@ describe('AgentLeftSidebar 底部设置行', () => {
 		expect(anchor?.contains(screen.getByRole('button', { name: 'app.settings' }))).toBe(true);
 	});
 
+	it('sidebar.session.action HOC 包装现有新建会话按钮并保留 children', () => {
+		let receivedWide: unknown;
+		pluginSlotRegistry.register({
+			slotId: 'sidebar.session.action',
+			pluginId: 'user:session-action',
+			kind: 'hoc',
+			renderer: (ctx) => {
+				receivedWide = (ctx as unknown as { wide?: unknown }).wide;
+				return <div data-testid="session-action-hoc" />;
+			},
+		});
+		render(<AgentLeftSidebar {...makeProps()} />);
+		const hoc = screen.getByTestId('session-action-hoc');
+		expect(receivedWide).toBe(true);
+		expect(hoc.querySelector('[data-slot-children="sidebar.session.action"]') ?? hoc).toBeTruthy();
+		expect(hoc.textContent ?? '').toContain('app.newAgent');
+	});
 	it('sidebar.footer.action 贡献收到 wide=true 且挂在设置行同一横向容器内', () => {
 		let receivedWide: unknown;
 		pluginSlotRegistry.register({

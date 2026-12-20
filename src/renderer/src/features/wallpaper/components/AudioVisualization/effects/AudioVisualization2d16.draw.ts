@@ -1,4 +1,4 @@
-import type { ResolvedThemeColor } from '../utils/themeColor';
+import { mixRgb, type ResolvedThemeColor } from '../utils/themeColor';
 
 // info 环形频谱点数量
 export const RING_DOT_COUNT = 80;
@@ -18,6 +18,7 @@ export const drawRingSpectrum = (params: {
   dots: number[];
   voiceHigh: Uint8Array;
   theme: ResolvedThemeColor;
+  themeAlt: ResolvedThemeColor;
 }) => {
   const {
     ctx,
@@ -31,6 +32,7 @@ export const drawRingSpectrum = (params: {
     dots,
     voiceHigh,
     theme,
+    themeAlt,
   } = params;
 
   const len = voiceHigh.length;
@@ -87,8 +89,11 @@ export const drawRingSpectrum = (params: {
       cx + cos * (innerRadius + length),
       cy + sin * (innerRadius + length),
     );
+    const mixRatio = RING_DOT_COUNT <= 1 ? 0 : i / (RING_DOT_COUNT - 1);
+    const dotRgb = mixRgb(theme.rgb, themeAlt.rgb, mixRatio);
     ctx.lineWidth = dotSize;
-    ctx.strokeStyle = `rgba(${theme.rgb}, ${0.55 + value * 0.45})`;
+    ctx.strokeStyle = `rgba(${dotRgb}, ${0.55 + value * 0.45})`;
+    ctx.shadowColor = `rgba(${dotRgb}, 0.8)`;
     ctx.shadowBlur = (5 + value * 10) * dpr;
     ctx.stroke();
   }
@@ -106,11 +111,11 @@ export const drawRingSpectrum = (params: {
     -Math.PI * 0.93 + arcOffset,
     -Math.PI * 0.63 + arcOffset,
   );
-  ctx.strokeStyle = `rgba(${theme.rgb}, 0.85)`;
+  ctx.strokeStyle = `rgba(${mixRgb(theme.rgb, themeAlt.rgb, 0.5)}, 0.85)`;
   ctx.lineWidth = 3 * dpr;
   ctx.lineCap = 'round';
   ctx.shadowBlur = 18 * dpr;
-  ctx.shadowColor = `rgba(${theme.rgb}, 0.9)`;
+  ctx.shadowColor = `rgba(${mixRgb(theme.rgb, themeAlt.rgb, 0.5)}, 0.9)`;
   ctx.stroke();
   ctx.restore();
 };

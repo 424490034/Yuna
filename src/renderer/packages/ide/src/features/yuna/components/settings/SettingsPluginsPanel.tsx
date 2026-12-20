@@ -14,6 +14,7 @@ import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
 import { PluginConfigModal } from './plugins/PluginConfigModal';
 import { PluginDoctorModal } from './plugins/PluginDoctorModal';
 import { PluginFeatureBadges } from './plugins/PluginFeatureBadges';
+import { derivePluginSupportLevel, type PluginSupportLevel } from './plugins/pluginSupportLevel';
 import { summarizePluginFeatures, type PluginFeatureSummary } from './plugins/pluginFeatureSummary';
 import {
   DshRowConfigView,
@@ -101,7 +102,7 @@ function IconStethoscope({ className }: { className?: string }) {
 	);
 }
 
-function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 'success' | 'warn' }) {
+function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 'success' | 'warn' | 'danger' }) {
 	return <span className={`ref-settings-plugins-badge ref-settings-plugins-badge--${tone}`}>{text}</span>;
 }
 
@@ -119,6 +120,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	);
 	const [state, setState] = useState<PluginPanelState | null>(null);
 	const [runtimeState, setRuntimeState] = useState<PluginRuntimeState | null>(null);
+	// info 每插件支持级别（来自 plugins:doctor 诊断报告；不阻塞列表渲染）
+	const [supportByInstallDir, setSupportByInstallDir] = useState<Record<string, PluginSupportLevel>>({});
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	// info 定位目录请求键（与插件管理动作分离，避免互相覆盖 loading/禁用状态）
@@ -295,6 +298,47 @@ export function SettingsPluginsPanel({ shell }: Props) {
 	);
 
 	const installedPlugins = useMemo(() => state?.installed ?? [], [state]);
+
+	// info 拉取每个已装插件的诊断报告并推导支持级别（失败静默跳过，不影响列表）
+	useEffect(() => {
+		if (!shell || installedPlugins.length === 0) {
+			setSupportByInstallDir({});
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			const entries = await Promise.all(
+				installedPlugins.map(async (plugin) => {
+					try {
+						const res = (await shell.invoke('plugins:doctor', { installDir: plugin.installDir })) as {
+							ok?: boolean;
+							report?: { checks?: Array<{ id?: unknown; severity?: unknown }> };
+						};
+						const checks = res?.report?.checks;
+						if (!res?.ok || !Array.isArray(checks)) return null;
+						const level = derivePluginSupportLevel(
+							checks.map((item) => ({
+								id: typeof item.id === 'string' ? item.id : '',
+								severity: item.severity === 'error' ? 'error' : item.severity === 'warn' ? 'warn' : 'ok',
+							}))
+						);
+						return [plugin.installDir, level] as const;
+					} catch {
+						return null;
+					}
+				})
+			);
+			if (cancelled) return;
+			const next: Record<string, PluginSupportLevel> = {};
+			for (const entry of entries) {
+				if (entry) next[entry[0]] = entry[1];
+			}
+			setSupportByInstallDir(next);
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [installedPlugins, shell]);
 	// info 插件卡详情 owner 映射（官方 plugins.detail.badge 槽 owner PluginDetailProps）：按插件缓存稳定引用
 	const detailOwnerByPluginId = useMemo(() => {
 		const map = new Map<string, PluginDetailOwnerProps>();
@@ -669,7 +713,13 @@ export function SettingsPluginsPanel({ shell }: Props) {
 							aria-selected={activePluginTab === tab.id}
 							onClick={() => setActivePluginTab(tab.id)}
 						>
-							{tab.title}
+							<PluginSlotOutlet
+								slotId="settings.plugins.sectionIcon"
+								context={pluginTabSlotContext}
+								pluginId={tab.id}
+								entryKey={tab.id}
+							/>
+							<span>{tab.title}</span>
 						</button>
 					))}
 				</div>
@@ -818,6 +868,18 @@ export function SettingsPluginsPanel({ shell }: Props) {
 											text={plugin.enabled ? t('settings.plugins.enabled') : t('settings.plugins.disabled')}
 											tone={plugin.enabled ? 'success' : 'warn'}
 										/>
+										{supportByInstallDir[plugin.installDir] ? (
+											<Badge
+												text={t(`settings.plugins.supportLevel.${supportByInstallDir[plugin.installDir]}`)}
+												tone={
+													supportByInstallDir[plugin.installDir] === 'full'
+														? 'success'
+														: supportByInstallDir[plugin.installDir] === 'unsupported'
+															? 'danger'
+															: 'warn'
+												}
+											/>
+										) : null}
 									</div>
 									<p className="ref-settings-agent-card-desc">
 										{plugin.description || t('settings.plugins.noDescription')}

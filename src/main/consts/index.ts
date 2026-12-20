@@ -391,6 +391,8 @@ export enum StoreStorageKey {
   IdeYunaChatStore = 'IDE_YUNA_CHAT_STORE',
   // info IDE Yuna 工作区状态（当前目录/最近列表持久化）
   IdeYunaWorkspaceStore = 'IDE_YUNA_WORKSPACE_STORE',
+  // info DSH 官方工作区登记、归档与成员顺序（与 IDE 当前工作区快照分开演进）
+  IdeYunaDshWorkspaceRegistry = 'IDE_YUNA_DSH_WORKSPACE_REGISTRY',
   // info IDE Yuna Token 用量事件（用量统计面板数据源）
   IdeYunaUsageStore = 'IDE_YUNA_USAGE_STORE',
   // info IDE Yuna 插件容器（已安装/市场/自定义根目录）

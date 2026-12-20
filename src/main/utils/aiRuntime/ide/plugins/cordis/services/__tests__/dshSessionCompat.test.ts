@@ -18,13 +18,51 @@ import {
   resetDshAgentFacades,
   runWithDshSessionScope,
 } from '../dshSessionCompat';
+import { configureDshSessionEventHost } from '../dshSessionEventAuthority';
+import {
+  appendDshSessionSnapshotEvent,
+  normalizeDshSessionSnapshotFields,
+  readDshSessionLog,
+  type DshSessionSnapshotFields,
+} from '../../../../../../nodeServer/server/ideAsync/dshSessionSnapshot';
 import {
   buildHookContextScopeKey,
   clearHookAdditionalContext,
   takeHookAdditionalContext,
 } from '../../../../hooks/hookContextCore';
 
+/** 每个用例独立的线程快照，门面只通过真实快照适配器读写。 */
+let dshSnapshotFields: DshSessionSnapshotFields = normalizeDshSessionSnapshotFields({}, {});
+
+/** 通过官方模块生成的兼容桥调用 appendPluginRecord，验证真实接管入口。 */
+function appendPluginRecordThroughBridge(session: object, type: string, data: unknown): number {
+  const bridge = (globalThis as unknown as Record<symbol, unknown>)[
+    Symbol.for('yuna.dsh.session.append-plugin-record')
+  ];
+  if (typeof bridge !== 'function') throw new Error('appendPluginRecord bridge unavailable');
+  const seq = (bridge as (target: object, eventType: string, eventData: unknown) => number | undefined)(
+    session,
+    type,
+    data,
+  );
+  if (typeof seq !== 'number') throw new Error('appendPluginRecord bridge did not accept facade session');
+  return seq;
+}
+
+beforeEach(() => {
+  dshSnapshotFields = normalizeDshSessionSnapshotFields({}, {});
+  configureDshSessionEventHost({
+    read: (threadId) => readDshSessionLog(dshSnapshotFields, threadId),
+    append: (threadId, draft) => {
+      const result = appendDshSessionSnapshotEvent(dshSnapshotFields, threadId, draft);
+      dshSnapshotFields = result.fields;
+      return result.event;
+    },
+  });
+});
+
 afterEach(() => {
+  configureDshSessionEventHost(null);
   configureDshSessionScopeResolver(() => null);
   configureDshNativeRegistryPluginLoader(null);
   clearHookAdditionalContext();
@@ -214,6 +252,54 @@ describe('dshSessionCompat 门面会话官方 Session 契约', () => {
     facade.session.append('custom/event', { x: 1 });
     expect(broadcasts).toEqual([{ sessionId: 'thread-bc', type: 'custom/event', seq: 0 }]);
     expect(takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-bc' }))).toEqual([]);
+  });
+
+  it('appendPluginRecord 自动写入 ignorable、广播并隔离表面', () => {
+    const published: Array<{ type: string; seq: number; ignorable?: true; batchSeq?: number }> = [];
+    configureDshSessionEventBroadcaster((session, event) => {
+      published.push({
+        type: event.type,
+        seq: event.seq,
+        ...(event.ignorable === true ? { ignorable: true } : {}),
+        batchSeq: session.currentBatchPublication?.seq,
+      });
+    });
+    const facade = getDshAgentFacade('thread-plugin-record');
+    const seq = appendPluginRecordThroughBridge(
+      facade.session,
+      'plugin:test/state',
+      { count: 1 },
+    );
+    expect(seq).toBe(0);
+    expect(facade.session.currentBatchPublication).toBeUndefined();
+    expect(published).toEqual([
+      { type: 'plugin:test/state', seq: 0, ignorable: true, batchSeq: 0 },
+    ]);
+    expect(facade.session.eventAt(0)).toEqual({
+      type: 'plugin:test/state',
+      seq: 0,
+      time: expect.any(Number),
+      data: { count: 1 },
+      ignorable: true,
+    });
+    expect(facade.session.surface.nodes).toEqual([]);
+    expect(facade.session.deriveMessages()).toEqual([]);
+  });
+
+  it('appendPluginRecord 在同步发布期间拒绝重入写入', () => {
+    let reentrantError: unknown;
+    configureDshSessionEventBroadcaster((session) => {
+      try {
+        session.append('plugin:test/reentered', {});
+      } catch (error) {
+        reentrantError = error;
+      }
+    });
+    const facade = getDshAgentFacade('thread-plugin-reentry');
+    const seq = appendPluginRecordThroughBridge(facade.session, 'plugin:test/state', { count: 2 });
+    expect(seq).toBe(0);
+    expect(reentrantError).toEqual(new Error('dsh-session-append-reentered'));
+    expect(facade.session.seq).toBe(1);
   });
 
   it('surface/requestHeader/toolHistory/deriveMessages 提供完整读取面', () => {

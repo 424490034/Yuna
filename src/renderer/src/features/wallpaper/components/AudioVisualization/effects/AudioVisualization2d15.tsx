@@ -26,6 +26,7 @@ import { useWallpaperMediaConfigContext } from '../../../providers/useWallpaperM
 type Props = CommonProps & {
   coverSrc?: string;
   themeColor?: string;
+  themeGradientColor?: string;
 };
 
 const ACTIVE_HOLD_MS = 450;
@@ -40,6 +41,7 @@ export const AudioVisualization2d15 = ({
   style,
   coverSrc: propCoverSrc,
   themeColor,
+  themeGradientColor,
 }: Props) => {
   const { wallpaperId, control, refreshControl, wallpaperDataRef } =
     useWallpaperMediaConfigContext();
@@ -146,10 +148,10 @@ export const AudioVisualization2d15 = ({
         setPhase(hasRecentSound, shouldShow, shouldDock);
         applyThemeColorVars(
           wrapperRef.current,
-          resolveThemeColor(themeColor, s.time),
+          resolveThemeColor(themeColor, s.time, 0, themeGradientColor),
         );
       },
-      [setPhase, themeColor],
+      [setPhase, themeColor, themeGradientColor],
     ),
   );
 

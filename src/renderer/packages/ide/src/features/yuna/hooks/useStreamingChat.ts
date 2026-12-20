@@ -17,7 +17,7 @@ import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { TeamSettings } from '../types/agentSettingsTypes';
 import { userMessageToSegments, type ComposerSegment } from '../utils/composerSegments';
 import { collectKnowledgeBaseIds, collectKnowledgeItemIds, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
-import { enqueueChatQueueItem } from '../utils/queueIpc';
+import { enqueueChatQueueItemWithReceipt } from '../utils/queueIpc';
 import { clampResendIndex } from '../utils/retryResend';
 import {
 	applyLiveAgentChatPayload,
@@ -131,8 +131,16 @@ export type StreamingToast = {
 	jobId?: string;
 } | null;
 
+export type DshStreamingSubmission = {
+	requestId: string;
+	accepted(itemId?: string): void;
+	failed(error?: string): void;
+};
+
 export type StreamingSendOptions = {
 	threadId?: string;
+	/** DSH 插件提交回执；IDE 消息落库仍由现有队列与聊天链路负责。 */
+	dshSubmission?: DshStreamingSubmission;
 	modeOverride?: ComposerMode;
 	modelIdOverride?: string;
 	planExecute?: ChatPlanExecutePayload;
@@ -670,7 +678,17 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 	const sendMessage = useCallback(async (text: string, opts?: StreamingSendOptions) => {
 		const rt = runtimeRef.current;
 		const targetThreadId = opts?.threadId ?? rt.currentId;
+		const dshSubmission = opts?.dshSubmission;
+		const acceptDshSubmission = (itemId?: string): void => {
+			try { dshSubmission?.accepted(itemId); }
+			catch (error) { console.error('[dsh-session] accepted receipt callback failed', error); }
+		};
+		const failDshSubmission = (error?: string): void => {
+			try { dshSubmission?.failed(error); }
+			catch (caught) { console.error('[dsh-session] failed receipt callback failed', caught); }
+		};
 		if (!rt.shell || !targetThreadId) {
+			failDshSubmission('thread-not-found');
 			return;
 		}
 
@@ -683,6 +701,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		const effectiveModelId = resolveSendModelIdWithSpeed(baseModelId, rt.speedByModelId);
 		// info 终端 ACP 通道自行解析模型：显式跳过时不因无 yuna 模型阻断发送
 		if (!effectiveModelId && opts?.skipModelCheck !== true) {
+			failDshSubmission('no-model-selected');
 			(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.noModelSelected'));
 			return;
 		}
@@ -693,6 +712,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				const roles = missingRoles
 					.map((issue) => formatTeamModelValidationIssueLabel(issue, rt.t))
 					.join('、');
+				failDshSubmission('team-missing-role-models');
 				(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('team.sendMissingRoleModels', { roles }));
 				return;
 			}
@@ -708,6 +728,11 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		// info 队列由主进程 service 管理（回合中自动入队），无 pendingPrelude/stKnowledge 等结构化载荷
 		const acpBinding = rt.codeCliAcpBindingsRef?.current[targetThreadId];
 		if (acpBinding && effectiveMode !== 'team') {
+			// DSH 提交只能由 IDE 的普通消息链路持久化，ACP 的独立存储不能冒充 DSH 证明。
+			if (dshSubmission) {
+				failDshSubmission('ide-session-acp-unsupported');
+				return;
+			}
 			// info /session delete：关闭 ACP 会话并清空当前线程内容，线程保留为懒后继（不产生空壳）
 			if (text.trim() === '/session delete') {
 				rt.setComposerSegments([]);
@@ -802,8 +827,9 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			effectiveMode !== 'team' &&
 			rt.ipcInFlightChatThreadIdRef.current.has(targetThreadId)
 		) {
-			const enqueuedQueue = await enqueueChatQueueItem(rt.shell, {
+			const enqueuedQueue = await enqueueChatQueueItemWithReceipt(rt.shell, {
 				threadId: targetThreadId,
+				...(dshSubmission ? { dshRequestId: dshSubmission.requestId } : {}),
 				text,
 				parts: partsPayload,
 				mode: effectiveMode,
@@ -813,6 +839,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				...webSearchOption,
 			});
 			if (enqueuedQueue) {
+				acceptDshSubmission(enqueuedQueue.itemId);
 				// info 入队成功：消息交由队列面板呈现，仅清空输入框，不乐观追加到消息流
 				rt.setComposerSegments([]);
 				return;
@@ -820,10 +847,16 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			// info steer 兜底判定：本窗口持有该线程 in-flight 流且非 resend/team 时，用户消息并入「后续消息」队列：
 			// 唤醒 run_command 前台等待提前转后台，当前轮结束后由空闲泵自动续跑（沿用通用 steer 语义）。
 			// info 此分支不清 planQuestion / 审批卡等挂起交互（当前轮仍在跑，门前置语义不受影响）
-			const steerResult = (await rt.shell.invoke('chat:steer', targetThreadId, text)) as
+			const steerResult = (await rt.shell.invoke(
+				'chat:steer',
+				targetThreadId,
+				text,
+				dshSubmission?.requestId,
+			)) as
 				| { ok?: boolean; error?: string }
 				| undefined;
 			if (steerResult?.ok) {
+				acceptDshSubmission();
 				// info 乐观追加但不 beginStream：当前轮事件路由（nonce/awaitingReply）保持原状；
 				// 续跑轮派发时主进程推 async_job_update 事件，渲染层重挂路由并 loadMessages 对账
 				rt.setComposerSegments([]);
@@ -900,6 +933,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					threadId: editThreadId,
 					visibleIndex: resendIdx,
 					messageId: resendMsgId ?? undefined,
+					...(dshSubmission ? { dshRequestId: dshSubmission.requestId } : {}),
 					text,
 					parts: partsPayload,
 					mode: effectiveMode,
@@ -910,6 +944,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				})) as { ok?: boolean; error?: string; code?: string; message?: string };
 
 				if (!result?.ok) {
+					failDshSubmission(typeof result?.error === 'string' ? result.error : 'chat-edit-resend-failed');
 					rt.clearInFlightIpcRouting(targetThreadId);
 					rt.resetStreamingSession({ clearThread: false });
 					rt.streamStartedAtRef.current = null;
@@ -924,9 +959,11 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					}
 					void rt.loadMessages(editThreadId).catch(() => undefined);
 				} else {
+					acceptDshSubmission();
 					void rt.refreshThreads();
 				}
 			} catch (e) {
+				failDshSubmission(e instanceof Error ? e.message : String(e));
 				rt.clearInFlightIpcRouting(targetThreadId);
 				rt.resetStreamingSession({ clearThread: false });
 				rt.streamStartedAtRef.current = null;
@@ -948,6 +985,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		try {
 			const sendResult = (await rt.shell.invoke('chat:send', {
 				threadId: targetThreadId,
+				...(dshSubmission ? { dshRequestId: dshSubmission.requestId } : {}),
 				text,
 				parts: partsPayload,
 				mode: effectiveMode,
@@ -965,13 +1003,15 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.clearStreamingToolPreviewNow();
 				rt.resetLiveAgentBlocks();
 				if (sendResult?.error === 'aborted') {
+					failDshSubmission('aborted');
 					void rt.loadMessages(targetThreadId);
 					return;
 				}
 				// info 竞态兜底：chat:send 报会话占用（本窗口 in-flight 判定漏判）时改走入队而非报错
 				if (sendResult?.error === 'chat-in-flight' || sendResult?.code === 'chat-in-flight') {
-					const enqueuedQueue = await enqueueChatQueueItem(rt.shell, {
+					const enqueuedQueue = await enqueueChatQueueItemWithReceipt(rt.shell, {
 						threadId: targetThreadId,
+						...(dshSubmission ? { dshRequestId: dshSubmission.requestId } : {}),
 						text,
 						parts: partsPayload,
 						mode: effectiveMode,
@@ -981,12 +1021,14 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 						...webSearchOption,
 					});
 					if (enqueuedQueue) {
+						acceptDshSubmission(enqueuedQueue.itemId);
 						void rt.loadMessages(targetThreadId);
 						return;
 					}
 				}
 				// info 发送前置失败（用户消息未落库）：保留乐观用户消息并追加失败气泡，
 				// info 会话内可读、失败气泡可一键重试（投影刷新会把未落库输入一并抹除，故不整轮刷新）
+				failDshSubmission(typeof sendResult?.error === 'string' ? sendResult.error : 'chat-send-failed');
 				const failedText = chatSendErrorMessage(sendResult, rt.t);
 				rt.setMessages((prev) => [
 					...prev,
@@ -1000,6 +1042,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.setMessagesThreadId(targetThreadId);
 				return;
 			}
+			acceptDshSubmission();
 			void rt.refreshThreads();
 			const session = (await rt.shell.invoke('agent:getSession', targetThreadId)) as
 				| { ok: true; session?: AgentSessionSnapshot | null }
@@ -1008,6 +1051,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.restoreAgentSession(targetThreadId, session.session ?? null);
 			}
 		} catch (e) {
+			failDshSubmission(e instanceof Error ? e.message : String(e));
 			rt.clearInFlightIpcRouting(targetThreadId);
 			rt.resetStreamingSession({ clearThread: false });
 			rt.streamStartedAtRef.current = null;
@@ -1138,10 +1182,16 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 	}, []);
 
 	// info 用户「继续」：不追加用户消息，主进程按未回答 prompt 原样续跑或注入隐藏续跑指令
-	const continueTurn = useCallback(async (opts?: { threadId?: string }) => {
+	const continueTurn = useCallback(async (opts?: { threadId?: string; dshSubmission?: { accepted(id?: string): void; failed(error?: string): void } }) => {
 		const rt = runtimeRef.current;
 		const targetThreadId = opts?.threadId ?? rt.currentId;
+		const dshSubmission = opts?.dshSubmission;
+		const failDshSubmission = (error?: string): void => {
+			try { dshSubmission?.failed(error); }
+			catch (caught) { console.error('[dsh-session] failed receipt callback failed', caught); }
+		};
 		if (!rt.shell || !targetThreadId) {
+			failDshSubmission('thread-not-found');
 			return;
 		}
 		// info 该线程仍在途：继续动作由渲染层禁用，此处兜底防重复派发
@@ -1158,8 +1208,12 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.clearInFlightIpcRouting(targetThreadId);
 				rt.resetStreamingSession({ clearThread: false });
 				rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
+				try { dshSubmission?.failed(result?.error ?? 'continue-failed'); }
+				catch (error) { console.error('[dsh-session] failed receipt callback failed', error); }
 				return;
 			}
+			try { dshSubmission?.accepted(); }
+			catch (error) { console.error('[dsh-session] accepted receipt callback failed', error); }
 			void rt.refreshThreads();
 		} catch (e) {
 			rt.clearInFlightIpcRouting(targetThreadId);

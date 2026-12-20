@@ -563,6 +563,7 @@ export function Composer({
 	return (
 		<div
 			className={rootClass}
+			data-composer-card=""
 			onDragOver={dropEnabled ? handleDragOver : undefined}
 			onDragLeave={dropEnabled ? handleDragLeave : undefined}
 			onDrop={dropEnabled ? handleDrop : undefined}

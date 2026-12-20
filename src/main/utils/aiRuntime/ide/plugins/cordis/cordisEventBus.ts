@@ -12,6 +12,9 @@
  */
 
 import { aiLogger } from '../../../../logger';
+import { appendDshHostAssistantSettlement } from './services/dshSessionEventAuthority';
+import type { DshSessionEventDraft } from '../../../../../../shared/ide/dshSessionEventLog';
+import type { DshSessionEvent } from '../../../../../../shared/ide/dshSessionEventTypes';
 import { getRootCtx } from './cordisRuntime';
 import {
   CordisAssistantStreamFrames,
@@ -686,6 +689,48 @@ export function emitCordisAgentError(params: {
   });
 }
 
+/** 官方 `agent/assistant-stream` 的进程内帧；与 durable stream 使用同一已接受块。 */
+export type CordisAgentAssistantStreamFrame =
+  | {
+      readonly type: 'start';
+      readonly attemptId: string;
+      readonly revision: number;
+      readonly turn: number;
+      readonly step: number;
+    }
+  | {
+      readonly type: 'chunk';
+      readonly attemptId: string;
+      readonly revision: number;
+      readonly index: number;
+      readonly time: number;
+      readonly chunk: unknown;
+    }
+  | {
+      readonly type: 'end';
+      readonly attemptId: string;
+      readonly revision: number;
+      readonly index: number;
+      readonly outcome:
+        | { readonly kind: 'committed'; readonly eventType: 'assistant/message' | 'assistant/attempt'; readonly seq: number }
+        | { readonly kind: 'abandoned' };
+    };
+
+/** 向 agent 作用域派发官方助手流帧。 */
+export function emitCordisAgentAssistantStream(params: {
+  threadId: string;
+  cwd?: string;
+  frame: CordisAgentAssistantStreamFrame;
+}): void {
+  if (!shouldEmitCordisEvent('agent/assistant-stream') && !hasAgentScopedListeners('agent/assistant-stream')) {
+    return;
+  }
+  emitCordisEvent('agent/assistant-stream', {
+    agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+    frame: params.frame,
+  });
+}
+
 /** 助手流帧类型（只投影文本增量与非文本标记） */
 export type CordisAssistantStreamKind = 'text-delta' | 'end';
 
@@ -830,6 +875,29 @@ export function emitCordisSessionEvent(params: {
     event: params.event,
   });
   emitCordisEvent('session/event', session, event);
+}
+
+/**
+ * 提交助手持久结算，并使用同一已提交事件通知会话作用域插件。
+ * 该出口不重复追加日志；实时尝试由宿主原子替换为这里返回的持久事件。
+ */
+export function emitCordisSessionSettlement(params: {
+  threadId: string;
+  cwd?: string;
+  attemptId: string;
+  draft: DshSessionEventDraft;
+}): DshSessionEvent {
+  const facade = getDshAgentFacade(params.threadId, params.cwd ?? null);
+  const committed = appendDshHostAssistantSettlement(
+    params.threadId,
+    params.attemptId,
+    params.draft,
+  );
+  emitSessionScopedEvent('session/event', facade, [
+    buildSessionFacade(params.threadId, params.cwd),
+    committed,
+  ]);
+  return committed;
 }
 
 /**
@@ -1081,8 +1149,10 @@ export async function wrapCordisLlmStream<T>(params: {
       agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
       signal: params.signal,
     },
-    // info 默认决策：返回宿主默认流
-    async (): Promise<AsyncIterable<T>> => params.defaultStream(),
+    // info 官方 llm/stream 契约为同步瀑布：最内层 next() 必须直接返回 AsyncIterable。
+    //      cost-meter 等包装器会在拿到下游后立即取 Symbol.asyncIterator；若终止回调为
+    //      async，插件会拿到 Promise 并按非迭代流失败。
+    (): AsyncIterable<T> => params.defaultStream(),
   );
   if (decision && typeof (decision as AsyncIterable<T>)[Symbol.asyncIterator] === 'function') {
     return decision as AsyncIterable<T>;

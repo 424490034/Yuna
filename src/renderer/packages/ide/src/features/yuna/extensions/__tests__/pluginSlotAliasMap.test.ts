@@ -19,13 +19,14 @@ describe('mapPluginSlotId', () => {
 
   it('官方 dsh 槽位名映射到语义对应的宿主槽位', () => {
     // info 既有保持一致（实测插件词汇）
-    expect(mapPluginSlotId('settings.section')).toBe('settings.plugins.detail');
+    expect(mapPluginSlotId('settings.section')).toBe('settings.section');
     expect(mapPluginSlotId('plugins.row.config')).toBe('settings.plugins.rowConfig');
     expect(mapPluginSlotId('conversation.input.right')).toBe('chat.composer.actions');
     expect(mapPluginSlotId('conversation.composer.dock')).toBe('chat.composer.above');
     expect(mapPluginSlotId('sidebar.right.pane.tab')).toBe('sidebar.right.tab');
     expect(mapPluginSlotId('main')).toBe('sidebar.right.tab');
     expect(mapPluginSlotId('shell.overlay')).toBe('shell.overlay');
+    expect(mapPluginSlotId('sidebar.session.action')).toBe('sidebar.session.action');
     // info 官方 SlotMap 词汇表补齐（ui-conversation/ui-layout/ui-chat 声明面）
     expect(mapPluginSlotId('conversation.input.dock')).toBe('chat.composer.above');
     expect(mapPluginSlotId('conversation.input.left')).toBe('chat.composer.actions');
@@ -36,7 +37,7 @@ describe('mapPluginSlotId', () => {
     // info ui-model-selection 模型行内插件徽标（官方 ModelSelect renderModelLabel 契约）
     expect(mapPluginSlotId('conversation.input.model.label')).toBe('chat.model.option.label');
     // info 设置分区导航图标（官方 settings shell 按 only: section.id 过滤渲染，owner {size, active}）
-    expect(mapPluginSlotId('settings.section.icon')).toBe('settings.plugins.sectionIcon');
+    expect(mapPluginSlotId('settings.section.icon')).toBe('settings.section.icon');
     // info 帧级额度通知链（官方语义：条目按错误码认领可替换通用 Toast）
     expect(mapPluginSlotId('shell.quota-notice')).toBe('shell.quotaNotice');
   });
@@ -71,7 +72,7 @@ describe('mapPluginSlotId', () => {
   });
 
   it('首尾空白被归一后映射', () => {
-    expect(mapPluginSlotId(' settings.section ')).toBe('settings.plugins.detail');
+    expect(mapPluginSlotId(' settings.section ')).toBe('settings.section');
   });
 
   it('第四轮 P1：官方新词汇同名直达宿主词表', () => {
@@ -117,6 +118,7 @@ describe('listUnmappedOfficialSlotIds', () => {
     expect(unmapped).not.toContain('conversation.chat.flow');
     expect(unmapped).not.toContain('settings.notice');
     expect(unmapped).not.toContain('sidebar.brand.*');
-    expect(unmapped.length).toBeGreaterThan(0);
+    // info 官方 0.3.0-rc.4 新增且 IDE 暂无等价容器的出口必须显式列出，不能伪装成全部已映射。
+    expect(unmapped).toEqual([]);
   });
 });

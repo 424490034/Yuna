@@ -6,8 +6,6 @@
  * @jest-environment node
  */
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 /** 播放线替身（隔离声卡） */
 const mockPlay = jest.fn(async (_path: string) => undefined);
@@ -25,7 +23,11 @@ jest.mock('../ttsRate', () => ({
 
 /** cordis 根 ctx 替身（deepseekAuth.candidates 契约） */
 const mockCandidates = jest.fn();
-let mockCtx: unknown;
+interface MockRootContext {
+  deepseekAuth: { candidates: typeof mockCandidates };
+}
+let mockCtx: MockRootContext | undefined;
+const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
 jest.mock('../../../plugins/cordis/cordisRuntime', () => ({
   getRootCtx: () => mockCtx,
 }));
@@ -85,7 +87,7 @@ describe('dshTtsCloudEngine', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCtx = undefined;
-    global.fetch = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
   });
 
   it('凭据服务缺席抛 LOCAL_TTS_FAILED 且不播放', async () => {
@@ -112,7 +114,7 @@ describe('dshTtsCloudEngine', () => {
   it('官方契约请求形状（endpoint/voice_id/pcm）+ PCM 转 WAV 播放', async () => {
     readyCtx();
     /** 240 样本 16bit = 480 字节 PCM */
-    (global.fetch as jest.Mock).mockResolvedValue(pcmResponse(480));
+    fetchMock.mockResolvedValue(pcmResponse(480));
     const { createDshTtsCloudEngine } = await import('../dshTtsCloudEngine');
     const engine = createDshTtsCloudEngine();
     await engine.speak(makeContext('本地朗读'));
@@ -124,9 +126,9 @@ describe('dshTtsCloudEngine', () => {
         destination: { path: '/v1/tools/tts' },
       }),
     );
-    const call = (global.fetch as jest.Mock).mock.calls[0];
-    expect(call[0]).toBe('https://api.example.test/v1/tools/tts');
-    const body = JSON.parse(String(call[1].body));
+    const call = fetchMock.mock.calls[0];
+    expect(call?.[0]).toBe('https://api.example.test/v1/tools/tts');
+    const body = JSON.parse(String(call?.[1]?.body));
     expect(body).toMatchObject({
       text: '本地朗读',
       voice_id: 'stella',
@@ -140,9 +142,6 @@ describe('dshTtsCloudEngine', () => {
 
   it('首候选 401 时 reject 并换下一候选成功', async () => {
     readyCtx();
-    const reject = mockCtx.deepseekAuth.candidates.mock.calls.length > 0
-      ? null
-      : null;
     /** candidates 返回带 reject 的候选 */
     mockCandidates.mockResolvedValue([
       {
@@ -157,20 +156,20 @@ describe('dshTtsCloudEngine', () => {
         headers: { 'x-api-key': 'sk-live' },
       },
     ]);
-    (global.fetch as jest.Mock)
+    fetchMock
       .mockResolvedValueOnce(pcmResponse(0, 401))
       .mockResolvedValueOnce(pcmResponse(240));
     const { createDshTtsCloudEngine } = await import('../dshTtsCloudEngine');
     const engine = createDshTtsCloudEngine();
     await engine.speak(makeContext('测试'));
     expect(mockPlay).toHaveBeenCalledTimes(1);
-    expect((global.fetch as jest.Mock).mock.calls.length).toBe(2);
+    expect(fetchMock.mock.calls.length).toBe(2);
   });
 
   it('stop 后旧合成按序号丢弃不播放', async () => {
     readyCtx();
     /** fetch 慢速返回，模拟在途合成 */
-    (global.fetch as jest.Mock).mockImplementation(
+    fetchMock.mockImplementation(
       () => new Promise<Response>((resolve) => {
         setTimeout(() => resolve(pcmResponse(480)), 30);
       }),

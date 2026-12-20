@@ -77,6 +77,8 @@
     0 0 22px rgba(var(--vis-rgb, 255, 255, 255), 0.18),
     inset 0 0 14px rgba(var(--vis-rgb, 255, 255, 255), 0.06);
   transform: rotate(45deg);
+  animation: gu-diamond-spin-cw 18s linear infinite;
+  animation-play-state: paused;
   will-change: transform;
   transition:
     border-color 0.35s ease,
@@ -86,9 +88,12 @@
 #wallpaper-wrapper .GuYunSuite .GuYunDiamondOuter .GuYunDiamondShape {
   border-width: 1px;
   border-color: rgba(var(--vis-rgb, 255, 255, 255), 0.34);
+  animation-name: gu-diamond-spin-ccw;
+  animation-duration: 24s;
 }
 
 #wallpaper-wrapper .GuYunSuite.playing .GuYunDiamondShape {
+  animation-play-state: running;
   border-color: rgba(var(--vis-rgb, 255, 255, 255), 0.78);
   box-shadow:
     0 0 28px rgba(var(--vis-rgb, 255, 255, 255), 0.32),
@@ -152,6 +157,24 @@
   z-index: 4;
   animation: gu-moon-float 6s ease-in-out infinite;
   will-change: transform;
+}
+
+@keyframes gu-diamond-spin-cw {
+  from {
+    transform: rotate(45deg);
+  }
+  to {
+    transform: rotate(405deg);
+  }
+}
+
+@keyframes gu-diamond-spin-ccw {
+  from {
+    transform: rotate(45deg);
+  }
+  to {
+    transform: rotate(-315deg);
+  }
 }
 
 @keyframes gu-moon-float {

@@ -39,6 +39,14 @@ const THINKING_LOOP_CODE = 'STREAM_THINKING_LOOP';
 // info 合成标记 part：不满足首事件、也不续期空闲截止（Provider 心跳走保活预算专用通道续期）
 const SYNTHETIC_PART_TYPES = new Set(['start', 'start-step']);
 
+// info 原始流观察值：时间和事件均来自适配器真正收到的源流
+export interface ChatStreamRawPartObservation {
+  // info 适配器从源流取得该事件的宿主时间
+  readonly time: number;
+  // info 文本变换、过滤与 UI 投影之前的原始事件
+  readonly part: unknown;
+}
+
 // info 流式输出处理选项
 export interface ChatStreamAdapterOptions {
   // info 中止信号
@@ -63,6 +71,8 @@ export interface ChatStreamAdapterOptions {
   loopGuardLevel?: ThinkingLoopGuardLevel;
   // info Gemini 标题 runaway 提醒：开启时命中改发 thinking-reminder 事件，不再硬失败
   geminiHeaderRunReminder?: boolean;
+  // info 只读观察源流事件；回调发生在中止检查、保活过滤和文本变换之前
+  onRawPart?: (observation: ChatStreamRawPartObservation) => void;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -336,9 +346,23 @@ export async function* adaptChatStream(
 
   // info 当前参数流式中的工具名（tool-input-start 登记，tool-call 结束清空；供 delta 事件回填）
   let activeStreamingToolName = '';
+  // info 最近一次观察时间，墙钟回拨时保持事件时间不倒退
+  let lastObservedPartTime = 0;
 
   try {
     for await (const part of source) {
+      // info 在全部语义处理前捕获真实源事件；观察者异常不能中断现有用户流
+      if (options.onRawPart) {
+        const capturedTime = Date.now();
+        const observedTime = Math.max(lastObservedPartTime, capturedTime);
+        lastObservedPartTime = observedTime;
+        try {
+          options.onRawPart(Object.freeze({ time: observedTime, part }));
+        } catch (error: unknown) {
+          aiLogger.warn('[chatStreamAdapter] 原始流观察回调执行失败', error);
+        }
+      }
+
       if (options.signal?.aborted) {
         // info abort 时标记 accumulator 错误状态，持久化保留部分输出 + 取消标记
         accumulator?.setError('请求已取消', 'ABORTED');

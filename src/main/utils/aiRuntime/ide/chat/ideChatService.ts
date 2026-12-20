@@ -67,6 +67,7 @@ import { buildDialectSystemSection } from '../../core/dialect/encoder';
 import { wrapModelWithInlineTools } from '../../core/dialect/streamTransformCore';
 // info 计划并发租约中间件：带 plan-cap 的 provider 按凭证串行，无 plan 直通零变化
 import { wrapModelWithProviderPlanCap } from './providerPlanCapMiddleware';
+import { wrapModelWithDshAssistantAttemptObserver } from './dshAssistantAttemptMiddleware';
 import {
   resolveDialectIdForModel,
   type DialectToolDefinition,
@@ -544,6 +545,7 @@ import {
   emitCordisToolResult,
   wrapCordisLlmStream,
 } from '../plugins/cordis/cordisEventBus';
+import { DshAssistantAttemptHost } from '../plugins/cordis/services/dshAssistantAttemptHost';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -23925,11 +23927,30 @@ export async function runIdeChatTurn(
   let cordisTurnNumber = 0;
   let cordisTurnStarted = false;
   let openCordisStep: number | null = null;
-  /** 关闭当前未闭合的步骤（幂等） */
-  const closeCordisStepIfOpen = (): void => {
+  let activeDshAttempt: DshAssistantAttemptHost | undefined;
+  /** 原始流观察回调不能向适配器抛错，先把结算失败留到消费边界再上抛。 */
+  let deferredDshSettlement: { readonly error: unknown } | undefined;
+  /** 在源流回到 IDE 消费循环前重新抛出结算失败。 */
+  const throwDeferredDshSettlement = (): void => {
+    const deferred = deferredDshSettlement;
+    deferredDshSettlement = undefined;
+    if (deferred !== undefined) throw deferred.error;
+  };
+  /** 用真实模型块收口当前尝试；没有安全取消内容时只记录 attempt。 */
+  const settleActiveDshAttempt = (aborted: boolean): void => {
+    const attempt = activeDshAttempt;
+    if (attempt === undefined) return;
+    activeDshAttempt = undefined;
+    if (aborted) attempt.settleInterrupted(Date.now());
+    else attempt.settleAttempt();
+  };
+  /** 关闭当前步骤；普通路径先结算未完成模型尝试，onStepFinish 可延后到 raw finish-step。 */
+  const closeCordisStepIfOpen = (preserveActiveAttempt = false): void => {
+    if (preserveActiveAttempt && activeDshAttempt !== undefined) return;
     if (openCordisStep === null) {
       return;
     }
+    settleActiveDshAttempt(controller.signal.aborted);
     const step = openCordisStep;
     openCordisStep = null;
     emitCordisSessionStepEnd({
@@ -26085,6 +26106,23 @@ export async function runIdeChatTurn(
         : createLanguageModel(resolution.config),
       resolution.config,
     );
+    // info DSH 助手尝试在真实模型流对象建立后立即开始；start-step 只表示首个 Provider chunk 到达，不能代表请求边界。
+    const observedStreamModel = wrapModelWithDshAssistantAttemptObserver(
+      streamModel,
+      (source) => {
+        if (activeDshAttempt !== undefined) settleActiveDshAttempt(controller.signal.aborted);
+        const attempt = new DshAssistantAttemptHost({
+          threadId,
+          ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+          turn: cordisTurnNumber,
+          step: openCordisStep ?? Math.max(0, stepIndex),
+          provider: source.provider,
+          model: source.model,
+        });
+        activeDshAttempt = attempt;
+        attempt.start();
+      },
+    );
     // info 端点单图字节上限（协议/厂商口径；未登记为 undefined 表示不施加限制）
     const imagePayloadLimitBytes = resolveImageLimitAxes(imageBudgetIdentity).maxImagePayloadBytes;
     // info blob 引用还原装配（AB6）：功能开关关闭时直通零开销（bit-identical）；
@@ -26134,7 +26172,7 @@ export async function runIdeChatTurn(
     // info 最近一次真实出站消息（含本步尾部注入/裁剪/断点）：预热重放基线，
     // info 修复多步轮次「预热只刷新轮首条目、最有价值的轮尾条目从未续热」问题
     const streamBaseParams = {
-      model: streamModel,
+      model: observedStreamModel,
       system: cacheSystem,
       tools: pauseAwareTools,
       // info 无步数上限轮次循环（agent-loop 等价口径）：tool_use 未截断即续跑，
@@ -26355,7 +26393,7 @@ export async function runIdeChatTurn(
             estimateHistoryTokens([{ role: 'system', content: steerEntry.text }], tokenContext),
           );
           // info 轮内消费落库（fire-and-forget）：steer 消息进入会话历史，历史与工具标记自洽
-          persistSteerConsumedEntry(threadId, steerEntry.text);
+          persistSteerConsumedEntry(threadId, steerEntry.text, steerEntry.dshRequestId, steerEntry.parts);
           aiLogger.info(
             `[ide-agent] live steering 注入: threadId=${threadId}, len=${steerEntry.text.length}`,
           );
@@ -26939,8 +26977,8 @@ export async function runIdeChatTurn(
         // info profiler 子阶段：闭合本步 span（不再记录 unclosed）
         stepSpanState.end?.({ outcome: 'step-finish' });
         stepSpanState.end = null;
-        // info 官方会话日志：本步结束（官方 step/end 载荷 `{ turn, step }`）
-        closeCordisStepIfOpen();
+        // raw finish-step 先结算助手终态，再关闭本步；若回调先到则等待观察出口收口。
+        closeCordisStepIfOpen(true);
         // info 失败结束的 step 不产生有效产出（异常由 case 'error' 收口），跳过入账/累积/用量
         const stepFinishFailed = step.finishReason === 'error';
         if (!stepFinishFailed && step.response?.messages) {
@@ -27384,14 +27422,128 @@ export async function runIdeChatTurn(
     const geminiReminderEnabled =
       resolution.config.apiProtocol === 'google-gemini' ||
       isGeminiModel(resolution.config.modelId);
+    /** 观察真实到达的模型事件；物理模型流边界由中间件建立。 */
+    const observeDshRawPart = (observation: { time: number; part: unknown }): void => {
+      const part = observation.part;
+      const record = part !== null && typeof part === 'object' && !Array.isArray(part)
+        ? part as Record<string, unknown>
+        : undefined;
+      if (activeDshAttempt === undefined) return;
+      // DSH 在交付每个模型块前检查取消；当前块在观察回调内触发取消时保留已交付前缀。
+      if (controller.signal.aborted) {
+        settleActiveDshAttempt(true);
+        closeCordisStepIfOpen();
+        return;
+      }
+      activeDshAttempt.observe(part, observation.time);
+      if (controller.signal.aborted) {
+        settleActiveDshAttempt(true);
+        closeCordisStepIfOpen();
+        return;
+      }
+      if (record?.type === 'finish-step') {
+        const attempt = activeDshAttempt;
+        activeDshAttempt = undefined;
+        try {
+          attempt.settleCompleted(observation.time);
+        } catch (error: unknown) {
+          deferredDshSettlement = { error };
+        }
+        closeCordisStepIfOpen();
+      }
+    };
+    /** 流正常结束、异常结束或消费者提前关闭时，原子收口仍活动的模型尝试。 */
+    const observeDshRawStream = <T, TReturn, TNext>(
+      source: AsyncIterable<T, TReturn, TNext>,
+    ): AsyncIterable<T, TReturn, TNext> => ({
+      [Symbol.asyncIterator](): AsyncIterator<T, TReturn, TNext> {
+        const inner = source[Symbol.asyncIterator]();
+        let closed = false;
+        const settle = (completed: boolean): void => {
+          if (closed) return;
+          closed = true;
+          const attempt = activeDshAttempt;
+          activeDshAttempt = undefined;
+          try {
+            if (attempt !== undefined) {
+              if (controller.signal.aborted) attempt.settleInterrupted(Date.now());
+              else if (completed) attempt.settleCompleted(Date.now());
+              else attempt.settleAttempt();
+            }
+          } finally {
+            closeCordisStepIfOpen();
+          }
+        };
+        const settleAfterError = (error: unknown): never => {
+          try {
+            settle(false);
+          } catch (settlementError: unknown) {
+            throw new AggregateError(
+              [error, settlementError],
+              'DSH 助手流失败且持久结算被拒绝',
+              { cause: error },
+            );
+          }
+          throw error;
+        };
+        /** 收口由主动关闭或 throw 引发的失败；成功收口后继续传播调用方原始错误。 */
+        const settleAfterClosingError = (error: unknown): never => {
+          try {
+            settle(false);
+          } catch (settlementError: unknown) {
+            throw new AggregateError(
+              [error, settlementError],
+              'DSH 助手流关闭失败且持久结算被拒绝',
+              { cause: error },
+            );
+          }
+          throw error;
+        };
+        return {
+          async next(...args: [] | [TNext]): Promise<IteratorResult<T, TReturn>> {
+            try {
+              const result = await inner.next(...args);
+              throwDeferredDshSettlement();
+              if (result.done) settle(true);
+              return result;
+            } catch (error: unknown) {
+              return settleAfterError(error);
+            }
+          },
+          async return(value?: TReturn): Promise<IteratorResult<T, TReturn>> {
+            let result: IteratorResult<T, TReturn>;
+            try {
+              result = inner.return
+                ? await inner.return(value as TReturn)
+                : { done: true, value: value as TReturn };
+            } catch (error: unknown) {
+              return settleAfterClosingError(error);
+            }
+            settle(false);
+            return result;
+          },
+          async throw(error?: unknown): Promise<IteratorResult<T, TReturn>> {
+            try {
+              const result = inner.throw ? await inner.throw(error) : undefined;
+              if (result === undefined) throw error;
+              settle(false);
+              return result;
+            } catch (caught: unknown) {
+              return settleAfterClosingError(caught);
+            }
+          },
+        };
+      },
+    });
     // info 流适配选项：首轮流与 step 级重试重建流共用（同一超时/脱敏/心跳/规则护栏语义）
     const buildAdaptedEvents = (
       target: StreamTextResult<ToolSet, never>,
-    ): AsyncIterable<EdgeChatSseEvent> =>
-      adaptChatStream(
+    ): AsyncIterable<EdgeChatSseEvent> => {
+      const adapted = adaptChatStream(
         target,
         {
           signal: controller.signal,
+          onRawPart: observeDshRawPart,
           // info 内层 idle 与 timeoutManager 同口径（默认 900s），消除内置 120s 短看门狗对三级配置的遮蔽
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -27418,6 +27570,8 @@ export async function runIdeChatTurn(
         },
         textAcc,
       );
+      return observeDshRawStream(adapted);
+    };
     let events: AsyncIterable<EdgeChatSseEvent> = buildAdaptedEvents(streamResult);
     // info 插件事件：`llm/stream` 瀑布（官方：包装 token chunk 流，插件可观测/替换）。
     // info 宿主语义：默认流 = adaptChatStream 事件流；插件返回 AsyncIterable 时按其产出消费。
@@ -28384,10 +28538,11 @@ export async function runIdeChatTurn(
       // info 流重建点重装首包看门狗：重建流是新的「等待首事件」窗口，
       // 不重装则重建流零字节挂死时只能等满 idle
       timeoutManager.rearmFirstChunk();
-      events = adaptChatStream(
+      events = observeDshRawStream(adaptChatStream(
         streamResult,
         {
           signal: controller.signal,
+          onRawPart: observeDshRawPart,
           // info idle 同口径（与首轮流一致，消除内置 120s 遮蔽）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -28405,7 +28560,8 @@ export async function runIdeChatTurn(
           onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
-      );
+
+      ));
       currentStreamStartTextLen = textAcc.text.length;
       for await (const evt of events) {
         timeoutManager.onChunk();
@@ -28797,10 +28953,11 @@ export async function runIdeChatTurn(
       });
       // info 登记续写轮流结果（summary/usage 跨轮合并数据源）
       allStreamResults.push(streamResult);
-      const dropEvents = adaptChatStream(
+      const dropEvents = observeDshRawStream(adaptChatStream(
         streamResult,
         {
           signal: controller.signal,
+          onRawPart: observeDshRawPart,
           // info idle 同口径（与首轮流一致）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -28818,7 +28975,8 @@ export async function runIdeChatTurn(
           onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
-      );
+
+      ));
       // info 流重建点重装首包看门狗（续写轮同样是新的「等待首事件」窗口）
       timeoutManager.rearmFirstChunk();
       currentStreamStartTextLen = textAcc.text.length;
@@ -29059,10 +29217,11 @@ export async function runIdeChatTurn(
       });
       // info 登记续写轮流结果（summary/usage 跨轮合并数据源）
       allStreamResults.push(streamResult);
-      const contEvents = adaptChatStream(
+      const contEvents = observeDshRawStream(adaptChatStream(
         streamResult,
         {
           signal: controller.signal,
+          onRawPart: observeDshRawPart,
           // info 续写轮内层 idle 同口径（与首轮流一致，消除内置 120s 遮蔽）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -29080,7 +29239,8 @@ export async function runIdeChatTurn(
           onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
-      );
+
+      ));
       // info 流重建点重装首包看门狗（截断续写轮同样是新的「等待首事件」窗口）
       timeoutManager.rearmFirstChunk();
       // info 本轮续写是否发生工具调用（下一轮 max_tokens 续写判据）
@@ -29293,10 +29453,11 @@ export async function runIdeChatTurn(
         ...(asideEffortProviderOptions ? { providerOptions: asideEffortProviderOptions } : {}),
       });
       allStreamResults.push(streamResult);
-      const asideEvents = adaptChatStream(
+      const asideEvents = observeDshRawStream(adaptChatStream(
         streamResult,
         {
           signal: controller.signal,
+          onRawPart: observeDshRawPart,
           // info 折入轮内层 idle 同口径（与首轮流一致，消除内置 120s 遮蔽）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -29314,7 +29475,8 @@ export async function runIdeChatTurn(
           onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
-      );
+
+      ));
       // info 流重建点重装首包看门狗（停止边界折入轮同样是新的「等待首事件」窗口）
       timeoutManager.rearmFirstChunk();
       for await (const evt of asideEvents) {
@@ -31419,4 +31581,3 @@ export function cancelBtwQuestion(threadId: string): boolean {
 export function readBtwBackfill(threadId: string, turnId: string): string | null {
   return btwRunner.backfill(threadId, turnId);
 }
-

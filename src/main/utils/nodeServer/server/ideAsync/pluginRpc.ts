@@ -67,6 +67,7 @@ import {
   buildBundleRowClientEntries,
   buildClientEntriesResponseSignature,
   buildPluginClientEntryViewCached,
+  mergePluginClientEntries,
 } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
 import { getPluginDiscoveryVersion } from '../../../aiRuntime/ide/plugins/pluginDiscoveryVersion';
 import { getPluginClientModuleRegistry } from '../../../aiRuntime/ide/plugins/cordis/pluginClientModuleRegistry';
@@ -244,7 +245,9 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         installed
           .filter((record) => record.enabled)
           .map((record) => ({ installDir: record.installDir, scope: record.scope })),
-        { workspaceRoot: workspaceRoot ?? null },
+        // info 客户端清单轮询是只读查询：安装中目录扫描瞬态波动不得触发停用，
+        //      否则并发安装会把刚激活的插件反复卸载，并可能冲掉已注册工具/路由。
+        { workspaceRoot: workspaceRoot ?? null, deactivateMissing: false },
       );
       const cacheKey = [yunaWinId, workspaceRoot ?? '', baseUrl.trim()].join('\u0001');
       const records = installed.map((record) => ({
@@ -300,7 +303,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         return config === undefined ? entry : { ...entry, config };
       };
       const response = {
-        entries: [...entries, ...bundleEntries].map(withSyncedConfig),
+        entries: mergePluginClientEntries(entries, bundleEntries).map(withSyncedConfig),
         workspaceRoot: workspaceRoot ?? null,
       };
       getClientEntriesResponseCacheMap().set(cacheKey, { signature, response });
@@ -697,7 +700,19 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     case 'cordis:remoteCall': {
       const namespace = String(payloadField(payload, 'namespace') ?? '').trim();
       const method = String(payloadField(payload, 'method') ?? '').trim();
-      const args = Array.isArray(payloadField(payload, 'args')) ? (payloadField(payload, 'args') as unknown[]) : [];
+      const hydrateRemoteArg = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(hydrateRemoteArg);
+        if (!value || typeof value !== 'object') return value;
+        const record = value as Record<string, unknown>;
+        if (record.__dshRemoteAbortSignal === true) return new AbortController().signal;
+        if (typeof record.__dshRemoteBytesBase64 === 'string') {
+          return Buffer.from(record.__dshRemoteBytesBase64, 'base64');
+        }
+        return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, hydrateRemoteArg(item)]));
+      };
+      const rawArgs = Array.isArray(payloadField(payload, 'args'))
+        ? hydrateRemoteArg(payloadField(payload, 'args')) as unknown[]
+        : [];
       if (!namespace || !method || !/^[A-Za-z][\w-]*$/.test(namespace)) {
         return { ok: false, error: { code: 'gateway/invalid-call', message: 'invalid remote namespace or method' } };
       }
@@ -726,7 +741,11 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           error: { code: 'gateway/not-found', message: `remote endpoint not available: ${namespace}/${method}` },
         };
       }
+      const { hydrateDshRemoteCallArgs } = await import(
+        '../../../aiRuntime/ide/plugins/cordis/services/dshActionCardBridge'
+      );
       try {
+        const args = await hydrateDshRemoteCallArgs(namespace, method, rawArgs, service);
         const value = await (fn as (...callArgs: unknown[]) => unknown).apply(service, args);
         return { ok: true, value: value ?? null };
       } catch (error) {

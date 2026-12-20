@@ -69,8 +69,8 @@ describe('activateDshClientModule', () => {
   it('求值 bundle 并调用 apply，槽位贡献落入宿主注册表', async () => {
     const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7001/client.js');
     expect(result.ok).toBe(true);
-    expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
-    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(1);
+    expect(result.registeredSlots).toEqual(['settings.section']);
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(1);
     // info effect 资源并入注销清单
     expect(result.disposers.length).toBeGreaterThan(0);
   });
@@ -82,7 +82,7 @@ describe('activateDshClientModule', () => {
     pluginSlotRegistry.dispose('user:dsh');
     const second = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7002/client.js');
     expect(second.ok).toBe(true);
-    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(1);
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(1);
   });
 
   it('apply 抛错时激活失败且贡献已回收', async () => {
@@ -95,7 +95,7 @@ describe('activateDshClientModule', () => {
     const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7003/client.js');
     expect(result.ok).toBe(false);
     expect(result.error).toContain('dsh-apply-threw');
-    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(0);
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(0);
   });
 
   it('模块无 apply 导出时返回 dsh-apply-missing', async () => {
@@ -124,8 +124,8 @@ describe('activateDshClientModule', () => {
       `http://127.0.0.1:7006/client.js?installDir=${installDir}&path=lib%2Fclient.js`,
     );
     expect(result.ok).toBe(true);
-    expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
-    const entries = pluginSlotRegistry.list('settings.plugins.detail');
+    expect(result.registeredSlots).toEqual(['settings.section']);
+    const entries = pluginSlotRegistry.list('settings.section');
     expect(entries).toHaveLength(1);
     expect(entries[0]?.pluginId).toBe('bundle:ui-cua');
     expect(entries[0]?.meta?.title).toBe('CUA');
@@ -158,7 +158,7 @@ describe('activateDshClientModule', () => {
       `http://127.0.0.1:7008/client.js?installDir=${installDir}&path=lib%2Fclient.js`,
     );
     expect(result.ok).toBe(true);
-    const entries = pluginSlotRegistry.list('settings.plugins.detail');
+    const entries = pluginSlotRegistry.list('settings.section');
     expect(entries).toHaveLength(1);
     expect(entries[0]?.meta?.title).toBe('CUA');
   });
@@ -170,7 +170,7 @@ describe('activateDshClientModule', () => {
     const result = await activateDshClientModule('user:ambiguous', 'http://127.0.0.1:7011/client.js');
     expect(result.ok).toBe(false);
     expect(result.error).toBe('dsh-module-not-registered');
-    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(0);
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(0);
   });
 });
 
@@ -226,7 +226,7 @@ describe('activateDshClientModule 类导出与同步配置', () => {
       config: { mode: 'fast' },
     });
     expect(result.ok).toBe(true);
-    expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
+    expect(result.registeredSlots).toEqual(['settings.section']);
   });
 
   it('Client 导出 Config schema 且同步值非空时返回冲突错误（不自带配置激活）', async () => {

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import type { SettingsNavRequest } from '../types/settingsNav';
+import { isKnownSettingsNavRequest, type SettingsNavRequest } from '../types/settingsNav';
+import { getDshSettingsShellStore } from '../extensions/dshRuntime/dshSettingsShellStore';
 import type { TFunction } from '../i18n';
 import type { ThreadInfo } from '../types/threadTypes';
 import type { AgentLeftSidebarProps, AgentSidebarWorkspace } from '../components/sidebar/AgentLeftSidebar';
@@ -34,6 +35,10 @@ export type UseAgentLeftSidebarPropsParams = {
 	setWorkspacePickerOpen: Dispatch<SetStateAction<boolean>>;
 	openQuickOpen: (seed?: string) => void;
 	openSettingsPage: (nav: SettingsNavRequest) => void;
+	/** 设置对话框是否已打开，传给官方 settings.launcher owner props */
+	settingsPageOpen?: boolean;
+	/** 打开指定官方引导步骤；由设置壳的真实状态控制器提供 */
+	openDshOnboarding: (id: string) => void;
 	openUniversalTerminal: () => void;
 	showSkillsNav?: boolean;
 	showAutomationNav?: boolean;
@@ -56,8 +61,18 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 		p.openSettingsPage('marketplace');
 	}, [p]);
 
-	const openGeneralSettings = useCallback(() => {
-		p.openSettingsPage('general');
+	const openGeneralSettings = useCallback((sectionId?: string) => {
+		if (sectionId === undefined) {
+			p.openSettingsPage('general');
+			getDshSettingsShellStore().create().actions.openSection('general');
+			return;
+		}
+		if (isKnownSettingsNavRequest(sectionId)) {
+			p.openSettingsPage(sectionId);
+			getDshSettingsShellStore().create().actions.openSection(sectionId);
+			return;
+		}
+		getDshSettingsShellStore().create().actions.openSection(sectionId);
 	}, [p]);
 
 	const openSkillsSettings = useCallback(() => {
@@ -127,6 +142,8 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			openQuickOpen,
 			openPluginSettings,
 			openGeneralSettings,
+			openDshOnboarding: p.openDshOnboarding,
+			settingsPageOpen: p.settingsPageOpen === true,
 			openSkillsSettings: p.showSkillsNav !== false ? openSkillsSettings : undefined,
 			openUniversalTerminal: p.showAutomationNav !== false ? openUniversalTerminal : undefined,
 		}),
@@ -155,10 +172,12 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			openQuickOpen,
 			openPluginSettings,
 			openGeneralSettings,
-			openSkillsSettings,
-			openUniversalTerminal,
+			p.openDshOnboarding,
+			p.settingsPageOpen,
 			p.showSkillsNav,
 			p.showAutomationNav,
+			openSkillsSettings,
+			openUniversalTerminal,
 		]
 	);
 }

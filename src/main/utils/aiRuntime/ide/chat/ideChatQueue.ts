@@ -22,6 +22,8 @@ export interface IdeChatQueueItem {
   knowledgeItemIds?: string[];
   /** 用户入队时的按轮联网开关（显式 false 出队后仍禁用联网工具） */
   webSearch?: boolean;
+  /** DSH 提交关联标识；只用于回执与持久消息对账，不进入模型正文。 */
+  dshRequestId?: string;
 }
 
 /** 追加队尾（返回新数组，不改动入参） */

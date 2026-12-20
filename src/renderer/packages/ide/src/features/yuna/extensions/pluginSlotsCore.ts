@@ -133,7 +133,7 @@ export interface PluginSlotChildDeclaration {
 }
 
 /** 槽位注册项（同时承载宿主字段与官方 StoredEntry 字段） */
-export interface PluginSlotRegistration {
+export interface PluginSlotRegistrationBase {
   /** 槽位 id */
   slotId: string;
   /** 插件 id（卸载时按此回收） */
@@ -146,10 +146,6 @@ export interface PluginSlotRegistration {
   priority?: number;
   /** 次级排序（官方 list/hoc 语义：同 priority 内按 order 升序） */
   order?: number;
-  /** 插件提供的渲染组件（由插件客户端模块导出） */
-  renderer: (context: PluginSlotContext) => unknown;
-  /** 官方 StoredEntry.component（与 renderer 同口径；插件消费面直接读取） */
-  component?: unknown;
   /** 官方 StoredEntry.options（key/id/order/label/priority；仅已定义字段） */
   options?: PluginSlotEntryOptions;
   /** 注册条目 id（官方 descriptor.id；settings.section.icon 按分区 id 过滤渲染） */
@@ -201,6 +197,46 @@ export interface PluginSlotRegistration {
   module?: unknown;
   /** 槽位附加元数据（sidebar.right.tab 的标签标题/图标等宿主装饰用） */
   meta?: PluginSlotMeta;
+}
+
+/** 可渲染的槽位注册项（至少提供一个组件，供 Outlet 或 Factory 消费） */
+export interface RenderablePluginSlotRegistration extends PluginSlotRegistrationBase {
+  /** 插件提供的渲染组件（由插件客户端模块导出） */
+  renderer: (context: PluginSlotContext) => unknown;
+  /** 官方 StoredEntry.component 与 renderer 使用同一组件引用，供插件消费面读取 */
+  component?: unknown;
+  /** 显式可渲染判别位（缺省时按可渲染处理，兼容既有注册） */
+  metadataOnly?: false;
+}
+
+/** 只承载导航、排序与标签等元数据的槽位注册项 */
+export interface MetadataOnlyPluginSlotRegistration extends PluginSlotRegistrationBase {
+  /** 元数据注册没有可调用组件，禁止伪造空 renderer */
+  renderer?: undefined;
+  /** 官方 StoredEntry.component 同样保持缺省 */
+  component?: undefined;
+  /** 显式元数据判别位 */
+  metadataOnly: true;
+}
+
+/** 槽位注册项（元数据注册与可渲染注册使用显式判别联合） */
+export type PluginSlotRegistration =
+  | RenderablePluginSlotRegistration
+  | MetadataOnlyPluginSlotRegistration;
+
+/**
+ * 判断注册项是否提供可渲染组件
+ *
+ * 官方 slot ledger 允许部分 list 条目只登记选项与标签；这类条目参与导航投影，
+ * 但普通 Outlet、Factory 和图标出口不得尝试调用不存在的组件。
+ *
+ * @param registration 槽位注册项
+ * @returns 是否可交给渲染出口消费
+ */
+export function isRenderablePluginSlotRegistration(
+  registration: PluginSlotRegistration,
+): registration is RenderablePluginSlotRegistration {
+  return registration.metadataOnly !== true && typeof registration.renderer === 'function';
 }
 
 /** 图标 owner props（官方 SidebarPanelIconOwnerProps：尺寸与选中态由宿主渲染期下发） */
@@ -313,21 +349,21 @@ export interface PluginSlotRegistry {
    * @param cellKey 格键
    * @returns 胜出的注册项；无贡献为 undefined
    */
-  listKeyed: (slotId: string, cellKey: string) => PluginSlotRegistration | undefined;
+  listKeyed: (slotId: string, cellKey: string) => RenderablePluginSlotRegistration | undefined;
   /**
    * 读取 single 槽位的胜出贡献（shadowing：同 priority 后到者胜，无 elect 门槛）
    *
    * @param slotId 槽位 id
    * @returns 胜出的注册项；无贡献为 undefined
    */
-  listSingle: (slotId: string) => PluginSlotRegistration | undefined;
+  listSingle: (slotId: string) => RenderablePluginSlotRegistration | undefined;
   /**
    * 读取 hoc 层叠（官方语义：低 order 在外层；同 id 精确 hocKey 替换通配层）
    *
    * @param slotId 槽位 id
    * @returns 外层到内层排序的注册项
    */
-  listHoc: (slotId: string) => PluginSlotRegistration[];
+  listHoc: (slotId: string) => RenderablePluginSlotRegistration[];
   /**
    * 注册 Factory 贡献（官方 registerFactory：宿主任意点按名渲染的贡献）
    *
@@ -337,12 +373,54 @@ export interface PluginSlotRegistry {
    */
   registerFactory: (name: string, registration: PluginSlotRegistration) => () => void;
   /**
+   * 安装宿主 Factory fallback。
+   *
+   * fallback 不是插件定义：同名插件定义注册时覆盖它，插件注销后恢复它；
+   * 两次同名插件注册仍严格按官方单定义语义拒绝。
+   *
+   * @param name Factory 名
+   * @param registration 宿主注册项
+   * @returns 注销 fallback 的幂等函数
+   */
+  registerFactoryFallback: (name: string, registration: PluginSlotRegistration) => () => void;
+  /**
    * 读取 Factory 贡献（官方 renderFactorySlot 消费面）
    *
+   * 单定义语义下最多返回当前有效定义一项。
+   *
    * @param name factory 名
-   * @returns 注册项列表（按优先级与注册序排序）
+   * @returns 当前有效定义的单项数组；不存在为空数组
    */
   listFactory: (name: string) => PluginSlotRegistration[];
+  /**
+   * 读取当前 Factory 定义（官方 factory；取当前排序末位的可渲染贡献）
+   *
+   * @param name Factory 名
+   * @returns 当前定义；不存在为 undefined
+   */
+  factory: (name: string) => RenderablePluginSlotRegistration | undefined;
+  /**
+   * 读取 Factory 定义版本（注册、替换、注销时递增）
+   *
+   * @param name Factory 名
+   * @returns 当前版本；未定义过为 0
+   */
+  factoryVersion: (name: string) => number;
+  /**
+   * 订阅 Factory 定义生命周期（官方 subscribeFactory）
+   *
+   * @param name Factory 名
+   * @param listener 定义变化监听器
+   * @returns 幂等退订函数
+   */
+  subscribeFactory: (name: string, listener: () => void) => () => void;
+  /**
+   * 判断保留的 Factory 注册项是否仍为当前定义
+   *
+   * @param registration 先前读取的 Factory 注册项
+   * @returns 是否仍存活且为当前定义
+   */
+  isFactoryLive: (registration: PluginSlotRegistration) => boolean;
   /**
    * 标记某条目崩溃弃位（官方 abdicate：single/keyed/list 崩溃让幸存者顶上）
    *
@@ -494,18 +572,29 @@ function normalizeStoredRegistration(registration: PluginSlotRegistration): Plug
     ...(label !== undefined ? { label } : {}),
     ...(priority !== undefined ? { priority } : {}),
   };
-  const component = registration.component ?? registration.renderer;
   const select = registration.select ?? registration.elect;
   const inject = registration.rawInject ?? registration.inject;
+  if (!isRenderablePluginSlotRegistration(registration)) {
+    return {
+      ...registration,
+      options: normalizedOptions,
+      ...(select !== undefined ? { select } : {}),
+      ...(inject !== undefined ? { inject } : {}),
+      ...(registration.registrant !== undefined || registration.pluginId
+        ? { registrant: registration.registrant ?? registration.pluginId }
+        : {}),
+      metadataOnly: true,
+    };
+  }
   return {
     ...registration,
-    component,
     options: normalizedOptions,
     ...(select !== undefined ? { select } : {}),
     ...(inject !== undefined ? { inject } : {}),
     ...(registration.registrant !== undefined || registration.pluginId
       ? { registrant: registration.registrant ?? registration.pluginId }
       : {}),
+    component: registration.component ?? registration.renderer,
   };
 }
 
@@ -517,8 +606,15 @@ function normalizeStoredRegistration(registration: PluginSlotRegistration): Plug
 export function createPluginSlotRegistry(): PluginSlotRegistry {
   /** 槽位记录表 */
   const records = new Map<string, SlotRecord>();
-  /** Factory 贡献（factory 名 → 条目；独立轴，不与槽位混表） */
-  const byFactory = new Map<string, SlotEntry[]>();
+  /** 单个 Factory 记录（插件定义与宿主 fallback 分槽保存，对外只暴露一个有效定义） */
+  interface FactoryRecord {
+    definition?: SlotEntry;
+    fallback?: SlotEntry;
+    version: number;
+    listeners: Set<() => void>;
+  }
+  /** Factory 记录（factory 名 → 单定义记录；独立轴，不与槽位混表） */
+  const factories = new Map<string, FactoryRecord>();
   /** 已弃位条目集合（abdicate 后出口跳过；官方 abdicate 语义） */
   const abdicated = new WeakSet<PluginSlotRegistration>();
   let seq = 0;
@@ -563,7 +659,7 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
 
   /**
    * 读取或创建槽位记录
-   *
+   /**
    * @param key 槽位 id
    * @returns 槽位记录
    */
@@ -607,17 +703,40 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
 
   /**
    * 取槽位记录（不自动创建）
-   *
+   /**
    * @param key 槽位 id
    * @returns 槽位记录或 undefined
    */
   const findRecord = (key: string): SlotRecord | undefined => records.get(key);
 
-  /**
-   * 槽位变更标记（官方 markDirty）：递增局部/全局版本、同步触发 onMutate、排队槽位通知
-   *
-   * @param key 槽位 id
-   */
+  /** 读取或创建 Factory 记录；订阅空记录不会产生可见定义，但保留稳定版本与监听集合 */
+  const factoryRecordOf = (name: string): FactoryRecord => {
+    let record = factories.get(name);
+    if (!record) {
+      record = { version: 0, listeners: new Set() };
+      factories.set(name, record);
+    }
+    return record;
+  };
+
+  /** 当前 Factory 有效定义：插件定义优先，宿主 fallback 仅在无插件定义时生效 */
+  const effectiveFactoryEntry = (name: string): SlotEntry | undefined => {
+    const record = factories.get(name);
+    return record?.definition ?? record?.fallback;
+  };
+
+  /** Factory 定义变更：先推进版本，再同步通知该 Factory 的监听者 */
+  const markFactoryDirty = (name: string, record: FactoryRecord): void => {
+    record.version += 1;
+    for (const listener of [...record.listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn(`[plugin-slots] Factory "${name}" 监听抛错`, error);
+      }
+    }
+  };
+  /** 推进槽位版本并通知监听者 */
   const markDirty = (key: string): void => {
     const record = recordOf(key);
     record.version += 1;
@@ -709,7 +828,7 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
   };
 
   /** 通用注册进表（槽位轴或 Factory 轴共用；返回注销闭包） */
-  const registerInto = (
+  const _registerInto = (
     table: Map<string, SlotEntry[]>,
     key: string,
     registration: PluginSlotRegistration,
@@ -1046,7 +1165,7 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
     declareSpec,
     resetRegistryForTest: (): void => {
       records.clear();
-      byFactory.clear();
+      factories.clear();
       listeners.clear();
       mutateListeners.clear();
       entryErrorListeners.clear();
@@ -1071,52 +1190,118 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
       // info keyed shadowing：同格后到者胜（官方 cell shadowing 语义，格键 = cellKey/entryId）
       const sorted = liveSorted(slotId);
       const sameCell = sorted.filter(
-        (entry) => (entry.registration.cellKey ?? entry.registration.entryId) === cellKey,
+        (entry) =>
+          isRenderablePluginSlotRegistration(entry.registration)
+          && (entry.registration.cellKey ?? entry.registration.entryId) === cellKey,
       );
       if (sameCell.length === 0) {
         return undefined;
       }
-      return sameCell[sameCell.length - 1]!.registration;
+      const winner = sameCell[sameCell.length - 1]!.registration;
+      return isRenderablePluginSlotRegistration(winner) ? winner : undefined;
     },
     listSingle: (slotId) => {
-      // info single shadowing：同 priority 后到者胜；带 elect 的条目仍由出口按 owner 门槛过滤
-      const sorted = liveSorted(slotId);
-      if (sorted.length === 0) {
-        return undefined;
+      const entries = liveSorted(slotId);
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const registration = entries[index]!.registration;
+        if (isRenderablePluginSlotRegistration(registration)) {
+          return registration;
+        }
       }
-      return sorted[sorted.length - 1]!.registration;
+      return undefined;
     },
     listHoc: (slotId) => {
-      // info hoc 层叠（官方语义：低 order 在外层；同 id 精确 hocKey 条目替换同 id 通配层）
-      const sorted = liveSorted(slotId);
+      const renderable = liveSorted(slotId)
+        .map((entry) => entry.registration)
+        .filter(isRenderablePluginSlotRegistration);
       const preciseIds = new Set(
-        sorted
-          .filter((entry) => typeof entry.registration.hocKey === 'string')
-          .map((entry) => entry.registration.hocKey as string),
+        renderable
+          .map((registration) => registration.hocKey)
+          .filter((key): key is string => typeof key === 'string'),
       );
-      return sorted
-        .filter(
-          (entry) =>
-            typeof entry.registration.hocKey === 'string'
-            || !preciseIds.has(entry.registration.entryId ?? ''),
-        )
-        .map((entry) => entry.registration);
+      return renderable.filter(
+        (registration) =>
+          typeof registration.hocKey === 'string'
+          || !preciseIds.has(registration.entryId ?? ''),
+      );
     },
     registerFactory: (name, registration) => {
       const trimmed = name.trim();
       if (!trimmed || !registration.pluginId.trim()) {
         return () => undefined;
       }
-      const dispose = registerInto(byFactory, trimmed, registration, () => {
-        notifyGlobal();
-      });
+      const record = factoryRecordOf(trimmed);
+      if (record.definition !== undefined) {
+        throw new Error(`slot factory "${trimmed}" already has a definition`);
+      }
+      seq += 1;
+      const entry: SlotEntry = {
+        registration: normalizeStoredRegistration(registration),
+        seq,
+      };
+      record.definition = entry;
+      markFactoryDirty(trimmed, record);
       notifyGlobal();
-      return dispose;
+      return () => {
+        if (record.definition !== entry) {
+          return;
+        }
+        record.definition = undefined;
+        markFactoryDirty(trimmed, record);
+        notifyGlobal();
+      };
+    },
+    registerFactoryFallback: (name, registration) => {
+      const trimmed = name.trim();
+      if (!trimmed || !registration.pluginId.trim()) {
+        return () => undefined;
+      }
+      const record = factoryRecordOf(trimmed);
+      if (record.fallback !== undefined) {
+        return () => undefined;
+      }
+      seq += 1;
+      const entry: SlotEntry = {
+        registration: normalizeStoredRegistration(registration),
+        seq,
+      };
+      record.fallback = entry;
+      markFactoryDirty(trimmed, record);
+      notifyGlobal();
+      return () => {
+        if (record.fallback !== entry) {
+          return;
+        }
+        record.fallback = undefined;
+        markFactoryDirty(trimmed, record);
+        notifyGlobal();
+      };
     },
     listFactory: (name) => {
-      const entriesOfFactory = byFactory.get(name.trim());
-      return entriesOfFactory ? sortEntries(entriesOfFactory).filter(isLive).map((entry) => entry.registration) : [];
+      const effective = effectiveFactoryEntry(name.trim());
+      return effective && isRenderablePluginSlotRegistration(effective.registration)
+        ? [effective.registration]
+        : [];
     },
+    factory: (name) => {
+      const effective = effectiveFactoryEntry(name.trim());
+      return effective && isRenderablePluginSlotRegistration(effective.registration)
+        ? effective.registration
+        : undefined;
+    },
+    factoryVersion: (name) => factories.get(name.trim())?.version ?? 0,
+    subscribeFactory: (name, listener) => {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        return () => undefined;
+      }
+      const record = factoryRecordOf(trimmed);
+      record.listeners.add(listener);
+      return () => {
+        record.listeners.delete(listener);
+      };
+    },
+    isFactoryLive: (registration) => effectiveFactoryEntry(registration.slotId.trim())?.registration === registration,
     abdicate: (slotId, registration) => {
       // info 弃位即从出口可见面消失（WeakSet 标记 + 版本广播触发重渲染），条目本体保留可恢复
       if (abdicated.has(registration)) {
@@ -1171,19 +1356,13 @@ export function createPluginSlotRegistry(): PluginSlotRegistry {
           touchedKeys.add(key);
         }
       }
-      for (const [key, entriesOfFactory] of [...byFactory.entries()]) {
-        const kept = entriesOfFactory.filter((entry) => {
-          const keep = entry.registration.pluginId !== target;
-          if (!keep) {
-            removed += 1;
-          }
-          return keep;
-        });
-        if (kept.length === 0) {
-          byFactory.delete(key);
-        } else {
-          byFactory.set(key, kept);
+      for (const [key, factoryRecord] of [...factories.entries()]) {
+        if (factoryRecord.definition?.registration.pluginId !== target) {
+          continue;
         }
+        factoryRecord.definition = undefined;
+        removed += 1;
+        markFactoryDirty(key, factoryRecord);
       }
       if (removed > 0) {
         for (const key of touchedKeys) {
@@ -1233,13 +1412,26 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'settings.plugins.detailActions',
   'settings.plugins.rowConfig',
   'settings.plugins.sectionIcon',
+  'devtools.bottom.tab',
+  'forge.change-request.card.actions',
+  'forge.changes.toolbar',
+  'forge.diff.comment.actions',
+  'forge.diff.line.annotation',
+  'forge.review.conversation',
+  'forge.changes.file.menu',
+  'connectors.actions',
+  'connectors.custom',
   'settings.plugins.tab',
+  // 官方 settings.section 与图标槽直接作为宿主槽消费；元数据条目也保存在同一 ledger。
+  'settings.section',
+  'settings.section.icon',
   'shell.quotaNotice',
   'shell.overlay',
   // ── 第四轮 P1 收编：会话内容面（官方 ui-chat / ui-conversation 同名直达） ──
   // info conversation.chat.turnTail / assistant-actions 走映射表到 chat.message.after，
   //      不进宿主词表同名直达（既有两条映射语义保持不变）
   'conversation.chat.flow',
+  'conversation.chat.markdown.fence',
   'conversation.chat.node',
   'conversation.chat.user.before',
   'conversation.chat.user-actions',
@@ -1278,6 +1470,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'sidebar.workspaces',
   'sidebar.settings',
   'sidebar.footer.action',
+  'sidebar.session.action',
   'sidebar.chat.conversation',
   // ── 设置面（官方 dsh-client-ui-settings 契约；settings.section/section.icon 走映射表
   //      到宿主插件分区面，不进宿主词表同名直达——既有两条映射语义保持不变） ──

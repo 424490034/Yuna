@@ -12,7 +12,7 @@ import {
   dshStreamStart,
   dshToolCallData,
   dshToolResultData,
-} from './dshEventFixtures';
+} from './helpers/dshEventFixtures';
 
 // 构造对 sink 回调的 jest 桩
 function createSink(): { sink: DshStreamSink; enqueue: jest.Mock; onAssistantUsage: jest.Mock } {

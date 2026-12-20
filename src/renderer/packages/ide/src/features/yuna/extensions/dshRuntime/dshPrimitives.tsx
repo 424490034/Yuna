@@ -9,7 +9,15 @@
  *   - Button：primary/secondary 两档 + 禁用态
  *   - ImageLightbox：全屏看图，Esc/遮罩点击关闭
  */
-import { useEffect, type ReactNode, type ReactElement } from 'react';
+import {
+  AppstoreOutlined,
+  CodeOutlined,
+  FolderOpenOutlined,
+  FullscreenOutlined,
+  LinkOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { useEffect, type ComponentType, type CSSProperties, type ReactNode, type ReactElement } from 'react';
 import styled from 'styled-components';
 
 import {
@@ -35,11 +43,106 @@ import {
   DshIconWarningOutline,
   DshIconWindowOutline,
 } from './dshPrimitivesIconsCua';
+import {
+  DshIconCheckCircleFillRegular,
+  DshIconCheckOutlineRegular,
+  DshIconChevronLeftOutlineMedium,
+  DshIconChevronLeftOutlineRegular,
+  DshIconChevronRightOutlineRegular,
+  DshIconChevronsUpDownOutlineRegular,
+  DshIconClockOutlineRegular,
+  DshIconCloseOutlineMedium,
+  DshIconCopyOutlineRegular,
+  DshIconDownloadOutlineRegular,
+  DshIconEllipsisOutlineRegular,
+  DshIconFlatListOutlineRegular,
+  DshIconFolderCloseRegular,
+  DshIconGlobeOutlineRegular,
+  DshIconInfoOutlineRegular,
+  DshIconListPenOutlineRegular,
+  DshIconPaperPlaneOutlineRegular,
+  DshIconPauseOutlineRegular,
+  DshIconPlayOutlineRegular,
+  DshIconPluginPinwheelOutlineRegular,
+  DshIconPlusOutlineRegular,
+  DshIconQuestionOutlineRegular,
+  DshIconRefreshOutlineRegular,
+  DshIconRemoteConnectionOutlineRegular,
+  DshIconRightUpOutlineRegular,
+  DshIconTrashOutlineRegular,
+  DshIconUploadOutlineMedium,
+  DshIconUserOutlineRegular,
+  DshIconWarningOutlineMedium,
+  DshIconWarningTriangleOutlineRegular,
+} from './dshPrimitivesIconsArtwork';
 import { DshDisclosureRow, DshTextShimmer } from './dshPrimitivesDisclosure';
 import { DshMenu } from './dshPrimitivesMenu';
 import { DshSwitch } from './dshPrimitivesSwitch';
 import { DshToast } from './dshPrimitivesToast';
 import { DshTooltip } from './dshPrimitivesTooltip';
+import {
+  closeTopModal,
+  detailDocumentState,
+  DshCheckbox,
+  DshDetailDocument,
+  DshMarkdownText,
+  DshInput,
+  DshMenuItemButton,
+  DshMenuSurface,
+  DshPill,
+  DshPluginArtworkDefault,
+  DshPluginArtworkLoop,
+  DshPluginArtworkSearch,
+  DshPluginArtworkSubagent,
+  DshPluginArtworkTerminal,
+  DshQuotePreview,
+  DshSegmentedTabs,
+  DshStateDot,
+  DshTag,
+  DshDropZone,
+  useDetailDocumentLabels,
+  useDismissOnOutsidePointer,
+  useModalLayer,
+} from './dshPrimitivesExtra';
+import {
+  classifyFileType,
+  DOCUMENT_ZOOM,
+  DshFileTypeIcon,
+  DshTerminalBlock,
+  DshZoomControls,
+  fileExtension,
+} from './dshPrimitivesDoc';
+
+/** 复用 IDE 已装的 Ant Design 图标，适配为 DSH primitives 的 size 接口。 */
+function createDshIconFromIde(
+  IconComponent: ComponentType<{ className?: string; style?: CSSProperties }>,
+  displayName: string,
+  defaultSize: number,
+): (props: DshIconProps) => ReactElement {
+  const Icon = (props: DshIconProps): ReactElement => (
+    <IconComponent
+      className={props.className}
+      style={{ fontSize: props.size ?? defaultSize, ...props.style }}
+    />
+  );
+  Icon.displayName = displayName;
+  return Icon;
+}
+
+const DshIconCodeOutline = createDshIconFromIde(CodeOutlined, 'DshIconCodeOutline', 16);
+const DshIconCordisPluginOutline = createDshIconFromIde(
+  AppstoreOutlined,
+  'DshIconCordisPluginOutline',
+  14,
+);
+const DshIconFolderOpen = createDshIconFromIde(FolderOpenOutlined, 'DshIconFolderOpen', 16);
+const DshIconFullscreenOutline = createDshIconFromIde(
+  FullscreenOutlined,
+  'DshIconFullscreenOutline',
+  16,
+);
+const DshIconLinkOutline = createDshIconFromIde(LinkOutlined, 'DshIconLinkOutline', 14);
+const DshIconSearchOutline = createDshIconFromIde(SearchOutlined, 'DshIconSearchOutline', 16);
 
 /** 遮罩层（全屏固定，继承 dsw 别名遮罩令牌） */
 const Overlay = styled.div`
@@ -352,12 +455,114 @@ export function observeComposition(
   };
 }
 
+/** 文件大小可读文本（官方 fileSizeText 等价：B/KB/MB/GB，10 以下保留一位小数）。 */
+export function fileSizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes}B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)}KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)}MB`;
+  const gb = mb / 1024;
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)}GB`;
+}
+
+/** 最近一次指针输入的类型（null 表示最近输入来自键盘）。 */
+let dshLastPointerType: string | null = null;
+if (typeof window !== 'undefined') {
+  /** 指针按下：记录来源设备类型。 */
+  window.addEventListener('pointerdown', (event: Event) => {
+    dshLastPointerType = (event as PointerEvent).pointerType || 'mouse';
+  }, true);
+  /** 键盘按下：最近输入来自键盘。 */
+  window.addEventListener('keydown', () => {
+    dshLastPointerType = null;
+  }, true);
+}
+
+/** 最近一次输入是否来自指针设备（官方 pointerModality 等价）。 */
+export function pointerModality(): boolean {
+  return dshLastPointerType !== null;
+}
+
+/** 写入系统剪贴板（官方 writeClipboard 等价：Clipboard API 优先，execCommand 回落）。 */
+export async function writeClipboard(text: string): Promise<boolean> {
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+  if (clipboard && typeof clipboard.writeText === 'function') {
+    try {
+      await clipboard.writeText(text);
+      return true;
+    } catch {
+      // info 权限被拒或非安全上下文：回落 execCommand
+    }
+  }
+  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false;
+  /** 选中文本的临时文本域（选中会移走焦点，结束后恢复）。 */
+  const el = document.createElement('textarea');
+  el.value = text;
+  el.setAttribute('readonly', '');
+  el.style.position = 'fixed';
+  el.style.left = '-9999px';
+  /** 写入前的焦点元素（结束后恢复）。 */
+  const focused = document.activeElement as HTMLElement | null;
+  document.body.appendChild(el);
+  el.select();
+  /** 复制命令结果。 */
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(el);
+  focused?.focus?.();
+  return ok;
+}
+
+/** 锚点是否位于最上层模态对话框之外（官方 isBehindModal 等价）。 */
+export function isBehindModal(anchor: HTMLElement | null): boolean {
+  if (anchor === null) return false;
+  /** 同文档内全部模态层（文档顺序即层级顺序的近似）。 */
+  const layers = anchor.ownerDocument.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+  if (layers.length === 0) return false;
+  /** 位于最上层的模态层。 */
+  const top = layers[layers.length - 1];
+  return top !== undefined && !top.contains(anchor);
+}
+
 /** primitives 模块基础导出（已实现的等价组件与图标） */
 const dshPrimitivesBase: Record<string, unknown> = {
   Modal: DshModal,
   Button: DshButton,
+  Pill: DshPill,
   ImageLightbox: DshImageLightbox,
   Switch: DshSwitch,
+  Checkbox: DshCheckbox,
+  Input: DshInput,
+  Tag: DshTag,
+  StateDot: DshStateDot,
+  MenuItemButton: DshMenuItemButton,
+  MenuSurface: DshMenuSurface,
+  DropZone: DshDropZone,
+  SegmentedTabs: DshSegmentedTabs,
+  PluginArtworkDefault: DshPluginArtworkDefault,
+  PluginArtworkLoop: DshPluginArtworkLoop,
+  PluginArtworkSearch: DshPluginArtworkSearch,
+  PluginArtworkSubagent: DshPluginArtworkSubagent,
+  PluginArtworkTerminal: DshPluginArtworkTerminal,
+  QuotePreview: DshQuotePreview,
+  MarkdownText: DshMarkdownText,
+  DetailDocument: DshDetailDocument,
+  detailDocumentState,
+  useDetailDocumentLabels,
+  useDismissOnOutsidePointer,
+  useModalLayer,
+  closeTopModal,
+  ZoomControls: DshZoomControls,
+  FileTypeIcon: DshFileTypeIcon,
+  TerminalBlock: DshTerminalBlock,
+  classifyFileType,
+  fileExtension,
+  DOCUMENT_ZOOM,
   Toast: DshToast,
   DisclosureRow: DshDisclosureRow,
   TextShimmer: DshTextShimmer,
@@ -365,8 +570,14 @@ const dshPrimitivesBase: Record<string, unknown> = {
   Tooltip: DshTooltip,
   modalSelector,
   observeComposition,
+  fileSizeText,
+  writeClipboard,
+  pointerModality,
+  isBehindModal,
   IconQueueOutlineRegular: DshIconQueueOutlineRegular,
   IconUsersOutlineRegular: DshIconUsersOutlineRegular,
+  IconAgentsOutlineRegular: DshIconUsersOutlineRegular,
+  IconPanelLeftOutlineRegular: DshIconWindowOutline,
   IconGaugeOutlineRegular: DshIconGaugeOutlineRegular,
   IconSlidersTwoOutlineMedium: DshIconSlidersTwoOutlineMedium,
   // info 桌面控制 / 预览流消费的线性图标（官方 sprite 的宿主等价实现）
@@ -384,6 +595,50 @@ const dshPrimitivesBase: Record<string, unknown> = {
   IconLoadingOutlineRegular: DshIconLoadingOutline,
   IconCloseOutlineRegular: DshIconCloseOutline,
   IconCheckCircleOutlineRegular: DshIconCheckCircleOutline,
+  IconCheckCircleFillRegular: DshIconCheckCircleFillRegular,
+  // info dshmarket 等官方客户端同时兼容新版 Regular 与旧版尺寸后缀导出；
+  //      统一复用 IDE 已有 Ant Design 图标，避免缺失时整颗图标被静默跳过。
+  IconCodeOutlineRegular: DshIconCodeOutline,
+  IconCodeOutline16: DshIconCodeOutline,
+  IconCordisPluginOutlineRegular: DshIconCordisPluginOutline,
+  IconCordisPluginOutline14: DshIconCordisPluginOutline,
+  IconFolderOpenRegular: DshIconFolderOpen,
+  IconFolderOpen16: DshIconFolderOpen,
+  IconFullscreenOutlineRegular: DshIconFullscreenOutline,
+  IconFullscreenOutline16: DshIconFullscreenOutline,
+  IconLinkOutlineRegular: DshIconLinkOutline,
+  IconLinkOutline14: DshIconLinkOutline,
+  IconSearchOutlineRegular: DshIconSearchOutline,
+  IconSearchOutline16: DshIconSearchOutline,
+  IconCheckOutlineRegular: DshIconCheckOutlineRegular,
+  IconChevronLeftOutlineMedium: DshIconChevronLeftOutlineMedium,
+  IconChevronLeftOutlineRegular: DshIconChevronLeftOutlineRegular,
+  IconChevronRightOutlineRegular: DshIconChevronRightOutlineRegular,
+  IconChevronsUpDownOutlineRegular: DshIconChevronsUpDownOutlineRegular,
+  IconClockOutlineRegular: DshIconClockOutlineRegular,
+  IconCloseOutlineMedium: DshIconCloseOutlineMedium,
+  IconCopyOutlineRegular: DshIconCopyOutlineRegular,
+  IconDownloadOutlineRegular: DshIconDownloadOutlineRegular,
+  IconEllipsisOutlineRegular: DshIconEllipsisOutlineRegular,
+  IconFlatListOutlineRegular: DshIconFlatListOutlineRegular,
+  IconFolderCloseRegular: DshIconFolderCloseRegular,
+  IconGlobeOutlineRegular: DshIconGlobeOutlineRegular,
+  IconInfoOutlineRegular: DshIconInfoOutlineRegular,
+  IconListPenOutlineRegular: DshIconListPenOutlineRegular,
+  IconPaperPlaneOutlineRegular: DshIconPaperPlaneOutlineRegular,
+  IconPauseOutlineRegular: DshIconPauseOutlineRegular,
+  IconPlayOutlineRegular: DshIconPlayOutlineRegular,
+  IconPluginPinwheelOutlineRegular: DshIconPluginPinwheelOutlineRegular,
+  IconPlusOutlineRegular: DshIconPlusOutlineRegular,
+  IconQuestionOutlineRegular: DshIconQuestionOutlineRegular,
+  IconRefreshOutlineRegular: DshIconRefreshOutlineRegular,
+  IconRemoteConnectionOutlineRegular: DshIconRemoteConnectionOutlineRegular,
+  IconRightUpOutlineRegular: DshIconRightUpOutlineRegular,
+  IconTrashOutlineRegular: DshIconTrashOutlineRegular,
+  IconUploadOutlineMedium: DshIconUploadOutlineMedium,
+  IconUserOutlineRegular: DshIconUserOutlineRegular,
+  IconWarningOutlineMedium: DshIconWarningOutlineMedium,
+  IconWarningTriangleOutlineRegular: DshIconWarningTriangleOutlineRegular,
 };
 
 /** 诊断占位组件的 props 形状（React 元素节点，渲染 null） */

@@ -8,6 +8,7 @@
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { IpcMainKey } from '../../../../../consts';
 import { getRootCtx } from './cordisRuntime';
+import { hydrateDshRemoteCallArgs } from './services/dshActionCardBridge';
 
 /** 渲染层 attach 请求 */
 interface DshRemoteStreamAttachRequest {
@@ -93,8 +94,9 @@ export function registerDshRemoteStreamIpc(): void {
       });
       void (async () => {
         try {
+          const hydratedArgs = await hydrateDshRemoteCallArgs(namespace, method, args, service);
           const stream = (fn as (...callArgs: unknown[]) => unknown).apply(service, [
-            ...args,
+            ...hydratedArgs,
             controller.signal,
           ]);
           let seq = 0;

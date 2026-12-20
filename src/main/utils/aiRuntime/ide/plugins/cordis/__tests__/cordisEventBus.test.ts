@@ -29,6 +29,13 @@ import {
   wrapCordisLlmStream,
 } from '../cordisEventBus';
 import { getDshAgentFacade, resetDshAgentFacades } from '../services/dshSessionCompat';
+import { configureDshSessionEventHost } from '../services/dshSessionEventAuthority';
+import {
+  appendDshSessionSnapshotEvent,
+  normalizeDshSessionSnapshotFields,
+  readDshSessionLog,
+  type DshSessionSnapshotFields,
+} from '../../../../../nodeServer/server/ideAsync/dshSessionSnapshot';
 
 /** 测试用伪造 cordis 上下文（undefined 表示运行时未启动） */
 let mockCtx: unknown;
@@ -246,11 +253,23 @@ describe('cordisEventBus（接入运行时）', () => {
 });
 
 describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
+  let dshSnapshotFields: DshSessionSnapshotFields;
+
   beforeEach(() => {
+    dshSnapshotFields = normalizeDshSessionSnapshotFields({}, {});
+    configureDshSessionEventHost({
+      read: (threadId) => readDshSessionLog(dshSnapshotFields, threadId),
+      append: (threadId, draft) => {
+        const result = appendDshSessionSnapshotEvent(dshSnapshotFields, threadId, draft);
+        dshSnapshotFields = result.fields;
+        return result.event;
+      },
+    });
     resetDshAgentFacades();
   });
 
   afterEach(() => {
+    configureDshSessionEventHost(null);
     mockCtx = undefined;
     resetDshAgentFacades();
   });
@@ -682,7 +701,23 @@ describe('agent 作用域事件（官方 Scoped 语义）', () => {
 });
 
 describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', () => {
+  let sessionSnapshotFields: DshSessionSnapshotFields;
+
+  beforeEach(() => {
+    sessionSnapshotFields = normalizeDshSessionSnapshotFields({}, {});
+    configureDshSessionEventHost({
+      read: threadId => readDshSessionLog(sessionSnapshotFields, threadId),
+      append: (threadId, draft) => {
+        const result = appendDshSessionSnapshotEvent(sessionSnapshotFields, threadId, draft);
+        sessionSnapshotFields = result.fields;
+        return result.event;
+      },
+    });
+    resetDshAgentFacades();
+  });
+
   afterEach(() => {
+    configureDshSessionEventHost(null);
     resetDshAgentFacades();
     mockCtx = undefined;
   });
@@ -877,6 +912,28 @@ describe('会话/LLM/设置事件面（官方 session/* 与 llm/* 语义）', ()
       out2.push(c);
     }
     expect(out2).toEqual(['d']);
+  });
+
+  it('llm/stream 的最内层 next() 同步返回 AsyncIterable（包装器契约定界）', async () => {
+    const facade = getDshAgentFacade('thread-ls-sync-next');
+    registerScoped(facade, 'llm/stream', (_payload, next) => {
+      const downstream = next() as unknown as AsyncIterable<string>;
+      expect(typeof downstream[Symbol.asyncIterator]).toBe('function');
+      return (async function* wrapped() {
+        for await (const chunk of downstream) yield `wrapped:${chunk}`;
+      })();
+    });
+    const wrapped = await wrapCordisLlmStream<string>({
+      threadId: 'thread-ls-sync-next',
+      signal: new AbortController().signal,
+      defaultStream: () =>
+        (async function* () {
+          yield 'a';
+        })(),
+    });
+    const out: string[] = [];
+    for await (const chunk of wrapped) out.push(chunk);
+    expect(out).toEqual(['wrapped:a']);
   });
 
   it('门面 session 经官方 sessions 服务登记（enter 调用与幂等）', async () => {

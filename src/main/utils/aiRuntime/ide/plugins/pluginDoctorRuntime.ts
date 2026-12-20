@@ -17,6 +17,7 @@ import {
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { listPluginActivationFailures, listPluginActivations } from './pluginRuntimeController';
 import { buildPluginDoctorReport, type PluginDoctorReport } from './pluginDoctorCore';
+import { scanDshPluginCompatibilityLimitations } from './pluginCompatibilityLimitations';
 import type { PluginPreflightReport } from './pluginPreflightCore';
 
 /** 空前置报告（清单无声明且无依赖时的缺省） */
@@ -102,6 +103,8 @@ export function diagnosePluginDirectory(installDir: string): PluginDoctorReport 
     aiLogger.info(`[ide-plugin] 诊断记录到激活失败 ${resolved}: ${failure.error}`);
   }
 
+  const compatibilityLimitations = scanDshPluginCompatibilityLimitations(resolved);
+
   return buildPluginDoctorReport({
     installDir: resolved,
     manifest,
@@ -114,6 +117,7 @@ export function diagnosePluginDirectory(installDir: string): PluginDoctorReport 
       blockingReasons: preflight.blockingReasons,
       notApplicableReasons: preflight.notApplicableReasons,
     },
+    compatibility: { limitations: compatibilityLimitations },
     activation: activationState,
   });
 }

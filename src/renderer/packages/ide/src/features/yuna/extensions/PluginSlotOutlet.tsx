@@ -24,9 +24,11 @@
 import { Component, Fragment, useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 import {
+  isRenderablePluginSlotRegistration,
   pluginSlotRegistry,
   type PluginSlotContext,
   type PluginSlotRegistration,
+  type RenderablePluginSlotRegistration,
   type PluginSlotRenderSlotProps,
   type PluginSlotStoreDeclaration,
 } from '../extensions/pluginSlotsCore';
@@ -354,7 +356,9 @@ function composeEntryContext(params: {
         if (!childSlotId) {
           continue;
         }
-        const childRegistrations = pluginSlotRegistry.list(childSlotId);
+        const childRegistrations = pluginSlotRegistry
+          .list(childSlotId)
+          .filter(isRenderablePluginSlotRegistration);
         if (childRegistrations.length === 0) {
           continue;
         }
@@ -446,7 +450,8 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     // info 按插件 id / only（entryId 或 cellKey）过滤贡献
     const matchedRegistrations = pluginSlotRegistry
       .list(slotId)
-      .filter((registration: PluginSlotRegistration) => {
+      .filter(isRenderablePluginSlotRegistration)
+      .filter((registration) => {
         if (pluginId !== undefined && registration.pluginId !== pluginId) {
           return false;
         }
@@ -531,7 +536,7 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
         overlay: chainOptions?.overlay ?? chainOpts?.overlay,
       };
       const selectOwner = owner !== undefined ? owner : ownerProps;
-      let electedRegistration: PluginSlotRegistration | undefined;
+      let electedRegistration: RenderablePluginSlotRegistration | undefined;
       let electedMatched: unknown;
       if (renderOpts.fallbackOnly !== true) {
         for (const registration of matchedRegistrations) {
@@ -621,8 +626,12 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     }
     if (kind === 'hoc') {
       // info hoc 层叠（官方语义）：listHoc 外层到内层；逐层包装 children（至多渲染一次）
-      const hocRegistrations = pluginSlotRegistry.listHoc(slotId).filter(
-        (registration) => pluginId === undefined || registration.pluginId === pluginId,
+      const hocSelectionKey = typeof context.slotKey === 'string' && context.slotKey
+        ? context.slotKey
+        : undefined;
+      const hocRegistrations = pluginSlotRegistry.listHoc(slotId).filter((registration) =>
+        (pluginId === undefined || registration.pluginId === pluginId)
+        && (registration.hocKey === undefined || registration.hocKey === hocSelectionKey),
       );
       if (hocRegistrations.length === 0) {
         return fallback !== undefined ? fallback : null;
@@ -630,7 +639,7 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
       /** 逐层包装渲染（内层为 children） */
       const wrap = (index: number): ReactNode => {
         if (index >= hocRegistrations.length) {
-          return null;
+          return fallback !== undefined ? fallback : null;
         }
         const registration = hocRegistrations[index]!;
         const enhanced = composeEntryContext({
@@ -706,7 +715,7 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     if (renderableRegistrations.length === 0) {
       return fallback !== undefined ? fallback : null;
     }
-    return renderableRegistrations.map((registration: PluginSlotRegistration, index: number) => {
+    return renderableRegistrations.map((registration: RenderablePluginSlotRegistration, index: number) => {
       const enhanced = composeEntryContext({
         slotId,
         registration,
@@ -749,4 +758,40 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
       {content}
     </div>
   );
+}
+/** Factory 消费入口：官方 `renderFactorySlot(name, ownerProps)` 的 React 等价出口。 */
+export function PluginFactoryOutlet({
+	name,
+	context,
+	ownerProps,
+	fallback,
+}: {
+	readonly name: string;
+	readonly context: PluginSlotContext;
+	readonly ownerProps?: Record<string, unknown>;
+	readonly fallback?: ReactNode;
+}): ReactNode {
+	const version = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+		pluginSlotRegistry.getVersion,
+	);
+	void version;
+	const registration = pluginSlotRegistry.factory(name);
+	if (!registration) return fallback ?? null;
+	const enhanced = composeEntryContext({
+		slotId: name,
+		registration,
+		context,
+		ownerProps,
+		entryKey: name,
+	});
+	return (
+		<PluginSlotBoundary
+			pluginId={registration.pluginId}
+			renderer={registration.renderer}
+			context={enhanced}
+			abdicateOnCrash={false}
+		/>
+	);
 }

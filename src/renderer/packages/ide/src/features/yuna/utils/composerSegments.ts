@@ -57,9 +57,37 @@ export type ComposerImageMeta = {
 	sha256: string;
 };
 
+/** 文件片段来源；上传附件必须保留主进程签发的身份，普通文件引用保持默认值。 */
+export type ComposerFileSegmentSource = 'workspace-reference' | 'uploaded-attachment';
+
+/** 文件片段；旧草稿缺省来源时按工作区引用兼容。 */
+export type ComposerFileSegment = {
+	id: string;
+	kind: 'file';
+	path: string;
+	imageMeta?: ComposerImageMeta;
+	/** 上传附件的稳定身份，仅接受主进程签发的值。 */
+	attachmentId?: string;
+	/** 区分真实上传附件与 @ 文件引用。 */
+	source?: ComposerFileSegmentSource;
+	/** 原始上传文件名，供 DSH 上传契约使用。 */
+	name?: string;
+	/** 上传附件在宿主中的真实字节数。 */
+	sizeBytes?: number;
+	/** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */
+	isDirectory?: boolean;
+	/** 行范围快照（编辑器选区添加；1-based 闭区间；chip 展示与主进程按行裁剪用，不写入 wire 文本） */
+	startLine?: number;
+	endLine?: number;
+	/** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */
+	rootKey?: string;
+	/** chip 展示文案覆盖（终端快照等自定义标签；缺省展示文件名） */
+	label?: string;
+};
+
 export type ComposerSegment =
 	| { id: string; kind: 'text'; text: string }
-	| { id: string; kind: 'file'; path: string; imageMeta?: ComposerImageMeta; /** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */ isDirectory?: boolean; /** 行范围快照（编辑器选区添加；1-based 闭区间；chip 展示与主进程按行裁剪用，不写入 wire 文本） */ startLine?: number; endLine?: number; /** 归属工作区根键：缺省/main 为主项目，其他值为参考项目根键（用于主进程按根解析） */ rootKey?: string; /** chip 展示文案覆盖（终端快照等自定义标签；缺省展示文件名） */ label?: string }
+	| ComposerFileSegment
 	| { id: string; kind: 'command'; command: SlashCommandToken }
 	| { id: string; kind: 'skill'; slug: string; name: string }
 	| { id: string; kind: 'knowledge_base'; baseId: number; name: string }
@@ -67,7 +95,11 @@ export type ComposerSegment =
 	/** 模型/辅助角色提及 chip：wire 为 `@model:<selector>[:effort][:speed]`（主进程归一化为授权标签）；name 缺省（wire 解析回读）展示 selector */
 	| { id: string; kind: 'model_mention'; selector: string; name?: string; effort?: MentionEffort; speed?: MentionSpeed }
 	/** VS Code 风格虚拟粘贴附件：大段粘贴文本不落盘，全文随 segment/part 持久化；wire 为 `#attachment:<name>` */
-	| { id: string; kind: 'paste'; name: string; text: string; lines: number };
+	| { id: string; kind: 'paste'; name: string; text: string; lines: number }
+	/** DSH 插件引用 chip：保留 owning source 与 ref，提交时经 source codec 序列化。 */
+	| { id: string; kind: 'dsh_reference'; source: string; ref: string; label: string; appearance?: 'session' | 'file' | 'folder'; clipboardText: string }
+	/** DSH 命令认领 chip：运行时 claim 由 session registry 保存，片段只持久化展示身份。 */
+	| { id: string; kind: 'dsh_command'; name: string; token: string };
 
 /** 编辑器选区行范围（1-based 闭区间）：chip 行号展示与点击跳转预览用 */
 export type ComposerLineRange = { startLine: number; endLine: number };
@@ -128,6 +160,12 @@ export function createPastedTextArtifact(
 /** 组合器附件持久化结果（拖放/粘贴文件落盘后返回给 UI） */
 export type PersistedComposerAttachment = {
 	relPath: string;
+	/** 主进程签发的附件身份；旧调用方省略时仍可作为普通展示引用。 */
+	attachmentId?: string;
+	/** 保存接口返回的真实上传来源。 */
+	source?: 'uploaded-attachment';
+	/** 主进程保存前清洗的文件名。 */
+	name?: string;
 	imageMeta?: ComposerImageMeta;
 };
 
@@ -210,7 +248,12 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 				// info 根键/行范围参与内容键：无附加项时保持旧格式，避免同路径不同引用误判相等
 				const range = s.startLine != null ? `\u241f${s.startLine}-${s.endLine ?? s.startLine}` : '';
 				const label = s.label ? `\u241f${s.label}` : '';
-				return s.rootKey ? `f:${s.rootKey}\u241f${s.path}${range}${label}` : `f:${s.path}${range}${label}`;
+				const attachment = s.source === 'uploaded-attachment'
+					? `\u241fatt:${s.attachmentId ?? ''}:${s.name ?? ''}`
+					: '';
+				return s.rootKey
+					? `f:${s.rootKey}\u241f${s.path}${range}${label}${attachment}`
+					: `f:${s.path}${range}${label}${attachment}`;
 			}
 			if (s.kind === 'skill') {
 				return `s:${s.slug}`;
@@ -226,6 +269,12 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 			}
 			if (s.kind === 'paste') {
 				return `p:${s.name}:${s.text}`;
+			}
+			if (s.kind === 'dsh_reference') {
+				return `dr:${s.source}:${s.ref}:${s.clipboardText}`;
+			}
+			if (s.kind === 'dsh_command') {
+				return `dc:${s.token}`;
 			}
 			return `c:${s.command}`;
 		})
@@ -455,6 +504,15 @@ export function segmentsToWireText(segments: ComposerSegment[]): string {
 			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) {
 				out += FILE_REF_GLUE_SPACE;
 			}
+		} else if (s.kind === 'dsh_reference') {
+			// 普通 IDE wire 只保留可读回退；DSH 提交会走 owning source codec，不依赖此文本。
+			out += s.clipboardText;
+			const next = segments[k + 1];
+			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) out += FILE_REF_GLUE_SPACE;
+		} else if (s.kind === 'dsh_command') {
+			out += s.token;
+			const next = segments[k + 1];
+			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) out += FILE_REF_GLUE_SPACE;
 		} else if (s.kind === 'file') {
 			out += `@${s.path}`;
 			const next = segments[k + 1];

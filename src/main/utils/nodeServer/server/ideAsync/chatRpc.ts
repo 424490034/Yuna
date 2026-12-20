@@ -17,6 +17,21 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { StoreStorageKey } from '../../../../consts';
 import type { DesignBrief } from '../../../../../shared/ide/discussionSettings';
+import { normalizeDshSessionTitle } from '../../../../../shared/ide/dshSessionTitle';
+import type { DshSessionEvent } from '../../../../../shared/ide/dshSessionEventTypes';
+import {
+  parseDshAssistantLiveChunkEvent,
+  parseDshSessionEventPageRequest,
+} from '../../../../../shared/ide/dshSessionEventProtocol';
+import { createDshSessionEventPage } from '../../../../../shared/ide/dshSessionEventWindow';
+import { registerDshWorkspaceSessionProvider } from './dshWorkspaceRegistry';
+import {
+  deleteDshSessionSnapshotThread,
+  normalizeDshSessionSnapshotFields,
+  readDshSessionLog,
+  appendDshSessionSnapshotEvent,
+  type DshSessionEventIssue,
+} from './dshSessionSnapshot';
 import { LOG_PATH } from '../../../../config/folderAssets';
 import type { LogicFuncProps } from '../../router';
 import {
@@ -39,6 +54,7 @@ import { getHeadlessTurnPolicy } from './headlessTurnPolicy';
 // info 官方 CommandRuntime 优先（scope 分层遮蔽），官方未解析回落自建适配器
 import {
   executeCordisCommandBridge,
+  executeCordisCommandLineBridge,
   findCordisCommandBridge,
 } from '../../../aiRuntime/ide/plugins/cordis/services/cordisCommandsBridge';
 // info cordis 会话生命周期事件：线程删除时向插件广播 session/disposed（官方 `[session]` 载荷）
@@ -47,6 +63,13 @@ import {
   emitCordisSessionDisposed,
   emitCordisSessionEvent,
 } from '../../../aiRuntime/ide/plugins/cordis/cordisEventBus';
+import {
+  appendDshHostSessionEvent,
+  configureDshSessionEventHost,
+} from '../../../aiRuntime/ide/plugins/cordis/services/dshSessionEventAuthority';
+import { actDshActionCardThroughOfficialService } from '../../../aiRuntime/ide/plugins/cordis/services/dshActionCardBridge';
+import { getRootCtx } from '../../../aiRuntime/ide/plugins/cordis/cordisRuntime';
+import { getDshAgentFacade } from '../../../aiRuntime/ide/plugins/cordis/services/dshSessionCompat';
 // info 无头渠道历史窗口裁剪（纯函数，仅影响本轮送入模型的历史轮次）
 import { trimHistoryByRounds } from './headlessHistoryWindow';
 // info 首条消息落库即播种会话标题（纯判定逻辑，便于单测）
@@ -190,6 +213,7 @@ import {
   type PreparedReviewCheckout,
 } from '../../../aiRuntime/ide/review/reviewCheckoutService';
 import { parseReviewTargetArgs } from '../../../aiRuntime/ide/review/reviewTargetCore';
+import { handleAsyncJobRpc } from './asyncJobRpc';
 // info /guided-goal 访谈 SOP 提示词（命令展开为模型专用文本）
 import { GUIDED_GOAL_INTERVIEW_PROMPT } from '../../../aiRuntime/ide/goals/guidedGoalInterviewCore';
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
@@ -351,6 +375,12 @@ import {
   getYunaAttachmentDir,
   writeYunaAttachmentBuffer,
 } from './yunaImageAttachmentCore';
+import { issueYunaAttachmentIdentity, readYunaAttachmentByIdentity } from './yunaComposerAttachmentRegistry';
+import {
+  cancelYunaDshFileUploadRequest,
+  DshFileUploadError,
+  uploadYunaDshFileRequest,
+} from '../../../aiRuntime/ide/plugins/cordis/services/dshFileUploadBridge';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
 // info history:// 数据源接线（会话快照 → internal-URL 历史提供方）
 import { createHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideXdevProvidersCore';
@@ -753,6 +783,27 @@ function resolveThreadWorkspaceIdentity(
   });
 }
 
+// IDE 会话持久快照是 DSH 工作区成员与运行态的主进程权威来源。
+registerDshWorkspaceSessionProvider({
+  list() {
+    const running = new Set(getIdeRunningTurnSummaries().map((item) => item.threadId));
+    return readSnapshot()
+      .threads.filter((thread) => !thread.parentThreadId)
+      .map((thread) => ({
+        sessionId: thread.id,
+        identity: thread.workspaceRoot ?? null,
+        running: running.has(thread.id),
+        updatedAt: thread.updatedAt,
+      }));
+  },
+  async stopActivity(sessionId) {
+    const result = await runChatRpcAction('chat:abort', [{ threadId: sessionId }], '');
+    if (!result.ok) {
+      throw new Error(result.error || 'chat aborted failed');
+    }
+  },
+});
+
 /**
  * 参考项目根清单（多根工作区）：agent 读白名单/glob-grep 候选/工具提示数据源。
  * info 按线程归属身份键取 refs（与 workspaceRoot 同口径）：editor 独立窗口下窗口身份不同于全局身份，
@@ -925,6 +976,10 @@ import {
   takeQueued,
   type IdeChatQueueItem,
 } from '../../../aiRuntime/ide/chat/ideChatQueue';
+import {
+  applyIdeChatQueueAction,
+  type IdeChatQueueAction,
+} from '../../../aiRuntime/ide/chat/ideChatQueueActions';
 
 // info 队列排空看门狗与在飞重试状态：提前声明，避免启动调度在声明前触发导致 TDZ
 const QUEUE_DRAIN_WATCHDOG_MS = 2000;
@@ -1028,6 +1083,8 @@ interface IdeChatThread {
   fileStates?: Record<string, number>;
   /** 线程级模型覆盖（线程记忆的模型条目 id；缺省回落全局默认模型） */
   modelId?: string;
+  /** DSH sessions 的 agentPreset 摘要投影（只记录宿主接受的预设 id）。 */
+  dshAgentPreset?: string;
   /** 进入计划模式前的会话模型（退出时恢复；非计划态缺省） */
   planPreviousModelId?: string;
   /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
@@ -1047,6 +1104,8 @@ interface IdeChatThread {
 /** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据，blocks 承载落库引用块） */
 interface IdeChatMessage {
   id: string;
+  /** DSH 提交关联标识，供客户端把持久用户消息关联回本地提交回显。 */
+  dshRequestId?: string;
   role: 'user' | 'assistant';
   content: string;
   /** 部分落盘轮的终态标记（failed/aborted）；正常完成轮无此字段（渲染层据其渲染失败态与重试） */
@@ -1159,6 +1218,10 @@ interface IdeChatSnapshot {
   codeCliAcpUsage: Record<string, AcpUsageSnapshot>;
   /** 待补偿丢弃轮标记（threadId → 已从快照移除但 JSONL 折叠未完成的 entry id，重载时过滤防复活） */
   pendingTurnDiscards?: Record<string, string[]>;
+  /** IDE 线程作为 DSH 会话时消费的连续官方事件日志。 */
+  dshSessionEvents?: Record<string, DshSessionEvent[]>;
+  /** 无法通过持久边界校验的日志隔离区，阻止覆盖并保留诊断载荷。 */
+  dshSessionEventIssues?: Record<string, DshSessionEventIssue>;
 }
 
 /** 工具调用计数（记忆抽取节奏数据源）：结构化消息按 tool parts 统计，旧文本消息回退 XML 标记正则 */
@@ -1195,6 +1258,8 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   pausedQueueThreads: {},
   codeCliAcpBindings: {},
   codeCliAcpUsage: {},
+  dshSessionEvents: {},
+  dshSessionEventIssues: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -1457,6 +1522,13 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     (chatStore.get(StoreStorageKey.IdeYunaChatStore) as
       | Partial<IdeChatSnapshot>
       | undefined);
+  const dshSessionFields = normalizeDshSessionSnapshotFields(
+    raw?.dshSessionEvents,
+    raw?.dshSessionEventIssues,
+  );
+  for (const [threadId, issue] of Object.entries(dshSessionFields.issues)) {
+    aiLogger.warn(`[dsh-session] 线程 ${threadId} 的事件日志损坏并已隔离: ${issue.error}`);
+  }
   const snapshot: IdeChatSnapshot = {
     threads: Array.isArray(raw?.threads) ? raw.threads : EMPTY_SNAPSHOT().threads,
     messages: normalizeMessageMap(raw?.messages),
@@ -1500,6 +1572,8 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
       raw?.xdevMountNotices && typeof raw.xdevMountNotices === 'object'
         ? (raw.xdevMountNotices as Record<string, string[]>)
         : {},
+    dshSessionEvents: dshSessionFields.events,
+    dshSessionEventIssues: dshSessionFields.issues,
   };
   // info 启动对账：孤儿线程键删除 + 无活 waiter 的门标记恢复态（SP-1 重启恢复）
   reconcilePendingInteractions(
@@ -2260,6 +2334,9 @@ function normalizeQueueItem(raw: unknown): FeatureEnvelopeQueueItem | null {
     ...(knowledgeBaseIds ? { knowledgeBaseIds } : {}),
     ...(knowledgeItemIds ? { knowledgeItemIds } : {}),
     ...(webSearch !== undefined ? { webSearch } : {}),
+    ...(typeof rec.dshRequestId === 'string' && rec.dshRequestId.trim()
+      ? { dshRequestId: rec.dshRequestId.trim() }
+      : {}),
     // info 信封字段持久化读回（重启后出队仍可派发到原特性域）
     ...readFeatureEnvelopeFields(rec),
   };
@@ -2384,6 +2461,64 @@ export function writeSnapshot(snapshot: IdeChatSnapshot): void {
   // info 整份快照交由防抖原子落盘，避免每次追加触发全量序列化写盘。
   mirrorChangedThreadsToJsonl(snapshot);
 }
+
+// DSH 会话事件与 IDE 线程快照共用同一份同步权威，插件门面和真实模型结算均在此提交。
+configureDshSessionEventHost({
+  read: (threadId) => {
+    const snapshot = readSnapshot();
+    return readDshSessionLog({
+      events: snapshot.dshSessionEvents ?? {},
+      issues: snapshot.dshSessionEventIssues ?? {},
+    }, threadId);
+  },
+  append: (threadId, draft) => {
+    const snapshot = readSnapshot();
+    const fields = {
+      events: snapshot.dshSessionEvents ?? {},
+      issues: snapshot.dshSessionEventIssues ?? {},
+    };
+    const appended = appendDshSessionSnapshotEvent(fields, threadId, draft);
+    snapshot.dshSessionEvents = appended.fields.events;
+    snapshot.dshSessionEventIssues = appended.fields.issues;
+    writeSnapshot(snapshot);
+    broadcastToYunaWindows('ide-chat:event', {
+      type: 'dsh_session_event',
+      threadId,
+      event: appended.event,
+    });
+    return appended.event;
+  },
+  appendAssistantSettlement: (threadId, attemptId, draft) => {
+    if (attemptId.length === 0 || attemptId.trim() !== attemptId
+      || (draft.type !== 'assistant/attempt' && draft.type !== 'assistant/message')) {
+      throw new Error('dsh-session-assistant-settlement-invalid');
+    }
+    const snapshot = readSnapshot();
+    const fields = {
+      events: snapshot.dshSessionEvents ?? {},
+      issues: snapshot.dshSessionEventIssues ?? {},
+    };
+    const appended = appendDshSessionSnapshotEvent(fields, threadId, draft);
+    snapshot.dshSessionEvents = appended.fields.events;
+    snapshot.dshSessionEventIssues = appended.fields.issues;
+    writeSnapshot(snapshot);
+    broadcastToYunaWindows('ide-chat:event', {
+      type: 'dsh_session_assistant_settlement',
+      threadId,
+      attemptId,
+      entry: { type: 'event', event: appended.event },
+    });
+    return appended.event;
+  },
+  publishLiveChunk: (threadId, event) => {
+    const validated = parseDshAssistantLiveChunkEvent(event);
+    broadcastToYunaWindows('ide-chat:event', {
+      type: 'dsh_session_assistant_live_chunk',
+      threadId,
+      event: validated,
+    });
+  },
+});
 
 /** 保留治理执行间隔（毫秒）：限流降级判定开销 */
 const RETENTION_CHECK_INTERVAL_MS = 60_000;
@@ -2938,6 +3073,7 @@ async function forkThreadFromMessage(
     previewCount: copied.length,
     hasUserMessages: copied.some((message) => message.role === 'user'),
     workspaceRoot: source.workspaceRoot,
+    ...(source.dshAgentPreset ? { dshAgentPreset: source.dshAgentPreset } : {}),
     ...(source.originKind ? { originKind: source.originKind } : {}),
     parentSessionId: threadId,
     forkedFromEntryId: plan.anchorEntryId,
@@ -5686,6 +5822,8 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
     id: createIdeChatMessageId('user'),
     role: 'user',
     content: entry.text,
+    ...(entry.parts ? { parts: entry.parts } : {}),
+    ...(entry.dshRequestId ? { dshRequestId: entry.dshRequestId } : {}),
     ...(entry.kind === 'async_result' && entry.job
       ? {
           meta: {
@@ -5739,7 +5877,12 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
  * 运行中轮经 prepareStep 提前消费的 steer 消息必须进入会话历史，
  * 否则工具结果标记引用的「随后的 steering 消息」在历史/重载中缺条不自洽。
  */
-function persistSteerConsumedMessage(threadId: string, text: string): void {
+function persistSteerConsumedMessage(
+  threadId: string,
+  text: string,
+  dshRequestId?: string,
+  parts?: unknown[],
+): void {
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === threadId);
   if (!thread) {
@@ -5750,6 +5893,8 @@ function persistSteerConsumedMessage(threadId: string, text: string): void {
     id: createIdeChatMessageId('user'),
     role: 'user',
     content: text,
+    ...(parts ? { parts } : {}),
+    ...(dshRequestId ? { dshRequestId } : {}),
   });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
@@ -6077,7 +6222,8 @@ initIdeAsyncJobs({
   // info 线程存在性判据（常驻服务完成通知的投递前提：来源线程已删除则丢弃）
   isThreadKnown: (threadId) => readSnapshot().threads.some((t) => t.id === threadId),
   dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
-  persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
+  persistSteerConsumed: (threadId, text, dshRequestId, parts) =>
+    persistSteerConsumedMessage(threadId, text, dshRequestId, parts),
   persistAsyncResultConsumed: (threadId, message) =>
     persistAsyncResultConsumedMessage(threadId, message),
   persistAsyncNotifyConsumed: (threadId, message) =>
@@ -6481,6 +6627,7 @@ function attemptDrain(threadId: string): void {
     ...(head.knowledgeItemIds ? { knowledgeItemIds: head.knowledgeItemIds } : {}),
     // info 出队保留按轮联网开关（缺失时不附加，维持既有工具面）
     ...(head.webSearch !== undefined ? { webSearch: head.webSearch } : {}),
+    ...(head.dshRequestId ? { dshRequestId: head.dshRequestId } : {}),
     // info 队列项信封字段随出队重建透传（startChatSend 统一复核，非法即派发失败回填）
     ...readFeatureEnvelopeFields(head),
   };
@@ -10674,8 +10821,10 @@ function startChatSendCore(
       ? asString(payload.bubbleText).trim() || creatorUserNote
       : text;
   const userId = createIdeChatMessageId('user');
+  const dshRequestId = asString(payload.dshRequestId).trim();
   history.push({
     id: userId,
+    ...(dshRequestId ? { dshRequestId } : {}),
     role: 'user',
     content: userVisible,
     ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
@@ -11060,6 +11209,8 @@ type ThreadSidebarLightRow = {
   pinned: boolean;
   /** 线程级模型覆盖（缺省表示全局默认模型） */
   modelId?: string;
+  /** DSH agentPreset 摘要投影。 */
+  dshAgentPreset?: string;
   /** fork 来源父会话 id（普通会话缺省；列表 Fork 徽标数据源） */
   forkedFromThreadId?: string;
   /** 末轮状态（中断/错误/中止；列表状态徽标数据源，无状态缺省） */
@@ -11193,6 +11344,7 @@ function buildThreadSidebarLightRow(
     pinned: false,
     // info 线程级模型覆盖透传，供模型选择器随线程显示
     ...(t.modelId ? { modelId: t.modelId } : {}),
+    ...(t.dshAgentPreset ? { dshAgentPreset: t.dshAgentPreset } : {}),
     // info fork 来源父会话透传，供列表 Fork 徽标与父标题提示
     ...(t.parentSessionId ? { forkedFromThreadId: t.parentSessionId } : {}),
     // info 末轮状态透传，供列表状态徽标；无状态不写字段
@@ -11585,7 +11737,12 @@ async function executeChatRpcAction(
       const now = Date.now();
       // info 可选建会根：终端入口传当前 cwd，不改全局工作区；
       // info 护栏：仅空根窗口登记（同根幂等/异根拒绝），防目录 cwd 覆盖窗口载体身份导致会话绑错身份键
-      const requestedRoot = asString(argAt(args, 0)).trim();
+      const createInput = argAt(args, 0);
+      const createOptions = createInput && typeof createInput === 'object' && !Array.isArray(createInput)
+        ? createInput as Record<string, unknown>
+        : undefined;
+      const requestedRoot = (typeof createInput === 'string' ? createInput : asString(createOptions?.root)).trim();
+      const dshAgentPreset = asString(createOptions?.agentPreset).trim();
       if (requestedRoot) {
         registerWindowRootIfVacant(yunaWinId, requestedRoot);
       }
@@ -11600,6 +11757,7 @@ async function executeChatRpcAction(
         // info 建会时按调用窗口工作区派生身份（folder:/untitled:/file: 前缀，隔离数据边界）；
         // info 工作区调用窗口进行区分，editor 窗口建线程归属其项目，agent 窗口以窗口作用域为准
         workspaceRoot: readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId),
+        ...(dshAgentPreset ? { dshAgentPreset } : {}),
       };
       // info 新建前记录原焦点线程：新建即切换，切换前的旧会话维护须立即作废
       const previousThreadId = readCurrentId(snapshot, yunaWinId);
@@ -11802,7 +11960,7 @@ async function executeChatRpcAction(
     // info 重命名线程（手动命名锁定自动命名）
     case 'threads:rename': {
       const threadId = asString(argAt(args, 0));
-      const title = asString(argAt(args, 1)).trim();
+      const title = normalizeDshSessionTitle(asString(argAt(args, 1)));
       if (!threadId || !title) {
         return { ok: false, error: 'invalid-rename-payload' };
       }
@@ -11811,11 +11969,25 @@ async function executeChatRpcAction(
       if (!thread) {
         return { ok: false, error: 'thread-not-found' };
       }
-      // info 标题长度上限（200 字符）
-      thread.title = title.slice(0, 200);
+      let appended: ReturnType<typeof appendDshHostSessionEvent>;
+      try {
+        appended = appendDshHostSessionEvent(threadId, {
+          type: 'session/title',
+          time: Date.now(),
+          data: { title, messageSeqs: [], source: { kind: 'user' } },
+        });
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error && error.message === 'dsh-session-log-invalid'
+            ? error.message
+            : 'invalid-dsh-session-event',
+        };
+      }
+      thread.title = title;
       // info 手动重命名锁定自动命名（titleSource 状态机）
       thread.titleSource = 'manual';
-      thread.updatedAt = Date.now();
+      thread.updatedAt = appended.time;
       writeSnapshot(snapshot);
       // info 重命名后广播：其它窗口与侧栏分组中的标题同步刷新
       broadcastThreadsChanged({
@@ -11824,7 +11996,7 @@ async function executeChatRpcAction(
         workspaceRoot: thread.workspaceRoot ?? null,
         sourceWinId: yunaWinId,
       });
-      return { ok: true };
+      return { ok: true, title, seq: appended.seq };
     }
     // info 设置/取消会话置顶：置顶记录独立持久化，不改线程更新时间与列表排序依据
     case 'threads:setPinned': {
@@ -11941,6 +12113,15 @@ async function executeChatRpcAction(
       // info 删除成功后才清统计：失败保留事件，避免会话文件仍在但统计被提前抹掉
       const sessionRemoval = removeThreadSessionFiles(threadId);
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
+      const dshFields = deleteDshSessionSnapshotThread(
+        {
+          events: snapshot.dshSessionEvents ?? {},
+          issues: snapshot.dshSessionEventIssues ?? {},
+        },
+        threadId,
+      );
+      snapshot.dshSessionEvents = dshFields.events;
+      snapshot.dshSessionEventIssues = dshFields.issues;
       delete snapshot.messages[threadId];
       delete snapshot.plans[threadId];
       delete snapshot.executedPlanKeys[threadId];
@@ -12123,10 +12304,13 @@ async function executeChatRpcAction(
     case 'threads:searchHistory': {
       const query = asString(argAt(args, 0));
       const limit = typeof argAt(args, 1) === 'number' ? (argAt(args, 1) as number) : 20;
+      const allWorkspaces = argAt(args, 2) === true;
       const snapshot = readSnapshot();
       // info 按当前工作区身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
       // info 身份按调用窗口解析（窗口级工作区隔离）
-      const scoped = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
+      const scoped = allWorkspaces
+        ? snapshot.threads.filter((thread) => !thread.parentThreadId)
+        : threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       const transcriptByThread: Record<string, SessionSearchMessage[]> = {};
       for (const thread of scoped) {
         const cached = getCachedSessionEntries(thread.id);
@@ -12145,6 +12329,96 @@ async function executeChatRpcAction(
         limit,
       );
       return { ok: true, hits };
+    }
+    // DSH sessions.fork：atSeq 取包含该持久事件前缀的最近可映射消息；省略时取最后一个已完成助手轮。
+    case 'chat:dshForkSession': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.sessionId);
+      if (!threadId) return { ok: false, error: 'invalid-dsh-fork-payload' };
+      await ensureSessionHydrated();
+      const snapshot = readSnapshot();
+      const targetSeq = typeof payload.atSeq === 'number' && Number.isSafeInteger(payload.atSeq)
+        ? payload.atSeq
+        : undefined;
+      let targetMessageId: string | undefined;
+      if (targetSeq !== undefined) {
+        const events = snapshot.dshSessionEvents?.[threadId] ?? [];
+        for (let index = events.length - 1; index >= 0; index -= 1) {
+          const event = events[index];
+          if (event.seq > targetSeq) continue;
+          const data = event.data && typeof event.data === 'object' && !Array.isArray(event.data)
+            ? event.data as Record<string, unknown>
+            : undefined;
+          const nested = data?.message && typeof data.message === 'object' && !Array.isArray(data.message)
+            ? data.message as Record<string, unknown>
+            : undefined;
+          const candidate = typeof nested?.id === 'string'
+            ? nested.id
+            : typeof data?.messageId === 'string'
+              ? data.messageId
+              : undefined;
+          if (candidate) {
+            targetMessageId = candidate;
+            break;
+          }
+        }
+      } else {
+        const messages = snapshot.messages[threadId] ?? [];
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index];
+          if (message.role === 'assistant') {
+            targetMessageId = message.id;
+            break;
+          }
+        }
+      }
+      if (!targetMessageId) {
+        return { ok: false, error: 'dsh-fork-point-not-found' };
+      }
+      return forkThreadFromMessage(threadId, targetMessageId);
+    }
+    // DSH actionCards.act：把用户操作写入会话事件日志，供 action-card 投影恢复。
+    case 'chat:dshActionCardAct': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.sessionId);
+      const cardId = asString(payload.cardId);
+      const action = asString(payload.action);
+      const verb = asString(payload.verb);
+      const cardData = payload.data;
+      if (!threadId || !cardId || !action || !verb) {
+        return { ok: false, error: 'invalid-action-card-request' };
+      }
+      try {
+        const official = await actDshActionCardThroughOfficialService({
+          threadId,
+          cardId,
+          verb,
+          ...(cardData && typeof cardData === 'object' && !Array.isArray(cardData)
+            ? { payload: cardData as Record<string, unknown> }
+            : {}),
+        });
+        if (official !== undefined) return { ok: true, value: official };
+        const decision = {
+          cardId,
+          action,
+          phase: verb === 'dismiss' ? 'dismissed' : verb,
+          ...(cardData && typeof cardData === 'object' && !Array.isArray(cardData)
+            ? { data: cardData }
+            : {}),
+        };
+        const event = appendDshHostSessionEvent(threadId, {
+          type: 'action-cards/decision',
+          time: Date.now(),
+          data: decision as unknown as Record<string, unknown>,
+        });
+        broadcastToYunaWindows('ide-chat:event', { type: 'dsh_session_event', threadId, event });
+        return { ok: true, value: { status: 'settled', decision } };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'action-card-event-write-failed',
+        };
+      }
     }
     // info 子 agent 会话快照查询（运行态优先，持久化兜底）
     case 'agent:getSession': {
@@ -12477,6 +12751,9 @@ async function executeChatRpcAction(
         ...(parseWebSearch(payload.webSearch) !== undefined
           ? { webSearch: parseWebSearch(payload.webSearch) }
           : {}),
+        ...(asString(payload.dshRequestId).trim()
+          ? { dshRequestId: asString(payload.dshRequestId).trim() }
+          : {}),
         // info 信封字段入队即持久化（出队重建 / 重启恢复均保真）
         ...toFeatureEnvelopeFields(featureEnvelope.value),
       };
@@ -12490,7 +12767,7 @@ async function executeChatRpcAction(
       ensureQueueDrainWatchdog();
       // info 空闲即直发（出队入口内部按齐活判定兜底）
       attemptDrain(threadId);
-      return { ok: true, queue: readSnapshot().pendingQueues[threadId] ?? [] };
+      return { ok: true, queue: readSnapshot().pendingQueues[threadId] ?? [], itemId: item.id };
     }
     // info 查询线程消息等待队列（暂停标记随行）
     case 'queue:list': {
@@ -12505,6 +12782,55 @@ async function executeChatRpcAction(
         queue,
         paused: snapshot.pausedQueueThreads?.[threadId] === true,
         liveSteered: countLiveSteered(queue),
+      };
+    }
+    // DSH 队列动作：编辑原位替换、移除待发项、将运行中待发项升级为轮内 steer。
+    case 'queue:update': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const itemId = asString(payload.itemId);
+      const action = payload.action;
+      if (!threadId || !itemId || !action || typeof action !== 'object') {
+        return { ok: false, error: 'gateway/bad-request' };
+      }
+      const snapshot = readSnapshot();
+      const queue = snapshot.pendingQueues[threadId] ?? [];
+      const running = isIdeChatRunning(threadId) || isTeamSessionRunning(threadId);
+      const result = applyIdeChatQueueAction(
+        queue,
+        itemId,
+        action as IdeChatQueueAction,
+        running,
+      );
+      if (!result.ok) {
+        return { ok: false, error: result.code };
+      }
+      if (result.list.length > 0) snapshot.pendingQueues[threadId] = result.list;
+      else delete snapshot.pendingQueues[threadId];
+      writeSnapshot(snapshot);
+      pushQueueUpdate(yunaWinId, threadId);
+      if (result.kind === 'steer') {
+        rememberThreadWin(threadId, yunaWinId);
+        clearAutoResumeFence(threadId);
+        resetGenericContinuation(threadId);
+        fireSteer(threadId);
+        markThreadContextSteerPending(
+          threadId,
+          estimateHistoryTokens([{ role: 'system', content: result.item.text }], resolveThreadTokenContext(threadId)),
+        );
+        void enqueueFollowUpAndWaitIdle({
+          kind: 'steer',
+          threadId,
+          text: result.item.text,
+          ...(result.item.parts ? { parts: result.item.parts } : {}),
+          ...(result.item.dshRequestId ? { dshRequestId: result.item.dshRequestId } : {}),
+        });
+      }
+      return {
+        ok: true,
+        accepted: true,
+        queue: result.list,
+        paused: snapshot.pausedQueueThreads?.[threadId] === true,
       };
     }
     // info 队列拖拽重排：同集合校验 + dispatching 在场整体拒绝（防移动在飞队首）
@@ -12910,8 +13236,14 @@ async function executeChatRpcAction(
     }
     // info steer：运行中用户追加消息 → 唤醒转后台等待 + 空闲后续跑轮
     case 'chat:steer': {
-      const threadId = asString(argAt(args, 0));
-      const text = asString(argAt(args, 1));
+      const positional = argAt(args, 0);
+      const payload = positional && typeof positional === 'object'
+        ? positional as Record<string, unknown>
+        : undefined;
+      const threadId = payload ? asString(payload.threadId) : asString(positional);
+      const text = payload ? asString(payload.text) : asString(argAt(args, 1));
+      const dshRequestId = (payload ? asString(payload.dshRequestId) : asString(argAt(args, 2))).trim();
+      const parts = asParts(payload ? payload.parts : argAt(args, 3));
       if (!threadId || !text) {
         return { ok: false, error: 'invalid-steer-payload' };
       }
@@ -12933,7 +13265,13 @@ async function executeChatRpcAction(
         estimateHistoryTokens([{ role: 'system', content: text }], resolveThreadTokenContext(threadId)),
       );
       // info steer 消息以普通 user 消息入队，当前轮结束后经空闲泵派发续跑轮
-      void enqueueFollowUpAndWaitIdle({ kind: 'steer', threadId, text });
+      void enqueueFollowUpAndWaitIdle({
+        kind: 'steer',
+        threadId,
+        text,
+        ...(parts ? { parts } : {}),
+        ...(dshRequestId ? { dshRequestId } : {}),
+      });
       return { ok: true, queued: true };
     }
     // info 团队计划审批响应（resolve 编排器挂起）
@@ -13315,10 +13653,12 @@ async function executeChatRpcAction(
       }
       // info 截断到重发用户消息之前，再写入新的用户消息（dispatchTurn 不重复追加）
       const nextHistory = history.slice(0, resolvedIndex);
+      const dshRequestId = asString(payload.dshRequestId).trim();
       const resentMessage: IdeChatMessage = {
         id: createIdeChatMessageId('user'),
         role: 'user',
         content: text,
+        ...(dshRequestId ? { dshRequestId } : {}),
         ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
       };
       nextHistory.push(resentMessage);
@@ -13433,6 +13773,179 @@ async function executeChatRpcAction(
         };
       }
     }
+    // info DSH 官方文件上传桥：由主进程按签发身份读取字节，并绑定到精确 IDE Agent。
+    // info 读取指定线程的连续持久事件窗口；日志是唯一权威，损坏时拒绝返回空页。
+    case 'dsh:readSessionEvents': {
+      let request: ReturnType<typeof parseDshSessionEventPageRequest>;
+      try {
+        request = parseDshSessionEventPageRequest(argAt(args, 0));
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'invalid-session-event-page-query',
+        };
+      }
+      const snapshot = readSnapshot();
+      if (!snapshot.threads.some(thread => thread.id === request.threadId)) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      try {
+        const log = readDshSessionLog({
+          events: snapshot.dshSessionEvents ?? {},
+          issues: snapshot.dshSessionEventIssues ?? {},
+        }, request.threadId);
+        return { ok: true, window: createDshSessionEventPage(log, request) };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'dsh-session-event-log-invalid',
+        };
+      }
+    }
+    // info DSH 官方 sessionProjections：读取 root 已注册 projection 的客户端 wire 值。
+    case 'dsh:readSessionProjections': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const keys = Array.isArray(payload.keys)
+        ? payload.keys.filter((key): key is string => typeof key === 'string' && key.length > 0)
+        : undefined;
+      if (!threadId || (keys !== undefined && keys.length > 200)) {
+        return { ok: false, error: 'invalid-session-projection-request' };
+      }
+      if (!readSnapshot().threads.some(thread => thread.id === threadId)) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      const service = getRootCtx()?.get('sessionProjections') as {
+        getProjections?: (session: unknown, keys?: readonly string[]) => { values?: Record<string, unknown> };
+      } | undefined;
+      if (typeof service?.getProjections !== 'function') {
+        return { ok: false, error: 'session-projections-unavailable' };
+      }
+      try {
+        const snapshot = service.getProjections(getDshAgentFacade(threadId).session, keys);
+        return { ok: true, values: snapshot.values ?? {} };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : 'session-projections-failed' };
+      }
+    }
+    // info DSH 公开 Session.command：执行完整命令行并返回是否匹配真实命令定义。
+    case 'dsh:executeSessionCommand': {
+      const payload = argAt(args, 0);
+      if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+        return {
+          ok: false,
+          error: 'invalid-session-command-request',
+          message: 'session command request must be an object',
+        };
+      }
+      const request = payload as Record<string, unknown>;
+      if (Object.keys(request).length !== 2 || typeof request.threadId !== 'string'
+        || request.threadId.length === 0 || typeof request.line !== 'string') {
+        return {
+          ok: false,
+          error: 'invalid-session-command-request',
+          message: 'session command request requires only threadId and line strings',
+        };
+      }
+      const snapshot = readSnapshot();
+      if (!snapshot.threads.some(thread => thread.id === request.threadId)) {
+        return { ok: false, error: 'session-not-found', message: 'session does not exist' };
+      }
+      try {
+        const result = await executeCordisCommandLineBridge(request.threadId, request.line);
+        return { ok: true, matched: result.matched };
+      } catch (error) {
+        return {
+          ok: false,
+          error: 'session-command-failed',
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+    case 'dsh:uploadFile': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const requestId = asString(payload.requestId).trim();
+      const threadId = asString(payload.threadId).trim();
+      const attachmentId = asString(payload.attachmentId).trim();
+      const cwd = asString(payload.cwd).trim();
+      if (!requestId || !threadId || !attachmentId) {
+        return { ok: false, error: 'invalid-file-upload-request' };
+      }
+      try {
+        const result = await uploadYunaDshFileRequest({
+          requestId,
+          threadId,
+          attachmentId,
+          ...(cwd ? { cwd } : {}),
+        });
+        return { ok: true, receiptId: result.receiptId, file: result.file };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof DshFileUploadError ? error.code : 'dsh-file-upload-failed',
+          ...(error instanceof Error ? { message: error.message } : {}),
+        };
+      }
+    }
+    case 'dsh:asyncJobs': {
+      const payload = argAt(args, 0);
+      const result = await handleAsyncJobRpc(
+        payload && typeof payload === 'object' && !Array.isArray(payload)
+          ? payload as import('./asyncJobRpc').IdeAsyncJobRpcReq
+          : {},
+      );
+      return { ...result };
+    }
+    // info 取消正在进行的 DSH 文件上传；取消与组件卸载重复调用均保持幂等。
+    case 'dsh:cancelUpload': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const requestId = asString(payload.requestId).trim();
+      if (!requestId) {
+        return { ok: false, error: 'invalid-file-upload-request' };
+      }
+      return { ok: true, cancelled: cancelYunaDshFileUploadRequest(requestId) };
+    }
+    // info DSH 官方附件读取：只按主进程签发的附件身份读取，绝不接受任意路径。
+    case 'dsh:readAttachment': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const attachment = payload.attachment && typeof payload.attachment === 'object'
+        ? payload.attachment as Record<string, unknown>
+        : null;
+      const attachmentId = attachment && typeof attachment.attachmentId === 'string'
+        ? attachment.attachmentId.trim()
+        : '';
+      if (!attachmentId || !attachment) {
+        return { ok: false, error: 'invalid-attachment-request' };
+      }
+      const stored = await readYunaAttachmentByIdentity(getYunaAttachmentDir(), attachmentId);
+      if (!stored) return { ok: false, error: 'attachment-not-found' };
+      if (stored.bytes.length > COMPOSER_ATTACH_MAX_BYTES) {
+        return { ok: false, error: 'attachment-too-large' };
+      }
+      const declaredMediaType = typeof attachment.mediaType === 'string' ? attachment.mediaType : '';
+      let actualMediaType = '';
+      if (stored.bytes.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))) actualMediaType = 'image/png';
+      else if (stored.bytes.length >= 3 && stored.bytes[0] === 0xff && stored.bytes[1] === 0xd8 && stored.bytes[2] === 0xff) actualMediaType = 'image/jpeg';
+      else if (stored.bytes.subarray(0, 6).toString('ascii') === 'GIF87a' || stored.bytes.subarray(0, 6).toString('ascii') === 'GIF89a') actualMediaType = 'image/gif';
+      else if (stored.bytes.subarray(0, 4).toString('ascii') === 'RIFF' && stored.bytes.subarray(8, 12).toString('ascii') === 'WEBP') actualMediaType = 'image/webp';
+      if (!actualMediaType || (declaredMediaType && declaredMediaType !== actualMediaType)) {
+        return { ok: false, error: 'attachment-media-type-mismatch' };
+      }
+      const bytes = attachment.bytes;
+      if (typeof bytes !== 'number' || bytes !== stored.bytes.length) {
+        return { ok: false, error: 'attachment-size-mismatch' };
+      }
+      const verified = {
+        ...attachment,
+        attachmentId,
+        mediaType: actualMediaType,
+        bytes: stored.bytes.length,
+        ...(typeof attachment.name === 'string' && attachment.name.trim()
+          ? { name: stored.name }
+          : {}),
+      };
+      return { ok: true, attachment: verified, data: stored.bytes.toString('base64') };
+    }
     // info 保存 composer 附件（粘贴/选择上传；写附件目录返回虚拟 relPath）
     case 'workspace:saveAttachment': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
@@ -13451,10 +13964,17 @@ async function executeChatRpcAction(
       }
       try {
         // info 粘贴/上传附件落 yuna 独立附件目录（文件名消毒/防碰撞/越界守卫由原语承担）
-        const relPath = await writeYunaAttachmentBuffer(getYunaAttachmentDir(), buf, fileName);
+        const attachmentDir = getYunaAttachmentDir();
+        const relPath = await writeYunaAttachmentBuffer(attachmentDir, buf, fileName);
+        const identity = await issueYunaAttachmentIdentity(attachmentDir, relPath, fileName);
         // info 图片附件探测元数据附在响应（非图片/解析失败不带该字段）
         const imageMeta = await probeImageMeta(buf, relPath);
-        return imageMeta ? { ok: true, relPath, imageMeta } : { ok: true, relPath };
+        return {
+          ok: true,
+          relPath,
+          ...identity,
+          ...(imageMeta ? { imageMeta } : {}),
+        };
       } catch (err) {
         return {
           ok: false,
@@ -13480,11 +14000,22 @@ async function executeChatRpcAction(
       }
       try {
         // info 拖拽文件拷贝进 yuna 独立附件目录（拖拽图片文件探测元数据附在响应）
-        const relPath = await copyYunaDroppedFile(getYunaAttachmentDir(), fullPath);
+        const attachmentDir = getYunaAttachmentDir();
+        const relPath = await copyYunaDroppedFile(attachmentDir, fullPath);
+        const identity = await issueYunaAttachmentIdentity(
+          attachmentDir,
+          relPath,
+          path.basename(fullPath),
+        );
         const imageMeta = isImagePath(fullPath)
           ? await probeImageMetaFromPath(fullPath, relPath)
           : null;
-        return imageMeta ? { ok: true, relPath, imageMeta } : { ok: true, relPath };
+        return {
+          ok: true,
+          relPath,
+          ...identity,
+          ...(imageMeta ? { imageMeta } : {}),
+        };
       } catch (err) {
         return {
           ok: false,

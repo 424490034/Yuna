@@ -28,6 +28,7 @@ import { useWallpaperMediaConfigContext } from '../../../providers/useWallpaperM
 type Props = CommonProps & {
   coverSrc?: string;
   themeColor?: string;
+  themeGradientColor?: string;
 };
 
 // info 声音活跃保持时长
@@ -41,6 +42,7 @@ export const AudioVisualization2d16 = ({
   style,
   coverSrc: propCoverSrc,
   themeColor,
+  themeGradientColor,
 }: Props) => {
   const { wallpaperId, control, refreshControl, wallpaperDataRef } =
     useWallpaperMediaConfigContext();
@@ -168,7 +170,18 @@ export const AudioVisualization2d16 = ({
           discAreaRef.current.style.transform = `translate3d(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px, 0)`;
         }
 
-        const theme = resolveThemeColor(themeColor, s.time, 0);
+        const theme = resolveThemeColor(
+          themeColor,
+          s.time,
+          0,
+          themeGradientColor,
+        );
+        const themeAlt = resolveThemeColor(
+          themeColor,
+          s.time,
+          180,
+          themeGradientColor,
+        );
         applyThemeColorVars(wrapperRef.current, theme);
 
         const cx = centerXCss * s.dpr;
@@ -196,9 +209,10 @@ export const AudioVisualization2d16 = ({
           dots: s.dots,
           voiceHigh,
           theme,
+          themeAlt,
         });
       },
-      [setPlaying, themeColor],
+      [setPlaying, themeColor, themeGradientColor],
     ),
   );
 

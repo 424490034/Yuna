@@ -16,7 +16,10 @@ import http from 'node:http';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
 import { getCordisWebServerOrigin } from './cordisWebServerOrigin';
-import { listCordisWebServerRoutePrefixes } from './services/cordisWebServerRoutes';
+import {
+  hasCordisWebServerScopedRoute,
+  listCordisWebServerRoutePrefixes,
+} from './services/cordisWebServerRoutes';
 
 /** 标准反代前缀（dsh 生态插件客户端的固定请求段） */
 const STANDARD_PROXIED_PREFIX = '/plugins';
@@ -105,8 +108,9 @@ function isKnownPluginSegment(segment: string, knownPrefixes: readonly string[])
  * @returns 命中结果；未命中返回 null
  */
 function matchProxiedRoute(reqPath: string): ProxiedRouteMatch | null {
-  // info 宿主 API 优先：即使插件注册了同名首段（如 /mcp、/yuna），也不得截胡宿主接口
-  if (isHostReservedPath(reqPath)) {
+  // info 宿主 API 优先；例外是插件 webServer 明确登记了该 /api 子路由（官方客户端把
+  //      /api/<plugin>/* 写死，精确路由或至少两段前缀才可越过保留区）。
+  if (isHostReservedPath(reqPath) && !hasCordisWebServerScopedRoute(reqPath)) {
     return null;
   }
   const knownPrefixes = listCordisWebServerRoutePrefixes();

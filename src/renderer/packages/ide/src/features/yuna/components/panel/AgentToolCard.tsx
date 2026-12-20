@@ -326,6 +326,7 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 
 	return (
 		<>
+		<PluginSlotOutlet slotId="tool.view.cordis" context={toolSlotContext} />
 		<div className={`ref-tool-card ${hasResult ? (isSuccess ? 'ref-tool-card--ok' : 'ref-tool-card--err') : 'ref-tool-card--pending'}`}>
 			<button
 				type="button"

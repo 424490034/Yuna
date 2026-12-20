@@ -159,8 +159,8 @@ describe('activatePluginClientSlots', () => {
       entryUrl: 'http://127.0.0.1:7/client.js',
     });
     expect(result.ok).toBe(true);
-    expect(result.registeredSlots).toEqual(['settings.plugins.detail', 'chat.composer.above']);
-    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(1);
+    expect(result.registeredSlots).toEqual(['settings.section', 'chat.composer.above']);
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(1);
     expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
   });
 
@@ -188,7 +188,7 @@ describe('activatePluginClientSlots', () => {
       declaredSlots: ['settings.section'],
     });
     // info 声明白名单按映射后宿主槽位名判定：settings.section 放行，input.right 越界过滤
-    expect(result.registeredSlots).toEqual(['settings.plugins.detail']);
+    expect(result.registeredSlots).toEqual(['settings.section']);
   });
 
   it('旧装配代次的激活让位：不覆盖新代次已注册的贡献', async () => {

@@ -5,6 +5,7 @@
  * dshContextShim 用例：槽位映射注册/回收、语言包绑定、effect 生命周期、命令执行事件桥。
  */
 import { createDshPluginContext } from '../dshContextShim';
+import { dshConversationRuntime } from '../dshConversationRuntime';
 import { pluginSlotRegistry, resolvePluginSlotTitle, PLUGIN_SETTINGS_OPEN_EVENT } from '../../pluginSlotsCore';
 import { setDshHostLocale } from '../dshLocaleBridge';
 import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
@@ -35,13 +36,13 @@ describe('ctx.slots 桥', () => {
       { name: 'settings.section', label: 'WorkBuddy 设置' },
       () => null,
     );
-    expect(bundle.registeredSlots).toEqual(['settings.plugins.detail']);
-    const list = pluginSlotRegistry.list('settings.plugins.detail');
+    expect(bundle.registeredSlots).toEqual(['settings.section']);
+    const list = pluginSlotRegistry.list('settings.section');
     expect(list).toHaveLength(1);
     expect(list[0]?.pluginId).toBe('user:p1');
     expect(list[0]?.meta?.title).toBe('WorkBuddy 设置');
     dispose();
-    expect(pluginSlotRegistry.list('settings.plugins.detail')).toHaveLength(0);
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(0);
   });
 
   it('映射不到的槽位丢弃并记录', () => {
@@ -72,8 +73,8 @@ describe('ctx.slots 桥', () => {
       { name: 'settings.section.icon', id: 'dsh-connect-trae' },
       () => null,
     );
-    expect(bundle.registeredSlots).toEqual(['settings.plugins.sectionIcon']);
-    const list = pluginSlotRegistry.list('settings.plugins.sectionIcon');
+    expect(bundle.registeredSlots).toEqual(['settings.section.icon']);
+    const list = pluginSlotRegistry.list('settings.section.icon');
     expect(list).toHaveLength(1);
     expect(list[0]?.entryId).toBe('dsh-connect-trae');
   });
@@ -141,7 +142,7 @@ describe('ctx.slots 桥', () => {
       { name: 'settings.section', id: 'pet-config', label: '桌宠设置' },
       () => null,
     );
-    const rows = pluginSlotRegistry.list('settings.plugins.detail');
+    const rows = pluginSlotRegistry.list('settings.section');
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.entryId).sort()).toEqual(['pet-config', 'theme-zhongguo']);
     expect(rows.every((row) => (row.kind ?? 'list') === 'list')).toBe(true);
@@ -237,7 +238,7 @@ describe('ctx.slots 桥', () => {
     slots.register({ name: 'settings.section', label: () => 'WorkBuddy 设置' }, () => null);
     // info main 先注册（无 meta）
     slots.register({ name: 'main', key: 'dsh-connect-workbuddy' }, () => null);
-    expect(bundle.registeredSlots).toEqual(['settings.plugins.detail', 'sidebar.right.tab']);
+    expect(bundle.registeredSlots).toEqual(['settings.section', 'sidebar.right.tab']);
     // info 无 panellist 时 main 标题回落 settings.section 的 label（thunk 读取时解析）
     expect(resolvePluginSlotTitle(pluginSlotRegistry.list('sidebar.right.tab')[0]?.meta)).toBe(
       'WorkBuddy 设置',
@@ -396,6 +397,18 @@ describe('ctx.slots 桥', () => {
 });
 
 describe('ctx.locale 桥', () => {
+  it('addLanguage 支持旧版插件语言目录登记、重复报错与 disposer 回收', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const locale = bundle.ctx.locale as {
+      addLanguage: (descriptor: { id: string; label?: string; fallback?: string }) => () => void;
+    };
+    const dispose = locale.addLanguage({ id: 'de', label: 'Deutsch', fallback: 'en' });
+    expect(typeof dispose).toBe('function');
+    expect(() => locale.addLanguage({ id: 'de', label: 'Deutsch' })).toThrow(/already registered/);
+    dispose();
+    expect(() => locale.addLanguage({ id: 'de', label: 'Deutsch', fallback: 'en' })).not.toThrow();
+  });
+
   it('register + bind 支持中文优先与参数插值', () => {
     const bundle = createDshPluginContext('user:p1');
     const locale = bundle.ctx.locale as {
@@ -562,6 +575,16 @@ describe('第四轮 P0：官方槽位契约桥', () => {
     expect(entry?.childrenSlotNames?.get('label')).toBe('chat.model.option.label');
   });
 
+  it('conversationEvents / conversationViews 暴露宿主运行时注册表并支持 ctx 属性访问', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const get = bundle.ctx.get as (name: string) => unknown;
+    expect(get('conversationEvents')).toBe(dshConversationRuntime.events);
+    expect(get('conversationViews')).toBe(dshConversationRuntime.views);
+    expect((bundle.ctx as unknown as { conversationEvents?: unknown }).conversationEvents)
+      .toBe(dshConversationRuntime.events);
+    expect((bundle.ctx as unknown as { conversationViews?: unknown }).conversationViews)
+      .toBe(dshConversationRuntime.views);
+  });
   it('registerFactory：Factory 贡献进独立轴并随插件回收', () => {
     const bundle = createDshPluginContext('user:p1');
     (bundle.ctx.slots as {
@@ -811,6 +834,10 @@ describe('第五轮 P0：官方 SlotCore 方法面与宿主服务面', () => {
     const off = layout.panelInfo.subscribe(() => {
       seen = layout.panelInfo.getSnapshot().activePanelId;
     });
+    expect(() => layout.selectPanel('mnemon')).toThrow('main panel "mnemon" is not registered');
+    (bundle.ctx.slots as { register: (definition: unknown, component: unknown) => () => void }).register(
+      { name: 'main', key: 'mnemon' }, () => null,
+    );
     layout.selectPanel('mnemon');
     expect(seen).toBe('mnemon');
     layout.selectPanel(null);
@@ -881,13 +908,27 @@ describe('第五轮 P0：官方 SlotCore 方法面与宿主服务面', () => {
     }
   });
 
+  it('官方 ui-action-cards turnTail 仍完成激活，但不与 IDE 自适应 frame 重复注册', () => {
+    const bundle = createDshPluginContext('bundle:ui-action-cards');
+    (bundle.ctx.slots as { register: (definition: unknown, component: unknown) => () => void }).register(
+      {
+        name: 'conversation.chat.turnTail',
+        id: '@deepseek-ai/dsh-client-ui-action-cards',
+        locale: 'actionCards',
+      },
+      () => null,
+    );
+    expect(bundle.registeredSlots).toEqual([]);
+    expect(pluginSlotRegistry.list('chat.message.after')).toHaveLength(0);
+  });
+
   it('get sessions/workspaces/uiSession/modules/settingsScope/pluginChanges/actionCards 提供降级服务面', () => {
     const bundle = createDshPluginContext('user:p1');
     const get = bundle.ctx.get as (name: string) => unknown;
-    const sessions = get('sessions') as { getSnapshot: () => { items: unknown[] } };
-    expect(sessions.getSnapshot().items).toEqual([]);
-    const workspaces = get('workspaces') as { getSnapshot: () => { recentWorkspaceId?: string } };
-    expect(workspaces.getSnapshot()).toBeDefined();
+    const sessions = get('sessions') as { list: { getSnapshot: () => { items: unknown[] } } };
+    expect(sessions.list.getSnapshot().items).toEqual([]);
+    const workspaces = get('workspaces') as { list: { getSnapshot: () => { recentWorkspaceId?: string } } };
+    expect(workspaces.list.getSnapshot()).toBeDefined();
     expect(get('uiSession')).toBeDefined();
     const modules = get('modules') as { list: () => string[]; get: (id: string) => unknown };
     expect(Array.isArray(modules.list())).toBe(true);
@@ -898,7 +939,7 @@ describe('第五轮 P0：官方 SlotCore 方法面与宿主服务面', () => {
     const cards = get('actionCards') as { register: (c?: unknown) => () => void };
     expect(typeof cards.register).toBe('function');
     // info inputTriggers.sessionOf 无会话时 undefined
-    const triggers = get('inputTriggers') as { sessionOf: () => string | undefined };
-    expect(triggers.sessionOf()).toBeUndefined();
+    const triggers = get('inputTriggers') as { sessionOf: (scope?: unknown) => string | undefined };
+    expect(() => triggers.sessionOf()).toThrow('requires a retained IDE Session scope');
   });
 });

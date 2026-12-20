@@ -930,6 +930,10 @@ export default defineConfig({
     proxy: (() => {
       const resolveNodeServerTarget = (): string => {
         const fallback = 'http://127.0.0.1:13114';
+        const configuredPort = Number(process.env.YUNA_DEBUG_SERVE_PORT);
+        if (Number.isInteger(configuredPort) && configuredPort > 0) {
+          return `http://127.0.0.1:${configuredPort}`;
+        }
         try {
           const readyPath = resolve(__dirname, 'node_modules/.cache/yuna-debug/ready-ide.json');
           if (fs.existsSync(readyPath)) {
@@ -948,20 +952,24 @@ export default defineConfig({
       // eslint-disable-next-line no-console
       console.log(`[vite] 插件路由反代目标 nodeServer: ${target}`);
       return {
-        '^/plugins(/|$)': { target, changeOrigin: true },
-        '^/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        // info 官方插件客户端常把同源 API 写死为 /api/<plugin>/*；开发页 origin 是 Vite，
+        //      必须交给 nodeServer 由「宿主路由优先 + webServer 已登记路由」统一裁决。
+        //      生产页本就由 nodeServer 承载，此规则只补齐 dev 语义差异。
+        '^/api(/|$)': { target, changeOrigin: false },
+        '^/plugins(/|$)': { target, changeOrigin: false },
+        '^/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: false },
         // info 点前缀插件路由（如 dsh-orb 的 /.dsh-orb）：首段以点开头，dsh-* 规则不命中，单列转发
-        '^/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
-        '^/packages/ide/plugins(/|$)': { target, changeOrigin: true },
-        '^/packages/ide/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
-        '^/packages/ide/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
+        '^/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: false },
+        '^/packages/ide/plugins(/|$)': { target, changeOrigin: false },
+        '^/packages/ide/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: false },
+        '^/packages/ide/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: false },
         // info 插件客户端 bundle 以页面 baseURI 推导挂载前缀（mountPrefixOf 取 pathname 去尾斜杠），
         //      dev 页面 pathname 是 /packages/ide/ide.html（含文件名）→ 插件路由形如
         //      /packages/ide/ide.html/dsh-xxx/...；nodeServer 反代按后缀 dsh-段识别，
         //      此规则仅把该形态转发给 nodeServer（vite 其余同前缀路径不受影响）
-        '^/packages/ide/ide\\.html/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
-        '^/packages/ide/ide\\.html/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: true },
-        '^/packages/ide/ide\\.html/plugins(/|$)': { target, changeOrigin: true },
+        '^/packages/ide/ide\\.html/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: false },
+        '^/packages/ide/ide\\.html/\\.dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: false },
+        '^/packages/ide/ide\\.html/plugins(/|$)': { target, changeOrigin: false },
       };
     })(),
   },

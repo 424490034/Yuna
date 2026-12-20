@@ -1,6 +1,7 @@
 /**
  * @jest-environment node
  */
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="../../../../../../../resources/browser-relay/panel-src/gifenc.d.ts" />
 // info GIF 导出单测：编码输出 GIF89a 头与结束标记
 

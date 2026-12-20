@@ -10,6 +10,7 @@ import { DevProfiler } from '../common/devProfiler';
 import { isDevEnv } from '../panel/devEnv';
 // info 插件槽位：会话头部右侧出口（chat.header.right）与右侧栏动态插件 tab（sidebar.right.tab）
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { PluginSlotGroup } from '../../extensions/PluginSlotGroups';
 import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
 import {
 	resolvePluginSlotTitle,
@@ -164,6 +165,17 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 					<div className="ref-agent-context-pill">
 						{/* info 官方 conversation.session.header.leading 槽（第四轮 P1）：头部前置插件面（list） */}
 						<PluginSlotOutlet slotId="conversation.session.header.leading" context={headerSlotContext} />
+						<PluginSlotGroup
+							slotIds={[
+								'conversation.session.header',
+								'conversation.session.header.actions',
+								'conversation.session.header.lineage',
+								'conversation.session.header.views.actions',
+								'conversation.header',
+								'conversation.header.leading',
+							]}
+							context={headerSlotContext}
+						/>
 						<span className="ref-agent-context-heading" title={currentThreadTitle}>
 							{headerTitle}
 						</span>

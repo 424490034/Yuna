@@ -38,14 +38,15 @@ export interface PluginBuildGateParams {
   /** 询问通道（缺失时按拒绝处理） */
   askBuildApproval?: PluginBuildApprovalAsker;
   /**
-   * 来源是否为 npm registry 包（官方 dsh 语义：registry 包零构建）。
-   * npm tarball 的发布物应已含 dist，npm 本就不安装 devDependencies——
-   * `prepare`（tsdown/husky 等源码构建）在 tarball 上必然失败，官方 pnpm
-   * 安装流程对此类包根本不执行该脚本；仅 git/path 源码安装才需要构建放行。
-   * 此标记为 true 时跳过 `prepare`（保留 preinstall/install/postinstall 审批——
-   * 原生模块下载脚本在 registry 包上仍合法）。
+   * 来源是否为已发布的预构建包。
+   *
+   * npm registry tarball 与 node_modules 中已安装的 DSH 包都携带发布产物，且
+   * 安装器不会为它们安装 devDependencies；`prepare`（tsdown/husky 等源码构建）
+   * 在这类包上必然失败，官方 registry/pnpm 安装也不会对 tarball 执行它。
+   * 此标记为 true 时只跳过 `prepare`，仍保留 preinstall/install/postinstall
+   * 的显式审批（原生模块下载、平台二进制准备等脚本仍可能需要执行）。
    */
-  fromRegistryTarball?: boolean;
+  prebuiltPackage?: boolean;
 }
 
 /** 门控结论 */
@@ -68,10 +69,10 @@ export interface PluginBuildGateResult {
 export async function runPluginBuildGate(params: PluginBuildGateParams): Promise<PluginBuildGateResult> {
   const pkg = readJsonFile<unknown>(path.join(params.pluginDir, 'package.json'));
   const requirement = detectPluginBuildRequirement(pkg);
-  // info 官方 registry 包零构建语义：npm tarball 不跑 prepare（devDeps 缺失必炸）；
+  // info 预构建包零源码构建语义：npm tarball / node_modules 发布包不跑 prepare；
   //      preinstall/install/postinstall 保留——原生模块下载脚本在 registry 包上仍合法
   const scripts =
-    params.fromRegistryTarball === true
+    params.prebuiltPackage === true
       ? requirement.scripts.filter((script) => script.name !== 'prepare')
       : requirement.scripts;
   if (scripts.length === 0) {

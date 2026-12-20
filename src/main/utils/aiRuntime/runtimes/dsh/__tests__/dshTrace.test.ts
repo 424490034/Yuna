@@ -19,7 +19,7 @@ import {
 } from '@opentelemetry/sdk-trace-base';
 import type { AgentRuntimeTraceContext } from '../../../observability';
 import { DshTraceRecorder } from '../dshTrace';
-import { dshAssistantMessageData, dshEvent, dshToolCallData, dshToolResultData } from './dshEventFixtures';
+import { dshAssistantMessageData, dshEvent, dshToolCallData, dshToolResultData } from './helpers/dshEventFixtures';
 
 // 固定宿主 trace 上下文（traceId 32 位十六进制、spanId 16 位十六进制）
 const traceContext: AgentRuntimeTraceContext = {

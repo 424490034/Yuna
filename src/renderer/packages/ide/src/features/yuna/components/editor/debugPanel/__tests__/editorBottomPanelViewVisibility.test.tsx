@@ -1,8 +1,9 @@
-﻿// info 底栏面板视图显隐上报单测：活动 tab 切换与面板关闭时向视图宿主桥同步显隐
+// info 底栏面板视图显隐上报单测：活动 tab 切换与面板关闭时向视图宿主桥同步显隐
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import * as ideViewHostBridge from '../../../../utils/ideViewHostBridge';
 import { EditorBottomPanel } from '../EditorBottomPanel';
+import { pluginSlotRegistry } from '../../../../extensions/pluginSlotsCore';
 
 /** 国际化桩：直接返回键名便于按文案定位 tab */
 const t = (key: string) => key;
@@ -77,6 +78,7 @@ describe('EditorBottomPanel 视图显隐上报', () => {
   });
 
   afterEach(() => {
+    pluginSlotRegistry.dispose('test:devtools');
     notifySpy.mockRestore();
   });
 
@@ -114,5 +116,21 @@ describe('EditorBottomPanel 视图显隐上报', () => {
     ]) {
       expect(notifySpy).toHaveBeenCalledWith(viewId, false);
     }
+  });
+});
+describe('EditorBottomPanel devtools.bottom.tab', () => {
+  it('把插件贡献排列到内置 tab 之后并渲染对应内容', () => {
+    pluginSlotRegistry.register({
+      slotId: 'devtools.bottom.tab',
+      pluginId: 'test:devtools',
+      entryId: 'slots',
+      meta: { title: 'Slots Inspector' },
+      renderer: () => <div data-testid="devtools-tab-body">slot inspector</div>,
+    });
+    renderPanel();
+    const tab = screen.getByRole('tab', { name: 'Slots Inspector' });
+    fireEvent.click(tab);
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('devtools-tab-body')).toHaveTextContent('slot inspector');
   });
 });

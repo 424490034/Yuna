@@ -343,6 +343,7 @@ export function SideConversationPanel({
 				<div className="ref-side-conversation-panel-composer">
 					<ChatComposer
 						slot="bottom"
+						sessionId={tab.threadId}
 						composerScope={composerScope}
 						showGitBranchRow={false}
 						topSlot={

@@ -32,6 +32,7 @@ function makeParams(openSettingsPage: (nav: SettingsNavRequest) => void): UseAge
 		setWorkspacePickerOpen: noop,
 		openQuickOpen: noop,
 		openSettingsPage,
+		openDshOnboarding: noop,
 		openUniversalTerminal: noop,
 	};
 }
