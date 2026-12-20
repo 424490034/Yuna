@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { aria2DownloadToFile } from '../aiRuntime/downloadCenter/aria2Download';
 import { ensureDownloadCenterReady } from '../aiRuntime/downloadCenter/aria2Task';
+import { createDownloadGroup, withDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup';
 import { recordModelOrigin, type LocalLlmModelOrigin } from './LocalLlmModelOrigins';
 
 // 下载状态
@@ -81,12 +82,21 @@ async function hashFileSha256(filePath: string): Promise<string> {
 const defaultDeps: LocalLlmModelDownloadDeps = {
   ensureReady: ensureDownloadCenterReady,
   async download(params) {
-    await aria2DownloadToFile({
-      urls: [params.url],
-      dest: params.dest,
-      signal: params.signal,
-      onProgress: (progress) => params.onProgress(progress.loaded, progress.total),
+    const group = createDownloadGroup({
+      kind: 'local-model',
+      source: 'ide.local-model.llm',
+      title: 'Discover 模型下载',
     });
+    await withDownloadGroup(group, () =>
+      aria2DownloadToFile({
+        urls: [params.url],
+        dest: params.dest,
+        signal: params.signal,
+        group,
+        source: 'ide.local-model.llm',
+        onProgress: (progress) => params.onProgress(progress.loaded, progress.total),
+      }),
+    );
   },
   hashFile: hashFileSha256,
   recordOrigin: recordModelOrigin,

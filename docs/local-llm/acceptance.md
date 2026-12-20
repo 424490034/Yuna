@@ -810,6 +810,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：多参数 sweep / 显存校准（不同 gpuLayers、KV 类型、batch 等组合）、llama.cpp build 管理、按模式设置、生产签名与真实推理验收。
 
+## 70. 部署功能补齐 23：Discover 下载接入下载中心任务组
+
+- `LocalLlmModelDownloadManager` 默认下载依赖现在为每次 Discover 下载创建下载中心任务组：`kind: 'local-model'`、`source: 'ide.local-model.llm'`、标题“Discover 模型下载”，用 `withDownloadGroup` 包裹 `aria2DownloadToFile` 并把 group 传给任务创建。
+- 这样 Discover 下载会归入下载中心的本地模型分组（下载进度/历史可由下载中心统一展示），不再只是无来源的裸下载。
+- 验证：ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：多文件批量/队列下载、暂停（当前为取消保留断点）、多参数 sweep、build 管理、按模式设置、生产签名与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
