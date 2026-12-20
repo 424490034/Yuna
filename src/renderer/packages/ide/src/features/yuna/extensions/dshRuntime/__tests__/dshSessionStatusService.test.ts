@@ -123,3 +123,29 @@ describe('IDE 待交互同步', () => {
     expect(dshSessionStatusService.getSnapshot().get('s-ide-pending')?.pendingInteraction).toBeUndefined();
   });
 });
+describe('本地未读持久化与跨窗口同步', () => {
+  const storageKey = 'yuan.dsh.sessionStatus.unread.v1';
+
+  it('mark 写入同一源 localStorage，存储事件可跨窗口更新并按当前目录清理未知项', async () => {
+    window.localStorage.clear();
+    dshRetainedSessionService.syncCatalog({ entries: [{ id: 's-stored', running: false, updatedAt: 1 }] });
+    await dshSessionStatusService.mark('s-stored', true);
+    expect(JSON.parse(window.localStorage.getItem(storageKey) ?? '[]')).toEqual(['s-stored']);
+
+    dshSessionStatusService.syncIdeUnread(new Set());
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: storageKey,
+      newValue: JSON.stringify(['s-stored', 'unknown']),
+      storageArea: window.localStorage,
+    }));
+    expect(dshSessionStatusService.getSnapshot().get('s-stored')?.completionUnread).toBe(true);
+    expect(JSON.parse(window.localStorage.getItem(storageKey) ?? '[]')).toEqual(['s-stored']);
+
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: storageKey,
+      newValue: null,
+      storageArea: window.localStorage,
+    }));
+    expect(dshSessionStatusService.getSnapshot().get('s-stored')?.completionUnread).toBe(false);
+  });
+});

@@ -111,6 +111,24 @@ describe('buildPluginDoctorReport', () => {
     expect(activation?.detail).toContain('$.provider');
   });
 
+  it('命中已知能力限制时给出 warn，使支持标签降为部分支持但不阻断安装', () => {
+    const report = buildPluginDoctorReport(makeInput({
+      compatibility: {
+        limitations: [{
+          id: 'account-ui',
+          title: 'accountUi 占位',
+          detail: 'IDE 无平台账号中心对应物',
+        }],
+      },
+    }));
+    expect(report.severity).toBe('warn');
+    expect(report.checks.find((check) => check.id === 'compatibility')).toMatchObject({
+      severity: 'warn',
+      targets: ['account-ui'],
+    });
+    expect(report.summary).toContain('插件可用');
+  });
+
   it('插件名缺省时取目录名', () => {
     const report = buildPluginDoctorReport(makeInput({ pluginName: undefined, installDir: '/plugins/my-plugin' }));
     expect(report.pluginName).toBe('my-plugin');

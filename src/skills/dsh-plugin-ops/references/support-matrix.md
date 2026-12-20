@@ -74,39 +74,56 @@ only reflects enablement):
 
 | Level | Criteria |
 | --- | --- |
-| 完全支持 (full) | manifest recognized, all required services provided, preflight clean |
-| 部分支持 (partial) | installable and runs, but a `warn` check (client-UI capability, non-applicable preflight item) or a known limitation below applies |
+| 完全支持 (full) | manifest recognized, all required services provided, preflight clean, no compatibility limitation |
+| 部分支持 (partial) | installable and runs, but a `warn` check (client-UI capability, non-applicable preflight item, or a `compatibility` limitation) applies |
 | 暂不支持 (unsupported) | `error` check: manifest unrecognized, required service missing/unavailable, or preflight blocked |
+
+## Recently resolved contract gaps
+
+- **Standalone `RemoteStream`** — exported by the gateway client compatibility
+  module with physical generation, carrier retry, restart, dispose and single
+  consumer semantics. Multi-client DSH Host unavailability still follows the
+  IDE carrier model.
+- **Unread persistence** — `sessionStatus.mark()` records are versioned in the
+  same-origin local storage, synchronize across IDE windows via `storage`, prune
+  sessions removed from the retained catalog, and still merge with the IDE unread
+  set. Remote DSH Web clients attached to the same Host do not share this local
+  record; for local IDE use this closes reload/cross-window loss.
 
 ## Known limitations / 无法支撑（部分支持或暂不支持）
 
-- **`useConversation`** — IDE does not run the official ui-conversation assembler;
-  `useConversation` returns an empty `ConversationSnapshot`. Conversation-view
-  plugins (`ui-chat` / `ui-conversation` / `ui-subagent` style) get empty views →
-  treat as 部分支持.
-- **Host-persisted unread / reading records** — unread is renderer-memory only;
-  `sessionStatus.completionUnread/completionFailed` are bridged from the IDE unread
-  set + local `mark()`. Cross-window/reload persistence is absent → 部分支持 for
-  session-list/status/badge plugins.
-- **`accountUi`** — placeholder (`{ view: undefined, failed: false }`); the IDE has
-  no DeepSeek-platform account counterpart (only provider credentials / IM channel
-  logins) → 部分支持 for account/notification plugins.
-- **Approximate slot mappings** — `conversation.header* → chat.header.right`,
-  `sidebar.right.tab.* → sidebar.right.tab`, `deliverables.review.file.actions →
-  chat.message.after`, etc. owner props / placement may differ.
-- **Slots without a host outlet** — `mnemon.component.settings/status`,
-  `mnemon.source.page` have no host outlet (unless the plugin renders them as
-  children); `settings.plugins.sectionIcon` and the `conversation.images.content`
-  factory have no consumer.
-- **`workspaceChanges.summary`** — first synchronous call returns `undefined` while
-  the host summary is prefetched and cached.
-- **`webTerminals`** — bridged to the IDE terminal (`term:*` RPC: create, subscribe,
-  write, resize, rename, kill, list, profiles); agent-control hand-back and the
-  streaming roster semantics are simplified → 部分支持 for sidebar-terminal plugin.
-- **Gateway client** — `RemoteSnapshotStream` / `RemoteJournalStream` implemented;
-  the standalone `RemoteStream` export is not provided; `RemoteJournalStream`
-  has light test coverage.
-- **Not-installed official UI packages** — `ui-chat`, `ui-conversation`,
-  `ui-layout`, `ui-settings-general`, `ui-sidebar-*`, `ui-approval`,
-  `ui-user-questions`, `ui-plan`, `ui-schedule` are not in this repo's
-  node_modules; their slot owner props are unverified (slot alias map only).
+- **`useConversation`** — DSH 0.3's snapshot is target-neutral and depends on
+  registered `conversationEvents` / `conversationViews` builders. IDE keeps the
+  official empty snapshot shape but does not run the official assembler, so a
+  plugin that needs its own assembled view target sees `views.get(target) ===
+  undefined` and an empty `activeTargets` → 部分支持.
+- **`accountUi`** — stable placeholder (`{ view: undefined, failed: false }`) plus
+  `clientMetadata`. IDE has no DeepSeek Platform credential, balance or
+  notification-center counterpart; mapping unrelated model credentials would be
+  incorrect → 部分支持 for account/notification plugins.
+- **Approximate slot mappings** — 68 official slot names are mapped to the nearest
+  IDE surface (for example session header, composer, message tail, model option,
+  document sidebar and settings entries). Owner props or physical placement may
+  differ; `plugins:doctor` now emits a `compatibility` warning when the plugin
+  bundle uses a known approximate name.
+- **Slots without a host outlet** — current gaps are
+  `connectors.actions`, `connectors.custom`, `conversation.chat.markdown.fence`,
+  `devtools.bottom.tab`, the six `forge.*` review/diff slots and
+  `sidebar.session.action`. They remain in the authoritative vocabulary and are
+  returned by `listUnmappedOfficialSlotIds()`. Existing no-outlet names also
+  include `mnemon.component.settings/status`, `mnemon.source.page`,
+  `settings.plugins.sectionIcon`, and `conversation.images.content`.
+  `app-cast.overlay` and `conversation.chat.selection-actions` are child slots and
+  work when their already-supported parent slot renders.
+- **`workspaceChanges.summary`** — synchronous reader is backed by an async host
+  request; the first call may return `undefined`, with the value available from
+  cache after prefetch completes → 部分支持.
+- **`webTerminals`** — basic create/subscribe/write/resize/rename/kill/list/profile
+  operations map to IDE `term:*` RPC. Agent-control hand-back and streaming roster
+  semantics are simplified because IDE terminals currently expose no origin or
+  control-owner face → 部分支持 for sidebar-terminal plugins.
+- **Official UI source audit** — the installed DeepSeek Harness app archive
+  (`0.3.0-rc.4`) was audited for SlotMap and owner props. Those packages are not
+  runtime dependencies of this repository, so contracts are checked statically;
+  a package should still get a real activation smoke test before being labelled
+  fully supported.

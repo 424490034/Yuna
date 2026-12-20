@@ -310,6 +310,19 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'sidebar.workspaces.session.row.action',
   'workspace.picker.directoryFlow',
   'workspace.toast',
+  // info 2026-12-20 对照 DSH 0.3.0-rc.4 SlotMap 新增但 IDE 尚无等价容器的官方出口。
+  // 这些名称保留在权威词汇表中，避免诊断把缺口误报为“无未映射契约”。
+  'connectors.actions',
+  'connectors.custom',
+  'conversation.chat.markdown.fence',
+  'devtools.bottom.tab',
+  'forge.change-request.card.actions',
+  'forge.changes.file.menu',
+  'forge.changes.toolbar',
+  'forge.diff.comment.actions',
+  'forge.diff.line.annotation',
+  'forge.review.conversation',
+  'sidebar.session.action',
 ];
 
 /** 官方通配词汇前缀（词表中 `prefix.*` 形态的展开面：同名直达宿主，其余丢弃） */
