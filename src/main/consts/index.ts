@@ -12,6 +12,8 @@ export enum IpcMainKey {
   LocalLlmPickModuleFolder = 'local-llm:module:pick-folder',
   // 打开本地 LLM 模块文件选择框
   LocalLlmPickModuleFile = 'local-llm:module:pick-file',
+  // 打开 Super Agent 模块文件夹选择框
+  SuperAgentPickModuleFolder = 'super-agent:module:pick-folder',
   MinMainWindow = 'min-main-window',
   MaxMainWindow = 'max-main-window',
   RestoreWindow = 'restore-window',

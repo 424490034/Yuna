@@ -306,12 +306,14 @@ app.on('will-quit', () => {
   })();
 });
 
-// info osa-server 随 IDE 退出优雅停机（54 号设计 V2；未启动时为空操作）
+// info Super Agent 外部模块随 IDE 退出停机（未配置/未启动时为空操作）
 app.on('will-quit', () => {
   void (async () => {
     try {
-      const { stopOsaServer } = await import('./utils/osa/serverHost/osaServerHost');
-      await stopOsaServer();
+      const { shutdownSuperAgentService } = await import(
+        './utils/superAgent/SuperAgentServiceRuntime'
+      );
+      await shutdownSuperAgentService();
     } catch {
       /* osa 未初始化时忽略 */
     }
@@ -802,16 +804,13 @@ const startGatewayTask = async (win: BrowserWindow | null): Promise<void> => {
   await deploySkillsAndStartGateway(target);
 };
 
-/** 启动 osa-server 常驻进程：不依赖 Super Agent 窗口，确保定时任务调度器持续运行 */
+/** 初始化 Super Agent 模块加载器：未配置模块时保持未配置，不启动后端 */
 const startOsaServerTask = async (): Promise<void> => {
-  const { ensureOsaServer } = await import(
-    './utils/osa/serverHost/osaServerHost'
+  const { startSuperAgentService } = await import(
+    './utils/superAgent/SuperAgentServiceRuntime'
   );
-  const port = await ensureOsaServer();
-  if (port === null) {
-    throw new Error('osa-server 启动失败（二进制缺失或端口未就绪）');
-  }
-  log.info(`[osa-host] osa-server 已就绪，端口 ${port}`);
+  await startSuperAgentService();
+  log.info('[super-agent-host] 模块加载器初始化完成（未配置时不会启动后端）');
 };
 
 /**

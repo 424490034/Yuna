@@ -36,29 +36,6 @@ function ensureBuiltinTeamCatalog() {
   execFileSync(process.execPath, [scriptPath, '--ensure'], { stdio: 'inherit' });
 }
 
-/**
- * 准备文档服务 open-agent-docs（资料库-文档）：osa-server 启动时按「同目录」找它，
- * 所以必须和 osa-server 放在一起随包分发。
- * 缺失时按目标平台准备：macOS/Linux 下载官方产物并校验 SHA256，Windows 从固定 tag 源码编译；
- * 失败中断打包（打完了才发现缺文档服务，代价更高）。
- */
-function ensureOpenAgentDocs(platform, arch) {
-  const root = join(__dirname, '..');
-  const platformKey = platform === 'win32' ? 'win' : platform === 'darwin' ? 'mac' : 'linux';
-  const exeName = platformKey === 'win' ? 'open-agent-docs.exe' : 'open-agent-docs';
-  const vendorBin = join(root, 'resources', 'vendor', 'open-agent-docs', `${platform}-${arch}`, exeName);
-  if (!existsSync(vendorBin)) {
-    console.log(`[before-pack] open-agent-docs 缺失（${platform}-${arch}），开始准备 …`);
-    execFileSync(process.execPath, [join(__dirname, 'build-open-agent-docs.mjs'), '--platform', platformKey, '--arch', arch], {
-      stdio: 'inherit',
-    });
-  }
-  const destDir = join(root, 'resources', 'binaries', `${platform}-${arch}`, 'osa-server');
-  mkdirSync(destDir, { recursive: true });
-  copyFileSync(vendorBin, join(destDir, exeName));
-  console.log(`[before-pack] ✅ open-agent-docs 已就位: ${join(destDir, exeName)}`);
-}
-
 // 所有支持的预构建平台包列表
 // 添加新的预构建包时，在此数组中添加即可
 const PACKAGES = [
@@ -450,9 +427,6 @@ exports.default = async function (context) {
       throw downloadError;
     }
   }
-
-  // 2. 准备文档服务 open-agent-docs（缺失时按目标平台下载或源码构建）
-  ensureOpenAgentDocs(platform, arch);
 
   // 3. 校验内置团队专家目录完整性（缺失时自动从上游拉取）
   ensureBuiltinTeamCatalog();
