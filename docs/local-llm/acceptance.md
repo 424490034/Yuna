@@ -542,3 +542,11 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 非流式响应转换 chat completion → `text_completion`（choices[].text、logprobs=null、finish_reason）；流式响应逐行将 chat SSE 分片转换为 `text_completion` 分片并保留 `[DONE]`。
 - `prompt` 数组暂不支持（返回 400）；`echo`、`logprobs`、`n` 等 legacy 选项暂未映射；`/v1/embeddings` 仍未实现。请求参数支持透传 temperature/top_p/max_tokens/presence_penalty/frequency_penalty/seed/stop/user/stream_options。
 - 验证：localGatewayLocalLlm tests 9 tests 通过（本地路由、非流式、流式、prompt 数组拒绝与请求体转换）；ESLint exit 0、serial typecheck exit 0。
+
+## 38. legacy completions 支持非流式 prompt 数组
+
+- `/v1/completions` 现在接受非空字符串 `prompt` 数组：逐条转换并调用既有 chat 路由，将返回的 choices 合并并重排 `index` 后返回；非流式仅支持这种合并方式。
+- 流式 + prompt 数组明确返回 400（`streaming multiple prompts is not supported`）；单 prompt 流式仍保持原有转换。
+- 验证：localGatewayLocalLlm tests 10 tests 通过（新增数组合并与流式数组拒绝）；ESLint exit 0、serial typecheck exit 0。
+
+仍未实现：`echo` / `logprobs` / `n` 等 legacy 选项与 `/v1/embeddings`。

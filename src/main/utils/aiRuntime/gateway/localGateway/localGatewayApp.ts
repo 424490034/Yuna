@@ -43,7 +43,7 @@ import {
 } from '../../../../../shared/localLlm/contracts';
 import { getActiveLocalLlmProviderAdapter } from '../../../localLlm/LocalLlmProviderAdapterRegistry';
 import {
-  buildChatCompletionRequestFromCompletion,
+  buildChatCompletionRequestsFromCompletion,
   convertChatCompletionStreamToTextCompletion,
   convertChatCompletionToTextCompletion,
 } from './localGatewayCompletions';
@@ -528,32 +528,62 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
           { body: ChatCompletionBodySchema },
         )
         .post('/v1/completions', async ({ body, request, headers }) => {
-          const converted = buildChatCompletionRequestFromCompletion(body);
-          if (!converted.ok) {
-            return buildRouteErrorResponse(options.protocol, 400, converted.message);
+          const built = buildChatCompletionRequestsFromCompletion(body);
+          if (!built.ok) {
+            return buildRouteErrorResponse(options.protocol, 400, built.message);
           }
-          const requestedModel = readBodyModel(converted.chatBody);
-          const response = await handleRoutedRequest(
-            options,
-            requestedModel,
-            buildUpstreamInvoke(
+          const invokeCompletion = (chatBody: Record<string, unknown>): Promise<Response> =>
+            handleRoutedRequest(
               options,
-              {
-                inputFormat: 'openai',
-                outputFormat: 'openai',
-                body: converted.chatBody,
-                signal: request.signal,
-              },
-              buildUpstreamIdentity('openai', headers, converted.chatBody),
-            ),
-          );
+              readBodyModel(chatBody),
+              buildUpstreamInvoke(
+                options,
+                {
+                  inputFormat: 'openai',
+                  outputFormat: 'openai',
+                  body: chatBody,
+                  signal: request.signal,
+                },
+                buildUpstreamIdentity('openai', headers, chatBody),
+              ),
+            );
+          const requestedModel = readBodyModel(built.chatBodies[0]);
+          const response = await invokeCompletion(built.chatBodies[0]);
           if (!response.ok) {
             return response;
           }
-          if (!converted.stream) {
+          if (built.stream && response.body) {
+            return new Response(
+              convertChatCompletionStreamToTextCompletion(response.body, requestedModel),
+              {
+                status: 200,
+                headers: {
+                  'content-type': 'text/event-stream',
+                  'cache-control': 'no-cache',
+                },
+              },
+            );
+          }
+          if (built.stream) {
+            return buildRouteErrorResponse(
+              options.protocol,
+              502,
+              'empty upstream completion stream',
+            );
+          }
+          const mergedChoices: unknown[] = [];
+          let first: Record<string, unknown> | null = null;
+          let current = response;
+          for (let index = 0; index < built.chatBodies.length; index += 1) {
+            if (index > 0) {
+              current = await invokeCompletion(built.chatBodies[index]);
+            }
+            if (!current.ok) {
+              return current;
+            }
             let payload: unknown;
             try {
-              payload = await response.json();
+              payload = await current.json();
             } catch {
               return buildRouteErrorResponse(
                 options.protocol,
@@ -569,24 +599,31 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
                 'invalid upstream completion response',
               );
             }
-            return Response.json(out, { status: 200 });
+            if (first === null) {
+              first = out;
+            }
+            const choices = Array.isArray(out.choices) ? out.choices : [];
+            for (const choice of choices) {
+              if (typeof choice === 'object' && choice !== null) {
+                mergedChoices.push({
+                  ...(choice as Record<string, unknown>),
+                  index: mergedChoices.length,
+                });
+              }
+            }
           }
-          if (!response.body) {
+          if (!first) {
             return buildRouteErrorResponse(
               options.protocol,
               502,
-              'empty upstream completion stream',
+              'empty upstream completion response',
             );
           }
-          return new Response(
-            convertChatCompletionStreamToTextCompletion(response.body, requestedModel),
-            {
-              status: 200,
-              headers: {
-                'content-type': 'text/event-stream',
-                'cache-control': 'no-cache',
-              },
-            },
+          return Response.json(
+            built.chatBodies.length === 1
+              ? first
+              : { ...first, choices: mergedChoices },
+            { status: 200 },
           );
         })
         .get('/v1/models', () =>

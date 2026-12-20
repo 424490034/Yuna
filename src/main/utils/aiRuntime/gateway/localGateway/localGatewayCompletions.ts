@@ -73,6 +73,38 @@ export function buildChatCompletionRequestFromCompletion(
   return { ok: true, chatBody, stream: input.stream === true };
 }
 
+// 将 legacy completions 请求体转换为一个或多个 chat completions 请求体
+export function buildChatCompletionRequestsFromCompletion(
+  input: unknown,
+): { ok: true; stream: boolean; chatBodies: JsonRecord[] } | CompletionConversionFailure {
+  if (!isRecord(input)) {
+    return { ok: false, message: 'request body must be a JSON object' };
+  }
+  const stream = input.stream === true;
+  if (Array.isArray(input.prompt)) {
+    if (input.prompt.length === 0 || input.prompt.some((value) => typeof value !== 'string')) {
+      return { ok: false, message: 'prompt must be a string or a non-empty string array' };
+    }
+    if (stream) {
+      return { ok: false, message: 'streaming multiple prompts is not supported' };
+    }
+    const chatBodies: JsonRecord[] = [];
+    for (const prompt of input.prompt) {
+      const converted = buildChatCompletionRequestFromCompletion({ ...input, prompt });
+      if (!converted.ok) {
+        return converted;
+      }
+      chatBodies.push(converted.chatBody);
+    }
+    return { ok: true, stream, chatBodies };
+  }
+  const converted = buildChatCompletionRequestFromCompletion(input);
+  if (!converted.ok) {
+    return converted;
+  }
+  return { ok: true, stream: converted.stream, chatBodies: [converted.chatBody] };
+}
+
 // 将 chat completion 响应转换为 legacy text completion 响应
 export function convertChatCompletionToTextCompletion(
   input: unknown,

@@ -259,12 +259,27 @@ describe('本地模型网关显式 local-llm 分支', () => {
     expect(text).toContain('data: [DONE]');
   });
 
-  it('legacy completions 拒绝 prompt 数组', async () => {
+  it('legacy completions 非流式支持 prompt 数组并合并 choices', async () => {
     const response = await buildApp().handle(
       new Request('http://127.0.0.1:23400/v1/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${API_KEY}` },
         body: JSON.stringify({ model: 'local-llm:model-a', prompt: ['a', 'b'] }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { choices: Array<{ text: string; index: number }> };
+    expect(json.choices).toHaveLength(2);
+    expect(json.choices.map((choice) => choice.index)).toEqual([0, 1]);
+    expect(mockStreamSystemTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it('legacy completions 流式拒绝 prompt 数组', async () => {
+    const response = await buildApp().handle(
+      new Request('http://127.0.0.1:23400/v1/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${API_KEY}` },
+        body: JSON.stringify({ model: 'local-llm:model-a', prompt: ['a', 'b'], stream: true }),
       }),
     );
     expect(response.status).toBe(400);
