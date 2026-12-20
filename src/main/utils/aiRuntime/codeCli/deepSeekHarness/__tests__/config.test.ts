@@ -122,7 +122,7 @@ describe('DSH config transaction', () => {
     ).toEqual({ protocol: 'openai-completions', baseUrl: 'https://proxy.example/v1' });
 
     expect(() => resolveDeepSeekHarnessEndpoint({ apiProtocol: 'openai-responses' }, 'x')).toThrow(
-      'Provider x has no API host configured for DSH',
+      'Provider x has no API host configured for Yuna ide',
     );
   });
 
@@ -286,7 +286,7 @@ describe('DSH config transaction', () => {
   it('拒绝非法的受管凭据引用', async () => {
     await expect(
       writeDeepSeekHarnessConfig(dir, projection({ credentialRef: 'invalid-reference' })),
-    ).rejects.toThrow('DSH credential reference "invalid-reference" is invalid');
+    ).rejects.toThrow('Yuna ide credential reference "invalid-reference" is invalid');
   });
 
   it('inherit 预设时保持既有 agent-preset-registry 条目不变', async () => {
@@ -332,7 +332,7 @@ describe('DSH config transaction', () => {
     await writeFile(path.join(dir, '.credentials.yaml'), 'BROKEN: "sk-existing-secret\n', { mode: 0o600 });
 
     const write = writeDeepSeekHarnessConfig(dir, projection());
-    await expect(write).rejects.toThrow('Invalid DSH YAML');
+    await expect(write).rejects.toThrow('Invalid Yuna ide YAML');
     await expect(write).rejects.not.toThrow('sk-existing-secret');
   });
 

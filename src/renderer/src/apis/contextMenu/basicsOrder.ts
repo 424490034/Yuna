@@ -75,17 +75,17 @@ export const useContextMenuOpenCodeCliWithFeedback = () => {
       // info 持久 loading toast（duration 0 不自动关闭），Web 服务就绪后由下方手动关闭
       const hideLoading = message.open({
         type: 'loading',
-        content: '正在启动 DSH，请稍候...',
+        content: '正在启动 Yuna ide，请稍候...',
         duration: 0,
       });
 
       try {
         await openCodeCli({ data: { toolId, projectId } });
         hideLoading();
-        message.success('DSH 已启动，请在打开的浏览器中操作');
+        message.success('Yuna ide 已启动，请在打开的浏览器中操作');
       } catch (error) {
         hideLoading();
-        message.error(extractErrorMessage(error) || 'DSH 启动失败');
+        message.error(extractErrorMessage(error) || 'Yuna ide 启动失败');
       }
     },
     [openCodeCli],

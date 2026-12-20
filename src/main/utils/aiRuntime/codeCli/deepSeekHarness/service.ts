@@ -205,7 +205,7 @@ export async function startDeepSeekHarness(
   try {
     return await operationMutex.runExclusive(async () => {
       if (startupAbortController.signal.aborted) {
-        return { success: false, message: 'DSH 启动已取消' };
+        return { success: false, message: 'Yuna ide 启动已取消' };
       }
       // info 幂等分支：已 running 且权限模式一致，仅同步配置
       if (
@@ -226,8 +226,8 @@ export async function startDeepSeekHarness(
             await rollbackLaunchConfig(receipt);
             throw new Error(
               startupAbortController.signal.aborted
-                ? 'DSH 启动已取消'
-                : 'DSH 更新配置期间退出',
+                ? 'Yuna ide 启动已取消'
+                : 'Yuna ide 更新配置期间退出',
             );
           }
           return { success: true, url: currentUrl };
@@ -235,14 +235,14 @@ export async function startDeepSeekHarness(
           const message =
             error instanceof Error
               ? error.message
-              : 'DSH 配置更新失败';
+              : 'Yuna ide 配置更新失败';
           return { success: false, message: sanitizeDiagnostic(message) };
         }
       }
       // info 状态不匹配：先停止既有进程再重新启动
       if (childProcess) await stopOwnedProcessLocked();
       if (startupAbortController.signal.aborted) {
-        return { success: false, message: 'DSH 启动已取消' };
+        return { success: false, message: 'Yuna ide 启动已取消' };
       }
 
       let receipt: DeepSeekHarnessConfigReceipt | undefined;
@@ -251,13 +251,13 @@ export async function startDeepSeekHarness(
         setStatus('starting', undefined);
         runtime = await resolveRuntime();
         if (startupAbortController.signal.aborted) {
-          throw new Error('DSH 启动已取消');
+          throw new Error('Yuna ide 启动已取消');
         }
         const synced = await syncConfig(effectiveInput);
         const projection = synced.projection;
         receipt = synced.receipt;
         if (startupAbortController.signal.aborted) {
-          throw new Error('DSH 启动已取消');
+          throw new Error('Yuna ide 启动已取消');
         }
         const readyUrl = await spawnAndWaitForReady(
           runtime,
@@ -271,7 +271,7 @@ export async function startDeepSeekHarness(
           childProcess.exitCode !== null ||
           childProcess.signalCode !== null
         ) {
-          throw new Error('DSH 就绪后立即退出');
+          throw new Error('Yuna ide 就绪后立即退出');
         }
         setStatus('running', readyUrl);
         runningPermissionMode = settings.permissionMode;
@@ -286,7 +286,7 @@ export async function startDeepSeekHarness(
         if (!aborted) {
           logDeepSeekHarness(
             'warn',
-            `DSH 启动失败${dshVersion ? `（dsh ${dshVersion}）` : ''}: ${
+            `Yuna ide 启动失败${dshVersion ? `（dsh ${dshVersion}）` : ''}: ${
               error instanceof Error ? error.message : String(error)
             }`,
           );
@@ -295,12 +295,12 @@ export async function startDeepSeekHarness(
         await stopOwnedProcessLocked().catch((stopError) => {
           logDeepSeekHarness(
             'warn',
-            `DSH 启动失败后清理进程异常: ${getErrorMessage(stopError)}`,
+            `Yuna ide 启动失败后清理进程异常: ${getErrorMessage(stopError)}`,
           );
         });
         if (receipt) await rollbackLaunchConfig(receipt);
         const message =
-          error instanceof Error ? error.message : 'DSH 启动失败';
+          error instanceof Error ? error.message : 'Yuna ide 启动失败';
         return { success: false, message: sanitizeDiagnostic(message) };
       }
     });
@@ -340,7 +340,7 @@ async function resolveRuntime(): Promise<DeepSeekHarnessRuntime> {
   if (existsSync(shimPath)) return { path: shimPath, source: 'managed' };
   const systemPath = await probeSystemExecutable('dsh');
   if (systemPath) return { path: systemPath, source: 'system' };
-  throw new Error('DSH 未安装');
+  throw new Error('Yuna ide 未安装');
 }
 
 // info 写盘配置（先解析投影再事务写入 ~/.dsh/profiles/web/cordis.patch.yml + .credentials.yaml）
@@ -379,11 +379,11 @@ async function resolveProjection(
         throw new Error('所选本地模型网关未运行或模型不可用，请先在设置中启动该网关');
       }
       if (!isGatewayProtocolCompatibleWithCli('deepseek-harness', configured.protocol)) {
-        throw new Error('所选本地模型网关协议与 DSH 不兼容');
+        throw new Error('所选本地模型网关协议与 Yuna ide 不兼容');
       }
       // info gemini 协议不在 DSH 支持范围（协议过滤已排除，此处类型收窄兜底）
       if (configured.providerProtocol === 'google-gemini') {
-        throw new Error('DSH 不支持 gemini 协议网关');
+        throw new Error('Yuna ide 不支持 gemini 协议网关');
       }
       return {
         route: GATEWAY_ROUTE,
@@ -538,7 +538,7 @@ async function spawnAndWaitForReady(
       setStatus('error', undefined);
       logDeepSeekHarness(
         'warn',
-        `DSH 托管进程异常: ${sanitizeDiagnostic(error.message)}`,
+        `Yuna ide 托管进程异常: ${sanitizeDiagnostic(error.message)}`,
       );
     }
     // 启动失败细节经 waitForReady 的 error 监听捕获，此处不重复上报
@@ -548,7 +548,7 @@ async function spawnAndWaitForReady(
     (error) => {
       throw error instanceof Error
         ? error
-        : new Error('DSH 启动失败');
+        : new Error('Yuna ide 启动失败');
     },
   );
 }
@@ -582,7 +582,7 @@ async function stopOwnedProcessLocked(): Promise<void> {
 
   await terminateOwnedProcess(owned, true);
   if (!(await waitForTermination(owned, FORCE_STOP_TIMEOUT_MS))) {
-    throw new Error('DSH 强制终止后仍未退出');
+    throw new Error('Yuna ide 强制终止后仍未退出');
   }
 }
 
@@ -734,7 +734,7 @@ async function assertWebReady(readyUrl: string): Promise<void> {
     response.status === 303 &&
     resolvesToRoot(response.headers.get('location'), target);
   if (response.status !== 200 && !exchangedToken) {
-    throw new Error(`DSH Web UI 返回 HTTP ${response.status}`);
+    throw new Error(`Yuna ide Web UI 返回 HTTP ${response.status}`);
   }
 }
 
@@ -782,7 +782,7 @@ function waitForReady(
         [error.message, stderr, stdout].filter(Boolean).join('\n'),
         secret,
       );
-      reject(new Error(diagnostic || 'DSH 启动失败'));
+      reject(new Error(diagnostic || 'Yuna ide 启动失败'));
     };
     const onStdout = (chunk: Buffer) => {
       stdout = appendBounded(stdout, chunk);
@@ -800,7 +800,7 @@ function waitForReady(
           fail(
             error instanceof Error
               ? error
-              : new Error('DSH Web UI 不可用'),
+              : new Error('Yuna ide Web UI 不可用'),
           ),
         );
     };
@@ -808,15 +808,15 @@ function waitForReady(
       stderr = appendBounded(stderr, chunk);
     };
     const onError = (error: Error) => fail(error);
-    const onAbort = () => fail(new Error('DSH 启动已取消'));
+    const onAbort = () => fail(new Error('Yuna ide 启动已取消'));
     const onClosed = (code: number | null, signalCode: NodeJS.Signals | null) =>
       fail(
         new Error(
-          `DSH 就绪前已退出（code ${String(code)}, signal ${String(signalCode)}）`,
+          `Yuna ide 就绪前已退出（code ${String(code)}, signal ${String(signalCode)}）`,
         ),
       );
     const timeout = setTimeout(
-      () => fail(new Error('DSH 启动超时')),
+      () => fail(new Error('Yuna ide 启动超时')),
       START_TIMEOUT_MS,
     );
 

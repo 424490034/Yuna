@@ -68,7 +68,7 @@ export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.MINIMAX_CODE, label: 'MiniMax Code', icon: Minimax },
   {
     value: CodeCli.DEEPSEEK_HARNESS,
-    label: 'DSH',
+    label: 'Yuna ide',
     icon: DeepSeek,
   },
   { value: CodeCli.OPENCLAW, label: 'OpenClaw', icon: OpenClaw },
