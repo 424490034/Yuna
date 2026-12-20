@@ -28,6 +28,8 @@ import {
   localLlmLlamaBuildSetHandler,
   localLlmModelBuildHandler,
   localLlmModelBuildSetHandler,
+  localLlmGpuSweepHandler,
+  localLlmGpuSweepStatusHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -68,4 +70,6 @@ export default {
   [NodeIPCServerUrl.LocalLlmLlamaBuildSet]: localLlmLlamaBuildSetHandler,
   [NodeIPCServerUrl.LocalLlmModelBuild]: localLlmModelBuildHandler,
   [NodeIPCServerUrl.LocalLlmModelBuildSet]: localLlmModelBuildSetHandler,
+  [NodeIPCServerUrl.LocalLlmGpuSweep]: localLlmGpuSweepHandler,
+  [NodeIPCServerUrl.LocalLlmGpuSweepStatus]: localLlmGpuSweepStatusHandler,
 };

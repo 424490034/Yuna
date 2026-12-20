@@ -575,6 +575,8 @@ describe('导出常量冻结', () => {
       setLlamaBuild: { name: 'LocalLlmLlamaBuildSet', path: '/local-llm/llama-build/set' },
       getModelBuild: { name: 'LocalLlmModelBuild', path: '/local-llm/model-build' },
       setModelBuild: { name: 'LocalLlmModelBuildSet', path: '/local-llm/model-build/set' },
+      gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
+      gpuSweepStatus: { name: 'LocalLlmGpuSweepStatus', path: '/local-llm/gpu-sweep/status' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

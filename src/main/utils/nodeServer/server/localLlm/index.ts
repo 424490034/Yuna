@@ -72,3 +72,7 @@ export const localLlmLlamaBuildSetHandler = handlers.setLlamaBuild;
 export const localLlmModelBuildHandler = handlers.getModelBuild;
 // 设置或清除某个模型固定的 llama.cpp 构建目录
 export const localLlmModelBuildSetHandler = handlers.setModelBuild;
+// 开始 GPU 层数加载参数扫描
+export const localLlmGpuSweepHandler = handlers.gpuSweep;
+// 查询 GPU 层数扫描状态
+export const localLlmGpuSweepStatusHandler = handlers.gpuSweepStatus;

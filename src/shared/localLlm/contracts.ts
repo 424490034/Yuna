@@ -1435,6 +1435,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   getModelBuild: { name: 'LocalLlmModelBuild', path: '/local-llm/model-build' },
   // 设置或清除某个模型固定的 llama.cpp 构建目录
   setModelBuild: { name: 'LocalLlmModelBuildSet', path: '/local-llm/model-build/set' },
+  // 开始 GPU 层数加载参数扫描
+  gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
+  // 查询 GPU 层数加载参数扫描状态
+  gpuSweepStatus: { name: 'LocalLlmGpuSweepStatus', path: '/local-llm/gpu-sweep/status' },
 } as const;
 
 // 管理路由名类型
@@ -1747,6 +1751,48 @@ export interface LocalLlmModelBuildResponse {
   modelId: string;
   // 固定构建目录；null 表示使用全局默认构建
   directory: string | null;
+}
+
+// GPU 层数加载参数扫描请求
+export interface LocalLlmGpuSweepRequest {
+  // 模型 ID
+  modelId: string;
+  // 基础加载预设（不含 gpuLayers，或会被 candidates 覆盖）
+  preset: LocalLlmLoadRequest['preset'];
+  // 待测 GPU 层数候选（最多 8 个）
+  candidates: number[];
+  // 可选速度测试提示词
+  prompt?: string;
+  // 最多生成 token 数
+  maxTokens?: number;
+}
+
+// 扫描中的单个候选结果
+export interface LocalLlmGpuSweepRow {
+  // GPU 层数
+  gpuLayers: number;
+  // pending / running / done / failed
+  state: 'pending' | 'running' | 'done' | 'failed';
+  // 中位耗时（毫秒）
+  elapsedMs: number | null;
+  // 中位输出速度（token/s）
+  tokensPerSecond: number | null;
+  // 错误代码
+  error: string | null;
+}
+
+// GPU 层数扫描任务状态
+export interface LocalLlmGpuSweepStatus {
+  // 任务 ID
+  taskId: string;
+  // 模型 ID
+  modelId: string;
+  // running / done / failed
+  state: 'running' | 'done' | 'failed';
+  // 候选结果
+  rows: LocalLlmGpuSweepRow[];
+  // 失败原因
+  error: string | null;
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

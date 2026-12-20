@@ -156,6 +156,10 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmModelBuildSet).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.setModelBuild.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmGpuSweep).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.gpuSweep.path);
+    expect(NodeIPCServerUrl.LocalLlmGpuSweepStatus).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.gpuSweepStatus.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );

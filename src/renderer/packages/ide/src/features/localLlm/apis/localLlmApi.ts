@@ -25,6 +25,8 @@ import {
   type LocalLlmHfConvertStatus,
   type LocalLlmLlamaBuildResponse,
   type LocalLlmModelBuildResponse,
+  type LocalLlmGpuSweepRequest,
+  type LocalLlmGpuSweepStatus,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -138,6 +140,10 @@ export interface LocalLlmApi {
     modelId: string,
     directory: string | null,
   ) => Promise<LocalLlmModelBuildResponse>;
+  // 开始 GPU 层数加载参数扫描
+  startGpuSweep: (input: LocalLlmGpuSweepRequest) => Promise<LocalLlmGpuSweepStatus>;
+  // 查询 GPU 层数扫描状态
+  getGpuSweepStatus: (taskId: string) => Promise<LocalLlmGpuSweepStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -605,6 +611,52 @@ function parseModelBuild(input: unknown): LocalLlmModelBuildResponse {
   return { modelId: record.modelId, directory: record.directory };
 }
 
+// 校验 GPU 层数扫描状态
+function parseGpuSweepStatus(input: unknown): LocalLlmGpuSweepStatus {
+  const record = input as Record<string, unknown> | null;
+  const states = ['running', 'done', 'failed'];
+  const rowStates = ['pending', 'running', 'done', 'failed'];
+  if (
+    !record ||
+    typeof record.taskId !== 'string' ||
+    typeof record.modelId !== 'string' ||
+    typeof record.state !== 'string' ||
+    !states.includes(record.state) ||
+    (record.error !== null && typeof record.error !== 'string') ||
+    !Array.isArray(record.rows)
+  ) {
+    throw new Error('local_llm_gpu_sweep_invalid');
+  }
+  const rows = record.rows.map((item) => {
+    const row = item as Record<string, unknown> | null;
+    if (
+      !row ||
+      typeof row.gpuLayers !== 'number' ||
+      typeof row.state !== 'string' ||
+      !rowStates.includes(row.state) ||
+      (row.elapsedMs !== null && typeof row.elapsedMs !== 'number') ||
+      (row.tokensPerSecond !== null && typeof row.tokensPerSecond !== 'number') ||
+      (row.error !== null && typeof row.error !== 'string')
+    ) {
+      throw new Error('local_llm_gpu_sweep_invalid');
+    }
+    return {
+      gpuLayers: row.gpuLayers,
+      state: row.state as LocalLlmGpuSweepStatus['rows'][number]['state'],
+      elapsedMs: row.elapsedMs,
+      tokensPerSecond: row.tokensPerSecond,
+      error: row.error,
+    };
+  });
+  return {
+    taskId: record.taskId,
+    modelId: record.modelId,
+    state: record.state as LocalLlmGpuSweepStatus['state'],
+    rows,
+    error: record.error,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -820,5 +872,15 @@ export const localLlmApi: LocalLlmApi = {
       directory,
     });
     return parseModelBuild(raw);
+  },
+  async startGpuSweep(input) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.gpuSweep.path, input);
+    return parseGpuSweepStatus(raw);
+  },
+  async getGpuSweepStatus(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.gpuSweepStatus.path, {
+      taskId,
+    });
+    return parseGpuSweepStatus(raw);
   },
 };

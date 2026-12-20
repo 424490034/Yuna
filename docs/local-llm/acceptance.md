@@ -878,6 +878,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：build 更新器 / 清理、多参数 benchmark sweep、按模式设置与真实推理验收。
 
+## 78. 部署功能补齐 30：GPU 层数加载参数扫描（后端）
+
+- 新增 `LocalLlmGpuSweepManager`：对最多 8 个 `gpuLayers` 候选依次加载，加载后轮询 `refreshInstances` 等到 ready/idle，调用 `runLocalLlmBenchmark` 测一次中位耗时/token/s，再 `unloadInstance` 卸载；每档输出 `{gpuLayers,state,elapsedMs,tokensPerSecond,error}`。开始前卸载目标模型已有实例；加载失败/超时记为 failed 并继续后续候选。
+- 新增路由 `/local-llm/gpu-sweep` 与 `/local-llm/gpu-sweep/status`；`LocalLlmApi.startGpuSweep` / `getGpuSweepStatus`；handler 校验候选 0–200 的整数、最多 8 个、prompt/maxTokens，并复用 `validateLocalLlmLoadRequest` 校验基础预设。
+- 验证：新增 `LocalLlmGpuSweepManager.test.ts`（按候选加载、测速、卸载及中位字段）；gpu sweep / contracts / handlers 共 113 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+说明：目前是 `gpuLayers` 单维候选扫描；KV/batch/MoE 等多维组合与基准显存校准仍未接入，UI 入口下一步接。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

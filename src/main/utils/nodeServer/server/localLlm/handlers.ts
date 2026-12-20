@@ -23,6 +23,7 @@ import {
   type LocalLlmHfConvertStatus,
   type LocalLlmLlamaBuildResponse,
   type LocalLlmModelBuildResponse,
+  type LocalLlmGpuSweepStatus,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -51,6 +52,7 @@ import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManag
 import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager';
 import { findAutoGpuLayers } from '../../../localLlm/LocalLlmAutoGpuLayers';
 import { LocalLlmHfConvertManager } from '../../../localLlm/LocalLlmHfConvertManager';
+import { LocalLlmGpuSweepManager } from '../../../localLlm/LocalLlmGpuSweepManager';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -196,6 +198,20 @@ export interface LocalLlmRouteHandlers {
   setModelBuild: (
     context?: LocalLlmHandlerContext<{ modelId: string; directory: string | null }>,
   ) => Promise<LocalLlmModelBuildResponse>;
+  // 开始 GPU 层数加载参数扫描
+  gpuSweep: (
+    context?: LocalLlmHandlerContext<{
+      modelId: string;
+      preset: unknown;
+      candidates: unknown;
+      prompt?: unknown;
+      maxTokens?: unknown;
+    }>,
+  ) => Promise<LocalLlmGpuSweepStatus>;
+  // 查询 GPU 层数扫描状态
+  gpuSweepStatus: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmGpuSweepStatus>;
 }
 
 // 构造统一不可用错误
@@ -240,6 +256,7 @@ export function createLocalLlmHandlers(
   const quantizeManager = new LocalLlmQuantizeManager();
   const imatrixManager = new LocalLlmImatrixManager();
   const hfConvertManager = new LocalLlmHfConvertManager();
+  let gpuSweepManager: LocalLlmGpuSweepManager | null = null;
   return {
     async snapshot(context) {
       // 快照读取不依赖请求体
@@ -795,6 +812,67 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async gpuSweep(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.modelId !== 'string' ||
+        !Array.isArray(body.candidates) ||
+        body.candidates.length < 1 ||
+        body.candidates.length > 8 ||
+        body.candidates.some(
+          (item) =>
+            typeof item !== 'number' ||
+            !Number.isInteger(item) ||
+            item < 0 ||
+            item > 200,
+        )
+      ) {
+        throw unavailable();
+      }
+      if (
+        body.prompt !== undefined &&
+        typeof body.prompt !== 'string'
+      ) {
+        throw unavailable();
+      }
+      if (
+        body.maxTokens !== undefined &&
+        (typeof body.maxTokens !== 'number' ||
+          !Number.isInteger(body.maxTokens) ||
+          body.maxTokens < 1 ||
+          body.maxTokens > 512)
+      ) {
+        throw unavailable();
+      }
+      const validated = validateLocalLlmLoadRequest({
+        modelId: body.modelId,
+        preset: body.preset,
+      });
+      if (!validated.ok) {
+        throw unavailable();
+      }
+      gpuSweepManager ??= new LocalLlmGpuSweepManager(service);
+      return gpuSweepManager.start({
+        modelId: body.modelId,
+        preset: validated.value.preset,
+        candidates: [...new Set(body.candidates as number[])],
+        ...(typeof body.prompt === 'string' ? { prompt: body.prompt } : {}),
+        ...(typeof body.maxTokens === 'number' ? { maxTokens: body.maxTokens } : {}),
+      });
+    },
+    async gpuSweepStatus(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string' || !gpuSweepManager) {
+        throw unavailable();
+      }
+      const status = gpuSweepManager.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
     },
   };
 }
