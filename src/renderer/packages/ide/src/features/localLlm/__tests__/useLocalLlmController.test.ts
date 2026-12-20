@@ -32,6 +32,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
       memoryBudgetBytes: 2048,
       fits: true,
     })),
+    readLogTail: jest.fn(async () => ({ file: null, lines: [] })),
     ...overrides,
   };
 }

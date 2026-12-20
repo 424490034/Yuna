@@ -10,6 +10,7 @@ import {
   type LocalLlmDistributionListing,
   type LocalLlmEstimateResponse,
   type LocalLlmLoadRequest,
+  type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmModuleSelection,
   type LocalLlmScanRequest,
@@ -57,6 +58,10 @@ export interface LocalLlmRouteHandlers {
   installModule: (
     context?: LocalLlmHandlerContext<{ moduleId: string; moduleVersion: string }>,
   ) => Promise<LocalLlmSnapshot>;
+  // 读取最近修改的模块日志尾部
+  logTail: (
+    context?: LocalLlmHandlerContext<{ maxLines?: number }>,
+  ) => Promise<LocalLlmLogTailResponse>;
 }
 
 // 构造统一不可用错误
@@ -209,6 +214,23 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return service.getSnapshot();
+    },
+    async logTail(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      let maxLines = 200;
+      if (isRecord(body) && body.maxLines !== undefined) {
+        if (
+          typeof body.maxLines !== 'number' ||
+          !Number.isInteger(body.maxLines) ||
+          body.maxLines < 1 ||
+          body.maxLines > 500
+        ) {
+          throw unavailable();
+        }
+        maxLines = body.maxLines;
+      }
+      return service.getLogTail(maxLines);
     },
   };
 }

@@ -15,6 +15,7 @@ import {
   type LocalLlmEstimateResponse,
   type LocalLlmInstallableModule,
   type LocalLlmLoadRequest,
+  type LocalLlmLogTailResponse,
   type LocalLlmModuleSelection,
   type LocalLlmResult,
   type LocalLlmScanRequest,
@@ -26,6 +27,7 @@ import { validateLocalLlmSnapshot } from '../../../shared/localLlm/validation';
 import { LocalLlmConfigStore } from './LocalLlmConfigStore';
 import { LocalLlmDiagnostics } from './LocalLlmDiagnostics';
 import { LocalLlmModelWatcher } from './LocalLlmModelWatcher';
+import { readLatestLocalLlmLogTail } from './LocalLlmLogTail';
 import { LocalLlmModuleInstaller } from './LocalLlmModuleInstaller';
 import type {
   LocalLlmInstalledModule,
@@ -356,6 +358,20 @@ export class LocalLlmService {
       };
     }
     return this.supervisor.estimateMemory(request);
+  }
+
+  // 读取最近修改的模块日志尾部；没有日志时返回空列表
+  async getLogTail(maxLines = 200): Promise<LocalLlmLogTailResponse> {
+    const module = this.lastResolvedModule;
+    if (!module) {
+      return { file: null, lines: [] };
+    }
+    const logsDir = path.join(
+      module.moduleRoot,
+      ...module.manifest.dataLayout.logsDir.split(/[\\/]+/).filter(Boolean),
+    );
+    const tail = await readLatestLocalLlmLogTail(logsDir, maxLines);
+    return tail ?? { file: null, lines: [] };
   }
 
   // 从引擎重新拉取实例状态

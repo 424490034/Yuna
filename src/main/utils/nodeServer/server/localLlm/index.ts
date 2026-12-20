@@ -26,3 +26,5 @@ export const localLlmUnloadInstanceHandler = handlers.unloadInstance;
 export const localLlmDistributionListHandler = handlers.distributionList;
 // 安装并激活模块
 export const localLlmInstallModuleHandler = handlers.installModule;
+// 读取最近修改的模块日志尾部
+export const localLlmLogTailHandler = handlers.logTail;

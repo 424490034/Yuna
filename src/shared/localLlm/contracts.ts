@@ -1370,6 +1370,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   listDistribution: { name: 'LocalLlmDistributionList', path: '/local-llm/module/distribution' },
   // 请求安装受信分发清单中的模块并激活
   installModule: { name: 'LocalLlmModuleInstall', path: '/local-llm/module/install' },
+  // 读取最近修改的模块日志尾部
+  logTail: { name: 'LocalLlmLogTail', path: '/local-llm/logs/tail' },
 } as const;
 
 // 管理路由名类型
@@ -1392,6 +1394,14 @@ export interface LocalLlmInstallableModule {
 export interface LocalLlmDistributionListing {
   // 与当前宿主平台和架构匹配的条目
   modules: LocalLlmInstallableModule[];
+}
+
+// 最近修改的模块日志尾部
+export interface LocalLlmLogTailResponse {
+  // 日志文件名；没有日志时为 null
+  file: string | null;
+  // 按时间顺序排列的尾部行
+  lines: string[];
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

@@ -517,3 +517,12 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - `LocalLlmService` 在模块初始化成功或切换成功时按 `moduleRoot + manifest.dataLayout.modelsDir` 启动/重建监听；`clearModule` 与 `shutdown` 时停止监听；watcher 句柄 `unref()`，不阻止进程退出。
 - 新增 `LocalLlmModelWatcher.test.ts` 覆盖事件合并重启、停止后不回调与目录不可监听静默退化；`LocalLlmService.test.ts` 回归通过（2 suites / 14 tests）。
 - 独立 worktree 内 ESLint exit 0、serial typecheck exit 0。
+
+## 35. 参考功能补齐 8：实时运行日志窗口（独立 worktree）
+
+- 新增 `LocalLlmLogTail`：在模块 `logsDir` 中选择最近修改的 `.log` 文件，只读取尾部 128KB，再取最多 1000 行，避免大日志整体加载；目录不存在/无日志时静默返回空结果。
+- 服务新增 `getLogTail(maxLines)`，管理接口新增 `/local-llm/logs/tail`（`maxLines` 仅允许 1–500 的整数，缺省 200），Api 新增 `readLogTail`，返回 `{ file, lines }`（只暴露日志文件名，不暴露宿主目录）。
+- 模型库摘要栏新增“查看运行日志”图标按钮；新增 `ModelLogDialog`：打开后立即加载并每 2 秒刷新，显示日志文件名、行内容与统一失败提示；关闭时清理轮询；Modal 挂载到当前窗口 `#root`（`getYunaRootPopupContainer`）。
+- 验证：独立 worktree 内 contracts/handlers/LocalLlmLogTail/ModelLibrary 共 4 suites / 115 tests 通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
+
+注：仍未做真实打包环境/真实 UI 的日志窗口交互验收；多模型、API completions/embeddings 等仍待补。

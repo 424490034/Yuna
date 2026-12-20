@@ -12,6 +12,7 @@ import {
   type LocalLlmEstimateResponse,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
+  type LocalLlmLogTailResponse,
   type LocalLlmDistributionListing,
   type LocalLlmManagementRoutePath,
   type LocalLlmModulePickResult,
@@ -62,6 +63,8 @@ export interface LocalLlmApi {
   installModule: (request: { moduleId: string; moduleVersion: string }) => Promise<LocalLlmSnapshot>;
   // 按加载预设估算显存/内存占用
   estimateMemory: (request: LocalLlmLoadRequest) => Promise<LocalLlmEstimateResponse>;
+  // 读取最近修改的模块日志尾部
+  readLogTail: (maxLines?: number) => Promise<LocalLlmLogTailResponse>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -202,6 +205,20 @@ function parseEstimateResponse(input: unknown): LocalLlmEstimateResponse {
   };
 }
 
+// 校验日志尾部响应
+function parseLogTailResponse(input: unknown): LocalLlmLogTailResponse {
+  const raw = input as { file?: unknown; lines?: unknown } | null;
+  if (
+    !raw ||
+    (raw.file !== null && typeof raw.file !== 'string') ||
+    !Array.isArray(raw.lines) ||
+    raw.lines.some((line) => typeof line !== 'string')
+  ) {
+    throw new Error('local_llm_log_tail_invalid');
+  }
+  return { file: raw.file, lines: raw.lines as string[] };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -287,5 +304,13 @@ export const localLlmApi: LocalLlmApi = {
       request,
     );
     return parseEstimateResponse(raw);
+  },
+  async readLogTail(maxLines) {
+    // 日志读取只返回尾部行，不暴露宿主目录
+    const raw = await postManagementRaw(
+      LOCAL_LLM_MANAGEMENT_ROUTES.logTail.path,
+      maxLines === undefined ? {} : { maxLines },
+    );
+    return parseLogTailResponse(raw);
   },
 };

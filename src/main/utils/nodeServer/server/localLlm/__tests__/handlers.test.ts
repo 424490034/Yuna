@@ -60,6 +60,10 @@ function createHarness() {
         fits: true,
       },
     })),
+    getLogTail: jest.fn(async () => ({
+      file: 'llama-server-inst-1.log',
+      lines: ['line one', 'line two'],
+    })),
     installDistributionModule: jest.fn(async (): Promise<unknown> => ({
       ok: true,
       value: {
@@ -93,6 +97,7 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmDistributionList).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.listDistribution.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmLogTail).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.logTail.path);
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );
@@ -202,6 +207,19 @@ describe('localLlm 管理路由处理器', () => {
     ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     await expect(
       handlers.estimateMemory({ requestBody: { body: { modelId: '', preset: {} } } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+  });
+
+  it('读取日志尾部并校验 maxLines 范围', async () => {
+    const { handlers, service } = createHarness();
+    await expect(
+      handlers.logTail({ requestBody: { body: { maxLines: 100 } } }),
+    ).resolves.toEqual({ file: 'llama-server-inst-1.log', lines: ['line one', 'line two'] });
+    expect(service.getLogTail).toHaveBeenCalledWith(100);
+    await expect(handlers.logTail()).resolves.toMatchObject({ lines: ['line one', 'line two'] });
+    expect(service.getLogTail).toHaveBeenLastCalledWith(200);
+    await expect(
+      handlers.logTail({ requestBody: { body: { maxLines: 501 } } }),
     ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
   });
 

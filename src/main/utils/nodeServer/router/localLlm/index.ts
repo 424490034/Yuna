@@ -5,6 +5,7 @@ import {
   localLlmDistributionListHandler,
   localLlmInstallModuleHandler,
   localLlmLoadInstanceHandler,
+  localLlmLogTailHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -22,4 +23,5 @@ export default {
   [NodeIPCServerUrl.LocalLlmUnloadInstance]: localLlmUnloadInstanceHandler,
   [NodeIPCServerUrl.LocalLlmDistributionList]: localLlmDistributionListHandler,
   [NodeIPCServerUrl.LocalLlmInstallModule]: localLlmInstallModuleHandler,
+  [NodeIPCServerUrl.LocalLlmLogTail]: localLlmLogTailHandler,
 };

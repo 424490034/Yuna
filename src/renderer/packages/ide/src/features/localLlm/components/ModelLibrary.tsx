@@ -22,6 +22,7 @@ import {
   writeModelLibraryPreferences,
 } from '../utils/localLlmPreferences';
 import { LibraryToolbar } from './LibraryToolbar';
+import { ModelLogDialog } from './ModelLogDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -67,6 +68,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   );
   // 模型自定义标签；空值表示回落到模型默认名
   const [labels, setLabels] = useState<Record<string, string>>(() => readModelLabels());
+  // 运行日志窗口是否打开
+  const [logsOpen, setLogsOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -129,6 +132,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
       return next;
     });
   }, []);
+  // 打开运行日志窗口
+  const handleOpenLogs = useCallback(() => setLogsOpen(true), []);
+  // 关闭运行日志窗口
+  const handleCloseLogs = useCallback(() => setLogsOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -184,6 +191,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onSelectFile={controller.selectFile}
         onClearModule={controller.clearModule}
         onRefresh={controller.refresh}
+        onOpenLogs={handleOpenLogs}
       />
       <MainLayout>
         <LibraryColumn>
@@ -226,6 +234,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
           onRenameModel={handleRenameModel}
         />
       </MainLayout>
+      <ModelLogDialog open={logsOpen} onClose={handleCloseLogs} />
     </>
   );
 }
