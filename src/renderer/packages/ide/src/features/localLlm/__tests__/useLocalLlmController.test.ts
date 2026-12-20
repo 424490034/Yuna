@@ -44,6 +44,9 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     quantizeModel: jest.fn(),
     getQuantizeStatus: jest.fn(),
     cancelQuantize: jest.fn(),
+    generateImatrix: jest.fn(),
+    getImatrixStatus: jest.fn(),
+    cancelImatrix: jest.fn(),
     ...overrides,
   };
 }

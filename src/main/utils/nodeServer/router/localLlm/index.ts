@@ -17,6 +17,9 @@ import {
   localLlmQuantizeHandler,
   localLlmQuantizeStatusHandler,
   localLlmQuantizeCancelHandler,
+  localLlmGenerateImatrixHandler,
+  localLlmImatrixStatusHandler,
+  localLlmImatrixCancelHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -46,4 +49,7 @@ export default {
   [NodeIPCServerUrl.LocalLlmQuantize]: localLlmQuantizeHandler,
   [NodeIPCServerUrl.LocalLlmQuantizeStatus]: localLlmQuantizeStatusHandler,
   [NodeIPCServerUrl.LocalLlmQuantizeCancel]: localLlmQuantizeCancelHandler,
+  [NodeIPCServerUrl.LocalLlmGenerateImatrix]: localLlmGenerateImatrixHandler,
+  [NodeIPCServerUrl.LocalLlmImatrixStatus]: localLlmImatrixStatusHandler,
+  [NodeIPCServerUrl.LocalLlmImatrixCancel]: localLlmImatrixCancelHandler,
 };

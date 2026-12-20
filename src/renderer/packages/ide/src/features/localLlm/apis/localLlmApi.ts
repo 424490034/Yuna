@@ -18,6 +18,8 @@ import {
   type LocalLlmBenchmarkResult,
   type LocalLlmQuantizeRequest,
   type LocalLlmQuantizeStatus,
+  type LocalLlmImatrixRequest,
+  type LocalLlmImatrixStatus,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -105,6 +107,12 @@ export interface LocalLlmApi {
   getQuantizeStatus: (taskId: string) => Promise<LocalLlmQuantizeStatus>;
   // 取消 GGUF 量化任务
   cancelQuantize: (taskId: string) => Promise<LocalLlmQuantizeStatus>;
+  // 从文本生成 imatrix
+  generateImatrix: (input: LocalLlmImatrixRequest) => Promise<LocalLlmImatrixStatus>;
+  // 查询 imatrix 生成任务状态
+  getImatrixStatus: (taskId: string) => Promise<LocalLlmImatrixStatus>;
+  // 取消 imatrix 生成任务
+  cancelImatrix: (taskId: string) => Promise<LocalLlmImatrixStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -470,6 +478,30 @@ function parseQuantizeStatus(input: unknown): LocalLlmQuantizeStatus {
   };
 }
 
+// 校验 imatrix 任务状态
+function parseImatrixStatus(input: unknown): LocalLlmImatrixStatus {
+  const record = input as Record<string, unknown> | null;
+  const states = ['running', 'done', 'failed', 'cancelled'];
+  if (
+    !record ||
+    typeof record.taskId !== 'string' ||
+    typeof record.modelId !== 'string' ||
+    typeof record.state !== 'string' ||
+    !states.includes(record.state) ||
+    (record.outputPath !== null && typeof record.outputPath !== 'string') ||
+    (record.error !== null && typeof record.error !== 'string')
+  ) {
+    throw new Error('local_llm_imatrix_status_invalid');
+  }
+  return {
+    taskId: record.taskId,
+    modelId: record.modelId,
+    state: record.state as LocalLlmImatrixStatus['state'],
+    outputPath: record.outputPath,
+    error: record.error,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -626,5 +658,21 @@ export const localLlmApi: LocalLlmApi = {
       taskId,
     });
     return parseQuantizeStatus(raw);
+  },
+  async generateImatrix(input) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.generateImatrix.path, input);
+    return parseImatrixStatus(raw);
+  },
+  async getImatrixStatus(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.imatrixStatus.path, {
+      taskId,
+    });
+    return parseImatrixStatus(raw);
+  },
+  async cancelImatrix(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cancelImatrix.path, {
+      taskId,
+    });
+    return parseImatrixStatus(raw);
   },
 };

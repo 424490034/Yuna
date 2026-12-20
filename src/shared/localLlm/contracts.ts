@@ -1410,6 +1410,12 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   quantizeStatus: { name: 'LocalLlmQuantizeStatus', path: '/local-llm/quantize/status' },
   // 取消 GGUF 量化任务
   cancelQuantize: { name: 'LocalLlmQuantizeCancel', path: '/local-llm/quantize/cancel' },
+  // 从文本生成 imatrix
+  generateImatrix: { name: 'LocalLlmGenerateImatrix', path: '/local-llm/imatrix' },
+  // 查询 imatrix 生成任务状态
+  imatrixStatus: { name: 'LocalLlmImatrixStatus', path: '/local-llm/imatrix/status' },
+  // 取消 imatrix 生成任务
+  cancelImatrix: { name: 'LocalLlmImatrixCancel', path: '/local-llm/imatrix/cancel' },
 } as const;
 
 // 管理路由名类型
@@ -1630,6 +1636,32 @@ export interface LocalLlmQuantizeStatus {
   state: 'running' | 'done' | 'failed' | 'cancelled';
   // 成功后输出文件名
   outputFileName: string | null;
+  // 失败原因代码
+  error: string | null;
+}
+
+// imatrix 生成请求
+export interface LocalLlmImatrixRequest {
+  // 已扫描的模型 ID
+  modelId: string;
+  // 校准文本文件路径
+  textPath: string;
+  // 可选线程数
+  threads?: number;
+  // 可选最多处理 chunk 数
+  chunks?: number;
+}
+
+// imatrix 生成任务状态
+export interface LocalLlmImatrixStatus {
+  // 任务 ID
+  taskId: string;
+  // 模型 ID
+  modelId: string;
+  // running / done / failed / cancelled
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  // 生成的 imatrix 绝对路径（完成后提供）
+  outputPath: string | null;
   // 失败原因代码
   error: string | null;
 }

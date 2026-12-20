@@ -50,3 +50,9 @@ export const localLlmQuantizeHandler = handlers.quantizeModel;
 export const localLlmQuantizeStatusHandler = handlers.quantizeStatus;
 // 取消 GGUF 量化任务
 export const localLlmQuantizeCancelHandler = handlers.cancelQuantize;
+// 从文本生成 imatrix
+export const localLlmGenerateImatrixHandler = handlers.generateImatrix;
+// 查询 imatrix 生成任务状态
+export const localLlmImatrixStatusHandler = handlers.imatrixStatus;
+// 取消 imatrix 生成任务
+export const localLlmImatrixCancelHandler = handlers.cancelImatrix;

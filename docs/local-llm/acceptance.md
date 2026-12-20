@@ -752,6 +752,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：自动生成 imatrix（llama-imatrix + 校准文本）、HF 模型转 GGUF、量化历史记录。
 
+## 63. 部署功能补齐 16：从校准文本生成 imatrix 后端
+
+- 新增 `LocalLlmImatrixManager`：调用 `llama-imatrix -m <source> -f <text> -o <temp> --output-format gguf [-t threads] [--chunks N]`，成功后把临时文件名改为 `<stem>.imatrix.gguf` 并返回 `outputPath`；文本不存在拒绝启动（`text_not_found`）；目标已存在拒绝覆盖；工具失败清理临时文件标记 failed，支持 `cancel(taskId)`（cancelled / `imatrix_cancelled`）。
+- 新增路由 `/local-llm/imatrix`、`/local-llm/imatrix/status`、`/local-llm/imatrix/cancel` 与对应 `LocalLlmApi.generateImatrix` / `getImatrixStatus` / `cancelImatrix`；handler 校验 modelId、textPath、线程数 1–128、chunks 1–10000，并查找 `llama-imatrix` 工具。
+- 验证：新增 `LocalLlmImatrixManager.test.ts` 2 tests（参数与输出改名、缺失文本拒绝、取消）；imatrix/contracts/handlers 共 114 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：imatrix 生成 UI 入口、HF 模型转 GGUF、量化/ imatrix 历史记录。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

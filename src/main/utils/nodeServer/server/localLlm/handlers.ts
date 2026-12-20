@@ -18,6 +18,7 @@ import {
   type LocalLlmBenchmarkResult,
   type LocalLlmQuantizeStatus,
   type LocalLlmQuantizationType,
+  type LocalLlmImatrixStatus,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -43,6 +44,7 @@ import { LocalLlmModelDownloadManager } from '../../../localLlm/LocalLlmModelDow
 import { checkLocalModelUpdates } from '../../../localLlm/LocalLlmModelUpdates';
 import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
 import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManager';
+import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -138,6 +140,23 @@ export interface LocalLlmRouteHandlers {
   cancelQuantize: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmQuantizeStatus>;
+  // 从文本生成 imatrix
+  generateImatrix: (
+    context?: LocalLlmHandlerContext<{
+      modelId: string;
+      textPath: string;
+      threads?: number;
+      chunks?: number;
+    }>,
+  ) => Promise<LocalLlmImatrixStatus>;
+  // 查询 imatrix 生成任务状态
+  imatrixStatus: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmImatrixStatus>;
+  // 取消 imatrix 生成任务
+  cancelImatrix: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmImatrixStatus>;
 }
 
 // 构造统一不可用错误
@@ -180,6 +199,7 @@ export function createLocalLlmHandlers(
 ): LocalLlmRouteHandlers {
   const modelDownloads = new LocalLlmModelDownloadManager();
   const quantizeManager = new LocalLlmQuantizeManager();
+  const imatrixManager = new LocalLlmImatrixManager();
   return {
     async snapshot(context) {
       // 快照读取不依赖请求体
@@ -533,6 +553,75 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       const status = quantizeManager.cancel(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async generateImatrix(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.modelId !== 'string' ||
+        typeof body.textPath !== 'string' ||
+        !body.textPath.trim()
+      ) {
+        throw unavailable();
+      }
+      if (
+        body.threads !== undefined &&
+        (typeof body.threads !== 'number' ||
+          !Number.isInteger(body.threads) ||
+          body.threads < 1 ||
+          body.threads > 128)
+      ) {
+        throw unavailable();
+      }
+      if (
+        body.chunks !== undefined &&
+        (typeof body.chunks !== 'number' ||
+          !Number.isInteger(body.chunks) ||
+          body.chunks < 1 ||
+          body.chunks > 10000)
+      ) {
+        throw unavailable();
+      }
+      const sourcePath = service.getModelSourcePath(body.modelId);
+      const toolPath = service.getLlamaToolPath('llama-imatrix');
+      if (!sourcePath || !toolPath) {
+        throw unavailable();
+      }
+      try {
+        return imatrixManager.start({
+          modelId: body.modelId,
+          sourcePath,
+          textPath: body.textPath.trim(),
+          toolPath,
+          ...(typeof body.threads === 'number' ? { threads: body.threads } : {}),
+          ...(typeof body.chunks === 'number' ? { chunks: body.chunks } : {}),
+        });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async imatrixStatus(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = imatrixManager.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async cancelImatrix(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = imatrixManager.cancel(body.taskId);
       if (!status) {
         throw unavailable();
       }
