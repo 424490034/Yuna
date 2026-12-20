@@ -363,5 +363,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 结论：本轮因应用用量配额门禁未能重跑 IDE 对话，最终回答完成仍未验证；§19 的“请求达到本地引擎实例”结论来自上一轮实际运行的 `busy`/`activeRequests` 观察。再次按应用设置恢复 userData 备份并停止调试实例，无残留进程。需要确认：本地模型是否应当计入“AI 用量”配额；若应计入，需要等配额窗口重置/调整配额后才能继续该验收。
 
 补充定位（2026-12-20）：页面收到的 `{"error":{"message":"Forbidden","type":"forbidden_error","code":"forbidden"}}` 与本地网关 `gateway/errors.ts` 对 403 鉴权失败生成的 OpenAI 错误信封一致（而非云端配额系统的专属格式）；`AI 用量已达上限…` 只是 `streamErrorHandler` 对 403/use-limit 文本的通用展示映射。因此这次 403 更可能来自本地网关的 API Key 校验失败（provider 配置中的 apiKey 与重启后网关实际 apiKey 不一致），但本轮未保存重启后两者的比对证据；下一步应先用同一个 key 请求网关 `/v1/models` 验证，再决定是配额问题还是测试配置问题。
-
-补充比对（2026-12-20）：按上一步做了受控验证：创建诊断网关并重启应用、重启后从 `ide-yuna-settings.json` 读取临时 provider 的 apiKey、通过 nodeServer list 读取自动拉起网关的 apiKey，两者 **完全相等**（sha256 前 12 位同为 `1831b91dcbdb`，长度均 44，前缀 `sk-yuna-lgw-`），且用该 key 请求网关 `GET /v1/models` 返回 **200**（列表包含 `local-llm:qwen2.5-0.5b-instruct:q4_k_m`）。因此 §20 的 403 不能简单归因于“provider apiKey 与重启后网关 apiKey 不一致”；仍需在页面发送请求时抓取实际 403 来源（是否来自另一个中间层/辅助模型请求），或在重试后查看 `ai.log`/网关请求日志进一步定位。诊断网关、临时 provider 与 settings/userData 备份已全部恢复，无残留进程。
