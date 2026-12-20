@@ -22,6 +22,7 @@ import {
 } from '../LocalLlmService';
 import path from 'node:path';
 import os from 'node:os';
+import fs from 'node:fs';
 
 // 构造最小快照
 function createSnapshot(revision = 1): LocalLlmSnapshot {
@@ -423,6 +424,31 @@ describe('LocalLlmService', () => {
       await harness.service.shutdown();
     } finally {
       jest.useRealTimers();
+    }
+  });
+
+  it('切换 llama.cpp 构建目录后停止并重启当前引擎', async () => {
+    const active = createResolvedModule('model.current');
+    const harness = createHarness({ activeModule: active });
+    await harness.service.initialize();
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-build-'));
+    try {
+      harness.configStore.filePath = path.join(root, 'local-llm', 'config.json');
+      const buildDir = path.join(root, 'llama-build');
+      await fs.promises.mkdir(buildDir, { recursive: true });
+      await fs.promises.writeFile(path.join(buildDir, 'llama-server.exe'), 'binary');
+      const startsBefore = harness.supervisor.start.mock.calls.length;
+      const result = await harness.service.setLlamaBuildDirectory(buildDir);
+      expect(result).toEqual({ directory: buildDir, restartRequired: false });
+      expect(harness.supervisor.stop).toHaveBeenCalled();
+      expect(harness.supervisor.start.mock.calls.length).toBe(startsBefore + 1);
+      expect(
+        JSON.parse(
+          await fs.promises.readFile(path.join(root, 'local-llm', 'llama-build.json'), 'utf8'),
+        ),
+      ).toEqual({ directory: buildDir });
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
 });

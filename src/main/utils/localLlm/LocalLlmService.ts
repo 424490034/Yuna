@@ -437,7 +437,10 @@ export class LocalLlmService {
       await writeLlamaBuildConfig(configDir, null);
       this.llamaBuildDir = null;
       this.supervisor.setLlamaServerPath?.(null);
-      return { directory: null, restartRequired: true };
+      return {
+        directory: null,
+        restartRequired: !(await this.restartEngineForBuildChange()),
+      };
     }
     const trimmed = directory.trim();
     const server = trimmed ? resolveLlamaServer(trimmed) : null;
@@ -447,7 +450,31 @@ export class LocalLlmService {
     await writeLlamaBuildConfig(configDir, { directory: trimmed });
     this.llamaBuildDir = trimmed;
     this.supervisor.setLlamaServerPath?.(server);
-    return { directory: trimmed, restartRequired: true };
+    return {
+      directory: trimmed,
+      restartRequired: !(await this.restartEngineForBuildChange()),
+    };
+  }
+
+  // llama.cpp 构建变更后重启当前模块引擎；没有活动模块时视为无需重启
+  private async restartEngineForBuildChange(): Promise<boolean> {
+    const module = this.lastResolvedModule;
+    if (!module) {
+      return true;
+    }
+    return this.enqueueMutation(async () => {
+      try {
+        await this.supervisor.stop();
+        const result = await this.supervisor.start(module);
+        if (result.fault) {
+          await this.recordFault(result.fault);
+          return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    });
   }
 
   // 在当前模块常见位置查找 llama.cpp 工具（如 llama-quantize）

@@ -89,7 +89,7 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
     try {
       const result = await localLlmApi.setLlamaBuild(directory.trim());
       setCurrent(result.directory);
-      setMessage('已保存，重新启动或重载引擎后生效。');
+      setMessage(result.restartRequired ? '已保存，请在下次启动或重载引擎后生效。' : '已保存并重启当前引擎。');
     } catch {
       setFailed(true);
     } finally {
@@ -108,7 +108,11 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
       const result = await localLlmApi.setLlamaBuild(null);
       setCurrent(result.directory);
       setDirectory('');
-      setMessage('已清除自定义构建，重新启动或重载引擎后生效。');
+      setMessage(
+        result.restartRequired
+          ? '已清除自定义构建，请在下次启动或重载引擎后生效。'
+          : '已清除自定义构建并重启当前引擎。',
+      );
     } catch {
       setFailed(true);
     } finally {

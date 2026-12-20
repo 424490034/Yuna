@@ -836,6 +836,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：切换后自动重启引擎、按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置等其它部署待办。
 
+## 73. 部署功能补齐 26：切换 llama.cpp 构建后自动重启当前引擎
+
+- `LocalLlmService.setLlamaBuildDirectory` 在保存/清除构建配置并更新 `YUNA_LOCAL_LLM_LLAMA_SERVER` 路径后，若存在 `lastResolvedModule`，会通过串行队列执行 `supervisor.stop()` 再 `supervisor.start(lastResolvedModule)`，返回 `restartRequired: false`（重启成功）或 true（没有活动模块/重启失败）；失败会记录 fault。
+- `LlamaBuildDialog` 根据 `restartRequired` 展示“已保存并重启当前引擎”或“已保存，请在下次启动或重载引擎后生效”。
+- 验证：`LocalLlmService.test.ts` 新增构建切换测试（stop 后再 start、配置 JSON 持久化），14 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
