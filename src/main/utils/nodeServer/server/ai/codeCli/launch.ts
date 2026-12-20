@@ -62,7 +62,7 @@ export async function launchToolHandler({
     return {
       data: {
         success: false,
-        message: 'DeepSeek Harness 通过 Web UI 启动，请使用面板中的启动按钮',
+        message: 'DSH 通过 Web UI 启动，请使用面板中的启动按钮',
       },
     };
   }

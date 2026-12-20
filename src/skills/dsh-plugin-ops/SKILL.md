@@ -1,7 +1,7 @@
 ---
 name: dsh-plugin-ops
 description: |
-  Install DSH (DeepSeek Harness) plugins into this IDE and troubleshoot activation or
+  Install DSH (DSH) plugins into this IDE and troubleshoot activation or
   runtime failures. Use when the user asks to install/enable a DSH plugin, a plugin
   shows as inactive/rejected, plugin tools or commands do not appear, plugin runtime
   logs show listener failures, or the user asks why a plugin is not working. Covers

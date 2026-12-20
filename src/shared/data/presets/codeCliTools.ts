@@ -268,7 +268,7 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   }),
   defineCodeCliTool({
     id: CodeCli.DEEPSEEK_HARNESS,
-    name: 'DeepSeek Harness',
+    name: 'DSH',
     description: 'DeepSeek 官方 Web 托管编码代理（DSH）',
     executable: 'dsh',
     packageName: '@deepseek-ai/dsh',

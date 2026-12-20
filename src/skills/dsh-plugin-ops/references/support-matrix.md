@@ -151,7 +151,7 @@ only reflects enablement):
   operations map to IDE `term:*` RPC. Agent-control hand-back and streaming roster
   semantics are simplified because IDE terminals currently expose no origin or
   control-owner face → 部分支持 for sidebar-terminal plugins.
-- **Official UI source audit** — the installed DeepSeek Harness app archive
+- **Official UI source audit** — the installed DSH app archive
   (`0.3.0-rc.4`) was audited for SlotMap and owner props. Those packages are not
   runtime dependencies of this repository, so contracts are checked statically;
   a package should still get a real activation smoke test before being labelled

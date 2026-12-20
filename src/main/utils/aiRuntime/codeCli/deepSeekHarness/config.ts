@@ -1,4 +1,4 @@
-// info DeepSeek Harness（DSH 0.2.0+）配置写盘：~/.dsh/profiles/web/cordis.patch.yml + .credentials.yaml
+// info DSH（DSH 0.2.0+）配置写盘：~/.dsh/profiles/web/cordis.patch.yml + .credentials.yaml
 // info 快照回滚、route 所有权保护、direct 身份派生与端点解析
 
 import crypto from 'node:crypto';
@@ -201,7 +201,7 @@ async function acquireLock(filePath: string): Promise<HeldLock> {
       const elapsed = Date.now() - startedAt;
       if (elapsed >= LOCK_TIMEOUT_MS) {
         throw new Error(
-          `Timed out waiting for DeepSeek Harness config lock: ${path.basename(lockPath)}`,
+          `Timed out waiting for DSH config lock: ${path.basename(lockPath)}`,
         );
       }
       await delay(Math.min(backoff, LOCK_TIMEOUT_MS - elapsed));
@@ -259,14 +259,14 @@ function parseMappingDocument(snapshot: FileSnapshot): Document {
   const document = parseDocument(source);
   if (document.errors.length > 0) {
     throw new Error(
-      `Invalid DeepSeek Harness YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
+      `Invalid DSH YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
         document.errors[0],
       )}`,
     );
   }
   if (!isMap(document.contents)) {
     throw new Error(
-      `DeepSeek Harness ${path.basename(snapshot.filePath)} must contain a YAML mapping`,
+      `DSH ${path.basename(snapshot.filePath)} must contain a YAML mapping`,
     );
   }
   return document;
@@ -282,7 +282,7 @@ function parseSequenceDocument(snapshot: FileSnapshot): Document | undefined {
   const document = parseDocument(source);
   if (document.errors.length > 0) {
     throw new Error(
-      `Invalid DeepSeek Harness YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
+      `Invalid DSH YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
         document.errors[0],
       )}`,
     );
@@ -361,7 +361,7 @@ function renderProfilePatch(
     const credentialRef = llmEntry.getIn([...routePath, 'apiKeyEnv']);
     if (credentialRef !== projection.credentialRef) {
       throw new Error(
-        `DeepSeek Harness route ${projection.route} is not owned by Yuan Platform`,
+        `DSH route ${projection.route} is not owned by Yuan Platform`,
       );
     }
   }
@@ -426,7 +426,7 @@ function renderCredentials(
   const document = parseMappingDocument(snapshot);
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(credentialRef)) {
     throw new Error(
-      `DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`,
+      `DSH credential reference ${JSON.stringify(credentialRef)} is invalid`,
     );
   }
   // info DSH 0.1.1 要求凭据嵌套在 version: 1 + refs 下，且拒绝任何未知顶层 key。
@@ -473,7 +473,7 @@ async function restoreSnapshots(
   if (failures.length > 0) {
     throw new AggregateError(
       failures,
-      'Failed to restore DeepSeek Harness config files',
+      'Failed to restore DSH config files',
     );
   }
 }
@@ -502,7 +502,7 @@ export function resolveDeepSeekHarnessEndpoint(
   const rawBaseUrl = account.baseUrl;
   if (!rawBaseUrl) {
     throw new Error(
-      `Provider ${providerId} has no API host configured for DeepSeek Harness`,
+      `Provider ${providerId} has no API host configured for DSH`,
     );
   }
   const normalized = rawBaseUrl.trim().replace(/\/+$/, '');
@@ -568,7 +568,7 @@ export async function writeDeepSeekHarnessConfig(
       } catch (rollbackError) {
         throw new AggregateError(
           [error, rollbackError],
-          'Failed to roll back DeepSeek Harness config transaction',
+          'Failed to roll back DSH config transaction',
         );
       }
       throw error;

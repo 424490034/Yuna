@@ -58,7 +58,7 @@ export const useContextMenuOpenCodeCli = () =>
 const extractErrorMessage = (error: unknown): string | undefined =>
   (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
 
-// info 打开编码 CLI 并带上启动反馈：仅对 Web 托管型工具（如 DeepSeek Harness）显示 loading toast，
+// info 打开编码 CLI 并带上启动反馈：仅对 Web 托管型工具（如 DSH）显示 loading toast，
 // info 因需等待 Web 服务就绪较慢，期间给用户可感知提示，失败时展示后端返回的原因
 export const useContextMenuOpenCodeCliWithFeedback = () => {
   const [, openCodeCli] = useContextMenuOpenCodeCli();
@@ -75,17 +75,17 @@ export const useContextMenuOpenCodeCliWithFeedback = () => {
       // info 持久 loading toast（duration 0 不自动关闭），Web 服务就绪后由下方手动关闭
       const hideLoading = message.open({
         type: 'loading',
-        content: '正在启动 DeepSeek Harness，请稍候...',
+        content: '正在启动 DSH，请稍候...',
         duration: 0,
       });
 
       try {
         await openCodeCli({ data: { toolId, projectId } });
         hideLoading();
-        message.success('DeepSeek Harness 已启动，请在打开的浏览器中操作');
+        message.success('DSH 已启动，请在打开的浏览器中操作');
       } catch (error) {
         hideLoading();
-        message.error(extractErrorMessage(error) || 'DeepSeek Harness 启动失败');
+        message.error(extractErrorMessage(error) || 'DSH 启动失败');
       }
     },
     [openCodeCli],

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 简体中文文案（国内软件常用说法）
  */
 import { scmMessagesZhCN } from './scmMessages';
@@ -4354,8 +4354,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.codeCli.panel.getControlUrlFailed': '获取控制台地址失败',
   'settings.codeCli.panel.openWebUiFailed': '打开 Web UI 失败',
   'settings.codeCli.panel.selectProviderFirst': '请先选择模型供应商',
-  'settings.codeCli.panel.dshStopped': 'DeepSeek Harness 已停止',
-  'settings.codeCli.panel.dshNotRunning': 'DeepSeek Harness 未运行，请先启动',
+  'settings.codeCli.panel.dshStopped': 'DSH 已停止',
+  'settings.codeCli.panel.dshNotRunning': 'DSH 未运行，请先启动',
   'settings.codeCli.panel.getWebUiUrlFailed': '获取 Web UI 地址失败',
   'settings.codeCli.panel.hermesStopped': 'Hermes Dashboard 已停止',
   'settings.codeCli.panel.hermesNotRunning': 'Hermes Dashboard 未运行，请先启动',
