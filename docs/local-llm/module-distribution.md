@@ -205,9 +205,8 @@ node scripts/local-llm/sign-module.mjs `
 
 **当前状态（W8 收尾时）**：
 
-- `LocalLlmServiceRuntime` 现在同时从 `resources/local-llm/module-distribution.json` 读取可选的受信分发清单（开发态 `app.getAppPath()/resources/local-llm/module-distribution.json`，打包态 `process.resourcesPath/resources/local-llm/module-distribution.json`），校验通过后注入服务并自动装配下载中心安装器；文件缺失或非法时为 null，不影响启动，也不会让渲染层传入 URL。
-- 当前仓库**没有**发布用 `module-distribution.json`（只提供解析、校验与装配能力，随包资源只有受信公钥）；因此应用默认路径仍没有可点击的下载安装触发界面，发布侧提供受信分发清单后还需补触发入口与实机验收。
-- 当前可用的实机路径是“本地已有模块目录/清单/入口文件 → 模块选择 → 签名与哈希校验 → 启动引擎”；下载安装与自动更新应在受信分发清单实际提供并接入触发入口后单独验收（见 [验收记录](./acceptance.md) 的待执行项）。
+- `LocalLlmServiceRuntime.getOrCreateLocalLlmService()` 目前只注入 `userDataDir` 与从 `resources/local-llm/trusted-keys.json` 加载的受信公钥，**尚未注入受信分发清单/安装器**，因此应用默认启动路径还没有可用的下载中心安装入口；相关适配器与测试已完成，待发布侧提供受信分发配置后由主进程接入。
+- 当前可用的实机路径是“本地已有模块目录/清单/入口文件 → 模块选择 → 签名与哈希校验 → 启动引擎”；下载安装与自动更新应在分发清单接入后单独验收（见 [验收记录](./acceptance.md) 的待执行项）。
 - 不要把下载地址写进前端、文档或资源来临时绕过受信配置；分发配置属于主进程受信输入。
 
 ## 10. 版本与回滚规则

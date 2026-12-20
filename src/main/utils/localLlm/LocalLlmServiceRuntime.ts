@@ -11,10 +11,6 @@ import {
   type LocalLlmService,
 } from './LocalLlmService';
 import { loadLocalLlmTrustedKeysFromApp } from './LocalLlmTrustedKeys';
-import {
-  loadLocalLlmTrustedDistributionFromApp,
-} from './LocalLlmTrustedDistribution';
-import type { LocalLlmModuleDistribution } from './LocalLlmModuleDistribution';
 import type { LocalLlmTrustedPublicKeys } from './moduleSignature';
 
 // 进程级服务实例
@@ -61,18 +57,6 @@ export function createLocalLlmRuntimeService(
 ): LocalLlmService {
   // 默认使用真实服务工厂，测试可替换以观察注入的受信公钥
   const createService = options.createService ?? createLocalLlmService;
-  // 读取随包受信分发清单；缺失或非法时为 null，不阻断服务创建
-  let distribution: LocalLlmModuleDistribution | null = null;
-  try {
-    distribution = loadLocalLlmTrustedDistributionFromApp({
-      isPackaged: options.isPackaged,
-      appPath: options.appPath,
-      resourcesPath: options.resourcesPath,
-      readFile: options.readFile,
-    });
-  } catch {
-    distribution = null;
-  }
   return createService({
     userDataDir: options.userDataDir,
     trustedPublicKeys: loadRuntimeTrustedPublicKeys({
@@ -81,7 +65,6 @@ export function createLocalLlmRuntimeService(
       resourcesPath: options.resourcesPath,
       readFile: options.readFile,
     }),
-    ...(distribution ? { distribution } : {}),
   });
 }
 

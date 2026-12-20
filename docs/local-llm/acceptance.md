@@ -110,7 +110,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 | 项目 | 状态 | 说明 / 需要谁补齐 |
 | --- | --- | --- |
-| 受信分发清单（下载中心安装）接入默认运行时 | 部分完成 | `LocalLlmServiceRuntime` 已读取并注入可选的 `resources/local-llm/module-distribution.json`（校验失败返回 null）；当前未随包发布该清单，也还没有可点击的下载安装触发入口，下载中心全链路实机验收仍待发布侧提供受信配置后执行 |
+| 受信分发清单（下载中心安装）接入默认运行时 | 未完成 | `createLocalLlmService` 已支持注入 `distribution`/`installRoot`/`installer`，但 `LocalLlmServiceRuntime` 尚未注入受信分发配置；需 lead/发布侧提供受信配置并接入后验收 |
 | 正式发布公钥替换 | 待执行 | 当前资源是开发验收公钥；生产发布前由发布流程生成新密钥对并替换，见 [模块分发与信任](./module-distribution.md) |
 | 真实模型/GPU 验收 | 部分完成 | CPU/CUDA 引擎真实推理、流式取消、适配器冷启动与网关 HTTP E2E 已通过（§8、§12、§13、§14、§15）；IDE/Super Agent 页面共享调用与其余异常路径待执行 |
 | 主题与视觉验收 | 部分完成 | 应用设置 → 外观 → 深色/跟随系统的真实切换与本地 LLM 页面暗色令牌已验证（§16）；与参考页面的并排视觉/间距对照仍待执行 |
@@ -319,13 +319,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 4. 导航到 `#/local-llm`：本地 LLM 管理页面在暗色下保持暗色令牌（同上），截图 `ui3-theme-toggle-dark-local-llm.png`；切回 Yuna 主界面设置点击 `跟随系统` 后恢复 `light` 与原令牌。
 
 这完成了应用自身主题开关的交互验证；与参考页面的并排布局/间距/密度视觉对照仍未执行。
-
-## 17. 受信分发清单读取与默认运行时注入（2026-12-19，lead）
-
-补齐 W8 记录的运行时缺口：
-
-- 新增 `src/main/utils/localLlm/LocalLlmTrustedDistribution.ts`：读取 `resources/local-llm/module-distribution.json`（开发态 appPath，打包态 resourcesPath），严格校验 `schemaVersion:1`、`entries`、模块标识/版本/平台/架构、安全相对路径、sha256、非空 http(s) URL（拒绝带凭据的 URL、重复路径、重复分发目标），异常或缺失返回 null；不接受渲染层输入 URL。
-- `LocalLlmServiceRuntime` 加载该受信清单并在存在时注入 `createLocalLlmService({ distribution })`，从而自动装配 `LocalLlmModuleInstaller`。
-- 新增/更新测试：分发清单解析、非法输入拒绝、开发/打包路径、缺失/读取失败返回 null、运行时注入断言（定向 jest 2 suites / 10 tests 通过；ESLint exit 0；`typecheck` serial exit 0）。
-
-现状：仓库与打包资源当前只有 `trusted-keys.json`，没有发布用 `module-distribution.json`；W7 管理页面也还没有下载安装的触发按钮。因此应用默认路径仍不能从下载中心发起模块安装；需发布侧提供受信分发清单并补一个受控触发入口后，才能完成下载中心全链路实机验收（当前可用的实机路径仍是用户选择本地模块目录/文件）。
