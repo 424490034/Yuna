@@ -284,6 +284,8 @@ describe('CUA 客户端 bundle 激活', () => {
     await waitFor(() => {
       expect(screen.getByText('显示操作动画')).toBeTruthy();
     });
+    // info 系统键鼠说明文案由宿主覆写为"开启后免再次确认"版本
+    expect(screen.getByText(/无需再次确认/)).toBeTruthy();
     await settle();
     const toggle = screen.getByRole('switch', { name: '显示操作动画' }) as HTMLButtonElement;
     expect(toggle.getAttribute('aria-checked')).toBe('false');

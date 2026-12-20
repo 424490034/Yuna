@@ -39,6 +39,7 @@ import {
   resolveDshLocalizedText,
   subscribeDshHostLocale,
 } from './dshLocaleBridge';
+import { applyDshCuaLocaleOverrides } from './dshCuaCopyOverrides';
 import { resolveConfigByPackage } from './syncedConfig';
 import { composerSegmentsActions } from '../../utils/composerStore';
 import { DshResourceRegistry } from './dshResourceRegistry';
@@ -1638,7 +1639,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (!dictsOrLocale || typeof dictsOrLocale !== 'object') {
         return () => undefined;
       }
-      const dicts = dictsOrLocale as DshLocaleDicts;
+      const dicts = applyDshCuaLocaleOverrides(ns, dictsOrLocale as DshLocaleDicts);
       locales.set(ns, dicts);
       bumpDshLocaleRevision();
       invalidateDshTranslators();
@@ -2881,8 +2882,22 @@ const dshInputActionsFace = {
 /** 宿主输入选择器 hook（官方 useInput 消费子集：selector/equality 兼容） */
 const dshUseInput = observableHook(dshInputFace as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void });
 
-/** 宿主侧会话侧栏挂载快照（挂载会话 id；未挂载为 undefined） */
+/** 宿主侧在屏会话快照（官方 sidebarRight.mounted / sessions.onScreen 语义：当前显示的会话 id） */
 const sidebarMountedStore = createSnapshotStore<string | undefined>(undefined);
+
+/**
+ * 同步 app-cast 预览所依赖的"当前在屏会话"快照
+ *
+ * @param sessionId 当前显示的会话线程 id；无在屏会话时传 undefined
+ */
+export function setDshOnScreenSession(sessionId: string | undefined): void {
+  /** 归一后的会话 id（空白串视为无会话） */
+  const normalized = typeof sessionId === 'string' && sessionId.trim() ? sessionId : undefined;
+  if (sidebarMountedStore.getSnapshot() === normalized) {
+    return;
+  }
+  sidebarMountedStore.set(normalized);
+}
 
 /** 宿主侧连接代际服务（官方 connection 语义消费子集：generation 快照） */
 const connectionService = {
