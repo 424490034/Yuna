@@ -187,7 +187,6 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
         <LoadPresetFields
           form={form}
           capabilities={capabilities}
-          loraFiles={model.resources.loraFiles ?? []}
           advancedOpen={advancedOpen}
           onChange={patchForm}
         />

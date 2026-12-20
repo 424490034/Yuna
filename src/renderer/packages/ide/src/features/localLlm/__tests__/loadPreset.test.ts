@@ -32,7 +32,6 @@ const FULL_FORM: LoadPresetFormState = {
   numExpertsUsed: 4,
   idleTimeoutMs: 60000,
   readinessTimeoutMs: 400000,
-  lora: [],
 };
 
 // 关闭全部高级参数支持的能力对象
@@ -109,19 +108,6 @@ describe('加载预设纯逻辑', () => {
       READY_SNAPSHOT.capabilities,
     );
     expect(preset.readinessTimeoutMs).toBe(300000);
-  });
-
-  it('选中的 LoRA 仅在能力支持时进入加载预设', () => {
-    const form = {
-      ...FULL_FORM,
-      lora: [{ file: 'adapters/style.gguf' }, { file: 'adapters/tone.gguf', scale: 0.8 }],
-    };
-    const preset = buildLoadPreset(form, READY_SNAPSHOT.capabilities);
-    expect(preset.lora).toEqual([
-      { file: 'adapters/style.gguf' },
-      { file: 'adapters/tone.gguf', scale: 0.8 },
-    ]);
-    expect(buildLoadPreset(form, NO_ADVANCED_CAPABILITIES).lora).toBeUndefined();
   });
 
   it('解析多卡张量切分比例', () => {
