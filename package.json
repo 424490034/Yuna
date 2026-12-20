@@ -1320,6 +1320,10 @@
         "to": "resources/local-llm/"
       },
       {
+        "from": "./resources/super-agent/",
+        "to": "resources/super-agent/"
+      },
+      {
         "from": "./resources/builtin-team/",
         "to": "resources/builtin-team/",
         "filter": [

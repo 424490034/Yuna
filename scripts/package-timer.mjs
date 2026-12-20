@@ -343,16 +343,6 @@ try {
     ),
   );
 
-  // info OSA 服务端（vendored rust/osa）：release 构建并复制进 extraResources 源目录。
-  // info 生产 osaServerHost 按 resourcesPath/binaries/osa-server/osa-server.exe 解析，
-  // info 缺失时 Super Agent 窗口后端起不来、页面卡启动页，故打包必须显式产出。
-  records.push(
-    runSerial(
-      'OSA 服务端构建',
-      `node scripts/build-osa-server.mjs --platform ${target.platformKey} --arch ${target.arch}`,
-    ),
-  );
-
   // info CUA 共享纹理原生插件（hop/ingress/frame-forwarding）：按目标平台架构编译进 resources/binaries。
   if (target.platformKey === 'win' || target.platformKey === 'mac') {
     records.push(
