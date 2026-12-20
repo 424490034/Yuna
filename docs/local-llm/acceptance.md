@@ -76,7 +76,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - [x] `build`：通过。
 - [ ] `package` 正式打包与安装包内容检查：待执行（本轮的 `build` 不是安装包）。
 
-### 4.2 真实 llama.cpp / GGUF / GPU 实机（CPU 引擎接口冒烟见 §8，其余待执行）
+### 4.2 真实 llama.cpp / GGUF / GPU 实机（明确未做）
 
 以下项目全部**待真实 llama.cpp/GGUF/GPU 实机**，不得视为通过：
 
@@ -154,7 +154,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 | typecheck | `node scripts/typecheck-split.mjs --serial`（main + renderer 两个编译单元） | exit 0 |
 | jest（变更文件） | `pnpm exec jest <28 个变更测试文件> --runInBand` | 28 suites / 309 tests 全通过 |
 | jest（相关既有回归） | `pnpm exec jest <gateway proxyStream、localGateway 全部、providerIdentityGatewayCore、codeCli、codeCliAcp、lazyGroups、shared/download 等 18 个套件> --runInBand` | 18 suites / 239 tests 全通过 |
-| cargo test | `cargo test --workspace --offline`（引擎仓库 `D:\code\me\local-llm-engine`） | 初轮 99 passed / 0 failed；GGUF 修复后复跑 100 passed / 0 failed（core 63+5+17、server 8+1+6） |
+| cargo test | `cargo test --workspace --offline`（引擎仓库 `D:\code\me\local-llm-engine`，main 分支 `cbc0bd6`） | 99 passed / 0 failed（core 62+5+17、server 8+1+6） |
 | build | `pnpm run build` | exit 0（主进程、preload、renderer 构建成功） |
 | 规则检查 | `pnpm run rules:check` | exit 0 |
 
@@ -163,33 +163,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 全仓 jest 未在本次门禁中执行，按仓库“只检查修改到的文件”口径执行变更文件与相关回归套件；以上 jest 数字均为实际执行结果。
 - `package` 正式安装包构建尚未执行；打包产物检查（不含引擎/运行时/模型、打包态公钥路径）仍为待执行项。
 - 真实 llama.cpp / GGUF / NVIDIA CUDA 实机、真实调试实例的 UI 交互与明暗主题验收仍未执行，见 §4.2–§4.4。
-
-## 8. 真实 llama.cpp CPU 引擎冒烟（2026-12-19，lead）
-
-本轮临时资产（**均不在仓库内**，位于 `D:\code\me\local-llm-assets` 与 `D:\code\me\local-llm-test-module`）：
-
-- llama.cpp 官方 Windows CPU 预编译包：`llama-b13506-bin-win-cpu-x64.zip`（来自 `ggml-org/llama.cpp` release `b13506`）。
-- 真实 GGUF：`SmolLM2-135M-Instruct-Q4_K_M.gguf`（105,454,432 字节，来自 Hugging Face `bartowski/SmolLM2-135M-Instruct-GGUF`）。
-- 用 `cargo build --release -p local-llm-server` 构建的 `yuna-local-llm.exe`，与 llama.cpp runtime、模型一起组成临时模块 `dev.yuna.local-llm-smoke@0.1.0`，用 `scripts/local-llm/sign-module.mjs` + 开发验收私钥签名（53 个 files，keyId `yuna-local-llm-dev-20261219`）。
-
-执行方式：以 `YUNA_LOCAL_LLM_TOKEN`、`YUNA_LOCAL_LLM_DATA_DIR` 启动真实引擎进程，读取 stdout 握手，然后用 HTTP/JSON v1 调用引擎（经 Node/PS 脚本，未经过 UI）。
-
-实际结果：
-
-1. 握手成功：`{protocolVersion:1, port:<随机端口>, moduleVersion:"0.1.0"}`；`GET /v1/health` 返回 `ok:true`、ready:true。
-2. `GET /v1/models`、`POST /v1/models/scan` 都识别出真实 GGUF：`smollm2-135m-instruct:q4_k_m`，Q4_K_M，1.345 亿参数，训练上下文 8192，配对主权重文件正确。
-3. `POST /v1/instances/load`（CPU、ctx 2048、gpuLayers 0、threads 4、batch 512、ubatch 256、parallel 1）返回 200 并经历 queued → loading → ready；实例关联的 llama-server 进程由引擎监管。
-4. `POST /v1/chat/completions`（非流式，同一真实模型）返回 `ok:true`，内容 `Hello!`、`finish_reason:"stop"`，llama.cpp timings 显示 prompt 37 tokens、completion 3 tokens。
-5. `POST /v1/instances/<id>/unload`（force）成功；随后结束引擎进程，检查 `llama-server.exe` 进程数为 0（无残留）。
-
-本轮发现并修复的真实缺陷：
-
-- SmolLM2 的 GGUF 不包含 `attention.key_length`，W5 的显存估算将其当作 0 而返回 `model_unsupported`，load 为 422。修复：在 `crates/core/src/memory_estimate.rs` 中当显式 key length 缺失时用 `embedding_length / attention_head_count` 推导（value length 跟随 key length），并补回归测试；修复后重新构建、重签模块、重跑上述冒烟全部通过。引擎仓库提交：`32effe1`（`fix(core): 补齐 GGUF 未声明注意力头维度时的推导`）。
-
-边界（必须保留为未通过/待执行）：
-
-- 本轮是引擎 HTTP 接口级 CPU 冒烟，**不是页面操作验收**：未启动 Yuna 调试实例，未经过 nodeServer/网关/UI，未验证签名模块在应用内选择与显示、统一提示、明暗主题。
-- 未做流式响应（SSE）、停止/取消、继续/重试、切换/卸载竞争、真实长时间冷启动（>60 秒）、多模型/显存预算、LoRA/视觉/投机解码、GPU/CUDA 路径。
-- 未验证 `package` 安装包；未验证打包态公钥资源路径。
-- 未验证工具调用/视觉能力；当前测试模型不支持工具调用（模型元数据为 false）。
-- 抓到的资料表明当前发布只下载了 CPU runtime；`capabilities` 的 `backends` 是硬件探测结果（本机 nvidia-smi 可用则包含 cuda），不代表已用真实 CUDA runtime 验证。
