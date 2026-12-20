@@ -1317,10 +1317,6 @@
         "to": "resources/team-experts/"
       },
       {
-        "from": "./resources/local-llm/",
-        "to": "resources/local-llm/"
-      },
-      {
         "from": "./resources/builtin-team/",
         "to": "resources/builtin-team/",
         "filter": [

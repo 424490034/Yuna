@@ -216,17 +216,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 证据：截图保存在仓库外 `D:\code\me\local-llm-assets\ui2-before-load.png`、`ui2-after-load-ready.png`、`ui2-after-unload.png`、`ui2-light.png`，启动日志 `output-debug-ide.txt`。
 
 仍未验证：原生文件夹/文件选择对话框（本轮通过预置配置进入已配置状态）、明暗主题切换（用 CDP 模拟 `prefers-color-scheme: dark` 后页面 CSS 变量未变化，未走应用自身主题开关验证）、无效模块/错误提示路径、网关对话转发与 IDE/Super Agent 共享调用、流式停止/取消、打包态与 CUDA 路径。
-
-补充（2026-12-19）：在 DOM 上把 `data-color-scheme` 切到 `dark` 后，`--void-bg-1` 从 `#f5f7fb` 变为 `#151c22`、`--void-fg-1` 从 `#354055` 变为 `#ced7dc`，body 背景/文字同步变化，页面无横向溢出；截图 `ui3-dark-attr.png`。这证明主题令牌已经接入本地 LLM 页面，但**不是**通过应用自身的主题开关操作，主题切换交互验收仍待执行。
-
-## 10. 打包配置审计与修复（2026-12-19，lead）
-
-审计发现：`LocalLlmTrustedKeys` 打包态读取 `process.resourcesPath/resources/local-llm/trusted-keys.json`，但 `package.json` 的 `build.extraResources` 没有包含 `resources/local-llm/`，打包后受信公钥会缺失，模块选择将全部报 `module_manifest_key_untrusted`。
-
-已修复：在 `build.extraResources` 增加 `{ "from": "./resources/local-llm/", "to": "resources/local-llm/" }`。修复后：
-
-- `package.json` JSON 解析正常，打包目标路径与运行时读取路径一致；
-- 打包资源相关测试 5 suites / 23 tests 通过；
-- 静态审计：`build.files` 仅包含 `dist/**`、`dist-electron/**`、`scripts/dsh-cua-mcp-main.mjs`、`package.json`；`extraResources` 列表中没有 Rust 引擎、llama.cpp、CUDA 或 GGUF 模型，新增的 `resources/local-llm/` 只含随包的受信公钥 JSON。
-
-仍未执行 `pnpm run package` 生成真实安装包并检查安装产物（打包工具链/体积较大，需要单独一轮；打包态公钥读取与安装包内容检查继续保留为待执行）。
