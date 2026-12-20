@@ -9,7 +9,6 @@ import {
   isRetryableTransportError,
   resolveConnectionTimeoutMs,
   resolveHeadersTimeoutMs,
-  resolveLocalLlmHeadersTimeoutMs,
 } from '../llmTransportCore';
 
 // info 宽松 fetch 形态替身
@@ -316,62 +315,6 @@ describe('fetchWithHeadersTimeout', () => {
           expect(onSlowHeaders).toHaveBeenCalledWith(30_000);
           resolveFetch(new Response('{"ok":true}'));
           await expect(running).resolves.toBeInstanceOf(Response);
-        },
-      );
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-});
-
-describe('local-llm headers timeout', () => {
-  it('local-llm 模型使用不低于 360s 的响应头预算，不被 60s 连接上限截断', async () => {
-    await withEnvAsync(
-      {
-        YUNA_API_TIMEOUT_MS: undefined,
-        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '0',
-        YUNA_AGENT_STREAM_IDLE_MS: undefined,
-        YUNA_LLM_CONNECT_TIMEOUT_MS: undefined,
-      },
-      async () => {
-        expect(resolveLocalLlmHeadersTimeoutMs('local-llm:qwen2.5-0.5b')).toBe(360_000);
-        expect(resolveLocalLlmHeadersTimeoutMs('qwen2.5-0.5b')).toBeUndefined();
-      },
-    );
-  });
-
-  it('timeout override 优先于 60s 连接上限并覆盖长预填充等待', async () => {
-    jest.useFakeTimers();
-    try {
-      await withEnvAsync(
-        {
-          YUNA_API_TIMEOUT_MS: undefined,
-          YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '50',
-          YUNA_AGENT_STREAM_IDLE_MS: undefined,
-          YUNA_LLM_CONNECT_TIMEOUT_MS: undefined,
-        },
-        async () => {
-          const running = fetchWithHeadersTimeout(
-            abortAwareHangingFetch,
-            'https://example.invalid',
-            {},
-            undefined,
-            360_000,
-          );
-          const pending = expect(running).rejects.toThrow('headers timeout after 360000ms');
-          let settled = false;
-          void running.then(
-            () => {
-              settled = true;
-            },
-            () => {
-              settled = true;
-            },
-          );
-          await jest.advanceTimersByTimeAsync(359_999);
-          expect(settled).toBe(false);
-          await jest.advanceTimersByTimeAsync(1);
-          await pending;
         },
       );
     } finally {

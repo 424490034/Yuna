@@ -71,7 +71,6 @@ import {
   isAbortLikeError,
   isReplayableRequestBody,
   parseTransportMaxAttempts,
-  resolveLocalLlmHeadersTimeoutMs,
 } from './llmTransportCore';
 // info 429 零额度响应头：套餐级额度墙，跳过建连重试并写入错误消息
 import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
@@ -314,10 +313,8 @@ function injectOpencodeSessionHeader(init: RequestInit, sessionId: string): void
 
 /** 传输层可选的网关兼容参数 */
 export interface TransportRetryOptions {
-  // info 会话种子（线程/会话亲和 id）：缺 x-opencode-session 时派生稳定会话头
-  opencodeSessionSeed?: string;
-  // info 本地 LLM 经网关时的响应头超时覆盖（不被普通上游 60s 连接上限截断）
-  headersTimeoutMs?: number;
+	// info 会话种子（线程/会话亲和 id）：缺 x-opencode-session 时派生稳定会话头
+	opencodeSessionSeed?: string;
 }
 
 /**
@@ -372,17 +369,11 @@ export async function fetchWithTransportRetry(
     try {
       // info 响应头超时注入：防建连黑洞/响应头等待永久挂起，
       // info fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
-      const response = await fetchWithHeadersTimeout(
-        fetchFn,
-        url,
-        init,
-        (elapsedMs) => {
-          aiLogger.warn(
-            `[${label}] 响应头等待超过 ${Math.round(elapsedMs / 1000)}s（慢响应告警，不中止请求）`,
-          );
-        },
-        retryOptions?.headersTimeoutMs,
-      );
+      const response = await fetchWithHeadersTimeout(fetchFn, url, init, (elapsedMs) => {
+        aiLogger.warn(
+          `[${label}] 响应头等待超过 ${Math.round(elapsedMs / 1000)}s（慢响应告警，不中止请求）`,
+        );
+      });
       // info 上游 400 明确声明缺 x-opencode-session（opencode 系 / 兼容网关）：
       // info 自动补齐会话头并原样重放一次；成功经验按端点记忆，后续请求直接预注入
       if (
@@ -1155,8 +1146,6 @@ function createThinkingOffRunner(input: {
           body: JSON.stringify(buildOffProbeBody(input.config.modelId, encoding)),
         },
         input.fetchFn,
-        undefined,
-        { headersTimeoutMs: resolveLocalLlmHeadersTimeoutMs(input.config.modelId) },
       );
       const data: unknown = await response.json().catch(() => undefined);
       return parseOffProbeResult(response.status, data);
@@ -1362,10 +1351,7 @@ export function createNativeLanguageModel(
         },
         compressionFetch,
         { onProviderRetry: config.onProviderRetry },
-        {
-          opencodeSessionSeed: config.sessionAffinityId,
-          headersTimeoutMs: resolveLocalLlmHeadersTimeoutMs(config.modelId),
-        },
+        { opencodeSessionSeed: config.sessionAffinityId },
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
@@ -1479,10 +1465,7 @@ export function createNativeLanguageModel(
         },
         compressionFetch,
         { onProviderRetry: config.onProviderRetry },
-        {
-          opencodeSessionSeed: config.sessionAffinityId,
-          headersTimeoutMs: resolveLocalLlmHeadersTimeoutMs(config.modelId),
-        },
+        { opencodeSessionSeed: config.sessionAffinityId },
       );
       // info 响应头等待耗时观测：定位首 token 前网关/预填充慢响应
       aiLogger.info(
