@@ -89,7 +89,7 @@ local-llm-module/
 ```json
 {
   "algorithm": "ed25519",
-  "keyId": "yuna-local-llm-dev-20261219",
+  "keyId": "yuna-local-llm-release-win-20261220",
   "signature": "<对清单原始字节的 Ed25519 签名，标准 base64>"
 }
 ```
@@ -110,7 +110,7 @@ local-llm-module/
   "description": "可选说明文本；开发验收公钥需注明生产发布前替换",
   "keys": [
     {
-      "keyId": "yuna-local-llm-dev-20261219",
+      "keyId": "yuna-local-llm-release-win-20261220",
       "publicKey": "-----BEGIN PUBLIC KEY-----\n<Ed25519 SPKI PEM 内容>\n-----END PUBLIC KEY-----\n"
     }
   ]
@@ -129,14 +129,15 @@ local-llm-module/
 | 开发态 | `app.getAppPath()/resources/local-llm/trusted-keys.json`（仓库内为 `resources/local-llm/trusted-keys.json`） |
 | 打包态 | `process.resourcesPath/resources/local-llm/trusted-keys.json` |
 
-仓库当前随包资源 `resources/local-llm/trusted-keys.json` 包含一把**开发/验收用**公钥：
+仓库当前随包资源 `resources/local-llm/trusted-keys.json` 包含 **Windows x64 正式发布**公钥：
 
-- `keyId`：`yuna-local-llm-dev-20261219`
+- `keyId`：`yuna-local-llm-release-win-20261220`
 - 类型：Ed25519
-- 对应私钥：`D:\code\me\local-llm-dev-keys\dev-signing-key.pem`（仓库之外，PKCS#8 PEM，仅本机验收使用）
-- 私钥不入仓、不写入日志、不复制到 `resources`；文档与仓库中只保留公钥。
+- 对应私钥保存在仓库之外的受控发布密钥位置（PKCS#8 PEM，不记录在仓库、不写入日志、不复制到 `resources`；文档与仓库中只保留公钥）
+- 原开发/验收公钥 `yuna-local-llm-dev-20261219` 已从受信资源移除，不再受信；本地 Windows 测试模块已用 Windows 发布密钥重新签名
+- 当前受信资源只覆盖 Windows x64；其他平台仍待对应平台包与发布流程加入
 
-**生产发布前必须替换**：由发布流程生成新的 Ed25519 密钥对，只把新公钥（建议使用新的 `keyId`，如 `yuna-local-llm-release-<批次>`）写入受信公钥资源；正式私钥保存在发布系统或受控密钥存储中。可以使用“新增新 `keyId` → 重新签名模块 → 移除旧 `keyId`”完成轮换；移除条目即撤销对应公钥，签名该公钥的模块随即失效。仓库中的开发公钥不得用于生产分发。
+**后续轮换**：由发布流程生成新的 Ed25519 密钥对，只把新公钥（建议使用新的 `keyId`，如 `yuna-local-llm-release-win-<批次>`）写入受信公钥资源；正式私钥保存在发布系统或受控密钥存储中。可以使用“新增新 `keyId` → 重新签名模块 → 移除旧 `keyId`”完成轮换；移除条目即撤销对应公钥，签名该公钥的模块随即失效。
 
 ## 7. 签名与打包工具
 
@@ -154,8 +155,8 @@ node scripts/local-llm/sign-module.mjs `
   --entrypoint bin/yuna-local-llm.exe `
   --models-dir models `
   --logs-dir logs `
-  --key-id yuna-local-llm-dev-20261219 `
-  --private-key "D:\code\me\local-llm-dev-keys\dev-signing-key.pem"
+  --key-id yuna-local-llm-release-win-20261220 `
+  --private-key "<仓库外的受控 Windows 发布私钥路径>\signing-key.pem"
 ```
 
 参数：

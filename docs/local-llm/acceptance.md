@@ -852,6 +852,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置、生产签名与真实推理验收。
 
+## 75. Windows x64 发布签名密钥轮换
+
+- 生成新的 Ed25519 发布密钥对，只将公钥写入 `resources/local-llm/trusted-keys.json`，`keyId: yuna-local-llm-release-win-20261220`；私钥保存在仓库外的受控目录 `D:\code\me\yuna-keys\local-llm-release\win-x64-20261220\signing-key.pem`（未写入仓库、日志或文档内容）。
+- 从受信资源移除原开发公钥 `yuna-local-llm-dev-20261219`，不再信任旧 dev 签名。
+- 用 `scripts/local-llm/sign-module.mjs` + 新 Windows 发布私钥重新签名本地 Windows 测试模块：CPU 模块 53 files、CUDA 模块 57 files，签名 `keyId` 均为 `yuna-local-llm-release-win-20261220`。
+- 更新 `docs/local-llm/module-distribution.md` 与 `developer-diagnostics.md` 的当前受信密钥说明和签名示例；`LocalLlmTrustedKeys.test.ts` 断言随包资源为发布公钥且不含 dev key。
+- 说明：本轮只做 Windows x64；macOS / Linux / arm64 签名与平台包仍未做。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

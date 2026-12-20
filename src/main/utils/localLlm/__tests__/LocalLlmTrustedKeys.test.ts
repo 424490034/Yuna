@@ -226,11 +226,12 @@ describe('loadLocalLlmTrustedKeysFromApp', () => {
     expect(missingKeys).toEqual({});
   });
 
-  it('仓库随包资源包含开发验收公钥且不包含私钥', async () => {
+  it('仓库随包资源包含 Windows 正式发布公钥且不包含私钥', async () => {
     const resourcePath = path.resolve(__dirname, '../../../../../resources/local-llm/trusted-keys.json');
     const text = await readFile(resourcePath, 'utf8');
     expect(text).not.toContain('PRIVATE KEY');
     const loaded = loadLocalLlmTrustedKeys({ filePath: resourcePath });
-    expect(typeof loaded['yuna-local-llm-dev-20261219']).toBe('string');
+    expect(typeof loaded['yuna-local-llm-release-win-20261220']).toBe('string');
+    expect(loaded['yuna-local-llm-dev-20261219']).toBeUndefined();
   });
 });

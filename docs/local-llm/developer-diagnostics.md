@@ -101,7 +101,7 @@ Get-Content -Tail 30 -Path (Join-Path $userData 'logs\local-llm\local-llm-diagno
 - 格式：`{ "version": 1, "description": "可选说明", "keys": [{ "keyId": "...", "publicKey": "<SPKI PEM 或 SPKI DER base64>" }] }`。
 - 文件缺失、读取失败、JSON 非法、版本不符、出现未知字段、`keyId` 非法/重复、公钥不是 Ed25519 时，整份资源按空表处理，服务仍可启动，但随后所有模块选择都会得到 `module_manifest_key_untrusted`，诊断里会带 `key_id`。
 - 受信公钥只在服务首次创建时同步加载一次，修改资源后需要重启应用；资源文件严格校验，不要在其中保留注释或其他自定义字段。
-- 开发验收密钥 `keyId` 为 `yuna-local-llm-dev-20261219`，私钥保存在仓库之外的 `D:\code\me\local-llm-dev-keys\dev-signing-key.pem`；生产发布前必须替换为正式发布公钥，详见 [模块分发与信任](./module-distribution.md)。
+- 当前随包资源里是 **Windows x64 正式发布公钥** `yuna-local-llm-release-win-20261220`；对应私钥保存在仓库之外的受控发布密钥位置。原开发验收密钥 `yuna-local-llm-dev-20261219` 已从受信资源移除，详见 [模块分发与信任](./module-distribution.md)。
 
 进一步定位顺序：核对签名文件的 `keyId` 与资源中的条目完全一致；核对 `publicKey` 是否能被 `node:crypto` 解析为 Ed25519 公钥；核对签名时的清单原始字节与当前磁盘字节完全一致（不要手动改缩进或换行）。
 
