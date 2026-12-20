@@ -78,13 +78,8 @@ export default function App() {
             </ConfigProvider>
           }
         >
-          {/* 全屏独立路由：Yuna 与本地 LLM 管理页不套 IdeLayout 外壳 */}
-          {getMenuRoutes(
-            Menus.filter(
-              (menu) =>
-                menu.path === MenusPath.Yuna || menu.path === MenusPath.LocalLlm,
-            ),
-          )}
+          {/* Yuna 全屏独立路由：Yuna 是完整应用 UI，不套 IdeLayout 外壳 */}
+          {getMenuRoutes(Menus.filter((menu) => menu.path === MenusPath.Yuna))}
           <Route element={<IdeLayout />}>
             {getMenuRoutes(
               Menus.filter((menu) => menu.path !== MenusPath.Yuna),

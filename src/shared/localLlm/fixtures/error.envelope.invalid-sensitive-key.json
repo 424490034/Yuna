@@ -1,9 +1,0 @@
-{
-  "ok": false,
-  "fault": {
-    "code": "model_load_failed",
-    "detail": {
-      "stack": "Error: fixture stack trace must not be serialized"
-    }
-  }
-}

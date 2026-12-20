@@ -35,13 +35,6 @@ import { resolveOpencodeSessionIdentity, type OpencodeProtocol } from './opencod
 import { screenLanRequestSource } from './localGatewaySourceGuard';
 import { estimateGeminiTokenCount, isSameSecret } from './localGatewayUtils';
 import type { AccumulatedUsage } from '../../core/usageObserver';
-import {
-  LOCAL_LLM_PROVIDER_ID,
-  LOCAL_LLM_UNAVAILABLE_MESSAGE,
-  parseLocalLlmModelAddress,
-  resolveLocalLlmReadinessTimeoutMs,
-} from '../../../../../shared/localLlm/contracts';
-import { getActiveLocalLlmProviderAdapter } from '../../../localLlm/LocalLlmProviderAdapterRegistry';
 
 // info 上游调用身份上下文（会话/请求 id 由 OpenCode 解析器统一产出）
 interface UpstreamInvokeIdentity {
@@ -171,14 +164,6 @@ function buildModelsResponse(
       }
     }
   }
-  // info 向模型列表补充本地 LLM 动态目录；地址使用显式 local-llm:<modelId>，不暴露临时端点与令牌
-  const localAdapter = getActiveLocalLlmProviderAdapter();
-  for (const model of localAdapter?.getModelCatalog() ?? []) {
-    const address = `${LOCAL_LLM_PROVIDER_ID}:${model.id}`;
-    if (!entries.has(address)) {
-      entries.set(address, { modelLabel: model.displayName, owner: LOCAL_LLM_PROVIDER_ID });
-    }
-  }
   if (protocol === 'gemini') {
     return {
       models: [...entries.entries()].map(([modelId, entry]) => ({
@@ -231,23 +216,6 @@ async function handleRoutedRequest(
   modelId: string,
   invoke: (providerId: string, modelId: string) => Promise<Response>,
 ): Promise<Response> {
-  // info 显式本地分支：local-llm:<modelId> 直接进入本地适配器，不参与云端供应商候选与密钥解析
-  const localModelId = parseLocalLlmModelAddress(
-    normalizeLocalModelGatewayRequestedModel(modelId),
-  );
-  if (localModelId !== null) {
-    const localAdapter = getActiveLocalLlmProviderAdapter();
-    if (!localAdapter || !localAdapter.hasModel(localModelId)) {
-      return buildRouteErrorResponse(options.protocol, 503, LOCAL_LLM_UNAVAILABLE_MESSAGE);
-    }
-    const localResponse = await invoke(LOCAL_LLM_PROVIDER_ID, localModelId);
-    try {
-      (localResponse as unknown as Record<symbol, unknown>)[SERVED_BY_KEY] = LOCAL_LLM_PROVIDER_ID;
-    } catch {
-      // info 冻结响应对象时跳过标记
-    }
-    return localResponse;
-  }
   const outcome = await routeWithFailover(modelId, {
     providers: options.providers,
     failoverState: options.failoverState,
@@ -320,10 +288,6 @@ function buildUpstreamInvoke(
       onUsage: buildUsageRecorder(options, providerId, modelId),
       headers: {},
       identityHeaders,
-      // info 本地 LLM 使用更长的首包超时阈值，避免冷启动与长推理被普通上游超时提前失败
-      ...(providerId === LOCAL_LLM_PROVIDER_ID
-        ? { startupTimeoutMs: resolveLocalLlmReadinessTimeoutMs() + 60_000 }
-        : {}),
     });
     // info 标记实际服务的供应商（handleRoutedRequest 据此追加 served-by 响应头）
     try {
@@ -551,14 +515,9 @@ export function buildPinnedGatewayApp(options: PinnedGatewayAppOptions) {
       name: 'Yuna Local Model Gateway',
       protocol: options.protocol,
       // info 裸模型名列表（与 /v1/models 口径一致；显式 providerId:modelId 地址仍可锁定路由）
-      models: [
-        ...new Set(options.providers.flatMap((provider) =>
-          provider.models.map((model) => model.modelId),
-        )),
-        ...(getActiveLocalLlmProviderAdapter()?.getModelCatalog() ?? []).map(
-          (model) => `${LOCAL_LLM_PROVIDER_ID}:${model.id}`,
-        ),
-      ],
+      models: [...new Set(options.providers.flatMap((provider) =>
+        provider.models.map((model) => model.modelId),
+      ))],
     }))
     .use(buildProtocolApi(options));
 }

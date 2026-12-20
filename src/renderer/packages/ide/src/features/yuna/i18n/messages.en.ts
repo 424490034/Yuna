@@ -3951,9 +3951,6 @@ export const messagesEn: Record<string, string> = {
   'settings.modelsProviderLead': 'Deleting a provider removes all of its models.',
 'settings.localModelGateway.hint':
 	'After adding a local model gateway, external clients can connect with an address plus API key. A gateway can bind multiple providers and models; models with the same name are called by provider priority, and fail over automatically after consecutive errors reach the threshold.',
-'settings.localLlmManage.title': 'Local LLM Management',
-'settings.localLlmManage.description': 'Manage local model modules, the model library, and instance loading.',
-'settings.localLlmManage.open': 'Open local LLM management',
 'settings.localModelGateway.count': '{{count}} gateway(s)',
 'settings.localModelGateway.addBtn': 'Add gateway',
 'settings.localModelGateway.empty': 'No local model gateways yet',

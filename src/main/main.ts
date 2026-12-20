@@ -1190,18 +1190,6 @@ const createWindow = async () => {
       },
     },
     {
-      // info 初始化本地 LLM 服务：无配置或启动失败只进入快照与诊断，不阻断宿主启动
-      name: 'start-local-llm-service',
-      phase: 'deferred',
-      retry: DEFERRED_TASK_RETRY,
-      run: async () => {
-        const { startLocalLlmService } = await import(
-          './utils/localLlm/LocalLlmServiceRuntime'
-        );
-        await startLocalLlmService();
-      },
-    },
-    {
       name: 'sync-download-cli-endpoint',
       phase: 'critical',
       run: syncDownloadCliEndpoint,
@@ -1466,18 +1454,6 @@ const createIdeDebugSession = async () => {
           './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
         );
         await startAllEnabledLocalModelGateways();
-      },
-    },
-    {
-      // info 初始化本地 LLM 服务：无配置或启动失败只进入快照与诊断，不阻断宿主启动
-      name: 'start-local-llm-service',
-      phase: 'deferred',
-      retry: DEFERRED_TASK_RETRY,
-      run: async () => {
-        const { startLocalLlmService } = await import(
-          './utils/localLlm/LocalLlmServiceRuntime'
-        );
-        await startLocalLlmService();
       },
     },
     {
@@ -1795,17 +1771,6 @@ function runShutdownCleanupOnce(): Promise<void> {
       await disposeToolExecRuntime();
     } catch (toolExecErr) {
       log.error(`[shutdown] 释放 tool_exec worker 出错: ${toolExecErr}`);
-    }
-
-    // info 停止本地 LLM 服务并释放引擎进程树
-    try {
-      log.info('[shutdown] 停止本地 LLM 服务');
-      const { shutdownLocalLlmService } = await import(
-        './utils/localLlm/LocalLlmServiceRuntime'
-      );
-      await shutdownLocalLlmService();
-    } catch (localLlmErr) {
-      log.error(`[shutdown] 停止本地 LLM 服务出错: ${localLlmErr}`);
     }
 
     // info 停止 OpenClaw Gateway

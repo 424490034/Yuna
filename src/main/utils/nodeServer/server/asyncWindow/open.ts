@@ -9,8 +9,7 @@ export type YunaWindowOpenAction =
   | 'openOrFocusAgent'
   | 'openOrFocusEditor'
   | 'openBrowser'
-  | 'openTerminal'
-  | 'openLocalLlm';
+  | 'openTerminal';
 
 export type YunaWindowOpenReq = {
   /** 打开动作 */
@@ -110,11 +109,6 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
           body.startPage === true,
           callerWinId,
         ),
-      };
-    case 'openLocalLlm':
-      return {
-        ok: true,
-        action: factory.openLocalLlmWindow({ hostYunaWinId: hostWinId }),
       };
     default: {
       const surface = parseLayoutSurface(action);

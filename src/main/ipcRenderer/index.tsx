@@ -7,7 +7,6 @@ import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron';
 import path from 'node:path';
 import kill from 'tree-kill';
 import { ipcMainHandle, ipcMainOn } from './ipcMain';
-import { registerLocalLlmIpc } from './localLlm/register';
 import { IpcMainKey } from '../consts';
 import { buildPowerShellInteractiveArgs } from '../utils/shell';
 import { isExistFile } from '../utils/node/utils';
@@ -255,8 +254,6 @@ export const terminalCreate = (
 
 export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
   browserWindow = mainWindow;
-  // 注册本地 LLM 管理窗口的订阅、快照与模块选择通道
-  registerLocalLlmIpc();
 
   // 选择保存位置对话框
   ipcMainHandle(

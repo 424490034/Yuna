@@ -3,7 +3,6 @@ import React, { ReactNode } from 'react';
 import { HomePage } from '../features/ide/pages/Home';
 import { EditorPage } from '../features/ide/pages/Editor';
 import { YunaWorkspace } from '../features/yuna/YunaWorkspace';
-import { LocalLlmPage } from '../features/localLlm';
 
 /** 菜单项类型 */
 export type Menu = {
@@ -19,7 +18,6 @@ export enum MenusPath {
   Home = '/home',
   Editor = '/editor',
   Yuna = '/yuna',
-  LocalLlm = '/local-llm',
 }
 
 /** 全局菜单路由 */
@@ -38,10 +36,5 @@ export const Menus: Menu[] = [
     title: 'Yuna',
     path: MenusPath.Yuna,
     page: <YunaWorkspace />,
-  },
-  {
-    title: '本地模型',
-    path: MenusPath.LocalLlm,
-    page: <LocalLlmPage />,
   },
 ];

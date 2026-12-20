@@ -3887,9 +3887,6 @@ export const messagesZhCN: Record<string, string> = {
   'settings.modelsProviderLead': '删除提供商会同时移除其下所有模型。',
   'settings.localModelGateway.hint':
     '新增本地模型网关后，外部客户端可用「地址 + API Key」接入；一个网关可绑定多个供应商及其模型，同名模型按供应商优先级调用，连续错误达到阈值后自动降级。',
-  'settings.localLlmManage.title': '本地 LLM 管理',
-  'settings.localLlmManage.description': '管理本地模型模块、模型库与实例加载。',
-  'settings.localLlmManage.open': '打开本地 LLM 管理',
   'settings.localModelGateway.count': '共 {{count}} 个网关',
   'settings.localModelGateway.addBtn': '新增网关',
   'settings.localModelGateway.empty': '还没有本地模型网关',

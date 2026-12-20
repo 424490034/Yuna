@@ -1095,14 +1095,6 @@ export enum NodeIPCServerUrl {
   LocalModelGatewayStop = '/ai/local-model-gateway/stop',
   LocalModelGatewayResetProvider = '/ai/local-model-gateway/reset-provider',
 
-  // info 本地 LLM 管理接口（与共享契约路径一致）
-  LocalLlmSnapshot = '/local-llm/snapshot',
-  LocalLlmSelectModule = '/local-llm/module/select',
-  LocalLlmClearModule = '/local-llm/module/clear',
-  LocalLlmScanModels = '/local-llm/models/scan',
-  LocalLlmLoadInstance = '/local-llm/instances/load',
-  LocalLlmUnloadInstance = '/local-llm/instances/unload',
-
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',
   NotepadWriteFile = '/notepad/write-file',

@@ -16,8 +16,6 @@ export type YunaWindowUrlOptions = {
   bootAnimParam: string;
   /** 打开参数（projectPath / terminalWindow / startPage / filePath 等） */
   extraParams?: Record<string, string>;
-  /** 页面 hash 路由；缺省为既有布局路由 /yuna */
-  route?: string;
 };
 
 /**
@@ -40,11 +38,6 @@ export function buildYunaWindowUrl(baseUrl: string, opts: YunaWindowUrlOptions):
   for (const [key, value] of Object.entries(opts.extraParams ?? {})) {
     url.searchParams.set(key, value);
   }
-  // 仅接受以斜杠开头的站内 hash 路由，异常值回退既有布局路由
-  const route =
-    typeof opts.route === 'string' && /^\/[A-Za-z0-9/_-]*$/.test(opts.route)
-      ? opts.route
-      : '/yuna';
-  url.hash = `#${route}`;
+  url.hash = '#/yuna';
   return url.toString();
 }

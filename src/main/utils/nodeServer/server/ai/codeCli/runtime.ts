@@ -21,7 +21,6 @@ import { QWEN_API_KEY_ENV } from '../../../../aiRuntime/codeCli/constants';
 import { withoutTrailingApiVersion } from '../../../../aiRuntime/codeCli/configRender';
 import { writeConfigFiles as writeConfigFilesTx } from '../../../../aiRuntime/codeCli/configWriter';
 import { writeHermesConfigFiles } from '../../../../aiRuntime/codeCli/hermesDashboard/service';
-import { LOCAL_LLM_PROVIDER_ID } from '../../../../../../shared/localLlm/contracts';
 
 // info 写队列：串行化所有写 store / 写磁盘操作，避免并发覆盖
 let configWriteQueue: Promise<unknown> = Promise.resolve();
@@ -117,15 +116,6 @@ export async function resolveProviderConfig(
   providerId: string,
 ): Promise<ResolvedProviderConfig | null> {
   try {
-    // info 本地 LLM 使用保留的显式分支，不读取云端账户与密钥，也不返回临时端点与令牌
-    if (providerId === LOCAL_LLM_PROVIDER_ID) {
-      return {
-        apiKey: null,
-        baseUrl: null,
-        model: null,
-        providerName: '本地 LLM',
-      };
-    }
     const providerService = getProviderService();
     if (!providerService) return null;
     let account = await providerService.getAccount(providerId);

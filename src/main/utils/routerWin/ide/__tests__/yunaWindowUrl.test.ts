@@ -42,23 +42,4 @@ describe('buildYunaWindowUrl', () => {
     expect(search.has('bootAnim')).toBe(false);
     expect(new URL(url).hash).toBe('#/yuna');
   });
-
-  it('支持本地 LLM 管理窗口的 hash 路由且不影响其他窗口', () => {
-    const url = buildYunaWindowUrl('http://127.0.0.1:3000/packages/ide/ide.html', {
-      yunaWinId: 'w-3',
-      bootAnimParam: 'bootAnim',
-      route: '/local-llm',
-    });
-    expect(new URL(url).hash).toBe('#/local-llm');
-    expect(searchOf(url).get('yunaWinId')).toBe('w-3');
-  });
-
-  it('非法路由值回退既有布局路由', () => {
-    const url = buildYunaWindowUrl('http://127.0.0.1:3000/packages/ide/ide.html', {
-      yunaWinId: 'w-4',
-      bootAnimParam: 'bootAnim',
-      route: 'javascript:alert(1)',
-    });
-    expect(new URL(url).hash).toBe('#/yuna');
-  });
 });
