@@ -41,3 +41,4 @@
 - 明暗主题与按钮 loading/防重尚未完整实机验收；
 - `superAgent` 的 Rust board 测试有 3 个既有失败（依赖缺失的仓库根 `config.yaml`），与迁移无关；
 - `build/localModels` 与 `build/superAgent` 已并列生成：前者含 release `yuna-local-llm.exe` 与已签名的 local-llm 清单，后者含 release `osa-server.exe`、`open-agent-docs.exe` 与已签名的 super-agent 清单。
+- `pnpm run package:test`（win32-x64）成功：生成 `release/build/Yuna_Setup_0.0.5.exe`；打包后的 `resources/resources/super-agent/trusted-keys.json` 存在；旧 `osa-server.exe` / `open-agent-docs.exe` 不在安装包中；总耗时 14 分 40 秒。
