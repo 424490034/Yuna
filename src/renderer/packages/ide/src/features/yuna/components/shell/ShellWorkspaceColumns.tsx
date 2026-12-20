@@ -16,6 +16,7 @@ import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import type { ComposerMode } from '../menus/ComposerPlusMenu';
 import { EditorChatRail } from './EditorChatRail';
+import { DshOnScreenSessionBridge } from '../../extensions/dshRuntime/DshOnScreenSessionBridge';
 import type { ShellLayoutMode } from './shellLayoutStorage';
 
 export type ShellLeftRailGroupProps = {
@@ -147,6 +148,8 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 }: ShellCenterRightGroupProps) {
 	return (
 		<div className="ref-shell-center-right-group" style={{ display: 'contents' }}>
+			{/* info 同步 app-cast 预览所需在屏会话快照（切换会话/卸载时自动更新） */}
+			<DshOnScreenSessionBridge sessionId={currentId} />
 			{centerMain}
 
 			<div
