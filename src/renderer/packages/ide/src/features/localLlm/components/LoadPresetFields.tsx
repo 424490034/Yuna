@@ -2,6 +2,8 @@
  * 加载预设的基础参数字段与高级参数入口。
  */
 import type { ReactElement } from 'react';
+import { Button } from 'antd';
+import { ThunderboltOutlined } from '@ant-design/icons';
 import type {
   LocalLlmBackendKind,
   LocalLlmCapabilitiesResponse,
@@ -29,6 +31,12 @@ interface LoadPresetFieldsProps {
   advancedOpen: boolean;
   // 更新表单片段
   onChange: (patch: Partial<LoadPresetFormState>) => void;
+  // 自动查找 GPU 层数
+  onAutoGpuLayers?: () => void | Promise<void>;
+  // 自动查找是否进行中
+  autoGpuLayersLoading?: boolean;
+  // 自动查找结果提示
+  autoGpuLayersMessage?: string | null;
 }
 
 // 加载预设字段
@@ -65,7 +73,24 @@ export function LoadPresetFields(props: LoadPresetFieldsProps): ReactElement {
             value={form.gpuLayers}
             min={0}
             precision={0}
+            hint={props.autoGpuLayersMessage ?? undefined}
             onChange={(gpuLayers) => onChange({ gpuLayers })}
+            action={
+              props.onAutoGpuLayers ? (
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<ThunderboltOutlined />}
+                  title="按显存预算自动选择 GPU 层数"
+                  aria-label="按显存预算自动选择 GPU 层数"
+                  loading={props.autoGpuLayersLoading}
+                  disabled={props.autoGpuLayersLoading}
+                  onClick={() => {
+                    void props.onAutoGpuLayers?.();
+                  }}
+                />
+              ) : undefined
+            }
           />
         ) : null}
         {support?.threads ? (

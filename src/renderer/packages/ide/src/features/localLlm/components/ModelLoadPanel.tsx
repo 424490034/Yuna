@@ -112,6 +112,10 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   // 当前表单对应的动态显存/内存估算
   const [estimate, setEstimate] = useState<LocalLlmEstimateResponse | null>(null);
+  // 自动查找 GPU 层数中
+  const [autoGpuLayersLoading, setAutoGpuLayersLoading] = useState(false);
+  // 自动查找结果提示
+  const [autoGpuLayersMessage, setAutoGpuLayersMessage] = useState<string | null>(null);
 
   // 表单变化后防抖请求动态估算；组件卸载或表单再次变化时丢弃旧结果
   useEffect(() => {
@@ -141,6 +145,29 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
   const patchForm = useCallback((patch: Partial<LoadPresetFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
   }, []);
+
+  // 按当前显存预算自动查找可放下的最大 GPU 层数
+  const handleAutoGpuLayers = useCallback(async () => {
+    if (autoGpuLayersLoading) {
+      return;
+    }
+    setAutoGpuLayersLoading(true);
+    setAutoGpuLayersMessage(null);
+    try {
+      const preset = buildLoadPreset(form, capabilities);
+      const result = await localLlmApi.autoGpuLayers({ modelId: model.id, preset });
+      if (result.gpuLayers === null) {
+        setAutoGpuLayersMessage('当前显存与内存预算下连 0 层都放不下');
+      } else {
+        patchForm({ gpuLayers: result.gpuLayers });
+        setAutoGpuLayersMessage(`已自动选择 ${result.gpuLayers} 层（探测 ${result.probes} 次）`);
+      }
+    } catch {
+      setAutoGpuLayersMessage('自动查找失败，请稍后重试');
+    } finally {
+      setAutoGpuLayersLoading(false);
+    }
+  }, [autoGpuLayersLoading, capabilities, form, model.id, patchForm]);
 
   // 当前主要实例（优先展示非未加载实例）
   const primary = useMemo(
@@ -230,6 +257,9 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
           hasDraft={model.resources.hasDraft}
           advancedOpen={advancedOpen}
           onChange={patchForm}
+          onAutoGpuLayers={handleAutoGpuLayers}
+          autoGpuLayersLoading={autoGpuLayersLoading}
+          autoGpuLayersMessage={autoGpuLayersMessage}
         />
       </SectionBlock>
       <InstanceStatusList model={model} instances={instances} activities={activities} />

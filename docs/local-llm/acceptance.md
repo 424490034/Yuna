@@ -776,6 +776,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：在加载表单中接“自动 GPU 层数”按钮、候选层数生成的 UI 入口；HF 模型转 GGUF、benchmark sweep、build 管理、按模式设置等其它部署待办。
 
+## 66. 部署功能补齐 19：加载表单的自动 GPU 层数按钮
+
+- `NumberField` 支持可选标签行 action；`LoadPresetFields` 的“GPU 分层数”字段新增闪电图标按钮（title/aria-label“按显存预算自动选择 GPU 层数”，loading/禁用防重）。
+- `ModelLoadPanel` 新增自动查找处理：用当前表单和 capabilities 生成预设，调用 `LocalLlmApi.autoGpuLayers`，成功时把 `gpuLayers` 写回表单，并显示“已自动选择 N 层（探测 N 次）”；返回 null 显示“当前显存与内存预算下连 0 层都放不下”；请求失败显示“自动查找失败，请稍后重试”。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：HF 模型转 GGUF、benchmark sweep、build 管理、按模式设置、生产签名与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

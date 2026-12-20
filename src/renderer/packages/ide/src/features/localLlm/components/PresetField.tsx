@@ -1,7 +1,7 @@
 /**
  * 加载预设的可复用字段控件与字段布局。
  */
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { InputNumber, Select } from 'antd';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
@@ -32,6 +32,15 @@ export const FieldLabel = styled.span`
   font-size: var(--void-font-size-xs);
   line-height: 1.4;
   color: ${theme.textSecondary};
+`;
+
+// 字段标签行（标签 + 可选操作）
+const FieldLabelRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
 `;
 
 // 字段提示
@@ -66,13 +75,22 @@ interface NumberFieldProps {
   hint?: string;
   // 变更回调
   onChange: (value: number | null) => void;
+  // 可选标签行操作
+  action?: ReactNode;
 }
 
 // 数值输入字段
 export function NumberField(props: NumberFieldProps): ReactElement {
   return (
     <Field>
-      <FieldLabel>{props.label}</FieldLabel>
+      {props.action ? (
+        <FieldLabelRow>
+          <FieldLabel>{props.label}</FieldLabel>
+          {props.action}
+        </FieldLabelRow>
+      ) : (
+        <FieldLabel>{props.label}</FieldLabel>
+      )}
       <InputNumber<number>
         value={props.value}
         min={props.min}
