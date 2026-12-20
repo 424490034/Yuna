@@ -43,6 +43,7 @@ import {
   resolveLocalLlmReadinessTimeoutMs,
 } from '../../../../../shared/localLlm/contracts';
 import { getActiveLocalLlmProviderAdapter } from '../../../localLlm/LocalLlmProviderAdapterRegistry';
+import { convertGatewayRequestDocuments } from './gatewayRequestDocuments';
 import {
   buildChatCompletionRequestsFromCompletion,
   convertChatCompletionStreamToTextCompletion,
@@ -336,6 +337,11 @@ function buildUpstreamInvoke(
         fillSessionHeader: binding?.identityFillSession !== false,
       },
     );
+    const documents = await convertGatewayRequestDocuments(spec.body, spec.signal);
+    if (!documents.ok) {
+      return buildRouteErrorResponse(options.protocol, 400, documents.message);
+    }
+    spec.body = documents.body;
     const response = await processMessage({
       params: spec.body,
       modelString: buildModelAddress(providerId, modelId),

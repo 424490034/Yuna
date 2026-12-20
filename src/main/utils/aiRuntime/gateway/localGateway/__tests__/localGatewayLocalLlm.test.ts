@@ -31,6 +31,9 @@ jest.mock('../../utils/modelAddressCache', () => ({
 jest.mock('../../../inference/localEmbeddingProvider', () => ({
   embedTexts: jest.fn(),
 }));
+jest.mock('../../../core/attachmentTextExtraction', () => ({
+  extractAttachmentText: jest.fn(async () => 'extracted document text'),
+}));
 jest.mock('../../../core/resolveAIAssistantRuntimeConfig', () => ({
   resolveRuntimeConfigForAccount: jest.fn(async () => ({
     providerKey: 'prov',
@@ -68,6 +71,7 @@ import {
   convertChatCompletionStreamToTextCompletion,
   convertChatCompletionToTextCompletion,
 } from '../localGatewayCompletions';
+import { convertGatewayRequestDocuments } from '../gatewayRequestDocuments';
 import { embedTexts } from '../../../inference/localEmbeddingProvider';
 
 const mockedEmbedTexts = embedTexts as jest.MockedFunction<typeof embedTexts>;
@@ -466,5 +470,57 @@ describe('本地模型网关显式 local-llm 分支', () => {
     );
     expect(failed.status).toBe(503);
     expect(await failed.text()).toContain('Embedding service unavailable');
+  });
+
+  it('chat file / anthropic document / responses input_file 转为文本块', async () => {
+    const chat = await convertGatewayRequestDocuments({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'read this' },
+            { type: 'file', file: { filename: 'note.txt', file_data: Buffer.from('hello').toString('base64') } },
+          ],
+        },
+      ],
+    });
+    expect(chat.ok).toBe(true);
+    if (chat.ok) {
+      expect(JSON.stringify(chat.body)).toContain('{"type":"text","text":"extracted document text"}');
+    }
+    const anthropic = await convertGatewayRequestDocuments({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'document',
+              title: 'note.txt',
+              source: { type: 'base64', media_type: 'text/plain', data: Buffer.from('hello').toString('base64') },
+            },
+          ],
+        },
+      ],
+    });
+    expect(anthropic.ok).toBe(true);
+    if (anthropic.ok) {
+      expect(JSON.stringify(anthropic.body)).toContain('extracted document text');
+    }
+    const responses = await convertGatewayRequestDocuments({
+      input: [
+        {
+          type: 'message',
+          role: 'user',
+          content: [
+            { type: 'input_text', text: 'read this' },
+            { type: 'input_file', filename: 'note.txt', file_data: Buffer.from('hello').toString('base64') },
+          ],
+        },
+      ],
+    });
+    expect(responses.ok).toBe(true);
+    if (responses.ok) {
+      expect(JSON.stringify(responses.body)).toContain('{"type":"input_text","text":"extracted document text"}');
+    }
   });
 });

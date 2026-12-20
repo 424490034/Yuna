@@ -604,3 +604,12 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：contracts 94 tests、handlers 16 tests、useLocalLlmController 9 tests 通过；ESLint exit 0、serial typecheck exit 0。
 
 仍未实现：PDF/Office 请求内文档转换、真实 MoE/vision/投机解码验收。
+
+## 46. 请求内文档转换（Chat file / Anthropic document / Responses input_file）
+
+- 新增 `gatewayRequestDocuments`：在 `buildUpstreamInvoke` 调用模型前，把消息 content 中的 `file`、`document`、`input_file` 内容块解码为临时文件，复用 Yuna 既有 `extractAttachmentText`（支持 PDF / DOCX / XLSX / XLS / 文本等），再替换为 `text`（Responses 为 `input_text`）块。
+- 解码支持 data URL（base64/urlencoded）和裸 base64；处理完立即删除临时文件；坏文档返回 400 的精简消息，不把底层异常传给模型。
+- PPTX 目前明确返回“不支持”，现有提取器没有 PowerPoint 解析。
+- 验证：localGatewayLocalLlm tests 17 tests 通过（新增三种协议的文档块转换）；ESLint exit 0、serial typecheck exit 0。
+
+仍未实现：PPTX 文档解析、真实 MoE/vision/投机解码验收。
