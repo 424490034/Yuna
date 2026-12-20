@@ -13,6 +13,7 @@ import {
   type LocalLlmGatewayRequestLogEntry,
   type LocalLlmDiscoverModel,
   type LocalLlmDiscoverFile,
+  type LocalLlmModelDownloadStatus,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -74,6 +75,15 @@ export interface LocalLlmApi {
   discoverModels: (query: string, limit?: number) => Promise<LocalLlmDiscoverModel[]>;
   // 读取 Hugging Face 仓库的 GGUF 文件详情
   discoverModelFiles: (id: string) => Promise<LocalLlmDiscoverFile[]>;
+  // 开始下载 Discover 中的 GGUF 文件
+  startDiscoverDownload: (input: {
+    repoId: string;
+    fileName: string;
+    sha256?: string | null;
+    sizeBytes?: number | null;
+  }) => Promise<LocalLlmModelDownloadStatus>;
+  // 查询 Discover 下载任务状态
+  getDiscoverDownloadStatus: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -326,6 +336,34 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
   });
 }
 
+// 校验 Discover 下载任务状态
+function parseModelDownloadStatus(input: unknown): LocalLlmModelDownloadStatus {
+  const record = input as Record<string, unknown> | null;
+  const states = ['queued', 'downloading', 'verifying', 'done', 'failed'];
+  if (
+    !record ||
+    typeof record.taskId !== 'string' ||
+    typeof record.repoId !== 'string' ||
+    typeof record.fileName !== 'string' ||
+    typeof record.state !== 'string' ||
+    !states.includes(record.state) ||
+    typeof record.loadedBytes !== 'number' ||
+    (record.totalBytes !== null && typeof record.totalBytes !== 'number') ||
+    (record.error !== null && typeof record.error !== 'string')
+  ) {
+    throw new Error('local_llm_download_status_invalid');
+  }
+  return {
+    taskId: record.taskId,
+    repoId: record.repoId,
+    fileName: record.fileName,
+    state: record.state as LocalLlmModelDownloadStatus['state'],
+    loadedBytes: record.loadedBytes,
+    totalBytes: record.totalBytes,
+    error: record.error,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -437,5 +475,19 @@ export const localLlmApi: LocalLlmApi = {
   async discoverModelFiles(id) {
     const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.discoverFiles.path, { id });
     return parseDiscoverFiles(raw);
+  },
+  async startDiscoverDownload(input) {
+    const raw = await postManagementRaw(
+      LOCAL_LLM_MANAGEMENT_ROUTES.downloadDiscoverFile.path,
+      input,
+    );
+    return parseModelDownloadStatus(raw);
+  },
+  async getDiscoverDownloadStatus(taskId) {
+    const raw = await postManagementRaw(
+      LOCAL_LLM_MANAGEMENT_ROUTES.downloadDiscoverStatus.path,
+      { taskId },
+    );
+    return parseModelDownloadStatus(raw);
   },
 };

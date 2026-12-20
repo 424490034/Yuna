@@ -1,0 +1,97 @@
+/**
+ * Discover 模型文件下载管理测试。
+ * @jest-environment node
+ */
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LocalLlmModelDownloadManager } from '../LocalLlmModelDownloadManager';
+
+const content = 'hello model';
+const sha256 = createHash('sha256').update(content).digest('hex');
+
+// 等待任务进入终态
+async function waitDone(
+  manager: LocalLlmModelDownloadManager,
+  taskId: string,
+): Promise<ReturnType<LocalLlmModelDownloadManager['get']>> {
+  for (let i = 0; i < 100; i += 1) {
+    const status = manager.get(taskId);
+    if (status && (status.state === 'done' || status.state === 'failed')) {
+      return status;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('timeout');
+}
+
+describe('LocalLlmModelDownloadManager', () => {
+  it('下载到 owner/repo 目录，报告进度并在哈希校验后完成', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-dl-'));
+    try {
+      const download = jest.fn(async (params: { url: string; dest: string; onProgress: (loaded: number, total: number | undefined) => void }) => {
+        await fs.promises.mkdir(path.dirname(params.dest), { recursive: true });
+        await fs.promises.writeFile(params.dest, content);
+        params.onProgress(content.length, content.length);
+      });
+      const manager = new LocalLlmModelDownloadManager({
+        ensureReady: async () => undefined,
+        download: download as never,
+        hashFile: async () => sha256,
+      });
+      const started = manager.start({
+        repoId: 'owner/repo',
+        fileName: 'model-Q4_K_M.gguf',
+        modelsDir: root,
+        sha256,
+        sizeBytes: content.length,
+      });
+      const first = await waitDone(manager, started.taskId);
+      expect(first?.state).toBe('done');
+      expect(first?.loadedBytes).toBe(content.length);
+      const dest = path.join(root, 'owner', 'repo', 'model-Q4_K_M.gguf');
+      expect(await fs.promises.readFile(dest, 'utf8')).toBe(content);
+      expect(download.mock.calls[0]?.[0].url).toContain('huggingface.co/owner/repo/resolve/main/model-Q4_K_M.gguf');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('哈希不一致时失败并删除损坏文件', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-dl-'));
+    try {
+      const dest = path.join(root, 'owner', 'repo', 'model.gguf');
+      const manager = new LocalLlmModelDownloadManager({
+        ensureReady: async () => undefined,
+        download: async () => {
+          await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+          await fs.promises.writeFile(dest, 'bad');
+        },
+        hashFile: async () => '0'.repeat(64),
+      });
+      const started = manager.start({
+        repoId: 'owner/repo',
+        fileName: 'model.gguf',
+        modelsDir: root,
+        sha256: '1'.repeat(64),
+      });
+      const status = await waitDone(manager, started.taskId);
+      expect(status?.state).toBe('failed');
+      expect(status?.error).toBe('hash_mismatch');
+      expect(fs.existsSync(dest)).toBe(false);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('拒绝路径穿越目标', () => {
+    const manager = new LocalLlmModelDownloadManager();
+    expect(() =>
+      manager.start({ repoId: 'owner/repo', fileName: '../evil.gguf', modelsDir: 'C:\\models' }),
+    ).toThrow('invalid_download_target');
+    expect(() =>
+      manager.start({ repoId: 'bad', fileName: 'a.gguf', modelsDir: 'C:\\models' }),
+    ).toThrow('invalid_download_target');
+  });
+});

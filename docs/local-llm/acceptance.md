@@ -656,3 +656,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 验证：contracts + handlers + LocalLlmHubDiscover 共 115 tests 通过；ESLint exit 0；serial typecheck exit 0（此前阻塞的 SuperAgent 文件已由并行工作修复）；ModelLibrary 4 tests 通过。
 
 仍未接入：实际下载/断点续传/哈希校验、GPU 显存适配判断、模型更新通知。
+
+## 52. 部署功能补齐 5：Discover 下载与哈希校验
+
+- 新增 `LocalLlmModelDownloadManager`：把选中的 GGUF 下载到 `<modelsDir>/<owner>/<repo>/<fileName>`，复用下载中心 `aria2DownloadToFile`（断点续传由 aria2 控制文件负责）与 `ensureDownloadCenterReady`，完成后用 sha256 校验（有 LFS 哈希时），哈希不符删除目标与 `.aria2` 控制文件；拒绝路径穿越、非 `.gguf`、并发同文件重复任务（复用在途任务）。
+- `LocalLlmService.getModelsDirectory()` 暴露当前模块模型目录；新增路由 `/local-llm/discover/download` 与 `/local-llm/discover/download/status`，以及 `LocalLlmApi.startDiscoverDownload` / `getDiscoverDownloadStatus`。
+- `DiscoverDialog` 文件行新增“下载此文件”图标按钮（下载中 loading 且其他文件按钮禁用），每 800ms 轮询任务状态，展示下载中百分比/字节、失败原因或完成提示；完成后模型目录 watcher 会自动重扫。
+- 验证：新增 `LocalLlmModelDownloadManager.test.ts` 3 tests 通过（下载落盘与进度/哈希一致、哈希不符删除、路径穿越与非法仓库拒绝）；contracts + handlers 测试通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：GPU 显存适配判断、模型更新通知、暂停/取消按钮、下载中心任务组与多文件批量下载。

@@ -34,3 +34,7 @@ export const localLlmGatewayRequestLogHandler = handlers.gatewayRequestLog;
 export const localLlmDiscoverModelsHandler = handlers.discoverModels;
 // 读取 Hugging Face 仓库的 GGUF 文件详情
 export const localLlmDiscoverFilesHandler = handlers.discoverFiles;
+// 开始下载 Discover 中的 GGUF 文件
+export const localLlmDiscoverDownloadHandler = handlers.downloadDiscoverFile;
+// 查询 Discover 下载任务状态
+export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;

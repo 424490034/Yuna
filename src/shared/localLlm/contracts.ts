@@ -1383,6 +1383,13 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   discoverModels: { name: 'LocalLlmDiscoverModels', path: '/local-llm/discover/search' },
   // 读取 Hugging Face 仓库的 GGUF 文件详情
   discoverFiles: { name: 'LocalLlmDiscoverFiles', path: '/local-llm/discover/files' },
+  // 开始下载 Hugging Face 仓库中的 GGUF 文件
+  downloadDiscoverFile: { name: 'LocalLlmDiscoverDownload', path: '/local-llm/discover/download' },
+  // 查询 Discover 下载任务状态
+  downloadDiscoverStatus: {
+    name: 'LocalLlmDiscoverDownloadStatus',
+    path: '/local-llm/discover/download/status',
+  },
 } as const;
 
 // 管理路由名类型
@@ -1483,6 +1490,24 @@ export interface LocalLlmDiscoverFile {
 export interface LocalLlmDiscoverFilesResponse {
   // 仓库 GGUF 文件列表
   files: LocalLlmDiscoverFile[];
+}
+
+// Discover 下载任务状态
+export interface LocalLlmModelDownloadStatus {
+  // 任务 ID
+  taskId: string;
+  // 仓库 ID
+  repoId: string;
+  // 仓库内文件名
+  fileName: string;
+  // queued / downloading / verifying / done / failed
+  state: 'queued' | 'downloading' | 'verifying' | 'done' | 'failed';
+  // 已下载字节
+  loadedBytes: number;
+  // 总字节（未知时为 null）
+  totalBytes: number | null;
+  // 失败原因代码
+  error: string | null;
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

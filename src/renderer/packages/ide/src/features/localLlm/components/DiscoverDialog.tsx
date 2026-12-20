@@ -1,15 +1,16 @@
 /**
  * Hugging Face GGUF 模型发现窗口：搜索并展示仓库结果。
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Spin } from 'antd';
-import { FileSearchOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, DownloadOutlined, FileSearchOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDiscoverFile,
   type LocalLlmDiscoverModel,
+  type LocalLlmModelDownloadStatus,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
@@ -73,6 +74,27 @@ const FileList = styled.div`
   overflow-wrap: anywhere;
 `;
 
+// 单个 GGUF 文件行
+const FileRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`;
+
+// GGUF 文件信息
+const FileInfo = styled.span`
+  min-width: 0;
+  overflow-wrap: anywhere;
+`;
+
+// 下载状态行
+const DownloadMeta = styled.div`
+  margin-top: 8px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-sm);
+`;
+
 // 空结果或失败提示
 const Notice = styled.div`
   padding: 24px 12px;
@@ -111,6 +133,10 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
   const [detailFiles, setDetailFiles] = useState<LocalLlmDiscoverFile[]>([]);
   // 读取文件详情失败
   const [detailFailed, setDetailFailed] = useState(false);
+  // 当前下载任务
+  const [downloadTask, setDownloadTask] = useState<LocalLlmModelDownloadStatus | null>(null);
+  // 发起下载请求失败
+  const [downloadRequestFailed, setDownloadRequestFailed] = useState(false);
 
   // 触发搜索；搜索中忽略重复触发
   const handleSearch = useCallback(
@@ -159,6 +185,52 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
       }
     },
     [detailId, filesLoadingId],
+  );
+
+  // 下载任务处于进行中时轮询状态
+  useEffect(() => {
+    if (
+      !downloadTask ||
+      downloadTask.state === 'done' ||
+      downloadTask.state === 'failed'
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void localLlmApi
+        .getDiscoverDownloadStatus(downloadTask.taskId)
+        .then(setDownloadTask)
+        .catch(() => undefined);
+    }, 800);
+    return () => clearInterval(timer);
+  }, [downloadTask]);
+
+  // 开始下载一个 GGUF 文件
+  const handleStartDownload = useCallback(
+    async (repoId: string, file: LocalLlmDiscoverFile) => {
+      if (
+        downloadTask &&
+        (downloadTask.state === 'queued' ||
+          downloadTask.state === 'downloading' ||
+          downloadTask.state === 'verifying')
+      ) {
+        return;
+      }
+      setDownloadRequestFailed(false);
+      try {
+        setDownloadTask(
+          await localLlmApi.startDiscoverDownload({
+            repoId,
+            fileName: file.name,
+            sha256: file.sha256,
+            sizeBytes: file.sizeBytes,
+          }),
+        );
+      } catch {
+        setDownloadRequestFailed(true);
+      }
+    },
+    [downloadTask],
   );
 
   return (
@@ -228,12 +300,68 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
                     : detailFiles.length === 0
                       ? '没有可用的 GGUF 文件详情。'
                       : detailFiles.map((file) => (
-                          <div key={file.name}>
-                            {file.name} ·{' '}
-                            {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
-                            {file.quantization ?? '未知量化'}
-                          </div>
+                          <FileRow key={file.name}>
+                            <FileInfo>
+                              {file.name} ·{' '}
+                              {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
+                              {file.quantization ?? '未知量化'}
+                            </FileInfo>
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={
+                                downloadTask?.repoId === model.id &&
+                                downloadTask.fileName === file.name &&
+                                downloadTask.state === 'done' ? (
+                                  <CheckCircleOutlined />
+                                ) : (
+                                  <DownloadOutlined />
+                                )
+                              }
+                              title="下载此 GGUF 文件"
+                              aria-label={`下载 ${file.name}`}
+                              loading={
+                                downloadTask?.repoId === model.id &&
+                                downloadTask.fileName === file.name &&
+                                (downloadTask.state === 'queued' ||
+                                  downloadTask.state === 'downloading' ||
+                                  downloadTask.state === 'verifying')
+                              }
+                              disabled={
+                                (downloadTask?.repoId === model.id &&
+                                  downloadTask.fileName === file.name &&
+                                  downloadTask.state === 'done') ||
+                                Boolean(
+                                  downloadTask &&
+                                    (downloadTask.state === 'queued' ||
+                                      downloadTask.state === 'downloading' ||
+                                      downloadTask.state === 'verifying') &&
+                                    (downloadTask.repoId !== model.id ||
+                                      downloadTask.fileName !== file.name),
+                                )
+                              }
+                              onClick={() => {
+                                void handleStartDownload(model.id, file);
+                              }}
+                            />
+                          </FileRow>
                         ))}
+                  {downloadTask && downloadTask.repoId === model.id ? (
+                    <DownloadMeta>
+                      {downloadTask.state === 'done'
+                        ? `${downloadTask.fileName} 下载完成，模型目录会自动重扫。`
+                        : downloadTask.state === 'failed'
+                          ? `${downloadTask.fileName} 下载失败：${downloadTask.error ?? '未知错误'}`
+                          : `${downloadTask.fileName}：${downloadTask.state} · ${
+                              downloadTask.totalBytes
+                                ? `${Math.min(100, Math.round((downloadTask.loadedBytes / downloadTask.totalBytes) * 100))}%`
+                                : `${downloadTask.loadedBytes} 字节`
+                            }`}
+                    </DownloadMeta>
+                  ) : null}
+                  {downloadRequestFailed ? (
+                    <DownloadMeta>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</DownloadMeta>
+                  ) : null}
                 </FileList>
               ) : null}
             </ResultItem>

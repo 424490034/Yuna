@@ -12,6 +12,7 @@ import {
   type LocalLlmGatewayRequestLogResponse,
   type LocalLlmDiscoverResponse,
   type LocalLlmDiscoverFilesResponse,
+  type LocalLlmModelDownloadStatus,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -31,6 +32,7 @@ import {
   getHuggingFaceGgufModelFiles,
   searchHuggingFaceGgufModels,
 } from '../../../localLlm/LocalLlmHubDiscover';
+import { LocalLlmModelDownloadManager } from '../../../localLlm/LocalLlmModelDownloadManager';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -80,6 +82,19 @@ export interface LocalLlmRouteHandlers {
   discoverFiles: (
     context?: LocalLlmHandlerContext<{ id: string }>,
   ) => Promise<LocalLlmDiscoverFilesResponse>;
+  // 开始下载 Discover 中的 GGUF 文件
+  downloadDiscoverFile: (
+    context?: LocalLlmHandlerContext<{
+      repoId: string;
+      fileName: string;
+      sha256?: string | null;
+      sizeBytes?: number | null;
+    }>,
+  ) => Promise<LocalLlmModelDownloadStatus>;
+  // 查询 Discover 下载任务状态
+  downloadDiscoverStatus: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmModelDownloadStatus>;
 }
 
 // 构造统一不可用错误
@@ -120,6 +135,7 @@ function readSelection(body: unknown): LocalLlmModuleSelection {
 export function createLocalLlmHandlers(
   getService: () => LocalLlmService | null,
 ): LocalLlmRouteHandlers {
+  const modelDownloads = new LocalLlmModelDownloadManager();
   return {
     async snapshot(context) {
       // 快照读取不依赖请求体
@@ -290,6 +306,55 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async downloadDiscoverFile(context) {
+      const service = requireService(getService);
+      const modelsDir = service.getModelsDirectory();
+      const body = context?.requestBody?.body;
+      if (
+        !modelsDir ||
+        !isRecord(body) ||
+        typeof body.repoId !== 'string' ||
+        typeof body.fileName !== 'string'
+      ) {
+        throw unavailable();
+      }
+      if (
+        body.sha256 !== undefined &&
+        body.sha256 !== null &&
+        (typeof body.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(body.sha256))
+      ) {
+        throw unavailable();
+      }
+      if (
+        body.sizeBytes !== undefined &&
+        body.sizeBytes !== null &&
+        (typeof body.sizeBytes !== 'number' || !Number.isFinite(body.sizeBytes))
+      ) {
+        throw unavailable();
+      }
+      try {
+        return modelDownloads.start({
+          repoId: body.repoId,
+          fileName: body.fileName,
+          modelsDir,
+          sha256: body.sha256 ?? null,
+          sizeBytes: body.sizeBytes ?? null,
+        });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async downloadDiscoverStatus(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = modelDownloads.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
     },
   };
 }

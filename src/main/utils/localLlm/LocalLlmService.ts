@@ -388,6 +388,18 @@ export class LocalLlmService {
     return this.supervisor.estimateMemory(request);
   }
 
+  // 返回当前模块的模型目录绝对路径；未配置模块时为 null
+  getModelsDirectory(): string | null {
+    const module = this.lastResolvedModule;
+    if (!module) {
+      return null;
+    }
+    return path.join(
+      module.moduleRoot,
+      ...module.manifest.dataLayout.modelsDir.split(/[\\/]+/).filter(Boolean),
+    );
+  }
+
   // 读取最近修改的模块日志尾部；没有日志时返回空列表
   async getLogTail(maxLines = 200): Promise<LocalLlmLogTailResponse> {
     const module = this.lastResolvedModule;

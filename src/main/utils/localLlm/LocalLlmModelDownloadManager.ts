@@ -1,0 +1,196 @@
+/**
+ * Discover 模型文件下载管理：复用下载中心执行传输，并在完成后校验 sha256。
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { aria2DownloadToFile } from '../aiRuntime/downloadCenter/aria2Download';
+import { ensureDownloadCenterReady } from '../aiRuntime/downloadCenter/aria2Task';
+
+// 下载状态
+export type LocalLlmModelDownloadState =
+  | 'queued'
+  | 'downloading'
+  | 'verifying'
+  | 'done'
+  | 'failed';
+
+// 下载任务对外快照
+export interface LocalLlmModelDownloadSnapshot {
+  // 任务 ID
+  taskId: string;
+  // Hugging Face 仓库 ID
+  repoId: string;
+  // 仓库内文件名
+  fileName: string;
+  // 当前状态
+  state: LocalLlmModelDownloadState;
+  // 已下载字节
+  loadedBytes: number;
+  // 总字节（未知时为 null）
+  totalBytes: number | null;
+  // 失败原因代码
+  error: string | null;
+}
+
+// 下载依赖（测试可注入）
+export interface LocalLlmModelDownloadDeps {
+  // 等待下载中心就绪
+  ensureReady: () => Promise<unknown>;
+  // 下载到目标路径
+  download: (params: {
+    url: string;
+    dest: string;
+    onProgress: (loaded: number, total: number | undefined) => void;
+  }) => Promise<void>;
+  // 计算文件 sha256
+  hashFile: (filePath: string) => Promise<string>;
+}
+
+// 任务内部记录
+interface DownloadTask extends LocalLlmModelDownloadSnapshot {
+  // 目标路径
+  dest: string;
+  // 期望 sha256
+  expectedSha256: string | null;
+}
+
+// 计算文件 sha256
+async function hashFileSha256(filePath: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
+
+// 默认依赖：复用下载中心
+const defaultDeps: LocalLlmModelDownloadDeps = {
+  ensureReady: ensureDownloadCenterReady,
+  async download(params) {
+    await aria2DownloadToFile({
+      urls: [params.url],
+      dest: params.dest,
+      onProgress: (progress) => params.onProgress(progress.loaded, progress.total),
+    });
+  },
+  hashFile: hashFileSha256,
+};
+
+// Discover 下载管理器
+export class LocalLlmModelDownloadManager {
+  // 任务表
+  private readonly tasks = new Map<string, DownloadTask>();
+  // 依赖
+  private readonly deps: LocalLlmModelDownloadDeps;
+
+  constructor(deps: Partial<LocalLlmModelDownloadDeps> = {}) {
+    this.deps = { ...defaultDeps, ...deps };
+  }
+
+  // 开始下载；已有同仓库同文件的进行中任务时直接复用
+  start(input: {
+    repoId: string;
+    fileName: string;
+    modelsDir: string;
+    sha256?: string | null;
+    sizeBytes?: number | null;
+  }): LocalLlmModelDownloadSnapshot {
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repoId)) {
+      throw new Error('invalid_download_target');
+    }
+    const segments = input.fileName.split('/');
+    if (
+      !input.fileName.toLowerCase().endsWith('.gguf') ||
+      segments.some((segment) => !segment || segment === '.' || segment === '..' || segment.includes('\\'))
+    ) {
+      throw new Error('invalid_download_target');
+    }
+    const root = path.resolve(input.modelsDir);
+    const dest = path.resolve(root, ...input.repoId.split('/'), ...segments);
+    if (!dest.startsWith(`${root}${path.sep}`)) {
+      throw new Error('invalid_download_target');
+    }
+    for (const task of this.tasks.values()) {
+      if (
+        task.repoId === input.repoId &&
+        task.fileName === input.fileName &&
+        task.state !== 'done' &&
+        task.state !== 'failed'
+      ) {
+        return this.snapshot(task);
+      }
+    }
+    const task: DownloadTask = {
+      taskId: `dl-${randomUUID()}`,
+      repoId: input.repoId,
+      fileName: input.fileName,
+      state: 'queued',
+      loadedBytes: 0,
+      totalBytes: input.sizeBytes ?? null,
+      error: null,
+      dest,
+      expectedSha256: input.sha256 ?? null,
+    };
+    this.tasks.set(task.taskId, task);
+    void this.run(task);
+    return this.snapshot(task);
+  }
+
+  // 读取任务状态
+  get(taskId: string): LocalLlmModelDownloadSnapshot | null {
+    const task = this.tasks.get(taskId);
+    return task ? this.snapshot(task) : null;
+  }
+
+  // 状态对外快照（不暴露宿主路径）
+  private snapshot(task: DownloadTask): LocalLlmModelDownloadSnapshot {
+    return {
+      taskId: task.taskId,
+      repoId: task.repoId,
+      fileName: task.fileName,
+      state: task.state,
+      loadedBytes: task.loadedBytes,
+      totalBytes: task.totalBytes,
+      error: task.error,
+    };
+  }
+
+  // 执行下载与校验
+  private async run(task: DownloadTask): Promise<void> {
+    try {
+      if (fs.existsSync(task.dest)) {
+        throw new Error('target_exists');
+      }
+      await this.deps.ensureReady();
+      task.state = 'downloading';
+      const url = `https://huggingface.co/${task.repoId}/resolve/main/${task.fileName
+        .split('/')
+        .map((part) => encodeURIComponent(part))
+        .join('/')}`;
+      await this.deps.download({
+        url,
+        dest: task.dest,
+        onProgress: (loaded, total) => {
+          task.loadedBytes = loaded;
+          if (total !== undefined) {
+            task.totalBytes = total;
+          }
+        },
+      });
+      task.state = 'verifying';
+      if (task.expectedSha256) {
+        const actual = await this.deps.hashFile(task.dest);
+        if (actual !== task.expectedSha256) {
+          await fs.promises.rm(task.dest, { force: true });
+          await fs.promises.rm(`${task.dest}.aria2`, { force: true });
+          throw new Error('hash_mismatch');
+        }
+      }
+      task.state = 'done';
+    } catch (error) {
+      task.state = 'failed';
+      task.error = error instanceof Error ? error.message : 'download_failed';
+    }
+  }
+}

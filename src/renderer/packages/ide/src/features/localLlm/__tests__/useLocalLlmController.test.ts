@@ -36,6 +36,8 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     readGatewayRequestLog: jest.fn(async () => []),
     discoverModels: jest.fn(async () => []),
     discoverModelFiles: jest.fn(async () => []),
+    startDiscoverDownload: jest.fn(),
+    getDiscoverDownloadStatus: jest.fn(),
     ...overrides,
   };
 }
