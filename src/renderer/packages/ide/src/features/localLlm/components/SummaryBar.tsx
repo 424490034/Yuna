@@ -11,6 +11,7 @@ import {
   ExperimentOutlined,
   FileTextOutlined,
   ImportOutlined,
+  LineChartOutlined,
   PartitionOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
@@ -74,6 +75,8 @@ interface SummaryBarProps {
   onOpenHfConvert: () => void;
   // 打开 llama.cpp 构建目录窗口
   onOpenLlamaBuild: () => void;
+  // 打开 GPU 层数扫描窗口
+  onOpenGpuSweep: () => void;
 }
 
 // 描述当前硬件
@@ -164,6 +167,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<LineChartOutlined />}
+          title="GPU 层数扫描"
+          aria-label="GPU 层数扫描"
+          onClick={props.onOpenGpuSweep}
         />
         <Button
           type="text"

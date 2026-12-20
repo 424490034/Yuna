@@ -1,0 +1,281 @@
+/**
+ * GPU 层数加载参数扫描窗口：对模型按候选 gpuLayers 依次加载、测速并展示结果。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, InputNumber, Modal, Select } from 'antd';
+import styled from 'styled-components';
+import {
+  LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  type LocalLlmGpuSweepStatus,
+  type LocalLlmSnapshot,
+} from '../../../../../../../shared/localLlm/contracts';
+import { localLlmApi } from '../apis/localLlmApi';
+import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import {
+  buildLoadPreset,
+  createLoadPresetForm,
+} from '../utils/loadPreset';
+import { readSavedLoadForm } from '../utils/localLlmPreferences';
+
+// 表单行
+const FieldRow = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-sm);
+`;
+
+// 结果表
+const ResultTable = styled.div`
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: ${theme.textPrimary};
+  font-size: var(--void-font-size-sm);
+`;
+
+// 单行结果
+const ResultRow = styled.div`
+  display: grid;
+  grid-template-columns: 60px 70px 90px 110px 1fr;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-sm);
+`;
+
+// 结果标题
+const ResultHead = styled(ResultRow)`
+  color: ${theme.textMuted};
+  border: none;
+  padding-top: 0;
+  padding-bottom: 0;
+`;
+
+// 提示文字
+const Notice = styled.div`
+  margin-top: 12px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-sm);
+`;
+
+// 扫描窗口属性
+interface GpuSweepDialogProps {
+  // 是否打开
+  open: boolean;
+  // 关闭
+  onClose: () => void;
+  // 当前快照
+  snapshot: LocalLlmSnapshot;
+}
+
+// 解析候选层数：逗号/空白分隔，去重后 1–8 个、0–200
+function parseCandidates(input: string): number[] | null {
+  const values = input
+    .split(/[\s,，]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => Number(part));
+  if (
+    values.length === 0 ||
+    values.length > 8 ||
+    values.some((value) => !Number.isInteger(value) || value < 0 || value > 200)
+  ) {
+    return null;
+  }
+  return [...new Set(values)];
+}
+
+// GPU 层数扫描窗口
+export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
+  // 可选模型
+  const modelOptions = useMemo(
+    () => props.snapshot.models.map((model) => ({ value: model.id, label: model.displayName })),
+    [props.snapshot.models],
+  );
+  // 选中的模型
+  const [modelId, setModelId] = useState('');
+  // 候选层数文本
+  const [candidatesText, setCandidatesText] = useState('0,8,16,24,32');
+  // 可选提示词
+  const [prompt, setPrompt] = useState('');
+  // 最多生成 token
+  const [maxTokens, setMaxTokens] = useState<number | null>(64);
+  // 当前任务
+  const [task, setTask] = useState<LocalLlmGpuSweepStatus | null>(null);
+  // 启动中
+  const [loading, setLoading] = useState(false);
+  // 启动失败或参数错误提示
+  const [message, setMessage] = useState<string | null>(null);
+
+  // 当前模型 ID
+  const selectedModelId = modelId || modelOptions[0]?.value || '';
+  // 是否运行中
+  const running = task?.state === 'running';
+
+  // 打开时重置并选择第一个模型
+  useEffect(() => {
+    if (!props.open) {
+      return;
+    }
+    setTask(null);
+    setMessage(null);
+    if (!modelOptions.some((option) => option.value === modelId)) {
+      setModelId(modelOptions[0]?.value ?? '');
+    }
+  }, [modelId, modelOptions, props.open]);
+
+  // 运行中轮询任务状态
+  useEffect(() => {
+    if (!task || task.state !== 'running') {
+      return;
+    }
+    const timer = setInterval(() => {
+      void localLlmApi
+        .getGpuSweepStatus(task.taskId)
+        .then(setTask)
+        .catch(() => undefined);
+    }, 800);
+    return () => clearInterval(timer);
+  }, [task]);
+
+  // 启动扫描
+  const handleStart = useCallback(async () => {
+    if (!selectedModelId || loading || running) {
+      return;
+    }
+    const candidates = parseCandidates(candidatesText);
+    if (!candidates) {
+      setMessage('请输入 1–8 个 0–200 的整数层数，用逗号或空格分隔');
+      return;
+    }
+    const model = props.snapshot.models.find((item) => item.id === selectedModelId);
+    if (!model || !props.snapshot.capabilities) {
+      setMessage('当前模型能力信息不可用');
+      return;
+    }
+    const form = {
+      ...createLoadPresetForm(model),
+      ...(readSavedLoadForm(model.id) ?? {}),
+    };
+    setLoading(true);
+    setMessage(null);
+    try {
+      setTask(
+        await localLlmApi.startGpuSweep({
+          modelId: selectedModelId,
+          preset: buildLoadPreset(form, props.snapshot.capabilities),
+          candidates,
+          ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
+          ...(maxTokens !== null ? { maxTokens } : {}),
+        }),
+      );
+    } catch {
+      setMessage(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    candidatesText,
+    loading,
+    maxTokens,
+    prompt,
+    props.snapshot.capabilities,
+    props.snapshot.models,
+    running,
+    selectedModelId,
+  ]);
+
+  return (
+    <Modal
+      open={props.open}
+      title="GPU 层数扫描"
+      footer={null}
+      width={820}
+      destroyOnHidden
+      onCancel={props.onClose}
+      getContainer={getYunaRootPopupContainer}
+    >
+      {modelOptions.length === 0 ? (
+        <Notice>当前没有可扫描的模型。</Notice>
+      ) : (
+        <>
+          <FieldRow>
+            <span>模型</span>
+            <Select
+              value={selectedModelId}
+              options={modelOptions}
+              disabled={loading || running}
+              onChange={setModelId}
+            />
+          </FieldRow>
+          <FieldRow>
+            <span>GPU 层数候选（逗号或空格分隔，最多 8 个）</span>
+            <Input
+              value={candidatesText}
+              disabled={loading || running}
+              onChange={(event) => setCandidatesText(event.target.value)}
+            />
+          </FieldRow>
+          <FieldRow>
+            <span>提示词（留空使用默认）</span>
+            <Input
+              value={prompt}
+              disabled={loading || running}
+              onChange={(event) => setPrompt(event.target.value)}
+            />
+          </FieldRow>
+          <FieldRow>
+            <span>最多生成 token</span>
+            <InputNumber
+              min={1}
+              max={512}
+              value={maxTokens}
+              disabled={loading || running}
+              onChange={setMaxTokens}
+            />
+          </FieldRow>
+          <Notice>
+            扫描会卸载该模型的已有实例，每档加载后测一次并卸载；请确认没有正在进行的请求。
+          </Notice>
+          <Button
+            type="primary"
+            loading={loading}
+            disabled={loading || running || !selectedModelId}
+            onClick={() => {
+              void handleStart();
+            }}
+          >
+            开始扫描
+          </Button>
+          {message ? <Notice>{message}</Notice> : null}
+          {task ? (
+            <ResultTable aria-label="GPU 层数扫描结果">
+              <ResultHead>
+                <span>GPU 层</span>
+                <span>状态</span>
+                <span>耗时(ms)</span>
+                <span>token/s</span>
+                <span>错误</span>
+              </ResultHead>
+              {task.rows.map((row) => (
+                <ResultRow key={row.gpuLayers}>
+                  <span>{row.gpuLayers}</span>
+                  <span>{row.state}</span>
+                  <span>{row.elapsedMs ?? '-'}</span>
+                  <span>{row.tokensPerSecond ?? '-'}</span>
+                  <span>{row.error ?? ''}</span>
+                </ResultRow>
+              ))}
+            </ResultTable>
+          ) : null}
+        </>
+      )}
+    </Modal>
+  );
+}

@@ -30,6 +30,7 @@ import { QuantizeDialog } from './QuantizeDialog';
 import { ImatrixDialog } from './ImatrixDialog';
 import { HfConvertDialog } from './HfConvertDialog';
 import { LlamaBuildDialog } from './LlamaBuildDialog';
+import { GpuSweepDialog } from './GpuSweepDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -91,6 +92,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [hfConvertOpen, setHfConvertOpen] = useState(false);
   // llama.cpp 构建目录窗口是否打开
   const [llamaBuildOpen, setLlamaBuildOpen] = useState(false);
+  // GPU 层数扫描窗口是否打开
+  const [gpuSweepOpen, setGpuSweepOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -185,6 +188,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenLlamaBuild = useCallback(() => setLlamaBuildOpen(true), []);
   // 关闭 llama.cpp 构建目录窗口
   const handleCloseLlamaBuild = useCallback(() => setLlamaBuildOpen(false), []);
+  // 打开 GPU 层数扫描窗口
+  const handleOpenGpuSweep = useCallback(() => setGpuSweepOpen(true), []);
+  // 关闭 GPU 层数扫描窗口
+  const handleCloseGpuSweep = useCallback(() => setGpuSweepOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -248,6 +255,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenImatrix={handleOpenImatrix}
         onOpenHfConvert={handleOpenHfConvert}
         onOpenLlamaBuild={handleOpenLlamaBuild}
+        onOpenGpuSweep={handleOpenGpuSweep}
       />
       <MainLayout>
         <LibraryColumn>
@@ -316,6 +324,11 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
       <LlamaBuildDialog
         open={llamaBuildOpen}
         onClose={handleCloseLlamaBuild}
+        snapshot={snapshot}
+      />
+      <GpuSweepDialog
+        open={gpuSweepOpen}
+        onClose={handleCloseGpuSweep}
         snapshot={snapshot}
       />
     </>

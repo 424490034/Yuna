@@ -886,6 +886,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 说明：目前是 `gpuLayers` 单维候选扫描；KV/batch/MoE 等多维组合与基准显存校准仍未接入，UI 入口下一步接。
 
+## 79. 部署功能补齐 31：GPU 层数扫描窗口 UI
+
+- 模型摘要栏新增“GPU 层数扫描”图标按钮；新增 `GpuSweepDialog`：选择模型、输入最多 8 个 0–200 的 GPU 层数候选（逗号/空格分隔，默认 `0,8,16,24,32`）、可选提示词与 maxTokens。
+- 启动时用该模型当前保存的加载表单 + 当前 capabilities 生成基础预设（`buildLoadPreset`），调用 `startGpuSweep`；运行中每 800ms 轮询 `getGpuSweepStatus`，表格展示每个候选的 GPU 层、状态、耗时、token/s、错误。
+- 参数非法时给出中文提示；提示扫描会卸载该模型已有实例，每档加载后测一次并卸载。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：KV/batch/MoE 等多维组合、基准显存校准、build 更新器/清理、按模式设置与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
