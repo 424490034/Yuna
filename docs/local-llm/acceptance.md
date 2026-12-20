@@ -352,12 +352,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 3. 页面出现新会话与用户消息，状态显示“正在思考… / 正在执行工具，请留意对话窗口进度…”；同时 `/api/local-llm/snapshot` 中 `inst-1` 变为 `busy`，`activeRequests` 峰值达到 3（观察过程中先 2 后 1），说明 IDE 发出的是真实本地模型请求并进入了同一个本地 LLM 实例。
 
 限制：在本轮 240 秒轮询窗口内，Qwen2.5-0.5B 的代理/工具循环尚未返回最终文本（页面一直显示正在思考/执行工具）；因此验证到的是“模型选择 → 发送 → 经本地网关 → 同一本地引擎实例收到请求”，未确认最终回答文本完成。测试结束后已恢复 `ide-yuna-settings.json` 与 `config.json` 备份、删除临时 provider 与验收网关、停止应用与引擎，无残留进程。
-
-## 20. IDE 对话最终回答重试（2026-12-20，lead）
-
-为确认 §19 的最终回答，再次用同样的临时 provider/网关配置、Qwen2.5-0.5B（CPU 32768 ctx）：
-
-- 页面模型选择器能选中“Qwen2.5-0.5B 本地（验收）”；新建空闲对话后，向 composer 写入文本时“发送”按钮在自动等待 2 秒后仍为 disabled；改用键盘 Enter 才成功提交（需确认这是自动化 fill 的 React 状态触发问题还是真实 UI 缺陷）。
-- 提交后本轮立即返回失败，页面内容为“AI 用量已达上限，配额窗口重置后可恢复，请稍后重试”，并带 `{"error":{"message":"Forbidden","type":"forbidden_error","code":"forbidden"}}`；此时没有看到新的本地模型请求进入（snapshot 中没有实例状态记录，可能请求前即被应用的用量/配额门禁拦截）。
-
-结论：本轮因应用用量配额门禁未能重跑 IDE 对话，最终回答完成仍未验证；§19 的“请求达到本地引擎实例”结论来自上一轮实际运行的 `busy`/`activeRequests` 观察。再次按应用设置恢复 userData 备份并停止调试实例，无残留进程。需要确认：本地模型是否应当计入“AI 用量”配额；若应计入，需要等配额窗口重置/调整配额后才能继续该验收。
