@@ -40,3 +40,5 @@ export const localLlmDiscoverDownloadHandler = handlers.downloadDiscoverFile;
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务
 export const localLlmDiscoverDownloadCancelHandler = handlers.cancelDiscoverDownload;
+// 检查已下载模型是否有远端更新
+export const localLlmDiscoverModelUpdatesHandler = handlers.checkModelUpdates;

@@ -14,6 +14,7 @@ import {
   type LocalLlmDiscoverModel,
   type LocalLlmDiscoverFile,
   type LocalLlmModelDownloadStatus,
+  type LocalLlmModelUpdateResponse,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -86,6 +87,8 @@ export interface LocalLlmApi {
   getDiscoverDownloadStatus: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
   // 取消 Discover 下载任务
   cancelDiscoverDownload: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
+  // 检查已下载模型是否有远端更新
+  checkModelUpdates: () => Promise<LocalLlmModelUpdateResponse>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -370,6 +373,37 @@ function parseModelDownloadStatus(input: unknown): LocalLlmModelDownloadStatus {
   };
 }
 
+// 校验模型更新检查响应
+function parseModelUpdateResponse(input: unknown): LocalLlmModelUpdateResponse {
+  const record = input as { checkedAt?: unknown; notices?: unknown } | null;
+  const states = ['current', 'update', 'removed', 'missing'];
+  if (!record || typeof record.checkedAt !== 'number' || !Array.isArray(record.notices)) {
+    throw new Error('local_llm_model_updates_invalid');
+  }
+  const notices = record.notices.map((item) => {
+    const notice = item as Record<string, unknown> | null;
+    if (
+      !notice ||
+      typeof notice.repoId !== 'string' ||
+      typeof notice.fileName !== 'string' ||
+      typeof notice.state !== 'string' ||
+      !states.includes(notice.state) ||
+      (notice.remoteSizeBytes !== null && typeof notice.remoteSizeBytes !== 'number') ||
+      (notice.remoteSha256 !== null && typeof notice.remoteSha256 !== 'string')
+    ) {
+      throw new Error('local_llm_model_updates_invalid');
+    }
+    return {
+      repoId: notice.repoId,
+      fileName: notice.fileName,
+      state: notice.state as LocalLlmModelUpdateResponse['notices'][number]['state'],
+      remoteSizeBytes: notice.remoteSizeBytes,
+      remoteSha256: notice.remoteSha256,
+    };
+  });
+  return { checkedAt: record.checkedAt, notices };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -502,5 +536,9 @@ export const localLlmApi: LocalLlmApi = {
       { taskId },
     );
     return parseModelDownloadStatus(raw);
+  },
+  async checkModelUpdates() {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.checkModelUpdates.path, {});
+    return parseModelUpdateResponse(raw);
   },
 };

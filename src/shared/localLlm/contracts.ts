@@ -1395,6 +1395,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmDiscoverDownloadCancel',
     path: '/local-llm/discover/download/cancel',
   },
+  // 检查已下载 Hugging Face 模型的更新
+  checkModelUpdates: {
+    name: 'LocalLlmDiscoverModelUpdates',
+    path: '/local-llm/discover/updates',
+  },
 } as const;
 
 // 管理路由名类型
@@ -1518,6 +1523,28 @@ export interface LocalLlmModelDownloadStatus {
   totalBytes: number | null;
   // 失败原因代码
   error: string | null;
+}
+
+// 已下载模型的更新检查结果
+export interface LocalLlmModelUpdateNotice {
+  // 仓库 ID
+  repoId: string;
+  // 仓库内文件名
+  fileName: string;
+  // current / update / removed / missing
+  state: 'current' | 'update' | 'removed' | 'missing';
+  // 远端文件大小
+  remoteSizeBytes: number | null;
+  // 远端 sha256
+  remoteSha256: string | null;
+}
+
+// 更新检查响应
+export interface LocalLlmModelUpdateResponse {
+  // 检查时间戳
+  checkedAt: number;
+  // 每个已下载文件的结果
+  notices: LocalLlmModelUpdateNotice[];
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

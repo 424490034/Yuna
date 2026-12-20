@@ -9,6 +9,7 @@ import {
   DownloadOutlined,
   FileSearchOutlined,
   StopOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import {
@@ -16,6 +17,7 @@ import {
   type LocalLlmDiscoverFile,
   type LocalLlmDiscoverModel,
   type LocalLlmModelDownloadStatus,
+  type LocalLlmModelUpdateNotice,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
@@ -110,6 +112,24 @@ const Notice = styled.div`
   color: ${theme.textMuted};
 `;
 
+// 更新检查结果区域
+const UpdatesBox = styled.div`
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-sm);
+  overflow-wrap: anywhere;
+`;
+
+// 更新检查按钮行
+const UpdatesAction = styled.div`
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+`;
+
 // 数量格式化
 function formatCount(value: number): string {
   return new Intl.NumberFormat('zh-CN').format(value);
@@ -126,6 +146,20 @@ function fitLabel(fit: LocalLlmDiscoverFile['fit']): string {
       return '当前显存与内存可能不够';
     default:
       return '适配情况未知';
+  }
+}
+
+// 更新检查状态文案
+function updateStateLabel(state: LocalLlmModelUpdateNotice['state']): string {
+  switch (state) {
+    case 'update':
+      return '有更新';
+    case 'removed':
+      return '上游已移除';
+    case 'missing':
+      return '本地文件缺失';
+    default:
+      return '无更新';
   }
 }
 
@@ -161,6 +195,12 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
   const [downloadRequestFailed, setDownloadRequestFailed] = useState(false);
   // 取消下载请求中
   const [cancelLoading, setCancelLoading] = useState(false);
+  // 更新检查结果
+  const [updateNotices, setUpdateNotices] = useState<LocalLlmModelUpdateNotice[] | null>(null);
+  // 更新检查中
+  const [updatesLoading, setUpdatesLoading] = useState(false);
+  // 更新检查失败
+  const [updatesFailed, setUpdatesFailed] = useState(false);
 
   // 触发搜索；搜索中忽略重复触发
   const handleSearch = useCallback(
@@ -258,6 +298,23 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     [downloadTask],
   );
 
+  // 检查已下载模型是否有远端更新
+  const handleCheckUpdates = useCallback(async () => {
+    if (updatesLoading) {
+      return;
+    }
+    setUpdatesLoading(true);
+    setUpdatesFailed(false);
+    try {
+      setUpdateNotices((await localLlmApi.checkModelUpdates()).notices);
+    } catch {
+      setUpdatesFailed(true);
+      setUpdateNotices(null);
+    } finally {
+      setUpdatesLoading(false);
+    }
+  }, [updatesLoading]);
+
   // 取消当前下载任务
   const handleCancelDownload = useCallback(async () => {
     if (!downloadTask || cancelLoading) {
@@ -295,6 +352,33 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
           void handleSearch(value);
         }}
       />
+      <UpdatesAction>
+        <Button
+          type="text"
+          size="small"
+          icon={<SyncOutlined />}
+          title="检查已下载模型更新"
+          aria-label="检查已下载模型更新"
+          loading={updatesLoading}
+          disabled={updatesLoading}
+          onClick={() => {
+            void handleCheckUpdates();
+          }}
+        />
+      </UpdatesAction>
+      {updatesFailed ? (
+        <UpdatesBox>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</UpdatesBox>
+      ) : updateNotices ? (
+        <UpdatesBox aria-label="模型更新检查结果">
+          {updateNotices.length === 0
+            ? '没有已下载的 Hugging Face 模型来源记录。'
+            : updateNotices.map((notice) => (
+                <div key={`${notice.repoId}/${notice.fileName}`}>
+                  {notice.repoId} · {notice.fileName} · {updateStateLabel(notice.state)}
+                </div>
+              ))}
+        </UpdatesBox>
+      ) : null}
       {loading ? (
         <Notice>
           <Spin size="small" /> 正在搜索…

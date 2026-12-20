@@ -13,6 +13,7 @@ import {
   type LocalLlmDiscoverResponse,
   type LocalLlmDiscoverFilesResponse,
   type LocalLlmModelDownloadStatus,
+  type LocalLlmModelUpdateResponse,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -34,6 +35,7 @@ import {
   searchHuggingFaceGgufModels,
 } from '../../../localLlm/LocalLlmHubDiscover';
 import { LocalLlmModelDownloadManager } from '../../../localLlm/LocalLlmModelDownloadManager';
+import { checkLocalModelUpdates } from '../../../localLlm/LocalLlmModelUpdates';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -100,6 +102,8 @@ export interface LocalLlmRouteHandlers {
   cancelDiscoverDownload: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmModelDownloadStatus>;
+  // 检查已下载模型是否有远端更新
+  checkModelUpdates: () => Promise<LocalLlmModelUpdateResponse>;
 }
 
 // 构造统一不可用错误
@@ -378,6 +382,18 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return status;
+    },
+    async checkModelUpdates() {
+      const service = requireService(getService);
+      const modelsDir = service.getModelsDirectory();
+      if (!modelsDir) {
+        throw unavailable();
+      }
+      try {
+        return await checkLocalModelUpdates(modelsDir);
+      } catch {
+        throw unavailable();
+      }
     },
   };
 }

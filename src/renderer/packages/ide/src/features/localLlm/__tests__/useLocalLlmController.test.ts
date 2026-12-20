@@ -39,6 +39,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     startDiscoverDownload: jest.fn(),
     getDiscoverDownloadStatus: jest.fn(),
     cancelDiscoverDownload: jest.fn(),
+    checkModelUpdates: jest.fn(async () => ({ checkedAt: 0, notices: [] })),
     ...overrides,
   };
 }

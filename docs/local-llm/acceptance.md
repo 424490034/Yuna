@@ -685,3 +685,13 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 说明：这是按文件大小与硬件能力的粗判，不是 GGUF 头解析 + 逐 GPU benchmark 校准的精确 verdict。
 
 仍未接入：模型更新通知、真正的暂停/任务组/批量下载、其它部署待办。
+
+## 55. 部署功能补齐 8：已下载 Hugging Face 模型的更新通知
+
+- 新增 `LocalLlmModelOrigins`：下载完成后把 `{ repoId, fileName, sha256, sizeBytes, downloadedAt }` 记到 `<modelsDir>/.yuna-model-origins.json`，按 repoId+fileName 去重；`LocalLlmModelDownloadManager` 通过可注入 `recordOrigin` 依赖写入（失败不影响已完成的下载）。
+- 新增 `checkLocalModelUpdates(modelsDir)`：按仓库批量请求 Hugging Face 文件详情，对每个来源记录比较本地文件是否存在、远端文件是否还在，以及 sha256/大小是否变化，输出 `current | update | removed | missing`。
+- 新增管理路由 `/local-llm/discover/updates` 与 `LocalLlmApi.checkModelUpdates`。
+- `DiscoverDialog` 新增“检查已下载模型更新”图标按钮（loading），结果列出仓库、文件与状态文案（有更新 / 上游已移除 / 本地文件缺失 / 无更新）。
+- 验证：新增 `LocalLlmModelUpdates.test.ts` 2 tests 通过；download manager、contracts、handlers 合计 118 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：自动更新下载与新文件替换旧文件（目前只通知不自动替换）、真正的暂停/任务组/批量下载、其它部署待办。

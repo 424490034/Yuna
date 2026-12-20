@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { aria2DownloadToFile } from '../aiRuntime/downloadCenter/aria2Download';
 import { ensureDownloadCenterReady } from '../aiRuntime/downloadCenter/aria2Task';
+import { recordModelOrigin, type LocalLlmModelOrigin } from './LocalLlmModelOrigins';
 
 // 下载状态
 export type LocalLlmModelDownloadState =
@@ -47,6 +48,8 @@ export interface LocalLlmModelDownloadDeps {
   }) => Promise<void>;
   // 计算文件 sha256
   hashFile: (filePath: string) => Promise<string>;
+  // 记录下载来源
+  recordOrigin: (modelsDir: string, origin: LocalLlmModelOrigin) => Promise<void>;
 }
 
 // 任务内部记录
@@ -55,6 +58,8 @@ interface DownloadTask extends LocalLlmModelDownloadSnapshot {
   dest: string;
   // 期望 sha256
   expectedSha256: string | null;
+  // 模型目录根
+  modelsDir: string;
   // 取消控制器
   controller: AbortController;
 }
@@ -80,6 +85,7 @@ const defaultDeps: LocalLlmModelDownloadDeps = {
     });
   },
   hashFile: hashFileSha256,
+  recordOrigin: recordModelOrigin,
 };
 
 // Discover 下载管理器
@@ -137,6 +143,7 @@ export class LocalLlmModelDownloadManager {
       error: null,
       dest,
       expectedSha256: input.sha256 ?? null,
+      modelsDir: root,
       controller: new AbortController(),
     };
     this.tasks.set(task.taskId, task);
@@ -214,6 +221,15 @@ export class LocalLlmModelDownloadManager {
           throw new Error('hash_mismatch');
         }
       }
+      await this.deps
+        .recordOrigin(task.modelsDir, {
+          repoId: task.repoId,
+          fileName: task.fileName,
+          sha256: task.expectedSha256,
+          sizeBytes: task.totalBytes,
+          downloadedAt: Date.now(),
+        })
+        .catch(() => undefined);
       task.state = 'done';
     } catch (error) {
       if (task.controller.signal.aborted) {
