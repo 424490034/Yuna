@@ -28,6 +28,8 @@ describe('LocalLlmQuantizeManager', () => {
     try {
       const sourcePath = path.join(root, 'source-f16.gguf');
       await fs.promises.writeFile(sourcePath, 'source');
+      const imatrixPath = path.join(root, 'imatrix.gguf');
+      await fs.promises.writeFile(imatrixPath, 'imatrix');
       const run = jest.fn(async (params: { args: string[] }) => {
         const temp = params.args.find((arg) => arg.includes('.tmp-'));
         if (temp) {
@@ -42,6 +44,7 @@ describe('LocalLlmQuantizeManager', () => {
         sourcePath,
         toolPath: 'C:\\runtime\\llama-quantize.exe',
         allowRequantize: true,
+        imatrixPath,
         threads: 4,
       });
       expect(started.state).toBe('running');
@@ -54,6 +57,8 @@ describe('LocalLlmQuantizeManager', () => {
       const call = (run.mock.calls[0] as unknown as [{ command: string; args: string[] }])[0];
       expect(call.command).toBe('C:\\runtime\\llama-quantize.exe');
       expect(call.args).toContain('--allow-requantize');
+      expect(call.args).toContain('--imatrix');
+      expect(call.args).toContain(imatrixPath);
       expect(call.args).toContain('Q4_K_M');
       expect(call.args).toContain('4');
     } finally {

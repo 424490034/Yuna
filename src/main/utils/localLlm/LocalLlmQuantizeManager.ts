@@ -78,12 +78,16 @@ export class LocalLlmQuantizeManager {
     sourcePath: string;
     toolPath: string;
     allowRequantize?: boolean;
+    imatrixPath?: string;
     threads?: number;
   }): LocalLlmQuantizeStatus {
     const stem = path.basename(input.sourcePath, path.extname(input.sourcePath));
     const outputPath = path.join(path.dirname(input.sourcePath), `${stem}-${input.type}.gguf`);
     if (fs.existsSync(outputPath)) {
       throw new Error('output_exists');
+    }
+    if (input.imatrixPath && !fs.existsSync(input.imatrixPath)) {
+      throw new Error('imatrix_not_found');
     }
     const taskId = `qz-${randomUUID()}`;
     const task: QuantizeTask = {
@@ -144,12 +148,14 @@ export class LocalLlmQuantizeManager {
       sourcePath: string;
       toolPath: string;
       allowRequantize?: boolean;
+      imatrixPath?: string;
       threads?: number;
     },
   ): Promise<void> {
     try {
       const args = [
         ...(input.allowRequantize ? ['--allow-requantize'] : []),
+        ...(input.imatrixPath ? ['--imatrix', input.imatrixPath] : []),
         input.sourcePath,
         task.tempOutputPath,
         input.type,

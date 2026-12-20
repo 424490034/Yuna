@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Checkbox, InputNumber, Modal, Select } from 'antd';
+import { Button, Checkbox, Input, InputNumber, Modal, Select } from 'antd';
 import { StopOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import {
@@ -76,6 +76,8 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
   const [type, setType] = useState<LocalLlmQuantizationType>('Q4_K_M');
   // 是否允许重新量化
   const [allowRequantize, setAllowRequantize] = useState(false);
+  // imatrix 文件路径（可选）
+  const [imatrixPath, setImatrixPath] = useState('');
   // 线程数
   const [threads, setThreads] = useState<number | null>(null);
   // 当前任务
@@ -131,6 +133,7 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
           modelId: selectedModelId,
           type,
           allowRequantize,
+          ...(imatrixPath.trim() ? { imatrixPath: imatrixPath.trim() } : {}),
           ...(threads !== null ? { threads } : {}),
         }),
       );
@@ -140,7 +143,7 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
     } finally {
       setLoading(false);
     }
-  }, [allowRequantize, loading, running, selectedModelId, threads, type]);
+  }, [allowRequantize, imatrixPath, loading, running, selectedModelId, threads, type]);
 
   // 取消当前量化任务
   const handleCancel = useCallback(async () => {
@@ -197,6 +200,15 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
             >
               允许重新量化已量化模型（--allow-requantize）
             </Checkbox>
+          </FieldRow>
+          <FieldRow>
+            <span>imatrix 文件路径（可选）</span>
+            <Input
+              value={imatrixPath}
+              placeholder="例如 C:\\path\\imatrix.gguf；留空不使用"
+              disabled={loading || running}
+              onChange={(event) => setImatrixPath(event.target.value)}
+            />
           </FieldRow>
           <FieldRow>
             <span>线程数（留空使用工具默认）</span>

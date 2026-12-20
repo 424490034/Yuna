@@ -744,6 +744,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：imatrix 生成、HF 模型转 GGUF、量化历史记录、多参数 benchmark、build 管理、按模式设置等其它部署待办。
 
+## 62. 部署功能补齐 15：量化支持已有 imatrix
+
+- `LocalLlmQuantizeRequest` 新增可选 `imatrixPath`；`LocalLlmQuantizeManager` 校验文件存在后将 `--imatrix <path>` 传给 llama-quantize，缺失时拒绝启动（`imatrix_not_found`）。
+- `QuantizeDialog` 新增“imatrix 文件路径（可选）”输入，启动时透传；留空不传。
+- 验证：`LocalLlmQuantizeManager.test.ts` 更新断言 `--imatrix` 与路径，3 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：自动生成 imatrix（llama-imatrix + 校准文本）、HF 模型转 GGUF、量化历史记录。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

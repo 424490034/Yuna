@@ -1612,6 +1612,8 @@ export interface LocalLlmQuantizeRequest {
   type: LocalLlmQuantizationType;
   // 是否允许重新量化已量化模型
   allowRequantize?: boolean;
+  // 可选已有 imatrix 文件路径
+  imatrixPath?: string;
   // 线程数
   threads?: number;
 }

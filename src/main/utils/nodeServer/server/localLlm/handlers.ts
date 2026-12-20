@@ -126,6 +126,7 @@ export interface LocalLlmRouteHandlers {
       modelId: string;
       type: string;
       allowRequantize?: boolean;
+      imatrixPath?: string;
       threads?: number;
     }>,
   ) => Promise<LocalLlmQuantizeStatus>;
@@ -482,6 +483,9 @@ export function createLocalLlmHandlers(
       if (body.allowRequantize !== undefined && typeof body.allowRequantize !== 'boolean') {
         throw unavailable();
       }
+      if (body.imatrixPath !== undefined && typeof body.imatrixPath !== 'string') {
+        throw unavailable();
+      }
       if (
         body.threads !== undefined &&
         (typeof body.threads !== 'number' ||
@@ -503,6 +507,9 @@ export function createLocalLlmHandlers(
           sourcePath,
           toolPath,
           ...(body.allowRequantize === true ? { allowRequantize: true } : {}),
+          ...(typeof body.imatrixPath === 'string' && body.imatrixPath.trim()
+            ? { imatrixPath: body.imatrixPath.trim() }
+            : {}),
           ...(typeof body.threads === 'number' ? { threads: body.threads } : {}),
         });
       } catch {
