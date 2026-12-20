@@ -1763,6 +1763,8 @@ export interface LocalLlmGpuSweepRequest {
   candidates: number[];
   // 可选 KV 缓存类型候选（与 gpuLayers 组合后最多 8 档）
   kvCacheTypes?: LocalLlmKvCacheType[];
+  // 可选批次大小候选（与其他维度组合后最多 8 档）
+  batchSizes?: number[];
   // 可选速度测试提示词
   prompt?: string;
   // 最多生成 token 数
@@ -1775,6 +1777,8 @@ export interface LocalLlmGpuSweepRow {
   gpuLayers: number;
   // KV 缓存类型；null 表示使用基础预设
   kvCacheType: LocalLlmKvCacheType | null;
+  // 批次大小；null 表示使用基础预设
+  batchSize: number | null;
   // pending / running / done / failed
   state: 'pending' | 'running' | 'done' | 'failed';
   // 中位耗时（毫秒）

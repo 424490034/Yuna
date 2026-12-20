@@ -930,6 +930,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：batch/MoE 等更多维度、基准显存校准、build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收。
 
+## 86. 部署功能补齐 35：GPU 扫描增加批次大小维度
+
+- `LocalLlmGpuSweepRequest` 新增 `batchSizes?: number[]`；`LocalLlmGpuSweepRow` 新增 `batchSize`。manager 按 `gpuLayers × kvCacheTypes × batchSizes` 展开候选（未提供时各维保持默认一档），加载预设写入 `batchSize`。
+- handler 校验 batchSizes 为 1–65536 的整数且三维组合总数 ≤ 8；API 解析新的 row 字段。
+- `GpuSweepDialog` 新增“批次大小候选（可选，逗号分隔）”输入与结果表“批次”列，组合上限校验含批次维度；行 key 含 batchSize；“设为默认”同时保存 batchSize（当该档非空）。
+- 验证：gpu sweep / contracts / handlers 共 113 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：MoE 维度、基准显存校准、build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

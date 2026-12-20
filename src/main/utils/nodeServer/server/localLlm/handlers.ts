@@ -207,6 +207,7 @@ export interface LocalLlmRouteHandlers {
       preset: unknown;
       candidates: unknown;
       kvCacheTypes?: unknown;
+      batchSizes?: unknown;
       prompt?: unknown;
       maxTokens?: unknown;
     }>,
@@ -856,7 +857,29 @@ export function createLocalLlmHandlers(
         kvCacheTypes.push(...(body.kvCacheTypes as LocalLlmKvCacheType[]));
       }
       const candidateCount = new Set(body.candidates as number[]).size;
-      if (candidateCount * Math.max(1, kvCacheTypes.length) > 8) {
+      const batchSizes: number[] = [];
+      if (body.batchSizes !== undefined) {
+        if (
+          !Array.isArray(body.batchSizes) ||
+          body.batchSizes.length === 0 ||
+          body.batchSizes.some(
+            (item) =>
+              typeof item !== 'number' ||
+              !Number.isInteger(item) ||
+              item < 1 ||
+              item > 65536,
+          )
+        ) {
+          throw unavailable();
+        }
+        batchSizes.push(...(body.batchSizes as number[]));
+      }
+      if (
+        candidateCount *
+          Math.max(1, kvCacheTypes.length) *
+          Math.max(1, new Set(batchSizes).size) >
+        8
+      ) {
         throw unavailable();
       }
       if (
@@ -881,6 +904,7 @@ export function createLocalLlmHandlers(
         preset: validated.value.preset,
         candidates: [...new Set(body.candidates as number[])],
         ...(kvCacheTypes.length > 0 ? { kvCacheTypes: [...new Set(kvCacheTypes)] } : {}),
+        ...(batchSizes.length > 0 ? { batchSizes: [...new Set(batchSizes)] } : {}),
         ...(typeof body.prompt === 'string' ? { prompt: body.prompt } : {}),
         ...(typeof body.maxTokens === 'number' ? { maxTokens: body.maxTokens } : {}),
       });

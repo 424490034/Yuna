@@ -59,19 +59,23 @@ export class LocalLlmGpuSweepManager {
   start(request: LocalLlmGpuSweepRequest): LocalLlmGpuSweepStatus {
     const taskId = `sw-${randomUUID()}`;
     const kvCacheTypes = request.kvCacheTypes?.length ? request.kvCacheTypes : [null];
+    const batchSizes = request.batchSizes?.length ? request.batchSizes : [null];
     const task: SweepTask = {
       taskId,
       modelId: request.modelId,
       state: 'running',
       rows: request.candidates.flatMap((gpuLayers) =>
-        kvCacheTypes.map((kvCacheType) => ({
-          gpuLayers,
-          kvCacheType,
-          state: 'pending' as const,
-          elapsedMs: null,
-          tokensPerSecond: null,
-          error: null,
-        })),
+        kvCacheTypes.flatMap((kvCacheType) =>
+          batchSizes.map((batchSize) => ({
+            gpuLayers,
+            kvCacheType,
+            batchSize,
+            state: 'pending' as const,
+            elapsedMs: null,
+            tokensPerSecond: null,
+            error: null,
+          })),
+        ),
       ),
       error: null,
       request,
@@ -115,8 +119,9 @@ export class LocalLlmGpuSweepManager {
       );
       if (failed) {
         return {
-         gpuLayers: -1,
+          gpuLayers: -1,
           kvCacheType: null,
+          batchSize: null,
           state: 'failed',
           elapsedMs: null,
           tokensPerSecond: null,
@@ -128,6 +133,7 @@ export class LocalLlmGpuSweepManager {
     return {
         gpuLayers: -1,
         kvCacheType: null,
+        batchSize: null,
       state: 'failed',
       elapsedMs: null,
       tokensPerSecond: null,
@@ -167,6 +173,7 @@ export class LocalLlmGpuSweepManager {
             ...request.preset,
             gpuLayers: row.gpuLayers,
             ...(row.kvCacheType ? { kvCacheType: row.kvCacheType } : {}),
+            ...(row.batchSize !== null ? { batchSize: row.batchSize } : {}),
           },
         });
         if (loaded.fault) {

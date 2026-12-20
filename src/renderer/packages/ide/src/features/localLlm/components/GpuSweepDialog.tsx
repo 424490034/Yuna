@@ -44,7 +44,7 @@ const ResultTable = styled.div`
 // 单行结果
 const ResultRow = styled.div`
   display: grid;
-  grid-template-columns: 52px 75px 65px 75px 90px 1fr 80px;
+  grid-template-columns: 52px 75px 60px 65px 75px 90px 1fr 80px;
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid ${theme.borderSoft};
@@ -112,6 +112,25 @@ function parseKvCacheTypes(input: string): LocalLlmKvCacheType[] | null {
   return [...new Set(values)] as LocalLlmKvCacheType[];
 }
 
+// 解析批次大小候选；空文本表示不增加这一维
+function parseBatchSizes(input: string): number[] | null {
+  if (!input.trim()) {
+    return [];
+  }
+  const values = input
+    .split(/[\s,，]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => Number(part));
+  if (
+    values.length === 0 ||
+    values.some((value) => !Number.isInteger(value) || value < 1 || value > 65536)
+  ) {
+    return null;
+  }
+  return [...new Set(values)];
+}
+
 // GPU 层数扫描窗口
 export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
   // 可选模型
@@ -125,6 +144,8 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
   const [candidatesText, setCandidatesText] = useState('0,8,16,24,32');
   // 可选 KV 缓存类型候选文本
   const [kvTypesText, setKvTypesText] = useState('');
+  // 可选批次大小候选文本
+  const [batchSizesText, setBatchSizesText] = useState('');
   // 可选提示词
   const [prompt, setPrompt] = useState('');
   // 最多生成 token
@@ -182,8 +203,18 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
       setMessage(`KV 缓存类型只能使用：${LOCAL_LLM_KV_CACHE_TYPES.join(', ')}`);
       return;
     }
-    if (candidates.length * Math.max(1, kvCacheTypes.length) > 8) {
-      setMessage('GPU 层数候选与 KV 缓存类型组合总数不能超过 8 个');
+    const batchSizes = parseBatchSizes(batchSizesText);
+    if (!batchSizes) {
+      setMessage('批次大小必须是 1–65536 的整数，用逗号或空格分隔');
+      return;
+    }
+    if (
+      candidates.length *
+        Math.max(1, kvCacheTypes.length) *
+        Math.max(1, batchSizes.length) >
+      8
+    ) {
+      setMessage('GPU 层数、KV 缓存类型与批次大小组合总数不能超过 8 个');
       return;
     }
     const model = props.snapshot.models.find((item) => item.id === selectedModelId);
@@ -204,6 +235,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
           preset: buildLoadPreset(form, props.snapshot.capabilities),
           candidates,
           ...(kvCacheTypes.length > 0 ? { kvCacheTypes } : {}),
+          ...(batchSizes.length > 0 ? { batchSizes } : {}),
           ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
           ...(maxTokens !== null ? { maxTokens } : {}),
         }),
@@ -215,6 +247,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
     }
   }, [
     candidatesText,
+    batchSizesText,
     kvTypesText,
     loading,
     maxTokens,
@@ -237,10 +270,11 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
         ...(readSavedLoadForm(model.id) ?? {}),
         gpuLayers: row.gpuLayers,
         ...(row.kvCacheType ? { kvCacheType: row.kvCacheType } : {}),
+        ...(row.batchSize !== null ? { batchSize: row.batchSize } : {}),
       };
       writeSavedLoadForm(model.id, form);
       setMessage(
-        `已把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` / KV ${row.kvCacheType}` : ''} 保存为 ${model.displayName} 的默认加载设置`,
+        `已把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` / KV ${row.kvCacheType}` : ''}${row.batchSize !== null ? ` / batch ${row.batchSize}` : ''} 保存为 ${model.displayName} 的默认加载设置`,
       );
     },
     [props.snapshot.models, selectedModelId],
@@ -287,6 +321,15 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
+            <span>批次大小候选（可选，逗号分隔；留空使用基础预设）</span>
+            <Input
+              value={batchSizesText}
+              placeholder="例如 512, 1024"
+              disabled={loading || running}
+              onChange={(event) => setBatchSizesText(event.target.value)}
+            />
+          </FieldRow>
+          <FieldRow>
             <span>提示词（留空使用默认）</span>
             <Input
               value={prompt}
@@ -323,6 +366,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
               <ResultHead>
                 <span>GPU 层</span>
                 <span>KV 缓存</span>
+                <span>批次</span>
                 <span>状态</span>
                 <span>耗时(ms)</span>
                 <span>token/s</span>
@@ -330,9 +374,12 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                 <span>操作</span>
               </ResultHead>
               {task.rows.map((row) => (
-                <ResultRow key={`${row.gpuLayers}-${row.kvCacheType ?? 'base'}`}>
+                <ResultRow
+                  key={`${row.gpuLayers}-${row.kvCacheType ?? 'base'}-${row.batchSize ?? 'base'}`}
+                >
                   <span>{row.gpuLayers}</span>
                   <span>{row.kvCacheType ?? '-'}</span>
+                  <span>{row.batchSize ?? '-'}</span>
                   <span>{row.state}</span>
                   <span>{row.elapsedMs ?? '-'}</span>
                   <span>{row.tokensPerSecond ?? '-'}</span>
