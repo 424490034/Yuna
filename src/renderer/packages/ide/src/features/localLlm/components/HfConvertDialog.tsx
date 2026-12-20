@@ -1,0 +1,210 @@
+/**
+ * HF 模型目录转 GGUF 窗口：填写输入目录、可选转换脚本与输出类型并轮询任务状态。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, Modal, Select } from 'antd';
+import { StopOutlined } from '@ant-design/icons';
+import styled from 'styled-components';
+import {
+  LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  type LocalLlmHfConvertStatus,
+} from '../../../../../../../shared/localLlm/contracts';
+import { localLlmApi } from '../apis/localLlmApi';
+import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { localLlmTheme as theme } from '../theme/localLlmTheme';
+
+// 表单行
+const FieldRow = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-sm);
+`;
+
+// 状态展示
+const StatusText = styled.div`
+  margin-top: 12px;
+  color: ${theme.textPrimary};
+  font-size: var(--void-font-size-sm);
+  overflow-wrap: anywhere;
+`;
+
+// 操作按钮行
+const ActionRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+// HF 转换窗口属性
+interface HfConvertDialogProps {
+  // 是否打开
+  open: boolean;
+  // 关闭
+  onClose: () => void;
+}
+
+// HF 转 GGUF 窗口
+export function HfConvertDialog(props: HfConvertDialogProps): ReactElement {
+  // HF 模型目录
+  const [inputDir, setInputDir] = useState('');
+  // 转换脚本路径（可选）
+  const [scriptPath, setScriptPath] = useState('');
+  // 输出类型
+  const [outType, setOutType] = useState<'f16' | 'bf16' | 'f32' | 'q8_0'>('f16');
+  // 当前任务
+  const [task, setTask] = useState<LocalLlmHfConvertStatus | null>(null);
+  // 启动中
+  const [loading, setLoading] = useState(false);
+  // 启动失败
+  const [failed, setFailed] = useState(false);
+  // 取消请求中
+  const [cancelLoading, setCancelLoading] = useState(false);
+
+  // 是否运行中
+  const running = task?.state === 'running';
+
+  // 打开时重置
+  useEffect(() => {
+    if (props.open) {
+      setTask(null);
+      setFailed(false);
+    }
+  }, [props.open]);
+
+  // 轮询任务状态
+  useEffect(() => {
+    if (!task || task.state !== 'running') {
+      return;
+    }
+    const timer = setInterval(() => {
+      void localLlmApi
+        .getHfConvertStatus(task.taskId)
+        .then(setTask)
+        .catch(() => undefined);
+    }, 800);
+    return () => clearInterval(timer);
+  }, [task]);
+
+  // 启动转换
+  const handleStart = useCallback(async () => {
+    if (!inputDir.trim() || loading || running) {
+      return;
+    }
+    setLoading(true);
+    setFailed(false);
+    try {
+      setTask(
+        await localLlmApi.convertHfToGguf({
+          inputDir: inputDir.trim(),
+          ...(scriptPath.trim() ? { scriptPath: scriptPath.trim() } : {}),
+          outType,
+        }),
+      );
+    } catch {
+      setFailed(true);
+      setTask(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [inputDir, loading, outType, running, scriptPath]);
+
+  // 取消任务
+  const handleCancel = useCallback(async () => {
+    if (!task || task.state !== 'running' || cancelLoading) {
+      return;
+    }
+    setCancelLoading(true);
+    try {
+      setTask(await localLlmApi.cancelHfConvert(task.taskId));
+    } catch {
+      setFailed(true);
+    } finally {
+      setCancelLoading(false);
+    }
+  }, [cancelLoading, task]);
+
+  return (
+    <Modal
+      open={props.open}
+      title="HF 模型转为 GGUF"
+      footer={null}
+      width={640}
+      destroyOnHidden
+      onCancel={props.onClose}
+      getContainer={getYunaRootPopupContainer}
+    >
+      <FieldRow>
+        <span>Hugging Face 模型目录（包含 config.json）</span>
+        <Input
+          value={inputDir}
+          placeholder="例如 C:\\models\\my-hf-model"
+          disabled={loading || running}
+          onChange={(event) => setInputDir(event.target.value)}
+        />
+      </FieldRow>
+      <FieldRow>
+        <span>convert_hf_to_gguf.py 脚本路径（可选，默认在运行时查找）</span>
+        <Input
+          value={scriptPath}
+          placeholder="例如 C:\\llama.cpp\\convert_hf_to_gguf.py"
+          disabled={loading || running}
+          onChange={(event) => setScriptPath(event.target.value)}
+        />
+      </FieldRow>
+      <FieldRow>
+        <span>输出类型</span>
+        <Select
+          value={outType}
+          options={[
+            { value: 'f16', label: 'f16' },
+            { value: 'bf16', label: 'bf16' },
+            { value: 'f32', label: 'f32' },
+            { value: 'q8_0', label: 'q8_0' },
+          ]}
+          disabled={loading || running}
+          onChange={(value: 'f16' | 'bf16' | 'f32' | 'q8_0') => setOutType(value)}
+        />
+      </FieldRow>
+      <ActionRow>
+        <Button
+          type="primary"
+          loading={loading}
+          disabled={loading || running || !inputDir.trim()}
+          onClick={() => {
+            void handleStart();
+          }}
+        >
+          开始转换
+        </Button>
+        {running ? (
+          <Button
+            icon={<StopOutlined />}
+            loading={cancelLoading}
+            disabled={cancelLoading}
+            onClick={() => {
+              void handleCancel();
+            }}
+          >
+            取消转换
+          </Button>
+        ) : null}
+      </ActionRow>
+      {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
+      {task ? (
+        <StatusText>
+          {task.state === 'running'
+            ? `正在转换：${task.modelName} → ${task.outType}…`
+            : task.state === 'done'
+              ? `转换完成：${task.outputFileName ?? '输出文件'}，模型目录会自动重扫。`
+              : task.state === 'cancelled'
+                ? '转换已取消。'
+                : `转换失败：${task.error ?? '未知错误'}`}
+        </StatusText>
+      ) : null}
+    </Modal>
+  );
+}

@@ -793,6 +793,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：HF 转换 UI 入口；benchmark sweep、build 管理、按模式设置、生产签名与真实推理验收。
 
+## 68. 部署功能补齐 21：HF 转 GGUF 窗口 UI
+
+- 模型摘要栏新增“HF 模型转为 GGUF”图标按钮；新增 `HfConvertDialog`：填写 HF 模型目录、可选转换脚本路径、选择输出类型（f16 / bf16 / f32 / q8_0）；启动按钮 loading，运行中禁用表单。
+- 启动后每 800ms 轮询 `/local-llm/convert/status`，显示正在转换的 modelName/outType、完成后的 outputFileName（模型目录自动重扫）、取消或失败信息；提供“取消转换”按钮（loading）。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：多参数 benchmark sweep / 显存校准、llama.cpp build 管理、按模式设置、生产签名、其他平台与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

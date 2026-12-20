@@ -10,6 +10,7 @@ import {
   DeleteOutlined,
   ExperimentOutlined,
   FileTextOutlined,
+  ImportOutlined,
   PartitionOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
@@ -68,6 +69,8 @@ interface SummaryBarProps {
   onOpenQuantize: () => void;
   // 打开 imatrix 生成窗口
   onOpenImatrix: () => void;
+  // 打开 HF 转 GGUF 窗口
+  onOpenHfConvert: () => void;
 }
 
 // 描述当前硬件
@@ -158,6 +161,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<ImportOutlined />}
+          title="HF 模型转为 GGUF"
+          aria-label="HF 模型转为 GGUF"
+          onClick={props.onOpenHfConvert}
         />
         <Button
           type="text"

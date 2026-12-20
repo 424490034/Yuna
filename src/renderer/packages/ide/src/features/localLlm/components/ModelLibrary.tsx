@@ -28,6 +28,7 @@ import { DiscoverDialog } from './DiscoverDialog';
 import { BenchmarkDialog } from './BenchmarkDialog';
 import { QuantizeDialog } from './QuantizeDialog';
 import { ImatrixDialog } from './ImatrixDialog';
+import { HfConvertDialog } from './HfConvertDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -85,6 +86,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [quantizeOpen, setQuantizeOpen] = useState(false);
   // imatrix 生成窗口是否打开
   const [imatrixOpen, setImatrixOpen] = useState(false);
+  // HF 转 GGUF 窗口是否打开
+  const [hfConvertOpen, setHfConvertOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -171,6 +174,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenImatrix = useCallback(() => setImatrixOpen(true), []);
   // 关闭 imatrix 生成窗口
   const handleCloseImatrix = useCallback(() => setImatrixOpen(false), []);
+  // 打开 HF 转 GGUF 窗口
+  const handleOpenHfConvert = useCallback(() => setHfConvertOpen(true), []);
+  // 关闭 HF 转 GGUF 窗口
+  const handleCloseHfConvert = useCallback(() => setHfConvertOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -232,6 +239,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenBenchmark={handleOpenBenchmark}
         onOpenQuantize={handleOpenQuantize}
         onOpenImatrix={handleOpenImatrix}
+        onOpenHfConvert={handleOpenHfConvert}
       />
       <MainLayout>
         <LibraryColumn>
@@ -296,6 +304,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onClose={handleCloseImatrix}
         snapshot={snapshot}
       />
+      <HfConvertDialog open={hfConvertOpen} onClose={handleCloseHfConvert} />
     </>
   );
 }
