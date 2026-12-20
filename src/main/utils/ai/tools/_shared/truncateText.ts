@@ -1,3 +1,5 @@
+import { truncateWithoutSplittingSurrogatePair } from '@deepseek-ai/dsh-output-retention';
+
 export function truncateText(params: {
   text: string;
   maxChars: number;
@@ -20,11 +22,13 @@ export function truncateText(params: {
     };
   }
 
+  /** 不劈开 UTF-16 代理对的安全前缀 */
+  const capped = truncateWithoutSplittingSurrogatePair(text, Math.max(0, Math.floor(maxChars)));
   return {
-    text: text.slice(0, Math.max(0, Math.floor(maxChars))),
+    text: capped,
     truncated: true,
     originalLength,
-    keptLength: Math.max(0, Math.floor(maxChars)),
+    keptLength: capped.length,
   };
 }
 

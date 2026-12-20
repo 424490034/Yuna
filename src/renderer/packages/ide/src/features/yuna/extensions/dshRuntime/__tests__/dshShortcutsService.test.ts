@@ -46,14 +46,14 @@ afterEach(() => {
 });
 
 describe('dshShortcutsService', () => {
-  it('注册命令后目录快照返回平台键帽并通知订阅方', () => {
+  it('注册命令后目录快照立即更新并在微任务中合并通知订阅方', async () => {
     /** 订阅触发次数 */
     let notified = 0;
     const unsubscribe = service.catalog.subscribe(() => {
       notified += 1;
     });
     const dispose = service.register(makeCommand('pet-chat.open', () => undefined));
-    expect(notified).toBe(1);
+    expect(notified).toBe(0);
     const rows = service.catalog.getSnapshot();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -63,9 +63,40 @@ describe('dshShortcutsService', () => {
       aria: 'Control+Shift+P',
       conflicts: [],
     });
+    await Promise.resolve();
+    expect(notified).toBe(1);
     dispose();
     expect(service.catalog.getSnapshot()).toHaveLength(0);
     unsubscribe();
+  });
+
+  it('同一轮批量注册只广播一次，微任务前键盘派发即可命中最新索引', async () => {
+    /** 订阅触发次数 */
+    let notified = 0;
+    service.catalog.subscribe(() => {
+      notified += 1;
+    });
+    /** 命中次数 */
+    let runs = 0;
+    service.register(makeCommand('batch.k', () => {
+      runs += 1;
+    }, { binding: { code: 'KeyK', modifiers: ['primary', 'shift'] } }));
+    service.register(makeCommand('batch.l', () => undefined, {
+      binding: { code: 'KeyL', modifiers: ['primary', 'shift'] },
+    }));
+    expect(notified).toBe(0);
+    const event = new KeyboardEvent('keydown', {
+      code: 'KeyK',
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    expect(runs).toBe(1);
+    expect(event.defaultPrevented).toBe(true);
+    await Promise.resolve();
+    expect(notified).toBe(1);
   });
 
   it('重复命令 id 与默认键位冲突均抛错', () => {
@@ -174,5 +205,27 @@ describe('dshShortcutsService', () => {
     expect(saved.status).toBe('saved');
     expect(service.config.getSnapshot().usingDefaults).toBe(false);
     expect(service.catalog.getSnapshot()[0]?.keys).toEqual(['Ctrl', '+', 'Shift', '+', 'L']);
+  });
+
+  it('配置修改后立即更新派发索引，旧键失效且新键生效', async () => {
+    let runs = 0;
+    service.register(makeCommand('pet-chat.open', () => {
+      runs += 1;
+    }));
+    const initial = service.config.getSnapshot();
+    await service.edit(
+      { type: 'set', id: 'pet-chat.open', binding: { code: 'KeyL', modifiers: ['primary', 'shift'] } },
+      initial.revision,
+    );
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      code: 'KeyP', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+    }));
+    expect(runs).toBe(0);
+    const newEvent = new KeyboardEvent('keydown', {
+      code: 'KeyL', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+    });
+    window.dispatchEvent(newEvent);
+    expect(runs).toBe(1);
+    expect(newEvent.defaultPrevented).toBe(true);
   });
 });

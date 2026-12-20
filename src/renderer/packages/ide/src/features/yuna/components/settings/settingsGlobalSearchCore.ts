@@ -3,6 +3,7 @@
  */
 
 import type { SettingsNavId, SettingsNavTabId } from '../../types/settingsNav';
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search';
 
 /** 搜索结果跳转目标：一级导航 + 可选分区 tab */
 export interface SettingsSearchTarget {
@@ -116,26 +117,91 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSectionEntry[] = [
 	{ nav: 'ecosystem', tab: 'sources', titleKey: 'ecosystem.tab.sources', descKey: 'settings.globalSearch.desc.ecosystem.sources', keywords: ['sources', 'skills', 'rules'] },
 ];
 
-/** 判定查询是否命中任一目标串（子串或子序列模糊匹配，大小写不敏感） */
-function matchesQuery(query: string, haystacks: readonly string[]): boolean {
-	return haystacks.some((haystack) => {
-		const target = haystack.toLowerCase();
-		if (!target) {
-			return false;
-		}
-		return target.includes(query) || isSubsequence(query, target);
-	});
+/** 设置搜索索引项 */
+type SettingsSearchIndexItem =
+	| { kind: 'page'; nav: SettingsNavId; title: string; description?: string; search: readonly string[] }
+	| { kind: 'section'; nav: SettingsNavId; tab: SettingsNavTabId; key: string; title: string; description?: string; search: readonly string[] };
+
+/** 设置搜索索引缓存项 */
+interface SettingsSearchIndexCacheEntry {
+	pages: readonly SettingsSearchPageEntry[];
+	sections: readonly SettingsSearchSectionEntry[];
+	resolve: (key: string) => string;
+	index: TextSearchIndex<SettingsSearchIndexItem>;
+	presentations: ReadonlyMap<SettingsNavId, { title: string; description?: string }>;
 }
 
-/** 查询字符是否按顺序出现在目标串中 */
-function isSubsequence(query: string, target: string): boolean {
-	let queryIndex = 0;
-	for (let targetIndex = 0; targetIndex < target.length && queryIndex < query.length; targetIndex += 1) {
-		if (target[targetIndex] === query[queryIndex]) {
-			queryIndex += 1;
-		}
+/** 最近使用的设置搜索索引 */
+const settingsSearchIndexCache: SettingsSearchIndexCacheEntry[] = [];
+
+/** 设置搜索索引缓存上限 */
+const SETTINGS_SEARCH_INDEX_CACHE_LIMIT = 8;
+
+/** 构造并缓存设置搜索索引 */
+function getSettingsSearchIndex(
+	pages: readonly SettingsSearchPageEntry[],
+	sections: readonly SettingsSearchSectionEntry[],
+	resolve: (key: string) => string,
+): SettingsSearchIndexCacheEntry {
+	const cached = settingsSearchIndexCache.find(
+		(entry) => entry.pages === pages && entry.sections === sections && entry.resolve === resolve,
+	);
+	if (cached) {
+		return cached;
 	}
-	return queryIndex === query.length;
+	const items: SettingsSearchIndexItem[] = [];
+	const seenPages = new Set<SettingsNavId>();
+	const presentations = new Map<SettingsNavId, { title: string; description?: string }>();
+	for (const page of pages) {
+		if (seenPages.has(page.nav)) {
+			continue;
+		}
+		seenPages.add(page.nav);
+		const title = resolve(page.titleKey);
+		const description = page.descKey ? resolve(page.descKey) : undefined;
+		presentations.set(page.nav, { title, ...(description ? { description } : {}) });
+		items.push({
+			kind: 'page',
+			nav: page.nav,
+			title,
+			...(description ? { description } : {}),
+			search: [title, description ?? '', page.nav, ...page.keywords],
+		});
+	}
+	const seenSections = new Set<string>();
+	for (const section of sections) {
+		const key = `${section.nav}:${section.tab}`;
+		if (seenSections.has(key) || !seenPages.has(section.nav)) {
+			continue;
+		}
+		seenSections.add(key);
+		const title = resolve(section.titleKey);
+		const description = section.descKey ? resolve(section.descKey) : undefined;
+		items.push({
+			kind: 'section',
+			nav: section.nav,
+			tab: section.tab,
+			key,
+			title,
+			...(description ? { description } : {}),
+			search: [title, description ?? '', key, ...section.keywords],
+		});
+	}
+	const index = new TextSearchIndex(items, (item) => ({
+		fuzzy: item.search,
+		substring: item.search,
+	}));
+	const entry = { pages, sections, resolve, index, presentations };
+	settingsSearchIndexCache.unshift(entry);
+	if (settingsSearchIndexCache.length > SETTINGS_SEARCH_INDEX_CACHE_LIMIT) {
+		settingsSearchIndexCache.length = SETTINGS_SEARCH_INDEX_CACHE_LIMIT;
+	}
+	return entry;
+}
+
+/** 清空设置搜索索引缓存（测试隔离用） */
+export function clearSettingsSearchIndexCacheForTest(): void {
+	settingsSearchIndexCache.length = 0;
 }
 
 /** 过滤入参 */
@@ -152,54 +218,54 @@ export interface FilterSettingsSearchParams {
 
 /** 按查询过滤并按页面分组（页面按索引导出顺序，分区按 key 去重） */
 export function filterSettingsSearch(params: FilterSettingsSearchParams): SettingsSearchGroup[] {
-	const query = params.query.trim().toLowerCase();
+	const query = params.query.trim();
 	if (!query) {
 		return [];
 	}
 	const pages = params.pages ?? SETTINGS_SEARCH_PAGES;
 	const sections = params.sections ?? SETTINGS_SEARCH_SECTIONS;
-
-	// 建立页面分组（保持索引顺序），并记录页面自身是否命中
-	const groups: SettingsSearchGroup[] = [];
-	const groupByNav = new Map<SettingsNavId, SettingsSearchGroup>();
+	const cached = getSettingsSearchIndex(pages, sections, params.resolve);
+	const ranked = cached.index.search(query);
 	const matchedPages = new Set<SettingsNavId>();
+	const sectionsByNav = new Map<SettingsNavId, Extract<SettingsSearchIndexItem, { kind: 'section' }>[]>();
+	for (const item of ranked) {
+		if (item.kind === 'page') {
+			matchedPages.add(item.nav);
+			continue;
+		}
+		const items = sectionsByNav.get(item.nav) ?? [];
+		items.push(item);
+		sectionsByNav.set(item.nav, items);
+	}
+
+	// 按真实页面索引顺序输出分组；分区去重已在建索引时完成
+	const groups: SettingsSearchGroup[] = [];
+	const seenPages = new Set<SettingsNavId>();
 	for (const page of pages) {
-		if (groupByNav.has(page.nav)) {
+		if (seenPages.has(page.nav)) {
 			continue;
 		}
-		const title = params.resolve(page.titleKey);
-		const description = page.descKey ? params.resolve(page.descKey) : undefined;
-		const group: SettingsSearchGroup = { nav: page.nav, pageTitle: title, results: [] };
-		if (description) {
-			group.pageDescription = description;
+		seenPages.add(page.nav);
+		const matchedSections = sectionsByNav.get(page.nav) ?? [];
+		if (matchedSections.length === 0 && !matchedPages.has(page.nav)) {
+			continue;
 		}
-		groupByNav.set(page.nav, group);
-		groups.push(group);
-		if (matchesQuery(query, [title, description ?? '', page.nav, ...page.keywords])) {
-			matchedPages.add(page.nav);
-		}
+		const presentation = cached.presentations.get(page.nav);
+		const title = presentation?.title ?? params.resolve(page.titleKey);
+		const description = presentation?.description ?? (page.descKey ? params.resolve(page.descKey) : undefined);
+		const results: SettingsSearchResult[] = matchedSections.map((item) => ({
+			key: item.key,
+			nav: item.nav,
+			tab: item.tab,
+			title: item.title,
+			...(item.description ? { description: item.description } : {}),
+		}));
+		groups.push({
+			nav: page.nav,
+			pageTitle: title,
+			...(description ? { pageDescription: description } : {}),
+			results,
+		});
 	}
-
-	// 追加命中的分区（按 nav:tab 去重）
-	const seenSection = new Set<string>();
-	for (const section of sections) {
-		const key = `${section.nav}:${section.tab}`;
-		if (seenSection.has(key)) {
-			continue;
-		}
-		const group = groupByNav.get(section.nav);
-		if (!group) {
-			continue;
-		}
-		const title = params.resolve(section.titleKey);
-		const description = section.descKey ? params.resolve(section.descKey) : undefined;
-		if (!matchesQuery(query, [title, description ?? '', key, ...section.keywords])) {
-			continue;
-		}
-		seenSection.add(key);
-		group.results.push({ key, nav: section.nav, tab: section.tab, title, ...(description ? { description } : {}) });
-	}
-
-	// 仅保留页面命中或有分区命中的分组
-	return groups.filter((group) => matchedPages.has(group.nav) || group.results.length > 0);
+	return groups;
 }

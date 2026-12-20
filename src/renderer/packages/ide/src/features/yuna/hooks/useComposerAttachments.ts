@@ -7,6 +7,7 @@ import {
 } from '../utils/composerSegments';
 import type { TFunction } from '../i18n';
 import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
+import { uploadComposerAttachmentFile } from '../utils/dshComposerFileUpload';
 
 const LEADING_SKILL_INVOKE_RE = /^\s*\.\/[\w.-]+(?:\s+|$)/;
 
@@ -99,6 +100,48 @@ export function useComposerAttachments(
 	persistComposerTRef.current = t;
 	persistComposerFlashErrRef.current = flashComposerAttachErr;
 
+	/** 同一 File 对象的在途/成功上传任务，阻止重复点击产生重复写盘 */
+	const pendingUploadsRef = useRef(new WeakMap<File, Promise<WorkspaceAttachmentResult>>());
+	/** 当前组件生命周期内的上传取消控制器 */
+	const uploadControllersRef = useRef(new Set<AbortController>());
+
+	useEffect(
+		() => () => {
+			for (const controller of uploadControllersRef.current) {
+				controller.abort();
+			}
+			uploadControllersRef.current.clear();
+		},
+		[],
+	);
+
+	/** 上传单个文件并复用同一 File 对象的并发/重复请求 */
+	const uploadComposerFile = useCallback((file: File): Promise<WorkspaceAttachmentResult> => {
+		const pending = pendingUploadsRef.current;
+		const existing = pending.get(file);
+		if (existing) {
+			return existing;
+		}
+		const controller = new AbortController();
+		uploadControllersRef.current.add(controller);
+		const task = uploadComposerAttachmentFile(file, { signal: controller.signal }).then(
+			(result): WorkspaceAttachmentResult => {
+				uploadControllersRef.current.delete(controller);
+				if (!result.ok) {
+					pending.delete(file);
+				}
+				return result;
+			},
+			(error: unknown): WorkspaceAttachmentResult => {
+				uploadControllersRef.current.delete(controller);
+				pending.delete(file);
+				return { ok: false, error: error instanceof Error ? error.message : 'upload-failed' };
+			},
+		);
+		pending.set(file, task);
+		return task;
+	}, []);
+
 	const persistComposerAttachments = useCallback(
 		async (files: File[]): Promise<PersistedComposerAttachment[]> => {
 			const sh = persistComposerShellRef.current;
@@ -127,20 +170,7 @@ export function useComposerAttachments(
 						continue;
 					}
 				}
-				const b64 = await new Promise<string>((resolve, reject) => {
-					const r = new FileReader();
-					r.onload = () => {
-						const d = r.result as string;
-						const i = d.indexOf(',');
-						resolve(i >= 0 ? d.slice(i + 1) : d);
-					};
-					r.onerror = () => reject(r.error ?? new Error('read'));
-					r.readAsDataURL(f);
-				});
-				const r = (await sh.invoke('workspace:saveAttachment', {
-					base64: b64,
-					fileName: f.name,
-				})) as WorkspaceAttachmentResult;
+				const r = await uploadComposerFile(f);
 				const attachment = toPersistedAttachment(r);
 				if (attachment) {
 					out.push(attachment);
@@ -157,7 +187,7 @@ export function useComposerAttachments(
 			}
 			return out;
 		},
-		[]
+		[uploadComposerFile]
 	);
 
 	const focusPreferredComposerInput = useCallback(() => {

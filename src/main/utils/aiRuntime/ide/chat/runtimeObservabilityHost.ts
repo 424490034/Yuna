@@ -21,6 +21,7 @@ import {
 } from '../stats/costAttributionCore';
 import { resolveTurnPrice } from './turnPriceResolution';
 import { buildUsageErrorFields } from './usageErrorCore';
+import { loadHostEnvironmentTelemetry } from '../hostEnvironmentSnapshot';
 import { createUsageLedger } from './usageLedgerCore';
 import {
   IncrementalJsonlTail,
@@ -237,9 +238,10 @@ export async function writeRuntimeDebugBundle(
     : [];
   let bundle: DebugBundle;
   try {
+    const environment = await loadHostEnvironmentTelemetry();
     bundle = buildDebugBundle({
       versions: { app: process.env.npm_package_version ?? 'unknown', node: process.version },
-      environment: { platform: process.platform, arch: process.arch },
+      environment,
       events: readRecentRuntimeEvents(),
       spans: readRuntimeProfileAggregate(),
       usage: input.usage,

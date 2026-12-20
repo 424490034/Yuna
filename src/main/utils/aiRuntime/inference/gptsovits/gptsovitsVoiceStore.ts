@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import type { GptSovitsVoice } from '../../../../../shared/ide/gptsovits'
+import { writeFileAtomically } from '../../core/atomicFile'
 import { resolveGptSovitsDataDir } from './gptsovitsSettings'
 
 /** voices.json 文件形状 */
@@ -45,10 +46,7 @@ export async function readVoicesFile(): Promise<VoicesFile> {
 /** 原子写入 voices.json */
 export async function writeVoicesFile(file: VoicesFile): Promise<void> {
   const target = gptSovitsVoicesPath()
-  await fs.promises.mkdir(path.dirname(target), { recursive: true })
-  const tmp = `${target}.tmp`
-  await fs.promises.writeFile(tmp, JSON.stringify(file, null, 2), 'utf8')
-  await fs.promises.rename(tmp, target)
+  await writeFileAtomically(target, JSON.stringify(file, null, 2), { mode: 0o600 })
 }
 
 /** 将存储形状转换为列表项 */

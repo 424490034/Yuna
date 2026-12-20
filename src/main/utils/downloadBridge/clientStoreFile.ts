@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import path from 'node:path';
+import { writeFileAtomically } from '../aiRuntime/core/atomicFile';
 import { BridgeError } from './errors';
 import type { StoredTrustedClient } from './types';
 
@@ -62,14 +62,10 @@ export const writeClientsFile = async (
   filePath: string,
   clients: StoredTrustedClient[],
 ): Promise<void> => {
-  const directory = path.dirname(filePath);
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  const tempPath = `${filePath}.${process.pid}.tmp`;
   const payload: ClientsFileShape = { version: 1, clients };
-  await fs.writeFile(tempPath, JSON.stringify(payload, null, 2), {
-    encoding: 'utf8',
+  await writeFileAtomically(filePath, JSON.stringify(payload, null, 2), {
     mode: 0o600,
+    dirMode: 0o700,
   });
-  await fs.rename(tempPath, filePath);
   await chmodPrivate(filePath);
 };

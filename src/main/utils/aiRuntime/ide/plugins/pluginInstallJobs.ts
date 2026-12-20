@@ -9,6 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { resolvePluginInstallError } from './pluginInstallGuardCore';
+import { registerDshHostJob, releaseDshHostJob } from './cordis/services/dshHostProcess';
 
 import {
 	abortPluginBuildApproval,
@@ -188,6 +189,17 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 	controllers.set(id, controller);
 	runningKeys.set(key, id);
 
+	let resolveDshDone: (outcome: { status: 'completed' | 'killed' | 'failed'; detail?: string }) => void = () => undefined;
+	const dshDone = new Promise<{ status: 'completed' | 'killed' | 'failed'; detail?: string }>((resolve) => {
+		resolveDshDone = resolve;
+	});
+	const dshJob = registerDshHostJob({
+		kind: 'plugin-install',
+		label: `安装插件 ${params.pluginName}`,
+		cancel: () => controller.abort(),
+		done: dshDone,
+	});
+
 	void (async () => {
 		const activeProviders: PluginInstallJobProviders = providers;
 		try {
@@ -221,6 +233,7 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 			job.status = 'succeeded';
 			job.phase = 'done';
 			job.finishedAt = Date.now();
+			resolveDshDone({ status: 'completed' });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			const cancelled = controller.signal.aborted || message === 'install-cancelled';
@@ -231,6 +244,10 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 				job.errorReason = resolvePluginInstallError(error).reason;
 			}
 			job.finishedAt = Date.now();
+			resolveDshDone({
+				status: cancelled ? 'killed' : 'failed',
+				...(cancelled ? {} : { detail: message }),
+			});
 			if (job.hadPreviousInstall) {
 				job.rollback = 'old-version-kept';
 			}
@@ -245,6 +262,7 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 			} catch {
 				// info 终态回调失败不影响任务结果
 			}
+			releaseDshHostJob(dshJob?.id);
 		}
 	})();
 

@@ -10,6 +10,7 @@
  * 本模块不直接依赖 node:worker_threads，worker 创建由注入工厂提供，便于单测。
  */
 
+import { Deque } from '@deepseek-ai/dsh-deque';
 import type { SubagentWorkerSettings } from './subagentWorkerSettingsCore';
 import { WorkerRpcClosedError } from './workerRpcCore';
 import { SubagentWorkerError } from './workerErrorCore';
@@ -155,6 +156,8 @@ interface WaitingAcquire {
   startedAt: number;
   /** 进入排队队列时刻（未排队为空） */
   enqueuedAt?: number;
+  /** 当前是否仍在等待队列中 */
+  queued: boolean;
   /** 等待超时定时器 */
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -164,7 +167,8 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
   const { settings } = options;
   const acquireTimeoutMs = options.acquireTimeoutMs ?? SUBAGENT_WORKER_ACQUIRE_TIMEOUT_MS;
   const workers = new Map<string, WorkerRecord>();
-  const waiting: WaitingAcquire[] = [];
+  const waiting = new Deque<WaitingAcquire>();
+  let waitingCancelled = 0;
   let nextWorkerId = 1;
   let creating = 0;
   let created = 0;
@@ -196,6 +200,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       return;
     }
     waiter.settled = true;
+    waiter.queued = false;
     clearWaiterTimer(waiter);
     const now = Date.now();
     // info 租约等待从 acquire 发起到交付为止，包含排队与 worker 建连耗时
@@ -215,12 +220,11 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
     if (waiter.settled) {
       return;
     }
+    if (waiter.queued) {
+      waitingCancelled += 1;
+    }
     waiter.settled = true;
     clearWaiterTimer(waiter);
-    const index = waiting.indexOf(waiter);
-    if (index >= 0) {
-      waiting.splice(index, 1);
-    }
     waiter.reject(error);
   };
 
@@ -420,11 +424,19 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
     if (shuttingDown) {
       return;
     }
-    while (waiting.length > 0) {
-      const waiter = waiting.shift();
+    while (waiting.size > 0) {
+      const waiter = waiting.popFront();
       if (!waiter) {
         return;
       }
+      if (waiter.settled) {
+        if (waiter.queued) {
+          waiter.queued = false;
+          waitingCancelled = Math.max(0, waitingCancelled - 1);
+        }
+        continue;
+      }
+      waiter.queued = false;
       const idle = findIdle();
       if (idle) {
         deliver(idle, waiter);
@@ -434,7 +446,8 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         void spawnFor(waiter);
         continue;
       }
-      waiting.unshift(waiter);
+      waiter.queued = true;
+      waiting.pushFront(waiter);
       return;
     }
   }
@@ -472,6 +485,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
           reject,
           settled: false,
           startedAt: Date.now(),
+          queued: false,
         };
         // info 排队/启动都纳入统一等待超时，worker 卡死时调用方可确定回退
         waiter.timer = setTimeout(() => {
@@ -496,8 +510,9 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         }
         // info 仅容量已满进入队列时记录排队指标；等待起点用于区分排队与建连耗时
         waiter.enqueuedAt = Date.now();
+        waiter.queued = true;
         queuedAcquires += 1;
-        waiting.push(waiter);
+        waiting.pushBack(waiter);
       });
     },
     stats(): SubagentWorkerPoolStats {
@@ -512,7 +527,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         workers: workers.size,
         busy,
         idle: workers.size - busy,
-        queued: waiting.length,
+        queued: Math.max(0, waiting.size - waitingCancelled),
         created,
         crashed,
         shutdown: shuttingDown,
@@ -535,9 +550,15 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       shuttingDown = true;
       shutdownReason = reason;
       const error = new WorkerRpcClosedError(reason);
-      for (const waiter of waiting.splice(0)) {
+      while (waiting.size > 0) {
+        const waiter = waiting.popFront();
+        if (!waiter) {
+          continue;
+        }
+        waiter.queued = false;
         rejectWaiter(waiter, error);
       }
+      waitingCancelled = 0;
       // info 只终止空闲 worker；忙碌 worker 标记 draining，待租约归还时终止，保证在途轮次完成
       const terminations: Promise<void>[] = [];
       for (const record of [...workers.values()]) {

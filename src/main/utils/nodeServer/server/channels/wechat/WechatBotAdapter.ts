@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { deadline } from '@deepseek-ai/dsh-timeout';
 import {
   ChannelAdapter,
   type ChannelConfig,
@@ -243,10 +244,7 @@ export class WechatBotAdapter extends ChannelAdapter {
   ): Promise<Record<string, unknown>> {
     const base = this.baseUrl.endsWith('/') ? this.baseUrl : `${this.baseUrl}/`;
     const url = new URL(endpoint, base);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const onAbort = (): void => controller.abort();
-    signal?.addEventListener('abort', onAbort, { once: true });
+    const requestDeadline = deadline(signal, timeoutMs, 'WECHAT_API_TIMEOUT');
     try {
       // info 发送前兜底：请求头含非 Latin-1 字符时抛可捕获 Error，而非让底层抛 ByteString 掀翻主进程
       const headers = this.buildHeaders();
@@ -255,7 +253,7 @@ export class WechatBotAdapter extends ChannelAdapter {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: controller.signal,
+        signal: requestDeadline.signal,
       });
       const raw = await response.text();
       if (!response.ok) {
@@ -267,8 +265,7 @@ export class WechatBotAdapter extends ChannelAdapter {
         throw new Error(`微信接口 ${endpoint} 响应非 JSON: ${raw.slice(0, 200)}`);
       }
     } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
+      requestDeadline[Symbol.dispose]();
     }
   }
 

@@ -51,6 +51,7 @@ describe('classifyToolResultShape', () => {
   it('识别子代理报告（按工具名）', () => {
     expect(classifyToolResultShape({ toolName: 'task', resultText: '完成全部步骤' })).toBe('report');
     expect(classifyToolResultShape({ toolName: 'wait', resultText: '等待结束' })).toBe('report');
+    expect(classifyToolResultShape({ toolName: 'openclawApplyPatch', resultText: '补丁完成' })).toBe('report');
   });
 
   it('识别 JSON 对象与数组', () => {

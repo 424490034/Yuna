@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomically } from '../../core/atomicFile';
 import {
   parseDocument,
   isMap,
@@ -450,22 +451,6 @@ function renderCredentials(
   return document.toString();
 }
 
-// info 原子写文件：tmp + rename，避免中途崩溃留下半截文件
-async function atomicWriteFile(
-  filePath: string,
-  content: string,
-  mode: number,
-): Promise<void> {
-  const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  await fs.writeFile(tmpPath, content, { mode });
-  try {
-    await fs.rename(tmpPath, filePath);
-  } catch (error) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw error;
-  }
-}
-
 // info 恢复单个快照（原文件不存在则删除，否则原子写回）
 async function restoreSnapshot(snapshot: FileSnapshot): Promise<void> {
   if (snapshot.content === undefined) {
@@ -473,7 +458,7 @@ async function restoreSnapshot(snapshot: FileSnapshot): Promise<void> {
       if (!isMissing(error)) throw error;
     });
   } else {
-    await atomicWriteFile(snapshot.filePath, snapshot.content, FILE_MODE);
+    await writeFileAtomically(snapshot.filePath, snapshot.content, { mode: FILE_MODE });
   }
 }
 
@@ -575,8 +560,8 @@ export async function writeDeepSeekHarnessConfig(
     const writtenSettings = renderProfilePatch(settings, projection);
 
     try {
-      await atomicWriteFile(credentialsPath, writtenCredentials, FILE_MODE);
-      await atomicWriteFile(settingsPath, writtenSettings, FILE_MODE);
+      await writeFileAtomically(credentialsPath, writtenCredentials, { mode: FILE_MODE });
+      await writeFileAtomically(settingsPath, writtenSettings, { mode: FILE_MODE });
     } catch (error) {
       try {
         await restoreSnapshots(settings, credentials);

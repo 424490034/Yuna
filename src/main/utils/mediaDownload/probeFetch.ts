@@ -1,3 +1,5 @@
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 import type { MediaDownloadLimits } from './types';
 import { isPrivateHostname } from '../downloadBridge/urlPolicy';
 import {
@@ -22,14 +24,13 @@ export const defaultFetcher: MediaProbeFetcher = async (url, options) => {
   if (options.redirects < 0) {
     throw new MediaProbeError('media-network', '媒体清单重定向次数超出限制');
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  const requestDeadline = deadline(undefined, options.timeoutMs, 'MEDIA_PROBE_TIMEOUT');
   try {
     const response = await fetch(url, {
       headers: options.headers,
       redirect: 'manual',
       cache: 'no-store',
-      signal: controller.signal,
+      signal: requestDeadline.signal,
     });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
@@ -81,7 +82,7 @@ export const defaultFetcher: MediaProbeFetcher = async (url, options) => {
     }
     throw new MediaProbeError('media-network', '媒体清单请求失败');
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 };
 

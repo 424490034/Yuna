@@ -163,6 +163,11 @@ export const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   // info 语音讨论 Brief 卡片消息落库/移除（仅当前线程内联展示）
   'thread:appendVoiceBrief',
   'thread:removeVoiceBrief',
+  // info 组合器大附件分段上传：每块有界编码后进入主进程会话写盘
+  'workspace:beginAttachmentUpload',
+  'workspace:appendAttachmentUpload',
+  'workspace:finishAttachmentUpload',
+  'workspace:cancelAttachmentUpload',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */

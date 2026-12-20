@@ -1,3 +1,4 @@
+/** @jest-environment node */
 // info 工具适配器执行超时接线单测：自定义 timeout 熔断、外部取消、正常完成
 import { describe, expect, it } from '@jest/globals';
 
@@ -26,7 +27,9 @@ describe('createToolAdapter 执行超时接线', () => {
       execute: async () => 'unused',
       executeWithContext: async (_input, context) => {
         toolSignal = context.signal;
-        return new Promise<string>(() => {});
+        return new Promise<string>((resolve) => {
+          context.signal?.addEventListener('abort', () => resolve('aborted'), { once: true });
+        });
       },
     };
     await expect(
@@ -43,7 +46,9 @@ describe('createToolAdapter 执行超时接线', () => {
       description: 'cancel',
       parameters: {},
       execute: async () => 'unused',
-      executeWithContext: async () => new Promise<string>(() => {}),
+      executeWithContext: async (_input, context) => new Promise<string>((resolve) => {
+        context.signal?.addEventListener('abort', () => resolve('cancelled'), { once: true });
+      }),
     };
     await expect(
       getExecutable(tool).execute({}, { toolCallId: 't-cancel', abortSignal: controller.signal }),

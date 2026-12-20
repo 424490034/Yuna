@@ -9,6 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
+
 import { app } from 'electron';
 
 import {
@@ -67,6 +69,8 @@ export interface SnapshotIo {
   readFile(target: string): Promise<string>;
   /** 写入文本文件 */
   writeFile(target: string, data: string): Promise<void>;
+  /** 原子写文本文件（默认实现走跨平台原子替换） */
+  writeAtomic?(target: string, data: string): Promise<void>;
   /** 重命名（原子替换） */
   rename(from: string, to: string): Promise<void>;
   /** 删除文件（不存在不应抛出） */
@@ -129,6 +133,7 @@ function isEnoent(error: unknown): boolean {
 export const defaultSnapshotIo: SnapshotIo = {
   readFile: (target) => fs.promises.readFile(target, 'utf8'),
   writeFile: (target, data) => fs.promises.writeFile(target, data, 'utf8'),
+  writeAtomic: (target, data) => writeFileAtomic(target, data, { mode: 0o600, dirMode: 0o700 }),
   rename: (from, to) => fs.promises.rename(from, to),
   removeFile: async (target) => {
     try {
@@ -285,15 +290,23 @@ export function createWorkspaceIndexSnapshotStore(options: {
         return false;
       }
       const file = fileFor(snapshot.rootHash, snapshot.optionsHash);
-      tempCounter += 1;
-      const temp = `${file}${TEMP_MARKER}${process.pid}-${tempCounter}`;
       try {
         await io.mkdir(options.dir);
-        await io.writeFile(temp, raw);
-        await io.rename(temp, file);
-        return true;
+        if (io.writeAtomic) {
+          await io.writeAtomic(file, raw);
+          return true;
+        }
+        tempCounter += 1;
+        const temp = `${file}${TEMP_MARKER}${process.pid}-${tempCounter}`;
+        try {
+          await io.writeFile(temp, raw);
+          await io.rename(temp, file);
+          return true;
+        } catch {
+          await safeRemove(temp);
+          return false;
+        }
       } catch {
-        await safeRemove(temp);
         return false;
       }
     },

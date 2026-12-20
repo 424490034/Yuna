@@ -3,8 +3,8 @@
  */
 
 import * as fs from 'node:fs/promises';
-import * as path from 'node:path';
 
+import { writeFileAtomically } from '../../core/atomicFile';
 import type { AsyncJobJournalStorage } from './asyncJobJournalCore';
 
 /**
@@ -23,11 +23,8 @@ export function createFileJournalStorage(file: string): AsyncJobJournalStorage {
       }
     },
     write: async (text) => {
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      // info 先写临时文件再改名，避免进程退出留下半截 JSON
-      const temp = `${file}.tmp`;
-      await fs.writeFile(temp, text, 'utf-8');
-      await fs.rename(temp, file);
+      // info 跨平台原子替换，避免进程退出留下半截 JSON
+      await writeFileAtomically(file, text, { mode: 0o600 });
     },
   };
 }

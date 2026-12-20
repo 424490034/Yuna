@@ -205,6 +205,49 @@ const MARKDOWN_SHIKI_MIN_CHARS = 2000;
 /** 高亮防抖时长：流式输出内容持续变化，稳定后才发起 worker 请求，避免请求风暴 */
 const MARKDOWN_SHIKI_DEBOUNCE_MS = 220;
 
+/** 代码高亮视口激活器：全文档共用一个观察器，首次进入视口后常驻激活态 */
+class MarkdownCodeViewportActivator {
+	/** 跨代码块共享的视口观察器 */
+	private observer: IntersectionObserver | undefined;
+	/** 已登记但尚未进入视口的回调 */
+	private readonly activators = new Map<Element, () => void>();
+
+	/** 登记元素并在首次相交时激活 */
+	observe(element: Element, activate: () => void): () => void {
+		if (typeof IntersectionObserver === 'undefined') {
+			activate();
+			return () => undefined;
+		}
+		this.observer ??= new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				if (!entry.isIntersecting) continue;
+				const current = this.activators.get(entry.target);
+				if (!current) continue;
+				this.activators.delete(entry.target);
+				this.observer?.unobserve(entry.target);
+				current();
+			}
+			if (this.activators.size === 0) {
+				this.observer?.disconnect();
+				this.observer = undefined;
+			}
+		});
+		this.activators.set(element, activate);
+		this.observer.observe(element);
+		return () => {
+			this.activators.delete(element);
+			this.observer?.unobserve(element);
+			if (this.activators.size === 0) {
+				this.observer?.disconnect();
+				this.observer = undefined;
+			}
+		};
+	}
+}
+
+/** 聊天代码块共享视口激活器 */
+const markdownCodeViewportActivator = new MarkdownCodeViewportActivator();
+
 type ShikiCodeFenceProps = {
 	/** 围栏代码块纯文本 */
 	code: string;
@@ -224,12 +267,20 @@ type ShikiCodeFenceProps = {
  */
 function ShikiCodeFence({ code, lang, preProps, codeClassName, frame }: ShikiCodeFenceProps) {
 	const colorScheme = useDomColorScheme();
+	const preRef = useRef<HTMLPreElement>(null);
+	const [visible, setVisible] = useState(false);
 	const [html, setHtml] = useState<string | null>(null);
 	const timerRef = useRef<number | null>(null);
+	const activate = useCallback(() => setVisible(true), []);
+
+	useEffect(() => {
+		if (visible || !lang || !preRef.current) return;
+		return markdownCodeViewportActivator.observe(preRef.current, activate);
+	}, [activate, lang, visible]);
 
 	useEffect(() => {
 		setHtml(null);
-		if (!lang || code.length < MARKDOWN_SHIKI_MIN_CHARS) {
+		if (!visible || !lang || code.length < MARKDOWN_SHIKI_MIN_CHARS) {
 			return;
 		}
 		let cancelled = false;
@@ -252,10 +303,10 @@ function ShikiCodeFence({ code, lang, preProps, codeClassName, frame }: ShikiCod
 				timerRef.current = null;
 			}
 		};
-	}, [code, lang, colorScheme]);
+	}, [code, lang, colorScheme, visible]);
 
 	return frame(
-		<pre {...preProps}>
+		<pre ref={preRef} {...preProps}>
 			{html ? (
 				<code className={codeClassName} dangerouslySetInnerHTML={{ __html: html }} />
 			) : (

@@ -1,4 +1,5 @@
 import { parseLeadingWorkspaceRefs } from '../utils/composerAtMention';
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto';
 import {
 	popMentionModifiers,
 	withMentionModifiers,
@@ -170,7 +171,7 @@ export type PersistedComposerAttachment = {
 };
 
 export function newSegmentId(): string {
-	return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+	return randomUUID();
 }
 
 function mergeAdjacentText(segments: ComposerSegment[]): ComposerSegment[] {

@@ -3,6 +3,8 @@
  * 只做文本/字段读取，不依赖 React 与任何 IO。
  */
 
+import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path';
+
 /** 结果行最小结构（与 ActivityResultLine 结构兼容） */
 export interface ReadResultLineLike {
 	/** 原始文本行 */
@@ -57,8 +59,7 @@ export function readPositiveInt(value: number | undefined): number | undefined {
 /** 取路径末段作为展示名 */
 export function basename(filePath: string): string {
 	const normalized = filePath.replace(/\\/g, '/');
-	const parts = normalized.split('/');
-	return parts[parts.length - 1] || normalized;
+	return workspaceTitleOf(normalized) || normalized;
 }
 
 /** 去掉 PDF 页码后缀，得到真实文件路径 */

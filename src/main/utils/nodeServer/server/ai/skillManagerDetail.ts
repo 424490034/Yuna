@@ -3,6 +3,8 @@
 // info claude-plugins / skills.sh：现有公开 API 无详情长文端点，直接降级（readmeSource 'none'）
 // info 兜底：所有远程失败路径均返回入参回显的基础字段，ok 恒为 true，前端以 readmeSource 区分展示
 
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 import { aiLogger } from '../../../../utils/logger';
 
 // info 技能市场来源
@@ -41,13 +43,12 @@ const DETAIL_FETCH_TIMEOUT_MS = 15_000;
 
 // info 带超时与内容协商校验的 JSON 拉取
 async function fetchJson(url: string, timeoutMs = DETAIL_FETCH_TIMEOUT_MS): Promise<unknown> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const requestDeadline = deadline(undefined, timeoutMs, 'SKILL_DETAIL_TIMEOUT');
   try {
     const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
-      signal: ctrl.signal,
+      signal: requestDeadline.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     // info 非 JSON 响应按失败处理，避免把 HTML 错误页当详情解析
@@ -57,7 +58,7 @@ async function fetchJson(url: string, timeoutMs = DETAIL_FETCH_TIMEOUT_MS): Prom
     }
     return await res.json();
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 }
 

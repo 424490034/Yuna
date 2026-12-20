@@ -3,6 +3,7 @@
  * 探测 ClawHub 市场网络可达性与 CLI 配置是否齐全，供渲染层做能力门控
  */
 import { existsSync } from 'node:fs';
+import { deadline } from '@deepseek-ai/dsh-timeout';
 import { getClawHubCliBinPath, getClawHubCliEntryPath } from '../../../../openclaw/utils/paths';
 import { getClawHubService } from '../instance';
 
@@ -36,22 +37,21 @@ export default async function (): Promise<ClawHubCapabilityResult> {
   const cliConfigured = existsSync(cliBinPath) || existsSync(cliEntryPath);
 
   /* 网络可达检测 */
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CLAWHUB_PROBE_TIMEOUT_MS);
+  const probeDeadline = deadline(undefined, CLAWHUB_PROBE_TIMEOUT_MS, 'CLAWHUB_PROBE_TIMEOUT');
   let networkReachable = false;
 
   try {
     const response = await fetch(CLAWHUB_PROBE_URL, {
       method: 'GET',
       headers: { Accept: 'application/json' },
-      signal: controller.signal,
+      signal: probeDeadline.signal,
     });
     const contentType = response.headers.get('content-type')?.toLowerCase() || '';
     networkReachable = response.ok && contentType.includes('application/json');
   } catch {
     networkReachable = false;
   } finally {
-    clearTimeout(timeout);
+    probeDeadline[Symbol.dispose]();
   }
 
   /* 组合能力判定：网络可达即可搜索/安装（安装走 CLI，需要 CLI 配置） */

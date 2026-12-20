@@ -5,13 +5,22 @@
  * Checkbox、Input、Tag、StateDot、MenuItemButton。视觉使用宿主主题令牌，行为面保持一致。
  */
 import {
-  forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  Fragment, forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ButtonHTMLAttributes, type ComponentPropsWithoutRef, type DragEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactElement,
   type ReactNode, type RefObject,
 } from 'react';
 import styled from 'styled-components';
 
 import { DshIconCheckOutlineRegular } from './dshPrimitivesIconsArtwork';
+import { useOngoingLoaderClock } from '@deepseek-ai/dsh-client-ui-primitives/src/client/useOngoingLoaderClock.ts';
+import { useDomColorScheme } from '../../utils/useDomColorScheme';
+import {
+  advanceMarkdownBlocks,
+  createMarkdownBlocksState,
+  getMarkdownBlocks,
+  resolveMarkdownFrame,
+  type MarkdownBlocksState,
+} from '../../utils/markdownBlockCache';
 
 /** 复选框外层 label（可访问名与布局） */
 const CheckboxLabel = styled.label`
@@ -369,6 +378,7 @@ const StateSpinner = styled.span<{ $size: number }>`
   border: calc(${(props) => props.$size}px / 8) solid var(--void-border-soft);
   border-top-color: var(--void-accent);
   animation: dsh-state-dot-spin 1.5s linear infinite;
+  animation-delay: var(--dsh-state-dot-phase, 0ms);
   @keyframes dsh-state-dot-spin {
     to { transform: rotate(360deg); }
   }
@@ -389,6 +399,14 @@ export interface DshStateDotProps {
   appearance?: 'dot' | 'step';
 }
 
+/** 共享 CSS 时钟驱动的进行中旋转环 */
+function DshOngoingStateSpinner(props: { size: number; className?: string }): ReactElement {
+  /** 旋转环元素引用，由共享动画时钟写入相位 */
+  const spinnerRef = useRef<HTMLSpanElement>(null);
+  useOngoingLoaderClock(spinnerRef);
+  return <StateSpinner ref={spinnerRef} className={props.className} $size={props.size} aria-hidden="true" />;
+}
+
 /**
  * 渲染一个状态点
  *
@@ -397,7 +415,7 @@ export interface DshStateDotProps {
  */
 export const DshStateDot = ({ state, size, className, appearance = 'dot' }: DshStateDotProps): ReactElement => {
   const edge = size ?? (state === 'ongoing' ? 14 : 10);
-  if (state === 'ongoing') return <StateSpinner className={className} $size={edge} aria-hidden="true" />;
+  if (state === 'ongoing') return <DshOngoingStateSpinner className={className} size={edge} />;
   return (
     <StateDotEl className={className} data-state={state} data-appearance={appearance} $size={edge} aria-hidden="true">
       {appearance === 'step' && state === 'done' && <DshIconCheckOutlineRegular size={Math.max(edge - 2, 6)} />}
@@ -1011,9 +1029,7 @@ export interface DshMarkdownTextProps {
 
 /** 行内 Markdown 片段渲染（粗体与行内代码） */
 function renderDshInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
-  /** 渲染结果节点 */
   const nodes: ReactNode[] = [];
-  /** 行内语法正则：**粗体** 与 `代码` */
   const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g;
   let last = 0;
   let index = 0;
@@ -1032,24 +1048,15 @@ function renderDshInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-/**
- * 轻量 Markdown 渲染（标题、段落、粗体、行内代码、代码块、无序列表）
- *
- * @param text Markdown 源文本
- * @returns 渲染后的节点列表
- */
+/** 增量块轻量渲染：标题、段落、粗体、行内代码、围栏代码与列表 */
 function renderDshMarkdownBlocks(text: string): ReactNode[] {
-  /** 输出块 */
   const blocks: ReactNode[] = [];
-  /** 源文本行 */
   const lines = text.split(/\r?\n/);
   let i = 0;
   let blockKey = 0;
   while (i < lines.length) {
-    /** 当前行 */
     const line = lines[i] ?? '';
     if (line.startsWith('```')) {
-      /** 代码块内容行 */
       const code: string[] = [];
       i += 1;
       while (i < lines.length && !(lines[i] ?? '').startsWith('```')) {
@@ -1061,10 +1068,8 @@ function renderDshMarkdownBlocks(text: string): ReactNode[] {
       blocks.push(<pre key={`code-${blockKey}`}><code>{code.join('\n')}</code></pre>);
       continue;
     }
-    /** 标题匹配结果 */
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading !== null) {
-      /** 标题级别 */
       const level = Math.min((heading[1] ?? '#').length, 4);
       blockKey += 1;
       const Tag = (`h${level}`) as 'h1' | 'h2' | 'h3' | 'h4';
@@ -1073,10 +1078,8 @@ function renderDshMarkdownBlocks(text: string): ReactNode[] {
       continue;
     }
     if (/^\s*[-*]\s+/.test(line)) {
-      /** 列表项 */
       const items: ReactNode[] = [];
       while (i < lines.length && /^\s*[-*]\s+/.test(lines[i] ?? '')) {
-        /** 当前列表项文本 */
         const itemText = (lines[i] ?? '').replace(/^\s*[-*]\s+/, '');
         blockKey += 1;
         items.push(<li key={`li-${blockKey}`}>{renderDshInlineMarkdown(itemText, `li${blockKey}`)}</li>);
@@ -1090,7 +1093,6 @@ function renderDshMarkdownBlocks(text: string): ReactNode[] {
       i += 1;
       continue;
     }
-    /** 段落内容 */
     const paragraph: string[] = [];
     while (
       i < lines.length
@@ -1108,17 +1110,47 @@ function renderDshMarkdownBlocks(text: string): ReactNode[] {
   return blocks;
 }
 
-/** Markdown 正文渲染（官方 MarkdownText 的宿主等价：GFM 常用语法的轻量渲染） */
+/** Markdown 正文渲染：官方增量定界 + 宿主主题化 Markdown 内核 */
 export const DshMarkdownText = memo(function DshMarkdownText(props: DshMarkdownTextProps): ReactElement {
   const { text, variant = 'body', textInteractionSource = false } = props;
-  /** 渲染块（按文本缓存） */
-  const blocks = useMemo(() => renderDshMarkdownBlocks(text), [text]);
+  /** 当前明暗主题 */
+  const colorScheme = useDomColorScheme();
+  /** 跨流式更新延续的增量解析状态 */
+  const blocksStateRef = useRef<MarkdownBlocksState>(createMarkdownBlocksState());
+  /** 定稿块与实时尾部 */
+  const blocks = useMemo(() => {
+    const next = advanceMarkdownBlocks(blocksStateRef.current, text);
+    blocksStateRef.current = next;
+    return getMarkdownBlocks(next);
+  }, [text]);
+  /** 单块使用轻量语义渲染器，避免把聊天 Markdown 依赖拉入插件运行模块图 */
+  const renderMarkdown = useCallback(
+    (source: string) => <Fragment>{renderDshMarkdownBlocks(source)}</Fragment>,
+    [],
+  );
+  /** 已定稿块按主题与源摘要复用 React 节点 */
+  const renderFrame = useCallback(
+    (source: string, sourceHash?: string) =>
+      resolveMarkdownFrame({
+        source,
+        colorScheme,
+        ...(sourceHash !== undefined ? { sourceHash } : {}),
+        render: () => renderMarkdown(source),
+      }),
+    [colorScheme, renderMarkdown],
+  );
+  /** 流式尾部保持即时解析，结束后并入块缓存 */
+  const tail = renderMarkdown(blocks.liveTail);
   return (
     <div
+      className="ref-md-root"
       data-markdown-variant={variant === 'compact' ? 'compact' : undefined}
       data-text-interaction-source={textInteractionSource ? '' : undefined}
     >
-      {blocks}
+      {blocks.stableBlocks.map((block, index) => (
+        <Fragment key={`dsh-md-${index}`}>{renderFrame(block, blocks.stableHashes[index])}</Fragment>
+      ))}
+      {tail}
     </div>
   );
 });

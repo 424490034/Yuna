@@ -188,24 +188,17 @@ export interface SessionChatMessage {
   status?: string;
 }
 
-// info 索引 entry id → entry
-function indexById(entries: readonly SessionEntry[]): Map<string, SessionEntry> {
-  const map = new Map<string, SessionEntry>();
+// info 推断 leaf：正向单次扫描，最后一条带 activeLeafId 的 model_usage 优先
+export function inferLeaf(entries: Iterable<SessionEntry>): string | undefined {
+  let activeLeafId: string | undefined;
+  let lastId: string | undefined;
   for (const entry of entries) {
-    map.set(entry.id, entry);
-  }
-  return map;
-}
-
-// info 推断 leaf：优先末条 model_usage.activeLeafId，否则末条 entry id
-export function inferLeaf(entries: readonly SessionEntry[]): string | undefined {
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const entry = entries[i];
+    lastId = entry.id;
     if (entry.kind === 'model_usage' && entry.activeLeafId) {
-      return entry.activeLeafId;
+      activeLeafId = entry.activeLeafId;
     }
   }
-  return entries.length > 0 ? entries[entries.length - 1].id : undefined;
+  return activeLeafId ?? lastId;
 }
 
 // info 花费分项求差（减基线并钳制非负；基线缺省表示无基线，保持原值零漂移）
@@ -269,13 +262,22 @@ export function dedupeInheritedEntries<T extends SessionEntryIdentity>(
   return result;
 }
 
-// info 从 leaf 回溯到 fromId（含）并转为时间正序
-export function buildBranch(entries: readonly SessionEntry[], fromId?: string): SessionEntry[] {
-  if (entries.length === 0) {
+// info 从 leaf 回溯到 fromId（含）并转为时间正序；单次遍历同时建索引和推断 leaf
+export function buildBranch(entries: Iterable<SessionEntry>, fromId?: string): SessionEntry[] {
+  const byId = new Map<string, SessionEntry>();
+  let activeLeafId: string | undefined;
+  let lastId: string | undefined;
+  for (const entry of entries) {
+    byId.set(entry.id, entry);
+    lastId = entry.id;
+    if (entry.kind === 'model_usage' && entry.activeLeafId) {
+      activeLeafId = entry.activeLeafId;
+    }
+  }
+  if (byId.size === 0) {
     return [];
   }
-  const byId = indexById(entries);
-  const leafId = inferLeaf(entries);
+  const leafId = activeLeafId ?? lastId;
   if (!leafId) {
     return [];
   }

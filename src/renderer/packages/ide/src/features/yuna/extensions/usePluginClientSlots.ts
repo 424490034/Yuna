@@ -16,6 +16,7 @@
  *     已注册的运行时状态（主题活动、定时器、订阅），并产生「旧实例仍在回调、新实例尚未注册」的窗口
  */
 import { useEffect, useMemo, useState } from 'react';
+import { bytesToBase64 } from '@deepseek-ai/dsh-util-crypto';
 
 import { getServePort } from '../../../config/setupAxios';
 import { bindDshConfigFormsShell, registerDshConfigNamespaceAlias } from '../extensions/dshRuntime/dshConfigFormsBridge';
@@ -573,11 +574,7 @@ export interface ComboItem {
 function encodeComboItems(items: ComboItem[]): string {
   const json = JSON.stringify(items);
   const bytes = new TextEncoder().encode(json);
-  let binary = '';
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /** combo URL 字节预算（官方 MAX_COMBO_URL_BYTES：3KB 保守上限的宿主条目化等价） */

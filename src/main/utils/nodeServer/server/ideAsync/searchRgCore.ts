@@ -9,7 +9,7 @@ import * as readline from 'readline';
 import path from 'node:path';
 import { open as openFile } from 'node:fs/promises';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { getBinaryPath } from '../../../binary/binaryResolver';
+import { resolveRgPath as resolvePackagedRgPath } from '@deepseek-ai/dsh-util-ripgrep';
 import { aiLogger } from '../../../logger';
 import { buildRgGlobArgs } from './searchRgGlob';
 
@@ -169,20 +169,22 @@ export type RgStreamEvent =
 /** 流式搜索消费回调（每条事件同步调用；抛错会中断消费循环） */
 export type RgStreamOnEvent = (event: RgStreamEvent) => void;
 
-/** rg 可执行路径进程级 memo（仅成功缓存；失败不缓存——rg 后置安装后无需重启即可恢复） */
+/** rg 可执行路径进程级 memo（成功解析后复用） */
 let rgPathMemo: string | null = null;
 
-/** 解析 rg 可执行文件路径：优先 BinaryManager 管理的打包 rg，回退系统 rg（成功结果进程内缓存） */
+/** 解析打包版 rg；解析失败时回退系统 PATH，保证单文件运行环境仍可搜索 */
 export async function resolveRgPath(): Promise<string> {
 	if (rgPathMemo) {
 		return rgPathMemo;
 	}
-	const rgPath = getBinaryPath('rg');
-	if (rgPath) {
-		rgPathMemo = rgPath;
-		return rgPath;
+	try {
+		// info 统一复用 DSH 的 Electron/asar 解包路径规则，避免维护第二份 rg.exe
+		rgPathMemo = await resolvePackagedRgPath();
+		return rgPathMemo;
+	} catch {
+		// info 打包资源异常时保留系统 rg 兜底，调用方仍可得到明确缺失错误
+		return 'rg';
 	}
-	return 'rg';
 }
 
 /** 查询是否含大写字母（智能大小写判定用；正则需排除转义序列干扰） */

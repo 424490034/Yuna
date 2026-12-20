@@ -287,7 +287,7 @@ export const grepCompatTool = tool({
 
 export const applyPatchCompatTool = tool({
   description:
-    'OpenClaw compat apply_patch tool (content/details output). Apply a patch to one or more files using the apply_patch format.',
+    'Apply one complete unified diff or apply_patch payload to a file. Use this when the user asks to apply an existing patch as a whole instead of editing lines manually.',
   inputSchema: applyPatchSchema,
   execute: async (args: z.infer<typeof applyPatchSchema>) =>
     jsonResult(

@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process';
 
 import { resolvePluginToolchainCommand } from './pluginHostToolchain';
+import { tryRunDshHostProcess } from './cordis/services/dshHostProcess';
 
 /** 包管理器种类 */
 export type PackageManagerKind = 'pnpm' | 'npm';
@@ -30,6 +31,28 @@ export type PackageManagerRunner = (
  */
 export const systemPackageManagerRunner: PackageManagerRunner = async (cwd, kind, args) => {
   const toolchain = await resolvePluginToolchainCommand(kind);
+  if (!toolchain.requiresShell) {
+    try {
+      const result = await tryRunDshHostProcess({
+        kind: 'pkg-manager',
+        label: `${kind} ${args.join(' ')}`,
+        command: toolchain.command,
+        args,
+        cwd,
+        env: { ...process.env, ...toolchain.env },
+        timeoutMs: 10 * 60 * 1000,
+        maxOutputBytes: 16 * 1024 * 1024,
+      });
+      if (result) {
+        return {
+          exitCode: result.exitCode ?? 1,
+          ...(result.stderr.trim() ? { stderr: result.stderr } : {}),
+        };
+      }
+    } catch (error) {
+      return { exitCode: 1, stderr: error instanceof Error ? error.message : String(error) };
+    }
+  }
   return new Promise((resolve) => {
     execFile(
       toolchain.command,

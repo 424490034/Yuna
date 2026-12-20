@@ -4,6 +4,8 @@
  * 口径：先读 `{base}/models`，未决时再并发读取各规则声明的少量 root 路由；
  * 传输失败（拿不到 HTTP 响应）不落结论，留待下次刷新重试。
  */
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 import { endpointProbePlan } from './endpointPlanCore';
 import { concludeEndpointProbe } from './endpointDetectionCore';
 import type {
@@ -24,10 +26,9 @@ async function observe(
   headers: Record<string, string>,
   timeoutMs: number,
 ): Promise<EndpointObservation | undefined> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestDeadline = deadline(undefined, timeoutMs, 'ENDPOINT_PROBE_TIMEOUT');
   try {
-    const response = await fetchImpl(url, { headers, signal: controller.signal });
+    const response = await fetchImpl(url, { headers, signal: requestDeadline.signal });
     const body = await response.text();
     const observed: Record<string, string> = {};
     response.headers.forEach((value, name) => {
@@ -37,7 +38,7 @@ async function observe(
   } catch {
     return undefined;
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 }
 

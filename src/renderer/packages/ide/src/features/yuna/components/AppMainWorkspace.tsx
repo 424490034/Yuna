@@ -337,6 +337,10 @@ import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
 import { useWorkspaceManager, WORKSPACE_BINDING_BLOCKED_EVENT, type WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
 import { isKnownBlankThread, useThreads } from '../hooks/useThreads';
 import { useDshSettingsOnboarding } from '../extensions/dshRuntime/useDshSettingsOnboarding';
+import {
+  registerDshApplicationShortcuts,
+  type DshApplicationShortcutActions,
+} from '../extensions/dshRuntime/dshApplicationShortcuts';
 import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 // info 侧边对话组合容器与命令式句柄（agent 三栏 / editor 覆盖层共用）
 import {
@@ -6711,6 +6715,7 @@ function AppMainWorkspaceInner() {
         'create_file',
         'write_to_file',
         'apply_patch',
+        'openclawApplyPatch',
       ]),
     []
   );
@@ -7031,145 +7036,48 @@ function AppMainWorkspaceInner() {
     };
   }, [windowMenuOpen, shell]);
 
-  // Ctrl/Cmd+P quick open, Ctrl/Cmd+Shift+P command mode (VS Code-style)
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (quickOpenOpen) {
-        return;
+  /** 应用级快捷键最新动作面：命令只注册一次，每次按键读取最新 React 状态 */
+  const applicationShortcutActionsRef = useRef<DshApplicationShortcutActions | null>(null);
+  applicationShortcutActionsRef.current = {
+    canOpenQuickOpen: () => !quickOpenOpen,
+    openQuickOpen: (prefix) => openQuickOpen(prefix),
+    toggleSidebar: toggleSidebarVisibility,
+    canToggleTerminal: () => layoutMode === 'editor' && Boolean(workspace),
+    toggleTerminal: toggleTerminalVisibility,
+    canToggleDiff: () => layoutMode === 'agent',
+    toggleDiff: toggleDiffPanelVisibility,
+    canOpenSearch: (target) =>
+      !isEditableDomTarget(target)
+      && !monacoHasFocus()
+      && !(target instanceof Element && target.closest('[data-explorer-tree]')),
+    openSearch: () => openQuickOpen(''),
+    saveActiveFile: () => {
+      if (activeTabId) {
+        void onSaveFile();
       }
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod || e.key.toLowerCase() !== 'p' || e.altKey) {
-        return;
-      }
-      // info 注意：此处不放行编辑器聚焦态——Monaco 自身不绑 Ctrl+P，
-      // info 若放行则编辑器聚焦时 Ctrl+P 会完全无响应（与 VS Code 行为一致：始终开 quick open）
-      e.preventDefault();
-      if (e.shiftKey) {
-        openQuickOpen('>');
-      } else {
-        openQuickOpen('');
-      }
-    };
-    // info 捕获阶段监听：内置编辑器（monaco/vscode）会在 window 捕获阶段消费并中断带修饰键的按键，
-    // info 冒泡阶段注册会收不到事件（Ctrl+P 在编辑器聚焦时失效）；同节点捕获监听不受其 stopPropagation 影响
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, [quickOpenOpen, openQuickOpen]);
+    },
+    newThread: () => void onNewThread(),
+    previousThread: () => void goToPreviousThread(),
+    nextThread: () => void goToNextThread(),
+    threadBack: () => void goThreadBack(),
+    threadForward: () => void goThreadForward(),
+    zoomIn: zoomInUi,
+    zoomOut: zoomOutUi,
+    zoomReset: resetUiZoom,
+  };
 
-  /** 全局快捷键（侧栏/终端/diff/快速打开/会话导航/缩放） */
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod) {
-        return;
-      }
-      const key = e.key.toLowerCase();
-      const typing = isEditableDomTarget(e.target);
-      if (
-        typing &&
-        !['b', 'j', 'f', '[', ']', '-', '=', '+', '0', 's'].includes(key)
-      ) {
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 'b') {
-        e.preventDefault();
-        toggleSidebarVisibility();
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 'j') {
-        if (layoutMode === 'editor' && workspace) {
-          e.preventDefault();
-          toggleTerminalVisibility();
+  /** 所有应用级快捷键共享一个捕获阶段窗口监听器 */
+  useEffect(
+    () =>
+      registerDshApplicationShortcuts(() => {
+        const current = applicationShortcutActionsRef.current;
+        if (!current) {
+          throw new Error('application shortcut actions are not ready');
         }
-        return;
-      }
-      if (!e.shiftKey && e.altKey && key === 'b') {
-        if (layoutMode === 'agent') {
-          e.preventDefault();
-          toggleDiffPanelVisibility();
-        }
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 'f') {
-        // info 编辑器聚焦时放行（双判据）：1) DOM 目标命中 Monaco 容器/输入区；
-        // info 2) Monaco 实例持有文本或 widget 焦点。任一命中即交由 Monaco 内置查找处理，
-        // info 避免编辑器查找与应用层 quickOpen 同时弹出。非聚焦保持 quickOpen
-        if (isEditableDomTarget(e.target) || monacoHasFocus()) {
-          return;
-        }
-        // info 资源管理器树区聚焦：Ctrl+F 交由树容器监听聚焦过滤框，本层跳过防双触发
-        if (e.target instanceof Element && e.target.closest('[data-explorer-tree]')) {
-          return;
-        }
-        e.preventDefault();
-        openQuickOpen('');
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 's') {
-        // info Ctrl/Cmd+S 保存当前编辑文件（与编辑器保存按钮同链路）
-        e.preventDefault();
-        if (activeTabId) {
-          void onSaveFile();
-        }
-        return;
-      }
-      if (e.shiftKey && !e.altKey && e.key === '[') {
-        e.preventDefault();
-        void goToPreviousThread();
-        return;
-      }
-      if (e.shiftKey && !e.altKey && e.key === ']') {
-        e.preventDefault();
-        void goToNextThread();
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && e.key === '[') {
-        e.preventDefault();
-        void goThreadBack();
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && e.key === ']') {
-        e.preventDefault();
-        void goThreadForward();
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && (e.key === '=' || e.key === '+')) {
-        e.preventDefault();
-        zoomInUi();
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && e.key === '-') {
-        e.preventDefault();
-        zoomOutUi();
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && e.key === '0') {
-        e.preventDefault();
-        resetUiZoom();
-      }
-    };
-    // info 捕获阶段监听：内置编辑器（monaco/vscode）会在 window 捕获阶段消费并中断带修饰键的按键
-    // info （Ctrl+S 保存等全局快捷键在编辑器聚焦时因此失效），同节点捕获监听不受其 stopPropagation 影响
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, [
-    layoutMode,
-    workspace,
-    openQuickOpen,
-    toggleSidebarVisibility,
-    toggleTerminalVisibility,
-    toggleDiffPanelVisibility,
-    goToPreviousThread,
-    goToNextThread,
-    goThreadBack,
-    goThreadForward,
-    zoomInUi,
-    zoomOutUi,
-    resetUiZoom,
-    activeTabId,
-    onSaveFile,
-    monacoHasFocus,
-  ]);
+        return current;
+      }),
+    [],
+  );
 
   /**
    * 打开/跳转后定位（兼容路径）：内容落模型后按待定位行列滚动并短暂标注。

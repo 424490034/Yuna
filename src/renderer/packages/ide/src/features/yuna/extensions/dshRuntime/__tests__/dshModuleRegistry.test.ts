@@ -144,7 +144,7 @@ describe('dsh require 表', () => {
     expect(typeof dshPrimitivesModule.ImageLightbox).toBe('function');
   });
 
-  it('声明但零消费的 dsh-client-* 模块以空对象占位', () => {
+  it('零消费模块保留空占位，UI slots 暴露真实 SlotCore', () => {
     installDshModuleLoader();
     window.__ModuleLoader__!.load({
       id: 'probe2',
@@ -158,9 +158,10 @@ describe('dsh require 表', () => {
     });
     evaluateDshModuleGraph();
     const exports = getDshPluginModule('probe2') as Record<string, unknown>;
-    for (const key of ['settings', 'slots', 'settingsPlugins', 'locale', 'connection']) {
+    for (const key of ['settings', 'settingsPlugins', 'locale', 'connection']) {
       expect(exports[key]).toEqual({});
     }
+    expect(typeof (exports.slots as { SlotCore?: unknown }).SlotCore).toBe('function');
   });
 
   it('未知名 require 记入求值失败清单（插件侧 try/catch 降级；不阻断其余模块）', () => {

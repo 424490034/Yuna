@@ -22,6 +22,7 @@ import * as zodModule from 'zod';
 import { dshPrimitivesModule } from './dshPrimitives';
 import * as dshClientStoreModule from './dshClientStoreBridge';
 import { dshGatewayClientModule } from './dshGatewayClient';
+import * as dshUiSlotsModule from './dshUiSlotsBridge';
 
 /** cordis 共享符号键（与官方 Context/Service 静态键一一对应） */
 type CordisSymbolKey =
@@ -362,7 +363,7 @@ const sharedModules: Record<string, unknown> = {
   '@deepseek-ai/dsh-api-gateway': dshGatewayClientModule,
   // info 以下模块在当前版本 dsh bundle 中声明但零消费，占位防宿主校验报错
   '@deepseek-ai/dsh-client-ui-settings': {},
-  '@deepseek-ai/dsh-client-ui-slots': {},
+  '@deepseek-ai/dsh-client-ui-slots': dshUiSlotsModule,
   '@deepseek-ai/dsh-client-ui-settings-plugins': {},
   // info 官方 locale 模块面：本机已安装插件的 client bundle 仅以类型导入消费该模块，
   //      运行期文案一律经 ctx.locale 取服务；此处空占位只承接 require 声明面。

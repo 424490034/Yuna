@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { writeFileAtomically } from '../../../aiRuntime/core/atomicFile';
 import { resolveYunaAttachmentAbsPath } from './yunaImageAttachmentCore';
 
 /** 附件来源固定值，供渲染层区分真实上传与普通工作区引用。 */
@@ -113,15 +114,8 @@ async function readRegistry(dir: string): Promise<Map<string, RegistryEntry>> {
 /** 原子写回附件登记，临时文件仅位于同一受控目录。 */
 async function writeRegistry(dir: string, entries: Map<string, RegistryEntry>): Promise<void> {
 	const registryPath = path.join(dir, REGISTRY_FILE_NAME);
-	const tempPath = path.join(dir, `.${REGISTRY_FILE_NAME}.${randomUUID()}.tmp`);
 	const payload: RegistryFile = { version: 1, entries: [...entries.values()] };
-	await fs.writeFile(tempPath, JSON.stringify(payload), 'utf8');
-	try {
-		await fs.rename(tempPath, registryPath);
-	} catch (error) {
-		await fs.rm(tempPath, { force: true }).catch(() => undefined);
-		throw error;
-	}
+	await writeFileAtomically(registryPath, JSON.stringify(payload), { mode: 0o600 });
 }
 
 /** 确认目标为附件目录内真实普通文件，拒绝目录与符号链接。 */

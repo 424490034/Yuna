@@ -11,6 +11,7 @@
 import { exec } from 'node:child_process';
 
 import { buildWorkflowRuntimeEnv, resolveWorkflowRuntimeNode } from './workflow/workflowRuntime';
+import { tryRunDshHostProcess } from './cordis/services/dshHostProcess';
 import type { PluginBuildScript } from './pluginBuildApprovalCore';
 
 /** 单条脚本执行超时上限（毫秒） */
@@ -61,12 +62,32 @@ function truncateOutput(text: string): string {
  * @param timeoutMs 超时
  * @returns 是否成功与输出
  */
-function runSingleScript(
+async function runSingleScript(
   command: string,
   cwd: string,
   timeoutMs: number,
 ): Promise<{ ok: boolean; output: string }> {
   const env = buildWorkflowRuntimeEnv(resolveWorkflowRuntimeNode());
+  const shell = process.platform === 'win32' ? process.env.ComSpec ?? 'cmd.exe' : '/bin/sh';
+  const shellArgs = process.platform === 'win32'
+    ? ['/d', '/s', '/c', command]
+    : ['-c', command];
+  const dshResult = await tryRunDshHostProcess({
+    kind: 'plugin-build',
+    label: command.slice(0, 120),
+    command: shell,
+    args: shellArgs,
+    cwd,
+    env,
+    timeoutMs,
+    maxOutputBytes: 1024 * 1024,
+  });
+  if (dshResult) {
+    return {
+      ok: !dshResult.timedOut && !dshResult.aborted && dshResult.exitCode === 0,
+      output: `${dshResult.stdout}${dshResult.stderr}`,
+    };
+  }
   return new Promise((resolve) => {
     exec(
       command,

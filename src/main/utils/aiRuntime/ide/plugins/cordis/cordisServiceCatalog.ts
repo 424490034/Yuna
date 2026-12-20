@@ -45,7 +45,7 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
     summary: '命令执行后端',
   },
   { key: 'shellEnv', level: 'L1', providedBy: '@deepseek-ai/dsh-shell-env', summary: 'shell 受信环境变量' },
-  { key: 'jobs', level: 'L1', providedBy: '本仓 cordisJobsService', summary: '后台任务注册表' },
+  { key: 'jobs', level: 'L1', providedBy: '@deepseek-ai/dsh-jobs-local', summary: '后台任务注册表' },
   {
     key: 'approval',
     level: 'L1',

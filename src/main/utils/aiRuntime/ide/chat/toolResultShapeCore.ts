@@ -53,6 +53,7 @@ const REPORT_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   'write',
   'ast_edit',
   'apply_patch',
+  'openclawapplypatch',
   'multi_edit',
   'notebook_edit',
 ]);

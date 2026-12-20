@@ -4,7 +4,6 @@
 import {
   existsSync,
   mkdirSync,
-  promises as fsPromises,
   readFileSync,
   renameSync,
   rmSync,
@@ -12,6 +11,7 @@ import {
 } from 'node:fs';
 import { dirname } from 'node:path';
 import type { ProcessRegistryEntry } from '../../../shared/types/codeCliAcp';
+import { writeFileAtomically } from '../aiRuntime/core/atomicFile';
 
 // info 注册表缓存上限（超出按注册时间淘汰最旧条目，避免无界增长）
 export const PROCESS_REGISTRY_MAX_ENTRIES = 512;
@@ -65,17 +65,7 @@ async function writeEntriesAsync(
   filePath: string,
   entries: ProcessRegistryEntry[],
 ): Promise<void> {
-  const dir = dirname(filePath);
-  await fsPromises.mkdir(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp`;
-  try {
-    await fsPromises.writeFile(tmpPath, serializeEntries(entries), 'utf-8');
-    await fsPromises.rm(filePath, { force: true });
-    await fsPromises.rename(tmpPath, filePath);
-  } catch (error) {
-    await fsPromises.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomically(filePath, serializeEntries(entries), { mode: 0o600 });
 }
 
 // info 同步原子写（仅退出兜底使用）

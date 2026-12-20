@@ -67,6 +67,7 @@ const DIRECT_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'write',
   'write_file',
   'apply_patch',
+  'openclawapplypatch',
   'multi_edit',
   'ast_edit',
 ]);

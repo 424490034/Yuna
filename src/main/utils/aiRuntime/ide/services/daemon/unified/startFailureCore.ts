@@ -9,6 +9,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { writeFileAtomically } from '../../../../core/atomicFile';
 import { describeEndpoint } from './ipc';
 import { resolveDaemonEndpoint } from './paths';
 
@@ -141,11 +142,8 @@ export async function recordStartFailure(
 		previous && previous.address === address && previous.message === message && previous.code === code
 			? { ...previous, lastAt: now, attempts: previous.attempts + 1 }
 			: { address, message, firstAt: now, lastAt: now, attempts: 1, ...(code === undefined ? {} : { code }) };
-	await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
 	const file = daemonStartFailurePath(dir);
-	const temp = `${file}.${process.pid}.tmp`;
-	await fs.writeFile(temp, JSON.stringify(failure), 'utf8');
-	await fs.rename(temp, file);
+	await writeFileAtomically(file, JSON.stringify(failure), { mode: 0o600, dirMode: 0o700 });
 	return failure;
 }
 

@@ -9,8 +9,8 @@
  * - 提供 worker 侧派生决策 / 步预算计算 / 整轮执行入口，供子代理流程按需调用。
  */
 
-import os from 'node:os';
 import { readIdeYunaAgentSettings } from '../../chat/ideYunaSettingsStore';
+import { getHostResourceFacts } from '../../hostEnvironmentSnapshot';
 import {
   parseSubagentWorkerSettings,
   type SubagentWorkerSettings,
@@ -54,12 +54,10 @@ let poolSingleton: SubagentWorkerPool | undefined;
 /** 单例对应的设置指纹（设置变更时重建池） */
 let poolFingerprint = '';
 
-/** 读取系统资源（每次解析设置时读取，成本可忽略） */
+/** 读取缓存的系统资源，避免并发设置读取重复查询 CPU 与内存 */
 function readSystemResources(): { cpuCount: number; totalMemoryBytes: number } {
-  return {
-    cpuCount: typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length,
-    totalMemoryBytes: os.totalmem(),
-  };
+  const facts = getHostResourceFacts();
+  return { cpuCount: facts.cpuLogicalCount, totalMemoryBytes: facts.totalMemoryBytes };
 }
 
 /** 读取 worker 设置（默认关闭；坏值逐项回退） */

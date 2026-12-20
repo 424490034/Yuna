@@ -7,6 +7,10 @@ it.each([
   'dsh:readSessionProjections',
   'chat:dshActionCardAct',
   'dsh:executeSessionCommand',
+  'workspace:beginAttachmentUpload',
+  'workspace:appendAttachmentUpload',
+  'workspace:finishAttachmentUpload',
+  'workspace:cancelAttachmentUpload',
 ])('DSH channel %s 不落入 mock 默认分支', channel => {
   expect(IDE_CHAT_RPC_CHANNELS.has(channel)).toBe(true);
 });

@@ -1,4 +1,5 @@
 import type { BundledLanguage, BundledTheme, Highlighter } from 'shiki';
+import { languageForPath as dshLanguageForPath } from '@deepseek-ai/dsh-util-code-language';
 import type { AgentFilePreviewRow } from '../utils/agentFilePreviewDiff';
 import type { EffectiveColorScheme } from '../utils/colorMode';
 import { BoundedLruCache } from './agentRenderCache';
@@ -83,6 +84,13 @@ export function resolveAgentFilePreviewShikiTheme(colorScheme: EffectiveColorSch
 }
 
 export function agentFilePreviewPathToLang(filePath: string): string {
+	const shared = dshLanguageForPath(filePath);
+	if (shared === 'shellscript') {
+		return 'bash';
+	}
+	if (shared) {
+		return shared;
+	}
 	const seg = filePath.replace(/\\/g, '/').split('/').pop() ?? '';
 	const i = seg.lastIndexOf('.');
 	if (i < 0) {

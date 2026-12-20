@@ -18,6 +18,10 @@ import type {
 } from './dshShortcutContracts';
 import { createShortcutKeydownHandler } from './dshShortcutDispatch';
 import {
+  buildDshShortcutDispatchIndex,
+  type DshShortcutDispatchIndex,
+} from './dshShortcutDispatchIndex';
+import {
   applyShortcutEdit,
   describeShortcutBinding,
   registerFixedShortcutCommand,
@@ -38,6 +42,8 @@ export interface DshShortcutsServiceOptions {
   platform?: DshShortcutPlatform;
   /** 监听键盘事件的窗口 */
   targetWindow?: Window;
+  /** 是否在捕获阶段监听；应用级命令可先于编辑器处理 */
+  capture?: boolean;
 }
 
 /** 构建可订阅快照对象 */
@@ -69,6 +75,8 @@ export function createDshShortcutsService(options: DshShortcutsServiceOptions = 
   const profile: DshShortcutProfile = `${runtime}:${platform}`;
   /** 键盘监听窗口 */
   const targetWindow = options.targetWindow ?? (typeof window === 'undefined' ? undefined : window);
+  /** 键盘监听阶段 */
+  const capture = options.capture !== false;
   /** 共享存储状态 */
   const state = createDshShortcutStoreState();
   /** 固定输入观察者 */
@@ -85,15 +93,43 @@ export function createDshShortcutsService(options: DshShortcutsServiceOptions = 
   let configCache: DshShortcutConfigSnapshot | null = null;
   /** 固定目录快照缓存 */
   let fixedCache: readonly DshShortcutFixedCatalogEntry[] | null = null;
+  /** 当前预计算的派发索引 */
+  let dispatchIndex: DshShortcutDispatchIndex = buildDshShortcutDispatchIndex(state, profile, platform);
+  /** 派发索引是否需要按最新存储状态重建 */
+  let dispatchDirty = false;
+  /** 是否已经安排微任务通知订阅方 */
+  let notificationScheduled = false;
+  /** 服务是否已经销毁 */
+  let disposed = false;
 
-  /** 失效缓存并广播变更 */
+  /** 读取派发索引；键盘事件先到微任务前也能立即看到最新注册 */
+  const readDispatchIndex = (): DshShortcutDispatchIndex => {
+    if (dispatchDirty) {
+      dispatchIndex = buildDshShortcutDispatchIndex(state, profile, platform);
+      dispatchDirty = false;
+    }
+    return dispatchIndex;
+  };
+
+  /** 合并同一轮同步写入，只向外部 store 订阅方广播一次 */
+  const flushNotifications = (): void => {
+    notificationScheduled = false;
+    if (disposed) return;
+    readDispatchIndex();
+    for (const listener of [...catalogListeners, ...configListeners, ...fixedCatalogListeners]) {
+      listener();
+    }
+  };
+
+  /** 失效缓存并安排一次微任务广播 */
   const notify = (): void => {
     catalogCache = null;
     configCache = null;
     fixedCache = null;
-    for (const listener of [...catalogListeners, ...configListeners, ...fixedCatalogListeners]) {
-      listener();
-    }
+    dispatchDirty = true;
+    if (disposed || notificationScheduled) return;
+    notificationScheduled = true;
+    queueMicrotask(flushNotifications);
   };
 
   /** 读取目录快照（带缓存） */
@@ -123,12 +159,11 @@ export function createDshShortcutsService(options: DshShortcutsServiceOptions = 
   /** 窗口 keydown 监听器 */
   const handleKeyDown = createShortcutKeydownHandler({
     state,
-    platform,
-    profile,
     fixedInputListeners,
+    readIndex: readDispatchIndex,
   });
   if (targetWindow !== undefined) {
-    targetWindow.addEventListener('keydown', handleKeyDown);
+    targetWindow.addEventListener('keydown', handleKeyDown, capture);
   }
 
   return {
@@ -177,7 +212,8 @@ export function createDshShortcutsService(options: DshShortcutsServiceOptions = 
     closeWindow: (): Promise<void> =>
       Promise.reject(new Error('dsh-shortcuts: closeWindow 未提供宿主桥')),
     dispose: () => {
-      targetWindow?.removeEventListener('keydown', handleKeyDown);
+      disposed = true;
+      targetWindow?.removeEventListener('keydown', handleKeyDown, capture);
       state.commands.clear();
       state.fixedCommands.clear();
       state.overrides.clear();
@@ -202,7 +238,7 @@ let shortcutsServiceSingleton: DshShortcutsService | null = null;
  */
 export function getDshShortcutsService(): DshShortcutsService {
   if (shortcutsServiceSingleton === null) {
-    shortcutsServiceSingleton = createDshShortcutsService();
+    shortcutsServiceSingleton = createDshShortcutsService({ capture: true });
   }
   return shortcutsServiceSingleton;
 }

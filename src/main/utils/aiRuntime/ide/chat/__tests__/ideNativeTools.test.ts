@@ -68,6 +68,7 @@ describe('ideNativeTools', () => {
     const entries = await buildIdeNativeToolEntries(options);
     expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'eval', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.read.description)).toContain('Workspace root:');
+    expect(String(entries.edit.description)).toContain('Patch input is supported directly in input');
   });
 
   /** 分层灰度：档表登记工具在条目上显式声明 discoverable（装配侧 declaredModes 数据源） */
@@ -278,6 +279,65 @@ describe('ideNativeTools', () => {
     const entries = await buildIdeNativeToolEntries(options);
     expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'eval', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.edit.description)).toContain('Workspace root:');
+  });
+
+  it('edit unified diff 由默认 edit 原子应用并保留审批、快照与触碰链', async () => {
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-patch-'));
+    const target = path.join(workspace, 'target.txt');
+    await fs.writeFile(target, 'before\nkeep\n');
+    const mock = createMockClient({ content: [] });
+    const resolveGate = jest.fn(() => ({ action: 'pass' as const }));
+    const registerSnapshot = jest.fn(async () => ({ ok: true }));
+    const { options, touches } = buildOptions({
+      workspaceRoot: workspace,
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate,
+      registerSnapshot,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    try {
+      const output = String(await entries.edit.execute({
+        input: '--- a/target.txt\n+++ b/target.txt\n@@ -1,2 +1,2 @@\n-before\n+after\n keep\n',
+      }));
+      expect(output).toContain('Updated target.txt');
+      expect(output).toContain('```yuna-edit-diff');
+      expect(await fs.readFile(target, 'utf8')).toBe('after\nkeep\n');
+      expect(mock.calls).toHaveLength(0);
+      expect(resolveGate).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: 'thread-1' }),
+        'edit_file',
+        expect.objectContaining({ path: 'target.txt' }),
+      );
+      expect(registerSnapshot).toHaveBeenCalledWith('thread-1', 'target.txt', workspace);
+      expect(touches).toEqual(['target.txt']);
+    } finally {
+      await fs.rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('edit Codex patch 成功落盘，上下文不匹配时不写半成品', async () => {
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-codex-patch-'));
+    const target = path.join(workspace, 'target.txt');
+    await fs.writeFile(target, 'before\nkeep\n');
+    const mock = createMockClient({ content: [] });
+    const { options } = buildOptions({ workspaceRoot: workspace, client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    try {
+      const applied = String(await entries.edit.execute({
+        input: '```diff\n*** Begin Patch\n*** Update File: target.txt\n@@\n-before\n+after\n keep\n*** End Patch\n```',
+      }));
+      expect(applied).toContain('Updated target.txt');
+      expect(await fs.readFile(target, 'utf8')).toBe('after\nkeep\n');
+      const failed = String(await entries.edit.execute({
+        input: '*** Begin Patch\n*** Update File: target.txt\n@@\n-missing\n+changed\n keep\n*** End Patch',
+      }));
+      expect(failed).toContain('匹配失败');
+      expect(await fs.readFile(target, 'utf8')).toBe('after\nkeep\n');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      await fs.rm(workspace, { recursive: true, force: true });
+    }
   });
 
   it('edit hashline input 工作区外路径被拦截且不进入 worker', async () => {

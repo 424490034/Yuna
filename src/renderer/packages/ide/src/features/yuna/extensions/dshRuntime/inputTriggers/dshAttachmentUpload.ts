@@ -3,6 +3,7 @@
 import type { ComposerSegment } from '../../../utils/composerSegments';
 import type { SubmitAttachment } from './dshInputTriggerTypes';
 import { rememberDshUploadedAttachment } from './dshUploadedAttachmentRegistry';
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto';
 
 /** 通过主进程官方上传桥得到的文件 receipt。 */
 export interface DshUploadedAttachment {
@@ -45,8 +46,7 @@ export function readDshAttachmentSegments(
 
 /** 为一次 RPC 上传生成稳定请求标识。 */
 function newUploadRequestId(): string {
-  return globalThis.crypto?.randomUUID?.() ??
-    `dsh-upload-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return randomUUID();
 }
 
 /** 把主进程响应收窄为官方 receipt 结果。 */

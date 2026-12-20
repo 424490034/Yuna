@@ -9,6 +9,8 @@
  * - 纯内存结构，无 IO、无设置读取，供主循环与单测共享。
  */
 
+import { Deque } from '@deepseek-ai/dsh-deque';
+
 /** 单次工具选择值（provider 无关的稳定形状） */
 export type ToolChoiceValue = 'auto' | 'none' | 'required' | { type: 'tool'; toolName: string };
 
@@ -93,7 +95,10 @@ export function* onceGen(choice: ToolChoiceValue): Generator<ToolChoiceValue, vo
  * 工具选择指令队列
  */
 export class ToolChoiceQueue {
-  private queue: ToolChoiceDirective[] = [];
+  /** 待推进指令队列（队首由 activeDirective 持有，便于连续 yield） */
+  private queue = new Deque<ToolChoiceDirective>();
+  /** 当前队首指令 */
+  private activeDirective: ToolChoiceDirective | undefined;
   private inFlight: InFlight | undefined;
   private lastResolvedLabel: string | undefined;
   private pendingInvokers: PendingInvoker[] = [];
@@ -125,9 +130,14 @@ export class ToolChoiceQueue {
       },
     };
     if (options?.now) {
-      this.queue.unshift(directive);
+      if (this.activeDirective) {
+        this.queue.pushFront(this.activeDirective);
+      }
+      this.activeDirective = directive;
+    } else if (!this.activeDirective) {
+      this.activeDirective = directive;
     } else {
-      this.queue.push(directive);
+      this.queue.pushBack(directive);
     }
   }
 
@@ -137,11 +147,15 @@ export class ToolChoiceQueue {
    * @returns 工具选择值；队列为空时 undefined
    */
   nextToolChoice(): ToolChoiceValue | undefined {
-    while (this.queue.length > 0) {
-      const head = this.queue[0];
+    while (this.activeDirective || this.queue.size > 0) {
+      const head = this.activeDirective ?? this.queue.popFront();
+      if (!head) {
+        return undefined;
+      }
+      this.activeDirective = head;
       const result = head.generator.next();
       if (result.done) {
-        this.queue.shift();
+        this.activeDirective = undefined;
         continue;
       }
       this.inFlight = { directive: head, yielded: result.value, invoked: false };
@@ -182,13 +196,15 @@ export class ToolChoiceQueue {
     });
     if (outcome === 'drop_sequence') {
       const root = inFlight.directive.sequenceRoot ?? inFlight.directive;
-      this.queue = this.queue.filter(
-        (directive) => directive !== root && directive.sequenceRoot !== root,
+      this.replaceDirectives(
+        this.drainDirectives().filter(
+          (directive) => directive !== root && directive.sequenceRoot !== root,
+        ),
       );
       return;
     }
     if (outcome === 'requeue') {
-      this.queue.unshift({
+      const requeued: ToolChoiceDirective = {
         generator: onceGen(inFlight.yielded),
         label: `${inFlight.directive.label}-requeued`,
         sequenceRoot: inFlight.directive.sequenceRoot ?? inFlight.directive,
@@ -197,7 +213,11 @@ export class ToolChoiceQueue {
           onInvoked: inFlight.directive.callbacks.onInvoked,
           onRejected: inFlight.directive.callbacks.onRejected,
         },
-      });
+      };
+      if (this.activeDirective) {
+        this.queue.pushFront(this.activeDirective);
+      }
+      this.activeDirective = requeued;
     }
   }
 
@@ -260,7 +280,9 @@ export class ToolChoiceQueue {
     if (this.inFlight?.directive.label === label) {
       this.reject('removed');
     }
-    this.queue = this.queue.filter((directive) => directive.label !== label);
+    this.replaceDirectives(
+      this.drainDirectives().filter((directive) => directive.label !== label),
+    );
   }
 
   /** 清空队列并拒绝在途 */
@@ -268,7 +290,8 @@ export class ToolChoiceQueue {
     if (this.inFlight) {
       this.reject('cleared');
     }
-    this.queue = [];
+    this.activeDirective = undefined;
+    this.queue.clear();
     this.pendingInvokers = [];
     this.lastResolvedLabel = undefined;
   }
@@ -282,6 +305,34 @@ export class ToolChoiceQueue {
 
   /** 当前队列标签快照（测试/调试） */
   inspect(): readonly string[] {
-    return this.queue.map((directive) => directive.label);
+    const directives = this.drainDirectives();
+    const labels = directives.map((directive) => directive.label);
+    this.replaceDirectives(directives);
+    return labels;
+  }
+
+  /** 取出当前活动指令与全部排队指令 */
+  private drainDirectives(): ToolChoiceDirective[] {
+    const directives: ToolChoiceDirective[] = [];
+    if (this.activeDirective) {
+      directives.push(this.activeDirective);
+      this.activeDirective = undefined;
+    }
+    while (this.queue.size > 0) {
+      const directive = this.queue.popFront();
+      if (directive) {
+        directives.push(directive);
+      }
+    }
+    return directives;
+  }
+
+  /** 用给定的有序指令重建队首与等待队列 */
+  private replaceDirectives(directives: readonly ToolChoiceDirective[]): void {
+    this.activeDirective = directives[0];
+    this.queue.clear();
+    for (let index = 1; index < directives.length; index += 1) {
+      this.queue.pushBack(directives[index]!);
+    }
   }
 }

@@ -5,6 +5,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { tryRunDshHostProcess } from './cordis/services/dshHostProcess';
+
 // info 固定安装参数：生产依赖、忽略安装脚本
 export const DEPENDENCY_INSTALL_ARGS = ['install', '--production', '--ignore-scripts'] as const;
 
@@ -114,6 +116,27 @@ export async function installDeclaredDependencies(
   const dependencies = readDeclaredDependencies(input.dir);
   if (dependencies.length === 0) return { installed: false, skipped: true };
   const { command, args } = buildDependencyInstallCommand(input.pnpmCommand, input.extraArgs);
+  const dshResult = await tryRunDshHostProcess({
+    kind: 'plugin-dep',
+    label: `安装插件依赖: ${input.pluginName}`,
+    command,
+    args,
+    cwd: input.dir,
+    timeoutMs: input.timeoutMs ?? 120_000,
+    ...(input.signal ? { signal: input.signal } : {}),
+    maxOutputBytes: 2 * 1024 * 1024,
+  });
+  if (dshResult) {
+    if (dshResult.timedOut || dshResult.aborted || dshResult.exitCode !== 0) {
+      const detail = dshResult.stderr.trim() || (dshResult.timedOut ? '执行超时' : `退出码 ${String(dshResult.exitCode)}`);
+      throw new Error(`插件 ${input.pluginName} 依赖安装失败: ${detail}`);
+    }
+    return {
+      installed: true,
+      skipped: false,
+      ...(dshResult.stderr.trim() ? { stderr: dshResult.stderr.trim() } : {}),
+    };
+  }
   return await new Promise<PluginDependencyInstallResult>((resolve, reject) => {
     execFile(
       command,

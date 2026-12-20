@@ -1,3 +1,5 @@
+import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout';
+
 import { assertUrlAllowedByHostPermissions } from '../external/hostPermissions';
 import type {
   DownloadPluginHttpRequest,
@@ -84,9 +86,8 @@ export const performSandboxHttp = async (
   request: DownloadPluginHttpRequest,
   scope?: SandboxHttpScope,
 ): Promise<DownloadPluginHttpResponse> => {
-  const controller = new AbortController();
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestDeadline = deadline(undefined, timeoutMs, 'PLUGIN_HTTP_TIMEOUT');
   try {
     let currentUrl = new URL(request.url);
     let method = request.method ?? 'GET';
@@ -106,7 +107,7 @@ export const performSandboxHttp = async (
         headers: requestHeaders,
         body,
         redirect: 'manual',
-        signal: controller.signal,
+        signal: requestDeadline.signal,
       });
       const location = response.headers.get('location');
       if (!REDIRECT_STATUSES.has(response.status) || !location) {
@@ -146,12 +147,12 @@ export const performSandboxHttp = async (
       currentUrl = nextUrl;
     }
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
+    if (timeoutOf(requestDeadline.signal, 'PLUGIN_HTTP_TIMEOUT') || (error instanceof Error && error.name === 'AbortError')) {
       throw new Error('HTTP 请求超时');
     }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`HTTP 请求失败：${message}`);
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 };

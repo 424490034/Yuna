@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { aiLogger } from '../../../logger';
+import { writeFileAtomically } from '../../core/atomicFile';
 import type { SpanEntity } from '../traceCore/types/config';
 
 // info writeTraceFile 入参对象 — 4 个参数超过 3 个限制，按规则改为对象入参
@@ -61,15 +62,7 @@ export async function writeTraceFile(params: WriteTraceFileParams): Promise<void
     .map((span) => JSON.stringify(span))
     .join('\n');
   const filePath = getTraceFilePath(traceRootDir, topicId, traceId);
-  const tmpPath = `${filePath}.${process.pid}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, content ? `${content}\n` : '');
-    await fs.rename(tmpPath, filePath);
-  } catch (error) {
-    // info 写入/重命名失败时清理临时文件
-    await fs.unlink(tmpPath).catch(() => {});
-    throw error;
-  }
+  await writeFileAtomically(filePath, content ? `${content}\n` : '', { mode: 0o600, dirMode: 0o700 });
 }
 
 // info 清空 trace 根目录 — 递归删除整个目录树（含所有 topic 子目录与 trace 文件）

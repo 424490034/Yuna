@@ -734,8 +734,11 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       } catch {
         service = undefined;
       }
-      const fn = (service as Record<string, unknown> | undefined)?.[method];
-      if (typeof fn !== 'function') {
+      const { resolveDshRemoteMethod } = await import(
+        '../../../aiRuntime/ide/plugins/cordis/cordisTypertFastPath'
+      );
+      const resolvedMethod = resolveDshRemoteMethod(ctx, service, namespace, method);
+      if (!resolvedMethod) {
         return {
           ok: false,
           error: { code: 'gateway/not-found', message: `remote endpoint not available: ${namespace}/${method}` },
@@ -746,7 +749,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       );
       try {
         const args = await hydrateDshRemoteCallArgs(namespace, method, rawArgs, service);
-        const value = await (fn as (...callArgs: unknown[]) => unknown).apply(service, args);
+        const value = await resolvedMethod.fn(...args);
         return { ok: true, value: value ?? null };
       } catch (error) {
         return {

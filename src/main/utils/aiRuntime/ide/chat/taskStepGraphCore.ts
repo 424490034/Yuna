@@ -4,6 +4,7 @@
  * 提供稳定拓扑序、就绪/阻断判定、失败沿依赖链传播与全图结算判定。
  */
 
+import { Deque } from '@deepseek-ai/dsh-deque';
 import { isTerminalTaskStepStatus, type TaskStepState } from './taskStepsTypes';
 
 /**
@@ -60,9 +61,11 @@ export function propagateTaskStepFailure(
   failedId: string,
 ): string[] {
   const skipped: string[] = [];
-  const queue = [failedId];
-  while (queue.length > 0) {
-    const current = queue.shift() as string;
+  const queue = new Deque<string>();
+  queue.pushBack(failedId);
+  while (queue.size > 0) {
+    const current = queue.popFront();
+    if (!current) continue;
     for (const step of graph) {
       if (step.status !== 'pending' || !step.dependsOn.includes(current)) {
         continue;
@@ -70,7 +73,7 @@ export function propagateTaskStepFailure(
       step.status = 'skipped';
       step.error = `前置步骤 ${current} 未完成`;
       skipped.push(step.id);
-      queue.push(step.id);
+      queue.pushBack(step.id);
     }
   }
   return skipped;

@@ -1,3 +1,4 @@
+import { deadline } from '@deepseek-ai/dsh-timeout';
 import * as z from 'zod';
 import type { AnyAgentTool } from '../../_shared/toolTypes';
 import { dynamicLogCreate } from '../../../../logger';
@@ -29,7 +30,6 @@ import {
   readResponseText,
   resolveCacheTtlMs,
   resolveFetchUserAgent,
-  withTimeout,
   writeCache,
   type CacheEntry,
 } from '../utils/webShared';
@@ -42,6 +42,8 @@ import {
   type UrlReadSelector,
 } from './urlReadSelectorCore';
 import { resolveFeedContent } from './feedFetch';
+import { getRequestContext } from '../../../../aiRuntime/core/requestContext';
+import { spillToolText } from '../../../../aiRuntime/ide/chat/dshSpillOutput';
 
 // Inline normalizeSecretInput since we don't want to depend on v2/config/env-vars heavily if it changes.
 function normalizeSecretInput(value: unknown): string {
@@ -384,7 +386,33 @@ function wrapWebFetchField(value: string | undefined): string | undefined {
   });
 }
 
-function buildFirecrawlWebFetchPayload(params: {
+/** 被截断的网页正文保存完整副本并附回读提示 */
+async function attachWebFetchSpill(
+  fullText: string,
+  wrapped: ReturnType<typeof wrapWebFetchContent>,
+): Promise<ReturnType<typeof wrapWebFetchContent>> {
+  if (!wrapped.truncated || !fullText) {
+    return wrapped;
+  }
+  try {
+    const context = getRequestContext();
+    const conversationId = context?.conversationId;
+    const threadId = context?.threadId;
+    const sessionId = typeof conversationId === 'string' && conversationId
+      ? conversationId
+      : typeof threadId === 'string' && threadId
+        ? threadId
+        : 'web-fetch';
+    const spilled = await spillToolText({ sessionId, toolName: 'web-fetch', content: fullText });
+    const text = `${wrapped.text}\n\n${spilled.notice}`;
+    return { ...wrapped, text, wrappedLength: text.length };
+  } catch {
+    // info 外置失败保留原有截断结果，不阻断网页读取
+    return wrapped;
+  }
+}
+
+async function buildFirecrawlWebFetchPayload(params: {
   firecrawl: Awaited<ReturnType<typeof fetchFirecrawlContent>>;
   rawUrl: string;
   finalUrlFallback: string;
@@ -393,10 +421,13 @@ function buildFirecrawlWebFetchPayload(params: {
   selector: UrlReadSelector;
   maxChars: number;
   tookMs: number;
-}): Record<string, unknown> {
+}): Promise<Record<string, unknown>> {
   // info Firecrawl 返回已抽取正文；行范围选择器在包裹前统一切片
   const sliced = sliceUrlBody(params.firecrawl.text, params.selector);
-  const wrapped = wrapWebFetchContent(sliced.text, params.maxChars);
+  const wrapped = await attachWebFetchSpill(
+    sliced.text,
+    wrapWebFetchContent(sliced.text, params.maxChars),
+  );
   const wrappedTitle = params.firecrawl.title
     ? wrapWebFetchField(params.firecrawl.title)
     : undefined;
@@ -534,54 +565,63 @@ export async function fetchFirecrawlContent(params: {
     // 使用重试机制，最多 3 次重试，指数退避策略
     return retryAsync(
       async () => {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${params.apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(body),
-          signal: withTimeout(params.signal, params.timeoutSeconds * 1000),
-        });
+        const requestDeadline = deadline(
+          params.signal,
+          params.timeoutSeconds * 1000,
+          'WEB_FETCH_TIMEOUT',
+        );
+        try {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${params.apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+            signal: requestDeadline.signal,
+          });
 
-        const payload = (await res.json()) as {
-          success?: boolean;
-          data?: {
-            markdown?: string;
-            content?: string;
-            metadata?: {
-              title?: string;
-              sourceURL?: string;
-              statusCode?: number;
+          const payload = (await res.json()) as {
+            success?: boolean;
+            data?: {
+              markdown?: string;
+              content?: string;
+              metadata?: {
+                title?: string;
+                sourceURL?: string;
+                statusCode?: number;
+              };
             };
+            warning?: string;
+            error?: string;
           };
-          warning?: string;
-          error?: string;
-        };
 
-        if (!res.ok || payload?.success === false) {
-          const detail = payload?.error ?? '';
-          throw new Error(
-            `Firecrawl fetch failed (${res.status}): ${wrapWebContent(detail || res.statusText, 'web_fetch')}`.trim(),
-          );
+          if (!res.ok || payload?.success === false) {
+            const detail = payload?.error ?? '';
+            throw new Error(
+              `Firecrawl fetch failed (${res.status}): ${wrapWebContent(detail || res.statusText, 'web_fetch')}`.trim(),
+            );
+          }
+
+          const data = payload?.data ?? {};
+          const rawText =
+            typeof data.markdown === 'string'
+              ? data.markdown
+              : typeof data.content === 'string'
+                ? data.content
+                : '';
+          const text =
+            params.extractMode === 'text' ? markdownToText(rawText) : rawText;
+          return {
+            text,
+            title: data.metadata?.title,
+            finalUrl: data.metadata?.sourceURL,
+            status: data.metadata?.statusCode,
+            warning: payload?.warning,
+          };
+        } finally {
+          requestDeadline[Symbol.dispose]();
         }
-
-        const data = payload?.data ?? {};
-        const rawText =
-          typeof data.markdown === 'string'
-            ? data.markdown
-            : typeof data.content === 'string'
-              ? data.content
-              : '';
-        const text =
-          params.extractMode === 'text' ? markdownToText(rawText) : rawText;
-        return {
-          text,
-          title: data.metadata?.title,
-          finalUrl: data.metadata?.sourceURL,
-          status: data.metadata?.statusCode,
-          warning: payload?.warning,
-        };
       },
       {
         attempts: 3,
@@ -642,7 +682,7 @@ async function maybeFetchFirecrawlWebFetchPayload(
   }
 
   const firecrawl = await fetchFirecrawlContent(firecrawlParams);
-  const payload = buildFirecrawlWebFetchPayload({
+  const payload = await buildFirecrawlWebFetchPayload({
     firecrawl,
     rawUrl: params.url,
     finalUrlFallback: params.finalUrlFallback,
@@ -806,7 +846,10 @@ async function runWebFetch(
         });
         if (rendered) {
           const sliced = sliceUrlBody(rendered.text, params.selector);
-          const wrapped = wrapWebFetchContent(sliced.text, params.maxChars);
+          const wrapped = await attachWebFetchSpill(
+            sliced.text,
+            wrapWebFetchContent(sliced.text, params.maxChars),
+          );
           const payload = {
             url: params.url,
             finalUrl: rendered.finalUrl,
@@ -1034,7 +1077,10 @@ async function runWebFetch(
       : sliceUrlBody(text, params.selector);
     text = sliced.text;
 
-    const wrapped = wrapWebFetchContent(text, params.maxChars);
+    const wrapped = await attachWebFetchSpill(
+      text,
+      wrapWebFetchContent(text, params.maxChars),
+    );
     const wrappedTitle = title ? wrapWebFetchField(title) : undefined;
     const wrappedWarning = wrapWebFetchField(responseTruncatedWarning);
     const payload = {

@@ -8,6 +8,7 @@
  * 仍失败时改为「旧目标改名备份 → 新目标落地 → 删除备份」，回滚使用独立预算。
  */
 import { randomUUID } from 'node:crypto';
+import { writeFileAtomic as writeFileAtomicWithRetry } from '@deepseek-ai/dsh-atomic-write';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -27,6 +28,14 @@ import {
 } from './atomicFileRetry';
 
 export type { ReplacePathOptions } from './atomicFileRetry';
+
+/** 原子写文本文件选项（mode/dirMode 由发布文件显式声明） */
+export interface WriteFileAtomicallyOptions extends ReplacePathOptions {
+	/** 目标文件权限位；缺省沿用普通新文件默认权限 */
+	mode?: number;
+	/** 新建父目录权限位 */
+	dirMode?: number;
+}
 
 /**
  * 原子替换目标路径（文件或目录，异步版本）。
@@ -169,22 +178,14 @@ export function replacePathAtomicallySync(
  */
 export async function writeFileAtomically(
 	filePath: string,
-	content: string,
-	options: ReplacePathOptions = {},
+	content: string | Uint8Array,
+	options: WriteFileAtomicallyOptions = {},
 ): Promise<void> {
-	await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-	const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-	try {
-		await fs.promises.writeFile(tempPath, content, 'utf8');
-		await replacePathAtomically(tempPath, filePath, options);
-	} catch (error) {
-		try {
-			await fs.promises.rm(tempPath, { force: true });
-		} catch {
-			// info 临时文件清理失败：不影响原始错误上报
-		}
-		throw error;
-	}
+	// info 统一复用跨进程原子发布、权限继承与 Windows 短暂占用重试
+	await writeFileAtomicWithRetry(filePath, content, {
+		mode: options.mode ?? 0o666,
+		...(options.dirMode !== undefined ? { dirMode: options.dirMode } : {}),
+	});
 }
 
 /**

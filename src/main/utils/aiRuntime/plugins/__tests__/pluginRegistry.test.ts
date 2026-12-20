@@ -398,4 +398,16 @@ describe('P14 市场注册表生命周期（add/update/remove）', () => {
     await addMarketplace({ source: src, sourceType: 'local', marketplacesRegistryPath: registryPath, marketplacesCacheDir });
     expect(fs.existsSync(path.join(marketplacesCacheDir, 'persist-market', 'marketplace.json'))).toBe(true);
   });
+
+  test('并发注册两个市场经跨进程锁串行合并，不丢条目', async () => {
+    const registryPath = path.join(tmpRoot, 'marketplaces-concurrent.json');
+    const sourceA = makeMarketplaceSource('mkt-a', 'market-a');
+    const sourceB = makeMarketplaceSource('mkt-b', 'market-b');
+    await Promise.all([
+      addMarketplace({ source: sourceA, sourceType: 'local', marketplacesRegistryPath: registryPath, marketplacesCacheDir }),
+      addMarketplace({ source: sourceB, sourceType: 'local', marketplacesRegistryPath: registryPath, marketplacesCacheDir }),
+    ]);
+    const raw = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as { marketplaces: Array<{ name: string }> };
+    expect(raw.marketplaces.map((entry) => entry.name).sort()).toEqual(['market-a', 'market-b']);
+  });
 });

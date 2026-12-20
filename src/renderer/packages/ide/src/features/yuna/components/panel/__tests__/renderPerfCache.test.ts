@@ -57,23 +57,24 @@ beforeEach(() => {
 });
 
 describe('markdown 块拆分', () => {
-	it('按顶层空行晋升稳定块，增量追加只推进尾部', () => {
+	it('只冻结已越过解析前沿的块，末尾两个块保持可重解析', () => {
 		const first = advanceMarkdownBlocks(createMarkdownBlocksState(), '第一段\n\n第二段\n');
 		const firstBlocks = getMarkdownBlocks(first);
-		expect(firstBlocks.stableBlocks).toEqual(['第一段\n']);
-		expect(firstBlocks.liveTail).toBe('第二段\n');
+		expect(firstBlocks.stableBlocks).toEqual([]);
+		expect(firstBlocks.liveTail).toBe('第一段\n\n第二段\n');
 
 		const second = advanceMarkdownBlocks(first, '第一段\n\n第二段\n\n第三段\n');
 		const secondBlocks = getMarkdownBlocks(second);
-		expect(secondBlocks.stableBlocks).toEqual(['第一段\n', '第二段\n']);
-		expect(secondBlocks.liveTail).toBe('第三段\n');
+		expect(secondBlocks.stableBlocks).toEqual(['第一段\n\n']);
+		expect(secondBlocks.liveTail).toBe('第二段\n\n第三段\n');
 	});
 
 	it('未闭合围栏内的空行不拆分', () => {
-		const blocks = split('```\nconst a = 1;\n\nconst b = 2;\n```\n\n说明\n');
+		const blocks = split('```\nconst a = 1;\n\nconst b = 2;\n```\n\n说明\n\n结尾\n');
 		expect(blocks.stableBlocks).toHaveLength(1);
 		expect(blocks.stableBlocks[0]).toContain('const b = 2;');
-		expect(blocks.liveTail).toBe('说明\n');
+		expect(blocks.liveTail).toContain('说明');
+		expect(blocks.liveTail).toContain('结尾');
 	});
 
 	it('松散列表不在空行处拆开', () => {

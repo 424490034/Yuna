@@ -12,6 +12,7 @@
  * - 同一相对路径的目录/文件只产出一次，预读不会引入重复路径。
  */
 
+import { Deque } from '@deepseek-ai/dsh-deque';
 import type { GitignoreCascade } from '../../../gitignoreCascadeCore';
 import { isIgnoredDirName, normalizeIgnoreDirNames } from '../../../nodeServer/server/ideAsync/workspaceIgnoreSet';
 
@@ -122,10 +123,10 @@ function nowMs(): number {
 function createTaskLimiter(limit: number): TaskLimiter {
   const max = Math.max(1, Math.floor(limit));
   let active = 0;
-  const queue: Array<() => void> = [];
+  const queue = new Deque<() => void>();
   const drain = (): void => {
-    while (active < max && queue.length > 0) {
-      const start = queue.shift();
+    while (active < max && queue.size > 0) {
+      const start = queue.popFront();
       start?.();
     }
   };
@@ -150,7 +151,7 @@ function createTaskLimiter(limit: number): TaskLimiter {
         start();
         return;
       }
-      queue.push(start);
+      queue.pushBack(start);
     });
 }
 

@@ -6,6 +6,7 @@
 // info - 结果顺序与错误传播不受调度影响：仅重排启动时机，execute 的入参/返回/异常原样透传
 // info - 状态随本轮 ToolSet 包装闭包创建，生命周期与对话轮一致（buildIdeToolSet 每轮重建），跨轮天然隔离
 
+import { Deque } from '@deepseek-ai/dsh-deque';
 import type { ToolSet } from 'ai';
 import {
   effectWaitsFor,
@@ -117,7 +118,7 @@ export function createIdeConcurrencyScheduler(options?: {
 
   // info 全局限流信号量状态：可用槽位计数 + 满载时的等待队列
   let slots = limit;
-  const slotWaiters: Array<() => void> = [];
+  const slotWaiters = new Deque<() => void>();
 
   /** 获取执行槽位（满载时排队等待移交） */
   const acquireSlot = async (): Promise<void> => {
@@ -126,12 +127,12 @@ export function createIdeConcurrencyScheduler(options?: {
       return;
     }
     // info 槽位由 releaseSlot 直接移交（不先增再减），恢复后无需自减，避免唤醒间隙瞬时超额
-    await new Promise<void>((resolve) => slotWaiters.push(resolve));
+    await new Promise<void>((resolve) => slotWaiters.pushBack(resolve));
   };
 
   /** 释放执行槽位（有等待者时直接移交槽位，否则归还计数） */
   const releaseSlot = (): void => {
-    const next = slotWaiters.shift();
+    const next = slotWaiters.popFront();
     if (next) {
       next();
       return;

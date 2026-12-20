@@ -1,47 +1,60 @@
 /**
- * 聊天 markdown 渲染缓存核心：块定界拆分、已定稿块节点复用、流式尾部指纹判等。
+ * 聊天 markdown 渲染缓存核心：官方增量块定界、已定稿块节点复用与流式尾部判等。
  *
- * 拆分只消费追加增量；稳定块按「源文本 + 明暗主题」键复用已解析节点；
- * 节点缓存使用有界 LRU，长会话不会无界增长。
+ * 块边界由 GFM 语法解析器与官方增量解析器共同确定；定稿块按「源文本 + 明暗主题」
+ * 复用已解析节点，节点缓存使用有界 LRU，长会话不会无界增长。
  */
 
 import type { ReactNode } from 'react';
+import type { Root } from 'mdast';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { gfm } from 'micromark-extension-gfm';
+import { IncrementalMarkdownParser } from '@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/incremental.ts';
 import { BoundedLruCache, hashRenderKey } from './agentRenderCache';
 
 /** 已定稿块节点缓存上限：覆盖常见长会话，超出按最近最少使用淘汰 */
 export const MARKDOWN_BLOCK_CACHE_LIMIT = 500;
 
-/** 围栏起始行：最多三空格缩进后 3 个以上反引号或波浪号 */
-const FENCE_START = /^ {0,3}(`{3,}|~{3,})/;
-/** 围栏闭合行：仅标记与可选空白 */
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*(?:\r?\n)?$/;
-/** 顶层列表项起始 */
-const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/;
 /** 链接引用定义：作用域是整篇，拆分后跨块引用会失效 */
 const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
-/** 缩进行：多为上一块的延续（列表子项 / 缩进代码），保持合并 */
-const INDENTED_LINE = /^[ \t]/;
 
-/** 拆分状态：跨渲染延续，仅消费追加字符 */
+/** 增量解析状态：包装官方解析器并记录块缓存相关状态 */
 export interface MarkdownBlocksState {
-	source: string; // 上次完整源文本
-	stableBlocks: string[]; // 已定稿块原文
-	stableHashes: string[]; // 已定稿块摘要（提交时算一次，避免每帧重算）
-	currentLines: string[]; // 当前未定稿块已收行的内容
-	pendingBlanks: string[]; // 内容之后等待判定的空行
-	lineBuffer: string; // 尚未收行的半行文本
-	fenceOpen: boolean; // 是否处于未闭合围栏
-	fenceChar: string; // 围栏标记字符
-	fenceLength: number; // 围栏标记长度
-	disabled: boolean; // 是否因整篇定义等原因禁用拆分
-	scanOffset: number; // 已消费到的源下标
+	/** 上次完整源文本 */
+	source: string;
+	/** 已定稿块原文 */
+	stableBlocks: string[];
+	/** 已定稿块摘要（提交时算一次，避免每帧重算） */
+	stableHashes: string[];
+	/** 当前解析代次；非追加输入会递增 */
+	generation: number;
+	/** 是否因整篇引用定义等原因禁用拆分 */
+	disabled: boolean;
+	/** 已扫描引用定义的源下标 */
+	referenceScanOffset: number;
+	/** 尚未遇到换行的引用定义扫描残片 */
+	referenceLineBuffer: string;
+	/** 官方增量 Markdown 解析器 */
+	parser: IncrementalMarkdownParser;
 }
 
 /** 拆分结果 */
 export interface MarkdownBlocks {
-	stableBlocks: string[]; // 已定稿块列表
-	stableHashes: string[]; // 已定稿块摘要，与 stableBlocks 同序
-	liveTail: string; // 尚未定稿的尾部原文
+	/** 已定稿块列表 */
+	stableBlocks: string[];
+	/** 已定稿块摘要，与 stableBlocks 同序 */
+	stableHashes: string[];
+	/** 尚未定稿的尾部原文 */
+	liveTail: string;
+}
+
+/** 轻量 GFM 解析器：只提供块边界语法，不引入客户端图标与样式模块 */
+function parseIncrementalGfm(text: string): Root {
+	return fromMarkdown(text, {
+		extensions: [gfm({ singleTilde: false })],
+		mdastExtensions: [gfmFromMarkdown()],
+	});
 }
 
 /** 创建空拆分状态 */
@@ -50,131 +63,108 @@ export function createMarkdownBlocksState(): MarkdownBlocksState {
 		source: '',
 		stableBlocks: [],
 		stableHashes: [],
-		currentLines: [],
-		pendingBlanks: [],
-		lineBuffer: '',
-		fenceOpen: false,
-		fenceChar: '',
-		fenceLength: 0,
+		generation: 0,
 		disabled: false,
-		scanOffset: 0,
+		referenceScanOffset: 0,
+		referenceLineBuffer: '',
+		parser: new IncrementalMarkdownParser(parseIncrementalGfm),
 	};
 }
 
-/** 下一行是否可作为新块起点（缩进延续与列表项不拆） */
-function canPromoteBlock(line: string): boolean {
-	if (INDENTED_LINE.test(line)) return false;
-	return !LIST_ITEM.test(line);
-}
-
-/** 当前未定稿块是否已有可见内容（避免提交纯空行块） */
-function hasBlockContent(lines: readonly string[]): boolean {
-	return lines.some((line) => line.trim().length > 0);
-}
-
-/** 提交当前块并清空待定空行（摘要只在此处计算一次） */
-function commitBlock(draft: MarkdownBlocksState): void {
-	const text = draft.currentLines.join('');
-	draft.stableBlocks.push(text);
-	draft.stableHashes.push(hashRenderKey([text]));
-	draft.currentLines = [];
-	draft.pendingBlanks = [];
-}
-
-/** 消费一整行：维护围栏状态、待定空行与块晋升 */
-function consumeLine(draft: MarkdownBlocksState, line: string): void {
-	// info 围栏内的空行属于围栏内容，不参与块定界
-	if (draft.fenceOpen) {
-		draft.currentLines.push(line);
-		const close = FENCE_CLOSE.exec(line);
-		if (close && close[1]![0] === draft.fenceChar && close[1]!.length >= draft.fenceLength) {
-			draft.fenceOpen = false;
-		}
-		return;
-	}
-	const trimmed = line.trim();
-	if (trimmed === '') {
-		// info 内容后的空行先挂起，等下一条非空行决定是否晋升
-		if (draft.currentLines.length > 0) {
-			draft.pendingBlanks.push(line);
-		} else {
-			draft.currentLines.push(line);
-		}
-		return;
-	}
-	// info 引用定义作用域是整篇，命中后退回整段尾部渲染，保证引用可见
-	if (REFERENCE_DEFINITION.test(line)) {
-		draft.disabled = true;
-		return;
-	}
-	if (draft.pendingBlanks.length > 0) {
-		if (canPromoteBlock(line) && hasBlockContent(draft.currentLines)) {
-			commitBlock(draft);
-		} else {
-			draft.currentLines.push(...draft.pendingBlanks);
-		}
-		draft.pendingBlanks = [];
-	}
-	const fence = FENCE_START.exec(line);
-	if (fence) {
-		draft.fenceOpen = true;
-		draft.fenceChar = fence[1]![0]!;
-		draft.fenceLength = fence[1]!.length;
-	}
-	draft.currentLines.push(line);
-}
-
-/** 从既有状态继续消费 nextSource（要求 nextSource 以 state.source 为前缀） */
-function consumeAppend(prev: MarkdownBlocksState, nextSource: string): MarkdownBlocksState {
-	const draft: MarkdownBlocksState = {
-		...prev,
-		source: nextSource,
-		stableBlocks: prev.stableBlocks.slice(),
-		stableHashes: prev.stableHashes.slice(),
-		currentLines: prev.currentLines.slice(),
-		pendingBlanks: prev.pendingBlanks.slice(),
+/** 构造仅整篇渲染的禁用状态 */
+function buildDisabledState(source: string): MarkdownBlocksState {
+	return {
+		...createMarkdownBlocksState(),
+		source,
+		referenceScanOffset: source.length,
+		disabled: true,
 	};
-	for (let index = prev.scanOffset; index < nextSource.length; index += 1) {
+}
+
+/** 扫描新增文本中的链接引用定义；命中时回退整篇尾部渲染 */
+function hasNewReferenceDefinition(
+	state: MarkdownBlocksState,
+	nextSource: string,
+): boolean {
+	let lineBuffer = state.referenceLineBuffer;
+	for (let index = state.referenceScanOffset; index < nextSource.length; index += 1) {
 		const char = nextSource[index]!;
 		if (char === '\n') {
-			const line = `${draft.lineBuffer}\n`;
-			draft.lineBuffer = '';
-			consumeLine(draft, line);
-			if (draft.disabled) {
-				return buildDisabledState(nextSource);
+			if (REFERENCE_DEFINITION.test(lineBuffer)) {
+				return true;
 			}
-		} else {
-			draft.lineBuffer += char;
+			lineBuffer = '';
+			continue;
+		}
+		if (char !== '\r') {
+			lineBuffer += char;
 		}
 	}
-	draft.scanOffset = nextSource.length;
-	return draft;
+	return REFERENCE_DEFINITION.test(lineBuffer);
 }
 
-/** 禁用拆分状态：整篇作为实时尾部一次性渲染 */
-function buildDisabledState(source: string): MarkdownBlocksState {
-	return { ...createMarkdownBlocksState(), source, scanOffset: source.length, disabled: true };
+/** 消费引用定义扫描进度，避免下一帧重复扫描已检查文本 */
+function commitReferenceScan(
+	state: MarkdownBlocksState,
+	nextSource: string,
+): Pick<MarkdownBlocksState, 'referenceScanOffset' | 'referenceLineBuffer'> {
+	let lineBuffer = state.referenceLineBuffer;
+	for (let index = state.referenceScanOffset; index < nextSource.length; index += 1) {
+		const char = nextSource[index]!;
+		if (char === '\n') {
+			lineBuffer = '';
+		} else if (char !== '\r') {
+			lineBuffer += char;
+		}
+	}
+	return { referenceScanOffset: nextSource.length, referenceLineBuffer: lineBuffer };
 }
 
 /**
- * 推进拆分状态：追加文本只扫描增量；非追加变化（切换消息/回退）重扫全量。
+ * 推进拆分状态：追加文本只解析未定稿尾部；非追加变化重置官方解析器并重新扫描。
  */
 export function advanceMarkdownBlocks(
 	state: MarkdownBlocksState,
-	nextSource: string
+	nextSource: string,
 ): MarkdownBlocksState {
 	if (state.source === nextSource) {
 		return state;
 	}
 	if (state.disabled) {
-		return nextSource.startsWith(state.source)
-			? { ...state, source: nextSource, scanOffset: nextSource.length }
-			: buildDisabledState(nextSource);
+		if (nextSource.startsWith(state.source)) {
+			return { ...state, source: nextSource, referenceScanOffset: nextSource.length };
+		}
+		return advanceMarkdownBlocks(createMarkdownBlocksState(), nextSource);
 	}
 	if (!nextSource.startsWith(state.source)) {
-		return consumeAppend(createMarkdownBlocksState(), nextSource);
+		return advanceMarkdownBlocks(createMarkdownBlocksState(), nextSource);
 	}
-	return consumeAppend(state, nextSource);
+	if (hasNewReferenceDefinition(state, nextSource)) {
+		return buildDisabledState(nextSource);
+	}
+	const parsed = state.parser.update(nextSource);
+	const reset = parsed.generation !== state.generation;
+	const frozen = parsed.frozen;
+	const stableBlocks = reset ? [] : state.stableBlocks.slice(0, frozen.length);
+	const stableHashes = reset ? [] : state.stableHashes.slice(0, frozen.length);
+	const firstTailKey = parsed.tail[0]?.key;
+	for (let index = stableBlocks.length; index < frozen.length; index += 1) {
+		const start = frozen[index]!.key;
+		const nextFrozenKey = frozen[index + 1]?.key;
+		const end = nextFrozenKey ?? firstTailKey ?? nextSource.length;
+		const block = nextSource.slice(start, end);
+		stableBlocks.push(block);
+		stableHashes.push(hashRenderKey([block]));
+	}
+	const scan = commitReferenceScan(state, nextSource);
+	return {
+		...state,
+		...scan,
+		source: nextSource,
+		generation: parsed.generation,
+		stableBlocks,
+		stableHashes,
+	};
 }
 
 /** 读取拆分结果：已定稿块列表与实时尾部原文 */
@@ -182,14 +172,21 @@ export function getMarkdownBlocks(state: MarkdownBlocksState): MarkdownBlocks {
 	if (state.disabled) {
 		return { stableBlocks: [], stableHashes: [], liveTail: state.source };
 	}
-	const liveTail = `${state.currentLines.join('')}${state.pendingBlanks.join('')}${state.lineBuffer}`;
-	return { stableBlocks: state.stableBlocks, stableHashes: state.stableHashes, liveTail };
+	const parsed = state.parser.update(state.source);
+	const firstTailKey = parsed.tail[0]?.key;
+	return {
+		stableBlocks: state.stableBlocks,
+		stableHashes: state.stableHashes,
+		liveTail: firstTailKey === undefined ? '' : state.source.slice(firstTailKey),
+	};
 }
 
 /** 缓存条目：保留源文本用于摘要碰撞兜底校验 */
 interface MarkdownFrameEntry {
-	source: string; // 块原文
-	frame: ReactNode; // 已解析节点
+	/** 块原文 */
+	source: string;
+	/** 已解析节点 */
+	frame: ReactNode;
 }
 
 /** 已定稿块节点缓存：有界 LRU，避免长会话无界驻留 */
@@ -199,17 +196,21 @@ const frameCache = new BoundedLruCache<MarkdownFrameEntry>(MARKDOWN_BLOCK_CACHE_
 export function buildMarkdownBlockKey(
 	source: string,
 	colorScheme: string,
-	sourceHash?: string
+	sourceHash?: string,
 ): string {
 	return `${colorScheme}:${source.length}:${sourceHash ?? hashRenderKey([source])}`;
 }
 
 /** 解析块节点入参 */
 export interface ResolveMarkdownFrameArgs {
-	source: string; // 块原文
-	colorScheme: string; // 明暗主题
-	sourceHash?: string; // 预计算摘要（稳定块提交时算好，避免每帧重算）
-	render: () => ReactNode; // 未命中时创建节点
+	/** 块原文 */
+	source: string;
+	/** 明暗主题 */
+	colorScheme: string;
+	/** 预计算摘要（稳定块提交时算好，避免每帧重算） */
+	sourceHash?: string;
+	/** 未命中时创建节点 */
+	render: () => ReactNode;
 }
 
 /** 命中缓存返回既有节点，未命中创建并写入（主题变化由缓存键区分） */

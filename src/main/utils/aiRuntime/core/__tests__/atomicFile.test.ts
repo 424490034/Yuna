@@ -9,7 +9,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { replacePathAtomically, replacePathAtomicallySync, writeFileAtomically, writeFileAtomicallySync } from '../atomicFile';
+
+// info 隔离 DSH 原子写实现，验证外层参数契约
+jest.mock('@deepseek-ai/dsh-atomic-write', () => ({ writeFileAtomic: jest.fn() }));
+
+const dshWriteFileAtomic = writeFileAtomic as jest.MockedFunction<typeof writeFileAtomic>;
 
 /** rename 的简化签名（测试注入用） */
 type RenameFn = (oldPath: string, newPath: string) => void;
@@ -19,6 +25,8 @@ describe('atomicFile 原子替换', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-atomic-'));
+    dshWriteFileAtomic.mockReset();
+    dshWriteFileAtomic.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -84,32 +92,19 @@ describe('atomicFile 原子替换', () => {
     expect(fs.readdirSync(tmpDir).filter((name) => name.endsWith('.tmp'))).toHaveLength(0);
   });
 
-  it('异步路径等待重试期间不阻塞事件循环', async () => {
+  it('异步写入委托 DSH 原子写并使用默认权限', async () => {
     const target = path.join(tmpDir, 'meta.json');
-    fs.writeFileSync(target, 'old', 'utf8');
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    let directAttempts = 0;
-    const spy = jest.spyOn(fs.promises, 'rename').mockImplementation((async (oldPath, newPath) => {
-      if (newPath === target && directAttempts === 0) {
-        directAttempts += 1;
-        const error = new Error('denied') as NodeJS.ErrnoException;
-        error.code = 'EPERM';
-        throw error;
-      }
-      await originalRename(oldPath, newPath);
-    }) as typeof fs.promises.rename);
+    await writeFileAtomically(target, 'new');
+    expect(dshWriteFileAtomic).toHaveBeenCalledWith(target, 'new', { mode: 0o666 });
+  });
 
-    let settled = false;
-    const pending = writeFileAtomically(target, 'new', { platform: 'win32' }).finally(() => {
-      settled = true;
+  it('显式文件权限会透传给 DSH 原子写', async () => {
+    const target = path.join(tmpDir, 'credentials.json');
+    await writeFileAtomically(target, 'secret', { mode: 0o600, dirMode: 0o700 });
+    expect(dshWriteFileAtomic).toHaveBeenCalledWith(target, 'secret', {
+      mode: 0o600,
+      dirMode: 0o700,
     });
-    // info 重试等待发生在 setTimeout 中：1ms 定时器应先于替换完成执行
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    expect(settled).toBe(false);
-
-    await pending;
-    spy.mockRestore();
-    expect(fs.readFileSync(target, 'utf8')).toBe('new');
   });
 
   it('回滚使用独立预算，首轮预算耗尽后仍能恢复旧目标', async () => {

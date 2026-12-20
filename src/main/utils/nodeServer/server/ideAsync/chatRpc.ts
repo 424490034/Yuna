@@ -377,6 +377,12 @@ import {
 } from './yunaImageAttachmentCore';
 import { issueYunaAttachmentIdentity, readYunaAttachmentByIdentity } from './yunaComposerAttachmentRegistry';
 import {
+  appendComposerAttachmentUpload,
+  beginComposerAttachmentUpload,
+  cancelComposerAttachmentUpload,
+  finishComposerAttachmentUpload,
+} from './composerAttachmentUpload';
+import {
   cancelYunaDshFileUploadRequest,
   DshFileUploadError,
   uploadYunaDshFileRequest,
@@ -13945,6 +13951,35 @@ async function executeChatRpcAction(
           : {}),
       };
       return { ok: true, attachment: verified, data: stored.bytes.toString('base64') };
+    }
+    // info 开始分段上传 composer 附件，避免大文件在渲染层转 base64
+    case 'workspace:beginAttachmentUpload': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const fileName = asString(payload.fileName).trim() || 'attachment';
+      try {
+        return await beginComposerAttachmentUpload(fileName);
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'attachment-upload-failed' };
+      }
+    }
+    // info 追加 composer 附件二进制分块
+    case 'workspace:appendAttachmentUpload': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const uploadId = asString(payload.uploadId).trim();
+      if (!uploadId) return { ok: false, error: 'upload-not-found' };
+      return appendComposerAttachmentUpload(uploadId, payload.chunkBase64);
+    }
+    // info 完成 composer 附件上传并原子发布
+    case 'workspace:finishAttachmentUpload': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const uploadId = asString(payload.uploadId).trim();
+      if (!uploadId) return { ok: false, error: 'upload-not-found' };
+      return finishComposerAttachmentUpload(uploadId);
+    }
+    // info 取消 composer 附件上传并清理临时文件
+    case 'workspace:cancelAttachmentUpload': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      return cancelComposerAttachmentUpload(asString(payload.uploadId).trim());
     }
     // info 保存 composer 附件（粘贴/选择上传；写附件目录返回虚拟 relPath）
     case 'workspace:saveAttachment': {

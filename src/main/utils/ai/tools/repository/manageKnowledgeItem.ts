@@ -1,5 +1,6 @@
 // info 管理知识项工具
 // info 支持添加/删除/刷新知识项
+import { deadline } from '@deepseek-ai/dsh-timeout';
 import * as z from 'zod';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -33,12 +34,10 @@ const parameters = z.object({
 
 // info 抓取 URL 内容为 markdown 文本（30s 超时）
 async function fetchUrlContent(url: string): Promise<string> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000);
-
+  const requestDeadline = deadline(undefined, 30_000, 'KNOWLEDGE_FETCH_TIMEOUT');
   try {
     const response = await fetch(url, {
-      signal: controller.signal,
+      signal: requestDeadline.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
@@ -61,7 +60,7 @@ async function fetchUrlContent(url: string): Promise<string> {
 
     return `# ${url}\n\n${text}`;
   } finally {
-    clearTimeout(timeoutId);
+    requestDeadline[Symbol.dispose]();
   }
 }
 

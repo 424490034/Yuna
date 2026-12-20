@@ -1,6 +1,5 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
+import { writeFileAtomically } from '../aiRuntime/core/atomicFile';
 import type {
   MediaDownloadRequest,
   MediaDownloadStatus,
@@ -204,8 +203,6 @@ export const parsePersistedMediaTasks = (raw: string): PersistedMediaDownloadTas
 export const createMediaTaskStore = (filePath: string): MediaTaskStore => {
   // 串行写入链
   let chain: Promise<void> = Promise.resolve();
-  // 临时文件序号
-  let sequence = 0;
 
   /**
    * 读取任务列表
@@ -232,13 +229,9 @@ export const createMediaTaskStore = (filePath: string): MediaTaskStore => {
     } catch {
       return Promise.resolve();
     }
-    sequence += 1;
-    const tempPath = `${filePath}.${process.pid}.${sequence}.tmp`;
     chain = chain
       .then(async () => {
-        await mkdir(path.dirname(filePath), { recursive: true });
-        await writeFile(tempPath, payload, 'utf8');
-        await rename(tempPath, filePath);
+        await writeFileAtomically(filePath, payload, { mode: 0o600, dirMode: 0o700 });
       })
       .catch((error: unknown) => {
         console.warn(

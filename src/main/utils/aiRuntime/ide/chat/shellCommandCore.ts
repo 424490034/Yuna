@@ -67,6 +67,13 @@ export function checkCommandSideEffects(command: string): string | null {
   if (teeWritesFile(inspected)) {
     return '命令包含 tee 写文件；文件写入请改用 write_file 或 edit_file（支持审阅与回滚）';
   }
+  // info patch / git apply 旁路：要求整份补丁走默认 edit 的审阅与版本保护链
+  if (/(?:^|[;&|()]\s*)patch(?:\.exe)?\b/i.test(inspected)) {
+    return '禁止用 shell patch 改写文件；请把整份补丁作为默认 edit 的 input（支持审批、快照、版本保护与原子发布）';
+  }
+  if (/(?:^|[;&|()]\s*)git(?:\s+(?:-[Cc]|--[\w-]+(?:=\S+)?)(?:\s+\S+)?)*\s+apply\b/i.test(inspected)) {
+    return '禁止用 shell git apply 改写文件；请把整份补丁作为默认 edit 的 input（支持审批、快照、版本保护与原子发布）';
+  }
   // info sed -i 就地改写
   if (/(?:^|[;&|()]\s*)sed\b[^;&|]*\s-i(?:\s|$)/i.test(inspected)) {
     return '禁止 sed -i 就地改写文件；请改用 edit_file（支持审阅与回滚）';

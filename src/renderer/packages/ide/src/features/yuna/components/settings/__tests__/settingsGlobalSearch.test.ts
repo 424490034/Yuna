@@ -4,6 +4,7 @@
 import {
 	SETTINGS_SEARCH_PAGES,
 	SETTINGS_SEARCH_SECTIONS,
+	clearSettingsSearchIndexCacheForTest,
 	filterSettingsSearch,
 	type SettingsSearchPageEntry,
 	type SettingsSearchSectionEntry,
@@ -95,5 +96,19 @@ describe('设置全局搜索纯函数', () => {
 		expect(groups.flatMap((group) => group.results.map((result) => result.key))).toContain('general:appearance');
 		expect(SETTINGS_SEARCH_PAGES.length).toBeGreaterThan(0);
 		expect(SETTINGS_SEARCH_SECTIONS.length).toBeGreaterThan(0);
+	});
+
+	it('相同索引与翻译函数跨查询复用，避免每个按键重建预处理键', () => {
+		clearSettingsSearchIndexCacheForTest();
+		let resolves = 0;
+		const countedResolve = (key: string): string => {
+			resolves += 1;
+			return DICT[key] ?? key;
+		};
+		const params = { resolve: countedResolve, pages, sections };
+		expect(filterSettingsSearch({ query: '通用', ...params })).toHaveLength(1);
+		const firstResolveCount = resolves;
+		expect(filterSettingsSearch({ query: '外观', ...params })).toHaveLength(1);
+		expect(resolves).toBe(firstResolveCount);
 	});
 });

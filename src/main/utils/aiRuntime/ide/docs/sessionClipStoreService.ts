@@ -7,10 +7,10 @@
  * - 过期片段读取返回明确状态，清理时同时移除文件与索引项。
  */
 
-import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { writeFileAtomically } from '../../core/atomicFile';
 import { formatClipLocator, type ClipAnchor, type ClipPayload } from './sessionClipCore';
 
 /** 索引文件名 */
@@ -114,15 +114,7 @@ async function readIndex(dir: string): Promise<SessionClipIndexEntry[]> {
 
 /** 原子写入文件 */
 async function writeAtomic(filePath: string, content: string): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.tmp-${randomUUID()}`;
-  try {
-    await writeFile(tempPath, content, 'utf8');
-    await rename(tempPath, filePath);
-  } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomically(filePath, content, { mode: 0o600 });
 }
 
 /** 写入索引（失败返回 false，不影响正文文件） */

@@ -137,8 +137,8 @@
     "rebuild-all": "pnpm run rebuild && pnpm run gyp-rebuild",
     "install:exe": "node scripts/download-bundled-ffmpeg.mjs",
     "install:all": "node scripts/install-all.mjs",
-    "preinstall": "node ./.erb/scripts/cache-ripgrep.js",
     "postinstall": "node scripts/postinstall-better-sqlite3.cjs && node scripts/patch-browser-hint.mjs && node scripts/fix-lobe-icons.mjs && pnpm --filter @yuan-platform/dsh-bridge build && node scripts/gen-ext-engine-version.mjs",
+    "bench:dsh-kernel": "node --expose-gc --import tsx scripts/perf/dsh-kernel-benchmark.ts",
     "test": "jest",
     "verify:worker-staging": "tsx scripts/verify-worker-staging.ts",
     "test:e2e:desktop:download-center": "tsx scripts/e2e-desktop/run.ts",
@@ -263,7 +263,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!(?:\\.pnpm/@deepseek-ai\\+(?:cordis|schemastery|cosmokit)[^/]*/|\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk|@noble\\+curves|@noble\\+hashes|@scure\\+base|@otplib\\+plugin-base32-scure|otplib|@codingame\\+monaco-vscode-api)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|@deepseek-ai/cordis|@deepseek-ai/cordis-plugin-loader|@deepseek-ai/cordis-plugin-include|@deepseek-ai/schemastery|@deepseek-ai/cosmokit|yaml|p-queue|p-timeout|@agentclientprotocol/sdk|@noble/curves|@noble/hashes|@scure/base|@otplib/plugin-base32-scure|otplib|@codingame/monaco-vscode-api)/))"
+      "node_modules/(?!(?:\\.pnpm/(?:@deepseek-ai\\+(?:cordis|schemastery|cosmokit|dsh-[a-z0-9-]+)|fuzzysort|mdast-util-[a-z0-9-]+|micromark(?:-[a-z0-9-]+)?|unist-util-[a-z0-9-]+|vfile(?:-[a-z0-9-]+)?|devlop|character-entities(?:-[a-z0-9-]+)?|decode-named-character-reference|longest-streak|markdown-table|ccount|escape-string-regexp|zwitch)[^/]*/|\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk|@noble\\+curves|@noble\\+hashes|@scure\\+base|@otplib\\+plugin-base32-scure|otplib|@codingame\\+monaco-vscode-api)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|@deepseek-ai/cordis|@deepseek-ai/dsh-[a-z0-9-]+|@deepseek-ai/cordis-plugin-loader|@deepseek-ai/cordis-plugin-include|@deepseek-ai/schemastery|@deepseek-ai/cosmokit|yaml|p-queue|p-timeout|@agentclientprotocol/sdk|@noble/curves|@noble/hashes|@scure/base|@otplib/plugin-base32-scure|otplib|@codingame/monaco-vscode-api|fuzzysort|mdast-util-[a-z0-9-]+|micromark(?:-[a-z0-9-]+)?|unist-util-[a-z0-9-]+|vfile(?:-[a-z0-9-]+)?|devlop|character-entities(?:-[a-z0-9-]+)?|decode-named-character-reference|longest-streak|markdown-table|ccount|escape-string-regexp|zwitch)/))"
     ],
     "testPathIgnorePatterns": [
       "dist",
@@ -280,7 +280,7 @@
       "aiRuntime[\\\\/]perf[\\\\/]__tests__"
     ],
     "transform": {
-      "node_modules[\\\\/]\\.pnpm[\\\\/]@deepseek-ai\\+(?:cordis|cordis-plugin-[^@\\\\/]*|schemastery|cosmokit)[^\\\\/]*[\\\\/].*\\.[cm]?js$": "<rootDir>/scripts/jest/cordisEsmTransformer.cjs",
+      "node_modules[\\\\/]\\.pnpm[\\\\/]@deepseek-ai\\+(?:cordis|cordis-plugin-[^@\\\\/]*|schemastery|cosmokit|dsh-[a-z0-9-]+)[^\\\\/]*[\\\\/].*\\.[cm]?js$": "<rootDir>/scripts/jest/cordisEsmTransformer.cjs",
       "\\.(ts|tsx|js|jsx)$": [
         "ts-jest",
         {
@@ -1056,7 +1056,10 @@
       "**/node_modules/@deepseek-ai/dsh-cua-animations/native/**",
       "**/node_modules/@deepseek-ai/dsh-app-cast/native/**",
       "**/node_modules/@deepseek-ai/dsh-cua-macos/native/**",
-      "dist-electron/ext-host-node/**"
+      "dist-electron/ext-host-node/**",
+      "**/node_modules/@deepseek-ai/dsh-util-ripgrep/**",
+      "**/node_modules/@vscode/ripgrep/**",
+      "**/node_modules/@vscode/ripgrep-*/**"
     ],
     "files": [
       "dist/**/*",

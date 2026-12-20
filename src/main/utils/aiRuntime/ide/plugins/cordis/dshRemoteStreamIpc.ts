@@ -8,6 +8,7 @@
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { IpcMainKey } from '../../../../../consts';
 import { getRootCtx } from './cordisRuntime';
+import { resolveDshRemoteMethod } from './cordisTypertFastPath';
 import { hydrateDshRemoteCallArgs } from './services/dshActionCardBridge';
 
 /** 渲染层 attach 请求 */
@@ -82,8 +83,8 @@ export function registerDshRemoteStreamIpc(): void {
       } catch {
         service = undefined;
       }
-      const fn = (service as Record<string, unknown> | undefined)?.[method];
-      if (typeof fn !== 'function') {
+      const resolvedMethod = resolveDshRemoteMethod(ctx, service, namespace, method);
+      if (!resolvedMethod) {
         return false;
       }
       const controller = new AbortController();
@@ -95,10 +96,7 @@ export function registerDshRemoteStreamIpc(): void {
       void (async () => {
         try {
           const hydratedArgs = await hydrateDshRemoteCallArgs(namespace, method, args, service);
-          const stream = (fn as (...callArgs: unknown[]) => unknown).apply(service, [
-            ...hydratedArgs,
-            controller.signal,
-          ]);
+          const stream = resolvedMethod.fn(...hydratedArgs, controller.signal);
           let seq = 0;
           for await (const value of stream as AsyncIterable<unknown>) {
             if (controller.signal.aborted) {

@@ -59,6 +59,10 @@ describe('classifyPrewalkImplementation', () => {
       classifyPrewalkImplementation(ON, { toolName: 'edit', input: { path: 'a.ts' } })
         .isImplementation,
     ).toBe(true);
+    expect(
+      classifyPrewalkImplementation(ON, { toolName: 'openclawApplyPatch', input: { path: 'a.ts' } })
+        .isImplementation,
+    ).toBe(true);
   });
 
   it('xd 设备仅 write 档位算实现，exec/read/缺失不算', () => {

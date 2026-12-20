@@ -66,6 +66,8 @@ import {
 } from './dshLocaleBridge';
 import { resolveConfigByPackage } from './syncedConfig';
 import { composerSegmentsActions } from '../../utils/composerStore';
+import { bytesToBase64, randomUUID } from '@deepseek-ai/dsh-util-crypto';
+import { uploadComposerAttachmentData } from '../../utils/dshComposerFileUpload';
 import { DshResourceRegistry } from './dshResourceRegistry';
 import {
   evaluateDshModuleGraph,
@@ -3040,7 +3042,7 @@ const dshFileDragService = (() => {
           start(transfer: DataTransfer, node: HTMLElement): boolean {
             if (released || started) return false;
             started = true;
-            const token = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+            const token = randomUUID();
             const end = (): void => {
               node.removeEventListener('dragend', end);
               if (active?.token === token) active = undefined;
@@ -4120,18 +4122,11 @@ function createHostRemoteNamespaceStub(namespace: string): Record<string, unknow
       }
       return async (...args: unknown[]): Promise<unknown> => {
         try {
-          const encodeBytes = (bytes: Uint8Array): string => {
-            let binary = '';
-            for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-              binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-            }
-            return btoa(binary);
-          };
           const encode = async (value: unknown): Promise<unknown> => {
             if (value instanceof AbortSignal) return { __dshRemoteAbortSignal: true };
-            if (value instanceof Uint8Array) return { __dshRemoteBytesBase64: encodeBytes(value) };
+            if (value instanceof Uint8Array) return { __dshRemoteBytesBase64: bytesToBase64(value) };
             if (typeof Blob !== 'undefined' && value instanceof Blob) {
-              return { __dshRemoteBytesBase64: encodeBytes(new Uint8Array(await value.arrayBuffer())) };
+              return { __dshRemoteBytesBase64: bytesToBase64(new Uint8Array(await value.arrayBuffer())) };
             }
             if (Array.isArray(value)) return Promise.all(value.map(encode));
             if (value && typeof value === 'object') {
@@ -4215,36 +4210,6 @@ const dshInputActionsFace = {
 };
 
 const dshFileUploadService = (() => {
-  const bytesOf = async (data: unknown): Promise<Uint8Array> => {
-    if (data instanceof Uint8Array) return data;
-    if (typeof Blob !== 'undefined' && data instanceof Blob) return new Uint8Array(await data.arrayBuffer());
-    if (data && typeof data === 'object' && typeof (data as { getReader?: unknown }).getReader === 'function') {
-      const reader = (data as ReadableStream<Uint8Array>).getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      for (;;) {
-        const part = await reader.read();
-        if (part.done) break;
-        chunks.push(part.value);
-        total += part.value.length;
-      }
-      const merged = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        merged.set(chunk, offset);
-        offset += chunk.length;
-      }
-      return merged;
-    }
-    throw new TypeError('fileUpload data must be a Blob, Uint8Array, or ReadableStream');
-  };
-  const encode = (bytes: Uint8Array): string => {
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    }
-    return btoa(binary);
-  };
   const upload = async (
     sessionId: string,
     data: unknown,
@@ -4254,17 +4219,21 @@ const dshFileUploadService = (() => {
   ): Promise<unknown> => {
     const shell = typeof window === 'undefined' ? undefined : window.yunaShell;
     if (!shell) return { ok: false, error: { code: 'gateway/unavailable', message: 'IDE shell is unavailable' } };
-    const requestId = globalThis.crypto?.randomUUID?.() ?? `dsh-upload-${Date.now()}-${Math.random()}`;
+    const requestId = randomUUID();
     const cancel = (): void => { void shell.invoke('dsh:cancelUpload', { requestId }).catch(() => undefined); };
     signal?.addEventListener('abort', cancel, { once: true });
     try {
       if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-      const bytes = await bytesOf(data);
-      onProgress?.({ loaded: bytes.length, total: bytes.length });
-      const saved = await shell.invoke('workspace:saveAttachment', {
-        base64: encode(bytes),
-        fileName: name?.trim() || 'upload.bin',
-      }) as { ok?: boolean; attachmentId?: string; error?: string };
+      const uploadData = data instanceof Uint8Array
+        || (typeof Blob !== 'undefined' && data instanceof Blob)
+        || (typeof ReadableStream !== 'undefined' && data instanceof ReadableStream)
+        ? data
+        : null;
+      if (!uploadData) throw new TypeError('fileUpload data must be a Blob, Uint8Array, or ReadableStream');
+      const saved = await uploadComposerAttachmentData(uploadData, name?.trim() || 'upload.bin', {
+        ...(signal ? { signal } : {}),
+        ...(onProgress ? { onProgress } : {}),
+      });
       if (!saved?.ok || typeof saved.attachmentId !== 'string') {
         return { ok: false, error: { code: saved?.error || 'upload-failed', message: saved?.error || 'upload failed' } };
       }

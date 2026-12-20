@@ -29,7 +29,7 @@ export const IDE_PROMPT_SYNC_TOOLS = [
 ] as const;
 
 /** IDE 工具提示词条目 version（catalog 刷新语义变化时递增） */
-export const IDE_PROMPT_SYNC_VERSION = 1;
+export const IDE_PROMPT_SYNC_VERSION = 2;
 
 /**
  * IDE catalog → 提示词目录动态条目。

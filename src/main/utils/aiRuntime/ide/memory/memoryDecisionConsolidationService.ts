@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { aiLogger } from '../../../logger';
+import { writeFileAtomically } from '../../core/atomicFile';
 import {
   DECISION_CONSOLIDATE_FILES,
   applyDecisionLineBudget,
@@ -102,13 +103,6 @@ async function readCurrentDecisionFiles(memoryDir: string): Promise<DecisionCons
   return { architecture, product, style };
 }
 
-/** 原子写入单文件（临时文件 + rename） */
-async function writeFileAtomic(file: string, content: string): Promise<void> {
-  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  await fs.writeFile(tmp, content, 'utf-8');
-  await fs.rename(tmp, file);
-}
-
 /**
  * 执行一次三文件决策巩固
  * @param input 巩固入参
@@ -146,7 +140,7 @@ export async function runDecisionConsolidation(
     for (const key of DECISION_CONSOLIDATE_FILES) {
       const budget = applyDecisionLineBudget(parsed.plan.files[key], input.maxFileLines ?? 200);
       const fileName = FILE_NAME_BY_KEY[key];
-      await writeFileAtomic(path.join(input.memoryDir, fileName), budget.text);
+      await writeFileAtomically(path.join(input.memoryDir, fileName), budget.text);
       writtenFiles.push(fileName);
       lineCounts[key] = budget.lineCount;
     }

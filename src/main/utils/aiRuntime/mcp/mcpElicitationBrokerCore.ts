@@ -1,6 +1,7 @@
 // info MCP elicitation 统一表单队列纯核心
 // info 同一会话同一时刻只暴露一个待填写表单，其余按到达顺序排队；会话关闭时统一取消
 
+import { Deque } from '@deepseek-ai/dsh-deque';
 import { flattenElicitSchema, type McpElicitFieldDescriptor } from './mcpElicitationFormCore';
 import type {
   McpElicitInput,
@@ -60,8 +61,12 @@ export const MCP_ELICIT_BROKER_TIMEOUT_MS = 5 * 60_000;
 
 // info 单个会话的等待态
 interface SessionQueue {
-  // info 排队中的表单
-  items: McpElicitPending[];
+  // info 排队中的表单（允许中止项惰性跳过）
+  items: Deque<McpElicitPending>;
+  // info 有效排队表单索引（避免扫描队列执行定向取消）
+  pendingById: Map<string, McpElicitPending>;
+  // info 排队表单等待回调（激活时接管为当前活动回调）
+  resolversById: Map<string, (result: McpElicitResult) => void>;
   // info 当前活动表单
   active: McpElicitPending | null;
   // info 当前活动表单的应答回调
@@ -97,7 +102,15 @@ export function createMcpElicitationBroker(
   const queueOf = (sessionId: string): SessionQueue => {
     let queue = sessions.get(sessionId);
     if (!queue) {
-      queue = { items: [], active: null, resolve: null, timer: null, settled: false };
+      queue = {
+        items: new Deque<McpElicitPending>(),
+        pendingById: new Map<string, McpElicitPending>(),
+        resolversById: new Map<string, (result: McpElicitResult) => void>(),
+        active: null,
+        resolve: null,
+        timer: null,
+        settled: false,
+      };
       sessions.set(sessionId, queue);
     }
     return queue;
@@ -128,12 +141,21 @@ export function createMcpElicitationBroker(
   const activateNext = (sessionId: string): void => {
     const queue = sessions.get(sessionId);
     if (!queue || queue.active) return;
-    const next = queue.items.shift();
+    let next: McpElicitPending | undefined;
+    while (queue.items.size > 0) {
+      const candidate = queue.items.popFront();
+      if (candidate && queue.pendingById.delete(candidate.requestId)) {
+        next = candidate;
+        break;
+      }
+    }
     if (!next) {
-      if (queue.items.length === 0 && !queue.active) sessions.delete(sessionId);
+      if (queue.items.size === 0 && !queue.active) sessions.delete(sessionId);
       return;
     }
     queue.active = next;
+    queue.resolve = queue.resolversById.get(next.requestId) ?? null;
+    queue.resolversById.delete(next.requestId);
     queue.settled = false;
     queue.timer = setTimeout(() => {
       settleActive(sessionId, { action: 'cancel' });
@@ -162,9 +184,8 @@ export function createMcpElicitationBroker(
           'abort',
           () => {
             // info 未激活时从排队列表移除；已激活时结算 cancel
-            const index = queue.items.findIndex((item) => item.requestId === requestId);
-            if (index >= 0) {
-              queue.items.splice(index, 1);
+            if (queue.pendingById.delete(requestId)) {
+              queue.resolversById.delete(requestId);
               resolve({ action: 'cancel' });
               return;
             }
@@ -178,7 +199,9 @@ export function createMcpElicitationBroker(
           { once: true },
         );
         if (queue.active) {
-          queue.items.push(entry);
+          queue.items.pushBack(entry);
+          queue.pendingById.set(requestId, entry);
+          queue.resolversById.set(requestId, resolve);
           // info 排队表单在真正激活时再暴露给 UI
           return;
         }
@@ -203,21 +226,28 @@ export function createMcpElicitationBroker(
     cancelSession(sessionId: string): number {
       const queue = sessions.get(sessionId);
       if (!queue) return 0;
-      const pendingCount = queue.items.length + (queue.active ? 1 : 0);
-      for (const item of queue.items.splice(0)) {
+      const pending = [...queue.pendingById.values()].map((item) => ({
+        item,
+        resolve: queue.resolversById.get(item.requestId),
+      }));
+      const pendingCount = pending.length + (queue.active ? 1 : 0);
+      queue.items.clear();
+      queue.pendingById.clear();
+      queue.resolversById.clear();
+      for (const { item, resolve } of pending) {
         emit({ kind: 'closed', requestId: item.requestId, sessionId, result: { action: 'cancel' } });
+        resolve?.({ action: 'cancel' });
       }
       if (queue.active) settleActive(sessionId, { action: 'cancel' });
       sessions.delete(sessionId);
       return pendingCount;
     },
-
     listPending(sessionId?: string): McpElicitPending[] {
       const result: McpElicitPending[] = [];
       for (const [key, queue] of sessions) {
         if (sessionId && key !== sessionId) continue;
         if (queue.active) result.push(queue.active);
-        result.push(...queue.items);
+        result.push(...queue.pendingById.values());
       }
       return result;
     },
