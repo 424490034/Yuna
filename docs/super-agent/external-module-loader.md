@@ -35,9 +35,9 @@
   - 清除配置后立即回到未配置门控，后端进程停止；
   - 尚未用系统文件夹选择框的点击流程完成验收（API 选择已验证）。
 
-## 待完成
+## 验收说明
 
-- 使用 `start:debug:ide` 实机走一遍 Super Agent 窗口的未配置→选文件夹→启动→进入 OSA 流程；
-- 实机检查明暗主题、按钮 loading/防重与卸载后清除；
+- 已在隔离实例验证 Super Agent 窗口的未配置门控、通过加载器 API 选择模块、ready 后进入 OSA、清除配置后回到未配置；系统文件夹选择对话框的点击流程尚未实机点验；
+- 明暗主题与按钮 loading/防重尚未完整实机验收；
 - `superAgent` 的 Rust board 测试有 3 个既有失败（依赖缺失的仓库根 `config.yaml`），与迁移无关；
-- 本地模型后端与 Super Agent 均需最终确认 `build/localModels` 与 `build/superAgent` 并列输出。
+- `build/localModels` 与 `build/superAgent` 已并列生成：前者含 release `yuna-local-llm.exe` 与已签名的 local-llm 清单，后者含 release `osa-server.exe`、`open-agent-docs.exe` 与已签名的 super-agent 清单。
