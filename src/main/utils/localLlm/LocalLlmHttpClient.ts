@@ -18,6 +18,7 @@ import {
   type LocalLlmChatCompletion,
   type LocalLlmChatRequest,
   type LocalLlmDiagnosticDetail,
+  type LocalLlmEstimateResponse,
   type LocalLlmFault,
   type LocalLlmFaultCode,
   type LocalLlmHealthResponse,
@@ -35,6 +36,7 @@ import {
   validateLocalLlmChatCompletionResult,
   validateLocalLlmChatRequest,
   validateLocalLlmErrorEnvelope,
+  validateLocalLlmEstimateResult,
   validateLocalLlmHealthResult,
   validateLocalLlmInstancesResult,
   validateLocalLlmLoadRequest,
@@ -255,6 +257,24 @@ export class LocalLlmHttpClient {
       body: validated.value,
       options,
       validate: validateLocalLlmLoadResult,
+    });
+  }
+
+  // 按加载预设估算显存/内存占用，不创建实例
+  async estimate(
+    request: LocalLlmLoadRequest,
+    options: LocalLlmRequestOptions = {},
+  ): Promise<LocalLlmResult<LocalLlmEstimateResponse>> {
+    const validated = validateLocalLlmLoadRequest(request);
+    if (!validated.ok) {
+      return validated;
+    }
+    return this.requestJson({
+      method: 'POST',
+      path: LOCAL_LLM_ENDPOINTS.modelsEstimate,
+      body: validated.value,
+      options,
+      validate: validateLocalLlmEstimateResult,
     });
   }
 

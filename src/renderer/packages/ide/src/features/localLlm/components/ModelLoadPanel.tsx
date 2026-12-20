@@ -2,7 +2,7 @@
  * 模型加载面板：组合显存估算、加载预设、实例状态与加载/卸载操作。
  */
 import type { ReactElement } from 'react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from 'antd';
 import {
   DownOutlined,
@@ -14,11 +14,13 @@ import styled from 'styled-components';
 import type {
   LocalLlmActivity,
   LocalLlmCapabilitiesResponse,
+  LocalLlmEstimateResponse,
   LocalLlmInstanceSnapshot,
   LocalLlmLoadPreset,
   LocalLlmModelSummary,
 } from '../../../../../../../shared/localLlm/contracts';
 import type { LocalLlmAction } from '../hooks/useLocalLlmController';
+import { localLlmApi } from '../apis/localLlmApi';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
   buildLoadPreset,
@@ -108,6 +110,32 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
   }));
   // 是否展开高级参数
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // 当前表单对应的动态显存/内存估算
+  const [estimate, setEstimate] = useState<LocalLlmEstimateResponse | null>(null);
+
+  // 表单变化后防抖请求动态估算；组件卸载或表单再次变化时丢弃旧结果
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      const preset = buildLoadPreset(form, capabilities);
+      localLlmApi
+        .estimateMemory({ modelId: model.id, preset })
+        .then((next) => {
+          if (active) {
+            setEstimate(next);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setEstimate(null);
+          }
+        });
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [capabilities, form, model.id]);
 
   // 合并表单片段
   const patchForm = useCallback((patch: Partial<LoadPresetFormState>) => {
@@ -175,7 +203,12 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
 
   return (
     <PanelWrap>
-      <MemoryEstimate model={model} capabilities={capabilities} backend={form.backend} />
+      <MemoryEstimate
+        model={model}
+        capabilities={capabilities}
+        backend={form.backend}
+        estimate={estimate}
+      />
       <SectionBlock>
         <ToggleRow>
           <SectionTitle>加载参数</SectionTitle>

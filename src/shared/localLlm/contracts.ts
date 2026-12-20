@@ -861,6 +861,22 @@ export interface LocalLlmLoadResponse {
   instance: LocalLlmInstanceInfo;
 }
 
+// 按加载预设估算显存/内存占用的响应
+export interface LocalLlmEstimateResponse {
+  // 预计使用的推理后端
+  backend: LocalLlmBackendKind;
+  // 显存与系统内存合计
+  totalBytes: number;
+  // 预计显存占用
+  vramBytes: number;
+  // 预计系统内存占用
+  ramBytes: number;
+  // 当前后端的内存预算
+  memoryBudgetBytes: number;
+  // 是否放得下
+  fits: boolean;
+}
+
 // 卸载实例的请求体
 export interface LocalLlmUnloadRequest {
   // 是否在存在活跃租约时仍请求卸载；缺省为 false
@@ -1297,6 +1313,8 @@ export const LOCAL_LLM_ENDPOINTS = {
   models: '/v1/models',
   // 重新扫描模型目录
   modelsScan: '/v1/models/scan',
+  // 按加载预设估算显存/内存占用
+  modelsEstimate: '/v1/models/estimate',
   // 实例列表，供主进程生成快照
   instances: '/v1/instances',
   // 创建或复用实例
@@ -1342,6 +1360,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   clearModule: { name: 'LocalLlmModuleClear', path: '/local-llm/module/clear' },
   // 重新扫描模型目录
   scanModels: { name: 'LocalLlmModelsScan', path: '/local-llm/models/scan' },
+  // 按加载预设估算显存/内存占用
+  estimateMemory: { name: 'LocalLlmModelsEstimate', path: '/local-llm/models/estimate' },
   // 请求加载模型
   loadInstance: { name: 'LocalLlmInstanceLoad', path: '/local-llm/instances/load' },
   // 请求卸载实例

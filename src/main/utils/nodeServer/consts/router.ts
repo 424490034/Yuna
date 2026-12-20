@@ -1100,6 +1100,7 @@ export enum NodeIPCServerUrl {
   LocalLlmSelectModule = '/local-llm/module/select',
   LocalLlmClearModule = '/local-llm/module/clear',
   LocalLlmScanModels = '/local-llm/models/scan',
+  LocalLlmModelsEstimate = '/local-llm/models/estimate',
   LocalLlmLoadInstance = '/local-llm/instances/load',
   LocalLlmUnloadInstance = '/local-llm/instances/unload',
   LocalLlmDistributionList = '/local-llm/module/distribution',

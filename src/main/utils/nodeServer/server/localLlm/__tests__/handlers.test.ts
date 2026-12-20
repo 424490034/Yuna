@@ -49,6 +49,17 @@ function createHarness() {
     scanModels: ok,
     loadInstance: ok,
     unloadInstance: ok,
+    estimateMemory: jest.fn(async (): Promise<unknown> => ({
+      ok: true,
+      value: {
+        backend: 'cuda',
+        totalBytes: 1024,
+        vramBytes: 1024,
+        ramBytes: 0,
+        memoryBudgetBytes: 2048,
+        fits: true,
+      },
+    })),
     installDistributionModule: jest.fn(async (): Promise<unknown> => ({
       ok: true,
       value: {
@@ -72,6 +83,9 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmSelectModule).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.selectModule.path);
     expect(NodeIPCServerUrl.LocalLlmClearModule).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.clearModule.path);
     expect(NodeIPCServerUrl.LocalLlmScanModels).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.scanModels.path);
+    expect(NodeIPCServerUrl.LocalLlmModelsEstimate).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.estimateMemory.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmLoadInstance).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.loadInstance.path);
     expect(NodeIPCServerUrl.LocalLlmUnloadInstance).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.unloadInstance.path,
@@ -170,6 +184,25 @@ describe('localLlm 管理路由处理器', () => {
     await expect(handlers.distributionList()).resolves.toEqual({
       modules: [{ moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0' }],
     });
+  });
+
+  it('按加载预设请求估算并返回估算结果，失败映射统一提示', async () => {
+    const { handlers, service } = createHarness();
+    const request = { modelId: 'model-a', preset: { contextSize: 4096 } };
+    await expect(
+      handlers.estimateMemory({ requestBody: { body: request } }),
+    ).resolves.toMatchObject({ totalBytes: 1024, fits: true });
+    expect(service.estimateMemory).toHaveBeenCalledWith(request);
+    service.estimateMemory.mockResolvedValueOnce({
+      ok: false,
+      fault: { code: 'model_not_found', detail: null },
+    });
+    await expect(
+      handlers.estimateMemory({ requestBody: { body: request } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    await expect(
+      handlers.estimateMemory({ requestBody: { body: { modelId: '', preset: {} } } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
   });
 
   it('安装模块只透传 moduleId 与 moduleVersion，成功返回最新快照', async () => {

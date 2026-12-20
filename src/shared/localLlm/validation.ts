@@ -77,6 +77,7 @@ import {
   type LocalLlmLoadProgress,
   type LocalLlmLoadRequest,
   type LocalLlmLoadResponse,
+  type LocalLlmEstimateResponse,
   type LocalLlmLoraSelection,
   type LocalLlmManagerState,
   type LocalLlmManifestSignature,
@@ -485,6 +486,19 @@ export const localLlmLoadResponseSchema: z.ZodType<LocalLlmLoadResponse> = z
   .strict()
   .meta({ id: 'LocalLlmLoadResponse' });
 
+// 动态显存估算响应 Schema
+export const localLlmEstimateResponseSchema: z.ZodType<LocalLlmEstimateResponse> = z
+  .object({
+    backend: z.enum(LOCAL_LLM_BACKEND_KINDS),
+    totalBytes: z.number().int().min(0),
+    vramBytes: z.number().int().min(0),
+    ramBytes: z.number().int().min(0),
+    memoryBudgetBytes: z.number().int().min(0),
+    fits: z.boolean(),
+  })
+  .strict()
+  .meta({ id: 'LocalLlmEstimateResponse' });
+
 // 卸载请求校验 Schema
 export const localLlmUnloadRequestSchema: z.ZodType<LocalLlmUnloadRequest> = z
   .object({ force: z.boolean().optional() })
@@ -826,6 +840,13 @@ export const localLlmScanResultSchema: z.ZodType<LocalLlmResult<LocalLlmModelsRe
 export const localLlmLoadResultSchema: z.ZodType<LocalLlmResult<LocalLlmLoadResponse>> =
   createLocalLlmResultSchema({ valueSchema: localLlmLoadResponseSchema, id: 'LocalLlmLoadResult' });
 
+// 动态显存估算结果 Schema
+export const localLlmEstimateResultSchema: z.ZodType<LocalLlmResult<LocalLlmEstimateResponse>> =
+  createLocalLlmResultSchema({
+    valueSchema: localLlmEstimateResponseSchema,
+    id: 'LocalLlmEstimateResult',
+  });
+
 // 卸载实例结果 Schema
 export const localLlmUnloadResultSchema: z.ZodType<LocalLlmResult<LocalLlmUnloadResponse>> =
   createLocalLlmResultSchema({ valueSchema: localLlmUnloadResponseSchema, id: 'LocalLlmUnloadResult' });
@@ -860,6 +881,7 @@ const localLlmV1BundleSchema = z
     scanResult: localLlmScanResultSchema,
     loadRequest: localLlmLoadRequestSchema,
     loadResult: localLlmLoadResultSchema,
+    estimateResult: localLlmEstimateResultSchema,
     unloadRequest: localLlmUnloadRequestSchema,
     unloadResult: localLlmUnloadResultSchema,
     instancesResult: localLlmInstancesResultSchema,
@@ -1074,6 +1096,17 @@ export function validateLocalLlmScanResult(input: unknown): LocalLlmResult<Local
 export function validateLocalLlmLoadResult(input: unknown): LocalLlmResult<LocalLlmLoadResponse> {
   return parseLocalLlmEngineResult({
     schema: localLlmLoadResultSchema,
+    payload: input,
+    invalidCode: LOCAL_LLM_FAULT_CODES.engineProtocolError,
+  });
+}
+
+// 校验并解析动态显存估算响应
+export function validateLocalLlmEstimateResult(
+  input: unknown,
+): LocalLlmResult<LocalLlmEstimateResponse> {
+  return parseLocalLlmEngineResult({
+    schema: localLlmEstimateResultSchema,
     payload: input,
     invalidCode: LOCAL_LLM_FAULT_CODES.engineProtocolError,
   });

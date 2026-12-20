@@ -12,6 +12,7 @@ import {
   createLocalLlmFault,
   type LocalLlmFault,
   type LocalLlmDistributionListing,
+  type LocalLlmEstimateResponse,
   type LocalLlmInstallableModule,
   type LocalLlmLoadRequest,
   type LocalLlmModuleSelection,
@@ -59,6 +60,8 @@ export interface LocalLlmServiceSupervisor extends LocalLlmProviderSupervisorPor
   scanModels(request?: LocalLlmScanRequest): Promise<LocalLlmSupervisorOperationResult>;
   // 加载模型实例
   loadInstance(request: LocalLlmLoadRequest): Promise<LocalLlmSupervisorOperationResult>;
+  // 按加载预设估算显存/内存占用
+  estimateMemory?: (request: LocalLlmLoadRequest) => Promise<LocalLlmResult<LocalLlmEstimateResponse>>;
   // 卸载模型实例
   unloadInstance(input: { instanceId: string; force?: boolean }): Promise<LocalLlmSupervisorOperationResult>;
   // 刷新实例状态
@@ -332,6 +335,22 @@ export class LocalLlmService {
   // 加载模型实例
   loadInstance(request: LocalLlmLoadRequest): Promise<LocalLlmSupervisorOperationResult> {
     return this.invokeSupervisor(() => this.supervisor.loadInstance(request));
+  }
+
+  // 按加载预设估算显存/内存占用，不创建实例
+  async estimateMemory(
+    request: LocalLlmLoadRequest,
+  ): Promise<LocalLlmResult<LocalLlmEstimateResponse>> {
+    if (!this.supervisor.estimateMemory) {
+      return {
+        ok: false,
+        fault: createLocalLlmFault({
+          code: LOCAL_LLM_FAULT_CODES.engineUnavailable,
+          detail: { reason: 'estimate_unavailable' },
+        }),
+      };
+    }
+    return this.supervisor.estimateMemory(request);
   }
 
   // 从引擎重新拉取实例状态

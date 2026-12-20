@@ -7,8 +7,11 @@
 import axios from 'axios';
 import {
   LOCAL_LLM_IPC_CHANNELS,
+  LOCAL_LLM_BACKEND_KINDS,
   LOCAL_LLM_MANAGEMENT_ROUTES,
+  type LocalLlmEstimateResponse,
   type LocalLlmLoadInstanceRequest,
+  type LocalLlmLoadRequest,
   type LocalLlmDistributionListing,
   type LocalLlmManagementRoutePath,
   type LocalLlmModulePickResult,
@@ -57,6 +60,8 @@ export interface LocalLlmApi {
   listInstallableModules: () => Promise<LocalLlmDistributionListing['modules']>;
   // 安装受信分发清单中的指定版本并返回最新快照
   installModule: (request: { moduleId: string; moduleVersion: string }) => Promise<LocalLlmSnapshot>;
+  // 按加载预设估算显存/内存占用
+  estimateMemory: (request: LocalLlmLoadRequest) => Promise<LocalLlmEstimateResponse>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -171,6 +176,32 @@ function parseDistributionListing(input: unknown): LocalLlmDistributionListing {
   return { modules };
 }
 
+// 校验动态显存估算响应
+function parseEstimateResponse(input: unknown): LocalLlmEstimateResponse {
+  const raw = input as Record<string, unknown> | null;
+  const isNonNegative = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  if (
+    !raw ||
+    !(LOCAL_LLM_BACKEND_KINDS as readonly string[]).includes(String(raw.backend)) ||
+    !isNonNegative(raw.totalBytes) ||
+    !isNonNegative(raw.vramBytes) ||
+    !isNonNegative(raw.ramBytes) ||
+    !isNonNegative(raw.memoryBudgetBytes) ||
+    typeof raw.fits !== 'boolean'
+  ) {
+    throw new Error('local_llm_estimate_invalid');
+  }
+  return {
+    backend: raw.backend as LocalLlmEstimateResponse['backend'],
+    totalBytes: raw.totalBytes,
+    vramBytes: raw.vramBytes,
+    ramBytes: raw.ramBytes,
+    memoryBudgetBytes: raw.memoryBudgetBytes,
+    fits: raw.fits,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -248,5 +279,13 @@ export const localLlmApi: LocalLlmApi = {
   async installModule(request) {
     // 安装成功后主进程已切换并激活模块，这里返回最新快照
     return postManagement(LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path, request);
+  },
+  async estimateMemory(request) {
+    // 估算接口只读，不改变实例与快照状态
+    const raw = await postManagementRaw(
+      LOCAL_LLM_MANAGEMENT_ROUTES.estimateMemory.path,
+      request,
+    );
+    return parseEstimateResponse(raw);
   },
 };
