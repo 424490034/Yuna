@@ -44,7 +44,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 ### 2.2 脚本冒烟（实际执行）
 
-- 使用真实开发验收私钥 `D:\code\me\local-llm-dev-keys\dev-signing-key.pem` 与随包 `resources/local-llm/trusted-keys.json`，在系统临时目录构造假模块并运行 `scripts/local-llm/sign-module.mjs`。
+- 使用真实开发验收私钥 `D:\code\me\yuna-test\local-llm-dev-keys\dev-signing-key.pem` 与随包 `resources/local-llm/trusted-keys.json`，在系统临时目录构造假模块并运行 `scripts/local-llm/sign-module.mjs`。
 - 结果：脚本退出码 0；用随包公钥对清单原始字节验签成功（`keyId: yuna-local-llm-dev-20261219`，`algorithm: ed25519`）；清单仅包含 `bin/fake-engine.exe`；临时目录已删除。
 - 该冒烟验证了“开发私钥生成的签名可被当前随包受信公钥资源接受”，不代表真实引擎或模型可用性。
 
@@ -138,7 +138,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 ## 6. 本轮清理记录
 
 - 定向测试创建的临时目录均由测试 `afterAll` 删除。
-- 脚本冒烟使用的系统临时目录已删除；开发私钥仅位于 `D:\code\me\local-llm-dev-keys\dev-signing-key.pem`，不在仓库内。
+- 脚本冒烟使用的系统临时目录已删除；开发私钥仅位于 `D:\code\me\yuna-test\local-llm-dev-keys\dev-signing-key.pem`，不在仓库内。
 - 本轮未启动调试实例、未启动真实引擎、未创建后台常驻进程。
 - 本轮未修改 `docs/superpowers/**`、`openspec/**`、`.pulse.yaml`、lock 文件与 `src/shared/localLlm/**`。
 
@@ -166,7 +166,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 ## 8. 真实 llama.cpp CPU 引擎冒烟（2026-12-19，lead）
 
-本轮临时资产（**均不在仓库内**，位于 `D:\code\me\local-llm-assets` 与 `D:\code\me\local-llm-test-module`）：
+本轮临时资产（**均不在仓库内**，位于 `D:\code\me\yuna-test\local-llm-assets` 与 `D:\code\me\yuna-test\local-llm-test-module`）：
 
 - llama.cpp 官方 Windows CPU 预编译包：`llama-b13506-bin-win-cpu-x64.zip`（来自 `ggml-org/llama.cpp` release `b13506`）。
 - 真实 GGUF：`SmolLM2-135M-Instruct-Q4_K_M.gguf`（105,454,432 字节，来自 Hugging Face `bartowski/SmolLM2-135M-Instruct-GGUF`）。
@@ -196,7 +196,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 ## 9. 真实调试实例 UI 验收（2026-12-19，lead）
 
-环境：`vite` 分支（`ee2abdcee` 之后加入本轮修复 `bf98cabc3`），主仓库直接启动 `pnpm run start:debug:ide`，分配独立环境 `PORT=5390`、`YUNA_DEBUG_CDP_PORT=9391`、`YUNA_DEBUG_INSPECT_PORT=9291`、`YUNA_DEBUG_USER_DATA=D:\code\me\local-llm-ui-userdata`。该环境变量 `ELECTRON_RUN_AS_NODE` 会令调试启动失败，启动前已清除。隔离 userData 中预先写入了 §8 的已签名测试模块配置（`local-llm/config.json`）。
+环境：`vite` 分支（`ee2abdcee` 之后加入本轮修复 `bf98cabc3`），主仓库直接启动 `pnpm run start:debug:ide`，分配独立环境 `PORT=5390`、`YUNA_DEBUG_CDP_PORT=9391`、`YUNA_DEBUG_INSPECT_PORT=9291`、`YUNA_DEBUG_USER_DATA=D:\code\me\yuna-test\local-llm-ui-userdata`。该环境变量 `ELECTRON_RUN_AS_NODE` 会令调试启动失败，启动前已清除。隔离 userData 中预先写入了 §8 的已签名测试模块配置（`local-llm/config.json`）。
 
 通过 CDP（Playwright `connectOverCDP`）在真实 Electron 页面操作的路径与结果：
 
@@ -213,7 +213,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - `/local-llm/snapshot` 管理路由在引擎就绪时先刷新实例状态再返回快照，“刷新状态”按钮真正生效；
 - 补充自动轮询/停止与处理器刷新测试。修复后复跑本次变更范围：ESLint exit 0、`typecheck` exit 0、受影响主进程 jest 15 suites / 162 tests 全部通过、`pnpm run build` exit 0。提交：`bf98cabc3`。
 
-证据：截图保存在仓库外 `D:\code\me\local-llm-assets\ui2-before-load.png`、`ui2-after-load-ready.png`、`ui2-after-unload.png`、`ui2-light.png`，启动日志 `output-debug-ide.txt`。
+证据：截图保存在仓库外 `D:\code\me\yuna-test\local-llm-assets\ui2-before-load.png`、`ui2-after-load-ready.png`、`ui2-after-unload.png`、`ui2-light.png`，启动日志 `output-debug-ide.txt`。
 
 仍未验证：原生文件夹/文件选择对话框（本轮通过预置配置进入已配置状态）、明暗主题切换（用 CDP 模拟 `prefers-color-scheme: dark` 后页面 CSS 变量未变化，未走应用自身主题开关验证）、无效模块/错误提示路径、网关对话转发与 IDE/Super Agent 共享调用、流式停止/取消、打包态与 CUDA 路径。
 
@@ -248,7 +248,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - `app.asar` 中包含主进程 `LocalLlmServiceRuntime-*.cjs` chunk（渲染层被打进压缩 bundle，未按文件名体现）；
 - `build.files`/`extraResources` 静态审计没有引入 Rust 引擎、llama.cpp、CUDA、模型或开发私钥。
 
-打包态运行验证：以 `YUNA_DEBUG_USER_DATA=D:\code\me\local-llm-ui-userdata`（内含已签名测试模块的配置）启动 `release/build/win-unpacked/yuna.exe --remote-debugging-port=9392`。
+打包态运行验证：以 `YUNA_DEBUG_USER_DATA=D:\code\me\yuna-test\local-llm-ui-userdata`（内含已签名测试模块的配置）启动 `release/build/win-unpacked/yuna.exe --remote-debugging-port=9392`。
 
 - 虽然该启动参数没有让打包实例开放 CDP 端口（因此未能驱动打包态 UI），但主进程成功用打包随附的受信公钥通过了模块校验；
 - 观察到打包实例子进程 `yuna-local-llm.exe` 启动；userData 下 `local-llm/local-llm-startup.lock.json` 记录 `moduleId=dev.yuna.local-llm-smoke@0.1.0`、有效端口；
@@ -270,15 +270,15 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 ## 13. 真实 llama.cpp CUDA 12.4 引擎验证（2026-12-19，lead）
 
-资产（仓库外 `D:\code\me\local-llm-assets`）：`llama-b13506-bin-win-cuda-12.4-x64.zip`、`cudart-llama-b13506-win-cuda-12.4-x64.zip`（llama.cpp 官方 b13506 CUDA 12.4 x64 构建与 CUDA runtime）。
+资产（仓库外 `D:\code\me\yuna-test\local-llm-assets`）：`llama-b13506-bin-win-cuda-12.4-x64.zip`、`cudart-llama-b13506-win-cuda-12.4-x64.zip`（llama.cpp 官方 b13506 CUDA 12.4 x64 构建与 CUDA runtime）。
 
-搭建 `D:\code\me\local-llm-test-module-cuda`（`dev.yuna.local-llm-smoke-cuda@0.1.0`，57 files，使用真实 CUDA 版 llama.cpp + SmolLM2-135M-Instruct Q4_K_M GGUF，用开发验收私钥重新签名）。
+搭建 `D:\code\me\yuna-test\local-llm-test-module-cuda`（`dev.yuna.local-llm-smoke-cuda@0.1.0`，57 files，使用真实 CUDA 版 llama.cpp + SmolLM2-135M-Instruct Q4_K_M GGUF，用开发验收私钥重新签名）。
 
 执行步骤与结果：
 
 1. `llama-server.exe --list-devices` 输出 `CUDA0: NVIDIA GeForce RTX 4070 (12281 MiB, 11106 MiB free)`；运行目录包含 `ggml-cuda.dll`、`cudart64_12.dll` 等真实 CUDA 文件。
 2. 启动真实引擎，握手与 health 正常；`POST /v1/instances/load` 使用 `preset.backend='cuda'`、`gpuLayers=99`、ctx 2048 等，返回 200，实例状态 `queued → loading → ready`，实例 backend 为 `cuda`。
-3. 在实例 ready 期间执行 `nvidia-smi --query-compute-apps=pid,process_name,used_memory`，计算进程列表中可见 `D:\code\me\local-llm-test-module-cuda\runtime\llama.cpp\llama-server.exe`（进程号 33196），确认推理子进程实际注册在 NVIDIA GPU 上。
+3. 在实例 ready 期间执行 `nvidia-smi --query-compute-apps=pid,process_name,used_memory`，计算进程列表中可见 `D:\code\me\yuna-test\local-llm-test-module-cuda\runtime\llama.cpp\llama-server.exe`（进程号 33196），确认推理子进程实际注册在 NVIDIA GPU 上。
 4. `POST /v1/chat/completions` 返回 `ok:true`，内容 `Hello!`、`finish_reason:'stop'`（实测 3 completion tokens）。
 5. `POST /v1/instances/inst-1/unload` force 成功；结束引擎后 `llama-server.exe` 进程数为 0。
 
@@ -508,7 +508,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 - 模型库偏好存储新增模型标签表（`yuna.local-llm.model-labels.v1`），可按模型保存/清除自定义显示名；空标签或非法存储回落到默认 `displayName`。
 - 模型库将标签应用到模型表格与详情标题；详情头部新增“模型标签”输入框，输入即时更新并持久化。
-- 该批改动未继续提交到 `vite`，已迁移到独立工作区 `D:\code\me\yuan-platform-local-llm`（分支 `feat/local-llm-addon`），与主仓其他并行改动物理隔离。
+- 该批改动未继续提交到 `vite`，已迁移到独立工作区 `D:\code\me\yuna-test\yuan-platform-local-llm`（分支 `feat/local-llm-addon`），与主仓其他并行改动物理隔离。
 - 验证（独立 worktree 内）：`ModelLibrary.test.tsx`、`localLlmPreferences.test.ts` 共 8 tests 通过。
 
 ## 34. 参考功能补齐 7：模型目录自动监听（独立 worktree）
