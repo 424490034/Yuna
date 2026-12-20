@@ -27,6 +27,7 @@ import { AdaptersDialog } from './AdaptersDialog';
 import { DiscoverDialog } from './DiscoverDialog';
 import { BenchmarkDialog } from './BenchmarkDialog';
 import { QuantizeDialog } from './QuantizeDialog';
+import { ImatrixDialog } from './ImatrixDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -82,6 +83,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
   // 量化任务窗口是否打开
   const [quantizeOpen, setQuantizeOpen] = useState(false);
+  // imatrix 生成窗口是否打开
+  const [imatrixOpen, setImatrixOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -164,6 +167,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenQuantize = useCallback(() => setQuantizeOpen(true), []);
   // 关闭量化任务窗口
   const handleCloseQuantize = useCallback(() => setQuantizeOpen(false), []);
+  // 打开 imatrix 生成窗口
+  const handleOpenImatrix = useCallback(() => setImatrixOpen(true), []);
+  // 关闭 imatrix 生成窗口
+  const handleCloseImatrix = useCallback(() => setImatrixOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -224,6 +231,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenDiscover={handleOpenDiscover}
         onOpenBenchmark={handleOpenBenchmark}
         onOpenQuantize={handleOpenQuantize}
+        onOpenImatrix={handleOpenImatrix}
       />
       <MainLayout>
         <LibraryColumn>
@@ -281,6 +289,11 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
       <QuantizeDialog
         open={quantizeOpen}
         onClose={handleCloseQuantize}
+        snapshot={snapshot}
+      />
+      <ImatrixDialog
+        open={imatrixOpen}
+        onClose={handleCloseImatrix}
         snapshot={snapshot}
       />
     </>

@@ -760,6 +760,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：imatrix 生成 UI 入口、HF 模型转 GGUF、量化/ imatrix 历史记录。
 
+## 64. 部署功能补齐 17：imatrix 生成窗口 UI
+
+- 模型摘要栏新增“生成 imatrix”图标按钮；新增 `ImatrixDialog`：选择源模型、填写校准文本路径、可选线程数 1–128 与 chunk 上限 1–10000；启动按钮 loading，任务运行中禁用表单。
+- 启动后每 800ms 轮询 `/local-llm/imatrix/status`，完成后显示 `outputPath`；提供“取消生成”按钮（loading），取消后停止轮询并提示已取消；失败显示错误代码/统一提示。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：HF 模型转 GGUF、量化 / imatrix 历史记录、多参数 benchmark、build 管理、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

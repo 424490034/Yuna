@@ -10,6 +10,7 @@ import {
   DeleteOutlined,
   ExperimentOutlined,
   FileTextOutlined,
+  PartitionOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -65,6 +66,8 @@ interface SummaryBarProps {
   onOpenBenchmark: () => void;
   // 打开量化任务窗口
   onOpenQuantize: () => void;
+  // 打开 imatrix 生成窗口
+  onOpenImatrix: () => void;
 }
 
 // 描述当前硬件
@@ -155,6 +158,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<PartitionOutlined />}
+          title="生成 imatrix"
+          aria-label="生成 imatrix"
+          onClick={props.onOpenImatrix}
         />
         <Button
           type="text"
