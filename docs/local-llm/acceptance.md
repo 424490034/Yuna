@@ -337,18 +337,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 修复：`localGatewayApp.ts` 的显式 `local-llm` 分支在 `invoke` 返回非 2xx 时丢弃原响应体，改用当前协议的错误响应格式返回 `LOCAL_LLM_UNAVAILABLE_MESSAGE`（底层 `fault`/status 细节只保留在开发者诊断侧）；新增回归测试断言响应包含统一提示且不包含 `chat_failed` / 原始 detail 文本。验证：相关 jest 1 suite / 5 tests 通过，既有 `proxyStream.test.ts` 9 tests 通过，ESLint exit 0，serial typecheck exit 0。
 
 未验证：流式请求头已发出后的中途错误事件（`event: error`）是否同样需要统一消息脱敏，需在后续流式网关用例中确认。
-
-## 19. IDE 页面 composer 经本地网关调用本地模型（2026-12-19，lead）
-
-在测试用 userData 中临时添加了一个仅用于验收的普通 provider（未改仓库代码）：
-
-- provider：`llm-local-gateway`，`baseURL = http://127.0.0.1:23401/v1`，apiKey 为该本地网关的独立 key；
-- model entry：`requestName = local-llm:qwen2.5-0.5b-instruct:q4_k_m`，显示名“Qwen2.5-0.5B 本地（验收）”。
-
-重启应用后（持久化的本地网关配置自动拉起，端口 23401 running），通过 nodeServer 将 Qwen2.5-0.5B（CPU，32768 ctx）加载到本地 LLM 实例 `inst-1`。随后在真实 Yuna 页面操作：
-
-1. 点击“选择模型”浮层，列表中实际出现“Qwen2.5-0.5B 本地（验收）/ 本地 LLM 网关（验收）”，并点击选中。
-2. 在 composer（contenteditable，`role=textbox`）输入 “Say hello in one short word.”，点击“发送”。
-3. 页面出现新会话与用户消息，状态显示“正在思考… / 正在执行工具，请留意对话窗口进度…”；同时 `/api/local-llm/snapshot` 中 `inst-1` 变为 `busy`，`activeRequests` 峰值达到 3（观察过程中先 2 后 1），说明 IDE 发出的是真实本地模型请求并进入了同一个本地 LLM 实例。
-
-限制：在本轮 240 秒轮询窗口内，Qwen2.5-0.5B 的代理/工具循环尚未返回最终文本（页面一直显示正在思考/执行工具）；因此验证到的是“模型选择 → 发送 → 经本地网关 → 同一本地引擎实例收到请求”，未确认最终回答文本完成。测试结束后已恢复 `ide-yuna-settings.json` 与 `config.json` 备份、删除临时 provider 与验收网关、停止应用与引擎，无残留进程。
