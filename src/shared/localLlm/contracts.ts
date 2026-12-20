@@ -159,6 +159,30 @@ export const LOCAL_LLM_KV_CACHE_TYPES = [
 // 键值缓存量化类型
 export type LocalLlmKvCacheType = (typeof LOCAL_LLM_KV_CACHE_TYPES)[number];
 
+// 草稿模型投机解码类型清单
+export const LOCAL_LLM_DRAFT_KINDS = ['draft-simple', 'draft-eagle3', 'draft-mtp'] as const;
+
+// 草稿模型投机解码类型
+export type LocalLlmDraftKind = (typeof LOCAL_LLM_DRAFT_KINDS)[number];
+
+// 草稿采样方式清单
+export const LOCAL_LLM_DRAFT_SAMPLINGS = ['auto', 'greedy', 'probabilistic'] as const;
+
+// 草稿采样方式
+export type LocalLlmDraftSampling = (typeof LOCAL_LLM_DRAFT_SAMPLINGS)[number];
+
+// 草稿模型放置位置清单
+export const LOCAL_LLM_DRAFT_GPU_MODES = ['auto', 'gpu', 'cpu'] as const;
+
+// 草稿模型放置位置
+export type LocalLlmDraftGpu = (typeof LOCAL_LLM_DRAFT_GPU_MODES)[number];
+
+// MoE 专家卸载模式清单
+export const LOCAL_LLM_CPU_MOE_MODES = ['off', 'all', 'custom'] as const;
+
+// MoE 专家卸载模式
+export type LocalLlmCpuMoeMode = (typeof LOCAL_LLM_CPU_MOE_MODES)[number];
+
 // 健康响应可声明的引擎特性清单
 export const LOCAL_LLM_HEALTH_FEATURES = [
   'streaming',
@@ -595,6 +619,12 @@ export interface LocalLlmAdvancedParameterSupport {
   tensorSplit: boolean;
   // 是否支持 LoRA
   lora: boolean;
+  // 是否支持视觉投影器开关
+  visionProjector: boolean;
+  // 是否支持草稿模型投机解码
+  speculativeDecoding: boolean;
+  // 是否支持 MoE 专家 CPU 卸载
+  moeOffload: boolean;
 }
 
 // 能力查询成功值
@@ -705,6 +735,10 @@ export interface LocalLlmLoadPreset {
   flashAttention?: boolean;
   // 键值缓存量化类型
   kvCacheType?: LocalLlmKvCacheType;
+  // K 缓存量化类型（覆盖 kvCacheType）
+  kvCacheTypeK?: LocalLlmKvCacheType;
+  // V 缓存量化类型（覆盖 kvCacheType）
+  kvCacheTypeV?: LocalLlmKvCacheType;
   // 是否启用内存映射
   mmap?: boolean;
   // 随机种子
@@ -727,6 +761,32 @@ export interface LocalLlmLoadPreset {
   idleTimeoutMs?: number;
   // 首次请求就绪等待阈值（毫秒），不得低于 LOCAL_LLM_MIN_READINESS_TIMEOUT_MS
   readinessTimeoutMs?: number;
+  // 是否启用视觉投影器；未提供时由引擎按配对自动决定
+  useMmproj?: boolean;
+  // 是否把视觉投影器留在 CPU
+  mmprojOnCpu?: boolean;
+  // 是否启用草稿模型投机解码
+  useDraft?: boolean;
+  // 草稿解码类型
+  draftKind?: LocalLlmDraftKind;
+  // 每步草稿 token 数
+  draftTokens?: number;
+  // 最少草稿 token 数
+  draftMinTokens?: number;
+  // 草稿最低接受概率
+  draftPMin?: number;
+  // 草稿采样方式
+  draftSampling?: LocalLlmDraftSampling;
+  // 草稿模型放置位置
+  draftGpu?: LocalLlmDraftGpu;
+  // 草稿 K 缓存量化
+  draftCacheTypeK?: LocalLlmKvCacheType;
+  // 草稿 V 缓存量化
+  draftCacheTypeV?: LocalLlmKvCacheType;
+  // MoE 专家卸载模式
+  cpuMoeMode?: LocalLlmCpuMoeMode;
+  // 前 N 层专家放在 CPU；仅 custom 模式生效
+  cpuMoeLayers?: number;
 }
 
 // 创建或复用模型实例的请求体

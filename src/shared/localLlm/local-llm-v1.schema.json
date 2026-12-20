@@ -721,6 +721,15 @@
             },
             "lora": {
               "type": "boolean"
+            },
+            "visionProjector": {
+              "type": "boolean"
+            },
+            "speculativeDecoding": {
+              "type": "boolean"
+            },
+            "moeOffload": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -734,7 +743,10 @@
             "mmap",
             "ropeScaling",
             "tensorSplit",
-            "lora"
+            "lora",
+            "visionProjector",
+            "speculativeDecoding",
+            "moeOffload"
           ],
           "additionalProperties": false
         }
@@ -1192,6 +1204,30 @@
             "q5_1"
           ]
         },
+        "kvCacheTypeK": {
+          "type": "string",
+          "enum": [
+            "f16",
+            "bf16",
+            "q8_0",
+            "q4_0",
+            "q4_1",
+            "q5_0",
+            "q5_1"
+          ]
+        },
+        "kvCacheTypeV": {
+          "type": "string",
+          "enum": [
+            "f16",
+            "bf16",
+            "q8_0",
+            "q4_0",
+            "q4_1",
+            "q5_0",
+            "q5_1"
+          ]
+        },
         "mmap": {
           "type": "boolean"
         },
@@ -1258,6 +1294,91 @@
         "readinessTimeoutMs": {
           "type": "integer",
           "minimum": 300000,
+          "maximum": 9007199254740991
+        },
+        "useMmproj": {
+          "type": "boolean"
+        },
+        "mmprojOnCpu": {
+          "type": "boolean"
+        },
+        "useDraft": {
+          "type": "boolean"
+        },
+        "draftKind": {
+          "type": "string",
+          "enum": [
+            "draft-simple",
+            "draft-eagle3",
+            "draft-mtp"
+          ]
+        },
+        "draftTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "draftMinTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "draftPMin": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "draftSampling": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "greedy",
+            "probabilistic"
+          ]
+        },
+        "draftGpu": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "gpu",
+            "cpu"
+          ]
+        },
+        "draftCacheTypeK": {
+          "type": "string",
+          "enum": [
+            "f16",
+            "bf16",
+            "q8_0",
+            "q4_0",
+            "q4_1",
+            "q5_0",
+            "q5_1"
+          ]
+        },
+        "draftCacheTypeV": {
+          "type": "string",
+          "enum": [
+            "f16",
+            "bf16",
+            "q8_0",
+            "q4_0",
+            "q4_1",
+            "q5_0",
+            "q5_1"
+          ]
+        },
+        "cpuMoeMode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "all",
+            "custom"
+          ]
+        },
+        "cpuMoeLayers": {
+          "type": "integer",
+          "minimum": 0,
           "maximum": 9007199254740991
         }
       },

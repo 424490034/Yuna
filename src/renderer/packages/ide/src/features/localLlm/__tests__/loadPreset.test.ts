@@ -50,6 +50,9 @@ const NO_ADVANCED_CAPABILITIES: LocalLlmCapabilitiesResponse = {
     ropeScaling: false,
     tensorSplit: false,
     lora: false,
+    visionProjector: false,
+    speculativeDecoding: false,
+    moeOffload: false,
   },
 };
 
@@ -122,6 +125,50 @@ describe('加载预设纯逻辑', () => {
       { file: 'adapters/tone.gguf', scale: 0.8 },
     ]);
     expect(buildLoadPreset(form, NO_ADVANCED_CAPABILITIES).lora).toBeUndefined();
+  });
+
+  it('视觉投影器、投机解码、MoE 卸载与 K/V 缓存按能力进入预设', () => {
+    const form = {
+      ...FULL_FORM,
+      kvCacheTypeK: 'q8_0' as const,
+      kvCacheTypeV: 'q4_0' as const,
+      useMmproj: false,
+      mmprojOnCpu: true,
+      useDraft: true,
+      draftKind: 'draft-mtp' as const,
+      draftTokens: 8,
+      draftMinTokens: 2,
+      draftPMin: 0.4,
+      draftSampling: 'greedy' as const,
+      draftGpu: 'cpu' as const,
+      draftCacheTypeK: 'q8_0' as const,
+      draftCacheTypeV: 'q4_0' as const,
+      cpuMoeMode: 'custom' as const,
+      cpuMoeLayers: 12,
+    };
+    const preset = buildLoadPreset(form, READY_SNAPSHOT.capabilities);
+    expect(preset).toMatchObject({
+      kvCacheTypeK: 'q8_0',
+      kvCacheTypeV: 'q4_0',
+      useMmproj: false,
+      mmprojOnCpu: true,
+      useDraft: true,
+      draftKind: 'draft-mtp',
+      draftTokens: 8,
+      draftMinTokens: 2,
+      draftPMin: 0.4,
+      draftSampling: 'greedy',
+      draftGpu: 'cpu',
+      draftCacheTypeK: 'q8_0',
+      draftCacheTypeV: 'q4_0',
+      cpuMoeMode: 'custom',
+      cpuMoeLayers: 12,
+    });
+    const unsupported = buildLoadPreset(form, NO_ADVANCED_CAPABILITIES);
+    expect(unsupported.kvCacheTypeK).toBeUndefined();
+    expect(unsupported.useMmproj).toBeUndefined();
+    expect(unsupported.useDraft).toBeUndefined();
+    expect(unsupported.cpuMoeMode).toBeUndefined();
   });
 
   it('解析多卡张量切分比例', () => {

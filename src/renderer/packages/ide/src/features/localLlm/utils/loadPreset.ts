@@ -8,6 +8,10 @@ import {
   LOCAL_LLM_MIN_READINESS_TIMEOUT_MS,
   type LocalLlmBackendKind,
   type LocalLlmCapabilitiesResponse,
+  type LocalLlmCpuMoeMode,
+  type LocalLlmDraftGpu,
+  type LocalLlmDraftKind,
+  type LocalLlmDraftSampling,
   type LocalLlmKvCacheType,
   type LocalLlmLoadPreset,
   type LocalLlmLoraSelection,
@@ -55,6 +59,36 @@ export interface LoadPresetFormState {
   readinessTimeoutMs: number | null;
   // 选中的 LoRA 适配器及可选的缩放系数
   lora: LocalLlmLoraSelection[];
+  // K 缓存量化覆盖值
+  kvCacheTypeK?: LocalLlmKvCacheType;
+  // V 缓存量化覆盖值
+  kvCacheTypeV?: LocalLlmKvCacheType;
+  // 是否启用视觉投影器
+  useMmproj?: boolean;
+  // 是否把视觉投影器留在 CPU
+  mmprojOnCpu?: boolean;
+  // 是否启用草稿模型投机解码
+  useDraft?: boolean;
+  // 草稿模型算法
+  draftKind?: LocalLlmDraftKind;
+  // 每步最大草稿 token 数
+  draftTokens?: number | null;
+  // 最少草稿 token 数
+  draftMinTokens?: number | null;
+  // 草稿最低接受概率
+  draftPMin?: number | null;
+  // 草稿采样方式
+  draftSampling?: LocalLlmDraftSampling;
+  // 草稿模型放置位置
+  draftGpu?: LocalLlmDraftGpu;
+  // 草稿 K 缓存量化
+  draftCacheTypeK?: LocalLlmKvCacheType;
+  // 草稿 V 缓存量化
+  draftCacheTypeV?: LocalLlmKvCacheType;
+  // MoE 专家卸载模式
+  cpuMoeMode?: LocalLlmCpuMoeMode;
+  // 放在 CPU 的前 N 层专家
+  cpuMoeLayers?: number | null;
 }
 
 // 后端下拉选项
@@ -92,6 +126,10 @@ export function createLoadPresetForm(model: LocalLlmModelSummary): LoadPresetFor
     idleTimeoutMs: null,
     readinessTimeoutMs: null,
     lora: [],
+    draftTokens: null,
+    draftMinTokens: null,
+    draftPMin: null,
+    cpuMoeLayers: null,
   };
 }
 
@@ -197,6 +235,71 @@ export function buildLoadPreset(
         ? { scale: item.scale }
         : {}),
     }));
+  }
+  // K/V 分别量化覆盖
+  if (support?.kvCacheQuantization) {
+    if (form.kvCacheTypeK) {
+      preset.kvCacheTypeK = form.kvCacheTypeK;
+    }
+    if (form.kvCacheTypeV) {
+      preset.kvCacheTypeV = form.kvCacheTypeV;
+    }
+  }
+  // 视觉投影器开关
+  if (support?.visionProjector) {
+    if (typeof form.useMmproj === 'boolean') {
+      preset.useMmproj = form.useMmproj;
+    }
+    if (typeof form.mmprojOnCpu === 'boolean') {
+      preset.mmprojOnCpu = form.mmprojOnCpu;
+    }
+  }
+  // 草稿模型投机解码
+  if (support?.speculativeDecoding) {
+    if (typeof form.useDraft === 'boolean') {
+      preset.useDraft = form.useDraft;
+    }
+    if (form.draftKind) {
+      preset.draftKind = form.draftKind;
+    }
+    if (typeof form.draftTokens === 'number' && form.draftTokens >= 1) {
+      preset.draftTokens = Math.trunc(form.draftTokens);
+    }
+    if (typeof form.draftMinTokens === 'number' && form.draftMinTokens >= 0) {
+      preset.draftMinTokens = Math.trunc(form.draftMinTokens);
+    }
+    if (
+      typeof form.draftPMin === 'number' &&
+      form.draftPMin >= 0 &&
+      form.draftPMin <= 1
+    ) {
+      preset.draftPMin = form.draftPMin;
+    }
+    if (form.draftSampling) {
+      preset.draftSampling = form.draftSampling;
+    }
+    if (form.draftGpu) {
+      preset.draftGpu = form.draftGpu;
+    }
+    if (form.draftCacheTypeK) {
+      preset.draftCacheTypeK = form.draftCacheTypeK;
+    }
+    if (form.draftCacheTypeV) {
+      preset.draftCacheTypeV = form.draftCacheTypeV;
+    }
+  }
+  // MoE 专家 CPU 卸载
+  if (support?.moeOffload) {
+    if (form.cpuMoeMode) {
+      preset.cpuMoeMode = form.cpuMoeMode;
+    }
+    if (
+      form.cpuMoeMode === 'custom' &&
+      typeof form.cpuMoeLayers === 'number' &&
+      form.cpuMoeLayers >= 0
+    ) {
+      preset.cpuMoeLayers = Math.trunc(form.cpuMoeLayers);
+    }
   }
   // 空闲卸载阈值
   const idleTimeoutMs = asFiniteNumber(form.idleTimeoutMs);

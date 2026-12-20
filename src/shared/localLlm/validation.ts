@@ -19,6 +19,10 @@ import {
   LOCAL_LLM_GPU_VENDORS,
   LOCAL_LLM_HEALTH_FEATURES,
   LOCAL_LLM_INSTANCE_STATES,
+  LOCAL_LLM_CPU_MOE_MODES,
+  LOCAL_LLM_DRAFT_GPU_MODES,
+  LOCAL_LLM_DRAFT_KINDS,
+  LOCAL_LLM_DRAFT_SAMPLINGS,
   LOCAL_LLM_KV_CACHE_TYPES,
   LOCAL_LLM_LOAD_PHASES,
   LOCAL_LLM_MANAGER_STATES,
@@ -306,6 +310,9 @@ const localLlmAdvancedParameterSupportSchema: z.ZodType<LocalLlmAdvancedParamete
     ropeScaling: z.boolean(),
     tensorSplit: z.boolean(),
     lora: z.boolean(),
+    visionProjector: z.boolean(),
+    speculativeDecoding: z.boolean(),
+    moeOffload: z.boolean(),
   })
   .strict();
 
@@ -397,6 +404,8 @@ export const localLlmLoadPresetSchema: z.ZodType<LocalLlmLoadPreset> = z
     ubatchSize: z.number().int().min(1).optional(),
     flashAttention: z.boolean().optional(),
     kvCacheType: z.enum(LOCAL_LLM_KV_CACHE_TYPES).optional(),
+    kvCacheTypeK: z.enum(LOCAL_LLM_KV_CACHE_TYPES).optional(),
+    kvCacheTypeV: z.enum(LOCAL_LLM_KV_CACHE_TYPES).optional(),
     mmap: z.boolean().optional(),
     seed: z.number().int().min(0).optional(),
     parallel: z.number().int().min(1).optional(),
@@ -408,6 +417,19 @@ export const localLlmLoadPresetSchema: z.ZodType<LocalLlmLoadPreset> = z
     lora: z.array(localLlmLoraSelectionSchema).optional(),
     idleTimeoutMs: z.number().int().min(0).optional(),
     readinessTimeoutMs: z.number().int().min(LOCAL_LLM_MIN_READINESS_TIMEOUT_MS).optional(),
+    useMmproj: z.boolean().optional(),
+    mmprojOnCpu: z.boolean().optional(),
+    useDraft: z.boolean().optional(),
+    draftKind: z.enum(LOCAL_LLM_DRAFT_KINDS).optional(),
+    draftTokens: z.number().int().min(1).max(64).optional(),
+    draftMinTokens: z.number().int().min(0).max(64).optional(),
+    draftPMin: z.number().min(0).max(1).optional(),
+    draftSampling: z.enum(LOCAL_LLM_DRAFT_SAMPLINGS).optional(),
+    draftGpu: z.enum(LOCAL_LLM_DRAFT_GPU_MODES).optional(),
+    draftCacheTypeK: z.enum(LOCAL_LLM_KV_CACHE_TYPES).optional(),
+    draftCacheTypeV: z.enum(LOCAL_LLM_KV_CACHE_TYPES).optional(),
+    cpuMoeMode: z.enum(LOCAL_LLM_CPU_MOE_MODES).optional(),
+    cpuMoeLayers: z.number().int().min(0).optional(),
   })
   .strict()
   .meta({ id: 'LocalLlmLoadPreset' });
