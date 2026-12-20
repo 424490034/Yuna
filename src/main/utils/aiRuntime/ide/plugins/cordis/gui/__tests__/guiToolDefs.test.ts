@@ -81,6 +81,23 @@ describe('guiToolDefs', () => {
     ]);
   });
 
+  it('systemInput=false 时 7 个系统键鼠工具不暴露 useSystemInput，说明同步去掉该参数', () => {
+    const store = new GuiSnapshotStore(DEFAULT_GUI_SNAPSHOT_TTL_MS);
+    const { callCua } = makeCallCua({});
+    const allowed = createGuiToolDefinitions({ store, callCua });
+    const blocked = createGuiToolDefinitions({ store, callCua, systemInput: false });
+    const systemTools = ['gui_click', 'gui_right_click', 'gui_double_click', 'gui_drag', 'gui_scroll', 'gui_key', 'gui_type'] as const;
+    for (const name of systemTools) {
+      const allowedProps = (allowed[name].parameters as { properties: Record<string, unknown> }).properties;
+      const blockedProps = (blocked[name].parameters as { properties: Record<string, unknown> }).properties;
+      expect(Object.prototype.hasOwnProperty.call(allowedProps, 'useSystemInput')).toBe(true);
+      expect(Object.prototype.hasOwnProperty.call(blockedProps, 'useSystemInput')).toBe(false);
+    }
+    expect(allowed.gui_click.description).toContain('useSystemInput');
+    expect(blocked.gui_click.description).not.toContain('useSystemInput');
+    expect(blocked.gui_click.parameters).toMatchObject({ additionalProperties: false });
+  });
+
   it('gui_observe 建快照并返回元素 token，查询过滤命中列表', async () => {
     const agent = {};
     const store = new GuiSnapshotStore(DEFAULT_GUI_SNAPSHOT_TTL_MS);

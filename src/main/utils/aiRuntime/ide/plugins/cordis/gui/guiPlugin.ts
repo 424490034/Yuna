@@ -14,7 +14,7 @@
  *
  * 约束：仅 ctx.tools.register（preset 子插件禁止发布根域服务）。
  */
-import { GuiSnapshotStore, resolveGuiSnapshotTtlMs } from './guiToolCore';
+import { GuiSnapshotStore, GuiToolError, resolveGuiSnapshotTtlMs } from './guiToolCore';
 import { createGuiToolDefinitions, GUI_TOOL_NAMES, type GuiToolName } from './guiToolDefs';
 
 /** 官方 ToolsService 最小面（探测与嵌套批派发） */
@@ -36,6 +36,14 @@ interface ToolsServiceMin {
     additionalContexts?: readonly unknown[];
     concluded?: boolean;
   }>;
+}
+
+/** 系统键鼠偏好最小面（官方 cuaInputPreference 的消费子集） */
+interface GuiCuaInputPreference {
+  /** 是否禁止显式系统键鼠（取反即允许） */
+  blocked: { get: () => boolean };
+  /** 订阅偏好变化（返回退订函数） */
+  onChange: (listener: () => void) => () => void;
 }
 
 /** 插件宿主依赖 */
@@ -78,11 +86,16 @@ export function installGuiTools(ctx: unknown, host: GuiToolsHost): () => void {
   if (typeof toolsFacet?.register !== 'function') {
     throw new Error('GUI 工具装配失败：上下文缺少 tools.register');
   }
-  // info fail-closed：computerUse 注册表缺失或未登记 provider 即抛错
-  // （raw cua 在 agent 子代 scope 层，preset 视角不可见；computerUse 由 provider 行激活登记）
-  const computerUse = (ctx as { computerUse?: { providerName?: unknown } }).computerUse;
-  if (!computerUse || computerUse.providerName === undefined) {
-    throw new Error('GUI 工具装配失败：当前作用域未解析到 cua provider（computerUse 注册表为空）');
+  /** 已确认存在的工具注册函数（绑定所属对象，供偏好切换时重建工具复用） */
+  const registerTool = toolsFacet.register.bind(toolsFacet);
+  /** 读取当前作用域 computerUse 注册表（按次解析，避免服务重载后持有旧实例） */
+  const readComputerUse = (): { providerName?: unknown } | undefined =>
+    (ctx as { computerUse?: { providerName?: unknown } }).computerUse;
+  // info fail-closed：computerUse 注册表缺失即抛错；provider 登记允许滞后
+  //      （cua-windows 激活需先异步准备 native helper 才调用 register 登记 providerName，
+  //      gui-tools 若在 apply 期校验 providerName 会因启动竞态永久进入 FAILED，改到工具执行时校验）
+  if (!readComputerUse()) {
+    throw new Error('GUI 工具装配失败：当前作用域未解析到 computerUse 注册表（cua provider 入口不可用）');
   }
   /** 会话级快照存储（WeakMap 按会话对象隔离） */
   const store = new GuiSnapshotStore(resolveGuiSnapshotTtlMs(host.ttlMs));
@@ -103,6 +116,10 @@ export function installGuiTools(ctx: unknown, host: GuiToolsHost): () => void {
       forward?: (nested: { additionalContexts?: readonly unknown[]; concluded?: boolean }) => void;
     },
   ): Promise<unknown> => {
+    // info 执行时校验 provider 就绪：滞后登记的 provider 完成后无需重挂 preset 即可正常调用
+    if (readComputerUse()?.providerName === undefined) {
+      throw new GuiToolError('CUA_UNAVAILABLE', 'GUI 工具暂不可用：cua provider 尚未就绪（请确认已启用自动电脑操作并等待初始化完成）');
+    }
     const reply = await service.execute({
       calls: [
         {
@@ -133,17 +150,55 @@ export function installGuiTools(ctx: unknown, host: GuiToolsHost): () => void {
     }
     return result.result.value;
   };
-  /** 工具定义工厂（绑定 callCua 与裁剪依赖） */
-  const definitions = createGuiToolDefinitions({
-    store,
-    callCua,
-    cropImage: host.cropImage,
-  });
-  /** 逐工具注册（scoped layer；官方 disposer 语义） */
-  for (const name of GUI_TOOL_NAMES) {
-    disposers.push(toolsFacet.register(definitions[name]));
-  }
+  /** 读取官方 cuaInputPreference 偏好对象（缺失返回 undefined） */
+  const readPreference = (): GuiCuaInputPreference | undefined => {
+    const getService = (ctx as { get?: (name: string) => unknown }).get;
+    if (typeof getService !== 'function') {
+      return undefined;
+    }
+    const value = getService.call(ctx, 'cuaInputPreference');
+    if (!value || typeof value !== 'object') {
+      return undefined;
+    }
+    const candidate = value as Partial<GuiCuaInputPreference>;
+    return candidate.blocked && typeof candidate.blocked.get === 'function'
+      && typeof candidate.onChange === 'function'
+      ? (candidate as GuiCuaInputPreference)
+      : undefined;
+  };
+  /** 系统键鼠偏好对象（缺省无偏好时按允许处理） */
+  const preference = readPreference();
+  /** 当前是否允许模型请求系统键鼠（阻断态取反） */
+  let systemInputAllowed = preference ? !preference.blocked.get() : true;
+  /** 按当前系统键鼠开关重建并注册 13 个工具（切换后即时更换模型可见 schema） */
+  const registerTools = (): void => {
+    for (const dispose of disposers.splice(0).reverse()) {
+      dispose();
+    }
+    const definitions = createGuiToolDefinitions({
+      store,
+      callCua,
+      cropImage: host.cropImage,
+      systemInput: systemInputAllowed,
+    });
+    for (const name of GUI_TOOL_NAMES) {
+      disposers.push(registerTool(definitions[name]));
+    }
+  };
+  registerTools();
+  /** 偏好变化监听注销器 */
+  const offPreference = preference
+    ? preference.onChange(() => {
+        const next = !preference.blocked.get();
+        if (next === systemInputAllowed) {
+          return;
+        }
+        systemInputAllowed = next;
+        registerTools();
+      })
+    : () => undefined;
   return () => {
+    offPreference();
     for (const dispose of disposers.splice(0).reverse()) {
       dispose();
     }

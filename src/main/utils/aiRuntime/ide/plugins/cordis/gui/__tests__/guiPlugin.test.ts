@@ -17,7 +17,7 @@ type ToolMap = Record<string, {
 }>;
 
 /** ctx 替身：记录 tools.register 调用并捕获定义（含 computerUse 探测锚点） */
-function makeCtx(options: { computerUseProvider?: unknown } = {}): {
+function makeCtx(options: { computerUseProvider?: unknown; omitComputerUseRegistry?: boolean } = {}): {
   ctx: Record<string, unknown>;
   registered: string[];
 } {
@@ -26,7 +26,7 @@ function makeCtx(options: { computerUseProvider?: unknown } = {}): {
   const defs: ToolMap = {};
   const ctx = {
     // info 探测锚点：preset scope 视角沿 fiber 可读根域 computerUse 注册表
-    ...(options.computerUseProvider === undefined
+    ...(options.omitComputerUseRegistry
       ? {}
       : { computerUse: { providerName: options.computerUseProvider } }),
     tools: {
@@ -147,9 +147,36 @@ describe('guiPlugin', () => {
   });
 
   it('computerUse 注册表缺失时安装抛错（fail-closed）', () => {
-    const { ctx } = makeCtx();
+    const { ctx } = makeCtx({ omitComputerUseRegistry: true });
     const { host } = makeHost({ execute: async () => ({}) });
     expect(() => installGuiTools(ctx as never, host)).toThrow(/cua provider/);
+  });
+
+  it('provider 尚未登记时允许安装，执行期报 CUA_UNAVAILABLE，登记后恢复调用', async () => {
+    // info 启动竞态：cua-windows 异步准备完成后才登记 providerName，安装期不得因注册表未登记而抛错
+    const { ctx, registered } = makeCtx();
+    const { tool, calls } = makeCuaTool({ getState: () => ({ appHandle: 'app-1', snapshotId: 'ps-1', tree: TREE_TEXT }) });
+    const { host, batches } = makeHost(tool);
+    const dispose = installGuiTools(ctx as never, host);
+    expect(registered).toHaveLength(13);
+    await expect(
+      ctx_tools(ctx).gui_observe.execute({ appHandle: 'app-1' }, makeExec({})),
+    ).rejects.toThrow('CUA_UNAVAILABLE');
+    expect(batches).toHaveLength(0);
+    // info provider 完成登记后无需重挂预设，原工具定义直接恢复派发
+    (ctx.computerUse as { providerName?: unknown }).providerName = 'dsh-cua';
+    const value = (await ctx_tools(ctx).gui_observe.execute({ appHandle: 'app-1' }, makeExec({}))) as Record<string, unknown>;
+    expect(value.snapshot).toBe('s1');
+    expect(calls).toHaveLength(1);
+    // info cua 服务重载为新实例后按最新注册表判定，不依赖装配期缓存对象
+    ctx.computerUse = { providerName: undefined };
+    await expect(
+      ctx_tools(ctx).gui_observe.execute({ appHandle: 'app-1' }, makeExec({})),
+    ).rejects.toThrow('CUA_UNAVAILABLE');
+    ctx.computerUse = { providerName: 'dsh-cua' };
+    await ctx_tools(ctx).gui_observe.execute({ appHandle: 'app-1' }, makeExec({}));
+    expect(calls).toHaveLength(2);
+    dispose();
   });
 
   it('tools 服务缺失时安装抛错（fail-closed）', () => {
