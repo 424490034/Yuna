@@ -70,7 +70,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     transport: 'claude-agent',
   },
   dsh: {
-    label: 'Yuna ide',
+    label: 'coding agent',
     // info plan 模式由 bridge 策略强制（dsh 自身 plan 模式仅为引导）；
     // info 不含 auto —— dsh 无模型侧自动放行分类器
     permissionModes: ALL_PERMISSION_MODES.filter((mode) => mode !== 'auto'),

@@ -268,8 +268,8 @@ export const CODE_CLI_TOOL_PRESETS: readonly CodeCliToolPreset[] = [
   }),
   defineCodeCliTool({
     id: CodeCli.DEEPSEEK_HARNESS,
-    name: 'Yuna ide',
-    description: 'Yuna ide Web 托管编码代理',
+    name: 'coding agent',
+    description: 'coding agent Web 托管编码代理',
     executable: 'dsh',
     packageName: '@deepseek-ai/dsh',
     install: 'npm',

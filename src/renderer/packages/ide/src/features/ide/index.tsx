@@ -16,7 +16,7 @@ export const IdeLayout = (): React.ReactElement => {
   return (
     <Container>
       <Sidebar>
-        <Brand>Yuna IDE</Brand>
+        <Brand>coding agent</Brand>
         <NavItem to="/home">首页</NavItem>
         <NavItem to="/editor">编辑器</NavItem>
         <NavItem to="/yuna">Yuna</NavItem>

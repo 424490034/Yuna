@@ -70,7 +70,7 @@ const resolveWindowScheme = (): 'light' | 'dark' => {
 export function createEditorWindow(params: EditorWindowCreateParams): number {
   const scheme = resolveWindowScheme();
   const win = new BrowserWindow({
-    title: 'Yuna IDE',
+    title: 'coding agent',
     icon: path.join(appPath, isDevelopment ? './assets/ide.png' : '../assets/ide.png'),
     show: false,
     x: Math.max(0, Math.round(params.x)),

@@ -201,7 +201,7 @@ async function acquireLock(filePath: string): Promise<HeldLock> {
       const elapsed = Date.now() - startedAt;
       if (elapsed >= LOCK_TIMEOUT_MS) {
         throw new Error(
-          `Timed out waiting for Yuna ide config lock: ${path.basename(lockPath)}`,
+          `Timed out waiting for coding agent config lock: ${path.basename(lockPath)}`,
         );
       }
       await delay(Math.min(backoff, LOCK_TIMEOUT_MS - elapsed));
@@ -259,14 +259,14 @@ function parseMappingDocument(snapshot: FileSnapshot): Document {
   const document = parseDocument(source);
   if (document.errors.length > 0) {
     throw new Error(
-      `Invalid Yuna ide YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
+      `Invalid coding agent YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
         document.errors[0],
       )}`,
     );
   }
   if (!isMap(document.contents)) {
     throw new Error(
-      `Yuna ide ${path.basename(snapshot.filePath)} must contain a YAML mapping`,
+      `coding agent ${path.basename(snapshot.filePath)} must contain a YAML mapping`,
     );
   }
   return document;
@@ -282,7 +282,7 @@ function parseSequenceDocument(snapshot: FileSnapshot): Document | undefined {
   const document = parseDocument(source);
   if (document.errors.length > 0) {
     throw new Error(
-      `Invalid Yuna ide YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
+      `Invalid coding agent YAML in ${path.basename(snapshot.filePath)}: ${describeYamlError(
         document.errors[0],
       )}`,
     );
@@ -361,7 +361,7 @@ function renderProfilePatch(
     const credentialRef = llmEntry.getIn([...routePath, 'apiKeyEnv']);
     if (credentialRef !== projection.credentialRef) {
       throw new Error(
-        `Yuna ide route ${projection.route} is not owned by Yuan Platform`,
+        `coding agent route ${projection.route} is not owned by Yuan Platform`,
       );
     }
   }
@@ -426,7 +426,7 @@ function renderCredentials(
   const document = parseMappingDocument(snapshot);
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(credentialRef)) {
     throw new Error(
-      `Yuna ide credential reference ${JSON.stringify(credentialRef)} is invalid`,
+      `coding agent credential reference ${JSON.stringify(credentialRef)} is invalid`,
     );
   }
   // info DSH 0.1.1 要求凭据嵌套在 version: 1 + refs 下，且拒绝任何未知顶层 key。
@@ -473,7 +473,7 @@ async function restoreSnapshots(
   if (failures.length > 0) {
     throw new AggregateError(
       failures,
-      'Failed to restore Yuna ide config files',
+      'Failed to restore coding agent config files',
     );
   }
 }
@@ -502,7 +502,7 @@ export function resolveDeepSeekHarnessEndpoint(
   const rawBaseUrl = account.baseUrl;
   if (!rawBaseUrl) {
     throw new Error(
-      `Provider ${providerId} has no API host configured for Yuna ide`,
+      `Provider ${providerId} has no API host configured for coding agent`,
     );
   }
   const normalized = rawBaseUrl.trim().replace(/\/+$/, '');
@@ -568,7 +568,7 @@ export async function writeDeepSeekHarnessConfig(
       } catch (rollbackError) {
         throw new AggregateError(
           [error, rollbackError],
-          'Failed to roll back Yuna ide config transaction',
+          'Failed to roll back coding agent config transaction',
         );
       }
       throw error;

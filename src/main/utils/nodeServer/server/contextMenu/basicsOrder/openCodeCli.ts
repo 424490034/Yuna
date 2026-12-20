@@ -36,11 +36,11 @@ async function openWebHostedCli(
   const currentId = state?.current ?? null;
   const providerCfg = currentId ? state?.providers?.[currentId] : undefined;
   if (!providerCfg) {
-    throw '未配置模型供应商，请先在编码 CLI 面板为 Yuna ide 选择供应商与模型';
+    throw '未配置模型供应商，请先在编码 CLI 面板为 coding agent 选择供应商与模型';
   }
   const modelId = providerCfg.modelId ?? null;
   if (!modelId) {
-    throw '未选择模型，请先在编码 CLI 面板为 Yuna ide 选择模型';
+    throw '未选择模型，请先在编码 CLI 面板为 coding agent 选择模型';
   }
   // info providerCfg 已存在即表明 currentId 非空（providerCfg 由 currentId 解析而来）
   const providerId = currentId as string;
@@ -65,11 +65,11 @@ async function openWebHostedCli(
   };
   const result = await startDeepSeekHarness(startInput);
   if (!result.success) {
-    throw result.message || 'Yuna ide 启动失败';
+    throw result.message || 'coding agent 启动失败';
   }
   // info 启动就绪后于系统默认浏览器打开 Web UI
   if (!canOpenWebBrowserExternally(result.url)) {
-    throw 'Yuna ide 已就绪但 Web 地址无效，请手动打开';
+    throw 'coding agent 已就绪但 Web 地址无效，请手动打开';
   }
   shell.openExternal(result.url);
   return 'success';

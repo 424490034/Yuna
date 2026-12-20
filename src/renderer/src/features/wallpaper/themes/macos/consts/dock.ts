@@ -83,7 +83,7 @@ export const DockInitMenuNameDict = {
   [DockInitMenuNames.CommonFiles]: '常用文件',
   [DockInitMenuNames.WallpaperApp]: '乐享壁纸',
   [DockInitMenuNames.EdgeBrowser]: '浏览器',
-  [DockInitMenuNames.IdeApp]: 'Yuna IDE',
+  [DockInitMenuNames.IdeApp]: 'coding agent',
   [DockInitMenuNames.OsaApp]: 'Super Agent',
   [DockInitMenuNames.ScreenSetting]: '屏幕设置',
   [DockInitMenuNames.ImagePrewApp]: '乐享美图',

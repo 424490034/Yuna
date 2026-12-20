@@ -256,7 +256,7 @@ const buildMenuParts = (
     label: ' IDE ',
     submenu: [
       {
-        label: '打开 Yuna IDE',
+        label: '打开 coding agent',
         click: () => {
           openIdeWin();
         },

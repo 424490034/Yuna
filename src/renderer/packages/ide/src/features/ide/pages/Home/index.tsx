@@ -18,7 +18,7 @@ export const HomePage = (): React.ReactElement => {
 
   return (
     <Container>
-      <Title>欢迎使用 Yuna IDE</Title>
+      <Title>欢迎使用 coding agent</Title>
       <Card>
         <Field>
           <Label>项目路径</Label>
