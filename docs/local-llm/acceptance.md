@@ -329,11 +329,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 新增/更新测试：分发清单解析、非法输入拒绝、开发/打包路径、缺失/读取失败返回 null、运行时注入断言（定向 jest 2 suites / 10 tests 通过；ESLint exit 0；`typecheck` serial exit 0）。
 
 现状：仓库与打包资源当前只有 `trusted-keys.json`，没有发布用 `module-distribution.json`；W7 管理页面也还没有下载安装的触发按钮。因此应用默认路径仍不能从下载中心发起模块安装；需发布侧提供受信分发清单并补一个受控触发入口后，才能完成下载中心全链路实机验收（当前可用的实机路径仍是用户选择本地模块目录/文件）。
-
-## 18. 网关本地引擎错误响应脱敏修复（2026-12-19，lead）
-
-回看 §15 的失败尝试时发现：本地引擎返回非 2xx 后，网关最终响应体里包含了 `[NativeModel/local-llm] doStream failed: HTTP 503: {"ok":false,"fault":{"code":"chat_failed","detail":{"status":400}}}` 这样的底层 fault 与原始错误文本，与“普通用户只看到统一增值功能不可用提示”的要求不符。
-
-修复：`localGatewayApp.ts` 的显式 `local-llm` 分支在 `invoke` 返回非 2xx 时丢弃原响应体，改用当前协议的错误响应格式返回 `LOCAL_LLM_UNAVAILABLE_MESSAGE`（底层 `fault`/status 细节只保留在开发者诊断侧）；新增回归测试断言响应包含统一提示且不包含 `chat_failed` / 原始 detail 文本。验证：相关 jest 1 suite / 5 tests 通过，既有 `proxyStream.test.ts` 9 tests 通过，ESLint exit 0，serial typecheck exit 0。
-
-未验证：流式请求头已发出后的中途错误事件（`event: error`）是否同样需要统一消息脱敏，需在后续流式网关用例中确认。

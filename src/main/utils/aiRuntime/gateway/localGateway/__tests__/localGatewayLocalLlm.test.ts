@@ -191,18 +191,6 @@ describe('本地模型网关显式 local-llm 分支', () => {
     expect(resolveRuntimeConfigForAccount).not.toHaveBeenCalled();
   });
 
-  it('本地引擎故障只返回统一提示，不透出底层 fault 与原始错误文本', async () => {
-    mockStreamSystemTurn.mockRejectedValueOnce(
-      new Error('chat_failed engine_secret_detail status=400'),
-    );
-    const response = await sendChat(buildApp(), 'local-llm:model-a');
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    const text = await response.text();
-    expect(text).toContain(LOCAL_LLM_UNAVAILABLE_MESSAGE);
-    expect(text).not.toContain('engine_secret_detail');
-    expect(text).not.toContain('chat_failed');
-  });
-
   it('模型列表包含本地模型地址，不暴露临时端点与令牌', async () => {
     const response = await buildApp()
       .handle(

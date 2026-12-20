@@ -241,19 +241,6 @@ async function handleRoutedRequest(
       return buildRouteErrorResponse(options.protocol, 503, LOCAL_LLM_UNAVAILABLE_MESSAGE);
     }
     const localResponse = await invoke(LOCAL_LLM_PROVIDER_ID, localModelId);
-    // 本地引擎故障对客户端只暴露统一增值功能提示，不转发底层 fault / 原始错误文本
-    if (!localResponse.ok) {
-      try {
-        await localResponse.body?.cancel();
-      } catch {
-        // 取消失败不影响错误响应替换
-      }
-      return buildRouteErrorResponse(
-        options.protocol,
-        localResponse.status,
-        LOCAL_LLM_UNAVAILABLE_MESSAGE,
-      );
-    }
     try {
       (localResponse as unknown as Record<symbol, unknown>)[SERVED_BY_KEY] = LOCAL_LLM_PROVIDER_ID;
     } catch {
