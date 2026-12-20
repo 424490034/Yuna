@@ -2,7 +2,9 @@
  * Hugging Face GGUF 模型发现：只读搜索，不负责下载。
  */
 import type {
+  LocalLlmCapabilitiesResponse,
   LocalLlmDiscoverFile,
+  LocalLlmDiscoverFit,
   LocalLlmDiscoverModel,
 } from '../../../shared/localLlm/contracts';
 
@@ -130,7 +132,7 @@ function quantizationOf(name: string): string | null {
 // 读取仓库内的 GGUF 文件详情（大小、量化类型、sha256）
 export async function getHuggingFaceGgufModelFiles(
   options: LocalLlmHubFilesOptions,
-): Promise<LocalLlmDiscoverFile[]> {
+): Promise<Array<Omit<LocalLlmDiscoverFile, 'fit'>>> {
   const id = options.id.trim();
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(id)) {
     throw new Error('huggingface_detail_invalid');
@@ -162,7 +164,7 @@ export async function getHuggingFaceGgufModelFiles(
   if (!Array.isArray(siblings)) {
     return [];
   }
-  const files: LocalLlmDiscoverFile[] = [];
+  const files: Array<Omit<LocalLlmDiscoverFile, 'fit'>> = [];
   for (const item of siblings) {
     if (typeof item !== 'object' || item === null) {
       continue;
@@ -184,4 +186,24 @@ export async function getHuggingFaceGgufModelFiles(
     });
   }
   return files.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+// 按当前 GPU 显存/可用内存粗略判断一个 GGUF 文件能否放下
+export function evaluateDiscoverFileFit(
+  sizeBytes: number | null,
+  capabilities: LocalLlmCapabilitiesResponse | null | undefined,
+): LocalLlmDiscoverFit {
+  if (sizeBytes === null || !capabilities) {
+    return 'unknown';
+  }
+  const gpus = capabilities.hardware.gpus;
+  const maxVram = gpus.reduce((max, gpu) => Math.max(max, gpu.memoryBytes), 0);
+  const totalVram = gpus.reduce((sum, gpu) => sum + gpu.memoryBytes, 0);
+  if (maxVram > 0 && sizeBytes <= maxVram) {
+    return 'fits';
+  }
+  if (sizeBytes <= totalVram + capabilities.hardware.availableMemoryBytes) {
+    return 'partial';
+  }
+  return 'too_large';
 }

@@ -674,3 +674,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 验证：`LocalLlmModelDownloadManager.test.ts` 新增取消进行中任务测试，contracts/handlers/download manager 共 116 tests 通过；ESLint exit 0、serial typecheck exit 0。
 
 仍未接入：真正的暂停（aria2 pause）与下载中心任务组、多文件批量下载、GPU 显存适配判断、模型更新通知。
+
+## 54. 部署功能补齐 7：Discover 文件显存/内存适配粗判
+
+- `LocalLlmDiscoverFile` 新增 `fit: 'fits' | 'partial' | 'too_large' | 'unknown'`；`evaluateDiscoverFileFit(sizeBytes, capabilities)` 用当前最大单卡显存判断 `fits`，再用所有显存之和 + 可用物理内存判断 `partial` / `too_large`；没有文件大小或能力快照时为 `unknown`。
+- `discoverFiles` handler 现在把当前快照 capabilities 一并传入并给每个文件补上 fit 结果。
+- `DiscoverDialog` 文件行显示“可放入单张显卡显存 / 可能需部分卸载到 CPU / 内存 / 当前显存与内存可能不够 / 适配情况未知”。
+- 验证：`LocalLlmHubDiscover.test.ts` 新增 fit 判断断言，contracts + handlers + hub 共 116 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+说明：这是按文件大小与硬件能力的粗判，不是 GGUF 头解析 + 逐 GPU benchmark 校准的精确 verdict。
+
+仍未接入：模型更新通知、真正的暂停/任务组/批量下载、其它部署待办。

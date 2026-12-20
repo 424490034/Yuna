@@ -3,9 +3,11 @@
  * @jest-environment node
  */
 import {
+  evaluateDiscoverFileFit,
   getHuggingFaceGgufModelFiles,
   searchHuggingFaceGgufModels,
 } from '../LocalLlmHubDiscover';
+import type { LocalLlmCapabilitiesResponse } from '../../../../shared/localLlm/contracts';
 
 describe('searchHuggingFaceGgufModels', () => {
   it('按关键词请求并归一化仓库与 GGUF 文件列表', async () => {
@@ -119,5 +121,19 @@ describe('searchHuggingFaceGgufModels', () => {
         fetchImpl: fetchImpl as unknown as typeof fetch,
       }),
     ).rejects.toThrow('huggingface_detail_invalid');
+  });
+
+  it('按 GPU 显存与可用内存粗判文件适配结果', () => {
+    const caps = {
+      hardware: {
+        gpus: [{ memoryBytes: 1000 }, { memoryBytes: 500 }],
+        availableMemoryBytes: 2000,
+      },
+    } as unknown as LocalLlmCapabilitiesResponse;
+    expect(evaluateDiscoverFileFit(800, caps)).toBe('fits');
+    expect(evaluateDiscoverFileFit(1200, caps)).toBe('partial');
+    expect(evaluateDiscoverFileFit(4000, caps)).toBe('too_large');
+    expect(evaluateDiscoverFileFit(null, caps)).toBe('unknown');
+    expect(evaluateDiscoverFileFit(800, null)).toBe('unknown');
   });
 });

@@ -318,6 +318,7 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
   if (!Array.isArray(files)) {
     throw new Error('local_llm_discover_files_invalid');
   }
+  const fitValues = ['fits', 'partial', 'too_large', 'unknown'];
   return files.map((item) => {
     const record = item as Record<string, unknown> | null;
     if (
@@ -325,7 +326,9 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
       typeof record.name !== 'string' ||
       (record.sizeBytes !== null && typeof record.sizeBytes !== 'number') ||
       (record.quantization !== null && typeof record.quantization !== 'string') ||
-      (record.sha256 !== null && typeof record.sha256 !== 'string')
+      (record.sha256 !== null && typeof record.sha256 !== 'string') ||
+      typeof record.fit !== 'string' ||
+      !fitValues.includes(record.fit)
     ) {
       throw new Error('local_llm_discover_files_invalid');
     }
@@ -334,6 +337,7 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
       sizeBytes: record.sizeBytes,
       quantization: record.quantization,
       sha256: record.sha256,
+      fit: record.fit as LocalLlmDiscoverFile['fit'],
     };
   });
 }

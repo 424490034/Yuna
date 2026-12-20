@@ -1489,7 +1489,12 @@ export interface LocalLlmDiscoverFile {
   quantization: string | null;
   // LFS 对象 sha256
   sha256: string | null;
+  // 按 GPU/内存能力粗判的文件适配结果
+  fit: LocalLlmDiscoverFit;
 }
+
+// Discover 文件相对当前硬件的粗判结果
+export type LocalLlmDiscoverFit = 'fits' | 'partial' | 'too_large' | 'unknown';
 
 // Hugging Face 仓库 GGUF 文件详情响应
 export interface LocalLlmDiscoverFilesResponse {

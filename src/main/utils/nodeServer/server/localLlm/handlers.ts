@@ -29,6 +29,7 @@ import {
 import type { LocalLlmService } from '../../../localLlm/LocalLlmService';
 import { getLocalGatewayRequestLog } from '../../../aiRuntime/gateway/localGateway/localGatewayRequestLog';
 import {
+  evaluateDiscoverFileFit,
   getHuggingFaceGgufModelFiles,
   searchHuggingFaceGgufModels,
 } from '../../../localLlm/LocalLlmHubDiscover';
@@ -306,7 +307,14 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       try {
-        return { files: await getHuggingFaceGgufModelFiles({ id: body.id }) };
+        const files = await getHuggingFaceGgufModelFiles({ id: body.id });
+        const capabilities = getService()?.getSnapshot().capabilities ?? null;
+        return {
+          files: files.map((file) => ({
+            ...file,
+            fit: evaluateDiscoverFileFit(file.sizeBytes, capabilities),
+          })),
+        };
       } catch {
         throw unavailable();
       }

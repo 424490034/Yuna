@@ -115,6 +115,20 @@ function formatCount(value: number): string {
   return new Intl.NumberFormat('zh-CN').format(value);
 }
 
+// 文件内存适配结果文案
+function fitLabel(fit: LocalLlmDiscoverFile['fit']): string {
+  switch (fit) {
+    case 'fits':
+      return '可放入单张显卡显存';
+    case 'partial':
+      return '可能需部分卸载到 CPU / 内存';
+    case 'too_large':
+      return '当前显存与内存可能不够';
+    default:
+      return '适配情况未知';
+  }
+}
+
 // 发现窗口属性
 interface DiscoverDialogProps {
   // 是否打开
@@ -330,7 +344,7 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
                             <FileInfo>
                               {file.name} ·{' '}
                               {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
-                              {file.quantization ?? '未知量化'}
+                              {file.quantization ?? '未知量化'} · {fitLabel(file.fit)}
                             </FileInfo>
                             <Button
                               type="text"
