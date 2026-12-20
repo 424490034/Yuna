@@ -40,7 +40,6 @@ function createHarness() {
   );
   const service = {
     getSnapshot: jest.fn(() => snapshot),
-    refreshInstances: jest.fn(async () => ({ snapshot, fault: null })),
     selectModule: ok,
     clearModule: ok,
     scanModels: ok,

@@ -339,45 +339,4 @@ describe('LocalLlmService', () => {
     expect(withDistribution.getInstaller()).not.toBeNull();
     await withDistribution.shutdown();
   });
-
-  it('实例处于过渡态时自动轮询刷新并在就绪后停止', async () => {
-    jest.useFakeTimers();
-    try {
-      const harness = createHarness();
-      const queuedSnapshot: LocalLlmSnapshot = {
-        ...createSnapshot(2),
-        instances: [
-          {
-            id: 'inst-1',
-            modelId: 'model.a',
-            state: 'queued',
-            backend: 'cpu',
-            progress: null,
-            activeRequests: 0,
-            queuedRequests: 0,
-            loadedAt: null,
-            lastUsedAt: null,
-            canUnload: false,
-          },
-        ],
-      };
-      const readySnapshot: LocalLlmSnapshot = {
-        ...createSnapshot(3),
-        instances: [{ ...queuedSnapshot.instances[0], state: 'ready', canUnload: true }],
-      };
-      harness.supervisor.refreshInstances.mockImplementation(async () => {
-        harness.supervisor.publish(readySnapshot);
-        return { snapshot: readySnapshot, fault: null };
-      });
-      harness.supervisor.publish(queuedSnapshot);
-      expect(harness.supervisor.refreshInstances).not.toHaveBeenCalled();
-      await jest.advanceTimersByTimeAsync(500);
-      expect(harness.supervisor.refreshInstances).toHaveBeenCalledTimes(1);
-      await jest.advanceTimersByTimeAsync(1500);
-      expect(harness.supervisor.refreshInstances).toHaveBeenCalledTimes(1);
-      await harness.service.shutdown();
-    } finally {
-      jest.useRealTimers();
-    }
-  });
 });

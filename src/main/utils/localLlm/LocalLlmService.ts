@@ -130,8 +130,6 @@ export class LocalLlmService {
   private readonly subscribers = new Map<number, LocalLlmSubscriberTarget>();
   // 监督器退订函数
   private readonly unsubscribeSupervisor: () => void;
-  // 实例处于过渡态时的刷新定时器
-  private instanceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   // 操作串行队列尾部
   private mutationChain: Promise<void> = Promise.resolve();
   // 初始化承诺，保证只执行一次
@@ -151,7 +149,6 @@ export class LocalLlmService {
     setActiveLocalLlmProviderAdapter(this.adapter);
     this.unsubscribeSupervisor = this.supervisor.subscribe((snapshot) => {
       this.broadcast(snapshot);
-      this.ensureInstanceRefresh(snapshot);
     });
   }
 
@@ -290,11 +287,6 @@ export class LocalLlmService {
     return this.invokeSupervisor(() => this.supervisor.loadInstance(request));
   }
 
-  // 从引擎重新拉取实例状态
-  refreshInstances(): Promise<LocalLlmSupervisorOperationResult> {
-    return this.invokeSupervisor(() => this.supervisor.refreshInstances());
-  }
-
   // 卸载模型实例
   unloadInstance(
     input: LocalLlmUnloadInstanceRequest,
@@ -313,7 +305,6 @@ export class LocalLlmService {
       return;
     }
     this.disposed = true;
-    this.clearInstanceRefreshTimer();
     try {
       this.unsubscribeSupervisor();
     } catch {
@@ -362,49 +353,6 @@ export class LocalLlmService {
       () => undefined,
     );
     return run;
-  }
-
-  // 判断快照中是否存在需要继续轮询的过渡态实例
-  private hasTransientInstance(snapshot: LocalLlmSnapshot): boolean {
-    return snapshot.instances.some(
-      (instance) =>
-        instance.state === 'queued' ||
-        instance.state === 'loading' ||
-        instance.state === 'unloading',
-    );
-  }
-
-  // 实例处于过渡态时安排一次状态刷新，避免管理页停留在排队状态
-  private ensureInstanceRefresh(snapshot: LocalLlmSnapshot): void {
-    if (this.disposed || this.instanceRefreshTimer !== null) {
-      return;
-    }
-    if (snapshot.managerState !== 'ready' || !this.hasTransientInstance(snapshot)) {
-      return;
-    }
-    this.instanceRefreshTimer = setTimeout(() => {
-      this.instanceRefreshTimer = null;
-      void this.runInstanceRefresh();
-    }, 500);
-  }
-
-  // 拉取一次实例状态；仍有过渡态实例时继续安排下一次刷新
-  private async runInstanceRefresh(): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
-    const result = await this.invokeSupervisor(() => this.supervisor.refreshInstances());
-    if (!result.fault) {
-      this.ensureInstanceRefresh(this.supervisor.getSnapshot());
-    }
-  }
-
-  // 清理实例状态刷新定时器
-  private clearInstanceRefreshTimer(): void {
-    if (this.instanceRefreshTimer !== null) {
-      clearTimeout(this.instanceRefreshTimer);
-      this.instanceRefreshTimer = null;
-    }
   }
 
   // 执行监督器管理操作并统一记录故障
