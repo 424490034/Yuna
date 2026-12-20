@@ -579,3 +579,11 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：localGatewayLocalLlm tests 15 tests 通过（新增 logprobs 往返断言）；ESLint exit 0、serial typecheck exit 0。
 
 仍未实现：PDF/Office 请求内文档转换、请求级 token 用量日志、真实 MoE/vision/投机解码验收以及流式 logprobs。
+
+## 43. n-gram 重复文本加速（以当前 b13506 的 ngram-simple 替代 fork 专属 ngram-suffix）
+
+- 新增 `ngramSimple` 加载预设字段（TS 契约、zod、JSON Schema、Rust LoadPreset 与 raw 反序列化）。
+- Rust 参数构造把 `ngramSimple: true` 加入 `--spec-type`：没有 draft 时为 `ngram-simple`，有 draft 时为 `draft-<kind>,ngram-simple`；不会重复传 `--spec-type`。
+- 管理页高级参数在 `speculativeDecoding` 能力可用时显示“N-gram 重复文本加速”三态开关。
+- 说明：参考项目的 `ngram-suffix` 是 fork 专属；本机 b13506 不支持，已用该构建支持的 `ngram-simple` 实现同类重复文本加速。
+- 验证：TS contracts + loadPreset 103 tests 通过；Rust `cargo test --workspace --offline` 通过（含 `--spec-type draft-mtp,ngram-simple` 断言）；ESLint exit 0、serial typecheck exit 0。

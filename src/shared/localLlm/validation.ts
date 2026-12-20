@@ -441,6 +441,7 @@ export const localLlmLoadPresetSchema: z.ZodType<LocalLlmLoadPreset> = z
     extraArgs: z.array(z.string().max(2048)).max(256).optional(),
     thinking: z.enum(LOCAL_LLM_THINKING_MODES).optional(),
     reasoningEffort: z.string().max(64).optional(),
+    ngramSimple: z.boolean().optional(),
   })
   .strict()
   .meta({ id: 'LocalLlmLoadPreset' });

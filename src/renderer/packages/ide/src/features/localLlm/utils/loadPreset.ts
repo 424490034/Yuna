@@ -100,6 +100,8 @@ export interface LoadPresetFormState {
   thinking?: LocalLlmThinkingMode;
   // 思考强度
   reasoningEffort?: string;
+  // 是否启用 n-gram 重复文本加速
+  ngramSimple?: boolean;
 }
 
 // 后端下拉选项
@@ -311,6 +313,9 @@ export function buildLoadPreset(
     }
     if (form.draftCacheTypeV) {
       preset.draftCacheTypeV = form.draftCacheTypeV;
+    }
+    if (typeof form.ngramSimple === 'boolean') {
+      preset.ngramSimple = form.ngramSimple;
     }
   }
   // MoE 专家 CPU 卸载

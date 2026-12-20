@@ -236,6 +236,13 @@ export function AdvancedPresetFields(
           onChange={(draftCacheTypeV) => onChange({ draftCacheTypeV })}
         />
       ) : null}
+      {support?.speculativeDecoding ? (
+        <BooleanField
+          label="N-gram 重复文本加速"
+          value={form.ngramSimple}
+          onChange={(ngramSimple) => onChange({ ngramSimple })}
+        />
+      ) : null}
       {support?.moeOffload ? (
         <SelectField<LocalLlmCpuMoeMode>
           label="MoE 专家卸载"

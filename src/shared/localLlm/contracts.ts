@@ -811,6 +811,8 @@ export interface LocalLlmLoadPreset {
   thinking?: LocalLlmThinkingMode;
   // 思考强度（模板支持时生效）
   reasoningEffort?: string;
+  // 是否启用 n-gram 重复文本加速（llama.cpp 的 ngram-simple）
+  ngramSimple?: boolean;
 }
 
 // 创建或复用模型实例的请求体

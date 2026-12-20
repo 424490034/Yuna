@@ -148,6 +148,7 @@ describe('加载预设纯逻辑', () => {
       draftGpu: 'cpu' as const,
       draftCacheTypeK: 'q8_0' as const,
       draftCacheTypeV: 'q4_0' as const,
+      ngramSimple: true,
       cpuMoeMode: 'custom' as const,
       cpuMoeLayers: 12,
     };
@@ -166,6 +167,7 @@ describe('加载预设纯逻辑', () => {
       draftGpu: 'cpu',
       draftCacheTypeK: 'q8_0',
       draftCacheTypeV: 'q4_0',
+      ngramSimple: true,
       cpuMoeMode: 'custom',
       cpuMoeLayers: 12,
     });

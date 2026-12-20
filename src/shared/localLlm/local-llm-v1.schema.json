@@ -1427,6 +1427,9 @@
         "reasoningEffort": {
           "type": "string",
           "maxLength": 64
+        },
+        "ngramSimple": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
