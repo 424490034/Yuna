@@ -14,6 +14,7 @@ import {
   PartitionOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
+  ToolOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import type {
@@ -71,6 +72,8 @@ interface SummaryBarProps {
   onOpenImatrix: () => void;
   // 打开 HF 转 GGUF 窗口
   onOpenHfConvert: () => void;
+  // 打开 llama.cpp 构建目录窗口
+  onOpenLlamaBuild: () => void;
 }
 
 // 描述当前硬件
@@ -161,6 +164,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<ToolOutlined />}
+          title="llama.cpp 构建目录"
+          aria-label="llama.cpp 构建目录"
+          onClick={props.onOpenLlamaBuild}
         />
         <Button
           type="text"

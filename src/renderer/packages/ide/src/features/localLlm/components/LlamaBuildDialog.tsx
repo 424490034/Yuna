@@ -1,0 +1,172 @@
+/**
+ * 自定义 llama.cpp 构建目录窗口。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, Modal } from 'antd';
+import { DeleteOutlined } from '@ant-design/icons';
+import styled from 'styled-components';
+import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../shared/localLlm/contracts';
+import { localLlmApi } from '../apis/localLlmApi';
+import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { localLlmTheme as theme } from '../theme/localLlmTheme';
+
+// 说明文字
+const Hint = styled.div`
+  margin: 6px 0 10px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-sm);
+`;
+
+// 当前状态
+const StatusText = styled.div`
+  margin-top: 12px;
+  color: ${theme.textPrimary};
+  font-size: var(--void-font-size-sm);
+  overflow-wrap: anywhere;
+`;
+
+// 按钮行
+const ActionRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+`;
+
+// 构建目录窗口属性
+interface LlamaBuildDialogProps {
+  // 是否打开
+  open: boolean;
+  // 关闭
+  onClose: () => void;
+}
+
+// 自定义 llama.cpp 构建目录窗口
+export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
+  // 输入中的构建目录
+  const [directory, setDirectory] = useState('');
+  // 当前已保存目录
+  const [current, setCurrent] = useState<string | null>(null);
+  // 读取中
+  const [loading, setLoading] = useState(false);
+  // 保存中
+  const [saving, setSaving] = useState(false);
+  // 失败
+  const [failed, setFailed] = useState(false);
+  // 提示
+  const [message, setMessage] = useState<string | null>(null);
+
+  // 打开时读取已保存构建目录
+  useEffect(() => {
+    if (!props.open) {
+      return;
+    }
+    setFailed(false);
+    setMessage(null);
+    setLoading(true);
+    void localLlmApi
+      .getLlamaBuild()
+      .then((result) => {
+        setCurrent(result.directory);
+        setDirectory(result.directory ?? '');
+      })
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
+  }, [props.open]);
+
+  // 保存当前输入目录
+  const handleSet = useCallback(async () => {
+    if (saving) {
+      return;
+    }
+    if (!directory.trim()) {
+      setMessage('请输入 llama.cpp 构建目录');
+      return;
+    }
+    setSaving(true);
+    setFailed(false);
+    try {
+      const result = await localLlmApi.setLlamaBuild(directory.trim());
+      setCurrent(result.directory);
+      setMessage('已保存，重新启动或重载引擎后生效。');
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }, [directory, saving]);
+
+  // 清除自定义构建目录
+  const handleClear = useCallback(async () => {
+    if (saving) {
+      return;
+    }
+    setSaving(true);
+    setFailed(false);
+    try {
+      const result = await localLlmApi.setLlamaBuild(null);
+      setCurrent(result.directory);
+      setDirectory('');
+      setMessage('已清除自定义构建，重新启动或重载引擎后生效。');
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }, [saving]);
+
+  return (
+    <Modal
+      open={props.open}
+      title="llama.cpp 构建目录"
+      footer={null}
+      width={640}
+      destroyOnHidden
+      onCancel={props.onClose}
+      getContainer={getYunaRootPopupContainer}
+    >
+      {loading ? (
+        <Hint>正在读取当前构建目录…</Hint>
+      ) : (
+        <>
+          <Hint>当前：{current ?? '模块随附构建'}</Hint>
+          <Hint>
+            填写包含 llama-server.exe（或 llama-server）的 llama.cpp 构建目录；工具会优先使用该目录。
+            修改需要重新启动或重载引擎后生效。
+          </Hint>
+          <Input
+            value={directory}
+            placeholder="例如 D:\\llama.cpp\\build\\bin"
+            disabled={saving}
+            onChange={(event) => setDirectory(event.target.value)}
+          />
+          <ActionRow>
+            <Button
+              type="primary"
+              loading={saving}
+              disabled={saving}
+              onClick={() => {
+                void handleSet();
+              }}
+            >
+              保存构建目录
+            </Button>
+            <Button
+              icon={<DeleteOutlined />}
+              loading={saving}
+              disabled={saving || current === null}
+              onClick={() => {
+                void handleClear();
+              }}
+            >
+              清除自定义构建
+            </Button>
+          </ActionRow>
+          {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
+          {message ? <StatusText>{message}</StatusText> : null}
+        </>
+      )}
+    </Modal>
+  );
+}

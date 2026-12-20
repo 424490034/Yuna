@@ -828,6 +828,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：构建选择 UI、自动重启引擎使切换立即生效、按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置等其它部署待办。
 
+## 72. 部署功能补齐 25：llama.cpp 构建目录窗口
+
+- 模型摘要栏新增“llama.cpp 构建目录”图标按钮；新增 `LlamaBuildDialog`：打开时读取当前目录（未设置为“模块随附构建”），可输入包含 llama-server(.exe) 的构建目录并保存，或清除自定义构建；README 提示修改需重启/重载引擎后生效。
+- 保存/清除期间按钮 loading 并禁用；成功显示“已保存/已清除，重新启动或重载引擎后生效”；失败显示统一不可用提示。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：切换后自动重启引擎、按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
