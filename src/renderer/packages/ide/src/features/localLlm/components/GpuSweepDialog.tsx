@@ -17,7 +17,7 @@ import {
   buildLoadPreset,
   createLoadPresetForm,
 } from '../utils/loadPreset';
-import { readSavedLoadForm } from '../utils/localLlmPreferences';
+import { readSavedLoadForm, writeSavedLoadForm } from '../utils/localLlmPreferences';
 
 // 表单行
 const FieldRow = styled.div`
@@ -42,7 +42,7 @@ const ResultTable = styled.div`
 // 单行结果
 const ResultRow = styled.div`
   display: grid;
-  grid-template-columns: 60px 70px 90px 110px 1fr;
+  grid-template-columns: 60px 70px 90px 110px 1fr 90px;
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid ${theme.borderSoft};
@@ -191,6 +191,24 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
     selectedModelId,
   ]);
 
+  // 把某档 GPU 层数写入该模型的已保存默认加载表单
+  const handleUseRow = useCallback(
+    (gpuLayers: number) => {
+      const model = props.snapshot.models.find((item) => item.id === selectedModelId);
+      if (!model) {
+        return;
+      }
+      const form = {
+        ...createLoadPresetForm(model),
+        ...(readSavedLoadForm(model.id) ?? {}),
+        gpuLayers,
+      };
+      writeSavedLoadForm(model.id, form);
+      setMessage(`已把 GPU 层数 ${gpuLayers} 保存为 ${model.displayName} 的默认加载设置`);
+    },
+    [props.snapshot.models, selectedModelId],
+  );
+
   return (
     <Modal
       open={props.open}
@@ -262,6 +280,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                 <span>耗时(ms)</span>
                 <span>token/s</span>
                 <span>错误</span>
+                <span>操作</span>
               </ResultHead>
               {task.rows.map((row) => (
                 <ResultRow key={row.gpuLayers}>
@@ -270,6 +289,19 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                   <span>{row.elapsedMs ?? '-'}</span>
                   <span>{row.tokensPerSecond ?? '-'}</span>
                   <span>{row.error ?? ''}</span>
+                  <span>
+                    {row.state === 'done' ? (
+                      <Button
+                        type="text"
+                        size="small"
+                        title="设为默认 GPU 层数"
+                        aria-label={`把 GPU 层数 ${row.gpuLayers} 设为默认`}
+                        onClick={() => handleUseRow(row.gpuLayers)}
+                      >
+                        设为默认
+                      </Button>
+                    ) : null}
+                  </span>
                 </ResultRow>
               ))}
             </ResultTable>
