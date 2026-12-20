@@ -42,13 +42,18 @@ const LIMITATION_RULES: readonly LimitationRule[] = [
     matches: source => /\bwebTerminals\b/.test(source),
   },
   {
+    id: 'forge-review-provider',
+    title: 'Forge 远端评审语义未完整实现',
+    detail: '本地变更槽位、逐行注释和评论操作已接入 IDE Git/Diff；GitHub/GitLab Change Request 轮询、远端 review thread 与跨进程评论持久化尚未实现',
+    matches: source =>
+      /\bforgeChanges\b|\bforgePanel\b|\bforge\.(?:review\.conversation|diff\.line\.annotation|diff\.comment\.actions|change-request\.card\.actions)\b/.test(source),
+  },
+  {
     id: 'slot-mnemon',
     title: 'Mnemon 专用槽位无宿主出口',
     detail: 'mnemon.component.settings/status 与 mnemon.source.page 没有对应 IDE 容器，除非插件自行渲染子槽',
     matches: source => /mnemon\.(?:component\.(?:settings|status)|source\.page)/.test(source),
   },
-
-
   {
     id: 'slot-approximate',
     title: '会话/侧栏槽位近似映射',
@@ -58,13 +63,6 @@ const LIMITATION_RULES: readonly LimitationRule[] = [
       || /\b(?:sidebar\.right\.pane\.tab(?:\.title)?|sidebar\.right\.tab\.(?:document(?:\.(?:action|actions|office\.(?:native|pdf|spreadsheet|unpreviewable)(?:\.action)?))?|files\.actions|guide(?:\.actions|\.entry)?|menu\.item))\b/.test(source)
       || /\b(?:sidebar\.(?:brand\.(?:mark|name)|panellist\.(?:actions|trailing)|session\.row\.(?:hover|leading|trailing)|toggle\.badge|workspaces\.(?:directoryFlow|session\.menu\.item|session\.row\.action))|settings\.models\.(?:footer|provider-card|sign-in)|settings\.remoteConnection\.(?:content|extensions)|shell\.(?:bottom|leading)|rightbar(?:\.session)?|main\.conversation)\b/.test(source)
       || /\bdeliverables\.review\.file\.actions\b/.test(source),
-  },
-  {
-    id: 'slot-missing-top-level',
-    title: '官方 UI 槽位无宿主出口',
-    detail: 'Forge 评审页、逐行注释/变更请求卡片插件槽尚未映射到 IDE 容器',
-    matches: source =>
-      /\b(?:forge\.(?:change-request\.card\.actions|diff\.comment\.actions|diff\.line\.annotation|review\.conversation))\b/.test(source),
   },
 ];
 

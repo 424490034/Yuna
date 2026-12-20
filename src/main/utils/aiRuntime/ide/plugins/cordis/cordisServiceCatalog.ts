@@ -223,6 +223,7 @@ export const CORDIS_CLIENT_UI_SERVICE_KEYS: readonly string[] = [
   'fileActions',
   'fileDrag',
   'fileUploads',
+  'forgeChanges',
   'inputTriggers',
   'layout',
   'locale',

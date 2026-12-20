@@ -136,14 +136,14 @@ only reflects enablement):
   document sidebar and settings entries). Owner props or physical placement may
   differ; `plugins:doctor` now emits a `compatibility` warning when the plugin
   bundle uses a known approximate name.
-- **Slots without a host outlet** — current gaps are
-  `forge.change-request.card.actions`, `forge.diff.comment.actions`,
-  `forge.diff.line.annotation`, and `forge.review.conversation`. They remain in
-  the authoritative vocabulary and are returned by
-  `listUnmappedOfficialSlotIds()`. `mnemon.component.settings/status` and
-  `mnemon.source.page` remain plugin-specific child outlets; `app-cast.overlay`
-  and `conversation.chat.selection-actions` are child slots and work when their
-  supported parent slot renders.
+- **Forge provider and review semantics** — all four Forge review slots have
+  real IDE outlets, and `ctx.forgeChanges` supports local change addresses and
+  annotation sources. The IDE does not implement GitHub/GitLab change-request
+  polling, remote review threads or durable Forge review comments; the local
+  review card uses `ref/headSha/state = null`, and comments are local-only →
+  部分支持 for full Forge review plugins. `listUnmappedOfficialSlotIds()` now has
+  no top-level SlotMap gaps; `app-cast.overlay` and
+  `conversation.chat.selection-actions` are child slots.
 - **`workspaceChanges.summary`** — synchronous reader is backed by an async host
   request; the first call may return `undefined`, with the value available from
   cache after prefetch completes → 部分支持.

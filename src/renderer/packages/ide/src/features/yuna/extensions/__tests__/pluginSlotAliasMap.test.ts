@@ -119,11 +119,6 @@ describe('listUnmappedOfficialSlotIds', () => {
     expect(unmapped).not.toContain('settings.notice');
     expect(unmapped).not.toContain('sidebar.brand.*');
     // info 官方 0.3.0-rc.4 新增且 IDE 暂无等价容器的出口必须显式列出，不能伪装成全部已映射。
-    expect(unmapped).toEqual([
-      'forge.change-request.card.actions',
-      'forge.diff.comment.actions',
-      'forge.diff.line.annotation',
-      'forge.review.conversation',
-    ]);
+    expect(unmapped).toEqual([]);
   });
 });
