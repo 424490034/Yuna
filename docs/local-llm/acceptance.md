@@ -436,3 +436,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 3. 在安装器下载前增加 `ensureDownloadCenterReady()` 显式等待，避免下载中心未初始化时首个文件立即失败；重启重试后仍出现同一 Aria2 未就绪日志（调用耗时约 34s 后返回 `download_failed`）。因此“下载中心全链路安装成功”本轮仍未完成，卡点是测试实例的 Aria2 引擎初始化就绪问题，而不是分发清单校验或签名失败。
 
 当前状态：分发清单读取、可安装版本列表、UI 触发、安装请求校验与安装器接线已落地并通过测试；真实 aria2 下载安装需先排查 Aria2 引擎在调试实例中的启动/就绪问题（后续可沿 `Aria2Application.init/startEngine` 初始化链路继续）。
+
+## 26. Aria2 就绪排查补充（2026-12-20，lead）
+
+在测试 userData 的 `yuan-user.json` 中临时关闭 `auto-detect-proxy` 与 `auto-sync-tracker` 后重启重试，安装仍快速落到 `download_failed / stage=download`，`output-debug-ide.txt` 继续出现 `[Yuna-Aria2] engine client is not ready after retries`，仍无本实例 aria2c 进程。随后临时在 `Aria2Application.init()` 的 `applyProxyBeforeEngine` / `syncTrackersAndUpdateConfig` / `startEngine` 附近加入 `[aria2-init-debug]` 日志并重启，但日志中**完全没有出现这些 debug 行**（只出现启动时的 `[Yuna-Aria2] aria2Logger init`），说明 `Aria2Application.init()` 可能没有真正执行到这些 await，或当时的构建/启动未包含该调试改动，需进一步确认主进程 `runOptionalBootStep('init-aria2')` 是否实际执行。临时日志与 userData 设置均已撤回，工作树恢复干净。
