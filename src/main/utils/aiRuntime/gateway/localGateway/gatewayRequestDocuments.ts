@@ -19,6 +19,44 @@ function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// 解码 XML 文本中的常见实体
+function decodeXmlText(text: string): string {
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+// 提取 PPTX 中每页幻灯片的文本
+async function extractPptxText(bytes: Buffer): Promise<string> {
+  const JSZipModule = await import('jszip');
+  const JSZip = JSZipModule.default ?? JSZipModule;
+  const zip = await JSZip.loadAsync(bytes);
+  const slideNames = Object.keys(zip.files)
+    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+    .sort((left, right) => {
+      const leftNo = Number(/slide(\d+)\.xml$/.exec(left)?.[1] ?? 0);
+      const rightNo = Number(/slide(\d+)\.xml$/.exec(right)?.[1] ?? 0);
+      return leftNo - rightNo;
+    });
+  const slides: string[] = [];
+  for (const name of slideNames) {
+    const xml = await zip.files[name]?.async('string');
+    if (!xml) {
+      continue;
+    }
+    const pieces = [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((match) =>
+      decodeXmlText(match[1]),
+    );
+    if (pieces.length > 0) {
+      slides.push(`幻灯片 ${slides.length + 1}\n${pieces.join('\n')}`);
+    }
+  }
+  return slides.join('\n\n').trim();
+}
+
 // 媒体类型到临时文件扩展名的兜底映射
 function extensionForMedia(mediaType: string): string {
   if (mediaType.includes('pdf')) return '.pdf';
@@ -97,7 +135,11 @@ async function convertPart(part: JsonRecord, signal?: AbortSignal): Promise<Json
   const { bytes, mediaType } = decodeSource(source.data, source.mediaType);
   const extension = path.extname(source.filename) || extensionForMedia(mediaType);
   if (extension.toLowerCase() === '.pptx') {
-    throw new Error('PowerPoint documents are not supported yet');
+    const text = await extractPptxText(bytes);
+    if (!text) {
+      throw new Error('document has no extractable text');
+    }
+    return part.type === 'input_file' ? { type: 'input_text', text } : { type: 'text', text };
   }
   const tempPath = path.join(os.tmpdir(), `yuna-gateway-doc-${randomUUID()}${extension}`);
   try {

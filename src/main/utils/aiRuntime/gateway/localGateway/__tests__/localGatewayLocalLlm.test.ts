@@ -523,4 +523,30 @@ describe('本地模型网关显式 local-llm 分支', () => {
       expect(JSON.stringify(responses.body)).toContain('{"type":"input_text","text":"extracted document text"}');
     }
   });
+
+  it('pptx 文档按幻灯片提取文本', async () => {
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+    zip.file('ppt/slides/slide1.xml', '<p:sld><a:t>Hello &amp; welcome</a:t></p:sld>');
+    zip.file('ppt/slides/slide2.xml', '<p:sld><a:t>Second slide</a:t></p:sld>');
+    const bytes = await zip.generateAsync({ type: 'nodebuffer' });
+    const converted = await convertGatewayRequestDocuments({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'file',
+              file: { filename: 'deck.pptx', file_data: bytes.toString('base64') },
+            },
+          ],
+        },
+      ],
+    });
+    expect(converted.ok).toBe(true);
+    if (converted.ok) {
+      expect(JSON.stringify(converted.body)).toContain('Hello & welcome');
+      expect(JSON.stringify(converted.body)).toContain('Second slide');
+    }
+  });
 });

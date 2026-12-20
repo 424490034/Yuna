@@ -613,3 +613,11 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：localGatewayLocalLlm tests 17 tests 通过（新增三种协议的文档块转换）；ESLint exit 0、serial typecheck exit 0。
 
 仍未实现：PPTX 文档解析、真实 MoE/vision/投机解码验收。
+
+## 47. PPTX 请求文档解析
+
+- `gatewayRequestDocuments` 增加 PPTX 分支：用已安装的 `jszip` 读取 `ppt/slides/slideN.xml`，按序提取 `<a:t>` 文本并拼成“幻灯片 N”段落；无需新增依赖。
+- 同步补测试：构造包含两页幻灯片的合法 ZIP，验证文本提取与实体解码。
+- 验证：localGatewayLocalLlm tests 18 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未实现：真实 MoE/vision/投机解码推理验收。
