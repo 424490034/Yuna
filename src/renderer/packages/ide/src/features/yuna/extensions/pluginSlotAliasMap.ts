@@ -322,7 +322,6 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'forge.diff.comment.actions',
   'forge.diff.line.annotation',
   'forge.review.conversation',
-  'sidebar.session.action',
 ];
 
 /** 官方通配词汇前缀（词表中 `prefix.*` 形态的展开面：同名直达宿主，其余丢弃） */

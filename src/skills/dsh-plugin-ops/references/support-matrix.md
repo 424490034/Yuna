@@ -84,6 +84,21 @@ only reflects enablement):
   module with physical generation, carrier retry, restart, dispose and single
   consumer semantics. Multi-client DSH Host unavailability still follows the
   IDE carrier model.
+- **Conversation View runtime** — `conversationEvents` and `conversationViews`
+  are exposed to client plugins. Retained IDE session event windows are rebuilt
+  into official Definition Contexts, turn/step locations, Location data, view
+  targets and grouped readers; slot `useConversation` now reads the session's
+  assembled snapshot rather than a shared empty object.
+- **IDE subagent projection** — DSH `subagentCatalog`, `subagent` and
+  `subagentTiming` projections are materialised from the IDE's existing
+  `AgentSessionState`. `uiWorkspace.openSession(address)` routes to the existing
+  IDE subagent drawer. No second subagent runtime or native DSH session is
+  created.
+- **`sidebar.session.action`** — rendered as a real HOC around the existing New
+  Agent button; plugin children receive the original button as `children`.
+- **Subagent UI primitives** — added the official `DropZone`, `MenuSurface`,
+  `IconAgentsOutlineRegular` and `IconPanelLeftOutlineRegular` exports used by
+  `dsh-client-ui-subagent`.
 - **Unread persistence** — `sessionStatus.mark()` records are versioned in the
   same-origin local storage, synchronize across IDE windows via `storage`, prune
   sessions removed from the retained catalog, and still merge with the IDE unread
@@ -92,11 +107,7 @@ only reflects enablement):
 
 ## Known limitations / 无法支撑（部分支持或暂不支持）
 
-- **`useConversation`** — DSH 0.3's snapshot is target-neutral and depends on
-  registered `conversationEvents` / `conversationViews` builders. IDE keeps the
-  official empty snapshot shape but does not run the official assembler, so a
-  plugin that needs its own assembled view target sees `views.get(target) ===
-  undefined` and an empty `activeTargets` → 部分支持.
+
 - **`accountUi`** — stable placeholder (`{ view: undefined, failed: false }`) plus
   `clientMetadata`. IDE has no DeepSeek Platform credential, balance or
   notification-center counterpart; mapping unrelated model credentials would be
@@ -108,9 +119,9 @@ only reflects enablement):
   bundle uses a known approximate name.
 - **Slots without a host outlet** — current gaps are
   `connectors.actions`, `connectors.custom`, `conversation.chat.markdown.fence`,
-  `devtools.bottom.tab`, the six `forge.*` review/diff slots and
-  `sidebar.session.action`. They remain in the authoritative vocabulary and are
-  returned by `listUnmappedOfficialSlotIds()`. Existing no-outlet names also
+  `devtools.bottom.tab`, and the six `forge.*` review/diff slots. They remain in
+  the authoritative vocabulary and are returned by
+  `listUnmappedOfficialSlotIds()`. Existing no-outlet names also
   include `mnemon.component.settings/status`, `mnemon.source.page`,
   `settings.plugins.sectionIcon`, and `conversation.images.content`.
   `app-cast.overlay` and `conversation.chat.selection-actions` are child slots and

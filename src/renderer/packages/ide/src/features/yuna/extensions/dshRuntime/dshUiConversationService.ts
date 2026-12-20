@@ -2,6 +2,7 @@
 
 import { notifySubscribers, type ObservableSnapshot } from './dshClientStoreBridge';
 import { dshRetainedSessionService } from './sessions/dshRetainedSessionService';
+import { dshConversationRuntime } from './dshConversationRuntime';
 
 type Definition = Record<string, unknown>;
 
@@ -36,12 +37,8 @@ function definitionRegistry(keyOf: (value: Definition) => string) {
   };
 }
 
-const viewRegistry = definitionRegistry((value) => typeof value.target === 'string' ? value.target : '');
-const groupRegistry = definitionRegistry((value) => typeof value.target === 'string' ? value.target : '');
 const interactionRegistry = definitionRegistry((value) => typeof value.id === 'string' ? value.id : '');
 const userTextRegistry = definitionRegistry((value) => typeof value.id === 'string' ? value.id : '');
-const eventRegistry = definitionRegistry((value) => typeof value.kind === 'string' ? value.kind : '');
-let eventFallback: Definition | undefined;
 
 const interactionIds: ObservableSnapshot<readonly string[]> = {
   getSnapshot: () => interactionRegistry.entries().flatMap((entry) => typeof entry.id === 'string' ? [entry.id] : []),
@@ -58,30 +55,9 @@ const attachmentKey = (attachment: unknown): string => {
 const conversationRegistrations = new WeakMap<object, Record<string, unknown>>();
 
 export const dshUiConversationService = {
-  events: {
-    ...eventRegistry,
-    registerFallback(definition: Definition): () => void {
-      if (eventFallback) throw new Error('conversation fallback Definition is already registered');
-      eventFallback = definition;
-      return () => {
-        if (eventFallback === definition) eventFallback = undefined;
-      };
-    },
-    fallbackEntry: () => eventFallback,
-    forEvent: () => new Set<unknown>(),
-  },
-  views: viewRegistry,
-  groups: {
-    ...groupRegistry,
-    register(definition: Definition): () => void {
-      const target = typeof definition.target === 'string' ? definition.target : '';
-      if (!viewRegistry.entries().some((view) => view.target === target)) {
-        throw new Error(`conversation group target "${target}" is not registered`);
-      }
-      return groupRegistry.register(definition);
-    },
-    forTarget: (target: string): Definition | undefined => groupRegistry.entries().find((entry) => entry.target === target),
-  },
+  events: dshConversationRuntime.events,
+  views: dshConversationRuntime.views,
+  groups: dshConversationRuntime.groups,
   userText: {
     ...userTextRegistry,
     register(rule: Definition): () => void {
@@ -125,7 +101,11 @@ export const dshUiConversationService = {
     if (!binding) throw new Error(`uiConversation.binding: unknown session "${sessionId ?? ''}"`);
     const cached = conversationRegistrations.get(binding);
     if (cached) return cached;
-    const conversation = { sessionId: binding.sessionId, eventSource: binding.eventSource };
+    const conversation = {
+      sessionId: binding.sessionId,
+      eventSource: binding.eventSource,
+      conversation: dshConversationRuntime.sourceFor(binding),
+    };
     conversationRegistrations.set(binding, conversation);
     return conversation;
   },

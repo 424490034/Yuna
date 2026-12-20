@@ -645,3 +645,30 @@ describe('primitives 文档类补齐', () => {
     expect(view.container.querySelector('pre')?.textContent).toBe('red');
   });
 });
+describe('subagent UI primitives', () => {
+  it('补齐官方 ui-subagent 消费的图标、菜单材料和 DropZone', () => {
+    for (const name of [
+      'IconAgentsOutlineRegular',
+      'IconPanelLeftOutlineRegular',
+      'CheckOutlineRegular',
+      'ChevronRightOutlineRegular',
+      'RefreshOutlineRegular',
+      'MenuSurface',
+      'DropZone',
+    ]) {
+      expect(primitives[name]).toBeDefined();
+    }
+    const DropZone = primitives.DropZone as (props: Record<string, unknown>) => ReactElement;
+    const onDrop = jest.fn();
+    const view = render(createElement(DropZone, {
+      rect: { left: 0, top: 0, width: 100, height: 60 },
+      icon: null,
+      label: '打开到右侧栏',
+      onDrop,
+    }));
+    const zone = view.container.querySelector('[data-drop-zone]');
+    expect(zone).not.toBeNull();
+    fireEvent.drop(zone as Element);
+    expect(onDrop).toHaveBeenCalledTimes(1);
+  });
+});

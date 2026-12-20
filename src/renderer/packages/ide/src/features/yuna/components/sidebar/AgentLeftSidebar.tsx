@@ -131,10 +131,23 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 			<div className="ref-left-scroll">
 				<div className="ref-project-block ref-project-block--agent">
 					<nav className="ref-agent-nav-list" aria-label={t('app.projectAndAgent')}>
-						<button type="button" className="ref-agent-nav-item" onClick={onNewThread}>
-							<IconPlus className="ref-agent-nav-item-icon" />
-							<span>{t('app.newAgent')}</span>
-						</button>
+						<PluginSlotOutlet
+							slotId="sidebar.session.action"
+							context={{
+								threadId: null,
+								workspaceRoot: activeWorkspaceRoot,
+								activeWorkflowId: null,
+								t,
+								wide: true,
+							}}
+							ownerProps={{ wide: true }}
+							fallback={(
+								<button type="button" className="ref-agent-nav-item" onClick={onNewThread}>
+									<IconPlus className="ref-agent-nav-item-icon" />
+									<span>{t('app.newAgent')}</span>
+								</button>
+							)}
+						/>
 						<button type="button" className="ref-agent-nav-item" onClick={openQuickOpen}>
 							<IconSearch className="ref-agent-nav-item-icon" />
 							<span>{t('common.search')}</span>

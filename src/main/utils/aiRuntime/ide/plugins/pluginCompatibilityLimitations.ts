@@ -20,12 +20,7 @@ interface LimitationRule extends DshPluginCompatibilityLimitation {
 }
 
 const LIMITATION_RULES: readonly LimitationRule[] = [
-  {
-    id: 'use-conversation',
-    title: 'useConversation 部分投影',
-    detail: 'IDE 不运行官方 ui-conversation 会话装配器；依赖完整 ConversationSnapshot 自定义视图的插件可能显示不完整',
-    matches: source => /\buseConversation\b|\bConversationSnapshot\b/.test(source),
-  },
+
   {
     id: 'account-ui',
     title: 'accountUi 占位',
@@ -79,7 +74,7 @@ const LIMITATION_RULES: readonly LimitationRule[] = [
     title: '官方 UI 槽位无宿主出口',
     detail: '连接器、Forge 评审、开发工具底栏、Markdown 代码围栏扩展和新建会话 HOC 槽位尚未映射到 IDE 容器',
     matches: source =>
-      /\b(?:connectors\.(?:actions|custom)|devtools\.bottom\.tab|forge\.(?:change-request\.card\.actions|changes\.file\.menu|changes\.toolbar|diff\.comment\.actions|diff\.line\.annotation|review\.conversation)|conversation\.chat\.markdown\.fence|sidebar\.session\.action)\b/.test(source),
+      /\b(?:connectors\.(?:actions|custom)|devtools\.bottom\.tab|forge\.(?:change-request\.card\.actions|changes\.file\.menu|changes\.toolbar|diff\.comment\.actions|diff\.line\.annotation|review\.conversation)|conversation\.chat\.markdown\.fence)\b/.test(source),
   },
 ];
 

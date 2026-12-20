@@ -1460,6 +1460,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'sidebar.workspaces',
   'sidebar.settings',
   'sidebar.footer.action',
+  'sidebar.session.action',
   'sidebar.chat.conversation',
   // ── 设置面（官方 dsh-client-ui-settings 契约；settings.section/section.icon 走映射表
   //      到宿主插件分区面，不进宿主词表同名直达——既有两条映射语义保持不变） ──

@@ -12,7 +12,6 @@ import {
 describe('findDshPluginCompatibilityLimitations', () => {
   it('按公开服务键/Hook/槽位识别明确的已知限制', () => {
     const limitations = findDshPluginCompatibilityLimitations([
-      'ctx.useConversation(state => state.nodes)',
       'const account = ctx.accountUi.getSnapshot()',
       'ctx.workspaceChanges.summary(sessionId, seq)',
       'ctx.webTerminals.list()',
@@ -26,7 +25,6 @@ describe('findDshPluginCompatibilityLimitations', () => {
       'slots.register("forge.review.conversation", ReviewChat)',
     ].join('\n'));
     expect(limitations.map((item) => item.id)).toEqual([
-      'use-conversation',
       'account-ui',
       'workspace-summary',
       'web-terminals',
@@ -41,8 +39,11 @@ describe('findDshPluginCompatibilityLimitations', () => {
   it('不把已完整支持的 sessionStatus 与 workspaceChanges.diff 误报为限制', () => {
     expect(findDshPluginCompatibilityLimitations([
       'ctx.sessionStatus.mark(id, false)',
+      'ctx.useConversation(state => state.views.get("chat"))',
+      'defineConversationView({ target: "chat" })',
       'ctx.workspaceChanges.diff(sessionId, seq, 0)',
       'ctx.remote.$stream(options)',
+      'slots.register("sidebar.session.action", NewSessionHoc)',
       'children: { "app-cast.overlay": child, "conversation.chat.selection-actions": selection }',
     ].join('\n'))).toEqual([]);
   });

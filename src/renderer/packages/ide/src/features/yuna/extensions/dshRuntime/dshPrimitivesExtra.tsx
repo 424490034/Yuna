@@ -5,8 +5,8 @@
  * Checkbox、Input、Tag、StateDot、MenuItemButton。视觉使用宿主主题令牌，行为面保持一致。
  */
 import {
-  forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef,
-  type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactElement,
+  forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type ButtonHTMLAttributes, type ComponentPropsWithoutRef, type DragEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactElement,
   type ReactNode, type RefObject,
 } from 'react';
 import styled from 'styled-components';
@@ -1299,3 +1299,88 @@ export function DshDetailDocument(props: DshDetailDocumentProps): ReactElement |
     </section>
   );
 }
+/** DropZone 的视口矩形。 */
+export interface DshDropZoneRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** 官方 DropZone 的宿主等价实现：覆盖指定矩形并在放下时回调。 */
+export function DshDropZone({
+  rect,
+  icon,
+  label,
+  quiet = false,
+  raised = false,
+  onDrop,
+}: {
+  readonly rect: DshDropZoneRect;
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly quiet?: boolean;
+  readonly raised?: boolean;
+  readonly onDrop: () => void;
+}): ReactElement {
+  const [over, setOver] = useState(false);
+  const accept = (event: DragEvent<HTMLDivElement>): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    setOver(true);
+  };
+  return (
+    <div
+      data-drop-zone=""
+      data-active={over || undefined}
+      data-quiet={quiet || undefined}
+      data-raised={raised || undefined}
+      style={{
+        position: 'fixed',
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        zIndex: raised ? 1300 : 1250,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        pointerEvents: 'auto',
+      }}
+      onDragEnter={accept}
+      onDragOver={accept}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setOver(false);
+        onDrop();
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '10px 14px',
+          borderRadius: 12,
+          border: `1px dashed ${over ? 'var(--void-accent)' : 'var(--void-border-2)'}`,
+          background: 'var(--void-bg-elevated)',
+          color: 'var(--void-fg-1)',
+        }}
+      >
+        {icon}
+        <span>{label}</span>
+      </div>
+    </div>
+  );
+}
+
+/** 菜单材料的透传 div；IDE 全局菜单样式负责实际视觉。 */
+export const DshMenuSurface = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'> & {
+  readonly compact?: boolean;
+  readonly phase?: 'enter' | 'dismiss' | 'replace';
+}>(function DshMenuSurface({ compact: _compact, phase, className, ...props }, ref) {
+  return <div {...props} ref={ref} data-menu-material="translucent" data-menu-phase={phase} className={className} />;
+});

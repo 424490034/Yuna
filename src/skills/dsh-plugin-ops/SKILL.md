@@ -65,6 +65,10 @@ when the verdict is 暂不支持 (unsupported).
 6. Report the verdict with evidence **before** installing. Never bypass the
    install gate or fabricate support for a missing key.
 
+Subagent-related compatibility must reuse the IDE's existing `AgentSessionState`
+and subagent drawer. Its projection is exposed as DSH `subagentCatalog` /
+`subagentTiming` data; do not create a second subagent runtime or DSH native
+session for a plugin.
 The same three-way label is shown on the plugin card in the plugin panel
 (支持级别徽标), derived from the `plugins:doctor` report (ignoring activation).
 

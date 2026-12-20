@@ -15,6 +15,7 @@ import {
 } from './dshWorkspaceNavigationBridge';
 import { dshRetainedSessionService } from './sessions/dshRetainedSessionService';
 import { composerSegmentsActions } from '../../utils/composerStore';
+import { DSH_OPEN_SUBAGENT_SESSION_EVENT, type DshSubagentAddress } from './dshSubagentProjection';
 
 export interface DshCurrentSessionSnapshot {
   readonly sessionId?: string;
@@ -65,8 +66,14 @@ getDshWorkspaceNavigationSnapshot().subscribe(() => {
 class IdeDshUiWorkspaceService {
   readonly current = currentSessionSource;
 
-  openSession(sessionId: string): void {
-    void openDshWorkspaceSession(sessionId).catch((error: unknown) => {
+  openSession(target: string | DshSubagentAddress): void {
+    if (typeof target !== 'string') {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(DSH_OPEN_SUBAGENT_SESSION_EVENT, { detail: target }));
+      }
+      return;
+    }
+    void openDshWorkspaceSession(target).catch((error: unknown) => {
       console.warn('uiWorkspace.openSession failed:', error);
     });
   }
