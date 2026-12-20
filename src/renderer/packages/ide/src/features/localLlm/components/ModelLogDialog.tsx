@@ -5,7 +5,10 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Modal, Spin } from 'antd';
 import styled from 'styled-components';
-import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../shared/localLlm/contracts';
+import {
+  LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  type LocalLlmGatewayRequestLogEntry,
+} from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
@@ -62,16 +65,24 @@ export function ModelLogDialog(props: ModelLogDialogProps): ReactElement {
   const [loading, setLoading] = useState(false);
   // 读取失败
   const [failed, setFailed] = useState(false);
+  // 本地网关最近请求用量
+  const [gatewayRequests, setGatewayRequests] = useState<LocalLlmGatewayRequestLogEntry[]>([]);
 
   // 拉取一次日志尾部
   const load = useCallback(async () => {
-    try {
-      const result = await localLlmApi.readLogTail(200);
-      setFile(result.file);
-      setLines(result.lines);
+    const [tailResult, requestResult] = await Promise.allSettled([
+      localLlmApi.readLogTail(200),
+      localLlmApi.readGatewayRequestLog(),
+    ]);
+    if (tailResult.status === 'fulfilled') {
+      setFile(tailResult.value.file);
+      setLines(tailResult.value.lines);
       setFailed(false);
-    } catch {
+    } else {
       setFailed(true);
+    }
+    if (requestResult.status === 'fulfilled') {
+      setGatewayRequests(requestResult.value);
     }
   }, []);
 
@@ -103,6 +114,19 @@ export function ModelLogDialog(props: ModelLogDialogProps): ReactElement {
         {loading ? <Spin size="small" /> : null}
         {failed ? <span>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</span> : null}
       </LogMeta>
+      {gatewayRequests.length > 0 ? (
+        <>
+          <LogMeta>网关请求用量（最近 {gatewayRequests.length} 条）</LogMeta>
+          <LogView aria-label="网关请求用量">
+            {gatewayRequests
+              .map(
+                (entry) =>
+                  `${new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false })}  ${entry.gatewayName}  ${entry.modelId}  输入 ${entry.inputTokens} / 输出 ${entry.outputTokens} / 合计 ${entry.totalTokens}`,
+              )
+              .join('\n')}
+          </LogView>
+        </>
+      ) : null}
       {lines.length > 0 ? (
         <LogView aria-label="运行日志内容">{lines.join('\n')}</LogView>
       ) : (

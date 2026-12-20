@@ -13,6 +13,10 @@ import { NodeIPCServerUrl } from '../../../consts/router';
 import type { LocalLlmService } from '../../../../localLlm/LocalLlmService';
 import type { LocalLlmSupervisorOperationResult } from '../../../../localLlm/LocalLlmSupervisor';
 import { createLocalLlmHandlers } from '../handlers';
+import {
+  clearLocalGatewayRequestLog,
+  recordLocalGatewayRequest,
+} from '../../../../aiRuntime/gateway/localGateway/localGatewayRequestLog';
 
 // 构造最小快照
 function createSnapshot(revision = 1): LocalLlmSnapshot {
@@ -98,6 +102,9 @@ describe('localLlm 管理路由处理器', () => {
       LOCAL_LLM_MANAGEMENT_ROUTES.listDistribution.path,
     );
     expect(NodeIPCServerUrl.LocalLlmLogTail).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.logTail.path);
+    expect(NodeIPCServerUrl.LocalLlmGatewayRequestLog).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.gatewayRequestLog.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );
@@ -221,6 +228,33 @@ describe('localLlm 管理路由处理器', () => {
     await expect(
       handlers.logTail({ requestBody: { body: { maxLines: 501 } } }),
     ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+  });
+
+  it('读取最近本地网关请求用量', async () => {
+    clearLocalGatewayRequestLog();
+    recordLocalGatewayRequest({
+      gatewayId: 'gw-test',
+      gatewayName: '测试网关',
+      providerId: 'local-llm',
+      modelId: 'model-a',
+      usage: {
+        inputTokens: 2,
+        outputTokens: 3,
+        cachedTokens: 1,
+        cachedWriteTokens: 0,
+      } as never,
+      at: 1000,
+    });
+    const { handlers } = createHarness();
+    const result = await handlers.gatewayRequestLog();
+    expect(result.entries[0]).toMatchObject({
+      gatewayId: 'gw-test',
+      modelId: 'model-a',
+      inputTokens: 2,
+      outputTokens: 3,
+      totalTokens: 6,
+    });
+    clearLocalGatewayRequestLog();
   });
 
   it('安装模块只透传 moduleId 与 moduleVersion，成功返回最新快照', async () => {

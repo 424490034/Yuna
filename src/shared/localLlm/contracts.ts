@@ -1374,6 +1374,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   installModule: { name: 'LocalLlmModuleInstall', path: '/local-llm/module/install' },
   // 读取最近修改的模块日志尾部
   logTail: { name: 'LocalLlmLogTail', path: '/local-llm/logs/tail' },
+  // 读取本地网关最近请求用量
+  gatewayRequestLog: {
+    name: 'LocalLlmGatewayRequestLog',
+    path: '/local-llm/gateway-requests',
+  },
 } as const;
 
 // 管理路由名类型
@@ -1404,6 +1409,36 @@ export interface LocalLlmLogTailResponse {
   file: string | null;
   // 按时间顺序排列的尾部行
   lines: string[];
+}
+
+// 本地网关最近一次请求的用量记录
+export interface LocalLlmGatewayRequestLogEntry {
+  // 记录时间（毫秒时间戳）
+  at: number;
+  // 网关 ID
+  gatewayId: string;
+  // 网关名称
+  gatewayName: string;
+  // 供应商 ID
+  providerId: string;
+  // 模型 ID
+  modelId: string;
+  // 输入 token 数
+  inputTokens: number;
+  // 输出 token 数
+  outputTokens: number;
+  // 缓存读取 token 数
+  cacheReadTokens: number;
+  // 缓存写入 token 数
+  cacheWriteTokens: number;
+  // 合计 token 数
+  totalTokens: number;
+}
+
+// 本地网关最近请求用量响应
+export interface LocalLlmGatewayRequestLogResponse {
+  // 按时间倒序的请求用量记录
+  entries: LocalLlmGatewayRequestLogEntry[];
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

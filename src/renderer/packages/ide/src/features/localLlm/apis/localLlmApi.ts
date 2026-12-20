@@ -10,6 +10,7 @@ import {
   LOCAL_LLM_BACKEND_KINDS,
   LOCAL_LLM_MANAGEMENT_ROUTES,
   type LocalLlmEstimateResponse,
+  type LocalLlmGatewayRequestLogEntry,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -65,6 +66,8 @@ export interface LocalLlmApi {
   estimateMemory: (request: LocalLlmLoadRequest) => Promise<LocalLlmEstimateResponse>;
   // 读取最近修改的模块日志尾部
   readLogTail: (maxLines?: number) => Promise<LocalLlmLogTailResponse>;
+  // 读取本地网关最近请求用量
+  readGatewayRequestLog: () => Promise<LocalLlmGatewayRequestLogEntry[]>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -219,6 +222,47 @@ function parseLogTailResponse(input: unknown): LocalLlmLogTailResponse {
   return { file: raw.file, lines: raw.lines as string[] };
 }
 
+// 校验网关请求用量记录
+function parseGatewayRequestLog(input: unknown): LocalLlmGatewayRequestLogEntry[] {
+  const entries = (input as { entries?: unknown } | null)?.entries;
+  if (!Array.isArray(entries)) {
+    throw new Error('local_llm_gateway_request_log_invalid');
+  }
+  const numericFields = [
+    'at',
+    'inputTokens',
+    'outputTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'totalTokens',
+  ] as const;
+  return entries.map((item) => {
+    const record = item as Record<string, unknown> | null;
+    if (
+      !record ||
+      typeof record.gatewayId !== 'string' ||
+      typeof record.gatewayName !== 'string' ||
+      typeof record.providerId !== 'string' ||
+      typeof record.modelId !== 'string' ||
+      numericFields.some((field) => typeof record[field] !== 'number')
+    ) {
+      throw new Error('local_llm_gateway_request_log_invalid');
+    }
+    return {
+      at: record.at as number,
+      gatewayId: record.gatewayId,
+      gatewayName: record.gatewayName,
+      providerId: record.providerId,
+      modelId: record.modelId,
+      inputTokens: record.inputTokens as number,
+      outputTokens: record.outputTokens as number,
+      cacheReadTokens: record.cacheReadTokens as number,
+      cacheWriteTokens: record.cacheWriteTokens as number,
+      totalTokens: record.totalTokens as number,
+    };
+  });
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -312,5 +356,12 @@ export const localLlmApi: LocalLlmApi = {
       maxLines === undefined ? {} : { maxLines },
     );
     return parseLogTailResponse(raw);
+  },
+  async readGatewayRequestLog() {
+    const raw = await postManagementRaw(
+      LOCAL_LLM_MANAGEMENT_ROUTES.gatewayRequestLog.path,
+      {},
+    );
+    return parseGatewayRequestLog(raw);
   },
 };

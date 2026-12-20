@@ -535,6 +535,10 @@ describe('导出常量冻结', () => {
       listDistribution: { name: 'LocalLlmDistributionList', path: '/local-llm/module/distribution' },
       installModule: { name: 'LocalLlmModuleInstall', path: '/local-llm/module/install' },
       logTail: { name: 'LocalLlmLogTail', path: '/local-llm/logs/tail' },
+      gatewayRequestLog: {
+        name: 'LocalLlmGatewayRequestLog',
+        path: '/local-llm/gateway-requests',
+      },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

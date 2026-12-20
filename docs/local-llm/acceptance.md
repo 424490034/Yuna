@@ -595,3 +595,12 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：localGatewayLocalLlm tests 16 tests 通过（新增流式 logprobs 分片断言）；ESLint exit 0、serial typecheck exit 0。
 
 仍未实现：PDF/Office 请求内文档转换、请求级 token 用量日志、真实 MoE/vision/投机解码验收。
+
+## 45. 本地网关请求级 token 用量日志
+
+- 新增 `localGatewayRequestLog` 内存环形记录：成功请求的 usage 记录按网关分组，每网关最多 50 条，含时间、网关名、provider/model、输入/输出/缓存读写/合计 token；重启清空、不写盘。
+- `buildUsageRecorder` 在原有 usage 统计落账之外追加请求记录。
+- 新增管理接口 `/local-llm/gateway-requests` 与 `LocalLlmApi.readGatewayRequestLog`；`ModelLogDialog` 在运行日志外新增“网关请求用量（最近 N 条）”区块，并随日志窗口每 2 秒刷新。
+- 验证：contracts 94 tests、handlers 16 tests、useLocalLlmController 9 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未实现：PDF/Office 请求内文档转换、真实 MoE/vision/投机解码验收。

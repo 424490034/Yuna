@@ -1106,6 +1106,7 @@ export enum NodeIPCServerUrl {
   LocalLlmDistributionList = '/local-llm/module/distribution',
   LocalLlmInstallModule = '/local-llm/module/install',
   LocalLlmLogTail = '/local-llm/logs/tail',
+  LocalLlmGatewayRequestLog = '/local-llm/gateway-requests',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

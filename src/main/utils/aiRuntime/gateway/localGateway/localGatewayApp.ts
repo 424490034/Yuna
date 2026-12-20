@@ -31,6 +31,7 @@ import type { LocalGatewayFailoverState } from './localGatewayFailover';
 import { routeWithFailover } from './localGatewayRouter';
 import { buildGatewayIdentityHeaders } from './identityRecipes';
 import { recordLocalGatewayUsage } from './localGatewayUsage';
+import { recordLocalGatewayRequest } from './localGatewayRequestLog';
 import { resolveOpencodeSessionIdentity, type OpencodeProtocol } from './opencodeSessionIdentity';
 import { screenLanRequestSource } from './localGatewaySourceGuard';
 import { estimateGeminiTokenCount, isSameSecret } from './localGatewayUtils';
@@ -103,6 +104,13 @@ function buildUsageRecorder(
 ) {
   return (usage: AccumulatedUsage): void => {
     recordLocalGatewayUsage({
+      gatewayId: options.gatewayId,
+      gatewayName: options.gatewayName,
+      providerId,
+      modelId,
+      usage,
+    });
+    recordLocalGatewayRequest({
       gatewayId: options.gatewayId,
       gatewayName: options.gatewayName,
       providerId,

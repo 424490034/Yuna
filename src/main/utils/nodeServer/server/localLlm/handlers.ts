@@ -9,6 +9,7 @@ import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDistributionListing,
   type LocalLlmEstimateResponse,
+  type LocalLlmGatewayRequestLogResponse,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -23,6 +24,7 @@ import {
   validateLocalLlmUnloadRequest,
 } from '../../../../../shared/localLlm/validation';
 import type { LocalLlmService } from '../../../localLlm/LocalLlmService';
+import { getLocalGatewayRequestLog } from '../../../aiRuntime/gateway/localGateway/localGatewayRequestLog';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -62,6 +64,8 @@ export interface LocalLlmRouteHandlers {
   logTail: (
     context?: LocalLlmHandlerContext<{ maxLines?: number }>,
   ) => Promise<LocalLlmLogTailResponse>;
+  // 读取本地网关最近请求用量
+  gatewayRequestLog: () => Promise<LocalLlmGatewayRequestLogResponse>;
 }
 
 // 构造统一不可用错误
@@ -231,6 +235,9 @@ export function createLocalLlmHandlers(
         maxLines = body.maxLines;
       }
       return service.getLogTail(maxLines);
+    },
+    async gatewayRequestLog() {
+      return { entries: getLocalGatewayRequestLog(50) };
     },
   };
 }

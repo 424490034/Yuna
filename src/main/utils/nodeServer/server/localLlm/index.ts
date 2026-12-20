@@ -28,3 +28,5 @@ export const localLlmDistributionListHandler = handlers.distributionList;
 export const localLlmInstallModuleHandler = handlers.installModule;
 // 读取最近修改的模块日志尾部
 export const localLlmLogTailHandler = handlers.logTail;
+// 读取本地网关最近请求用量
+export const localLlmGatewayRequestLogHandler = handlers.gatewayRequestLog;
