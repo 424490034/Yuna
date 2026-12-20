@@ -703,3 +703,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 验证：`LocalLlmModelDownloadManager.test.ts` 新增更新替换测试（临时 .update 下载、成功后内容替换、备份/临时清理、来源 sha 更新）；manager + updates tests 7 tests 通过；ESLint exit 0、serial typecheck exit 0。
 
 仍未接入：模型更新后自动重新检查与模型重载提示、真正的暂停/任务组/批量下载、其它部署待办。
+
+## 57. 部署功能补齐 10：Discover 文件已下载状态
+
+- `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
+- `discoverFiles` handler 结合当前模型目录给每个文件补 `downloaded`；`LocalLlmApi.discoverModelFiles` 校验该字段。
+- `DiscoverDialog` 文件行在已存在时显示“已下载”，禁用下载按钮，避免重复下载覆盖。
+- 验证：`LocalLlmHubDiscover.test.ts` 新增已下载判定/越界路径测试，5 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：模型更新后自动重新检查与模型重载提示、真正的暂停/任务组/批量下载、其它部署待办。

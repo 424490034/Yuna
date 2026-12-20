@@ -2,9 +2,13 @@
  * Hugging Face GGUF 搜索解析测试。
  * @jest-environment node
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   evaluateDiscoverFileFit,
   getHuggingFaceGgufModelFiles,
+  isDiscoverFileDownloaded,
   searchHuggingFaceGgufModels,
 } from '../LocalLlmHubDiscover';
 import type { LocalLlmCapabilitiesResponse } from '../../../../shared/localLlm/contracts';
@@ -135,5 +139,20 @@ describe('searchHuggingFaceGgufModels', () => {
     expect(evaluateDiscoverFileFit(4000, caps)).toBe('too_large');
     expect(evaluateDiscoverFileFit(null, caps)).toBe('unknown');
     expect(evaluateDiscoverFileFit(800, null)).toBe('unknown');
+  });
+
+  it('判断模型文件是否已经下载到目标目录', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-discover-'));
+    try {
+      const target = path.join(root, 'owner', 'repo', 'model.gguf');
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
+      await fs.promises.writeFile(target, 'x');
+      expect(isDiscoverFileDownloaded(root, 'owner/repo', 'model.gguf')).toBe(true);
+      expect(isDiscoverFileDownloaded(root, 'owner/repo', 'other.gguf')).toBe(false);
+      expect(isDiscoverFileDownloaded(root, 'owner/repo', '../evil.gguf')).toBe(false);
+      expect(isDiscoverFileDownloaded(null, 'owner/repo', 'model.gguf')).toBe(false);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
   });
 });

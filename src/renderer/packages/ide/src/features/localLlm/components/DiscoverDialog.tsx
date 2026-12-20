@@ -495,6 +495,7 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
                               {file.name} ·{' '}
                               {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
                               {file.quantization ?? '未知量化'} · {fitLabel(file.fit)}
+                              {file.downloaded ? ' · 已下载' : ''}
                             </FileInfo>
                             <Button
                               type="text"
@@ -518,6 +519,7 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
                                   downloadTask.state === 'verifying')
                               }
                               disabled={
+                                file.downloaded ||
                                 (downloadTask?.repoId === model.id &&
                                   downloadTask.fileName === file.name &&
                                   downloadTask.state === 'done') ||

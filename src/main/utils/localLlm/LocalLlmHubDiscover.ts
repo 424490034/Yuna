@@ -1,6 +1,8 @@
 /**
  * Hugging Face GGUF 模型发现：只读搜索，不负责下载。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import type {
   LocalLlmCapabilitiesResponse,
   LocalLlmDiscoverFile,
@@ -132,7 +134,7 @@ function quantizationOf(name: string): string | null {
 // 读取仓库内的 GGUF 文件详情（大小、量化类型、sha256）
 export async function getHuggingFaceGgufModelFiles(
   options: LocalLlmHubFilesOptions,
-): Promise<Array<Omit<LocalLlmDiscoverFile, 'fit'>>> {
+): Promise<Array<Omit<LocalLlmDiscoverFile, 'fit' | 'downloaded'>>> {
   const id = options.id.trim();
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(id)) {
     throw new Error('huggingface_detail_invalid');
@@ -164,7 +166,7 @@ export async function getHuggingFaceGgufModelFiles(
   if (!Array.isArray(siblings)) {
     return [];
   }
-  const files: Array<Omit<LocalLlmDiscoverFile, 'fit'>> = [];
+  const files: Array<Omit<LocalLlmDiscoverFile, 'fit' | 'downloaded'>> = [];
   for (const item of siblings) {
     if (typeof item !== 'object' || item === null) {
       continue;
@@ -206,4 +208,25 @@ export function evaluateDiscoverFileFit(
     return 'partial';
   }
   return 'too_large';
+}
+
+// 判断模型文件是否已存在于 `<modelsDir>/<repoId>/<fileName>`
+export function isDiscoverFileDownloaded(
+  modelsDir: string | null,
+  repoId: string,
+  fileName: string,
+): boolean {
+  if (modelsDir === null) {
+    return false;
+  }
+  const segments = fileName.split('/');
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..' || segment.includes('\\'))) {
+    return false;
+  }
+  const root = path.resolve(modelsDir);
+  const target = path.resolve(root, ...repoId.split('/'), ...segments);
+  if (!target.startsWith(`${root}${path.sep}`)) {
+    return false;
+  }
+  return fs.existsSync(target);
 }

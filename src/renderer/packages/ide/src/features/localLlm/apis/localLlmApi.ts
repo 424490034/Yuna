@@ -332,7 +332,8 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
       (record.quantization !== null && typeof record.quantization !== 'string') ||
       (record.sha256 !== null && typeof record.sha256 !== 'string') ||
       typeof record.fit !== 'string' ||
-      !fitValues.includes(record.fit)
+      !fitValues.includes(record.fit) ||
+      typeof record.downloaded !== 'boolean'
     ) {
       throw new Error('local_llm_discover_files_invalid');
     }
@@ -342,6 +343,7 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
       quantization: record.quantization,
       sha256: record.sha256,
       fit: record.fit as LocalLlmDiscoverFile['fit'],
+      downloaded: record.downloaded,
     };
   });
 }

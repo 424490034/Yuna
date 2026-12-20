@@ -32,6 +32,7 @@ import { getLocalGatewayRequestLog } from '../../../aiRuntime/gateway/localGatew
 import {
   evaluateDiscoverFileFit,
   getHuggingFaceGgufModelFiles,
+  isDiscoverFileDownloaded,
   searchHuggingFaceGgufModels,
 } from '../../../localLlm/LocalLlmHubDiscover';
 import { LocalLlmModelDownloadManager } from '../../../localLlm/LocalLlmModelDownloadManager';
@@ -313,11 +314,14 @@ export function createLocalLlmHandlers(
       }
       try {
         const files = await getHuggingFaceGgufModelFiles({ id: body.id });
-        const capabilities = getService()?.getSnapshot().capabilities ?? null;
+        const service = getService();
+        const capabilities = service?.getSnapshot().capabilities ?? null;
+        const modelsDir = service?.getModelsDirectory() ?? null;
         return {
           files: files.map((file) => ({
             ...file,
             fit: evaluateDiscoverFileFit(file.sizeBytes, capabilities),
+            downloaded: isDiscoverFileDownloaded(modelsDir, body.id, file.name),
           })),
         };
       } catch {

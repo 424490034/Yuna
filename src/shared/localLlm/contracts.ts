@@ -1496,6 +1496,8 @@ export interface LocalLlmDiscoverFile {
   sha256: string | null;
   // 按 GPU/内存能力粗判的文件适配结果
   fit: LocalLlmDiscoverFit;
+  // 本地模型目录是否已经存在同名文件
+  downloaded: boolean;
 }
 
 // Discover 文件相对当前硬件的粗判结果
