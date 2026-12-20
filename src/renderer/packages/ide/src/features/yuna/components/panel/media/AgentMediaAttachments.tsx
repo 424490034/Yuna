@@ -1,3 +1,7 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { PluginFactoryOutlet } from '../../../extensions/PluginSlotOutlet';
+import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
+
 /**
  * 消息媒体附件条：消费工具结果的 mediaPath/displayTargets。
  * 字段缺失或无目标时整块不渲染；存在时逐项签发预览地址并交给纯展示层。
@@ -44,6 +48,98 @@ function MediaAttachmentItemView({
   );
 }
 
+/** 默认媒体列表；也作为官方 conversation.images.content Factory 的 fallback。 */
+function MediaAttachmentFallback({
+  items,
+  onOpenFile,
+}: {
+  readonly items: readonly MediaAttachmentItem[];
+  readonly onOpenFile?: (path: string) => void;
+}) {
+  return (
+    <div className="ref-msg-media-strip">
+      {items.map((item) => (
+        <MediaAttachmentItemView key={item.key} item={item} onOpenFile={onOpenFile} />
+      ))}
+    </div>
+  );
+}
+
+/** 读取一项现有 IDE 图片预览地址并交给 Factory gallery。 */
+function MediaImagePreviewProbe({
+  item,
+  onReady,
+}: {
+  readonly item: MediaAttachmentItem;
+  readonly onReady: (key: string, src: string) => void;
+}) {
+  const { src } = useMediaAttachmentPreview(item);
+  useEffect(() => {
+    if (src) onReady(item.key, src);
+  }, [item.key, onReady, src]);
+  return null;
+}
+
+/** 已签发预览 URL 的官方图片 Factory 出口。 */
+function PluginImageFactory({
+  items,
+  onOpenFile,
+}: {
+  readonly items: readonly MediaAttachmentItem[];
+  readonly onOpenFile?: (path: string) => void;
+}) {
+  const { t } = useI18n();
+  const factoryVersion = useSyncExternalStore(
+    pluginSlotRegistry.subscribe,
+    pluginSlotRegistry.getVersion,
+    pluginSlotRegistry.getVersion,
+  );
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const imageItems = useMemo(() => items.filter((item) => item.kind === 'image'), [items]);
+  const allReady = imageItems.length > 0 && imageItems.every((item) => typeof urls[item.key] === 'string');
+  const reportUrl = (key: string, src: string): void => {
+    setUrls((previous) => previous[key] === src ? previous : { ...previous, [key]: src });
+  };
+  const images = useMemo(
+    () => imageItems.flatMap((item) => {
+      const url = urls[item.key];
+      if (!url) return [];
+      return [{
+        preview: {
+          url,
+          name: item.label,
+          ...(item.width === undefined ? {} : { width: item.width }),
+          ...(item.height === undefined ? {} : { height: item.height }),
+        },
+      }];
+    }),
+    [imageItems, urls],
+  );
+  const loadImage = useMemo(() => {
+    const load = async (): Promise<string> => '';
+    load.peek = (): undefined => undefined;
+    return load;
+  }, []);
+  const fallback = <MediaAttachmentFallback items={items} onOpenFile={onOpenFile} />;
+  void factoryVersion;
+  if (!pluginSlotRegistry.factory('conversation.images.content')) return fallback;
+  return (
+    <>
+      {imageItems.map((item) => (
+        <MediaImagePreviewProbe key={item.key} item={item} onReady={reportUrl} />
+      ))}
+      {allReady ? (
+        <PluginFactoryOutlet
+          name="conversation.images.content"
+          context={{ threadId: null, workspaceRoot: null, activeWorkflowId: null, t }}
+          ownerProps={{ images, loadImage, align: 'start', compact: true }}
+          fallback={fallback}
+        />
+      ) : fallback}
+    </>
+  );
+}
+
 /** 消息媒体附件条：字段缺失或无目标时不渲染任何节点 */
 export function AgentMediaAttachments({
   mediaPath,
@@ -56,11 +152,8 @@ export function AgentMediaAttachments({
   if (items.length === 0) {
     return null;
   }
-  return (
-    <div className="ref-msg-media-strip">
-      {items.map((item) => (
-        <MediaAttachmentItemView key={item.key} item={item} onOpenFile={onOpenFile} />
-      ))}
-    </div>
-  );
+  if (items.every((item) => item.kind === 'image')) {
+    return <PluginImageFactory items={items} onOpenFile={onOpenFile} />;
+  }
+  return <MediaAttachmentFallback items={items} onOpenFile={onOpenFile} />;
 }

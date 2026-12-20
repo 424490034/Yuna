@@ -99,7 +99,26 @@ only reflects enablement):
 - **Subagent UI primitives** — added the official `DropZone`, `MenuSurface`,
   `IconAgentsOutlineRegular` and `IconPanelLeftOutlineRegular` exports used by
   `dsh-client-ui-subagent`.
-- **Unread persistence** — `sessionStatus.mark()` records are versioned in the
+- **Chat Markdown fence HOC/Factory** — `conversation.chat.markdown.fence` is
+  rendered by the existing IDE Markdown renderer with language-keyed HOC
+  selection, `lang`/`code`/`streaming` owner props, and the base code fence as
+  `children`; official `ui-action-cards` activation no longer reports an
+  unsupported slot.
+- **Connectors compatibility surfaces** — `connectors.actions` and
+  `connectors.custom` are rendered inside the existing IDE MCP panel and map
+  `setView` / `view` to its existing MCP server drawer. The official
+  ui-connectors panel is skipped so it cannot duplicate the IDE MCP UI.
+- **Message image content Factory** — `conversation.images.content` is consumed
+  by the existing message image strip through `PluginFactoryOutlet`; preview URLs
+  are prepared with the IDE's existing attachment pipeline.
+- **Developer tools bottom tabs** — `devtools.bottom.tab` contributions appear
+  after the built-in Problems / Output / Terminal / Debug tabs in the existing
+  IDE bottom panel.
+- **Git change extension points** — `forge.changes.toolbar` and
+  `forge.changes.file.menu` are rendered by the existing Git pane and file
+  context menu using the current IDE session and changed-file facts.
+- **Plugin section icon** — `settings.plugins.sectionIcon` is rendered inside
+  each plugin-contributed settings tab button.- **Unread persistence** — `sessionStatus.mark()` records are versioned in the
   same-origin local storage, synchronize across IDE windows via `storage`, prune
   sessions removed from the retained catalog, and still merge with the IDE unread
   set. Remote DSH Web clients attached to the same Host do not share this local
@@ -118,14 +137,13 @@ only reflects enablement):
   differ; `plugins:doctor` now emits a `compatibility` warning when the plugin
   bundle uses a known approximate name.
 - **Slots without a host outlet** — current gaps are
-  `connectors.actions`, `connectors.custom`, `conversation.chat.markdown.fence`,
-  `devtools.bottom.tab`, and the six `forge.*` review/diff slots. They remain in
+  `forge.change-request.card.actions`, `forge.diff.comment.actions`,
+  `forge.diff.line.annotation`, and `forge.review.conversation`. They remain in
   the authoritative vocabulary and are returned by
-  `listUnmappedOfficialSlotIds()`. Existing no-outlet names also
-  include `mnemon.component.settings/status`, `mnemon.source.page`,
-  `settings.plugins.sectionIcon`, and `conversation.images.content`.
-  `app-cast.overlay` and `conversation.chat.selection-actions` are child slots and
-  work when their already-supported parent slot renders.
+  `listUnmappedOfficialSlotIds()`. `mnemon.component.settings/status` and
+  `mnemon.source.page` remain plugin-specific child outlets; `app-cast.overlay`
+  and `conversation.chat.selection-actions` are child slots and work when their
+  supported parent slot renders.
 - **`workspaceChanges.summary`** — synchronous reader is backed by an async host
   request; the first call may return `undefined`, with the value available from
   cache after prefetch completes → 部分支持.

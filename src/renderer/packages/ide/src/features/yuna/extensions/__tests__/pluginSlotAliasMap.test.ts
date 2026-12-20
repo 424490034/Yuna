@@ -120,13 +120,7 @@ describe('listUnmappedOfficialSlotIds', () => {
     expect(unmapped).not.toContain('sidebar.brand.*');
     // info 官方 0.3.0-rc.4 新增且 IDE 暂无等价容器的出口必须显式列出，不能伪装成全部已映射。
     expect(unmapped).toEqual([
-      'connectors.actions',
-      'connectors.custom',
-      'conversation.chat.markdown.fence',
-      'devtools.bottom.tab',
       'forge.change-request.card.actions',
-      'forge.changes.file.menu',
-      'forge.changes.toolbar',
       'forge.diff.comment.actions',
       'forge.diff.line.annotation',
       'forge.review.conversation',

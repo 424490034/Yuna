@@ -1,9 +1,11 @@
-import { useCallback, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
 import { useI18n } from '../../i18n';
 import { statusBadgeClass } from './scmShared';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmTreeIndent } from './ScmTreeIndent';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { getDshCurrentSessionSource } from '../../extensions/dshRuntime/dshUiWorkspaceService';
 
 /** 变更行操作集合（由组组件按 rootKey 装配；discardFolder 供树目录行使用，缺省时不提供目录批量丢弃） */
 export type ScmRowActions = {
@@ -63,6 +65,33 @@ type Props = {
 export function ScmChangeRow({ rel, xy, section, actions, showDir = true, selection, depth = 0 }: Props) {
 	const { t } = useI18n();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+	const dshCurrentSessionSource = getDshCurrentSessionSource();
+	const dshCurrentSession = useSyncExternalStore(
+		dshCurrentSessionSource.subscribe,
+		dshCurrentSessionSource.getSnapshot,
+		dshCurrentSessionSource.getSnapshot,
+	);
+	const forgeTarget = useMemo(
+		() => dshCurrentSession.sessionId
+			? { sessionId: dshCurrentSession.sessionId, source: { kind: 'local' as const } }
+			: null,
+		[dshCurrentSession.sessionId],
+	);
+	const forgeFile = useMemo(() => ({
+		path: rel,
+		previousPath: null,
+		status: xy.startsWith('??')
+			? 'added' as const
+			: xy.includes('D')
+				? 'deleted' as const
+				: xy.includes('R')
+					? 'renamed' as const
+					: 'modified' as const,
+		binary: false,
+		layer: 'implementation' as const,
+		hunks: [],
+		digest: `${section}:${xy}:${rel}`,
+	}), [rel, section, xy]);
 	const fileName = rel.replace(/\\/g, '/').split('/').pop() ?? rel;
 	// 徽标字母：冲突恒 U；untracked（??）恒 U；其余取 XY 末位有效字符
 	const badge = xy.startsWith('??') || section === 'conflict' ? 'U' : xy.replace(/\./g, '').slice(-1) || 'M';
@@ -223,7 +252,28 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true, select
 				<span className={`ref-scm-badge ${statusBadgeClass(xy.startsWith('??') ? '??' : xy)}`}>{badge}</span>
 			</span>
 			{menu ? (
-				<ScmContextMenu x={menu.x} y={menu.y} items={buildMenu()} onClose={() => setMenu(null)} />
+				<ScmContextMenu
+					x={menu.x}
+					y={menu.y}
+					items={buildMenu()}
+					onClose={() => setMenu(null)}
+					content={forgeTarget ? (
+						<PluginSlotOutlet
+							slotId="forge.changes.file.menu"
+							context={{
+								threadId: dshCurrentSession.sessionId ?? null,
+								workspaceRoot: null,
+								activeWorkflowId: null,
+								t,
+							}}
+							ownerProps={{
+								target: forgeTarget,
+								file: forgeFile,
+								dismiss: () => setMenu(null),
+							}}
+						/>
+					) : undefined}
+				/>
 			) : null}
 		</div>
 	);

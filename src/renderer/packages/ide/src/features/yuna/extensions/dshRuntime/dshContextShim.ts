@@ -1785,7 +1785,17 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
         unsupported.push(slotName);
         return () => undefined;
       }
-      // 官方 ui-action-cards 的 turnTail 由 IDE 的自适应 DshActionCardTail 替代渲染。
+      const officialConnectorsBundle = [pluginId, descriptor.registrant, descriptor.module]
+        .some((value) => typeof value === 'string' && value.includes('dsh-client-ui-connectors'));
+      if (
+        officialConnectorsBundle
+        && ((slotName === 'plugins.tab' && descriptor.id === 'connectors')
+          || slotName === 'connectors.actions'
+          || slotName === 'connectors.custom')
+      ) {
+        // IDE MCP 面板已提供官方连接器入口与自定义 server 管理；跳过同功能原生面板，避免双份 UI。
+        return track(() => undefined);
+      }      // 官方 ui-action-cards 的 turnTail 由 IDE 的自适应 DshActionCardTail 替代渲染。
       // 它仍须继续激活以提供 actionCards registry；只跳过映射到 chat.message.after 的重复节点，
       // 避免两套 frame 同时显示或官方 frame 因缺少完整 ConversationLocation 进入错误边界。
       if (

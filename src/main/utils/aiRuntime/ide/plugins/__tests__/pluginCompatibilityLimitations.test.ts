@@ -16,12 +16,12 @@ describe('findDshPluginCompatibilityLimitations', () => {
       'ctx.workspaceChanges.summary(sessionId, seq)',
       'ctx.webTerminals.list()',
       'slots.register("mnemon.source.page", Page)',
-      'slots.register("settings.plugins.sectionIcon", Icon)',
-      'slots.register("conversation.images.content", Factory)',
+
+
       'slots.register("conversation.header.left", Header)',
       'slots.register("sidebar.right.tab.preview", Tab)',
       'slots.register("deliverables.review.file.actions", Actions)',
-      'slots.register("connectors.actions", ConnectorAction)',
+
       'slots.register("forge.review.conversation", ReviewChat)',
     ].join('\n'));
     expect(limitations.map((item) => item.id)).toEqual([
@@ -29,8 +29,6 @@ describe('findDshPluginCompatibilityLimitations', () => {
       'workspace-summary',
       'web-terminals',
       'slot-mnemon',
-      'slot-settings-plugin-icon',
-      'slot-conversation-images',
       'slot-approximate',
       'slot-missing-top-level',
     ]);
@@ -43,6 +41,7 @@ describe('findDshPluginCompatibilityLimitations', () => {
       'defineConversationView({ target: "chat" })',
       'ctx.workspaceChanges.diff(sessionId, seq, 0)',
       'ctx.remote.$stream(options)',
+      'slots.register("connectors.actions", ConnectorAction)',
       'slots.register("sidebar.session.action", NewSessionHoc)',
       'children: { "app-cast.overlay": child, "conversation.chat.selection-actions": selection }',
     ].join('\n'))).toEqual([]);

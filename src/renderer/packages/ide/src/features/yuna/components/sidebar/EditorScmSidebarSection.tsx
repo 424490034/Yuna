@@ -4,7 +4,7 @@
  * 由侧栏容器挂载并保活（active 门控状态刷新与画布重拉）。
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
 import { useAppShellChromeCore, useAppShellGitActions, useAppShellGitFiles, useAppShellGitMeta, useAppShellWorkspace } from '../shell/appShellContexts';
 import { GitUnavailableState } from '../common/gitBadge';
 import { classifyGitUnavailableReason, type GitUnavailableReason } from '../../utils/gitAvailability';
@@ -28,6 +28,8 @@ import { useScmViewPrefs } from '../../hooks/useScmViewPrefs';
 import { ScmRepositoriesRepoInput, ScmRepositoriesRepoView } from './scm/repositories/types';
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
 import { getExtHostBootStatus, startExtHostBootstrap, subscribeExtHostBootStatus } from '../../extensions/extHostBoot';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { getDshCurrentSessionSource } from '../../extensions/dshRuntime/dshUiWorkspaceService';
 
 /**
  * 等待扩展宿主（Monaco 服务覆盖）就绪：
@@ -113,6 +115,18 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 }: EditorGitPaneProps & { active?: boolean }) {
 	const { t } = useAppShellChromeCore();
 	const { workspace } = useAppShellWorkspace();
+	const dshCurrentSessionSource = getDshCurrentSessionSource();
+	const dshCurrentSession = useSyncExternalStore(
+		dshCurrentSessionSource.subscribe,
+		dshCurrentSessionSource.getSnapshot,
+		dshCurrentSessionSource.getSnapshot,
+	);
+	const forgeChangesTarget = useMemo(
+		() => dshCurrentSession.sessionId
+			? { sessionId: dshCurrentSession.sessionId, source: { kind: 'local' as const } }
+			: null,
+		[dshCurrentSession.sessionId],
+	);
 	const { refreshGit, refreshReferenceStatus } = useAppShellGitActions();
 	// 扩展宿主就绪前不渲染 SCM 面板，避免 Monaco 服务未初始化导致白屏
 	const extHostReady = useScmExtHostReady();
@@ -645,7 +659,22 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 								</button>
 							</>
 						) : null}
-						{/* info 标题动作：More Actions（VS Code 分组子菜单） */}
+						{forgeChangesTarget ? (
+							<PluginSlotOutlet
+								slotId="forge.changes.toolbar"
+								context={{
+									threadId: dshCurrentSession.sessionId ?? null,
+									workspaceRoot: workspace ?? null,
+									activeWorkflowId: null,
+									t,
+								}}
+								ownerProps={{
+									target: forgeChangesTarget,
+									form: 'bar',
+									close: () => undefined,
+								}}
+							/>
+						) : null}						{/* info 标题动作：More Actions（VS Code 分组子菜单） */}
 						<button
 							type="button"
 							className="ref-editor-sidebar-action"
