@@ -285,11 +285,29 @@ describe('本地模型网关显式 local-llm 分支', () => {
     expect(response.status).toBe(400);
   });
 
+  it('legacy completions 的 echo 会在回答前拼接原始 prompt', async () => {
+    const response = await buildApp().handle(
+      new Request('http://127.0.0.1:23400/v1/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${API_KEY}` },
+        body: JSON.stringify({
+          model: 'local-llm:model-a',
+          prompt: 'hi',
+          echo: true,
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { choices: Array<{ text: string }> };
+    expect(json.choices[0].text).toBe('hihello');
+  });
+
   it('legacy completions 请求体转换为单条 user chat 消息', () => {
     const converted = buildChatCompletionRequestFromCompletion({
       model: 'local-llm:model-a',
       prompt: 'hello prompt',
       max_tokens: 32,
+      n: 2,
       stream: true,
     });
     expect(converted).toEqual({
@@ -300,6 +318,7 @@ describe('本地模型网关显式 local-llm 分支', () => {
         messages: [{ role: 'user', content: 'hello prompt' }],
         stream: true,
         max_tokens: 32,
+        n: 2,
       },
     });
   });

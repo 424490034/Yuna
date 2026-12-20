@@ -42,6 +42,7 @@ const PASSTHROUGH_FIELDS = [
   'stop',
   'user',
   'stream_options',
+  'n',
 ] as const;
 
 // 将 legacy completions 请求体转换为 chat completions 请求体
@@ -76,7 +77,15 @@ export function buildChatCompletionRequestFromCompletion(
 // 将 legacy completions 请求体转换为一个或多个 chat completions 请求体
 export function buildChatCompletionRequestsFromCompletion(
   input: unknown,
-): { ok: true; stream: boolean; chatBodies: JsonRecord[] } | CompletionConversionFailure {
+):
+  | {
+      ok: true;
+      stream: boolean;
+      chatBodies: JsonRecord[];
+      prompts: string[];
+      echo: boolean;
+    }
+  | CompletionConversionFailure {
   if (!isRecord(input)) {
     return { ok: false, message: 'request body must be a JSON object' };
   }
@@ -88,6 +97,9 @@ export function buildChatCompletionRequestsFromCompletion(
     if (stream) {
       return { ok: false, message: 'streaming multiple prompts is not supported' };
     }
+    if (input.echo === true) {
+      return { ok: false, message: 'echo with multiple prompts is not supported' };
+    }
     const chatBodies: JsonRecord[] = [];
     for (const prompt of input.prompt) {
       const converted = buildChatCompletionRequestFromCompletion({ ...input, prompt });
@@ -96,13 +108,29 @@ export function buildChatCompletionRequestsFromCompletion(
       }
       chatBodies.push(converted.chatBody);
     }
-    return { ok: true, stream, chatBodies };
+    return {
+      ok: true,
+      stream,
+      chatBodies,
+      prompts: input.prompt as string[],
+      echo: false,
+    };
   }
   const converted = buildChatCompletionRequestFromCompletion(input);
   if (!converted.ok) {
     return converted;
   }
-  return { ok: true, stream: converted.stream, chatBodies: [converted.chatBody] };
+  const echo = input.echo === true;
+  if (echo && converted.stream) {
+    return { ok: false, message: 'streaming echo is not supported' };
+  }
+  return {
+    ok: true,
+    stream: converted.stream,
+    chatBodies: [converted.chatBody],
+    prompts: [input.prompt as string],
+    echo,
+  };
 }
 
 // 将 chat completion 响应转换为 legacy text completion 响应

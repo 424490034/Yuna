@@ -605,8 +605,12 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
             const choices = Array.isArray(out.choices) ? out.choices : [];
             for (const choice of choices) {
               if (typeof choice === 'object' && choice !== null) {
+                const record = choice as Record<string, unknown>;
                 mergedChoices.push({
-                  ...(choice as Record<string, unknown>),
+                  ...record,
+                  ...(built.echo
+                    ? { text: `${built.prompts[index] ?? ''}${String(record.text ?? '')}` }
+                    : {}),
                   index: mergedChoices.length,
                 });
               }
@@ -620,7 +624,7 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
             );
           }
           return Response.json(
-            built.chatBodies.length === 1
+            built.chatBodies.length === 1 && !built.echo
               ? first
               : { ...first, choices: mergedChoices },
             { status: 200 },
