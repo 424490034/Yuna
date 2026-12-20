@@ -4,33 +4,26 @@
  * 将物理键盘事件转为手势快照：先派发固定命令观察者，再匹配已注册命令，
  * 按输入区域过滤并调用命令 resolve；handled 时阻止默认行为并执行动作。
  */
-import { normalizeDshShortcutBinding } from './dshShortcutBinding';
 import type {
-  DshNormalizedBinding,
-  DshShortcutCommand,
   DshShortcutContext,
   DshShortcutFixedCommand,
   DshShortcutFixedInput,
-  DshShortcutPlatform,
-  DshShortcutProfile,
   DshShortcutRegion,
 } from './dshShortcutContracts';
+import type { DshShortcutStoreState } from './dshShortcutCatalogOps';
 import {
-  collectShortcutConflicts,
-  resolveShortcutBinding,
-  type DshShortcutStoreState,
-} from './dshShortcutCatalogOps';
+  shortcutGestureKey,
+  type DshShortcutDispatchIndex,
+} from './dshShortcutDispatchIndex';
 
 /** 派发所需共享上下文 */
 export interface DshShortcutDispatchContext {
   /** 存储状态 */
   readonly state: DshShortcutStoreState;
-  /** 当前平台 */
-  readonly platform: DshShortcutPlatform;
-  /** 当前档位 */
-  readonly profile: DshShortcutProfile;
   /** 固定输入观察者集合 */
   readonly fixedInputListeners: Set<(input: DshShortcutFixedInput) => void>;
+  /** 读取当前预计算派发索引 */
+  readonly readIndex: () => DshShortcutDispatchIndex;
 }
 
 /** keydown 解析出的手势快照 */
@@ -85,56 +78,41 @@ function buildShortcutContext(target: Element | null): DshShortcutContext {
 }
 
 /** 判断手势是否命中规范化绑定 */
-function gestureMatchesBinding(binding: DshNormalizedBinding, gesture: ShortcutGestureSnapshot): boolean {
-  if (binding.secondCode !== undefined || binding.code !== gesture.code) {
-    return false;
-  }
-  /** 绑定修饰键集合 */
-  const modifiers = new Set(binding.modifiers);
-  return (
-    modifiers.has('control') === gesture.control
-    && modifiers.has('alt') === gesture.alt
-    && modifiers.has('shift') === gesture.shift
-    && modifiers.has('meta') === gesture.meta
-  );
-}
-
 /** 派发一次固定命令输入（返回是否被消费） */
 function dispatchFixedInput(
   fixedCommands: Map<string, DshShortcutFixedCommand>,
   listeners: Set<(input: DshShortcutFixedInput) => void>,
   gesture: ShortcutGestureSnapshot,
   context: DshShortcutContext,
-  platform: DshShortcutPlatform,
+  gestureKey: string,
+  index: DshShortcutDispatchIndex,
 ): boolean {
   if (listeners.size === 0) {
     return false;
   }
-  for (const command of fixedCommands.values()) {
-    for (const rawBinding of command.bindings) {
-      /** 规范化绑定 */
-      const binding = normalizeDshShortcutBinding(rawBinding, platform);
-      if (!gestureMatchesBinding(binding, gesture)) {
-        continue;
-      }
-      /** 是否被观察者消费 */
-      let consumed = false;
-      /** 固定输入事件 */
-      const input: DshShortcutFixedInput = {
-        type: 'keydown',
-        gesture,
-        context,
-        consume: () => {
-          consumed = true;
-        },
-      };
-      for (const listener of [...listeners]) {
-        listener(input);
-      }
-      return consumed;
-    }
+  const matched = index.fixed.get(gestureKey);
+  if (!matched || matched.length === 0) {
+    return false;
   }
-  return false;
+  const command = matched[0] as DshShortcutFixedCommand;
+  if (!fixedCommands.has(command.id)) {
+    return false;
+  }
+  /** 是否被观察者消费 */
+  let consumed = false;
+  /** 固定输入事件 */
+  const input: DshShortcutFixedInput = {
+    type: 'keydown',
+    gesture,
+    context,
+    consume: () => {
+      consumed = true;
+    },
+  };
+  for (const listener of [...listeners]) {
+    listener(input);
+  }
+  return consumed;
 }
 
 /**
@@ -147,7 +125,7 @@ export function createShortcutKeydownHandler(
   context: DshShortcutDispatchContext,
 ): (event: KeyboardEvent) => void {
   /** 存储状态 */
-  const { state, platform, profile, fixedInputListeners } = context;
+  const { state, fixedInputListeners } = context;
   return (event: KeyboardEvent): void => {
     if (event.isComposing || event.defaultPrevented) {
       return;
@@ -167,29 +145,19 @@ export function createShortcutKeydownHandler(
       composing: event.isComposing,
       defaultPrevented: event.defaultPrevented,
     };
-    if (dispatchFixedInput(state.fixedCommands, fixedInputListeners, gesture, eventContext, platform)) {
+    const gestureKey = shortcutGestureKey(gesture);
+    const index = context.readIndex();
+    if (dispatchFixedInput(state.fixedCommands, fixedInputListeners, gesture, eventContext, gestureKey, index)) {
       event.preventDefault();
       return;
     }
     /** 命中命令列表 */
-    const matched: DshShortcutCommand[] = [];
-    for (const command of state.commands.values()) {
-      if (command.regions && !command.regions.includes(eventContext.region)) {
-        continue;
-      }
-      /** 当前命令绑定 */
-      const binding = resolveShortcutBinding(state, command, profile, platform);
-      if (binding !== null && gestureMatchesBinding(binding, gesture)) {
-        matched.push(command);
-      }
-    }
+    const matched = index.commands.get(gestureKey) ?? [];
     if (matched.length === 0) {
       return;
     }
-    /** 冲突表（冲突条目不可执行） */
-    const conflicts = collectShortcutConflicts(state, profile, platform);
     for (const command of matched) {
-      if ((conflicts.get(command.id) ?? []).length > 0) {
+      if (command.regions && !command.regions.includes(eventContext.region)) {
         continue;
       }
       try {

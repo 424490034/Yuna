@@ -11,6 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { aiLogger } from '../../../logger';
+import { writeFileAtomically } from '../../core/atomicFile';
 import { mergeDecisionDocument, type DecisionDelta } from './decisionDeltaCore';
 import { readDecisionDoc, rebuildDecisionMemoryIndex } from './decisionDocIO';
 import {
@@ -143,15 +144,11 @@ export async function appendDecisionDeltas(
         if (await fileExists(file)) {
           continue;
         }
-        const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
         try {
-          await fs.mkdir(dir, { recursive: true });
           const payload: DecisionBatchPayload = { v: 2, deltas: batch };
-          await fs.writeFile(tmp, JSON.stringify(payload), 'utf-8');
-          await fs.rename(tmp, file);
+          await writeFileAtomically(file, JSON.stringify(payload), { mode: 0o600 });
           written.push(file);
         } catch (error) {
-          await fs.rm(tmp, { force: true }).catch(() => undefined);
           // info 单会话写入失败不阻塞其余批次，留待下轮重试
           aiLogger.warn(
             `[decision-delta] 入队失败: session=${sessionId}, ${error instanceof Error ? error.message : String(error)}`,
@@ -264,11 +261,13 @@ export async function drainDecisionQueue(
     const current = await readDecisionDoc(docPath);
     const merged = mergeDecisionDocument({ current, deltas });
     const filePaths = files.map((entry) => entry.file);
-    const tmp = `${docPath}.${process.pid}.tmp`;
     try {
       if (merged.added > 0) {
-        await fs.writeFile(tmp, merged.content, 'utf-8');
-        await fs.rename(tmp, docPath);
+        const targetStat = await fs.stat(docPath).catch(() => undefined);
+        if (targetStat?.isDirectory()) {
+          throw new Error('decision document path is a directory');
+        }
+        await writeFileAtomically(docPath, merged.content, { mode: 0o600 });
         await rebuildDecisionMemoryIndex(memoryDir);
       }
       await consumeDecisionOutboxFiles(root, filePaths);
@@ -280,7 +279,6 @@ export async function drainDecisionQueue(
         deferred: 0,
       };
     } catch (error) {
-      await fs.rm(tmp, { force: true }).catch(() => undefined);
       await recordDecisionOutboxFailure(root, filePaths, error, nowMs).catch(() => undefined);
       aiLogger.warn(
         `[decision-delta] 合并落盘失败（按文件退避后重试）: ${error instanceof Error ? error.message : String(error)}`,

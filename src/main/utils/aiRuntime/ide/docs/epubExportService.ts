@@ -7,9 +7,7 @@
  * - 写盘后立即回读校验，结构非法时删除半成品并抛错。
  */
 
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
-import * as path from 'node:path';
+import { writeFileAtomically } from '../../core/atomicFile';
 
 import { buildSessionEpub, type EpubAttachmentInput, type EpubSessionMessage } from './epubBuildCore';
 import { readEpubPackage } from './epubReadbackCore';
@@ -149,16 +147,5 @@ export async function exportSessionEpubFile(
 
 /** 原子写入（临时文件 + 改名） */
 async function writeAtomically(filePath: string, buffer: Buffer): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const tempPath = path.join(
-    path.dirname(filePath),
-    `.${path.basename(filePath)}.tmp-${randomUUID()}`,
-  );
-  try {
-    await writeFile(tempPath, buffer);
-    await rename(tempPath, filePath);
-  } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomically(filePath, buffer, { mode: 0o600 });
 }

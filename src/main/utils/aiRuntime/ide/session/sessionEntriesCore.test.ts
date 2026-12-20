@@ -41,6 +41,17 @@ describe('sessionEntriesCore', () => {
     expect(buildBranch(entries, 'e2').map((e) => e.id)).toEqual(['e2', 'e3']);
   });
 
+  it('buildBranch：直接消费可重复迭代器，不要求先展开数组', () => {
+    const entries = linearChain();
+    const iterable: Iterable<SessionEntry> = {
+      *[Symbol.iterator]() {
+        yield* entries;
+      },
+    };
+    expect(buildBranch(iterable, 'e1').map((entry) => entry.id)).toEqual(['e1', 'e2', 'e3']);
+    expect(inferLeaf(iterable)).toBe('e3');
+  });
+
   it('分叉：branch_summary 后从分叉点取新分支', () => {
     const entries: SessionEntry[] = [
       ...linearChain(),

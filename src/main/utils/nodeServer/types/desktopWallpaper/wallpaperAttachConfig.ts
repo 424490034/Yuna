@@ -18,10 +18,17 @@ export const VISUALIZATION_THEME_RAINBOW = 'rainbow';
 // info 音频可视化默认主题色
 export const DEFAULT_VISUALIZATION_THEME_COLOR = '#ffffff';
 
+// info 音频可视化默认渐变色第二颜色
+export const DEFAULT_VISUALIZATION_GRADIENT_COLOR = '#8fe9ff';
+
 // info 壁纸窗口附加配置 - 对应原生模块 web.attach() 的用户可配置项
 export type WallpaperAttachConfigType = {
   // info 音频可视化主题色（十六进制颜色或 rainbow 七彩）
   visualizationThemeColor: string;
+  // info 是否开启主题渐变色
+  visualizationThemeGradientEnabled: boolean;
+  // info 主题渐变色第二颜色
+  visualizationThemeGradientColor: string;
   // info 壁纸置于桌面图标上方
   aboveIcons: boolean;
   // info 转发鼠标输入到壁纸窗口
@@ -77,6 +84,8 @@ export type WallpaperAttachConfigType = {
 // info 壁纸窗口附加配置默认值
 export const DefaultWallpaperAttachConfig: WallpaperAttachConfigType = {
   visualizationThemeColor: DEFAULT_VISUALIZATION_THEME_COLOR,
+  visualizationThemeGradientEnabled: false,
+  visualizationThemeGradientColor: DEFAULT_VISUALIZATION_GRADIENT_COLOR,
   aboveIcons: true,
   forwardMouseInput: false,
   forwardKeyboardInput: true,

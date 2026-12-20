@@ -7,6 +7,7 @@
  * omittedLines，保证内存有界且尾部内容始终可见。
  */
 
+import { Deque } from '@deepseek-ai/dsh-deque';
 import { decodeShellOutput } from '../../core/textEncoding';
 
 /** 输出通道 */
@@ -137,7 +138,7 @@ export class ShellOutputStream {
 	/** 未换行残片 */
 	private partial: Buffer = Buffer.alloc(0);
 	/** 待投递行 */
-	private lines: string[] = [];
+	private lines = new Deque<string>();
 	/** 待投递字符数 */
 	private pendingChars = 0;
 	/** 待投递批次累计丢弃行数 */
@@ -218,7 +219,7 @@ export class ShellOutputStream {
 			this.appendLine(this.partial);
 			this.partial = Buffer.alloc(0);
 		}
-		while (this.lines.length > 0) {
+		while (this.lines.size > 0) {
 			this.emit();
 		}
 	}
@@ -228,7 +229,7 @@ export class ShellOutputStream {
 		this.cancelled = true;
 		this.cancelTimer();
 		this.partial = Buffer.alloc(0);
-		this.lines = [];
+		this.lines.clear();
 		this.pendingChars = 0;
 		this.omittedLines = 0;
 		this.truncated = false;
@@ -250,11 +251,11 @@ export class ShellOutputStream {
 		if (partial) {
 			this.truncated = true;
 		}
-		this.lines.push(text);
+		this.lines.pushBack(text);
 		this.pendingChars += text.length + 1;
 		this.trimPending();
 		// info 容量达到单批上限立即投递，避免大块输出在解析阶段被裁剪丢弃
-		if (this.lines.length >= this.maxLinesPerUpdate || this.pendingChars >= this.maxCharsPerUpdate) {
+		if (this.lines.size >= this.maxLinesPerUpdate || this.pendingChars >= this.maxCharsPerUpdate) {
 			this.emit();
 		}
 	}
@@ -272,10 +273,10 @@ export class ShellOutputStream {
 	/** 待投递行超量时丢弃最早的行（保留最新尾部） */
 	private trimPending(): void {
 		while (
-			(this.lines.length > this.maxLinesPerUpdate * 4 || this.pendingChars > this.maxPendingChars) &&
-			this.lines.length > 0
+			(this.lines.size > this.maxLinesPerUpdate * 4 || this.pendingChars > this.maxPendingChars) &&
+			this.lines.size > 0
 		) {
-			const dropped = this.lines.shift();
+			const dropped = this.lines.popFront();
 			this.pendingChars -= (dropped?.length ?? 0) + 1;
 			this.omittedLines += 1;
 			this.droppedLines += 1;
@@ -284,14 +285,14 @@ export class ShellOutputStream {
 
 	/** 按时间或容量决定是否投递，并安排下一次节流 */
 	private maybeEmit(): void {
-		if (this.lines.length === 0) {
+		if (this.lines.size === 0) {
 			return;
 		}
 		// info 循环投递到不再满足容量条件，避免大块输出递归过深
-		while (this.lines.length > 0 && this.isEmitDue()) {
+		while (this.lines.size > 0 && this.isEmitDue()) {
 			this.emit();
 		}
-		if (this.lines.length > 0 && !this.timer) {
+		if (this.lines.size > 0 && !this.timer) {
 			this.timer = this.scheduler.schedule(() => {
 				this.timer = undefined;
 				this.maybeEmit();
@@ -301,22 +302,30 @@ export class ShellOutputStream {
 
 	/** 当前是否满足立即投递条件 */
 	private isEmitDue(): boolean {
-		if (this.lines.length === 0) {
+		if (this.lines.size === 0) {
 			return false;
 		}
 		const dueByTime = this.now() - this.lastEmitAt >= this.flushIntervalMs;
 		const dueBySize =
-			this.lines.length >= this.maxLinesPerUpdate || this.pendingChars >= this.maxCharsPerUpdate;
+			this.lines.size >= this.maxLinesPerUpdate || this.pendingChars >= this.maxCharsPerUpdate;
 		return dueByTime || dueBySize;
 	}
 
 	/** 投递当前批次（单批最多 maxLinesPerUpdate 行） */
 	private emit(): void {
-		if (this.lines.length === 0) {
+		if (this.lines.size === 0) {
 			return;
 		}
-		const batchLines = this.lines.slice(0, this.maxLinesPerUpdate);
-		const rest = this.lines.slice(this.maxLinesPerUpdate);
+		const batchLines: string[] = [];
+		let emittedChars = 0;
+		while (batchLines.length < this.maxLinesPerUpdate && this.lines.size > 0) {
+			const line = this.lines.popFront();
+			if (line === undefined) {
+				continue;
+			}
+			batchLines.push(line);
+			emittedChars += line.length + 1;
+		}
 		const omitted = this.omittedLines;
 		let truncated = this.truncated;
 		let text = batchLines.join('\n');
@@ -324,8 +333,7 @@ export class ShellOutputStream {
 			text = text.slice(0, this.maxCharsPerUpdate);
 			truncated = true;
 		}
-		this.lines = rest;
-		this.pendingChars = rest.reduce((sum, line) => sum + line.length + 1, 0);
+		this.pendingChars = Math.max(0, this.pendingChars - emittedChars);
 		this.omittedLines = 0;
 		this.truncated = false;
 		this.lastEmitAt = this.now();

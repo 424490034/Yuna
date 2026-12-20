@@ -23,7 +23,11 @@ jest.mock('../ttsRate', () => ({
 
 /** cordis 根 ctx 替身（deepseekAuth.candidates 契约） */
 const mockCandidates = jest.fn();
-let mockCtx: unknown;
+interface MockRootContext {
+  deepseekAuth: { candidates: typeof mockCandidates };
+}
+let mockCtx: MockRootContext | undefined;
+const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
 jest.mock('../../../plugins/cordis/cordisRuntime', () => ({
   getRootCtx: () => mockCtx,
 }));
@@ -125,8 +129,8 @@ describe('dshTtsCloudEngine', () => {
       }),
     );
     const call = fetchMock.mock.calls[0];
-    expect(call[0]).toBe('https://api.example.test/v1/tools/tts');
-    const body = JSON.parse(String(call[1].body));
+    expect(call?.[0]).toBe('https://api.example.test/v1/tools/tts');
+    const body = JSON.parse(String(call?.[1]?.body));
     expect(body).toMatchObject({
       text: '本地朗读',
       voice_id: 'stella',
@@ -154,7 +158,7 @@ describe('dshTtsCloudEngine', () => {
         headers: { 'x-api-key': 'sk-live' },
       },
     ]);
-    (fetchMock as unknown as jest.Mock)
+    fetchMock
       .mockResolvedValueOnce(pcmResponse(0, 401))
       .mockResolvedValueOnce(pcmResponse(240));
     const { createDshTtsCloudEngine } = await import('../dshTtsCloudEngine');

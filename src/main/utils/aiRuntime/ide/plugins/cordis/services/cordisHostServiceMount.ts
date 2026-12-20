@@ -17,8 +17,6 @@ import { aiLogger } from '../../../../../logger';
 import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
 import { asPluginFunctionModule, asServiceConstructor } from '../cordisRuntime.types';
 import type { CordisBundlePatchRow } from '../cordisBaseBundlePatch';
-import { createCordisJobsRegistry } from './cordisJobsService';
-import type { IdeCordisJobsHostContext } from './cordisJobsService.types';
 import {
   createCordisApprovalService,
   resetCordisApprovalResolver,
@@ -36,6 +34,7 @@ import {
   type CordisWorkingDirectoryService,
 } from './cordisWorkingDirectoryService';
 import { createCordisConnectionService, resetCordisConnection } from './cordisConnectionService';
+import { attachDshHostJobController } from './dshHostProcess';
 import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDirectory } from './cordisSkillsAdapter';
 import { settleCordisWebServerOrigin } from '../cordisWebServerOrigin';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
@@ -56,6 +55,7 @@ import {
   readAgentScopedListeners,
 } from './dshSessionCompat';
 import { emitCordisSettingsDocumentUpdated } from '../cordisEventBus';
+import { invalidateDshTypertFastPath } from '../cordisTypertFastPath';
 import { mountSharedTextureHostServices } from './cordisSharedTextureService';
 import { hasCordisToolsService, provideLegacyCordisToolsService } from './cordisServiceHost';
 
@@ -134,6 +134,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     systemPrompt,
     fsLocal,
     subprocessLocal,
+    jobsLocal,
     bashLocal,
     pwshLocal,
     shellEnv,
@@ -169,6 +170,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     requiredImport('@deepseek-ai/dsh-system-prompt'),
     requiredImport('@deepseek-ai/dsh-fs-local'),
     requiredImport('@deepseek-ai/dsh-subprocess-local'),
+    requiredImport('@deepseek-ai/dsh-jobs-local'),
     requiredImport('@deepseek-ai/dsh-bash-local'),
     requiredImport('@deepseek-ai/dsh-pwsh-local'),
     requiredImport('@deepseek-ai/dsh-shell-env'),
@@ -210,6 +212,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     systemPrompt,
     fsLocal,
     subprocessLocal,
+    jobsLocal,
     bashLocal,
     pwshLocal,
     shellEnv,
@@ -280,21 +283,6 @@ function provideDshHomePath(ctx: Context): void {
   reflectProvide(ctx, 'dshHomePath', (...segments: string[]) => path.join(resolveDataHome(), ...segments));
 }
 
-/**
- * 构造后台任务注册表所需的宿主上下文适配面
- *
- * @param ctx cordis 根 Context
- * @returns 服务读取、效果注册与日志输出适配面
- */
-function createJobsHostContext(ctx: Context): IdeCordisJobsHostContext {
-  return {
-    get: (name) => ctx.get(name) as unknown,
-    effect: (callback, label) => ctx.effect(() => callback() as unknown as () => void, label),
-    warn: (message) => {
-      ctx.logger.warn(message);
-    },
-  };
-}
 
 /**
  * 挂载官方能力服务（sessionProjections / systemPrompt 等）
@@ -336,6 +324,10 @@ export async function mountDshHostServices(
   if (modules.subprocessLocal) {
     new modules.subprocessLocal.default(ctx, undefined as never);
   }
+  if (modules.jobsLocal) {
+    new modules.jobsLocal.default(ctx, resolveServiceConfig(modules.jobsLocal.default, {}) as never);
+    attachDshHostJobController(ctx);
+  }
   // info shell 执行后端按平台选型：Windows 用 pwsh（系统无 bash），其他平台用 bash
   const isWindows = process.platform === 'win32';
   if (isWindows && modules.pwshLocal) {
@@ -363,8 +355,6 @@ export async function mountDshHostServices(
       });
     }
   }
-  // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
-  reflectProvide(ctx, 'jobs', createCordisJobsRegistry(createJobsHostContext(ctx)));
   // info 语音模型服务：官方 harness `speechToText` 契约（prepare/snapshot），dsh 辅助窗 ASR 与 IDE dsh 引擎共用
   reflectProvide(ctx, 'speechToText', createDshSpeechService());
   // info 工具审批面：策略判定 + approval/request 瀑布 + 回落宿主审批卡
@@ -585,9 +575,7 @@ function attachCordisWebServerAuthorize(ctx: Context): void {
  */
 async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   const isWindows = process.platform === 'win32';
-  // info 宿主核心服务先于组合行提供：组合行（agent-instructions/subagent/agent-team 等）
-  // info 以 inject 声明依赖这些服务键；后提供会让它们在挂载期滞留等待甚至不激活
-  reflectProvide(ctx, 'jobs', createCordisJobsRegistry(createJobsHostContext(ctx)));
+  // info 官方 jobs-local 行负责提供 ctx.jobs；不再在此抢占同一服务键
   reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
   reflectProvide(
     ctx,
@@ -638,6 +626,8 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
     { id: 'model-controller', name: '@deepseek-ai/dsh-api-settings-controller', config: {} },
   ];
   await mountBundleRows(ctx, postRows);
+  // info 官方 jobs 行已挂载，挂接宿主全局控制器供内置进程任务统一进入注册表
+  attachDshHostJobController(ctx);
 
   // info 官方 tools 服务缺席（包加载失败/行未激活）时回落宿主旧式 tools 适配器，保证插件工具注册链路可用
   if (!hasCordisToolsService(ctx)) {
@@ -927,7 +917,9 @@ export function ensureTypertCodecCompat(ctx: Context): void {
   const original = typert.register as (this: unknown, descriptor: unknown) => unknown;
   // info 必须透传动态 this：cordis traceable 代理以调用方上下文遮蔽服务方法的 this.ctx
   typert.register = function (this: unknown, descriptor: unknown): unknown {
-    return original.call(this, normalizeTypertRegistration(descriptor));
+    const result = original.call(this, normalizeTypertRegistration(descriptor));
+    invalidateDshTypertFastPath();
+    return result;
   };
   typert[marker] = true;
   aiLogger.info('[cordis] typert strict codec 兼容归一已接线');

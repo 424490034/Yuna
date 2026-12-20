@@ -1,5 +1,5 @@
 /**
- * Yuna IDE 独立入口脚本
+ * coding agent 独立入口脚本
  * 完全独立的 Electron 加载页面，与 src/renderer/src 无任何依赖
  * 承担与主应用 index.tsx 相同的包裹层角色：初始化 axios + 渲染根组件 App
  */
@@ -157,7 +157,7 @@ void (async () => {
   window.clearTimeout(bootWatchdog);
   hideBootSplash();
   console.error('[ide-entry] 应用引导失败:', err);
-  document.title = 'Yuna IDE（启动失败）';
+  document.title = 'coding agent（启动失败）';
   const marker = document.createElement('pre');
   marker.style.cssText = 'position:fixed;inset:auto 16px 16px 16px;max-height:40vh;overflow:auto;padding:12px;background:#1e1e1e;color:#f48771;font-size:12px;z-index:99999;white-space:pre-wrap;';
   marker.textContent = `[ide-entry] 应用引导失败:\n${err instanceof Error ? (err.stack ?? err.message) : String(err)}`;

@@ -73,7 +73,7 @@ export function readContextNotesPayload(entry: SessionEntry): ContextNotesPayloa
 }
 
 /** 计算当前分支所在上下文段 id（最近一次 reset_boundary 条目 id） */
-export function resolveCurrentSegmentId(entries: readonly SessionEntry[]): string {
+export function resolveCurrentSegmentId(entries: Iterable<SessionEntry>): string {
   const branch = buildBranch(entries);
   let segmentId = ROOT_SEGMENT_ID;
   for (const entry of branch) {

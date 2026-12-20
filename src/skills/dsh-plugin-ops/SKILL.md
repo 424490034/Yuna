@@ -1,7 +1,7 @@
 ---
 name: dsh-plugin-ops
 description: |
-  Install DSH (DeepSeek Harness) plugins into this IDE and troubleshoot activation or
+  Install DSH (DSH) plugins into this IDE and troubleshoot activation or
   runtime failures. Use when the user asks to install/enable a DSH plugin, a plugin
   shows as inactive/rejected, plugin tools or commands do not appear, plugin runtime
   logs show listener failures, or the user asks why a plugin is not working. Covers
@@ -29,6 +29,48 @@ modify IDE source, and does not disable fail-loud gates.
 3. **Runtime (event surface)** — mounted plugins receive host events through the
    cordis event bus (emit/parallel/serial/waterfall) plus agent-scoped dispatch
    filtered by facade identity. Listener failures are logged, never fatal.
+
+## Step 0 — Pre-install model precheck (模型预检)
+
+Before installing a DSH plugin, run a pre-install precheck and give the user a
+predicted support level **before** touching the install pipeline. Do not install
+when the verdict is 暂不支持 (unsupported).
+
+1. **Read the package** — `package.json` (`name`, `version`, `engines.dsh`,
+   `peerDependencies`, `dsh.client`, `dsh.bundle.patch`) and the entry module's
+   static exports (`name`, `inject`, `Config`, `apply`).
+2. **Classify each `inject` key** against `references/support-matrix.md`:
+   - Provided (host mounts an implementation) → supported.
+   - Client UI (renderer-only) → handled by the IDE client compatibility layer;
+     not counted as missing.
+   - Missing / explicitly unavailable → the plugin cannot run as-is.
+3. **Check consumed client surfaces** (for client-UI plugins) against
+   `references/support-matrix.md`: slots (host alias map), primitives, gateway
+   streams, and known limitations. Run `plugins:doctor` when the plugin is
+   installed (or the static precheck before install): a `compatibility` warn is
+   authoritative evidence that the verdict is **部分支持** even when every
+   injected service exists. Use `listUnmappedOfficialSlotIds()` / the matrix for
+   official slots that have no IDE outlet yet.
+4. **Check model requirements** — a plugin that registers an LLM adapter
+   (`llm`), overrides `agentDefaultModel`, or declares model/provider names must
+   be satisfied by the IDE's configured models. State which model(s) it needs and
+   whether they are configured; a missing model is 部分支持, not a crash.
+5. **Produce the verdict**:
+   - **完全支持 (full)** — every required service/surface is provided and no known
+     limitation is hit.
+   - **部分支持 (partial)** — installable and runs, but hits a known limitation or an
+     approximate slot mapping; list exactly what is partial.
+   - **暂不支持 (unsupported)** — a required service is missing/explicitly
+     unavailable, the manifest is unrecognized, or `engines.dsh` fails.
+6. Report the verdict with evidence **before** installing. Never bypass the
+   install gate or fabricate support for a missing key.
+
+Subagent-related compatibility must reuse the IDE's existing `AgentSessionState`
+and subagent drawer. Its projection is exposed as DSH `subagentCatalog` /
+`subagentTiming` data; do not create a second subagent runtime or DSH native
+session for a plugin.
+The same three-way label is shown on the plugin card in the plugin panel
+(支持级别徽标), derived from the `plugins:doctor` report (ignoring activation).
 
 ## Step 1 — Install a plugin
 

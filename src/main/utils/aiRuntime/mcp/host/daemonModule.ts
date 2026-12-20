@@ -51,15 +51,15 @@ function ttlOf(discover: Record<string, unknown>): number {
 async function resolveEra(spec: McpServerSpec): Promise<McpResolveResult> {
   if (!store) throw new Error('mcp module is not initialized');
   const publicIdentity = mcpPublicIdentity(spec);
-  const cached = store.era(publicIdentity);
+  const cached = await store.era(publicIdentity);
   if (cached && (cached.era === 'modern' || Date.now() - cached.probedAt < MCP_ERA_RECHECK_MS)) {
     return { era: cached.era };
   }
   const result = await mcpUpstreams.probe(spec, peerDeps());
-  store.setEra(publicIdentity, result.era);
+  await store.setEra(publicIdentity, result.era);
   if (result.discover) {
     const cacheKey = result.discover.cacheScope === 'public' ? publicIdentity : mcpIdentity(spec);
-    store.put(cacheKey, 'server/discover', '{}', result.discover, ttlOf(result.discover));
+    await store.put(cacheKey, 'server/discover', '{}', result.discover, ttlOf(result.discover));
   }
   return { era: result.era };
 }

@@ -1,3 +1,5 @@
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 /**
  * discussionModerator — 主持人模式调度分析模块
  *
@@ -144,10 +146,7 @@ export async function analyzeModerator(
   externalSignal?: AbortSignal,
 ): Promise<ModeratorDecision | null> {
   // 超时控制：20s 未返回即视为分析失败；外部信号（打断/收敛）任一触发即中止
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ANALYZE_TIMEOUT_MS);
-  const onExternalAbort = () => controller.abort();
-  externalSignal?.addEventListener('abort', onExternalAbort);
+  const analysisDeadline = deadline(externalSignal, ANALYZE_TIMEOUT_MS, 'DISCUSSION_MODERATOR_TIMEOUT');
   try {
     // 近期历史压成对话行（最新在后，主持人只需概览）
     const historyText = input.history
@@ -165,7 +164,7 @@ export async function analyzeModerator(
       ],
       // info 思考模型思考 token 计入输出预算：512 会被挤空导致正文为空，给足余量
       maxOutputTokens: 2048,
-      abortSignal: controller.signal,
+      abortSignal: analysisDeadline.signal,
     });
 
     const parsed = extractJson(raw) as {
@@ -198,7 +197,6 @@ export async function analyzeModerator(
     // 分析失败降级（含 abort 超时/外部打断）
     return null;
   } finally {
-    clearTimeout(timer);
-    externalSignal?.removeEventListener('abort', onExternalAbort);
+    analysisDeadline[Symbol.dispose]();
   }
 }

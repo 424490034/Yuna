@@ -2,7 +2,7 @@
  * binaryUnpacker — 二进制解包器
  *
  * 功能：
- * 1. 启动时将 bundled 二进制（rg）从打包资源目录解包到运行时目录
+ * 1. 启动时将 bundled 二进制从打包资源目录解包到运行时目录
  * 2. 版本标记校验，避免重复解包
  * 3. 跨平台兼容
  *
@@ -38,7 +38,6 @@ const BUNDLED_TOOLS: Array<{
   // info 资源位于 resources/bin/<platform>/（uv），缺省为 resources/binaries/<platform>/
   bundledBinDir?: boolean;
 }> = [
-  { name: 'rg', binaries: ['rg'], versionFile: '.rg-version' },
   // gh — GitHub CLI，builtin.github MCP server 执行依赖；win32 官方 zip（bin/gh.exe strip 平铺）
   { name: 'gh', binaries: ['gh'], versionFile: '.gh-version' },
   // mise — 编码 CLI 安装运行时，解包到运行时目录；win32 含 mise-shim.exe

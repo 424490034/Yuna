@@ -74,6 +74,13 @@ export const WallpaperPage = () => {
                 attachConfig?.visualizationThemeColor ??
                 DefaultWallpaperAttachConfig.visualizationThemeColor
               }
+              visualizationThemeGradientEnabled={
+                !!attachConfig?.visualizationThemeGradientEnabled
+              }
+              visualizationThemeGradientColor={
+                attachConfig?.visualizationThemeGradientColor ??
+                DefaultWallpaperAttachConfig.visualizationThemeGradientColor
+              }
             />
           ) : (
             <WallpaperMedia />

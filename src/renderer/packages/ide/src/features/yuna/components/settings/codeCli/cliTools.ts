@@ -68,7 +68,7 @@ export const CLI_TOOLS: readonly CliToolOption[] = [
   { value: CodeCli.MINIMAX_CODE, label: 'MiniMax Code', icon: Minimax },
   {
     value: CodeCli.DEEPSEEK_HARNESS,
-    label: 'DeepSeek Harness',
+    label: 'coding agent',
     icon: DeepSeek,
   },
   { value: CodeCli.OPENCLAW, label: 'OpenClaw', icon: OpenClaw },
@@ -136,7 +136,7 @@ const hasGemini = (p: ProviderAccount): boolean =>
  * - Antigravity CLI: google 官方或 gemini 协议账户（baseUrl 由 vendor 元数据/端点推导）
  * - Qwen Code / Kimi Code: openai 兼容端点
  * - Pi: anthropic 或 openai 兼容端点
- * - DeepSeek Harness: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
+ * - DSH: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
  * - Hermes: anthropic 或 openai 兼容端点 + 可注入凭据（api_key/local；OAuth 已由 useConfigMetadata 全局过滤）
  * - Qoder / Copilot: provider-less（CLI 内登录）
  */

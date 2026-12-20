@@ -3,6 +3,7 @@
  */
 
 import { WEBVIEW_EVENT_KEY } from './webviewDocument';
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto';
 import { isAllowedWebviewMessageOrigin } from '../../utils/webviewRegistry';
 
 /** 消息处理目标 */
@@ -73,15 +74,8 @@ export function currentParentOrigin(): string {
 }
 
 /** 生成实例 id */
-export function generateWebviewId(prefix: string): string {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID();
-    }
-  } catch {
-    /* 环境不支持 randomUUID 时回退 */
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+export function generateWebviewId(_prefix: string): string {
+  return randomUUID();
 }
 
 /** JSON 状态解析（非法串按 undefined） */

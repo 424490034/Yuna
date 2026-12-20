@@ -222,7 +222,9 @@ export async function openServe(mainWindow: BrowserWindow) {
       ) => {
         // 保留 API 路由、共享文件夹路由、TOTP 鉴权路由和静态资源路由，其余全部代理到 Vite
         const isApiRoute =
-          /^\/(api|public-api|dlna-remote|manage-api|page|auth\/totp|totp-login)/.test(
+          // plugin-api 由 cordis connection.fetch 动态挂载；必须在此建立退出 Vite 兜底，
+          // 否则开发环境的 catch-all 会抢在动态 Express 路由之前把请求转回 Vite。
+          /^\/(api|plugin-api|public-api|dlna-remote|manage-api|page|auth\/totp|totp-login)/.test(
             req.path,
           ) ||
           // info Super Agent（osa-server）↔ IDE 能力桥：走本服务独立 token 鉴权，不代理到 Vite
@@ -366,9 +368,14 @@ export async function openServe(mainWindow: BrowserWindow) {
   try {
     if (!isStartServer) {
       isStartServer = true;
+      const configuredDevPort = Number(
+        (process as unknown as NodeJS.Process).env.YUNA_DEBUG_SERVE_PORT,
+      );
       const host =
         (process as unknown as NodeJS.Process).env.NODE_ENV === 'development'
-          ? 13114
+          ? Number.isInteger(configuredDevPort) && configuredDevPort > 0
+            ? configuredDevPort
+            : 13114
           : 14520;
       // info 监听 listen 失败（端口被抢占等），避免 unhandled 'error' 事件崩溃主进程
       serverHttp.on('error', (err: Error) => {

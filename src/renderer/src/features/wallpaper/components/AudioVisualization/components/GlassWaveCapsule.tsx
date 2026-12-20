@@ -10,6 +10,7 @@ export type GlassWaveCapsuleHandle = {
     voiceHigh: Uint8Array,
     energy: number,
     color: ResolvedThemeColor,
+    colorAlt?: ResolvedThemeColor,
   ) => void;
 };
 
@@ -34,13 +35,19 @@ export const GlassWaveCapsule = forwardRef<GlassWaveCapsuleHandle, Props>(
         resize: (dpr: number) => {
           syncCapsuleCanvasSize(canvasRef.current, dpr);
         },
-        draw: (voiceHigh: Uint8Array, energy: number, color: ResolvedThemeColor) => {
+        draw: (
+          voiceHigh: Uint8Array,
+          energy: number,
+          color: ResolvedThemeColor,
+          colorAlt?: ResolvedThemeColor,
+        ) => {
           drawCapsuleWave({
             canvas: canvasRef.current,
             voiceHigh,
             energy,
             smooth: smoothRef.current,
             color,
+            colorAlt,
           });
         },
       }),

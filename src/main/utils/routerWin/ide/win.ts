@@ -145,7 +145,7 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   const colorMode = readIdeColorMode(uiSettings);
   const scheme = resolveIdeWindowScheme(colorMode);
   const ideWin = new BrowserWindow({
-    title: 'Yuna IDE',
+    title: 'coding agent',
     icon: ideIconPath,
     show: false,
     width: 1200,

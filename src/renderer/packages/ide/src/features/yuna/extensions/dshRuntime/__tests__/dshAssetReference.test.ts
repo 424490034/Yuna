@@ -57,6 +57,24 @@ describe('require.asset 资产解析（U-assets）', () => {
     expect(exports.font).toContain('path=vendor%2Fkatex%2Ffonts%2Fa.woff2');
   });
 
+  it('官方 plugins/<包>/assets 引用归一到当前包根目录', () => {
+    installDshModuleLoader();
+    setDshAssetContext('@deepseek-ai/dsh-cua', {
+      installDir: 'D:/plugins/dsh-cua',
+      baseUrl: 'http://127.0.0.1:14520/api',
+    });
+    window.__ModuleLoader__!.load({
+      id: '@deepseek-ai/dsh-cua',
+      factory: (require) => {
+        const typedRequire = require as { asset?: (reference: string) => string };
+        return { preview: typedRequire.asset?.('plugins/@deepseek-ai/dsh-cua/assets/preview.svg') };
+      },
+    });
+    evaluateDshModuleGraph();
+    const exports = getDshPluginModule('@deepseek-ai/dsh-cua') as { preview?: string };
+    expect(exports.preview).toContain('path=assets%2Fpreview.svg');
+  });
+
   it('绝对 URL/数据引用不经宿主分发（恒等返回）', () => {
     installDshModuleLoader();
     setDshAssetContext('abs-pkg', {

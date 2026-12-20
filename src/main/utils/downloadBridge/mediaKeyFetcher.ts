@@ -1,3 +1,5 @@
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 import type { SegmentKeyFetcher } from '../mediaDownload/segmentDecryptor';
 
 /** 密钥请求超时（毫秒） */
@@ -13,13 +15,12 @@ export const createMediaKeyFetcher = (
   headers: Record<string, string>,
   maxBytes: number,
 ): SegmentKeyFetcher => async (uri: string): Promise<Buffer> => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), KEY_TIMEOUT_MS);
+  const requestDeadline = deadline(undefined, KEY_TIMEOUT_MS, 'MEDIA_KEY_FETCH_TIMEOUT');
   try {
     const response = await fetch(uri, {
       headers,
       cache: 'no-store',
-      signal: controller.signal,
+      signal: requestDeadline.signal,
     });
     if (!response.ok) {
       throw new Error(`AES-128 密钥请求失败（${response.status}）`);
@@ -34,6 +35,6 @@ export const createMediaKeyFetcher = (
     }
     return buffer;
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 };

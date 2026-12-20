@@ -3,8 +3,21 @@
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { CodeCli } from '../../../../../shared/types/codeCli';
 import { writeConfigFiles, readConfigFile, readAllConfigFiles, deleteConfigFile } from '../configWriter';
+
+// info 对 DSH 原子写包开真实实现包装，失败用例仅中断指定一次发布
+jest.mock('@deepseek-ai/dsh-atomic-write', () => {
+  const actual = jest.requireActual('@deepseek-ai/dsh-atomic-write');
+  return {
+    ...actual,
+    writeFileAtomic: jest.fn(actual.writeFileAtomic),
+  };
+});
+
+// info DSH 原子写 jest 替身
+const dshWriteFileAtomic = writeFileAtomic as jest.MockedFunction<typeof writeFileAtomic>;
 
 // info 将 homedir 重定向到临时目录，避免污染真实用户目录
 let mockHomeDir = '';
@@ -15,6 +28,9 @@ jest.mock('node:os', () => ({
 
 beforeEach(async () => {
   mockHomeDir = await fs.mkdtemp(join(tmpdir(), 'codecli-writer-'));
+  const actual = jest.requireActual('@deepseek-ai/dsh-atomic-write') as typeof import('@deepseek-ai/dsh-atomic-write');
+  dshWriteFileAtomic.mockReset();
+  dshWriteFileAtomic.mockImplementation(actual.writeFileAtomic);
 });
 
 afterEach(async () => {
@@ -64,14 +80,14 @@ describe('writeConfigFiles', () => {
     const configPath = join(mockHomeDir, '.codex', 'config.toml');
     await fs.mkdir(dirname(configPath), { recursive: true });
     await fs.writeFile(configPath, 'ORIGINAL-CONFIG');
-    const realFs = jest.requireActual('node:fs/promises');
-    let renameCalls = 0;
-    const spy = jest.spyOn(fs, 'rename').mockImplementation((oldPath: unknown, newPath: unknown, ...rest: unknown[]) => {
-      renameCalls += 1;
-      if (renameCalls === 2) {
-        return Promise.reject(new Error('simulated rename failure'));
+    let writeCalls = 0;
+    const actual = jest.requireActual('@deepseek-ai/dsh-atomic-write') as typeof import('@deepseek-ai/dsh-atomic-write');
+    dshWriteFileAtomic.mockImplementation(async (filePath, content, options) => {
+      writeCalls += 1;
+      if (writeCalls === 2) {
+        throw new Error('simulated atomic write failure');
       }
-      return realFs.rename(oldPath, newPath, ...rest);
+      await actual.writeFileAtomic(filePath, content, options);
     });
     const result = await writeConfigFiles(CodeCli.OPENAI_CODEX, [
       { target: 'codex-config', content: 'NEW-CONFIG' },
@@ -79,7 +95,7 @@ describe('writeConfigFiles', () => {
     ]);
     expect(result.ok).toBe(false);
     expect(await fs.readFile(configPath, 'utf-8')).toBe('ORIGINAL-CONFIG');
-    spy.mockRestore();
+    expect(writeCalls).toBe(3);
   });
 });
 

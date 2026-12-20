@@ -23,9 +23,15 @@ import {
 import { refBlocksFromParts, type MessageContentBlock } from './sessionMessageBlocksCore';
 import {
   appendEntriesGuarded,
+  appendSessionEntriesView,
+  buildSessionEntriesView,
   isSessionPersistLegacyMode,
+  iterateSessionEntriesView,
+  materializeSessionEntriesView,
+  readEntriesCachedView,
   type ParsedSessionHeader,
   readEntriesCached,
+  type SessionEntriesView,
   rewriteSessionFileMigrated,
   SESSION_FILE_VERSION,
   writeSessionFile,
@@ -492,8 +498,8 @@ async function ensureSessionFile(input: {
 
 // info 进程级校验后 entries 缓存项（文件 → 已迁移/校验条目 + 体积/mtime 基线）
 interface ValidatedEntriesCacheEntry {
-  // info 校验后的条目
-  entries: SessionEntry[];
+  // info 校验后的分块条目视图
+  view: SessionEntriesView<SessionEntry>;
   // info 文件体积基线
   sizeBytes: number;
   // info 文件修改时间基线
@@ -514,10 +520,10 @@ function validatedCacheKey(file: string): string {
  * @param file 会话文件路径
  * @returns 校验后条目与写入快照
  */
-async function readEntriesWithSize(
+async function readEntriesWithSizeView(
   file: string,
-): Promise<{ entries: SessionEntry[]; snapshot: SessionFileSnapshot }> {
-  const read = await readEntriesCached(file);
+): Promise<{ view: SessionEntriesView<SessionEntry>; snapshot: SessionFileSnapshot }> {
+  const read = await readEntriesCachedView(file);
   const key = validatedCacheKey(file);
   const cached = validatedEntriesCache.get(key);
   if (
@@ -527,23 +533,35 @@ async function readEntriesWithSize(
     cached.updatedAt === read.updatedAt
   ) {
     return {
-      entries: cached.entries,
-      snapshot: { version: read.entries.length, sizeBytes: read.sizeBytes, updatedAt: read.updatedAt },
+      view: cached.view,
+      snapshot: { version: read.view.length, sizeBytes: read.sizeBytes, updatedAt: read.updatedAt },
     };
   }
-  const entries = loadValidatedSessionEntries({ headerVersion: read.header.version, rawEntries: read.entries }).entries;
+  const entries = loadValidatedSessionEntries({
+    headerVersion: read.header.version,
+    rawEntries: materializeSessionEntriesView(read.view),
+  }).entries;
+  const view = buildSessionEntriesView(entries);
   if (!isSessionPersistLegacyMode()) {
     validatedEntriesCache.set(key, {
-      entries,
+      view,
       sizeBytes: read.sizeBytes,
       updatedAt: read.updatedAt,
     });
   }
   return {
-    entries,
+    view,
     // info 版本按原始行数计（与 appendEntriesGuarded 的当前快照同口径）
-    snapshot: { version: read.entries.length, sizeBytes: read.sizeBytes, updatedAt: read.updatedAt },
+    snapshot: { version: read.view.length, sizeBytes: read.sizeBytes, updatedAt: read.updatedAt },
   };
+}
+
+// info 需要完整条目数组的旧调用面（装载/重写/复杂分支）
+async function readEntriesWithSize(
+  file: string,
+): Promise<{ entries: SessionEntry[]; snapshot: SessionFileSnapshot }> {
+  const { view, snapshot } = await readEntriesWithSizeView(file);
+  return { entries: materializeSessionEntriesView(view), snapshot };
 }
 
 // info 直接登记校验后条目（迁移/装载写路径调用，省一次全量读）
@@ -556,18 +574,18 @@ function primeValidatedEntriesCache(
     return;
   }
   validatedEntriesCache.set(validatedCacheKey(file), {
-    entries,
+    view: buildSessionEntriesView(entries),
     sizeBytes: baseline.sizeBytes,
     updatedAt: baseline.updatedAt,
   });
 }
 
-// info 追加成功后增量更新校验缓存（基线一致时原地追加，避免每次复制整表）
+// info 追加成功后增量更新校验缓存（基线一致时只追加末块，避免每次复制整表）
 function rememberAppendedEntries(input: {
   // info 会话文件路径
   file: string;
-  // info 追加前读取的条目（缓存引用匹配时原地追加）
-  baseEntries: SessionEntry[];
+  // info 追加前读取的分块视图
+  baseView: SessionEntriesView<SessionEntry>;
   // info 实际追加的条目
   appended: SessionEntry[];
   // info 写入后体积
@@ -580,8 +598,8 @@ function rememberAppendedEntries(input: {
   }
   const key = validatedCacheKey(input.file);
   const cached = validatedEntriesCache.get(key);
-  if (cached && cached.entries === input.baseEntries) {
-    cached.entries.push(...input.appended);
+  if (cached && cached.view.head === input.baseView.head && cached.view.length === input.baseView.length) {
+    cached.view = appendSessionEntriesView(cached.view, input.appended);
     cached.sizeBytes = input.length;
     if (input.updatedAt !== undefined) {
       cached.updatedAt = input.updatedAt;
@@ -589,7 +607,7 @@ function rememberAppendedEntries(input: {
     return;
   }
   validatedEntriesCache.set(key, {
-    entries: [...input.baseEntries, ...input.appended],
+    view: appendSessionEntriesView(input.baseView, input.appended),
     sizeBytes: input.length,
     updatedAt: input.updatedAt ?? Date.now(),
   });
@@ -598,25 +616,48 @@ function rememberAppendedEntries(input: {
 // info 读取会话文件 entries（缺失/损坏返回空数组；装载管线：迁移 + 载荷校验；缓存优先）
 export async function readSessionEntries(file: string): Promise<SessionEntry[]> {
   try {
-    const { entries } = await readEntriesWithSize(file);
-    // info 返回浅拷贝：调用方可自由处理，不污染缓存条目表
-    return [...entries];
+    const { view } = await readEntriesWithSizeView(file);
+    // info 读取端独立展开，调用方可自由处理，不污染缓存分块
+    return materializeSessionEntriesView(view);
   } catch {
     return [];
   }
 }
 
 // info 进程级线程 entries 内存缓存（history://current/full 同步数据源）
-const sessionEntriesCache = new Map<string, SessionEntry[]>();
+const sessionEntriesCache = new Map<string, SessionEntriesView<SessionEntry>>();
 
 // info 刷新线程 entries 内存缓存（写路径调用；供同步读取器消费）
 export function cacheThreadSessionEntries(threadId: string, entries: readonly SessionEntry[]): void {
-  sessionEntriesCache.set(threadId, [...entries]);
+  sessionEntriesCache.set(threadId, buildSessionEntriesView(entries));
 }
 
-// info 同步读取线程 entries 缓存（未写入过返回 undefined）
+// info 增量追加线程 entries 缓存（基线与当前缓存匹配时只复制末块，失配时从基线重建）
+export function appendCachedSessionEntries(
+  threadId: string,
+  baseView: SessionEntriesView<SessionEntry>,
+  appended: readonly SessionEntry[],
+): void {
+  if (appended.length === 0) {
+    return;
+  }
+  const current = sessionEntriesCache.get(threadId);
+  if (
+    current &&
+    current.head === baseView.head &&
+    current.length === baseView.length &&
+    current.lastId === baseView.lastId
+  ) {
+    sessionEntriesCache.set(threadId, appendSessionEntriesView(current, appended));
+    return;
+  }
+  sessionEntriesCache.set(threadId, appendSessionEntriesView(baseView, appended));
+}
+
+// info 同步读取线程 entries 缓存（未写入过返回 undefined；读取端按需展开为数组）
 export function getCachedSessionEntries(threadId: string): readonly SessionEntry[] | undefined {
-  return sessionEntriesCache.get(threadId);
+  const cached = sessionEntriesCache.get(threadId);
+  return cached ? materializeSessionEntriesView(cached) : undefined;
 }
 
 // info 丢弃线程 entries 内存缓存（空闲维护轻量清理；下次读取按需从 JSONL 重建，不触碰落盘写链）
@@ -665,11 +706,14 @@ export async function appendCompactionEntry(input: {
   let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
   // info 并发追加冲突时重读一次，按最新末条重定父节点
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, snapshot } = await readEntriesWithSize(file);
+    const { view: entryView, snapshot } = await readEntriesWithSizeView(file);
     // info 末条非压缩卡 entry：卡片是 compaction entry 的投影，压缩标记挂在其上会让卡片留在活动分支上重复渲染
-    const lastReal = [...entries].reverse().find(
-      (candidate) => !(candidate.kind === 'message' && isCompactionNoticeMessage(candidate as { meta?: unknown })),
-    );
+    let lastReal: SessionEntry | undefined;
+    for (const candidate of entryView) {
+      if (!(candidate.kind === 'message' && isCompactionNoticeMessage(candidate as { meta?: unknown }))) {
+        lastReal = candidate;
+      }
+    }
     const parentId = input.parentId ?? (lastReal ? lastReal.id : null);
     const entry: CompactionEntry = {
       id: makeEntryId('cmp'),
@@ -697,16 +741,17 @@ export async function appendCompactionEntry(input: {
       );
       continue;
     }
-    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    appendCachedSessionEntries(input.threadId, entryView, [entry]);
     rememberAppendedEntries({
       file,
-      baseEntries: entries,
+      baseView: entryView,
       appended: [entry],
       length: result.length,
       updatedAt: result.updatedAt,
     });
-    // info 压缩后把被压缩覆盖的消息大字段外置，读取透明回载
-    stowSessionColdEntries({ sessionFile: file, entries: [...entries, entry] });
+    // info 压缩后把被压缩覆盖的消息大字段外置，读取透明回载（视图直接遍历，不展开完整历史）
+    const nextEntriesView = appendSessionEntriesView(entryView, [entry]);
+    stowSessionColdEntries({ sessionFile: file, entries: nextEntriesView });
     return { id: entry.id, parentId, ok: result.ok };
   }
   return fallback;
@@ -730,8 +775,8 @@ export async function appendBudgetTrimEntry(input: {
   const file = await ensureSessionFile(input);
   let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, snapshot } = await readEntriesWithSize(file);
-    const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+    const { view, snapshot } = await readEntriesWithSizeView(file);
+    const parentId = input.parentId ?? view.lastId;
     const entry: BudgetTrimEntry = {
       id: makeEntryId('btrim'),
       parentId,
@@ -747,10 +792,10 @@ export async function appendBudgetTrimEntry(input: {
       );
       continue;
     }
-    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    appendCachedSessionEntries(input.threadId, view, [entry]);
     rememberAppendedEntries({
       file,
-      baseEntries: entries,
+      baseView: view,
       appended: [entry],
       length: result.length,
       updatedAt: result.updatedAt,
@@ -779,7 +824,7 @@ export async function appendBranchEntry(input: {
   let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
   // info 并发分叉写入同样做快照校验；冲突时重读后重试
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, snapshot } = await readEntriesWithSize(file);
+    const { view, snapshot } = await readEntriesWithSizeView(file);
     const entry: BranchSummaryEntry = {
       id: makeEntryId('br'),
       parentId: input.fromEntryId,
@@ -797,10 +842,10 @@ export async function appendBranchEntry(input: {
     }
     if (result.ok) {
       // info 先复制线程视图（remember 会原地追加缓存数组），再增量登记校验缓存
-      cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+      appendCachedSessionEntries(input.threadId, view, [entry]);
       rememberAppendedEntries({
         file,
-        baseEntries: entries,
+        baseView: view,
         appended: [entry],
         length: result.length,
         updatedAt: result.updatedAt,
@@ -839,9 +884,9 @@ export async function appendContextNotesEntry(input: {
   };
   // info 追加冲突时重读一次，避免父节点漂移到其他分支
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, snapshot } = await readEntriesWithSize(file);
-    const parentId = input.parentId ?? inferLeaf(entries) ?? null;
-    const segmentId = resolveCurrentSegmentId(entries);
+    const { view: entryView, snapshot } = await readEntriesWithSizeView(file);
+    const parentId = input.parentId ?? inferLeaf(entryView) ?? null;
+    const segmentId = resolveCurrentSegmentId(entryView);
     const data: ContextNotesPayload = {
       type: CONTEXT_NOTES_TYPE,
       version: 1,
@@ -863,10 +908,10 @@ export async function appendContextNotesEntry(input: {
       );
       continue;
     }
-    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    appendCachedSessionEntries(input.threadId, entryView, [entry]);
     rememberAppendedEntries({
       file,
-      baseEntries: entries,
+      baseView: entryView,
       appended: [entry],
       length: result.length,
       updatedAt: result.updatedAt,
@@ -903,8 +948,8 @@ export async function appendCustomEntry(input: {
   };
   // info 追加冲突时重读一次，按最新末条重定父节点
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, snapshot } = await readEntriesWithSize(file);
-    const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+    const { view, snapshot } = await readEntriesWithSizeView(file);
+    const parentId = input.parentId ?? view.lastId;
     const entry: CustomEntry = {
       id: makeEntryId('cst'),
       parentId,
@@ -920,10 +965,10 @@ export async function appendCustomEntry(input: {
       );
       continue;
     }
-    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    appendCachedSessionEntries(input.threadId, view, [entry]);
     rememberAppendedEntries({
       file,
-      baseEntries: entries,
+      baseView: view,
       appended: [entry],
       length: result.length,
       updatedAt: result.updatedAt,
@@ -955,9 +1000,9 @@ export async function appendNewContextBoundary(input: {
   let fallback = { branchEntryId: '', resetEntryId: '', ok: false };
   // info 两条边界条目一次受控追加，防止只写入摘要或只写入边界的半完成状态
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, snapshot } = await readEntriesWithSize(file);
+    const { view, snapshot } = await readEntriesWithSizeView(file);
     const stamp = input.now ? input.now() : Date.now();
-    const parentId = entries.length > 0 ? entries[entries.length - 1].id : null;
+    const parentId = view.lastId;
     const branch: BranchSummaryEntry = {
       id: makeEntryId('br'),
       parentId,
@@ -979,10 +1024,10 @@ export async function appendNewContextBoundary(input: {
       );
       continue;
     }
-    cacheThreadSessionEntries(input.threadId, [...entries, branch, reset]);
+    appendCachedSessionEntries(input.threadId, view, [branch, reset]);
     rememberAppendedEntries({
       file,
-      baseEntries: entries,
+      baseView: view,
       appended: [branch, reset],
       length: result.length,
       updatedAt: result.updatedAt,
@@ -1011,8 +1056,8 @@ export async function appendMessageEntry(input: {
   let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
   // info 并发追加冲突时重读一次，按最新末条重定父节点
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, snapshot } = await readEntriesWithSize(file);
-    const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+    const { view, snapshot } = await readEntriesWithSizeView(file);
+    const parentId = input.parentId ?? view.lastId;
     // info 字段映射走 storedEntryFromMessage 单一出口（与迁移补链同构，blocks 随行落库）
     const entry = storedEntryFromMessage({
       message: input.message,
@@ -1028,10 +1073,10 @@ export async function appendMessageEntry(input: {
       );
       continue;
     }
-    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    appendCachedSessionEntries(input.threadId, view, [entry]);
     rememberAppendedEntries({
       file,
-      baseEntries: entries,
+      baseView: view,
       appended: [entry],
       length: result.length,
       updatedAt: result.updatedAt,
@@ -1058,9 +1103,12 @@ export async function syncSnapshotToJsonl(input: {
   // info 冲突重试：整批缺失消息一次追加，冲突时按最新末条重建父链
   for (let attempt = 0; attempt < 2; attempt += 1) {
     // info 缓存优先：镜像去重与父节点解析直接复用内存条目，避免每次同步全量读盘
-    const { entries, snapshot } = await readEntriesWithSize(file);
-    const seen = new Set(entries.map((e) => e.id));
-    let parentId: string | null = entries.length > 0 ? entries[entries.length - 1].id : null;
+    const { view, snapshot } = await readEntriesWithSizeView(file);
+    const seen = new Set<string>();
+    for (const entry of iterateSessionEntriesView(view)) {
+      seen.add(entry.id);
+    }
+    let parentId: string | null = view.lastId;
     const pending: SessionEntry[] = [];
     const appendedIds: string[] = [];
     for (const message of input.messages) {
@@ -1097,10 +1145,10 @@ export async function syncSnapshotToJsonl(input: {
       return { appended: 0 };
     }
     // info 先复制线程视图（remember 会原地追加缓存数组），再增量登记校验缓存
-    cacheThreadSessionEntries(input.threadId, [...entries, ...pending]);
+    appendCachedSessionEntries(input.threadId, view, pending);
     rememberAppendedEntries({
       file,
-      baseEntries: entries,
+      baseView: view,
       appended: pending,
       length: result.length,
       updatedAt: result.updatedAt,

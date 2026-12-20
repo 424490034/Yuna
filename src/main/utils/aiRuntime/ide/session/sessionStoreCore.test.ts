@@ -7,11 +7,15 @@ import {
   appendBudgetTrimEntry,
   appendCompactionEntry,
   appendMessageEntry,
+  appendCachedSessionEntries,
   appendRewindRemounts,
   buildRewindRemountMessage,
+  cacheThreadSessionEntries,
   entryToStoreMessage,
+  getCachedSessionEntries,
   loadSession,
   migrateSnapshotToJsonl,
+  pruneCachedSessionEntries,
   readSessionEntries,
   removeMessageEntry,
   sessionFilePath,
@@ -21,7 +25,7 @@ import {
   type SessionThreadMeta,
   type StoredMessageEntry,
 } from './sessionStoreCore';
-import { SESSION_FILE_VERSION } from './sessionJsonlCore';
+import { buildSessionEntriesView, SESSION_FILE_VERSION } from './sessionJsonlCore';
 import type { MessageContentBlock } from './sessionMessageBlocksCore';
 import { deriveCurrentView } from './sessionContextCore';
 import type { SessionEntry } from './sessionEntriesCore';
@@ -655,5 +659,46 @@ describe('sessionStoreCore', () => {
     // info 再次移除已不存在的条目幂等返回 removed=false
     const again = await removeMessageEntry({ root, meta, threadId, messageId: 'brief-1' });
     expect(again).toEqual({ ok: true, removed: false });
+  });
+
+  describe('session entries 分块缓存', () => {
+    /** 构造可缓存的消息 entry */
+    function cacheEntry(index: number): SessionEntry {
+      return {
+        id: `cache-${index}`,
+        parentId: index > 0 ? `cache-${index - 1}` : null,
+        timestamp: index + 1,
+        kind: 'message',
+        role: 'user',
+        content: String(index),
+      };
+    }
+
+    it('跨 64 项分块增量追加保持完整顺序', () => {
+      const threadId = 'cache-chunked-order';
+      const all = Array.from({ length: 130 }, (_, index) => cacheEntry(index));
+      const base = all.slice(0, 65);
+      cacheThreadSessionEntries(threadId, base);
+      appendCachedSessionEntries(threadId, buildSessionEntriesView(base), all.slice(65));
+      expect(getCachedSessionEntries(threadId)?.map((entry) => entry.id)).toEqual(
+        all.map((entry) => entry.id),
+      );
+      expect(pruneCachedSessionEntries(threadId)).toBe(true);
+    });
+
+    it('基线失配时按最新基线重建缓存', () => {
+      const threadId = 'cache-rebuild';
+      cacheThreadSessionEntries(threadId, [cacheEntry(1), cacheEntry(2)]);
+      appendCachedSessionEntries(
+        threadId,
+        buildSessionEntriesView([cacheEntry(1)]),
+        [cacheEntry(3)],
+      );
+      expect(getCachedSessionEntries(threadId)?.map((entry) => entry.id)).toEqual([
+        'cache-1',
+        'cache-3',
+      ]);
+      pruneCachedSessionEntries(threadId);
+    });
   });
 });

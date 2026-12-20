@@ -1,3 +1,5 @@
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 /**
  * hotListFetch — 热榜拉取公共工具
  *
@@ -76,15 +78,14 @@ export async function fetchJsonWithTimeout(
 ): Promise<unknown> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? HOT_LIST_TIMEOUT_MS;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestDeadline = deadline(init.signal ?? undefined, timeoutMs, 'HOT_LIST_FETCH_TIMEOUT');
   try {
-    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    const response = await fetchImpl(url, { ...init, signal: requestDeadline.signal });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
     return (await response.json()) as unknown;
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 }

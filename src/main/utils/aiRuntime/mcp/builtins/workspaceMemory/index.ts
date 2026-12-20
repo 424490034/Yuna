@@ -6,10 +6,11 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
 import { readdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { aiLogger } from '../../../../logger';
+import { writeFileAtomically } from '../../../core/atomicFile';
 
 // info 事件日志条目结构
 interface JournalEntry {
@@ -136,10 +137,8 @@ async function memoryUpdate(
 
   await mkdir(memoryDir, { recursive: true });
 
-  // info 原子写入:先写临时文件,再 rename 覆盖目标文件
-  const tmpPath = `${factPath}.${Date.now()}.tmp`;
-  await writeFile(tmpPath, content, 'utf-8');
-  await rename(tmpPath, factPath);
+  // info 复用跨平台原子写覆盖目标文件
+  await writeFileAtomically(factPath, content, { mode: 0o600 });
 
   aiLogger.info(`[Builtin:WorkspaceMemory] FACT.md 已更新,长度: ${content.length}`);
   return { content: [{ type: 'text', text: 'Memory updated.' }] };

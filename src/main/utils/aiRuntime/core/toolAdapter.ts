@@ -6,7 +6,7 @@ import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTyp
 import type { ToolPolicySnapshot } from './tools/ToolPolicySnapshot';
 import { hasSessionApproval } from './tools/approvalSessionMemory';
 import { getRequestContext } from './requestContext';
-import { raceToolExecuteWithTimeout } from './toolExecuteTimeoutCore';
+import { raceToolExecuteWithTimeout, TOOL_TIMEOUT } from './toolExecuteTimeoutCore';
 
 // info 工具注册表，存储已注册的 AnyAgentTool 实例
 const toolRegistry = new Map<string, AnyAgentTool>();
@@ -294,9 +294,11 @@ function convertToAiTool(
         return outcome.value;
       }
       if (outcome.kind === 'timeout') {
-        throw new Error(
+        const timeoutError = new Error(
           `工具 "${toolDef.name}" 执行超时 (${outcome.timeoutMs / 1000}s)`,
         );
+        Object.assign(timeoutError, { code: TOOL_TIMEOUT });
+        throw timeoutError;
       }
       if (outcome.kind === 'cancelled') {
         throw new Error(`工具 "${toolDef.name}" 被用户取消`);

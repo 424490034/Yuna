@@ -7,8 +7,12 @@
  * - 探测只读格式能力，不做图像解码，避免副作用。
  */
 
-import sharp from 'sharp';
+import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require';
+import type sharp from 'sharp';
 import type { WebpFallbackReason, WebpFormatProbe } from './imagePipelineTypes';
+
+/** 延迟加载 sharp：能力探测前不初始化原生图像模块 */
+const loadSharp = createLazyRequire<typeof sharp>('sharp', __filename);
 
 /**
  * 判定探测结果是否具备 WebP 编码能力。
@@ -25,7 +29,7 @@ export function isWebpEncodingSupported(probe?: WebpFormatProbe): boolean {
  * @returns 是否可编码 WebP
  */
 export function detectWebpEncodingSupport(): boolean {
-  const format = (sharp as unknown as { format?: { webp?: WebpFormatProbe } }).format;
+  const format = (loadSharp() as unknown as { format?: { webp?: WebpFormatProbe } }).format;
   return isWebpEncodingSupported(format?.webp);
 }
 

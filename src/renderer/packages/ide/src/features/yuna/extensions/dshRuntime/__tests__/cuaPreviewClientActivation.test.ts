@@ -18,6 +18,7 @@ import { pluginSlotRegistry } from '../../pluginSlotsCore';
 import { resetDshModulesForTest } from '../dshModuleRegistry';
 import { resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
 import { createDshPluginContext, listProvidedServices, resetProvidedServicesForTest } from '../dshContextShim';
+import { publishDshWorkspaceNavigationSnapshot } from '../dshWorkspaceNavigationBridge';
 
 /** 读取真实客户端 bundle 源码 */
 function readBundle(pkg: string): string {
@@ -213,10 +214,10 @@ describe('预览链路客户端 bundle 激活', () => {
     expect(typeof sidebarRight.mounted.subscribe).toBe('function');
     const mountedListener = jest.fn();
     const unsubscribeMounted = sidebarRight.mounted.subscribe(mountedListener);
-    sidebarRight.mounted.set?.('session-1');
+    publishDshWorkspaceNavigationSnapshot({ sessionId: 'session-1' });
     expect(mountedListener).toHaveBeenCalledTimes(1);
     expect(sidebarRight.mounted.getSnapshot()).toBe('session-1');
-    sidebarRight.mounted.set?.(undefined);
+    publishDshWorkspaceNavigationSnapshot({});
     unsubscribeMounted();
 
     expect(ctxGet('slots')).toBeDefined();

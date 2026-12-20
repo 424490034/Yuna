@@ -5,6 +5,7 @@
  * 与旧 search_files 输出（`path:line:content`，已由 ActivityResultLine.filePath 携带）。
  */
 import type { ActivityResultLine } from './agentChatSegments';
+import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path';
 
 /** 文件级折叠阈值：默认最多展示 2 个文件 */
 export const GREP_FILE_COLLAPSE_LIMIT = 2;
@@ -60,8 +61,7 @@ export interface GrepVisibleLines {
 
 /** 取路径末段作为文件名 */
 function basename(path: string): string {
-	const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-	return index >= 0 ? path.slice(index + 1) : path;
+	return workspaceTitleOf(path) || path;
 }
 
 /** 拼接目录栈与文件名 */

@@ -339,6 +339,7 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'copy_path',
   'create_directory',
   'apply_patch',
+  'openclawapplypatch',
 ]);
 
 /** 判定本轮是否出现写类工具调用 */

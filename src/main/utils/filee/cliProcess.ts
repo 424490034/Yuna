@@ -4,6 +4,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 
 import { buildFileeCliEnv } from './cliEnv';
+import { getDshHostProcessServices, tryRunDshHostProcess } from '../aiRuntime/ide/plugins/cordis/services/dshHostProcess';
 
 // info 运行选项
 export interface RunCliOptions {
@@ -29,9 +30,9 @@ export interface RunCliResult {
   childRef?: ChildProcess;
 }
 
-// info 运行 CLI 子进程并收集输出
+// info 运行 CLI 子进程并收集输出；官方服务未挂载时同步启动旧执行器
 export function runCliProcess(cliPath: string, args: string[], options: RunCliOptions): Promise<RunCliResult> {
-  return new Promise((resolve, reject) => {
+  const runFallback = (): Promise<RunCliResult> => new Promise((resolve, reject) => {
     // info 注入 IDE 内部下载代理，保证 CLI 内网络请求与设置页一致
     const child = spawn(cliPath, args, {
       windowsHide: true,
@@ -75,5 +76,46 @@ export function runCliProcess(cliPath: string, args: string[], options: RunCliOp
         resolve({ code: code ?? -1, stdout, stderr, childRef: child });
       }
     });
+  });
+
+  if (!getDshHostProcessServices()) {
+    return runFallback();
+  }
+
+  let childRef: ChildProcess | undefined;
+  return tryRunDshHostProcess({
+    kind: 'filee',
+    label: `filee-cli ${args[0] ?? ''}`.trim(),
+    command: cliPath,
+    args,
+    cwd: process.cwd(),
+    env: buildFileeCliEnv(),
+    timeoutMs: options.timeoutMs,
+    maxOutputBytes: 4 * 1024 * 1024,
+    onSpawn: (handle) => {
+      const adapter = {
+        kill: () => {
+          handle.terminate();
+          return true;
+        },
+      } as unknown as ChildProcess;
+      childRef = adapter;
+      options.onSpawn?.(adapter);
+    },
+    onStdout: options.onStdout,
+    onStderr: options.onStderr,
+  }).then((dshResult) => {
+    if (!dshResult) {
+      return runFallback();
+    }
+    if (dshResult.timedOut) {
+      throw new Error(`filee-cli timeout after ${options.timeoutMs}ms`);
+    }
+    return {
+      code: dshResult.exitCode ?? -1,
+      stdout: dshResult.stdout,
+      stderr: dshResult.stderr,
+      ...(childRef ? { childRef } : {}),
+    };
   });
 }

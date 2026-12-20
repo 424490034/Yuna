@@ -3,6 +3,7 @@
  */
 
 import type { IdeWebviewElement } from './webviewElement';
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto';
 
 /** 面板输入（官方 WebviewInput 的最小消费面） */
 export class IdeWebviewPanelInput {
@@ -81,12 +82,5 @@ export class IdeWebviewPanelInput {
 
 /** 生成面板句柄 */
 export function generatePanelId(): string {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID();
-    }
-  } catch {
-    /* 环境不支持 randomUUID 时回退 */
-  }
-  return `webview-panel-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return randomUUID();
 }

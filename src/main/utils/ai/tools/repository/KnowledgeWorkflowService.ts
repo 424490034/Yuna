@@ -1,6 +1,7 @@
 // info 知识库工作流编排服务
 // info 提供 addItems/deleteItems/reindexItems 的统一编排层
 // info 包含冲突检测、原子性保障、源文件验证等完整流程
+import { deadline } from '@deepseek-ai/dsh-timeout';
 import * as path from 'path';
 import * as fs from 'fs';
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
@@ -595,12 +596,10 @@ class KnowledgeWorkflowServiceClass {
 
   // info 抓取 URL 内容为 markdown 文本（30s 超时）
   private async fetchUrlContent(url: string): Promise<string> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
-
+    const requestDeadline = deadline(undefined, 30_000, 'KNOWLEDGE_FETCH_TIMEOUT');
     try {
       const response = await fetch(url, {
-        signal: controller.signal,
+        signal: requestDeadline.signal,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         },
@@ -623,7 +622,7 @@ class KnowledgeWorkflowServiceClass {
 
       return `# ${url}\n\n${text}`;
     } finally {
-      clearTimeout(timeoutId);
+      requestDeadline[Symbol.dispose]();
     }
   }
 }

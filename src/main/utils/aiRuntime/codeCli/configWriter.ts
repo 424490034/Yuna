@@ -1,9 +1,9 @@
 // info 配置文件事务写入（快照 → 原子替换/删除 → 失败回滚）
 
 import { promises as fs } from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { writeFileAtomically } from '../core/atomicFile';
 import {
   CLI_CONFIG_FILE_SPECS,
   getCliConfigTargets,
@@ -45,25 +45,6 @@ async function readOrNull(absPath: string): Promise<string | null> {
   }
 }
 
-/** 原子写入：临时文件（0600 新建）→ rename 替换，失败清理临时文件 */
-async function atomicWriteFile(absPath: string, content: string): Promise<void> {
-  // info 随机后缀避免同进程同毫秒冲突；残留同名 tmp 视为上一轮崩溃遗留
-  const tmpPath = `${absPath}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`;
-  try {
-    await fs.writeFile(tmpPath, content, { mode: CLI_CONFIG_FILE_MODE, flag: 'wx' });
-  } catch (error) {
-    // info 清理可能残留的临时文件（防止阻塞后续写入）
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw error;
-  }
-  try {
-    await fs.rename(tmpPath, absPath);
-  } catch (error) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw error;
-  }
-}
-
 /**
  * 事务性批写工具配置：target 为写入白名单（调用方只传 target 不传路径）
  * 每个文件按序：快照 → 原子写入或删除；首个失败按逆序回滚已处理文件
@@ -97,8 +78,7 @@ export async function writeConfigFiles(
           if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
         });
       } else {
-        await fs.mkdir(dirname(absPath), { recursive: true });
-        await atomicWriteFile(absPath, file.content);
+        await writeFileAtomically(absPath, file.content, { mode: CLI_CONFIG_FILE_MODE });
       }
     }
     return { ok: true };
@@ -106,7 +86,7 @@ export async function writeConfigFiles(
     for (const snapshot of snapshots.slice().reverse()) {
       try {
         if (snapshot.existed) {
-          await atomicWriteFile(snapshot.absPath, snapshot.previousContent);
+          await writeFileAtomically(snapshot.absPath, snapshot.previousContent, { mode: CLI_CONFIG_FILE_MODE });
         } else {
           await fs.unlink(snapshot.absPath).catch(() => undefined);
         }

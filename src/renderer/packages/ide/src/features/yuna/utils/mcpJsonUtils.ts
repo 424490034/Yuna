@@ -3,6 +3,7 @@
  */
 
 import type { McpServerConfig } from '../types/mcpTypes';
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto';
 
 export type McpJsonParseResult =
 	| { ok: true; servers: McpServerConfig[] }
@@ -14,7 +15,7 @@ export type ClaudeDesktopMcpServers = {
 };
 
 function newId(): string {
-	return globalThis.crypto?.randomUUID?.() ?? `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+	return randomUUID();
 }
 
 /** 将内部配置数组导出为格式化的 JSON 字符串 */

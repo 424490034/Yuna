@@ -12,6 +12,16 @@ const providerOwnerByProvider: Map<string, string> = getSharedPluginState(
   () => new Map<string, string>(),
 );
 
+/** 归属变化后的目录失效回调（跨 chunk 共享） */
+const ownershipState = getSharedPluginState('cordisLlmProviderOwnership.invalidator', () => ({
+  callback: undefined as (() => void) | undefined,
+}));
+
+/** 设置 provider 归属变化后的目录失效回调 */
+export function setCordisLlmProviderOwnershipInvalidator(callback: () => void): void {
+  ownershipState.callback = callback;
+}
+
 /** 登记 provider 归指定插件所有 */
 export function claimCordisLlmProviderOwner(provider: string, pluginId: string): void {
   providerOwnerByProvider.set(provider, pluginId);
@@ -24,13 +34,24 @@ export function releaseCordisLlmProviderOwner(provider: string, pluginId: string
   }
 }
 
-/** 回收指定插件名下的全部 provider 归属（插件卸载/热更时调用） */
-export function releaseCordisLlmProviderOwners(pluginId: string): void {
+/**
+ * 回收指定插件名下的全部 provider 归属（插件卸载/热更时调用）
+ *
+ * @returns 是否确实删除了归属记录
+ */
+export function releaseCordisLlmProviderOwners(pluginId: string): boolean {
+  /** 本轮是否删除了归属记录 */
+  let released = false;
   for (const [provider, owner] of providerOwnerByProvider) {
     if (owner === pluginId) {
       providerOwnerByProvider.delete(provider);
+      released = true;
     }
   }
+  if (released) {
+    ownershipState.callback?.();
+  }
+  return released;
 }
 
 /** 读取 provider 归属插件 id（未跟踪到时返回 undefined） */

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from '../../i18n';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { PluginSlotGroup } from '../../extensions/PluginSlotGroups';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 import { IconChevron } from '../common/icons';
 import { SessionActivityItemRow, type ActivityStopState } from './SessionActivityItemRow';
@@ -183,6 +184,15 @@ export function SessionActivitySection({
           {items.length}
         </span>
       </header>
+      <PluginSlotGroup
+        slotIds={[
+          'conversation.session.panel.section',
+          'conversation.session.panel.section.actions',
+          'conversation.session.panel.environment.row',
+          'conversation.session.panel.indicator',
+        ]}
+        context={slotContext}
+      />
       {visible.length > 0 ? (
         <ul className="ref-session-activity-list">
           {visible.map((item) => {

@@ -20,6 +20,7 @@ import {
   readDshModuleOwnerMeta,
   onDshModuleGraphChanged,
 } from './dshModuleRegistry';
+import { bytesToBase64 } from '@deepseek-ai/dsh-util-crypto';
 
 /** 宿主侧 WebBootEntry 等价行（官方 url/rev 为可拉取 combo 引用；宿主页内求值仅保位序） */
 export interface DshWebBootEntry {
@@ -143,8 +144,7 @@ function buildBatchUrl(
  */
 function encodeBase64Url(text: string): string {
   const bytes = new TextEncoder().encode(text);
-  const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /** 图行构造输入 */

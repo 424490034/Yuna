@@ -17,6 +17,7 @@ import {
 	getAgentFilePreviewHighlighter,
 } from '../../utils/agentFilePreviewShiki';
 import { useI18n, type TFunction } from '../../i18n';
+import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path';
 import { voidShellDebugLog } from '../../utils/tabCloseDebug';
 import { useDomColorScheme } from '../../utils/useDomColorScheme';
 import type {
@@ -59,8 +60,7 @@ type Props = {
 };
 
 function basename(path: string): string {
-	const parts = path.split(/[\\/]/);
-	return parts[parts.length - 1] || path;
+	return workspaceTitleOf(path) || path;
 }
 
 function formatFileSize(bytes: number | undefined): string | null {

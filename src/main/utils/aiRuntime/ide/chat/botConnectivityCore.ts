@@ -1,3 +1,5 @@
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 /**
  * botConnectivityCore — Bot 渠道连通性测试纯核心（洋葱圈 Core 层）
  * 参考 Yuna botConnectivity 的验证语义：飞书 app_access_token 内部端点换 token，
@@ -61,15 +63,14 @@ export async function testFeishuCredential(
   fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
   baseUrl = 'https://open.feishu.cn',
 ): Promise<BotConnectivityResult> {
-  // info 10s 超时（AbortController 手动实现，兼容无 AbortSignal.timeout 的运行时）
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  // info 10s 超时复用官方 deadline
+  const requestDeadline = deadline(undefined, 10_000, 'BOT_CONNECTIVITY_TIMEOUT');
   try {
     const resp = await fetchImpl(`${baseUrl}/open-apis/auth/v3/app_access_token/internal`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
-      signal: controller.signal,
+      signal: requestDeadline.signal,
     });
     if (!resp.ok) {
       return { ok: false, message: `飞书服务响应异常（HTTP ${resp.status}）` };
@@ -86,7 +87,7 @@ export async function testFeishuCredential(
       message: err instanceof Error ? `连接飞书失败: ${err.message}` : '连接飞书失败',
     };
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 }
 

@@ -2,6 +2,8 @@
 // info modern 响应可为一个 JSON 或结束于响应的 SSE 流；subscriptions/listen 的流保持打开
 // info 不在此刷新凭据：401/403 归为鉴权失败，由会话重新解析授权头后以新身份重连
 
+import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout';
+
 import { isRecord, isRequestId, type McpRemoteSpec, type McpUpstreamExit } from './contract';
 import {
   abortReason,
@@ -442,14 +444,13 @@ export class HttpUpstream implements McpUpstream {
       this.#spec.timeoutMs > 0
         ? Math.max(1, Math.min(SSE_CONNECT_TIMEOUT_MS, Math.floor(this.#spec.timeoutMs / 4)))
         : 0;
-    const expiry = new AbortController();
-    const timer = connectMs > 0 ? setTimeout(() => expiry.abort(), connectMs) : undefined;
+    const connectDeadline = deadline(signal, connectMs, 'MCP_SSE_CONNECT_TIMEOUT');
     try {
       const generated: Record<string, string> = { Accept: 'text/event-stream' };
       if (resume.lastEventId !== null) generated['Last-Event-ID'] = resume.lastEventId;
       if (this.#sessionId) generated['Mcp-Session-Id'] = this.#sessionId;
       const response = await this.#send(
-        { method: 'GET', signal: AbortSignal.any([signal, expiry.signal]) },
+        { method: 'GET', signal: connectDeadline.signal },
         generated,
       );
       if (response.ok && response.body && (response.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
@@ -460,7 +461,7 @@ export class HttpUpstream implements McpUpstream {
       // info 4xx 表示端点不再提供监听（含会话已失效），由下一次 POST 404 暴露会话生死
       return null;
     } finally {
-      if (timer) clearTimeout(timer);
+      connectDeadline[Symbol.dispose]();
     }
   }
 
@@ -603,12 +604,11 @@ export class HttpUpstream implements McpUpstream {
   #bound(): { signal: AbortSignal; expired(): boolean; lift(): void } {
     const timeoutMs = this.#spec.timeoutMs;
     if (timeoutMs <= 0) return { signal: this.#lifecycle.signal, expired: () => false, lift: () => undefined };
-    const expiry = new AbortController();
-    const timer = setTimeout(() => expiry.abort(), timeoutMs);
+    const operationDeadline = deadline(this.#lifecycle.signal, timeoutMs, 'MCP_OPERATION_TIMEOUT');
     return {
-      signal: AbortSignal.any([this.#lifecycle.signal, expiry.signal]),
-      expired: () => expiry.signal.aborted,
-      lift: () => clearTimeout(timer),
+      signal: operationDeadline.signal,
+      expired: () => timeoutOf(operationDeadline.signal, 'MCP_OPERATION_TIMEOUT') !== undefined,
+      lift: () => operationDeadline[Symbol.dispose](),
     };
   }
 

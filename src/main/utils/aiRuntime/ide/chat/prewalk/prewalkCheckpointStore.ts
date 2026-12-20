@@ -7,6 +7,7 @@
 import { app } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomically } from '../../../core/atomicFile';
 import type { PrewalkRunCheckpoint } from './prewalkTypes';
 
 /** 检查点目录环境变量 */
@@ -36,14 +37,7 @@ export async function writePrewalkCheckpoint(checkpoint: PrewalkRunCheckpoint): 
   const dir = resolvePrewalkCheckpointDir();
   await fs.mkdir(dir, { recursive: true });
   const filePath = checkpointFile(dir, checkpoint.threadId);
-  const tmpPath = `${filePath}.${process.pid}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, JSON.stringify(checkpoint), 'utf8');
-    await fs.rename(tmpPath, filePath);
-  } catch (error) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomically(filePath, JSON.stringify(checkpoint), { mode: 0o600 });
 }
 
 /**

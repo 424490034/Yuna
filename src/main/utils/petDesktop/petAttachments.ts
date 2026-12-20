@@ -6,9 +6,11 @@
  * 本模块同时向图片附件契约注册读取适配器，供对话派发时把 pet 附件内联进模型请求。
  */
 import { app } from 'electron';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+
+import { writeFileAtomically } from '../aiRuntime/core/atomicFile';
 import { registerImageAttachmentAdapter } from '../aiRuntime/core/imageAttachmentContract';
 import { preprocessImageForSend } from '../aiRuntime/ide/chat/imagePreprocessCore';
 import type { ImageAttachmentResolveOptions } from '../aiRuntime/core/imageAttachmentContract';
@@ -108,11 +110,7 @@ const readSourceFile = async (sourcePath: string): Promise<Uint8Array | null> =>
   }
 };
 
-/** 临时文件名（同目录，保证 rename 不跨设备） */
-const buildTempName = (attachmentId: string): string =>
-  `.${attachmentId}.${randomUUID().slice(0, 8)}.tmp`;
-
-/** 原子写入：临时文件 + rename；目标已存在时丢弃临时文件（幂等复用） */
+/** 原子写入：复用跨平台原子替换；目标已存在时直接复用 */
 const writeAtomically = async (dir: string, attachmentId: string, data: Uint8Array): Promise<boolean> => {
   /** 目标绝对路径 */
   const target = path.join(dir, attachmentId);
@@ -124,15 +122,10 @@ const writeAtomically = async (dir: string, attachmentId: string, data: Uint8Arr
   if (existed) {
     return true;
   }
-  /** 临时文件路径 */
-  const temp = path.join(dir, buildTempName(attachmentId));
   try {
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(temp, data);
-    await fs.rename(temp, target);
+    await writeFileAtomically(target, data, { mode: 0o600, dirMode: 0o700 });
     return true;
   } catch {
-    await fs.rm(temp, { force: true }).catch(() => undefined);
     return false;
   }
 };

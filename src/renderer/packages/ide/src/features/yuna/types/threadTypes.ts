@@ -10,6 +10,8 @@ export type ThreadInfo = {
 	hasUserMessages?: boolean;
 	/** 线程级模型覆盖（会话各自记忆的模型条目 id；缺省回落全局默认模型） */
 	modelId?: string;
+	/** DSH sessions.create 接受的 agent preset 投影；普通 IDE 线程缺省。 */
+	dshAgentPreset?: string;
 	isToday?: boolean;
 	isAwaitingReply?: boolean;
 	hasAgentDiff?: boolean;
@@ -203,6 +205,8 @@ export type ChatAdvisorMeta = {
 
 export type ChatMessage = {
 	role: 'user' | 'assistant';
+	/** DSH 提交关联标识；不展示，也不进入模型正文。 */
+	dshRequestId?: string;
 	content: string;
 	/** 落库消息 id（形如 msg-<时间戳>-<角色>-<随机>；渲染层据此还原消息发生时间，乐观消息可缺省） */
 	id?: string;
@@ -401,6 +405,9 @@ function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | 
 			x.kind === 'file_ref' &&
 			y.kind === 'file_ref' &&
 			(x.relPath !== y.relPath ||
+				x.attachmentId !== y.attachmentId ||
+				x.label !== y.label ||
+				x.sizeBytes !== y.sizeBytes ||
 				x.rootKey !== y.rootKey ||
 				(x.startLine ?? 0) !== (y.startLine ?? 0) ||
 				(x.endLine ?? 0) !== (y.endLine ?? 0))
@@ -412,6 +419,7 @@ function sameUserParts(a: UserMessagePart[] | undefined, b: UserMessagePart[] | 
 			y.kind === 'image_ref' &&
 			(
 				x.relPath !== y.relPath ||
+				x.attachmentId !== y.attachmentId ||
 				x.mimeType !== y.mimeType ||
 				x.sizeBytes !== y.sizeBytes ||
 				x.width !== y.width ||
@@ -445,7 +453,7 @@ export function chatMessagesListEqual(
 			continue;
 		}
 		// info status 纳入比较（hotfix）：终态标记变化（失败/中止落库）必须触发列表刷新，否则失败态 UI 不呈现
-		if (x.role !== y.role || x.content !== y.content || x.status !== y.status || x.thinking !== y.thinking || !sameUserParts(x.parts, y.parts)) {
+		if (x.role !== y.role || x.content !== y.content || x.status !== y.status || x.thinking !== y.thinking || x.dshRequestId !== y.dshRequestId || !sameUserParts(x.parts, y.parts)) {
 			return false;
 		}
 		// info id 纳入比较：乐观消息无 id，落库后必须刷新替换，否则内联重发缺少稳定锚点无法编辑

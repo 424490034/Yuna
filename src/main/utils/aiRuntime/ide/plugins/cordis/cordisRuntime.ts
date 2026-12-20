@@ -535,12 +535,20 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info YUNA_CORDIS_BUNDLE_ROWS=0 可回落旧直挂路径（回滚口）
     await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows });
     // info IDE provider 账号投影进官方 llm-pi-ai 路由：dsh 插件对话（如 dsh-pet）与 IDE
-    //      模型体系共用凭据与端点（fire-and-forget：投影失败不阻断 runtime 启动）
-    void syncIdeProvidersToCordis(ctx).catch((error: unknown) => {
-      aiLogger.warn(
-        `[cordis] IDE provider 投影失败: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
+    //      模型体系共用凭据与端点（失败不阻断启动，但 dispose 必须等待在途投影收束）
+    const projectionTask = syncIdeProvidersToCordis(ctx)
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        aiLogger.warn(
+          `[cordis] IDE provider 投影失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      })
+      .finally(() => {
+        if (runtimeState.projectionRefreshTask === projectionTask) {
+          runtimeState.projectionRefreshTask = undefined;
+        }
+      });
+    runtimeState.projectionRefreshTask = projectionTask;
     // info 宿主可替换模块加载器（测试沙箱无原生动态 import 时必须注入）
     // info 统一包一层依赖追踪加载器：记录静态依赖并按变更版本号失效模块缓存
     const baseModuleLoader = options.moduleLoader
@@ -653,6 +661,8 @@ export async function disposeCordisRuntime(): Promise<void> {
   runtimeState.disposeOfficialSkillsCompat = undefined;
   runtimeState.disposeOfficialSubprocessCompat?.();
   runtimeState.disposeOfficialSubprocessCompat = undefined;
+  const pendingProjection = runtimeState.projectionRefreshTask;
+  if (pendingProjection) await pendingProjection;
   if (!runtimeState.rootCtx) {
     // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
     stopPluginClientModuleRegistry();

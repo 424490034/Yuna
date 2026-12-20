@@ -12,15 +12,23 @@
 import { aiLogger } from '../../../../../logger';
 import { getScopedPluginId } from './cordisServiceHost';
 import { projectCordisTool, normalizeCordisToolParameters, type CordisToolDefinitionLike } from './cordisToolsAdapter';
+import { getSharedPluginState } from '../../sharedPluginState';
 
 /** 宿主简化工具定义校验口径（与旧适配器一致） */
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-/** 已包装的官方服务实例（防止重复包装） */
-let wrappedServices = new WeakSet<object>();
-
-/** 经官方 ToolsService 注册的工具名引用计数（宿主执行分流：官方工具走官方 execute） */
-const officialRegisteredToolCounts = new Map<string, number>();
+/** 官方工具兼容桥的跨 chunk 共享状态 */
+const officialToolsBridgeState = getSharedPluginState('cordisToolsHostBridge.state', () => ({
+  /** 已包装的官方服务实例（防止重复包装） */
+  wrappedServices: new WeakSet<object>(),
+  /** 已包装的 include 注册表（AgentToolRegistry 等） */
+  wrappedRegistries: new WeakSet<object>(),
+  /** 经官方工具面注册的工具名引用计数（宿主执行分流：官方工具走官方 execute） */
+  officialRegisteredToolCounts: new Map<string, number>(),
+  /** 同名工具的共享投影条目（跨作用域合法变体共用一条目录投影，引用计数回收） */
+  sharedToolProjections: new Map<string, SharedToolProjection>(),
+}));
+const officialRegisteredToolCounts = officialToolsBridgeState.officialRegisteredToolCounts;
 
 /** 同名工具的共享投影条目（跨作用域合法变体共用一条目录投影，引用计数回收） */
 interface SharedToolProjection {
@@ -31,7 +39,7 @@ interface SharedToolProjection {
 }
 
 /** 共享投影表（工具名 → 投影条目） */
-const sharedToolProjections = new Map<string, SharedToolProjection>();
+const sharedToolProjections = officialToolsBridgeState.sharedToolProjections;
 
 /**
  * 生成引用计数型撤销闭包（末位注销时才真正撤销目录投影）
@@ -430,13 +438,91 @@ function validateLegacyDefinition(definition: Record<string, unknown>): string {
 }
 
 /**
+ * 为 `tools.include(registry)` 引入的 AgentToolRegistry 补宿主投影。
+ *
+ * 新版官方协议先注册到 registry，再把整个 registry include 进 ToolsService；
+ * 它不再逐工具调用 `tools.register`。插件在 include 之后持续向同一个 registry
+ * 注册工具，因此在 include 当下接管 registry.register，既保留官方按 agent 收窄
+ * 的语义，也把每次注册同步投影给 IDE 工具目录和执行通道。
+ *
+ * @param registry 被 include 的官方工具 registry
+ * @param ownerPluginId include 发生时所在插件 id
+ * @returns 是否完成包装
+ */
+function wrapIncludedToolRegistry(registry: unknown, ownerPluginId: string): boolean {
+  if (!isRecord(registry) || typeof registry.register !== 'function' || officialToolsBridgeState.wrappedRegistries.has(registry)) {
+    return false;
+  }
+  officialToolsBridgeState.wrappedRegistries.add(registry);
+  const rawRegister = registry.register as (
+    this: unknown,
+    definition: unknown,
+    ...rest: unknown[]
+  ) => (() => void) | undefined;
+
+  registry.register = function wrappedIncludedRegister(
+    this: unknown,
+    definition: unknown,
+    ...rest: unknown[]
+  ): () => void {
+    const rawDisposer = rawRegister.call(this, definition, ...rest);
+    const disposeOfficial = typeof rawDisposer === 'function' ? rawDisposer : (): void => undefined;
+    if (!isRecord(definition) || typeof definition.name !== 'string' || definition.name.trim() === '') {
+      return disposeOfficial;
+    }
+    const name = definition.name.trim();
+    const parameters = officialDisplayParameters(definition.parameters);
+    let disposeProjection: (() => void) | undefined;
+    try {
+      disposeProjection = shareToolProjection(name, {
+        pluginId: ownerPluginId,
+        description: typeof definition.description === 'string' ? definition.description : '',
+        inputSchema: parameters,
+        definition: definition as unknown as CordisToolDefinitionLike,
+      });
+      officialRegisteredToolCounts.set(name, (officialRegisteredToolCounts.get(name) ?? 0) + 1);
+    } catch (error) {
+      try {
+        disposeOfficial();
+      } catch {
+        // info 回滚清理失败不掩盖原始投影错误
+      }
+      throw error;
+    }
+
+    let disposed = false;
+    return (): void => {
+      if (disposed) return;
+      disposed = true;
+      const count = officialRegisteredToolCounts.get(name) ?? 0;
+      if (count <= 1) {
+        officialRegisteredToolCounts.delete(name);
+      } else {
+        officialRegisteredToolCounts.set(name, count - 1);
+      }
+      try {
+        disposeProjection?.();
+      } catch (error) {
+        aiLogger.warn(`[cordis] registry tool projection cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      try {
+        disposeOfficial();
+      } catch (error) {
+        aiLogger.warn(`[cordis] official registry tool cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+  };
+  return true;
+}
+
+/**
  * 包装官方 ToolsService 实例的 register（幂等）
  *
  * @param service 官方 ToolsService 实例
  * @returns 是否完成包装
  */
 export function wrapOfficialToolsService(service: unknown): boolean {
-  if (!isRecord(service) || wrappedServices.has(service)) {
+  if (!isRecord(service) || officialToolsBridgeState.wrappedServices.has(service)) {
     return false;
   }
   // info 仅包装官方 ToolsService 形状（layers/setRoot/include/register），不触碰旧式宿主适配器
@@ -448,12 +534,16 @@ export function wrapOfficialToolsService(service: unknown): boolean {
   ) {
     return false;
   }
-  wrappedServices.add(service);
+  officialToolsBridgeState.wrappedServices.add(service);
   const rawService = service;
   const originalRegister = service.register as (
     this: unknown,
     definition: unknown,
     options?: unknown,
+  ) => (() => void) | undefined;
+  const originalInclude = service.include as (
+    this: unknown,
+    registry: unknown,
   ) => (() => void) | undefined;
 
   /**
@@ -540,6 +630,13 @@ export function wrapOfficialToolsService(service: unknown): boolean {
 
   // info 普通函数赋值到实例自有属性：Cordis shadow 调用时 this 为调用方 shadow 对象
   service.register = wrappedRegister;
+  service.include = function wrappedInclude(this: unknown, registry: unknown): (() => void) | undefined {
+    if (isRecord(registry) && typeof registry.register === 'function') {
+      const callerCtx = resolveCallerContext(this, rawService);
+      wrapIncludedToolRegistry(registry, resolveOwnerPluginId(callerCtx));
+    }
+    return originalInclude.call(this, registry);
+  };
   return true;
 }
 
@@ -578,7 +675,8 @@ export function isOfficialRegisteredToolName(name: string): boolean {
 
 /** 仅测试用：清空已包装标记（不影响已存在实例） */
 export function resetOfficialToolsCompatForTest(): void {
-  wrappedServices = new WeakSet<object>();
+  officialToolsBridgeState.wrappedServices = new WeakSet<object>();
+  officialToolsBridgeState.wrappedRegistries = new WeakSet<object>();
   officialRegisteredToolCounts.clear();
   sharedToolProjections.clear();
 }

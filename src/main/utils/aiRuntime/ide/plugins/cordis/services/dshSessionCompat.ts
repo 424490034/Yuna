@@ -10,22 +10,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire } from 'node:module';
 
 import { aiLogger } from '../../../../../logger';
+import {
+  foldDshSessionSurface,
+  type DshSessionEventDraft,
+} from '../../../../../../../shared/ide/dshSessionEventLog';
+import type { DshSessionEvent } from '../../../../../../../shared/ide/dshSessionEventTypes';
+import {
+  appendDshHostSessionEvent,
+  readDshHostSessionEvents,
+} from './dshSessionEventAuthority';
 
-/** 已提交的会话事件（官方 SessionEvent 契约：type/seq/time/data + 可选 surface 元数据） */
-export interface DshSessionRecordedEvent {
-  /** 事件类型 */
-  type: string;
-  /** 单调连续的日志序号（等于提交前日志长度） */
-  seq: number;
-  /** 提交时间戳（毫秒） */
-  time: number;
-  /** 事件数据 */
-  data?: unknown;
-  /** 事件来源序号（官方 surface 元数据） */
-  sourceEventSeqs?: readonly number[];
-  /** surface 操作标记（官方 replace/remove 等） */
-  surfaceOp?: unknown;
-}
+/** 已提交的会话事件；与宿主快照使用完全相同的严格结构。 */
+export type DshSessionRecordedEvent = DshSessionEvent;
 
 /** 会话日志事件（与官方 SessionEvent 契约同一形状） */
 export type DshSessionLogEvent = DshSessionRecordedEvent;
@@ -42,21 +38,30 @@ const SESSION_BROADCASTER_GLOBAL_KEY = '__yuna_dsh_session_event_broadcaster__';
 /** 跨 chunk 共享的会话内部控制面挂载键（Symbol.for 保证不同 chunk 副本取到同一控制器） */
 const SESSION_CONTROLLER_KEY = Symbol.for('yuna.dsh.session.controller');
 
+/** 官方 session-store 兼容模块调用的插件记录桥；仅接管本宿主门面会话。 */
+const SESSION_APPEND_PLUGIN_RECORD_BRIDGE_KEY = Symbol.for(
+  'yuna.dsh.session.append-plugin-record',
+);
+
+/** session-store 兼容模块使用的插件记录桥。 */
+type DshAppendPluginRecordBridge = (
+  session: object,
+  type: string,
+  data: unknown,
+) => number | undefined;
+
 /** 会话内部控制面（记录日志与广播分离，宿主事件不进入插件上下文投影） */
 interface DshSessionController {
   /** 仅记录事件到日志并返回冻结事件（不投影、不广播） */
-  record: (input: {
-    type: string;
-    data?: unknown;
-    surfaceOp?: unknown;
-    sourceEventSeqs?: unknown;
-  }) => DshSessionRecordedEvent;
+  record: (input: DshSessionEventDraft) => DshSessionRecordedEvent;
   /** 插件 session.append 入口：记录 + 广播 */
   appendPluginEvent: (
     type: string,
     data?: unknown,
     opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown },
   ) => DshSessionRecordedEvent;
+  /** 官方 appendPluginRecord：写入带 ignorable 标记的插件状态记录。 */
+  appendPluginRecord: (type: string, data: unknown) => DshSessionRecordedEvent;
 }
 
 /** 模型可见消息事件类型（官方 surface 节点来源） */
@@ -466,6 +471,23 @@ function readSessionController(session: object): DshSessionController | undefine
     | undefined;
 }
 
+/** 跨 Cordis 分块共享的官方 appendPluginRecord 接管桥。 */
+function installAppendPluginRecordBridge(): void {
+  const root = readCompatGlobal() as unknown as Record<symbol, unknown>;
+  if (root[SESSION_APPEND_PLUGIN_RECORD_BRIDGE_KEY] !== undefined) return;
+  const bridge: DshAppendPluginRecordBridge = (session, type, data) => {
+    if (!session || typeof session !== 'object') return undefined;
+    const controller = readSessionController(session);
+    if (!controller) return undefined;
+    if (typeof type !== 'string') {
+      throw new TypeError('dsh-plugin-record-type-must-be-string');
+    }
+    const event = controller.appendPluginRecord(type, data);
+    return event.seq;
+  };
+  root[SESSION_APPEND_PLUGIN_RECORD_BRIDGE_KEY] = bridge;
+}
+
 /** DSH 代理活动状态（官方载荷口径：仅 idle / running 两态） */
 export type DshAgentStatus = 'idle' | 'running';
 
@@ -665,10 +687,11 @@ function createFacadeSession(
   origin?: DshSessionOrigin,
   readLegacyRequestHeader?: () => Record<string, unknown> | undefined,
 ): DshAgentSessionFacade {
-  /** 追加式事件日志（下标即 seq） */
-  const log: DshSessionRecordedEvent[] = [];
-  /** 全量快照缓存（append 后失效） */
-  let fullSnapshot: readonly DshSessionRecordedEvent[] | undefined;
+  installAppendPluginRecordBridge();
+  /** 每次读取当前宿主权威日志，门面不保留第二份可变状态。 */
+  const readLog = (): readonly DshSessionRecordedEvent[] => readDshHostSessionEvents(threadId);
+  /** 当前门面正在同步发布，禁止重入追加。 */
+  let publishing = false;
   /** 当前正在同步广播的事件（官方 currentBatchPublication） */
   let batchPublication: DshSessionRecordedEvent | undefined;
   /** 来源分类仅接受官方枚举值 */
@@ -681,85 +704,78 @@ function createFacadeSession(
   };
 
   /**
-   * 记录一条事件到日志（分配连续 seq 与 time，冻结后入日志）
+   * 记录一条事件：序号由 IDE 线程日志统一分配，校验通过后同步提交。
    *
    * @param input 事件输入
    * @returns 已提交冻结事件
    */
-  const record = (input: {
-    type: string;
-    data?: unknown;
-    surfaceOp?: unknown;
-    sourceEventSeqs?: unknown;
-  }): DshSessionRecordedEvent => {
-    const event: DshSessionRecordedEvent = {
-      type: input.type,
-      seq: log.length,
-      time: Date.now(),
-      ...(input.data !== undefined
-        ? { data: deepFreezeValue(cloneSessionValue(input.data)) }
-        : {}),
-      ...(Array.isArray(input.sourceEventSeqs)
-        ? { sourceEventSeqs: deepFreezeValue([...input.sourceEventSeqs]) }
-        : {}),
-      ...(input.surfaceOp !== undefined
-        ? { surfaceOp: deepFreezeValue(cloneSessionValue(input.surfaceOp)) }
-        : {}),
-    };
-    deepFreezeValue(event);
-    log.push(event);
-    fullSnapshot = undefined;
+  const record = (input: DshSessionEventDraft): DshSessionRecordedEvent =>
+    appendDshHostSessionEvent(threadId, input);
+
+  /**
+   * 持久提交后同步发布事件。持久化与广播是两个独立边界：监听器失败不能
+   * 回滚已经提交的日志，发布期间也禁止再次进入同一门面的追加入口。
+   */
+  const commitAndPublish = (input: DshSessionEventDraft): DshSessionRecordedEvent => {
+    if (publishing) throw new Error('dsh-session-append-reentered');
+    publishing = true;
+    let event: DshSessionRecordedEvent;
+    try {
+      event = record(input);
+      const broadcaster = readSessionBroadcaster();
+      if (broadcaster) {
+        batchPublication = event;
+        try {
+          broadcaster(session, event);
+        } catch (error) {
+          aiLogger.warn(
+            `[cordis] session/event broadcast failed for "${threadId}": ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        } finally {
+          batchPublication = undefined;
+        }
+      }
+    } finally {
+      publishing = false;
+    }
     return event;
   };
 
-  /** 会话事件读取（越界返回 undefined） */
+  /** 会话事件读取（越界返回 undefined）。 */
   const eventAt = (seq: number): DshSessionRecordedEvent | undefined => {
-    if (!Number.isInteger(seq) || seq < 0 || seq >= log.length) {
-      return undefined;
-    }
+    const log = readLog();
+    if (!Number.isInteger(seq) || seq < 0 || seq >= log.length) return undefined;
     return log[seq];
   };
 
-  /** 读取半开区间事件快照 */
+  /** 读取半开区间事件快照。 */
   const snapshotEvents = (
     fromSeq = 0,
-    toSeqExclusive = log.length,
-  ): readonly DshSessionRecordedEvent[] => {
-    if (fromSeq === 0 && toSeqExclusive === log.length) {
-      fullSnapshot ??= Object.freeze([...log]);
-      return fullSnapshot;
-    }
-    return Object.freeze(log.slice(fromSeq, toSeqExclusive));
-  };
+    toSeqExclusive = readLog().length,
+  ): readonly DshSessionRecordedEvent[] => Object.freeze(readLog().slice(fromSeq, toSeqExclusive));
 
-  /** surface 只读面（日志驱动的实时视图） */
+  /** surface 只读面（按官方 replace 规则折叠当前表面）。 */
   const surface: DshAgentSessionFacade['surface'] = {
     get nodes(): readonly number[] {
-      const nodes: number[] = [];
-      for (const event of log) {
-        if (SURFACE_EVENT_TYPES.has(event.type)) {
-          nodes.push(event.seq);
-        }
-      }
-      return Object.freeze(nodes);
+      return Object.freeze([...foldDshSessionSurface(readLog()).nodes]);
     },
     get systemNodes(): readonly { seq: number; isEmpty: boolean }[] {
-      const nodes: { seq: number; isEmpty: boolean }[] = [];
-      for (const event of log) {
-        if (event.type !== 'system/message') {
-          continue;
-        }
+      const log = readLog();
+      return Object.freeze(foldDshSessionSurface(log).nodes.flatMap((seq) => {
+        const event = log[seq];
+        if (event?.type !== 'system/message') return [];
         const content = (event.data as { message?: { content?: unknown } } | undefined)?.message
           ?.content;
-        nodes.push({ seq: event.seq, isEmpty: !Array.isArray(content) || content.length === 0 });
-      }
-      return Object.freeze(nodes);
+        return [{ seq, isEmpty: !Array.isArray(content) || content.length === 0 }];
+      }));
     },
     get contentGeneration(): number {
       return 0;
     },
     get replaceGeneration(): number {
-      return 0;
+      return foldDshSessionSurface(readLog()).replacements.length;
     },
     deriveEventMessage(event: DshSessionRecordedEvent | undefined): unknown {
       return event ? deriveSessionEventMessage(event) : null;
@@ -772,7 +788,7 @@ function createFacadeSession(
     header,
     inheritedEventCount: 0,
     get seq(): number {
-      return log.length;
+      return readLog().length;
     },
     eventAt,
     snapshotEvents,
@@ -793,7 +809,7 @@ function createFacadeSession(
     firstLiveSeq: 0,
     firstLifecycleSeq: 0,
     get seq(): number {
-      return log.length;
+      return readLog().length;
     },
     get currentBatchPublication(): DshSessionRecordedEvent | undefined {
       return batchPublication;
@@ -803,52 +819,38 @@ function createFacadeSession(
       data?: unknown,
       opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown },
     ): DshSessionRecordedEvent {
-      const event = record({
+      return commitAndPublish({
         type,
+        time: Date.now(),
         ...(data !== undefined ? { data } : {}),
-        ...(opts?.surfaceOp !== undefined ? { surfaceOp: opts.surfaceOp } : {}),
+        ...(opts?.surfaceOp !== undefined
+          ? { surfaceOp: opts.surfaceOp as DshSessionEventDraft['surfaceOp'] }
+          : {}),
         ...(opts?.sourceEventSeqs !== undefined
-          ? { sourceEventSeqs: opts.sourceEventSeqs }
+          ? { sourceEventSeqs: opts.sourceEventSeqs as DshSessionEventDraft['sourceEventSeqs'] }
           : {}),
       });
-      // info 广播 session/event（官方 append 后同步通知监听器）
-      const broadcaster = readSessionBroadcaster();
-      if (broadcaster) {
-        batchPublication = event;
-        try {
-          broadcaster(session, event);
-        } catch (error) {
-          aiLogger.warn(
-            `[cordis] session/event broadcast failed for "${threadId}": ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        } finally {
-          batchPublication = undefined;
-        }
-      }
-      return event;
     },
     // info 压缩引擎在 pre-step 读 session.requestHeader()，缺失会直接抛 TypeError
     requestHeader: (): Record<string, unknown> | undefined => {
-      const folded = foldSessionRequestHeader(log);
+      const folded = foldSessionRequestHeader(readLog());
       if (folded !== undefined) {
         return folded as Record<string, unknown>;
       }
       return readLegacyRequestHeader?.();
     },
-    requestContext: (): unknown => foldSessionRequestContext(log),
-    toolHistory: () => foldSessionToolHistory(log),
+    requestContext: (): unknown => foldSessionRequestContext(readLog()),
+    toolHistory: () => foldSessionToolHistory(readLog()),
     // info 插件落盘刷新：宿主会话不是事件日志模型，按空操作完成
     flush: (): Promise<void> => Promise.resolve(),
     surface,
     eventAt,
     snapshotEvents,
-    ownEvents: (): readonly DshSessionRecordedEvent[] => Object.freeze([...log]),
-    isOwnSeq: (seq: number): boolean => seq >= 0 && seq < log.length,
+    ownEvents: (): readonly DshSessionRecordedEvent[] => Object.freeze([...readLog()]),
+    isOwnSeq: (seq: number): boolean => Number.isInteger(seq) && seq >= 0 && seq < readLog().length,
     deriveMessages: (): readonly unknown[] => {
       const messages: unknown[] = [];
-      for (const event of log) {
+      for (const event of readLog()) {
         if (!SURFACE_EVENT_TYPES.has(event.type)) {
           continue;
         }
@@ -869,6 +871,12 @@ function createFacadeSession(
   const controller: DshSessionController = {
     record,
     appendPluginEvent: (type, data, opts) => session.append(type, data, opts),
+    appendPluginRecord: (type, data) => commitAndPublish({
+      type,
+      time: Date.now(),
+      data,
+      ignorable: true,
+    }),
   };
   (session as unknown as Record<symbol, unknown>)[SESSION_CONTROLLER_KEY] = controller;
   return session;
@@ -889,24 +897,16 @@ export function recordDshSessionEvent(params: {
   const session = facade.session;
   const type = typeof params.event.type === 'string' ? params.event.type : 'unknown';
   const controller = readSessionController(session);
-  if (!controller) {
-    // info 理论上不会发生（门面会话均挂控制器）；兜底内存对象保持事件形状
-    return {
-      session,
-      event: deepFreezeValue({
-        type,
-        seq: 0,
-        time: Date.now(),
-        ...(params.event.data !== undefined ? { data: cloneSessionValue(params.event.data) } : {}),
-      }),
-    };
-  }
+  if (!controller) throw new Error('dsh-session-controller-unavailable');
   const event = controller.record({
     type,
-    ...(params.event.data !== undefined ? { data: params.event.data } : {}),
-    ...(params.event.surfaceOp !== undefined ? { surfaceOp: params.event.surfaceOp } : {}),
+    time: Date.now(),
+    data: params.event.data,
+    ...(params.event.surfaceOp !== undefined
+      ? { surfaceOp: params.event.surfaceOp as DshSessionEventDraft['surfaceOp'] }
+      : {}),
     ...(params.event.sourceEventSeqs !== undefined
-      ? { sourceEventSeqs: params.event.sourceEventSeqs }
+      ? { sourceEventSeqs: params.event.sourceEventSeqs as DshSessionEventDraft['sourceEventSeqs'] }
       : {}),
   });
   return { session, event };
@@ -1481,17 +1481,12 @@ export function appendDshSessionLogEvent(
 ): DshSessionLogEvent {
   const session = facade.session;
   const controller = readSessionController(session);
-  const event = controller
-    ? controller.record({
-        type,
-        ...(data !== undefined ? { data } : {}),
-      })
-    : deepFreezeValue({
-        type,
-        seq: session.seq,
-        time: Date.now(),
-        ...(data !== undefined ? { data: cloneSessionValue(data) } : {}),
-      });
+  if (!controller) throw new Error('dsh-session-controller-unavailable');
+  const event = controller.record({
+    type,
+    time: Date.now(),
+    data,
+  });
   if (options?.dispatch !== false) {
     dispatchFacadeSessionEvent(facade, event);
   }

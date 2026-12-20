@@ -31,7 +31,7 @@ describe('激活矩阵范围契约', () => {
     );
     const all = [...TOOL_FAMILY_PACKAGES, ...CONNECTOR_FAMILY_PACKAGES];
     for (const name of all) {
-      expect(rootPkg.dependencies?.[name]).toBe('0.2.3-alpha.3');
+      expect(rootPkg.dependencies?.[name]).toBe('0.3.0-rc.2');
     }
   });
 

@@ -3,6 +3,7 @@
 // info 单工具 + action 参数设计
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { deadline } from '@deepseek-ai/dsh-timeout';
 import { z } from 'zod';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -12,14 +13,13 @@ import { SKILLS_STORAGE_DIR } from '../../../skills/SkillInstaller';
 
 // info 带超时的 fetch
 async function fetchJson(url: string, timeoutMs = 15_000): Promise<unknown> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const requestDeadline = deadline(undefined, timeoutMs, 'SKILL_MARKET_TIMEOUT');
   try {
-    const res = await fetch(url, { signal: ctrl.signal });
+    const res = await fetch(url, { signal: requestDeadline.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 }
 

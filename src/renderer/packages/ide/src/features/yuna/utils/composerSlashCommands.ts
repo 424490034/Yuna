@@ -2,6 +2,7 @@ import {
 	YUNA_BUILTIN_SLASH_COMMANDS,
 	type YunaBuiltinSlashCommandSubcommand,
 } from '../../../../../../../shared/ai/agentSlashCommands';
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search';
 import { isPluginImportedCommand, type AgentCommand } from '../types/agentSettingsTypes';
 import type { SkillInvokeMenuItem } from './composerSkillInvocations';
 import type { SlashCommandToken } from '../utils/composerSegments';
@@ -244,19 +245,37 @@ export function mergeSlashMenuEntriesWithTemplates(
 }
 
 export function filterSlashMenuEntries(entries: SlashMenuEntry[], query: string): SlashMenuEntry[] {
-	const q = query.trim().toLowerCase();
+	const q = query.trim();
 	if (!q) {
 		return [...entries];
 	}
-	return entries.filter((c) => {
-		const n = c.name;
-		const normalizedName = n.toLowerCase();
-		const desc = (c.descriptionLiteral ?? '').toLowerCase();
-		const hay = `${normalizedName} ${c.id.toLowerCase()} ${desc}`;
-		// info 命令名后跟参数时仍保留该条目，供参数位置映射取值
-		return normalizedName.startsWith(q) || q.startsWith(`${normalizedName} `) || hay.includes(q);
-	});
+	let index = slashMenuSearchIndexCache.get(entries);
+	if (!index) {
+		index = new TextSearchIndex(entries, (entry) => ({
+			fuzzy: [entry.name, entry.id],
+			substring: [entry.name, entry.id, entry.descriptionLiteral],
+		}));
+		slashMenuSearchIndexCache.set(entries, index);
+	}
+	// info 命令名后跟参数时仍保留该条目，供参数位置映射取值
+	const normalizedQuery = q.toLowerCase();
+	const argumentMatches = entries.filter((entry) =>
+		normalizedQuery.startsWith(`${entry.name.toLowerCase()} `),
+	);
+	const seen = new Set<SlashMenuEntry>();
+	const out: SlashMenuEntry[] = [];
+	for (const entry of [...argumentMatches, ...index.search(q)]) {
+		if (seen.has(entry)) {
+			continue;
+		}
+		seen.add(entry);
+		out.push(entry);
+	}
+	return out;
 }
+
+/** 斜杠命令索引缓存：菜单数组合并结果稳定复用，避免每次按键重复预处理 */
+const slashMenuSearchIndexCache = new WeakMap<SlashMenuEntry[], TextSearchIndex<SlashMenuEntry>>();
 
 /** 解析 label（展示用；提示词模板以 /name 展示，正文仅作插入内容） */
 export function slashMenuEntryLabel(entry: SlashMenuEntry): string {

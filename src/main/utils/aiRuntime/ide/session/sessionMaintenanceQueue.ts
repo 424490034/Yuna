@@ -1,6 +1,8 @@
 // info 会话维护后台队列：按会话键串行、全局并发有界、单个失败隔离、可取消
 // info 同一会话的压缩/清理/剥离任务严格按入队顺序执行；不同会话之间受全局并发上限约束
 
+import { Deque } from '@deepseek-ai/dsh-deque';
+
 /** 默认全局并发上限 */
 export const DEFAULT_SESSION_MAINTENANCE_CONCURRENCY = 2;
 
@@ -58,6 +60,8 @@ interface SlotWaiter {
   grant: () => void;
   /** 取消等待 */
   abort: () => void;
+  /** 是否已取消（保留在队列中由释放路径惰性跳过） */
+  cancelled: boolean;
 }
 
 /** 把并发上限归一化为正整数 */
@@ -77,7 +81,7 @@ export function createSessionMaintenanceQueue(
   // info 正在执行的任务数
   let running = 0;
   // info 等待并发位的任务
-  const waiters: SlotWaiter[] = [];
+  const waiters = new Deque<SlotWaiter>();
   // info 每个会话的串行尾指针（只用于排队，不承接结果）
   const keyTails = new Map<string, Promise<void>>();
   // info 每个会话的在途/待执行任务控制器（取消用）
@@ -100,9 +104,13 @@ export function createSessionMaintenanceQueue(
   /** 释放并发位并唤醒下一个等待者 */
   const releaseSlot = (): void => {
     running -= 1;
-    const next = waiters.shift();
-    if (next) {
+    while (waiters.size > 0) {
+      const next = waiters.popFront();
+      if (!next || next.cancelled) {
+        continue;
+      }
       next.grant();
+      return;
     }
   };
 
@@ -119,11 +127,13 @@ export function createSessionMaintenanceQueue(
       // info 等待者是否已结算
       let settled = false;
       const waiter: SlotWaiter = {
+        cancelled: false,
         grant: () => {
           if (settled) {
             return;
           }
           settled = true;
+          waiter.cancelled = true;
           controller.signal.removeEventListener('abort', waiter.abort);
           running += 1;
           resolve();
@@ -133,15 +143,12 @@ export function createSessionMaintenanceQueue(
             return;
           }
           settled = true;
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) {
-            waiters.splice(index, 1);
-          }
+          waiter.cancelled = true;
           reject(createAbortError());
         },
       };
       controller.signal.addEventListener('abort', waiter.abort, { once: true });
-      waiters.push(waiter);
+      waiters.pushBack(waiter);
     });
   };
 

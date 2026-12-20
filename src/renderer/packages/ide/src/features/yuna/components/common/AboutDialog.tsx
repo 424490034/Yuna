@@ -81,7 +81,7 @@ export function AboutDialog({ open, t, shell, onClose }: Props) {
 
 	const copyInfo = () => {
 		const lines = [
-			'Yuna IDE',
+			'coding agent',
 			versionLabel,
 			info?.electron ? `Electron ${info.electron}` : '',
 			info?.chrome ? `Chromium ${info.chrome}` : '',
@@ -114,9 +114,9 @@ export function AboutDialog({ open, t, shell, onClose }: Props) {
 			>
 				<div className="ws-about-hero">
 					<div className="ws-about-hero-glow" aria-hidden />
-					<BrandLogo className="ws-about-logo" size={56} aria-label="Yuna IDE" />
+					<BrandLogo className="ws-about-logo" size={56} aria-label="coding agent" />
 					<h2 id="ws-about-title" className="ws-about-title">
-						Yuna IDE
+						coding agent
 					</h2>
 					<p className="ws-about-tagline">{t('app.help.aboutTagline')}</p>
 					<div className="ws-about-version-pill">{versionLabel}</div>

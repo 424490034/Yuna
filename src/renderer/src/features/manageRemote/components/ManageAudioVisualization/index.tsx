@@ -7,7 +7,7 @@ import React, {
 import styled from 'styled-components';
 import { AudioSourceProvider } from './hooks/useAudioSource';
 import { useAudioFrequencyLoop } from './hooks/useAudioFrequencyLoop';
-import { useVisualizationThemeColor } from '../../../wallpaper/components/AudioVisualization/hooks/useVisualizationThemeColor';
+import { useVisualizationTheme } from '../../../wallpaper/components/AudioVisualization/hooks/useVisualizationTheme';
 import { resolveThemeColor } from '../../../wallpaper/components/AudioVisualization/utils/themeColor';
 import {
   AudioVisualizationVariantKeys,
@@ -37,6 +37,8 @@ type CanvasRendererProps = {
   coverSrc?: string;
   // info 主题色
   themeColor: string;
+  // info 渐变第二颜色
+  themeGradientColor?: string;
 };
 
 // info 渲染柱状图效果
@@ -133,6 +135,7 @@ const CanvasRenderer = ({
   className,
   style,
   themeColor,
+  themeGradientColor,
 }: CanvasRendererProps) => {
   // info Canvas引用
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -144,10 +147,15 @@ const CanvasRenderer = ({
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      const color = resolveThemeColor(themeColor, performance.now() / 1000, 0);
+      const color = resolveThemeColor(
+        themeColor,
+        performance.now() / 1000,
+        0,
+        themeGradientColor,
+      );
       renderByVariant(ctx, canvas.width, canvas.height, data, variant, color.rgb);
     },
-    [variant, themeColor],
+    [variant, themeColor, themeGradientColor],
   );
 
   // info 启动音频频率循环
@@ -182,8 +190,9 @@ export const ManageAudioVisualization = ({
   coverSrc,
   audioSource = AudioFrequencySourceKeys.Microphone,
 }: ManageAudioVisualizationFullProps) => {
-  // info 读取并监听音频可视化主题色配置
-  const themeColor = useVisualizationThemeColor();
+  // info 读取并监听音频可视化主题配置
+  const { themeColor, gradientEnabled, gradientColor } =
+    useVisualizationTheme();
   return (
     <AudioSourceProvider source={audioSource}>
       <CanvasRenderer
@@ -192,6 +201,7 @@ export const ManageAudioVisualization = ({
         style={style}
         coverSrc={coverSrc}
         themeColor={themeColor}
+        themeGradientColor={gradientEnabled ? gradientColor : undefined}
       />
     </AudioSourceProvider>
   );

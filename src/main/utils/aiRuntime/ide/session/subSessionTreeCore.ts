@@ -7,6 +7,7 @@
  * - 提供导航信息与后代收集，不绑定任何 UI 或落盘实现。
  */
 
+import { Deque } from '@deepseek-ai/dsh-deque';
 import {
   SubSessionTreeError,
   type BuildSubSessionTreeOptions,
@@ -147,13 +148,20 @@ function requireNode(tree: SubSessionTree, threadId: string): SubSessionTreeNode
 export function collectSubSessionDescendants(tree: SubSessionTree, rootThreadId: string): string[] {
   const root = requireNode(tree, rootThreadId);
   const collected = new Set<string>();
-  const queue = [...root.childThreadIds];
-  while (queue.length > 0) {
-    const threadId = queue.shift();
+  const queue = new Deque<string>();
+  for (const childThreadId of root.childThreadIds) {
+    queue.pushBack(childThreadId);
+  }
+  while (queue.size > 0) {
+    const threadId = queue.popFront();
     if (!threadId || collected.has(threadId)) continue;
     collected.add(threadId);
     const node = tree.nodes[threadId];
-    if (node) queue.push(...node.childThreadIds);
+    if (node) {
+      for (const childThreadId of node.childThreadIds) {
+        queue.pushBack(childThreadId);
+      }
+    }
   }
   return [...collected].sort();
 }

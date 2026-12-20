@@ -7,6 +7,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomically } from '../../core/atomicFile';
 import {
   DECISION_OUTBOX_QUARANTINE_DIR,
   DECISION_OUTBOX_STATE_NAME,
@@ -41,9 +42,7 @@ export async function writeDecisionOutboxState(
   state: DecisionOutboxState,
 ): Promise<void> {
   const target = path.join(root, DECISION_OUTBOX_STATE_NAME);
-  const tmp = `${target}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(state), 'utf-8');
-  await fs.rename(tmp, target);
+  await writeFileAtomically(target, JSON.stringify(state), { mode: 0o600 });
 }
 
 /** 扫描已提交队列文件（仅 json，忽略隔离区） */

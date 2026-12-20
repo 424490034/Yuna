@@ -15,6 +15,13 @@ import {
 } from '../cordisPermissionSync';
 import { runWithCordisInteraction } from '../cordisInteractionBridge';
 import { bindDshRootContext, getDshAgentFacade, resetDshAgentFacades } from '../dshSessionCompat';
+import { configureDshSessionEventHost } from '../dshSessionEventAuthority';
+import {
+  appendDshSessionSnapshotEvent,
+  normalizeDshSessionSnapshotFields,
+  readDshSessionLog,
+  type DshSessionSnapshotFields,
+} from '../../../../../../nodeServer/server/ideAsync/dshSessionSnapshot';
 
 /** 根上下文服务读取桩 */
 interface FakeRootContext {
@@ -64,7 +71,20 @@ function createSandboxPolicyStub(): {
   };
 }
 
+beforeEach(() => {
+  let snapshotFields: DshSessionSnapshotFields = normalizeDshSessionSnapshotFields({}, {});
+  configureDshSessionEventHost({
+    read: threadId => readDshSessionLog(snapshotFields, threadId),
+    append: (threadId, draft) => {
+      const result = appendDshSessionSnapshotEvent(snapshotFields, threadId, draft);
+      snapshotFields = result.fields;
+      return result.event;
+    },
+  });
+});
+
 afterEach(() => {
+  configureDshSessionEventHost(null);
   configureCordisApprovalResolver(null);
   resetCordisApprovalResolver();
   bindDshRootContext(undefined);

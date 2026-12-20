@@ -92,6 +92,10 @@ import {
   rewriteEditInputPath,
   type EditInputPathOptions,
 } from '../../../../../shared/ide/editInputPathCore';
+import {
+  applyEditPatchToFile,
+  inspectEditPatchInput,
+} from './tools/editPatchCore';
 import { buildHashlineEditFailureHints, buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
 import { splitGrepTargetList } from './tools/grepTargetListCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
@@ -379,6 +383,10 @@ function ideToolResultToText(result: unknown): string {
     .filter((part) => part !== '')
     .join('\n');
 }
+
+/** 默认 edit 的补丁输入提示：明确整体补丁、单文件边界与审阅写入语义 */
+const EDIT_PATCH_DESCRIPTION_HINT =
+  'Patch input is supported directly in input: pass one complete unified diff (`--- a/path`, `+++ b/path`, `@@ -... +... @@`) or one Codex patch (`*** Begin Patch`, `*** Update File: path`, hunks, `*** End Patch`). Send exactly one file per call. The patch path selects the target, and the host applies it as one reviewed operation with version protection, a pre-write snapshot, and atomic publication. Use this for patch requests instead of manual line edits or shell `patch` / `git apply`.';
 
 /** edit 结果附真实 unified diff 的围栏语言（渲染层按此标记提取 diff 展示修改卡） */
 const EDIT_RESULT_DIFF_FENCE_LANG = 'yuna-edit-diff';
@@ -736,10 +744,11 @@ function buildIdeNativeTool(
   const parameters = magic ? MAGIC_EDIT_PARAMETERS : proxyTool.parameters;
   // info grep 的 find 提示按冻结清单决定，find 不可见时不再硬编码误导
   const findHint = proxyTool.name === 'grep' && inventory.findVisible ? `\n\n${GREP_FIND_HINT}` : '';
+  const editPatchHint = proxyTool.name === 'edit' && !magic ? `\n\n${EDIT_PATCH_DESCRIPTION_HINT}` : '';
   const description = freezeToolDescription(
     inventory.scopeKey,
     proxyTool.name,
-    `${baseDescription}${findHint}${workspaceHint}`,
+    `${baseDescription}${findHint}${editPatchHint}${workspaceHint}`,
   );
   return aiTool({
     description,
@@ -760,6 +769,14 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info 默认 edit 补丁识别：整份 unified diff / Codex patch 走本地版本保护文件操作链
+      const patchEdit = proxyTool.name === 'edit' && !magic && typeof params.input === 'string'
+        ? inspectEditPatchInput(params.input)
+        : null;
+      // info 补丁头优先作为目标路径参与白名单、审批与快照绑定
+      if (patchEdit?.targetPath !== undefined) {
+        rawPath = patchEdit.targetPath;
+      }
       // info 混合目标列表的 URL 检索段（grep 本地结果前置合并）
       let urlSectionPrefix = '';
       // info URL 检索段与本地结果的合并
@@ -1108,6 +1125,10 @@ function buildIdeNativeTool(
             ? guardPath
             : path.resolve(options.workspaceRoot, guardPath)
           : undefined;
+      // info 默认 edit 补丁只允许落盘到工作区内的本地文件
+      if (patchEdit !== null && patchEdit.error === undefined && abs === undefined) {
+        return 'error: 默认 edit 的补丁输入仅支持工作区内的本地文件';
+      }
       // info edit 多文件载荷全量白名单校验：防后续段落路径越界绕过工作区边界
       if (proxyTool.name === 'edit' && isMutating && typeof params.input === 'string') {
         for (const candidate of extractEditInputPaths(params.input, MAIN_EDIT_INPUT_PATH_OPTIONS)) {
@@ -1127,6 +1148,10 @@ function buildIdeNativeTool(
             );
           }
         }
+      }
+      // info 补丁契约错误在白名单检查后返回，优先拦出工作区的文件路径
+      if (patchEdit?.error !== undefined) {
+        return `error: ${patchEdit.error}`;
       }
       // info 只读工具白名单校验（write/edit 走可写白名单）
       if (abs && guardPath) {
@@ -1534,10 +1559,20 @@ function buildIdeNativeTool(
               options,
               nativeMagicRunner,
             )
-          : await runWithRequestContext<unknown>(
-              { modelId: options.model, conversationId: options.threadId },
-              async () => await proxyTool.executeWithContext?.(params, context),
-            );
+          : patchEdit !== null && abs !== undefined
+            ? await applyEditPatchToFile({
+                targetPath: abs,
+                displayPath: relPath,
+                patchText: patchEdit.patchText,
+                workspaceRoot: options.workspaceRoot,
+                ...(options.interaction?.signal !== undefined
+                  ? { signal: options.interaction.signal }
+                  : {}),
+              })
+            : await runWithRequestContext<unknown>(
+                { modelId: options.model, conversationId: options.threadId },
+                async () => await proxyTool.executeWithContext?.(params, context),
+              );
       } catch (error) {
         if (readCacheKey && readInFlightHandle.reject) {
           readInFlightHandle.reject(error);
@@ -1612,7 +1647,7 @@ function buildIdeNativeTool(
         text = `error: ${text}`;
       }
       // info edit 失败：补结构化 errorKind 与 unseen-lines 恢复提示（成功+警告口径，不改变失败语义）
-      if (resultShaped?.isError && proxyTool.name === 'edit') {
+      if (resultShaped?.isError && proxyTool.name === 'edit' && patchEdit === null) {
         text = appendEditErrorHints(text, result);
       }
       // info edit 成功：回执尾部附真实 unified diff 围栏（渲染层提取展示修改卡；模型正文不受影响）
@@ -1620,7 +1655,7 @@ function buildIdeNativeTool(
       if (!resultShaped?.isError && proxyTool.name === 'edit') {
         text = appendEditResultDiff(text, result);
         // info magic 载荷不是 hashline 微语言，跳过 hashline 范围告警避免误报
-        if (!magic) {
+        if (!magic && patchEdit === null) {
           const editWarnings = buildHashlineEditWarnings({
             input: typeof params.input === 'string' ? params.input : '',
             filePath: relPath ?? abs ?? '',

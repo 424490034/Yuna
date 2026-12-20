@@ -1,3 +1,4 @@
+import { truncateWithoutSplittingSurrogatePair } from "@deepseek-ai/dsh-output-retention";
 import { sanitizeHtml, stripInvisibleUnicode } from "./webFetchVisibility";
 
 export type ExtractMode = "markdown" | "text";
@@ -109,7 +110,7 @@ export function truncateText(
   if (value.length <= maxChars) {
     return { text: value, truncated: false };
   }
-  return { text: value.slice(0, maxChars), truncated: true };
+  return { text: truncateWithoutSplittingSurrogatePair(value, maxChars), truncated: true };
 }
 
 function exceedsEstimatedHtmlNestingDepth(html: string, maxDepth: number): boolean {

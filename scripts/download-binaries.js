@@ -18,15 +18,11 @@ const { pipeline } = require('stream');
 const yauzl = require('yauzl');
 
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
-const RG_VERSION = '14.1.1';
 const UV_VERSION = '0.11.16';
 const BUN_VERSION = '1.4.5';
 const GH_VERSION = '2.106.1';
 
 // ── URL 构建函数 ─────────────────────────────────────────────────────────────
-function rgUrl(asset, ext) {
-  return `https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-${asset}.${ext}`;
-}
 function uvUrl(asset, ext) {
   return `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${asset}.${ext}`;
 }
@@ -51,54 +47,6 @@ function bunUrl(asset) {
 // enabled: true  = 参与下载和打包校验
 // enabled: false = 预留配置，不参与下载，版本标记文件可手动创建以通过打包校验
 const TOOLS = [
-  {
-    // rg — BinaryManager 管理，解包到运行时目录
-    name: 'rg',
-    version: RG_VERSION,
-    versionFile: '.rg-version',
-    enabled: true,
-    outputDir: null, // 由下载函数动态计算
-    packages: {
-      'darwin-arm64': {
-        url: rgUrl('aarch64-apple-darwin', 'tar.gz'),
-        archive: 'tar.gz',
-        binaries: ['rg'],
-        sha256: '24ad76777745fbff131c8fbc466742b011f925bfa4fffa2ded6def23b5b937be',
-      },
-      'darwin-x64': {
-        url: rgUrl('x86_64-apple-darwin', 'tar.gz'),
-        archive: 'tar.gz',
-        binaries: ['rg'],
-        sha256: 'fc87e78f7cb3fea12d69072e7ef3b21509754717b746368fd40d88963630e2b3',
-      },
-      'linux-arm64': {
-        url: rgUrl('aarch64-unknown-linux-gnu', 'tar.gz'),
-        archive: 'tar.gz',
-        binaries: ['rg'],
-        sha256: 'c827481c4ff4ea10c9dc7a4022c8de5db34a5737cb74484d62eb94a95841ab2f',
-      },
-      'linux-x64': {
-        url: rgUrl('x86_64-unknown-linux-musl', 'tar.gz'),
-        archive: 'tar.gz',
-        binaries: ['rg'],
-        sha256: '4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e',
-      },
-      'win32-x64': {
-        url: rgUrl('x86_64-pc-windows-msvc', 'zip'),
-        archive: 'zip',
-        binaries: ['rg.exe'],
-        strip: `ripgrep-${RG_VERSION}-x86_64-pc-windows-msvc`,
-        sha256: 'd0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1',
-      },
-      'win32-arm64': {
-        url: rgUrl('x86_64-pc-windows-msvc', 'zip'),
-        archive: 'zip',
-        binaries: ['rg.exe'],
-        strip: `ripgrep-${RG_VERSION}-x86_64-pc-windows-msvc`,
-        sha256: 'd0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1',
-      },
-    },
-  },
   {
     // bun — DSH 子进程执行器（dsh 0.1.2+ 预期 Bun 运行时），下载到 resources/binaries/<platform>/
     // info 1.4.x 为 Rust 重写版：修复 1.3.14（Zig 末代）被宿主 spawn 时的 Windows segfault（exit 3）
@@ -302,13 +250,13 @@ const PROJECT_ROOT = path.resolve(SCRIPT_DIR, '..');
 /**
  * 获取工具的输出目录
  * uv → resources/bin/<platform>/
- * rg/mise/MinGit → resources/binaries/<platform>/
+ * mise/MinGit → resources/binaries/<platform>/
  */
 function getToolOutputDir(tool, platformKey) {
   if (tool.name === 'uv') {
     return path.join(PROJECT_ROOT, 'resources', 'bin', platformKey);
   }
-  // rg, mise, MinGit
+  // info mise、MinGit 等宿主运行时二进制
   return path.join(PROJECT_ROOT, 'resources', 'binaries', platformKey);
 }
 

@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs';
-import { dirname } from 'node:path';
 import { createDefaultTrackerState, TRACKER_STATE_VERSION } from './constants';
 import type { TrackerState } from './types';
 import { aria2Logger } from '../../logger';
+import { writeFileAtomically } from '../../aiRuntime/core/atomicFile';
 
 /**
  * Tracker 状态存储
@@ -54,10 +54,7 @@ export class TrackerStateStore {
     const write = this.writes
       .catch(() => undefined)
       .then(async () => {
-        await fs.mkdir(dirname(this.filePath), { recursive: true });
-        const tempPath = `${this.filePath}.tmp`;
-        await fs.writeFile(tempPath, snapshot, 'utf-8');
-        await fs.rename(tempPath, this.filePath);
+        await writeFileAtomically(this.filePath, snapshot, { mode: 0o600, dirMode: 0o700 });
       });
     this.writes = write;
     return write;

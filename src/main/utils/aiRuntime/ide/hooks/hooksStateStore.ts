@@ -9,6 +9,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
+import { writeFileAtomically } from '../../core/atomicFile';
 import {
   createEmptyApprovalState,
   parseApprovalState,
@@ -55,8 +56,5 @@ export async function writeHooksApprovalState(
   filePath?: string,
 ): Promise<void> {
   const target = resolveHooksApprovalPath(filePath);
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  const temp = `${target}.${process.pid}.tmp`;
-  await fs.writeFile(temp, JSON.stringify(state, null, 2), 'utf8');
-  await fs.rename(temp, target);
+  await writeFileAtomically(target, JSON.stringify(state, null, 2), { mode: 0o600 });
 }

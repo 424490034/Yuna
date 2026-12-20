@@ -9,6 +9,8 @@ export enum AudioVisualizationVariantKeys {
   D2_21 = '2d-21',
   D2_22 = '2d-22',
   D2_23 = '2d-23',
+  D2_24 = '2d-24',
+  D2_25 = '2d-25',
 }
 
 // info 音频可视化样式变体名称字典
@@ -20,6 +22,8 @@ export const AudioVisualizationVariantDict = {
   [AudioVisualizationVariantKeys.D2_21]: '古韵菱框套件',
   [AudioVisualizationVariantKeys.D2_22]: '星空唱片套件',
   [AudioVisualizationVariantKeys.D2_23]: '剧场唱片套件',
+  [AudioVisualizationVariantKeys.D2_24]: '霓虹频谱套件',
+  [AudioVisualizationVariantKeys.D2_25]: '星环唱片套件',
 };
 
 // info 音频可视化样式变体下拉选项列表
@@ -52,6 +56,14 @@ export const AudioVisualizationVariantOptions = [
     label: AudioVisualizationVariantDict[AudioVisualizationVariantKeys.D2_23],
     value: AudioVisualizationVariantKeys.D2_23,
   },
+  {
+    label: AudioVisualizationVariantDict[AudioVisualizationVariantKeys.D2_24],
+    value: AudioVisualizationVariantKeys.D2_24,
+  },
+  {
+    label: AudioVisualizationVariantDict[AudioVisualizationVariantKeys.D2_25],
+    value: AudioVisualizationVariantKeys.D2_25,
+  },
 ];
 
 // info 音频可视化样式变体类型
@@ -77,4 +89,8 @@ export type AudioVisualizationProps = {
   coverSrc?: string;
   // info 主题色（十六进制颜色或 rainbow 七彩）
   themeColor?: string;
+  // info 是否开启双色渐变
+  themeGradientEnabled?: boolean;
+  // info 渐变第二颜色
+  themeGradientColor?: string;
 };

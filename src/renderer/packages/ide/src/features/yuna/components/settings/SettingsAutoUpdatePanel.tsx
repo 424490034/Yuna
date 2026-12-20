@@ -178,7 +178,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 				<div className="ref-settings-agent-card-row">
 					<div>
 						<div className="ref-settings-agent-card-title">
-							Yuna IDE v{currentVersion}
+							coding agent v{currentVersion}
 						</div>
 						<p className="ref-settings-agent-card-desc">
 							{updateStatus.state === 'not-available'

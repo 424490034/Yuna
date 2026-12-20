@@ -18,8 +18,8 @@ const CUSTOM_MESSAGE_COLD_KEYS: readonly string[] = ['content'];
 export interface StowSessionColdInput {
   // info 会话文件路径（spill 建在同一数据目录）
   sessionFile: string;
-  // info 当前会话完整 entry 序列
-  entries: readonly SessionEntry[];
+  // info 当前会话完整 entry 序列（数组或分块视图，均可重复遍历）
+  entries: Iterable<SessionEntry>;
 }
 
 /**
@@ -28,7 +28,7 @@ export interface StowSessionColdInput {
  * @param entries 完整 entry 序列
  * @returns 上下文内的 entry id 集合
  */
-function contextEntryIds(entries: readonly SessionEntry[]): Set<string> {
+function contextEntryIds(entries: Iterable<SessionEntry>): Set<string> {
   const branch = buildBranch(entries);
   let start = 0;
   let compaction: CompactionEntry | undefined;

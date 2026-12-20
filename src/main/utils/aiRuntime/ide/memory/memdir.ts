@@ -9,6 +9,7 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { decodeTextBuffer } from '../../core/textEncoding';
+import { writeFileAtomically } from '../../core/atomicFile';
 import { redactMemoryTextFields } from './memoryRuntimeCore';
 import {
   normalizeTrustTier,
@@ -241,22 +242,15 @@ export async function appendMemoryNotes(
     } catch {
       // info 文件不存在即首次写入
     }
-    const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-    try {
-      await fs.writeFile(tmpPath, `${frontmatter}${content}\n`, 'utf-8');
-      await fs.rename(tmpPath, targetPath);
-    } catch (err) {
-      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-      throw err;
-    }
+    await writeFileAtomically(targetPath, `${frontmatter}${content}\n`, { mode: 0o600 });
     written.push(filename);
   }
   if (written.length > 0) {
     const headers = await scanMemoryTopicFiles(memoryDir);
-    await fs.writeFile(
+    await writeFileAtomically(
       path.join(memoryDir, MEMORY_ENTRYPOINT_NAME),
       buildMemoryEntrypoint(headers),
-      'utf-8',
+      { mode: 0o600 },
     );
   }
   return written;
@@ -266,10 +260,10 @@ export async function appendMemoryNotes(
 export async function rebuildMemoryIndex(root: string): Promise<void> {
   const memoryDir = path.join(root, MEMORY_DIR);
   const headers = await scanMemoryTopicFiles(memoryDir);
-  await fs.writeFile(
+  await writeFileAtomically(
     path.join(memoryDir, MEMORY_ENTRYPOINT_NAME),
     buildMemoryEntrypoint(headers),
-    'utf-8',
+    { mode: 0o600 },
   );
 }
 
@@ -320,14 +314,7 @@ export async function writeMemoryTopicFile(
     `trustTier: ${trustTier}\n` +
     `updated: ${new Date().toISOString()}\n` +
     `---\n\n`;
-  const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, `${frontmatter}${safeContent}\n`, 'utf-8');
-    await fs.rename(tmpPath, targetPath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
+  await writeFileAtomically(targetPath, `${frontmatter}${safeContent}\n`, { mode: 0o600 });
   await rebuildMemoryIndex(root);
   return true;
 }
@@ -357,10 +344,10 @@ export async function forgetMemoryFiles(
   }
   if (deleted > 0) {
     const headers = await scanMemoryTopicFiles(memoryDir);
-    await fs.writeFile(
+    await writeFileAtomically(
       path.join(memoryDir, MEMORY_ENTRYPOINT_NAME),
       buildMemoryEntrypoint(headers),
-      'utf-8',
+      { mode: 0o600 },
     );
     // info 删除可能移除了 type=user 记忆，同步重建用户画像避免残留陈旧内容
     await rebuildUserProfileFromDir(memoryDir);

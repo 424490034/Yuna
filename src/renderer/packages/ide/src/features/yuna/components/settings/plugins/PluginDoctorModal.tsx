@@ -1,5 +1,5 @@
 /**
- * PluginDoctorModal — 插件诊断弹窗（四类证据 + 一句话结论）。
+ * PluginDoctorModal — 插件诊断弹窗（基础诊断证据、可选的兼容能力提示 + 一句话结论）。
  *
  * 行为：
  *   1. 打开时向后端拉取诊断报告（清单 / 依赖服务 / 环境前置 / 激活态）
@@ -21,7 +21,7 @@ export type PluginDoctorSeverityView = 'ok' | 'warn' | 'error';
 /** 单项诊断结论 */
 export interface PluginDoctorCheckView {
 	/** 检查项标识 */
-	id: 'manifest' | 'services' | 'preflight' | 'activation';
+	id: 'manifest' | 'services' | 'preflight' | 'compatibility' | 'activation';
 	/** 检查项标题 */
 	title: string;
 	/** 结论级别 */

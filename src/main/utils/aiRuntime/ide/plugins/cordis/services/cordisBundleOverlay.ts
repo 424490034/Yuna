@@ -53,7 +53,7 @@ function buildHostOverlay(): CordisBundleOverlay {
     // ── 1. 宿主自研等价实现：官方行禁用（重复 provide 服务键会冲突） ──
     'plugin-manager': { disabled: true },
     'hmr': { disabled: true },
-    'jobs': { disabled: true },
+    // info jobs 采用官方 LocalJobRegistry，后续绑定 tool-jobs 控制器
     'user-questions': { disabled: true },
     'working-directory': { disabled: true },
     // info approval/userQuestions/workingDirectory/jobs/commands/skills 等服务键在
@@ -100,7 +100,7 @@ function buildHostOverlay(): CordisBundleOverlay {
     // info 工具面（tool-* 注册进 tools 注册表）：IDE 自有工具面，且官方 web 形态把工具面归 agent preset；无 preset 时禁用
     'tool-bash': { disabled: true },
     'tool-pwsh': { disabled: true },
-    'tool-jobs': { disabled: true },
+    // info tool-jobs 提供官方任务读取/等待/取消工具，并与官方 jobs 注册表共用生命周期
     'tool-fs': { disabled: true },
     'tool-fs-search': { disabled: true },
     'tool-goal': { disabled: true },

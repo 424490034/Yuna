@@ -16,6 +16,7 @@ import { ComposerGitBranchRow, type ComposerContextMeterState } from './Composer
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 // info 插件槽位出口：chat.composer.actions（胶囊操作条插件挂载点）
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { PluginSlotGroup } from '../../extensions/PluginSlotGroups';
 import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
@@ -51,6 +52,8 @@ import { useVoiceConversation } from '../../hooks/useVoiceConversation';
 import type { ComposerCostData } from './ComposerCostPill';
 import { markVoiceTurnPending } from '../../utils/voiceTurnSignal';
 import { useComposerDraftIsolation } from '../../hooks/useComposerDraftIsolation';
+import { useDshComposerInputTriggers } from '../../extensions/dshRuntime/inputTriggers/useDshComposerInputTriggers';
+import { DshTriggerMenu } from '../../extensions/dshRuntime/inputTriggers/DshTriggerMenu';
 // 共享输入区外壳：视觉结构单一来源，IDE 注入富输入与专属工具行
 // info 直接引用输入区模块，避免经共享聚合出口带入 Markdown 的 ESM 依赖
 import { Composer } from '../../../../../../../../shared/chat-ui/Composer';
@@ -66,6 +69,8 @@ type ComposerRef = RefObject<HTMLDivElement | null>;
 
 interface ChatComposerProps {
 	slot: ComposerAnchorSlot;
+	/** 当前 IDE 线程 ID；用于保留对应 DSH session generation。 */
+	sessionId?: string;
 	/** 片段 store 作用域：IDE 用默认 'ide'，嵌入宿主传各自独立作用域 */
 	composerScope?: ComposerScope;
 	variant?: 'stacked' | 'editor-hero';
@@ -116,7 +121,9 @@ interface ChatComposerProps {
 	setModelPickerAnchorSlot: (slot: ComposerAnchorSlot) => void;
 	/** 未传时尝试使用 ComposerActionsContext（App 根已提供） */
 	onAbort?: () => void;
-	onSend?: () => void;
+	onSend?: () => void | Promise<void>;
+	/** 直接发送已经由 DSH codec 模型化的片段。 */
+	onSendSegments?: (segments: ComposerSegment[]) => void | Promise<void>;
 	/** 以指定文本直接发送（语音转写等纯文本入口；可返回 Promise 以支持失败回退） */
 	onSendText?: (text: string) => void | Promise<void>;
 	/** 语音讨论入口（传入时渲染波形按钮；三 slot 共用） */
@@ -154,6 +161,7 @@ interface ChatComposerProps {
 
 export function ChatComposer({
 	slot,
+	sessionId,
 	composerScope = DEFAULT_COMPOSER_SCOPE,
 	variant = 'stacked',
 	topSlot,
@@ -193,6 +201,7 @@ export function ChatComposer({
 	setModelPickerAnchorSlot,
 	onAbort,
 	onSend,
+	onSendSegments,
 	onSendText,
 	onOpenVoiceDiscussion,
 	onNewThread,
@@ -250,6 +259,7 @@ export function ChatComposer({
 	}, [setModelPickerOpen]);
 	const injected = useContext(ComposerActionsContext);
 	const onSendFn = injected?.onSend ?? onSend;
+	const onSendSegmentsFn = injected?.onSendSegments ?? onSendSegments;
 	const onAbortFn = injected?.onAbort ?? onAbort;
 	const onNewThreadFn = injected?.onNewThread ?? onNewThread;
 	const onExplorerOpenFileFn = injected?.onExplorerOpenFile ?? onExplorerOpenFile;
@@ -258,7 +268,7 @@ export function ChatComposer({
 	/** 粘贴附件命名文案（VS Code "Pasted text #N" 的 i18n 形态） */
 	const formatPasteName = useCallback((index: number) => t('composer.pasteName', { n: String(index) }), [t]);
 	// info 发送入口的渲染期镜像：草稿同步回流后按最新宿主闭包派发，保证发送读到完整内容
-	const onSendLatestRef = useRef<(() => void) | undefined>(onSendFn);
+	const onSendLatestRef = useRef<(() => void | Promise<void>) | undefined>(onSendFn);
 	onSendLatestRef.current = onSendFn;
 	// info 输入草稿下沉：按键只驱动输入区自身重渲染，宿主状态按防抖窗口合并回流
 	const {
@@ -389,6 +399,24 @@ export function ChatComposer({
 				? modelPillBottomRef
 				: modelPillInlineRef;
 	const isBottomSlot = slot === 'bottom';
+	// DSH 输入触发器挂在同一 Composer DOM 上，IDE 原有菜单在它 pass 后继续生效。
+	const dshTriggers = useDshComposerInputTriggers({
+		sessionId,
+		root: richRef,
+		segments: draftSegments,
+		setSegments: setDraftSegments,
+		flushSegments: flushDraftSegments,
+		onModelizedSubmit: async (next) => {
+			if (!onSendSegmentsFn) {
+				throw new Error('当前 Composer 缺少 DSH 结构化发送入口');
+			}
+			await onSendSegmentsFn(next);
+		},
+		onFallbackSubmit: async () => {
+			flushDraftSegments(true);
+			await onSendFn();
+		},
+	});
 	// info team 模式模型由团队会话配置决定，底部胶囊不显示模型选择器（与上游 team 态守卫一致）
 	const showModelPicker = composerMode !== 'team';
 	const inputPlaceholder =
@@ -415,6 +443,7 @@ export function ChatComposer({
 	const onComposerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 		// info 输入法组合期间 Enter/方向键属于候选词操作，不交给菜单与发送逻辑
 		if (shouldIgnoreComposerKeyForIme(e)) return;
+		if (dshTriggers.onKeyDown(e, e.nativeEvent.isComposing)) return;
 		if (slashCommandKeyDown(e)) {
 			// info 菜单采纳（Enter/Tab）后先从 DOM 回读最新片段再同步回流宿主，
 			// info 否则本地草稿仍是旧查询文本，flush 会把已采纳的命令 chip 覆盖回去
@@ -488,6 +517,10 @@ export function ChatComposer({
 			return;
 		}
 		if (e.key === 'Enter' && !e.shiftKey) {
+			if (dshTriggers.submit()) {
+				e.preventDefault();
+				return;
+			}
 			e.preventDefault();
 			// info 发送前同步回流草稿：宿主发送读取到最新输入（含防抖窗口内未回流的末段）
 			flushDraftSegments(true);
@@ -501,7 +534,7 @@ export function ChatComposer({
 			<ComposerRichInput
 				innerRef={richRef}
 				segments={draftSegments}
-				onSegmentsChange={setDraftSegments}
+				onSegmentsChange={dshTriggers.onSegmentsChange}
 				className={context.className}
 				placeholder={inputPlaceholder}
 				onFilePreview={(rel, lineRange) => onExplorerOpenFileFn(rel, lineRange)}
@@ -509,7 +542,10 @@ export function ChatComposer({
 				formatPasteName={formatPasteName}
 				onComposerAttachFiles={persistComposerAttachments}
 				onRichInput={(root) => syncComposerOverlays(root, slot)}
-				onRichSelect={(root) => syncComposerOverlays(root, slot)}
+				onRichSelect={(root) => {
+					syncComposerOverlays(root, slot);
+					dshTriggers.onSelectionChange();
+				}}
 				onInputHeight={() => onInputHeight?.()}
 				onKeyDown={onComposerKeyDown}
 			/>
@@ -526,6 +562,7 @@ export function ChatComposer({
 			slot,
 			onInputHeight,
 			onComposerKeyDown,
+			dshTriggers,
 		]
 	);
 
@@ -740,6 +777,10 @@ export function ChatComposer({
 						onAbortFn();
 						return;
 					}
+					// DSH 与 Enter 共用提交裁决；未被接管时才走 IDE 原有发送。
+					if (dshTriggers.submit()) {
+						return;
+					}
 					// info 点击发送同样先同步回流草稿，避免防抖窗口内末段内容丢失
 					flushDraftSegments(true);
 					onSendLatestRef.current?.();
@@ -757,7 +798,7 @@ export function ChatComposer({
 				)}
 			</button>
 		),
-		[awaitingReply, pendingStop, sendTitle, canSend, onAbortFn, flushDraftSegments, t]
+		[awaitingReply, pendingStop, sendTitle, canSend, onAbortFn, dshTriggers, flushDraftSegments, t]
 	);
 
 	/** 官方 conversation.input.attachments 槽：附件区插件扩展面（list；紧随输入体） */
@@ -765,9 +806,9 @@ export function ChatComposer({
 		<PluginSlotOutlet slotId="conversation.input.attachments" context={slotContext} />
 	) : undefined;
 
-	/** 工具行之后的语音预览与错误提示 */
+	/** 工具行之后的语音预览、DSH 通知与错误提示 */
 	const composerCapsuleFooter =
-		(voiceRecording && voicePreviewText) || voiceErrorText ? (
+		(voiceRecording && voicePreviewText) || voiceErrorText || dshTriggers.notice ? (
 			<>
 				{voiceRecording && voicePreviewText ? (
 					<div className="ref-voice-preview" data-role="composer-voice-preview">
@@ -778,6 +819,11 @@ export function ChatComposer({
 					<div className="ref-voice-error" role="alert">
 						{voiceErrorText}
 					</div>
+				) : null}
+				{dshTriggers.notice ? (
+					<button type="button" className="ref-voice-error" role="alert" onClick={dshTriggers.dismissNotice}>
+						{dshTriggers.notice}
+					</button>
 				) : null}
 			</>
 		) : undefined;
@@ -806,7 +852,25 @@ export function ChatComposer({
 		) : undefined;
 
 	/** inline 编辑态不展示顶部槽 */
-	const composerTopSlot = slot === 'inline' ? undefined : topSlot;
+	const composerOfficialSlots = slotContext && slot !== 'inline' ? (
+		<PluginSlotGroup
+			slotIds={[
+				'conversation.composer.bar',
+				'conversation.input.placeholder',
+				'conversation.input.model',
+				'conversation.input.model.options',
+				'conversation.input.model.pane',
+				'conversation.input.model.teamIcon',
+			]}
+			context={slotContext}
+		/>
+	) : null;
+	const composerTopSlot = slot === 'inline' ? undefined : (
+		<>
+			{topSlot}
+			{composerOfficialSlots}
+		</>
+	);
 
 	// info 视觉外壳交由共享 Composer 承担，IDE 通过槽位注入富输入、工具行、发送与浮层
 	return (
@@ -819,7 +883,15 @@ export function ChatComposer({
 			footerSlot={composerFooterSlot}
 			afterBodySlot={composerAttachmentsSlot}
 			capsuleFooterSlot={composerCapsuleFooter}
-			overlaySlot={<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />}
+			overlaySlot={(
+				<>
+					<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
+					{dshTriggers.controller ? <DshTriggerMenu controller={dshTriggers.controller} menu={dshTriggers.menu} headers={dshTriggers.headers} /> : null}
+					{slotContext && slot !== 'inline' ? (
+						<PluginSlotOutlet slotId="conversation.input.overlay" context={slotContext} />
+					) : null}
+				</>
+			)}
 			renderInput={renderComposerInput}
 			renderToolbarStart={renderComposerToolbarStart}
 			renderToolbarEnd={renderComposerToolbarEnd}

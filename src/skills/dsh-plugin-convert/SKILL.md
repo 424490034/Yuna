@@ -1,6 +1,6 @@
 ---
 name: dsh-plugin-convert
-description: "Convert an existing DSH (DeepSeek Harness) plugin package into an IDE-installable plugin, or audit whether a plugin can be activated unchanged. Use when the user asks to port/adopt/convert a DSH plugin, check plugin compatibility against this IDE's service surface, or diagnose why a DSH plugin will not activate."
+description: "Convert an existing DSH (DSH) plugin package into an IDE-installable plugin, or audit whether a plugin can be activated unchanged. Use when the user asks to port/adopt/convert a DSH plugin, check plugin compatibility against this IDE's service surface, or diagnose why a DSH plugin will not activate."
 ---
 
 # DSH plugin conversion

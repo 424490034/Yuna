@@ -2,7 +2,11 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
-import sharp from 'sharp';
+import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require';
+import type sharp from 'sharp';
+
+/** 延迟加载 sharp：仅在实际探测图片元数据时初始化原生图像模块 */
+const loadSharp = createLazyRequire<typeof sharp>('sharp', __filename);
 
 /** 图片元数据探测结果（与渲染层 ComposerImageMeta 同构） */
 export type ComposerImageMetaDto = {
@@ -46,7 +50,7 @@ export async function probeImageMeta(
     return null;
   }
   try {
-    const meta = await sharp(buf).metadata();
+    const meta = await loadSharp()(buf).metadata();
     if (!meta.width || !meta.height) {
       return null;
     }

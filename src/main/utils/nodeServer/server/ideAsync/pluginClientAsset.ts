@@ -18,6 +18,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { listBundleRowPackageDirs } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
+import { resolvePackageSubpathEntry } from '../../../aiRuntime/ide/plugins/pluginEntryResolve';
 import { readStampedFileBuffer, getFileStamp } from '../../../aiRuntime/ide/plugins/pluginClientRuntimeCache';
 import {
   buildPluginAssetResponseHeaders,
@@ -76,7 +77,9 @@ export default async function (props: Props): Promise<void> {
     res.status(403).json({ ok: false, error: 'path-rejected' });
     return;
   }
-  const target = path.resolve(resolvedInstall, assetPath);
+  const target =
+    resolvePackageSubpathEntry(resolvedInstall, `./${assetPath}`)
+    ?? path.resolve(resolvedInstall, assetPath);
   if (!isPathInsideRoot(target, resolvedInstall)) {
     res.status(403).json({ ok: false, error: 'path-rejected' });
     return;

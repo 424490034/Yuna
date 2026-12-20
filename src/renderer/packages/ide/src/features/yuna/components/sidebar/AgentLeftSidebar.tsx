@@ -2,6 +2,7 @@ import { memo, useCallback, useState, type ReactNode, type RefObject } from 'rea
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { PluginSlotGroup } from '../../extensions/PluginSlotGroups';
 import {
 	IconChevron,
 	IconDotsHorizontal,
@@ -69,7 +70,11 @@ export type AgentLeftSidebarProps = {
 	openWorkspacePicker: () => void;
 	openQuickOpen: () => void;
 	openPluginSettings: () => void;
-	openGeneralSettings: () => void;
+	openGeneralSettings: (sectionId?: string) => void;
+	/** 打开官方引导步骤；由宿主设置壳的内部控制器提供 */
+	openDshOnboarding: (id: string) => void;
+	/** 设置对话框当前是否打开，传给官方 settings.launcher owner props */
+	settingsPageOpen?: boolean;
 	openSkillsSettings?: () => void;
 	openUniversalTerminal?: () => void;
 };
@@ -99,6 +104,8 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	openQuickOpen,
 	openPluginSettings,
 	openGeneralSettings,
+	openDshOnboarding,
+	settingsPageOpen,
 	openSkillsSettings,
 	openUniversalTerminal,
 }: AgentLeftSidebarProps) {
@@ -117,15 +124,30 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	/** 分组展示名：workspace 文件身份去 .yuna-workspace 后缀 */
 	const groupDisplayName = (ws: AgentSidebarWorkspace): string =>
 		ws.isWorkspaceFile ? ws.name.replace(/\.yuna-workspace$/i, '') : ws.name;
+	/** 设置入口与工作区槽共用当前项目的根路径上下文 */
+	const activeWorkspaceRoot = agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null;
 	return (
 		<div className="ref-left-agent-nest">
 			<div className="ref-left-scroll">
 				<div className="ref-project-block ref-project-block--agent">
 					<nav className="ref-agent-nav-list" aria-label={t('app.projectAndAgent')}>
-						<button type="button" className="ref-agent-nav-item" onClick={onNewThread}>
-							<IconPlus className="ref-agent-nav-item-icon" />
-							<span>{t('app.newAgent')}</span>
-						</button>
+						<PluginSlotOutlet
+							slotId="sidebar.session.action"
+							context={{
+								threadId: null,
+								workspaceRoot: activeWorkspaceRoot,
+								activeWorkflowId: null,
+								t,
+								wide: true,
+							}}
+							ownerProps={{ wide: true }}
+							fallback={(
+								<button type="button" className="ref-agent-nav-item" onClick={onNewThread}>
+									<IconPlus className="ref-agent-nav-item-icon" />
+									<span>{t('app.newAgent')}</span>
+								</button>
+							)}
+						/>
 						<button type="button" className="ref-agent-nav-item" onClick={openQuickOpen}>
 							<IconSearch className="ref-agent-nav-item-icon" />
 							<span>{t('common.search')}</span>
@@ -147,6 +169,15 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 							</button>
 						) : null}
 					</nav>
+					<PluginSlotGroup
+						slotIds={['sidebar.panellist', 'sidebar.chat.conversation']}
+						context={{
+							threadId: null,
+							workspaceRoot: activeWorkspaceRoot,
+							activeWorkflowId: null,
+							t,
+						}}
+					/>
 
 					<div className="ref-agent-sidebar-section">
 						<div className="ref-agent-sidebar-section-head">
@@ -431,7 +462,7 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 							slotId="sidebar.workspaces"
 							context={{
 								threadId: null,
-								workspaceRoot: agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null,
+								workspaceRoot: activeWorkspaceRoot,
 								activeWorkflowId: null,
 								t,
 							}}
@@ -439,27 +470,89 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 					</div>
 				</div>
 			</div>
+			{/* 官方 settings.notice 位于 launcher 上方；窄栏显隐由贡献自身按 wide 决定 */}
+			<div className="ref-agent-settings-notice" data-slot="settings.notice">
+				<PluginSlotOutlet
+					slotId="settings.notice"
+					context={{
+						threadId: null,
+						workspaceRoot: activeWorkspaceRoot,
+						activeWorkflowId: null,
+						t,
+						wide: true,
+					}}
+					ownerProps={{ openSettings: openGeneralSettings }}
+				/>
+			</div>
 			<div className="ref-left-footer ref-left-footer--agent">
-				{/* info 官方 sidebar.settings 座位与 settings.launcher 锚点：设置行内横向合并插件入口 */}
-				<div className="ref-agent-footer-row yuna-scope" data-slot="sidebar.settings">
-					<div className="ref-agent-settings-anchor" data-slot="settings.launcher">
-						<button type="button" className="ref-agent-settings-link" onClick={openGeneralSettings}>
-							<IconSettings className="ref-agent-settings-link-icon" />
-							<span>{t('app.settings')}</span>
-						</button>
-					</div>
-					{/* info 官方 sidebar.footer.action 槽（第四轮 P1）：左栏底部插件扩展操作区（list） */}
+				{/* 官方 sidebar.settings 单值槽：插件占用时替换整个设置入口，否则继续消费 settings.launcher */}
+				<div className="ref-agent-footer-stack yuna-scope" data-slot="sidebar.settings">
 					<PluginSlotOutlet
-						slotId="sidebar.footer.action"
+						slotId="sidebar.settings"
 						context={{
 							threadId: null,
-							workspaceRoot: agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null,
+							workspaceRoot: activeWorkspaceRoot,
 							activeWorkflowId: null,
 							t,
-							wide: true,
 						}}
+						ownerProps={{ wide: true }}
+						fallback={(
+							<PluginSlotOutlet
+								slotId="settings.launcher"
+								context={{
+									threadId: null,
+									workspaceRoot: activeWorkspaceRoot,
+									activeWorkflowId: null,
+									t,
+								}}
+								ownerProps={{
+									wide: true,
+									settingsOpen: settingsPageOpen === true,
+									openSettings: openGeneralSettings,
+									openOnboarding: openDshOnboarding,
+								}}
+								fallback={(
+									<div className="ref-agent-settings-anchor" data-slot="settings.launcher">
+										<button
+											type="button"
+											className="ref-agent-settings-link"
+											onClick={() => openGeneralSettings()}
+										>
+											<PluginSlotOutlet
+												slotId="settings.trigger"
+												context={{
+													threadId: null,
+													workspaceRoot: activeWorkspaceRoot,
+													activeWorkflowId: null,
+													t,
+													wide: true,
+												}}
+												ownerProps={{ wide: true }}
+												fallback={(
+													<>
+														<IconSettings className="ref-agent-settings-link-icon" />
+														<span>{t('app.settings')}</span>
+													</>
+												)}
+											/>
+										</button>
+									</div>
+								)}
+							/>
+						)}
 					/>
 				</div>
+				{/* info 官方 sidebar.footer.action 槽（第四轮 P1）：左栏底部插件扩展操作区（list） */}
+				<PluginSlotOutlet
+					slotId="sidebar.footer.action"
+					context={{
+						threadId: null,
+						workspaceRoot: activeWorkspaceRoot,
+						activeWorkflowId: null,
+						t,
+						wide: true,
+					}}
+				/>
 			</div>
 		</div>
 	);

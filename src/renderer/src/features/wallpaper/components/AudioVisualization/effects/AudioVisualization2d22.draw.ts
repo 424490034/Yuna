@@ -53,6 +53,8 @@ export const drawStarScene = (params: {
   voiceHigh: Uint8Array;
   // info 主题色
   theme: ResolvedThemeColor;
+  // info 渐变第二主题色
+  themeAlt: ResolvedThemeColor;
 }) => {
   const {
     ctx,
@@ -70,6 +72,7 @@ export const drawStarScene = (params: {
     barsSmooth,
     voiceHigh,
     theme,
+    themeAlt,
   } = params;
 
   ctx.clearRect(0, 0, width, height);
@@ -98,7 +101,8 @@ export const drawStarScene = (params: {
     if (p.large) {
       const glowAlpha =
         p.tone === 0 ? alpha * 0.16 : p.tone === 1 ? alpha * 0.16 : alpha * 0.14;
-      ctx.fillStyle = `rgba(${theme.rgb}, ${glowAlpha})`;
+      const glowRgb = p.tone === 1 ? themeAlt.rgb : theme.rgb;
+      ctx.fillStyle = `rgba(${glowRgb}, ${glowAlpha})`;
       ctx.beginPath();
       ctx.arc(p.x, p.y, radius * 3.4, 0, Math.PI * 2);
       ctx.fill();
@@ -106,7 +110,7 @@ export const drawStarScene = (params: {
 
     const coreAlpha =
       p.tone === 1 ? alpha * 0.8 : p.tone === 2 ? alpha * 0.7 : alpha * 0.85;
-    ctx.fillStyle = `rgba(${theme.rgb}, ${coreAlpha})`;
+    ctx.fillStyle = `rgba(${p.tone === 1 ? themeAlt.rgb : theme.rgb}, ${coreAlpha})`;
     ctx.beginPath();
     ctx.arc(p.x, p.y, Math.max(0.5, radius), 0, Math.PI * 2);
     ctx.fill();
@@ -152,7 +156,7 @@ export const drawStarScene = (params: {
     2.2 * dpr,
     18 * dpr,
   );
-  drawWave(1.1, 0.78, `rgba(${theme.rgb}, 0.34)`, 1.4 * dpr, 10 * dpr);
+  drawWave(1.1, 0.78, `rgba(${themeAlt.rgb}, 0.34)`, 1.4 * dpr, 10 * dpr);
   drawWave(-0.8, 0.62, `rgba(${theme.rgb}, 0.26)`, 1.2 * dpr, 8 * dpr);
 
   // info 唱片外圈放射状刻度环
@@ -162,7 +166,7 @@ export const drawStarScene = (params: {
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.arc(cx, cy, tickBase - 4 * dpr, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(${theme.rgb}, 0.12)`;
+  ctx.strokeStyle = `rgba(${themeAlt.rgb}, 0.12)`;
   ctx.lineWidth = 1 * dpr;
   ctx.stroke();
 
@@ -179,9 +183,10 @@ export const drawStarScene = (params: {
     ctx.beginPath();
     ctx.moveTo(cx + cos * r1, cy + sin * r1);
     ctx.lineTo(cx + cos * r2, cy + sin * r2);
+    const tickRgb = major ? theme.rgb : themeAlt.rgb;
     ctx.strokeStyle = major
-      ? `rgba(${theme.rgb}, ${0.78 + bass * 0.2})`
-      : `rgba(${theme.rgb}, ${minor ? 0.5 : 0.3})`;
+      ? `rgba(${tickRgb}, ${0.78 + bass * 0.2})`
+      : `rgba(${tickRgb}, ${minor ? 0.5 : 0.3})`;
     ctx.lineWidth = (major ? 2 : 1) * dpr;
     ctx.stroke();
   }
@@ -230,7 +235,7 @@ export const drawStarScene = (params: {
   ctx.beginPath();
   ctx.moveTo(startX, baseY + 3 * dpr);
   ctx.lineTo(startX + usable, baseY + 3 * dpr);
-  ctx.strokeStyle = `rgba(${theme.rgb}, 0.16)`;
+  ctx.strokeStyle = `rgba(${themeAlt.rgb}, 0.16)`;
   ctx.lineWidth = 1 * dpr;
   ctx.stroke();
   ctx.restore();

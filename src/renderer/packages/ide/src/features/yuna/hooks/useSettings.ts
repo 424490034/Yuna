@@ -434,7 +434,7 @@ export function useSettings(
 
 	// info 官方 sidebar.settings store seat 对话框开合联动（官方 shell 对 store 的响应语义）：
 	//      插件 openSection(id) 在设置页关闭时同样要求弹出设置对话框（分区落点由
-	//      SettingsPageContent 消费快照 activeId）；用户正常打开（gear）不写 store，不误触发
+	//      SettingsPageContent 消费快照 activeId）；用户打开设置也会同步这一公开状态
 	const settingsShellStore = getDshSettingsShellStore();
 	const settingsShellOpen = useSyncExternalStore(
 		settingsShellStore.subscribe,
@@ -442,7 +442,7 @@ export function useSettings(
 		settingsShellStore.getSnapshot,
 	);
 	useEffect(() => {
-		if (settingsShellOpen.open && settingsShellOpen.activeId && !settingsPageOpen && !settingsOpenPending) {
+		if (settingsShellOpen.open && !settingsPageOpen && !settingsOpenPending) {
 			startSettingsOpenTransition(() => {
 				setSettingsPageOpen(true);
 			});
@@ -670,6 +670,7 @@ export function useSettings(
 	// ── Callbacks ──
 	/** 打开设置页（nav 可为新导航 id 或旧导航 id，重定向在设置页内解析） */
 	const openSettingsPage = useCallback((nav: SettingsNavRequest) => {
+		getDshSettingsShellStore().create().actions.openSection(nav);
 		startSettingsOpenTransition(() => {
 			setSettingsInitialNav(nav);
 			setSettingsPageOpen(true);

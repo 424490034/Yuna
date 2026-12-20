@@ -144,18 +144,18 @@ export class LocalMcpHost implements McpHostAccess {
   async resolve(spec: McpServerSpec, signal?: AbortSignal): Promise<McpResolveResult> {
     if (this.#disposed) throw new Error('MCP host is disposed');
     const publicIdentity = mcpPublicIdentity(spec);
-    const cached = this.#store.era(publicIdentity);
+    const cached = await this.#store.era(publicIdentity);
     if (cached && (cached.era === 'modern' || Date.now() - cached.probedAt < MCP_ERA_RECHECK_MS)) {
       return { era: cached.era };
     }
     const deps: McpPeerDeps = { spawn: this.#spawn, roots: () => [] };
     const result = await this.#upstreams.probe(spec, deps, signal);
-    this.#store.setEra(publicIdentity, result.era);
+    await this.#store.setEra(publicIdentity, result.era);
     if (result.discover) {
       const ttl = typeof result.discover.ttlMs === 'number' ? result.discover.ttlMs : 0;
       // info public 结果可跨凭据复用；private 结果按带凭据身份隔离
       const cacheKey = result.discover.cacheScope === 'public' ? publicIdentity : mcpIdentity(spec);
-      this.#store.put(cacheKey, 'server/discover', '{}', result.discover, ttl);
+      await this.#store.put(cacheKey, 'server/discover', '{}', result.discover, ttl);
     }
     return { era: result.era };
   }

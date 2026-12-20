@@ -8,6 +8,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomically } from '../../core/atomicFile';
 import { MEMORY_DIR, readMemoryTopicFile, scanMemoryTopicFiles, type MemoryHeader } from '../memory/memdir';
 
 /** 稳定知识链路启用开关缺省值（缺省关闭；关闭时全链路空操作，行为与未接入前一致） */
@@ -176,15 +177,7 @@ async function readStableKnowledgeRegistry(root: string): Promise<StableKnowledg
 /** 原子写入注册表（临时文件 + rename，写入中断不留半写文件） */
 async function writeStableKnowledgeRegistry(root: string, registry: StableKnowledgeRegistry): Promise<void> {
   const targetPath = stableKnowledgeRegistryPath(root);
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, JSON.stringify(registry, null, 2), 'utf-8');
-    await fs.rename(tmpPath, targetPath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
+  await writeFileAtomically(targetPath, JSON.stringify(registry, null, 2), { mode: 0o600 });
 }
 
 /** 首启幂等播种（create-only）：仅补齐缺失 id，无新增不落盘，空项目不播种 */

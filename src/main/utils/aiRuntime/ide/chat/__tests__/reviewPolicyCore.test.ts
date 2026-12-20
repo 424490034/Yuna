@@ -228,6 +228,7 @@ describe('hasWriteToolCalls', () => {
     expect(hasWriteToolCalls([{ toolName: 'write' }])).toBe(true);
     expect(hasWriteToolCalls([{ toolName: 'edit_file' }])).toBe(true);
     expect(hasWriteToolCalls([{ toolName: ' AST_EDIT ' }])).toBe(true);
+    expect(hasWriteToolCalls([{ toolName: ' openclawApplyPatch ' }])).toBe(true);
     expect(hasWriteToolCalls([])).toBe(false);
   });
 });

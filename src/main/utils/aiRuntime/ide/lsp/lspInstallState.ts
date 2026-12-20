@@ -4,7 +4,7 @@
  * 状态文件损坏或缺失时一律回落空白状态（不让脏数据阻断下载与启用）。
  */
 import fs from 'node:fs/promises';
-import path from 'node:path';
+import { writeFileAtomically } from '../../core/atomicFile';
 import { createEmptyStateFile } from './lspServerTypes';
 import type { LspInstallStateFile, LspServerId, LspServerInstallState } from './lspServerTypes';
 
@@ -29,10 +29,7 @@ export async function readInstallState(filePath: string): Promise<LspInstallStat
 
 /** 写入状态文件（自动建目录；先写临时文件再原子改名，避免半截文件） */
 export async function writeInstallState(filePath: string, state: LspInstallStateFile): Promise<void> {
-	await fs.mkdir(path.dirname(filePath), { recursive: true });
-	const tmp = `${filePath}.tmp-${process.pid}`;
-	await fs.writeFile(tmp, JSON.stringify(state, null, 2), 'utf-8');
-	await fs.rename(tmp, filePath);
+	await writeFileAtomically(filePath, JSON.stringify(state, null, 2), { mode: 0o600 });
 }
 
 /** 合并单个服务器状态（返回新对象，不修改入参） */

@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomically } from '../../core/atomicFile';
 
 /** 扩展来源（`builtin` = 随应用分发的内置扩展，见 extBuiltinExtensions） */
 export type ExtInstallSource = 'open-vsx' | 'vsix' | 'vscode-sync' | 'builtin';
@@ -234,10 +235,7 @@ export async function readRegistryCached(filePath: string): Promise<ExtRegistryF
 
 /** 写入注册表（自动建目录；先写临时文件再原子改名，避免半截文件） */
 export async function writeRegistry(filePath: string, state: ExtRegistryFile): Promise<void> {
-	await fs.mkdir(path.dirname(filePath), { recursive: true });
-	const tmp = `${filePath}.tmp-${process.pid}`;
-	await fs.writeFile(tmp, JSON.stringify(state, null, 2), 'utf-8');
-	await fs.rename(tmp, filePath);
+	await writeFileAtomically(filePath, JSON.stringify(state, null, 2), { mode: 0o600 });
 	// info 写入成功即推进代数：同毫秒内重写也能让缓存键失效
 	registryGeneration += 1;
 }

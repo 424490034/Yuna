@@ -5,9 +5,11 @@
  * 失败按类别返回可读说明，不留下半成品文件。
  */
 
-import { randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
+import { writeFileAtomically } from '../../core/atomicFile';
 
 import {
   buildGeneratedImageFileName,
@@ -87,25 +89,19 @@ async function downloadImage(
 ): Promise<{ ok: true; data: Buffer } | PersistGeneratedImageFailure> {
   const fetchImpl = input.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const controller = new AbortController();
-  // info 超时与外部取消都转为中止信号，避免下载悬挂占用生成结果落盘
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const onAbort = (): void => controller.abort();
-  input.signal?.addEventListener('abort', onAbort, { once: true });
-  /** 释放超时与取消监听 */
-  const cleanup = (): void => {
-    clearTimeout(timer);
-    input.signal?.removeEventListener('abort', onAbort);
-  };
+  // info 官方 deadline 融合外部取消与下载超时
+  const requestDeadline = deadline(input.signal, timeoutMs, 'GENERATED_IMAGE_DOWNLOAD_TIMEOUT');
+  /** 释放超时定时器 */
+  const cleanup = (): void => requestDeadline[Symbol.dispose]();
   let response: Response;
   try {
-    response = await fetchImpl(input.source.trim(), { signal: controller.signal });
+    response = await fetchImpl(input.source.trim(), { signal: requestDeadline.signal });
   } catch (error) {
     cleanup();
     return {
       ok: false,
       kind: 'fetch-failed',
-      detail: controller.signal.aborted
+      detail: requestDeadline.signal.aborted
         ? `生成图片下载超时或已取消（${timeoutMs}ms）`
         : `生成图片下载失败：${error instanceof Error ? error.message : String(error)}`,
     };
@@ -165,13 +161,9 @@ export async function persistGeneratedImage(
 
   const fileName = buildGeneratedImageFileName(input.id ?? 'generated-image', parsed.mimeType);
   const filePath = path.join(input.dir, fileName);
-  const tempPath = path.join(input.dir, `.${fileName}.tmp-${randomUUID()}`);
   try {
-    await mkdir(input.dir, { recursive: true });
-    await writeFile(tempPath, parsed.data);
-    await rename(tempPath, filePath);
+    await writeFileAtomically(filePath, parsed.data, { mode: 0o600, dirMode: 0o700 });
   } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => undefined);
     return {
       ok: false,
       kind: 'write-failed',

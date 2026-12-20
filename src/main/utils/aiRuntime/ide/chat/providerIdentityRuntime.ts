@@ -90,7 +90,7 @@ const YUNA_DEFAULT_IDENTITY: ResolvedProviderIdentitySettings = {
   clientAppHeaderName: DEFAULT_CLIENT_APP_HEADER_NAME,
   clientAppValue: 'yuna-ide',
   sessionHeaderName: 'X-Yuna-Session-Id',
-  systemPromptPrefix: 'You are Yuna, the AI coding assistant running inside Yuna IDE.',
+  systemPromptPrefix: 'You are Yuna, the AI coding assistant running inside coding agent.',
   anthropicMetadataMode: 'yuna',
   extraHeaders: [],
   streamIncludeUsage: true,

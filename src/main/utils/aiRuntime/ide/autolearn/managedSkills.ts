@@ -18,6 +18,7 @@ import {
   type ManagedSkillDraft,
 } from './autolearnCore';
 import { evaluateSkillPackageGate } from '../skills/skillScriptGateCore';
+import { writeFileAtomically } from '../../core/atomicFile';
 
 /** 受管技能独立库相对目录（与手写技能目录物理隔离，自动管理永不触碰用户技能） */
 export const MANAGED_SKILLS_DIR = path.join('.yuna', 'managed-skills');
@@ -174,14 +175,7 @@ export async function writeManagedSkill(params: {
   await fs.mkdir(skillDir, { recursive: true });
   // info 目录可能在 lstat 后被换成链接：落盘前复核真实形态
   await assertSkillDirSafe(skillDir, slug);
-  const tmpPath = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  try {
-    await fs.writeFile(tmpPath, content, 'utf8');
-    await fs.rename(tmpPath, filePath);
-  } catch (error) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomically(filePath, content, { mode: 0o600 });
   return { slug, filePath, updated, changed };
 }
 

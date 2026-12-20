@@ -68,7 +68,7 @@ const IDE_SETTINGS_ACTIONS_RPC_URL = '/ide/settings-actions/rpc';
 const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
 
 /** 平台环境下走真实内置 agent 的线程/对话通道集合 */
-const IDE_CHAT_RPC_CHANNELS = new Set<string>([
+export const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:listLight',
   'threads:listDetails',
   'threads:listAgentSidebar',
@@ -114,6 +114,17 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'queue:resume',
   'queue:terminateAndSendHead',
   'agent:getSession',
+  // info DSH 官方文件上传及取消：由主进程读取签发附件并调用真实 Host 上传服务
+  'dsh:uploadFile',
+  'dsh:readAttachment',
+  'dsh:cancelUpload',
+  'dsh:asyncJobs',
+  'chat:dshActionCardAct',
+  'chat:dshForkSession',
+  'dsh:readSessionEvents',
+  'dsh:readSessionProjections',
+  // info 新建 DSH 会话命令 RPC 必须转发到真实主进程分发入口。
+  'dsh:executeSessionCommand',
   'agent:hasSnapshots',
   'agent:sendInput',
   'agent:wait',
@@ -152,6 +163,11 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   // info 语音讨论 Brief 卡片消息落库/移除（仅当前线程内联展示）
   'thread:appendVoiceBrief',
   'thread:removeVoiceBrief',
+  // info 组合器大附件分段上传：每块有界编码后进入主进程会话写盘
+  'workspace:beginAttachmentUpload',
+  'workspace:appendAttachmentUpload',
+  'workspace:finishAttachmentUpload',
+  'workspace:cancelAttachmentUpload',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */
@@ -403,6 +419,22 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:pickFolder',
   'workspace:pickDirectory',
   'workspace:openPath',
+  // info DSH 官方工作区 registry、归档与目录浏览动作（必须走主进程共享权威状态）
+  'workspace:dshSnapshot',
+  'workspace:dshCreate',
+  'workspace:dshInitializeDefault',
+  'workspace:dshImportLegacy',
+  'workspace:dshRename',
+  'workspace:dshDelete',
+  'workspace:dshInsertBefore',
+  'workspace:dshArchiveSession',
+  'workspace:dshUnarchiveSession',
+  'workspace:dshArchiveAllSessions',
+  'workspace:dshPinSession',
+  'workspace:dshUnpinSession',
+  'workspace:dshInsertSessionBefore',
+  'workspace:dshListDirectory',
+  'workspace:dshCreateDirectory',
   'workspace:openWorkspaceTarget',
   'workspace:openFileTarget',
   'workspace:closeFolder',
@@ -1825,6 +1857,7 @@ const invokeHandler = async (
   if (
     getPlatformElectron() &&
     (channel === 'workspace:saveAttachment' ||
+      channel === 'workspace:resolveDroppedFile' ||
       channel === 'workspace:resolveDroppedFilePath')
   ) {
     const attachAction =
@@ -2715,6 +2748,28 @@ const invokeHandler = async (
       return { ok: false, error: 'mock 环境不支持清理浏览器数据' };
     }
 
+    // info 浏览器环境没有 DSH Host 与签发附件存储，保持与真实 RPC 相同的响应形状并诚实失败。
+    case channel === 'dsh:uploadFile':
+      return {
+        ok: false,
+        error: 'dsh-file-upload-unavailable',
+        message: '浏览器模拟环境不提供 DSH 官方文件上传',
+      };
+    case channel === 'dsh:cancelUpload':
+      return { ok: true, cancelled: false };
+    case channel === 'dsh:asyncJobs':
+      return { ok: true, jobs: [] };
+    case channel === 'chat:dshActionCardAct':
+      return { ok: true, status: 'settled', decision: { cardId: 'mock', action: 'mock', phase: 'dismissed' } };
+    case channel === 'dsh:readAttachment':
+      return { ok: false, error: 'attachment-not-found' };
+    case channel === 'dsh:executeSessionCommand':
+      return {
+        ok: false,
+        error: 'dsh-session-command-unavailable',
+        message: '浏览器模拟环境不提供 DSH 会话命令执行',
+      };
+
     // info 浏览器 mock 模式的 agent 会话/补丁/交互审批兜底形状（平台环境在上方 IDE_CHAT_RPC_CHANNELS
     // info 转发分支已走真实 /ide/chat/rpc，不会进入此处）；返回可安全消费的形状避免 null 解引用
     case channel === 'agent:hasSnapshots':
@@ -2844,6 +2899,7 @@ const invokeHandler = async (
     case channel === 'workspace:memory:stats':
     case channel === 'workspace:memory:rebuild':
       return { ok: false };
+    case channel === 'workspace:resolveDroppedFile':
     case channel === 'workspace:resolveDroppedFilePath':
       return { ok: false };
     case channel === 'workspace:saveAttachment':

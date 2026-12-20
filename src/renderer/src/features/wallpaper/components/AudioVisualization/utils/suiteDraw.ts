@@ -1,4 +1,4 @@
-import type { ResolvedThemeColor } from './themeColor';
+import { mixRgb, type ResolvedThemeColor } from './themeColor';
 
 // info 同步磨玻璃胶囊内部画布的物理像素尺寸
 export const syncCapsuleCanvasSize = (
@@ -21,6 +21,8 @@ export const drawCapsuleWave = (params: {
   smooth: number[];
   // info 主题色
   color?: ResolvedThemeColor;
+  // info 渐变第二颜色
+  colorAlt?: ResolvedThemeColor;
 }) => {
   const {
     canvas,
@@ -28,6 +30,7 @@ export const drawCapsuleWave = (params: {
     energy,
     smooth,
     color = { hex: '#ffffff', rgb: '255, 255, 255' },
+    colorAlt,
   } = params;
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -50,7 +53,6 @@ export const drawCapsuleWave = (params: {
   const maxHeight = height * 0.76;
   const centerY = height / 2;
 
-  ctx.fillStyle = `rgb(${color.rgb})`;
   ctx.shadowColor = `rgba(${color.rgb}, 0.55)`;
   ctx.shadowBlur = Math.max(2, height * 0.14);
 
@@ -67,6 +69,8 @@ export const drawCapsuleWave = (params: {
     smooth[i] += (next - smooth[i]) * 0.35;
     const value = smooth[i];
     const x = slot * i + slot / 2;
+    const barRgb = colorAlt ? mixRgb(color.rgb, colorAlt.rgb, t) : color.rgb;
+    ctx.fillStyle = `rgb(${barRgb})`;
 
     if (i % 4 === 1) {
       // info 间隔点缀圆点，还原点线波形节奏

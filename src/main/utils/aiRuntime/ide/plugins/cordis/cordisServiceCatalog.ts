@@ -1,4 +1,4 @@
-﻿/**
+/**
  * cordisServiceCatalog — 服务面覆盖目录（诊断与插件面板用）。
  *
  * 作用：把「生态插件需要哪些服务」与「宿主已提供哪些服务」汇总成一张可查询的表，
@@ -45,7 +45,7 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
     summary: '命令执行后端',
   },
   { key: 'shellEnv', level: 'L1', providedBy: '@deepseek-ai/dsh-shell-env', summary: 'shell 受信环境变量' },
-  { key: 'jobs', level: 'L1', providedBy: '本仓 cordisJobsService', summary: '后台任务注册表' },
+  { key: 'jobs', level: 'L1', providedBy: '@deepseek-ai/dsh-jobs-local', summary: '后台任务注册表' },
   {
     key: 'approval',
     level: 'L1',
@@ -216,11 +216,14 @@ export const CORDIS_CLIENT_UI_SERVICE_KEYS: readonly string[] = [
   'connectorAccounts',
   'contextMenus',
   'conversation',
+  'conversationEvents',
+  'conversationViews',
   'documentPreviews',
   'feedbackUi',
   'fileActions',
   'fileDrag',
   'fileUploads',
+  'forgeChanges',
   'inputTriggers',
   'layout',
   'locale',

@@ -7,6 +7,7 @@ import {
 	segmentsToWireText,
 	skillInvocationWire,
 	slashCommandWire,
+	type ComposerFileSegmentSource,
 	type ComposerImageMeta,
 	type ComposerLineRange,
 	type ComposerSegment,
@@ -27,6 +28,9 @@ export const MODEL_CHIP_CLASS = 'ref-inline-model-chip';
 export const PASTE_CHIP_CLASS = 'ref-inline-paste-chip';
 /** 静态提及视觉 tag（Branch/Browser/Files/电脑操作；wire 仍为普通文本，仅展示形态 tag 化） */
 export const STATIC_TAG_CLASS = 'ref-inline-static-tag';
+/** DSH 插件引用与命令 chip；它们对触发器文本偏移是原子的。 */
+export const DSH_REFERENCE_CHIP_CLASS = 'ref-inline-dsh-reference-chip';
+export const DSH_COMMAND_CHIP_CLASS = 'ref-inline-dsh-command-chip';
 
 /** 粘贴附件 chip 图标（剪贴板线稿，stroke=currentColor 继承 chip 色） */
 const PASTE_CHIP_ICON_HTML =
@@ -75,7 +79,9 @@ export function domPlainPrefixForAt(root: HTMLElement): string {
 			e.classList.contains(KB_ITEM_CHIP_CLASS) ||
 			e.classList.contains(MODEL_CHIP_CLASS) ||
 			e.classList.contains(PASTE_CHIP_CLASS) ||
-			e.classList.contains(STATIC_TAG_CLASS)
+			e.classList.contains(STATIC_TAG_CLASS) ||
+			e.classList.contains(DSH_REFERENCE_CHIP_CLASS) ||
+			e.classList.contains(DSH_COMMAND_CHIP_CLASS)
 		) {
 			return;
 		}
@@ -159,7 +165,7 @@ function clampRectToContainer(rect: DOMRect, container: HTMLElement): DOMRect {
  * 按纯文本偏移区间（slice 坐标）在富文本根内定位 DOM Range。
  * 跳过 chip 类元素；BR 计 1 个偏移。started 未命中返回 null。
  */
-function findDomRangeForOffsets(root: HTMLElement, startOff: number, endOff: number): Range | null {
+export function findDomRangeForOffsets(root: HTMLElement, startOff: number, endOff: number): Range | null {
 	let pos = 0;
 	const range = document.createRange();
 	let started = false;
@@ -192,7 +198,9 @@ function findDomRangeForOffsets(root: HTMLElement, startOff: number, endOff: num
 			e.classList.contains(KB_ITEM_CHIP_CLASS) ||
 			e.classList.contains(MODEL_CHIP_CLASS) ||
 			e.classList.contains(PASTE_CHIP_CLASS) ||
-			e.classList.contains(STATIC_TAG_CLASS)
+			e.classList.contains(STATIC_TAG_CLASS) ||
+			e.classList.contains(DSH_REFERENCE_CHIP_CLASS) ||
+			e.classList.contains(DSH_COMMAND_CHIP_CLASS)
 		) {
 			return false;
 		}
@@ -220,6 +228,11 @@ function findDomRangeForOffsets(root: HTMLElement, startOff: number, endOff: num
 		if (walk(root.childNodes[i]!)) {
 			return range;
 		}
+	}
+	if (!started && startOff === 0 && endOff === 0) {
+		range.setStart(root, 0);
+		range.setEnd(root, 0);
+		return range;
 	}
 	return started ? range : null;
 }
@@ -358,26 +371,49 @@ export type FileChipDomHandlers = {
 	onKnowledgeChipRemove?: (kind: 'base' | 'item', id: string) => void;
 	/** 粘贴附件 chip 点击/回车预览回调（浮层展示全文；缺省不响应） */
 	onPastePreview?: (name: string, text: string, lines: number) => void;
+	/** DSH 引用点击：由 owning source 决定是否预览；返回 true 表示已处理。 */
+	onDshReferenceOpen?: (source: string, ref: string, appearance?: 'session' | 'file' | 'folder') => boolean;
 };
 
 function isBrNode(node: Node | null): node is HTMLBRElement {
 	return !!node && node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === 'BR';
 }
 
-export function createFileChipElement(
-	relPath: string,
-	segId: string,
-	h: FileChipDomHandlers,
-	imageMeta?: ComposerImageMeta,
-	isDirectory?: boolean,
-	rootKey?: string,
-	lineRange?: ComposerLineRange,
-	label?: string
-): HTMLElement {
+/** 创建一个文件 chip 所需的完整输入；上传身份随 DOM 往返但不改变展示。 */
+export interface FileChipCreateInput {
+	readonly relPath: string;
+	readonly segId: string;
+	readonly handlers: FileChipDomHandlers;
+	readonly imageMeta?: ComposerImageMeta;
+	readonly isDirectory?: boolean;
+	readonly rootKey?: string;
+	readonly lineRange?: ComposerLineRange;
+	readonly label?: string;
+	readonly source?: ComposerFileSegmentSource;
+	readonly attachmentId?: string;
+	readonly name?: string;
+}
+
+/** 创建文件 chip，并把真实上传来源和主进程附件身份写入稳定数据集。 */
+export function createFileChipElement(input: FileChipCreateInput): HTMLElement {
+	const {
+		relPath, segId, handlers: h, imageMeta, isDirectory, rootKey, lineRange, label,
+		source, attachmentId, name: attachmentName,
+	} = input;
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
 	span.dataset.voidRel = relPath;
 	span.dataset.segId = segId;
+	// 仅真实上传附件写入身份，普通文件引用缺省时维持历史 DOM 形状。
+	if (source !== undefined) {
+		span.dataset.voidFileSource = source;
+	}
+	if (source === 'uploaded-attachment' && attachmentId) {
+		span.dataset.voidAttachmentId = attachmentId;
+	}
+	if (attachmentName) {
+		span.dataset.voidFileName = attachmentName;
+	}
 	// info 行范围快照随 chip 落 DOM（编辑器选区添加），回读 segments 时还原（无行范围缺省不写）
 	if (lineRange) {
 		span.dataset.voidLineStart = String(lineRange.startLine);
@@ -415,10 +451,10 @@ export function createFileChipElement(
 	ico.setAttribute('aria-hidden', 'true');
 	ico.innerHTML = fileTypeIconHtmlForRelPath(relPath, isDirectory === true);
 
-	const name = document.createElement('span');
-	name.className = 'ref-inline-file-chip-name';
-	// info 展示文案覆盖优先（终端快照标签），缺省展示文件名
-	name.textContent = label ?? fileBasename(relPath);
+	const nameElement = document.createElement('span');
+	nameElement.className = 'ref-inline-file-chip-name';
+	// 展示文案覆盖优先，其次保留原始附件名，缺省展示路径文件名
+	nameElement.textContent = label ?? attachmentName ?? fileBasename(relPath);
 
 	// info 行号后缀（编辑器选区添加）：展示 `:27` / `:27-36`，与文件名同行内联
 	const rangeLabel = lineRange ? document.createElement('span') : null;
@@ -462,7 +498,7 @@ export function createFileChipElement(
 	});
 
 	span.appendChild(ico);
-	span.appendChild(name);
+	span.appendChild(nameElement);
 	if (rangeLabel) {
 		span.appendChild(rangeLabel);
 	}
@@ -596,6 +632,114 @@ export function insertPasteChipAtCaret(
 	sel?.removeAllRanges();
 	sel?.addRange(nr);
 	h.onStructureChange();
+}
+
+/** 创建一个原子 DSH 引用 chip；source/ref 是提交序列化的所有权凭据。 */
+export function createDshReferenceChipElement(
+	segId: string,
+	reference: { source: string; ref: string; label: string; appearance?: 'session' | 'file' | 'folder'; clipboardText: string },
+	h: FileChipDomHandlers
+): HTMLElement {
+	const span = document.createElement('span');
+	span.contentEditable = 'false';
+	span.dataset.segId = segId;
+	span.dataset.voidDshSource = reference.source;
+	span.dataset.voidDshRef = reference.ref;
+	span.dataset.voidDshLabel = reference.label;
+	span.dataset.voidDshClipboard = reference.clipboardText;
+	if (reference.appearance) span.dataset.voidDshAppearance = reference.appearance;
+	span.className = DSH_REFERENCE_CHIP_CLASS;
+	span.setAttribute('role', 'button');
+	span.setAttribute('tabindex', '0');
+	span.title = reference.label;
+	const label = document.createElement('span');
+	label.className = 'ref-inline-dsh-reference-chip-label';
+	label.textContent = reference.label;
+	span.appendChild(label);
+	span.addEventListener('mousedown', (event) => event.preventDefault());
+	span.addEventListener('click', (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		h.onDshReferenceOpen?.(reference.source, reference.ref, reference.appearance);
+	});
+	span.addEventListener('keydown', (event) => {
+		if (event.key !== 'Enter' && event.key !== ' ') return;
+		event.preventDefault();
+		h.onDshReferenceOpen?.(reference.source, reference.ref, reference.appearance);
+	});
+	return span;
+}
+
+/** 创建一个原子 DSH 命令 chip；运行期 CommandClaim 不写入 DOM。 */
+export function createDshCommandChipElement(segId: string, name: string, token: string): HTMLElement {
+	const span = document.createElement('span');
+	span.contentEditable = 'false';
+	span.dataset.segId = segId;
+	span.dataset.voidDshClaimToken = token;
+	span.dataset.voidDshClaimName = name;
+	span.className = DSH_COMMAND_CHIP_CLASS;
+	span.setAttribute('role', 'presentation');
+	const label = document.createElement('span');
+	label.className = 'ref-inline-dsh-command-chip-label';
+	label.textContent = token;
+	span.appendChild(label);
+	span.addEventListener('mousedown', (event) => event.preventDefault());
+	return span;
+}
+
+/** 用节点替换纯文本偏移区间，并让执行器通过 handler 同步回读。 */
+export function replaceComposerTextRangeWithNode(
+	root: HTMLElement,
+	start: number,
+	end: number,
+	node: Node,
+	h: FileChipDomHandlers
+): boolean {
+	const range = findDomRangeForOffsets(root, start, end);
+	if (!range) return false;
+	range.deleteContents();
+	range.insertNode(node);
+	// 引用后若紧跟正文，补一个分隔空格，避免后续 token 与正文粘连。
+	if (node.nodeType === Node.ELEMENT_NODE) {
+		const after = document.createRange();
+		after.setStartAfter(node);
+		after.setEnd(root, root.childNodes.length);
+		const holder = document.createElement('div');
+		holder.appendChild(after.cloneContents());
+		const tail = domPlainPrefixForAt(holder);
+		if (tail.length > 0 && !/^\s/u.test(tail)) node.parentNode?.insertBefore(document.createTextNode(' '), node.nextSibling);
+	}
+	const selection = window.getSelection();
+	const caret = document.createRange();
+	caret.setStartAfter(node.nextSibling ?? node);
+	caret.collapse(true);
+	selection?.removeAllRanges();
+	selection?.addRange(caret);
+	h.onStructureChange();
+	return true;
+}
+
+/** 用普通文本替换偏移区间；continueEditing=false 时也保持可见分隔语义。 */
+export function replaceComposerTextRangeWithText(
+	root: HTMLElement,
+	start: number,
+	end: number,
+	text: string,
+	h: FileChipDomHandlers
+): boolean {
+	const range = findDomRangeForOffsets(root, start, end);
+	if (!range) return false;
+	range.deleteContents();
+	const node = document.createTextNode(text);
+	range.insertNode(node);
+	const selection = window.getSelection();
+	const caret = document.createRange();
+	caret.setStartAfter(node);
+	caret.collapse(true);
+	selection?.removeAllRanges();
+	selection?.addRange(caret);
+	h.onStructureChange();
+	return true;
 }
 
 export function createSlashCommandChipElement(
@@ -1006,7 +1150,7 @@ export function applyFileChipFromAtMention(root: HTMLElement, relPath: string, s
 		return;
 	}
 	r.deleteContents();
-	const chip = createFileChipElement(relPath, segId, h, imageMeta, undefined, rootKey);
+	const chip = createFileChipElement({ relPath, segId, handlers: h, imageMeta, rootKey });
 	r.insertNode(chip);
 	/* 与常见 IM/IDE 一致：选完 @ 文件后插入尾随空格，正文与引用在文本上天然分隔 */
 	const pad = document.createTextNode(' ');
@@ -1034,7 +1178,7 @@ export function applyFolderChipFromAtMention(
 		return;
 	}
 	r.deleteContents();
-	const chip = createFileChipElement(relPath, segId, h, undefined, true, rootKey, undefined, label);
+	const chip = createFileChipElement({ relPath, segId, handlers: h, isDirectory: true, rootKey, label });
 	r.insertNode(chip);
 	/* 与文件 chip 一致：选完 @ 文件夹后插入尾随空格，正文与引用天然分隔 */
 	const pad = document.createTextNode(' ');
@@ -1048,8 +1192,14 @@ export function applyFolderChipFromAtMention(
 	h.onStructureChange();
 }
 
-/** 在光标处插入文件 chip（拖放/粘贴附件），行为与 @ 选文件后的 chip 一致 */
-export function insertFileChipAtCaret(root: HTMLElement, relPath: string, segId: string, h: FileChipDomHandlers, imageMeta?: ComposerImageMeta, lineRange?: ComposerLineRange): void {
+/** 在光标处插入文件 chip 的输入；root 为当期编辑区。 */
+export interface InsertFileChipInput extends FileChipCreateInput {
+	readonly root: HTMLElement;
+}
+
+/** 在光标处插入文件 chip（拖放/粘贴附件），行为与 @ 选文件后的 chip 一致。 */
+export function insertFileChipAtCaret(input: InsertFileChipInput): void {
+	const { root, handlers: h } = input;
 	const sel = window.getSelection();
 	if (!sel || sel.rangeCount === 0 || !root.contains(sel.anchorNode)) {
 		placeCaretAtEndOfRichRoot(root);
@@ -1060,7 +1210,7 @@ export function insertFileChipAtCaret(root: HTMLElement, relPath: string, segId:
 	}
 	const range = sel2.getRangeAt(0).cloneRange();
 	range.deleteContents();
-	const chip = createFileChipElement(relPath, segId, h, imageMeta, undefined, undefined, lineRange);
+	const chip = createFileChipElement({ ...input, handlers: input.handlers });
 	range.insertNode(chip);
 	const prev = chip.previousSibling;
 	const next = chip.nextSibling;
@@ -1192,7 +1342,7 @@ export function insertInlineChipReferenceAtCaret(
 	}
 	const insertRange = range.cloneRange();
 	insertRange.collapse(true);
-	const chip = createFileChipElement(relPath, segId, h, undefined, isDirectory, rootKey, lineRange, label);
+	const chip = createFileChipElement({ relPath, segId, handlers: h, isDirectory, rootKey, lineRange, label });
 	insertRange.insertNode(chip);
 	// info 与 @ 提及一致：chip 后补尾随空格，正文与引用在文本上天然分隔
 	const pad = document.createTextNode(' ');
@@ -1341,6 +1491,27 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 			return;
 		}
 		const e = n as HTMLElement;
+		if (e.classList.contains(DSH_REFERENCE_CHIP_CLASS) && e.dataset.voidDshSource && e.dataset.voidDshRef) {
+			flush();
+			const appearance = e.dataset.voidDshAppearance;
+			out.push({
+				id: e.dataset.segId || newSegmentId(), kind: 'dsh_reference',
+				source: e.dataset.voidDshSource, ref: e.dataset.voidDshRef,
+				label: e.dataset.voidDshLabel || e.dataset.voidDshRef,
+				clipboardText: e.dataset.voidDshClipboard || e.dataset.voidDshRef,
+				...(appearance === 'session' || appearance === 'file' || appearance === 'folder' ? { appearance } : {}),
+			});
+			return;
+		}
+		if (e.classList.contains(DSH_COMMAND_CHIP_CLASS) && e.dataset.voidDshClaimToken) {
+			flush();
+			out.push({
+				id: e.dataset.segId || newSegmentId(), kind: 'dsh_command',
+				name: e.dataset.voidDshClaimName || e.dataset.voidDshClaimToken,
+				token: e.dataset.voidDshClaimToken,
+			});
+			return;
+		}
 		if (e.classList.contains(SLASH_CMD_CLASS) && e.dataset.voidSlash) {
 			flush();
 			out.push({
@@ -1461,9 +1632,22 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 							endLine: Number.isFinite(chipLineEnd) && chipLineEnd >= chipLineStart ? chipLineEnd : chipLineStart,
 						}
 					: null;
-			const seg: ComposerSegment = imageMeta
-				? { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, imageMeta, ...(isDirChip ? { isDirectory: true } : {}), ...(chipLineRange ? { startLine: chipLineRange.startLine, endLine: chipLineRange.endLine } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}), ...(chipLabel ? { label: chipLabel } : {}) }
-				: { id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel, ...(isDirChip ? { isDirectory: true } : {}), ...(chipLineRange ? { startLine: chipLineRange.startLine, endLine: chipLineRange.endLine } : {}), ...(chipRootKey ? { rootKey: chipRootKey } : {}), ...(chipLabel ? { label: chipLabel } : {}) };
+			const source = e.dataset.voidFileSource === 'uploaded-attachment'
+				? 'uploaded-attachment' as const
+				: e.dataset.voidFileSource === 'workspace-reference' ? 'workspace-reference' as const : undefined;
+			const attachmentId = source === 'uploaded-attachment' ? e.dataset.voidAttachmentId : undefined;
+			const fileName = e.dataset.voidFileName;
+			const seg: ComposerSegment = {
+				id: e.dataset.segId || newSegmentId(), kind: 'file', path: e.dataset.voidRel,
+				...(imageMeta ? { imageMeta } : {}),
+				...(isDirChip ? { isDirectory: true } : {}),
+				...(chipLineRange ? { startLine: chipLineRange.startLine, endLine: chipLineRange.endLine } : {}),
+				...(chipRootKey ? { rootKey: chipRootKey } : {}),
+				...(chipLabel ? { label: chipLabel } : {}),
+				...(source ? { source } : {}),
+				...(attachmentId ? { attachmentId } : {}),
+				...(fileName ? { name: fileName } : {}),
+			};
 			out.push(seg);
 			return;
 		}
@@ -1585,8 +1769,17 @@ export function writeSegmentsToRoot(
 			);
 		} else if (s.kind === 'paste') {
 			root.appendChild(createPasteChipElement(s.id, s.name, s.text, s.lines, h));
+		} else if (s.kind === 'dsh_reference') {
+			root.appendChild(createDshReferenceChipElement(s.id, s, h));
+		} else if (s.kind === 'dsh_command') {
+			root.appendChild(createDshCommandChipElement(s.id, s.name, s.token));
 		} else if (s.kind === 'file') {
-			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey, s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : undefined, s.label));
+			root.appendChild(createFileChipElement({
+				relPath: s.path, segId: s.id, handlers: h, imageMeta: s.imageMeta,
+				isDirectory: s.isDirectory === true, rootKey: s.rootKey,
+				lineRange: s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : undefined,
+				label: s.label, source: s.source, attachmentId: s.attachmentId, name: s.name,
+			}));
 		}
 	}
 }

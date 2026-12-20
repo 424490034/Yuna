@@ -2,6 +2,8 @@
 // info 拉 claude-plugins.dev / skills.sh,归一去重后返回
 // info clawhub 由独立 IPC(OpenClawSkillsSearch)提供,前端侧组合
 
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 import { aiLogger } from '../../../../utils/logger';
 
 // info 搜索结果内存缓存（query -> { result, expireAt }）
@@ -29,14 +31,13 @@ interface MarketSkill {
 
 // info 带超时的 fetch
 async function fetchJson(url: string, timeoutMs = 15_000): Promise<unknown> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const requestDeadline = deadline(undefined, timeoutMs, 'SKILL_SEARCH_TIMEOUT');
   try {
-    const res = await fetch(url, { signal: ctrl.signal });
+    const res = await fetch(url, { signal: requestDeadline.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } finally {
-    clearTimeout(timer);
+    requestDeadline[Symbol.dispose]();
   }
 }
 

@@ -6,7 +6,6 @@ import {
 	PASTED_TEXT_ARTIFACT_MIN_LINES,
 	pasteAttachmentWire,
 	segmentsToWireText,
-	userMessageToSegments,
 	type ComposerSegment,
 } from '../composerSegments';
 import {
@@ -15,7 +14,6 @@ import {
 	segmentsToParts,
 } from '../messageParts';
 
-const smallText = 'a\nb';
 const hugeDoc = Array.from(
 	{ length: PASTED_TEXT_ARTIFACT_MIN_LINES + 5 },
 	(_, i) => `line ${i} ${'x'.repeat(1000)}`

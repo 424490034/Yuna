@@ -1,6 +1,8 @@
 /**
  * reader 回退链：按顺序尝试提取器并记录每一级的成功或失败原因
  */
+import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout';
+
 import { detectRenderedWall } from './botWallCore';
 import type { ExtractMode } from '../utils/webFetchUtils';
 
@@ -146,25 +148,24 @@ async function runStageWithBudget(
   if (budgetMs === undefined) {
     return run(context);
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), budgetMs);
-  const timeout = new Promise<never>((_resolve, reject) => {
-    controller.signal.addEventListener(
+  const stageDeadline = deadline(undefined, budgetMs, 'READER_STAGE_TIMEOUT');
+  const expired = new Promise<never>((_resolve, reject) => {
+    stageDeadline.signal.addEventListener(
       'abort',
       () => reject(new ReaderStageTimeoutError(budgetMs)),
       { once: true },
     );
   });
   try {
-    return await Promise.race([run({ ...context, signal: controller.signal }), timeout]);
+    return await Promise.race([run({ ...context, signal: stageDeadline.signal }), expired]);
   } catch (error) {
     // 预算触发的中止统一归类为超时，忽略提取器内部的取消错误
-    if (controller.signal.aborted) {
+    if (timeoutOf(stageDeadline.signal, 'READER_STAGE_TIMEOUT')) {
       throw new ReaderStageTimeoutError(budgetMs);
     }
     throw error;
   } finally {
-    clearTimeout(timer);
+    stageDeadline[Symbol.dispose]();
   }
 }
 

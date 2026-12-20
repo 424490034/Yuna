@@ -15,6 +15,7 @@ import {
   getCordisLlmProviderOwner,
   releaseCordisLlmProviderOwner,
   resetCordisLlmProviderOwners,
+  setCordisLlmProviderOwnershipInvalidator,
 } from './cordisLlmProviderOwnership';
 import { getSharedPluginState } from '../sharedPluginState';
 
@@ -56,6 +57,12 @@ interface CordisLlmEventSource {
   /** cordis 事件订阅（payload-free 事件回调不消费参数） */
   on: (event: string, cb: () => void) => unknown;
 }
+
+/** 已安装模型拓扑监听的根上下文（跨 chunk 共享，保证重复挂载幂等） */
+const watchedLlmContexts: WeakSet<object> = getSharedPluginState(
+  'cordisLlmModelsRegistry.watchedContexts',
+  () => new WeakSet<object>(),
+);
 
 /** 官方 registerAdapter 返回的句柄（可调用即释放，带 replace 改写路由集合） */
 interface CordisLlmAdapterRegistrationHandle {
@@ -181,6 +188,12 @@ export function resetCordisLlmRuntimeSource(): void {
  */
 export function setCordisLlmModelsInvalidator(callback: () => void): void {
   llmRegistryState.invalidator = callback;
+  setCordisLlmProviderOwnershipInvalidator(invalidateCordisLlmModels);
+}
+
+/** 通知模型运行态缓存失效，供宿主在归属关系变化时主动调用 */
+export function invalidateCordisLlmModels(): void {
+  llmRegistryState.invalidator?.();
 }
 
 /** 单 provider 目录读取超时（毫秒）：网络型 discovery 可能长时间挂起，不得拖住聚合口关键路径 */
@@ -278,11 +291,15 @@ export function attachCordisLlmModelsWatcher(ctx: unknown): void {
   if (typeof eventSource.on !== 'function') {
     return;
   }
+  if (watchedLlmContexts.has(eventSource)) {
+    return;
+  }
+  watchedLlmContexts.add(eventSource);
   // info 两类官方事件均为 payload-free：只作失效信号，读取始终实时
   eventSource.on('llm/adapters-updated', () => {
-    llmRegistryState.invalidator?.();
+    invalidateCordisLlmModels();
   });
   eventSource.on('llm/models-updated', () => {
-    llmRegistryState.invalidator?.();
+    invalidateCordisLlmModels();
   });
 }

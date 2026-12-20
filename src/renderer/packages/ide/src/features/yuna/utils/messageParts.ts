@@ -13,6 +13,10 @@ export type TextPart = {
 export type FileRefPart = {
 	kind: 'file_ref';
 	relPath: string;
+	/** 宿主签发的附件身份；用于重启后关联上传与持久消息。 */
+	attachmentId?: string;
+	/** 官方文件引用大小；用于恢复回执附件。 */
+	sizeBytes?: number;
 	/** 目录引用（文件夹添加到对话；chip 展示与颜色区分用） */
 	isDir?: boolean;
 	/** 行范围快照（编辑器选区添加；1-based 闭区间；主进程按行裁剪注入内容；不进入 wire 文本） */
@@ -27,6 +31,8 @@ export type FileRefPart = {
 export type ImageRefPart = {
 	kind: 'image_ref';
 	relPath: string;
+	/** 宿主签发的附件身份；用于重启后关联上传与持久消息。 */
+	attachmentId?: string;
 	mimeType: string;
 	sizeBytes: number;
 	width: number;
@@ -137,7 +143,7 @@ export function hasAnyImagePart(parts: UserMessagePart[] | undefined): boolean {
 export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] {
 	const out: UserMessagePart[] = [];
 	// 归一化后再落库：丢弃纯空白文本段与首行前导换行（避免历史气泡首行落空只剩省略号）
-	for (const s of normalizeComposerSegments(segments)) {
+	for (const s of segments) {
 		if (s.kind === 'text') {
 			if (s.text.length > 0) {
 				out.push({ kind: 'text', text: s.text });
@@ -178,10 +184,11 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			out.push({ kind: 'paste_ref', name: s.name, text: s.text, lines: s.lines });
 			continue;
 		}
-		if (s.imageMeta) {
+		if (s.kind === 'file' && s.imageMeta) {
 			out.push({
 				kind: 'image_ref',
 				relPath: s.path,
+				...(s.attachmentId ? { attachmentId: s.attachmentId } : {}),
 				mimeType: s.imageMeta.mimeType,
 				sizeBytes: s.imageMeta.sizeBytes,
 				width: s.imageMeta.width,
@@ -190,10 +197,11 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			});
 			continue;
 		}
-		if (isImagePath(s.path)) {
+		if (s.kind === 'file' && isImagePath(s.path)) {
 			out.push({
 				kind: 'image_ref',
 				relPath: s.path,
+				...(s.attachmentId ? { attachmentId: s.attachmentId } : {}),
 				mimeType: imageMimeFromExt(s.path.split('.').pop() ?? '') ?? 'application/octet-stream',
 				sizeBytes: 0,
 				width: 0,
@@ -202,7 +210,9 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 			});
 			continue;
 		}
-		out.push({ kind: 'file_ref', relPath: s.path, ...(s.isDirectory ? { isDir: true } : {}), ...(s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : {}), ...(s.rootKey ? { rootKey: s.rootKey } : {}), ...(s.label ? { label: s.label } : {}) });
+		if (s.kind === 'file') {
+			out.push({ kind: 'file_ref', relPath: s.path, ...(s.attachmentId ? { attachmentId: s.attachmentId } : {}), ...(s.isDirectory ? { isDir: true } : {}), ...(s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : {}), ...(s.rootKey ? { rootKey: s.rootKey } : {}), ...(s.label ? { label: s.label } : {}), ...(typeof s.sizeBytes === 'number' ? { sizeBytes: s.sizeBytes } : {}) });
+		}
 	}
 	return out;
 }
@@ -280,6 +290,7 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 				id: newSegmentId(),
 				kind: 'file',
 				path: p.relPath,
+				...(p.attachmentId ? { attachmentId: p.attachmentId, source: 'uploaded-attachment' as const } : {}),
 				imageMeta: {
 					mimeType: p.mimeType,
 					sizeBytes: p.sizeBytes,
@@ -290,7 +301,7 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 			});
 			continue;
 		}
-		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.isDir ? { isDirectory: true } : {}), ...(p.startLine != null ? { startLine: p.startLine, endLine: p.endLine ?? p.startLine } : {}), ...(p.rootKey ? { rootKey: p.rootKey } : {}), ...(p.label ? { label: p.label } : {}) });
+		out.push({ id: newSegmentId(), kind: 'file', path: p.relPath, ...(p.attachmentId ? { attachmentId: p.attachmentId, source: 'uploaded-attachment' as const } : {}), ...(p.isDir ? { isDirectory: true } : {}), ...(p.startLine != null ? { startLine: p.startLine, endLine: p.endLine ?? p.startLine } : {}), ...(p.rootKey ? { rootKey: p.rootKey } : {}), ...(p.label ? { label: p.label } : {}), ...(typeof p.sizeBytes === 'number' ? { sizeBytes: p.sizeBytes } : {}) });
 	}
 	// 归一化后再渲染：历史消息里遗留的「仅含换行」文本段会让气泡首行落空，
 	// 配合气泡行数 clamp 会导致整条消息只剩省略号

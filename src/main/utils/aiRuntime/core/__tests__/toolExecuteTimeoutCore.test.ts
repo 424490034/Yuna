@@ -1,3 +1,4 @@
+/** @jest-environment node */
 // info 工具执行统一超时竞速单测：完成 / 超时 / 取消 / 失败四态与清理
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
@@ -52,7 +53,9 @@ describe('raceToolExecuteWithTimeout', () => {
     const outcome = await raceToolExecuteWithTimeout({
       execute: (signal) => {
         toolSignal = signal;
-        return new Promise<string>(() => {});
+        return new Promise<string>((resolve) => {
+          signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+        });
       },
       timeoutMs: 5,
     });
@@ -66,7 +69,9 @@ describe('raceToolExecuteWithTimeout', () => {
     const pending = raceToolExecuteWithTimeout({
       execute: (signal) => {
         toolSignal = signal;
-        return new Promise<string>(() => {});
+        return new Promise<string>((resolve) => {
+          signal.addEventListener('abort', () => resolve('cancelled'), { once: true });
+        });
       },
       timeoutMs: 1_000,
       signal: controller.signal,
@@ -91,7 +96,9 @@ describe('raceToolExecuteWithTimeout', () => {
     jest.useFakeTimers();
     try {
       const pending = raceToolExecuteWithTimeout({
-        execute: () => new Promise<string>(() => {}),
+        execute: (signal) => new Promise<string>((resolve) => {
+          signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+        }),
         timeoutMs: 1_000,
       });
       // info 超时定时器在途
@@ -103,5 +110,22 @@ describe('raceToolExecuteWithTimeout', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('超时后仍等待工具收尾，不遗留继续运行的后台 Promise', async () => {
+    let settled = false;
+    const outcome = await raceToolExecuteWithTimeout({
+      execute: (signal) => new Promise<string>((resolve) => {
+        signal.addEventListener('abort', () => {
+          setTimeout(() => {
+            settled = true;
+            resolve('quiesced');
+          }, 2);
+        }, { once: true });
+      }),
+      timeoutMs: 5,
+    });
+    expect(outcome).toEqual({ kind: 'timeout', timeoutMs: 5 });
+    expect(settled).toBe(true);
   });
 });

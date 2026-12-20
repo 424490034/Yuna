@@ -48,6 +48,8 @@ export interface DshHostServiceModules {
   fsLocal?: { default: DshServiceConstructor };
   /** 本地子进程后端（提供 ctx.subprocess） */
   subprocessLocal?: { default: DshServiceConstructor };
+  /** 进程内后台任务注册表（提供 ctx.jobs） */
+  jobsLocal?: { default: DshServiceConstructor };
   /** 本地 shell 执行后端（提供 ctx.shell） */
   bashLocal?: { default: DshServiceConstructor };
   /** Windows PowerShell 执行后端（提供 ctx.shell；与 bashLocal 二选一） */

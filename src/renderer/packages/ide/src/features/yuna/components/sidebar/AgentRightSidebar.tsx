@@ -1,6 +1,7 @@
 import {
 	memo,
 	useCallback,
+	useEffect,
 	useMemo,
 	useState,
 	type Dispatch,
@@ -26,6 +27,7 @@ import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { AgentUserInputSubmission } from '../../types/agentSessionTypes';
 import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftSidebar';
 import { AgentAiChangesPanel } from './AgentAiChangesPanel';
+import { DSH_FORGE_OPEN_CHANGES_EVENT } from '../../extensions/dshRuntime/dshForgeCompatibility';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import type { AgentRightSidebarView } from '../../hooks/useTeamSessionActions';
 // info 插件槽位：右侧栏插件 tab 面板（sidebar.right.tab 槽位的标题与贡献渲染）
@@ -659,6 +661,15 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	onResizeReset,
 }: AgentRightSidebarProps) {
 	const { t } = useAppShellChromeCore();
+	useEffect(() => {
+		const openForgeChanges = (event: Event): void => {
+			const target = (event as CustomEvent<{ target?: { sessionId?: string } }>).detail?.target;
+			if (target?.sessionId && currentThreadId && target.sessionId !== currentThreadId) return;
+			openView('git');
+		};
+		window.addEventListener(DSH_FORGE_OPEN_CHANGES_EVENT, openForgeChanges);
+		return () => window.removeEventListener(DSH_FORGE_OPEN_CHANGES_EVENT, openForgeChanges);
+	}, [currentThreadId, openView]);
 
 	// info 插件 tab 面板数据源：无条件调用（hook 不能进分支），仅 view==='plugin-tab' 分支消费
 	const pluginTabRegistrations = usePluginSlotRegistrations('sidebar.right.tab');

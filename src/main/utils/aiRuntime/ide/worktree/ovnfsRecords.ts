@@ -4,10 +4,11 @@
  * 职责：把检出身份与来源写入保留目录，供会话恢复与工作树维护读取；
  * 写入使用临时文件加原子重命名，避免暴露半写记录。
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { OvnfsCheckout } from './backend';
+import { writeFileAtomically } from '../../core/atomicFile';
 
 /** 管理目录内保留的记录子目录 */
 export const OVNFS_RECORD_DIR = '.ovnfs';
@@ -59,15 +60,8 @@ export async function writeOvnfsRecord(
   record: OvnfsRecord,
   options: OvnfsRecordStoreOptions,
 ): Promise<void> {
-  await fs.mkdir(options.recordsDir, { recursive: true });
   const target = recordPath(options.recordsDir, record);
-  const temp = `${target}.${randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(temp, JSON.stringify(record), 'utf8');
-    await fs.rename(temp, target);
-  } finally {
-    await fs.rm(temp, { force: true }).catch(() => undefined);
-  }
+  await writeFileAtomically(target, JSON.stringify(record), { mode: 0o600, dirMode: 0o700 });
 }
 
 /**

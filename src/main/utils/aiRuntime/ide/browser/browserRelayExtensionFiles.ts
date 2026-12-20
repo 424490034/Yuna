@@ -1,9 +1,10 @@
 // info Yuna Browser Relay 扩展文件装配：读取已安装版本、原子写入与品牌名读取
 // info 版本以脚本戳为准、清单版本兜底；写入先完整暂存扩展目录，再替换安装目录
 
-import { access, cp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, cp, readFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { writeFileAtomically } from '../../core/atomicFile';
 
 import {
   parseRelayExtensionScriptStamp,
@@ -54,25 +55,13 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-/** 原子写入单个文件：先写临时文件，再重命名覆盖 */
-async function writeFileAtomic(target: string, content: string): Promise<void> {
-  const staged = `${target}.${randomUUID()}.tmp`;
-  await writeFile(staged, content, 'utf8');
-  try {
-    await rename(staged, target);
-  } catch (error) {
-    await rm(staged, { force: true });
-    throw error;
-  }
-}
-
 /** 内容变化时原子写入，避免无意义改写临时文件 */
 async function writeFileIfChanged(target: string, content: string): Promise<void> {
   const current = await readFile(target, 'utf8').catch(() => null);
   if (current === content) {
     return;
   }
-  await writeFileAtomic(target, content);
+  await writeFileAtomically(target, content);
 }
 
 /** 从候选相对路径中挑选第一个存在项 */

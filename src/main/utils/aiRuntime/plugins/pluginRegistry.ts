@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { replacePathAtomically } from '../core/atomicFile';
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import type { InstalledPlugin, PluginManifest } from './pluginManifest';
 
 /** 插件运行态（lockfile 每插件状态） */
@@ -94,14 +94,16 @@ export async function readPluginRuntimeConfig(root: string): Promise<PluginRunti
  * 凭据绝不落进旧版宽权限 inode。
  */
 export async function writePluginRuntimeConfig(lockPath: string, config: PluginRuntimeConfig): Promise<void> {
-  await fsp.mkdir(path.dirname(lockPath), { recursive: true });
-  const tmpPath = `${lockPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  try {
-    await fsp.writeFile(tmpPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-    await replacePathAtomically(tmpPath, lockPath);
-  } finally {
-    await fsp.rm(tmpPath, { force: true }).catch(() => {});
-  }
+  await writeFileAtomic(lockPath, `${JSON.stringify(config, null, 2)}\n`, {
+    mode: 0o600,
+    dirMode: 0o700,
+  });
+}
+
+/** 在目标文件的跨进程写锁内执行读改写，锁等待覆盖一次完整安装事务。 */
+async function withRegistryLock<T>(filePath: string, operation: () => Promise<T>): Promise<T> {
+  await fsp.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  return withFileLock(filePath, operation, { waitMs: 15_000 });
 }
 
 /** 读取项目级覆盖：.omp/ 与 .pi/ 双目录轮询，损坏文件 warn 后按缺失降级 */
@@ -357,25 +359,15 @@ async function readMarketplacesRegistry(registryPath: string): Promise<Marketpla
 
 /** 原子写市场注册表 */
 async function writeMarketplacesRegistry(registryPath: string, registry: MarketplacesRegistry): Promise<void> {
-  await fsp.mkdir(path.dirname(registryPath), { recursive: true });
-  const tmpPath = `${registryPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  try {
-    await fsp.writeFile(tmpPath, `${JSON.stringify(registry, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-    await replacePathAtomically(tmpPath, registryPath);
-  } finally {
-    await fsp.rm(tmpPath, { force: true }).catch(() => {});
-  }
+  await writeFileAtomic(registryPath, `${JSON.stringify(registry, null, 2)}\n`, {
+    mode: 0o600,
+    dirMode: 0o700,
+  });
 }
 
 /** 原子覆盖写缓存 catalog（updateMarketplace 复用，需允许覆盖已有文件） */
 async function writeMarketplacesRegistryCatalog(catalogPath: string, content: string): Promise<void> {
-  const tmpPath = `${catalogPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  try {
-    await fsp.writeFile(tmpPath, `${content}\n`, { mode: 0o600, flag: 'wx' });
-    await replacePathAtomically(tmpPath, catalogPath);
-  } finally {
-    await fsp.rm(tmpPath, { force: true }).catch(() => {});
-  }
+  await writeFileAtomic(catalogPath, `${content}\n`, { mode: 0o600, dirMode: 0o700 });
 }
 
 /** addMarketplace 入参 */
@@ -408,44 +400,42 @@ async function defaultReadCatalogName(sourceDir: string): Promise<string> {
  */
 export async function addMarketplace(params: AddMarketplaceParams): Promise<MarketplaceRegistryEntry> {
   const readName = params.readCatalogName ?? defaultReadCatalogName;
-  const registry = await readMarketplacesRegistry(params.marketplacesRegistryPath);
   const catalogName = await readName(params.source);
-
-  // info 同名或大小写碰撞拒绝（大小写不敏感文件系统上同路径会互相覆盖）
-  const collisionKey = nameSegmentCollisionKey(catalogName);
-  const existingName = registry.marketplaces.find((m) => nameSegmentCollisionKey(m.name) === collisionKey)?.name;
-  if (existingName) {
-    if (existingName === catalogName) {
-      throw new Error(`Marketplace "${catalogName}" already exists`);
-    }
-    throw new Error(
-      `Marketplace "${catalogName}" conflicts with existing marketplace "${existingName}" on case-insensitive filesystems`,
-    );
-  }
-
-  // info catalog 持久化到缓存目录（后续读取无需重取源）
-  const catalogCacheDir = path.join(params.marketplacesCacheDir, catalogName);
-  await fsp.mkdir(catalogCacheDir, { recursive: true });
-  const catalogPath = path.join(catalogCacheDir, 'marketplace.json');
   const catalogRaw = await fsp.readFile(path.join(params.source, 'marketplace.json'), 'utf8');
-  await fsp.writeFile(catalogPath, `${catalogRaw}\n`, { mode: 0o600, flag: 'wx' });
+  return withRegistryLock(params.marketplacesRegistryPath, async () => {
+    const registry = await readMarketplacesRegistry(params.marketplacesRegistryPath);
+    // info 同名或大小写碰撞拒绝（大小写不敏感文件系统上同路径会互相覆盖）
+    const collisionKey = nameSegmentCollisionKey(catalogName);
+    const existingName = registry.marketplaces.find((m) => nameSegmentCollisionKey(m.name) === collisionKey)?.name;
+    if (existingName) {
+      if (existingName === catalogName) {
+        throw new Error(`Marketplace "${catalogName}" already exists`);
+      }
+      throw new Error(
+        `Marketplace "${catalogName}" conflicts with existing marketplace "${existingName}" on case-insensitive filesystems`,
+      );
+    }
 
-  const now = new Date().toISOString();
-  const entry: MarketplaceRegistryEntry = {
-    name: catalogName,
-    sourceType: params.sourceType,
-    sourceUri: params.sourceType === 'local' ? path.resolve(params.source) : params.source,
-    catalogPath,
-    addedAt: now,
-    updatedAt: now,
-  };
-  await writeMarketplacesRegistry(params.marketplacesRegistryPath, {
-    version: 1,
-    marketplaces: [...registry.marketplaces, entry],
+    // info catalog 持久化到缓存目录（后续读取无需重取源）
+    const catalogCacheDir = path.join(params.marketplacesCacheDir, catalogName);
+    const catalogPath = path.join(catalogCacheDir, 'marketplace.json');
+    await writeMarketplacesRegistryCatalog(catalogPath, catalogRaw);
+    const now = new Date().toISOString();
+    const entry: MarketplaceRegistryEntry = {
+      name: catalogName,
+      sourceType: params.sourceType,
+      sourceUri: params.sourceType === 'local' ? path.resolve(params.source) : params.source,
+      catalogPath,
+      addedAt: now,
+      updatedAt: now,
+    };
+    await writeMarketplacesRegistry(params.marketplacesRegistryPath, {
+      version: 1,
+      marketplaces: [...registry.marketplaces, entry],
+    });
+    return entry;
   });
-  return entry;
 }
-
 /** updateMarketplace 入参 */
 export interface UpdateMarketplaceParams {
   /** 待更新市场名 */
@@ -464,38 +454,37 @@ export interface UpdateMarketplaceParams {
  */
 export async function updateMarketplace(params: UpdateMarketplaceParams): Promise<MarketplaceRegistryEntry> {
   const readName = params.readCatalogName ?? defaultReadCatalogName;
-  const registry = await readMarketplacesRegistry(params.marketplacesRegistryPath);
-  const existing = registry.marketplaces.find((m) => m.name === params.name);
-  if (!existing) {
-    throw new Error(`Marketplace "${params.name}" not found`);
-  }
+  return withRegistryLock(params.marketplacesRegistryPath, async () => {
+    const registry = await readMarketplacesRegistry(params.marketplacesRegistryPath);
+    const existing = registry.marketplaces.find((m) => m.name === params.name);
+    if (!existing) {
+      throw new Error(`Marketplace "${params.name}" not found`);
+    }
 
-  const catalogName = await readName(existing.sourceUri);
-  // info 上游改名 = 漂移：注册表按名索引，放行会腐蚀条目
-  if (catalogName !== params.name) {
-    throw new Error(
-      `Marketplace catalog name changed from "${params.name}" to "${catalogName}". Remove and re-add the marketplace to update.`,
-    );
-  }
+    const catalogName = await readName(existing.sourceUri);
+    // info 上游改名 = 漂移：注册表按名索引，放行会腐蚀条目
+    if (catalogName !== params.name) {
+      throw new Error(
+        `Marketplace catalog name changed from "${params.name}" to "${catalogName}". Remove and re-add the marketplace to update.`,
+      );
+    }
 
-  // info 刷新缓存目录 catalog 副本与 updatedAt
-  const catalogPath = path.join(params.marketplacesCacheDir, params.name, 'marketplace.json');
-  const catalogRaw = await fsp.readFile(path.join(existing.sourceUri, 'marketplace.json'), 'utf8');
-  await fsp.mkdir(path.dirname(catalogPath), { recursive: true });
-  await writeMarketplacesRegistryCatalog(catalogPath, catalogRaw);
-
-  const updatedEntry: MarketplaceRegistryEntry = {
-    ...existing,
-    catalogPath,
-    updatedAt: new Date().toISOString(),
-  };
-  await writeMarketplacesRegistry(params.marketplacesRegistryPath, {
-    version: 1,
-    marketplaces: registry.marketplaces.map((m) => (m.name === params.name ? updatedEntry : m)),
+    // info 刷新缓存目录 catalog 副本与 updatedAt
+    const catalogPath = path.join(params.marketplacesCacheDir, params.name, 'marketplace.json');
+    const catalogRaw = await fsp.readFile(path.join(existing.sourceUri, 'marketplace.json'), 'utf8');
+    await writeMarketplacesRegistryCatalog(catalogPath, catalogRaw);
+    const updatedEntry: MarketplaceRegistryEntry = {
+      ...existing,
+      catalogPath,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeMarketplacesRegistry(params.marketplacesRegistryPath, {
+      version: 1,
+      marketplaces: registry.marketplaces.map((m) => (m.name === params.name ? updatedEntry : m)),
+    });
+    return updatedEntry;
   });
-  return updatedEntry;
 }
-
 /** removeMarketplace 入参 */
 export interface RemoveMarketplaceParams {
   /** 待移除市场名 */
@@ -508,17 +497,18 @@ export interface RemoveMarketplaceParams {
 
 /** 移除市场：清注册表条目 + 删除缓存目录；未注册名称报错 */
 export async function removeMarketplace(params: RemoveMarketplaceParams): Promise<void> {
-  const registry = await readMarketplacesRegistry(params.marketplacesRegistryPath);
-  if (!registry.marketplaces.some((m) => m.name === params.name)) {
-    throw new Error(`Marketplace "${params.name}" not found`);
-  }
-  await writeMarketplacesRegistry(params.marketplacesRegistryPath, {
-    version: 1,
-    marketplaces: registry.marketplaces.filter((m) => m.name !== params.name),
+  await withRegistryLock(params.marketplacesRegistryPath, async () => {
+    const registry = await readMarketplacesRegistry(params.marketplacesRegistryPath);
+    if (!registry.marketplaces.some((m) => m.name === params.name)) {
+      throw new Error(`Marketplace "${params.name}" not found`);
+    }
+    await writeMarketplacesRegistry(params.marketplacesRegistryPath, {
+      version: 1,
+      marketplaces: registry.marketplaces.filter((m) => m.name !== params.name),
+    });
   });
   await fsp.rm(path.join(params.marketplacesCacheDir, params.name), { recursive: true, force: true });
 }
-
 // ── 版本比较与市场安装 ────────────────────────────────────────────────────
 
 /** 版本变更类型 */
@@ -602,14 +592,10 @@ async function readInstalledRegistry(registryPath: string): Promise<InstalledPlu
 
 /** 原子写已安装注册表（0600 临时文件 + 原子替换） */
 async function writeInstalledRegistry(registryPath: string, registry: InstalledPluginsRegistry): Promise<void> {
-  await fsp.mkdir(path.dirname(registryPath), { recursive: true });
-  const tmpPath = `${registryPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  try {
-    await fsp.writeFile(tmpPath, `${JSON.stringify(registry, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-    await replacePathAtomically(tmpPath, registryPath);
-  } finally {
-    await fsp.rm(tmpPath, { force: true }).catch(() => {});
-  }
+  await writeFileAtomic(registryPath, `${JSON.stringify(registry, null, 2)}\n`, {
+    mode: 0o600,
+    dirMode: 0o700,
+  });
 }
 
 /** installPluginEntry 入参（市场安装最小闭环：校验/缓存/注册/运行态登记） */
@@ -647,86 +633,87 @@ export interface InstallPluginEntryParams {
  */
 export async function installPluginEntry(params: InstallPluginEntryParams): Promise<InstalledPluginEntry> {
   const pluginId = buildPluginId(params.pluginName, params.marketplace);
-  const registry = await readInstalledRegistry(params.installedRegistryPath);
-  const existing = registry.plugins[pluginId] ?? [];
-  if (existing.length > 0 && !params.force) {
-    throw new Error(`Plugin "${pluginId}" is already installed. Use force option to reinstall.`);
-  }
-
-  // info 缓存键 = marketplace/name/version，跨 scope 共享
   const cachePath = path.join(params.pluginsCacheDir, params.marketplace, params.pluginName, params.version);
-  await fsp.rm(cachePath, { recursive: true, force: true });
-  await fsp.mkdir(path.dirname(cachePath), { recursive: true });
-  await fsp.cp(params.sourcePath, cachePath, { recursive: true });
+  let installedEntry: InstalledPluginEntry | undefined;
+  let wasDisabled = false;
+  let existing: InstalledPluginEntry[] = [];
 
-  // info 注册表单次写替换旧条目（不存在「插件消失」窗口）
-  const now = new Date().toISOString();
-  const wasDisabled = params.preserveState
-    ? params.preserveState.enabled === false
-    : existing.some((entry) => entry.enabled === false);
-  const installedEntry: InstalledPluginEntry = {
-    scope: params.scope,
-    installPath: cachePath,
-    version: params.version,
-    installedAt: now,
-    lastUpdated: now,
-    ...(wasDisabled ? { enabled: false } : {}),
-  };
-  const freshRegistry = await readInstalledRegistry(params.installedRegistryPath);
-  const withoutOld = existing.length > 0
-    ? { ...freshRegistry, plugins: { ...freshRegistry.plugins, [pluginId]: [] } }
-    : freshRegistry;
-  const nextEntries = { ...withoutOld.plugins };
-  delete nextEntries[pluginId];
-  if (existing.length > 0) {
+  await withRegistryLock(params.installedRegistryPath, async () => {
+    const registry = await readInstalledRegistry(params.installedRegistryPath);
+    existing = registry.plugins[pluginId] ?? [];
+    if (existing.length > 0 && !params.force) {
+      throw new Error(`Plugin "${pluginId}" is already installed. Use force option to reinstall.`);
+    }
+
+    // info 缓存键 = marketplace/name/version，跨 scope 共享
+    await fsp.rm(cachePath, { recursive: true, force: true });
+    await fsp.mkdir(path.dirname(cachePath), { recursive: true });
+    await fsp.cp(params.sourcePath, cachePath, { recursive: true });
+
+    // info 注册表单次写替换旧条目（不存在「插件消失」窗口）
+    const now = new Date().toISOString();
+    wasDisabled = params.preserveState
+      ? params.preserveState.enabled === false
+      : existing.some((entry) => entry.enabled === false);
+    installedEntry = {
+      scope: params.scope,
+      installPath: cachePath,
+      version: params.version,
+      installedAt: now,
+      lastUpdated: now,
+      ...(wasDisabled ? { enabled: false } : {}),
+    };
+    const nextEntries = { ...registry.plugins };
     delete nextEntries[pluginId];
-  }
-  await writeInstalledRegistry(params.installedRegistryPath, {
-    version: 2,
-    plugins: { ...nextEntries, [pluginId]: [installedEntry] },
+    await writeInstalledRegistry(params.installedRegistryPath, {
+      version: 2,
+      plugins: { ...nextEntries, [pluginId]: [installedEntry] },
+    });
   });
 
-  // info 运行态登记：preserveState > 旧条目 enabled > 携带状态 > 默认启用
+  // info 运行态与链接处于同一运行目录锁域，避免并发安装覆盖状态或链接
   const lockPath = path.join(params.runtimeRoot, LOCKFILE_NAME);
-  const lock = await readPluginRuntimeConfig(params.runtimeRoot);
   const runtimeName = params.pluginName;
-  const previous = lock.plugins[runtimeName];
-  const carried =
-    params.previousRuntimeNames?.filter((name) => name !== runtimeName).map((name) => ({
-      state: lock.plugins[name],
-      settings: lock.settings[name],
-    })) ?? [];
-  const firstCarried = carried[0];
-  const nextRuntimeState: PluginRuntimeState = {
-    version: params.version,
-    enabledFeatures: params.preserveState?.enabledFeatures ?? previous?.enabledFeatures ?? firstCarried?.state?.enabledFeatures ?? null,
-    enabled: params.preserveState
-      ? params.preserveState.enabled
-      : (previous?.enabled ?? firstCarried?.state?.enabled ?? !wasDisabled),
-  };
-  lock.plugins[runtimeName] = nextRuntimeState;
-  if (firstCarried?.settings !== undefined && lock.settings[runtimeName] === undefined) {
-    lock.settings[runtimeName] = firstCarried.settings;
-  }
-  // info rename 迁移：删除旧运行名条目
-  for (const name of params.previousRuntimeNames ?? []) {
-    if (name !== runtimeName) {
-      delete lock.plugins[name];
-      delete lock.settings[name];
+  await withRegistryLock(lockPath, async () => {
+    const lock = await readPluginRuntimeConfig(params.runtimeRoot);
+    const previous = lock.plugins[runtimeName];
+    const carried =
+      params.previousRuntimeNames?.filter((name) => name !== runtimeName).map((name) => ({
+        state: lock.plugins[name],
+        settings: lock.settings[name],
+      })) ?? [];
+    const firstCarried = carried[0];
+    const nextRuntimeState: PluginRuntimeState = {
+      version: params.version,
+      enabledFeatures: params.preserveState?.enabledFeatures ?? previous?.enabledFeatures ?? firstCarried?.state?.enabledFeatures ?? null,
+      enabled: params.preserveState
+        ? params.preserveState.enabled
+        : (previous?.enabled ?? firstCarried?.state?.enabled ?? !wasDisabled),
+    };
+    lock.plugins[runtimeName] = nextRuntimeState;
+    if (firstCarried?.settings !== undefined && lock.settings[runtimeName] === undefined) {
+      lock.settings[runtimeName] = firstCarried.settings;
     }
-  }
-  await writePluginRuntimeConfig(lockPath, lock);
+    // info rename 迁移：删除旧运行名条目
+    for (const name of params.previousRuntimeNames ?? []) {
+      if (name !== runtimeName) {
+        delete lock.plugins[name];
+        delete lock.settings[name];
+      }
+    }
+    await writePluginRuntimeConfig(lockPath, lock);
 
-  // info 运行包链接：node_modules/<name> 目录链接到缓存（Windows 用 junction 兜底）
-  const linkPath = path.join(params.runtimeRoot, 'node_modules', runtimeName);
-  await fsp.mkdir(path.dirname(linkPath), { recursive: true });
-  await fsp.rm(linkPath, { recursive: true, force: true });
-  try {
-    await fsp.symlink(cachePath, linkPath, 'junction');
-  } catch {
-    // info symlink 失败（Windows 无特权场景）退化为整目录拷贝
-    await fsp.cp(cachePath, linkPath, { recursive: true });
-  }
+    // info 运行包链接：node_modules/<name> 目录链接到缓存（Windows 用 junction 兜底）
+    const linkPath = path.join(params.runtimeRoot, 'node_modules', runtimeName);
+    await fsp.mkdir(path.dirname(linkPath), { recursive: true });
+    await fsp.rm(linkPath, { recursive: true, force: true });
+    try {
+      await fsp.symlink(cachePath, linkPath, 'junction');
+    } catch {
+      // info symlink 失败（Windows 无特权场景）退化为整目录拷贝
+      await fsp.cp(cachePath, linkPath, { recursive: true });
+    }
+  });
 
-  return installedEntry;
+  return installedEntry as InstalledPluginEntry;
 }

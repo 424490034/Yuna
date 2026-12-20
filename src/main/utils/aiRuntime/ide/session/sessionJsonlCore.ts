@@ -1,6 +1,7 @@
 // info JSONL 会话存储读写核心：header 定宽首行 + append-only entry 行
 // info 写失败回滚长度；尾行 torn 丢弃；读路径坏行容忍
 // info 热写路径走进程内 entries 缓存（stat 体积/mtime 校验），避免每次追加全量读盘
+import { appendChunkedList, iterateChunkedList, type ChunkedList } from '@deepseek-ai/dsh-chunked-list';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -303,12 +304,82 @@ function prepareEntriesForWrite(file: string, entries: readonly object[]): reado
   }
 }
 
-// info 进程内 entries 缓存项（文件 → 已解析条目 + 体积/mtime 校验基线）
+/** 分块 entry 视图（读取端按需展开，写路径保持不可变分块复用） */
+export interface SessionEntriesView<T extends { id: string } = SessionEntryBase> extends Iterable<T> {
+  // info 不可变分块链
+  head: ChunkedList<T> | undefined;
+  // info 条目总数
+  length: number;
+  // info 末条 entry id
+  lastId: string | null;
+}
+
+// info 创建可重复遍历的分块视图，避免调用方先展开完整数组
+function createSessionEntriesView<T extends { id: string }>(
+  head: ChunkedList<T> | undefined,
+  length: number,
+  lastId: string | null,
+): SessionEntriesView<T> {
+  return {
+    head,
+    length,
+    lastId,
+    [Symbol.iterator]() {
+      return iterateChunkedList(head);
+    },
+  };
+}
+
+// info 把完整条目序列构建为分块视图
+export function buildSessionEntriesView<T extends { id: string }>(
+  entries: readonly T[],
+): SessionEntriesView<T> {
+  let head: ChunkedList<T> | undefined;
+  let lastId: string | null = null;
+  for (const entry of entries) {
+    head = appendChunkedList(head, entry);
+    lastId = entry.id;
+  }
+  return createSessionEntriesView(head, entries.length, lastId);
+}
+
+// info 向视图增量追加条目（只复制末块，旧块共享）
+export function appendSessionEntriesView<T extends { id: string }>(
+  view: SessionEntriesView<T>,
+  appended: readonly T[],
+): SessionEntriesView<T> {
+  if (appended.length === 0) {
+    return view;
+  }
+  let head = view.head;
+  let lastId = view.lastId;
+  for (const entry of appended) {
+    head = appendChunkedList(head, entry);
+    lastId = entry.id;
+  }
+  return createSessionEntriesView(head, view.length + appended.length, lastId);
+}
+
+// info 按需把分块视图展开为独立数组
+export function materializeSessionEntriesView<T extends { id: string }>(
+  view: SessionEntriesView<T>,
+): T[] {
+  return Array.from(iterateChunkedList(view.head));
+}
+
+// info 遍历分块视图（不创建完整数组）
+export function iterateSessionEntriesView<T extends { id: string }>(
+  view: SessionEntriesView<T>,
+): Generator<T> {
+  return iterateChunkedList(view.head);
+}
+
+// info 进程内 entries 缓存项（文件 → 分块条目视图 + 体积/mtime 校验基线）
 interface SessionEntriesCacheEntry {
   // info 解析后的 header
   header: ParsedSessionHeader;
-  // info 已解析条目
-  entries: SessionEntryBase[];
+  // info 已解析条目分块视图
+  entriesView: SessionEntriesView;
   // info 尾行是否 torn
   tornTail: boolean;
   // info 写入时文件体积基线
@@ -393,7 +464,7 @@ export async function writeSessionFileWithPersisted(
   const baseline = await statCacheBaseline(file);
   setSessionEntriesCache(file, {
     header: parseHeaderLineSafe(encodeHeaderLine(meta)),
-    entries: outcome.persisted as unknown as SessionEntryBase[],
+    entriesView: buildSessionEntriesView(outcome.persisted as unknown as SessionEntryBase[]),
     tornTail: false,
     sizeBytes: baseline.sizeBytes,
     updatedAt: baseline.updatedAt,
@@ -416,9 +487,9 @@ export interface SessionFileSnapshot {
 
 // info 读取当前写入快照（文件缺失/损坏时抛错，由调用方判定冲突）
 export async function readSessionSnapshot(file: string): Promise<SessionFileSnapshot> {
-  const read = await readEntriesCached(file);
+  const read = await readEntriesCachedView(file);
   return {
-    version: read.entries.length,
+    version: read.view.length,
     sizeBytes: read.sizeBytes,
     updatedAt: read.updatedAt,
   };
@@ -520,7 +591,7 @@ export async function rewriteSessionFileMigrated(input: {
       const baseline = await statCacheBaseline(input.file);
       setSessionEntriesCache(input.file, {
         header: parseHeaderLineSafe(encodeHeaderLine(input.meta)),
-        entries: persisted as unknown as SessionEntryBase[],
+        entriesView: buildSessionEntriesView(persisted as unknown as SessionEntryBase[]),
         tornTail: false,
         sizeBytes: baseline.sizeBytes,
         updatedAt: baseline.updatedAt,
@@ -643,7 +714,10 @@ async function appendEntriesUnlocked(
     // info 增量更新 entries 缓存（无缓存时跳过，下次读取按全量重建）
     const cached = sessionEntriesCache.get(sessionCacheKey(file));
     if (cached) {
-      cached.entries.push(...(persisted as unknown as SessionEntryBase[]));
+      cached.entriesView = appendSessionEntriesView(
+        cached.entriesView,
+        persisted as unknown as SessionEntryBase[],
+      );
       cached.sizeBytes = afterStat.size;
       cached.updatedAt = afterStat.mtimeMs;
       cached.tornTail = false;
@@ -702,12 +776,12 @@ export async function readEntries(
   return { header, entries, tornTail, sizeBytes: Buffer.byteLength(text, 'utf-8') };
 }
 
-// info 缓存读结果（含缓存基线，供写路径快照校验复用）
-export interface CachedSessionEntriesRead {
+// info 分块缓存读结果（含缓存基线，供写路径快照校验复用）
+export interface CachedSessionEntriesViewRead {
   // info 解析后的 header
   header: ParsedSessionHeader;
-  // info 已解析条目
-  entries: SessionEntryBase[];
+  // info 已解析条目分块视图
+  view: SessionEntriesView;
   // info 尾行是否 torn
   tornTail: boolean;
   // info 文件体积
@@ -716,36 +790,70 @@ export interface CachedSessionEntriesRead {
   updatedAt: number;
 }
 
+// info 缓存读结果（完整数组形态，兼容需要遍历或修改调用方的旧调用面）
+export interface CachedSessionEntriesRead extends Omit<CachedSessionEntriesViewRead, 'view'> {
+  // info 已解析条目
+  entries: SessionEntryBase[];
+}
+
 /**
- * 读取会话文件 entries（缓存优先，stat 体积/mtime 校验）。
- * 缓存命中直接返回内存条目；未命中或文件已变则全量读盘并刷新缓存。
+ * 读取会话文件 entries 分块视图（缓存优先，stat 体积/mtime 校验）。
  * @param file 会话文件路径
- * @returns 读取结果（含体积与修改时间基线）
+ * @returns 分块视图与文件基线
  */
-export async function readEntriesCached(file: string): Promise<CachedSessionEntriesRead> {
+export async function readEntriesCachedView(file: string): Promise<CachedSessionEntriesViewRead> {
   if (isSessionPersistLegacyMode()) {
     const stat = await fs.stat(file);
     const read = await readEntries(file);
-    return { ...read, updatedAt: stat.mtimeMs };
+    return {
+      header: read.header,
+      view: buildSessionEntriesView(read.entries),
+      tornTail: read.tornTail,
+      sizeBytes: stat.size,
+      updatedAt: stat.mtimeMs,
+    };
   }
   const stat = await fs.stat(file);
   const cached = sessionEntriesCache.get(sessionCacheKey(file));
   if (cached && cached.sizeBytes === stat.size && cached.updatedAt === stat.mtimeMs) {
     return {
       header: cached.header,
-      entries: cached.entries,
+      view: cached.entriesView,
       tornTail: cached.tornTail,
       sizeBytes: cached.sizeBytes,
       updatedAt: cached.updatedAt,
     };
   }
   const read = await readEntries(file);
+  const view = buildSessionEntriesView(read.entries);
   setSessionEntriesCache(file, {
     header: read.header,
-    entries: read.entries,
+    entriesView: view,
     tornTail: read.tornTail,
     sizeBytes: stat.size,
     updatedAt: stat.mtimeMs,
   });
-  return { ...read, sizeBytes: stat.size, updatedAt: stat.mtimeMs };
+  return {
+    header: read.header,
+    view,
+    tornTail: read.tornTail,
+    sizeBytes: stat.size,
+    updatedAt: stat.mtimeMs,
+  };
+}
+
+/**
+ * 读取会话文件 entries 完整数组（缓存优先，stat 体积/mtime 校验）。
+ * @param file 会话文件路径
+ * @returns 读取结果（含体积与修改时间基线）
+ */
+export async function readEntriesCached(file: string): Promise<CachedSessionEntriesRead> {
+  const read = await readEntriesCachedView(file);
+  return {
+    header: read.header,
+    entries: materializeSessionEntriesView(read.view),
+    tornTail: read.tornTail,
+    sizeBytes: read.sizeBytes,
+    updatedAt: read.updatedAt,
+  };
 }

@@ -1,6 +1,5 @@
 import {
 	useCallback,
-	useEffect,
 	useLayoutEffect,
 	startTransition,
 	type Dispatch,
@@ -303,17 +302,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		},
 		[workspace, openWorkspaceByPath, closeWorkspaceMenu, setHiddenAgentWorkspacePaths, onNewThreadRef]
 	);
-
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
-				e.preventDefault();
-				void onNewThreadRef.current();
-			}
-		};
-		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
-	}, [onNewThreadRef]);
 
 	const onSelectThread = useCallback(
 		async (id: string, threadWorkspaceRoot?: string | null) => {

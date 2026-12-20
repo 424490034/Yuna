@@ -1,5 +1,7 @@
 // info 精选站点抓取器公共能力:fetch 封装、JSON 解析、HTML 抽取工具
 
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 import { htmlToMarkdown, htmlToText } from '../../../../aiRuntime/mcp/builtins/fetch/htmlToText';
 import type {
   FetchImpl,
@@ -22,26 +24,13 @@ export const defaultFetchImpl: FetchImpl = async (url, init) => {
   // info 合并 UA 与调用方附加头
   const headers = { 'User-Agent': SCRAPE_USER_AGENT, ...init.headers };
 
-  // info 超时控制器(与外部 signal 任一触发即中止)
-  const timeoutController = new AbortController();
-  // info 超时定时器句柄
-  const timer: NodeJS.Timeout | undefined = setTimeout(
-    () => timeoutController.abort(),
-    DEFAULT_TIMEOUT_MS,
-  );
-  // info 外部中止时的联动函数
-  const onExternalAbort = () => timeoutController.abort();
-
-  if (init.signal) {
-    if (init.signal.aborted) timeoutController.abort();
-    else init.signal.addEventListener('abort', onExternalAbort, { once: true });
-  }
-
+  // info 复用官方 deadline 融合外部取消与 15s 硬超时
+  const requestDeadline = deadline(init.signal, DEFAULT_TIMEOUT_MS, 'SCRAPE_FETCH_TIMEOUT');
   try {
     const response = await fetch(url, {
       method: 'GET',
       headers,
-      signal: timeoutController.signal,
+      signal: requestDeadline.signal,
       redirect: 'follow',
     });
 
@@ -69,9 +58,7 @@ export const defaultFetchImpl: FetchImpl = async (url, init) => {
     };
     return normalized;
   } finally {
-    // info 清理定时器与外部监听
-    if (timer) clearTimeout(timer);
-    if (init.signal) init.signal.removeEventListener('abort', onExternalAbort);
+    requestDeadline[Symbol.dispose]();
   }
 };
 

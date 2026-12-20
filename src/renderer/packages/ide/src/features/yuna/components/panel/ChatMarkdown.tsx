@@ -19,6 +19,7 @@ import {
 	type ReactNode,
 } from 'react';
 import { Markdown } from '../../../../../../../../shared/chat-ui';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import type {
 	ChatUiCodeFenceRenderArgs,
 	ChatUiCodeFenceRenderer,
@@ -204,6 +205,49 @@ const MARKDOWN_SHIKI_MIN_CHARS = 2000;
 /** 高亮防抖时长：流式输出内容持续变化，稳定后才发起 worker 请求，避免请求风暴 */
 const MARKDOWN_SHIKI_DEBOUNCE_MS = 220;
 
+/** 代码高亮视口激活器：全文档共用一个观察器，首次进入视口后常驻激活态 */
+class MarkdownCodeViewportActivator {
+	/** 跨代码块共享的视口观察器 */
+	private observer: IntersectionObserver | undefined;
+	/** 已登记但尚未进入视口的回调 */
+	private readonly activators = new Map<Element, () => void>();
+
+	/** 登记元素并在首次相交时激活 */
+	observe(element: Element, activate: () => void): () => void {
+		if (typeof IntersectionObserver === 'undefined') {
+			activate();
+			return () => undefined;
+		}
+		this.observer ??= new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				if (!entry.isIntersecting) continue;
+				const current = this.activators.get(entry.target);
+				if (!current) continue;
+				this.activators.delete(entry.target);
+				this.observer?.unobserve(entry.target);
+				current();
+			}
+			if (this.activators.size === 0) {
+				this.observer?.disconnect();
+				this.observer = undefined;
+			}
+		});
+		this.activators.set(element, activate);
+		this.observer.observe(element);
+		return () => {
+			this.activators.delete(element);
+			this.observer?.unobserve(element);
+			if (this.activators.size === 0) {
+				this.observer?.disconnect();
+				this.observer = undefined;
+			}
+		};
+	}
+}
+
+/** 聊天代码块共享视口激活器 */
+const markdownCodeViewportActivator = new MarkdownCodeViewportActivator();
+
 type ShikiCodeFenceProps = {
 	/** 围栏代码块纯文本 */
 	code: string;
@@ -223,12 +267,20 @@ type ShikiCodeFenceProps = {
  */
 function ShikiCodeFence({ code, lang, preProps, codeClassName, frame }: ShikiCodeFenceProps) {
 	const colorScheme = useDomColorScheme();
+	const preRef = useRef<HTMLPreElement>(null);
+	const [visible, setVisible] = useState(false);
 	const [html, setHtml] = useState<string | null>(null);
 	const timerRef = useRef<number | null>(null);
+	const activate = useCallback(() => setVisible(true), []);
+
+	useEffect(() => {
+		if (visible || !lang || !preRef.current) return;
+		return markdownCodeViewportActivator.observe(preRef.current, activate);
+	}, [activate, lang, visible]);
 
 	useEffect(() => {
 		setHtml(null);
-		if (!lang || code.length < MARKDOWN_SHIKI_MIN_CHARS) {
+		if (!visible || !lang || code.length < MARKDOWN_SHIKI_MIN_CHARS) {
 			return;
 		}
 		let cancelled = false;
@@ -251,10 +303,10 @@ function ShikiCodeFence({ code, lang, preProps, codeClassName, frame }: ShikiCod
 				timerRef.current = null;
 			}
 		};
-	}, [code, lang, colorScheme]);
+	}, [code, lang, colorScheme, visible]);
 
 	return frame(
-		<pre {...preProps}>
+		<pre ref={preRef} {...preProps}>
 			{html ? (
 				<code className={codeClassName} dangerouslySetInnerHTML={{ __html: html }} />
 			) : (
@@ -392,16 +444,23 @@ const markdownComponents: ChatUiMarkdownComponents = {
 	table: MarkdownTable,
 };
 
+/** 当前 Markdown 文档所属会话；供 fence HOC 使用官方会话标准套件。 */
+const ChatMarkdownPluginScopeContext = createContext<{
+	threadId: string | null;
+	workspaceRoot: string | null;
+	streaming: boolean;
+}>({ threadId: null, workspaceRoot: null, streaming: false });
+
 /**
- * IDE 围栏代码渲染器：承接共享内核解析出的语言与代码文本，
+ * IDE 围栏基础渲染器：承接共享内核解析出的语言与代码文本，
  * 分派 dynamic-ui 占位、大代码块 worker 高亮、URL 互链与普通代码头包裹。
  */
-const ideCodeFenceRenderer: ChatUiCodeFenceRenderer = ({
+function renderIdeCodeFenceBase({
 	language,
 	code,
 	codeClassName,
 	preProps,
-}: ChatUiCodeFenceRenderArgs) => {
+}: ChatUiCodeFenceRenderArgs): ReactNode {
 	// dynamic-ui 围栏分流：language-dynamic-ui 代码块按上下文渲染占位卡或沙箱组件
 	if (isDynamicUiFenceLanguage(codeClassName)) {
 		return <DynamicUiFenceSlot content={code} />;
@@ -452,8 +511,38 @@ const ideCodeFenceRenderer: ChatUiCodeFenceRenderer = ({
 			</pre>
 		</ChatCodeFence>
 	);
-};
+}
 
+/** 官方 Markdown fence HOC 出口；无贡献时保持 IDE 基础代码块行为。 */
+function IdePluginCodeFence(args: ChatUiCodeFenceRenderArgs): ReactNode {
+	const scope = useContext(ChatMarkdownPluginScopeContext);
+	const { t } = useI18n();
+	const fallback = renderIdeCodeFenceBase(args);
+	if (!scope.threadId || !args.language) {
+		return fallback;
+	}
+	return (
+		<PluginSlotOutlet
+			slotId="conversation.chat.markdown.fence"
+			context={{
+				threadId: scope.threadId,
+				workspaceRoot: scope.workspaceRoot,
+				activeWorkflowId: null,
+				t,
+				slotKey: args.language,
+			}}
+			ownerProps={{
+				lang: args.language,
+				code: args.code,
+				streaming: scope.streaming,
+			}}
+			fallback={fallback}
+		/>
+	);
+}
+
+/** IDE 围栏渲染器：基础实现外再叠官方 language-keyed HOC。 */
+const ideCodeFenceRenderer: ChatUiCodeFenceRenderer = (args) => <IdePluginCodeFence {...args} />;
 /** dynamic-ui 围栏展示模式：placeholder=分析/流式期间仅渲染占位卡；full=渲染完整沙箱组件 */
 /** Markdown 文本中的绝对音视频路径内联预览（原始文本提取，避免反斜杠转义丢字符） */
 function ChatMediaPathStrip({
@@ -571,6 +660,8 @@ function dropParsedStreamingFileEditWhilePreview(
 
 type Props = {
 	content: string;
+	/** 当前消息所属 IDE 会话；Markdown fence 等插件槽据此绑定 retained session。 */
+	threadId?: string | null;
 	/** 历史消息思考纯文本（折叠块数据源；实时思考仍走 liveThoughtMeta 通道） */
 	thinking?: string;
 	agentUi?: boolean;
@@ -904,7 +995,7 @@ const TypewriterMd = memo(function TypewriterMd({
 	);
 });
 
-export const ChatMarkdown = memo(function ChatMarkdown({
+const ChatMarkdownImpl = memo(function ChatMarkdown({
 	content,
 	thinking,
 	agentUi = false,
@@ -1753,5 +1844,21 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				/>
 			</div>
 		</DynamicUiFenceModeContext.Provider>
+	);
+});
+/** 对外 Markdown 组件：为 fence/图片等官方扩展提供当前会话作用域。 */
+export const ChatMarkdown = memo(function ChatMarkdown(props: Props) {
+	const scope = useMemo(
+		() => ({
+			threadId: props.threadId ?? null,
+			workspaceRoot: props.workspaceRoot ?? null,
+			streaming: props.showAgentWorking === true,
+		}),
+		[props.threadId, props.workspaceRoot, props.showAgentWorking],
+	);
+	return (
+		<ChatMarkdownPluginScopeContext.Provider value={scope}>
+			<ChatMarkdownImpl {...props} />
+		</ChatMarkdownPluginScopeContext.Provider>
 	);
 });

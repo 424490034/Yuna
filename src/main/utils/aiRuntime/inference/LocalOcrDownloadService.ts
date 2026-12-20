@@ -9,6 +9,7 @@ import { downloadToFile } from './resilientDownload'
 import { createDownloadGroup, withDownloadGroup } from '../downloadCenter/downloadGroup'
 import { clearExternalModel } from './localModelExternalImport'
 import { aiLogger } from '../../logger'
+import { writeFileAtomically } from '../core/atomicFile'
 import { parse } from 'yaml'
 
 // info 目标文件是否已完整存在（存在且不小于最小字节数）
@@ -167,8 +168,7 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
       })
       const yml = await fs.promises.readFile(tmp, 'utf8')
       const dictText = dictTextFromInferenceYml(yml)
-      await fs.promises.writeFile(`${dest}.tmp`, dictText)
-      await fs.promises.rename(`${dest}.tmp`, dest)
+      await writeFileAtomically(dest, dictText, { mode: 0o600 })
     } finally {
       await fs.promises.rm(tmp, { force: true })
     }

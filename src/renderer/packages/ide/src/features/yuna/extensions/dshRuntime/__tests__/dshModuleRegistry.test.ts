@@ -144,7 +144,7 @@ describe('dsh require 表', () => {
     expect(typeof dshPrimitivesModule.ImageLightbox).toBe('function');
   });
 
-  it('声明但零消费的 dsh-client-* 模块以空对象占位', () => {
+  it('零消费模块保留空占位，UI slots 暴露真实 SlotCore', () => {
     installDshModuleLoader();
     window.__ModuleLoader__!.load({
       id: 'probe2',
@@ -158,9 +158,10 @@ describe('dsh require 表', () => {
     });
     evaluateDshModuleGraph();
     const exports = getDshPluginModule('probe2') as Record<string, unknown>;
-    for (const key of ['settings', 'slots', 'settingsPlugins', 'locale', 'connection']) {
+    for (const key of ['settings', 'settingsPlugins', 'locale', 'connection']) {
       expect(exports[key]).toEqual({});
     }
+    expect(typeof (exports.slots as { SlotCore?: unknown }).SlotCore).toBe('function');
   });
 
   it('未知名 require 记入求值失败清单（插件侧 try/catch 降级；不阻断其余模块）', () => {
@@ -551,5 +552,103 @@ describe('evictDshModulesByOwners（按归属包回收模块图）', () => {
     };
     expect(typeof exports.cordis?.Service).toBe('function');
     expect(typeof exports.cordis?.Context).toBe('function');
+  });
+});
+
+describe('provides 模块供给（官方 immediately 条目 provides 契约）', () => {
+  it('条目注册可通过 provides 提供模块，require 按需求值并绑定提供方包', () => {
+    installDshModuleLoader();
+    let built = 0;
+    window.__ModuleLoader__!.load({
+      id: 'provider',
+      factory: () => ({ name: 'provider' }),
+      provides: {
+        'lib-shared': (require) => ({ build: ++built, react: typeof require('react') }),
+      },
+    });
+    window.__ModuleLoader__!.load({
+      id: 'consumer',
+      factory: (require) => ({ lib: require('lib-shared') }),
+    });
+    expect(built).toBe(0);
+    expect(evaluateDshModuleGraph()).toEqual([]);
+    const consumer = getDshPluginModule('consumer') as { lib: { build: number; react: string } };
+    expect(consumer.lib.build).toBe(1);
+    expect(consumer.lib.react).toBe('object');
+    expect(getDshPluginModule('lib-shared')).toBe(consumer.lib);
+  });
+
+  it('chunk 注册不允许 provides，重复 id 与宿主共享 id 被拒绝', () => {
+    installDshModuleLoader();
+    expect(() =>
+      window.__ModuleLoader__!.load({
+        id: 'chunky',
+        chunk: 'client.part.js',
+        factory: () => ({}),
+        provides: { 'lib-x': () => ({}) },
+      }),
+    ).toThrow('cannot provide module ids');
+    window.__ModuleLoader__!.load({
+      id: 'first-provider',
+      factory: () => ({}),
+      provides: { 'lib-y': () => ({}) },
+    });
+    expect(() =>
+      window.__ModuleLoader__!.load({
+        id: 'second-provider',
+        factory: () => ({}),
+        provides: { 'lib-y': () => ({}) },
+      }),
+    ).toThrow('already provides it');
+    expect(() =>
+      window.__ModuleLoader__!.load({
+        id: 'host-conflict',
+        factory: () => ({}),
+        provides: { react: () => ({}) },
+      }),
+    ).toThrow('already names a registered module or a host module');
+    window.__ModuleLoader__!.load({ id: 'pending-mod', factory: () => ({}) });
+    expect(() =>
+      window.__ModuleLoader__!.load({
+        id: 'pending-conflict',
+        factory: () => ({}),
+        provides: { 'pending-mod': () => ({}) },
+      }),
+    ).toThrow('already names a registered module or a host module');
+  });
+
+  it('提供方被回收时其 provided 模块同步移除', () => {
+    installDshModuleLoader();
+    window.__ModuleLoader__!.load({
+      id: 'provider-evict',
+      factory: () => ({}),
+      provides: { 'lib-evict': () => ({ ok: true }) },
+    });
+    window.__ModuleLoader__!.load({
+      id: 'consumer-evict',
+      factory: (require) => ({ lib: require('lib-evict') }),
+    });
+    expect(evaluateDshModuleGraph()).toEqual([]);
+    expect(getDshPluginModule('lib-evict')).toBeDefined();
+    evictDshModulesByOwners('provider-evict');
+    expect(getDshPluginModule('lib-evict')).toBeUndefined();
+  });
+});
+
+describe('gateway 客户端共享模块', () => {
+  it('@deepseek-ai/dsh-api-gateway/client 解析到真实 gateway 符号，占位注册不覆盖', () => {
+    installDshModuleLoader();
+    registerDshPlaceholderModules(['@deepseek-ai/dsh-api-gateway'], 'bundle:gateway-probe');
+    window.__ModuleLoader__!.load({
+      id: 'gateway-probe',
+      factory: (require) => {
+        const mod = require('@deepseek-ai/dsh-api-gateway/client') as Record<string, unknown>;
+        return { snapshotStream: mod.RemoteSnapshotStream, carrierError: mod.RemoteStreamCarrierError };
+      },
+    });
+    expect(evaluateDshModuleGraph()).toEqual([]);
+    const probe = getDshPluginModule('gateway-probe') as { snapshotStream: unknown; carrierError: unknown };
+    expect(typeof probe.snapshotStream).toBe('function');
+    expect(typeof probe.carrierError).toBe('function');
   });
 });

@@ -1,4 +1,4 @@
-// info DeepSeek Harness（DSH 0.2.0）配置写盘/回滚/凭据迁移单元测试
+// info DSH（DSH 0.2.0）配置写盘/回滚/凭据迁移单元测试
 // info 覆盖 web profile patch 事务写入、凭据嵌套布局、route 所有权保护与回滚语义
 
 import crypto from 'node:crypto';
@@ -78,7 +78,7 @@ function projection(partial: Partial<DeepSeekHarnessProjection> = {}): DeepSeekH
   };
 }
 
-describe('DeepSeek Harness config transaction', () => {
+describe('DSH config transaction', () => {
   let dir: string;
 
   beforeEach(async () => {
@@ -122,7 +122,7 @@ describe('DeepSeek Harness config transaction', () => {
     ).toEqual({ protocol: 'openai-completions', baseUrl: 'https://proxy.example/v1' });
 
     expect(() => resolveDeepSeekHarnessEndpoint({ apiProtocol: 'openai-responses' }, 'x')).toThrow(
-      'Provider x has no API host configured for DeepSeek Harness',
+      'Provider x has no API host configured for coding agent',
     );
   });
 
@@ -286,7 +286,7 @@ describe('DeepSeek Harness config transaction', () => {
   it('拒绝非法的受管凭据引用', async () => {
     await expect(
       writeDeepSeekHarnessConfig(dir, projection({ credentialRef: 'invalid-reference' })),
-    ).rejects.toThrow('DeepSeek Harness credential reference "invalid-reference" is invalid');
+    ).rejects.toThrow('coding agent credential reference "invalid-reference" is invalid');
   });
 
   it('inherit 预设时保持既有 agent-preset-registry 条目不变', async () => {
@@ -332,7 +332,7 @@ describe('DeepSeek Harness config transaction', () => {
     await writeFile(path.join(dir, '.credentials.yaml'), 'BROKEN: "sk-existing-secret\n', { mode: 0o600 });
 
     const write = writeDeepSeekHarnessConfig(dir, projection());
-    await expect(write).rejects.toThrow('Invalid DeepSeek Harness YAML');
+    await expect(write).rejects.toThrow('Invalid coding agent YAML');
     await expect(write).rejects.not.toThrow('sk-existing-secret');
   });
 

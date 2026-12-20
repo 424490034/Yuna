@@ -3,6 +3,8 @@
 // info 职责：多会话复用、共享 store 缓存、惰性启动、崩溃保护、空闲停止
 // info era 只影响两处：legacy 由 peer 适配；legacy 上游可能持有会话状态
 
+import { deadline } from '@deepseek-ai/dsh-timeout';
+
 import {
   encodeHostError,
   encodeJsonLine,
@@ -297,7 +299,7 @@ export class McpEndpoint {
       const eliciting = hasElicitationCapability(params._meta);
       if (isCacheableMethod(method) && cacheHint !== MCP_NO_STORE && !eliciting) {
         const key = cacheParamsKey(params, capabilitiesKey);
-        const entry = this.#options.store.get(this.#identity, method, key);
+        const entry = await this.#options.store.get(this.#identity, method, key);
         if (entry !== undefined && (isFresh(entry) || cacheHint === MCP_STALE_OK)) {
           const stale = !isFresh(entry);
           this.#respond(link, id, withStaleFlag(entry.result, stale));
@@ -348,23 +350,22 @@ export class McpEndpoint {
   ): Promise<Record<string, unknown>> {
     const result = await this.#requestUpstream(method, params, signal, onProgress);
     const ttl = typeof result.ttlMs === 'number' ? result.ttlMs : 0;
-    this.#options.store.put(this.#identity, method, cacheParamsKey(params, capabilitiesKey), result, ttl);
+    await this.#options.store.put(this.#identity, method, cacheParamsKey(params, capabilitiesKey), result, ttl);
     return result;
   }
 
   // info 后台重新校验过期缓存
   async #revalidate(method: string, params: Record<string, unknown>, key: string): Promise<void> {
     try {
-      const controller = new AbortController();
       const timeoutMs = this.#options.spec.timeoutMs > 0 ? this.#options.spec.timeoutMs : 30000;
-      const timer = setTimeout(() => controller.abort(new Error('revalidate timeout')), timeoutMs);
+      const requestDeadline = deadline(undefined, timeoutMs, 'MCP_REVALIDATE_TIMEOUT');
       try {
-        const result = await this.#requestUpstream(method, params, controller.signal);
+        const result = await this.#requestUpstream(method, params, requestDeadline.signal);
         const ttl = typeof result.ttlMs === 'number' ? result.ttlMs : 0;
-        this.#options.store.put(this.#identity, method, key, result, ttl);
+        await this.#options.store.put(this.#identity, method, key, result, ttl);
         this.#options.changed?.();
       } finally {
-        clearTimeout(timer);
+        requestDeadline[Symbol.dispose]();
       }
     } catch {
       // info 后台刷新失败保留旧值，等待下一次请求
@@ -386,7 +387,7 @@ export class McpEndpoint {
       try {
         return await peer.request(method, params, { signal, onProgress });
       } catch (error) {
-        this.#recoverEra(error);
+        await this.#recoverEra(error);
         throw error;
       }
     } finally {
@@ -397,13 +398,13 @@ export class McpEndpoint {
 
   // info modern server 拒绝本协议版本（-32022）时清除 era 记录，
   // info 让下一次 resolve 重新探测，可回退到握手时代链路
-  #recoverEra(error: unknown): void {
+  async #recoverEra(error: unknown): Promise<void> {
     if (this.#options.era !== 'modern') return;
     if (!(error instanceof MCPTransportError) || error.rpc?.code !== MCPErrorCode.UnsupportedProtocolVersion) {
       return;
     }
     try {
-      this.#options.store.clearEra(this.#publicIdentity, 'modern');
+      await this.#options.store.clearEra(this.#publicIdentity, 'modern');
     } catch {
       // info era 清理失败不影响本次错误透传
     }
@@ -479,8 +480,10 @@ export class McpEndpoint {
   #onUpstreamNotification(method: string, params: Record<string, unknown>): void {
     for (const change of LIST_CHANGES) {
       if (change.notification === method) {
-        this.#options.store.invalidate(this.#identity, change.methods);
-        this.#options.changed?.();
+        void this.#options.store.invalidate(this.#identity, change.methods).then(
+          () => this.#options.changed?.(),
+          () => this.#options.changed?.(),
+        );
       }
     }
     for (const link of this.#links) {

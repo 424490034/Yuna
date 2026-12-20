@@ -5,10 +5,10 @@
  * 读取时逐条归一化，文件缺失/损坏/实例 id 非法统一按空列表兜底。
  */
 import { app } from 'electron';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { PetTodo, PetTodoTier } from './petTodosModel';
+import { writeFileAtomically } from '../aiRuntime/core/atomicFile';
 
 /** 待办目录名（userData 下） */
 const PET_TODO_DIR_NAME = 'pet-todos';
@@ -118,20 +118,12 @@ export const writeTodoFile = async (petId: string, todos: PetTodo[]): Promise<bo
   if (!file) {
     return false;
   }
-  /** 临时文件（同目录，rename 不跨设备） */
-  const temp = path.join(
-    path.dirname(file),
-    `.${path.basename(file, '.json')}.${randomUUID().slice(0, 8)}.tmp`,
-  );
   /** 裁剪到上限 */
   const trimmed = todos.length > MAX_TODOS_PER_PET ? todos.slice(0, MAX_TODOS_PER_PET) : todos;
   try {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(temp, JSON.stringify({ todos: trimmed }), 'utf-8');
-    await fs.rename(temp, file);
+    await writeFileAtomically(file, JSON.stringify({ todos: trimmed }), { mode: 0o600, dirMode: 0o700 });
     return true;
   } catch {
-    await fs.rm(temp, { force: true }).catch(() => undefined);
     return false;
   }
 };

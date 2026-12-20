@@ -45,6 +45,7 @@ import {
   configurePluginInstallProviders,
   installMarketplacePlugin,
   loadMarketplaceManifestFile,
+  isInstalledPackageSourceDirectory,
   materializePluginSourceInput,
   parsePluginSourceInput,
   pluginViewFromEntry,
@@ -884,12 +885,8 @@ export interface InstallPluginFromDirectoryParams {
   trustedKeys?: readonly PluginTrustedKey[];
   /** 是否强制要求签名 */
   requireSignature?: boolean;
-  /**
-   * 来源是否为 npm registry 包（官方 dsh 语义：registry 包零构建）。
-   * npm tarball 的发布物应已含 dist，npm 不安装 devDependencies，
-   * `prepare` 源码构建在 tarball 上必然失败——build gate 对此类来源跳过 prepare。
-   */
-  fromRegistryTarball?: boolean;
+  /** 来源是否为已发布预构建包（npm tarball 或 DSH node_modules 安装产物，跳过 prepare） */
+  prebuiltPackage?: boolean;
   /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
   askBuildApproval?: PluginBuildApprovalAsker;
 }
@@ -967,7 +964,7 @@ export async function installPluginFromDirectoryWithTrust(
       pluginDir: dir,
       pluginName: summary.name,
       marketplaceName: null,
-      ...(params.fromRegistryTarball === true ? { fromRegistryTarball: true } : {}),
+      ...(params.prebuiltPackage === true ? { prebuiltPackage: true } : {}),
       ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
     });
     verifiedResults.push(result);
@@ -1070,13 +1067,17 @@ export async function installPluginFromSourceInput(
   try {
     staged = await materializePluginSourceInput(source, { ...(params.signal ? { signal: params.signal } : {}) });
     params.onStage?.('materializing');
+    // info npm 发布包与 DSH profile 的 node_modules 安装包都已是预构建发布物；
+    //      本地源码 checkout / git 仓库仍走 prepare 审批与源码构建语义。
+    const prebuiltPackage =
+      source.kind === 'npm' ||
+      (source.kind === 'directory' && isInstalledPackageSourceDirectory(source.dir));
     return await installPluginFromDirectoryWithTrust({
       sourceDir: staged.stageDir,
       scope: params.scope,
       ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
       ...(params.allowUntrusted ? { allowUntrusted: params.allowUntrusted } : {}),
-      // info 官方 registry 包零构建语义：npm tarball 源跳过 prepare（见 fromRegistryTarball 注释）
-      ...(source.kind === 'npm' ? { fromRegistryTarball: true } : {}),
+      ...(prebuiltPackage ? { prebuiltPackage: true } : {}),
       ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
     });
   } catch (error) {

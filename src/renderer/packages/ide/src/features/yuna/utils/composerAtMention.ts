@@ -1,5 +1,6 @@
 import type { DirEntry } from '../explorer/types';
 import type { YunaFolder } from './workspaceFolders';
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search';
 import {
 	MENTION_EFFORTS,
 	MENTION_SPEEDS,
@@ -69,10 +70,6 @@ export function getAtMentionRange(value: string, caret: number): { start: number
 		return null;
 	}
 	return { start: match.index, query: match[1] ?? '' };
-}
-
-function norm(s: string): string {
-	return s.toLowerCase().trim();
 }
 
 /** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 / models=模型子视图 / browser-pages=内置浏览器页面 / file-* 文件树 */
@@ -179,15 +176,23 @@ export function resolveAtMenuArrowNav(opts: {
 }
 
 export function filterAtMenuItems(items: AtMenuItem[], query: string): AtMenuItem[] {
-	const q = norm(query);
+	const q = query.trim();
 	if (!q) {
 		return items;
 	}
-	return items.filter((it) => {
-		const hay = norm(`${it.label} ${it.subtitle ?? ''} ${it.insertText}`);
-		return hay.includes(q);
-	});
+	let index = atMenuSearchIndexCache.get(items);
+	if (!index) {
+		index = new TextSearchIndex(items, (item) => ({
+			fuzzy: [item.label, item.insertText, item.id],
+			substring: [item.label, item.subtitle, item.insertText, item.id],
+		}));
+		atMenuSearchIndexCache.set(items, index);
+	}
+	return [...index.search(q)];
 }
+
+/** @ 提及索引缓存：菜单数组引用稳定时跨按键复用预处理键 */
+const atMenuSearchIndexCache = new WeakMap<AtMenuItem[], TextSearchIndex<AtMenuItem>>();
 
 /** 非文件类 @ 项（Branch、Browser 等）；modelMenuSource 存在时提供「模型」下钻入口行 */
 export function buildStaticAtMenuItems(opts: {

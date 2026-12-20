@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { dialog } from 'electron';
 import { getYunaWindowById } from '../../../routerWin/ide/yunaAppWindow';
 import {
@@ -11,6 +12,7 @@ import {
 } from './workspaceRpcShared';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath } from './workspacePath';
 import { issueMediaToken, mediaMimeForPath } from './mediaAccessCore';
+import { issueYunaAttachmentIdentity } from './yunaComposerAttachmentRegistry';
 import {
   copyIntoYunaAttachments,
   getYunaAttachmentDir,
@@ -91,17 +93,29 @@ export const mediaHandlers: WorkspaceHandlerMap = {
     if (result.canceled || result.filePaths.length === 0) {
       return { ok: false, canceled: true };
     }
-    const attachments: Array<{ relPath: string; imageMeta?: ComposerImageMetaDto }> = [];
+    const attachmentDir = getYunaAttachmentDir();
+    const attachments: Array<{
+      relPath: string;
+      attachmentId: string;
+      source: 'uploaded-attachment';
+      name: string;
+      imageMeta?: ComposerImageMetaDto;
+    }> = [];
     for (const absPath of result.filePaths) {
       const relPath = await copyIntoYunaAttachments(absPath);
       if (!relPath) {
         continue;
       }
+      const identity = await issueYunaAttachmentIdentity(
+        attachmentDir,
+        relPath,
+        path.basename(absPath),
+      );
       // info 选图入会话：图片文件探测元数据附在返回项（非图片/解析失败不带该字段）
       const imageMeta = isImagePath(absPath)
         ? await probeImageMetaFromPath(absPath, relPath)
         : null;
-      attachments.push(imageMeta ? { relPath, imageMeta } : { relPath });
+      attachments.push({ relPath, ...identity, ...(imageMeta ? { imageMeta } : {}) });
     }
     if (attachments.length === 0) {
       return { ok: false, error: 'copy-attachment-failed' };

@@ -16,6 +16,7 @@ import {
 	type McpServerSection,
 } from './mcpServerMeta';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
+import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import { SettingsMcpAutonomyCard } from './SettingsMcpAutonomyCard';
 import { McpServerToolsSection, type McpToolTogglePatch } from './McpServerToolsSection';
 import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
@@ -1319,6 +1320,36 @@ export function SettingsMcpPanel({
 		setEditingConfig(null);
 	}, []);
 
+	/** 官方 connectors.custom / connectors.actions 视图状态，映射到当前 MCP server 编辑抽屉。 */
+	const connectorView = useMemo(
+		() => editingId === null
+			? { kind: 'list' as const }
+			: servers.some((server) => server.id === editingId)
+				? { kind: 'server' as const, id: editingId }
+				: { kind: 'new' as const },
+		[editingId, servers],
+	);
+	const setConnectorView = useCallback((view: unknown): void => {
+		if (!view || typeof view !== 'object') return;
+		const record = view as { kind?: unknown; id?: unknown };
+		if (record.kind === 'list') {
+			cancelEdit();
+			return;
+		}
+		if (record.kind === 'new') {
+			startNew();
+			return;
+		}
+		if (record.kind === 'server' && typeof record.id === 'string') {
+			const server = servers.find((item) => item.id === record.id);
+			if (server) startEdit(server);
+		}
+	}, [cancelEdit, servers, startEdit, startNew]);
+	const connectorSlotContext = useMemo(
+		() => ({ threadId: null, workspaceRoot: null, activeWorkflowId: null, t }),
+		[t],
+	);
+
 	// info 编辑抽屉忙碌中（保存/删除进行时）：屏蔽关闭，避免请求中途被打断
 	const editBusy = isSaving || deletingId !== null;
 
@@ -1751,7 +1782,11 @@ export function SettingsMcpPanel({
 				<button type="button" className="ref-settings-mcp-refresh" onClick={() => { onRefreshStatuses(); onRefreshInheritedStatuses(); }} title={t('common.refresh')}>
 					<IconRefresh />
 				</button>
-				<div className="ref-settings-mcp-mode-switch">
+				<PluginSlotOutlet
+					slotId="connectors.actions"
+					context={connectorSlotContext}
+					ownerProps={{ setView: setConnectorView }}
+				/>				<div className="ref-settings-mcp-mode-switch">
 					<button
 						type="button"
 						className={!jsonOpen ? 'ref-settings-mcp-mode--active' : ''}
@@ -1996,6 +2031,11 @@ export function SettingsMcpPanel({
 				</section>
 			) : null}
 			
+			<PluginSlotOutlet
+				slotId="connectors.custom"
+				context={connectorSlotContext}
+				ownerProps={{ view: connectorView, setView: setConnectorView }}
+			/>
 			<div className="ref-settings-mcp-doc">
 				<p>{t('mcp.docHint')}</p>
 				<a href="https://modelcontextprotocol.io/introduction" target="_blank" rel="noopener noreferrer">
