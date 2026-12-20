@@ -74,7 +74,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - [x] `jest`（本次变更文件 + 相关既有回归套件）：通过。
 - [x] `cargo test --workspace`（外部引擎仓库）：通过。
 - [x] `build`：通过。
-- [x] `package` 正式打包与安装包内容检查：2026-12-19 已完成真实 Windows x64 打包与产物检查，见 §11。
+- [ ] `package` 正式打包与安装包内容检查：待执行（本轮的 `build` 不是安装包）。
 
 ### 4.2 真实 llama.cpp / GGUF / GPU 实机（CPU 引擎接口冒烟见 §8，其余待执行）
 
@@ -99,12 +99,12 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - [ ] 明暗主题切换与视觉比对、布局/间距/信息密度/控件状态/滚动行为。
 - [ ] 特殊字符路径、重复点击、并发选择、取消确认、空输入/超长输入等交互边界。
 
-### 4.4 打包验收（真实打包已完成，详见 §11；下列未勾选项仍待执行）
+### 4.4 打包验收（待执行）
 
-- [x] 安装包中不存在 Rust 引擎、llama.cpp、CUDA 运行库、GGUF 模型、开发验收模块与临时清单。
-- [x] 打包态从 `process.resourcesPath/resources/local-llm/trusted-keys.json` 正确加载公钥；替换资源后模块选择不再报 `module_manifest_key_untrusted`。
+- [ ] 安装包中不存在 Rust 引擎、llama.cpp、CUDA 运行库、GGUF 模型、开发验收模块与临时清单。
+- [ ] 打包态从 `process.resourcesPath/resources/local-llm/trusted-keys.json` 正确加载公钥；替换资源后模块选择不再报 `module_manifest_key_untrusted`。
 - [ ] 打包后的前端在未配置模块时仍正常显示选择入口与统一提示。
-- [ ] 应用安装包不包含开发私钥；正式发布公钥已替换开发公钥（开发私钥未入包已确认，正式公钥替换待发布流程执行）。
+- [ ] 应用安装包不包含开发私钥；正式发布公钥已替换开发公钥。
 
 ### 4.5 已知未完成与阻塞项
 
@@ -112,9 +112,9 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 | --- | --- | --- |
 | 受信分发清单（下载中心安装）接入默认运行时 | 未完成 | `createLocalLlmService` 已支持注入 `distribution`/`installRoot`/`installer`，但 `LocalLlmServiceRuntime` 尚未注入受信分发配置；需 lead/发布侧提供受信配置并接入后验收 |
 | 正式发布公钥替换 | 待执行 | 当前资源是开发验收公钥；生产发布前由发布流程生成新密钥对并替换，见 [模块分发与信任](./module-distribution.md) |
-| 真实模型/GPU 验收 | 部分完成 | 真实 llama.cpp CPU 引擎冒烟与页面加载/卸载见 §8、§9；CUDA 与真实流式/Gateway 调用待执行 |
-| 主题与视觉验收 | 部分完成 | 亮色页面与暗色令牌切换已核对（§9），应用自身主题开关交互与并排视觉对照待执行 |
-| 打包验收 | 部分完成 | 真实打包、win-unpacked 内容与打包态引擎启动通过（§11）；NSIS 安装流程、打包态未配置前端、正式发布公钥仍待执行 |
+| 真实模型/GPU 验收 | 待执行 | 需要外部引擎仓库、真实 llama.cpp、GGUF 模型与 Windows CPU / NVIDIA CUDA 环境 |
+| 主题与视觉验收 | 待执行 | 需要真实调试实例与明暗主题基线 |
+| 打包验收 | 待执行 | 需要正式打包流程与安装包检查 |
 | 全量门禁与跨工作区集成 | 待执行 | 由 lead 合并后串行执行 |
 
 ## 5. 验收记录模板
@@ -161,7 +161,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 说明：
 
 - 全仓 jest 未在本次门禁中执行，按仓库“只检查修改到的文件”口径执行变更文件与相关回归套件；以上 jest 数字均为实际执行结果。
-- `package` 正式安装包构建与产物检查见 §11（2026-12-19 已执行）；本节门禁仅覆盖开发态集成。
+- `package` 正式安装包构建尚未执行；打包产物检查（不含引擎/运行时/模型、打包态公钥路径）仍为待执行项。
 - 真实 llama.cpp / GGUF / NVIDIA CUDA 实机、真实调试实例的 UI 交互与明暗主题验收仍未执行，见 §4.2–§4.4。
 
 ## 8. 真实 llama.cpp CPU 引擎冒烟（2026-12-19，lead）
@@ -230,29 +230,4 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - `node scripts/package-timer.mjs --win --x64 --preflight` exit 0（打包资源布局校验通过）；
 - 静态审计：`build.files` 仅包含 `dist/**`、`dist-electron/**`、`scripts/dsh-cua-mcp-main.mjs`、`package.json`；`extraResources` 列表中没有 Rust 引擎、llama.cpp、CUDA 或 GGUF 模型，新增的 `resources/local-llm/` 只含随包的受信公钥 JSON。
 
-真实打包已于 2026-12-19 执行并通过产物检查，见 §11。
-
-## 11. 真实 Windows x64 打包与打包态验收（2026-12-19，lead）
-
-执行命令：`node scripts/package-timer.mjs --win --x64`（真实打包；执行前清除 `ELECTRON_RUN_AS_NODE`、设置代理）。首次尝试因本机 `node_modules/.bin` 为空在 tsx 步骤失败；执行 `pnpm install --frozen-lockfile` 恢复 486 个 shim 后重跑成功（未修改 lock 文件）。
-
-产物（`release/build/`）：
-
-- `Yuna_Setup_0.0.5.exe`（978,303,220 字节）与 `.blockmap`；
-- `win-unpacked/`（electron-builder 实际打包目录）。
-
-产物检查：
-
-- `win-unpacked/resources/resources/local-llm/trusted-keys.json` 存在（368 字节，即 `process.resourcesPath/resources/local-llm/trusted-keys.json` 对应的打包路径）；
-- 在 `win-unpacked` 全目录（含 `app.asar.unpacked`）中未找到 `yuna-local-llm.exe`、`llama-server.exe`、`.gguf` 文件；
-- `app.asar` 中包含主进程 `LocalLlmServiceRuntime-*.cjs` chunk（渲染层被打进压缩 bundle，未按文件名体现）；
-- `build.files`/`extraResources` 静态审计没有引入 Rust 引擎、llama.cpp、CUDA、模型或开发私钥。
-
-打包态运行验证：以 `YUNA_DEBUG_USER_DATA=D:\code\me\local-llm-ui-userdata`（内含已签名测试模块的配置）启动 `release/build/win-unpacked/yuna.exe --remote-debugging-port=9392`。
-
-- 虽然该启动参数没有让打包实例开放 CDP 端口（因此未能驱动打包态 UI），但主进程成功用打包随附的受信公钥通过了模块校验；
-- 观察到打包实例子进程 `yuna-local-llm.exe` 启动；userData 下 `local-llm/local-llm-startup.lock.json` 记录 `moduleId=dev.yuna.local-llm-smoke@0.1.0`、有效端口；
-- 用锁文件中的运行时端口与令牌请求 `GET /v1/health` 返回 `ok:true, ready:true, moduleVersion:0.1.0`（未打印令牌）；
-- 结束打包实例后，其后代 `yuna-local-llm.exe` 被清理，端口释放；未触碰机器上另一个与本次无关的已安装 Yuna 进程。
-
-仍未验证：通过 `Yuna_Setup_0.0.5.exe` 实际安装后的启动、打包态前端未配置模块空状态、打包态主题与交互、正式发布公钥替换（当前随包为开发验收公钥）。
+仍未执行 `pnpm run package` 生成真实安装包并检查安装产物（打包工具链/体积较大，需要单独一轮；打包态公钥读取与安装包内容检查继续保留为待执行）。
