@@ -2,7 +2,7 @@
  * 模型库：顶部摘要、搜索筛选排序工具栏、模型表格与右侧详情栏。
  */
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type {
   LocalLlmLoadPreset,
   LocalLlmSnapshot,
@@ -15,10 +15,6 @@ import {
   type ModelLibrarySort,
   type ModelStatusFilter,
 } from '../utils/modelLibrary';
-import {
-  readModelLibraryPreferences,
-  writeModelLibraryPreferences,
-} from '../utils/localLlmPreferences';
 import { LibraryToolbar } from './LibraryToolbar';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
@@ -49,25 +45,12 @@ const INITIAL_SORT: ModelLibrarySort = {
 
 // 模型库
 export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): ReactElement {
-  // 页面首次打开时读取的持久化偏好
-  const [initialPreferences] = useState(() => readModelLibraryPreferences());
   // 搜索与筛选条件
-  const [filters, setFilters] = useState<ModelLibraryFilters>(
-    () => initialPreferences?.filters ?? INITIAL_FILTERS,
-  );
+  const [filters, setFilters] = useState<ModelLibraryFilters>(INITIAL_FILTERS);
   // 排序配置
-  const [sort, setSort] = useState<ModelLibrarySort>(
-    () => initialPreferences?.sort ?? INITIAL_SORT,
-  );
+  const [sort, setSort] = useState<ModelLibrarySort>(INITIAL_SORT);
   // 当前选中的模型 ID
-  const [selectedId, setSelectedId] = useState<string | null>(
-    () => initialPreferences?.selectedId ?? null,
-  );
-
-  // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
-  useEffect(() => {
-    writeModelLibraryPreferences({ filters, sort, selectedId });
-  }, [filters, sort, selectedId]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   // 修改搜索关键词
   const handleQuery = useCallback((query: string) => {

@@ -25,7 +25,6 @@ import {
   createLoadPresetForm,
   type LoadPresetFormState,
 } from '../utils/loadPreset';
-import { readSavedLoadForm, writeSavedLoadForm } from '../utils/localLlmPreferences';
 import { InstanceStatusList } from './InstanceStatusList';
 import { LoadPresetFields } from './LoadPresetFields';
 import { MemoryEstimate } from './MemoryEstimate';
@@ -101,11 +100,8 @@ const BUSY_STATES: LocalLlmInstanceSnapshot['state'][] = [
 export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
   // 解构模型、实例、能力与回调
   const { model, instances, activities, capabilities, pending, onLoad, onUnload } = props;
-  // 加载预设表单状态；若该模型有保存过的表单则合并覆盖默认值
-  const [form, setForm] = useState<LoadPresetFormState>(() => ({
-    ...createLoadPresetForm(model),
-    ...(readSavedLoadForm(model.id) ?? {}),
-  }));
+  // 加载预设表单状态
+  const [form, setForm] = useState<LoadPresetFormState>(() => createLoadPresetForm(model));
   // 是否展开高级参数
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -163,7 +159,6 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
   // 使用当前表单与能力生成预设并请求加载
   const handleLoad = useCallback(() => {
     const preset = buildLoadPreset(form, capabilities);
-    writeSavedLoadForm(model.id, form);
     void onLoad(model.id, preset);
   }, [capabilities, form, model.id, onLoad]);
   // 请求卸载主实例
