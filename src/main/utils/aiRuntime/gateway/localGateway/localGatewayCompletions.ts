@@ -71,6 +71,13 @@ export function buildChatCompletionRequestFromCompletion(
       chatBody[field] = input[field];
     }
   }
+  // legacy completions 的 logprobs 数字表示返回 top N；映射到 chat 的 logprobs/top_logprobs
+  if (typeof input.logprobs === 'number' && Number.isFinite(input.logprobs)) {
+    chatBody.logprobs = true;
+    chatBody.top_logprobs = Math.max(0, Math.min(20, Math.trunc(input.logprobs)));
+  } else if (input.logprobs === true) {
+    chatBody.logprobs = true;
+  }
   return { ok: true, chatBody, stream: input.stream === true };
 }
 
@@ -142,10 +149,47 @@ export function convertChatCompletionToTextCompletion(
     .filter(isRecord)
     .map((choice, index) => {
       const message = isRecord(choice.message) ? choice.message : {};
+      const chatLogprobs = isRecord(choice.logprobs) ? choice.logprobs : null;
+      const content = Array.isArray(chatLogprobs?.content) ? chatLogprobs.content : [];
+      const tokens: string[] = [];
+      const tokenLogprobs: Array<number | null> = [];
+      const topLogprobs: Array<Record<string, number>> = [];
+      const textOffset: number[] = [];
+      let offset = 0;
+      for (const entry of content) {
+        if (!isRecord(entry)) {
+          continue;
+        }
+        const token = typeof entry.token === 'string' ? entry.token : '';
+        const top: Record<string, number> = {};
+        if (Array.isArray(entry.top_logprobs)) {
+          for (const candidate of entry.top_logprobs) {
+            if (isRecord(candidate) && typeof candidate.token === 'string') {
+              top[candidate.token] = typeof candidate.logprob === 'number' ? candidate.logprob : 0;
+            }
+          }
+        }
+        if (typeof entry.logprob === 'number') {
+          top[token] = entry.logprob;
+        }
+        tokens.push(token);
+        tokenLogprobs.push(typeof entry.logprob === 'number' ? entry.logprob : null);
+        topLogprobs.push(top);
+        textOffset.push(offset);
+        offset += token.length;
+      }
       return {
         text: typeof message.content === 'string' ? message.content : '',
         index: typeof choice.index === 'number' ? choice.index : index,
-        logprobs: null,
+        logprobs:
+          tokens.length > 0
+            ? {
+                tokens,
+                token_logprobs: tokenLogprobs,
+                top_logprobs: topLogprobs,
+                text_offset: textOffset,
+              }
+            : null,
         finish_reason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
       };
     });

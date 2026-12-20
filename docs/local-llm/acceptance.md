@@ -571,3 +571,11 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：localGatewayLocalLlm tests 14 tests 通过（新增 embeddings 成功、输入校验、失败脱敏）；ESLint exit 0、serial typecheck exit 0。
 
 仍未实现：`logprobs`、请求内 PDF/Office 文档转换、请求级 token 用量日志，以及需要真实模型的 MoE/vision/投机解码验收。
+
+## 42. legacy completions 的 logprobs 转换
+
+- legacy 请求中的数字 `logprobs` 映射为 chat 的 `logprobs: true` + `top_logprobs: min(20,max(0,n))`，`true` 映射为 `logprobs: true`。
+- 非流式 chat completion 的 `choices[].logprobs.content` 转为 legacy `{ tokens, token_logprobs, top_logprobs, text_offset }`；没有 content 时仍为 null。流式 chunk 暂未合成 logprobs 数组。
+- 验证：localGatewayLocalLlm tests 15 tests 通过（新增 logprobs 往返断言）；ESLint exit 0、serial typecheck exit 0。
+
+仍未实现：PDF/Office 请求内文档转换、请求级 token 用量日志、真实 MoE/vision/投机解码验收以及流式 logprobs。

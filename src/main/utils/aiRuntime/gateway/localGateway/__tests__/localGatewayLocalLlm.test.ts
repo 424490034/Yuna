@@ -63,7 +63,10 @@ import { resolveRuntimeConfigForAccount } from '../../../core/resolveAIAssistant
 import { resolveGatewayModelAddressCached } from '../../utils/modelAddressCache';
 import { buildPinnedGatewayApp } from '../localGatewayApp';
 import { LocalGatewayFailoverState } from '../localGatewayFailover';
-import { buildChatCompletionRequestFromCompletion } from '../localGatewayCompletions';
+import {
+  buildChatCompletionRequestFromCompletion,
+  convertChatCompletionToTextCompletion,
+} from '../localGatewayCompletions';
 import { embedTexts } from '../../../inference/localEmbeddingProvider';
 
 const mockedEmbedTexts = embedTexts as jest.MockedFunction<typeof embedTexts>;
@@ -347,6 +350,46 @@ describe('本地模型网关显式 local-llm 分支', () => {
         max_tokens: 32,
         n: 2,
       },
+    });
+  });
+
+  it('legacy logprobs 映射为 chat logprobs 并转换回 legacy 结构', () => {
+    const converted = buildChatCompletionRequestFromCompletion({
+      model: 'local-llm:model-a',
+      prompt: 'hello prompt',
+      logprobs: 2,
+    });
+    expect(converted).toMatchObject({ ok: true, chatBody: { logprobs: true, top_logprobs: 2 } });
+    const out = convertChatCompletionToTextCompletion(
+      {
+        id: 'chatcmpl-1',
+        object: 'chat.completion',
+        created: 1,
+        model: 'local-llm:model-a',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: 'Hi' },
+            finish_reason: 'stop',
+            logprobs: {
+              content: [
+                {
+                  token: 'Hi',
+                  logprob: -0.1,
+                  top_logprobs: [{ token: 'Hi', logprob: -0.1 }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      'local-llm:model-a',
+    ) as { choices?: Array<{ logprobs?: unknown }> } | null;
+    expect(out?.choices?.[0].logprobs).toEqual({
+      tokens: ['Hi'],
+      token_logprobs: [-0.1],
+      top_logprobs: [{ Hi: -0.1 }],
+      text_offset: [0],
     });
   });
 
