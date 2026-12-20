@@ -43,6 +43,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     benchmarkModel: jest.fn(),
     quantizeModel: jest.fn(),
     getQuantizeStatus: jest.fn(),
+    cancelQuantize: jest.fn(),
     ...overrides,
   };
 }

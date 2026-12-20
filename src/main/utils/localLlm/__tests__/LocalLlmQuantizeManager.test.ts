@@ -89,4 +89,36 @@ describe('LocalLlmQuantizeManager', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('取消运行中的量化任务会中止工具并标记 cancelled', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-quantize-'));
+    try {
+      const sourcePath = path.join(root, 'source-f16.gguf');
+      await fs.promises.writeFile(sourcePath, 'source');
+      let markStarted: (() => void) | null = null;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const run = jest.fn((params: { signal: AbortSignal }) => {
+        markStarted?.();
+        return new Promise<number>((resolve) => {
+          params.signal.addEventListener('abort', () => resolve(-1));
+        });
+      });
+      const manager = new LocalLlmQuantizeManager({ run: run as never });
+      const task = manager.start({
+        modelId: 'model-a',
+        type: 'Q8_0',
+        sourcePath,
+        toolPath: 'tool.exe',
+      });
+      await started;
+      expect(manager.cancel(task.taskId)?.state).toBe('running');
+      const status = await waitDone(manager, task.taskId);
+      expect(status?.state).toBe('cancelled');
+      expect(status?.error).toBe('quantize_cancelled');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

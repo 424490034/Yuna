@@ -735,6 +735,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：imatrix 生成、HF 模型转 GGUF、量化任务取消/历史记录、多参数 benchmark、build 管理、按模式设置等其它部署待办。
 
+## 61. 部署功能补齐 14：取消 GGUF 量化任务
+
+- `LocalLlmQuantizeManager` 每个任务持有 AbortController，`cancel(taskId)` 中止 `llama-quantize` 子进程；状态新增 `cancelled`（error `quantize_cancelled`），失败/取消时清理临时输出。
+- 新增管理路由 `/local-llm/quantize/cancel` 与 `LocalLlmApi.cancelQuantize`；handler 校验 taskId 并返回最新状态。
+- `QuantizeDialog` 运行中显示“取消量化”按钮（loading），取消后展示“量化已取消”并停止轮询。
+- 验证：`LocalLlmQuantizeManager.test.ts` 新增取消运行中任务测试，quantize / contracts / handlers 共 115 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：imatrix 生成、HF 模型转 GGUF、量化历史记录、多参数 benchmark、build 管理、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

@@ -1408,6 +1408,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   quantizeModel: { name: 'LocalLlmQuantize', path: '/local-llm/quantize' },
   // 查询 GGUF 量化任务状态
   quantizeStatus: { name: 'LocalLlmQuantizeStatus', path: '/local-llm/quantize/status' },
+  // 取消 GGUF 量化任务
+  cancelQuantize: { name: 'LocalLlmQuantizeCancel', path: '/local-llm/quantize/cancel' },
 } as const;
 
 // 管理路由名类型
@@ -1622,8 +1624,8 @@ export interface LocalLlmQuantizeStatus {
   modelId: string;
   // 目标量化类型
   type: LocalLlmQuantizationType;
-  // running / done / failed
-  state: 'running' | 'done' | 'failed';
+  // running / done / failed / cancelled
+  state: 'running' | 'done' | 'failed' | 'cancelled';
   // 成功后输出文件名
   outputFileName: string | null;
   // 失败原因代码

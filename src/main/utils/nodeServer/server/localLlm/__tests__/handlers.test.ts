@@ -124,6 +124,9 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmQuantizeStatus).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.quantizeStatus.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmQuantizeCancel).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.cancelQuantize.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );

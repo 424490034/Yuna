@@ -133,6 +133,10 @@ export interface LocalLlmRouteHandlers {
   quantizeStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmQuantizeStatus>;
+  // 取消 GGUF 量化任务
+  cancelQuantize: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmQuantizeStatus>;
 }
 
 // 构造统一不可用错误
@@ -511,6 +515,17 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       const status = quantizeManager.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async cancelQuantize(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = quantizeManager.cancel(body.taskId);
       if (!status) {
         throw unavailable();
       }

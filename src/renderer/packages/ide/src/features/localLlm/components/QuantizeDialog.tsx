@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Checkbox, InputNumber, Modal, Select } from 'antd';
+import { StopOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import {
   LOCAL_LLM_QUANTIZATION_TYPES,
@@ -41,6 +42,13 @@ const Notice = styled.div`
   font-size: var(--void-font-size-sm);
 `;
 
+// 操作按钮行
+const ActionRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
 // 量化窗口属性
 interface QuantizeDialogProps {
   // 是否打开
@@ -76,6 +84,8 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
   const [loading, setLoading] = useState(false);
   // 启动失败
   const [failed, setFailed] = useState(false);
+  // 取消请求中
+  const [cancelLoading, setCancelLoading] = useState(false);
 
   // 当前选中的模型 ID
   const selectedModelId = modelId || modelOptions[0]?.value || '';
@@ -132,6 +142,21 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
     }
   }, [allowRequantize, loading, running, selectedModelId, threads, type]);
 
+  // 取消当前量化任务
+  const handleCancel = useCallback(async () => {
+    if (!task || task.state !== 'running' || cancelLoading) {
+      return;
+    }
+    setCancelLoading(true);
+    try {
+      setTask(await localLlmApi.cancelQuantize(task.taskId));
+    } catch {
+      setFailed(true);
+    } finally {
+      setCancelLoading(false);
+    }
+  }, [cancelLoading, task]);
+
   return (
     <Modal
       open={props.open}
@@ -183,16 +208,30 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
               onChange={setThreads}
             />
           </FieldRow>
-          <Button
-            type="primary"
-            loading={loading}
-            disabled={loading || running || !selectedModelId}
-            onClick={() => {
-              void handleStart();
-            }}
-          >
-            开始量化
-          </Button>
+          <ActionRow>
+            <Button
+              type="primary"
+              loading={loading}
+              disabled={loading || running || !selectedModelId}
+              onClick={() => {
+                void handleStart();
+              }}
+            >
+              开始量化
+            </Button>
+            {running ? (
+              <Button
+                icon={<StopOutlined />}
+                loading={cancelLoading}
+                disabled={cancelLoading}
+                onClick={() => {
+                  void handleCancel();
+                }}
+              >
+                取消量化
+              </Button>
+            ) : null}
+          </ActionRow>
           {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
           {task ? (
             <StatusText>
@@ -200,7 +239,9 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
                 ? `正在量化：${task.type}…`
                 : task.state === 'done'
                   ? `量化完成：${task.outputFileName ?? '输出文件'}，模型目录会自动重扫。`
-                  : `量化失败：${task.error ?? '未知错误'}`}
+                  : task.state === 'cancelled'
+                    ? '量化已取消。'
+                    : `量化失败：${task.error ?? '未知错误'}`}
             </StatusText>
           ) : null}
         </>

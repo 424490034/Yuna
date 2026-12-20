@@ -29,6 +29,8 @@ interface QuantizeTask extends LocalLlmQuantizeStatus {
   tempOutputPath: string;
   // 最近一行工具输出（诊断用，不对外暴露完整路径）
   lastOutput: string | null;
+  // 取消控制器
+  controller: AbortController;
 }
 
 // 默认执行器
@@ -97,6 +99,7 @@ export class LocalLlmQuantizeManager {
         `${path.basename(outputPath, '.gguf')}.tmp-${taskId}.gguf`,
       ),
       lastOutput: null,
+      controller: new AbortController(),
     };
     this.tasks.set(taskId, task);
     void this.run(task, input);
@@ -107,6 +110,18 @@ export class LocalLlmQuantizeManager {
   get(taskId: string): LocalLlmQuantizeStatus | null {
     const task = this.tasks.get(taskId);
     return task ? this.snapshot(task) : null;
+  }
+
+  // 取消正在运行的量化任务
+  cancel(taskId: string): LocalLlmQuantizeStatus | null {
+    const task = this.tasks.get(taskId);
+    if (!task) {
+      return null;
+    }
+    if (task.state === 'running') {
+      task.controller.abort();
+    }
+    return this.snapshot(task);
   }
 
   // 对外快照（不暴露路径）
@@ -132,7 +147,6 @@ export class LocalLlmQuantizeManager {
       threads?: number;
     },
   ): Promise<void> {
-    const controller = new AbortController();
     try {
       const args = [
         ...(input.allowRequantize ? ['--allow-requantize'] : []),
@@ -144,7 +158,7 @@ export class LocalLlmQuantizeManager {
       const code = await this.deps.run({
         command: input.toolPath,
         args,
-        signal: controller.signal,
+        signal: task.controller.signal,
         onOutput: (line) => {
           task.lastOutput = line;
         },
@@ -160,8 +174,14 @@ export class LocalLlmQuantizeManager {
       task.outputFileName = path.basename(task.outputPath);
       task.state = 'done';
     } catch (error) {
-      task.state = 'failed';
-      task.error = error instanceof Error ? error.message : 'quantize_failed';
+      if (task.controller.signal.aborted) {
+        task.state = 'cancelled';
+        task.error = 'quantize_cancelled';
+      } else {
+        task.state = 'failed';
+        task.error = error instanceof Error ? error.message : 'quantize_failed';
+      }
+      await fs.promises.rm(task.tempOutputPath, { force: true }).catch(() => undefined);
     }
   }
 }

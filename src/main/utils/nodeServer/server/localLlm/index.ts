@@ -48,3 +48,5 @@ export const localLlmBenchmarkHandler = handlers.benchmark;
 export const localLlmQuantizeHandler = handlers.quantizeModel;
 // 查询 GGUF 量化任务状态
 export const localLlmQuantizeStatusHandler = handlers.quantizeStatus;
+// 取消 GGUF 量化任务
+export const localLlmQuantizeCancelHandler = handlers.cancelQuantize;

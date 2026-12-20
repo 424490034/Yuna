@@ -1116,6 +1116,7 @@ export enum NodeIPCServerUrl {
   LocalLlmBenchmark = '/local-llm/benchmark',
   LocalLlmQuantize = '/local-llm/quantize',
   LocalLlmQuantizeStatus = '/local-llm/quantize/status',
+  LocalLlmQuantizeCancel = '/local-llm/quantize/cancel',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

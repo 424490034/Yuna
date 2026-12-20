@@ -103,6 +103,8 @@ export interface LocalLlmApi {
   quantizeModel: (input: LocalLlmQuantizeRequest) => Promise<LocalLlmQuantizeStatus>;
   // 查询 GGUF 量化任务状态
   getQuantizeStatus: (taskId: string) => Promise<LocalLlmQuantizeStatus>;
+  // 取消 GGUF 量化任务
+  cancelQuantize: (taskId: string) => Promise<LocalLlmQuantizeStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -445,7 +447,7 @@ function parseBenchmarkResult(input: unknown): LocalLlmBenchmarkResult {
 // 校验量化任务状态
 function parseQuantizeStatus(input: unknown): LocalLlmQuantizeStatus {
   const record = input as Record<string, unknown> | null;
-  const states = ['running', 'done', 'failed'];
+  const states = ['running', 'done', 'failed', 'cancelled'];
   if (
     !record ||
     typeof record.taskId !== 'string' ||
@@ -615,6 +617,12 @@ export const localLlmApi: LocalLlmApi = {
   },
   async getQuantizeStatus(taskId) {
     const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.quantizeStatus.path, {
+      taskId,
+    });
+    return parseQuantizeStatus(raw);
+  },
+  async cancelQuantize(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cancelQuantize.path, {
       taskId,
     });
     return parseQuantizeStatus(raw);

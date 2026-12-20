@@ -16,6 +16,7 @@ import {
   localLlmBenchmarkHandler,
   localLlmQuantizeHandler,
   localLlmQuantizeStatusHandler,
+  localLlmQuantizeCancelHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -44,4 +45,5 @@ export default {
   [NodeIPCServerUrl.LocalLlmBenchmark]: localLlmBenchmarkHandler,
   [NodeIPCServerUrl.LocalLlmQuantize]: localLlmQuantizeHandler,
   [NodeIPCServerUrl.LocalLlmQuantizeStatus]: localLlmQuantizeStatusHandler,
+  [NodeIPCServerUrl.LocalLlmQuantizeCancel]: localLlmQuantizeCancelHandler,
 };
