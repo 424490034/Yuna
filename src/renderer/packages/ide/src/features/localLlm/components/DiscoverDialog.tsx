@@ -323,6 +323,30 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     }
   }, [updatesLoading]);
 
+  // 任意下载/更新完成后，自动重新检查已下载模型的上游状态
+  useEffect(() => {
+    if (downloadTask?.state !== 'done') {
+      return;
+    }
+    let active = true;
+    void localLlmApi
+      .checkModelUpdates()
+      .then((result) => {
+        if (active) {
+          setUpdateNotices(result.notices);
+          setUpdatesFailed(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setUpdatesFailed(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [downloadTask?.state, downloadTask?.taskId]);
+
   // 下载并替换已存在的模型文件
   const handleApplyUpdate = useCallback(
     async (notice: LocalLlmModelUpdateNotice) => {

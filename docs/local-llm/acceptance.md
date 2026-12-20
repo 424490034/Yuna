@@ -844,6 +844,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置等其它部署待办。
 
+## 74. 部署功能补齐 27：下载/更新完成后自动重新检查模型更新
+
+- `DiscoverDialog` 监听 `downloadTask` 进入 `done`（新下载或替换更新），自动调用 `checkModelUpdates` 并刷新更新检查结果；失败时设置 `updatesFailed`。
+- 下载步骤结束后，更新列表无需手动点“检查已下载模型更新”即可反映最新状态。
+- 验证：ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置、生产签名与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
