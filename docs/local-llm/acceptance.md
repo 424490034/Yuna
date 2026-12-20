@@ -562,3 +562,12 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 - 解除“prompt 数组不能配合 echo”的限制：数组中的每个 prompt 分别拼接到自己对应的所有 choice 上；单 prompt echo 保持不变；流式 + 数组与流式 + echo 仍明确拒绝。
 - 验证：localGatewayLocalLlm tests 12 tests 通过（新增数组 echo 用例）；ESLint exit 0。
+
+## 41. `/v1/embeddings` 接入本地 Embedding 服务
+
+- OpenAI chat 网关新增 `POST /v1/embeddings`：接受字符串或字符串数组 `input`，调用 Yuna 既有本地 Embedding 服务 `embedTexts`（本地 ONNX/transformers.js 模型），返回 OpenAI `{ object:'list', data:[{ object:'embedding', index, embedding }], model, usage }`。
+- 非字符串输入返回 400；Embedding 服务失败统一返回 503 `Embedding service unavailable`，不透出 worker 内部错误文本；请求取消信号透传。
+- 注意：这里复用的是 Yuna 既有本地 Embedding 模型（知识库使用的那一套），不是加载中的聊天 llama.cpp 模型；如果本地 Embedding 模型尚未下载/可用，会返回 503。
+- 验证：localGatewayLocalLlm tests 14 tests 通过（新增 embeddings 成功、输入校验、失败脱敏）；ESLint exit 0、serial typecheck exit 0。
+
+仍未实现：`logprobs`、请求内 PDF/Office 文档转换、请求级 token 用量日志，以及需要真实模型的 MoE/vision/投机解码验收。

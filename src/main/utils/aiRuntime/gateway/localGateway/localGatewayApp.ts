@@ -630,6 +630,50 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
             { status: 200 },
           );
         })
+        .post('/v1/embeddings', async ({ body, request }) => {
+          const record =
+            typeof body === 'object' && body !== null
+              ? (body as Record<string, unknown>)
+              : null;
+          const input = record?.input;
+          const texts =
+            typeof input === 'string'
+              ? [input]
+              : Array.isArray(input) && input.every((item) => typeof item === 'string')
+                ? (input as string[])
+                : null;
+          if (texts === null) {
+            return buildRouteErrorResponse(
+              options.protocol,
+              400,
+              'input must be a string or an array of strings',
+            );
+          }
+          const model =
+            typeof record?.model === 'string' && record.model.length > 0
+              ? record.model
+              : 'local-embedding';
+          try {
+            const { embedTexts } = await import('../../inference/localEmbeddingProvider');
+            const vectors = await embedTexts(texts, request.signal);
+            return Response.json({
+              object: 'list',
+              data: vectors.map((embedding, index) => ({
+                object: 'embedding',
+                index,
+                embedding,
+              })),
+              model,
+              usage: { prompt_tokens: 0, total_tokens: 0 },
+            });
+          } catch {
+            return buildRouteErrorResponse(
+              options.protocol,
+              503,
+              'Embedding service unavailable',
+            );
+          }
+        })
         .get('/v1/models', () =>
           buildModelsResponse(options.protocol, options.providers),
         );

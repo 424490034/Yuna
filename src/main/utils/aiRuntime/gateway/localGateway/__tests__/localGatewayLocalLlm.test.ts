@@ -28,6 +28,9 @@ jest.mock('../../utils/modelAddressCache', () => ({
     };
   }),
 }));
+jest.mock('../../../inference/localEmbeddingProvider', () => ({
+  embedTexts: jest.fn(),
+}));
 jest.mock('../../../core/resolveAIAssistantRuntimeConfig', () => ({
   resolveRuntimeConfigForAccount: jest.fn(async () => ({
     providerKey: 'prov',
@@ -61,6 +64,9 @@ import { resolveGatewayModelAddressCached } from '../../utils/modelAddressCache'
 import { buildPinnedGatewayApp } from '../localGatewayApp';
 import { LocalGatewayFailoverState } from '../localGatewayFailover';
 import { buildChatCompletionRequestFromCompletion } from '../localGatewayCompletions';
+import { embedTexts } from '../../../inference/localEmbeddingProvider';
+
+const mockedEmbedTexts = embedTexts as jest.MockedFunction<typeof embedTexts>;
 
 const API_KEY = 'sk-test-gateway';
 
@@ -138,6 +144,10 @@ function mockSuccessfulTurn(): void {
 describe('本地模型网关显式 local-llm 分支', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockedEmbedTexts.mockReset();
+    mockedEmbedTexts.mockImplementation(async (texts: string[]) =>
+      texts.map((_text, index) => [index + 0.1, 0.2]),
+    );
     mockSuccessfulTurn();
     setActiveLocalLlmProviderAdapter({
       hasModel: (modelId: string) => modelId === 'model-a',
@@ -338,5 +348,45 @@ describe('本地模型网关显式 local-llm 分支', () => {
         n: 2,
       },
     });
+  });
+
+  it('embeddings 按 OpenAI 列表返回本地 embedding 向量', async () => {
+    const response = await buildApp().handle(
+      new Request('http://127.0.0.1:23400/v1/embeddings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${API_KEY}` },
+        body: JSON.stringify({ model: 'local-embedding', input: ['one', 'two'] }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      object: string;
+      data: Array<{ object: string; index: number; embedding: number[] }>;
+    };
+    expect(json.object).toBe('list');
+    expect(json.data).toHaveLength(2);
+    expect(json.data[0]).toMatchObject({ object: 'embedding', index: 0, embedding: [0.1, 0.2] });
+    expect(mockedEmbedTexts).toHaveBeenCalledWith(['one', 'two'], expect.any(AbortSignal));
+  });
+
+  it('embeddings 拒绝非字符串输入并统一映射服务失败', async () => {
+    const invalid = await buildApp().handle(
+      new Request('http://127.0.0.1:23400/v1/embeddings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${API_KEY}` },
+        body: JSON.stringify({ model: 'local-embedding', input: [1, 2] }),
+      }),
+    );
+    expect(invalid.status).toBe(400);
+    mockedEmbedTexts.mockRejectedValueOnce(new Error('worker failed secret'));
+    const failed = await buildApp().handle(
+      new Request('http://127.0.0.1:23400/v1/embeddings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${API_KEY}` },
+        body: JSON.stringify({ model: 'local-embedding', input: 'one' }),
+      }),
+    );
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).toContain('Embedding service unavailable');
   });
 });
