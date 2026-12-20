@@ -485,3 +485,13 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - `parseExtraArgs` 纯函数支持双引号/单引号片段；没有提供或能力不支持时不会进入请求体。
 - 兼容性确认：本机 b13506 的 `llama-server --help` 支持 `--chat-template`、`--reasoning`、`--reasoning-effort`；该版本不支持参考项目的 fork 专属 `ngram-suffix`，因此该选项没有搬（会在报告中保留为未搬项）。
 - 验证：TS contracts + loadPreset 103 tests 通过（含新增字段与能力门控断言）；Rust `cargo test --workspace --offline` 全部通过（含 `--mlock`/`--chat-template`/`--reasoning`/`--reasoning-effort`/额外参数断言）；ESLint exit 0、serial typecheck exit 0、build exit 0。
+
+## 31. 参考功能补齐 4：筛选/排序/上次模型与每模型加载表单持久化（2026-12-20，lead）
+
+- 新增 `utils/localLlmPreferences.ts`：
+  - 模型库搜索/筛选条件、排序配置、上次选中模型存入 `localStorage`（键 `yuna.local-llm.model-library.v1`），重启后恢复；
+  - 每个模型的加载表单存入 `yuna.local-llm.load-form.v1.<modelId>`，下次选中同一模型时自动合并回表单，点击“加载模型”时保存当前表单作为该模型默认值。
+- 所有读取均有结构校验与 `try/catch`，空白/损坏/不可用 storage 一律回落默认值；不持久化运行态快照。
+- 验证：新增 `localLlmPreferences.test.ts`（圆环读写、损坏回退、每模型表单回读）与原有 `ModelLibrary.test.tsx`/`loadPreset.test.ts` 共 15 tests 通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
+
+注意：持久化位于渲染层 localStorage（界面偏好），不涉及引擎/配置权威状态；模型标签、目录 watch、实时日志、多模型等仍待补。

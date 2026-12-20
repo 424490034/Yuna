@@ -22,6 +22,10 @@ function renderLibrary(
 }
 
 describe('ModelLibrary', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   it('渲染摘要、工具栏与模型表格，并可选中模型查看详情', () => {
     renderLibrary();
 
