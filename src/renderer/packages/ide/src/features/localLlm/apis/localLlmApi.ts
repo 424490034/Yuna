@@ -11,6 +11,7 @@ import {
   LOCAL_LLM_MANAGEMENT_ROUTES,
   type LocalLlmEstimateResponse,
   type LocalLlmGatewayRequestLogEntry,
+  type LocalLlmDiscoverModel,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -68,6 +69,8 @@ export interface LocalLlmApi {
   readLogTail: (maxLines?: number) => Promise<LocalLlmLogTailResponse>;
   // 读取本地网关最近请求用量
   readGatewayRequestLog: () => Promise<LocalLlmGatewayRequestLogEntry[]>;
+  // 搜索 Hugging Face 上的 GGUF 仓库
+  discoverModels: (query: string, limit?: number) => Promise<LocalLlmDiscoverModel[]>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -263,6 +266,37 @@ function parseGatewayRequestLog(input: unknown): LocalLlmGatewayRequestLogEntry[
   });
 }
 
+// 校验 Hugging Face 搜索结果
+function parseDiscoverModels(input: unknown): LocalLlmDiscoverModel[] {
+  const models = (input as { models?: unknown } | null)?.models;
+  if (!Array.isArray(models)) {
+    throw new Error('local_llm_discover_invalid');
+  }
+  return models.map((item) => {
+    const record = item as Record<string, unknown> | null;
+    if (
+      !record ||
+      typeof record.id !== 'string' ||
+      typeof record.downloads !== 'number' ||
+      typeof record.likes !== 'number' ||
+      typeof record.gated !== 'boolean' ||
+      (record.lastModified !== null && typeof record.lastModified !== 'string') ||
+      !Array.isArray(record.ggufFiles) ||
+      record.ggufFiles.some((file) => typeof file !== 'string')
+    ) {
+      throw new Error('local_llm_discover_invalid');
+    }
+    return {
+      id: record.id,
+      downloads: record.downloads,
+      likes: record.likes,
+      gated: record.gated,
+      lastModified: record.lastModified,
+      ggufFiles: record.ggufFiles as string[],
+    };
+  });
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -363,5 +397,12 @@ export const localLlmApi: LocalLlmApi = {
       {},
     );
     return parseGatewayRequestLog(raw);
+  },
+  async discoverModels(query, limit) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.discoverModels.path, {
+      query,
+      ...(limit === undefined ? {} : { limit }),
+    });
+    return parseDiscoverModels(raw);
   },
 };

@@ -34,6 +34,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     })),
     readLogTail: jest.fn(async () => ({ file: null, lines: [] })),
     readGatewayRequestLog: jest.fn(async () => []),
+    discoverModels: jest.fn(async () => []),
     ...overrides,
   };
 }

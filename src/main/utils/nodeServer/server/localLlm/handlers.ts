@@ -10,6 +10,7 @@ import {
   type LocalLlmDistributionListing,
   type LocalLlmEstimateResponse,
   type LocalLlmGatewayRequestLogResponse,
+  type LocalLlmDiscoverResponse,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -25,6 +26,7 @@ import {
 } from '../../../../../shared/localLlm/validation';
 import type { LocalLlmService } from '../../../localLlm/LocalLlmService';
 import { getLocalGatewayRequestLog } from '../../../aiRuntime/gateway/localGateway/localGatewayRequestLog';
+import { searchHuggingFaceGgufModels } from '../../../localLlm/LocalLlmHubDiscover';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -66,6 +68,10 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<LocalLlmLogTailResponse>;
   // 读取本地网关最近请求用量
   gatewayRequestLog: () => Promise<LocalLlmGatewayRequestLogResponse>;
+  // 搜索 Hugging Face 上的 GGUF 仓库
+  discoverModels: (
+    context?: LocalLlmHandlerContext<{ query: string; limit?: number }>,
+  ) => Promise<LocalLlmDiscoverResponse>;
 }
 
 // 构造统一不可用错误
@@ -238,6 +244,29 @@ export function createLocalLlmHandlers(
     },
     async gatewayRequestLog() {
       return { entries: getLocalGatewayRequestLog(50) };
+    },
+    async discoverModels(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.query !== 'string' || !body.query.trim()) {
+        throw unavailable();
+      }
+      let limit = 20;
+      if (body.limit !== undefined) {
+        if (
+          typeof body.limit !== 'number' ||
+          !Number.isInteger(body.limit) ||
+          body.limit < 1 ||
+          body.limit > 50
+        ) {
+          throw unavailable();
+        }
+        limit = body.limit;
+      }
+      try {
+        return { models: await searchHuggingFaceGgufModels({ query: body.query, limit }) };
+      } catch {
+        throw unavailable();
+      }
     },
   };
 }

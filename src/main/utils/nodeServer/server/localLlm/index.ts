@@ -30,3 +30,5 @@ export const localLlmInstallModuleHandler = handlers.installModule;
 export const localLlmLogTailHandler = handlers.logTail;
 // 读取本地网关最近请求用量
 export const localLlmGatewayRequestLogHandler = handlers.gatewayRequestLog;
+// 搜索 Hugging Face 上的 GGUF 仓库
+export const localLlmDiscoverModelsHandler = handlers.discoverModels;

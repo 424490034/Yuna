@@ -1107,6 +1107,13 @@ export enum NodeIPCServerUrl {
   LocalLlmInstallModule = '/local-llm/module/install',
   LocalLlmLogTail = '/local-llm/logs/tail',
   LocalLlmGatewayRequestLog = '/local-llm/gateway-requests',
+  LocalLlmDiscoverModels = '/local-llm/discover/search',
+
+  // info Super Agent 外部模块加载管理接口
+  SuperAgentModuleSnapshot = '/super-agent/module/snapshot',
+  SuperAgentModuleSelect = '/super-agent/module/select',
+  SuperAgentModuleClear = '/super-agent/module/clear',
+  SuperAgentModuleStart = '/super-agent/module/start',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

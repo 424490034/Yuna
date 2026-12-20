@@ -628,3 +628,13 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 该窗口让用户可以在加载前查看适配器被哪些模型识别/配对；实际加载仍通过现有模型详情页的 LoRA 选择入口。
 - 尚未接入：适配器 GGUF 元数据（架构、LoRA alpha、基础模型）、PEFT → GGUF 转换，这两项目前仍未开发。
 - 验证：独立 worktree 内 ESLint exit 0、serial typecheck exit 0、`ModelLibrary.test.tsx` 4 tests 通过。
+
+## 49. 部署功能补齐 2：Hugging Face GGUF 发现（搜索后端）
+
+- 新增 `LocalLlmHubDiscover.searchHuggingFaceGgufModels`：调用 Hugging Face 模型 API（`search`、`filter=gguf`、按下载量排序），归一化仓库 ID、下载数、点赞数、gated 状态、最后修改时间与 `.gguf` 文件名；Node `fetch` 失败时尝试 Electron `net.fetch`。
+- 新增管理路由 `/local-llm/discover/search`：请求体 `{ query, limit? }`，空关键词或越界 limit（1–50）直接拒绝；网络/响应失败映射统一不可用提示。
+- 新增 `LocalLlmApi.discoverModels(query, limit?)`。
+- 验证：新增 `LocalLlmHubDiscover.test.ts` 2 tests 通过（请求参数、字段归一化、gguf 过滤、错误映射）；contracts 与 handlers 路由断言通过；我们修改文件的 ESLint exit 0。
+- 说明：目前只有搜索/解析后端；Discover 页面 UI、量化文件大小与显存是否放得下的判断、实际下载/断点续传/哈希校验、模型更新通知仍未开发。
+
+Typecheck 备注：全量 typecheck 当前被工作区里并行产生的未跟踪 `src/main/utils/superAgent/SuperAgentService.ts` 编译错误阻塞（12 个 error，均为该无关文件）；本次改动的 Discover 相关文件在 typecheck 日志中没有报错。

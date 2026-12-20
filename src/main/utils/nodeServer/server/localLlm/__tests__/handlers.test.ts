@@ -105,6 +105,7 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmGatewayRequestLog).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.gatewayRequestLog.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmDiscoverModels).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.discoverModels.path);
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );
@@ -255,6 +256,17 @@ describe('localLlm 管理路由处理器', () => {
       totalTokens: 6,
     });
     clearLocalGatewayRequestLog();
+  });
+
+  it('Discover 搜索拒绝空关键词与越界 limit', async () => {
+    const { handlers } = createHarness();
+    await expect(handlers.discoverModels()).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    await expect(
+      handlers.discoverModels({ requestBody: { body: { query: '   ' } } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    await expect(
+      handlers.discoverModels({ requestBody: { body: { query: 'qwen', limit: 51 } } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
   });
 
   it('安装模块只透传 moduleId 与 moduleVersion，成功返回最新快照', async () => {

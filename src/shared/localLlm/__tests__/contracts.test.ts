@@ -539,6 +539,7 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmGatewayRequestLog',
         path: '/local-llm/gateway-requests',
       },
+      discoverModels: { name: 'LocalLlmDiscoverModels', path: '/local-llm/discover/search' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

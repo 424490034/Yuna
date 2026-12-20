@@ -7,6 +7,7 @@ import {
   localLlmLoadInstanceHandler,
   localLlmLogTailHandler,
   localLlmGatewayRequestLogHandler,
+  localLlmDiscoverModelsHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -26,4 +27,5 @@ export default {
   [NodeIPCServerUrl.LocalLlmInstallModule]: localLlmInstallModuleHandler,
   [NodeIPCServerUrl.LocalLlmLogTail]: localLlmLogTailHandler,
   [NodeIPCServerUrl.LocalLlmGatewayRequestLog]: localLlmGatewayRequestLogHandler,
+  [NodeIPCServerUrl.LocalLlmDiscoverModels]: localLlmDiscoverModelsHandler,
 };

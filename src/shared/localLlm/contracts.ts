@@ -1379,6 +1379,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmGatewayRequestLog',
     path: '/local-llm/gateway-requests',
   },
+  // 搜索 Hugging Face 上的 GGUF 仓库
+  discoverModels: { name: 'LocalLlmDiscoverModels', path: '/local-llm/discover/search' },
 } as const;
 
 // 管理路由名类型
@@ -1439,6 +1441,28 @@ export interface LocalLlmGatewayRequestLogEntry {
 export interface LocalLlmGatewayRequestLogResponse {
   // 按时间倒序的请求用量记录
   entries: LocalLlmGatewayRequestLogEntry[];
+}
+
+// Hugging Face 搜索结果中的 GGUF 仓库
+export interface LocalLlmDiscoverModel {
+  // 仓库 ID（owner/repo）
+  id: string;
+  // 下载次数
+  downloads: number;
+  // 点赞数
+  likes: number;
+  // 是否需要授权访问
+  gated: boolean;
+  // 最后修改时间（ISO）
+  lastModified: string | null;
+  // 仓库中的 GGUF 文件名
+  ggufFiles: string[];
+}
+
+// Hugging Face 搜索响应
+export interface LocalLlmDiscoverResponse {
+  // 按下载量排序的结果
+  models: LocalLlmDiscoverModel[];
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留
