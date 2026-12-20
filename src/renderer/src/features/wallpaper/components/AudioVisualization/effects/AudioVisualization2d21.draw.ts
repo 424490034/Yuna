@@ -47,9 +47,22 @@ export const drawGuYunBackdrop = (params: {
   particles: GuYunParticle[];
   // info 主题色
   theme: ResolvedThemeColor;
+  // info 渐变第二主题色
+  themeAlt: ResolvedThemeColor;
 }) => {
-  const { ctx, width, height, dpr, dt, time, bass, mid, particles, theme } =
-    params;
+  const {
+    ctx,
+    width,
+    height,
+    dpr,
+    dt,
+    time,
+    bass,
+    mid,
+    particles,
+    theme,
+    themeAlt,
+  } = params;
   ctx.clearRect(0, 0, width, height);
 
   const centerY = height / 2;
@@ -116,7 +129,7 @@ export const drawGuYunBackdrop = (params: {
   strokeWave({
     amplitudeScale: 0.85,
     phaseShift: 0.15,
-    color: `rgba(${theme.rgb}, 0.9)`,
+    color: `rgba(${themeAlt.rgb}, 0.9)`,
     alpha: 0.1,
     lineWidth: 1.2 * dpr,
     blur: 0,
@@ -137,7 +150,7 @@ export const drawGuYunBackdrop = (params: {
   strokeWave({
     amplitudeScale: 0.68,
     phaseShift: 0.15,
-    color: `rgba(${theme.rgb}, 0.36)`,
+    color: `rgba(${themeAlt.rgb}, 0.36)`,
     alpha: 0.42,
     lineWidth: 1.4 * dpr,
     blur: 10 * dpr,
@@ -176,7 +189,7 @@ export const drawGuYunBackdrop = (params: {
     if (p.tone === 0) {
       ctx.fillStyle = `rgba(${theme.rgb}, ${alpha * 0.9})`;
     } else if (p.tone === 1) {
-      ctx.fillStyle = `rgba(${theme.rgb}, ${alpha * 0.55})`;
+      ctx.fillStyle = `rgba(${themeAlt.rgb}, ${alpha * 0.55})`;
     } else {
       ctx.fillStyle = `rgba(${theme.rgb}, ${alpha * 0.75})`;
     }

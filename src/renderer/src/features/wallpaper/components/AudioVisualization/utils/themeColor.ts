@@ -1,6 +1,7 @@
 import {
   VISUALIZATION_THEME_RAINBOW,
   DEFAULT_VISUALIZATION_THEME_COLOR,
+  DEFAULT_VISUALIZATION_GRADIENT_COLOR,
 } from '../../../../../../../main/utils/nodeServer/types/desktopWallpaper/wallpaperAttachConfig';
 
 // info 解析后的主题色值（hex 用于 CSS，rgb 用于 rgba 拼接）
@@ -11,16 +12,21 @@ export type ResolvedThemeColor = {
 
 // info 十六进制颜色转 rgb 缓存
 const rgbCache = new Map<string, string>();
+// info rgb 字符串转分量缓存
+const parseCache = new Map<string, [number, number, number]>();
 
-// info 将非法颜色值归一为默认白色
-const normalizeHex = (input?: string): string => {
-  if (!input) return DEFAULT_VISUALIZATION_THEME_COLOR;
+// info 将非法颜色值归一为兜底颜色
+const normalizeHex = (
+  input?: string,
+  fallback = DEFAULT_VISUALIZATION_THEME_COLOR,
+): string => {
+  if (!input) return fallback;
   const value = input.trim();
   if (/^#[0-9a-fA-F]{6}$/.test(value)) return value.toLowerCase();
   if (/^#[0-9a-fA-F]{3}$/.test(value)) {
     return `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`.toLowerCase();
   }
-  return DEFAULT_VISUALIZATION_THEME_COLOR;
+  return fallback;
 };
 
 // info 十六进制颜色转逗号分隔 rgb 字符串
@@ -61,11 +67,37 @@ const hslToRgbString = (hue: number, saturation: number, lightness: number) => {
   return `${r}, ${g}, ${b}`;
 };
 
-// info 解析主题色：七彩模式按时间流转色相，普通模式返回固定颜色
+// info 解析逗号分隔 rgb 字符串为分量数组
+const parseRgb = (rgb: string): [number, number, number] => {
+  const cached = parseCache.get(rgb);
+  if (cached) return cached;
+  const parts = rgb.split(',').map((item) => Number(item.trim()));
+  const result: [number, number, number] = [
+    parts[0] || 0,
+    parts[1] || 0,
+    parts[2] || 0,
+  ];
+  parseCache.set(rgb, result);
+  return result;
+};
+
+// info 按比例混合两个逗号分隔 rgb 颜色
+export const mixRgb = (fromRgb: string, toRgb: string, t: number): string => {
+  const from = parseRgb(fromRgb);
+  const to = parseRgb(toRgb);
+  const ratio = Math.min(1, Math.max(0, t));
+  const r = Math.round(from[0] + (to[0] - from[0]) * ratio);
+  const g = Math.round(from[1] + (to[1] - from[1]) * ratio);
+  const b = Math.round(from[2] + (to[2] - from[2]) * ratio);
+  return `${r}, ${g}, ${b}`;
+};
+
+// info 解析主题色：七彩按时间流转色相，渐变色在双色间流动混合，普通模式返回固定颜色
 export const resolveThemeColor = (
   themeColor: string | undefined,
   time: number,
   hueOffset = 0,
+  gradientColor?: string,
 ): ResolvedThemeColor => {
   if (themeColor === VISUALIZATION_THEME_RAINBOW) {
     const hue = (((time * 60 + hueOffset) % 360) + 360) % 360;
@@ -74,8 +106,25 @@ export const resolveThemeColor = (
       rgb: hslToRgbString(hue, 88, 68),
     };
   }
-  const hex = normalizeHex(themeColor);
-  return { hex, rgb: hexToRgbString(hex) };
+  const startHex = normalizeHex(themeColor);
+  if (gradientColor) {
+    const endHex = normalizeHex(
+      gradientColor,
+      DEFAULT_VISUALIZATION_GRADIENT_COLOR,
+    );
+    if (endHex !== startHex) {
+      // info 不同 hueOffset 相位不同，形成空间渐变，同时随动画时间流动
+      const wave =
+        (Math.sin(time * 1.1 - (hueOffset / 360) * Math.PI * 2) + 1) / 2;
+      const rgb = mixRgb(
+        hexToRgbString(startHex),
+        hexToRgbString(endHex),
+        wave,
+      );
+      return { hex: `rgb(${rgb})`, rgb };
+    }
+  }
+  return { hex: startHex, rgb: hexToRgbString(startHex) };
 };
 
 // info 将主题色写入元素 CSS 变量供样式复用

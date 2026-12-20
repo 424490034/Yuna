@@ -6,6 +6,8 @@ import { AudioVisualization2d16 } from './effects/AudioVisualization2d16';
 import { AudioVisualization2d21 } from './effects/AudioVisualization2d21';
 import { AudioVisualization2d22 } from './effects/AudioVisualization2d22';
 import { AudioVisualization2d23 } from './effects/AudioVisualization2d23';
+import { AudioVisualization2d24 } from './effects/AudioVisualization2d24';
+import { AudioVisualization2d25 } from './effects/AudioVisualization2d25';
 
 import {
   AudioVisualizationVariantKeys,
@@ -34,6 +36,7 @@ const renderEffect = (
   style?: React.CSSProperties,
   coverSrc?: string,
   themeColor?: string,
+  themeGradientColor?: string,
 ) => {
   if (variant === AudioVisualizationVariantKeys.D2_2)
     return (
@@ -41,6 +44,7 @@ const renderEffect = (
         className={className}
         style={style}
         themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
       />
     );
   if (variant === AudioVisualizationVariantKeys.D2_15)
@@ -50,6 +54,7 @@ const renderEffect = (
         style={style}
         coverSrc={coverSrc}
         themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
       />
     );
   if (variant === AudioVisualizationVariantKeys.D2_16)
@@ -58,6 +63,7 @@ const renderEffect = (
         className={className}
         style={style}
         themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
       />
     );
   if (variant === AudioVisualizationVariantKeys.D2_21)
@@ -67,6 +73,7 @@ const renderEffect = (
         style={style}
         coverSrc={coverSrc}
         themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
       />
     );
   if (variant === AudioVisualizationVariantKeys.D2_22)
@@ -76,6 +83,7 @@ const renderEffect = (
         style={style}
         coverSrc={coverSrc}
         themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
       />
     );
   if (variant === AudioVisualizationVariantKeys.D2_23)
@@ -85,6 +93,27 @@ const renderEffect = (
         style={style}
         coverSrc={coverSrc}
         themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
+      />
+    );
+  if (variant === AudioVisualizationVariantKeys.D2_24)
+    return (
+      <AudioVisualization2d24
+        className={className}
+        style={style}
+        coverSrc={coverSrc}
+        themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
+      />
+    );
+  if (variant === AudioVisualizationVariantKeys.D2_25)
+    return (
+      <AudioVisualization2d25
+        className={className}
+        style={style}
+        coverSrc={coverSrc}
+        themeColor={themeColor}
+        themeGradientColor={themeGradientColor}
       />
     );
 
@@ -93,6 +122,7 @@ const renderEffect = (
       className={className}
       style={style}
       themeColor={themeColor}
+      themeGradientColor={themeGradientColor}
     />
   );
 };
@@ -103,11 +133,22 @@ export const AudioVisualization = ({
   style,
   coverSrc,
   themeColor,
+  themeGradientEnabled,
+  themeGradientColor,
   audioSource = AudioFrequencySourceKeys.SystemAudioAndMicrophone,
 }: AudioVisualizationFullProps) => {
+  // info 仅开启渐变时向动效传递第二颜色
+  const gradientColor = themeGradientEnabled ? themeGradientColor : undefined;
   return (
     <AudioSourceProvider source={audioSource}>
-      {renderEffect(variant, className, style, coverSrc, themeColor)}
+      {renderEffect(
+        variant,
+        className,
+        style,
+        coverSrc,
+        themeColor,
+        gradientColor,
+      )}
     </AudioSourceProvider>
   );
 };

@@ -1,4 +1,4 @@
-import type { ResolvedThemeColor } from '../utils/themeColor';
+import { mixRgb, type ResolvedThemeColor } from '../utils/themeColor';
 
 // info 剧场套件漂浮尘埃粒子结构
 export type CurtainDust = {
@@ -57,6 +57,8 @@ export const drawCurtainScene = (params: {
   voiceHigh: Uint8Array;
   // info 主题色
   theme: ResolvedThemeColor;
+  // info 渐变第二主题色
+  themeAlt: ResolvedThemeColor;
 }) => {
   const {
     ctx,
@@ -75,6 +77,7 @@ export const drawCurtainScene = (params: {
     dust,
     voiceHigh,
     theme,
+    themeAlt,
   } = params;
 
   ctx.clearRect(0, 0, width, height);
@@ -102,11 +105,11 @@ export const drawCurtainScene = (params: {
     const radius = p.r * dpr * (1 + bass * 0.25);
 
     if (p.tone === 1) {
-      ctx.fillStyle = `rgba(${theme.rgb}, ${alpha * 0.16})`;
+      ctx.fillStyle = `rgba(${themeAlt.rgb}, ${alpha * 0.16})`;
       ctx.beginPath();
       ctx.arc(p.x, p.y, radius * 4, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = `rgba(${theme.rgb}, ${alpha * 0.6})`;
+      ctx.fillStyle = `rgba(${themeAlt.rgb}, ${alpha * 0.6})`;
     } else {
       ctx.fillStyle = `rgba(${theme.rgb}, ${alpha * 0.8})`;
     }
@@ -146,7 +149,8 @@ export const drawCurtainScene = (params: {
     ctx.beginPath();
     ctx.moveTo(centerX + cos * r1, centerY + sin * r1);
     ctx.lineTo(centerX + cos * r2, centerY + sin * r2);
-    ctx.strokeStyle = `rgba(${theme.rgb}, ${0.28 + value * 0.72})`;
+    const barRgb = mixRgb(theme.rgb, themeAlt.rgb, i / (BAR_COUNT - 1));
+    ctx.strokeStyle = `rgba(${barRgb}, ${0.28 + value * 0.72})`;
     ctx.lineWidth = (1.4 + value * 1.5) * dpr;
     ctx.stroke();
   }
@@ -156,7 +160,7 @@ export const drawCurtainScene = (params: {
   ctx.save();
   ctx.beginPath();
   ctx.arc(centerX, centerY, innerRadius - 3 * dpr, 0, TAU);
-  ctx.strokeStyle = `rgba(${theme.rgb}, 0.14)`;
+  ctx.strokeStyle = `rgba(${themeAlt.rgb}, 0.14)`;
   ctx.lineWidth = 1 * dpr;
   ctx.stroke();
   ctx.restore();

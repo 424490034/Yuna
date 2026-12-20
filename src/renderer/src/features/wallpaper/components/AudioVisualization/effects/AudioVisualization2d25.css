@@ -1,0 +1,141 @@
+#wallpaper-wrapper .HaloRingSuite {
+  --halo-disc-size: 300px;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloRingCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloDiscArea {
+  position: relative;
+  width: var(--halo-disc-size);
+  height: var(--halo-disc-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloDiscGlow {
+  position: absolute;
+  inset: -28%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.26) 0%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.1) 45%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 70%
+  );
+  filter: blur(8px);
+  opacity: 0.4;
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloDiscPulse {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+  z-index: 1;
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloDiscRotator {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  animation: halo-disc-spin 16s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+#wallpaper-wrapper .HaloRingSuite.playing .HaloDiscRotator {
+  animation-play-state: running;
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloDiscBg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.5));
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloDiscImg {
+  position: absolute;
+  inset: 3.5%;
+  width: 93%;
+  height: 93%;
+  object-fit: contain;
+  border-radius: 50%;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 0 18px rgba(var(--vis-rgb, 255, 255, 255), 0.22));
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloCoverRing {
+  position: absolute;
+  left: 20%;
+  top: 20%;
+  width: 60%;
+  height: 60%;
+  border-radius: 999px;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(var(--vis-rgb, 255, 255, 255), 0.1);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.35),
+    0 0 20px rgba(var(--vis-rgb, 255, 255, 255), 0.22);
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloCoverRing img {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+#wallpaper-wrapper .HaloRingSuite .HaloDiscSheen {
+  position: absolute;
+  inset: 3.5%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 0deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.16) 42deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 96deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.1) 180deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 242deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.1) 296deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 360deg
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+@keyframes halo-disc-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -59,6 +59,10 @@ type MacOSThemeProps = {
   bottom: number;
   // info 音频可视化主题色
   visualizationThemeColor?: string;
+  // info 音频可视化是否开启渐变
+  visualizationThemeGradientEnabled?: boolean;
+  // info 音频可视化渐变第二颜色
+  visualizationThemeGradientColor?: string;
 };
 
 const MACOS_DESKTOP_SHELL_DELAY_MS = 600;
@@ -90,6 +94,8 @@ const AudioVisualization = lazy(() =>
 const MacOSComp = ({
   bottom,
   visualizationThemeColor,
+  visualizationThemeGradientEnabled,
+  visualizationThemeGradientColor,
 }: MacOSThemeProps) => {
   const [desktopShellReady, setDesktopShellReady] = React.useState(false);
   const [dockReady, setDockReady] = React.useState(false);
@@ -374,6 +380,8 @@ const MacOSComp = ({
               variant={macOSAudioVisualizationVariant}
               audioSource={macOSAudioVisualizationAudioSource}
               themeColor={visualizationThemeColor}
+              themeGradientEnabled={visualizationThemeGradientEnabled}
+              themeGradientColor={visualizationThemeGradientColor}
             />
           </Suspense>
         )}

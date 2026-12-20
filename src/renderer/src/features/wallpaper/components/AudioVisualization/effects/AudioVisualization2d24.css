@@ -1,0 +1,158 @@
+#wallpaper-wrapper .NeonSuite {
+  --neon-card-size: 360px;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonStage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonHalo {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--neon-card-size) * 1.75);
+  height: calc(var(--neon-card-size) * 1.75);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.22) 0%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.08) 42%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 70%
+  );
+  filter: blur(6px);
+  opacity: 0.5;
+  will-change: transform, opacity;
+  z-index: 0;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonDiamondWrap {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  z-index: 1;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonDiamondInner {
+  width: calc(var(--neon-card-size) * 1.08);
+  height: calc(var(--neon-card-size) * 1.08);
+}
+
+#wallpaper-wrapper .NeonSuite .NeonDiamondOuter {
+  width: calc(var(--neon-card-size) * 1.34);
+  height: calc(var(--neon-card-size) * 1.34);
+}
+
+#wallpaper-wrapper .NeonSuite .NeonDiamondShape {
+  width: 100%;
+  height: 100%;
+  border: 2px solid rgba(var(--vis-rgb, 255, 255, 255), 0.72);
+  border-radius: 4px;
+  box-shadow:
+    0 0 20px rgba(var(--vis-rgb, 255, 255, 255), 0.32),
+    inset 0 0 14px rgba(var(--vis-rgb, 255, 255, 255), 0.08);
+  transform: rotate(45deg);
+  animation: neon-diamond-spin-cw 16s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+  transition:
+    border-color 0.35s ease,
+    box-shadow 0.35s ease;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonDiamondOuter .NeonDiamondShape {
+  border-width: 1px;
+  border-color: rgba(var(--vis-rgb, 255, 255, 255), 0.4);
+  animation-name: neon-diamond-spin-ccw;
+  animation-duration: 22s;
+}
+
+#wallpaper-wrapper .NeonSuite.playing .NeonDiamondShape {
+  animation-play-state: running;
+  border-color: rgba(var(--vis-rgb, 255, 255, 255), 0.92);
+  box-shadow:
+    0 0 28px rgba(var(--vis-rgb, 255, 255, 255), 0.5),
+    inset 0 0 18px rgba(var(--vis-rgb, 255, 255, 255), 0.14);
+}
+
+#wallpaper-wrapper .NeonSuite .NeonCard {
+  position: relative;
+  width: var(--neon-card-size);
+  height: var(--neon-card-size);
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(var(--vis-rgb, 255, 255, 255), 0.94);
+  box-shadow:
+    0 26px 64px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(var(--vis-rgb, 255, 255, 255), 0.22),
+    0 0 46px rgba(var(--vis-rgb, 255, 255, 255), 0.26);
+  z-index: 3;
+  will-change: transform;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonCover {
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+#wallpaper-wrapper .NeonSuite .NeonCardSheen {
+  position: absolute;
+  inset: 4px;
+  border-radius: 5px;
+  background: linear-gradient(
+    135deg,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.24) 0%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0) 34%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.08) 72%,
+    rgba(var(--vis-rgb, 255, 255, 255), 0.16) 100%
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+@keyframes neon-diamond-spin-cw {
+  from {
+    transform: rotate(45deg);
+  }
+  to {
+    transform: rotate(405deg);
+  }
+}
+
+@keyframes neon-diamond-spin-ccw {
+  from {
+    transform: rotate(45deg);
+  }
+  to {
+    transform: rotate(-315deg);
+  }
+}

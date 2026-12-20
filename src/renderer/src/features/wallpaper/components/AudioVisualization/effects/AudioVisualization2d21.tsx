@@ -24,6 +24,7 @@ import './AudioVisualization2d21.css';
 type Props = CommonProps & {
   coverSrc?: string;
   themeColor?: string;
+  themeGradientColor?: string;
 };
 
 // info 声音活跃保持时长
@@ -37,6 +38,7 @@ export const AudioVisualization2d21 = ({
   style,
   coverSrc: propCoverSrc,
   themeColor,
+  themeGradientColor,
 }: Props) => {
   const coverSrc = useWallpaperCover(propCoverSrc);
 
@@ -144,7 +146,18 @@ export const AudioVisualization2d21 = ({
         }
 
         // info 解析主题色并同步到 CSS 变量
-        const theme = resolveThemeColor(themeColor, s.time, 0);
+        const theme = resolveThemeColor(
+          themeColor,
+          s.time,
+          0,
+          themeGradientColor,
+        );
+        const themeAlt = resolveThemeColor(
+          themeColor,
+          s.time,
+          180,
+          themeGradientColor,
+        );
         applyThemeColorVars(wrapperRef.current, theme);
 
         // info 主画布绘制光尘与水平微光
@@ -159,13 +172,14 @@ export const AudioVisualization2d21 = ({
           mid: s.mid,
           particles: s.particles,
           theme,
+          themeAlt,
         });
 
         // info 胶囊波形随总能量律动
         const totalEnergy = (s.bass + s.mid) * 0.5;
-        capsuleRef.current?.draw(voiceHigh, totalEnergy, theme);
+        capsuleRef.current?.draw(voiceHigh, totalEnergy, theme, themeAlt);
       },
-      [setPlaying, themeColor],
+      [setPlaying, themeColor, themeGradientColor],
     ),
   );
 

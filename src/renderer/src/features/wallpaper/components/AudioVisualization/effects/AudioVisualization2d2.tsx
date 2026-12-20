@@ -23,6 +23,7 @@ import './AudioVisualization2d2.css';
 type Props = CommonProps & {
   coverSrc?: string;
   themeColor?: string;
+  themeGradientColor?: string;
 };
 
 const ACTIVE_HOLD_MS = 450;
@@ -36,6 +37,7 @@ export const AudioVisualization2d2 = ({
   style,
   coverSrc: propCoverSrc,
   themeColor,
+  themeGradientColor,
 }: Props) => {
   const { wallpaperId, control, refreshControl, wallpaperDataRef } =
     useWallpaperMediaConfigContext();
@@ -113,9 +115,9 @@ export const AudioVisualization2d2 = ({
     const ctx = stateRef.current.ctx ?? canvas.getContext('2d');
     if (!ctx) return;
     const s = stateRef.current;
-    const c0 = resolveThemeColor(themeColor, s.time, 0);
-    const c1 = resolveThemeColor(themeColor, s.time, 180);
-    const c2 = resolveThemeColor(themeColor, s.time, 90);
+    const c0 = resolveThemeColor(themeColor, s.time, 0, themeGradientColor);
+    const c1 = resolveThemeColor(themeColor, s.time, 180, themeGradientColor);
+    const c2 = resolveThemeColor(themeColor, s.time, 90, themeGradientColor);
     const g = ctx.createLinearGradient(
       canvas.width / 2,
       canvas.height / 2 - 10,
@@ -126,7 +128,7 @@ export const AudioVisualization2d2 = ({
     g.addColorStop(0.5, `rgba(${c1.rgb}, 1)`);
     g.addColorStop(1, `rgba(${c2.rgb}, 1)`);
     s.color = g;
-  }, [themeColor]);
+  }, [themeColor, themeGradientColor]);
 
   const onResize = useCallback(
     (size: CanvasSize) => {
@@ -192,7 +194,12 @@ export const AudioVisualization2d2 = ({
 
         s.time = nowMs / 1000;
         setColor();
-        const themeStyle = resolveThemeColor(themeColor, s.time, 0);
+        const themeStyle = resolveThemeColor(
+          themeColor,
+          s.time,
+          0,
+          themeGradientColor,
+        );
         applyThemeColorVars(wrapperRef.current, themeStyle);
 
         s.rotation += 0.05 + bassEnergy * 0.2;
@@ -265,7 +272,12 @@ export const AudioVisualization2d2 = ({
 
         ctx.stroke();
 
-        const dotColor = resolveThemeColor(themeColor, s.time, 180);
+        const dotColor = resolveThemeColor(
+          themeColor,
+          s.time,
+          180,
+          themeGradientColor,
+        );
         const dotStyle = `rgba(${dotColor.rgb}, 0.95)`;
         ctx.beginPath();
         ctx.fillStyle = dotStyle;
@@ -291,7 +303,7 @@ export const AudioVisualization2d2 = ({
         }
         ctx.fill();
       },
-      [setColor, setPlaying, themeColor],
+      [setColor, setPlaying, themeColor, themeGradientColor],
     ),
   );
 
