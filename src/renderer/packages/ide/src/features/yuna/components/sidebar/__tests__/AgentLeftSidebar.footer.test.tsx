@@ -91,7 +91,7 @@ describe('AgentLeftSidebar 底部设置行', () => {
 		expect(hoc.querySelector('[data-slot-children="sidebar.session.action"]') ?? hoc).toBeTruthy();
 		expect(hoc.textContent ?? '').toContain('app.newAgent');
 	});
-	it('sidebar.footer.action 贡献收到 wide=true 且挂在设置行同一横向容器内', () => {
+	it('sidebar.footer.action 收到 wide=true 并与设置槽纵向分层，不占用设置入口宽度', () => {
 		let receivedWide: unknown;
 		pluginSlotRegistry.register({
 			slotId: 'sidebar.footer.action',
@@ -104,7 +104,9 @@ describe('AgentLeftSidebar 底部设置行', () => {
 		const { container } = render(<AgentLeftSidebar {...makeProps()} />);
 		const seat = container.querySelector('[data-slot="sidebar.settings"]');
 		expect(receivedWide).toBe(true);
-		expect(seat?.contains(screen.getByTestId('footer-action'))).toBe(true);
+		const action = screen.getByTestId('footer-action');
+		expect(seat?.contains(action)).toBe(false);
+		expect(container.querySelector('.ref-left-footer--agent')?.contains(action)).toBe(true);
 		expect(container.querySelector('[data-plugin-slot="sidebar.footer.action"]')).not.toBeNull();
 	});
 });

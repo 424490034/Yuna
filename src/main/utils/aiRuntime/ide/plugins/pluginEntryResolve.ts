@@ -165,6 +165,34 @@ function readPackageName(pkgDir: string): string | null {
   }
 }
 
+/** 解析 exports 中的精确或单星号通配子路径。 */
+function resolveExportsSubpathTarget(exportsField: unknown, subpath: string): string | null {
+  if (subpath === '.') {
+    return readExportsRootEntry(exportsField);
+  }
+  if (!exportsField || typeof exportsField !== 'object') {
+    return null;
+  }
+  const record = exportsField as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(record, subpath)) {
+    return pickExportsTarget(record[subpath]);
+  }
+  const matches = Object.entries(record)
+    .filter(([key]) => key.includes('*') && (key.match(/\*/g)?.length ?? 0) === 1)
+    .map(([key, value]) => {
+      const [prefix = '', suffix = ''] = key.split('*');
+      if (!subpath.startsWith(prefix) || !subpath.endsWith(suffix)) {
+        return null;
+      }
+      const wildcard = subpath.slice(prefix.length, subpath.length - suffix.length);
+      const target = pickExportsTarget(value);
+      return target?.includes('*') ? target.replace('*', wildcard) : null;
+    })
+    .filter((value): value is string => Boolean(value))
+    .sort((left, right) => right.length - left.length);
+  return matches[0] ?? null;
+}
+
 /**
  * 按 package.json exports / main 解析包内子路径入口
  *
@@ -187,12 +215,7 @@ export function resolvePackageSubpathEntry(pkgDir: string, subpath: string): str
   }
   const candidates: string[] = [];
   const exportsField = parsed.exports;
-  const exportsTarget =
-    subpath === '.'
-      ? readExportsRootEntry(exportsField)
-      : exportsField && typeof exportsField === 'object'
-        ? pickExportsTarget((exportsField as Record<string, unknown>)[subpath])
-        : null;
+  const exportsTarget = resolveExportsSubpathTarget(exportsField, subpath);
   if (exportsTarget) {
     candidates.push(exportsTarget);
   }

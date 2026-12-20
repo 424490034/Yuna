@@ -1,12 +1,14 @@
 /**
  * settingsPageNavOrder.test — 设置页导航按显式分区常量渲染，搜索/跳转仍按 id 工作。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { SettingsPageProps } from '../../../types/settingsNav';
 import { I18nProvider } from '../../../i18n';
 import { SETTINGS_NAV_ORDER } from '../settingsSectionOrder';
 import { SettingsPageContent } from '../SettingsPageContent';
+import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
+import { getDshSettingsShellStore, resetDshSettingsShellForTest } from '../../../extensions/dshRuntime/dshSettingsShellStore';
 
 // 面板宿主桩：仅验证壳层导航，不加载真实业务面板
 jest.mock('../settingsPanelHosts', () => ({
@@ -64,6 +66,13 @@ function readNavOrder(container: HTMLElement): string[] {
 }
 
 describe('设置页导航顺序', () => {
+	afterEach(() => {
+		act(() => {
+			pluginSlotRegistry.dispose('test:nav-refresh');
+			resetDshSettingsShellForTest();
+		});
+	});
+
 	it('侧栏按显式分区常量顺序渲染全部导航', () => {
 		const { container } = renderContent('general');
 		expect(readNavOrder(container)).toEqual([...SETTINGS_NAV_ORDER]);
@@ -73,6 +82,27 @@ describe('设置页导航顺序', () => {
 		const { container } = renderContent('tools?tab=codeCli');
 		const active = container.querySelector('.ref-settings-nav-row.is-active');
 		expect(active?.getAttribute('data-settings-nav-id')).toBe('tools');
+	});
+
+	it('插件槽位刷新不会重复消费旧的通用设置落点', async () => {
+		resetDshSettingsShellForTest();
+		getDshSettingsShellStore().create().actions.openSection('general');
+		const { container } = renderContent('general');
+		fireEvent.click(container.querySelector('[data-settings-nav-id="ecosystem"]')!);
+		await waitFor(() => {
+			expect(container.querySelector('.ref-settings-nav-row.is-active')?.getAttribute('data-settings-nav-id')).toBe('ecosystem');
+		});
+		act(() => {
+			pluginSlotRegistry.register({
+				slotId: 'settings.section',
+				pluginId: 'test:nav-refresh',
+				entryId: 'test-nav-refresh',
+				renderer: () => null,
+			});
+		});
+		await waitFor(() => {
+			expect(container.querySelector('.ref-settings-nav-row.is-active')?.getAttribute('data-settings-nav-id')).toBe('ecosystem');
+		});
 	});
 
 	it('搜索结果跳转仍按 id 切换导航', async () => {

@@ -4040,10 +4040,11 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border-top: none;
 }
 
-/* 设置行：横向排布设置入口与插件动作入口（官方 settings launcher 行语义） */
-.ref-agent-footer-row {
+/* 设置槽：官方 SettingsRoot 自带 notice/trigger 纵向结构，宿主不再横向压缩其宽度。 */
+.ref-agent-footer-stack {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   width: 100%;
   min-width: 0;

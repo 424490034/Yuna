@@ -445,18 +445,35 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 		getDshSettingsShellStore().getSnapshot,
 		getDshSettingsShellStore().getSnapshot,
 	);
+	const lastSettingsShellSnapshotRef = useRef(settingsShellSnapshot);
+	const pendingSettingsSectionRef = useRef<string | null>(
+		settingsShellSnapshot.open ? settingsShellSnapshot.activeId : null,
+	);
 	useEffect(() => {
+		const shellChanged = lastSettingsShellSnapshotRef.current !== settingsShellSnapshot;
+		lastSettingsShellSnapshotRef.current = settingsShellSnapshot;
 		const activeId = settingsShellSnapshot.activeId;
 		if (!settingsShellSnapshot.open || !activeId) {
+			pendingSettingsSectionRef.current = null;
 			return;
 		}
-		const pluginMatch = pluginSections.find((section) => section.sectionId === activeId);
+		// 只有插件槽位列表变化时，绝不重放已经消费过的旧 general 请求。
+		if (shellChanged) {
+			pendingSettingsSectionRef.current = activeId;
+		}
+		const targetId = pendingSettingsSectionRef.current;
+		if (!targetId) {
+			return;
+		}
+		const pluginMatch = pluginSections.find((section) => section.sectionId === targetId);
 		if (pluginMatch) {
+			pendingSettingsSectionRef.current = null;
 			setPluginSection(pluginMatch.sectionId);
 			return;
 		}
-		const nativeMatch = ALL_SETTINGS_NAV_IDS.find((id) => id === activeId);
+		const nativeMatch = ALL_SETTINGS_NAV_IDS.find((id) => id === targetId);
 		if (nativeMatch) {
+			pendingSettingsSectionRef.current = null;
 			setPluginSection(null);
 			setNav(nativeMatch);
 		}

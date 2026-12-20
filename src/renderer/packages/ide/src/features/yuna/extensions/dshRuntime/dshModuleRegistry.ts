@@ -497,12 +497,26 @@ function resolveDshAssetReference(ownerId: string, reference: string): string {
   if (/^(?:[a-zA-Z][a-zA-Z\d+.-]*:|\/\/|\/)/.test(reference.trim())) {
     return reference;
   }
-  const context = assetContextByOwner.get(ownerId);
+  const ownerTail = ownerId.slice(Math.max(ownerId.lastIndexOf('/'), ownerId.lastIndexOf(':')) + 1);
+  const context =
+    assetContextByOwner.get(ownerId)
+    ?? assetContextByOwner.get(ownerTail)
+    ?? [...assetContextByOwner.entries()].find(([key]) =>
+      ownerId.endsWith(`/${key}`) || ownerId.endsWith(`-${key}`),
+    )?.[1];
   if (!context) {
     // info 无上下文回退恒等返回：资产解析是可选能力，缺注入不阻断求值
     return reference;
   }
-  const assetPath = reference.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  let assetPath = reference.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  const segments = assetPath.split('/').filter(Boolean);
+  if (segments[0] === 'plugins') {
+    const packageSegmentCount = segments[1]?.startsWith('@') ? 2 : 1;
+    const packageRelative = segments.slice(1 + packageSegmentCount);
+    if (packageRelative.length > 0) {
+      assetPath = packageRelative.join('/');
+    }
+  }
   const query = new URLSearchParams({ installDir: context.installDir, path: assetPath });
   return `${context.baseUrl.replace(/\/+$/, '')}/ide/plugin/asset?${query.toString()}`;
 }

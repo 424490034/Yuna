@@ -486,7 +486,7 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 			</div>
 			<div className="ref-left-footer ref-left-footer--agent">
 				{/* 官方 sidebar.settings 单值槽：插件占用时替换整个设置入口，否则继续消费 settings.launcher */}
-				<div className="ref-agent-footer-row yuna-scope" data-slot="sidebar.settings">
+				<div className="ref-agent-footer-stack yuna-scope" data-slot="sidebar.settings">
 					<PluginSlotOutlet
 						slotId="sidebar.settings"
 						context={{
@@ -541,18 +541,18 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 							/>
 						)}
 					/>
-					{/* info 官方 sidebar.footer.action 槽（第四轮 P1）：左栏底部插件扩展操作区（list） */}
-					<PluginSlotOutlet
-						slotId="sidebar.footer.action"
-						context={{
-							threadId: null,
-							workspaceRoot: activeWorkspaceRoot,
-							activeWorkflowId: null,
-							t,
-							wide: true,
-						}}
-					/>
 				</div>
+				{/* info 官方 sidebar.footer.action 槽（第四轮 P1）：左栏底部插件扩展操作区（list） */}
+				<PluginSlotOutlet
+					slotId="sidebar.footer.action"
+					context={{
+						threadId: null,
+						workspaceRoot: activeWorkspaceRoot,
+						activeWorkflowId: null,
+						t,
+						wide: true,
+					}}
+				/>
 			</div>
 		</div>
 	);

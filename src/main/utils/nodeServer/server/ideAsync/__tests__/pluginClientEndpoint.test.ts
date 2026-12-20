@@ -249,6 +249,23 @@ describe('pluginClientAsset 端点', () => {
     await pluginClientAsset(escape.props);
     expect(escape.res.statusCode).toBe(400);
   });
+
+  it('通过 package exports 通配读取 lib/assets 中的官方资产', async () => {
+    const pluginDir = path.join(userRoot, 'cua');
+    writePlugin(pluginDir);
+    fs.writeFileSync(
+      path.join(pluginDir, 'package.json'),
+      JSON.stringify({ name: '@deepseek-ai/dsh-cua', exports: { './assets/*': './lib/assets/*' } }),
+      'utf8',
+    );
+    fs.mkdirSync(path.join(pluginDir, 'lib', 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, 'lib', 'assets', 'preview.svg'), '<svg />', 'utf8');
+    const props = makeProps({ query: { installDir: pluginDir, path: 'assets/preview.svg' } });
+    await pluginClientAsset(props.props);
+    expect(props.res.statusCode).toBe(200);
+    expect(props.res.headers['content-type']).toBe('image/svg+xml');
+    expect(String(props.res.body)).toContain('<svg');
+  });
 });
 
 describe('pluginClientCombo 端点', () => {

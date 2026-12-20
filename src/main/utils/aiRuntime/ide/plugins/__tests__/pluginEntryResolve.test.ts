@@ -164,6 +164,21 @@ describe('splitPackageSpecifier / resolvePackageSubpathEntry（模块加载器�
     // info 未声明的子路径回落包根相对文件；不存在时 null
     expect(resolvePackageSubpathEntry(installDir, './absent')).toBeNull();
   });
+
+  it('按 exports 单星号通配映射包内 assets', () => {
+    const installDir = createTempDir('yuna-entry-assets-');
+    writeFile(
+      path.join(installDir, 'package.json'),
+      JSON.stringify({
+        name: '@deepseek-ai/dsh-cua',
+        exports: { './assets/*': './lib/assets/*' },
+      }),
+    );
+    writeFile(path.join(installDir, 'lib', 'assets', 'preview.svg'), '<svg />');
+    expect(resolvePackageSubpathEntry(installDir, './assets/preview.svg')).toBe(
+      path.join(installDir, 'lib', 'assets', 'preview.svg'),
+    );
+  });
 });
 
 describe('安全边界判定', () => {

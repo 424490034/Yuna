@@ -274,6 +274,7 @@ async function activatePluginClientSlotsSerial(
     const dsh = await activateDshClientModule(pluginId, descriptor.entryUrl, dshKnownBefore, {
       ...(descriptor.packageName ? { packageName: descriptor.packageName } : {}),
       ...(descriptor.config ? { config: descriptor.config } : {}),
+      ...(descriptor.baseUrl ? { baseUrl: descriptor.baseUrl } : {}),
     });
     if (dsh.ok) {
       // info dsh 激活的槽位贡献与 effect 资源并入本插件注销清单，统一回收

@@ -3654,7 +3654,7 @@
 	padding: 6px 8px;
 }
 
-:root[data-ui-style='mac-codex'] .ref-left--agent-layout .ref-agent-footer-row {
+:root[data-ui-style='mac-codex'] .ref-left--agent-layout .ref-agent-footer-stack {
 	gap: 6px;
 }
 

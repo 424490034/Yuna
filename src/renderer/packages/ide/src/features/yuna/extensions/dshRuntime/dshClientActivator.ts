@@ -16,6 +16,7 @@ import {
   getDshPluginModule,
   installDshModuleLoader,
   listDshPluginModuleIds,
+  setDshAssetContext,
 } from './dshModuleRegistry';
 import { createDshPluginContext } from './dshContextShim';
 import { disposeDshConfigFormsFor } from './dshConfigFormsBridge';
@@ -32,6 +33,8 @@ export interface DshClientActivationOptions {
   packageName?: string;
   /** 宿主下发的顶层 volatile 同步配置值 */
   config?: SyncedConfigValues;
+  /** nodeServer API 基址（缺省从 entryUrl 的 /ide/plugin/ 路径推导） */
+  baseUrl?: string;
 }
 
 /** 激活结果 */
@@ -274,6 +277,45 @@ function createDefaultClientConfig(): Record<string, unknown> {
   });
 }
 
+/**
+ * 为本次激活的包名/目录别名注入 require.asset 上下文。
+ * @param pluginId 插件贡献键
+ * @param entryUrl 客户端入口 URL
+ * @param options 激活选项
+ */
+function bindDshActivationAssetContext(
+  pluginId: string,
+  entryUrl: string,
+  options?: DshClientActivationOptions,
+): void {
+  let url: URL;
+  try {
+    url = new URL(entryUrl);
+  } catch {
+    return;
+  }
+  const installDir = url.searchParams.get('installDir')?.trim() ?? '';
+  if (!installDir) {
+    return;
+  }
+  const markerIndex = url.pathname.indexOf('/ide/plugin/');
+  const inferredBaseUrl = markerIndex >= 0
+    ? `${url.origin}${url.pathname.slice(0, markerIndex)}`
+    : `${url.origin}/api`;
+  const baseUrl = options?.baseUrl?.trim().replace(/\/+$/, '') || inferredBaseUrl;
+  const aliases = new Set<string>([
+    pluginId,
+    pluginModuleNameOf(pluginId),
+    packageDirNameOfEntryUrl(entryUrl),
+    options?.packageName?.trim() ?? '',
+  ]);
+  for (const alias of aliases) {
+    if (alias) {
+      setDshAssetContext(alias, { installDir, baseUrl });
+    }
+  }
+}
+
 /** 激活记录（插件 id → 最近一次结果；诊断全局读取） */
 const activationLog = new Map<string, { ok: boolean; error?: string; registeredSlots: string[] }>();
 
@@ -304,6 +346,7 @@ export async function activateDshClientModule(
   options?: DshClientActivationOptions,
 ): Promise<DshActivationResult> {
   installDshModuleLoader();
+  bindDshActivationAssetContext(pluginId, entryUrl, options);
   const before = knownBefore ?? new Set(listDshPluginModuleIds());
   entryUrlByPluginId.set(pluginId, entryUrl);
   const loaded = await loadPluginClientModule(entryUrl);

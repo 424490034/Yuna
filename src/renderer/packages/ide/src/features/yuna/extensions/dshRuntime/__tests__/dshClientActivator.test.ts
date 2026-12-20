@@ -114,6 +114,35 @@ describe('activateDshClientModule', () => {
     expect(result.error).toBe('dsh-module-not-registered');
   });
 
+  it('按入口 installDir 与包名绑定 require.asset 上下文，不落成渲染进程相对路径', async () => {
+    configurePluginClientSourceFetcher(async () => `
+      window.__ModuleLoader__.load({
+        id: '@deepseek-ai/dsh-cua',
+        factory: function (require) {
+          const preview = require.asset('plugins/@deepseek-ai/dsh-cua/assets/preview.svg');
+          return {
+            apply: function (ctx) {
+              ctx.slots.register({ name: 'settings.section', label: preview }, function () { return null; });
+            },
+            inject: ['slots']
+          };
+        }
+      });
+    `);
+    const installDir = 'D:\\cache\\@deepseek-ai\\dsh-cua';
+    const result = await activateDshClientModule(
+      'bundle:ui-cua',
+      `http://127.0.0.1:7007/api/ide/plugin/file?installDir=${encodeURIComponent(installDir)}&path=lib%2Fclient.js`,
+      undefined,
+      { packageName: '@deepseek-ai/dsh-cua' },
+    );
+    expect(result.ok).toBe(true);
+    const entry = pluginSlotRegistry.list('settings.section')[0];
+    expect(entry?.options?.label).toBe(
+      `http://127.0.0.1:7007/api/ide/plugin/asset?installDir=${encodeURIComponent(installDir)}&path=assets%2Fpreview.svg`,
+    );
+  });
+
   it('并发注册多个模块时按 installDir 包目录名定位本插件模块，不误绑先注册模块', async () => {
     configurePluginClientSourceFetcher(async () =>
       bundleSource('dsh-theme-plugin', 'DECOY') + bundleSource('@deepseek-ai/dsh-cua', 'CUA'),
