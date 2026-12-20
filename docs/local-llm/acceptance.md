@@ -587,3 +587,11 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 管理页高级参数在 `speculativeDecoding` 能力可用时显示“N-gram 重复文本加速”三态开关。
 - 说明：参考项目的 `ngram-suffix` 是 fork 专属；本机 b13506 不支持，已用该构建支持的 `ngram-simple` 实现同类重复文本加速。
 - 验证：TS contracts + loadPreset 103 tests 通过；Rust `cargo test --workspace --offline` 通过（含 `--spec-type draft-mtp,ngram-simple` 断言）；ESLint exit 0、serial typecheck exit 0。
+
+## 44. 流式 legacy logprobs 转换
+
+- 抽出 `convertChatChoiceLogprobs`（chat `choices[].logprobs.content` → legacy `tokens/token_logprobs/top_logprobs/text_offset`），非流式与流式转换共用。
+- 流式 `text_completion` 分片现在带上同结构的 `choices[].logprobs`；`[DONE]` 语义不变。`top_logprobs` 中当前 token 会写入自身 logprob。
+- 验证：localGatewayLocalLlm tests 16 tests 通过（新增流式 logprobs 分片断言）；ESLint exit 0、serial typecheck exit 0。
+
+仍未实现：PDF/Office 请求内文档转换、请求级 token 用量日志、真实 MoE/vision/投机解码验收。

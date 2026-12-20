@@ -65,6 +65,7 @@ import { buildPinnedGatewayApp } from '../localGatewayApp';
 import { LocalGatewayFailoverState } from '../localGatewayFailover';
 import {
   buildChatCompletionRequestFromCompletion,
+  convertChatCompletionStreamToTextCompletion,
   convertChatCompletionToTextCompletion,
 } from '../localGatewayCompletions';
 import { embedTexts } from '../../../inference/localEmbeddingProvider';
@@ -391,6 +392,40 @@ describe('本地模型网关显式 local-llm 分支', () => {
       top_logprobs: [{ Hi: -0.1 }],
       text_offset: [0],
     });
+  });
+
+  it('流式 chat 分片的 logprobs 也转换为 legacy 结构', async () => {
+    const encoder = new TextEncoder();
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              id: 'chatcmpl-stream',
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: 'local-llm:model-a',
+              choices: [
+                {
+                  index: 0,
+                  delta: { content: 'Hi' },
+                  finish_reason: null,
+                  logprobs: { content: [{ token: 'Hi', logprob: -0.2, top_logprobs: [] }] },
+                },
+              ],
+            })}\n\n`,
+          ),
+        );
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const text = await new Response(
+      convertChatCompletionStreamToTextCompletion(source, 'local-llm:model-a'),
+    ).text();
+    expect(text).toContain('"tokens":["Hi"]');
+    expect(text).toContain('"token_logprobs":[-0.2]');
+    expect(text).toContain('data: [DONE]');
   });
 
   it('embeddings 按 OpenAI 列表返回本地 embedding 向量', async () => {

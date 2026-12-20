@@ -137,6 +137,48 @@ export function buildChatCompletionRequestsFromCompletion(
   };
 }
 
+// 将 chat choice 的 logprobs 对象转换为 legacy completions 结构
+export function convertChatChoiceLogprobs(input: unknown): JsonRecord | null {
+  const chatLogprobs = isRecord(input) ? input : null;
+  const content = Array.isArray(chatLogprobs?.content) ? chatLogprobs.content : [];
+  const tokens: string[] = [];
+  const tokenLogprobs: Array<number | null> = [];
+  const topLogprobs: Array<Record<string, number>> = [];
+  const textOffset: number[] = [];
+  let offset = 0;
+  for (const entry of content) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const token = typeof entry.token === 'string' ? entry.token : '';
+    const top: Record<string, number> = {};
+    if (Array.isArray(entry.top_logprobs)) {
+      for (const candidate of entry.top_logprobs) {
+        if (isRecord(candidate) && typeof candidate.token === 'string') {
+          top[candidate.token] = typeof candidate.logprob === 'number' ? candidate.logprob : 0;
+        }
+      }
+    }
+    if (typeof entry.logprob === 'number') {
+      top[token] = entry.logprob;
+    }
+    tokens.push(token);
+    tokenLogprobs.push(typeof entry.logprob === 'number' ? entry.logprob : null);
+    topLogprobs.push(top);
+    textOffset.push(offset);
+    offset += token.length;
+  }
+  if (tokens.length === 0) {
+    return null;
+  }
+  return {
+    tokens,
+    token_logprobs: tokenLogprobs,
+    top_logprobs: topLogprobs,
+    text_offset: textOffset,
+  };
+}
+
 // 将 chat completion 响应转换为 legacy text completion 响应
 export function convertChatCompletionToTextCompletion(
   input: unknown,
@@ -149,47 +191,10 @@ export function convertChatCompletionToTextCompletion(
     .filter(isRecord)
     .map((choice, index) => {
       const message = isRecord(choice.message) ? choice.message : {};
-      const chatLogprobs = isRecord(choice.logprobs) ? choice.logprobs : null;
-      const content = Array.isArray(chatLogprobs?.content) ? chatLogprobs.content : [];
-      const tokens: string[] = [];
-      const tokenLogprobs: Array<number | null> = [];
-      const topLogprobs: Array<Record<string, number>> = [];
-      const textOffset: number[] = [];
-      let offset = 0;
-      for (const entry of content) {
-        if (!isRecord(entry)) {
-          continue;
-        }
-        const token = typeof entry.token === 'string' ? entry.token : '';
-        const top: Record<string, number> = {};
-        if (Array.isArray(entry.top_logprobs)) {
-          for (const candidate of entry.top_logprobs) {
-            if (isRecord(candidate) && typeof candidate.token === 'string') {
-              top[candidate.token] = typeof candidate.logprob === 'number' ? candidate.logprob : 0;
-            }
-          }
-        }
-        if (typeof entry.logprob === 'number') {
-          top[token] = entry.logprob;
-        }
-        tokens.push(token);
-        tokenLogprobs.push(typeof entry.logprob === 'number' ? entry.logprob : null);
-        topLogprobs.push(top);
-        textOffset.push(offset);
-        offset += token.length;
-      }
       return {
         text: typeof message.content === 'string' ? message.content : '',
         index: typeof choice.index === 'number' ? choice.index : index,
-        logprobs:
-          tokens.length > 0
-            ? {
-                tokens,
-                token_logprobs: tokenLogprobs,
-                top_logprobs: topLogprobs,
-                text_offset: textOffset,
-              }
-            : null,
+        logprobs: convertChatChoiceLogprobs(choice.logprobs),
         finish_reason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
       };
     });
@@ -228,7 +233,7 @@ function convertSseLine(line: string, fallbackModel: string): string | null {
       return {
         text: typeof delta.content === 'string' ? delta.content : '',
         index: typeof choice.index === 'number' ? choice.index : index,
-        logprobs: null,
+        logprobs: convertChatChoiceLogprobs(choice.logprobs),
         finish_reason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
       };
     });
