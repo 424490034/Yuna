@@ -378,20 +378,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 4. 但 t≈60s 后实例回落到 idle/active=0，页面仍显示“正在思考…（等待响应）”；t≈120s 出现“模型响应缓慢”提示，t≈162s 转为失败气泡：`AI 服务暂时不可用，请稍后重试` + `{"error":{"message":"此功能为增值功能，请联系开发者开通或获取支持。","type":"server_error","code":"gateway_unavailable"}} transport_retry_exhausted`（统一提示已正确映射，不再是原始 fault）。
 
 结论：§20 的 403 根因已确认并解决（测试数据残留）；IDE composer 现在能真正把请求送进同一本地引擎实例。但本轮仍未拿到最终回答，新的阻塞点是约 60–160 秒后以 `gateway_unavailable / transport_retry_exhausted` 失败。需继续定位该 transport 错误的来源（可能为网关/native model 的响应超时或第二个请求失败）后再做一次完整回答验收。所有诊断日志改动已移除，测试 userData 的 gateway/provider/settings 已恢复，应用与引擎已停止，无残留进程。
-
-## 22. IDE 传输失败的根因：60s 响应头超时已修复，随后暴露模型上下文不足（2026-12-20，lead）
-
-查看 `output-debug-ide.txt` 定位 §21 的 transport 错误：`[NativeModel/custom] 传输重试 … LLM response headers timeout after 60000ms`。本地模型经网关首包等待（24k token 预填充约需 88s）被普通上游 60s 连接层上限截断，重试 6 次后最终得到 `gateway_unavailable / transport_retry_exhausted`；这直接违背“默认等待阈值不低于 300s、不被普通上游首包超时判定”的要求。
-
-已修复（提交 `aefbf4648`，`fix(local-llm): 本地模型经网关请求不再被 60s 首包超时截断`）：
-
-- `llmTransportCore.resolveLocalLlmHeadersTimeoutMs(modelId)`：对 `local-llm:` 前缀模型返回至少 `LOCAL_LLM_DEFAULT_READINESS_TIMEOUT_MS + 60_000`（360s），不被 60s 连接层上限截断；其他模型返回 undefined，原行为不变。
-- `fetchWithHeadersTimeout` 支持可选 timeout override；`fetchWithTransportRetry` 的 `TransportRetryOptions` 增加 `headersTimeoutMs`，`nativeLanguageModel` 的 doGenerate / doStream / off-probe 对 local-llm 模型传入该预算。
-- 回归测试覆盖：local-llm 模型返回 360000ms、非 local-llm 模型返回 undefined、override 优先于 60s 环境预算并覆盖 360s 挂死窗口。相关 jest 13 tests 通过，ESLint exit 0，serial typecheck exit 0，build exit 0。
-
-修复后再次做真实 IDE composer 验证（先清理测试 userData 的迁移账户，再加载 Qwen2.5-0.5B CPU 32768 ctx）：
-
-- **60s headers timeout 不再出现**；请求再次进入本地引擎（t≈10–50s `state=busy, activeRequests=2`，峰值 3），但约 168s 后仍以统一错误 `gateway_unavailable` 失败。
-- 新根因已确认：引擎内部调用 llama-server 返回 503 `chat_failed status=400`；`llama-server-inst-1.log` 写明 `request (45619 tokens) exceeds the available context size (32768 tokens), try increasing it`。即 IDE 智能体请求的 prompt（含 22 个 tools，body 约 58KB messages + 83KB tools）超过 Qwen2.5-0.5B 的 32768 上下文。
-
-结论：传输超时缺陷已修复并验证生效；当前 IDE 最终回答的阻塞点转为**模型上下文不足**（需要更大上下文/更少工具的模型，或缩短系统提示）。这不是本地网关代码的传输错误。测试网关、临时 provider 与 settings/userData 备份已恢复，无残留进程。
