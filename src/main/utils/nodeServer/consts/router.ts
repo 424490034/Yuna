@@ -1108,6 +1108,7 @@ export enum NodeIPCServerUrl {
   LocalLlmLogTail = '/local-llm/logs/tail',
   LocalLlmGatewayRequestLog = '/local-llm/gateway-requests',
   LocalLlmDiscoverModels = '/local-llm/discover/search',
+  LocalLlmDiscoverFiles = '/local-llm/discover/files',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

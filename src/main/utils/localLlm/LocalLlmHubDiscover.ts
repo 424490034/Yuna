@@ -1,7 +1,10 @@
 /**
  * Hugging Face GGUF 模型发现：只读搜索，不负责下载。
  */
-import type { LocalLlmDiscoverModel } from '../../../shared/localLlm/contracts';
+import type {
+  LocalLlmDiscoverFile,
+  LocalLlmDiscoverModel,
+} from '../../../shared/localLlm/contracts';
 
 // 搜索参数
 export interface LocalLlmHubSearchOptions {
@@ -9,6 +12,16 @@ export interface LocalLlmHubSearchOptions {
   query: string;
   // 返回条数上限
   limit?: number;
+  // 取消信号
+  signal?: AbortSignal;
+  // 测试可注入的 fetch 实现
+  fetchImpl?: typeof fetch;
+}
+
+// 仓库文件列表参数
+export interface LocalLlmHubFilesOptions {
+  // 仓库 ID（owner/repo）
+  id: string;
   // 取消信号
   signal?: AbortSignal;
   // 测试可注入的 fetch 实现
@@ -106,4 +119,69 @@ export async function searchHuggingFaceGgufModels(
     });
   }
   return results;
+}
+
+// 从 GGUF 文件名推断量化类型
+function quantizationOf(name: string): string | null {
+  const match = /(?:^|[-_.])((?:I?Q\d+(?:_[A-Z0-9]+)+)|BF16|F16|F32|Q8_0)\.gguf$/i.exec(name);
+  return match ? match[1].toUpperCase() : null;
+}
+
+// 读取仓库内的 GGUF 文件详情（大小、量化类型、sha256）
+export async function getHuggingFaceGgufModelFiles(
+  options: LocalLlmHubFilesOptions,
+): Promise<LocalLlmDiscoverFile[]> {
+  const id = options.id.trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(id)) {
+    throw new Error('huggingface_detail_invalid');
+  }
+  const fetchImpl = options.fetchImpl ?? defaultFetch;
+  let response: Response;
+  try {
+    response = await fetchImpl(`https://huggingface.co/api/models/${id}?blobs=true`, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      signal: options.signal,
+    });
+  } catch {
+    throw new Error('huggingface_detail_failed');
+  }
+  if (!response.ok) {
+    throw new Error('huggingface_detail_failed');
+  }
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error('huggingface_detail_failed');
+  }
+  if (typeof payload !== 'object' || payload === null) {
+    return [];
+  }
+  const siblings = (payload as { siblings?: unknown }).siblings;
+  if (!Array.isArray(siblings)) {
+    return [];
+  }
+  const files: LocalLlmDiscoverFile[] = [];
+  for (const item of siblings) {
+    if (typeof item !== 'object' || item === null) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const name = record.rfilename;
+    if (typeof name !== 'string' || !name.toLowerCase().endsWith('.gguf')) {
+      continue;
+    }
+    const lfs =
+      typeof record.lfs === 'object' && record.lfs !== null
+        ? (record.lfs as Record<string, unknown>)
+        : null;
+    files.push({
+      name,
+      sizeBytes: typeof record.size === 'number' ? record.size : null,
+      quantization: quantizationOf(name),
+      sha256: typeof lfs?.sha256 === 'string' ? lfs.sha256 : null,
+    });
+  }
+  return files.sort((left, right) => left.name.localeCompare(right.name));
 }

@@ -1381,6 +1381,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   },
   // 搜索 Hugging Face 上的 GGUF 仓库
   discoverModels: { name: 'LocalLlmDiscoverModels', path: '/local-llm/discover/search' },
+  // 读取 Hugging Face 仓库的 GGUF 文件详情
+  discoverFiles: { name: 'LocalLlmDiscoverFiles', path: '/local-llm/discover/files' },
 } as const;
 
 // 管理路由名类型
@@ -1463,6 +1465,24 @@ export interface LocalLlmDiscoverModel {
 export interface LocalLlmDiscoverResponse {
   // 按下载量排序的结果
   models: LocalLlmDiscoverModel[];
+}
+
+// Hugging Face 仓库中的一个 GGUF 文件
+export interface LocalLlmDiscoverFile {
+  // 仓库内文件名
+  name: string;
+  // 文件字节数
+  sizeBytes: number | null;
+  // 从文件名推断的量化类型
+  quantization: string | null;
+  // LFS 对象 sha256
+  sha256: string | null;
+}
+
+// Hugging Face 仓库 GGUF 文件详情响应
+export interface LocalLlmDiscoverFilesResponse {
+  // 仓库 GGUF 文件列表
+  files: LocalLlmDiscoverFile[];
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

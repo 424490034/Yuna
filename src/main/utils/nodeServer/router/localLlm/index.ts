@@ -8,6 +8,7 @@ import {
   localLlmLogTailHandler,
   localLlmGatewayRequestLogHandler,
   localLlmDiscoverModelsHandler,
+  localLlmDiscoverFilesHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -28,4 +29,5 @@ export default {
   [NodeIPCServerUrl.LocalLlmLogTail]: localLlmLogTailHandler,
   [NodeIPCServerUrl.LocalLlmGatewayRequestLog]: localLlmGatewayRequestLogHandler,
   [NodeIPCServerUrl.LocalLlmDiscoverModels]: localLlmDiscoverModelsHandler,
+  [NodeIPCServerUrl.LocalLlmDiscoverFiles]: localLlmDiscoverFilesHandler,
 };

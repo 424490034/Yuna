@@ -11,6 +11,7 @@ import {
   type LocalLlmEstimateResponse,
   type LocalLlmGatewayRequestLogResponse,
   type LocalLlmDiscoverResponse,
+  type LocalLlmDiscoverFilesResponse,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -26,7 +27,10 @@ import {
 } from '../../../../../shared/localLlm/validation';
 import type { LocalLlmService } from '../../../localLlm/LocalLlmService';
 import { getLocalGatewayRequestLog } from '../../../aiRuntime/gateway/localGateway/localGatewayRequestLog';
-import { searchHuggingFaceGgufModels } from '../../../localLlm/LocalLlmHubDiscover';
+import {
+  getHuggingFaceGgufModelFiles,
+  searchHuggingFaceGgufModels,
+} from '../../../localLlm/LocalLlmHubDiscover';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -72,6 +76,10 @@ export interface LocalLlmRouteHandlers {
   discoverModels: (
     context?: LocalLlmHandlerContext<{ query: string; limit?: number }>,
   ) => Promise<LocalLlmDiscoverResponse>;
+  // 读取 Hugging Face 仓库的 GGUF 文件详情
+  discoverFiles: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<LocalLlmDiscoverFilesResponse>;
 }
 
 // 构造统一不可用错误
@@ -264,6 +272,21 @@ export function createLocalLlmHandlers(
       }
       try {
         return { models: await searchHuggingFaceGgufModels({ query: body.query, limit }) };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async discoverFiles(context) {
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(body.id)
+      ) {
+        throw unavailable();
+      }
+      try {
+        return { files: await getHuggingFaceGgufModelFiles({ id: body.id }) };
       } catch {
         throw unavailable();
       }

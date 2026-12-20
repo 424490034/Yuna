@@ -647,3 +647,12 @@ Typecheck 备注：全量 typecheck 当前被工作区里并行产生的未跟�
 - 验证：ESLint exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
 
 Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工作区中并行产生的未跟踪 `SuperAgentService.ts`；本次改动文件没有报错。
+
+## 51. 部署功能补齐 4：Discover 仓库 GGUF 文件详情
+
+- 新增 `getHuggingFaceGgufModelFiles(id)`：请求 `https://huggingface.co/api/models/<id>?blobs=true`，返回 `.gguf` 文件名、字节大小、从文件名推断的量化类型（如 Q4_K_M / F16）和 LFS sha256；严格校验 `owner/repo` 格式。
+- 新增管理路由 `/local-llm/discover/files` 与 `LocalLlmApi.discoverModelFiles(id)`。
+- `DiscoverDialog` 每条结果新增“查看 GGUF 文件”图标按钮（loading + 全局禁用防并发），展开文件列表显示文件名、大小与量化类型；再次点击收起，失败时显示统一提示。
+- 验证：contracts + handlers + LocalLlmHubDiscover 共 115 tests 通过；ESLint exit 0；serial typecheck exit 0（此前阻塞的 SuperAgent 文件已由并行工作修复）；ModelLibrary 4 tests 通过。
+
+仍未接入：实际下载/断点续传/哈希校验、GPU 显存适配判断、模型更新通知。

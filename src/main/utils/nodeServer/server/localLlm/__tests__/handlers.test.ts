@@ -106,6 +106,7 @@ describe('localLlm 管理路由处理器', () => {
       LOCAL_LLM_MANAGEMENT_ROUTES.gatewayRequestLog.path,
     );
     expect(NodeIPCServerUrl.LocalLlmDiscoverModels).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.discoverModels.path);
+    expect(NodeIPCServerUrl.LocalLlmDiscoverFiles).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.discoverFiles.path);
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );
@@ -266,6 +267,14 @@ describe('localLlm 管理路由处理器', () => {
     ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     await expect(
       handlers.discoverModels({ requestBody: { body: { query: 'qwen', limit: 51 } } }),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+  });
+
+  it('Discover 文件详情拒绝非法仓库 ID', async () => {
+    const { handlers } = createHarness();
+    await expect(handlers.discoverFiles()).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    await expect(
+      handlers.discoverFiles({ requestBody: { body: { id: 'not-a-repo-id' } } }),
     ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
   });
 

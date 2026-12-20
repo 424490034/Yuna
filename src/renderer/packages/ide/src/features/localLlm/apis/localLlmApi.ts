@@ -12,6 +12,7 @@ import {
   type LocalLlmEstimateResponse,
   type LocalLlmGatewayRequestLogEntry,
   type LocalLlmDiscoverModel,
+  type LocalLlmDiscoverFile,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -71,6 +72,8 @@ export interface LocalLlmApi {
   readGatewayRequestLog: () => Promise<LocalLlmGatewayRequestLogEntry[]>;
   // 搜索 Hugging Face 上的 GGUF 仓库
   discoverModels: (query: string, limit?: number) => Promise<LocalLlmDiscoverModel[]>;
+  // 读取 Hugging Face 仓库的 GGUF 文件详情
+  discoverModelFiles: (id: string) => Promise<LocalLlmDiscoverFile[]>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -297,6 +300,32 @@ function parseDiscoverModels(input: unknown): LocalLlmDiscoverModel[] {
   });
 }
 
+// 校验仓库 GGUF 文件详情
+function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
+  const files = (input as { files?: unknown } | null)?.files;
+  if (!Array.isArray(files)) {
+    throw new Error('local_llm_discover_files_invalid');
+  }
+  return files.map((item) => {
+    const record = item as Record<string, unknown> | null;
+    if (
+      !record ||
+      typeof record.name !== 'string' ||
+      (record.sizeBytes !== null && typeof record.sizeBytes !== 'number') ||
+      (record.quantization !== null && typeof record.quantization !== 'string') ||
+      (record.sha256 !== null && typeof record.sha256 !== 'string')
+    ) {
+      throw new Error('local_llm_discover_files_invalid');
+    }
+    return {
+      name: record.name,
+      sizeBytes: record.sizeBytes,
+      quantization: record.quantization,
+      sha256: record.sha256,
+    };
+  });
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -404,5 +433,9 @@ export const localLlmApi: LocalLlmApi = {
       ...(limit === undefined ? {} : { limit }),
     });
     return parseDiscoverModels(raw);
+  },
+  async discoverModelFiles(id) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.discoverFiles.path, { id });
+    return parseDiscoverFiles(raw);
   },
 };

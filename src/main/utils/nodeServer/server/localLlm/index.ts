@@ -32,3 +32,5 @@ export const localLlmLogTailHandler = handlers.logTail;
 export const localLlmGatewayRequestLogHandler = handlers.gatewayRequestLog;
 // 搜索 Hugging Face 上的 GGUF 仓库
 export const localLlmDiscoverModelsHandler = handlers.discoverModels;
+// 读取 Hugging Face 仓库的 GGUF 文件详情
+export const localLlmDiscoverFilesHandler = handlers.discoverFiles;

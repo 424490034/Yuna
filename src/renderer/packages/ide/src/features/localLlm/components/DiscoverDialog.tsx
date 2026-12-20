@@ -3,15 +3,18 @@
  */
 import { useCallback, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Input, Modal, Spin } from 'antd';
+import { Button, Input, Modal, Spin } from 'antd';
+import { FileSearchOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  type LocalLlmDiscoverFile,
   type LocalLlmDiscoverModel,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { formatBytes } from '../utils/modelFormat';
 
 // 结果列表容器
 const ResultList = styled.ul`
@@ -39,11 +42,35 @@ const RepoId = styled.div`
   overflow-wrap: anywhere;
 `;
 
+// 仓库标题行（名称与查看文件按钮）
+const RepoHeader = styled.div`
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+`;
+
+// 仓库主要信息列
+const RepoMain = styled.div`
+  min-width: 0;
+`;
+
 // 仓库元信息
 const RepoMeta = styled.div`
   margin-top: 4px;
   color: ${theme.textMuted};
   font-size: var(--void-font-size-sm);
+`;
+
+// GGUF 文件详情列表
+const FileList = styled.div`
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid ${theme.borderSoft};
+  color: ${theme.textMuted};
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-font-size-sm);
+  overflow-wrap: anywhere;
 `;
 
 // 空结果或失败提示
@@ -76,6 +103,14 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
   const [loading, setLoading] = useState(false);
   // 搜索失败
   const [failed, setFailed] = useState(false);
+  // 正在读取文件详情的仓库 ID
+  const [filesLoadingId, setFilesLoadingId] = useState<string | null>(null);
+  // 已展开文件详情的仓库 ID
+  const [detailId, setDetailId] = useState<string | null>(null);
+  // 已展开的文件详情
+  const [detailFiles, setDetailFiles] = useState<LocalLlmDiscoverFile[]>([]);
+  // 读取文件详情失败
+  const [detailFailed, setDetailFailed] = useState(false);
 
   // 触发搜索；搜索中忽略重复触发
   const handleSearch = useCallback(
@@ -96,6 +131,34 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
       }
     },
     [loading],
+  );
+
+  // 查看某个仓库的 GGUF 文件详情
+  const handleOpenFiles = useCallback(
+    async (id: string) => {
+      if (filesLoadingId !== null) {
+        return;
+      }
+      if (detailId === id) {
+        setDetailId(null);
+        setDetailFiles([]);
+        setDetailFailed(false);
+        return;
+      }
+      setFilesLoadingId(id);
+      setDetailFailed(false);
+      try {
+        setDetailFiles(await localLlmApi.discoverModelFiles(id));
+        setDetailId(id);
+      } catch {
+        setDetailId(id);
+        setDetailFiles([]);
+        setDetailFailed(true);
+      } finally {
+        setFilesLoadingId(null);
+      }
+    },
+    [detailId, filesLoadingId],
   );
 
   return (
@@ -134,13 +197,44 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
         <ResultList aria-label="Hugging Face GGUF 搜索结果">
           {models.map((model) => (
             <ResultItem key={model.id}>
-              <RepoId>{model.id}</RepoId>
+              <RepoHeader>
+                <RepoMain>
+                  <RepoId>{model.id}</RepoId>
+                </RepoMain>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<FileSearchOutlined />}
+                  title="查看 GGUF 文件"
+                  aria-label={`查看 ${model.id} 的 GGUF 文件`}
+                  loading={filesLoadingId === model.id}
+                  disabled={filesLoadingId !== null && filesLoadingId !== model.id}
+                  onClick={() => {
+                    void handleOpenFiles(model.id);
+                  }}
+                />
+              </RepoHeader>
               <RepoMeta>
                 下载 {formatCount(model.downloads)} · 点赞 {formatCount(model.likes)} ·{' '}
                 {model.gated ? '需要授权' : '公开'} · {model.ggufFiles.length} 个 GGUF 文件
               </RepoMeta>
               {model.ggufFiles.length > 0 ? (
                 <RepoMeta>{model.ggufFiles.slice(0, 4).join('、')}</RepoMeta>
+              ) : null}
+              {detailId === model.id ? (
+                <FileList aria-label={`${model.id} 的 GGUF 文件`}>
+                  {detailFailed
+                    ? LOCAL_LLM_UNAVAILABLE_MESSAGE
+                    : detailFiles.length === 0
+                      ? '没有可用的 GGUF 文件详情。'
+                      : detailFiles.map((file) => (
+                          <div key={file.name}>
+                            {file.name} ·{' '}
+                            {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
+                            {file.quantization ?? '未知量化'}
+                          </div>
+                        ))}
+                </FileList>
               ) : null}
             </ResultItem>
           ))}

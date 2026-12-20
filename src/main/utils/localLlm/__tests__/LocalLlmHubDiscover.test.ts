@@ -2,7 +2,10 @@
  * Hugging Face GGUF 搜索解析测试。
  * @jest-environment node
  */
-import { searchHuggingFaceGgufModels } from '../LocalLlmHubDiscover';
+import {
+  getHuggingFaceGgufModelFiles,
+  searchHuggingFaceGgufModels,
+} from '../LocalLlmHubDiscover';
 
 describe('searchHuggingFaceGgufModels', () => {
   it('按关键词请求并归一化仓库与 GGUF 文件列表', async () => {
@@ -70,5 +73,51 @@ describe('searchHuggingFaceGgufModels', () => {
         fetchImpl: jest.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch,
       }),
     ).rejects.toThrow('huggingface_search_failed');
+  });
+
+  it('读取仓库文件详情、量化类型与 LFS sha256', async () => {
+    const fetchImpl = jest.fn(async (_input: string, _init?: RequestInit) =>
+      new Response(
+        JSON.stringify({
+          siblings: [
+            { rfilename: 'README.md', size: 10 },
+            {
+              rfilename: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
+              size: 491400032,
+              lfs: { sha256: 'abc123' },
+            },
+            { rfilename: 'model-f16.gguf', size: null, lfs: null },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const files = await getHuggingFaceGgufModelFiles({
+      id: 'Qwen/Qwen2.5-0.5B-Instruct-GGUF',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(files).toEqual([
+      {
+        name: 'model-f16.gguf',
+        sizeBytes: null,
+        quantization: 'F16',
+        sha256: null,
+      },
+      {
+        name: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
+        sizeBytes: 491400032,
+        quantization: 'Q4_K_M',
+        sha256: 'abc123',
+      },
+    ]);
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain(
+      '/api/models/Qwen/Qwen2.5-0.5B-Instruct-GGUF?blobs=true',
+    );
+    await expect(
+      getHuggingFaceGgufModelFiles({
+        id: 'bad id',
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      }),
+    ).rejects.toThrow('huggingface_detail_invalid');
   });
 });
