@@ -313,7 +313,11 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         snapshot={snapshot}
       />
       <HfConvertDialog open={hfConvertOpen} onClose={handleCloseHfConvert} />
-      <LlamaBuildDialog open={llamaBuildOpen} onClose={handleCloseLlamaBuild} />
+      <LlamaBuildDialog
+        open={llamaBuildOpen}
+        onClose={handleCloseLlamaBuild}
+        snapshot={snapshot}
+      />
     </>
   );
 }

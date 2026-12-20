@@ -1,12 +1,15 @@
 /**
  * 自定义 llama.cpp 构建目录窗口。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal } from 'antd';
+import { Button, Input, Modal, Select } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
-import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../shared/localLlm/contracts';
+import {
+  LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  type LocalLlmSnapshot,
+} from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
@@ -34,12 +37,21 @@ const ActionRow = styled.div`
   margin-top: 10px;
 `;
 
+// 区块分隔线
+const SectionDivider = styled.hr`
+  margin: 16px 0 10px;
+  border: none;
+  border-top: 1px solid ${theme.borderSoft};
+`;
+
 // 构建目录窗口属性
 interface LlamaBuildDialogProps {
   // 是否打开
   open: boolean;
   // 关闭
   onClose: () => void;
+  // 当前快照
+  snapshot: LocalLlmSnapshot;
 }
 
 // 自定义 llama.cpp 构建目录窗口
@@ -56,6 +68,20 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
   const [failed, setFailed] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 模型级构建：选中模型
+  const [selectedModelId, setSelectedModelId] = useState('');
+  // 模型级构建：目录
+  const [modelBuildDir, setModelBuildDir] = useState('');
+  // 模型级构建保存中
+  const [modelSaving, setModelSaving] = useState(false);
+
+  // 模型选项
+  const modelOptions = useMemo(
+    () => props.snapshot.models.map((model) => ({ value: model.id, label: model.displayName })),
+    [props.snapshot.models],
+  );
+  // 当前模型 ID
+  const activeModelId = selectedModelId || modelOptions[0]?.value || '';
 
   // 打开时读取已保存构建目录
   useEffect(() => {
@@ -74,6 +100,33 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
       .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, [props.open]);
+
+  // 打开或模型变化时读取模型级构建目录
+  useEffect(() => {
+    if (!props.open || !activeModelId) {
+      return;
+    }
+    if (!modelOptions.some((option) => option.value === activeModelId)) {
+      setSelectedModelId(modelOptions[0]?.value ?? '');
+      return;
+    }
+    let active = true;
+    void localLlmApi
+      .getModelBuild(activeModelId)
+      .then((result) => {
+        if (active) {
+          setModelBuildDir(result.directory ?? '');
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setFailed(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeModelId, modelOptions, props.open]);
 
   // 保存当前输入目录
   const handleSet = useCallback(async () => {
@@ -120,6 +173,46 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
     }
   }, [saving]);
 
+  // 保存当前模型的固定构建
+  const handleSetModelBuild = useCallback(async () => {
+    if (modelSaving || !activeModelId) {
+      return;
+    }
+    if (!modelBuildDir.trim()) {
+      setMessage('请输入模型级固定构建目录');
+      return;
+    }
+    setModelSaving(true);
+    setFailed(false);
+    try {
+      const result = await localLlmApi.setModelBuild(activeModelId, modelBuildDir.trim());
+      setModelBuildDir(result.directory ?? '');
+      setMessage('模型固定构建已保存，下次加载该模型时切换引擎。');
+    } catch {
+      setFailed(true);
+    } finally {
+      setModelSaving(false);
+    }
+  }, [activeModelId, modelBuildDir, modelSaving]);
+
+  // 清除当前模型的固定构建
+  const handleClearModelBuild = useCallback(async () => {
+    if (modelSaving || !activeModelId) {
+      return;
+    }
+    setModelSaving(true);
+    setFailed(false);
+    try {
+      await localLlmApi.setModelBuild(activeModelId, null);
+      setModelBuildDir('');
+      setMessage('模型固定构建已清除，该模型将使用全局构建。');
+    } catch {
+      setFailed(true);
+    } finally {
+      setModelSaving(false);
+    }
+  }, [activeModelId, modelSaving]);
+
   return (
     <Modal
       open={props.open}
@@ -165,6 +258,43 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
               }}
             >
               清除自定义构建
+            </Button>
+          </ActionRow>
+          <SectionDivider />
+          <Hint>模型级固定构建（可选）：优先于全局构建；下次加载该模型时切换引擎。</Hint>
+          <Select
+            value={activeModelId || undefined}
+            options={modelOptions}
+            placeholder="选择模型"
+            disabled={modelSaving}
+            onChange={setSelectedModelId}
+          />
+          <ActionRow>
+            <Input
+              value={modelBuildDir}
+              placeholder="例如 D:\\llama.cpp\\build-b-cuda"
+              disabled={modelSaving}
+              onChange={(event) => setModelBuildDir(event.target.value)}
+            />
+            <Button
+              type="primary"
+              loading={modelSaving}
+              disabled={modelSaving || !activeModelId}
+              onClick={() => {
+                void handleSetModelBuild();
+              }}
+            >
+              保存模型构建
+            </Button>
+            <Button
+              icon={<DeleteOutlined />}
+              loading={modelSaving}
+              disabled={modelSaving || !activeModelId}
+              onClick={() => {
+                void handleClearModelBuild();
+              }}
+            >
+              清除模型构建
             </Button>
           </ActionRow>
           {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}

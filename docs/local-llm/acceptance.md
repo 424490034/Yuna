@@ -870,6 +870,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：模型级固定 build 的 UI 入口、build 更新器/清理、多参数 benchmark sweep、按模式设置与真实推理验收。
 
+## 77. 部署功能补齐 29：模型级固定 llama.cpp 构建窗口 UI
+
+- `LlamaBuildDialog` 增加“模型级固定构建（可选）”区块：选择模型、显示并编辑该模型的固定构建目录，可保存或清除；保存后提示“下次加载该模型时切换引擎”，清除后提示将使用全局构建。
+- `LlamaBuildDialog` 接收当前快照用于模型选项；打开/切换模型时调用 `getModelBuild` 读取当前固定构建；输入与按钮在保存中禁用。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：build 更新器 / 清理、多参数 benchmark sweep、按模式设置与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
