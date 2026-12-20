@@ -6,10 +6,6 @@ import { Input } from 'antd';
 import {
   LOCAL_LLM_MIN_READINESS_TIMEOUT_MS,
   type LocalLlmCapabilitiesResponse,
-  type LocalLlmCpuMoeMode,
-  type LocalLlmDraftGpu,
-  type LocalLlmDraftKind,
-  type LocalLlmDraftSampling,
   type LocalLlmKvCacheType,
 } from '../../../../../../../shared/localLlm/contracts';
 import {
@@ -35,48 +31,16 @@ interface AdvancedPresetFieldsProps {
   capabilities: LocalLlmCapabilitiesResponse | null;
   // 可选的 LoRA 文件相对路径
   loraFiles: readonly string[];
-  // 当前模型是否有视觉投影器
-  hasMmproj: boolean;
-  // 当前模型是否有草稿模型
-  hasDraft: boolean;
   // 更新表单片段
   onChange: (patch: Partial<LoadPresetFormState>) => void;
 }
-
-// 草稿算法选项
-const DRAFT_KIND_OPTIONS: Array<{ value: LocalLlmDraftKind; label: string }> = [
-  { value: 'draft-simple', label: '简单草稿' },
-  { value: 'draft-eagle3', label: 'EAGLE-3' },
-  { value: 'draft-mtp', label: 'MTP' },
-];
-
-// 草稿采样方式选项
-const DRAFT_SAMPLING_OPTIONS: Array<{ value: LocalLlmDraftSampling; label: string }> = [
-  { value: 'auto', label: '自动' },
-  { value: 'greedy', label: '贪心' },
-  { value: 'probabilistic', label: '概率采样' },
-];
-
-// 草稿模型放置选项
-const DRAFT_GPU_OPTIONS: Array<{ value: LocalLlmDraftGpu; label: string }> = [
-  { value: 'auto', label: '自动' },
-  { value: 'gpu', label: 'GPU' },
-  { value: 'cpu', label: 'CPU' },
-];
-
-// MoE 专家卸载选项
-const CPU_MOE_OPTIONS: Array<{ value: LocalLlmCpuMoeMode; label: string }> = [
-  { value: 'off', label: '关闭' },
-  { value: 'all', label: '全部专家在 CPU' },
-  { value: 'custom', label: '前 N 层专家在 CPU' },
-];
 
 // 高级参数字段
 export function AdvancedPresetFields(
   props: AdvancedPresetFieldsProps,
 ): ReactElement {
   // 解构表单与回调
-  const { form, capabilities, loraFiles, hasMmproj, hasDraft, onChange } = props;
+  const { form, capabilities, loraFiles, onChange } = props;
   // 当前模块支持的高级参数
   const support = capabilities?.advancedParameters;
   // 键值缓存量化选项
@@ -118,131 +82,6 @@ export function AdvancedPresetFields(
           value={form.kvCacheType}
           options={kvOptions}
           onChange={(kvCacheType) => onChange({ kvCacheType })}
-        />
-      ) : null}
-      {support?.kvCacheQuantization ? (
-        <SelectField<LocalLlmKvCacheType>
-          label="K 缓存量化"
-          value={form.kvCacheTypeK}
-          options={kvOptions}
-          onChange={(kvCacheTypeK) => onChange({ kvCacheTypeK })}
-        />
-      ) : null}
-      {support?.kvCacheQuantization ? (
-        <SelectField<LocalLlmKvCacheType>
-          label="V 缓存量化"
-          value={form.kvCacheTypeV}
-          options={kvOptions}
-          onChange={(kvCacheTypeV) => onChange({ kvCacheTypeV })}
-        />
-      ) : null}
-      {support?.visionProjector && hasMmproj ? (
-        <BooleanField
-          label="视觉投影器"
-          value={form.useMmproj}
-          onChange={(useMmproj) => onChange({ useMmproj })}
-        />
-      ) : null}
-      {support?.visionProjector && hasMmproj ? (
-        <BooleanField
-          label="视觉投影器留 CPU"
-          value={form.mmprojOnCpu}
-          onChange={(mmprojOnCpu) => onChange({ mmprojOnCpu })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <BooleanField
-          label="草稿模型投机解码"
-          value={form.useDraft}
-          onChange={(useDraft) => onChange({ useDraft })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <SelectField<LocalLlmDraftKind>
-          label="草稿算法"
-          value={form.draftKind}
-          options={DRAFT_KIND_OPTIONS}
-          onChange={(draftKind) => onChange({ draftKind })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <NumberField
-          label="草稿 token 数"
-          value={form.draftTokens ?? null}
-          min={1}
-          max={64}
-          precision={0}
-          onChange={(draftTokens) => onChange({ draftTokens })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <NumberField
-          label="最少草稿 token 数"
-          value={form.draftMinTokens ?? null}
-          min={0}
-          max={64}
-          precision={0}
-          onChange={(draftMinTokens) => onChange({ draftMinTokens })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <NumberField
-          label="草稿最低概率"
-          value={form.draftPMin ?? null}
-          min={0}
-          max={1}
-          step={0.05}
-          precision={2}
-          onChange={(draftPMin) => onChange({ draftPMin })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <SelectField<LocalLlmDraftSampling>
-          label="草稿采样"
-          value={form.draftSampling}
-          options={DRAFT_SAMPLING_OPTIONS}
-          onChange={(draftSampling) => onChange({ draftSampling })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <SelectField<LocalLlmDraftGpu>
-          label="草稿模型位置"
-          value={form.draftGpu}
-          options={DRAFT_GPU_OPTIONS}
-          onChange={(draftGpu) => onChange({ draftGpu })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <SelectField<LocalLlmKvCacheType>
-          label="草稿 K 缓存"
-          value={form.draftCacheTypeK}
-          options={kvOptions}
-          onChange={(draftCacheTypeK) => onChange({ draftCacheTypeK })}
-        />
-      ) : null}
-      {support?.speculativeDecoding && hasDraft ? (
-        <SelectField<LocalLlmKvCacheType>
-          label="草稿 V 缓存"
-          value={form.draftCacheTypeV}
-          options={kvOptions}
-          onChange={(draftCacheTypeV) => onChange({ draftCacheTypeV })}
-        />
-      ) : null}
-      {support?.moeOffload ? (
-        <SelectField<LocalLlmCpuMoeMode>
-          label="MoE 专家卸载"
-          value={form.cpuMoeMode}
-          options={CPU_MOE_OPTIONS}
-          onChange={(cpuMoeMode) => onChange({ cpuMoeMode })}
-        />
-      ) : null}
-      {support?.moeOffload && form.cpuMoeMode === 'custom' ? (
-        <NumberField
-          label="CPU 卸载专家层数"
-          value={form.cpuMoeLayers ?? null}
-          min={0}
-          precision={0}
-          onChange={(cpuMoeLayers) => onChange({ cpuMoeLayers })}
         />
       ) : null}
       {support?.mmap ? (

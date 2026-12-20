@@ -464,16 +464,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：`loadPreset.test.ts` 7 tests 通过（新增 LoRA 能力支持/不支持分支）；`contracts.test.ts`（117 tests 含 supervisor/loadPreset）通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
 
 待继续：vision projector / draft / MoE CPU 卸载 / 参数与显存估算动态联动等。
-
-## 29. 参考功能补齐 2：视觉投影器 / 投机解码 / MoE / K-V 分离（2026-12-20，lead）
-
-- 共享契约、zod 校验、JSON Schema、TS 端与 Rust 引擎两端新增并接线：
-  - 视觉投影器：`useMmproj`、`mmprojOnCpu`（`--mmproj`、`--no-mmproj-offload`）；
-  - 投机解码：`useDraft`、`draftKind`（`draft-simple`/`draft-eagle3`/`draft-mtp`，`--spec-type`）、`draftTokens`、`draftMinTokens`、`draftPMin`、`draftSampling`、`draftGpu`、`draftCacheTypeK/V`（`--spec-draft-*`）；
-  - MoE：`cpuMoeMode`（off/all/custom，`--cpu-moe` / `--n-cpu-moe`）与 `cpuMoeLayers`；
-  - 键值缓存：`kvCacheTypeK` / `kvCacheTypeV` 分别传 `--cache-type-k` / `--cache-type-v`，旧 `kvCacheType` 继续作为两端缺省；
-  - 同时修正了一个真实缺陷：原 Rust 引擎在 draft 配对时传已废弃的 `--model-draft`，现已改为 b13506 支持的 `--spec-type draft-*` + `--spec-draft-model`。
-- 引擎能力声明新增 `advancedParameters.visionProjector / speculativeDecoding / moeOffload`；加载页只在模型有配对资源且能力支持时显示对应控件（视觉投影器、草稿模型、MoE 卸载、K/V 缓存、草稿 K/V）。所有新字段均为可选，缺省保持旧行为。
-- 验证：Rust `cargo test --workspace --offline` 全部通过（含新的 `--spec-draft-*`/`--cache-type-k`/`--cache-type-v`/`--no-mmproj-offload`/`--cpu-moe` 参数断言）；相关 TS 测试（contracts + loadPreset）通过并新增视觉/投机/MoE/K-V 分支断言；ESLint exit 0、serial typecheck exit 0、build exit 0。
-
-注意：本轮仅完成契约、引擎参数、管理页表单与单测；视觉投影器/投机解码/MoE 的真实推理尚未实机跑，显存估算动态联动、mlock/chat template/extra args/Thinking、模型 watch/labels、日志、默认值持久化、多模型腾挪等仍待补。

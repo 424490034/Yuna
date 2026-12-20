@@ -188,8 +188,6 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
           form={form}
           capabilities={capabilities}
           loraFiles={model.resources.loraFiles ?? []}
-          hasMmproj={model.resources.hasMmproj}
-          hasDraft={model.resources.hasDraft}
           advancedOpen={advancedOpen}
           onChange={patchForm}
         />

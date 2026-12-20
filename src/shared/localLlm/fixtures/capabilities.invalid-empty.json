@@ -41,10 +41,7 @@
       "mmap": false,
       "ropeScaling": false,
       "tensorSplit": false,
-      "lora": false,
-      "visionProjector": true,
-      "speculativeDecoding": true,
-      "moeOffload": true
+      "lora": false
     }
   }
 }
