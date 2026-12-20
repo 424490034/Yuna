@@ -16,8 +16,6 @@ export const localLlmSelectModuleHandler = handlers.selectModule;
 export const localLlmClearModuleHandler = handlers.clearModule;
 // 重新扫描模型目录
 export const localLlmScanModelsHandler = handlers.scanModels;
-// 按加载预设估算显存占用
-export const localLlmModelsEstimateHandler = handlers.estimateMemory;
 // 加载模型实例
 export const localLlmLoadInstanceHandler = handlers.loadInstance;
 // 卸载模型实例

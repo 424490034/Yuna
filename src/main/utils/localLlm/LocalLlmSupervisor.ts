@@ -13,13 +13,11 @@ import { createInterface } from 'node:readline';
 import {
   LOCAL_LLM_ENV_DATA_DIR,
   LOCAL_LLM_ENV_TOKEN,
-  LOCAL_LLM_FAULT_CODES,
   LOCAL_LLM_PROTOCOL_VERSION,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   createLocalLlmFault,
   type LocalLlmCapabilitiesResponse,
   type LocalLlmDiagnosticDetail,
-  type LocalLlmEstimateResponse,
   type LocalLlmFault,
   type LocalLlmFaultCode,
   type LocalLlmHandshake,
@@ -649,29 +647,6 @@ export class LocalLlmSupervisor {
         this.publish();
       }
       return { snapshot: this.getSnapshot(), fault: null };
-    });
-  }
-
-  // 按加载预设估算显存/内存占用，不创建实例
-  async estimateMemory(
-    request: LocalLlmLoadRequest,
-  ): Promise<LocalLlmResult<LocalLlmEstimateResponse>> {
-    const validated = validateLocalLlmLoadRequest(request);
-    if (!validated.ok) {
-      return validated;
-    }
-    const engine = this.active;
-    if (engine === null || this.managerState !== 'ready') {
-      return {
-        ok: false,
-        fault: createLocalLlmFault({
-          code: LOCAL_LLM_FAULT_CODES.engineUnavailable,
-          detail: { reason: 'not_ready' },
-        }),
-      };
-    }
-    return engine.client.estimate(validated.value, {
-      timeoutMs: this.timings.requestTimeoutMs,
     });
   }
 

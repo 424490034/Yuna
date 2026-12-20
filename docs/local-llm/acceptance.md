@@ -495,11 +495,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：新增 `localLlmPreferences.test.ts`（圆环读写、损坏回退、每模型表单回读）与原有 `ModelLibrary.test.tsx`/`loadPreset.test.ts` 共 15 tests 通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
 
 注意：持久化位于渲染层 localStorage（界面偏好），不涉及引擎/配置权威状态；模型标签、目录 watch、实时日志、多模型等仍待补。
-
-## 32. 参考功能补齐 5：加载表单动态显存/内存估算（2026-12-20，lead）
-
-- 引擎新增只读估算端点 `POST /v1/models/estimate`（请求体同 LoadRequest），返回 `EstimateResponse { backend, totalBytes, vramBytes, ramBytes, memoryBudgetBytes, fits }`；核心基于当前模型与预设调用既有 `memory_estimate::estimate`，不创建实例、不改变运行态。
-- 管理接口新增 `/local-llm/models/estimate` 与 `LocalLlmApi.estimateMemory`；主进程 Supervisor/Service/handler 完成透传。
-- 加载表单在表单/能力变化后 300ms 防抖调用估算；`MemoryEstimate` 改为显示按当前预设估算的总占用、后端内存预算、是否可放入、显存与内存拆分；无动态结果时回退静态估算。请求失败会回退静态估算，不阻断加载。
-- 契约 zod、JSON Schema、Rust 契约与 fixture 同步更新；JSON Schema 已重新生成并同步到引擎（含新 hash）。
-- 验证：Rust `cargo test --workspace --offline` 全部通过；TS contracts 94 tests、handlers 及本地 LLM 相关测试通过；ESLint exit 0；此前 typecheck 已通过，最终全量 typecheck 被工作区中并行的 wallpaper/theme 未完成文件（缺少 `ThemeColorField`）阻塞，属本次无关改动，未动该文件。

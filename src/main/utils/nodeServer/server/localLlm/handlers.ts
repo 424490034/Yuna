@@ -8,8 +8,6 @@
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDistributionListing,
-  type LocalLlmEstimateResponse,
-  type LocalLlmLoadRequest,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmModuleSelection,
   type LocalLlmScanRequest,
@@ -43,10 +41,6 @@ export interface LocalLlmRouteHandlers {
   loadInstance: (
     context?: LocalLlmHandlerContext<LocalLlmLoadInstanceRequest>,
   ) => Promise<LocalLlmSnapshot>;
-  // 按加载预设估算显存/内存占用
-  estimateMemory: (
-    context?: LocalLlmHandlerContext<LocalLlmLoadRequest>,
-  ) => Promise<LocalLlmEstimateResponse>;
   // 卸载模型实例
   unloadInstance: (
     context?: LocalLlmHandlerContext<LocalLlmUnloadInstanceRequest>,
@@ -150,18 +144,6 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return result.snapshot;
-    },
-    async estimateMemory(context) {
-      const service = requireService(getService);
-      const validated = validateLocalLlmLoadRequest(context?.requestBody?.body);
-      if (!validated.ok) {
-        throw unavailable();
-      }
-      const result = await service.estimateMemory(validated.value);
-      if (!result.ok) {
-        throw unavailable();
-      }
-      return result.value;
     },
     async unloadInstance(context) {
       const service = requireService(getService);

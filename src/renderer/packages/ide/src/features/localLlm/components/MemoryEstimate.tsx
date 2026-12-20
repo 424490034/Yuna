@@ -6,7 +6,6 @@ import styled from 'styled-components';
 import type {
   LocalLlmBackendKind,
   LocalLlmCapabilitiesResponse,
-  LocalLlmEstimateResponse,
   LocalLlmModelSummary,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
@@ -38,22 +37,18 @@ interface MemoryEstimateProps {
   capabilities: LocalLlmCapabilitiesResponse | null;
   // 当前选择的推理后端
   backend?: LocalLlmBackendKind;
-  // 当前表单的动态估算结果；缺省时回落到模型静态估算
-  estimate?: LocalLlmEstimateResponse | null;
 }
 
 // 显存估算区块
 export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
   // 按所选后端估算可用内存上限
-  const capacityBytes = props.estimate
-    ? props.estimate.memoryBudgetBytes
-    : resolveMemoryCapacityBytes(props.capabilities, props.backend);
-  const estimatedBytes = props.estimate
-    ? props.estimate.totalBytes
-    : props.model.estimatedMemoryBytes;
+  const capacityBytes = resolveMemoryCapacityBytes(
+    props.capabilities,
+    props.backend,
+  );
   // 估算占用比例
   const usagePercent = getMemoryUsagePercent(
-    estimatedBytes,
+    props.model.estimatedMemoryBytes,
     capacityBytes,
   );
 
@@ -61,7 +56,7 @@ export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
     <SectionBlock>
       <SectionTitle>显存估算</SectionTitle>
       <div>
-        <MemoryValue>{formatBytes(estimatedBytes)}</MemoryValue>
+        <MemoryValue>{formatBytes(props.model.estimatedMemoryBytes)}</MemoryValue>
         <MutedText>
           {capacityBytes !== null
             ? ` / 可用 ${formatBytes(capacityBytes)}`
@@ -87,12 +82,6 @@ export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
             }
           />
         </MeterTrack>
-      ) : null}
-      {props.estimate ? (
-        <MutedText>
-          {props.estimate.fits ? '按当前预设可放入内存预算' : '按当前预设超出内存预算'}
-          {` · 显存 ${formatBytes(props.estimate.vramBytes)} · 内存 ${formatBytes(props.estimate.ramBytes)}`}
-        </MutedText>
       ) : null}
       <MutedText>主权重 {formatBytes(props.model.sizeBytes)}</MutedText>
     </SectionBlock>

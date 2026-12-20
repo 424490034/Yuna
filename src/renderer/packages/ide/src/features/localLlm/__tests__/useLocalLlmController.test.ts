@@ -24,14 +24,6 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     unloadInstance: jest.fn(async () => READY_SNAPSHOT),
     listInstallableModules: jest.fn(async () => []),
     installModule: jest.fn(async () => READY_SNAPSHOT),
-    estimateMemory: jest.fn(async () => ({
-      backend: 'cuda' as const,
-      totalBytes: 1024,
-      vramBytes: 1024,
-      ramBytes: 0,
-      memoryBudgetBytes: 2048,
-      fits: true,
-    })),
     ...overrides,
   };
 }

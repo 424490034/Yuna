@@ -38,9 +38,6 @@
     "loadResult": {
       "$ref": "#/$defs/LocalLlmLoadResult"
     },
-    "estimateResult": {
-      "$ref": "#/$defs/LocalLlmEstimateResult"
-    },
     "unloadRequest": {
       "$ref": "#/$defs/LocalLlmUnloadRequest"
     },
@@ -76,7 +73,6 @@
     "scanResult",
     "loadRequest",
     "loadResult",
-    "estimateResult",
     "unloadRequest",
     "unloadResult",
     "instancesResult",
@@ -1611,77 +1607,6 @@
         "unloading",
         "faulted"
       ]
-    },
-    "LocalLlmEstimateResult": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "ok": {
-              "type": "boolean",
-              "const": true
-            },
-            "value": {
-              "$ref": "#/$defs/LocalLlmEstimateResponse"
-            }
-          },
-          "required": [
-            "ok",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "$ref": "#/$defs/LocalLlmErrorEnvelope"
-        }
-      ]
-    },
-    "LocalLlmEstimateResponse": {
-      "type": "object",
-      "properties": {
-        "backend": {
-          "type": "string",
-          "enum": [
-            "cpu",
-            "cuda",
-            "rocm",
-            "vulkan",
-            "metal"
-          ]
-        },
-        "totalBytes": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "vramBytes": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "ramBytes": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "memoryBudgetBytes": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "fits": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "backend",
-        "totalBytes",
-        "vramBytes",
-        "ramBytes",
-        "memoryBudgetBytes",
-        "fits"
-      ],
-      "additionalProperties": false
     },
     "LocalLlmUnloadRequest": {
       "type": "object",
