@@ -29,6 +29,11 @@
 - `superAgent` 独立 release 构建成功，签名模块通过真实解析器与公钥校验；
 - 构建出的模块启动 `/api/bootstrap` 成功，无令牌返回 401；
 - 新增 resolver/config/service 单测通过，类型检查与 ESLint 通过。
+- 隔离调试实例（`start:debug:ide` 的 Vite 直接启动，端口 5391/9333/9340，独立 userData）实机验证：
+  - 未配置时 Super Agent 窗口实际渲染加载门控；
+  - 通过窗口内加载 API 选择 `yuna-platform-rust/build/superAgent` 后状态变为 `ready`，门控卸载并挂载 OSA App；
+  - 清除配置后立即回到未配置门控，后端进程停止；
+  - 尚未用系统文件夹选择框的点击流程完成验收（API 选择已验证）。
 
 ## 待完成
 
