@@ -44,3 +44,7 @@ export const localLlmDiscoverDownloadCancelHandler = handlers.cancelDiscoverDown
 export const localLlmDiscoverModelUpdatesHandler = handlers.checkModelUpdates;
 // 对已加载本地模型跑一次简短速度测试
 export const localLlmBenchmarkHandler = handlers.benchmark;
+// 开始 GGUF 量化任务
+export const localLlmQuantizeHandler = handlers.quantizeModel;
+// 查询 GGUF 量化任务状态
+export const localLlmQuantizeStatusHandler = handlers.quantizeStatus;

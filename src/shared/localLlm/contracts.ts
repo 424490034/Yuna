@@ -1195,6 +1195,8 @@ export interface LocalLlmModelSummary {
   resources: {
     // 是否存在主权重
     hasPrimary: boolean;
+    // 主权重文件相对路径；旧快照可能缺省
+    primaryFile?: string | null;
     // 是否存在视觉投影器
     hasMmproj: boolean;
     // 是否存在草稿模型
@@ -1402,6 +1404,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   },
   // 对已加载本地模型跑一次简短速度测试
   benchmark: { name: 'LocalLlmBenchmark', path: '/local-llm/benchmark' },
+  // 开始 GGUF 量化任务
+  quantizeModel: { name: 'LocalLlmQuantize', path: '/local-llm/quantize' },
+  // 查询 GGUF 量化任务状态
+  quantizeStatus: { name: 'LocalLlmQuantizeStatus', path: '/local-llm/quantize/status' },
 } as const;
 
 // 管理路由名类型
@@ -1573,6 +1579,55 @@ export interface LocalLlmBenchmarkResult {
   tokensPerSecond: number | null;
   // 输出字符数
   outputChars: number;
+}
+
+// 可选量化类型
+export const LOCAL_LLM_QUANTIZATION_TYPES = [
+  'Q8_0',
+  'Q6_K',
+  'Q5_K_M',
+  'Q4_K_M',
+  'Q4_K_S',
+  'Q3_K_M',
+  'Q2_K',
+  'IQ4_XS',
+  'IQ3_M',
+  'IQ2_M',
+  'IQ1_M',
+  'BF16',
+  'F16',
+  'F32',
+] as const;
+
+// 量化类型
+export type LocalLlmQuantizationType = (typeof LOCAL_LLM_QUANTIZATION_TYPES)[number];
+
+// 量化请求
+export interface LocalLlmQuantizeRequest {
+  // 已扫描的模型 ID
+  modelId: string;
+  // 目标量化类型
+  type: LocalLlmQuantizationType;
+  // 是否允许重新量化已量化模型
+  allowRequantize?: boolean;
+  // 线程数
+  threads?: number;
+}
+
+// 量化任务状态
+export interface LocalLlmQuantizeStatus {
+  // 任务 ID
+  taskId: string;
+  // 模型 ID
+  modelId: string;
+  // 目标量化类型
+  type: LocalLlmQuantizationType;
+  // running / done / failed
+  state: 'running' | 'done' | 'failed';
+  // 成功后输出文件名
+  outputFileName: string | null;
+  // 失败原因代码
+  error: string | null;
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

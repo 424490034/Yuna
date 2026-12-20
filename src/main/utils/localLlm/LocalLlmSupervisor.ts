@@ -351,6 +351,7 @@ function buildModelSummary(
     capabilities: record.capabilities,
     resources: {
       hasPrimary: true,
+      primaryFile: record.pairing.primary.file,
       hasMmproj: record.pairing.mmproj !== null,
       hasDraft: record.pairing.draft !== null,
       loraCount: record.pairing.lora.length,

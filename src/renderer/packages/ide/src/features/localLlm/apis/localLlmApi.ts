@@ -16,6 +16,8 @@ import {
   type LocalLlmModelDownloadStatus,
   type LocalLlmModelUpdateResponse,
   type LocalLlmBenchmarkResult,
+  type LocalLlmQuantizeRequest,
+  type LocalLlmQuantizeStatus,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -97,6 +99,10 @@ export interface LocalLlmApi {
     prompt?: string;
     maxTokens?: number;
   }) => Promise<LocalLlmBenchmarkResult>;
+  // 开始 GGUF 量化任务
+  quantizeModel: (input: LocalLlmQuantizeRequest) => Promise<LocalLlmQuantizeStatus>;
+  // 查询 GGUF 量化任务状态
+  getQuantizeStatus: (taskId: string) => Promise<LocalLlmQuantizeStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -436,6 +442,32 @@ function parseBenchmarkResult(input: unknown): LocalLlmBenchmarkResult {
   };
 }
 
+// 校验量化任务状态
+function parseQuantizeStatus(input: unknown): LocalLlmQuantizeStatus {
+  const record = input as Record<string, unknown> | null;
+  const states = ['running', 'done', 'failed'];
+  if (
+    !record ||
+    typeof record.taskId !== 'string' ||
+    typeof record.modelId !== 'string' ||
+    typeof record.type !== 'string' ||
+    typeof record.state !== 'string' ||
+    !states.includes(record.state) ||
+    (record.outputFileName !== null && typeof record.outputFileName !== 'string') ||
+    (record.error !== null && typeof record.error !== 'string')
+  ) {
+    throw new Error('local_llm_quantize_status_invalid');
+  }
+  return {
+    taskId: record.taskId,
+    modelId: record.modelId,
+    type: record.type as LocalLlmQuantizeStatus['type'],
+    state: record.state as LocalLlmQuantizeStatus['state'],
+    outputFileName: record.outputFileName,
+    error: record.error,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -576,5 +608,15 @@ export const localLlmApi: LocalLlmApi = {
   async benchmarkModel(input) {
     const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.benchmark.path, input);
     return parseBenchmarkResult(raw);
+  },
+  async quantizeModel(input) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.quantizeModel.path, input);
+    return parseQuantizeStatus(raw);
+  },
+  async getQuantizeStatus(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.quantizeStatus.path, {
+      taskId,
+    });
+    return parseQuantizeStatus(raw);
   },
 };

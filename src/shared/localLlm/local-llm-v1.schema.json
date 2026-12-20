@@ -2719,6 +2719,17 @@
             "hasPrimary": {
               "type": "boolean"
             },
+            "primaryFile": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "hasMmproj": {
               "type": "boolean"
             },

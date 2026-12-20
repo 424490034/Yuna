@@ -5,6 +5,7 @@
  * 任何启动失败都只体现在快照与诊断日志中，不阻断宿主应用启动。
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   LOCAL_LLM_IPC_CHANNELS,
@@ -398,6 +399,35 @@ export class LocalLlmService {
       module.moduleRoot,
       ...module.manifest.dataLayout.modelsDir.split(/[\\/]+/).filter(Boolean),
     );
+  }
+
+  // 解析已扫描模型的主权重绝对路径；模型或路径无效时返回 null
+  getModelSourcePath(modelId: string): string | null {
+    const modelsDir = this.getModelsDirectory();
+    const summary = this.supervisor.getSnapshot().models.find((model) => model.id === modelId);
+    const relative = summary?.resources.primaryFile;
+    if (!modelsDir || !relative) {
+      return null;
+    }
+    const root = path.resolve(modelsDir);
+    const target = path.resolve(root, ...relative.split(/[\\/]+/).filter(Boolean));
+    return target.startsWith(`${root}${path.sep}`) ? target : null;
+  }
+
+  // 在当前模块常见位置查找 llama.cpp 工具（如 llama-quantize）
+  getLlamaToolPath(toolName: string): string | null {
+    const module = this.lastResolvedModule;
+    if (!module) {
+      return null;
+    }
+    const executable = process.platform === 'win32' ? `${toolName}.exe` : toolName;
+    const candidates = [
+      path.join(module.moduleRoot, 'runtime', 'llama.cpp', executable),
+      path.join(module.moduleRoot, 'runtime', 'llama.cpp', 'bin', executable),
+      path.join(module.moduleRoot, 'runtime', executable),
+      path.join(module.moduleRoot, 'bin', executable),
+    ];
+    return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
   }
 
   // 读取最近修改的模块日志尾部；没有日志时返回空列表

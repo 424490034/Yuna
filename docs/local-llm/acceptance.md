@@ -716,6 +716,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：多参数 sweep benchmark、量化、llama.cpp build 管理、按模式设置等其它部署待办。
 
+## 59. 部署功能补齐 12：GGUF 量化后端（llama-quantize）
+
+- `LocalLlmModelSummary.resources` 新增可选 `primaryFile`，Supervisor 从引擎 `pairing.primary.file` 映射；`LocalLlmService.getModelSourcePath(modelId)` 在模型目录内安全解析主权重路径；`getLlamaToolPath('llama-quantize')` 在模块 `runtime/llama.cpp`、`runtime/.../bin`、`runtime`、`bin` 候选位置查找工具。
+- 新增 `LocalLlmQuantizeManager`：调用 `llama-quantize [--allow-requantize] <source> <temp> <type> [threads]`，先写 `<stem>-<TYPE>.gguf.tmp-<task>.gguf`，成功后改名为 `<stem>-<TYPE>.gguf`；目标已存在拒绝启动，工具失败清理临时文件并置 `failed`（error `quantize_failed`）。
+- 量化类型：Q8_0 / Q6_K / Q5_K_M / Q4_K_M / Q4_K_S / Q3_K_M / Q2_K / IQ4_XS / IQ3_M / IQ2_M / IQ1_M / BF16 / F16 / F32。
+- 新增路由 `/local-llm/quantize`、`/local-llm/quantize/status` 与对应 `LocalLlmApi.quantizeModel` / `getQuantizeStatus`；handler 校验类型、线程数（1–128）、源模型与工具存在。
+- 契约更新：共享 JSON schema 重新生成（因 `primaryFile`），引擎 `contracts/local-llm-v1.schema.json` 与哈希同步更新；Rust `cargo test --workspace --offline` 通过。
+- 验证：新增 `LocalLlmQuantizeManager.test.ts` 2 tests（临时输出改名、拒绝覆盖、工具失败）；quantize / contracts / handlers 共 114 tests 通过；LocalLlmSupervisor + contracts 110 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：量化 UI 页/按钮与任务轮询界面、imatrix 生成、HF 模型转 GGUF；多参数 benchmark、build 管理、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

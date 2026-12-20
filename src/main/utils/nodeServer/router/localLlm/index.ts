@@ -14,6 +14,8 @@ import {
   localLlmDiscoverDownloadCancelHandler,
   localLlmDiscoverModelUpdatesHandler,
   localLlmBenchmarkHandler,
+  localLlmQuantizeHandler,
+  localLlmQuantizeStatusHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -40,4 +42,6 @@ export default {
   [NodeIPCServerUrl.LocalLlmDiscoverDownloadCancel]: localLlmDiscoverDownloadCancelHandler,
   [NodeIPCServerUrl.LocalLlmDiscoverModelUpdates]: localLlmDiscoverModelUpdatesHandler,
   [NodeIPCServerUrl.LocalLlmBenchmark]: localLlmBenchmarkHandler,
+  [NodeIPCServerUrl.LocalLlmQuantize]: localLlmQuantizeHandler,
+  [NodeIPCServerUrl.LocalLlmQuantizeStatus]: localLlmQuantizeStatusHandler,
 };

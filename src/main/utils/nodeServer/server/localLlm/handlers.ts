@@ -6,6 +6,7 @@
  */
 
 import {
+  LOCAL_LLM_QUANTIZATION_TYPES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDistributionListing,
   type LocalLlmEstimateResponse,
@@ -15,6 +16,8 @@ import {
   type LocalLlmModelDownloadStatus,
   type LocalLlmModelUpdateResponse,
   type LocalLlmBenchmarkResult,
+  type LocalLlmQuantizeStatus,
+  type LocalLlmQuantizationType,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -39,6 +42,7 @@ import {
 import { LocalLlmModelDownloadManager } from '../../../localLlm/LocalLlmModelDownloadManager';
 import { checkLocalModelUpdates } from '../../../localLlm/LocalLlmModelUpdates';
 import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
+import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManager';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -116,6 +120,19 @@ export interface LocalLlmRouteHandlers {
       maxTokens?: number;
     }>,
   ) => Promise<LocalLlmBenchmarkResult>;
+  // 开始 GGUF 量化任务
+  quantizeModel: (
+    context?: LocalLlmHandlerContext<{
+      modelId: string;
+      type: string;
+      allowRequantize?: boolean;
+      threads?: number;
+    }>,
+  ) => Promise<LocalLlmQuantizeStatus>;
+  // 查询 GGUF 量化任务状态
+  quantizeStatus: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmQuantizeStatus>;
 }
 
 // 构造统一不可用错误
@@ -157,6 +174,7 @@ export function createLocalLlmHandlers(
   getService: () => LocalLlmService | null,
 ): LocalLlmRouteHandlers {
   const modelDownloads = new LocalLlmModelDownloadManager();
+  const quantizeManager = new LocalLlmQuantizeManager();
   return {
     async snapshot(context) {
       // 快照读取不依赖请求体
@@ -445,6 +463,58 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async quantizeModel(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.modelId !== 'string' ||
+        typeof body.type !== 'string' ||
+        !LOCAL_LLM_QUANTIZATION_TYPES.includes(body.type as LocalLlmQuantizationType)
+      ) {
+        throw unavailable();
+      }
+      if (body.allowRequantize !== undefined && typeof body.allowRequantize !== 'boolean') {
+        throw unavailable();
+      }
+      if (
+        body.threads !== undefined &&
+        (typeof body.threads !== 'number' ||
+          !Number.isInteger(body.threads) ||
+          body.threads < 1 ||
+          body.threads > 128)
+      ) {
+        throw unavailable();
+      }
+      const sourcePath = service.getModelSourcePath(body.modelId);
+      const toolPath = service.getLlamaToolPath('llama-quantize');
+      if (!sourcePath || !toolPath) {
+        throw unavailable();
+      }
+      try {
+        return quantizeManager.start({
+          modelId: body.modelId,
+          type: body.type as LocalLlmQuantizationType,
+          sourcePath,
+          toolPath,
+          ...(body.allowRequantize === true ? { allowRequantize: true } : {}),
+          ...(typeof body.threads === 'number' ? { threads: body.threads } : {}),
+        });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async quantizeStatus(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = quantizeManager.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
     },
   };
 }

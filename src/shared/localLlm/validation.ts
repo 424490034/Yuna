@@ -734,6 +734,7 @@ export const localLlmModelSummarySchema: z.ZodType<LocalLlmModelSummary> = z
     resources: z
       .object({
         hasPrimary: z.boolean(),
+        primaryFile: z.string().max(1024).nullable().optional(),
         hasMmproj: z.boolean(),
         hasDraft: z.boolean(),
         loraCount: z.number().int().min(0),

@@ -558,6 +558,8 @@ describe('导出常量冻结', () => {
         path: '/local-llm/discover/updates',
       },
       benchmark: { name: 'LocalLlmBenchmark', path: '/local-llm/benchmark' },
+      quantizeModel: { name: 'LocalLlmQuantize', path: '/local-llm/quantize' },
+      quantizeStatus: { name: 'LocalLlmQuantizeStatus', path: '/local-llm/quantize/status' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);
