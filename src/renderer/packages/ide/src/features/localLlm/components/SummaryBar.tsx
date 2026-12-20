@@ -8,6 +8,7 @@ import {
   AppstoreOutlined,
   CompassOutlined,
   DeleteOutlined,
+  ExperimentOutlined,
   FileTextOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
@@ -62,6 +63,8 @@ interface SummaryBarProps {
   onOpenDiscover: () => void;
   // 打开速度测试窗口
   onOpenBenchmark: () => void;
+  // 打开量化任务窗口
+  onOpenQuantize: () => void;
 }
 
 // 描述当前硬件
@@ -152,6 +155,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<ExperimentOutlined />}
+          title="量化 GGUF 模型"
+          aria-label="量化 GGUF 模型"
+          onClick={props.onOpenQuantize}
         />
         <Button
           type="text"

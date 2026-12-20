@@ -26,6 +26,7 @@ import { ModelLogDialog } from './ModelLogDialog';
 import { AdaptersDialog } from './AdaptersDialog';
 import { DiscoverDialog } from './DiscoverDialog';
 import { BenchmarkDialog } from './BenchmarkDialog';
+import { QuantizeDialog } from './QuantizeDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -79,6 +80,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [discoverOpen, setDiscoverOpen] = useState(false);
   // 速度测试窗口是否打开
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
+  // 量化任务窗口是否打开
+  const [quantizeOpen, setQuantizeOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -157,6 +160,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenBenchmark = useCallback(() => setBenchmarkOpen(true), []);
   // 关闭速度测试窗口
   const handleCloseBenchmark = useCallback(() => setBenchmarkOpen(false), []);
+  // 打开量化任务窗口
+  const handleOpenQuantize = useCallback(() => setQuantizeOpen(true), []);
+  // 关闭量化任务窗口
+  const handleCloseQuantize = useCallback(() => setQuantizeOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -216,6 +223,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenAdapters={handleOpenAdapters}
         onOpenDiscover={handleOpenDiscover}
         onOpenBenchmark={handleOpenBenchmark}
+        onOpenQuantize={handleOpenQuantize}
       />
       <MainLayout>
         <LibraryColumn>
@@ -268,6 +276,11 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
       <BenchmarkDialog
         open={benchmarkOpen}
         onClose={handleCloseBenchmark}
+        snapshot={snapshot}
+      />
+      <QuantizeDialog
+        open={quantizeOpen}
+        onClose={handleCloseQuantize}
         snapshot={snapshot}
       />
     </>

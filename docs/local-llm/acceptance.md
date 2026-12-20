@@ -727,6 +727,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：量化 UI 页/按钮与任务轮询界面、imatrix 生成、HF 模型转 GGUF；多参数 benchmark、build 管理、按模式设置等其它部署待办。
 
+## 60. 部署功能补齐 13：GGUF 量化任务窗口 UI
+
+- 模型摘要栏新增“量化 GGUF 模型”图标按钮；新增 `QuantizeDialog`：选择源模型、目标量化类型（14 种）、是否允许 requantize、可选线程数 1–128；启动按钮 loading，任务运行中禁用表单与按钮。
+- 任务启动后每 800ms 轮询 `/local-llm/quantize/status`，显示“正在量化：类型 / 量化完成：outputFileName（模型目录自动重扫）/ 量化失败：error”；启动失败显示统一提示。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：imatrix 生成、HF 模型转 GGUF、量化任务取消/历史记录、多参数 benchmark、build 管理、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
