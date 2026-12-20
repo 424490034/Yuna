@@ -915,6 +915,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 结果：健康 `ready=true`，能力 backends `cpu,cuda`，扫描 2 个模型；以 base preset `backend=cuda, gpuLayers=99` 加载 `llama-3.2-1b-instruct:q4_k_m`，实例进入 `ready`；真实 `chat/completions` 返回 `Hi.`（usage prompt 42 / completion 3，约 54.8 tok/s）；`unload` 返回 `unloaded`；脚本收尾 `LLAMA_PROCS_BEFORE_STOP=0` / `LLAMA_PROCS_AFTER_STOP=0`，本引擎进程已清理。
 - 说明：仍未用专用模型验证视觉投影器、投机解码、MoE；此次 CUDA 冒烟验证的是普通文本模型 + CUDA 后端。
 
+## 84. 重建引擎后 ngram-simple 真实验证
+
+- 在 CPU 冒烟脚本基础上让加载预设增加 `ngramSimple: true`，运行 `smoke-debug-ngram.ps1`（当前引擎 debug exe + 已签名的 CPU 测试模块 + `llama-3.2-1b-instruct:q4_k_m`）。
+- 结果：加载响应和 READY 实例中的 preset 保留 `ngramSimple: true`，实例进入 `ready`，真实 chat 返回 `Hi.`（约 55.7 tok/s），卸载成功，`LLAMA_PROCS_AFTER_STOP=0`。说明当前引擎按 `ngramSimple` 生成 `--spec-type ngram-simple` 后 llama-server 能接受该参数并完成真实推理。
+- 限制：未观察到 draft acceptance 指标，也不能据此完成 MoE/vision/draft 的真实推理验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
