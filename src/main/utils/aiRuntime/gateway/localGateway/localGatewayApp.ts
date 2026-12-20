@@ -42,6 +42,11 @@ import {
   resolveLocalLlmReadinessTimeoutMs,
 } from '../../../../../shared/localLlm/contracts';
 import { getActiveLocalLlmProviderAdapter } from '../../../localLlm/LocalLlmProviderAdapterRegistry';
+import {
+  buildChatCompletionRequestFromCompletion,
+  convertChatCompletionStreamToTextCompletion,
+  convertChatCompletionToTextCompletion,
+} from './localGatewayCompletions';
 
 // info 上游调用身份上下文（会话/请求 id 由 OpenCode 解析器统一产出）
 interface UpstreamInvokeIdentity {
@@ -522,6 +527,68 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
             ),
           { body: ChatCompletionBodySchema },
         )
+        .post('/v1/completions', async ({ body, request, headers }) => {
+          const converted = buildChatCompletionRequestFromCompletion(body);
+          if (!converted.ok) {
+            return buildRouteErrorResponse(options.protocol, 400, converted.message);
+          }
+          const requestedModel = readBodyModel(converted.chatBody);
+          const response = await handleRoutedRequest(
+            options,
+            requestedModel,
+            buildUpstreamInvoke(
+              options,
+              {
+                inputFormat: 'openai',
+                outputFormat: 'openai',
+                body: converted.chatBody,
+                signal: request.signal,
+              },
+              buildUpstreamIdentity('openai', headers, converted.chatBody),
+            ),
+          );
+          if (!response.ok) {
+            return response;
+          }
+          if (!converted.stream) {
+            let payload: unknown;
+            try {
+              payload = await response.json();
+            } catch {
+              return buildRouteErrorResponse(
+                options.protocol,
+                502,
+                'invalid upstream completion response',
+              );
+            }
+            const out = convertChatCompletionToTextCompletion(payload, requestedModel);
+            if (!out) {
+              return buildRouteErrorResponse(
+                options.protocol,
+                502,
+                'invalid upstream completion response',
+              );
+            }
+            return Response.json(out, { status: 200 });
+          }
+          if (!response.body) {
+            return buildRouteErrorResponse(
+              options.protocol,
+              502,
+              'empty upstream completion stream',
+            );
+          }
+          return new Response(
+            convertChatCompletionStreamToTextCompletion(response.body, requestedModel),
+            {
+              status: 200,
+              headers: {
+                'content-type': 'text/event-stream',
+                'cache-control': 'no-cache',
+              },
+            },
+          );
+        })
         .get('/v1/models', () =>
           buildModelsResponse(options.protocol, options.providers),
         );

@@ -535,3 +535,10 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：独立 worktree 内 LocalLlmService + LocalLlmSupervisor tests 通过；ESLint exit 0、serial typecheck exit 0。
 
 说明：参考项目对腾挪卸载有确认弹窗；这里选择推荐方案实现为自动按 LRU 卸载空闲模型并重试，不改变活跃模型；若要改成确认框可后续调整。
+
+## 37. 参考功能补齐 10：OpenAI legacy `/v1/completions`（独立 worktree）
+
+- OpenAI chat 网关新增 `POST /v1/completions`：将单一字符串 `prompt` 转为单条 user 消息后复用既有 chat completions 路由/本地 provider 分支，不新增第二套路由。
+- 非流式响应转换 chat completion → `text_completion`（choices[].text、logprobs=null、finish_reason）；流式响应逐行将 chat SSE 分片转换为 `text_completion` 分片并保留 `[DONE]`。
+- `prompt` 数组暂不支持（返回 400）；`echo`、`logprobs`、`n` 等 legacy 选项暂未映射；`/v1/embeddings` 仍未实现。请求参数支持透传 temperature/top_p/max_tokens/presence_penalty/frequency_penalty/seed/stop/user/stream_options。
+- 验证：localGatewayLocalLlm tests 9 tests 通过（本地路由、非流式、流式、prompt 数组拒绝与请求体转换）；ESLint exit 0、serial typecheck exit 0。
