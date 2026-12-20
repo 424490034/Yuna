@@ -3,7 +3,7 @@
  */
 import type { ReactElement } from 'react';
 import { Fragment, useMemo } from 'react';
-import { Button } from 'antd';
+import { Button, Input } from 'antd';
 import { CloseOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import type {
@@ -66,6 +66,11 @@ const DetailId = styled.div`
   overflow-wrap: anywhere;
 `;
 
+// 模型标签编辑区
+const LabelEditor = styled.div`
+  margin-top: 4px;
+`;
+
 // 详情侧栏属性
 interface ModelDetailPanelProps {
   // 当前选中的模型；未选择时为 null
@@ -84,6 +89,10 @@ interface ModelDetailPanelProps {
   onLoad: (modelId: string, preset: LocalLlmLoadPreset) => void | Promise<void>;
   // 请求卸载
   onUnload: (instanceId: string) => void | Promise<void>;
+  // 模型自定义标签
+  label?: string;
+  // 修改模型自定义标签
+  onRenameModel?: (modelId: string, label: string) => void;
 }
 
 // 模型详情侧栏
@@ -153,6 +162,18 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
         <DetailHeaderMain>
           <DetailTitle>{model.displayName}</DetailTitle>
           <DetailId>{model.id}</DetailId>
+          {props.onRenameModel ? (
+            <LabelEditor>
+              <Input
+                key={model.id}
+                size="small"
+                defaultValue={props.label ?? ''}
+                placeholder={`显示名称：${model.displayName}`}
+                aria-label="模型标签"
+                onChange={(event) => props.onRenameModel?.(model.id, event.target.value)}
+              />
+            </LabelEditor>
+          ) : null}
         </DetailHeaderMain>
         <Button
           type="text"

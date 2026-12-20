@@ -503,3 +503,10 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 加载表单在表单/能力变化后 300ms 防抖调用估算；`MemoryEstimate` 改为显示按当前预设估算的总占用、后端内存预算、是否可放入、显存与内存拆分；无动态结果时回退静态估算。请求失败会回退静态估算，不阻断加载。
 - 契约 zod、JSON Schema、Rust 契约与 fixture 同步更新；JSON Schema 已重新生成并同步到引擎（含新 hash）。
 - 验证：Rust `cargo test --workspace --offline` 全部通过；TS contracts 94 tests、handlers 及本地 LLM 相关测试通过；ESLint exit 0；此前 typecheck 已通过，最终全量 typecheck 被工作区中并行的 wallpaper/theme 未完成文件（缺少 `ThemeColorField`）阻塞，属本次无关改动，未动该文件。
+
+## 33. 参考功能补齐 6：模型自定义标签（独立 worktree）
+
+- 模型库偏好存储新增模型标签表（`yuna.local-llm.model-labels.v1`），可按模型保存/清除自定义显示名；空标签或非法存储回落到默认 `displayName`。
+- 模型库将标签应用到模型表格与详情标题；详情头部新增“模型标签”输入框，输入即时更新并持久化。
+- 该批改动未继续提交到 `vite`，已迁移到独立工作区 `D:\code\me\yuan-platform-local-llm`（分支 `feat/local-llm-addon`），与主仓其他并行改动物理隔离。
+- 验证（独立 worktree 内）：`ModelLibrary.test.tsx`、`localLlmPreferences.test.ts` 共 8 tests 通过。

@@ -2,10 +2,12 @@
  * 本地 LLM 管理页界面偏好持久化测试。
  */
 import {
+  readModelLabels,
   readModelLibraryPreferences,
   readSavedLoadForm,
   writeModelLibraryPreferences,
   writeSavedLoadForm,
+  writeModelLabels,
 } from '../utils/localLlmPreferences';
 import { createLoadPresetForm } from '../utils/loadPreset';
 import { READY_SNAPSHOT, makeModel } from './helpers/localLlmTestUtils';
@@ -37,5 +39,10 @@ describe('localLlmPreferences', () => {
     writeSavedLoadForm('qwen2.5', form);
     expect(readSavedLoadForm('qwen2.5')).toMatchObject({ gpuLayers: 20, contextSize: 8192 });
     expect(READY_SNAPSHOT.models.length).toBeGreaterThan(0);
+  });
+
+  it('模型自定义标签可写入并读回，空标签被忽略', () => {
+    writeModelLabels({ qwen: '我的 Qwen', empty: '   ' });
+    expect(readModelLabels()).toEqual({ qwen: '我的 Qwen' });
   });
 });

@@ -17,6 +17,9 @@ const MODEL_LIBRARY_PREFERENCES_KEY = 'yuna.local-llm.model-library.v1';
 // 每模型加载表单存储键前缀
 const LOAD_FORM_PREFERENCES_PREFIX = 'yuna.local-llm.load-form.v1.';
 
+// 模型自定义标签存储键
+const MODEL_LABELS_KEY = 'yuna.local-llm.model-labels.v1';
+
 // 模型库持久化偏好
 export interface StoredModelLibraryPreferences {
   // 搜索与筛选条件
@@ -127,5 +130,41 @@ export function writeSavedLoadForm(modelId: string, form: LoadPresetFormState): 
     storage.setItem(LOAD_FORM_PREFERENCES_PREFIX + modelId, JSON.stringify(form));
   } catch {
     // 存储失败不影响加载参数提交
+  }
+}
+
+// 读取模型自定义标签（模型 ID → 标签）
+export function readModelLabels(): Record<string, string> {
+  const storage = readStorage();
+  if (!storage) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(MODEL_LABELS_KEY) ?? '{}');
+    if (!isRecord(parsed)) {
+      return {};
+    }
+    const labels: Record<string, string> = {};
+    for (const [modelId, label] of Object.entries(parsed)) {
+      if (typeof label === 'string' && label.trim().length > 0) {
+        labels[modelId] = label.trim();
+      }
+    }
+    return labels;
+  } catch {
+    return {};
+  }
+}
+
+// 写入模型自定义标签；空标签会被忽略以回落到模型默认名
+export function writeModelLabels(labels: Record<string, string>): void {
+  const storage = readStorage();
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.setItem(MODEL_LABELS_KEY, JSON.stringify(labels));
+  } catch {
+    // 存储失败不影响页面使用
   }
 }

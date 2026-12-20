@@ -16,7 +16,9 @@ import {
   type ModelStatusFilter,
 } from '../utils/modelLibrary';
 import {
+  readModelLabels,
   readModelLibraryPreferences,
+  writeModelLabels,
   writeModelLibraryPreferences,
 } from '../utils/localLlmPreferences';
 import { LibraryToolbar } from './LibraryToolbar';
@@ -63,11 +65,18 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [selectedId, setSelectedId] = useState<string | null>(
     () => initialPreferences?.selectedId ?? null,
   );
+  // 模型自定义标签；空值表示回落到模型默认名
+  const [labels, setLabels] = useState<Record<string, string>>(() => readModelLabels());
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
     writeModelLibraryPreferences({ filters, sort, selectedId });
   }, [filters, sort, selectedId]);
+
+  // 标签变化后写入本地存储
+  useEffect(() => {
+    writeModelLabels(labels);
+  }, [labels]);
 
   // 修改搜索关键词
   const handleQuery = useCallback((query: string) => {
@@ -107,6 +116,19 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleCloseDetail = useCallback(() => {
     setSelectedId(null);
   }, []);
+  // 保存模型自定义标签；空值表示清除标签
+  const handleRenameModel = useCallback((modelId: string, label: string) => {
+    setLabels((prev) => {
+      const next = { ...prev };
+      const trimmed = label.trim();
+      if (trimmed.length > 0) {
+        next[modelId] = trimmed;
+      } else {
+        delete next[modelId];
+      }
+      return next;
+    });
+  }, []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -123,10 +145,26 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
     () => selectVisibleModels(snapshot.models, filters, sort),
     [snapshot.models, filters, sort],
   );
+  // 带自定义标签的可见模型
+  const labeledModels = useMemo(
+    () =>
+      visibleModels.map((model) => {
+        const label = labels[model.id]?.trim();
+        return label ? { ...model, displayName: label } : model;
+      }),
+    [visibleModels, labels],
+  );
   // 当前选中模型
   const selectedModel = useMemo(
-    () => snapshot.models.find((model) => model.id === selectedId) ?? null,
-    [snapshot.models, selectedId],
+    () => {
+      const matched = snapshot.models.find((model) => model.id === selectedId) ?? null;
+      if (!matched) {
+        return null;
+      }
+      const label = labels[matched.id]?.trim();
+      return label ? { ...matched, displayName: label } : matched;
+    },
+    [snapshot.models, selectedId, labels],
   );
   // 当前选中模型的实例
   const selectedInstances = useMemo(
@@ -157,7 +195,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
             sort={sort}
             familyOptions={familyOptions}
             quantizationOptions={quantizationOptions}
-            visibleCount={visibleModels.length}
+            visibleCount={labeledModels.length}
             totalCount={snapshot.models.length}
             canScan={snapshot.canScanModels}
             scanning={controller.pending.has('scanModels')}
@@ -169,7 +207,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
             onScan={handleScan}
           />
           <ModelTable
-            models={visibleModels}
+            models={labeledModels}
             selectedId={selectedId}
             loading={controller.pending.has('scanModels')}
             onSelect={handleSelect}
@@ -184,6 +222,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
           onClose={handleCloseDetail}
           onLoad={handleLoad}
           onUnload={handleUnload}
+          label={selectedId ? (labels[selectedId] ?? '') : ''}
+          onRenameModel={handleRenameModel}
         />
       </MainLayout>
     </>

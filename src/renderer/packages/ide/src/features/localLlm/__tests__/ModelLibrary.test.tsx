@@ -76,4 +76,14 @@ describe('ModelLibrary', () => {
     fireEvent.change(search, { target: { value: 'qwen' } });
     expect(screen.getByText('Qwen2.5 7B Instruct')).toBeInTheDocument();
   });
+
+  it('可编辑模型自定义标签并同步到表格与详情', () => {
+    renderLibrary();
+    fireEvent.click(screen.getByLabelText('查看 Qwen2.5 7B Instruct 的详情'));
+    fireEvent.change(screen.getByLabelText('模型标签'), {
+      target: { value: '我的 Qwen' },
+    });
+    expect(screen.getAllByText('我的 Qwen').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Qwen2.5 7B Instruct')).not.toBeInTheDocument();
+  });
 });
