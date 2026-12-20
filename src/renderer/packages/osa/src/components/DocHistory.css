@@ -1,4 +1,4 @@
-/* 文档的历史：版本列表（.hist）和版本对比（.hv），从 Open Agent Docs 的网页（apps/web/src/history/history.css）搬来，去掉了分享弹窗。用 --oad-* 变量（编辑器的样式里定义）。 */
+/* 文档的历史：版本列表（.hist）和版本对比（.hv），从 Super Agent Docs 的网页（apps/web/src/history/history.css）搬来，去掉了分享弹窗。用 --oad-* 变量（编辑器的样式里定义）。 */
 /* Agent 专属紫：编辑器样式里只引用未定义（--oad-agent-color），这里补上宿主定义 */
 :root { --oad-agent-color: #8e4ec6; }
 .hist {

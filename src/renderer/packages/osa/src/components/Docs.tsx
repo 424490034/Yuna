@@ -1,4 +1,4 @@
-// 资料库里的文档：交给 Open Agent Docs（见 docs/plans/oad.md）。浏览器只连本站：/api/v1/* 由 osa-server 带上用户转过去。
+// 资料库里的文档：交给 Super Agent Docs（见 docs/plans/oad.md）。浏览器只连本站：/api/v1/* 由 osa-server 带上用户转过去。
 // 这个文件按需加载（编辑器、Yjs 比较大），不进首屏的包。
 import { createClient, threadAnchor, type Me, type Page } from '@open-agent-docs/client'
 import {

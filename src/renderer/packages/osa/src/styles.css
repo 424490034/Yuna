@@ -1568,7 +1568,7 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .web-more { margin-top: 10px; }
 .web-ov-note { margin: 0 0 2px; color: var(--fg2); }
 
-/* ---------- 文档（Open Agent Docs 的编辑器） ---------- */
+/* ---------- 文档（Super Agent Docs 的编辑器） ---------- */
 .doc-new { padding: 4px 0 10px; }
 .doc-page { display: flex; flex-direction: column; }
 .doc-split { flex: 1; min-height: 0; display: flex; position: relative; }

@@ -1,5 +1,5 @@
 // 文档的历史：右侧的版本列表（谁、什么时候、自动 / Bot / 恢复 / 手动存的），点一版在正文的位置看它和现在按块的对比，能恢复、能给现在存一版。
-// 从 Open Agent Docs 的网页（apps/web/src/history/History.tsx）搬来，接口走 @open-agent-docs/client，文字和确认框用 OSA 自己的。
+// 从 Super Agent Docs 的网页（apps/web/src/history/History.tsx）搬来，接口走 @open-agent-docs/client，文字和确认框用 OSA 自己的。
 import type { createClient } from '@open-agent-docs/client'
 import { useEffect, useMemo, useState } from 'react'
 import { locale, t } from '../i18n'

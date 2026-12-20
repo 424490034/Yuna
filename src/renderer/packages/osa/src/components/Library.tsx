@@ -13,7 +13,7 @@ import { FileLink, fileUrl } from './Media'
 import { PC_NAMES } from './Computer'
 import PageHead from './PageHead'
 
-// 文档（Open Agent Docs 的编辑器）按需加载
+// 文档（Super Agent Docs 的编辑器）按需加载
 const DocList = lazy(() => import('./Docs').then(m => ({ default: m.DocList })))
 const DocView = lazy(() => import('./Docs').then(m => ({ default: m.DocView })))
 const loading = <div className="lib-body muted">{t('加载中…')}</div>
