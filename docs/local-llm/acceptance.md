@@ -395,16 +395,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 新根因已确认：引擎内部调用 llama-server 返回 503 `chat_failed status=400`；`llama-server-inst-1.log` 写明 `request (45619 tokens) exceeds the available context size (32768 tokens), try increasing it`。即 IDE 智能体请求的 prompt（含 22 个 tools，body 约 58KB messages + 83KB tools）超过 Qwen2.5-0.5B 的 32768 上下文。
 
 结论：传输超时缺陷已修复并验证生效；当前 IDE 最终回答的阻塞点转为**模型上下文不足**（需要更大上下文/更少工具的模型，或缩短系统提示）。这不是本地网关代码的传输错误。测试网关、临时 provider 与 settings/userData 备份已恢复，无残留进程。
-
-## 23. IDE composer 完整回答验证通过（Llama 3.2 1B + CUDA，2026-12-20，lead）
-
-为越过 §22 的上下文限制，下载并放入 Llama-3.2-1B-Instruct Q4_K_M GGUF（模型元数据 contextLength=131072）：
-
-- 先用 CPU 加载 65536 ctx：失败，llama-server 回报 `request (72835 tokens) exceeds available context size (65536 tokens)`（Llama tokenizer 使同一 prompt 达到 72.8k tokens）；
-- 改用 81920 ctx CPU：prompt 能容纳，但 1B 模型在 CPU 上预填充 72.8k tokens 超过 10 分钟未产生任何数据，被应用的“连接超时：模型服务 10 分钟未返回任何数据”自动中止（非 60s 传输错误，也不再出现 headers timeout）；
-- 通过 nodeServer `/api/local-llm/module/select` 切换到已签名的 CUDA 版模块（`local-llm-test-module-cuda`，复用受信开发公钥），以 `backend:'cuda'`、`gpuLayers:99`、`contextSize:81920` 加载同一 Llama 3.2 1B：
-  - `/local-llm/snapshot` 显示 `inst-1 state=busy`，`activeRequests` 由 4 → 2 → 1，峰值 4；
-  - 约 **32 秒**后轮次完成（页面不再显示“正在思考/执行工具”），未出现 `请求失败`、`gateway_unavailable` 或 403；
-  - 该线程的 jsonl 末尾存在完整的 assistant message（`usage.inputTokens=73748`，无 failed 状态）；回复文本内容是模型生成的“本轮会话记录以下内容…”（小模型输出质量不佳，不是标准问候语，但**本地模型 → 网关 → IDE composer 的完整回答链路已实际完成**）。
-
-结论：IDE composer 经本地网关调用本地模型并拿到最终 assistant 回复的真实端到端链路已打通。限制：回复质量取决于模型；用 1B 模型在 80K 上下文下会输出不相关内容，不能作为质量验收。测试网关/临时 provider/settings/userData 已恢复，应用与引擎已停止，无残留进程。
