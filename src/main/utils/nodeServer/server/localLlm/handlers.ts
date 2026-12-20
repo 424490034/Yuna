@@ -22,6 +22,7 @@ import {
   type LocalLlmAutoGpuLayersResponse,
   type LocalLlmHfConvertStatus,
   type LocalLlmLlamaBuildResponse,
+  type LocalLlmModelBuildResponse,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -187,6 +188,14 @@ export interface LocalLlmRouteHandlers {
   setLlamaBuild: (
     context?: LocalLlmHandlerContext<{ directory: string | null }>,
   ) => Promise<LocalLlmLlamaBuildResponse>;
+  // 读取某个模型固定的 llama.cpp 构建目录
+  getModelBuild: (
+    context?: LocalLlmHandlerContext<{ modelId: string }>,
+  ) => Promise<LocalLlmModelBuildResponse>;
+  // 设置或清除某个模型固定的 llama.cpp 构建目录
+  setModelBuild: (
+    context?: LocalLlmHandlerContext<{ modelId: string; directory: string | null }>,
+  ) => Promise<LocalLlmModelBuildResponse>;
 }
 
 // 构造统一不可用错误
@@ -755,6 +764,34 @@ export function createLocalLlmHandlers(
       try {
         const result = await service.setLlamaBuildDirectory(body.directory);
         return { directory: result.directory, restartRequired: result.restartRequired };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async getModelBuild(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.modelId !== 'string' || !body.modelId) {
+        throw unavailable();
+      }
+      return {
+        modelId: body.modelId,
+        directory: service.getModelBuildDirectory(body.modelId),
+      };
+    },
+    async setModelBuild(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.modelId !== 'string' ||
+        !body.modelId ||
+        (body.directory !== null && typeof body.directory !== 'string')
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await service.setModelBuildDirectory(body.modelId, body.directory);
       } catch {
         throw unavailable();
       }

@@ -152,6 +152,10 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmLlamaBuildSet).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.setLlamaBuild.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmModelBuild).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.getModelBuild.path);
+    expect(NodeIPCServerUrl.LocalLlmModelBuildSet).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.setModelBuild.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );

@@ -1431,6 +1431,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   getLlamaBuild: { name: 'LocalLlmLlamaBuild', path: '/local-llm/llama-build' },
   // 设置或清除自定义 llama.cpp 构建目录
   setLlamaBuild: { name: 'LocalLlmLlamaBuildSet', path: '/local-llm/llama-build/set' },
+  // 读取某个模型固定的 llama.cpp 构建目录
+  getModelBuild: { name: 'LocalLlmModelBuild', path: '/local-llm/model-build' },
+  // 设置或清除某个模型固定的 llama.cpp 构建目录
+  setModelBuild: { name: 'LocalLlmModelBuildSet', path: '/local-llm/model-build/set' },
 } as const;
 
 // 管理路由名类型
@@ -1735,6 +1739,14 @@ export interface LocalLlmLlamaBuildResponse {
   directory: string | null;
   // 是否需要重启/重新加载引擎后生效
   restartRequired: boolean;
+}
+
+// 模型级 llama.cpp 构建目录响应
+export interface LocalLlmModelBuildResponse {
+  // 模型 ID
+  modelId: string;
+  // 固定构建目录；null 表示使用全局默认构建
+  directory: string | null;
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

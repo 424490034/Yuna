@@ -860,6 +860,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 更新 `docs/local-llm/module-distribution.md` 与 `developer-diagnostics.md` 的当前受信密钥说明和签名示例；`LocalLlmTrustedKeys.test.ts` 断言随包资源为发布公钥且不含 dev key。
 - 说明：本轮只做 Windows x64；macOS / Linux / arm64 签名与平台包仍未做。
 
+## 76. 部署功能补齐 28：按模型固定 llama.cpp 构建（后端）
+
+- `LocalLlmBuildConfig` 新增 `readModelBuildConfig` / `writeModelBuildConfig`：持久化 `model-builds.json` 的 `{ modelId: directory }` 映射并过滤非法值。
+- `LocalLlmService` 新增 `getModelBuildDirectory(modelId)` / `setModelBuildDirectory(modelId, dir|null)`；新增 `appliedLlamaBuildDir` 记录当前引擎实际使用的构建。
+- `loadInstance` 开始前执行 `applyModelBuild(modelId)`：该模型有固定 build 时切到它，没有固定 build 时回落到全局 `llamaBuildDir`；构建缺失返回 `engine_unavailable`（`llama_build_unavailable`）；需要时先 `stop` 再 `start(lastResolvedModule)`，使切换后的 llama-server 生效。
+- 新增路由 `/local-llm/model-build`、`/local-llm/model-build/set` 与 `LocalLlmApi.getModelBuild` / `setModelBuild`；响应 `{ modelId, directory }`。
+- 验证：`LocalLlmBuildConfig.test.ts` 扩展模型映射读写；`LocalLlmService.test.ts` 新增“加载固定 build 模型前切换、无固定 build 时回落全局”测试；build config / service / contracts / handlers 共 130 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：模型级固定 build 的 UI 入口、build 更新器/清理、多参数 benchmark sweep、按模式设置与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

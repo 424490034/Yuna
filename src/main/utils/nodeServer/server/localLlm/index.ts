@@ -68,3 +68,7 @@ export const localLlmConvertHfCancelHandler = handlers.cancelHfConvert;
 export const localLlmLlamaBuildHandler = handlers.getLlamaBuild;
 // 设置或清除自定义 llama.cpp 构建目录
 export const localLlmLlamaBuildSetHandler = handlers.setLlamaBuild;
+// 读取某个模型固定的 llama.cpp 构建目录
+export const localLlmModelBuildHandler = handlers.getModelBuild;
+// 设置或清除某个模型固定的 llama.cpp 构建目录
+export const localLlmModelBuildSetHandler = handlers.setModelBuild;

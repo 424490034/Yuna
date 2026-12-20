@@ -573,6 +573,8 @@ describe('导出常量冻结', () => {
       cancelHfConvert: { name: 'LocalLlmConvertHfCancel', path: '/local-llm/convert/cancel' },
       getLlamaBuild: { name: 'LocalLlmLlamaBuild', path: '/local-llm/llama-build' },
       setLlamaBuild: { name: 'LocalLlmLlamaBuildSet', path: '/local-llm/llama-build/set' },
+      getModelBuild: { name: 'LocalLlmModelBuild', path: '/local-llm/model-build' },
+      setModelBuild: { name: 'LocalLlmModelBuildSet', path: '/local-llm/model-build/set' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

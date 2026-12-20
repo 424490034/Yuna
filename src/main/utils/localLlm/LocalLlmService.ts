@@ -30,8 +30,10 @@ import { LocalLlmDiagnostics } from './LocalLlmDiagnostics';
 import { LocalLlmModelWatcher } from './LocalLlmModelWatcher';
 import { readLatestLocalLlmLogTail } from './LocalLlmLogTail';
 import {
+  readModelBuildConfig,
   readLlamaBuildConfig,
   resolveLlamaServer,
+  writeModelBuildConfig,
   writeLlamaBuildConfig,
 } from './LocalLlmBuildConfig';
 import { LocalLlmModuleInstaller } from './LocalLlmModuleInstaller';
@@ -161,6 +163,10 @@ export class LocalLlmService {
   private lastResolvedModule: ResolvedLocalLlmModule | null = null;
   // 自定义 llama.cpp 构建目录；null 表示使用模块随附构建
   private llamaBuildDir: string | null = null;
+  // 当前引擎实际应用的构建目录
+  private appliedLlamaBuildDir: string | null = null;
+  // 模型级固定构建目录映射
+  private modelBuildDirs: Record<string, string> = {};
   // 是否已释放
   private disposed = false;
 
@@ -351,6 +357,14 @@ export class LocalLlmService {
 
   // 加载模型实例
   async loadInstance(request: LocalLlmLoadRequest): Promise<LocalLlmSupervisorOperationResult> {
+    if (!(await this.applyModelBuild(request.modelId))) {
+      return this.failWithCurrent(
+        createLocalLlmFault({
+          code: LOCAL_LLM_FAULT_CODES.engineUnavailable,
+          detail: { reason: 'llama_build_unavailable' },
+        }),
+      );
+    }
     let result = await this.invokeSupervisor(() => this.supervisor.loadInstance(request));
     if (!result.fault || result.fault.code !== 'model_insufficient_memory') {
       return result;
@@ -436,6 +450,7 @@ export class LocalLlmService {
     if (directory === null) {
       await writeLlamaBuildConfig(configDir, null);
       this.llamaBuildDir = null;
+      this.appliedLlamaBuildDir = null;
       this.supervisor.setLlamaServerPath?.(null);
       return {
         directory: null,
@@ -449,11 +464,55 @@ export class LocalLlmService {
     }
     await writeLlamaBuildConfig(configDir, { directory: trimmed });
     this.llamaBuildDir = trimmed;
+    this.appliedLlamaBuildDir = trimmed;
     this.supervisor.setLlamaServerPath?.(server);
     return {
       directory: trimmed,
       restartRequired: !(await this.restartEngineForBuildChange()),
     };
+  }
+
+  // 读取模型级固定构建目录
+  getModelBuildDirectory(modelId: string): string | null {
+    return this.modelBuildDirs[modelId] ?? null;
+  }
+
+  // 设置或清除模型级固定构建目录；下次加载该模型时生效
+  async setModelBuildDirectory(
+    modelId: string,
+    directory: string | null,
+  ): Promise<{ modelId: string; directory: string | null }> {
+    const configDir = path.dirname(this.configStore.filePath);
+    if (directory === null) {
+      delete this.modelBuildDirs[modelId];
+      await writeModelBuildConfig(configDir, this.modelBuildDirs);
+      return { modelId, directory: null };
+    }
+    const trimmed = directory.trim();
+    if (!trimmed || !resolveLlamaServer(trimmed)) {
+      throw new Error('llama_server_not_found');
+    }
+    this.modelBuildDirs = { ...this.modelBuildDirs, [modelId]: trimmed };
+    await writeModelBuildConfig(configDir, this.modelBuildDirs);
+    return { modelId, directory: trimmed };
+  }
+
+  // 加载指定模型前把引擎切换到其固定构建（无固定构建时回到全局默认构建）
+  private async applyModelBuild(modelId: string): Promise<boolean> {
+    const desired = this.modelBuildDirs[modelId] ?? this.llamaBuildDir;
+    if (desired === this.appliedLlamaBuildDir) {
+      return true;
+    }
+    let server: string | null = null;
+    if (desired !== null) {
+      server = resolveLlamaServer(desired);
+      if (!server) {
+        return false;
+      }
+    }
+    this.appliedLlamaBuildDir = desired;
+    this.supervisor.setLlamaServerPath?.(server);
+    return this.restartEngineForBuildChange();
   }
 
   // llama.cpp 构建变更后重启当前模块引擎；没有活动模块时视为无需重启
@@ -557,13 +616,14 @@ export class LocalLlmService {
   // 执行初始化流程
   private async runInitialize(): Promise<void> {
     try {
-      const buildConfig = await readLlamaBuildConfig(
-        path.dirname(this.configStore.filePath),
-      );
+      const configDir = path.dirname(this.configStore.filePath);
+      this.modelBuildDirs = await readModelBuildConfig(configDir);
+      const buildConfig = await readLlamaBuildConfig(configDir);
       if (buildConfig) {
         const server = resolveLlamaServer(buildConfig.directory);
         if (server) {
           this.llamaBuildDir = buildConfig.directory;
+          this.appliedLlamaBuildDir = buildConfig.directory;
           this.supervisor.setLlamaServerPath?.(server);
         }
       }

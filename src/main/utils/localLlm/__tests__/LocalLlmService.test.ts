@@ -451,4 +451,32 @@ describe('LocalLlmService', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('加载固定构建的模型前切换引擎，无固定构建时回落到全局构建', async () => {
+    const active = createResolvedModule('model.current');
+    const harness = createHarness({ activeModule: active });
+    await harness.service.initialize();
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-model-build-'));
+    try {
+      harness.configStore.filePath = path.join(root, 'local-llm', 'config.json');
+      const buildDir = path.join(root, 'build-a');
+      await fs.promises.mkdir(buildDir, { recursive: true });
+      await fs.promises.writeFile(path.join(buildDir, 'llama-server.exe'), 'binary');
+      await harness.service.setModelBuildDirectory('model-pinned', buildDir);
+      expect(harness.service.getModelBuildDirectory('model-pinned')).toBe(buildDir);
+      const startsBefore = harness.supervisor.start.mock.calls.length;
+      const loaded = await harness.service.loadInstance({ modelId: 'model-pinned', preset: {} });
+      expect(loaded.fault).toBeNull();
+      expect(harness.supervisor.stop).toHaveBeenCalled();
+      expect(harness.supervisor.start.mock.calls.length).toBe(startsBefore + 1);
+      expect(harness.supervisor.loadInstance).toHaveBeenCalledWith({
+        modelId: 'model-pinned',
+        preset: {},
+      });
+      await harness.service.loadInstance({ modelId: 'model-default', preset: {} });
+      expect(harness.supervisor.start.mock.calls.length).toBe(startsBefore + 2);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

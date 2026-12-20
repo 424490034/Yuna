@@ -26,6 +26,8 @@ import {
   localLlmConvertHfCancelHandler,
   localLlmLlamaBuildHandler,
   localLlmLlamaBuildSetHandler,
+  localLlmModelBuildHandler,
+  localLlmModelBuildSetHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -64,4 +66,6 @@ export default {
   [NodeIPCServerUrl.LocalLlmConvertHfCancel]: localLlmConvertHfCancelHandler,
   [NodeIPCServerUrl.LocalLlmLlamaBuild]: localLlmLlamaBuildHandler,
   [NodeIPCServerUrl.LocalLlmLlamaBuildSet]: localLlmLlamaBuildSetHandler,
+  [NodeIPCServerUrl.LocalLlmModelBuild]: localLlmModelBuildHandler,
+  [NodeIPCServerUrl.LocalLlmModelBuildSet]: localLlmModelBuildSetHandler,
 };

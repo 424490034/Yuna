@@ -24,6 +24,7 @@ import {
   type LocalLlmHfConvertRequest,
   type LocalLlmHfConvertStatus,
   type LocalLlmLlamaBuildResponse,
+  type LocalLlmModelBuildResponse,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -130,6 +131,13 @@ export interface LocalLlmApi {
   getLlamaBuild: () => Promise<LocalLlmLlamaBuildResponse>;
   // 设置或清除自定义 llama.cpp 构建目录
   setLlamaBuild: (directory: string | null) => Promise<LocalLlmLlamaBuildResponse>;
+  // 读取某个模型固定的 llama.cpp 构建目录
+  getModelBuild: (modelId: string) => Promise<LocalLlmModelBuildResponse>;
+  // 设置或清除某个模型固定的 llama.cpp 构建目录
+  setModelBuild: (
+    modelId: string,
+    directory: string | null,
+  ) => Promise<LocalLlmModelBuildResponse>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -584,6 +592,19 @@ function parseLlamaBuild(input: unknown): LocalLlmLlamaBuildResponse {
   return { directory: record.directory, restartRequired: record.restartRequired };
 }
 
+// 校验模型级构建目录响应
+function parseModelBuild(input: unknown): LocalLlmModelBuildResponse {
+  const record = input as { modelId?: unknown; directory?: unknown } | null;
+  if (
+    !record ||
+    typeof record.modelId !== 'string' ||
+    (record.directory !== null && typeof record.directory !== 'string')
+  ) {
+    throw new Error('local_llm_model_build_invalid');
+  }
+  return { modelId: record.modelId, directory: record.directory };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -786,5 +807,18 @@ export const localLlmApi: LocalLlmApi = {
       directory,
     });
     return parseLlamaBuild(raw);
+  },
+  async getModelBuild(modelId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.getModelBuild.path, {
+      modelId,
+    });
+    return parseModelBuild(raw);
+  },
+  async setModelBuild(modelId, directory) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.setModelBuild.path, {
+      modelId,
+      directory,
+    });
+    return parseModelBuild(raw);
   },
 };

@@ -6,8 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  readModelBuildConfig,
   readLlamaBuildConfig,
   resolveLlamaServer,
+  writeModelBuildConfig,
   writeLlamaBuildConfig,
 } from '../LocalLlmBuildConfig';
 
@@ -37,6 +39,24 @@ describe('LocalLlmBuildConfig', () => {
       const binExe = path.join(root, 'bin', exeName);
       await fs.promises.writeFile(binExe, 'binary');
       expect(resolveLlamaServer(root)).toBe(binExe);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('读写模型级固定构建映射并过滤非法值', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-build-'));
+    try {
+      await writeModelBuildConfig(root, { 'model-a': 'D:\\build-a', 'model-b': 'D:\\build-b' });
+      expect(await readModelBuildConfig(root)).toEqual({
+        'model-a': 'D:\\build-a',
+        'model-b': 'D:\\build-b',
+      });
+      await fs.promises.writeFile(
+        path.join(root, 'model-builds.json'),
+        JSON.stringify({ 'model-a': 123, 'model-b': 'D:\\build-b' }),
+      );
+      expect(await readModelBuildConfig(root)).toEqual({ 'model-b': 'D:\\build-b' });
     } finally {
       await fs.promises.rm(root, { recursive: true, force: true });
     }

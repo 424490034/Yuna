@@ -10,9 +10,17 @@ export interface LocalLlmBuildConfig {
   directory: string;
 }
 
+// 模型到构建目录的固定映射
+export type LocalLlmModelBuildConfig = Record<string, string>;
+
 // 配置文件路径
 export function buildConfigPath(configDir: string): string {
   return path.join(configDir, 'llama-build.json');
+}
+
+// 模型级构建配置文件路径
+export function modelBuildConfigPath(configDir: string): string {
+  return path.join(configDir, 'model-builds.json');
 }
 
 // 读取配置；缺失或非法返回 null
@@ -56,4 +64,39 @@ export function resolveLlamaServer(directory: string): string | null {
   }
   const bin = path.join(directory, 'bin', name);
   return fs.existsSync(bin) ? bin : null;
+}
+
+// 读取模型级构建映射；非法结构返回空对象
+export async function readModelBuildConfig(
+  configDir: string,
+): Promise<LocalLlmModelBuildConfig> {
+  try {
+    const raw = await fs.promises.readFile(modelBuildConfigPath(configDir), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: LocalLlmModelBuildConfig = {};
+    for (const [modelId, directory] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof directory === 'string' && directory.length > 0) {
+        result[modelId] = directory;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+// 写入模型级构建映射
+export async function writeModelBuildConfig(
+  configDir: string,
+  config: LocalLlmModelBuildConfig,
+): Promise<void> {
+  await fs.promises.mkdir(configDir, { recursive: true });
+  await fs.promises.writeFile(
+    modelBuildConfigPath(configDir),
+    `${JSON.stringify(config, null, 2)}\n`,
+    'utf8',
+  );
 }
