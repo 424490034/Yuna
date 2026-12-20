@@ -58,3 +58,9 @@ export const localLlmGenerateImatrixHandler = handlers.generateImatrix;
 export const localLlmImatrixStatusHandler = handlers.imatrixStatus;
 // 取消 imatrix 生成任务
 export const localLlmImatrixCancelHandler = handlers.cancelImatrix;
+// 把 HF 模型目录转换为 GGUF
+export const localLlmConvertHfToGgufHandler = handlers.convertHfToGguf;
+// 查询 HF 转 GGUF 任务状态
+export const localLlmConvertHfStatusHandler = handlers.convertHfStatus;
+// 取消 HF 转 GGUF 任务
+export const localLlmConvertHfCancelHandler = handlers.cancelHfConvert;

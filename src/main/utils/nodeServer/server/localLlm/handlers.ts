@@ -20,6 +20,7 @@ import {
   type LocalLlmQuantizationType,
   type LocalLlmImatrixStatus,
   type LocalLlmAutoGpuLayersResponse,
+  type LocalLlmHfConvertStatus,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -47,6 +48,7 @@ import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
 import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManager';
 import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager';
 import { findAutoGpuLayers } from '../../../localLlm/LocalLlmAutoGpuLayers';
+import { LocalLlmHfConvertManager } from '../../../localLlm/LocalLlmHfConvertManager';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -161,6 +163,22 @@ export interface LocalLlmRouteHandlers {
   cancelImatrix: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmImatrixStatus>;
+  // 把 HF 模型目录转换为 GGUF
+  convertHfToGguf: (
+    context?: LocalLlmHandlerContext<{
+      inputDir: string;
+      scriptPath?: string;
+      outType?: string;
+    }>,
+  ) => Promise<LocalLlmHfConvertStatus>;
+  // 查询 HF 转 GGUF 任务状态
+  convertHfStatus: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmHfConvertStatus>;
+  // 取消 HF 转 GGUF 任务
+  cancelHfConvert: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmHfConvertStatus>;
 }
 
 // 构造统一不可用错误
@@ -204,6 +222,7 @@ export function createLocalLlmHandlers(
   const modelDownloads = new LocalLlmModelDownloadManager();
   const quantizeManager = new LocalLlmQuantizeManager();
   const imatrixManager = new LocalLlmImatrixManager();
+  const hfConvertManager = new LocalLlmHfConvertManager();
   return {
     async snapshot(context) {
       // 快照读取不依赖请求体
@@ -640,6 +659,63 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       const status = imatrixManager.cancel(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async convertHfToGguf(context) {
+      const service = requireService(getService);
+      const modelsDir = service.getModelsDirectory();
+      const body = context?.requestBody?.body;
+      if (
+        !modelsDir ||
+        !isRecord(body) ||
+        typeof body.inputDir !== 'string' ||
+        !body.inputDir.trim() ||
+        (body.scriptPath !== undefined && typeof body.scriptPath !== 'string')
+      ) {
+        throw unavailable();
+      }
+      const outTypes = ['f16', 'bf16', 'f32', 'q8_0'];
+      if (body.outType !== undefined && (typeof body.outType !== 'string' || !outTypes.includes(body.outType))) {
+        throw unavailable();
+      }
+      const scriptPath =
+        typeof body.scriptPath === 'string' && body.scriptPath.trim()
+          ? body.scriptPath.trim()
+          : service.getLlamaToolPath('convert_hf_to_gguf.py');
+      if (!scriptPath) {
+        throw unavailable();
+      }
+      try {
+        return hfConvertManager.start({
+          inputDir: body.inputDir.trim(),
+          scriptPath,
+          modelsDir,
+          outType: (body.outType ?? 'f16') as 'f16' | 'bf16' | 'f32' | 'q8_0',
+        });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async convertHfStatus(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = hfConvertManager.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async cancelHfConvert(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = hfConvertManager.cancel(body.taskId);
       if (!status) {
         throw unavailable();
       }

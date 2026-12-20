@@ -48,6 +48,9 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     generateImatrix: jest.fn(),
     getImatrixStatus: jest.fn(),
     cancelImatrix: jest.fn(),
+    convertHfToGguf: jest.fn(),
+    getHfConvertStatus: jest.fn(),
+    cancelHfConvert: jest.fn(),
     ...overrides,
   };
 }

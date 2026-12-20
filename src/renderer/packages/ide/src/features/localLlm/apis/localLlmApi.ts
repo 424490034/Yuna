@@ -21,6 +21,8 @@ import {
   type LocalLlmImatrixRequest,
   type LocalLlmImatrixStatus,
   type LocalLlmAutoGpuLayersResponse,
+  type LocalLlmHfConvertRequest,
+  type LocalLlmHfConvertStatus,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -116,6 +118,12 @@ export interface LocalLlmApi {
   getImatrixStatus: (taskId: string) => Promise<LocalLlmImatrixStatus>;
   // 取消 imatrix 生成任务
   cancelImatrix: (taskId: string) => Promise<LocalLlmImatrixStatus>;
+  // 把 HF 模型目录转换为 GGUF
+  convertHfToGguf: (input: LocalLlmHfConvertRequest) => Promise<LocalLlmHfConvertStatus>;
+  // 查询 HF 转 GGUF 任务状态
+  getHfConvertStatus: (taskId: string) => Promise<LocalLlmHfConvertStatus>;
+  // 取消 HF 转 GGUF 任务
+  cancelHfConvert: (taskId: string) => Promise<LocalLlmHfConvertStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -518,6 +526,32 @@ function parseImatrixStatus(input: unknown): LocalLlmImatrixStatus {
   };
 }
 
+// 校验 HF 转 GGUF 任务状态
+function parseHfConvertStatus(input: unknown): LocalLlmHfConvertStatus {
+  const record = input as Record<string, unknown> | null;
+  const states = ['running', 'done', 'failed', 'cancelled'];
+  if (
+    !record ||
+    typeof record.taskId !== 'string' ||
+    typeof record.modelName !== 'string' ||
+    typeof record.outType !== 'string' ||
+    typeof record.state !== 'string' ||
+    !states.includes(record.state) ||
+    (record.outputFileName !== null && typeof record.outputFileName !== 'string') ||
+    (record.error !== null && typeof record.error !== 'string')
+  ) {
+    throw new Error('local_llm_hf_convert_status_invalid');
+  }
+  return {
+    taskId: record.taskId,
+    modelName: record.modelName,
+    outType: record.outType,
+    state: record.state as LocalLlmHfConvertStatus['state'],
+    outputFileName: record.outputFileName,
+    error: record.error,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -694,5 +728,21 @@ export const localLlmApi: LocalLlmApi = {
       taskId,
     });
     return parseImatrixStatus(raw);
+  },
+  async convertHfToGguf(input) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.convertHfToGguf.path, input);
+    return parseHfConvertStatus(raw);
+  },
+  async getHfConvertStatus(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.convertHfStatus.path, {
+      taskId,
+    });
+    return parseHfConvertStatus(raw);
+  },
+  async cancelHfConvert(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cancelHfConvert.path, {
+      taskId,
+    });
+    return parseHfConvertStatus(raw);
   },
 };

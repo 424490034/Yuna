@@ -139,6 +139,15 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmImatrixCancel).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.cancelImatrix.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmConvertHfToGguf).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.convertHfToGguf.path,
+    );
+    expect(NodeIPCServerUrl.LocalLlmConvertHfStatus).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.convertHfStatus.path,
+    );
+    expect(NodeIPCServerUrl.LocalLlmConvertHfCancel).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.cancelHfConvert.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );

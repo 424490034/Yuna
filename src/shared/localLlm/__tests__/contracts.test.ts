@@ -568,6 +568,9 @@ describe('导出常量冻结', () => {
       generateImatrix: { name: 'LocalLlmGenerateImatrix', path: '/local-llm/imatrix' },
       imatrixStatus: { name: 'LocalLlmImatrixStatus', path: '/local-llm/imatrix/status' },
       cancelImatrix: { name: 'LocalLlmImatrixCancel', path: '/local-llm/imatrix/cancel' },
+      convertHfToGguf: { name: 'LocalLlmConvertHfToGguf', path: '/local-llm/convert' },
+      convertHfStatus: { name: 'LocalLlmConvertHfStatus', path: '/local-llm/convert/status' },
+      cancelHfConvert: { name: 'LocalLlmConvertHfCancel', path: '/local-llm/convert/cancel' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

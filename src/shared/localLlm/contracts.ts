@@ -1421,6 +1421,12 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   imatrixStatus: { name: 'LocalLlmImatrixStatus', path: '/local-llm/imatrix/status' },
   // 取消 imatrix 生成任务
   cancelImatrix: { name: 'LocalLlmImatrixCancel', path: '/local-llm/imatrix/cancel' },
+  // 把 Hugging Face 模型目录转换为 GGUF
+  convertHfToGguf: { name: 'LocalLlmConvertHfToGguf', path: '/local-llm/convert' },
+  // 查询 HF 转 GGUF 任务状态
+  convertHfStatus: { name: 'LocalLlmConvertHfStatus', path: '/local-llm/convert/status' },
+  // 取消 HF 转 GGUF 任务
+  cancelHfConvert: { name: 'LocalLlmConvertHfCancel', path: '/local-llm/convert/cancel' },
 } as const;
 
 // 管理路由名类型
@@ -1675,6 +1681,32 @@ export interface LocalLlmImatrixStatus {
   state: 'running' | 'done' | 'failed' | 'cancelled';
   // 生成的 imatrix 绝对路径（完成后提供）
   outputPath: string | null;
+  // 失败原因代码
+  error: string | null;
+}
+
+// HF 模型目录转 GGUF 的请求
+export interface LocalLlmHfConvertRequest {
+  // 包含 config.json 的 Hugging Face 模型目录
+  inputDir: string;
+  // convert_hf_to_gguf.py 脚本路径（留空则尝试运行时默认位置）
+  scriptPath?: string;
+  // 输出类型
+  outType?: 'f16' | 'bf16' | 'f32' | 'q8_0';
+}
+
+// HF 转 GGUF 任务状态
+export interface LocalLlmHfConvertStatus {
+  // 任务 ID
+  taskId: string;
+  // 输入目录名（不含完整路径）
+  modelName: string;
+  // 输出类型
+  outType: string;
+  // running / done / failed / cancelled
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  // 成功后输出文件名
+  outputFileName: string | null;
   // 失败原因代码
   error: string | null;
 }

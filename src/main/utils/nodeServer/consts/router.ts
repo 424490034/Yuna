@@ -1121,6 +1121,9 @@ export enum NodeIPCServerUrl {
   LocalLlmGenerateImatrix = '/local-llm/imatrix',
   LocalLlmImatrixStatus = '/local-llm/imatrix/status',
   LocalLlmImatrixCancel = '/local-llm/imatrix/cancel',
+  LocalLlmConvertHfToGguf = '/local-llm/convert',
+  LocalLlmConvertHfStatus = '/local-llm/convert/status',
+  LocalLlmConvertHfCancel = '/local-llm/convert/cancel',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

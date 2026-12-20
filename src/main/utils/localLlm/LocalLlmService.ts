@@ -420,7 +420,8 @@ export class LocalLlmService {
     if (!module) {
       return null;
     }
-    const executable = process.platform === 'win32' ? `${toolName}.exe` : toolName;
+    const executable =
+      process.platform === 'win32' && !toolName.includes('.') ? `${toolName}.exe` : toolName;
     const candidates = [
       path.join(module.moduleRoot, 'runtime', 'llama.cpp', executable),
       path.join(module.moduleRoot, 'runtime', 'llama.cpp', 'bin', executable),

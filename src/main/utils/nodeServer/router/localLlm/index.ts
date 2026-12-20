@@ -21,6 +21,9 @@ import {
   localLlmGenerateImatrixHandler,
   localLlmImatrixStatusHandler,
   localLlmImatrixCancelHandler,
+  localLlmConvertHfToGgufHandler,
+  localLlmConvertHfStatusHandler,
+  localLlmConvertHfCancelHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -54,4 +57,7 @@ export default {
   [NodeIPCServerUrl.LocalLlmGenerateImatrix]: localLlmGenerateImatrixHandler,
   [NodeIPCServerUrl.LocalLlmImatrixStatus]: localLlmImatrixStatusHandler,
   [NodeIPCServerUrl.LocalLlmImatrixCancel]: localLlmImatrixCancelHandler,
+  [NodeIPCServerUrl.LocalLlmConvertHfToGguf]: localLlmConvertHfToGgufHandler,
+  [NodeIPCServerUrl.LocalLlmConvertHfStatus]: localLlmConvertHfStatusHandler,
+  [NodeIPCServerUrl.LocalLlmConvertHfCancel]: localLlmConvertHfCancelHandler,
 };

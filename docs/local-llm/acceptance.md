@@ -784,6 +784,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：HF 模型转 GGUF、benchmark sweep、build 管理、按模式设置、生产签名与真实推理验收。
 
+## 67. 部署功能补齐 20：HF 模型目录转 GGUF 后端
+
+- 新增 `LocalLlmHfConvertManager`：需要输入目录内 `config.json` 与脚本路径；通过 `python convert_hf_to_gguf.py <inputDir> --outfile <temp> --outtype <type>` 转换，成功后改名到 `<modelsDir>/<safeInputBasename>-<outType>.gguf`；支持 outType f16 / bf16 / f32 / q8_0；已有同名输出拒绝启动；失败清理临时文件；支持 `cancel(taskId)`（cancelled / `convert_cancelled`）。
+- `LocalLlmService.getLlamaToolPath` 对带扩展名（如 `.py`）的工具不再追加 `.exe`；可在模块 runtime/llama.cpp 等位置查 `convert_hf_to_gguf.py`，也可由请求 `scriptPath` 指定。
+- 新增路由 `/local-llm/convert`、`/local-llm/convert/status`、`/local-llm/convert/cancel` 与 `LocalLlmApi.convertHfToGguf` / `getHfConvertStatus` / `cancelHfConvert`。
+- 验证：新增 `LocalLlmHfConvertManager.test.ts` 2 tests（临时输出改名、缺 config/脚本拒绝、失败清理）；convert/contracts/handlers 共 114 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：HF 转换 UI 入口；benchmark sweep、build 管理、按模式设置、生产签名与真实推理验收。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。
