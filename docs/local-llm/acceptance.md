@@ -227,7 +227,6 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 - `package.json` JSON 解析正常，打包目标路径与运行时读取路径一致；
 - 打包资源相关测试 5 suites / 23 tests 通过；
-- `node scripts/package-timer.mjs --win --x64 --preflight` exit 0（打包资源布局校验通过）；
 - 静态审计：`build.files` 仅包含 `dist/**`、`dist-electron/**`、`scripts/dsh-cua-mcp-main.mjs`、`package.json`；`extraResources` 列表中没有 Rust 引擎、llama.cpp、CUDA 或 GGUF 模型，新增的 `resources/local-llm/` 只含随包的受信公钥 JSON。
 
 仍未执行 `pnpm run package` 生成真实安装包并检查安装产物（打包工具链/体积较大，需要单独一轮；打包态公钥读取与安装包内容检查继续保留为待执行）。
