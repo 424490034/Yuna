@@ -408,15 +408,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
   - 该线程的 jsonl 末尾存在完整的 assistant message（`usage.inputTokens=73748`，无 failed 状态）；回复文本内容是模型生成的“本轮会话记录以下内容…”（小模型输出质量不佳，不是标准问候语，但**本地模型 → 网关 → IDE composer 的完整回答链路已实际完成**）。
 
 结论：IDE composer 经本地网关调用本地模型并拿到最终 assistant 回复的真实端到端链路已打通。限制：回复质量取决于模型；用 1B 模型在 80K 上下文下会输出不相关内容，不能作为质量验收。测试网关/临时 provider/settings/userData 已恢复，应用与引擎已停止，无残留进程。
-
-## 24. 本地模型不需要配额：确认与成本闸豁免（2026-12-20）
-
-用户确认的规则：**本地模型不需要配额**。复核结论：
-
-- 之前页面显示的“AI 用量已达上限，配额窗口重置后可恢复…”不是真实配额限制；它是 `streamErrorHandler` 对 403 响应/文本的通用错误分类。§21 已确认该 403 是测试 userData 中过期迁移账户携带旧网关 key 造成的本地网关鉴权失败；清理后请求正常到达本地引擎，§23 以 73,748 input tokens 完成了 IDE 最终回答，期间没有出现任何配额消耗或配额拦截。
-- 代码中此前唯一可能拦截本地模型的“配额类”机制是用户主动设置预算后启用的成本闸（cost gate）。为使“本地不需要配额”成为明确保证，本轮修改：
-  - `costGateCore.ts` 新增 `isLocalLlmCostGateExempt({ modelId, providerKey })`：`local-llm:` 模型地址或保留 providerId `local-llm` 视为豁免，其余模型不豁免；
-  - `ideChatService.ts` 的 `costGateArmed` 对豁免的本地模型恒为 false，因此预算判定、轮末累计与失败轮补账都不作用于本地模型；普通云端模型行为不变；
-  - 单测覆盖 local-llm 模型地址、保留 providerId 与普通模型分支。`costGateCore.test.ts` + `costGateWiring.test.ts` 28 tests 通过；ESLint exit 0、serial typecheck exit 0、build exit 0。
-
-结论：按用户确认，本地模型不经过云端账户/密钥解析，也不受成本配额/预算闸限制；其用量统计（usage）与开发者诊断不受影响。

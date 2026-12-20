@@ -16,7 +16,6 @@ import {
   createCostGateStore,
   dailyKeyOf,
   formatMoney,
-  isLocalLlmCostGateExempt,
   judgeCostGate,
   recordCostGateSpend,
   roundMoney,
@@ -416,29 +415,5 @@ describe('累计与有态宿主', () => {
     // info t1 最先写入被淘汰：重新判定视同无累计（放行）
     expect(store.judge('t1', budgets, Date.now())).toBeUndefined();
     expect(store.judge('t3', budgets, Date.now())).toBeDefined();
-  });
-});
-
-describe('本地 LLM 成本闸豁免', () => {
-  it('local-llm 模型地址与保留 providerId 均豁免；普通模型不豁免', () => {
-    expect(
-      isLocalLlmCostGateExempt({
-        modelId: 'local-llm:qwen2.5-0.5b-instruct:q4_k_m',
-        providerKey: 'custom',
-      }),
-    ).toBe(true);
-    expect(
-      isLocalLlmCostGateExempt({
-        modelId: 'qwen2.5',
-        providerKey: 'local-llm',
-      }),
-    ).toBe(true);
-    expect(
-      isLocalLlmCostGateExempt({
-        modelId: 'glm-5.3-flash',
-        providerKey: 'ocp-custom',
-      }),
-    ).toBe(false);
-    expect(isLocalLlmCostGateExempt({})).toBe(false);
   });
 });

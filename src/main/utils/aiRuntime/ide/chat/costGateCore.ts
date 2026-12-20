@@ -23,27 +23,6 @@ import {
 import { queryModelPricingCard } from '../stats/pricingCatalog';
 import type { PriceResolutionSource } from '../stats/pricingCatalogCore';
 import { createUsageLedger, type UsageLedger } from './usageLedgerCore';
-import {
-  LOCAL_LLM_MODEL_ADDRESS_PREFIX,
-  LOCAL_LLM_PROVIDER_ID,
-} from '../../../../../shared/localLlm/contracts';
-
-/**
- * 本地模型由本机推理，不依赖云端账户与用量配额，应跳过成本预算闸。
- * 显式本地地址或保留 providerId 均视为豁免。
- */
-export function isLocalLlmCostGateExempt(input: {
-  modelId?: string | null;
-  providerKey?: string | null;
-}): boolean {
-  if (input.providerKey === LOCAL_LLM_PROVIDER_ID) {
-    return true;
-  }
-  return (
-    typeof input.modelId === 'string' &&
-    input.modelId.startsWith(LOCAL_LLM_MODEL_ADDRESS_PREFIX)
-  );
-}
 
 /** 两档预算（0=不限；金额按 currency 记账） */
 export interface CostGateBudgets {

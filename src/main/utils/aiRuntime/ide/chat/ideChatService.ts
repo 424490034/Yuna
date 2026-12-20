@@ -1343,7 +1343,6 @@ import {
   convertCostGateBudgets,
   createCostGateStore,
   formatMoney,
-  isLocalLlmCostGateExempt,
   normalizeBudget,
   type CostGateBudgets,
 } from './costGateCore';
@@ -23542,15 +23541,9 @@ export async function runIdeChatTurn(
 
   // info 成本闸预算读取（X3 接线点；X5 设置域接入后每轮即时生效）：agent.costGate 两档预算（全局币种），0=不限
   const costGateBudgets = resolveCostGateBudgets();
-  // info 本地模型走本机推理，不依赖云端配额，显式豁免成本预算闸
-  const localLlmCostGateExempt = isLocalLlmCostGateExempt({
-    modelId: resolution.config.modelId,
-    providerKey: resolution.config.providerKey,
-  });
   // info 两档均未配置时零开销直通（bit-identical）：判定、观测事件、收口累计全部跳过
   const costGateArmed =
-    !localLlmCostGateExempt &&
-    (costGateBudgets.sessionBudget > 0 || costGateBudgets.dailyBudget > 0);
+    costGateBudgets.sessionBudget > 0 || costGateBudgets.dailyBudget > 0;
   // info 成本闸轮前判定（X3）：会话/单日预算耗尽即拒付本轮（与网关冷却门同形态收口）
   if (costGateArmed) {
     const costGateRefusal = costGateStore.judge(
