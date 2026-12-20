@@ -440,3 +440,17 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 ## 26. Aria2 就绪排查补充（2026-12-20，lead）
 
 在测试 userData 的 `yuan-user.json` 中临时关闭 `auto-detect-proxy` 与 `auto-sync-tracker` 后重启重试，安装仍快速落到 `download_failed / stage=download`，`output-debug-ide.txt` 继续出现 `[Yuna-Aria2] engine client is not ready after retries`，仍无本实例 aria2c 进程。随后临时在 `Aria2Application.init()` 的 `applyProxyBeforeEngine` / `syncTrackersAndUpdateConfig` / `startEngine` 附近加入 `[aria2-init-debug]` 日志并重启，但日志中**完全没有出现这些 debug 行**（只出现启动时的 `[Yuna-Aria2] aria2Logger init`），说明 `Aria2Application.init()` 可能没有真正执行到这些 await，或当时的构建/启动未包含该调试改动，需进一步确认主进程 `runOptionalBootStep('init-aria2')` 是否实际执行。临时日志与 userData 设置均已撤回，工作树恢复干净。
+
+## 27. 下载中心安装链路跑通：`start:debug:ide` 缺少 Aria2 初始化（2026-12-20，lead）
+
+继续排查确认根因：主窗口路径的 `createWindow()` 中有 `init-aria2` 步骤，但 `pnpm run start:debug:ide` 走的是独立的 `createIdeDebugSession()` 启动任务表，该任务表没有初始化 Aria2（`main.ts` 中 `init-aria2` 只出现在主窗口路径）。所以在 IDE 调试实例里下载中心引擎永远不会启动，分发安装必然 `download_failed`；这与分发清单、签名或安装器逻辑无关。
+
+修复：在 `createIdeDebugSession()` 的 `startupTasks` 中增加 deferred 任务 `init-aria2`，调用 `ensureAria2ApplicationLoaded().Aria2Application.init()`，与主窗口行为保持一致。
+
+修复后真实验证：
+
+- 重启 `start:debug:ide` 后日志出现 `[Yuna-Aria2] Context.init` 与系统代理探测信息，进程列表出现由本仓库资产启动的 `aria2c.exe`（之前只有用户安装版 Yuna 的 aria2c）；
+- 页面清空模块 → 显示“可安装版本 dev.yuna.local-llm-smoke · 0.1.0” → 点击下载安装图标 → 快照依次 `unconfigured → starting (0.1.0) → ready`（约 16s）；
+- 最终 `/local-llm/snapshot` 的 `module` 为 `{ moduleId: 'dev.yuna.local-llm-smoke', moduleVersion: '0.1.0', platform: 'win32', arch: 'x64' }`，页面进入“本地模型 0 个模型 · 0 个实例”的工作区（分发清单不包含 models 目录，符合预期）。
+
+结论：**受信分发清单 → 管理页可安装版本 → aria2 下载中心 → 哈希/签名校验 → 激活模块** 的真实链路第一次完整走通。测试用临时 `module-distribution.json`、本地 HTTP 服务、脚本和调试实例已清理，测试 userData 已恢复。

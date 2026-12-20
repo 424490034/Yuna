@@ -1481,6 +1481,16 @@ const createIdeDebugSession = async () => {
       },
     },
     {
+      // info IDE 调试会话同样初始化下载引擎，确保下载中心可用
+      name: 'init-aria2',
+      phase: 'deferred',
+      retry: DEFERRED_TASK_RETRY,
+      run: async () => {
+        const aria2Module = await ensureAria2ApplicationLoaded();
+        aria2Module?.Aria2Application.init();
+      },
+    },
+    {
       name: 'sync-download-cli-endpoint',
       phase: 'critical',
       run: syncDownloadCliEndpoint,
