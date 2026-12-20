@@ -38,3 +38,5 @@ export const localLlmDiscoverFilesHandler = handlers.discoverFiles;
 export const localLlmDiscoverDownloadHandler = handlers.downloadDiscoverFile;
 // 查询 Discover 下载任务状态
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
+// 取消 Discover 下载任务
+export const localLlmDiscoverDownloadCancelHandler = handlers.cancelDiscoverDownload;

@@ -95,6 +95,10 @@ export interface LocalLlmRouteHandlers {
   downloadDiscoverStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmModelDownloadStatus>;
+  // 取消 Discover 下载任务
+  cancelDiscoverDownload: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmModelDownloadStatus>;
 }
 
 // 构造统一不可用错误
@@ -351,6 +355,17 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       const status = modelDownloads.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async cancelDiscoverDownload(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = modelDownloads.cancel(body.taskId);
       if (!status) {
         throw unavailable();
       }

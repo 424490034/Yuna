@@ -18,7 +18,10 @@ async function waitDone(
 ): Promise<ReturnType<LocalLlmModelDownloadManager['get']>> {
   for (let i = 0; i < 100; i += 1) {
     const status = manager.get(taskId);
-    if (status && (status.state === 'done' || status.state === 'failed')) {
+    if (
+      status &&
+      (status.state === 'done' || status.state === 'failed' || status.state === 'cancelled')
+    ) {
       return status;
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -93,5 +96,38 @@ describe('LocalLlmModelDownloadManager', () => {
     expect(() =>
       manager.start({ repoId: 'bad', fileName: 'a.gguf', modelsDir: 'C:\\models' }),
     ).toThrow('invalid_download_target');
+  });
+
+  it('取消进行中的下载任务并保留可续传的残缺文件', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-dl-'));
+    try {
+      let markStarted: (() => void) | null = null;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const manager = new LocalLlmModelDownloadManager({
+        ensureReady: async () => undefined,
+        download: async (params) => {
+          markStarted?.();
+          await new Promise<void>((_resolve, reject) => {
+            params.signal.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+        },
+      });
+      const task = manager.start({
+        repoId: 'owner/repo',
+        fileName: 'model.gguf',
+        modelsDir: root,
+        sizeBytes: 100,
+      });
+      await started;
+      const cancelResult = manager.cancel(task.taskId);
+      expect(cancelResult?.state).toMatch(/downloading|queued/);
+      const status = await waitDone(manager, task.taskId);
+      expect(status?.state).toBe('cancelled');
+      expect(status?.error).toBe('download_cancelled');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
   });
 });

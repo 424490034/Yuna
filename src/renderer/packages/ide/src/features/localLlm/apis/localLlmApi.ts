@@ -84,6 +84,8 @@ export interface LocalLlmApi {
   }) => Promise<LocalLlmModelDownloadStatus>;
   // 查询 Discover 下载任务状态
   getDiscoverDownloadStatus: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
+  // 取消 Discover 下载任务
+  cancelDiscoverDownload: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -339,7 +341,7 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
 // 校验 Discover 下载任务状态
 function parseModelDownloadStatus(input: unknown): LocalLlmModelDownloadStatus {
   const record = input as Record<string, unknown> | null;
-  const states = ['queued', 'downloading', 'verifying', 'done', 'failed'];
+  const states = ['queued', 'downloading', 'verifying', 'done', 'failed', 'cancelled'];
   if (
     !record ||
     typeof record.taskId !== 'string' ||
@@ -486,6 +488,13 @@ export const localLlmApi: LocalLlmApi = {
   async getDiscoverDownloadStatus(taskId) {
     const raw = await postManagementRaw(
       LOCAL_LLM_MANAGEMENT_ROUTES.downloadDiscoverStatus.path,
+      { taskId },
+    );
+    return parseModelDownloadStatus(raw);
+  },
+  async cancelDiscoverDownload(taskId) {
+    const raw = await postManagementRaw(
+      LOCAL_LLM_MANAGEMENT_ROUTES.cancelDiscoverDownload.path,
       { taskId },
     );
     return parseModelDownloadStatus(raw);

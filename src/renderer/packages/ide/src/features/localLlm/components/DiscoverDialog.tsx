@@ -4,7 +4,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Spin } from 'antd';
-import { CheckCircleOutlined, DownloadOutlined, FileSearchOutlined } from '@ant-design/icons';
+import {
+  CheckCircleOutlined,
+  DownloadOutlined,
+  FileSearchOutlined,
+  StopOutlined,
+} from '@ant-design/icons';
 import styled from 'styled-components';
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
@@ -90,6 +95,9 @@ const FileInfo = styled.span`
 
 // 下载状态行
 const DownloadMeta = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 8px;
   color: ${theme.textMuted};
   font-size: var(--void-font-size-sm);
@@ -137,6 +145,8 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
   const [downloadTask, setDownloadTask] = useState<LocalLlmModelDownloadStatus | null>(null);
   // 发起下载请求失败
   const [downloadRequestFailed, setDownloadRequestFailed] = useState(false);
+  // 取消下载请求中
+  const [cancelLoading, setCancelLoading] = useState(false);
 
   // 触发搜索；搜索中忽略重复触发
   const handleSearch = useCallback(
@@ -192,7 +202,8 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     if (
       !downloadTask ||
       downloadTask.state === 'done' ||
-      downloadTask.state === 'failed'
+      downloadTask.state === 'failed' ||
+      downloadTask.state === 'cancelled'
     ) {
       return;
     }
@@ -232,6 +243,21 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     },
     [downloadTask],
   );
+
+  // 取消当前下载任务
+  const handleCancelDownload = useCallback(async () => {
+    if (!downloadTask || cancelLoading) {
+      return;
+    }
+    setCancelLoading(true);
+    try {
+      setDownloadTask(await localLlmApi.cancelDiscoverDownload(downloadTask.taskId));
+    } catch {
+      setDownloadRequestFailed(true);
+    } finally {
+      setCancelLoading(false);
+    }
+  }, [cancelLoading, downloadTask]);
 
   return (
     <Modal
@@ -348,15 +374,35 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
                         ))}
                   {downloadTask && downloadTask.repoId === model.id ? (
                     <DownloadMeta>
-                      {downloadTask.state === 'done'
+                      <span>
+                        {downloadTask.state === 'done'
                         ? `${downloadTask.fileName} 下载完成，模型目录会自动重扫。`
-                        : downloadTask.state === 'failed'
-                          ? `${downloadTask.fileName} 下载失败：${downloadTask.error ?? '未知错误'}`
-                          : `${downloadTask.fileName}：${downloadTask.state} · ${
-                              downloadTask.totalBytes
-                                ? `${Math.min(100, Math.round((downloadTask.loadedBytes / downloadTask.totalBytes) * 100))}%`
-                                : `${downloadTask.loadedBytes} 字节`
-                            }`}
+                          : downloadTask.state === 'cancelled'
+                            ? `${downloadTask.fileName} 已取消下载，可重新点击下载继续（保留断点）。`
+                            : downloadTask.state === 'failed'
+                              ? `${downloadTask.fileName} 下载失败：${downloadTask.error ?? '未知错误'}`
+                              : `${downloadTask.fileName}：${downloadTask.state} · ${
+                                  downloadTask.totalBytes
+                                    ? `${Math.min(100, Math.round((downloadTask.loadedBytes / downloadTask.totalBytes) * 100))}%`
+                                    : `${downloadTask.loadedBytes} 字节`
+                                }`}
+                      </span>
+                      {downloadTask.state === 'queued' ||
+                      downloadTask.state === 'downloading' ||
+                      downloadTask.state === 'verifying' ? (
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<StopOutlined />}
+                          title="取消下载"
+                          aria-label="取消下载"
+                          loading={cancelLoading}
+                          disabled={cancelLoading}
+                          onClick={() => {
+                            void handleCancelDownload();
+                          }}
+                        />
+                      ) : null}
                     </DownloadMeta>
                   ) : null}
                   {downloadRequestFailed ? (

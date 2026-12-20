@@ -1390,6 +1390,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmDiscoverDownloadStatus',
     path: '/local-llm/discover/download/status',
   },
+  // 取消 Discover 下载任务
+  cancelDiscoverDownload: {
+    name: 'LocalLlmDiscoverDownloadCancel',
+    path: '/local-llm/discover/download/cancel',
+  },
 } as const;
 
 // 管理路由名类型
@@ -1501,7 +1506,7 @@ export interface LocalLlmModelDownloadStatus {
   // 仓库内文件名
   fileName: string;
   // queued / downloading / verifying / done / failed
-  state: 'queued' | 'downloading' | 'verifying' | 'done' | 'failed';
+  state: 'queued' | 'downloading' | 'verifying' | 'done' | 'failed' | 'cancelled';
   // 已下载字节
   loadedBytes: number;
   // 总字节（未知时为 null）

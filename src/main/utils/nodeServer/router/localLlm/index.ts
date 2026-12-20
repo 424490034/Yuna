@@ -11,6 +11,7 @@ import {
   localLlmDiscoverFilesHandler,
   localLlmDiscoverDownloadHandler,
   localLlmDiscoverDownloadStatusHandler,
+  localLlmDiscoverDownloadCancelHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -34,4 +35,5 @@ export default {
   [NodeIPCServerUrl.LocalLlmDiscoverFiles]: localLlmDiscoverFilesHandler,
   [NodeIPCServerUrl.LocalLlmDiscoverDownload]: localLlmDiscoverDownloadHandler,
   [NodeIPCServerUrl.LocalLlmDiscoverDownloadStatus]: localLlmDiscoverDownloadStatusHandler,
+  [NodeIPCServerUrl.LocalLlmDiscoverDownloadCancel]: localLlmDiscoverDownloadCancelHandler,
 };

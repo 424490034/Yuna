@@ -13,7 +13,8 @@ export type LocalLlmModelDownloadState =
   | 'downloading'
   | 'verifying'
   | 'done'
-  | 'failed';
+  | 'failed'
+  | 'cancelled';
 
 // 下载任务对外快照
 export interface LocalLlmModelDownloadSnapshot {
@@ -41,6 +42,7 @@ export interface LocalLlmModelDownloadDeps {
   download: (params: {
     url: string;
     dest: string;
+    signal: AbortSignal;
     onProgress: (loaded: number, total: number | undefined) => void;
   }) => Promise<void>;
   // 计算文件 sha256
@@ -53,6 +55,8 @@ interface DownloadTask extends LocalLlmModelDownloadSnapshot {
   dest: string;
   // 期望 sha256
   expectedSha256: string | null;
+  // 取消控制器
+  controller: AbortController;
 }
 
 // 计算文件 sha256
@@ -71,6 +75,7 @@ const defaultDeps: LocalLlmModelDownloadDeps = {
     await aria2DownloadToFile({
       urls: [params.url],
       dest: params.dest,
+      signal: params.signal,
       onProgress: (progress) => params.onProgress(progress.loaded, progress.total),
     });
   },
@@ -116,7 +121,8 @@ export class LocalLlmModelDownloadManager {
         task.repoId === input.repoId &&
         task.fileName === input.fileName &&
         task.state !== 'done' &&
-        task.state !== 'failed'
+        task.state !== 'failed' &&
+        task.state !== 'cancelled'
       ) {
         return this.snapshot(task);
       }
@@ -131,6 +137,7 @@ export class LocalLlmModelDownloadManager {
       error: null,
       dest,
       expectedSha256: input.sha256 ?? null,
+      controller: new AbortController(),
     };
     this.tasks.set(task.taskId, task);
     void this.run(task);
@@ -141,6 +148,22 @@ export class LocalLlmModelDownloadManager {
   get(taskId: string): LocalLlmModelDownloadSnapshot | null {
     const task = this.tasks.get(taskId);
     return task ? this.snapshot(task) : null;
+  }
+
+  // 取消下载任务；已结束的任务返回原状态
+  cancel(taskId: string): LocalLlmModelDownloadSnapshot | null {
+    const task = this.tasks.get(taskId);
+    if (!task) {
+      return null;
+    }
+    if (
+      task.state === 'queued' ||
+      task.state === 'downloading' ||
+      task.state === 'verifying'
+    ) {
+      task.controller.abort();
+    }
+    return this.snapshot(task);
   }
 
   // 状态对外快照（不暴露宿主路径）
@@ -163,6 +186,9 @@ export class LocalLlmModelDownloadManager {
         throw new Error('target_exists');
       }
       await this.deps.ensureReady();
+      if (task.controller.signal.aborted) {
+        throw new Error('download_cancelled');
+      }
       task.state = 'downloading';
       const url = `https://huggingface.co/${task.repoId}/resolve/main/${task.fileName
         .split('/')
@@ -171,6 +197,7 @@ export class LocalLlmModelDownloadManager {
       await this.deps.download({
         url,
         dest: task.dest,
+        signal: task.controller.signal,
         onProgress: (loaded, total) => {
           task.loadedBytes = loaded;
           if (total !== undefined) {
@@ -189,8 +216,13 @@ export class LocalLlmModelDownloadManager {
       }
       task.state = 'done';
     } catch (error) {
-      task.state = 'failed';
-      task.error = error instanceof Error ? error.message : 'download_failed';
+      if (task.controller.signal.aborted) {
+        task.state = 'cancelled';
+        task.error = 'download_cancelled';
+      } else {
+        task.state = 'failed';
+        task.error = error instanceof Error ? error.message : 'download_failed';
+      }
     }
   }
 }

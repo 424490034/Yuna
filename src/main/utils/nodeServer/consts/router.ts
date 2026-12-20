@@ -1111,6 +1111,7 @@ export enum NodeIPCServerUrl {
   LocalLlmDiscoverFiles = '/local-llm/discover/files',
   LocalLlmDiscoverDownload = '/local-llm/discover/download',
   LocalLlmDiscoverDownloadStatus = '/local-llm/discover/download/status',
+  LocalLlmDiscoverDownloadCancel = '/local-llm/discover/download/cancel',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

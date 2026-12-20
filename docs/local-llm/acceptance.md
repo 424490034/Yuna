@@ -665,3 +665,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 验证：新增 `LocalLlmModelDownloadManager.test.ts` 3 tests 通过（下载落盘与进度/哈希一致、哈希不符删除、路径穿越与非法仓库拒绝）；contracts + handlers 测试通过；ESLint exit 0、serial typecheck exit 0。
 
 仍未接入：GPU 显存适配判断、模型更新通知、暂停/取消按钮、下载中心任务组与多文件批量下载。
+
+## 53. 部署功能补齐 6：Discover 下载取消与断点续传入口
+
+- `LocalLlmModelDownloadManager` 每个任务持有 `AbortController`，`cancel(taskId)` 可中止下载中心任务；状态新增 `cancelled`（error `download_cancelled`），已取消任务不再被同文件去重复用，重新开始会依赖 aria2 的 `.aria2` 控制文件继续续传。
+- 新增管理路由 `/local-llm/discover/download/cancel` 与 `LocalLlmApi.cancelDiscoverDownload`。
+- `DiscoverDialog` 下载状态行新增“取消下载”图标按钮（取消中 loading），展示“已取消，可重新下载继续（保留断点）”提示；轮询在 cancelled 状态停止。
+- 验证：`LocalLlmModelDownloadManager.test.ts` 新增取消进行中任务测试，contracts/handlers/download manager 共 116 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：真正的暂停（aria2 pause）与下载中心任务组、多文件批量下载、GPU 显存适配判断、模型更新通知。

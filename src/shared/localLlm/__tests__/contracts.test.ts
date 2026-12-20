@@ -549,6 +549,10 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmDiscoverDownloadStatus',
         path: '/local-llm/discover/download/status',
       },
+      cancelDiscoverDownload: {
+        name: 'LocalLlmDiscoverDownloadCancel',
+        path: '/local-llm/discover/download/cancel',
+      },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);
