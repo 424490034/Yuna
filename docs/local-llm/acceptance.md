@@ -80,8 +80,8 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 
 以下项目全部**待真实 llama.cpp/GGUF/GPU 实机**，不得视为通过：
 
-- [ ] Windows CPU 真实模块：模型扫描、元数据、显存估算、加载、流式生成、停止、继续、卸载与重新加载。（部分完成：§8 扫描/加载/非流式，§12 流式与取消，§9 页面加载/卸载；继续与重载待执行）
-- [ ] NVIDIA CUDA 真实 GPU 推理；GPU 失败时不假成功、不挂起，不残留进程。（部分完成：§13 的真实 CUDA 加载与非流式推理通过；GPU 失败路径与页面 CUDA 操作未测）
+- [ ] Windows CPU 真实模块：模型扫描、元数据、显存估算、加载、流式生成、停止、继续、卸载与重新加载。
+- [ ] NVIDIA CUDA 真实 GPU 推理；GPU 失败时不假成功、不挂起，不残留进程。
 - [ ] 真实 GGUF 模型、视觉投影器、草稿模型、LoRA 的配对与加载行为。
 - [ ] 引擎真实进程的握手、健康检查、能力查询、模型列表与对话接口（HTTP/JSON v1）。
 - [ ] 真实大模型冷启动超过 60 秒时请求保持加载状态，并在就绪后返回结果。
@@ -112,7 +112,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 | --- | --- | --- |
 | 受信分发清单（下载中心安装）接入默认运行时 | 未完成 | `createLocalLlmService` 已支持注入 `distribution`/`installRoot`/`installer`，但 `LocalLlmServiceRuntime` 尚未注入受信分发配置；需 lead/发布侧提供受信配置并接入后验收 |
 | 正式发布公钥替换 | 待执行 | 当前资源是开发验收公钥；生产发布前由发布流程生成新密钥对并替换，见 [模块分发与信任](./module-distribution.md) |
-| 真实模型/GPU 验收 | 部分完成 | CPU/CUDA 引擎真实推理与流式取消已通过（§8、§12、§13），页面加载/卸载见 §9；Gateway/IDE/Super Agent 共享调用与其余异常路径待执行 |
+| 真实模型/GPU 验收 | 部分完成 | 真实 llama.cpp CPU 引擎冒烟与页面加载/卸载见 §8、§9；CUDA 与真实流式/Gateway 调用待执行 |
 | 主题与视觉验收 | 部分完成 | 亮色页面与暗色令牌切换已核对（§9），应用自身主题开关交互与并排视觉对照待执行 |
 | 打包验收 | 部分完成 | 真实打包、win-unpacked 内容与打包态引擎启动通过（§11）；NSIS 安装流程、打包态未配置前端、正式发布公钥仍待执行 |
 | 全量门禁与跨工作区集成 | 待执行 | 由 lead 合并后串行执行 |
@@ -256,30 +256,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 结束打包实例后，其后代 `yuna-local-llm.exe` 被清理，端口释放；未触碰机器上另一个与本次无关的已安装 Yuna 进程。
 
 仍未验证：通过 `Yuna_Setup_0.0.5.exe` 实际安装后的启动、打包态前端未配置模块空状态、打包态主题与交互、正式发布公钥替换（当前随包为开发验收公钥）。
-
-## 12. 真实引擎流式响应与取消验证（2026-12-19，lead）
-
-通过 `LocalLlmSupervisor` + `LocalLlmHttpClient.chatCompletionsStream`（主进程真实代码，经真实引擎 HTTP 接口）执行一次性临时脚本对 CPU 模块验证：
-
-- supervisor.start 成功进入 ready，`loadInstance`（CPU）后 `/v1/instances` 刷新到 ready；
-- 流式 chat 请求（model 使用 `local-llm:smollm2-135m-instruct:q4_k_m`）返回成功，读取到 **25 个流分片 / 8604 字节**，包含 `data: {` 分片并最终出现 `data: [DONE]`；样本首片包含 `choices[].delta.role`；
-- 第二个流式请求在读取第一个分片后调用 `AbortController.abort()`：读流以 `AbortError` 终止；
-- 随后 `unloadInstance({ force: true })` 成功（instances 归零），`supervisor.stop()` 后无 `yuna-local-llm.exe` / `llama-server.exe` 残留。
-
-这验证了主进程 HttpClient 对真实 SSE 的读取、取消与实例释放路径；**尚未经过本地模型网关 / nodeServer 转发、IDE / Super Agent 页面调用**，网关层端到端仍需补测。
-
-## 13. 真实 llama.cpp CUDA 12.4 引擎验证（2026-12-19，lead）
-
-资产（仓库外 `D:\code\me\local-llm-assets`）：`llama-b13506-bin-win-cuda-12.4-x64.zip`、`cudart-llama-b13506-win-cuda-12.4-x64.zip`（llama.cpp 官方 b13506 CUDA 12.4 x64 构建与 CUDA runtime）。
-
-搭建 `D:\code\me\local-llm-test-module-cuda`（`dev.yuna.local-llm-smoke-cuda@0.1.0`，57 files，使用真实 CUDA 版 llama.cpp + SmolLM2-135M-Instruct Q4_K_M GGUF，用开发验收私钥重新签名）。
-
-执行步骤与结果：
-
-1. `llama-server.exe --list-devices` 输出 `CUDA0: NVIDIA GeForce RTX 4070 (12281 MiB, 11106 MiB free)`；运行目录包含 `ggml-cuda.dll`、`cudart64_12.dll` 等真实 CUDA 文件。
-2. 启动真实引擎，握手与 health 正常；`POST /v1/instances/load` 使用 `preset.backend='cuda'`、`gpuLayers=99`、ctx 2048 等，返回 200，实例状态 `queued → loading → ready`，实例 backend 为 `cuda`。
-3. 在实例 ready 期间执行 `nvidia-smi --query-compute-apps=pid,process_name,used_memory`，计算进程列表中可见 `D:\code\me\local-llm-test-module-cuda\runtime\llama.cpp\llama-server.exe`（进程号 33196），确认推理子进程实际注册在 NVIDIA GPU 上。
-4. `POST /v1/chat/completions` 返回 `ok:true`，内容 `Hello!`、`finish_reason:'stop'`（实测 3 completion tokens）。
-5. `POST /v1/instances/inst-1/unload` force 成功；结束引擎后 `llama-server.exe` 进程数为 0。
-
-边界：本轮通过引擎 HTTP 接口验证 CUDA，未通过管理页面的推理后端下拉选 CUDA 走页面加载；未验证 GPU 失败/驱动异常路径、CUDA 多卡张量切分与其他高级参数。
