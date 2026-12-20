@@ -895,6 +895,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：KV/batch/MoE 等多维组合、基准显存校准、build 更新器/清理、按模式设置与真实推理验收。
 
+## 81. 部署功能补齐 33：清除全部模型固定构建
+
+- `LlamaBuildDialog` 新增“清除全部模型构建”按钮：逐个调用 `setModelBuild(model.id, null)` 清除当前快照全部模型的固定构建，随后显示“模型将使用全局构建”；保存中禁用并 loading。
+- 按钮行允许换行，避免输入框 + 多按钮在窄窗口溢出。
+- 验证：ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：KV/batch/MoE 等多维组合、基准显存校准、build 自动更新器、按模式设置与真实推理验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

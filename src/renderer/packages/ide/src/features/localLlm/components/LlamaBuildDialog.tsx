@@ -33,6 +33,7 @@ const StatusText = styled.div`
 const ActionRow = styled.div`
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
 `;
@@ -213,6 +214,26 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
     }
   }, [activeModelId, modelSaving]);
 
+  // 清除全部模型的固定构建
+  const handleClearAllModelBuilds = useCallback(async () => {
+    if (modelSaving) {
+      return;
+    }
+    setModelSaving(true);
+    setFailed(false);
+    try {
+      for (const model of props.snapshot.models) {
+        await localLlmApi.setModelBuild(model.id, null);
+      }
+      setModelBuildDir('');
+      setMessage('已清除全部模型固定构建，模型将使用全局构建。');
+    } catch {
+      setFailed(true);
+    } finally {
+      setModelSaving(false);
+    }
+  }, [modelSaving, props.snapshot.models]);
+
   return (
     <Modal
       open={props.open}
@@ -295,6 +316,15 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
               }}
             >
               清除模型构建
+            </Button>
+            <Button
+              loading={modelSaving}
+              disabled={modelSaving || props.snapshot.models.length === 0}
+              onClick={() => {
+                void handleClearAllModelBuilds();
+              }}
+            >
+              清除全部模型构建
             </Button>
           </ActionRow>
           {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
