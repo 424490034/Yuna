@@ -28,6 +28,7 @@ import {
   isEquivalentDiscoveredItem,
   type DedupeOptions,
 } from '../plugins/ecosystemDiscoveryCore';
+import { projectPluginRuntimeItems } from './ecosystemPluginItemsCore';
 import {
   buildEcosystemSummary,
   type EcosystemDiscoverySummary,
@@ -121,35 +122,7 @@ async function createPluginItems(
 ): Promise<{ items: EcosystemItem[]; errors: string[] }> {
   try {
     const runtime = await getPluginRuntimeState(workspaceRoot);
-    const items: EcosystemItem[] = [];
-    for (const plugin of runtime.plugins) {
-      items.push({
-        kind: 'plugin',
-        name: plugin.pluginName,
-        source: 'plugin',
-        path: plugin.installDir,
-      });
-    }
-    for (const skill of runtime.skills) {
-      items.push({
-        kind: 'skill',
-        name: skill.name,
-        source: 'plugin',
-        provider: 'plugin',
-        path: skill.skillBaseDirAbs ?? skill.pluginRootAbs ?? skill.id,
-        description: skill.description,
-        ...(skill.pluginSourceName ? { version: skill.pluginSourceName } : {}),
-      });
-    }
-    for (const command of runtime.commands) {
-      items.push({
-        kind: 'command',
-        name: command.name,
-        source: 'plugin',
-        path: command.pluginRootAbs ?? command.id,
-        ...(command.description ? { description: command.description } : {}),
-      });
-    }
+    const items = projectPluginRuntimeItems(runtime);
     return { items, errors: [] };
   } catch (error) {
     return {
