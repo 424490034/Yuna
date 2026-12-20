@@ -626,8 +626,12 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     }
     if (kind === 'hoc') {
       // info hoc 层叠（官方语义）：listHoc 外层到内层；逐层包装 children（至多渲染一次）
-      const hocRegistrations = pluginSlotRegistry.listHoc(slotId).filter(
-        (registration) => pluginId === undefined || registration.pluginId === pluginId,
+      const hocSelectionKey = typeof context.slotKey === 'string' && context.slotKey
+        ? context.slotKey
+        : undefined;
+      const hocRegistrations = pluginSlotRegistry.listHoc(slotId).filter((registration) =>
+        (pluginId === undefined || registration.pluginId === pluginId)
+        && (registration.hocKey === undefined || registration.hocKey === hocSelectionKey),
       );
       if (hocRegistrations.length === 0) {
         return fallback !== undefined ? fallback : null;
@@ -754,4 +758,40 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
       {content}
     </div>
   );
+}
+/** Factory 消费入口：官方 `renderFactorySlot(name, ownerProps)` 的 React 等价出口。 */
+export function PluginFactoryOutlet({
+	name,
+	context,
+	ownerProps,
+	fallback,
+}: {
+	readonly name: string;
+	readonly context: PluginSlotContext;
+	readonly ownerProps?: Record<string, unknown>;
+	readonly fallback?: ReactNode;
+}): ReactNode {
+	const version = useSyncExternalStore(
+		pluginSlotRegistry.subscribe,
+		pluginSlotRegistry.getVersion,
+		pluginSlotRegistry.getVersion,
+	);
+	void version;
+	const registration = pluginSlotRegistry.factory(name);
+	if (!registration) return fallback ?? null;
+	const enhanced = composeEntryContext({
+		slotId: name,
+		registration,
+		context,
+		ownerProps,
+		entryKey: name,
+	});
+	return (
+		<PluginSlotBoundary
+			pluginId={registration.pluginId}
+			renderer={registration.renderer}
+			context={enhanced}
+			abdicateOnCrash={false}
+		/>
+	);
 }

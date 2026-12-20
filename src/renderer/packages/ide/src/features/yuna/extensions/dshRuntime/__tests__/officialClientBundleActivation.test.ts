@@ -57,10 +57,8 @@ const OFFICIAL_CLIENT_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-api-workspace-controller',
 ];
 
-/** IDE 以自有渲染链路覆盖、允许未承接的官方槽（action card fence 由 IDE 自身解析并隐藏） */
-const EXPECTED_UNSUPPORTED: Readonly<Record<string, readonly string[]>> = {
-  '@deepseek-ai/dsh-client-ui-action-cards': ['conversation.chat.markdown.fence'],
-};
+/** IDE 未承接的官方槽；当前已消费的客户端包应保持为空。 */
+const EXPECTED_UNSUPPORTED: Readonly<Record<string, readonly string[]>> = {};
 
 /** url → 包名（source fetcher 按 URL 定位当前激活的 bundle 源码） */
 const packageByUrl = new Map<string, string>();

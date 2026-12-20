@@ -713,7 +713,13 @@ export function SettingsPluginsPanel({ shell }: Props) {
 							aria-selected={activePluginTab === tab.id}
 							onClick={() => setActivePluginTab(tab.id)}
 						>
-							{tab.title}
+							<PluginSlotOutlet
+								slotId="settings.plugins.sectionIcon"
+								context={pluginTabSlotContext}
+								pluginId={tab.id}
+								entryKey={tab.id}
+							/>
+							<span>{tab.title}</span>
 						</button>
 					))}
 				</div>

@@ -37,6 +37,8 @@ import { PtyTerminalView } from '../PtyTerminalView';
 import { openTerminalLinkInBuiltinBrowser } from '../../terminalShared/openTerminalLink';
 import { NewTerminalMenu } from '../../menus/NewTerminalMenu';
 import { IconCloseSmall, IconPlus } from '../../common/icons';
+import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
+import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../../extensions/pluginSlotsCore';
 import { DebugDockPanel } from '../../debugDock/DebugDockPanel';
 import { ProblemsPanel } from '../panels/ProblemsPanel';
 import { OutputPanel } from '../panels/OutputPanel';
@@ -85,7 +87,7 @@ import '../../terminalShared/terminalSplitLayout.css';
 /** 底栏面板 tab 模型（官方面板 id 语义） */
 interface BottomPanelTab {
   /** 面板 id */
-  id: PanelId;
+  id: string;
   /** 标题 */
   title: string;
 }
@@ -148,9 +150,9 @@ const BOTTOM_PANEL_VIEW_IDS: readonly string[] = [
 ];
 
 /** 读取持久化的活动面板（非法值回落终端） */
-function readActivePanel(): PanelId {
+function readActivePanel(): string {
   const raw = readLocal(PANEL_ACTIVE_TAB_KEY);
-  return raw === 'debug' || raw === 'problems' || raw === 'output' ? raw : 'terminal';
+  return typeof raw === 'string' && raw.trim() ? raw : 'terminal';
 }
 
 /** 读取持久化的最大化态 */
@@ -297,7 +299,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
   onDetachSession,
 }: EditorBottomPanelProps) {
   // 当前活动面板（切换即持久化）
-  const [activeTab, setActiveTab] = useState<PanelId>(readActivePanel);
+  const [activeTab, setActiveTab] = useState<string>(readActivePanel);
   // 内置最大化态（宿主未接管时自管理 + 持久化）
   const [internalMaximized, setInternalMaximized] = useState<boolean>(readMaximized);
   // 新建终端下拉菜单开关状态
@@ -399,7 +401,9 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
 
   // 活动 tab 变化：仅当前视图可见，其余上报不可见（扩展侧 viewsService 联动）
   useEffect(() => {
-    const activeViewId = PANEL_TAB_VIEW_IDS[activeTab];
+    const activeViewId = activeTab in PANEL_TAB_VIEW_IDS
+      ? PANEL_TAB_VIEW_IDS[activeTab as PanelId]
+      : undefined;
     for (const viewId of BOTTOM_PANEL_VIEW_IDS) {
       notifyIdeViewVisibility(viewId, viewId === activeViewId);
     }
@@ -415,23 +419,47 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
     [],
   );
 
-  /** 底栏 tab 集（官方序：问题/输出/终端/调试） */
+  const pluginTabVersion = useSyncExternalStore(
+    pluginSlotRegistry.subscribe,
+    pluginSlotRegistry.getVersion,
+    pluginSlotRegistry.getVersion,
+  );
+  const pluginTabs = useMemo(() => {
+    void pluginTabVersion;
+    return pluginSlotRegistry.list('devtools.bottom.tab').flatMap((registration) => {
+      const id = registration.entryId ?? registration.cellKey;
+      if (!id) return [];
+      return [{
+        id: `plugin:${registration.pluginId}:${id}`,
+        entryId: id,
+        pluginId: registration.pluginId,
+        title: resolvePluginSlotTitle(registration.meta)?.trim() || id,
+      }];
+    });
+  }, [pluginTabVersion]);
+  /** 底栏 tab 集（内置官方序：问题/输出/终端/调试；其后是插件 devtools tab） */
   const tabs = useMemo<BottomPanelTab[]>(
     () => [
       { id: 'problems', title: t('app.panelProblems') },
       { id: 'output', title: t('app.panelOutput') },
       { id: 'terminal', title: t('app.terminalTab') },
       { id: 'debug', title: t('app.debugPanelTab') },
+      ...pluginTabs.map((tab) => ({ id: tab.id, title: tab.title })),
     ],
-    [t],
+    [pluginTabs, t],
   );
+  const activePluginTab = pluginTabs.find((tab) => tab.id === activeTab);
 
   /** 切换面板并持久化 */
-  const selectTab = useCallback((id: PanelId) => {
+  const selectTab = useCallback((id: string) => {
     setActiveTab(id);
     writeLocal(PANEL_ACTIVE_TAB_KEY, id);
   }, []);
-
+  useEffect(() => {
+    if (!(activeTab in PANEL_TAB_VIEW_IDS) && !pluginTabs.some((tab) => tab.id === activeTab)) {
+      selectTab('terminal');
+    }
+  }, [activeTab, pluginTabs, selectTab]);
   // 视图聚焦请求（扩展 showChannel/openView）：切到对应面板 tab
   useEffect(
     () =>
@@ -1402,7 +1430,22 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
             </div>
           </div>
           {/* Debug 内容（仅激活时挂载） */}
-          {activeTab === 'debug' ? (
+          {activePluginTab ? (
+            <div className="ref-editor-terminal-pane is-active">
+              <PluginSlotOutlet
+                slotId="devtools.bottom.tab"
+                context={{
+                  threadId: null,
+                  workspaceRoot: workspace ?? null,
+                  activeWorkflowId: null,
+                  t,
+                }}
+                pluginId={activePluginTab.pluginId}
+                entryKey={activePluginTab.entryId}
+                only={activePluginTab.entryId}
+              />
+            </div>
+          ) : null}          {activeTab === 'debug' ? (
             <div className="ref-editor-terminal-pane is-active">
               <DebugDockPanel threadId={threadId ?? ''} />
             </div>

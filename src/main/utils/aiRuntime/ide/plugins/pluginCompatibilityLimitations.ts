@@ -47,18 +47,8 @@ const LIMITATION_RULES: readonly LimitationRule[] = [
     detail: 'mnemon.component.settings/status 与 mnemon.source.page 没有对应 IDE 容器，除非插件自行渲染子槽',
     matches: source => /mnemon\.(?:component\.(?:settings|status)|source\.page)/.test(source),
   },
-  {
-    id: 'slot-settings-plugin-icon',
-    title: 'settings.plugins.sectionIcon 无消费方',
-    detail: 'IDE 插件设置页支持页面内容，但不会渲染官方插件节图标槽',
-    matches: source => /settings\.plugins\.sectionIcon/.test(source),
-  },
-  {
-    id: 'slot-conversation-images',
-    title: 'conversation.images.content 无消费方',
-    detail: '官方图片内容 Factory 没有映射到 IDE 消息图片渲染器',
-    matches: source => /conversation\.images\.content/.test(source),
-  },
+
+
   {
     id: 'slot-approximate',
     title: '会话/侧栏槽位近似映射',
@@ -72,9 +62,9 @@ const LIMITATION_RULES: readonly LimitationRule[] = [
   {
     id: 'slot-missing-top-level',
     title: '官方 UI 槽位无宿主出口',
-    detail: '连接器、Forge 评审、开发工具底栏、Markdown 代码围栏扩展和新建会话 HOC 槽位尚未映射到 IDE 容器',
+    detail: 'Forge 评审页、逐行注释/变更请求卡片插件槽尚未映射到 IDE 容器',
     matches: source =>
-      /\b(?:connectors\.(?:actions|custom)|devtools\.bottom\.tab|forge\.(?:change-request\.card\.actions|changes\.file\.menu|changes\.toolbar|diff\.comment\.actions|diff\.line\.annotation|review\.conversation)|conversation\.chat\.markdown\.fence)\b/.test(source),
+      /\b(?:forge\.(?:change-request\.card\.actions|diff\.comment\.actions|diff\.line\.annotation|review\.conversation))\b/.test(source),
   },
 ];
 

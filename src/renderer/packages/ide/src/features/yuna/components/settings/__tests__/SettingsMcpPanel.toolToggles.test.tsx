@@ -7,6 +7,7 @@ import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 import { SettingsMcpPanel, type SettingsMcpPanelProps } from '../SettingsMcpPanel';
 import type { McpServerConfig, McpServerStatus, McpToolDef } from '../../../types/mcpTypes';
+import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
 
 // info 自主安装卡片与本用例无关，替换为空组件避免其异步加载干扰断言
 jest.mock('../SettingsMcpAutonomyCard', () => ({
@@ -182,4 +183,41 @@ describe('SettingsMcpPanel 未信任 server 信任入口', () => {
 		renderPanel({ inheritedServers: [trusted] });
 		expect(screen.queryByRole('button', { name: /信任并连接|Trust and connect/ })).toBeNull();
 	});
+});
+describe('SettingsMcpPanel connectors 槽位', () => {
+  it('connectors.actions/custom 复用现有 MCP 新建抽屉并提供 view/setView', async () => {
+    const disposeAction = pluginSlotRegistry.register({
+      slotId: 'connectors.actions',
+      pluginId: 'test:connectors',
+      renderer: (ctx) => (
+        <button
+          type="button"
+          onClick={() => (ctx as unknown as { setView: (view: unknown) => void }).setView({ kind: 'new' })}
+        >
+          插件新增连接器
+        </button>
+      ),
+    });
+    const disposeCustom = pluginSlotRegistry.register({
+      slotId: 'connectors.custom',
+      pluginId: 'test:connectors',
+      renderer: (ctx) => (
+        <div data-testid="connector-custom-view">
+          {(ctx as unknown as { view?: { kind?: string } }).view?.kind ?? 'none'}
+        </div>
+      ),
+    });
+    try {
+      renderPanel({});
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByTestId('connector-custom-view')).toHaveTextContent('list');
+      fireEvent.click(screen.getByRole('button', { name: '插件新增连接器' }));
+      expect(screen.getByTestId('connector-custom-view')).toHaveTextContent('new');
+    } finally {
+      act(() => {
+        disposeAction();
+        disposeCustom();
+      });
+    }
+  });
 });

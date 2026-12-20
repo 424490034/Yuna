@@ -1412,6 +1412,11 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'settings.plugins.detailActions',
   'settings.plugins.rowConfig',
   'settings.plugins.sectionIcon',
+  'devtools.bottom.tab',
+  'forge.changes.toolbar',
+  'forge.changes.file.menu',
+  'connectors.actions',
+  'connectors.custom',
   'settings.plugins.tab',
   // 官方 settings.section 与图标槽直接作为宿主槽消费；元数据条目也保存在同一 ledger。
   'settings.section',
@@ -1422,6 +1427,7 @@ export const HOST_SLOT_IDS: readonly string[] = [
   // info conversation.chat.turnTail / assistant-actions 走映射表到 chat.message.after，
   //      不进宿主词表同名直达（既有两条映射语义保持不变）
   'conversation.chat.flow',
+  'conversation.chat.markdown.fence',
   'conversation.chat.node',
   'conversation.chat.user.before',
   'conversation.chat.user-actions',

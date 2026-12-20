@@ -531,6 +531,7 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 								<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
 									<div className="ref-msg-assistant-body">
 										<ChatMarkdown
+						threadId={threadId}
 											{...markdownShared}
 											content={livePreflightContent}
 											showAgentWorking
@@ -547,6 +548,7 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 								<div className="ref-msg-slot ref-msg-slot--assistant">
 									<div className="ref-msg-assistant-body">
 										<ChatMarkdown
+						threadId={threadId}
 											{...markdownShared}
 											content={livePreflightContent}
 											showAgentWorking

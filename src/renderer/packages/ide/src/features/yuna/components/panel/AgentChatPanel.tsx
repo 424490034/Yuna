@@ -2747,6 +2747,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<SubAgentDigestCard content={foldedSubAgentText} />
 						) : (
 							<ChatMarkdown
+							threadId={messagesThreadId ?? currentId}
 								content={m.content}
 								thinking={m.thinking}
 								errorInfo={m.error}
@@ -3005,6 +3006,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
 					<AssistantMessageBody>
 						<ChatMarkdown
+							threadId={messagesThreadId ?? currentId}
 							content={m.content}
 							thinking={m.thinking}
 							agentUi
@@ -3301,6 +3303,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<div className="ref-msg-slot ref-msg-slot--assistant">
 					<AssistantMessageBody>
 						<ChatMarkdown
+							threadId={messagesThreadId ?? currentId}
 							content={content}
 							agentUi
 							workspaceRoot={workspace}
@@ -3340,6 +3343,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<div className="ref-msg-slot ref-msg-slot--assistant">
 					<AssistantMessageBody>
 						<ChatMarkdown
+							threadId={messagesThreadId ?? currentId}
 							content={content}
 							agentUi
 							workspaceRoot={workspace}
