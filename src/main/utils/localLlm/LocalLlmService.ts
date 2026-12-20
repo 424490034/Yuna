@@ -29,6 +29,11 @@ import { LocalLlmConfigStore } from './LocalLlmConfigStore';
 import { LocalLlmDiagnostics } from './LocalLlmDiagnostics';
 import { LocalLlmModelWatcher } from './LocalLlmModelWatcher';
 import { readLatestLocalLlmLogTail } from './LocalLlmLogTail';
+import {
+  readLlamaBuildConfig,
+  resolveLlamaServer,
+  writeLlamaBuildConfig,
+} from './LocalLlmBuildConfig';
 import { LocalLlmModuleInstaller } from './LocalLlmModuleInstaller';
 import type {
   LocalLlmInstalledModule,
@@ -72,6 +77,8 @@ export interface LocalLlmServiceSupervisor extends LocalLlmProviderSupervisorPor
   refreshInstances(): Promise<LocalLlmSupervisorOperationResult>;
   // 读取最近一次故障
   getLastFault(): LocalLlmFault | null;
+  // 设置自定义 llama-server 路径（下次启动引擎时生效）
+  setLlamaServerPath?: (path: string | null) => void;
 }
 
 // 服务构造依赖，全部可注入便于测试
@@ -152,6 +159,8 @@ export class LocalLlmService {
   private initializePromise: Promise<void> | null = null;
   // 最近一次启动成功的已解析模块，供失败回滚配置
   private lastResolvedModule: ResolvedLocalLlmModule | null = null;
+  // 自定义 llama.cpp 构建目录；null 表示使用模块随附构建
+  private llamaBuildDir: string | null = null;
   // 是否已释放
   private disposed = false;
 
@@ -414,6 +423,33 @@ export class LocalLlmService {
     return target.startsWith(`${root}${path.sep}`) ? target : null;
   }
 
+  // 读取当前自定义 llama.cpp 构建目录
+  getLlamaBuildDirectory(): string | null {
+    return this.llamaBuildDir;
+  }
+
+  // 设置或清除自定义 llama.cpp 构建目录；下次引擎启动生效
+  async setLlamaBuildDirectory(
+    directory: string | null,
+  ): Promise<{ directory: string | null; restartRequired: boolean }> {
+    const configDir = path.dirname(this.configStore.filePath);
+    if (directory === null) {
+      await writeLlamaBuildConfig(configDir, null);
+      this.llamaBuildDir = null;
+      this.supervisor.setLlamaServerPath?.(null);
+      return { directory: null, restartRequired: true };
+    }
+    const trimmed = directory.trim();
+    const server = trimmed ? resolveLlamaServer(trimmed) : null;
+    if (!trimmed || !server) {
+      throw new Error('llama_server_not_found');
+    }
+    await writeLlamaBuildConfig(configDir, { directory: trimmed });
+    this.llamaBuildDir = trimmed;
+    this.supervisor.setLlamaServerPath?.(server);
+    return { directory: trimmed, restartRequired: true };
+  }
+
   // 在当前模块常见位置查找 llama.cpp 工具（如 llama-quantize）
   getLlamaToolPath(toolName: string): string | null {
     const module = this.lastResolvedModule;
@@ -423,6 +459,12 @@ export class LocalLlmService {
     const executable =
       process.platform === 'win32' && !toolName.includes('.') ? `${toolName}.exe` : toolName;
     const candidates = [
+      ...(this.llamaBuildDir
+        ? [
+            path.join(this.llamaBuildDir, executable),
+            path.join(this.llamaBuildDir, 'bin', executable),
+          ]
+        : []),
       path.join(module.moduleRoot, 'runtime', 'llama.cpp', executable),
       path.join(module.moduleRoot, 'runtime', 'llama.cpp', 'bin', executable),
       path.join(module.moduleRoot, 'runtime', executable),
@@ -488,6 +530,16 @@ export class LocalLlmService {
   // 执行初始化流程
   private async runInitialize(): Promise<void> {
     try {
+      const buildConfig = await readLlamaBuildConfig(
+        path.dirname(this.configStore.filePath),
+      );
+      if (buildConfig) {
+        const server = resolveLlamaServer(buildConfig.directory);
+        if (server) {
+          this.llamaBuildDir = buildConfig.directory;
+          this.supervisor.setLlamaServerPath?.(server);
+        }
+      }
       const config = await this.configStore.load();
       if (!config.activeModule) {
         return;

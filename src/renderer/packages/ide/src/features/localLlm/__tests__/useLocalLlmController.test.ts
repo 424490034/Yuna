@@ -51,6 +51,8 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     convertHfToGguf: jest.fn(),
     getHfConvertStatus: jest.fn(),
     cancelHfConvert: jest.fn(),
+    getLlamaBuild: jest.fn(async () => ({ directory: null, restartRequired: false })),
+    setLlamaBuild: jest.fn(async () => ({ directory: null, restartRequired: true })),
     ...overrides,
   };
 }

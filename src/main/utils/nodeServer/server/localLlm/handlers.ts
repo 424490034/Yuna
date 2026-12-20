@@ -21,6 +21,7 @@ import {
   type LocalLlmImatrixStatus,
   type LocalLlmAutoGpuLayersResponse,
   type LocalLlmHfConvertStatus,
+  type LocalLlmLlamaBuildResponse,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -180,6 +181,12 @@ export interface LocalLlmRouteHandlers {
   cancelHfConvert: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmHfConvertStatus>;
+  // 读取自定义 llama.cpp 构建目录
+  getLlamaBuild: () => Promise<LocalLlmLlamaBuildResponse>;
+  // 设置或清除自定义 llama.cpp 构建目录
+  setLlamaBuild: (
+    context?: LocalLlmHandlerContext<{ directory: string | null }>,
+  ) => Promise<LocalLlmLlamaBuildResponse>;
 }
 
 // 构造统一不可用错误
@@ -731,6 +738,26 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return status;
+    },
+    async getLlamaBuild() {
+      const service = requireService(getService);
+      return { directory: service.getLlamaBuildDirectory(), restartRequired: false };
+    },
+    async setLlamaBuild(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        (body.directory !== null && typeof body.directory !== 'string')
+      ) {
+        throw unavailable();
+      }
+      try {
+        const result = await service.setLlamaBuildDirectory(body.directory);
+        return { directory: result.directory, restartRequired: result.restartRequired };
+      } catch {
+        throw unavailable();
+      }
     },
   };
 }

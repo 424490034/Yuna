@@ -64,3 +64,7 @@ export const localLlmConvertHfToGgufHandler = handlers.convertHfToGguf;
 export const localLlmConvertHfStatusHandler = handlers.convertHfStatus;
 // 取消 HF 转 GGUF 任务
 export const localLlmConvertHfCancelHandler = handlers.cancelHfConvert;
+// 读取自定义 llama.cpp 构建目录
+export const localLlmLlamaBuildHandler = handlers.getLlamaBuild;
+// 设置或清除自定义 llama.cpp 构建目录
+export const localLlmLlamaBuildSetHandler = handlers.setLlamaBuild;

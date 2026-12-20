@@ -1124,6 +1124,8 @@ export enum NodeIPCServerUrl {
   LocalLlmConvertHfToGguf = '/local-llm/convert',
   LocalLlmConvertHfStatus = '/local-llm/convert/status',
   LocalLlmConvertHfCancel = '/local-llm/convert/cancel',
+  LocalLlmLlamaBuild = '/local-llm/llama-build',
+  LocalLlmLlamaBuildSet = '/local-llm/llama-build/set',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

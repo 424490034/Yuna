@@ -23,6 +23,7 @@ import {
   type LocalLlmAutoGpuLayersResponse,
   type LocalLlmHfConvertRequest,
   type LocalLlmHfConvertStatus,
+  type LocalLlmLlamaBuildResponse,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -125,6 +126,10 @@ export interface LocalLlmApi {
   getHfConvertStatus: (taskId: string) => Promise<LocalLlmHfConvertStatus>;
   // 取消 HF 转 GGUF 任务
   cancelHfConvert: (taskId: string) => Promise<LocalLlmHfConvertStatus>;
+  // 读取自定义 llama.cpp 构建目录
+  getLlamaBuild: () => Promise<LocalLlmLlamaBuildResponse>;
+  // 设置或清除自定义 llama.cpp 构建目录
+  setLlamaBuild: (directory: string | null) => Promise<LocalLlmLlamaBuildResponse>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -566,6 +571,19 @@ function parseHfConvertStatus(input: unknown): LocalLlmHfConvertStatus {
   };
 }
 
+// 校验自定义 llama.cpp 构建响应
+function parseLlamaBuild(input: unknown): LocalLlmLlamaBuildResponse {
+  const record = input as { directory?: unknown; restartRequired?: unknown } | null;
+  if (
+    !record ||
+    (record.directory !== null && typeof record.directory !== 'string') ||
+    typeof record.restartRequired !== 'boolean'
+  ) {
+    throw new Error('local_llm_llama_build_invalid');
+  }
+  return { directory: record.directory, restartRequired: record.restartRequired };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -758,5 +776,15 @@ export const localLlmApi: LocalLlmApi = {
       taskId,
     });
     return parseHfConvertStatus(raw);
+  },
+  async getLlamaBuild() {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.getLlamaBuild.path, {});
+    return parseLlamaBuild(raw);
+  },
+  async setLlamaBuild(directory) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.setLlamaBuild.path, {
+      directory,
+    });
+    return parseLlamaBuild(raw);
   },
 };

@@ -24,6 +24,8 @@ import {
   localLlmConvertHfToGgufHandler,
   localLlmConvertHfStatusHandler,
   localLlmConvertHfCancelHandler,
+  localLlmLlamaBuildHandler,
+  localLlmLlamaBuildSetHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -60,4 +62,6 @@ export default {
   [NodeIPCServerUrl.LocalLlmConvertHfToGguf]: localLlmConvertHfToGgufHandler,
   [NodeIPCServerUrl.LocalLlmConvertHfStatus]: localLlmConvertHfStatusHandler,
   [NodeIPCServerUrl.LocalLlmConvertHfCancel]: localLlmConvertHfCancelHandler,
+  [NodeIPCServerUrl.LocalLlmLlamaBuild]: localLlmLlamaBuildHandler,
+  [NodeIPCServerUrl.LocalLlmLlamaBuildSet]: localLlmLlamaBuildSetHandler,
 };

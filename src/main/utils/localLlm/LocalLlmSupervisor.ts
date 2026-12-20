@@ -406,6 +406,8 @@ export class LocalLlmSupervisor {
   private instances: LocalLlmInstanceInfo[] = [];
   // 当前激活引擎
   private active: LocalLlmEngineRecord | null = null;
+  // 自定义 llama.cpp 构建中的 llama-server 路径（下次启动生效）
+  private llamaServerPath: string | null = null;
   // 快照缓存
   private cachedSnapshot: LocalLlmSnapshot | null = null;
   // 快照订阅者集合
@@ -495,6 +497,11 @@ export class LocalLlmSupervisor {
   // 获取当前激活引擎的 HTTP 客户端；未就绪时为 null
   getHttpClient(): LocalLlmHttpClient | null {
     return this.managerState === 'ready' ? (this.active?.client ?? null) : null;
+  }
+
+  // 设置自定义 llama-server 路径（下次启动引擎时生效）
+  setLlamaServerPath(path: string | null): void {
+    this.llamaServerPath = path;
   }
 
   // 获取当前激活引擎的最小运行时信息，不含令牌
@@ -1125,6 +1132,9 @@ export class LocalLlmSupervisor {
       ...process.env,
       [LOCAL_LLM_ENV_TOKEN]: token,
       [LOCAL_LLM_ENV_DATA_DIR]: this.dataDir,
+      ...(this.llamaServerPath
+        ? { YUNA_LOCAL_LLM_LLAMA_SERVER: this.llamaServerPath }
+        : {}),
       // 管理页允许同时加载多个不同模型；仍受引擎内存预算约束
       YUNA_LOCAL_LLM_MAX_ACTIVE_MODELS:
         process.env.YUNA_LOCAL_LLM_MAX_ACTIVE_MODELS ?? '4',

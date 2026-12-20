@@ -1427,6 +1427,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   convertHfStatus: { name: 'LocalLlmConvertHfStatus', path: '/local-llm/convert/status' },
   // 取消 HF 转 GGUF 任务
   cancelHfConvert: { name: 'LocalLlmConvertHfCancel', path: '/local-llm/convert/cancel' },
+  // 读取自定义 llama.cpp 构建目录
+  getLlamaBuild: { name: 'LocalLlmLlamaBuild', path: '/local-llm/llama-build' },
+  // 设置或清除自定义 llama.cpp 构建目录
+  setLlamaBuild: { name: 'LocalLlmLlamaBuildSet', path: '/local-llm/llama-build/set' },
 } as const;
 
 // 管理路由名类型
@@ -1723,6 +1727,14 @@ export interface LocalLlmHfConvertStatus {
   outputFileName: string | null;
   // 失败原因代码
   error: string | null;
+}
+
+// 自定义 llama.cpp 构建状态
+export interface LocalLlmLlamaBuildResponse {
+  // 构建目录；null 表示使用模块随附构建
+  directory: string | null;
+  // 是否需要重启/重新加载引擎后生效
+  restartRequired: boolean;
 }
 
 // 拼装本地模型地址，模型 ID 内的冒号会原样保留

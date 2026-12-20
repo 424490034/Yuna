@@ -818,6 +818,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：多文件批量/队列下载、暂停（当前为取消保留断点）、多参数 sweep、build 管理、按模式设置、生产签名与真实推理验收。
 
+## 71. 部署功能补齐 24：自定义 llama.cpp 构建目录（后端）
+
+- 新增 `LocalLlmBuildConfig`：用 `<configDir>/llama-build.json` 保存 `{directory}`；可在目录或 `bin/` 下解析 `llama-server(.exe)`。
+- `LocalLlmService` 新增 `getLlamaBuildDirectory()` / `setLlamaBuildDirectory(dir|null)`；设置时校验 llama-server 存在并持久化；清除时删除配置；`runInitialize` 会读取已保存构建目录并应用到监督器。`getLlamaToolPath` 优先在自定义构建目录（含 bin）查找 quantize/imatrix/convert 等工具，找不到再回退模块 runtime。
+- `LocalLlmSupervisor` 新增 `setLlamaServerPath`；启动引擎时通过 `YUNA_LOCAL_LLM_LLAMA_SERVER` 传给引擎。**注意**：该环境变量在下次引擎启动时生效，当前实现不自动重启引擎，也不是参考项目的“每个模型固定不同 build”。
+- 新增路由 `/local-llm/llama-build`（读取）与 `/local-llm/llama-build/set`（`{directory: string|null}`）；新增 `LocalLlmApi.getLlamaBuild` / `setLlamaBuild`，响应 `{directory, restartRequired}`。
+- 验证：新增 `LocalLlmBuildConfig.test.ts` 2 tests；build config/service/contracts/handlers 共 127 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：构建选择 UI、自动重启引擎使切换立即生效、按模型固定不同 build、build 更新器/清理、多参数 sweep、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

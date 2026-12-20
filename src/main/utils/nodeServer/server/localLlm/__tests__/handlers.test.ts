@@ -148,6 +148,10 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmConvertHfCancel).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.cancelHfConvert.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmLlamaBuild).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.getLlamaBuild.path);
+    expect(NodeIPCServerUrl.LocalLlmLlamaBuildSet).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.setLlamaBuild.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );
