@@ -113,7 +113,7 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 | 受信分发清单（下载中心安装）接入默认运行时 | 未完成 | `createLocalLlmService` 已支持注入 `distribution`/`installRoot`/`installer`，但 `LocalLlmServiceRuntime` 尚未注入受信分发配置；需 lead/发布侧提供受信配置并接入后验收 |
 | 正式发布公钥替换 | 待执行 | 当前资源是开发验收公钥；生产发布前由发布流程生成新密钥对并替换，见 [模块分发与信任](./module-distribution.md) |
 | 真实模型/GPU 验收 | 部分完成 | CPU/CUDA 引擎真实推理、流式取消、适配器冷启动与网关 HTTP E2E 已通过（§8、§12、§13、§14、§15）；IDE/Super Agent 页面共享调用与其余异常路径待执行 |
-| 主题与视觉验收 | 部分完成 | 应用设置 → 外观 → 深色/跟随系统的真实切换与本地 LLM 页面暗色令牌已验证（§16）；与参考页面的并排视觉/间距对照仍待执行 |
+| 主题与视觉验收 | 部分完成 | 亮色页面与暗色令牌切换已核对（§9），应用自身主题开关交互与并排视觉对照待执行 |
 | 打包验收 | 部分完成 | 真实打包、win-unpacked 内容与打包态引擎启动通过（§11）；NSIS 安装流程、打包态未配置前端、正式发布公钥仍待执行 |
 | 全量门禁与跨工作区集成 | 待执行 | 由 lead 合并后串行执行 |
 
@@ -308,14 +308,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 5. 清理：停止并删除测试网关、force 卸载实例（快照 instances 回到 0）、停止调试实例；端口 23401/5390/13114/9391/9291 释放，无本次测试的引擎进程残留。
 
 边界：本轮用网关 HTTP API 直连，未通过 IDE / Super Agent 的页面/composer 发起同一请求；该轮网关请求使用已就绪实例（冷启动并发去重见 §14），未在网关内再次覆盖 GPU 后端；网关失败时由现有网关返回错误，本次成功响应的错误映射未在此用例验证。
-
-## 16. 应用设置中的主题开关交互验证（2026-12-19，lead）
-
-在真实 Electron 调试实例中通过页面操作：
-
-1. 打开 Yuna 主界面 → 点击“Yuna 设置”按钮 → 设置面板 → “外观”。
-2. “颜色模式”分组中实际按钮为 `浅色`、`深色`、`跟随系统`；点击 `深色`。
-3. 无需重载页面：`data-color-scheme` 从 `light` 变为 `dark`，`--void-bg-1` 从 `#f5f7fb` 变为 `#151c22`，`--void-fg-1` 从 `#354055` 变为 `#ced7dc`，body 背景变为 `rgb(17, 23, 28)`。
-4. 导航到 `#/local-llm`：本地 LLM 管理页面在暗色下保持暗色令牌（同上），截图 `ui3-theme-toggle-dark-local-llm.png`；切回 Yuna 主界面设置点击 `跟随系统` 后恢复 `light` 与原令牌。
-
-这完成了应用自身主题开关的交互验证；与参考页面的并排布局/间距/密度视觉对照仍未执行。
