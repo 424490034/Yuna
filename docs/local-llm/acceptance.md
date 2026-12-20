@@ -903,6 +903,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：KV/batch/MoE 等多维组合、基准显存校准、build 自动更新器、按模式设置与真实推理验收。
 
+## 82. 重建引擎后真实 CPU 推理冒烟
+
+- 用 `D:\code\me\yuna-platform-rust\localModels\target\debug\yuna-local-llm.exe`（当前引擎代码构建，包含新契约字段）配合已用 Windows 发布密钥签名的 CPU 测试模块做真实冒烟，脚本为 `D:\code\me\yuna-test\local-llm-assets\smoke-debug-engine.ps1`（使用 `--module-root` 指向测试模块，数据目录改到 `D:\code\me\yuna-test\local-llm-test-data`）。
+- 结果：握手 `protocolVersion=1`、健康 `ready=true`、扫描 3 个模型；加载 `llama-3.2-1b-instruct:q4_k_m`（CPU/Q4_K_M）后实例进入 `ready`；真实 `chat/completions` 返回 `Hi.`（usage prompt 42 / completion 3，timings 约 55.8 tok/s）；随后卸载成功；脚本结束检查无残留 llama-server 进程，测试引擎进程已清理。
+- 这说明新引擎契约字段与模型加载/对话基础链路在当前代码版本下可用；视觉投影器、投机解码、MoE、GPU/CUDA 等专用路径仍未用对应模型做真实验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
