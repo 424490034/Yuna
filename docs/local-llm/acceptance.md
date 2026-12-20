@@ -477,11 +477,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 - 验证：Rust `cargo test --workspace --offline` 全部通过（含新的 `--spec-draft-*`/`--cache-type-k`/`--cache-type-v`/`--no-mmproj-offload`/`--cpu-moe` 参数断言）；相关 TS 测试（contracts + loadPreset）通过并新增视觉/投机/MoE/K-V 分支断言；ESLint exit 0、serial typecheck exit 0、build exit 0。
 
 注意：本轮仅完成契约、引擎参数、管理页表单与单测；视觉投影器/投机解码/MoE 的真实推理尚未实机跑，显存估算动态联动、mlock/chat template/extra args/Thinking、模型 watch/labels、日志、默认值持久化、多模型腾挪等仍待补。
-
-## 30. 参考功能补齐 3：mlock / 聊天模板 / 额外参数 / Thinking（2026-12-20，lead）
-
-- 契约、zod、JSON Schema、Rust LoadPreset 与参数映射新增：`mlock`（`--mlock`）、`chatTemplate`（`--chat-template`）、`extraArgs`（原样追加，逐项数组）、`thinking`（auto/on/off，`--reasoning`）、`reasoningEffort`（`--reasoning-effort`；thinking=off 时不传）。
-- 高级能力声明新增 `advancedParameters.mlock / chatTemplate / extraArgs / thinking`；管理页高级参数新增对应控件：内存锁定、思考模式、思考强度、额外 llama-server 参数（空格分隔，支持引号片段）、自定义 Jinja 聊天模板多行输入。
-- `parseExtraArgs` 纯函数支持双引号/单引号片段；没有提供或能力不支持时不会进入请求体。
-- 兼容性确认：本机 b13506 的 `llama-server --help` 支持 `--chat-template`、`--reasoning`、`--reasoning-effort`；该版本不支持参考项目的 fork 专属 `ngram-suffix`，因此该选项没有搬（会在报告中保留为未搬项）。
-- 验证：TS contracts + loadPreset 103 tests 通过（含新增字段与能力门控断言）；Rust `cargo test --workspace --offline` 全部通过（含 `--mlock`/`--chat-template`/`--reasoning`/`--reasoning-effort`/额外参数断言）；ESLint exit 0、serial typecheck exit 0、build exit 0。

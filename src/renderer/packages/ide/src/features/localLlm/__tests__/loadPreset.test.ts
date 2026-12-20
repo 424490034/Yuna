@@ -7,7 +7,6 @@ import {
   createLoadPresetForm,
   getBackendOptions,
   getKvCacheOptions,
-  parseExtraArgs,
   parseTensorSplit,
   type LoadPresetFormState,
 } from '../utils/loadPreset';
@@ -54,10 +53,6 @@ const NO_ADVANCED_CAPABILITIES: LocalLlmCapabilitiesResponse = {
     visionProjector: false,
     speculativeDecoding: false,
     moeOffload: false,
-    mlock: false,
-    chatTemplate: false,
-    extraArgs: false,
-    thinking: false,
   },
 };
 
@@ -191,30 +186,5 @@ describe('加载预设纯逻辑', () => {
     const kvOptions = getKvCacheOptions();
     expect(kvOptions).toHaveLength(7);
     expect(kvOptions).toContainEqual({ value: 'q8_0', label: 'Q8_0' });
-  });
-
-  it('mlock、聊天模板、额外参数与思考模式按能力进入预设', () => {
-    const form = {
-      ...FULL_FORM,
-      mlock: true,
-      chatTemplate: '  {{ template }}  ',
-      extraArgs: '--cache-reuse 256 --alias "local model"',
-      thinking: 'on' as const,
-      reasoningEffort: 'high',
-    };
-    const preset = buildLoadPreset(form, READY_SNAPSHOT.capabilities);
-    expect(preset).toMatchObject({
-      mlock: true,
-      chatTemplate: '{{ template }}',
-      extraArgs: ['--cache-reuse', '256', '--alias', 'local model'],
-      thinking: 'on',
-      reasoningEffort: 'high',
-    });
-    const unsupported = buildLoadPreset(form, NO_ADVANCED_CAPABILITIES);
-    expect(unsupported.mlock).toBeUndefined();
-    expect(unsupported.chatTemplate).toBeUndefined();
-    expect(unsupported.extraArgs).toBeUndefined();
-    expect(unsupported.thinking).toBeUndefined();
-    expect(parseExtraArgs("--x 'a b' \"c d\"")).toEqual(['--x', 'a b', 'c d']);
   });
 });

@@ -44,11 +44,7 @@
       "lora": false,
       "visionProjector": true,
       "speculativeDecoding": true,
-      "moeOffload": true,
-      "mlock": true,
-      "chatTemplate": true,
-      "extraArgs": true,
-      "thinking": true
+      "moeOffload": true
     }
   }
 }

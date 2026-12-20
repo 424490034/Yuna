@@ -730,18 +730,6 @@
             },
             "moeOffload": {
               "type": "boolean"
-            },
-            "mlock": {
-              "type": "boolean"
-            },
-            "chatTemplate": {
-              "type": "boolean"
-            },
-            "extraArgs": {
-              "type": "boolean"
-            },
-            "thinking": {
-              "type": "boolean"
             }
           },
           "required": [
@@ -758,11 +746,7 @@
             "lora",
             "visionProjector",
             "speculativeDecoding",
-            "moeOffload",
-            "mlock",
-            "chatTemplate",
-            "extraArgs",
-            "thinking"
+            "moeOffload"
           ],
           "additionalProperties": false
         }
@@ -1396,33 +1380,6 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
-        },
-        "mlock": {
-          "type": "boolean"
-        },
-        "chatTemplate": {
-          "type": "string",
-          "maxLength": 65536
-        },
-        "extraArgs": {
-          "maxItems": 256,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "maxLength": 2048
-          }
-        },
-        "thinking": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "on",
-            "off"
-          ]
-        },
-        "reasoningEffort": {
-          "type": "string",
-          "maxLength": 64
         }
       },
       "additionalProperties": false

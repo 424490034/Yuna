@@ -16,7 +16,6 @@ import {
   type LocalLlmLoadPreset,
   type LocalLlmLoraSelection,
   type LocalLlmModelSummary,
-  type LocalLlmThinkingMode,
 } from '../../../../../../../shared/localLlm/contracts';
 import { BACKEND_LABELS } from './labels';
 
@@ -90,16 +89,6 @@ export interface LoadPresetFormState {
   cpuMoeMode?: LocalLlmCpuMoeMode;
   // 放在 CPU 的前 N 层专家
   cpuMoeLayers?: number | null;
-  // 是否锁定内存
-  mlock?: boolean;
-  // 自定义聊天模板
-  chatTemplate?: string;
-  // 额外 llama-server 参数文本
-  extraArgs?: string;
-  // 思考模式
-  thinking?: LocalLlmThinkingMode;
-  // 思考强度
-  reasoningEffort?: string;
 }
 
 // 后端下拉选项
@@ -141,7 +130,6 @@ export function createLoadPresetForm(model: LocalLlmModelSummary): LoadPresetFor
     draftMinTokens: null,
     draftPMin: null,
     cpuMoeLayers: null,
-    extraArgs: '',
   };
 }
 
@@ -157,19 +145,6 @@ export function parseTensorSplit(text: string): number[] | undefined {
     return undefined;
   }
   return parts;
-}
-
-// 解析额外参数文本，支持双引号与单引号包裹的片段
-export function parseExtraArgs(text: string): string[] {
-  const args: string[] = [];
-  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  for (const match of text.matchAll(pattern)) {
-    const value = match[1] ?? match[2] ?? match[3] ?? '';
-    if (value.length > 0) {
-      args.push(value);
-    }
-  }
-  return args;
 }
 
 // 按能力支持情况把表单转换为加载预设
@@ -324,30 +299,6 @@ export function buildLoadPreset(
       form.cpuMoeLayers >= 0
     ) {
       preset.cpuMoeLayers = Math.trunc(form.cpuMoeLayers);
-    }
-  }
-  // 内存锁定
-  if (support?.mlock && typeof form.mlock === 'boolean') {
-    preset.mlock = form.mlock;
-  }
-  // 自定义聊天模板
-  if (support?.chatTemplate && form.chatTemplate?.trim()) {
-    preset.chatTemplate = form.chatTemplate.trim();
-  }
-  // 额外参数
-  if (support?.extraArgs && form.extraArgs?.trim()) {
-    const extraArgs = parseExtraArgs(form.extraArgs);
-    if (extraArgs.length > 0) {
-      preset.extraArgs = extraArgs;
-    }
-  }
-  // 思考模式与强度
-  if (support?.thinking) {
-    if (form.thinking) {
-      preset.thinking = form.thinking;
-    }
-    if (form.reasoningEffort?.trim() && form.thinking !== 'off') {
-      preset.reasoningEffort = form.reasoningEffort.trim();
     }
   }
   // 空闲卸载阈值

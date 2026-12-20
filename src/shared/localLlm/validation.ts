@@ -24,7 +24,6 @@ import {
   LOCAL_LLM_DRAFT_KINDS,
   LOCAL_LLM_DRAFT_SAMPLINGS,
   LOCAL_LLM_KV_CACHE_TYPES,
-  LOCAL_LLM_THINKING_MODES,
   LOCAL_LLM_LOAD_PHASES,
   LOCAL_LLM_MANAGER_STATES,
   LOCAL_LLM_MIN_READINESS_TIMEOUT_MS,
@@ -314,10 +313,6 @@ const localLlmAdvancedParameterSupportSchema: z.ZodType<LocalLlmAdvancedParamete
     visionProjector: z.boolean(),
     speculativeDecoding: z.boolean(),
     moeOffload: z.boolean(),
-    mlock: z.boolean(),
-    chatTemplate: z.boolean(),
-    extraArgs: z.boolean(),
-    thinking: z.boolean(),
   })
   .strict();
 
@@ -435,11 +430,6 @@ export const localLlmLoadPresetSchema: z.ZodType<LocalLlmLoadPreset> = z
     draftCacheTypeV: z.enum(LOCAL_LLM_KV_CACHE_TYPES).optional(),
     cpuMoeMode: z.enum(LOCAL_LLM_CPU_MOE_MODES).optional(),
     cpuMoeLayers: z.number().int().min(0).optional(),
-    mlock: z.boolean().optional(),
-    chatTemplate: z.string().max(65536).optional(),
-    extraArgs: z.array(z.string().max(2048)).max(256).optional(),
-    thinking: z.enum(LOCAL_LLM_THINKING_MODES).optional(),
-    reasoningEffort: z.string().max(64).optional(),
   })
   .strict()
   .meta({ id: 'LocalLlmLoadPreset' });

@@ -183,12 +183,6 @@ export const LOCAL_LLM_CPU_MOE_MODES = ['off', 'all', 'custom'] as const;
 // MoE 专家卸载模式
 export type LocalLlmCpuMoeMode = (typeof LOCAL_LLM_CPU_MOE_MODES)[number];
 
-// 思考模式清单
-export const LOCAL_LLM_THINKING_MODES = ['auto', 'on', 'off'] as const;
-
-// 思考模式
-export type LocalLlmThinkingMode = (typeof LOCAL_LLM_THINKING_MODES)[number];
-
 // 健康响应可声明的引擎特性清单
 export const LOCAL_LLM_HEALTH_FEATURES = [
   'streaming',
@@ -631,14 +625,6 @@ export interface LocalLlmAdvancedParameterSupport {
   speculativeDecoding: boolean;
   // 是否支持 MoE 专家 CPU 卸载
   moeOffload: boolean;
-  // 是否支持内存锁定
-  mlock: boolean;
-  // 是否支持自定义聊天模板
-  chatTemplate: boolean;
-  // 是否支持额外引擎参数
-  extraArgs: boolean;
-  // 是否支持思考模式设置
-  thinking: boolean;
 }
 
 // 能力查询成功值
@@ -801,16 +787,6 @@ export interface LocalLlmLoadPreset {
   cpuMoeMode?: LocalLlmCpuMoeMode;
   // 前 N 层专家放在 CPU；仅 custom 模式生效
   cpuMoeLayers?: number;
-  // 是否锁定内存
-  mlock?: boolean;
-  // 自定义聊天模板
-  chatTemplate?: string;
-  // 额外传给 llama-server 的参数
-  extraArgs?: string[];
-  // 思考模式
-  thinking?: LocalLlmThinkingMode;
-  // 思考强度（模板支持时生效）
-  reasoningEffort?: string;
 }
 
 // 创建或复用模型实例的请求体
