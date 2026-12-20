@@ -20,6 +20,7 @@ import {
   type LocalLlmQuantizeStatus,
   type LocalLlmImatrixRequest,
   type LocalLlmImatrixStatus,
+  type LocalLlmAutoGpuLayersResponse,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -101,6 +102,8 @@ export interface LocalLlmApi {
     prompt?: string;
     maxTokens?: number;
   }) => Promise<LocalLlmBenchmarkResult>;
+  // 自动查找当前预算下可放下的最大 GPU 层数
+  autoGpuLayers: (request: LocalLlmLoadRequest) => Promise<LocalLlmAutoGpuLayersResponse>;
   // 开始 GGUF 量化任务
   quantizeModel: (input: LocalLlmQuantizeRequest) => Promise<LocalLlmQuantizeStatus>;
   // 查询 GGUF 量化任务状态
@@ -452,6 +455,19 @@ function parseBenchmarkResult(input: unknown): LocalLlmBenchmarkResult {
   };
 }
 
+// 校验自动 GPU 层数结果
+function parseAutoGpuLayers(input: unknown): LocalLlmAutoGpuLayersResponse {
+  const record = input as { gpuLayers?: unknown; probes?: unknown } | null;
+  if (
+    !record ||
+    (record.gpuLayers !== null && typeof record.gpuLayers !== 'number') ||
+    typeof record.probes !== 'number'
+  ) {
+    throw new Error('local_llm_auto_gpu_layers_invalid');
+  }
+  return { gpuLayers: record.gpuLayers, probes: record.probes };
+}
+
 // 校验量化任务状态
 function parseQuantizeStatus(input: unknown): LocalLlmQuantizeStatus {
   const record = input as Record<string, unknown> | null;
@@ -642,6 +658,10 @@ export const localLlmApi: LocalLlmApi = {
   async benchmarkModel(input) {
     const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.benchmark.path, input);
     return parseBenchmarkResult(raw);
+  },
+  async autoGpuLayers(request) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.autoGpuLayers.path, request);
+    return parseAutoGpuLayers(raw);
   },
   async quantizeModel(input) {
     const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.quantizeModel.path, input);

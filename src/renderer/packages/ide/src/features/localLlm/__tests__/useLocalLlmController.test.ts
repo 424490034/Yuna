@@ -41,6 +41,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     cancelDiscoverDownload: jest.fn(),
     checkModelUpdates: jest.fn(async () => ({ checkedAt: 0, notices: [] })),
     benchmarkModel: jest.fn(),
+    autoGpuLayers: jest.fn(async () => ({ gpuLayers: null, probes: 0 })),
     quantizeModel: jest.fn(),
     getQuantizeStatus: jest.fn(),
     cancelQuantize: jest.fn(),

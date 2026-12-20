@@ -19,6 +19,7 @@ import {
   type LocalLlmQuantizeStatus,
   type LocalLlmQuantizationType,
   type LocalLlmImatrixStatus,
+  type LocalLlmAutoGpuLayersResponse,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -45,6 +46,7 @@ import { checkLocalModelUpdates } from '../../../localLlm/LocalLlmModelUpdates';
 import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
 import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManager';
 import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager';
+import { findAutoGpuLayers } from '../../../localLlm/LocalLlmAutoGpuLayers';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -122,6 +124,8 @@ export interface LocalLlmRouteHandlers {
       maxTokens?: number;
     }>,
   ) => Promise<LocalLlmBenchmarkResult>;
+  // 自动查找当前预算下可放下的最大 GPU 层数
+  autoGpuLayers: (context?: LocalLlmHandlerContext<unknown>) => Promise<LocalLlmAutoGpuLayersResponse>;
   // 开始 GGUF 量化任务
   quantizeModel: (
     context?: LocalLlmHandlerContext<{
@@ -265,6 +269,20 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return result.value;
+    },
+    async autoGpuLayers(context) {
+      const service = requireService(getService);
+      const validated = validateLocalLlmLoadRequest(context?.requestBody?.body);
+      if (!validated.ok) {
+        throw unavailable();
+      }
+      try {
+        return await findAutoGpuLayers(validated.value, (request) =>
+          service.estimateMemory(request),
+        );
+      } catch {
+        throw unavailable();
+      }
     },
     async unloadInstance(context) {
       const service = requireService(getService);

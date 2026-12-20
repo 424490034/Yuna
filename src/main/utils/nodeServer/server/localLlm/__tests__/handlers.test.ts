@@ -120,6 +120,9 @@ describe('localLlm 管理路由处理器', () => {
       LOCAL_LLM_MANAGEMENT_ROUTES.checkModelUpdates.path,
     );
     expect(NodeIPCServerUrl.LocalLlmBenchmark).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.benchmark.path);
+    expect(NodeIPCServerUrl.LocalLlmAutoGpuLayers).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.autoGpuLayers.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmQuantize).toBe(LOCAL_LLM_MANAGEMENT_ROUTES.quantizeModel.path);
     expect(NodeIPCServerUrl.LocalLlmQuantizeStatus).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.quantizeStatus.path,

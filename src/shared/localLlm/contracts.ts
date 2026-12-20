@@ -1404,6 +1404,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   },
   // 对已加载本地模型跑一次简短速度测试
   benchmark: { name: 'LocalLlmBenchmark', path: '/local-llm/benchmark' },
+  // 自动查找当前预算下可放下的最大 GPU 层数
+  autoGpuLayers: {
+    name: 'LocalLlmAutoGpuLayers',
+    path: '/local-llm/models/auto-gpu-layers',
+  },
   // 开始 GGUF 量化任务
   quantizeModel: { name: 'LocalLlmQuantize', path: '/local-llm/quantize' },
   // 查询 GGUF 量化任务状态
@@ -1587,6 +1592,14 @@ export interface LocalLlmBenchmarkResult {
   tokensPerSecond: number | null;
   // 输出字符数
   outputChars: number;
+}
+
+// 自动 GPU 层数查找结果
+export interface LocalLlmAutoGpuLayersResponse {
+  // 能放下的最大 GPU 层数；连 0 层都放不下时为 null
+  gpuLayers: number | null;
+  // 探测轮数
+  probes: number;
 }
 
 // 可选量化类型

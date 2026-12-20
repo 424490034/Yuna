@@ -1114,6 +1114,7 @@ export enum NodeIPCServerUrl {
   LocalLlmDiscoverDownloadCancel = '/local-llm/discover/download/cancel',
   LocalLlmDiscoverModelUpdates = '/local-llm/discover/updates',
   LocalLlmBenchmark = '/local-llm/benchmark',
+  LocalLlmAutoGpuLayers = '/local-llm/models/auto-gpu-layers',
   LocalLlmQuantize = '/local-llm/quantize',
   LocalLlmQuantizeStatus = '/local-llm/quantize/status',
   LocalLlmQuantizeCancel = '/local-llm/quantize/cancel',

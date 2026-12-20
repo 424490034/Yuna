@@ -768,6 +768,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：HF 模型转 GGUF、量化 / imatrix 历史记录、多参数 benchmark、build 管理、按模式设置等其它部署待办。
 
+## 65. 部署功能补齐 18：按显存预算自动查找 GPU 层数（后端）
+
+- 新增 `findAutoGpuLayers(request, estimate, maxLayers=200)`：对 `gpuLayers` 做 0..max 的二分搜索，调用引擎估算端点判断 `fits`，返回能放下的最大层数（连 0 层都放不下为 null）与探测轮数；估算失败抛错。
+- 新增路由 `/local-llm/models/auto-gpu-layers` 与 `LocalLlmApi.autoGpuLayers`；handler 先用 `validateLocalLlmLoadRequest` 校验请求，再通过 `service.estimateMemory` 搜索。
+- 验证：新增 `LocalLlmAutoGpuLayers.test.ts` 2 tests（最大层数、0 层也不够返回 null、估算失败抛错）；autoGpuLayers / contracts / handlers 共 114 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：在加载表单中接“自动 GPU 层数”按钮、候选层数生成的 UI 入口；HF 模型转 GGUF、benchmark sweep、build 管理、按模式设置等其它部署待办。
+
 ## 57. 部署功能补齐 10：Discover 文件已下载状态
 
 - `LocalLlmDiscoverFile` 新增 `downloaded: boolean`；`isDiscoverFileDownloaded(modelsDir, repoId, fileName)` 判断 `<modelsDir>/<repo>/<file>` 是否已存在，并拒绝带 `..`、空段、反斜杠的路径（防止越出模型目录）。

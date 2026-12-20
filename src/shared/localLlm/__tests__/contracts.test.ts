@@ -558,6 +558,10 @@ describe('导出常量冻结', () => {
         path: '/local-llm/discover/updates',
       },
       benchmark: { name: 'LocalLlmBenchmark', path: '/local-llm/benchmark' },
+      autoGpuLayers: {
+        name: 'LocalLlmAutoGpuLayers',
+        path: '/local-llm/models/auto-gpu-layers',
+      },
       quantizeModel: { name: 'LocalLlmQuantize', path: '/local-llm/quantize' },
       quantizeStatus: { name: 'LocalLlmQuantizeStatus', path: '/local-llm/quantize/status' },
       cancelQuantize: { name: 'LocalLlmQuantizeCancel', path: '/local-llm/quantize/cancel' },

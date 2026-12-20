@@ -44,6 +44,8 @@ export const localLlmDiscoverDownloadCancelHandler = handlers.cancelDiscoverDown
 export const localLlmDiscoverModelUpdatesHandler = handlers.checkModelUpdates;
 // 对已加载本地模型跑一次简短速度测试
 export const localLlmBenchmarkHandler = handlers.benchmark;
+// 自动查找可放下的最大 GPU 层数
+export const localLlmAutoGpuLayersHandler = handlers.autoGpuLayers;
 // 开始 GGUF 量化任务
 export const localLlmQuantizeHandler = handlers.quantizeModel;
 // 查询 GGUF 量化任务状态
