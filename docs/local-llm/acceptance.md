@@ -365,16 +365,3 @@ pnpm exec jest src/main/utils/localLlm/__tests__/LocalLlmTrustedKeys.test.ts src
 补充定位（2026-12-20）：页面收到的 `{"error":{"message":"Forbidden","type":"forbidden_error","code":"forbidden"}}` 与本地网关 `gateway/errors.ts` 对 403 鉴权失败生成的 OpenAI 错误信封一致（而非云端配额系统的专属格式）；`AI 用量已达上限…` 只是 `streamErrorHandler` 对 403/use-limit 文本的通用展示映射。因此这次 403 更可能来自本地网关的 API Key 校验失败（provider 配置中的 apiKey 与重启后网关实际 apiKey 不一致），但本轮未保存重启后两者的比对证据；下一步应先用同一个 key 请求网关 `/v1/models` 验证，再决定是配额问题还是测试配置问题。
 
 补充比对（2026-12-20）：按上一步做了受控验证：创建诊断网关并重启应用、重启后从 `ide-yuna-settings.json` 读取临时 provider 的 apiKey、通过 nodeServer list 读取自动拉起网关的 apiKey，两者 **完全相等**（sha256 前 12 位同为 `1831b91dcbdb`，长度均 44，前缀 `sk-yuna-lgw-`），且用该 key 请求网关 `GET /v1/models` 返回 **200**（列表包含 `local-llm:qwen2.5-0.5b-instruct:q4_k_m`）。因此 §20 的 403 不能简单归因于“provider apiKey 与重启后网关 apiKey 不一致”；仍需在页面发送请求时抓取实际 403 来源（是否来自另一个中间层/辅助模型请求），或在重试后查看 `ai.log`/网关请求日志进一步定位。诊断网关、临时 provider 与 settings/userData 备份已全部恢复，无残留进程。
-
-## 21. IDE 403 根因确认并打通到本地引擎（2026-12-20，lead）
-
-在网关 403 分支临时加了 token 头比对日志（仅本地诊断，随后已移除）后重跑 IDE composer：日志显示请求带来的 token 头为 `sk-yuna-lgw-1c13…`，而当前网关期望 `sk-yuna-lgw-70c4…`；两者长度均为 44。进一步在测试 userData 的 `yuanx-providers.json` 找到原因：应用会把手工添加的 provider 迁移成 OpenClaw 平台账户（`custom-m-*`）；因为验收中多次复用相同 provider id/名称，上一轮验收留下的迁移账户仍保存旧网关 key `…1c13…`，IDE 解析模型时优先命中该平台账户而不是 `ide-yuna-settings.json` 里的新 provider key。这与仓库代码无关，是验收测试数据的残留。
-
-清理测试 userData 中两个过期迁移账户后重启（未改仓库代码）：
-
-1. 再次通过 nodeServer 加载 Qwen2.5-0.5B（CPU 32768 ctx），确认 gateway port=23401、provider baseURL 指向该端口、provider 与 gateway apiKey 一致、`/v1/models` 返回 200。
-2. 真实 IDE 页面新建对话并选择“Qwen2.5-0.5B 本地（验收）”，在 composer 提交 “Say hello in one short word.”。
-3. **403 消失，请求真正进入本地引擎**：`/local-llm/snapshot` 在 t≈10–50s 连续显示 `inst-1 state=busy, activeRequests=2`，峰值 `PEAK=3`。
-4. 但 t≈60s 后实例回落到 idle/active=0，页面仍显示“正在思考…（等待响应）”；t≈120s 出现“模型响应缓慢”提示，t≈162s 转为失败气泡：`AI 服务暂时不可用，请稍后重试` + `{"error":{"message":"此功能为增值功能，请联系开发者开通或获取支持。","type":"server_error","code":"gateway_unavailable"}} transport_retry_exhausted`（统一提示已正确映射，不再是原始 fault）。
-
-结论：§20 的 403 根因已确认并解决（测试数据残留）；IDE composer 现在能真正把请求送进同一本地引擎实例。但本轮仍未拿到最终回答，新的阻塞点是约 60–160 秒后以 `gateway_unavailable / transport_retry_exhausted` 失败。需继续定位该 transport 错误的来源（可能为网关/native model 的响应超时或第二个请求失败）后再做一次完整回答验收。所有诊断日志改动已移除，测试 userData 的 gateway/provider/settings 已恢复，应用与引擎已停止，无残留进程。
