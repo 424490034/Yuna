@@ -180,6 +180,192 @@ export class DshRemoteSnapshotStream<Snapshot, Delta> {
   }
 }
 
+/** 可观察物理连接代际；与官方 ConnectionHandle.generation 的消费面一致。 */
+export interface DshRemoteStreamGeneration {
+  getSnapshot(): unknown;
+  subscribe(listener: () => void): () => void;
+}
+
+/** RemoteStream 所需的连接最小面。 */
+export interface DshRemoteStreamConnection {
+  readonly generation: DshRemoteStreamGeneration;
+}
+
+/** 一条带物理代际的远端流帧（官方 RemoteStreamItem 等价）。 */
+export interface DshRemoteStreamItem<Item> {
+  readonly generation: number;
+  readonly value: Item;
+  readonly signal: AbortSignal;
+  accept(): void;
+}
+
+/** 域拥有的重连逻辑流选项。 */
+export interface DshRemoteStreamOptions<Item> {
+  readonly name: string;
+  readonly open: (signal: AbortSignal) => AsyncIterable<Item>;
+  readonly ended: (accepted: boolean) => Error;
+  readonly carrierFailed?: (error: DshRemoteStreamCarrierError) => void;
+}
+
+/** 合并取消信号；保留原生 AbortSignal.any，旧运行环境使用等价桥。 */
+function combineDshStreamSignals(signals: readonly AbortSignal[]): AbortSignal {
+  const nativeAny = (AbortSignal as unknown as { any?: (values: readonly AbortSignal[]) => AbortSignal }).any;
+  if (typeof nativeAny === 'function') return nativeAny.call(AbortSignal, signals);
+  const controller = new AbortController();
+  const abort = (signal: AbortSignal): void => {
+    if (!controller.signal.aborted) controller.abort(signal.reason);
+  };
+  for (const signal of signals) {
+    if (signal.aborted) {
+      abort(signal);
+      break;
+    }
+    signal.addEventListener('abort', () => abort(signal), { once: true });
+  }
+  return controller.signal;
+}
+
+/** 等待物理连接换代；无代际快照的宿主按一次立即重试处理。 */
+async function waitForDshRemoteStreamGeneration(
+  connection: DshRemoteStreamConnection,
+  observed: unknown,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) return;
+  const current = connection.generation.getSnapshot();
+  if (current !== observed || (current === undefined && observed === undefined)) return;
+  await new Promise<void>((resolve) => {
+    const finish = (): void => {
+      dispose();
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const inspect = (): void => {
+      if (connection.generation.getSnapshot() !== observed) finish();
+    };
+    const dispose = connection.generation.subscribe(inspect);
+    signal.addEventListener('abort', finish, { once: true });
+    inspect();
+  });
+}
+
+/** 将非远端终局错误标成 gateway/internal，避免被消费方误判为本地代码错误。 */
+function markDshRemoteStreamTerminal(error: unknown): Error {
+  if (isDshRemoteError(error)) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  const marked = new DshRemoteError('gateway/internal', message);
+  if (error instanceof Error) (marked as { cause?: unknown }).cause = error;
+  return marked;
+}
+
+/**
+ * 官方 RemoteStream 的宿主等价实现：为单个逻辑流跨物理代际重开、重试载体失败，
+ * 并在每帧标注 generation 与取消信号。restart 可打断当前代际或重试等待。
+ */
+export class DshRemoteStream<Item> implements AsyncIterable<DshRemoteStreamItem<Item>> {
+  private readonly lifetime = new AbortController();
+  private generationAbort: AbortController | undefined;
+  private iterator: AsyncGenerator<DshRemoteStreamItem<Item>> | undefined;
+  private closing: Promise<void> | undefined;
+  private revision = 0;
+  private taken = false;
+
+  constructor(
+    private readonly connection: DshRemoteStreamConnection,
+    private readonly options: DshRemoteStreamOptions<Item>,
+  ) {}
+
+  get signal(): AbortSignal {
+    return this.lifetime.signal;
+  }
+
+  restart(): void {
+    if (this.lifetime.signal.aborted) return;
+    this.revision += 1;
+    this.generationAbort?.abort(new Error(`${this.options.name} generation restarted`));
+  }
+
+  dispose(): Promise<void> {
+    if (this.closing !== undefined) return this.closing;
+    if (!this.lifetime.signal.aborted) {
+      const reason = new Error(`${this.options.name} disposed`);
+      this.lifetime.abort(reason);
+      this.generationAbort?.abort(reason);
+    }
+    if (this.iterator === undefined) return Promise.resolve();
+    this.closing = Promise.resolve(this.iterator.return(undefined)).then(() => undefined, () => undefined);
+    return this.closing;
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<DshRemoteStreamItem<Item>> {
+    if (this.taken) throw new Error(`${this.options.name} already has a consumer`);
+    this.taken = true;
+    const iterator = this.read();
+    this.iterator = iterator;
+    return iterator;
+  }
+
+  private async *read(): AsyncGenerator<DshRemoteStreamItem<Item>> {
+    let generationId = 0;
+    let observedRevision = this.revision;
+    try {
+      while (!this.lifetime.signal.aborted) {
+        if (observedRevision !== this.revision) observedRevision = this.revision;
+        const revision = this.revision;
+        const generationAbort = new AbortController();
+        this.generationAbort = generationAbort;
+        const signal = combineDshStreamSignals([this.lifetime.signal, generationAbort.signal]);
+        const generation = ++generationId;
+        let accepted = false;
+        const connectionGeneration = this.connection.generation.getSnapshot();
+        try {
+          for await (const value of this.options.open(signal)) {
+            if (this.lifetime.signal.aborted) return;
+            if (revision !== this.revision) break;
+            yield {
+              generation,
+              value,
+              signal,
+              accept: () => {
+                if (this.generationAbort !== generationAbort || revision !== this.revision) return;
+                accepted = true;
+              },
+            };
+          }
+          if (this.lifetime.signal.aborted) return;
+          if (revision !== this.revision) continue;
+          throw this.options.ended(accepted);
+        } catch (error) {
+          if (this.lifetime.signal.aborted) return;
+          if (revision !== this.revision) continue;
+          if (!isRemoteStreamCarrierFailure(error)) throw markDshRemoteStreamTerminal(error);
+          this.options.carrierFailed?.(error as DshRemoteStreamCarrierError);
+          if (revision !== this.revision) continue;
+          generationAbort.abort(new Error(`${this.options.name} generation ended`));
+          const retryAbort = new AbortController();
+          this.generationAbort = retryAbort;
+          await waitForDshRemoteStreamGeneration(
+            this.connection,
+            connectionGeneration,
+            combineDshStreamSignals([this.lifetime.signal, retryAbort.signal]),
+          );
+        } finally {
+          this.generationAbort = undefined;
+          if (!generationAbort.signal.aborted) {
+            generationAbort.abort(new Error(`${this.options.name} generation ended`));
+          }
+        }
+      }
+    } finally {
+      if (!this.lifetime.signal.aborted) {
+        this.lifetime.abort(new Error(`${this.options.name} consumer closed`));
+      }
+      this.generationAbort?.abort(this.lifetime.signal.reason);
+      this.generationAbort = undefined;
+    }
+  }
+}
+
 /** gateway client 模块导出（宿主 require 表注册用） */
 export const dshGatewayClientModule: Record<string, unknown> = {
   RemoteStreamCarrierError: DshRemoteStreamCarrierError,
@@ -187,6 +373,7 @@ export const dshGatewayClientModule: Record<string, unknown> = {
   isRemoteFailure,
   carrierFailure,
   cancelledFailure,
+  RemoteStream: DshRemoteStream,
   RemoteSnapshotStream: DshRemoteSnapshotStream,
   RemoteJournalStream: DshRemoteJournalStream,
 };

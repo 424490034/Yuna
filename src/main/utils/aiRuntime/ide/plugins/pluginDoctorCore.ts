@@ -1,14 +1,17 @@
 /**
  * pluginDoctorCore — 单插件诊断结论（纯核心，无 IO）。
  *
- * 作用：把「插件为什么没生效」拆成四个可回答的问题，供生态页与命令行诊断直接展示：
+ * 作用：把「插件为什么没生效 / 哪些能力仅部分支持」拆成可回答的问题，供生态页与命令行诊断直接展示：
  *   1. 清单是否被识别（能否解析出插件形态与入口）
  *   2. 依赖服务是否被宿主满足（缺失 / 不适用两条线）
  *   3. 环境前置是否通过（命令 / 可执行 / 服务，取 preflight 报告）
- *   4. 当前是否处于激活态（运行时记录或失败原因）
+ *   4. 是否命中已知部分兼容能力（可选 compatibility 证据）
+ *   5. 当前是否处于激活态（运行时记录或失败原因）
  *
  * 约束：只做结论归类，不触发任何探测；探测结果由调用方注入。
  */
+
+import type { DshPluginCompatibilityLimitation } from './pluginCompatibilityLimitations';
 
 /** 诊断严重级别 */
 export type PluginDoctorSeverity = 'ok' | 'warn' | 'error';
@@ -16,7 +19,7 @@ export type PluginDoctorSeverity = 'ok' | 'warn' | 'error';
 /** 单项诊断结论 */
 export interface PluginDoctorCheck {
   /** 检查项标识 */
-  id: 'manifest' | 'services' | 'preflight' | 'activation';
+  id: 'manifest' | 'services' | 'preflight' | 'compatibility' | 'activation';
   /** 检查项标题（可直接展示） */
   title: string;
   /** 结论级别 */
@@ -73,6 +76,10 @@ export interface PluginDoctorInput {
     blockingReasons: string[];
     /** 不适用项说明 */
     notApplicableReasons: string[];
+  };
+  /** 已知部分支持能力（来自公开键/Hook/槽位的静态识别） */
+  compatibility?: {
+    limitations: readonly DshPluginCompatibilityLimitation[];
   };
   /** 激活态 */
   activation: {
@@ -196,7 +203,19 @@ export function buildPluginDoctorReport(input: PluginDoctorInput): PluginDoctorR
     });
   }
 
-  // info 第 4 项：激活态
+  // info 已知部分兼容能力：不阻断安装/启用，但必须把支持级别降为“部分支持”。
+  if ((input.compatibility?.limitations.length ?? 0) > 0) {
+    const limitations = input.compatibility?.limitations ?? [];
+    checks.push({
+      id: 'compatibility',
+      title: '兼容能力',
+      severity: 'warn',
+      detail: `以下能力为部分支持：${limitations.map((item) => item.title).join('、')}`,
+      targets: limitations.map((item) => item.id),
+    });
+  }
+
+  // info 激活态
   if (input.activation.active) {
     checks.push({
       id: 'activation',

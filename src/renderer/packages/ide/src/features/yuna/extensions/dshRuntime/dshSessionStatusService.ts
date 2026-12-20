@@ -11,13 +11,60 @@ export interface DshSessionStatus {
   readonly completionFailed: boolean;
 }
 
-const localUnread = new Set<string>();
+/** 同一渲染源跨窗口共享的未读记录。键版本化，避免后续格式变化误读旧数据。 */
+const LOCAL_UNREAD_STORAGE_KEY = 'yuan.dsh.sessionStatus.unread.v1';
+
+/** 读取可用的 Web Storage；隐私模式或测试环境访问失败时退化为内存态。 */
+function getLocalStorage(): Storage | undefined {
+  try {
+    const candidate = globalThis.localStorage;
+    return candidate && typeof candidate.getItem === 'function' ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 解析持久化数组，只接受去重后的非空字符串。 */
+function readStoredUnread(raw: string | null): Set<string> {
+  if (!raw) return new Set();
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((value): value is string => typeof value === 'string' && value.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+/** 写入未读集合；存储不可用不应破坏官方 mark 的本地语义。 */
+function persistLocalUnread(): void {
+  const storage = getLocalStorage();
+  if (!storage) return;
+  try {
+    if (localUnread.size === 0) storage.removeItem(LOCAL_UNREAD_STORAGE_KEY);
+    else storage.setItem(LOCAL_UNREAD_STORAGE_KEY, JSON.stringify([...localUnread]));
+  } catch {
+    // info 配额/权限失败时保持当前窗口内存态，后续 refresh 仍可正常工作。
+  }
+}
+
+const localUnread = readStoredUnread(getLocalStorage()?.getItem(LOCAL_UNREAD_STORAGE_KEY) ?? null);
 /** IDE 后台回复未读集合（AppMainWorkspace 同步；与官方 mark 合并为 completionUnread）。 */
 let ideUnread: ReadonlySet<string> = new Set();
 const state = createSnapshotStore<ReadonlyMap<string, DshSessionStatus>>(new Map(), { flush: 'sync' });
 
 function refresh(): void {
   const list = dshRetainedSessionService.list.getSnapshot();
+  if (list.phase === 'ready') {
+    let pruned = false;
+    for (const id of localUnread) {
+      if (!list.byId[id]) {
+        localUnread.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned) persistLocalUnread();
+  }
   const pending = dshUiSessionPendingInteractions.getSnapshot();
   const next = new Map<string, DshSessionStatus>();
   for (const id of list.ids) {
@@ -54,6 +101,19 @@ function refresh(): void {
 
 dshRetainedSessionService.list.subscribe(refresh);
 dshUiSessionPendingInteractions.subscribe(refresh);
+
+/** storage 事件携带的未读集合立即替换当前窗口的本地记录。 */
+function syncFromStorageEvent(event: StorageEvent): void {
+  if (event.key !== LOCAL_UNREAD_STORAGE_KEY) return;
+  const next = readStoredUnread(event.newValue);
+  localUnread.clear();
+  for (const id of next) localUnread.add(id);
+  refresh();
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', syncFromStorageEvent);
+}
 refresh();
 
 const readingReady: ObservableSnapshot<boolean> = {
@@ -71,6 +131,7 @@ export const dshSessionStatusService = {
     }
     if (unread) localUnread.add(sessionId);
     else localUnread.delete(sessionId);
+    persistLocalUnread();
     refresh();
   },
   /** IDE 同步后台回复未读集合（与官方 mark 合并，驱动 completionUnread）。 */

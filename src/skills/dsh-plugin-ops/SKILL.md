@@ -44,9 +44,13 @@ when the verdict is 暂不支持 (unsupported).
    - Client UI (renderer-only) → handled by the IDE client compatibility layer;
      not counted as missing.
    - Missing / explicitly unavailable → the plugin cannot run as-is.
-3. **Check consumed client surfaces** (for client-UI plugins) against the compat
-   audit: slots (host alias map), primitives (all 78 referenced primitives are
-   implemented), gateway streams, and the known-limitation list below.
+3. **Check consumed client surfaces** (for client-UI plugins) against
+   `references/support-matrix.md`: slots (host alias map), primitives, gateway
+   streams, and known limitations. Run `plugins:doctor` when the plugin is
+   installed (or the static precheck before install): a `compatibility` warn is
+   authoritative evidence that the verdict is **部分支持** even when every
+   injected service exists. Use `listUnmappedOfficialSlotIds()` / the matrix for
+   official slots that have no IDE outlet yet.
 4. **Check model requirements** — a plugin that registers an LLM adapter
    (`llm`), overrides `agentDefaultModel`, or declares model/provider names must
    be satisfied by the IDE's configured models. State which model(s) it needs and

@@ -7,6 +7,7 @@
 import { DshRemoteError } from '../dshRemoteError';
 import {
   DshRemoteSnapshotStream,
+  DshRemoteStream,
   DshRemoteStreamCarrierError,
   carrierFailure,
   cancelledFailure,
@@ -146,5 +147,77 @@ describe('RemoteSnapshotStream', () => {
     await flush();
     expect(failed).toHaveLength(1);
     expect(String(failed[0])).toContain('more than one opening snapshot');
+  });
+});
+describe('RemoteStream', () => {
+  /** 建立可观察连接代际探针。 */
+  function generationProbe(initial = 1): {
+    connection: { generation: { getSnapshot(): number; subscribe(listener: () => void): () => void } };
+    replace(next: number): void;
+  } {
+    let value = initial;
+    const listeners = new Set<() => void>();
+    return {
+      connection: {
+        generation: {
+          getSnapshot: () => value,
+          subscribe(listener) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        },
+      },
+      replace(next) {
+        value = next;
+        for (const listener of [...listeners]) listener();
+      },
+    };
+  }
+
+  it('载体丢失后等待物理换代并重开，帧携带代际与取消信号', async () => {
+    const probe = generationProbe();
+    let opened = 0;
+    const stream = new DshRemoteStream<string>(probe.connection, {
+      name: 'probe',
+      open: async function* () {
+        opened += 1;
+        const current = opened;
+        yield `item-${current}`;
+        if (current === 1) throw new DshRemoteStreamCarrierError('socket lost');
+      },
+      ended: () => new Error('terminal'),
+    });
+    const iterator = stream[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.value?.value).toBe('item-1');
+    expect(first.value?.generation).toBe(1);
+    expect(first.value?.signal).toBeInstanceOf(AbortSignal);
+    first.value?.accept();
+
+    const secondPending = iterator.next();
+    await flush();
+    expect(opened).toBe(1);
+    probe.replace(2);
+    const second = await secondPending;
+    expect(second.value?.value).toBe('item-2');
+    expect(second.value?.generation).toBe(2);
+    await stream.dispose();
+  });
+
+  it('非载体错误标成 gateway/internal，并保持单消费者约束', async () => {
+    const probe = generationProbe();
+    const stream = new DshRemoteStream<string>(probe.connection, {
+      name: 'probe',
+      open: async function* () {
+        yield 'never';
+        throw new Error('boom');
+      },
+      ended: () => new Error('terminal'),
+    });
+    const iterator = stream[Symbol.asyncIterator]();
+    expect((await iterator.next()).value?.value).toBe('never');
+    await expect(iterator.next()).rejects.toMatchObject({ code: 'gateway/internal', message: 'boom' });
+    expect(() => stream[Symbol.asyncIterator]()).toThrow('already has a consumer');
+    await stream.dispose();
   });
 });
