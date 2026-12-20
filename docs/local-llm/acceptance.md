@@ -695,3 +695,11 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 验证：新增 `LocalLlmModelUpdates.test.ts` 2 tests 通过；download manager、contracts、handlers 合计 118 tests 通过；ESLint exit 0、serial typecheck exit 0。
 
 仍未接入：自动更新下载与新文件替换旧文件（目前只通知不自动替换）、真正的暂停/任务组/批量下载、其它部署待办。
+
+## 56. 部署功能补齐 9：下载更新并安全替换旧模型
+
+- `LocalLlmModelDownloadManager.start` 新增 `replaceExisting`：更新下载先落到 `<目标文件>.update`，完整传输并 sha256 校验通过后，把旧文件改名为 `.backup`，再把 `.update` 改名为正式文件；失败时恢复旧文件；成功后删除备份与更新来源记录。若旧文件被加载占用/重命名失败，任务标为 `failed` 并保留旧文件。
+- 下载路由接受 `replace?: boolean`，`LocalLlmApi.startDiscoverDownload` 相应支持；`DiscoverDialog` 更新结果中 `update` 状态的行新增“下载更新并替换旧文件”图标按钮（复用下载状态轮询/loading/禁用逻辑）。
+- 验证：`LocalLlmModelDownloadManager.test.ts` 新增更新替换测试（临时 .update 下载、成功后内容替换、备份/临时清理、来源 sha 更新）；manager + updates tests 7 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：模型更新后自动重新检查与模型重载提示、真正的暂停/任务组/批量下载、其它部署待办。

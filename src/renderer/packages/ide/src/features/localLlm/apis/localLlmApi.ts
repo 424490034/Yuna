@@ -82,6 +82,7 @@ export interface LocalLlmApi {
     fileName: string;
     sha256?: string | null;
     sizeBytes?: number | null;
+    replace?: boolean;
   }) => Promise<LocalLlmModelDownloadStatus>;
   // 查询 Discover 下载任务状态
   getDiscoverDownloadStatus: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;

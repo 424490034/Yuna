@@ -56,6 +56,10 @@ export interface LocalLlmModelDownloadDeps {
 interface DownloadTask extends LocalLlmModelDownloadSnapshot {
   // 目标路径
   dest: string;
+  // 最终目标路径（更新时 dest 是 .update 临时文件）
+  finalDest: string;
+  // 是否替换已存在的文件（模型更新）
+  replaceExisting: boolean;
   // 期望 sha256
   expectedSha256: string | null;
   // 模型目录根
@@ -106,6 +110,8 @@ export class LocalLlmModelDownloadManager {
     modelsDir: string;
     sha256?: string | null;
     sizeBytes?: number | null;
+    // 更新已存在的同名模型文件
+    replaceExisting?: boolean;
   }): LocalLlmModelDownloadSnapshot {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repoId)) {
       throw new Error('invalid_download_target');
@@ -118,10 +124,12 @@ export class LocalLlmModelDownloadManager {
       throw new Error('invalid_download_target');
     }
     const root = path.resolve(input.modelsDir);
-    const dest = path.resolve(root, ...input.repoId.split('/'), ...segments);
-    if (!dest.startsWith(`${root}${path.sep}`)) {
+    const finalDest = path.resolve(root, ...input.repoId.split('/'), ...segments);
+    if (!finalDest.startsWith(`${root}${path.sep}`)) {
       throw new Error('invalid_download_target');
     }
+    const replaceExisting = input.replaceExisting === true;
+    const dest = replaceExisting ? `${finalDest}.update` : finalDest;
     for (const task of this.tasks.values()) {
       if (
         task.repoId === input.repoId &&
@@ -142,6 +150,8 @@ export class LocalLlmModelDownloadManager {
       totalBytes: input.sizeBytes ?? null,
       error: null,
       dest,
+      finalDest,
+      replaceExisting,
       expectedSha256: input.sha256 ?? null,
       modelsDir: root,
       controller: new AbortController(),
@@ -189,7 +199,7 @@ export class LocalLlmModelDownloadManager {
   // 执行下载与校验
   private async run(task: DownloadTask): Promise<void> {
     try {
-      if (fs.existsSync(task.dest)) {
+      if (!task.replaceExisting && fs.existsSync(task.finalDest)) {
         throw new Error('target_exists');
       }
       await this.deps.ensureReady();
@@ -220,6 +230,23 @@ export class LocalLlmModelDownloadManager {
           await fs.promises.rm(`${task.dest}.aria2`, { force: true });
           throw new Error('hash_mismatch');
         }
+      }
+      if (task.replaceExisting) {
+        const backup = `${task.finalDest}.backup`;
+        await fs.promises.rm(backup, { force: true });
+        const hasExisting = fs.existsSync(task.finalDest);
+        if (hasExisting) {
+          await fs.promises.rename(task.finalDest, backup);
+        }
+        try {
+          await fs.promises.rename(task.dest, task.finalDest);
+        } catch (error) {
+          if (hasExisting) {
+            await fs.promises.rename(backup, task.finalDest).catch(() => undefined);
+          }
+          throw error;
+        }
+        await fs.promises.rm(backup, { force: true }).catch(() => undefined);
       }
       await this.deps
         .recordOrigin(task.modelsDir, {

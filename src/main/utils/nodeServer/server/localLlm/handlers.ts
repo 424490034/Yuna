@@ -92,6 +92,7 @@ export interface LocalLlmRouteHandlers {
       fileName: string;
       sha256?: string | null;
       sizeBytes?: number | null;
+      replace?: boolean;
     }>,
   ) => Promise<LocalLlmModelDownloadStatus>;
   // 查询 Discover 下载任务状态
@@ -349,6 +350,9 @@ export function createLocalLlmHandlers(
       ) {
         throw unavailable();
       }
+      if (body.replace !== undefined && typeof body.replace !== 'boolean') {
+        throw unavailable();
+      }
       try {
         return modelDownloads.start({
           repoId: body.repoId,
@@ -356,6 +360,7 @@ export function createLocalLlmHandlers(
           modelsDir,
           sha256: body.sha256 ?? null,
           sizeBytes: body.sizeBytes ?? null,
+          replaceExisting: body.replace === true,
         });
       } catch {
         throw unavailable();

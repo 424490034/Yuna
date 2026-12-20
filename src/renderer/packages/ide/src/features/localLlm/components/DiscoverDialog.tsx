@@ -130,6 +130,14 @@ const UpdatesAction = styled.div`
   margin-top: 8px;
 `;
 
+// 单条更新检查结果行
+const UpdateRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`;
+
 // 数量格式化
 function formatCount(value: number): string {
   return new Intl.NumberFormat('zh-CN').format(value);
@@ -315,6 +323,35 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     }
   }, [updatesLoading]);
 
+  // 下载并替换已存在的模型文件
+  const handleApplyUpdate = useCallback(
+    async (notice: LocalLlmModelUpdateNotice) => {
+      if (
+        downloadTask &&
+        (downloadTask.state === 'queued' ||
+          downloadTask.state === 'downloading' ||
+          downloadTask.state === 'verifying')
+      ) {
+        return;
+      }
+      setDownloadRequestFailed(false);
+      try {
+        setDownloadTask(
+          await localLlmApi.startDiscoverDownload({
+            repoId: notice.repoId,
+            fileName: notice.fileName,
+            sha256: notice.remoteSha256,
+            sizeBytes: notice.remoteSizeBytes,
+            replace: true,
+          }),
+        );
+      } catch {
+        setDownloadRequestFailed(true);
+      }
+    },
+    [downloadTask],
+  );
+
   // 取消当前下载任务
   const handleCancelDownload = useCallback(async () => {
     if (!downloadTask || cancelLoading) {
@@ -373,9 +410,38 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
           {updateNotices.length === 0
             ? '没有已下载的 Hugging Face 模型来源记录。'
             : updateNotices.map((notice) => (
-                <div key={`${notice.repoId}/${notice.fileName}`}>
-                  {notice.repoId} · {notice.fileName} · {updateStateLabel(notice.state)}
-                </div>
+                <UpdateRow key={`${notice.repoId}/${notice.fileName}`}>
+                  <span>
+                    {notice.repoId} · {notice.fileName} · {updateStateLabel(notice.state)}
+                  </span>
+                  {notice.state === 'update' ? (
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<DownloadOutlined />}
+                      title="下载更新并替换旧文件"
+                      aria-label={`下载更新 ${notice.fileName}`}
+                      loading={
+                        downloadTask?.repoId === notice.repoId &&
+                        downloadTask.fileName === notice.fileName &&
+                        (downloadTask.state === 'queued' ||
+                          downloadTask.state === 'downloading' ||
+                          downloadTask.state === 'verifying')
+                      }
+                      disabled={Boolean(
+                        downloadTask &&
+                          (downloadTask.state === 'queued' ||
+                            downloadTask.state === 'downloading' ||
+                            downloadTask.state === 'verifying') &&
+                          (downloadTask.repoId !== notice.repoId ||
+                            downloadTask.fileName !== notice.fileName),
+                      )}
+                      onClick={() => {
+                        void handleApplyUpdate(notice);
+                      }}
+                    />
+                  ) : null}
+                </UpdateRow>
               ))}
         </UpdatesBox>
       ) : null}

@@ -130,4 +130,50 @@ describe('LocalLlmModelDownloadManager', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('更新已有模型时先下载临时文件，校验后替换并记录新来源', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-llm-dl-'));
+    try {
+      const finalDest = path.join(root, 'owner', 'repo', 'model.gguf');
+      await fs.promises.mkdir(path.dirname(finalDest), { recursive: true });
+      await fs.promises.writeFile(finalDest, 'old model');
+      const download = jest.fn(async (params: {
+        url: string;
+        dest: string;
+        signal: AbortSignal;
+        onProgress: (loaded: number, total: number | undefined) => void;
+      }) => {
+        await fs.promises.writeFile(params.dest, content);
+        params.onProgress(content.length, content.length);
+      });
+      const manager = new LocalLlmModelDownloadManager({
+        ensureReady: async () => undefined,
+        download: download as never,
+        hashFile: async () => sha256,
+      });
+      const task = manager.start({
+        repoId: 'owner/repo',
+        fileName: 'model.gguf',
+        modelsDir: root,
+        sha256,
+        sizeBytes: content.length,
+        replaceExisting: true,
+      });
+      for (let i = 0; i < 50 && download.mock.calls.length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(download.mock.calls[0]?.[0].dest).toBe(`${finalDest}.update`);
+      const status = await waitDone(manager, task.taskId);
+      expect(status?.state).toBe('done');
+      expect(await fs.promises.readFile(finalDest, 'utf8')).toBe(content);
+      expect(fs.existsSync(`${finalDest}.update`)).toBe(false);
+      expect(fs.existsSync(`${finalDest}.backup`)).toBe(false);
+      const origins = JSON.parse(
+        await fs.promises.readFile(path.join(root, '.yuna-model-origins.json'), 'utf8'),
+      ) as Array<{ sha256: string }>;
+      expect(origins[0]?.sha256).toBe(sha256);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });
