@@ -91,6 +91,11 @@ import type {
   ReTraceInfo,
   ReToolInfo,
 } from '../../../../../../../shared/localLlm/re';
+import type {
+  RePracticeGrade,
+  RePracticeInfo,
+  ReSettings,
+} from '../../../../../../../shared/localLlm/rePractice';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -341,6 +346,14 @@ export interface LocalLlmApi {
   reSessionUpdate: (id: string, patch: ReSessionPatch) => Promise<ReSession | null>;
   // 读取 RE 会话轨迹摘要
   reTraces: () => Promise<ReTraceInfo[]>;
+  // 读取 RE 设置
+  reSettingsGet: () => Promise<ReSettings>;
+  // 保存 RE 设置
+  reSettingsSave: (settings: ReSettings) => Promise<ReSettings>;
+  // 列出 RE 练习
+  rePracticeList: () => Promise<RePracticeInfo>;
+  // 评分 RE 练习答案
+  rePracticeGrade: (taskId: string, answer: string) => Promise<RePracticeGrade>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1368,6 +1381,18 @@ export const localLlmApi: LocalLlmApi = {
   },
   async reTraces() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTraces.path, {})) as ReTraceInfo[];
+  },
+  async reSettingsGet() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSettingsGet.path, {})) as ReSettings;
+  },
+  async reSettingsSave(settings) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSettingsSave.path, { settings })) as ReSettings;
+  },
+  async rePracticeList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.rePracticeList.path, {})) as RePracticeInfo;
+  },
+  async rePracticeGrade(taskId, answer) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.rePracticeGrade.path, { taskId, answer })) as RePracticeGrade;
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {

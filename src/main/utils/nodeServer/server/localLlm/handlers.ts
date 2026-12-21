@@ -135,6 +135,13 @@ import type {
 import { ReSessionStore } from '../../../localLlm/reSessionStore';
 import { callReaTool, listReaTools } from '../../../localLlm/reTools';
 import { runReChatTurn } from '../../../localLlm/reToolChat';
+import type {
+  RePracticeGrade,
+  RePracticeInfo,
+  ReSettings,
+} from '../../../../../shared/localLlm/rePractice';
+import { gradeTask, listPractice, readKitTasks } from '../../../localLlm/rePractice';
+import { readReSettings, writeReSettings } from '../../../localLlm/reSettings';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -510,6 +517,16 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<ReSession | null>;
   // 读取 RE 会话轨迹摘要
   reTraces: () => Promise<ReTraceInfo[]>;
+  // 读取 RE 设置
+  reSettingsGet: () => Promise<ReSettings>;
+  // 保存 RE 设置
+  reSettingsSave: (context?: LocalLlmHandlerContext<{ settings: ReSettings }>) => Promise<ReSettings>;
+  // 列出 RE 练习
+  rePracticeList: () => Promise<RePracticeInfo>;
+  // 评分 RE 练习答案
+  rePracticeGrade: (
+    context?: LocalLlmHandlerContext<{ taskId: string; answer: string }>,
+  ) => Promise<RePracticeGrade>;
   // Coding 模式对话
   codingChat: (
     context?: LocalLlmHandlerContext<{
@@ -2216,6 +2233,53 @@ export function createLocalLlmHandlers(
             updatedAt: session.updatedAt,
           };
         });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reSettingsGet() {
+      const service = requireService(getService);
+      return readReSettings(path.join(path.dirname(service.getConfigFilePath()), 're'));
+    },
+    async reSettingsSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
+      const settings: ReSettings = {
+        kitDir: typeof body.settings.kitDir === 'string' ? body.settings.kitDir : '',
+      };
+      try {
+        return await writeReSettings(
+          path.join(path.dirname(service.getConfigFilePath()), 're'),
+          settings,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async rePracticeList() {
+      const service = requireService(getService);
+      const dir = path.join(path.dirname(service.getConfigFilePath()), 're');
+      try {
+        const settings = await readReSettings(dir);
+        return await listPractice(settings.kitDir);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async rePracticeGrade(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string' || typeof body.answer !== 'string') {
+        throw unavailable();
+      }
+      try {
+        const dir = path.join(path.dirname(service.getConfigFilePath()), 're');
+        const settings = await readReSettings(dir);
+        const tasks = await readKitTasks(settings.kitDir);
+        const task = tasks.find((item) => item.id === body.taskId);
+        if (!task) throw unavailable();
+        return await gradeTask(settings.kitDir, task, body.answer);
       } catch {
         throw unavailable();
       }

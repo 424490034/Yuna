@@ -1,0 +1,54 @@
+/**
+ * RE 练习（training kit）的共享类型：任务、任务集与评分结果。
+ */
+
+// 任务检查方式
+export type ReTaskCheck =
+  | { type: 'run'; args: string[]; expect_stdout: string; expect_code: number }
+  | { type: 'config'; expect_stdout: string; expect_code: number }
+  | { type: 'exact'; value: string; normalize?: 'lower' }
+  | { type: 'keyword'; accept: string; reject: string[] }
+  | { type: 'env'; expect_stdout: string; expect_code: number }
+  | { type: 'file'; expect_stdout: string; expect_code: number };
+
+// 练习任务
+export interface RePracticeTask {
+  id: string;
+  family: string;
+  tier: string;
+  binary: string;
+  prompt: string;
+  answer: string;
+  check: ReTaskCheck;
+  // 所属任务集
+  set?: string;
+  setDir?: string;
+}
+
+// 任务集
+export interface RePracticeSet {
+  id: string;
+  label: string;
+  count: number;
+  families: string[];
+}
+
+// 练习信息
+export interface RePracticeInfo {
+  sets: RePracticeSet[];
+  tasks: RePracticeTask[];
+  error: string | null;
+}
+
+// 评分结果
+export interface RePracticeGrade {
+  taskId: string;
+  passed: boolean;
+  expected: string;
+}
+
+// RE 设置
+export interface ReSettings {
+  // training kit 目录
+  kitDir: string;
+}

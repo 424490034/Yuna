@@ -1630,6 +1630,14 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   reSessionUpdate: { name: 'LocalLlmReSessionUpdate', path: '/local-llm/re/session-update' },
   // 读取 RE 会话轨迹摘要
   reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
+  // 读取 RE 设置
+  reSettingsGet: { name: 'LocalLlmReSettingsGet', path: '/local-llm/re/settings-get' },
+  // 保存 RE 设置
+  reSettingsSave: { name: 'LocalLlmReSettingsSave', path: '/local-llm/re/settings-save' },
+  // 列出 RE 练习
+  rePracticeList: { name: 'LocalLlmRePracticeList', path: '/local-llm/re/practice-list' },
+  // 评分 RE 练习答案
+  rePracticeGrade: { name: 'LocalLlmRePracticeGrade', path: '/local-llm/re/practice-grade' },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话

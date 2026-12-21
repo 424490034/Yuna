@@ -1328,6 +1328,20 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE 练习（training kit）/ 批量运行 / 轨迹导出。
 
+## 123. Reverse engineering 完整化 3：RE 练习（training kit）与 RE 设置后端
+
+- 新增 `shared/localLlm/rePractice.ts`：`ReTaskCheck`（run / config / exact / keyword / env / file）、`RePracticeTask`、`RePracticeSet`、`RePracticeInfo`、`RePracticeGrade`、`ReSettings`。
+- 新增 `main/utils/localLlm/rePractice.ts`：
+  - `readKitTasks(kitDir)` 读取 `<kitDir>/build/tasks.jsonl`（校验任务 ID 与二进制名）；
+  - `listPractice(kitDir)` 返回任务集（original）与任务，未设置 kitDir 时返回错误说明；
+  - `checkAnswer(task, answer, exe)`：exact（可 lowercase）、keyword（accept / reject）、run（`{answer}` 替换）、config（临时目录写入配置文件）、env（`NAME=VALUE`）、file（十六进制输入文件）；
+  - `gradeTask(kitDir, task, answer)` → `{ taskId, passed, expected }`。
+- 新增 `main/utils/localLlm/reSettings.ts`：`<配置目录>/re/settings.json` 读写（kitDir）。
+- 新增 4 条路由：`/local-llm/re/settings-get`、`settings-save`、`practice-list`、`practice-grade`；`LocalLlmApi` 新增 `reSettingsGet` / `reSettingsSave` / `rePracticeList` / `rePracticeGrade`。
+- 验证：新增 `rePractice.test.ts`（临时 kit：读取 tasks.jsonl、exact / keyword 评分、gradeTask、未设置 kitDir）；rePractice / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE 练习窗口 UI（kit 目录设置、任务列表与答案评分）、批量运行 / 轨迹导出。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

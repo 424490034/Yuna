@@ -222,3 +222,12 @@ export const localLlmReTurnHandler = handlers.reTurn;
 export const localLlmReSessionUpdateHandler = handlers.reSessionUpdate;
 // 读取 RE 会话轨迹摘要
 export const localLlmReTracesHandler = handlers.reTraces;
+
+// 读取 RE 设置
+export const localLlmReSettingsGetHandler = handlers.reSettingsGet;
+// 保存 RE 设置
+export const localLlmReSettingsSaveHandler = handlers.reSettingsSave;
+// 列出 RE 练习
+export const localLlmRePracticeListHandler = handlers.rePracticeList;
+// 评分 RE 练习答案
+export const localLlmRePracticeGradeHandler = handlers.rePracticeGrade;
