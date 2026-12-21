@@ -118,3 +118,18 @@ export const localLlmAdventureStartersHandler = handlers.adventureStarters;
 export const localLlmAdventureModelsHandler = handlers.adventureModels;
 // 导出 Markdown
 export const localLlmAdventureExportHandler = handlers.adventureExport;
+
+// 检查 llama.cpp 构建更新
+export const localLlmBuildUpdateCheckHandler = handlers.buildUpdateCheck;
+// 查询构建更新状态
+export const localLlmBuildUpdateStatusHandler = handlers.buildUpdateStatus;
+// 开始构建更新
+export const localLlmBuildUpdateStartHandler = handlers.buildUpdateStart;
+// 取消构建更新
+export const localLlmBuildUpdateCancelHandler = handlers.buildUpdateCancel;
+// 切换到已就绪的构建
+export const localLlmBuildUpdateSwitchHandler = handlers.buildUpdateSwitch;
+// 列出可清理的旧构建
+export const localLlmBuildUpdateCleanupListHandler = handlers.buildUpdateCleanupList;
+// 清理旧构建
+export const localLlmBuildUpdateCleanupHandler = handlers.buildUpdateCleanup;

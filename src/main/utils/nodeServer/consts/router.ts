@@ -1151,6 +1151,13 @@ export enum NodeIPCServerUrl {
   LocalLlmAdventureStarters = '/local-llm/adventure/starters',
   LocalLlmAdventureModels = '/local-llm/adventure/models',
   LocalLlmAdventureExport = '/local-llm/adventure/export',
+  LocalLlmBuildUpdateCheck = '/local-llm/build-update/check',
+  LocalLlmBuildUpdateStatus = '/local-llm/build-update/status',
+  LocalLlmBuildUpdateStart = '/local-llm/build-update/start',
+  LocalLlmBuildUpdateCancel = '/local-llm/build-update/cancel',
+  LocalLlmBuildUpdateSwitch = '/local-llm/build-update/switch',
+  LocalLlmBuildUpdateCleanupList = '/local-llm/build-update/cleanup-list',
+  LocalLlmBuildUpdateCleanup = '/local-llm/build-update/cleanup',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

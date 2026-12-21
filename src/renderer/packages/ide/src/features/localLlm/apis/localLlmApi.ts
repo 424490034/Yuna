@@ -56,6 +56,12 @@ import type {
   PlayRequest,
   RetryRequest,
 } from '../../../../../../../shared/localLlm/adventure';
+import type {
+  LocalLlmBuildCleanupItem,
+  LocalLlmBuildCleanupResult,
+  LocalLlmBuildUpdateCheck,
+  LocalLlmBuildUpdateStatus,
+} from '../../../../../../../shared/localLlm/llamaBuildUpdate';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -206,6 +212,20 @@ export interface LocalLlmApi {
   adventureModels: () => Promise<{ id: string; name: string; loaded: boolean }[]>;
   // 导出 Markdown
   adventureExport: (id: string, nodeId?: string | null) => Promise<{ markdown: string; fileName: string }>;
+  // 检查 llama.cpp 构建更新
+  buildUpdateCheck: () => Promise<LocalLlmBuildUpdateCheck>;
+  // 查询构建更新状态
+  buildUpdateStatus: () => Promise<LocalLlmBuildUpdateStatus>;
+  // 开始构建更新
+  buildUpdateStart: (build: number) => Promise<LocalLlmBuildUpdateStatus>;
+  // 取消构建更新
+  buildUpdateCancel: () => Promise<void>;
+  // 切换到已就绪的构建
+  buildUpdateSwitch: (dir: string) => Promise<{ ok: boolean; error?: string }>;
+  // 列出可清理的旧构建
+  buildUpdateCleanupList: () => Promise<LocalLlmBuildCleanupItem[]>;
+  // 清理旧构建
+  buildUpdateCleanup: (dirs: string[]) => Promise<LocalLlmBuildCleanupResult>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -1081,5 +1101,32 @@ export const localLlmApi: LocalLlmApi = {
       id,
       ...(nodeId !== undefined ? { nodeId } : {}),
     })) as { markdown: string; fileName: string };
+  },
+  async buildUpdateCheck() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateCheck.path, {})) as LocalLlmBuildUpdateCheck;
+  },
+  async buildUpdateStatus() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateStatus.path, {})) as LocalLlmBuildUpdateStatus;
+  },
+  async buildUpdateStart(build) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateStart.path, {
+      build,
+    })) as LocalLlmBuildUpdateStatus;
+  },
+  async buildUpdateCancel() {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateCancel.path, {});
+  },
+  async buildUpdateSwitch(dir) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateSwitch.path, {
+      dir,
+    })) as { ok: boolean; error?: string };
+  },
+  async buildUpdateCleanupList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateCleanupList.path, {})) as LocalLlmBuildCleanupItem[];
+  },
+  async buildUpdateCleanup(dirs) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateCleanup.path, {
+      dirs,
+    })) as LocalLlmBuildCleanupResult;
   },
 };

@@ -1112,6 +1112,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：构建更新路由与窗口 UI（检查更新 / 开始更新 / 状态轮询 / 切换构建 / 清理旧构建）。
 
+## 106. 部署功能补齐 52：llama.cpp 构建更新路由与窗口 UI
+
+- 新增 7 条路由：`/local-llm/build-update/check`、`status`、`start`、`cancel`、`switch`、`cleanup-list`、`cleanup`；handler 延迟创建 `LlamaBuildUpdater`，注入配置目录、当前构建目录（`getLlamaBuildDirectory`）、模型固定构建目录（`getModelBuildDirectory`）与 `setLlamaBuildDirectory`（切换）。
+- 渲染层 `LocalLlmApi` 新增 `buildUpdateCheck` / `buildUpdateStatus` / `buildUpdateStart` / `buildUpdateCancel` / `buildUpdateSwitch` / `buildUpdateCleanupList` / `buildUpdateCleanup`；controller 测试 mock 同步补齐。
+- `LlamaBuildDialog` 增加“自动更新 llama.cpp 构建”区块（`LlamaBuildUpdateSection`）：
+  - “检查更新”显示当前构建编号、最新发布、问题原因与是否有更新；
+  - 有更新时显示“更新到 b<N>”按钮；运行中每 800ms 轮询状态，显示当前步骤与最近 12 行日志，可“取消更新”；
+  - 构建记录列表显示 build / 状态 / 目录 / 说明，`ready` 记录可“切换到此构建”；
+  - “查看可清理的旧构建”列出可清理目录与大小，可逐项清理。
+- 验证：contracts / handlers / controller 共 121 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：本地实机验收构建更新窗口；继续 Writing、Coding、Reverse engineering。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

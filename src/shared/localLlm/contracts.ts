@@ -1499,6 +1499,41 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   adventureModels: { name: 'LocalLlmAdventureModels', path: '/local-llm/adventure/models' },
   // 导出 Markdown
   adventureExport: { name: 'LocalLlmAdventureExport', path: '/local-llm/adventure/export' },
+  // 检查 llama.cpp 构建更新
+  buildUpdateCheck: {
+    name: 'LocalLlmBuildUpdateCheck',
+    path: '/local-llm/build-update/check',
+  },
+  // 查询构建更新状态
+  buildUpdateStatus: {
+    name: 'LocalLlmBuildUpdateStatus',
+    path: '/local-llm/build-update/status',
+  },
+  // 开始构建更新
+  buildUpdateStart: {
+    name: 'LocalLlmBuildUpdateStart',
+    path: '/local-llm/build-update/start',
+  },
+  // 取消构建更新
+  buildUpdateCancel: {
+    name: 'LocalLlmBuildUpdateCancel',
+    path: '/local-llm/build-update/cancel',
+  },
+  // 切换到已就绪的构建
+  buildUpdateSwitch: {
+    name: 'LocalLlmBuildUpdateSwitch',
+    path: '/local-llm/build-update/switch',
+  },
+  // 列出可清理的旧构建
+  buildUpdateCleanupList: {
+    name: 'LocalLlmBuildUpdateCleanupList',
+    path: '/local-llm/build-update/cleanup-list',
+  },
+  // 清理旧构建
+  buildUpdateCleanup: {
+    name: 'LocalLlmBuildUpdateCleanup',
+    path: '/local-llm/build-update/cleanup',
+  },
   // 开始 GPU 层数加载参数扫描
   gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
   // 查询 GPU 层数加载参数扫描状态

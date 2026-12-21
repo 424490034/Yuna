@@ -619,6 +619,34 @@ describe('导出常量冻结', () => {
       },
       adventureModels: { name: 'LocalLlmAdventureModels', path: '/local-llm/adventure/models' },
       adventureExport: { name: 'LocalLlmAdventureExport', path: '/local-llm/adventure/export' },
+      buildUpdateCheck: {
+        name: 'LocalLlmBuildUpdateCheck',
+        path: '/local-llm/build-update/check',
+      },
+      buildUpdateStatus: {
+        name: 'LocalLlmBuildUpdateStatus',
+        path: '/local-llm/build-update/status',
+      },
+      buildUpdateStart: {
+        name: 'LocalLlmBuildUpdateStart',
+        path: '/local-llm/build-update/start',
+      },
+      buildUpdateCancel: {
+        name: 'LocalLlmBuildUpdateCancel',
+        path: '/local-llm/build-update/cancel',
+      },
+      buildUpdateSwitch: {
+        name: 'LocalLlmBuildUpdateSwitch',
+        path: '/local-llm/build-update/switch',
+      },
+      buildUpdateCleanupList: {
+        name: 'LocalLlmBuildUpdateCleanupList',
+        path: '/local-llm/build-update/cleanup-list',
+      },
+      buildUpdateCleanup: {
+        name: 'LocalLlmBuildUpdateCleanup',
+        path: '/local-llm/build-update/cleanup',
+      },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

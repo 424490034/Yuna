@@ -83,6 +83,13 @@ import {
 } from '../../../../../shared/localLlm/adventurePrompts';
 import { AdventureStore } from '../../../localLlm/adventureStore';
 import { AdventureRuns } from '../../../localLlm/adventureRuns';
+import { LlamaBuildUpdater } from '../../../localLlm/llamaBuildUpdater';
+import type {
+  LocalLlmBuildCleanupItem,
+  LocalLlmBuildCleanupResult,
+  LocalLlmBuildUpdateCheck,
+  LocalLlmBuildUpdateStatus,
+} from '../../../../../shared/localLlm/llamaBuildUpdate';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -316,6 +323,24 @@ export interface LocalLlmRouteHandlers {
   adventureExport: (
     context?: LocalLlmHandlerContext<{ id: string; nodeId?: string | null }>,
   ) => Promise<{ markdown: string; fileName: string }>;
+  // 检查 llama.cpp 构建更新
+  buildUpdateCheck: () => Promise<LocalLlmBuildUpdateCheck>;
+  // 查询构建更新状态
+  buildUpdateStatus: () => Promise<LocalLlmBuildUpdateStatus>;
+  // 开始构建更新
+  buildUpdateStart: (context?: LocalLlmHandlerContext<{ build: number }>) => Promise<LocalLlmBuildUpdateStatus>;
+  // 取消构建更新
+  buildUpdateCancel: () => Promise<{ ok: true }>;
+  // 切换到已就绪的构建
+  buildUpdateSwitch: (
+    context?: LocalLlmHandlerContext<{ dir: string }>,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  // 列出可清理的旧构建
+  buildUpdateCleanupList: () => Promise<LocalLlmBuildCleanupItem[]>;
+  // 清理旧构建
+  buildUpdateCleanup: (
+    context?: LocalLlmHandlerContext<{ dirs: string[] }>,
+  ) => Promise<LocalLlmBuildCleanupResult>;
 }
 
 // 构造统一不可用错误
@@ -364,6 +389,24 @@ export function createLocalLlmHandlers(
   const loraConvertManager = new LocalLlmLoraConvertManager();
   let adventureStore: AdventureStore | null = null;
   let adventureRuns: AdventureRuns | null = null;
+  let buildUpdater: LlamaBuildUpdater | null = null;
+  // 延迟创建构建更新器
+  const getBuildUpdater = (service: LocalLlmService): LlamaBuildUpdater => {
+    if (!buildUpdater) {
+      buildUpdater = new LlamaBuildUpdater({
+        configDir: path.dirname(service.getConfigFilePath()),
+        getCurrentBuildDirectory: () => service.getLlamaBuildDirectory(),
+        getPinnedBuildDirectories: () =>
+          service
+            .getSnapshot()
+            .models.map((model) => service.getModelBuildDirectory(model.id))
+            .filter((dir): dir is string => typeof dir === 'string'),
+        setBuildDirectory: (directory) => service.setLlamaBuildDirectory(directory),
+      });
+      void buildUpdater.init();
+    }
+    return buildUpdater;
+  };
   // 延迟创建冒险存储与任务管理
   const getAdventure = (
     service: LocalLlmService,
@@ -1337,6 +1380,55 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async buildUpdateCheck() {
+      const service = requireService(getService);
+      try {
+        return await getBuildUpdater(service).checkNow();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async buildUpdateStatus() {
+      const service = requireService(getService);
+      return getBuildUpdater(service).status();
+    },
+    async buildUpdateStart(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.build !== 'number') throw unavailable();
+      try {
+        return await getBuildUpdater(service).start(body.build);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async buildUpdateCancel() {
+      const service = requireService(getService);
+      getBuildUpdater(service).cancel();
+      return { ok: true as const };
+    },
+    async buildUpdateSwitch(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.dir !== 'string') throw unavailable();
+      return getBuildUpdater(service).switchTo(body.dir);
+    },
+    async buildUpdateCleanupList() {
+      const service = requireService(getService);
+      return getBuildUpdater(service).cleanupList();
+    },
+    async buildUpdateCleanup(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        !Array.isArray(body.dirs) ||
+        body.dirs.some((item) => typeof item !== 'string')
+      ) {
+        throw unavailable();
+      }
+      return getBuildUpdater(service).cleanup(body.dirs as string[]);
     },
   };
 }

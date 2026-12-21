@@ -13,6 +13,7 @@ import {
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { LlamaBuildUpdateSection } from './LlamaBuildUpdateSection';
 
 // 说明文字
 const Hint = styled.div`
@@ -327,6 +328,7 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
               清除全部模型构建
             </Button>
           </ActionRow>
+          <LlamaBuildUpdateSection />
           {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
           {message ? <StatusText>{message}</StatusText> : null}
         </>

@@ -78,6 +78,19 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     adventureStarters: jest.fn(async () => []),
     adventureModels: jest.fn(async () => []),
     adventureExport: jest.fn(),
+    buildUpdateCheck: jest.fn(),
+    buildUpdateStatus: jest.fn(async () => ({
+      running: false,
+      step: '',
+      outcome: null,
+      log: [],
+      records: [],
+    })),
+    buildUpdateStart: jest.fn(),
+    buildUpdateCancel: jest.fn(async () => undefined),
+    buildUpdateSwitch: jest.fn(async () => ({ ok: true })),
+    buildUpdateCleanupList: jest.fn(async () => []),
+    buildUpdateCleanup: jest.fn(async () => ({ removed: [], failed: [] })),
     ...overrides,
   };
 }
