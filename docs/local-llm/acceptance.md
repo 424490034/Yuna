@@ -1027,6 +1027,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍待接入：按模式设置窗口（ModeDefaultsEditor）与模式切换 UI；四个模式实际功能页面/store；build 自动更新器。
 
+## 98. 部署功能补齐 44：按模式设置窗口
+
+- 新增共享 `shared/localLlm/modes.ts`：`LOCAL_LLM_MODE_LABELS`、`builtInModeSampling`（re 温度 0.6 / writing 0.9 / adventure 与 coding 默认 0.8）、`resolveModeSampling` / `resolveModeLoad` / `modePromptExtra` / `withPromptExtra` / `modeDefaultsEmpty`。
+- `loadPresetToForm(preset, model)` 把已保存加载预设还原为 `LoadPresetFormState`，可再次 `buildLoadPreset` 得到等价预设（roundtrip 测试）。
+- 新增 `ModeDefaultsDialog`（摘要栏“按模式设置”图标按钮打开）：选择模型与模式（Reverse engineering / Adventure / Writing / Coding）；可分别开启“自定义加载设置”（复用 `LoadPresetFields`，含展开高级参数）与“自定义采样”（temperature / top_p / top_k / min_p / repeat_penalty / presence_penalty / frequency_penalty / max_tokens / seed，未开启时显示内置采样），以及附加系统提示词；保存 / 清除当前模式设置。
+- 验证：`modes.test.ts` 2 tests、`loadPreset.test.ts` 10 tests、`ModelLibrary.test.tsx` 4 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍待接入：现有本地模型窗口内的模式切换与四个模式实际功能（store / 运行逻辑 / UI）；build 自动更新器。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

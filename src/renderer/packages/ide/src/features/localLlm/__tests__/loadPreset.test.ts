@@ -7,6 +7,7 @@ import {
   createLoadPresetForm,
   getBackendOptions,
   getKvCacheOptions,
+  loadPresetToForm,
   parseExtraArgs,
   parseTensorSplit,
   type LoadPresetFormState,
@@ -218,5 +219,26 @@ describe('加载预设纯逻辑', () => {
     expect(unsupported.extraArgs).toBeUndefined();
     expect(unsupported.thinking).toBeUndefined();
     expect(parseExtraArgs("--x 'a b' \"c d\"")).toEqual(['--x', 'a b', 'c d']);
+  });
+
+  it('已保存的加载预设可还原为表单并再次生成相同预设', () => {
+    const preset = buildLoadPreset(
+      {
+        ...FULL_FORM,
+        mlock: true,
+        chatTemplate: '{{ template }}',
+        extraArgs: '--alias "local model"',
+        thinking: 'on',
+        reasoningEffort: 'high',
+      },
+      READY_SNAPSHOT.capabilities,
+    );
+    const model = makeModel({ contextLength: 8192 });
+    const form = loadPresetToForm(preset, model);
+    expect(form.backend).toBe('cuda');
+    expect(form.gpuLayers).toBe(20);
+    expect(form.tensorSplit).toBe('0.5,0.5');
+    expect(form.extraArgs).toBe('--alias "local model"');
+    expect(buildLoadPreset(form, READY_SNAPSHOT.capabilities)).toEqual(preset);
   });
 });

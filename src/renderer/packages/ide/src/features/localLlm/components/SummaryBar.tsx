@@ -13,6 +13,7 @@ import {
   ImportOutlined,
   LineChartOutlined,
   ShareAltOutlined,
+  SlidersOutlined,
   PartitionOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
@@ -80,6 +81,8 @@ interface SummaryBarProps {
   onOpenGpuSweep: () => void;
   // 打开 PEFT LoRA 转换窗口
   onOpenLoraConvert: () => void;
+  // 打开按模式设置窗口
+  onOpenModeDefaults: () => void;
 }
 
 // 描述当前硬件
@@ -170,6 +173,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<SlidersOutlined />}
+          title="按模式设置"
+          aria-label="按模式设置"
+          onClick={props.onOpenModeDefaults}
         />
         <Button
           type="text"

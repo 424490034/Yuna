@@ -32,6 +32,7 @@ import { HfConvertDialog } from './HfConvertDialog';
 import { LlamaBuildDialog } from './LlamaBuildDialog';
 import { GpuSweepDialog } from './GpuSweepDialog';
 import { LoraConvertDialog } from './LoraConvertDialog';
+import { ModeDefaultsDialog } from './ModeDefaultsDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -97,6 +98,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [gpuSweepOpen, setGpuSweepOpen] = useState(false);
   // PEFT LoRA 转换窗口是否打开
   const [loraConvertOpen, setLoraConvertOpen] = useState(false);
+  // 按模式设置窗口是否打开
+  const [modeDefaultsOpen, setModeDefaultsOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -199,6 +202,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenLoraConvert = useCallback(() => setLoraConvertOpen(true), []);
   // 关闭 PEFT LoRA 转换窗口
   const handleCloseLoraConvert = useCallback(() => setLoraConvertOpen(false), []);
+  // 打开按模式设置窗口
+  const handleOpenModeDefaults = useCallback(() => setModeDefaultsOpen(true), []);
+  // 关闭按模式设置窗口
+  const handleCloseModeDefaults = useCallback(() => setModeDefaultsOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -264,6 +271,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenLlamaBuild={handleOpenLlamaBuild}
         onOpenGpuSweep={handleOpenGpuSweep}
         onOpenLoraConvert={handleOpenLoraConvert}
+        onOpenModeDefaults={handleOpenModeDefaults}
       />
       <MainLayout>
         <LibraryColumn>
@@ -340,6 +348,11 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         snapshot={snapshot}
       />
       <LoraConvertDialog open={loraConvertOpen} onClose={handleCloseLoraConvert} />
+      <ModeDefaultsDialog
+        open={modeDefaultsOpen}
+        onClose={handleCloseModeDefaults}
+        snapshot={snapshot}
+      />
     </>
   );
 }
