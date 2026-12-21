@@ -261,3 +261,14 @@ export const localLlmWritingExportHandler = handlers.writingExport;
 
 // 忽略写作检查的一条发现
 export const localLlmWritingCheckDismissHandler = handlers.writingCheckDismiss;
+
+// 数据集：列表 / 读取 / 新建 / 开始 / 停止 / 评审 / 重试 / 删除 / 导出
+export const localLlmDatasetListHandler = handlers.datasetList;
+export const localLlmDatasetGetHandler = handlers.datasetGet;
+export const localLlmDatasetCreateHandler = handlers.datasetCreate;
+export const localLlmDatasetStartHandler = handlers.datasetStart;
+export const localLlmDatasetStopHandler = handlers.datasetStop;
+export const localLlmDatasetMarkHandler = handlers.datasetMark;
+export const localLlmDatasetRetryHandler = handlers.datasetRetry;
+export const localLlmDatasetDeleteHandler = handlers.datasetDelete;
+export const localLlmDatasetExportHandler = handlers.datasetExport;

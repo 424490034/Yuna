@@ -14,7 +14,7 @@
 | chat | — | — | 排除（Chat 不搬） |
 | cloud（OpenRouter） | 2207 | ✗ | 未搬运 |
 | compare（对话对比） | 81 | — | 属于 Chat，排除 |
-| dataset（数据集批量生成 / 评审） | 390 | ◐ | `shared/localLlm/dataset.ts` 纯逻辑已搬（解析、模板、条目规划、训练行）；缺 main 运行服务与页面 |
+| dataset（数据集批量生成 / 评审） | 390 | ◐ | `shared/localLlm/dataset.ts` 纯逻辑 + `datasetService.ts` 运行服务 + 9 条路由 / API 已搬；缺 Dataset 页面 UI |
 | discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |
 | engine（llama.cpp 进程管理） | 4902 | ✅ | `LocalLlmSupervisor.ts` / `LocalLlmService.ts` / `LocalLlmProcessTree.ts` 等 |
 | files（文件工具） | 753 | ✅ | 等价工具已内置于各 store（adventureJsonFile 等） |

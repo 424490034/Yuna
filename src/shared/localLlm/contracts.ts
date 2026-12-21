@@ -1639,6 +1639,16 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingInterview: { name: 'LocalLlmWritingInterview', path: '/local-llm/writing/interview' },
   // 导出写作全书
   writingExport: { name: 'LocalLlmWritingExport', path: '/local-llm/writing/export' },
+  // 数据集：列表 / 读取 / 新建 / 开始 / 停止 / 评审 / 重试 / 删除 / 导出
+  datasetList: { name: 'LocalLlmDatasetList', path: '/local-llm/dataset/list' },
+  datasetGet: { name: 'LocalLlmDatasetGet', path: '/local-llm/dataset/get' },
+  datasetCreate: { name: 'LocalLlmDatasetCreate', path: '/local-llm/dataset/create' },
+  datasetStart: { name: 'LocalLlmDatasetStart', path: '/local-llm/dataset/start' },
+  datasetStop: { name: 'LocalLlmDatasetStop', path: '/local-llm/dataset/stop' },
+  datasetMark: { name: 'LocalLlmDatasetMark', path: '/local-llm/dataset/mark' },
+  datasetRetry: { name: 'LocalLlmDatasetRetry', path: '/local-llm/dataset/retry' },
+  datasetDelete: { name: 'LocalLlmDatasetDelete', path: '/local-llm/dataset/delete' },
+  datasetExport: { name: 'LocalLlmDatasetExport', path: '/local-llm/dataset/export' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

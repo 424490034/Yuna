@@ -81,6 +81,13 @@ import type { WritingHistoryItem } from '../../../../../../../shared/localLlm/wr
 import type { WritingTrashItem } from '../../../../../../../shared/localLlm/writing';
 import type { WritingStateChange } from '../../../../../../../shared/localLlm/writingState';
 import type {
+  DatasetCreate,
+  DatasetItem,
+  DatasetRun,
+  DatasetSummary,
+  DatasetVerdict,
+} from '../../../../../../../shared/localLlm/dataset';
+import type {
   WritingChapterProposal,
   WritingGuidedState,
   WritingSceneProposal,
@@ -360,6 +367,23 @@ export interface LocalLlmApi {
     id: string,
     format: 'markdown' | 'text',
   ) => Promise<{ path: string; words: number }>;
+  // 数据集
+  datasetList: () => Promise<DatasetSummary[]>;
+  datasetGet: (id: string) => Promise<DatasetRun>;
+  datasetCreate: (req: DatasetCreate) => Promise<DatasetRun>;
+  datasetStart: (id: string) => Promise<DatasetRun>;
+  datasetStop: (id: string, now: boolean) => Promise<void>;
+  datasetMark: (
+    id: string,
+    itemId: string,
+    patch: { verdict?: DatasetVerdict; edited?: string | null },
+  ) => Promise<DatasetItem>;
+  datasetRetry: (id: string, itemIds: string[]) => Promise<DatasetRun>;
+  datasetDelete: (id: string) => Promise<void>;
+  datasetExport: (
+    id: string,
+    undecided: boolean,
+  ) => Promise<{ outDir: string; train: number; pairs: number; dropped: Record<string, number> }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1416,6 +1440,33 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingExport(id, format) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingExport.path, { id, format })) as { path: string; words: number };
+  },
+  async datasetList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetList.path, {})) as DatasetSummary[];
+  },
+  async datasetGet(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetGet.path, { id })) as DatasetRun;
+  },
+  async datasetCreate(req) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetCreate.path, req)) as DatasetRun;
+  },
+  async datasetStart(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetStart.path, { id })) as DatasetRun;
+  },
+  async datasetStop(id, now) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetStop.path, { id, now });
+  },
+  async datasetMark(id, itemId, patch) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetMark.path, { id, itemId, patch })) as DatasetItem;
+  },
+  async datasetRetry(id, itemIds) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetRetry.path, { id, itemIds })) as DatasetRun;
+  },
+  async datasetDelete(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetDelete.path, { id });
+  },
+  async datasetExport(id, undecided) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetExport.path, { id, undecided })) as { outDir: string; train: number; pairs: number; dropped: Record<string, number> };
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

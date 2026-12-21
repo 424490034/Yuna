@@ -1497,6 +1497,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Dataset 主进程运行服务、路由与页面。
 
+## 153. Dataset 主进程运行服务与路由
+
+- 新增 `main/utils/localLlm/datasetService.ts`（`DatasetService`）：
+  - 运行持久化：`<配置目录>/datasets/<id>.json`，`cleanRun` 读取；`list` / `get` / `create`（校验 `datasetProblems` 与模型存在）/ `remove`；
+  - 后台生成：`start` 逐条处理 pending / stopped 条目（模型优先顺序），`stop(id, now)`（after / now）、`stopAll`；
+  - 模型加载：已就绪实例直接使用，否则 `loadInstance`（按 writing 模式加载预设）并等待就绪；加载失败该模型剩余条目全部标 error；
+  - `mark`（verdict / edited）、`retry`（重置条目 + 新 seed 并继续）；
+  - `exportRun` 写 `train.jsonl` / `pairs.jsonl` / `manifest.json` 到 `<datasets>/<id>-export`。
+- 新增 9 条路由：`/local-llm/dataset/list|get|create|start|stop|mark|retry|delete|export`；`LocalLlmApi` 新增对应方法。
+- 验证：新增 `datasetService.test.ts`（假模型客户端：创建 → 生成 → done → mark keep → export train.jsonl → list → remove）；datasetService / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Dataset 页面 UI（新建运行、条目列表、评审 / 编辑 / 重试、导出）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

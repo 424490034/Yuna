@@ -152,6 +152,14 @@ import { gradeTask, listPractice, readKitTasks } from '../../../localLlm/rePract
 import { readReSettings, writeReSettings } from '../../../localLlm/reSettings';
 import { exportReTraces } from '../../../localLlm/reTraceExport';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
+import { DatasetService } from '../../../localLlm/datasetService';
+import type {
+  DatasetCreate,
+  DatasetItem,
+  DatasetRun,
+  DatasetSummary,
+  DatasetVerdict,
+} from '../../../../../shared/localLlm/dataset';
 import type { ReBatchStatus } from '../../../../../shared/localLlm/reBatch';
 
 // 路由请求上下文的最小结构
@@ -538,6 +546,32 @@ export interface LocalLlmRouteHandlers {
   writingExport: (
     context?: LocalLlmHandlerContext<{ id: string; format: 'markdown' | 'text' }>,
   ) => Promise<{ path: string; words: number }>;
+  // 数据集
+  datasetList: () => Promise<DatasetSummary[]>;
+  datasetGet: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<DatasetRun>;
+  datasetCreate: (
+    context?: LocalLlmHandlerContext<DatasetCreate>,
+  ) => Promise<DatasetRun>;
+  datasetStart: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<DatasetRun>;
+  datasetStop: (
+    context?: LocalLlmHandlerContext<{ id: string; now: boolean }>,
+  ) => Promise<{ ok: true }>;
+  datasetMark: (
+    context?: LocalLlmHandlerContext<{
+      id: string;
+      itemId: string;
+      patch: { verdict?: DatasetVerdict; edited?: string | null };
+    }>,
+  ) => Promise<DatasetItem>;
+  datasetRetry: (
+    context?: LocalLlmHandlerContext<{ id: string; itemIds: string[] }>,
+  ) => Promise<DatasetRun>;
+  datasetDelete: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<{ ok: true }>;
+  datasetExport: (
+    context?: LocalLlmHandlerContext<{ id: string; undecided: boolean }>,
+  ) => Promise<{ outDir: string; train: number; pairs: number; dropped: Record<string, number> }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -647,6 +681,18 @@ export function createLocalLlmHandlers(
   let buildUpdater: LlamaBuildUpdater | null = null;
   let reStore: ReSessionStore | null = null;
   let reBatchManager: ReBatchManager | null = null;
+  let datasetService: DatasetService | null = null;
+  // 延迟创建数据集服务
+  const getDataset = (service: LocalLlmService): DatasetService => {
+    if (!datasetService) {
+      datasetService = new DatasetService({
+        dir: path.join(path.dirname(service.getConfigFilePath()), 'datasets'),
+        service,
+        modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+      });
+    }
+    return datasetService;
+  };
   // 延迟创建 RE 批量运行管理器
   const getReBatch = (service: LocalLlmService): ReBatchManager => {
     if (!reBatchManager) {
@@ -2345,6 +2391,124 @@ export function createLocalLlmHandlers(
       }
       try {
         return await getWriting(service).store.exportBook(body.id, body.format);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetList() {
+      const service = requireService(getService);
+      try {
+        return await getDataset(service).list();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetGet(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getDataset(service).get(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetCreate(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.title !== 'string' ||
+        !isRecord(body.config) ||
+        !Array.isArray(body.inputs)
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getDataset(service).create(body as unknown as DatasetCreate);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetStart(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getDataset(service).start(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetStop(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        getDataset(service).stop(body.id, body.now === true);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetMark(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.itemId !== 'string' ||
+        !isRecord(body.patch)
+      ) {
+        throw unavailable();
+      }
+      const patch: { verdict?: DatasetVerdict; edited?: string | null } = {};
+      if (
+        body.patch.verdict === null ||
+        body.patch.verdict === 'keep' ||
+        body.patch.verdict === 'reject'
+      ) {
+        patch.verdict = body.patch.verdict;
+      }
+      if (body.patch.edited === null || typeof body.patch.edited === 'string') {
+        patch.edited = body.patch.edited;
+      }
+      try {
+        return await getDataset(service).mark(body.id, body.itemId, patch);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetRetry(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || !Array.isArray(body.itemIds)) {
+        throw unavailable();
+      }
+      const itemIds = body.itemIds.filter((item): item is string => typeof item === 'string');
+      try {
+        return await getDataset(service).retry(body.id, itemIds);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        await getDataset(service).remove(body.id);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async datasetExport(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getDataset(service).exportRun(body.id, { undecided: body.undecided === true });
       } catch {
         throw unavailable();
       }
