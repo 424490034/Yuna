@@ -1210,6 +1210,25 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Electron 实机验收与收尾。
 
+## 114. 收尾：localLlm 全量测试回归
+
+- 运行 `jest src/main/utils/localLlm src/shared/localLlm src/renderer/packages/ide/src/features/localLlm src/main/utils/nodeServer/server/localLlm --runInBand`：
+  - 53 个测试套件、427 个测试全部通过（30.9s）。
+  - 覆盖：模块解析与签名、可信公钥、服务生命周期、构建配置与更新器、GPU 扫描、显存校准、LoRA 转换、模型下载/更新、Adventure（存储 / 任务 / 提示词 / UI 钩子）、Writing（存储 / 任务 / 提示词 / 编辑器）、Coding / Reverse engineering 对话、按模式设置与 ModeReloadBar、模式切换 UI 等。
+- 当前状态总结：
+  - Windows x64 发布签名轮换（§75）；按模型固定 llama.cpp 构建（§76–§77、§81）；
+  - GPU 层数 / KV / batch / MoE 多维扫描与显存实测、校准回写（§78–§80、§85–§88、§92–§93）；
+  - 真实 CPU / CUDA / 视觉 mmproj / draft 投机解码 / MoE CPU 卸载 / ngram-simple 冒烟（§82–§84、§89–§91）；
+  - PEFT LoRA → GGUF（§94–§95）、LoRA 元数据（§96）；
+  - 按模式设置（§97–§98）、Adventure 模式（§99–§103）、Writing 模式（§107–§109）、Coding 模式（§110）、Reverse engineering 模式（§111）；
+  - llama.cpp 构建自动更新（§104–§106）、模式重新加载提示条（§113）、模式切换 UI 测试（§112）。
+- 已知限制：
+  - Electron 实机窗口验收尚未进行（仅单元 / UI 冒烟测试）；
+  - Writing 模式为简化实现（项目 / 大纲 / 场景正文 / 起草与续写），未包含参考项目的 guided 模式、bible 条目、状态追踪、检查与历史版本；
+  - Reverse engineering 模式没有 REA MCP 工具，只提供证据分析对话；
+  - Coding 模式为本地模型窗口内的代码问答，未自动接入 Yuna 的编码 Agent 请求；
+  - 并行会话升级 electron 44.11.5 后 typecheck 有 40 个与本改动无关的 clipboard 类型错误；本改动文件无 TS 错误。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
