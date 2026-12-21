@@ -86,7 +86,9 @@ import type {
 import type {
   ReChatResponse,
   ReSession,
+  ReSessionPatch,
   ReSessionSummary,
+  ReTraceInfo,
   ReToolInfo,
 } from '../../../../../../../shared/localLlm/re';
 import { getServePort } from '../../../config/setupAxios';
@@ -335,6 +337,10 @@ export interface LocalLlmApi {
   reSessionDelete: (id: string) => Promise<void>;
   // RE 会话发送消息（工具循环）
   reTurn: (sessionId: string, text: string) => Promise<ReChatResponse>;
+  // 更新 RE 会话字段
+  reSessionUpdate: (id: string, patch: ReSessionPatch) => Promise<ReSession | null>;
+  // 读取 RE 会话轨迹摘要
+  reTraces: () => Promise<ReTraceInfo[]>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1356,6 +1362,12 @@ export const localLlmApi: LocalLlmApi = {
   },
   async reTurn(sessionId, text) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTurn.path, { sessionId, text })) as ReChatResponse;
+  },
+  async reSessionUpdate(id, patch) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSessionUpdate.path, { id, patch })) as ReSession | null;
+  },
+  async reTraces() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTraces.path, {})) as ReTraceInfo[];
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {

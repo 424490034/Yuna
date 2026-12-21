@@ -217,3 +217,8 @@ export const localLlmReSessionCreateHandler = handlers.reSessionCreate;
 export const localLlmReSessionDeleteHandler = handlers.reSessionDelete;
 // RE 会话发送消息（工具循环）
 export const localLlmReTurnHandler = handlers.reTurn;
+
+// 更新 RE 会话字段
+export const localLlmReSessionUpdateHandler = handlers.reSessionUpdate;
+// 读取 RE 会话轨迹摘要
+export const localLlmReTracesHandler = handlers.reTraces;

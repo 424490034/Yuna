@@ -1317,6 +1317,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE 练习 / 批量运行 / 轨迹与评分（按参考项目继续补齐）。
 
+## 122. Reverse engineering 完整化 2：会话元数据、结果与轨迹摘要
+
+- `shared/localLlm/re.ts`：`ReSession` 新增 `target`（分析目标）、`goal`、`outcome`（`ReOutcome`: unrated / solved / partial / failed）、`notes`；`ReMessage` 新增 assistant 的 `model`；新增 `ReSessionSummary.outcome` / `target`、`ReTraceInfo`、`ReSessionPatch`。
+- `ReSessionStore`：创建时写入默认字段；读取旧数据时补齐缺省；新增 `patch(id, patch)`（title / modelId / target / goal / outcome / notes）与 `all()`；`list()` 摘要包含 outcome / target。
+- `reToolChat.ts`：assistant 消息记录 `model`（供轨迹统计）。
+- 新增 2 条路由：`/local-llm/re/session-update`、`/local-llm/re/traces`（按会话统计 responses、toolRounds、models、bytes、updatedAt）；`LocalLlmApi.reSessionUpdate` / `reTraces`。
+- `ReWorkspace` 会话顶栏新增：目标文件/文件夹输入、目标说明输入（失焦保存）、结果下拉（未评定 / 已解决 / 部分解决 / 失败）。
+- 验证：新增 `reSessionStore.test.ts`（创建、更新字段、列表、删除）；reSessionStore / reToolChat / contracts / handlers 共 114 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE 练习（training kit）/ 批量运行 / 轨迹导出。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

@@ -1626,6 +1626,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   reSessionDelete: { name: 'LocalLlmReSessionDelete', path: '/local-llm/re/session-delete' },
   // RE 会话发送消息（工具循环）
   reTurn: { name: 'LocalLlmReTurn', path: '/local-llm/re/turn' },
+  // 更新 RE 会话字段
+  reSessionUpdate: { name: 'LocalLlmReSessionUpdate', path: '/local-llm/re/session-update' },
+  // 读取 RE 会话轨迹摘要
+  reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话

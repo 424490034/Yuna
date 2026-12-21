@@ -127,7 +127,9 @@ import {
 import type {
   ReChatResponse,
   ReSession,
+  ReSessionPatch,
   ReSessionSummary,
+  ReTraceInfo,
   ReToolInfo,
 } from '../../../../../shared/localLlm/re';
 import { ReSessionStore } from '../../../localLlm/reSessionStore';
@@ -502,6 +504,12 @@ export interface LocalLlmRouteHandlers {
   reTurn: (
     context?: LocalLlmHandlerContext<{ sessionId: string; text: string }>,
   ) => Promise<ReChatResponse>;
+  // 更新 RE 会话字段
+  reSessionUpdate: (
+    context?: LocalLlmHandlerContext<{ id: string; patch: ReSessionPatch }>,
+  ) => Promise<ReSession | null>;
+  // 读取 RE 会话轨迹摘要
+  reTraces: () => Promise<ReTraceInfo[]>;
   // Coding 模式对话
   codingChat: (
     context?: LocalLlmHandlerContext<{
@@ -2155,6 +2163,59 @@ export function createLocalLlmHandlers(
         );
         await store.save(result.session);
         return result;
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reSessionUpdate(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || !isRecord(body.patch)) {
+        throw unavailable();
+      }
+      const p = body.patch;
+      const patch: ReSessionPatch = {};
+      if (typeof p.title === 'string') patch.title = p.title;
+      if (p.modelId === null || typeof p.modelId === 'string') patch.modelId = p.modelId;
+      if (typeof p.target === 'string') patch.target = p.target;
+      if (typeof p.goal === 'string') patch.goal = p.goal;
+      if (typeof p.notes === 'string') patch.notes = p.notes;
+      if (
+        p.outcome === 'unrated' ||
+        p.outcome === 'solved' ||
+        p.outcome === 'partial' ||
+        p.outcome === 'failed'
+      ) {
+        patch.outcome = p.outcome;
+      }
+      try {
+        return await getReStore(service).patch(body.id, patch);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reTraces() {
+      const service = requireService(getService);
+      try {
+        const sessions = await getReStore(service).all();
+        return sessions.map((session): ReTraceInfo => {
+          const assistants = session.messages.filter((message) => message.role === 'assistant');
+          const models = [
+            ...new Set(
+              assistants
+                .map((message) => message.model)
+                .filter((model): model is string => typeof model === 'string' && model !== ''),
+            ),
+          ];
+          return {
+            sessionId: session.id,
+            responses: assistants.length,
+            toolRounds: assistants.filter((message) => (message.toolCalls?.length ?? 0) > 0).length,
+            models,
+            bytes: JSON.stringify(session.messages).length,
+            updatedAt: session.updatedAt,
+          };
+        });
       } catch {
         throw unavailable();
       }

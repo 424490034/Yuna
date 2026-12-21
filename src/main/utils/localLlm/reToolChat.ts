@@ -178,7 +178,7 @@ export async function runReChatTurn(
     const toolCalls = (message?.tool_calls ?? []) as LocalLlmToolCall[];
     const content = message?.content ?? '';
     if (toolCalls.length === 0) {
-      next.messages.push({ role: 'assistant', content, createdAt: Date.now() });
+      next.messages.push({ role: 'assistant', content, model: modelId, createdAt: Date.now() });
       return { session: next, reply: content, toolsUsed };
     }
     const calls = toolCalls.map((call) => ({
@@ -190,6 +190,7 @@ export async function runReChatTurn(
       role: 'assistant',
       content,
       toolCalls: calls,
+      model: modelId,
       createdAt: Date.now(),
     });
     for (const call of calls) {

@@ -71,6 +71,10 @@ describe('runReChatTurn', () => {
       updatedAt: 1,
       modelId: 'model-a',
       messages: [],
+      target: '',
+      goal: '',
+      outcome: 'unrated',
+      notes: '',
     };
     const result = await runReChatTurn(
       {

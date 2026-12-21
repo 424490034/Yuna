@@ -1192,6 +1192,8 @@ export enum NodeIPCServerUrl {
   LocalLlmReSessionCreate = '/local-llm/re/session-create',
   LocalLlmReSessionDelete = '/local-llm/re/session-delete',
   LocalLlmReTurn = '/local-llm/re/turn',
+  LocalLlmReSessionUpdate = '/local-llm/re/session-update',
+  LocalLlmReTraces = '/local-llm/re/traces',
   LocalLlmCodingChat = '/local-llm/coding/chat',
   LocalLlmReChat = '/local-llm/re/chat',
   LocalLlmLoadedPreset = '/local-llm/loaded-preset',

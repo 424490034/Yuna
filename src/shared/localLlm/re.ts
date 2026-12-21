@@ -31,8 +31,13 @@ export interface ReMessage {
   toolCallId?: string;
   // tool 消息的工具名
   name?: string;
+  // assistant 消息的模型 ID
+  model?: string;
   createdAt: number;
 }
+
+// 会话结果
+export type ReOutcome = 'unrated' | 'solved' | 'partial' | 'failed';
 
 // RE 会话
 export interface ReSession {
@@ -42,6 +47,14 @@ export interface ReSession {
   updatedAt: number;
   modelId: string | null;
   messages: ReMessage[];
+  // 分析目标（文件或文件夹）
+  target: string;
+  // 目标说明
+  goal: string;
+  // 结果
+  outcome: ReOutcome;
+  // 笔记
+  notes: string;
 }
 
 // 会话列表条目
@@ -50,6 +63,31 @@ export interface ReSessionSummary {
   title: string;
   updatedAt: number;
   messageCount: number;
+  outcome: ReOutcome;
+  target: string;
+}
+
+// 会话轨迹摘要
+export interface ReTraceInfo {
+  sessionId: string;
+  // 模型回复次数
+  responses: number;
+  // 请求工具的次数
+  toolRounds: number;
+  // 使用过的模型
+  models: string[];
+  bytes: number;
+  updatedAt: number;
+}
+
+// 会话可更新的字段
+export interface ReSessionPatch {
+  title?: string;
+  modelId?: string | null;
+  target?: string;
+  goal?: string;
+  outcome?: ReOutcome;
+  notes?: string;
 }
 
 // 发送一条消息的请求

@@ -125,6 +125,8 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     reSessionCreate: jest.fn(),
     reSessionDelete: jest.fn(async () => undefined),
     reTurn: jest.fn(),
+    reSessionUpdate: jest.fn(),
+    reTraces: jest.fn(async () => []),
     codingChat: jest.fn(async () => ({ text: '' })),
     reChat: jest.fn(async () => ({ text: '' })),
     getLoadedPreset: jest.fn(async () => null),

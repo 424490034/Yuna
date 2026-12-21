@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal, Popconfirm } from 'antd';
+import { Button, Input, Modal, Popconfirm, Select } from 'antd';
 import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined, SendOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
@@ -11,6 +11,14 @@ import type { ReSession, ReSessionSummary } from '../../../../../../../../shared
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+
+// 结果选项
+const OUTCOME_OPTIONS = [
+  { value: 'unrated', label: '未评定' },
+  { value: 'solved', label: '已解决' },
+  { value: 'partial', label: '部分解决' },
+  { value: 'failed', label: '失败' },
+];
 
 // 容器
 const Wrap = styled.div`
@@ -153,6 +161,10 @@ export function ReWorkspace(): ReactElement {
   const [creating, setCreating] = useState(false);
   // 新会话标题
   const [newTitle, setNewTitle] = useState('');
+  // 编辑中的目标
+  const [targetText, setTargetText] = useState('');
+  // 编辑中的目标说明
+  const [goalText, setGoalText] = useState('');
   // 底部锚点
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -173,6 +185,12 @@ export function ReWorkspace(): ReactElement {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // 会话切换时同步目标字段
+  useEffect(() => {
+    setTargetText(session?.target ?? '');
+    setGoalText(session?.goal ?? '');
+  }, [session]);
 
   // 滚动到底部
   useEffect(() => {
@@ -208,6 +226,21 @@ export function ReWorkspace(): ReactElement {
       try {
         await localLlmApi.reSessionDelete(id);
         if (session?.id === id) setSession(null);
+        await refresh();
+      } catch {
+        setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      }
+    },
+    [refresh, session],
+  );
+
+  // 更新会话字段
+  const patchSession = useCallback(
+    async (patch: Parameters<typeof localLlmApi.reSessionUpdate>[1]) => {
+      if (!session) return;
+      try {
+        const updated = await localLlmApi.reSessionUpdate(session.id, patch);
+        if (updated) setSession(updated);
         await refresh();
       } catch {
         setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
@@ -325,6 +358,30 @@ export function ReWorkspace(): ReactElement {
               ? `${toolCount} 个 REA 工具`
               : '无 REA 工具'}
         </Hint>
+        <Input
+          size="small"
+          value={targetText}
+          placeholder="目标文件/文件夹"
+          onChange={(event) => setTargetText(event.target.value)}
+          onBlur={() => {
+            if (targetText !== session.target) void patchSession({ target: targetText });
+          }}
+        />
+        <Input
+          size="small"
+          value={goalText}
+          placeholder="目标说明"
+          onChange={(event) => setGoalText(event.target.value)}
+          onBlur={() => {
+            if (goalText !== session.goal) void patchSession({ goal: goalText });
+          }}
+        />
+        <Select
+          size="small"
+          value={session.outcome}
+          options={OUTCOME_OPTIONS}
+          onChange={(value: string) => void patchSession({ outcome: value as ReSession['outcome'] })}
+        />
       </Header>
       <Messages aria-label="Reverse engineering 对话">
         {session.messages.length === 0 ? (

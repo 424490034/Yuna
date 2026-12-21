@@ -726,6 +726,8 @@ describe('导出常量冻结', () => {
       reSessionCreate: { name: 'LocalLlmReSessionCreate', path: '/local-llm/re/session-create' },
       reSessionDelete: { name: 'LocalLlmReSessionDelete', path: '/local-llm/re/session-delete' },
       reTurn: { name: 'LocalLlmReTurn', path: '/local-llm/re/turn' },
+      reSessionUpdate: { name: 'LocalLlmReSessionUpdate', path: '/local-llm/re/session-update' },
+      reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
       codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
       reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
       loadedPreset: { name: 'LocalLlmLoadedPreset', path: '/local-llm/loaded-preset' },
