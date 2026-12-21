@@ -1,8 +1,16 @@
-import { memo, useCallback, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
-import { PluginSlotGroup } from '../../extensions/PluginSlotGroups';
+import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
+import {
+	isRenderablePluginSlotRegistration,
+	pluginSlotRegistry,
+	resolvePluginSlotTitle,
+	type PluginSlotContext,
+	type PluginSlotRegistration,
+} from '../../extensions/pluginSlotsCore';
+import { getDshSidebarRightService } from '../../extensions/dshRuntime/dshSidebarRightService';
 import {
 	IconChevron,
 	IconDotsHorizontal,
@@ -17,6 +25,44 @@ import {
 	IconTerminal,
 	IconNewItem,
 } from '../common/icons';
+
+/**
+ * 读取 panellist 条目对应的 main 面板 key
+ *
+ * 官方语义：panellist 条目的 id 与 main 面板的 key 对应；缺失时回落注册键。
+ *
+ * @param registration panellist 槽位注册项
+ * @returns 面板 key；缺失为空串
+ */
+function panellistPanelIdOf(registration: PluginSlotRegistration): string {
+	return registration.entryId ?? registration.cellKey ?? registration.options?.id ?? registration.options?.key ?? '';
+}
+
+/**
+ * 读取动态插件图标提示文案
+ *
+ * 依次取注册 meta.title 与官方 list 条目的 options.label；均缺失时回落宿主文案。
+ *
+ * @param registration panellist 槽位注册项
+ * @param fallback 兜底文案
+ * @returns 提示文案
+ */
+function panellistTitleOf(registration: PluginSlotRegistration, fallback: string): string {
+	const metaTitle = resolvePluginSlotTitle(registration.meta);
+	if (metaTitle) {
+		return metaTitle;
+	}
+	const label = registration.options?.label;
+	try {
+		const value = typeof label === 'function' ? label() : label;
+		if (typeof value === 'string' && value.trim()) {
+			return value.trim();
+		}
+	} catch {
+		// info 标签读取失败回落宿主文案
+	}
+	return fallback;
+}
 
 /** agent 侧栏参考项目行（树级子节点） */
 export type AgentSidebarRefRow = {
@@ -126,6 +172,48 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 		ws.isWorkspaceFile ? ws.name.replace(/\.yuna-workspace$/i, '') : ws.name;
 	/** 设置入口与工作区槽共用当前项目的根路径上下文 */
 	const activeWorkspaceRoot = agentSidebarWorkspaces.find((ws) => ws.isCurrent)?.path ?? null;
+	/** 动态插件槽上下文（根级：无会话；项目根取当前工作区） */
+	const pluginSlotContext = useMemo<PluginSlotContext>(
+		() => ({
+			threadId: null,
+			workspaceRoot: activeWorkspaceRoot,
+			activeWorkflowId: null,
+			t,
+		}),
+		[activeWorkspaceRoot, t],
+	);
+	/** 动态插件面板图标注册项（官方 sidebar.panellist，按 priority/order 排序） */
+	const panellistRegistrations = usePluginSlotRegistrations('sidebar.panellist');
+	/** 仅保留可渲染的图标注册项 */
+	const panellistEntries = useMemo(
+		() => panellistRegistrations.filter((registration) =>
+			isRenderablePluginSlotRegistration(registration) && panellistPanelIdOf(registration) !== '',
+		),
+		[panellistRegistrations],
+	);
+	/**
+	 * 点击动态插件图标：打开其对应的 main 面板（宿主右侧栏插件 tab）
+	 *
+	 * @param registration panellist 槽位注册项
+	 */
+	const openPluginPanel = useCallback((registration: PluginSlotRegistration): void => {
+		const panelId = panellistPanelIdOf(registration);
+		if (!panelId) {
+			return;
+		}
+		// info 仅存在匹配 main 面板时打开，避免宿主 openTab 找不到目标时回落到首个插件 tab
+		const hasMatchingPanel = pluginSlotRegistry.list('sidebar.right.tab').some((panel) =>
+			panel.entryId === panelId
+			|| panel.cellKey === panelId
+			|| panel.options?.id === panelId
+			|| panel.options?.key === panelId
+			|| panel.pluginId === panelId,
+		);
+		if (!hasMatchingPanel) {
+			return;
+		}
+		getDshSidebarRightService().openMainPanel(panelId);
+	}, []);
 	return (
 		<div className="ref-left-agent-nest">
 			<div className="ref-left-scroll">
@@ -169,15 +257,37 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 							</button>
 						) : null}
 					</nav>
-					<PluginSlotGroup
-						slotIds={['sidebar.panellist', 'sidebar.chat.conversation']}
-						context={{
-							threadId: null,
-							workspaceRoot: activeWorkspaceRoot,
-							activeWorkflowId: null,
-							t,
-						}}
-					/>
+					{/* 动态插件：官方 sidebar.panellist 全局面板图标横向成排，避免在纵向侧栏里逐行堆叠 */}
+					{panellistEntries.length > 0 ? (
+						<div className="ref-agent-plugin-row" role="group" aria-label={t('settings.nav.plugins')}>
+							{panellistEntries.map((registration, index) => {
+								/** 图标对应的 main 面板 key */
+								const panelId = panellistPanelIdOf(registration);
+								/** 图标提示文案（读取期解析；缺省回落宿主插件文案） */
+								const title = panellistTitleOf(registration, t('settings.nav.plugins'));
+								return (
+									<button
+										key={`${registration.pluginId}#${panelId}#${index}`}
+										type="button"
+										className="ref-agent-plugin-row-item"
+										title={title}
+										aria-label={title}
+										onClick={() => {
+											openPluginPanel(registration);
+										}}
+									>
+										<PluginSlotOutlet
+											slotId="sidebar.panellist"
+											pluginId={registration.pluginId}
+											only={panelId || undefined}
+											context={pluginSlotContext}
+										/>
+									</button>
+								);
+							})}
+						</div>
+					) : null}
+					<PluginSlotOutlet slotId="sidebar.chat.conversation" context={pluginSlotContext} />
 
 					<div className="ref-agent-sidebar-section">
 						<div className="ref-agent-sidebar-section-head">

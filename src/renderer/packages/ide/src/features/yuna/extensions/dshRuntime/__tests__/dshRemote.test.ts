@@ -6,6 +6,7 @@
  * remote.$stream 单代帧包裹与取消。
  */
 import { createDshPluginContext } from '../dshContextShim';
+import { IpcMainKey } from '../../../../../../../../../main/consts';
 import {
   evaluateDshModuleGraph,
   installDshModuleLoader,
@@ -266,5 +267,69 @@ describe('remote.$stream 单代流', () => {
     const first = await iterator.next();
     expect(first.value.value).toBe(1);
     await expect(iterator.next()).rejects.toThrow('finite stream ended');
+  });
+});
+
+describe('remote.$mount 流端点宿主 IPC 回落', () => {
+  it('未登记本地实现的 stream 端点回落 openDshHostRemoteStream，逐帧消费并可取消', async () => {
+    const bundle = createDshPluginContext('user:p-stream');
+    const ctx = bundle.ctx as unknown as TestCtx;
+    const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+    const invokes: Array<{ channel: string; args?: unknown[] }> = [];
+    const ipc = {
+      on: (channel: string, listener: (...args: unknown[]) => void) => {
+        const set = listeners.get(channel) ?? new Set<(...args: unknown[]) => void>();
+        set.add(listener);
+        listeners.set(channel, set);
+        return () => {
+          set.delete(listener);
+        };
+      },
+      invokeMessage: jest.fn(async (channel: string, args?: unknown[]) => {
+        invokes.push({ channel, args });
+        return true;
+      }),
+    };
+    window.electron = { ipcRenderer: ipc } as unknown as typeof window.electron;
+    const unmount = await ctx.remote.$mount({
+      package: 'test-session',
+      methods: { 'session/control': { service: 'sessionController', mode: 'stream' } },
+    });
+    try {
+      const namespace = ctx.get('remote.session') as {
+        control: (signal: AbortSignal) => AsyncIterable<unknown>;
+      };
+      const controller = new AbortController();
+      const iterator = namespace.control(controller.signal)[Symbol.asyncIterator]();
+      const pending = iterator.next();
+      for (let index = 0; index < 6; index += 1) {
+        await Promise.resolve();
+      }
+      const attachCall = invokes.find((call) => call.channel === IpcMainKey.DshRemoteStreamAttach);
+      const request = attachCall?.args?.[0] as {
+        streamId: string;
+        namespace: string;
+        method: string;
+        args: unknown[];
+      };
+      expect(request).toMatchObject({ namespace: 'session', method: 'control', args: [] });
+      for (const listener of listeners.get(IpcMainKey.DshRemoteStreamFrame) ?? []) {
+        listener({
+          streamId: request.streamId,
+          seq: 0,
+          value: { type: 'baseline', value: { projections: {} } },
+        });
+      }
+      await expect(pending).resolves.toEqual({
+        done: false,
+        value: { type: 'baseline', value: { projections: {} } },
+      });
+      await iterator.return?.(undefined);
+      expect(invokes.some((call) => call.channel === IpcMainKey.DshRemoteStreamDetach)).toBe(true);
+      controller.abort();
+    } finally {
+      await unmount();
+      window.electron = undefined;
+    }
   });
 });

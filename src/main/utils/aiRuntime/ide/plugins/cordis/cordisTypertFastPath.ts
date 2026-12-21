@@ -10,6 +10,10 @@ import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol';
 /** 已挂载 typert 注册表的最小读取面。 */
 interface MountedTypertRegistry {
   list(filter?: { face?: 'host' | 'client' }): unknown[];
+  /** 本地 Host 端点严格描述符注册表（官方 Gateway 的权威解析源）。 */
+  local?: {
+    get(endpoint: string): unknown;
+  };
   listPackages(filter?: { face?: 'host' | 'client' }): Array<{
     model?: {
       services?: Array<{
@@ -32,6 +36,24 @@ export interface ResolvedDshRemoteMethod {
   stream: boolean;
   /** 是否命中已挂载 Typert 反射模型。 */
   reflected: boolean;
+  /** 实际所属 Host 服务实例（官方描述符声明的 service 键解析结果）。 */
+  service?: object;
+  /** 实际所属 Host 服务键。 */
+  serviceKey?: string;
+  /** 是否声明了取消信号入参；undefined 表示非 Typert 描述符的旧兼容路径。 */
+  cancellation?: boolean;
+}
+
+/** 官方 Typert 本地 Host 端点描述符消费子集。 */
+interface TypertLocalDescriptor {
+  /** 所属 Host 服务键。 */
+  service?: unknown;
+  /** 端点的实现成员名（导出名与实现名不同时给出）。 */
+  implementation?: unknown;
+  /** stream / 缺省 unary。 */
+  mode?: unknown;
+  /** 取消信号声明；存在即表示实现方法末尾接收 signal。 */
+  cancellation?: unknown;
 }
 
 /** namespace → 反射成员集合缓存。 */
@@ -65,6 +87,46 @@ function readRegistry(ctx: unknown): MountedTypertRegistry | undefined {
     return value && typeof value === 'object' ? value as MountedTypertRegistry : undefined;
   }
   return undefined;
+}
+
+/**
+ * 读取官方 Typert 注册表中的本地 Host 端点描述符。
+ *
+ * @param ctx Cordis 根上下文
+ * @param endpoint `<namespace>/<method>`
+ * @returns 描述符；未注册为 undefined
+ */
+function readLocalDescriptor(ctx: unknown, endpoint: string): TypertLocalDescriptor | undefined {
+  const local = readRegistry(ctx)?.local;
+  if (!local || typeof local.get !== 'function') return undefined;
+  try {
+    const descriptor = local.get(endpoint);
+    return descriptor && typeof descriptor === 'object' ? descriptor as TypertLocalDescriptor : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 按服务键读取当前挂载的 Host 服务。
+ *
+ * @param ctx Cordis 根上下文
+ * @param key 服务键
+ * @returns 服务实例；缺失为 undefined
+ */
+function readContextService(ctx: unknown, key: string): unknown {
+  if (!ctx || typeof ctx !== 'object') return undefined;
+  const record = ctx as Record<string, unknown>;
+  const get = record.get;
+  if (typeof get === 'function') {
+    try {
+      const value = get.call(ctx, key);
+      if (value !== undefined) return value;
+    } catch {
+      // info 服务未注册按缺失处理，回落直接属性读取
+    }
+  }
+  return record[key];
 }
 
 /** 建立 namespace 索引，直接读取官方包反射模型，不构造第二份 schema。 */
@@ -152,6 +214,30 @@ export function resolveDshRemoteMethod(
   namespace: string,
   method: string,
 ): ResolvedDshRemoteMethod | undefined {
+  const endpoint = `${namespace}/${method}`;
+  const descriptor = readLocalDescriptor(ctx, endpoint);
+  if (descriptor && typeof descriptor.service === 'string' && descriptor.service) {
+    // info 官方描述符：namespace 与 Host 服务键不总相同（session → sessionController、
+    //      workspace → workspaceController），必须按描述符的 service 解析实际所属服务
+    const owner = readContextService(ctx, descriptor.service);
+    if (!owner || (typeof owner !== 'object' && typeof owner !== 'function')) return undefined;
+    const implementation =
+      typeof descriptor.implementation === 'string' && descriptor.implementation
+        ? descriptor.implementation
+        : method;
+    const candidate = (owner as Record<string, unknown>)[implementation];
+    if (typeof candidate !== 'function') return undefined;
+    return {
+      fn: (candidate as (...args: unknown[]) => unknown).bind(owner),
+      implementation,
+      exportName: method,
+      stream: descriptor.mode === 'stream',
+      reflected: true,
+      service: owner as object,
+      serviceKey: descriptor.service,
+      cancellation: descriptor.cancellation !== undefined && descriptor.cancellation !== null,
+    };
+  }
   if (!service || (typeof service !== 'object' && typeof service !== 'function')) return undefined;
   const reflection = getReflectionIndex(ctx)?.namespaces.get(namespace);
   const reflected = reflection?.has(method) === true;
@@ -165,5 +251,6 @@ export function resolveDshRemoteMethod(
     exportName: marker?.exportName ?? method,
     stream: marker?.stream === true,
     reflected,
+    service: service as object,
   };
 }

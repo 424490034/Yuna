@@ -434,8 +434,8 @@ function createPanelIconRenderer(
 /**
  * 宿主侧 Remote 流实现表（`<namespace>/<method>` → (args, signal) => 帧流）
  *
- * 官方 pluginEvents 的宿主服务由本表提供（模块图 baseline 流）；
- * 其余端点缺省不可用（命名空间方法调用即报 dsh-remote-unavailable）。
+ * 官方 pluginEvents 等渲染层自有流由本表提供（模块图 baseline 流等）；未登记的
+ * 流端点统一回落主进程 IPC 桥（openDshHostRemoteStream），直连 Host 服务生成器。
  */
 const hostRemoteStreams = new Map<
   string,
@@ -2673,13 +2673,12 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           const last = args[args.length - 1];
           const signal = last instanceof AbortSignal ? (args.pop() as AbortSignal) : new AbortController().signal;
           const impl = hostRemoteStreams.get(endpoint);
-          if (impl === undefined) {
-            throw new DshRemoteError(
-              'gateway/not-found',
-              `dsh-remote-unavailable: ${endpoint} 宿主未提供该流实现`,
-            );
+          if (impl !== undefined) {
+            return impl(args, signal);
           }
-          return impl(args, signal);
+          // info 官方 Host 服务流端点（session/control、session/follow 等）统一走主进程 IPC 桥；
+          //      主进程按 Typert 注册表解析所属服务并调用其异步生成器，逐帧回推
+          return openDshHostRemoteStream(descriptor.namespace, descriptor.method, args, signal);
         };
       } else {
         service[descriptor.method] = async (...args: unknown[]): Promise<unknown> =>

@@ -26,8 +26,41 @@ interface DshRemoteStreamAttachRequest {
 /** 是否已注册（幂等） */
 let registered = false;
 
-/** 运行中的流控制器（streamId → 中止器） */
-const streamControllers = new Map<string, AbortController>();
+/** 运行中的流控制器（窗口 id → streamId → 中止器）：streamId 仅窗口内唯一，跨窗口同名流互不覆盖 */
+const streamControllers = new Map<number, Map<string, AbortController>>();
+
+/**
+ * 取指定窗口的流控制器表（不存在则创建）
+ *
+ * @param senderId 渲染窗口 WebContents id
+ * @returns 该窗口的 streamId → 中止器表
+ */
+function getSenderControllers(senderId: number): Map<string, AbortController> {
+  let controllers = streamControllers.get(senderId);
+  if (!controllers) {
+    controllers = new Map<string, AbortController>();
+    streamControllers.set(senderId, controllers);
+  }
+  return controllers;
+}
+
+/**
+ * 仅当表内仍是本次控制器时移除条目（避免旧流收尾误删同窗口同名新流）
+ *
+ * @param senderId 渲染窗口 WebContents id
+ * @param streamId 流 id
+ * @param controller 本次流的中止器
+ */
+function releaseSenderController(senderId: number, streamId: string, controller: AbortController): void {
+  const controllers = streamControllers.get(senderId);
+  if (!controllers || controllers.get(streamId) !== controller) {
+    return;
+  }
+  controllers.delete(streamId);
+  if (controllers.size === 0) {
+    streamControllers.delete(senderId);
+  }
+}
 
 /** 向渲染窗口发送一帧（窗口销毁后丢弃） */
 function sendFrame(sender: WebContents, payload: unknown): void {
@@ -87,16 +120,34 @@ export function registerDshRemoteStreamIpc(): void {
       if (!resolvedMethod) {
         return false;
       }
+      const senderId = sender.id;
+      const controllers = getSenderControllers(senderId);
       const controller = new AbortController();
-      streamControllers.set(streamId, controller);
+      const previous = controllers.get(streamId);
+      controllers.set(streamId, controller);
+      if (previous) {
+        // info 同一窗口重复 attach 同 id：中止旧流，避免遗留后台生成器
+        previous.abort();
+      }
       sender.once('destroyed', () => {
         controller.abort();
-        streamControllers.delete(streamId);
+        releaseSenderController(senderId, streamId, controller);
       });
       void (async () => {
         try {
-          const hydratedArgs = await hydrateDshRemoteCallArgs(namespace, method, args, service);
-          const stream = resolvedMethod.fn(...hydratedArgs, controller.signal);
+          const hydratedArgs = await hydrateDshRemoteCallArgs(
+            namespace,
+            method,
+            args,
+            resolvedMethod.service ?? service,
+          );
+          // info 官方描述符声明取消信号入参时补 controller.signal；未声明的不传，
+          //      旧兼容路径（无描述符）维持末尾追加 signal 的既有行为
+          const passSignal =
+            resolvedMethod.cancellation === true || resolvedMethod.cancellation === undefined;
+          const stream = passSignal
+            ? resolvedMethod.fn(...hydratedArgs, controller.signal)
+            : resolvedMethod.fn(...hydratedArgs);
           let seq = 0;
           for await (const value of stream as AsyncIterable<unknown>) {
             if (controller.signal.aborted) {
@@ -117,25 +168,27 @@ export function registerDshRemoteStreamIpc(): void {
             });
           }
         } finally {
-          if (streamControllers.get(streamId) === controller) {
-            streamControllers.delete(streamId);
-          }
+          releaseSenderController(senderId, streamId, controller);
         }
       })();
       return true;
     },
   );
 
-  ipcMain.handle(IpcMainKey.DshRemoteStreamDetach, (_event: IpcMainInvokeEvent, streamId: unknown) => {
+  ipcMain.handle(IpcMainKey.DshRemoteStreamDetach, (event: IpcMainInvokeEvent, streamId: unknown) => {
     if (typeof streamId !== 'string' || !streamId) {
       return false;
     }
-    const controller = streamControllers.get(streamId);
+    const sender = event.sender;
+    if (!sender) {
+      return false;
+    }
+    const controller = streamControllers.get(sender.id)?.get(streamId);
     if (!controller) {
       return false;
     }
     controller.abort();
-    streamControllers.delete(streamId);
+    releaseSenderController(sender.id, streamId, controller);
     return true;
   });
 }

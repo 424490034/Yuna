@@ -1971,6 +1971,45 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   height: 16px;
 }
 
+/* 动态插件（官方 sidebar.panellist）：横向图标按钮排布，无贡献时由组件层不渲染 */
+.ref-agent-plugin-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 12px;
+  padding: 0 4px;
+}
+
+.ref-agent-plugin-row-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+  flex: none;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.ref-agent-plugin-row-item:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-agent-plugin-row-item:focus-visible {
+  outline: 2px solid var(--void-accent);
+  outline-offset: 1px;
+}
+
 .ref-agent-sidebar-section {
   display: flex;
   flex: 1;

@@ -115,6 +115,45 @@ describe('cordis:remoteCall 反射 cuaAccess Remote', () => {
     expect(await callRemote('cuaAccess', 'openSettings')).toEqual({ ok: true, value: null });
   });
 
+  test('官方 Typert 描述符直调解析到所属服务，并按声明补齐取消信号', async () => {
+    const observedArgs: unknown[] = [];
+    let observedSignal: unknown;
+    const sessionController = {
+      async list(request: unknown, signal: AbortSignal) {
+        observedArgs.push(request);
+        observedSignal = signal;
+        return { items: [], request };
+      },
+    };
+    const descriptors = new Map<string, unknown>([
+      [
+        'session/list',
+        {
+          service: 'sessionController',
+          method: 'list',
+          parameters: [{ name: 'request', wire: 'request', source: 'json' }],
+          cancellation: { parameter: 'signal' },
+        },
+      ],
+    ]);
+    mockGetRootCtx.mockReturnValue({
+      get: (name: string) =>
+        name === 'typert'
+          ? { local: { get: (endpoint: string) => descriptors.get(endpoint) } }
+          : name === 'sessionController'
+            ? sessionController
+            : undefined,
+    });
+
+    const response = await callRemote('session', 'list', [{ filter: 'demo' }]);
+    expect(response).toEqual({
+      ok: true,
+      value: { items: [], request: { filter: 'demo' } },
+    });
+    expect(observedArgs).toEqual([{ filter: 'demo' }]);
+    expect(observedSignal).toBeInstanceOf(AbortSignal);
+  });
+
   test('方法抛错时返回 gateway/remote-threw 错误形态', async () => {
     stub.service.revoke = async () => {
       throw new Error('revoke failed');

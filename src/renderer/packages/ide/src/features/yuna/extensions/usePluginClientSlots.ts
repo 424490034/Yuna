@@ -340,10 +340,25 @@ export function usePluginClientSlots(options: UsePluginClientSlotsOptions): UseP
           activated.push(entry.pluginId);
         }
       };
+      // info 官方 Remote 装配包（api-remotes）必须先完成异步 apply（挂载全部 remote.<ns>），
+      //      否则 session-controller 等依赖 remote.session 的客户端会先打开控制流并终局失败；
+      //      只排序这一核心装配行，其余入口维持受限并发激活（避免把 immediately 当作通用依赖屏障）
+      const remoteAssemblyIndex = pending.findIndex(
+        (entry) => entry.packageName === '@deepseek-ai/dsh-api-remotes',
+      );
+      if (remoteAssemblyIndex >= 0) {
+        const [remoteAssemblyEntry] = pending.splice(remoteAssemblyIndex, 1);
+        if (remoteAssemblyEntry) {
+          await activateOne(remoteAssemblyEntry);
+        }
+      }
       // info 跨插件受限并发批量激活：同一 pluginId 的互斥
       //      仍由激活层串行链保证；代次过期后不再派发新任务，在途任务收敛后统一回收本代贡献
+      /** 下一个待派发入口下标 */
       let nextIndex = 0;
+      /** 本批并发工人数（不超过官方并发上限） */
       const workerCount = Math.min(PLUGIN_CLIENT_ACTIVATION_CONCURRENCY, pending.length);
+      /** 逐个取入口激活的工人集合 */
       const workers = Array.from({ length: workerCount }, async () => {
         while (isCurrent()) {
           const index = nextIndex;

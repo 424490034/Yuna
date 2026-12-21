@@ -277,12 +277,14 @@ describe('官方能力服务挂载', () => {
     const pickerIndex = names.indexOf('@deepseek-ai/dsh-host-directory-picker-auto');
     const workspaceIndex = names.indexOf('@deepseek-ai/dsh-workspace');
     const fileUploadIndex = names.indexOf('@deepseek-ai/dsh-client-file-upload');
+    const apiRemotesIndex = names.indexOf('@deepseek-ai/dsh-api-remotes');
     const sessionIndex = names.indexOf('@deepseek-ai/dsh-api-session-controller');
     const workspaceControllerIndex = names.indexOf('@deepseek-ai/dsh-api-workspace-controller');
     expect(pickerIndex).toBeGreaterThan(webserverIndex);
     expect(workspaceIndex).toBeGreaterThan(pickerIndex);
     expect(fileUploadIndex).toBeGreaterThan(workspaceIndex);
-    expect(sessionIndex).toBeGreaterThan(fileUploadIndex);
+    expect(apiRemotesIndex).toBeGreaterThan(fileUploadIndex);
+    expect(sessionIndex).toBeGreaterThan(apiRemotesIndex);
     expect(workspaceControllerIndex).toBeGreaterThan(sessionIndex);
   });
 

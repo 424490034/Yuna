@@ -614,6 +614,9 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
     { id: 'workspace', name: '@deepseek-ai/dsh-workspace', config: {} },
     // info 文件上传服务（构造期依赖宿主 commands/connection 适配面）
     { id: 'file-upload', name: '@deepseek-ai/dsh-client-file-upload', config: {} },
+    // info 官方 Remote 装配面（Host 事件转发源 + 客户端全部 Remote contributions 的 $mount 装配）：
+    //      缺失它时渲染层 remote.session / remote.workspace 等命名空间一直未挂载，官方会话客户端控制流直接失败
+    { id: 'api-remotes', name: '@deepseek-ai/dsh-api-remotes' },
     // info 会话控制器（提供 sessionController 服务；依赖 preset 注册表/agents/workspaceRegistry 等）
     { id: 'session-controller', name: '@deepseek-ai/dsh-api-session-controller', config: {} },
     // info 工作区控制器（提供 workspaceController 服务；依赖 directoryPicker/workspaceRegistry）

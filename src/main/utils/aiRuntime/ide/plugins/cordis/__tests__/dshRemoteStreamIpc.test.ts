@@ -31,6 +31,8 @@ import { registerDshRemoteStreamIpc } from '../dshRemoteStreamIpc';
 
 /** 测试窗口替身 */
 interface FakeSender {
+  /** 窗口 id（WebContents.id 语义） */
+  id: number;
   /** 是否已销毁 */
   destroyed: boolean;
   /** 发出的帧 */
@@ -47,13 +49,18 @@ interface FakeSender {
   destroy: () => void;
 }
 
+/** 窗口 id 发号器（保证用例内多窗口替身互不撞号） */
+let nextSenderId = 1;
+
 /**
  * 构造窗口替身
  *
+ * @param id 窗口 id（缺省递增分配）
  * @returns 窗口替身
  */
-function makeSender(): FakeSender {
+function makeSender(id = (nextSenderId += 1)): FakeSender {
   const sender: FakeSender = {
+    id,
     destroyed: false,
     frames: [],
     destroyedListeners: [],
@@ -104,10 +111,14 @@ async function attach(sender: FakeSender | undefined, request: Record<string, un
  * 触发 detach
  *
  * @param streamId 流 id
+ * @param sender 发起窗口替身
  * @returns detach 结果
  */
-async function detach(streamId: unknown): Promise<unknown> {
-  return getHandler(IpcMainKey.DshRemoteStreamDetach)({} as IpcMainInvokeEvent, streamId);
+async function detach(streamId: unknown, sender: FakeSender): Promise<unknown> {
+  return getHandler(IpcMainKey.DshRemoteStreamDetach)(
+    { sender: sender as unknown as WebContents } as IpcMainInvokeEvent,
+    streamId,
+  );
 }
 
 /**
@@ -202,6 +213,55 @@ describe('dshRemoteStreamIpc', () => {
     ]);
   });
 
+  it('官方 Typert 描述符按 service 解析异构命名空间并追加取消信号', async () => {
+    const sender = makeSender();
+    let observedSignal: AbortSignal | undefined;
+    const sessionController = {
+      async *control(signal: AbortSignal): AsyncGenerator<unknown> {
+        observedSignal = signal;
+        yield { type: 'baseline', value: { projections: {} } };
+      },
+    };
+    const descriptors = new Map<string, unknown>([
+      [
+        'session/control',
+        {
+          service: 'sessionController',
+          method: 'control',
+          mode: 'stream',
+          cancellation: { parameter: 'signal' },
+        },
+      ],
+    ]);
+    mockRootCtx.current = {
+      get: (name) =>
+        name === 'typert'
+          ? { local: { get: (endpoint: string) => descriptors.get(endpoint) } }
+          : name === 'sessionController'
+            ? sessionController
+            : undefined,
+    };
+
+    const attached = await attach(sender, {
+      streamId: 'session-control-1',
+      namespace: 'session',
+      method: 'control',
+      args: [],
+    });
+    expect(attached).toBe(true);
+    await flush();
+
+    expect(observedSignal).toBeInstanceOf(AbortSignal);
+    expect(sender.frames).toEqual([
+      {
+        streamId: 'session-control-1',
+        seq: 0,
+        value: { type: 'baseline', value: { projections: {} } },
+      },
+      { streamId: 'session-control-1', done: true },
+    ]);
+  });
+
   it('detach 中止生成器并停止推送，重复 detach 返回 false', async () => {
     const sender = makeSender();
     let aborted = false;
@@ -230,10 +290,10 @@ describe('dshRemoteStreamIpc', () => {
       }),
     ).toBe(true);
     await flush(2);
-    expect(await detach('cua-abort')).toBe(true);
+    expect(await detach('cua-abort', sender)).toBe(true);
     release?.();
     await flush();
-    expect(await detach('cua-abort')).toBe(false);
+    expect(await detach('cua-abort', sender)).toBe(false);
 
     expect(aborted).toBe(true);
     expect(sender.frames).toEqual([{ streamId: 'cua-abort', seq: 0, value: { sequence: 0 } }]);
@@ -264,7 +324,60 @@ describe('dshRemoteStreamIpc', () => {
     await flush();
     expect(aborted).toBe(true);
     expect(sender.frames).toEqual([]);
-    expect(await detach('')).toBe(false);
-    expect(await detach(undefined)).toBe(false);
+    expect(await detach('', sender)).toBe(false);
+    expect(await detach(undefined, sender)).toBe(false);
+  });
+
+  it('不同窗口使用相同 streamId 时互不覆盖，detach 只中止本窗口的流', async () => {
+    const senderA = makeSender();
+    const senderB = makeSender();
+    let abortedA = false;
+    let abortedB = false;
+    const service = {
+      async *sessionApps(tag: string, signal: AbortSignal): AsyncGenerator<unknown> {
+        yield { tag };
+        await new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => {
+            if (tag === 'A') abortedA = true;
+            else abortedB = true;
+            resolve();
+          }, { once: true });
+        });
+        yield { tag, late: true };
+      },
+    };
+    mockRootCtx.current = { get: (name) => (name === 'cuaAccess' ? service : undefined) };
+
+    expect(
+      await attach(senderA, {
+        streamId: 'same#1',
+        namespace: 'cuaAccess',
+        method: 'sessionApps',
+        args: ['A'],
+      }),
+    ).toBe(true);
+    expect(
+      await attach(senderB, {
+        streamId: 'same#1',
+        namespace: 'cuaAccess',
+        method: 'sessionApps',
+        args: ['B'],
+      }),
+    ).toBe(true);
+    await flush();
+    expect(senderA.frames[0]).toEqual({ streamId: 'same#1', seq: 0, value: { tag: 'A' } });
+    expect(senderB.frames[0]).toEqual({ streamId: 'same#1', seq: 0, value: { tag: 'B' } });
+
+    expect(await detach('same#1', senderA)).toBe(true);
+    await flush();
+    expect(abortedA).toBe(true);
+    expect(abortedB).toBe(false);
+    expect(senderA.frames).toHaveLength(1);
+    expect(senderB.frames).toHaveLength(1);
+
+    expect(await detach('same#1', senderB)).toBe(true);
+    await flush();
+    expect(abortedB).toBe(true);
+    expect(senderB.frames).toHaveLength(1);
   });
 });

@@ -500,4 +500,52 @@ describe('usePluginClientSlots 装配复用', () => {
       AbortSignal.timeout = originalTimeout;
     }
   });
+
+  it('官方 Remote 装配入口先激活完成前不派发其余入口', async () => {
+    const entries: TestEntry[] = [
+      {
+        pluginId: 'user:/plugins/app',
+        pluginName: 'app',
+        installDir: '/plugins/app',
+        entryUrl:
+          'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fapp&path=lib%2Fclient.js&rev=aaaaaaaaaaaa',
+        declaredSlots: [],
+      },
+      {
+        pluginId: 'user:/plugins/boot',
+        pluginName: 'boot',
+        packageName: '@deepseek-ai/dsh-api-remotes',
+        installDir: '/plugins/boot',
+        entryUrl:
+          'http://127.0.0.1:15000/api/ide/plugin/file?installDir=%2Fplugins%2Fboot&path=lib%2Fclient.js&rev=bbbbbbbbbbbb',
+        declaredSlots: [],
+        immediately: true,
+      },
+    ];
+    const calls: string[] = [];
+    let releaseBoot: (() => void) | undefined;
+    mockActivate.mockImplementation((descriptor: { pluginId: string }) => {
+      calls.push(descriptor.pluginId);
+      if (descriptor.pluginId === 'user:/plugins/boot') {
+        return new Promise((resolve) => {
+          releaseBoot = () => resolve({ ok: true, registeredSlots: [], unsupportedSlots: [] });
+        });
+      }
+      return Promise.resolve({ ok: true, registeredSlots: [], unsupportedSlots: [] });
+    });
+    const shell = makeShell(entries);
+    const { unmount } = renderHook(() => usePluginClientSlots({ shell, revision: 0 }));
+    for (let i = 0; i < 10; i += 1) {
+      await flushAssembly();
+    }
+    expect(calls).toEqual(['user:/plugins/boot']);
+    expect(releaseBoot).toBeDefined();
+    releaseBoot?.();
+    for (let i = 0; i < 10; i += 1) {
+      await flushAssembly();
+    }
+    expect(calls).toEqual(['user:/plugins/boot', 'user:/plugins/app']);
+    unmount();
+    await flushRelease();
+  });
 });

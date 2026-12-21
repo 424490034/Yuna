@@ -748,7 +748,20 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         '../../../aiRuntime/ide/plugins/cordis/services/dshActionCardBridge'
       );
       try {
-        const args = await hydrateDshRemoteCallArgs(namespace, method, rawArgs, service);
+        const args = await hydrateDshRemoteCallArgs(
+          namespace,
+          method,
+          rawArgs,
+          resolvedMethod.service ?? service,
+        );
+        // info 官方 Typert 描述符声明了取消信号入参时，Host 实现方法末尾需要 signal；
+        //      客户端未显式传入（或经 IPC 水合成新信号）时补一个本次调用期的取消信号
+        if (
+          resolvedMethod.cancellation === true
+          && !(args[args.length - 1] instanceof AbortSignal)
+        ) {
+          args.push(new AbortController().signal);
+        }
         const value = await resolvedMethod.fn(...args);
         return { ok: true, value: value ?? null };
       } catch (error) {
