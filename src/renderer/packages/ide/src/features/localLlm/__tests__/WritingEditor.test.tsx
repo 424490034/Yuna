@@ -79,6 +79,7 @@ describe('WritingEditor 布局', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '上下文' }));
     expect(screen.getByLabelText('提示词预览').textContent).toContain('主角来到灯塔');
+    expect(screen.getByText('常驻')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '检查' }));
     expect(screen.getByText('检查当前场景')).toBeInTheDocument();

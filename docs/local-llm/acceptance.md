@@ -1488,6 +1488,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 145. Writing 上下文分页：显示本次命中的设定条目与原因
+
+- `WritingEditor` 用 `matchEntries` 计算当前场景命中的设定条目（扫描节拍 + 摘要 + 正文末 3000 字），把名称与原因传入侧栏。
+- `WritingSidePanel` 的“上下文”分页在提示词预览上方列出命中条目：常驻 / 视角人物 / 在场 / 固定带入 / 关键词 xxx / 由 xxx 带出。
+- `WritingEditor.test.tsx` 增加“常驻”标签断言。
+- 验证：WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 144. RE 练习补齐：多任务集（sets/*）
 
 - `rePractice.readKitTasks` 现在读取 `<kit>/build/tasks.jsonl`（original）以及 `<kit>/sets/<name>/`（需要 `set.json` + `tasks.jsonl` 且 id 合法）；每个任务带上 `set` 与 `setDir`。

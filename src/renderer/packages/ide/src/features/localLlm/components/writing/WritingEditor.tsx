@@ -30,6 +30,7 @@ import styled from 'styled-components';
 import type { WritingOutline, WritingSceneStatus } from '../../../../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../../../../shared/localLlm/writing';
 import { writingUserMessage } from '../../../../../../../../shared/localLlm/writingPrompts';
+import { matchEntries } from '../../../../../../../../shared/localLlm/writingTriggers';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
@@ -670,6 +671,17 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     return writingUserMessage(projectState, state.selectedSceneId, 'continue');
   }, [projectState, state.selectedSceneId]);
 
+  // 本次命中的设定条目
+  const triggered = useMemo(() => {
+    if (!projectState || !current) return [];
+    const scene = current.scene;
+    const scan = `${scene.beats}\n${scene.summary}\n${text.slice(-3000)}`;
+    return matchEntries(projectState.bible ?? [], scan, scene).map((candidate) => ({
+      name: candidate.entry.name,
+      reason: candidate.reason,
+    }));
+  }, [current, projectState, text]);
+
   if (!projectState || !outline) {
     return <Wrap />;
   }
@@ -1068,6 +1080,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           wordCount={text.length}
           checking={checking}
           promptPreview={promptPreview}
+          triggered={triggered}
           onPatchScene={patchScene}
           onRunCheck={() => void runCheck()}
           onOpenState={() => setStateOpen(true)}

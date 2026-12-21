@@ -184,6 +184,8 @@ interface WritingSidePanelProps {
   checking: boolean;
   // 发给模型的用户消息预览
   promptPreview: string;
+  // 本次命中的设定条目（名称 + 原因）
+  triggered: { name: string; reason: string }[];
   onPatchScene: (
     patch: Partial<{
       title: string;
@@ -233,6 +235,17 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
     () => props.bible.map((entry) => ({ value: entry.id, label: entry.name })),
     [props.bible],
   );
+
+  // 命中原因的中文说明
+  const reasonLabel = (reason: string): string => {
+    if (reason === 'always') return '常驻';
+    if (reason === 'pov') return '视角人物';
+    if (reason === 'present') return '在场';
+    if (reason === 'sticky') return '固定带入';
+    if (reason.startsWith('trigger: ')) return `关键词 ${reason.slice('trigger: '.length)}`;
+    if (reason.startsWith('via: ')) return `由 ${reason.slice('via: '.length)} 带出`;
+    return reason;
+  };
 
   return (
     <Panel>
@@ -334,6 +347,17 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
         ) : null}
         {tab === 'context' ? (
           <>
+            {props.triggered.length > 0 ? (
+              <>
+                <Hint>本次命中的设定条目：</Hint>
+                {props.triggered.map((item) => (
+                  <Card key={item.name}>
+                    <CardTitle>{item.name}</CardTitle>
+                    <Hint>{reasonLabel(item.reason)}</Hint>
+                  </Card>
+                ))}
+              </>
+            ) : null}
             <Hint>
               发给模型的用户消息预览（不含系统提示与模式附加提示词）。包含章节 / 场景信息、设定集、状态事实与正文。
             </Hint>
