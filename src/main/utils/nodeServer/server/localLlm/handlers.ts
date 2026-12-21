@@ -162,6 +162,12 @@ import type {
   JudgeProgress,
   JudgeVerdictEvent,
 } from '../../../../../shared/localLlm/judge';
+import { WritingBenchService } from '../../../localLlm/writingBenchService';
+import type {
+  BenchPrompt,
+  BenchRunEntry,
+  WritingBenchRun,
+} from '../../../../../shared/localLlm/writingBench';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
 import { DatasetService } from '../../../localLlm/datasetService';
 import type {
@@ -606,6 +612,17 @@ export interface LocalLlmRouteHandlers {
   judgeVerdicts: (
     context?: LocalLlmHandlerContext<{ jobId: string }>,
   ) => Promise<JudgeVerdictEvent[]>;
+  // 写作基准
+  wbenchList: () => Promise<BenchRunEntry[]>;
+  wbenchGet: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<WritingBenchRun>;
+  wbenchSave: (context?: LocalLlmHandlerContext<{ run: WritingBenchRun }>) => Promise<WritingBenchRun>;
+  wbenchDelete: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
+  wbenchPrompts: () => Promise<BenchPrompt[]>;
+  wbenchSavePrompts: (
+    context?: LocalLlmHandlerContext<{ prompts: BenchPrompt[] }>,
+  ) => Promise<BenchPrompt[]>;
+  wbenchStart: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<WritingBenchRun>;
+  wbenchStop: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -718,6 +735,18 @@ export function createLocalLlmHandlers(
   let datasetService: DatasetService | null = null;
   let promptStore: PromptStore | null = null;
   let judgeService: JudgeService | null = null;
+  let wbenchService: WritingBenchService | null = null;
+  // 延迟创建写作基准服务
+  const getWbench = (service: LocalLlmService): WritingBenchService => {
+    if (!wbenchService) {
+      wbenchService = new WritingBenchService({
+        dir: path.join(path.dirname(service.getConfigFilePath()), 'wbench'),
+        service,
+        modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+      });
+    }
+    return wbenchService;
+  };
   // 延迟创建评审服务
   const getJudge = (service: LocalLlmService): JudgeService => {
     if (!judgeService) {
@@ -2677,6 +2706,80 @@ export function createLocalLlmHandlers(
       const body = context?.requestBody?.body;
       if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
       return getJudge(service).getVerdicts(body.jobId);
+    },
+    async wbenchList() {
+      const service = requireService(getService);
+      try {
+        return await getWbench(service).list();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async wbenchGet(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getWbench(service).get(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async wbenchSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.run)) throw unavailable();
+      try {
+        return await getWbench(service).save(body.run as unknown as WritingBenchRun);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async wbenchDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        await getWbench(service).remove(body.id);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async wbenchPrompts() {
+      const service = requireService(getService);
+      return getWbench(service).prompts();
+    },
+    async wbenchSavePrompts(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !Array.isArray(body.prompts)) throw unavailable();
+      try {
+        return await getWbench(service).savePrompts(body.prompts as BenchPrompt[]);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async wbenchStart(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getWbench(service).start(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async wbenchStop(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        getWbench(service).stop(body.id);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
     },
     async reTools() {
       try {

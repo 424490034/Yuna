@@ -1666,6 +1666,15 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   judgeStop: { name: 'LocalLlmJudgeStop', path: '/local-llm/judge/stop' },
   judgeActive: { name: 'LocalLlmJudgeActive', path: '/local-llm/judge/active' },
   judgeVerdicts: { name: 'LocalLlmJudgeVerdicts', path: '/local-llm/judge/verdicts' },
+  // 写作基准（wbench）
+  wbenchList: { name: 'LocalLlmWbenchList', path: '/local-llm/wbench/list' },
+  wbenchGet: { name: 'LocalLlmWbenchGet', path: '/local-llm/wbench/get' },
+  wbenchSave: { name: 'LocalLlmWbenchSave', path: '/local-llm/wbench/save' },
+  wbenchDelete: { name: 'LocalLlmWbenchDelete', path: '/local-llm/wbench/delete' },
+  wbenchPrompts: { name: 'LocalLlmWbenchPrompts', path: '/local-llm/wbench/prompts' },
+  wbenchSavePrompts: { name: 'LocalLlmWbenchSavePrompts', path: '/local-llm/wbench/save-prompts' },
+  wbenchStart: { name: 'LocalLlmWbenchStart', path: '/local-llm/wbench/start' },
+  wbenchStop: { name: 'LocalLlmWbenchStop', path: '/local-llm/wbench/stop' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

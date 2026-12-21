@@ -290,3 +290,13 @@ export const localLlmJudgeStartHandler = handlers.judgeStart;
 export const localLlmJudgeStopHandler = handlers.judgeStop;
 export const localLlmJudgeActiveHandler = handlers.judgeActive;
 export const localLlmJudgeVerdictsHandler = handlers.judgeVerdicts;
+
+// 写作基准（wbench）
+export const localLlmWbenchListHandler = handlers.wbenchList;
+export const localLlmWbenchGetHandler = handlers.wbenchGet;
+export const localLlmWbenchSaveHandler = handlers.wbenchSave;
+export const localLlmWbenchDeleteHandler = handlers.wbenchDelete;
+export const localLlmWbenchPromptsHandler = handlers.wbenchPrompts;
+export const localLlmWbenchSavePromptsHandler = handlers.wbenchSavePrompts;
+export const localLlmWbenchStartHandler = handlers.wbenchStart;
+export const localLlmWbenchStopHandler = handlers.wbenchStop;

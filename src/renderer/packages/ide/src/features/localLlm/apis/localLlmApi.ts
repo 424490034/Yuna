@@ -88,6 +88,11 @@ import type {
   JudgeVerdictEvent,
 } from '../../../../../../../shared/localLlm/judge';
 import type {
+  BenchPrompt,
+  BenchRunEntry,
+  WritingBenchRun,
+} from '../../../../../../../shared/localLlm/writingBench';
+import type {
   DatasetCreate,
   DatasetItem,
   DatasetRun,
@@ -408,6 +413,15 @@ export interface LocalLlmApi {
   judgeStop: (jobId: string) => Promise<void>;
   judgeActive: () => Promise<JudgeProgress[]>;
   judgeVerdicts: (jobId: string) => Promise<JudgeVerdictEvent[]>;
+  // 写作基准
+  wbenchList: () => Promise<BenchRunEntry[]>;
+  wbenchGet: (id: string) => Promise<WritingBenchRun>;
+  wbenchSave: (run: WritingBenchRun) => Promise<WritingBenchRun>;
+  wbenchDelete: (id: string) => Promise<void>;
+  wbenchPrompts: () => Promise<BenchPrompt[]>;
+  wbenchSavePrompts: (prompts: BenchPrompt[]) => Promise<BenchPrompt[]>;
+  wbenchStart: (id: string) => Promise<WritingBenchRun>;
+  wbenchStop: (id: string) => Promise<void>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1534,6 +1548,30 @@ export const localLlmApi: LocalLlmApi = {
   },
   async judgeVerdicts(jobId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.judgeVerdicts.path, { jobId })) as JudgeVerdictEvent[];
+  },
+  async wbenchList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchList.path, {})) as BenchRunEntry[];
+  },
+  async wbenchGet(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchGet.path, { id })) as WritingBenchRun;
+  },
+  async wbenchSave(run) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchSave.path, { run })) as WritingBenchRun;
+  },
+  async wbenchDelete(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchDelete.path, { id });
+  },
+  async wbenchPrompts() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchPrompts.path, {})) as BenchPrompt[];
+  },
+  async wbenchSavePrompts(prompts) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchSavePrompts.path, { prompts })) as BenchPrompt[];
+  },
+  async wbenchStart(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchStart.path, { id })) as WritingBenchRun;
+  },
+  async wbenchStop(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchStop.path, { id });
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

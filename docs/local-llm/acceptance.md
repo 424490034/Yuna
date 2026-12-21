@@ -1596,6 +1596,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：wbench 主进程 runner 与页面。
 
+## 162. 写作基准主进程服务与路由
+
+- 新增 `main/utils/localLlm/writingBenchService.ts`（`WritingBenchService`）：
+  - 运行存储 `<配置目录>/wbench/runs/<id>.json`（`list` / `get` / `save` / `remove`），用户提示词 `<配置目录>/wbench/prompts.json`（`prompts` / `savePrompts`）；
+  - `start(id)` 后台逐条生成 pending 输出（候选模型未就绪时按 writing 模式加载预设），写回 text / finish / ms / tokens，全部完成后 `addPairs` 自动配对，`status` 置 done；
+  - `stop(id)` 中止当前条目并保留剩余 pending。
+- 新增 8 条路由：`/local-llm/wbench/list|get|save|delete|prompts|save-prompts|start|stop`；`LocalLlmApi` 新增对应方法。
+- 新增 `writingBenchService.test.ts`（假模型客户端：保存 → 开始 → 两条输出 done → 自动配对 1 对 → list → remove）。
+- 验证：writingBenchService / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：wbench 页面 UI。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
