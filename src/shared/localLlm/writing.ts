@@ -74,6 +74,8 @@ export interface WritingProjectState {
   bible: WritingBibleEntry[];
   // 状态追踪事实
   state: WritingStateFact[];
+  // guided 向导状态
+  guided: WritingGuidedState;
 }
 
 // 设定条目类型
@@ -154,6 +156,41 @@ export interface WritingHistoryItem {
   snapshot: string;
   // 字节数
   bytes: number;
+}
+
+// guided 向导步骤
+export type WritingGuidedStep = 'settings' | 'chapters' | 'scenes' | 'write' | 'done';
+
+// guided 向导的故事设定
+export interface WritingGuidedSettings {
+  genre: string;
+  premise: string;
+  tone: string;
+  pov: string;
+  style: string;
+}
+
+// guided 向导状态
+export interface WritingGuidedState {
+  step: WritingGuidedStep;
+  settings: WritingGuidedSettings;
+  // 正在规划场景的章节 id
+  planningChapterId: string | null;
+  // 正在写作的场景 id
+  writingSceneId: string | null;
+  updatedAt: number;
+}
+
+// 生成的大纲章节提案
+export interface WritingChapterProposal {
+  title: string;
+  summary: string;
+}
+
+// 生成的场景提案
+export interface WritingSceneProposal {
+  title: string;
+  beats: string;
 }
 
 // 写作任务类型

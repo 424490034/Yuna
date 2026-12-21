@@ -78,6 +78,13 @@ describe('writingTriggers / bible prompt', () => {
       },
       texts: { s1: '' },
       state: [],
+      guided: {
+        step: 'settings',
+        settings: { genre: '', premise: '', tone: '', pov: '', style: '' },
+        planningChapterId: null,
+        writingSceneId: null,
+        updatedAt: 0,
+      },
       bible: [
         entry({ id: 'wren', name: 'Wren', body: 'A young lamplighter.' }),
         entry({ id: 'sea', name: 'The Sea', always: true, body: 'Cold and grey.' }),

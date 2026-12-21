@@ -131,4 +131,23 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('guided 状态可读写并包含在项目状态中', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      const initial = await store.readGuided(project.id);
+      expect(initial.step).toBe('settings');
+      const saved = await store.saveGuided(project.id, {
+        ...initial,
+        step: 'chapters',
+        settings: { ...initial.settings, genre: 'Fantasy' },
+      });
+      expect(saved.step).toBe('chapters');
+      expect((await store.get(project.id)).guided.settings.genre).toBe('Fantasy');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

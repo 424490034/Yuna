@@ -1285,6 +1285,22 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：guided 模式；然后 Reverse engineering。
 
+## 120. Writing 完整化 6：guided 写作向导
+
+- `shared/localLlm/writing.ts` 新增 `WritingGuidedStep`（settings / chapters / scenes / write / done）、`WritingGuidedSettings`（genre、premise、tone、pov、style）、`WritingGuidedState`、`WritingChapterProposal`、`WritingSceneProposal`；`WritingProjectState` 新增 `guided`。
+- `WritingStore` 新增 `readGuided` / `saveGuided`（`guided.json`）；`get()` 返回 `guided`。
+- 新增 `shared/localLlm/writingGuided.ts`：`GUIDED_CHAPTERS_SCHEMA` / `GUIDED_SCENES_SCHEMA`、`guidedChaptersPrompt` / `guidedScenesPrompt`（含故事设定与章节摘要）、`parseChapterProposals` / `parseSceneProposals`（容错解析 JSON）。
+- 新增 4 条路由：`/local-llm/writing/guided-get`、`guided-save`、`guided-plan-chapters`、`guided-plan-scenes`；后两者用 writing 模式设置调用本地模型并解析提案；`LocalLlmApi` 新增对应方法。
+- 新增 `WritingGuidedDialog`（编辑器顶栏“向导”按钮打开）：
+  - 步骤条：故事设定 → 章节规划 → 场景规划 → 写作 → 完成；
+  - 故事设定表单（题材 / 前提 / 基调 / 视角时态 / 风格）；
+  - “生成章节规划” → 采用后替换大纲章节（场景为空）；
+  - 选择章节“生成场景规划” → 采用后替换该章节场景列表（标题 + 节拍）；
+  - 进入写作（选中首个场景并关闭向导）、完成向导、重新开始向导。
+- 验证：新增 `writingGuided.test.ts`（提案解析与提示词）、`writingStore.test.ts` 新增 guided 读写用例；guided / store / contracts / handlers 共 119 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Reverse engineering 完整实现。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

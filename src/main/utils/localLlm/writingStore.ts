@@ -28,6 +28,7 @@ import type {
   WritingCheckResult,
 } from '../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../shared/localLlm/writing';
+import type { WritingGuidedState, WritingGuidedStep } from '../../../shared/localLlm/writing';
 import {
   listSnapshots,
   readSnapshot,
@@ -195,7 +196,55 @@ export class WritingStore {
     }
     const bible = await this.listBible(id);
     const state = await this.readState(id);
-    return { project, outline, texts, bible, state };
+    const guided = await this.readGuided(id);
+    return { project, outline, texts, bible, state, guided };
+  }
+
+  // 默认 guided 状态
+  private defaultGuided(): WritingGuidedState {
+    return {
+      step: 'settings',
+      settings: { genre: '', premise: '', tone: '', pov: '', style: '' },
+      planningChapterId: null,
+      writingSceneId: null,
+      updatedAt: Date.now(),
+    };
+  }
+
+  // 读取 guided 状态
+  async readGuided(id: string): Promise<WritingGuidedState> {
+    const raw = await readJson<unknown>(path.join(this.projectDir(id), 'guided.json'), null);
+    if (typeof raw !== 'object' || raw === null) return this.defaultGuided();
+    const g = raw as Record<string, unknown>;
+    const steps: WritingGuidedStep[] = ['settings', 'chapters', 'scenes', 'write', 'done'];
+    const settings = (typeof g.settings === 'object' && g.settings !== null
+      ? g.settings
+      : {}) as Record<string, unknown>;
+    const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+    return {
+      step: steps.includes(g.step as WritingGuidedStep)
+        ? (g.step as WritingGuidedStep)
+        : 'settings',
+      settings: {
+        genre: text(settings.genre),
+        premise: text(settings.premise),
+        tone: text(settings.tone),
+        pov: text(settings.pov),
+        style: text(settings.style),
+      },
+      planningChapterId: typeof g.planningChapterId === 'string' ? g.planningChapterId : null,
+      writingSceneId: typeof g.writingSceneId === 'string' ? g.writingSceneId : null,
+      updatedAt: typeof g.updatedAt === 'number' ? g.updatedAt : Date.now(),
+    };
+  }
+
+  // 保存 guided 状态
+  async saveGuided(id: string, guided: WritingGuidedState): Promise<WritingGuidedState> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    const next = { ...guided, updatedAt: Date.now() };
+    await writeJsonAtomic(path.join(this.projectDir(id), 'guided.json'), next);
+    return next;
   }
 
   // 读取状态事实

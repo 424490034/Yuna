@@ -106,11 +106,24 @@ import type {
 import type { WritingStateFact } from '../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../../../shared/localLlm/writing';
+import type {
+  WritingChapterProposal,
+  WritingGuidedState,
+  WritingSceneProposal,
+} from '../../../../../shared/localLlm/writing';
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
 import { runReChat } from '../../../localLlm/reChat';
 import { runWritingCheck } from '../../../localLlm/writingCheck';
+import { runModeChat } from '../../../localLlm/codingChat';
+import { writingSystemMessage } from '../../../../../shared/localLlm/writingPrompts';
+import {
+  guidedChaptersPrompt,
+  guidedScenesPrompt,
+  parseChapterProposals,
+  parseSceneProposals,
+} from '../../../../../shared/localLlm/writingGuided';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -446,6 +459,22 @@ export interface LocalLlmRouteHandlers {
   writingHistoryRestore: (
     context?: LocalLlmHandlerContext<{ id: string; sceneId: string; snapshot: string }>,
   ) => Promise<{ text: string }>;
+  // 读取写作 guided 状态
+  writingGuidedGet: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<WritingGuidedState>;
+  // 保存写作 guided 状态
+  writingGuidedSave: (
+    context?: LocalLlmHandlerContext<{ id: string; guided: WritingGuidedState }>,
+  ) => Promise<WritingGuidedState>;
+  // guided 规划章节
+  writingGuidedPlanChapters: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<WritingChapterProposal[]>;
+  // guided 规划场景
+  writingGuidedPlanScenes: (
+    context?: LocalLlmHandlerContext<{ id: string; chapterId: string }>,
+  ) => Promise<WritingSceneProposal[]>;
   // Coding 模式对话
   codingChat: (
     context?: LocalLlmHandlerContext<{
@@ -1927,6 +1956,91 @@ export function createLocalLlmHandlers(
           body.snapshot,
         );
         return { text };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingGuidedGet(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getWriting(service).store.readGuided(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingGuidedSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || !isRecord(body.guided)) {
+        throw unavailable();
+      }
+      const guided = body.guided;
+      if (
+        typeof guided.step !== 'string' ||
+        !['settings', 'chapters', 'scenes', 'write', 'done'].includes(guided.step) ||
+        !isRecord(guided.settings)
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).store.saveGuided(
+          body.id,
+          guided as unknown as WritingGuidedState,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingGuidedPlanChapters(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        const writing = getWriting(service);
+        const state = await writing.store.get(body.id);
+        const result = await runModeChat(
+          service,
+          (modelId) => service.getModeDefaults()[modelId],
+          {
+            mode: 'writing',
+            systemPrompt: writingSystemMessage(state.project),
+            modelId: state.project.modelId,
+            messages: [{ role: 'user', content: guidedChaptersPrompt(state) }],
+          },
+        );
+        return parseChapterProposals(result.text);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingGuidedPlanScenes(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.chapterId !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        const writing = getWriting(service);
+        const state = await writing.store.get(body.id);
+        const prompt = guidedScenesPrompt(state, body.chapterId);
+        if (!prompt) throw unavailable();
+        const result = await runModeChat(
+          service,
+          (modelId) => service.getModeDefaults()[modelId],
+          {
+            mode: 'writing',
+            systemPrompt: writingSystemMessage(state.project),
+            modelId: state.project.modelId,
+            messages: [{ role: 'user', content: prompt }],
+          },
+        );
+        return parseSceneProposals(result.text);
       } catch {
         throw unavailable();
       }

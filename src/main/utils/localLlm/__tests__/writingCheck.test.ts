@@ -62,6 +62,13 @@ describe('runWritingCheck', () => {
       texts: { s1: 'She holds the blue key.' },
       bible: [],
       state: [],
+      guided: {
+        step: 'settings',
+        settings: { genre: '', premise: '', tone: '', pov: '', style: '' },
+        planningChapterId: null,
+        writingSceneId: null,
+        updatedAt: 0,
+      },
     };
     const findings = await runWritingCheck(service, () => undefined, state, 's1');
     expect(findings).toHaveLength(1);

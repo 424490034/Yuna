@@ -20,6 +20,7 @@ import { localLlmApi } from '../../apis/localLlmApi';
 import { WritingBibleDialog } from './WritingBibleDialog';
 import { WritingStateDialog } from './WritingStateDialog';
 import { WritingHistoryDialog } from './WritingHistoryDialog';
+import { WritingGuidedDialog } from './WritingGuidedDialog';
 
 // 容器
 const Wrap = styled.div`
@@ -177,6 +178,8 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const [checking, setChecking] = useState(false);
   // 历史版本窗口是否打开
   const [historyOpen, setHistoryOpen] = useState(false);
+  // guided 向导窗口是否打开
+  const [guidedOpen, setGuidedOpen] = useState(false);
 
   // 项目变化时重置本地副本
   useEffect(() => {
@@ -394,6 +397,9 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
         <Button size="small" onClick={() => setHistoryOpen(true)}>
           历史
         </Button>
+        <Button size="small" onClick={() => setGuidedOpen(true)}>
+          向导
+        </Button>
       </Header>
       <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
       <Body>
@@ -606,6 +612,17 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
             setText(restored);
             void state.refreshProject();
           }}
+        />
+      ) : null}
+      {projectState ? (
+        <WritingGuidedDialog
+          open={guidedOpen}
+          onClose={() => setGuidedOpen(false)}
+          projectId={projectState.project.id}
+          state={projectState}
+          saveOutline={state.saveOutline}
+          selectScene={state.selectScene}
+          refreshProject={state.refreshProject}
         />
       ) : null}
     </Wrap>

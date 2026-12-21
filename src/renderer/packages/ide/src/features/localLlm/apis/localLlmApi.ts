@@ -78,6 +78,11 @@ import type {
 import type { WritingStateFact } from '../../../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../../../../../shared/localLlm/writing';
+import type {
+  WritingChapterProposal,
+  WritingGuidedState,
+  WritingSceneProposal,
+} from '../../../../../../../shared/localLlm/writing';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -304,6 +309,14 @@ export interface LocalLlmApi {
   writingHistoryRead: (id: string, snapshot: string) => Promise<string>;
   // 恢复写作历史快照
   writingHistoryRestore: (id: string, sceneId: string, snapshot: string) => Promise<string>;
+  // 读取写作 guided 状态
+  writingGuidedGet: (id: string) => Promise<WritingGuidedState>;
+  // 保存写作 guided 状态
+  writingGuidedSave: (id: string, guided: WritingGuidedState) => Promise<WritingGuidedState>;
+  // guided 规划章节
+  writingGuidedPlanChapters: (id: string) => Promise<WritingChapterProposal[]>;
+  // guided 规划场景
+  writingGuidedPlanScenes: (id: string, chapterId: string) => Promise<WritingSceneProposal[]>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1292,6 +1305,18 @@ export const localLlmApi: LocalLlmApi = {
   async writingHistoryRestore(id, sceneId, snapshot) {
     const raw = (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingHistoryRestore.path, { id, sceneId, snapshot })) as { text: string };
     return raw.text;
+  },
+  async writingGuidedGet(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedGet.path, { id })) as WritingGuidedState;
+  },
+  async writingGuidedSave(id, guided) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedSave.path, { id, guided })) as WritingGuidedState;
+  },
+  async writingGuidedPlanChapters(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedPlanChapters.path, { id })) as WritingChapterProposal[];
+  },
+  async writingGuidedPlanScenes(id, chapterId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedPlanScenes.path, { id, chapterId })) as WritingSceneProposal[];
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {

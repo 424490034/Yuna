@@ -704,6 +704,22 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingHistoryRestore',
         path: '/local-llm/writing/history-restore',
       },
+      writingGuidedGet: {
+        name: 'LocalLlmWritingGuidedGet',
+        path: '/local-llm/writing/guided-get',
+      },
+      writingGuidedSave: {
+        name: 'LocalLlmWritingGuidedSave',
+        path: '/local-llm/writing/guided-save',
+      },
+      writingGuidedPlanChapters: {
+        name: 'LocalLlmWritingGuidedPlanChapters',
+        path: '/local-llm/writing/guided-plan-chapters',
+      },
+      writingGuidedPlanScenes: {
+        name: 'LocalLlmWritingGuidedPlanScenes',
+        path: '/local-llm/writing/guided-plan-scenes',
+      },
       codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
       reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
       loadedPreset: { name: 'LocalLlmLoadedPreset', path: '/local-llm/loaded-preset' },

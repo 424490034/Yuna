@@ -195,3 +195,12 @@ export const localLlmWritingHistoryListHandler = handlers.writingHistoryList;
 export const localLlmWritingHistoryReadHandler = handlers.writingHistoryRead;
 // 恢复写作历史快照
 export const localLlmWritingHistoryRestoreHandler = handlers.writingHistoryRestore;
+
+// 读取写作 guided 状态
+export const localLlmWritingGuidedGetHandler = handlers.writingGuidedGet;
+// 保存写作 guided 状态
+export const localLlmWritingGuidedSaveHandler = handlers.writingGuidedSave;
+// guided 规划章节
+export const localLlmWritingGuidedPlanChaptersHandler = handlers.writingGuidedPlanChapters;
+// guided 规划场景
+export const localLlmWritingGuidedPlanScenesHandler = handlers.writingGuidedPlanScenes;

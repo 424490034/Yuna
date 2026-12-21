@@ -1600,6 +1600,20 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmWritingHistoryRestore',
     path: '/local-llm/writing/history-restore',
   },
+  // 读取写作 guided 状态
+  writingGuidedGet: { name: 'LocalLlmWritingGuidedGet', path: '/local-llm/writing/guided-get' },
+  // 保存写作 guided 状态
+  writingGuidedSave: { name: 'LocalLlmWritingGuidedSave', path: '/local-llm/writing/guided-save' },
+  // guided 规划章节
+  writingGuidedPlanChapters: {
+    name: 'LocalLlmWritingGuidedPlanChapters',
+    path: '/local-llm/writing/guided-plan-chapters',
+  },
+  // guided 规划场景
+  writingGuidedPlanScenes: {
+    name: 'LocalLlmWritingGuidedPlanScenes',
+    path: '/local-llm/writing/guided-plan-scenes',
+  },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话
