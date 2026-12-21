@@ -71,6 +71,10 @@ import type {
   WritingProjectState,
   WritingProjectSummary,
 } from '../../../../../../../shared/localLlm/writing';
+import type {
+  WritingBibleEntry,
+  WritingBibleKind,
+} from '../../../../../../../shared/localLlm/writing';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -264,6 +268,18 @@ export interface LocalLlmApi {
   writingAbort: (jobId: string) => Promise<void>;
   // 忘掉写作任务
   writingDismiss: (jobId: string) => Promise<void>;
+  // 列出写作设定集条目
+  writingBibleList: (id: string) => Promise<WritingBibleEntry[]>;
+  // 新建写作设定集条目
+  writingBibleCreate: (
+    id: string,
+    name: string,
+    kind: WritingBibleKind,
+  ) => Promise<WritingBibleEntry>;
+  // 保存写作设定集条目
+  writingBibleSave: (id: string, entry: WritingBibleEntry) => Promise<WritingBibleEntry>;
+  // 删除写作设定集条目
+  writingBibleDelete: (id: string, entryId: string) => Promise<void>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1211,6 +1227,18 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingDismiss(jobId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingDismiss.path, { jobId });
+  },
+  async writingBibleList(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingBibleList.path, { id })) as WritingBibleEntry[];
+  },
+  async writingBibleCreate(id, name, kind) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingBibleCreate.path, { id, name, kind })) as WritingBibleEntry;
+  },
+  async writingBibleSave(id, entry) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingBibleSave.path, { id, entry })) as WritingBibleEntry;
+  },
+  async writingBibleDelete(id, entryId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingBibleDelete.path, { id, entryId });
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {

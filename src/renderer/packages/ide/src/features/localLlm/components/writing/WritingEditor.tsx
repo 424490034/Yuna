@@ -16,6 +16,7 @@ import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { WritingBibleDialog } from './WritingBibleDialog';
 
 // 容器
 const Wrap = styled.div`
@@ -163,6 +164,8 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const [saving, setSaving] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 设定集窗口是否打开
+  const [bibleOpen, setBibleOpen] = useState(false);
 
   // 项目变化时重置本地副本
   useEffect(() => {
@@ -344,6 +347,9 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           ]}
           onChange={(value: string) => void state.updateProject({ modelId: value || null })}
         />
+        <Button size="small" onClick={() => setBibleOpen(true)}>
+          设定集
+        </Button>
       </Header>
       <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
       <Body>
@@ -504,6 +510,17 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           )}
         </Main>
       </Body>
+      {projectState ? (
+        <WritingBibleDialog
+          open={bibleOpen}
+          onClose={() => setBibleOpen(false)}
+          projectId={projectState.project.id}
+          bible={projectState.bible ?? []}
+          onChanged={() => {
+            void state.refreshProject();
+          }}
+        />
+      ) : null}
     </Wrap>
   );
 }

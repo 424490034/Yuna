@@ -8,6 +8,10 @@ import type {
   WritingProjectState,
   WritingScene,
 } from './writing';
+import { matchEntries } from './writingTriggers';
+
+// 设定集提示词字符预算
+export const WRITING_BIBLE_BUDGET = 4000;
 
 // 默认目标字数
 export const WRITING_DEFAULT_WORDS = 600;
@@ -60,6 +64,30 @@ export function previousTextOf(state: WritingProjectState, sceneId: string, limi
   return parts.join('\n\n');
 }
 
+// 取与当前场景相关的设定集文本
+export function bibleTextForScene(
+  state: WritingProjectState,
+  sceneId: string,
+  budget = WRITING_BIBLE_BUDGET,
+): string {
+  const found = findWritingScene(state, sceneId);
+  if (!found) return '';
+  const { scene } = found;
+  const text = state.texts[sceneId] ?? '';
+  const scan = `${scene.beats}\n${scene.summary}\n${text.slice(-3000)}`;
+  const candidates = matchEntries(state.bible ?? [], scan, scene);
+  const parts: string[] = [];
+  let used = 0;
+  for (const candidate of candidates) {
+    const body = candidate.entry.body.trim();
+    const block = `## ${candidate.entry.name} (${candidate.entry.kind})\n${body}`.trim();
+    if (used + block.length > budget) continue;
+    parts.push(block);
+    used += block.length + 2;
+  }
+  return parts.join('\n\n');
+}
+
 // 场景写作的用户消息
 export function writingUserMessage(
   state: WritingProjectState,
@@ -75,6 +103,12 @@ export function writingUserMessage(
   if (scene.title.trim()) lines.push(`Scene: ${scene.title.trim()}`);
   if (scene.beats.trim()) lines.push(`Scene plan:\n${scene.beats.trim()}`);
   if (scene.summary.trim()) lines.push(`What happens in this scene so far:\n${scene.summary.trim()}`);
+  const bible = bibleTextForScene(state, sceneId);
+  if (bible) {
+    lines.push(
+      `Story bible (use these characters and places; stay consistent with them):\n${bible}`,
+    );
+  }
   const text = state.texts[sceneId] ?? '';
   if (kind === 'continue' && text.trim()) {
     lines.push(`Current scene text (continue from the end):\n${text.slice(-6000)}`);

@@ -34,6 +34,8 @@ export interface WritingWorkspaceController {
   refreshList: () => Promise<void>;
   // 打开项目
   openProject: (id: string) => Promise<void>;
+  // 重新读取当前项目
+  refreshProject: () => Promise<void>;
   // 关闭项目
   closeProject: () => void;
   // 创建项目
@@ -126,6 +128,18 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
     setJob(null);
     void refreshList();
   }, [refreshList]);
+
+  // 重新读取当前项目（例如设定集变更后）
+  const refreshProject = useCallback(async () => {
+    const current = stateRef.current;
+    if (!current) return;
+    try {
+      const fresh = await api.writingGet(current.project.id);
+      setState(fresh);
+    } catch {
+      setError('无法读取写作项目');
+    }
+  }, [api]);
 
   // 创建项目
   const createProject = useCallback(
@@ -298,6 +312,7 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
       error,
       refreshList,
       openProject,
+      refreshProject,
       closeProject,
       createProject,
       updateProject,
@@ -326,6 +341,7 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
       loaded,
       openProject,
       refreshList,
+      refreshProject,
       saveOutline,
       saveScene,
       selectedSceneId,

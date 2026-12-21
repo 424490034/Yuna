@@ -1238,6 +1238,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：设定集接入写作提示词与编辑器 UI；继续状态追踪、检查、历史版本与 guided 模式。
 
+## 116. Writing 完整化 2：设定集接入提示词与编辑器 UI
+
+- 新增 `shared/localLlm/writingTriggers.ts`：`matchEntries`（always / pov / present / sticky / 关键词命中，并从命中条目正文带出一层，按固定、priority、名字排序）。
+- `WritingScene` 新增可选 `pov` / `present` / `sticky`（store 归一化保留）。
+- `writingPrompts.ts` 新增 `bibleTextForScene`（按场景选择相关设定条目，默认 4000 字符预算），`writingUserMessage` 加入 “Story bible” 段落。
+- 新增 4 条路由：`/local-llm/writing/bible-list`、`bible-create`、`bible-save`、`bible-delete`；`LocalLlmApi` 新增 `writingBibleList` / `writingBibleCreate` / `writingBibleSave` / `writingBibleDelete`。
+- 新增 `WritingBibleDialog` 窗口（编辑器顶栏“设定集”按钮打开）：条目列表、新建条目（名称 + 类型）、编辑名称 / 类型 / 优先级 / always / 别名 / 触发词 / 正文、保存与删除；`useWritingWorkspace` 新增 `refreshProject` 供变更后重新读取。
+- 验证：`writingTriggers.test.ts` 2 tests（命中规则、写作用户消息包含相关设定集）通过；contracts / handlers / controller 共 123 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：状态追踪（每场景事实）、检查、历史版本、guided 模式。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

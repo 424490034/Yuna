@@ -165,3 +165,12 @@ export const localLlmReChatHandler = handlers.reChat;
 
 // 读取模型最近一次加载使用的预设
 export const localLlmLoadedPresetHandler = handlers.loadedPreset;
+
+// 列出写作设定集条目
+export const localLlmWritingBibleListHandler = handlers.writingBibleList;
+// 新建写作设定集条目
+export const localLlmWritingBibleCreateHandler = handlers.writingBibleCreate;
+// 保存写作设定集条目
+export const localLlmWritingBibleSaveHandler = handlers.writingBibleSave;
+// 删除写作设定集条目
+export const localLlmWritingBibleDeleteHandler = handlers.writingBibleDelete;

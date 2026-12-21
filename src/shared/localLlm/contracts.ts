@@ -1556,6 +1556,20 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingAbort: { name: 'LocalLlmWritingAbort', path: '/local-llm/writing/abort' },
   // 忘掉写作任务
   writingDismiss: { name: 'LocalLlmWritingDismiss', path: '/local-llm/writing/dismiss' },
+  // 列出写作设定集条目
+  writingBibleList: { name: 'LocalLlmWritingBibleList', path: '/local-llm/writing/bible-list' },
+  // 新建写作设定集条目
+  writingBibleCreate: {
+    name: 'LocalLlmWritingBibleCreate',
+    path: '/local-llm/writing/bible-create',
+  },
+  // 保存写作设定集条目
+  writingBibleSave: { name: 'LocalLlmWritingBibleSave', path: '/local-llm/writing/bible-save' },
+  // 删除写作设定集条目
+  writingBibleDelete: {
+    name: 'LocalLlmWritingBibleDelete',
+    path: '/local-llm/writing/bible-delete',
+  },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话

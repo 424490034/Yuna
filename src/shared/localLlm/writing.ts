@@ -30,6 +30,12 @@ export interface WritingScene {
   status: WritingSceneStatus;
   // 目标字数
   targetWords: number | null;
+  // 视角人物（设定条目 id）
+  pov?: string | null;
+  // 在场人物（设定条目 id）
+  present?: string[];
+  // 固定带上的设定条目 id
+  sticky?: string[];
 }
 
 // 章节

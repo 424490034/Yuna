@@ -50,6 +50,8 @@ function normalizeScene(raw: unknown): WritingScene | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const s = raw as Record<string, unknown>;
   if (typeof s.id !== 'string' || !WRITING_ID.test(s.id)) return null;
+  const stringList = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
   return {
     id: s.id,
     title: typeof s.title === 'string' ? s.title : '',
@@ -59,6 +61,9 @@ function normalizeScene(raw: unknown): WritingScene | null {
       ? (s.status as WritingSceneStatus)
       : 'idea',
     targetWords: typeof s.targetWords === 'number' ? s.targetWords : null,
+    pov: typeof s.pov === 'string' ? s.pov : null,
+    present: stringList(s.present),
+    sticky: stringList(s.sticky),
   };
 }
 

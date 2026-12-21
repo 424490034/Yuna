@@ -664,6 +664,22 @@ describe('导出常量冻结', () => {
       writingJobs: { name: 'LocalLlmWritingJobs', path: '/local-llm/writing/jobs' },
       writingAbort: { name: 'LocalLlmWritingAbort', path: '/local-llm/writing/abort' },
       writingDismiss: { name: 'LocalLlmWritingDismiss', path: '/local-llm/writing/dismiss' },
+      writingBibleList: {
+        name: 'LocalLlmWritingBibleList',
+        path: '/local-llm/writing/bible-list',
+      },
+      writingBibleCreate: {
+        name: 'LocalLlmWritingBibleCreate',
+        path: '/local-llm/writing/bible-create',
+      },
+      writingBibleSave: {
+        name: 'LocalLlmWritingBibleSave',
+        path: '/local-llm/writing/bible-save',
+      },
+      writingBibleDelete: {
+        name: 'LocalLlmWritingBibleDelete',
+        path: '/local-llm/writing/bible-delete',
+      },
       codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
       reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
       loadedPreset: { name: 'LocalLlmLoadedPreset', path: '/local-llm/loaded-preset' },

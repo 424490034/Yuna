@@ -99,6 +99,10 @@ import type {
   WritingProjectState,
   WritingProjectSummary,
 } from '../../../../../shared/localLlm/writing';
+import type {
+  WritingBibleEntry,
+  WritingBibleKind,
+} from '../../../../../shared/localLlm/writing';
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
@@ -386,6 +390,22 @@ export interface LocalLlmRouteHandlers {
   writingAbort: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
   // 忘掉写作任务
   writingDismiss: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
+  // 列出写作设定集条目
+  writingBibleList: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<WritingBibleEntry[]>;
+  // 新建写作设定集条目
+  writingBibleCreate: (
+    context?: LocalLlmHandlerContext<{ id: string; name: string; kind: string }>,
+  ) => Promise<WritingBibleEntry>;
+  // 保存写作设定集条目
+  writingBibleSave: (
+    context?: LocalLlmHandlerContext<{ id: string; entry: WritingBibleEntry }>,
+  ) => Promise<WritingBibleEntry>;
+  // 删除写作设定集条目
+  writingBibleDelete: (
+    context?: LocalLlmHandlerContext<{ id: string; entryId: string }>,
+  ) => Promise<{ ok: true }>;
   // Coding 模式对话
   codingChat: (
     context?: LocalLlmHandlerContext<{
@@ -1638,6 +1658,80 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
       getWriting(service).runs.dismiss(body.jobId);
       return { ok: true as const };
+    },
+    async writingBibleList(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getWriting(service).store.listBible(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingBibleCreate(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || typeof body.name !== 'string') {
+        throw unavailable();
+      }
+      const kinds = ['character', 'place', 'lore', 'other'];
+      const kind =
+        typeof body.kind === 'string' && kinds.includes(body.kind) ? body.kind : 'other';
+      try {
+        return await getWriting(service).store.createBibleEntry(
+          body.id,
+          body.name,
+          kind as WritingBibleKind,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingBibleSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || !isRecord(body.entry)) {
+        throw unavailable();
+      }
+      const entry = body.entry;
+      if (
+        typeof entry.id !== 'string' ||
+        typeof entry.name !== 'string' ||
+        typeof entry.kind !== 'string' ||
+        !Array.isArray(entry.aliases) ||
+        !Array.isArray(entry.triggers) ||
+        typeof entry.priority !== 'number' ||
+        typeof entry.always !== 'boolean' ||
+        typeof entry.body !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).store.saveBibleEntry(
+          body.id,
+          entry as unknown as Omit<WritingBibleEntry, 'problems'>,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingBibleDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.entryId !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        await getWriting(service).store.deleteBibleEntry(body.id, body.entryId);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
     },
     async codingChat(context) {
       const service = requireService(getService);
