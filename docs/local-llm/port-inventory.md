@@ -30,7 +30,7 @@
 | rag（文档 RAG） | 661 | ✗ | 未搬运 |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置已搬；缺 clone、skills、pool、remote API |
 | remote（vast.ai 租用） | 6102 | ✗ | 未搬运 |
-| server（本地 API 服务器） | 2672 | ✗ | 未搬运 |
+| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API 已搬；缺设置页面 UI 与更多 OpenAI 兼容端点 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
 | voice（语音） | 428 | ✗ | 未搬运 |

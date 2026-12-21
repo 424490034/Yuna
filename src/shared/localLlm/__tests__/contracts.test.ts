@@ -776,6 +776,18 @@ describe('导出常量冻结', () => {
       wbenchSavePrompts: { name: 'LocalLlmWbenchSavePrompts', path: '/local-llm/wbench/save-prompts' },
       wbenchStart: { name: 'LocalLlmWbenchStart', path: '/local-llm/wbench/start' },
       wbenchStop: { name: 'LocalLlmWbenchStop', path: '/local-llm/wbench/stop' },
+      apiServerStatus: { name: 'LocalLlmApiServerStatus', path: '/local-llm/api-server/status' },
+      apiServerLogs: { name: 'LocalLlmApiServerLogs', path: '/local-llm/api-server/logs' },
+      apiServerSettingsGet: {
+        name: 'LocalLlmApiServerSettingsGet',
+        path: '/local-llm/api-server/settings-get',
+      },
+      apiServerSettingsSave: {
+        name: 'LocalLlmApiServerSettingsSave',
+        path: '/local-llm/api-server/settings-save',
+      },
+      apiServerStart: { name: 'LocalLlmApiServerStart', path: '/local-llm/api-server/start' },
+      apiServerStop: { name: 'LocalLlmApiServerStop', path: '/local-llm/api-server/stop' },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },

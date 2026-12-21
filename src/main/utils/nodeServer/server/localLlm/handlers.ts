@@ -168,6 +168,16 @@ import type {
   BenchRunEntry,
   WritingBenchRun,
 } from '../../../../../shared/localLlm/writingBench';
+import { LocalApiServer } from '../../../localLlm/localApiServer';
+import {
+  readApiServerSettings,
+  writeApiServerSettings,
+} from '../../../localLlm/apiServerSettings';
+import type {
+  ApiRequestLog,
+  ApiServerSettings,
+  ApiServerStatus,
+} from '../../../../../shared/localLlm/apiServer';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
 import { DatasetService } from '../../../localLlm/datasetService';
 import type {
@@ -623,6 +633,15 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<BenchPrompt[]>;
   wbenchStart: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<WritingBenchRun>;
   wbenchStop: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
+  // 本地 API 服务器
+  apiServerStatus: () => Promise<ApiServerStatus>;
+  apiServerLogs: () => Promise<ApiRequestLog[]>;
+  apiServerSettingsGet: () => Promise<ApiServerSettings>;
+  apiServerSettingsSave: (
+    context?: LocalLlmHandlerContext<{ settings: ApiServerSettings }>,
+  ) => Promise<ApiServerSettings>;
+  apiServerStart: () => Promise<ApiServerStatus>;
+  apiServerStop: () => Promise<ApiServerStatus>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -736,6 +755,12 @@ export function createLocalLlmHandlers(
   let promptStore: PromptStore | null = null;
   let judgeService: JudgeService | null = null;
   let wbenchService: WritingBenchService | null = null;
+  let apiServer: LocalApiServer | null = null;
+  // 延迟创建本地 API 服务器
+  const getApiServer = (service: LocalLlmService): LocalApiServer => {
+    if (!apiServer) apiServer = new LocalApiServer({ service });
+    return apiServer;
+  };
   // 延迟创建写作基准服务
   const getWbench = (service: LocalLlmService): WritingBenchService => {
     if (!wbenchService) {
@@ -2777,6 +2802,49 @@ export function createLocalLlmHandlers(
       try {
         getWbench(service).stop(body.id);
         return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async apiServerStatus() {
+      const service = requireService(getService);
+      return getApiServer(service).status();
+    },
+    async apiServerLogs() {
+      const service = requireService(getService);
+      return getApiServer(service).getLogs();
+    },
+    async apiServerSettingsGet() {
+      const service = requireService(getService);
+      return readApiServerSettings(path.dirname(service.getConfigFilePath()));
+    },
+    async apiServerSettingsSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
+      try {
+        return await writeApiServerSettings(
+          path.dirname(service.getConfigFilePath()),
+          body.settings as unknown as ApiServerSettings,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async apiServerStart() {
+      const service = requireService(getService);
+      try {
+        const settings = await readApiServerSettings(path.dirname(service.getConfigFilePath()));
+        return await getApiServer(service).start(settings);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async apiServerStop() {
+      const service = requireService(getService);
+      try {
+        await getApiServer(service).stop();
+        return getApiServer(service).status();
       } catch {
         throw unavailable();
       }

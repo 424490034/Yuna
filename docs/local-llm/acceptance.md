@@ -1618,6 +1618,21 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：voice / rag / pdf / server / cloud / remote / phone / guided / re-clone。
 
+## 164. 本地 API 服务器（OpenAI 兼容）后端
+
+- 新增 `shared/localLlm/apiServer.ts`：`ApiServerSettings` / `DEFAULT_API_SERVER_SETTINGS`（autoStart、port、bind、apiKey、cors、defaultModelId、unknownModelFallback）、`ApiRequestLog`、`ApiServerStatus`。
+- 新增 `main/utils/localLlm/apiServerSettings.ts`：`<配置目录>/api-server.json` 读写与规范化。
+- 新增 `main/utils/localLlm/localApiServer.ts`（`LocalApiServer`）：
+  - `start(settings)` / `stop()` / `status()` / `getLogs()`；
+  - `GET /v1/models` 返回模型库；
+  - `POST /v1/chat/completions`：解析请求、模型解析（请求模型 → defaultModelId → 已加载）、未加载时按 coding 模式加载预设加载、透传采样 / tools / response_format 等字段、支持 `stream: true`（SSE 转发 `chatCompletionsStream`）、记录日志（状态 / 耗时 / stream / model）；
+  - API Key（Bearer）鉴权、CORS、请求体 20MB 上限。
+- 新增 6 条路由：`/local-llm/api-server/status|logs|settings-get|settings-save|start|stop`；`LocalLlmApi` 新增对应方法。
+- 新增 `localApiServer.test.ts`（启动端口 0：401 无鉴权 → models → chat completions → 未知模型 404 → 日志 → 停止）。
+- 验证：localApiServer / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：API 服务器设置页面 UI（开发者页），再推进 cloud / remote 等。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

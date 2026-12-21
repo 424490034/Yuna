@@ -93,6 +93,11 @@ import type {
   WritingBenchRun,
 } from '../../../../../../../shared/localLlm/writingBench';
 import type {
+  ApiRequestLog,
+  ApiServerSettings,
+  ApiServerStatus,
+} from '../../../../../../../shared/localLlm/apiServer';
+import type {
   DatasetCreate,
   DatasetItem,
   DatasetRun,
@@ -422,6 +427,13 @@ export interface LocalLlmApi {
   wbenchSavePrompts: (prompts: BenchPrompt[]) => Promise<BenchPrompt[]>;
   wbenchStart: (id: string) => Promise<WritingBenchRun>;
   wbenchStop: (id: string) => Promise<void>;
+  // 本地 API 服务器
+  apiServerStatus: () => Promise<ApiServerStatus>;
+  apiServerLogs: () => Promise<ApiRequestLog[]>;
+  apiServerSettingsGet: () => Promise<ApiServerSettings>;
+  apiServerSettingsSave: (settings: ApiServerSettings) => Promise<ApiServerSettings>;
+  apiServerStart: () => Promise<ApiServerStatus>;
+  apiServerStop: () => Promise<ApiServerStatus>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1572,6 +1584,24 @@ export const localLlmApi: LocalLlmApi = {
   },
   async wbenchStop(id) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchStop.path, { id });
+  },
+  async apiServerStatus() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.apiServerStatus.path, {})) as ApiServerStatus;
+  },
+  async apiServerLogs() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.apiServerLogs.path, {})) as ApiRequestLog[];
+  },
+  async apiServerSettingsGet() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.apiServerSettingsGet.path, {})) as ApiServerSettings;
+  },
+  async apiServerSettingsSave(settings) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.apiServerSettingsSave.path, { settings })) as ApiServerSettings;
+  },
+  async apiServerStart() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.apiServerStart.path, {})) as ApiServerStatus;
+  },
+  async apiServerStop() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.apiServerStop.path, {})) as ApiServerStatus;
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

@@ -300,3 +300,11 @@ export const localLlmWbenchPromptsHandler = handlers.wbenchPrompts;
 export const localLlmWbenchSavePromptsHandler = handlers.wbenchSavePrompts;
 export const localLlmWbenchStartHandler = handlers.wbenchStart;
 export const localLlmWbenchStopHandler = handlers.wbenchStop;
+
+// 本地 API 服务器
+export const localLlmApiServerStatusHandler = handlers.apiServerStatus;
+export const localLlmApiServerLogsHandler = handlers.apiServerLogs;
+export const localLlmApiServerSettingsGetHandler = handlers.apiServerSettingsGet;
+export const localLlmApiServerSettingsSaveHandler = handlers.apiServerSettingsSave;
+export const localLlmApiServerStartHandler = handlers.apiServerStart;
+export const localLlmApiServerStopHandler = handlers.apiServerStop;

@@ -1675,6 +1675,13 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   wbenchSavePrompts: { name: 'LocalLlmWbenchSavePrompts', path: '/local-llm/wbench/save-prompts' },
   wbenchStart: { name: 'LocalLlmWbenchStart', path: '/local-llm/wbench/start' },
   wbenchStop: { name: 'LocalLlmWbenchStop', path: '/local-llm/wbench/stop' },
+  // 本地 API 服务器
+  apiServerStatus: { name: 'LocalLlmApiServerStatus', path: '/local-llm/api-server/status' },
+  apiServerLogs: { name: 'LocalLlmApiServerLogs', path: '/local-llm/api-server/logs' },
+  apiServerSettingsGet: { name: 'LocalLlmApiServerSettingsGet', path: '/local-llm/api-server/settings-get' },
+  apiServerSettingsSave: { name: 'LocalLlmApiServerSettingsSave', path: '/local-llm/api-server/settings-save' },
+  apiServerStart: { name: 'LocalLlmApiServerStart', path: '/local-llm/api-server/start' },
+  apiServerStop: { name: 'LocalLlmApiServerStop', path: '/local-llm/api-server/stop' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话
