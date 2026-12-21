@@ -1342,6 +1342,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE 练习窗口 UI（kit 目录设置、任务列表与答案评分）、批量运行 / 轨迹导出。
 
+## 124. Reverse engineering 完整化 4：RE 练习窗口 UI
+
+- 新增 `RePracticeDialog`（RE 会话列表顶栏“练习”按钮打开）：
+  - training kit 目录输入 + “保存并读取任务”；
+  - 练习任务列表（id · family · tier + prompt）；
+  - 每个任务：答案输入 + “评分”（显示 ✓ 正确 / ✗ 未通过及预期答案）+ “开始会话”；
+  - “开始会话”用任务 id 新建 RE 会话，并写入 `target`（kit 的 build/bin/<task id>/<binary>）与 `goal`（任务 prompt），随后打开该会话。
+- 验证：LocalLlmContent / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE 批量运行 / 轨迹导出。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

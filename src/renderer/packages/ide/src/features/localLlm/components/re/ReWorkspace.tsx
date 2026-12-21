@@ -11,6 +11,8 @@ import type { ReSession, ReSessionSummary } from '../../../../../../../../shared
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { RePracticeDialog } from './RePracticeDialog';
+import type { RePracticeTask } from '../../../../../../../../shared/localLlm/rePractice';
 
 // 结果选项
 const OUTCOME_OPTIONS = [
@@ -159,6 +161,8 @@ export function ReWorkspace(): ReactElement {
   const [error, setError] = useState<string | null>(null);
   // 新建会话窗口
   const [creating, setCreating] = useState(false);
+  // 练习窗口
+  const [practiceOpen, setPracticeOpen] = useState(false);
   // 新会话标题
   const [newTitle, setNewTitle] = useState('');
   // 编辑中的目标
@@ -234,6 +238,25 @@ export function ReWorkspace(): ReactElement {
     [refresh, session],
   );
 
+  // 从练习任务开始会话
+  const startTask = useCallback(
+    async (task: RePracticeTask, target: string) => {
+      try {
+        const created = await localLlmApi.reSessionCreate(task.id);
+        const updated = await localLlmApi.reSessionUpdate(created.id, {
+          target,
+          goal: task.prompt,
+        });
+        setPracticeOpen(false);
+        setSession(updated ?? created);
+        await refresh();
+      } catch {
+        setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      }
+    },
+    [refresh],
+  );
+
   // 更新会话字段
   const patchSession = useCallback(
     async (patch: Parameters<typeof localLlmApi.reSessionUpdate>[1]) => {
@@ -275,6 +298,7 @@ export function ReWorkspace(): ReactElement {
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             新建会话
           </Button>
+          <Button onClick={() => setPracticeOpen(true)}>练习</Button>
         </Header>
         <Hint>
           {toolCount === null
@@ -330,6 +354,13 @@ export function ReWorkspace(): ReactElement {
               onChange={(event) => setNewTitle(event.target.value)}
             />
           </Modal>
+        ) : null}
+        {practiceOpen ? (
+          <RePracticeDialog
+            open={practiceOpen}
+            onClose={() => setPracticeOpen(false)}
+            onStartTask={(task, target) => void startTask(task, target)}
+          />
         ) : null}
       </Wrap>
     );
