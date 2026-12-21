@@ -90,6 +90,16 @@ import type {
   LocalLlmBuildUpdateCheck,
   LocalLlmBuildUpdateStatus,
 } from '../../../../../shared/localLlm/llamaBuildUpdate';
+import type {
+  WritingJob,
+  WritingJobKind,
+  WritingOutline,
+  WritingProject,
+  WritingProjectState,
+  WritingProjectSummary,
+} from '../../../../../shared/localLlm/writing';
+import { WritingStore } from '../../../localLlm/writingStore';
+import { WritingRuns } from '../../../localLlm/writingRuns';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -341,6 +351,38 @@ export interface LocalLlmRouteHandlers {
   buildUpdateCleanup: (
     context?: LocalLlmHandlerContext<{ dirs: string[] }>,
   ) => Promise<LocalLlmBuildCleanupResult>;
+  // 列出写作项目
+  writingList: () => Promise<WritingProjectSummary[]>;
+  // 读取写作项目
+  writingGet: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<WritingProjectState>;
+  // 创建写作项目
+  writingCreate: (context?: LocalLlmHandlerContext<{ title: string }>) => Promise<WritingProject>;
+  // 更新写作项目
+  writingUpdate: (
+    context?: LocalLlmHandlerContext<{ id: string; patch: { title?: string; modelId?: string | null } }>,
+  ) => Promise<WritingProject>;
+  // 保存写作大纲
+  writingSaveOutline: (
+    context?: LocalLlmHandlerContext<{ id: string; outline: WritingOutline }>,
+  ) => Promise<WritingOutline>;
+  // 保存场景正文
+  writingSaveScene: (
+    context?: LocalLlmHandlerContext<{ projectId: string; sceneId: string; text: string }>,
+  ) => Promise<{ ok: true }>;
+  // 删除写作项目
+  writingDelete: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
+  // 开始写作生成
+  writingStart: (
+    context?: LocalLlmHandlerContext<{ projectId: string; sceneId: string; kind: WritingJobKind }>,
+  ) => Promise<WritingJob>;
+  // 列出写作任务
+  writingJobs: (
+    context?: LocalLlmHandlerContext<{ projectId: string }>,
+  ) => Promise<WritingJob[]>;
+  // 中止写作任务
+  writingAbort: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
+  // 忘掉写作任务
+  writingDismiss: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
 }
 
 // 构造统一不可用错误
@@ -390,6 +432,22 @@ export function createLocalLlmHandlers(
   let adventureStore: AdventureStore | null = null;
   let adventureRuns: AdventureRuns | null = null;
   let buildUpdater: LlamaBuildUpdater | null = null;
+  let writingStore: WritingStore | null = null;
+  let writingRuns: WritingRuns | null = null;
+  // 延迟创建写作存储与任务管理
+  const getWriting = (
+    service: LocalLlmService,
+  ): { store: WritingStore; runs: WritingRuns } => {
+    if (!writingStore || !writingRuns) {
+      writingStore = new WritingStore(path.join(path.dirname(service.getConfigFilePath()), 'writing'));
+      writingRuns = new WritingRuns({
+        store: writingStore,
+        service,
+        modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+      });
+    }
+    return { store: writingStore, runs: writingRuns };
+  };
   // 延迟创建构建更新器
   const getBuildUpdater = (service: LocalLlmService): LlamaBuildUpdater => {
     if (!buildUpdater) {
@@ -1429,6 +1487,136 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return getBuildUpdater(service).cleanup(body.dirs as string[]);
+    },
+    async writingList() {
+      const service = requireService(getService);
+      try {
+        return await getWriting(service).store.list();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingGet(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getWriting(service).store.get(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingCreate(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.title !== 'string') throw unavailable();
+      try {
+        return await getWriting(service).store.create(body.title);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingUpdate(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || !isRecord(body.patch)) {
+        throw unavailable();
+      }
+      const patch: { title?: string; modelId?: string | null } = {};
+      if (typeof body.patch.title === 'string') patch.title = body.patch.title;
+      if (body.patch.modelId === null || typeof body.patch.modelId === 'string') {
+        patch.modelId = body.patch.modelId;
+      }
+      try {
+        return await getWriting(service).store.updateProject(body.id, patch);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingSaveOutline(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || !isRecord(body.outline)) {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).store.saveOutline(
+          body.id,
+          body.outline as unknown as WritingOutline,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingSaveScene(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.projectId !== 'string' ||
+        typeof body.sceneId !== 'string' ||
+        typeof body.text !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        await getWriting(service).store.saveSceneText(body.projectId, body.sceneId, body.text);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        await getWriting(service).store.delete(body.id);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingStart(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.projectId !== 'string' ||
+        typeof body.sceneId !== 'string' ||
+        (body.kind !== 'continue' && body.kind !== 'draft')
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).runs.start({
+          projectId: body.projectId,
+          sceneId: body.sceneId,
+          kind: body.kind,
+        });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingJobs(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.projectId !== 'string') throw unavailable();
+      return getWriting(service).runs.list(body.projectId);
+    },
+    async writingAbort(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
+      getWriting(service).runs.abort(body.jobId);
+      return { ok: true as const };
+    },
+    async writingDismiss(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
+      getWriting(service).runs.dismiss(body.jobId);
+      return { ok: true as const };
     },
   };
 }

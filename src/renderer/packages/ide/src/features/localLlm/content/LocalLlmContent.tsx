@@ -8,6 +8,7 @@ import { CloseOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { ModelLibrary } from '../components/ModelLibrary';
 import { AdventureWorkspace } from '../components/adventure/AdventureWorkspace';
+import { WritingWorkspace } from '../components/writing/WritingWorkspace';
 import { ModuleGate } from '../components/ModuleGate';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
@@ -20,7 +21,7 @@ import { useLocalLlmControllerContext } from '../context/LocalLlmControllerConte
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 
 // 工作区模式
-type WorkspaceMode = 'library' | 'adventure';
+type WorkspaceMode = 'library' | 'adventure' | 'writing';
 
 // 模式切换栏
 const ModeBar = styled.div`
@@ -54,6 +55,7 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
           options={[
             { label: '模型库', value: 'library' },
             { label: 'Adventure', value: 'adventure' },
+            { label: 'Writing', value: 'writing' },
           ]}
           onChange={(value) => setMode(value as WorkspaceMode)}
         />
@@ -74,6 +76,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
       ) : null}
       {mode === 'library' ? (
         <ModelLibrary controller={controller} snapshot={snapshot} />
+      ) : mode === 'writing' ? (
+        <WritingWorkspace />
       ) : (
         <AdventureWorkspace />
       )}

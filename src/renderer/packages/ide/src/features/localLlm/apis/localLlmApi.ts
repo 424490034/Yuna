@@ -62,6 +62,14 @@ import type {
   LocalLlmBuildUpdateCheck,
   LocalLlmBuildUpdateStatus,
 } from '../../../../../../../shared/localLlm/llamaBuildUpdate';
+import type {
+  WritingJob,
+  WritingJobKind,
+  WritingOutline,
+  WritingProject,
+  WritingProjectState,
+  WritingProjectSummary,
+} from '../../../../../../../shared/localLlm/writing';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -226,6 +234,35 @@ export interface LocalLlmApi {
   buildUpdateCleanupList: () => Promise<LocalLlmBuildCleanupItem[]>;
   // 清理旧构建
   buildUpdateCleanup: (dirs: string[]) => Promise<LocalLlmBuildCleanupResult>;
+  // 列出写作项目
+  writingList: () => Promise<WritingProjectSummary[]>;
+  // 读取写作项目
+  writingGet: (id: string) => Promise<WritingProjectState>;
+  // 创建写作项目
+  writingCreate: (title: string) => Promise<WritingProject>;
+  // 更新写作项目
+  writingUpdate: (
+    id: string,
+    patch: { title?: string; modelId?: string | null },
+  ) => Promise<WritingProject>;
+  // 保存写作大纲
+  writingSaveOutline: (id: string, outline: WritingOutline) => Promise<WritingOutline>;
+  // 保存场景正文
+  writingSaveScene: (projectId: string, sceneId: string, text: string) => Promise<void>;
+  // 删除写作项目
+  writingDelete: (id: string) => Promise<void>;
+  // 开始写作生成
+  writingStart: (
+    projectId: string,
+    sceneId: string,
+    kind: WritingJobKind,
+  ) => Promise<WritingJob>;
+  // 列出写作任务
+  writingJobs: (projectId: string) => Promise<WritingJob[]>;
+  // 中止写作任务
+  writingAbort: (jobId: string) => Promise<void>;
+  // 忘掉写作任务
+  writingDismiss: (jobId: string) => Promise<void>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -1128,5 +1165,38 @@ export const localLlmApi: LocalLlmApi = {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.buildUpdateCleanup.path, {
       dirs,
     })) as LocalLlmBuildCleanupResult;
+  },
+  async writingList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingList.path, {})) as WritingProjectSummary[];
+  },
+  async writingGet(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGet.path, { id })) as WritingProjectState;
+  },
+  async writingCreate(title) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingCreate.path, { title })) as WritingProject;
+  },
+  async writingUpdate(id, patch) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingUpdate.path, { id, patch })) as WritingProject;
+  },
+  async writingSaveOutline(id, outline) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingSaveOutline.path, { id, outline })) as WritingOutline;
+  },
+  async writingSaveScene(projectId, sceneId, text) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingSaveScene.path, { projectId, sceneId, text });
+  },
+  async writingDelete(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingDelete.path, { id });
+  },
+  async writingStart(projectId, sceneId, kind) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStart.path, { projectId, sceneId, kind })) as WritingJob;
+  },
+  async writingJobs(projectId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingJobs.path, { projectId })) as WritingJob[];
+  },
+  async writingAbort(jobId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingAbort.path, { jobId });
+  },
+  async writingDismiss(jobId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingDismiss.path, { jobId });
   },
 };

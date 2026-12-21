@@ -1149,6 +1149,20 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 的 nodeServer 路由、渲染层 API 与窗口 UI。
 
+## 109. 部署功能补齐 55：Writing 路由、API 与窗口 UI
+
+- 新增 11 条 `/local-llm/writing/*` 路由：`list` / `get` / `create` / `update` / `save-outline` / `save-scene` / `delete` / `start` / `jobs` / `abort` / `dismiss`；handler 延迟创建 `WritingStore`（目录 `<配置目录>/writing`）与 `WritingRuns`（共享按模型取 writing 模式覆盖）。
+- 渲染层 `LocalLlmApi` 新增对应 11 个方法（`writingList`、`writingGet`、`writingCreate`、`writingUpdate`、`writingSaveOutline`、`writingSaveScene`、`writingDelete`、`writingStart`、`writingJobs`、`writingAbort`、`writingDismiss`）；controller 测试 mock 同步补齐。
+- 新增 `useWritingWorkspace` 钩子：项目列表读取、打开 / 关闭 / 创建 / 删除项目、更新标题与模型、保存大纲与场景正文、选中场景、开始写作任务、轮询 `writingJobs`（700ms）、中止任务、把结果追加 / 替换进正文或放弃。
+- 新增 Writing 窗口组件：
+  - `WritingProjectList`：新建项目标题输入、项目列表（章节数 / 场景数 / 字数）、打开与删除（确认）；
+  - `WritingEditor`：项目标题与模型选择、章节 / 场景大纲（添加章节 / 场景、标题、状态、目标字数、节拍、摘要、保存大纲）、场景正文编辑与保存、起草本场景 / 续写 / 停止、任务状态、生成结果预览与追加 / 替换 / 放弃；
+  - `WritingWorkspace`：列表与编辑器切换。
+- `LocalLlmContent` 工作区模式切换新增 **Writing**（模型库 / Adventure / Writing）。
+- 验证：contracts / handlers / controller 共 121 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：本地实机验收 Writing 窗口；然后 Coding、Reverse engineering。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

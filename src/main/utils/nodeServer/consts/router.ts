@@ -1158,6 +1158,17 @@ export enum NodeIPCServerUrl {
   LocalLlmBuildUpdateSwitch = '/local-llm/build-update/switch',
   LocalLlmBuildUpdateCleanupList = '/local-llm/build-update/cleanup-list',
   LocalLlmBuildUpdateCleanup = '/local-llm/build-update/cleanup',
+  LocalLlmWritingList = '/local-llm/writing/list',
+  LocalLlmWritingGet = '/local-llm/writing/get',
+  LocalLlmWritingCreate = '/local-llm/writing/create',
+  LocalLlmWritingUpdate = '/local-llm/writing/update',
+  LocalLlmWritingSaveOutline = '/local-llm/writing/save-outline',
+  LocalLlmWritingSaveScene = '/local-llm/writing/save-scene',
+  LocalLlmWritingDelete = '/local-llm/writing/delete',
+  LocalLlmWritingStart = '/local-llm/writing/start',
+  LocalLlmWritingJobs = '/local-llm/writing/jobs',
+  LocalLlmWritingAbort = '/local-llm/writing/abort',
+  LocalLlmWritingDismiss = '/local-llm/writing/dismiss',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

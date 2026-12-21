@@ -133,3 +133,26 @@ export const localLlmBuildUpdateSwitchHandler = handlers.buildUpdateSwitch;
 export const localLlmBuildUpdateCleanupListHandler = handlers.buildUpdateCleanupList;
 // 清理旧构建
 export const localLlmBuildUpdateCleanupHandler = handlers.buildUpdateCleanup;
+
+// 列出写作项目
+export const localLlmWritingListHandler = handlers.writingList;
+// 读取写作项目
+export const localLlmWritingGetHandler = handlers.writingGet;
+// 创建写作项目
+export const localLlmWritingCreateHandler = handlers.writingCreate;
+// 更新写作项目
+export const localLlmWritingUpdateHandler = handlers.writingUpdate;
+// 保存写作大纲
+export const localLlmWritingSaveOutlineHandler = handlers.writingSaveOutline;
+// 保存场景正文
+export const localLlmWritingSaveSceneHandler = handlers.writingSaveScene;
+// 删除写作项目
+export const localLlmWritingDeleteHandler = handlers.writingDelete;
+// 开始写作生成
+export const localLlmWritingStartHandler = handlers.writingStart;
+// 列出写作任务
+export const localLlmWritingJobsHandler = handlers.writingJobs;
+// 中止写作任务
+export const localLlmWritingAbortHandler = handlers.writingAbort;
+// 忘掉写作任务
+export const localLlmWritingDismissHandler = handlers.writingDismiss;

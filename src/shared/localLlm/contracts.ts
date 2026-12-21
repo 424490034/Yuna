@@ -1534,6 +1534,28 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmBuildUpdateCleanup',
     path: '/local-llm/build-update/cleanup',
   },
+  // 列出写作项目
+  writingList: { name: 'LocalLlmWritingList', path: '/local-llm/writing/list' },
+  // 读取写作项目
+  writingGet: { name: 'LocalLlmWritingGet', path: '/local-llm/writing/get' },
+  // 创建写作项目
+  writingCreate: { name: 'LocalLlmWritingCreate', path: '/local-llm/writing/create' },
+  // 更新写作项目
+  writingUpdate: { name: 'LocalLlmWritingUpdate', path: '/local-llm/writing/update' },
+  // 保存写作大纲
+  writingSaveOutline: { name: 'LocalLlmWritingSaveOutline', path: '/local-llm/writing/save-outline' },
+  // 保存场景正文
+  writingSaveScene: { name: 'LocalLlmWritingSaveScene', path: '/local-llm/writing/save-scene' },
+  // 删除写作项目
+  writingDelete: { name: 'LocalLlmWritingDelete', path: '/local-llm/writing/delete' },
+  // 开始写作生成
+  writingStart: { name: 'LocalLlmWritingStart', path: '/local-llm/writing/start' },
+  // 列出写作任务
+  writingJobs: { name: 'LocalLlmWritingJobs', path: '/local-llm/writing/jobs' },
+  // 中止写作任务
+  writingAbort: { name: 'LocalLlmWritingAbort', path: '/local-llm/writing/abort' },
+  // 忘掉写作任务
+  writingDismiss: { name: 'LocalLlmWritingDismiss', path: '/local-llm/writing/dismiss' },
   // 开始 GPU 层数加载参数扫描
   gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
   // 查询 GPU 层数加载参数扫描状态

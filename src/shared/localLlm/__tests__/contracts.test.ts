@@ -647,6 +647,23 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmBuildUpdateCleanup',
         path: '/local-llm/build-update/cleanup',
       },
+      writingList: { name: 'LocalLlmWritingList', path: '/local-llm/writing/list' },
+      writingGet: { name: 'LocalLlmWritingGet', path: '/local-llm/writing/get' },
+      writingCreate: { name: 'LocalLlmWritingCreate', path: '/local-llm/writing/create' },
+      writingUpdate: { name: 'LocalLlmWritingUpdate', path: '/local-llm/writing/update' },
+      writingSaveOutline: {
+        name: 'LocalLlmWritingSaveOutline',
+        path: '/local-llm/writing/save-outline',
+      },
+      writingSaveScene: {
+        name: 'LocalLlmWritingSaveScene',
+        path: '/local-llm/writing/save-scene',
+      },
+      writingDelete: { name: 'LocalLlmWritingDelete', path: '/local-llm/writing/delete' },
+      writingStart: { name: 'LocalLlmWritingStart', path: '/local-llm/writing/start' },
+      writingJobs: { name: 'LocalLlmWritingJobs', path: '/local-llm/writing/jobs' },
+      writingAbort: { name: 'LocalLlmWritingAbort', path: '/local-llm/writing/abort' },
+      writingDismiss: { name: 'LocalLlmWritingDismiss', path: '/local-llm/writing/dismiss' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);
