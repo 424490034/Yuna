@@ -366,7 +366,7 @@ export class WritingStore {
     const out: Record<string, WritingCheckResult> = {};
     for (const [sceneId, value] of Object.entries(byScene as Record<string, unknown>)) {
       if (typeof value !== 'object' || value === null) continue;
-      const v = value as { findings?: unknown; checkedAt?: unknown };
+      const v = value as { findings?: unknown; checkedAt?: unknown; textHash?: unknown };
       if (!Array.isArray(v.findings)) continue;
       const findings: WritingCheckFinding[] = [];
       for (const item of v.findings) {
@@ -386,6 +386,7 @@ export class WritingStore {
         sceneId,
         findings,
         checkedAt: typeof v.checkedAt === 'number' ? v.checkedAt : 0,
+        ...(typeof v.textHash === 'string' ? { textHash: v.textHash } : {}),
       };
     }
     return out;

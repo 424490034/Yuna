@@ -31,6 +31,7 @@ import type { WritingOutline, WritingSceneStatus } from '../../../../../../../..
 import type { WritingCheckResult } from '../../../../../../../../shared/localLlm/writing';
 import { writingUserMessage } from '../../../../../../../../shared/localLlm/writingPrompts';
 import { matchEntries } from '../../../../../../../../shared/localLlm/writingTriggers';
+import { checkTextHash } from '../../../../../../../../shared/localLlm/writingChecks';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
@@ -717,6 +718,9 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     }));
   }, [current, projectState, text]);
 
+  // 当前正文指纹（用于判断检查结果是否过期）
+  const textHash = useMemo(() => checkTextHash(text), [text]);
+
   if (!projectState || !outline) {
     return <Wrap />;
   }
@@ -1116,6 +1120,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           checking={checking}
           promptPreview={promptPreview}
           triggered={triggered}
+          textHash={textHash}
           onPatchScene={patchScene}
           onPatchChapter={patchChapter}
           onRunCheck={() => void runCheck()}

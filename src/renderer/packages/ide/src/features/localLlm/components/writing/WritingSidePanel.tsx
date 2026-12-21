@@ -186,6 +186,8 @@ interface WritingSidePanelProps {
   promptPreview: string;
   // 本次命中的设定条目（名称 + 原因）
   triggered: { name: string; reason: string }[];
+  // 当前正文的指纹（用于判断检查结果是否过期）
+  textHash: string;
   onPatchScene: (
     patch: Partial<{
       title: string;
@@ -404,21 +406,26 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
             ) : visibleFindings.length === 0 ? (
               <Hint>检查完成：没有发现问题。</Hint>
             ) : (
-              visibleFindings.map(({ finding, index }) => (
-                <FindingCard key={`${index}-${finding.quote}`}>
-                  <CardTitle>
-                    {FINDING_LABELS[finding.type]} · {finding.problem}
-                  </CardTitle>
-                  <Hint>引用：{finding.quote}</Hint>
-                  {finding.conflictsWith ? <Hint>冲突：{finding.conflictsWith}</Hint> : null}
-                  {finding.suggestion ? <Hint>建议：{finding.suggestion}</Hint> : null}
-                  <Row>
-                    <Button size="small" onClick={() => props.onDismissFinding(index)}>
-                      忽略
-                    </Button>
-                  </Row>
-                </FindingCard>
-              ))
+              <>
+                {props.checkResult.textHash && props.checkResult.textHash !== props.textHash ? (
+                  <Hint>正文在检查后有修改，以下结果可能已过期，可重新检查。</Hint>
+                ) : null}
+                {visibleFindings.map(({ finding, index }) => (
+                  <FindingCard key={`${index}-${finding.quote}`}>
+                    <CardTitle>
+                      {FINDING_LABELS[finding.type]} · {finding.problem}
+                    </CardTitle>
+                    <Hint>引用：{finding.quote}</Hint>
+                    {finding.conflictsWith ? <Hint>冲突：{finding.conflictsWith}</Hint> : null}
+                    {finding.suggestion ? <Hint>建议：{finding.suggestion}</Hint> : null}
+                    <Row>
+                      <Button size="small" onClick={() => props.onDismissFinding(index)}>
+                        忽略
+                      </Button>
+                    </Row>
+                  </FindingCard>
+                ))}
+              </>
             )}
           </>
         ) : null}

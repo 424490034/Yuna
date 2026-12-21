@@ -150,6 +150,8 @@ export interface WritingCheckResult {
   sceneId: string;
   findings: WritingCheckFinding[];
   checkedAt: number;
+  // 检查时的正文指纹
+  textHash?: string;
 }
 
 // 一条历史快照

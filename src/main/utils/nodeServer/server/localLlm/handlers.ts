@@ -118,6 +118,7 @@ import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
 import { runReChat } from '../../../localLlm/reChat';
 import { runWritingCheck } from '../../../localLlm/writingCheck';
+import { checkTextHash } from '../../../../../shared/localLlm/writingChecks';
 import { runWritingStateUpdate } from '../../../localLlm/writingStateUpdate';
 import type { WritingStateChange } from '../../../../../shared/localLlm/writingState';
 import { runModeChat } from '../../../localLlm/codingChat';
@@ -2078,6 +2079,7 @@ export function createLocalLlmHandlers(
           sceneId: body.sceneId,
           findings,
           checkedAt: Date.now(),
+          textHash: checkTextHash(state.texts[body.sceneId] ?? ''),
         };
         await writing.store.saveCheckResult(body.id, result);
         return result;

@@ -1488,6 +1488,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 149. Writing 检查结果：正文修改后的过期提示
+
+- `writingChecks.ts` 新增 `checkTextHash(text)`（确定性 32 位文本指纹）。
+- `WritingCheckResult` 新增可选 `textHash`；`writingCheck` 路由保存检查时的正文指纹，`readChecks` 保留它。
+- `WritingEditor` 计算当前正文指纹并传入侧栏；`WritingSidePanel` 检查分页在指纹不一致时提示“正文在检查后有修改，以下结果可能已过期，可重新检查。”
+- 新增 `writingChecks.test.ts` 指纹用例。
+- 验证：checks / store / contracts / handlers / WritingEditor 共 125 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 148. Writing 检查面板补齐：忽略单条发现
 
 - `WritingCheckFinding` 新增可选 `dismissed`。

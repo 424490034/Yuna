@@ -1,7 +1,7 @@
 /**
  * 写作检查回复解析测试。
  */
-import { CHECK_SCHEMA, parseWritingCheckReply } from '../writingChecks';
+import { CHECK_SCHEMA, checkTextHash, parseWritingCheckReply } from '../writingChecks';
 
 describe('writingChecks', () => {
   it('解析 findings JSON，过滤空 quote/problem 并限制类型', () => {
@@ -29,5 +29,10 @@ describe('writingChecks', () => {
     expect(parseWritingCheckReply(fenced)).toEqual([]);
     expect(parseWritingCheckReply('not json')).toEqual([]);
     expect(CHECK_SCHEMA.required).toEqual(['findings']);
+  });
+
+  it('文本指纹稳定且随文本变化', () => {
+    expect(checkTextHash('abc')).toBe(checkTextHash('abc'));
+    expect(checkTextHash('abc')).not.toBe(checkTextHash('abd'));
   });
 });
