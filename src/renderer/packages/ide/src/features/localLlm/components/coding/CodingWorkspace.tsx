@@ -1,7 +1,7 @@
 /**
  * Coding 模式工作区：用本地模型进行代码问答，使用 coding 模式的加载 / 采样 / 提示词设置。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Select } from 'antd';
 import { ClearOutlined, SendOutlined } from '@ant-design/icons';
@@ -10,6 +10,14 @@ import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/lo
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import { localLlmApi } from '../../apis/localLlmApi';
+import {
+  builtinValues,
+  fillPrompt,
+  matchPrompts,
+  slashQuery,
+  type SavedPrompt,
+} from '../../../../../../../../shared/localLlm/prompts';
+import { PromptLibraryDialog } from '../prompts/PromptLibraryDialog';
 
 // 一条消息
 interface ChatMessage {
@@ -102,6 +110,16 @@ const ComposerColumn = styled.div`
   gap: 8px;
 `;
 
+// 提示词匹配列表
+const PromptMatches = styled.div`
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+`;
+
 // 错误
 const ErrorText = styled.div`
   color: ${theme.danger};
@@ -125,6 +143,35 @@ export function CodingWorkspace(): ReactElement {
   const [modelId, setModelId] = useState<string | null>(null);
   // 底部锚点
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  // 提示词库
+  const [prompts, setPrompts] = useState<SavedPrompt[]>([]);
+  // 提示词库窗口
+  const [promptOpen, setPromptOpen] = useState(false);
+
+  // 读取提示词库
+  const refreshPrompts = useCallback(async () => {
+    try {
+      setPrompts(await localLlmApi.promptsList());
+    } catch {
+      setPrompts([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPrompts();
+  }, [refreshPrompts]);
+
+  // “/” 命令匹配
+  const matches = useMemo(() => {
+    const query = slashQuery(input);
+    return query === null ? [] : matchPrompts(prompts, query);
+  }, [input, prompts]);
+
+  // 选择一条提示词
+  const pickPrompt = useCallback((prompt: SavedPrompt) => {
+    setInput(fillPrompt(prompt.text, builtinValues(new Date(), '')));
+    void localLlmApi.promptsUsed(prompt.id).catch(() => undefined);
+  }, []);
 
   // 读取模型列表
   useEffect(() => {
@@ -188,6 +235,9 @@ export function CodingWorkspace(): ReactElement {
         >
           清空
         </Button>
+        <Button size="small" onClick={() => setPromptOpen(true)}>
+          提示词
+        </Button>
       </Header>
       <ModeReloadBar mode="coding" modelId={modelId} />
       <Messages aria-label="Coding 对话">
@@ -208,6 +258,15 @@ export function CodingWorkspace(): ReactElement {
       </Messages>
       {error ? <ErrorText>{error}</ErrorText> : null}
       <Composer>
+        {matches.length > 0 ? (
+          <PromptMatches role="listbox" aria-label="提示词匹配">
+            {matches.map((prompt) => (
+              <Button key={prompt.id} size="small" onClick={() => pickPrompt(prompt)}>
+                {prompt.title}
+              </Button>
+            ))}
+          </PromptMatches>
+        ) : null}
         <ComposerColumn>
           <Input.TextArea
             rows={3}
@@ -235,6 +294,15 @@ export function CodingWorkspace(): ReactElement {
           </Button>
         </ComposerColumn>
       </Composer>
+      {promptOpen ? (
+        <PromptLibraryDialog
+          open={promptOpen}
+          onClose={() => {
+            setPromptOpen(false);
+            void refreshPrompts();
+          }}
+        />
+      ) : null}
     </Wrap>
   );
 }

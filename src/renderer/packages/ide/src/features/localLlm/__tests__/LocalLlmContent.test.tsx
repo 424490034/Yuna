@@ -28,6 +28,7 @@ jest.mock('../apis/localLlmApi', () => ({
     reSessions: jest.fn(async () => []),
     reTools: jest.fn(async () => []),
     datasetList: jest.fn(async () => []),
+    promptsList: jest.fn(async () => []),
   },
 }));
 

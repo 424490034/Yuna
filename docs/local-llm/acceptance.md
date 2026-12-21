@@ -1562,6 +1562,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：提示词库 UI（窗口与输入框 “/” 命令）。
 
+## 159. 提示词库 UI 与 “/” 命令
+
+- 新增 `components/prompts/PromptLibraryDialog.tsx`（Coding 顶栏“提示词”按钮打开）：左列表（标题 + 使用次数）、右侧编辑（标题 / 正文 / 字段提示）、保存、删除、导出 JSON、粘贴 JSON 导入。
+- `CodingWorkspace`：
+  - 打开时读取 `promptsList`；
+  - 输入框以 “/” 开头时用 `slashQuery` + `matchPrompts` 匹配提示词，显示匹配按钮；
+  - 点击匹配项用 `fillPrompt` + `builtinValues` 填充并 `promptsUsed` 计数；
+  - 顶栏“提示词”按钮打开提示词库窗口，关闭后刷新列表。
+- `LocalLlmContent.test.tsx` mock 增加 `promptsList`。
+- 验证：LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：python / judge / wbench 等。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
