@@ -23,6 +23,51 @@ async function waitFinished(runs: WritingRuns, projectId: string, jobId: string)
 }
 
 describe('WritingRuns', () => {
+  it('改写场景把当前正文与指令发给模型', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-runs-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      await store.updateProject(project.id, { modelId: 'model-a' });
+      const state = await store.get(project.id);
+      const sceneId = state.outline.chapters[0].scenes[0].id;
+      await store.saveSceneText(project.id, sceneId, 'Wren reached the cliff.');
+      const chatCompletions = jest.fn(async () => ({
+        ok: true as const,
+        value: {
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'Wren reached the cliff, breathless.' },
+              finish_reason: 'stop',
+            },
+          ],
+        },
+      }));
+      const snapshot = {
+        instances: [{ id: 'inst-1', modelId: 'model-a', state: 'ready' }],
+        models: [{ id: 'model-a', contextLength: 8192 }],
+      } as unknown as LocalLlmSnapshot;
+      const runs = new WritingRuns({
+        store,
+        service: {
+          getSnapshot: () => snapshot,
+          refreshInstances: async () => undefined,
+          loadInstance: async () => ({ fault: null }),
+          getSupervisor: () => ({ getHttpClient: () => ({ chatCompletions }) as never }),
+        },
+      });
+      const job = await runs.start({ projectId: project.id, sceneId, kind: 'rewrite' });
+      const finished = await waitFinished(runs, project.id, job.id);
+      expect(finished.status).toBe('done');
+      const call = (chatCompletions.mock.calls[0] as unknown as [{ messages: { role: string; content: string }[] }])[0];
+      expect(call.messages[1].content).toContain('Wren reached the cliff.');
+      expect(call.messages[1].content).toContain('Rewrite the current scene text');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('起草场景并返回模型文本', async () => {
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-runs-'));
     try {

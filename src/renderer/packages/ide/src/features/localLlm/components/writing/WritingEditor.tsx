@@ -343,6 +343,40 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     }
   }, [checking, projectState, state.selectedSceneId]);
 
+  // 把总结结果写入场景或章节概要
+  const applySummary = useCallback(async () => {
+    const finished = state.job;
+    if (!finished || !finished.text || !outline || !current) return;
+    let next = outline;
+    if (finished.kind === 'summarizeScene') {
+      next = {
+        ...outline,
+        chapters: outline.chapters.map((chapter) =>
+          chapter.id === current.chapter.id
+            ? {
+                ...chapter,
+                scenes: chapter.scenes.map((scene) =>
+                  scene.id === current.scene.id ? { ...scene, summary: finished.text } : scene,
+                ),
+              }
+            : chapter,
+        ),
+      };
+    } else if (finished.kind === 'summarizeChapter') {
+      next = {
+        ...outline,
+        chapters: outline.chapters.map((chapter) =>
+          chapter.id === current.chapter.id ? { ...chapter, summary: finished.text } : chapter,
+        ),
+      };
+    } else {
+      return;
+    }
+    setOutline(next);
+    await state.saveOutline(next);
+    state.clearJob();
+  }, [current, outline, state]);
+
   // 保存项目标题
   const saveTitle = useCallback(() => {
     if (projectState && title.trim() && title !== projectState.project.title) {
@@ -519,6 +553,24 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                 >
                   续写
                 </Button>
+                <Button disabled={running} onClick={() => void state.startWrite('rewrite')}>
+                  改写
+                </Button>
+                <Button disabled={running} onClick={() => void state.startWrite('dialogue')}>
+                  对话化
+                </Button>
+                <Button disabled={running} onClick={() => void state.startWrite('expand')}>
+                  扩写
+                </Button>
+                <Button disabled={running} onClick={() => void state.startWrite('condense')}>
+                  压缩
+                </Button>
+                <Button disabled={running} onClick={() => void state.startWrite('summarizeScene')}>
+                  总结场景
+                </Button>
+                <Button disabled={running} onClick={() => void state.startWrite('summarizeChapter')}>
+                  总结章节
+                </Button>
                 <Button loading={checking} disabled={checking || running} onClick={() => void runCheck()}>
                   检查连续性
                 </Button>
@@ -538,21 +590,32 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
               {state.job?.status === 'done' && state.job.text ? (
                 <>
                   <ResultBox aria-label="模型生成的正文">{state.job.text}</ResultBox>
-                  <Row>
-                    <Button
-                      type="primary"
-                      size="small"
-                      onClick={() => void state.applyJobResult('append')}
-                    >
-                      追加到正文
-                    </Button>
-                    <Button size="small" onClick={() => void state.applyJobResult('replace')}>
-                      替换正文
-                    </Button>
-                    <Button size="small" onClick={state.clearJob}>
-                      放弃
-                    </Button>
-                  </Row>
+                  {state.job.kind === 'summarizeScene' || state.job.kind === 'summarizeChapter' ? (
+                    <Row>
+                      <Button type="primary" size="small" onClick={() => void applySummary()}>
+                        {state.job.kind === 'summarizeScene' ? '写入场景概要' : '写入章节概要'}
+                      </Button>
+                      <Button size="small" onClick={state.clearJob}>
+                        放弃
+                      </Button>
+                    </Row>
+                  ) : (
+                    <Row>
+                      <Button
+                        type="primary"
+                        size="small"
+                        onClick={() => void state.applyJobResult('append')}
+                      >
+                        追加到正文
+                      </Button>
+                      <Button size="small" onClick={() => void state.applyJobResult('replace')}>
+                        替换正文
+                      </Button>
+                      <Button size="small" onClick={state.clearJob}>
+                        放弃
+                      </Button>
+                    </Row>
+                  )}
                 </>
               ) : null}
               {checkResult ? (

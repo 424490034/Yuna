@@ -13,6 +13,7 @@ import type {
   WritingJobKind,
   WritingJobStatus,
 } from '../../../shared/localLlm/writing';
+import { WRITING_JOB_KINDS } from '../../../shared/localLlm/writing';
 import type { AdventureRunsService } from './adventureRuns';
 import { checkWritingId, type WritingStore } from './writingStore';
 import type { LocalLlmModeSampling } from '../../../shared/localLlm/contracts';
@@ -101,7 +102,7 @@ export class WritingRuns {
     kind: WritingJobKind;
   }): Promise<WritingJob> {
     const projectId = checkWritingId(input.projectId);
-    if (input.kind !== 'continue' && input.kind !== 'draft') {
+    if (!WRITING_JOB_KINDS.includes(input.kind)) {
       throw new Error('未知的写作任务类型。');
     }
     const state = await this.deps.store.get(projectId);

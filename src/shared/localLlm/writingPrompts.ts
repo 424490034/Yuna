@@ -126,12 +126,58 @@ export function writingUserMessage(
   if (kind === 'continue' && text.trim()) {
     lines.push(`Current scene text (continue from the end):\n${text.slice(-6000)}`);
   }
+  if (kind === 'rewrite' || kind === 'expand' || kind === 'condense' || kind === 'dialogue') {
+    if (text.trim()) lines.push(`Current scene text:\n${text.slice(-8000)}`);
+  }
+  if (kind === 'summarizeChapter') {
+    const parts: string[] = [];
+    for (const item of chapter.scenes) {
+      const sceneText = state.texts[item.id] ?? '';
+      if (sceneText.trim()) parts.push(`Scene ${item.title || item.id}:\n${sceneText.slice(0, 4000)}`);
+    }
+    if (parts.length > 0) lines.push(`Chapter text:\n${parts.join('\n\n')}`);
+  }
   const words = scene.targetWords ?? WRITING_DEFAULT_WORDS;
-  lines.push(
-    kind === 'continue'
-      ? `Continue this scene from where it stops, writing about ${words} characters of new prose. Output only the new text.`
-      : `Write this scene as prose, about ${words} characters. Output only the scene text.`,
-  );
+  switch (kind) {
+    case 'continue':
+      lines.push(
+        `Continue this scene from where it stops, writing about ${words} characters of new prose. Output only the new text.`,
+      );
+      break;
+    case 'draft':
+      lines.push(`Write this scene as prose, about ${words} characters. Output only the scene text.`);
+      break;
+    case 'rewrite':
+      lines.push(
+        'Rewrite the current scene text to be tighter and clearer: cut filler and repetition, keep the events, the voice and the point of view. Output only the rewritten scene text.',
+      );
+      break;
+    case 'dialogue':
+      lines.push(
+        'Rewrite the current scene text as a dialogue-driven scene: let the characters speak, and keep only the action and description needed to follow it. Output only the rewritten scene text.',
+      );
+      break;
+    case 'expand':
+      lines.push(
+        `Expand the current scene text with more detail (senses, gestures, inner reactions) to about ${words} characters. Keep the events and the voice. Output only the expanded scene text.`,
+      );
+      break;
+    case 'condense':
+      lines.push(
+        'Condense the current scene text to about half its length, keeping the key events and the voice. Output only the condensed scene text.',
+      );
+      break;
+    case 'summarizeScene':
+      lines.push(
+        'Summarize what happens in this scene in one to three sentences, for a story summary. Output only the summary.',
+      );
+      break;
+    case 'summarizeChapter':
+      lines.push(
+        'Summarize this chapter in two to four sentences, for a story summary. Output only the summary.',
+      );
+      break;
+  }
   return lines.join('\n\n');
 }
 

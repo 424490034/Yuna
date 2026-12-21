@@ -1375,6 +1375,24 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE 剩余的 clone 会话 / 更多 RE 设置项，或回到 Writing 的其余补齐项。
 
+## 127. Writing 完整化 7：改写 / 扩写 / 压缩 / 对话化 / 场景与章节总结
+
+- `WritingJobKind` 扩展为：`continue`、`draft`、`rewrite`、`expand`、`condense`、`dialogue`、`summarizeScene`、`summarizeChapter`；新增 `WRITING_JOB_KINDS`。
+- `writingUserMessage` 按 kind 生成任务：
+  - `rewrite`：把当前正文改得更紧凑清晰（保留事件、语气与视角）；
+  - `dialogue`：改写为对话驱动场景；
+  - `expand`：扩写（感官、动作、内心反应），目标约 targetWords 字符；
+  - `condense`：压缩到约一半；
+  - `summarizeScene`：一到三句总结本场景；
+  - `summarizeChapter`：带上本章所有场景正文，二到四句总结本章；
+  - 上述改写类任务会把当前场景正文（最多 8000 字符）带进提示词。
+- `WritingRuns.start` 与 handler `writingStart` 的 kind 校验改为 `WRITING_JOB_KINDS`。
+- `WritingEditor` 新增按钮：改写、对话化、扩写、压缩、总结场景、总结章节；
+  - 总结类结果展示“写入场景概要 / 写入章节概要”（写入 outline 并保存），其余仍为“追加到正文 / 替换正文 / 放弃”。
+- 验证：新增 `writingPrompts.test.ts`（各 kind 的提示词与正文带入）；`writingRuns.test.ts` 新增 rewrite 用例；prompts / writingRuns / contracts / handlers 共 116 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Writing 其余补齐项或 RE clone / 设置。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

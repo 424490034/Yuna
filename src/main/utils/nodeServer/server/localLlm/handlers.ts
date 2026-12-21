@@ -106,6 +106,7 @@ import type {
 import type { WritingStateFact } from '../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../../../shared/localLlm/writing';
+import { WRITING_JOB_KINDS } from '../../../../../shared/localLlm/writing';
 import type {
   WritingChapterProposal,
   WritingGuidedState,
@@ -1812,7 +1813,7 @@ export function createLocalLlmHandlers(
         !isRecord(body) ||
         typeof body.projectId !== 'string' ||
         typeof body.sceneId !== 'string' ||
-        (body.kind !== 'continue' && body.kind !== 'draft')
+        !WRITING_JOB_KINDS.includes(body.kind as WritingJobKind)
       ) {
         throw unavailable();
       }

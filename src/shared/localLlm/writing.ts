@@ -194,7 +194,27 @@ export interface WritingSceneProposal {
 }
 
 // 写作任务类型
-export type WritingJobKind = 'continue' | 'draft';
+export type WritingJobKind =
+  | 'continue'
+  | 'draft'
+  | 'rewrite'
+  | 'expand'
+  | 'condense'
+  | 'dialogue'
+  | 'summarizeScene'
+  | 'summarizeChapter';
+
+// 全部写作任务类型
+export const WRITING_JOB_KINDS: WritingJobKind[] = [
+  'continue',
+  'draft',
+  'rewrite',
+  'expand',
+  'condense',
+  'dialogue',
+  'summarizeScene',
+  'summarizeChapter',
+];
 
 // 写作任务状态
 export type WritingJobStatus =
