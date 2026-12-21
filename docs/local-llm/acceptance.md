@@ -1488,6 +1488,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 140. Writing 场景面板补齐：视角人物 / 在场人物 / 固定带入设定
+
+- `WritingScene` 早已有 `pov` / `present` / `sticky`（触发匹配用），但 UI 未暴露；本轮在 `WritingSidePanel` 的“场景”分页补齐：
+  - 视角人物（POV）：单选设定条目中的角色（可清空）；
+  - 在场人物：多选角色；
+  - 固定带入的设定：多选全部设定条目。
+- `WritingEditor.patchScene` 的类型扩展到 `pov` / `present` / `sticky`（写入大纲并保存）。
+- `WritingEditor.test.tsx` 增加 POV / 在场人物字段断言。
+- 验证：WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 139. UI 风格对齐 6：Writing 底部状态栏
 
 - 对照参考 StatusBar，在 `WritingEditor` 底部新增状态栏（高 32px、上边框、面板底色、role=status）：

@@ -172,6 +172,9 @@ interface WritingSidePanelProps {
       summary: string;
       status: WritingSceneStatus;
       targetWords: number | null;
+      pov: string | null;
+      present: string[];
+      sticky: string[];
     }>,
   ) => void;
   onRunCheck: () => void;
@@ -197,6 +200,19 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
   const activeFacts = useMemo(
     () => props.stateFacts.filter((fact) => fact.until === null),
     [props.stateFacts],
+  );
+  // 角色选项
+  const characterOptions = useMemo(
+    () =>
+      props.bible
+        .filter((entry) => entry.kind === 'character')
+        .map((entry) => ({ value: entry.id, label: entry.name })),
+    [props.bible],
+  );
+  // 全部设定条目选项
+  const bibleOptions = useMemo(
+    () => props.bible.map((entry) => ({ value: entry.id, label: entry.name })),
+    [props.bible],
   );
 
   return (
@@ -244,6 +260,38 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
                 onChange={(value) =>
                   props.onPatchScene({ targetWords: typeof value === 'number' ? value : null })
                 }
+              />
+            </Field>
+            <Field>
+              <span>视角人物（POV）</span>
+              <Select
+                allowClear
+                value={props.scene.pov ?? undefined}
+                placeholder="不指定"
+                options={characterOptions}
+                onChange={(value?: string) => props.onPatchScene({ pov: value ?? null })}
+              />
+            </Field>
+            <Field>
+              <span>在场人物</span>
+              <Select
+                mode="multiple"
+                allowClear
+                value={props.scene.present ?? []}
+                placeholder="选择在场人物"
+                options={characterOptions}
+                onChange={(value: string[]) => props.onPatchScene({ present: value })}
+              />
+            </Field>
+            <Field>
+              <span>固定带入的设定</span>
+              <Select
+                mode="multiple"
+                allowClear
+                value={props.scene.sticky ?? []}
+                placeholder="选择总是带入提示词的条目"
+                options={bibleOptions}
+                onChange={(value: string[]) => props.onPatchScene({ sticky: value })}
               />
             </Field>
             <Field>

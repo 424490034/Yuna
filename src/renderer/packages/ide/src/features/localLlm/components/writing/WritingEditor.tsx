@@ -372,7 +372,16 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
 
   // 更新当前场景
   const patchScene = useCallback(
-    (patch: Partial<{ title: string; beats: string; summary: string; status: WritingSceneStatus; targetWords: number | null }>) => {
+    (patch: Partial<{
+      title: string;
+      beats: string;
+      summary: string;
+      status: WritingSceneStatus;
+      targetWords: number | null;
+      pov: string | null;
+      present: string[];
+      sticky: string[];
+    }>) => {
       if (!outline || !current) return;
       setOutline({
         ...outline,
