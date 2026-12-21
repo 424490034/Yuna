@@ -201,6 +201,25 @@ const ResultArea = styled.div`
   gap: 8px;
 `;
 
+// 底部状态栏
+const StatusBar = styled.footer`
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 16px;
+  border-top: 1px solid ${theme.borderSoft};
+  background: ${theme.panel};
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 状态栏占位
+const StatusSpacer = styled.div`
+  flex: 1;
+`;
+
 // 章节卡片
 const ChapterCard = styled.div`
   border: 1px solid ${theme.borderSoft};
@@ -510,6 +529,28 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
       void state.updateProject({ title: title.trim() });
     }
   }, [projectState, state, title]);
+
+  // 字数统计（当前场景用编辑器里的文本）
+  const stats = useMemo(() => {
+    if (!outline) return { scene: 0, chapter: 0, book: 0 };
+    const textOf = (sceneId: string): string =>
+      sceneId === state.selectedSceneId ? text : (projectState?.texts[sceneId] ?? '');
+    const count = (value: string): number => value.replace(/\s+/g, '').length;
+    const currentChapter = outline.chapters.find((chapter) =>
+      chapter.scenes.some((scene) => scene.id === state.selectedSceneId),
+    );
+    return {
+      scene: count(text),
+      chapter: currentChapter
+        ? currentChapter.scenes.reduce((sum, scene) => sum + count(textOf(scene.id)), 0)
+        : 0,
+      book: outline.chapters.reduce(
+        (sum, chapter) =>
+          sum + chapter.scenes.reduce((total, scene) => total + count(textOf(scene.id)), 0),
+        0,
+      ),
+    };
+  }, [outline, projectState, state.selectedSceneId, text]);
 
   if (!projectState || !outline) {
     return <Wrap />;
@@ -838,6 +879,13 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           onOpenHistory={() => setHistoryOpen(true)}
         />
       </Body>
+      <StatusBar role="status" aria-label="写作状态栏">
+        <span>本场景 {stats.scene.toLocaleString('en-US')} 字</span>
+        <span>本章 {stats.chapter.toLocaleString('en-US')} 字</span>
+        <span>全书 {stats.book.toLocaleString('en-US')} 字</span>
+        <StatusSpacer />
+        <span>{saving ? '保存中…' : message ? message : '已保存'}</span>
+      </StatusBar>
       {projectState ? (
         <WritingBibleDialog
           open={bibleOpen}

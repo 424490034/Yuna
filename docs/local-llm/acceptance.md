@@ -1488,6 +1488,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 139. UI 风格对齐 6：Writing 底部状态栏
+
+- 对照参考 StatusBar，在 `WritingEditor` 底部新增状态栏（高 32px、上边框、面板底色、role=status）：
+  - 左侧：本场景字数、本章字数、全书字数（当前场景用编辑器里的文本，其它场景用已保存正文，按非空白字符计数）；
+  - 右侧：保存状态（保存中… / 最近一次操作提示 / 已保存）。
+- `WritingEditor.test.tsx` 增加状态栏断言。
+- 验证：WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 138. UI 风格对齐 5：Adventure 列表页对齐 Welcome 版式
 
 - `AdventureList` 对齐 Writing 欢迎页的版式：

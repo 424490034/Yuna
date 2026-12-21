@@ -68,6 +68,8 @@ describe('WritingEditor 布局', () => {
     expect(screen.getByRole('tab', { name: '场景' })).toBeInTheDocument();
     expect(screen.getByLabelText('设定集')).toBeInTheDocument();
     expect(screen.getByText('保存正文')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByText(/本场景/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '检查' }));
     expect(screen.getByText('检查当前场景')).toBeInTheDocument();
