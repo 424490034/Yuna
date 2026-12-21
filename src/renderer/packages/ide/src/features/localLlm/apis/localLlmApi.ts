@@ -77,6 +77,7 @@ import type {
 } from '../../../../../../../shared/localLlm/writing';
 import type { WritingStateFact } from '../../../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../../../shared/localLlm/writing';
+import type { WritingHistoryItem } from '../../../../../../../shared/localLlm/writing';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -297,6 +298,12 @@ export interface LocalLlmApi {
   writingCheck: (id: string, sceneId: string) => Promise<WritingCheckResult>;
   // 读取写作检查结果
   writingChecks: (id: string) => Promise<Record<string, WritingCheckResult>>;
+  // 列出写作场景历史快照
+  writingHistoryList: (id: string, sceneId: string) => Promise<WritingHistoryItem[]>;
+  // 读取写作历史快照文本
+  writingHistoryRead: (id: string, snapshot: string) => Promise<string>;
+  // 恢复写作历史快照
+  writingHistoryRestore: (id: string, sceneId: string, snapshot: string) => Promise<string>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1274,6 +1281,17 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingChecks(id) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingChecks.path, { id })) as Record<string, WritingCheckResult>;
+  },
+  async writingHistoryList(id, sceneId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingHistoryList.path, { id, sceneId })) as WritingHistoryItem[];
+  },
+  async writingHistoryRead(id, snapshot) {
+    const raw = (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingHistoryRead.path, { id, snapshot })) as { text: string };
+    return raw.text;
+  },
+  async writingHistoryRestore(id, sceneId, snapshot) {
+    const raw = (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingHistoryRestore.path, { id, sceneId, snapshot })) as { text: string };
+    return raw.text;
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {

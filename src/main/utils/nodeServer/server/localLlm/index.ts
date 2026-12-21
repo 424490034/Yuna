@@ -188,3 +188,10 @@ export const localLlmWritingStateDeleteHandler = handlers.writingStateDelete;
 export const localLlmWritingCheckHandler = handlers.writingCheck;
 // 读取写作检查结果
 export const localLlmWritingChecksHandler = handlers.writingChecks;
+
+// 列出写作场景历史快照
+export const localLlmWritingHistoryListHandler = handlers.writingHistoryList;
+// 读取写作历史快照
+export const localLlmWritingHistoryReadHandler = handlers.writingHistoryRead;
+// 恢复写作历史快照
+export const localLlmWritingHistoryRestoreHandler = handlers.writingHistoryRestore;

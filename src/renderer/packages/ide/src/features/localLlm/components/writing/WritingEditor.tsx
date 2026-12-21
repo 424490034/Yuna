@@ -19,6 +19,7 @@ import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace
 import { localLlmApi } from '../../apis/localLlmApi';
 import { WritingBibleDialog } from './WritingBibleDialog';
 import { WritingStateDialog } from './WritingStateDialog';
+import { WritingHistoryDialog } from './WritingHistoryDialog';
 
 // 容器
 const Wrap = styled.div`
@@ -174,6 +175,8 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const [checks, setChecks] = useState<Record<string, WritingCheckResult>>({});
   // 检查中
   const [checking, setChecking] = useState(false);
+  // 历史版本窗口是否打开
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   // 项目变化时重置本地副本
   useEffect(() => {
@@ -388,6 +391,9 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
         <Button size="small" onClick={() => setStateOpen(true)}>
           状态
         </Button>
+        <Button size="small" onClick={() => setHistoryOpen(true)}>
+          历史
+        </Button>
       </Header>
       <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
       <Body>
@@ -586,6 +592,18 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           outline={projectState.outline}
           currentSceneId={state.selectedSceneId}
           onChanged={() => {
+            void state.refreshProject();
+          }}
+        />
+      ) : null}
+      {projectState ? (
+        <WritingHistoryDialog
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          projectId={projectState.project.id}
+          sceneId={state.selectedSceneId}
+          onRestored={(restored) => {
+            setText(restored);
             void state.refreshProject();
           }}
         />

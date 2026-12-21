@@ -1585,6 +1585,21 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingCheck: { name: 'LocalLlmWritingCheck', path: '/local-llm/writing/check' },
   // 读取写作检查结果
   writingChecks: { name: 'LocalLlmWritingChecks', path: '/local-llm/writing/checks' },
+  // 列出写作场景历史快照
+  writingHistoryList: {
+    name: 'LocalLlmWritingHistoryList',
+    path: '/local-llm/writing/history-list',
+  },
+  // 读取写作历史快照
+  writingHistoryRead: {
+    name: 'LocalLlmWritingHistoryRead',
+    path: '/local-llm/writing/history-read',
+  },
+  // 恢复写作历史快照
+  writingHistoryRestore: {
+    name: 'LocalLlmWritingHistoryRestore',
+    path: '/local-llm/writing/history-restore',
+  },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话

@@ -1274,6 +1274,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：历史版本、guided 模式；然后 Reverse engineering。
 
+## 119. Writing 完整化 5：历史版本
+
+- `shared/localLlm/writing.ts` 新增 `WritingHistoryItem`（stamp、snapshot、bytes）。
+- 新增 `main/utils/localLlm/writingHistory.ts`：`stampOf` / `stampTime` / `compareStamps` / `thinSnapshots`（1 小时内全留、1 天内每 10 分钟、7 天内每小时、之后每天，最多 200 条）、`listSnapshots` / `readSnapshot` / `takeSnapshot`；快照存放于 `<项目>/.rulz/history/manuscript/<sceneId>.md/<stamp>.md`，与最新快照相同则跳过。
+- `WritingStore.saveSceneText` 在旧正文与新文本不同时自动建立历史快照；新增 `listSceneHistory` / `readSceneHistory` / `restoreSceneHistory`（恢复前当前文本会先存为快照）。
+- 新增路由 `/local-llm/writing/history-list`、`history-read`、`history-restore`；`LocalLlmApi.writingHistoryList` / `writingHistoryRead` / `writingHistoryRestore`。
+- 新增 `WritingHistoryDialog`（编辑器顶栏“历史”按钮打开）：列出当前场景快照（时间戳、字节数）、预览内容、恢复（恢复后编辑器文本同步并刷新项目）。
+- 验证：新增 `writingHistory.test.ts`（时间戳 / 稀疏保留 / 快照读写与去重）、`writingStore.test.ts` 新增历史用例（保存两版 → 列出 → 恢复旧版）；history / store / contracts / handlers 共 118 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：guided 模式；然后 Reverse engineering。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

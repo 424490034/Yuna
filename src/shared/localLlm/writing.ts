@@ -146,6 +146,16 @@ export interface WritingCheckResult {
   checkedAt: number;
 }
 
+// 一条历史快照
+export interface WritingHistoryItem {
+  // 紧凑时间戳，如 20261122T101500
+  stamp: string;
+  // 快照相对路径
+  snapshot: string;
+  // 字节数
+  bytes: number;
+}
+
 // 写作任务类型
 export type WritingJobKind = 'continue' | 'draft';
 

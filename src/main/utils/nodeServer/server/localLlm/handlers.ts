@@ -105,6 +105,7 @@ import type {
 } from '../../../../../shared/localLlm/writing';
 import type { WritingStateFact } from '../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../shared/localLlm/writing';
+import type { WritingHistoryItem } from '../../../../../shared/localLlm/writing';
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
@@ -433,6 +434,18 @@ export interface LocalLlmRouteHandlers {
   writingChecks: (
     context?: LocalLlmHandlerContext<{ id: string }>,
   ) => Promise<Record<string, WritingCheckResult>>;
+  // 列出写作场景历史快照
+  writingHistoryList: (
+    context?: LocalLlmHandlerContext<{ id: string; sceneId: string }>,
+  ) => Promise<WritingHistoryItem[]>;
+  // 读取写作历史快照
+  writingHistoryRead: (
+    context?: LocalLlmHandlerContext<{ id: string; snapshot: string }>,
+  ) => Promise<{ text: string }>;
+  // 恢复写作历史快照
+  writingHistoryRestore: (
+    context?: LocalLlmHandlerContext<{ id: string; sceneId: string; snapshot: string }>,
+  ) => Promise<{ text: string }>;
   // Coding 模式对话
   codingChat: (
     context?: LocalLlmHandlerContext<{
@@ -1867,6 +1880,53 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
       try {
         return await getWriting(service).store.readChecks(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingHistoryList(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || typeof body.sceneId !== 'string') {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).store.listSceneHistory(body.id, body.sceneId);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingHistoryRead(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || typeof body.snapshot !== 'string') {
+        throw unavailable();
+      }
+      try {
+        const text = await getWriting(service).store.readSceneHistory(body.id, body.snapshot);
+        return { text };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingHistoryRestore(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.sceneId !== 'string' ||
+        typeof body.snapshot !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        const text = await getWriting(service).store.restoreSceneHistory(
+          body.id,
+          body.sceneId,
+          body.snapshot,
+        );
+        return { text };
       } catch {
         throw unavailable();
       }

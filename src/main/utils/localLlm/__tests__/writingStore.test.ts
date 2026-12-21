@@ -111,4 +111,24 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('保存正文时生成历史快照并可恢复', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      const state = await store.get(project.id);
+      const sceneId = state.outline.chapters[0].scenes[0].id;
+      await store.saveSceneText(project.id, sceneId, 'v1');
+      await store.saveSceneText(project.id, sceneId, 'v2');
+      const history = await store.listSceneHistory(project.id, sceneId);
+      expect(history.length).toBeGreaterThan(0);
+      const oldest = history[history.length - 1];
+      const restored = await store.restoreSceneHistory(project.id, sceneId, oldest.snapshot);
+      expect(restored).toBe('v1');
+      expect((await store.get(project.id)).texts[sceneId]).toBe('v1');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -692,6 +692,18 @@ describe('导出常量冻结', () => {
       },
       writingCheck: { name: 'LocalLlmWritingCheck', path: '/local-llm/writing/check' },
       writingChecks: { name: 'LocalLlmWritingChecks', path: '/local-llm/writing/checks' },
+      writingHistoryList: {
+        name: 'LocalLlmWritingHistoryList',
+        path: '/local-llm/writing/history-list',
+      },
+      writingHistoryRead: {
+        name: 'LocalLlmWritingHistoryRead',
+        path: '/local-llm/writing/history-read',
+      },
+      writingHistoryRestore: {
+        name: 'LocalLlmWritingHistoryRestore',
+        path: '/local-llm/writing/history-restore',
+      },
       codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
       reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
       loadedPreset: { name: 'LocalLlmLoadedPreset', path: '/local-llm/loaded-preset' },

@@ -27,6 +27,12 @@ import type {
   WritingCheckFinding,
   WritingCheckResult,
 } from '../../../shared/localLlm/writing';
+import type { WritingHistoryItem } from '../../../shared/localLlm/writing';
+import {
+  listSnapshots,
+  readSnapshot,
+  takeSnapshot,
+} from './writingHistory';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // 项目 ID 格式
@@ -466,6 +472,10 @@ export class WritingStore {
     const project = await this.readProject(id);
     if (!project) throw new Error('没有找到这个写作项目。');
     if (!WRITING_ID.test(sceneId)) throw new Error('无效的场景 ID。');
+    const previous = await this.readSceneText(id, sceneId);
+    if (previous && previous !== text) {
+      await takeSnapshot(this.projectDir(id), sceneId, previous).catch(() => undefined);
+    }
     const manuscriptDir = path.join(this.projectDir(id), 'manuscript');
     await fs.mkdir(manuscriptDir, { recursive: true });
     await fs.writeFile(path.join(manuscriptDir, sceneFile(sceneId)), text, 'utf8');
@@ -473,6 +483,23 @@ export class WritingStore {
       ...project,
       updatedAt: Date.now(),
     });
+  }
+
+  // 列出某场景的历史快照
+  async listSceneHistory(id: string, sceneId: string): Promise<WritingHistoryItem[]> {
+    return listSnapshots(this.projectDir(id), sceneId);
+  }
+
+  // 读取某场景的历史快照文本
+  async readSceneHistory(id: string, snapshotRel: string): Promise<string> {
+    return readSnapshot(this.projectDir(id), snapshotRel);
+  }
+
+  // 把某场景恢复到历史快照（当前文本会先存为快照）
+  async restoreSceneHistory(id: string, sceneId: string, snapshotRel: string): Promise<string> {
+    const text = await readSnapshot(this.projectDir(id), snapshotRel);
+    await this.saveSceneText(id, sceneId, text);
+    return text;
   }
 
   // 删除项目
