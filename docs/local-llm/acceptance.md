@@ -1652,6 +1652,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：OpenRouter 主进程（密钥 / 目录 / 账本 / 网关）与页面。
 
+## 167. OpenRouter 服务：密钥、目录、模型与选项
+
+- 新增 `main/utils/localLlm/openRouterService.ts`（`OpenRouterService`）：
+  - `parseCloudModel(raw)` 解析 OpenRouter 模型（价格美元/ token → 微美元、supported_parameters、vision、free 等）；
+  - 密钥经 Electron `safeStorage` 加密后写入 `<配置目录>/openrouter/openrouter.json`（无加密能力时不写明文）；`setKey` 用 `/api/v1/key` 校验并读取额度信息，`checkKey` 重新检查；
+  - `catalog(refresh)` 读取 `/api/v1/models` 并缓存 24h；`addModel` / `updateModel`（contextLimit 夹取）/ `removeModel` / `setOptions`；
+  - 花费记录骨架（day / spent / models / days）按天重置。
+- 新增 8 条路由：`/local-llm/cloud/state|set-key|check-key|catalog|add-model|update-model|remove-model|set-options`；`LocalLlmApi` 新增对应方法。
+- 新增 `openRouterService.test.ts`（假 fetch + 假 safeStorage：保存密钥 → 目录 → 添加模型 → 夹取 contextLimit → 选项 → 删除）。
+- 验证：openRouterService / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：OpenRouter 对话网关（请求 / 花费扣减）与 OpenRouter 页面 UI。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

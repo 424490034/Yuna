@@ -308,3 +308,13 @@ export const localLlmApiServerSettingsGetHandler = handlers.apiServerSettingsGet
 export const localLlmApiServerSettingsSaveHandler = handlers.apiServerSettingsSave;
 export const localLlmApiServerStartHandler = handlers.apiServerStart;
 export const localLlmApiServerStopHandler = handlers.apiServerStop;
+
+// OpenRouter 云模型
+export const localLlmCloudStateHandler = handlers.cloudState;
+export const localLlmCloudSetKeyHandler = handlers.cloudSetKey;
+export const localLlmCloudCheckKeyHandler = handlers.cloudCheckKey;
+export const localLlmCloudCatalogHandler = handlers.cloudCatalog;
+export const localLlmCloudAddModelHandler = handlers.cloudAddModel;
+export const localLlmCloudUpdateModelHandler = handlers.cloudUpdateModel;
+export const localLlmCloudRemoveModelHandler = handlers.cloudRemoveModel;
+export const localLlmCloudSetOptionsHandler = handlers.cloudSetOptions;

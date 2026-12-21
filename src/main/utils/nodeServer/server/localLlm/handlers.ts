@@ -178,6 +178,14 @@ import type {
   ApiServerSettings,
   ApiServerStatus,
 } from '../../../../../shared/localLlm/apiServer';
+import { safeStorage } from 'electron';
+import { OpenRouterService } from '../../../localLlm/openRouterService';
+import type {
+  CloudCatalog,
+  CloudModelPatch,
+  CloudOptions,
+  CloudState,
+} from '../../../../../shared/localLlm/cloud';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
 import { DatasetService } from '../../../localLlm/datasetService';
 import type {
@@ -642,6 +650,19 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<ApiServerSettings>;
   apiServerStart: () => Promise<ApiServerStatus>;
   apiServerStop: () => Promise<ApiServerStatus>;
+  // OpenRouter 云模型
+  cloudState: () => Promise<CloudState>;
+  cloudSetKey: (context?: LocalLlmHandlerContext<{ key: string }>) => Promise<CloudState>;
+  cloudCheckKey: () => Promise<CloudState>;
+  cloudCatalog: (context?: LocalLlmHandlerContext<{ refresh: boolean }>) => Promise<CloudCatalog>;
+  cloudAddModel: (context?: LocalLlmHandlerContext<{ slug: string }>) => Promise<CloudState>;
+  cloudUpdateModel: (
+    context?: LocalLlmHandlerContext<{ slug: string; patch: CloudModelPatch }>,
+  ) => Promise<CloudState>;
+  cloudRemoveModel: (context?: LocalLlmHandlerContext<{ slug: string }>) => Promise<CloudState>;
+  cloudSetOptions: (
+    context?: LocalLlmHandlerContext<{ patch: Partial<CloudOptions> }>,
+  ) => Promise<CloudState>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -756,6 +777,17 @@ export function createLocalLlmHandlers(
   let judgeService: JudgeService | null = null;
   let wbenchService: WritingBenchService | null = null;
   let apiServer: LocalApiServer | null = null;
+  let openRouterService: OpenRouterService | null = null;
+  // 延迟创建 OpenRouter 服务
+  const getOpenRouter = (service: LocalLlmService): OpenRouterService => {
+    if (!openRouterService) {
+      openRouterService = new OpenRouterService({
+        dir: path.join(path.dirname(service.getConfigFilePath()), 'openrouter'),
+        safeStorage,
+      });
+    }
+    return openRouterService;
+  };
   // 延迟创建本地 API 服务器
   const getApiServer = (service: LocalLlmService): LocalApiServer => {
     if (!apiServer) apiServer = new LocalApiServer({ service });
@@ -2845,6 +2877,82 @@ export function createLocalLlmHandlers(
       try {
         await getApiServer(service).stop();
         return getApiServer(service).status();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudState() {
+      const service = requireService(getService);
+      return getOpenRouter(service).getState();
+    },
+    async cloudSetKey(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.key !== 'string') throw unavailable();
+      try {
+        return await getOpenRouter(service).setKey(body.key);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudCheckKey() {
+      const service = requireService(getService);
+      try {
+        return await getOpenRouter(service).checkKey();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudCatalog(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      try {
+        return await getOpenRouter(service).catalog(isRecord(body) && body.refresh === true);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudAddModel(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.slug !== 'string') throw unavailable();
+      try {
+        return await getOpenRouter(service).addModel(body.slug);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudUpdateModel(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.slug !== 'string' || !isRecord(body.patch)) {
+        throw unavailable();
+      }
+      try {
+        return await getOpenRouter(service).updateModel(
+          body.slug,
+          body.patch as unknown as CloudModelPatch,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudRemoveModel(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.slug !== 'string') throw unavailable();
+      try {
+        return await getOpenRouter(service).removeModel(body.slug);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudSetOptions(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.patch)) throw unavailable();
+      try {
+        return await getOpenRouter(service).setOptions(body.patch as unknown as Partial<CloudOptions>);
       } catch {
         throw unavailable();
       }

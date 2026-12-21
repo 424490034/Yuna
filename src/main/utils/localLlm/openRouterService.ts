@@ -1,0 +1,326 @@
+/**
+ * OpenRouter 云模型服务：密钥（加密保存）、模型目录、已添加模型、每日限额与花费记录。
+ */
+import path from 'node:path';
+import type {
+  CloudCatalog,
+  CloudKeyInfo,
+  CloudModelDef,
+  CloudModelInfo,
+  CloudModelPatch,
+  CloudOptions,
+  CloudSpend,
+  CloudState,
+} from '../../../shared/localLlm/cloud';
+import {
+  DEFAULT_CONTEXT_LIMIT,
+  DEFAULT_REPLY_LIMIT,
+  MIN_CONTEXT_LIMIT,
+  MIN_REPLY_LIMIT,
+} from '../../../shared/localLlm/cloud';
+import { readJson, writeJsonAtomic } from './adventureJsonFile';
+
+// OpenRouter 地址
+const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+
+// 加密存储端口（Electron safeStorage）
+export interface SafeStorageLike {
+  isEncryptionAvailable(): boolean;
+  encryptString(text: string): Buffer;
+  decryptString(data: Buffer): string;
+}
+
+// 服务依赖
+export interface OpenRouterServiceDeps {
+  dir: string;
+  fetchImpl?: typeof fetch;
+  safeStorage?: SafeStorageLike;
+  now?: () => number;
+}
+
+// 本地保存的数据
+interface CloudFile {
+  key?: string;
+  options: CloudOptions;
+  models: CloudModelDef[];
+  spend: CloudSpend;
+}
+
+// 把价格（美元 / token 字符串或数字）转为微美元 / token
+function priceOf(value: unknown): number {
+  const n = typeof value === 'string' ? Number(value) : typeof value === 'number' ? value : 0;
+  return Number.isFinite(n) ? n * 1_000_000 : 0;
+}
+
+// 解析一个 OpenRouter 模型
+export function parseCloudModel(raw: unknown): CloudModelInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const slug = typeof r.id === 'string' ? r.id : '';
+  if (!slug) return null;
+  const pricing = (r.pricing ?? {}) as Record<string, unknown>;
+  const prompt = priceOf(pricing.prompt);
+  const completion = priceOf(pricing.completion);
+  const supported = Array.isArray(r.supported_parameters)
+    ? (r.supported_parameters as unknown[]).filter((x): x is string => typeof x === 'string')
+    : [];
+  const architecture = (r.architecture ?? {}) as Record<string, unknown>;
+  const modalities = Array.isArray(architecture.input_modalities)
+    ? (architecture.input_modalities as unknown[])
+    : [];
+  const topProvider = (r.top_provider ?? {}) as Record<string, unknown>;
+  return {
+    slug,
+    name: typeof r.name === 'string' ? r.name : slug,
+    description: typeof r.description === 'string' ? r.description : '',
+    contextLength: typeof r.context_length === 'number' ? r.context_length : DEFAULT_CONTEXT_LIMIT,
+    maxReply: typeof topProvider.max_completion_tokens === 'number' ? topProvider.max_completion_tokens : null,
+    prices: {
+      prompt,
+      completion,
+      promptMax: prompt,
+      completionMax: completion,
+      request: priceOf(pricing.request),
+      image: priceOf(pricing.image),
+    },
+    free: prompt === 0 && completion === 0,
+    vision: modalities.includes('image'),
+    tools: supported.includes('tools'),
+    reasoning: null,
+    supported,
+    created: typeof r.created === 'number' ? r.created : 0,
+    expires: typeof r.expiration_date === 'string' ? r.expiration_date : null,
+  };
+}
+
+// 今日日期字符串
+function today(now: number): string {
+  const d = new Date(now);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// OpenRouter 服务
+export class OpenRouterService {
+  private state: CloudState;
+  private catalogCache: CloudCatalog | null = null;
+  // 内存中的密钥（不返回给渲染层）
+  private apiKey: string | null = null;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: OpenRouterServiceDeps) {
+    this.now = deps.now ?? Date.now;
+    this.state = {
+      rev: 1,
+      keySaved: false,
+      key: null,
+      error: null,
+      options: { dailyLimitUsd: 1, allowTraining: false },
+      models: [],
+      spend: { day: today(this.now()), spent: 0, reserved: 0, models: {}, days: [] },
+      spendError: null,
+    };
+  }
+
+  // 文件路径
+  private file(): string {
+    return path.join(this.deps.dir, 'openrouter.json');
+  }
+
+  // 读取文件
+  private async load(): Promise<void> {
+    const raw = await readJson<Partial<CloudFile>>(this.file(), {});
+    const key = await this.readKey(raw.key);
+    this.apiKey = key;
+    this.state = {
+      ...this.state,
+      keySaved: key !== null,
+      options: raw.options ?? this.state.options,
+      models: Array.isArray(raw.models) ? raw.models : [],
+      spend: raw.spend && raw.spend.day === today(this.now())
+        ? raw.spend
+        : { day: today(this.now()), spent: 0, reserved: 0, models: {}, days: raw.spend?.days ?? [] },
+    };
+  }
+
+  // 解密密钥
+  private async readKey(stored: string | undefined): Promise<string | null> {
+    if (!stored) return null;
+    try {
+      const storage = this.deps.safeStorage;
+      if (!storage?.isEncryptionAvailable()) return null;
+      return storage.decryptString(Buffer.from(stored, 'base64')).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  // 写入文件
+  private async save(): Promise<void> {
+    const data: CloudFile = {
+      options: this.state.options,
+      models: this.state.models,
+      spend: this.state.spend,
+    };
+    if (this.apiKey) {
+      const storage = this.deps.safeStorage;
+      if (storage?.isEncryptionAvailable()) {
+        data.key = storage.encryptString(this.apiKey).toString('base64');
+      }
+    }
+    await writeJsonAtomic(this.file(), data);
+  }
+
+  // 当前状态
+  async getState(): Promise<CloudState> {
+    await this.load();
+    return structuredClone(this.state);
+  }
+
+  // 保存密钥并检查
+  async setKey(key: string): Promise<CloudState> {
+    await this.load();
+    const trimmed = key.trim();
+    if (!trimmed) {
+      this.apiKey = null;
+      this.state = { ...this.state, keySaved: false, key: null, rev: this.state.rev + 1 };
+      await this.save();
+      return structuredClone(this.state);
+    }
+    const info = await this.fetchKey(trimmed);
+    this.apiKey = trimmed;
+    this.state = { ...this.state, keySaved: true, key: info, error: null, rev: this.state.rev + 1 };
+    await this.save();
+    return structuredClone(this.state);
+  }
+
+  // 重新检查密钥
+  async checkKey(): Promise<CloudState> {
+    await this.load();
+    const key = this.apiKey;
+    if (!key) {
+      this.state = { ...this.state, keySaved: false, key: null, rev: this.state.rev + 1 };
+      return structuredClone(this.state);
+    }
+    try {
+      this.state = { ...this.state, key: await this.fetchKey(key), error: null };
+    } catch (error) {
+      this.state = { ...this.state, error: error instanceof Error ? error.message : String(error) };
+    }
+    return structuredClone(this.state);
+  }
+
+  // 读取密钥信息
+  private async fetchKey(key: string): Promise<CloudKeyInfo> {
+    const f = this.deps.fetchImpl ?? fetch;
+    const res = await f(`${OPENROUTER_BASE}/key`, {
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+    });
+    if (!res.ok) throw new Error(`OpenRouter key check failed (HTTP ${res.status})`);
+    const body = (await res.json()) as { data?: Record<string, unknown> };
+    const d = body.data ?? {};
+    return {
+      label: typeof d.label === 'string' ? d.label : '',
+      limitRemaining:
+        typeof d.limit_remaining === 'number' ? d.limit_remaining : null,
+      usageToday: typeof d.usage_daily === 'number' ? d.usage_daily : 0,
+      freeTier: d.is_free_tier === true,
+      freeRequestsLeft: null,
+    };
+  }
+
+  // 读取模型目录
+  async catalog(refresh: boolean): Promise<CloudCatalog> {
+    if (!refresh && this.catalogCache && this.now() - this.catalogCache.at < 24 * 3600_000) {
+      return this.catalogCache;
+    }
+    const f = this.deps.fetchImpl ?? fetch;
+    const res = await f(`${OPENROUTER_BASE}/models`, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`OpenRouter models failed (HTTP ${res.status})`);
+    const body = (await res.json()) as { data?: unknown[] };
+    const models = (body.data ?? [])
+      .map((raw) => parseCloudModel(raw))
+      .filter((model): model is CloudModelInfo => model !== null);
+    this.catalogCache = { models, at: this.now() };
+    await writeJsonAtomic(path.join(this.deps.dir, 'openrouter-catalog.json'), this.catalogCache).catch(
+      () => undefined,
+    );
+    return this.catalogCache;
+  }
+
+  // 添加模型
+  async addModel(slug: string): Promise<CloudState> {
+    await this.load();
+    if (this.state.models.some((model) => model.slug === slug)) return structuredClone(this.state);
+    const catalog = await this.catalog(false);
+    const info = catalog.models.find((model) => model.slug === slug);
+    if (!info) throw new Error('OpenRouter 目录里没有这个模型。');
+    const def: CloudModelDef = {
+      slug,
+      contextLimit: Math.min(info.contextLength, DEFAULT_CONTEXT_LIMIT),
+      replyLimit: DEFAULT_REPLY_LIMIT,
+      allowApps: false,
+      info,
+      addedAt: this.now(),
+    };
+    this.state = {
+      ...this.state,
+      models: [...this.state.models, def],
+      rev: this.state.rev + 1,
+    };
+    await this.save();
+    return structuredClone(this.state);
+  }
+
+  // 修改模型
+  async updateModel(slug: string, patch: CloudModelPatch): Promise<CloudState> {
+    await this.load();
+    this.state = {
+      ...this.state,
+      models: this.state.models.map((model) => {
+        if (model.slug !== slug) return model;
+        const contextLimit =
+          typeof patch.contextLimit === 'number'
+            ? Math.min(model.info.contextLength, Math.max(MIN_CONTEXT_LIMIT, Math.floor(patch.contextLimit)))
+            : model.contextLimit;
+        const replyLimit =
+          typeof patch.replyLimit === 'number'
+            ? Math.max(MIN_REPLY_LIMIT, Math.floor(patch.replyLimit))
+            : model.replyLimit;
+        return {
+          ...model,
+          contextLimit,
+          replyLimit,
+          allowApps: patch.allowApps ?? model.allowApps,
+        };
+      }),
+      rev: this.state.rev + 1,
+    };
+    await this.save();
+    return structuredClone(this.state);
+  }
+
+  // 删除模型
+  async removeModel(slug: string): Promise<CloudState> {
+    await this.load();
+    this.state = {
+      ...this.state,
+      models: this.state.models.filter((model) => model.slug !== slug),
+      rev: this.state.rev + 1,
+    };
+    await this.save();
+    return structuredClone(this.state);
+  }
+
+  // 修改选项
+  async setOptions(patch: Partial<CloudOptions>): Promise<CloudState> {
+    await this.load();
+    this.state = {
+      ...this.state,
+      options: { ...this.state.options, ...patch },
+      rev: this.state.rev + 1,
+    };
+    await this.save();
+    return structuredClone(this.state);
+  }
+}

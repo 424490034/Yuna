@@ -98,6 +98,12 @@ import type {
   ApiServerStatus,
 } from '../../../../../../../shared/localLlm/apiServer';
 import type {
+  CloudCatalog,
+  CloudModelPatch,
+  CloudOptions,
+  CloudState,
+} from '../../../../../../../shared/localLlm/cloud';
+import type {
   DatasetCreate,
   DatasetItem,
   DatasetRun,
@@ -434,6 +440,15 @@ export interface LocalLlmApi {
   apiServerSettingsSave: (settings: ApiServerSettings) => Promise<ApiServerSettings>;
   apiServerStart: () => Promise<ApiServerStatus>;
   apiServerStop: () => Promise<ApiServerStatus>;
+  // OpenRouter 云模型
+  cloudState: () => Promise<CloudState>;
+  cloudSetKey: (key: string) => Promise<CloudState>;
+  cloudCheckKey: () => Promise<CloudState>;
+  cloudCatalog: (refresh: boolean) => Promise<CloudCatalog>;
+  cloudAddModel: (slug: string) => Promise<CloudState>;
+  cloudUpdateModel: (slug: string, patch: CloudModelPatch) => Promise<CloudState>;
+  cloudRemoveModel: (slug: string) => Promise<CloudState>;
+  cloudSetOptions: (patch: Partial<CloudOptions>) => Promise<CloudState>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1602,6 +1617,30 @@ export const localLlmApi: LocalLlmApi = {
   },
   async apiServerStop() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.apiServerStop.path, {})) as ApiServerStatus;
+  },
+  async cloudState() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudState.path, {})) as CloudState;
+  },
+  async cloudSetKey(key) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudSetKey.path, { key })) as CloudState;
+  },
+  async cloudCheckKey() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudCheckKey.path, {})) as CloudState;
+  },
+  async cloudCatalog(refresh) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudCatalog.path, { refresh })) as CloudCatalog;
+  },
+  async cloudAddModel(slug) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudAddModel.path, { slug })) as CloudState;
+  },
+  async cloudUpdateModel(slug, patch) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudUpdateModel.path, { slug, patch })) as CloudState;
+  },
+  async cloudRemoveModel(slug) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudRemoveModel.path, { slug })) as CloudState;
+  },
+  async cloudSetOptions(patch) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudSetOptions.path, { patch })) as CloudState;
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

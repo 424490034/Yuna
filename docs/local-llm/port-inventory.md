@@ -12,7 +12,7 @@
 | adventure | 980 | ✅ | `adventureStore.ts` / `adventureRuns.ts` / `shared/adventure*.ts` / Adventure 工作区 |
 | bench（wbench 写作基准） | 1064 | ✅ | `writingBench.ts` 纯逻辑 + `writingBenchService.ts`（运行 / 提示词存储、后台生成、自动配对）+ 8 条路由 / API + 写作基准页面（运行列表 / 新建 / 输出 / 投票 / Elo） |
 | chat | — | — | 排除（Chat 不搬） |
-| cloud（OpenRouter） | 2207 | ◐ | `shared/localLlm/cloud.ts` 类型与纯函数已搬（云模型 id、微美元格式、错误分类、采样支持）；缺主进程网关 / 花费账本 / 页面 |
+| cloud（OpenRouter） | 2207 | ◐ | `cloud.ts` 类型与纯函数 + `openRouterService.ts`（加密密钥 / 目录 / 已添加模型 / 选项 / 花费记录骨架）+ 8 条路由 / API 已搬；缺对话网关、花费扣减、页面 |
 | compare（对话对比） | 81 | — | 属于 Chat，排除 |
 | dataset（数据集批量生成 / 评审） | 390 | ✅ | 纯逻辑 + 运行服务 + 路由 / API + Dataset 页面（列表 / 新建 / 运行详情 / 评审 / 重试 / 导出 / 文件导入 / 删除运行） |
 | discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |
