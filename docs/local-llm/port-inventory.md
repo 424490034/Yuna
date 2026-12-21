@@ -30,7 +30,7 @@
 | rag（文档 RAG） | 661 | ✗ | 未搬运 |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置已搬；缺 clone、skills、pool、remote API |
 | remote（vast.ai 租用） | 6102 | ✗ | 未搬运 |
-| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API 已搬；缺设置页面 UI 与更多 OpenAI 兼容端点 |
+| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签（设置 / 启停 / 日志）已搬；缺更多 OpenAI 兼容端点与自动启动 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
 | voice（语音） | 428 | ✗ | 未搬运 |
@@ -48,7 +48,7 @@
 | ModelsPage | 707 | ✅ | 模型库 |
 | DiscoverPage | 177 | ✅ | `DiscoverDialog` |
 | DatasetPage | 432 | ✅ | Dataset 工作区（左列表 / 新建表单 / 运行详情）已接入模式页签 |
-| DeveloperPage | 355 | ✗ | API 服务器 / 开发者选项 |
+| DeveloperPage | 355 | ◐ | 开发者页签（API 服务器设置 / 启停 / 日志） |
 | OpenRouterPage | 38 | ✗ | OpenRouter 云模型 |
 | VastPage | 115 | ✗ | vast.ai GPU 租用 |
 | SettingsPage | 334 | ◐ | 部分设置（按模式设置等）已有 |

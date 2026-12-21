@@ -1,0 +1,285 @@
+/**
+ * 开发者页：本地 API 服务器（OpenAI 兼容）设置、启停状态与请求日志。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, InputNumber, Select, Switch } from 'antd';
+import styled from 'styled-components';
+import type {
+  ApiRequestLog,
+  ApiServerSettings,
+  ApiServerStatus,
+} from '../../../../../../../../shared/localLlm/apiServer';
+import { DEFAULT_API_SERVER_SETTINGS } from '../../../../../../../../shared/localLlm/apiServer';
+import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { localLlmApi } from '../../apis/localLlmApi';
+
+// 页面
+const Wrap = styled.div`
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px;
+`;
+
+// 居中列
+const Column = styled.div`
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`;
+
+// 标题
+const Title = styled.h1`
+  margin: 0;
+  font-size: var(--void-font-size-lg);
+  font-weight: var(--void-font-weight-semibold);
+  color: ${theme.textPrimary};
+`;
+
+// 字段
+const Field = styled.label`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 行
+const Row = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+`;
+
+// 提示
+const Hint = styled.div`
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  line-height: 1.6;
+`;
+
+// 卡片
+const Card = styled.section`
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-md);
+  background: ${theme.panel};
+  padding: 12px 14px;
+`;
+
+// 表格
+const Table = styled.table`
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textPrimary};
+
+  th,
+  td {
+    text-align: left;
+    padding: 4px 6px;
+    border-bottom: 1px solid ${theme.borderSoft};
+  }
+
+  th {
+    color: ${theme.textMuted};
+    font-weight: var(--void-font-weight-medium);
+  }
+`;
+
+// 开发者工作区
+export function DeveloperWorkspace(): ReactElement {
+  // 设置
+  const [settings, setSettings] = useState<ApiServerSettings>(DEFAULT_API_SERVER_SETTINGS);
+  // 状态
+  const [status, setStatus] = useState<ApiServerStatus>({ running: false, port: null, address: null });
+  // 日志
+  const [logs, setLogs] = useState<ApiRequestLog[]>([]);
+  // 忙碌
+  const [busy, setBusy] = useState(false);
+  // 提示
+  const [message, setMessage] = useState<string | null>(null);
+
+  // 读取状态与日志
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await localLlmApi.apiServerStatus());
+      setLogs(await localLlmApi.apiServerLogs());
+    } catch {
+      setMessage('无法读取服务器状态');
+    }
+  }, []);
+
+  // 打开时读取
+  useEffect(() => {
+    void localLlmApi
+      .apiServerSettingsGet()
+      .then(setSettings)
+      .catch(() => undefined);
+    void refresh();
+  }, [refresh]);
+
+  // 保存设置
+  const save = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setSettings(await localLlmApi.apiServerSettingsSave(settings));
+      setMessage('设置已保存');
+    } catch {
+      setMessage('保存失败');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, settings]);
+
+  // 启动
+  const start = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await localLlmApi.apiServerSettingsSave(settings);
+      setStatus(await localLlmApi.apiServerStart());
+      setMessage('服务器已启动');
+    } catch {
+      setMessage('启动失败（端口可能被占用）');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, settings]);
+
+  // 停止
+  const stop = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setStatus(await localLlmApi.apiServerStop());
+      setMessage('服务器已停止');
+    } catch {
+      setMessage('停止失败');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy]);
+
+  return (
+    <Wrap>
+      <Column>
+        <Title>开发者</Title>
+        <Card>
+          <Row>
+            <strong>本地 API 服务器</strong>
+            <Hint>{status.running ? `运行中 · ${status.address}` : '未运行'}</Hint>
+            {status.running ? (
+              <Button size="small" danger loading={busy} onClick={() => void stop()}>
+                停止
+              </Button>
+            ) : (
+              <Button size="small" type="primary" loading={busy} onClick={() => void start()}>
+                启动
+              </Button>
+            )}
+            <Button size="small" loading={busy} disabled={busy} onClick={() => void save()}>
+              保存设置
+            </Button>
+            <Button size="small" onClick={() => void refresh()}>
+              刷新日志
+            </Button>
+          </Row>
+          <Hint>
+            其他程序可用 OpenAI 兼容接口访问本机模型：GET /v1/models，POST /v1/chat/completions（支持 stream）。
+          </Hint>
+          {message ? <Hint>{message}</Hint> : null}
+        </Card>
+        <Card>
+          <Field>
+            <span>端口</span>
+            <InputNumber
+              min={1024}
+              max={65535}
+              value={settings.port}
+              onChange={(value) =>
+                setSettings((previous) => ({ ...previous, port: typeof value === 'number' ? value : previous.port }))
+              }
+            />
+          </Field>
+          <Field>
+            <span>监听地址</span>
+            <Select
+              value={settings.bind}
+              options={[
+                { value: 'localhost', label: '仅 127.0.0.1' },
+                { value: 'lan', label: '所有网卡（局域网可访问）' },
+              ]}
+              onChange={(value: 'localhost' | 'lan') => setSettings((previous) => ({ ...previous, bind: value }))}
+            />
+          </Field>
+          <Field>
+            <span>API Key（留空 = 不鉴权；客户端用 Authorization: Bearer &lt;key&gt;）</span>
+            <Input
+              value={settings.apiKey}
+              onChange={(event) => setSettings((previous) => ({ ...previous, apiKey: event.target.value }))}
+            />
+          </Field>
+          <Field>
+            <span>默认模型 ID（请求未指定模型时；空 = 已加载的模型）</span>
+            <Input
+              value={settings.defaultModelId}
+              onChange={(event) =>
+                setSettings((previous) => ({ ...previous, defaultModelId: event.target.value }))
+              }
+            />
+          </Field>
+          <Field>
+            <span>允许跨域（CORS）</span>
+            <Switch
+              checked={settings.cors}
+              onChange={(checked) => setSettings((previous) => ({ ...previous, cors: checked }))}
+            />
+          </Field>
+          <Field>
+            <span>未知模型时回退到默认 / 已加载模型</span>
+            <Switch
+              checked={settings.unknownModelFallback}
+              onChange={(checked) =>
+                setSettings((previous) => ({ ...previous, unknownModelFallback: checked }))
+              }
+            />
+          </Field>
+        </Card>
+        <Card>
+          <Hint>请求日志（最近 {logs.length} 条）</Hint>
+          <Table>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>路径</th>
+                <th>模型</th>
+                <th>状态</th>
+                <th>耗时</th>
+                <th>流式</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.slice(0, 50).map((log) => (
+                <tr key={log.id}>
+                  <td>{new Date(log.at).toLocaleTimeString()}</td>
+                  <td>{log.path}</td>
+                  <td>{log.model ?? log.requestedModel ?? ''}</td>
+                  <td>{log.status ?? ''}</td>
+                  <td>{log.durationMs !== undefined ? `${log.durationMs}ms` : ''}</td>
+                  <td>{log.stream ? '是' : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      </Column>
+    </Wrap>
+  );
+}

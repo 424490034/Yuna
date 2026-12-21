@@ -1633,6 +1633,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：API 服务器设置页面 UI（开发者页），再推进 cloud / remote 等。
 
+## 165. 开发者页：本地 API 服务器设置与日志
+
+- 新增 `components/developer/DeveloperWorkspace.tsx`：
+  - 状态行：运行中 / 未运行 + 地址，启动 / 停止、保存设置、刷新日志；
+  - 设置：端口、监听地址（仅 127.0.0.1 / 所有网卡）、API Key、默认模型 ID、CORS、未知模型回退；
+  - 请求日志表：时间、路径、模型、状态、耗时、是否流式（最近 50 条）。
+- `LocalLlmContent` 模式页签新增“开发者”，渲染 `DeveloperWorkspace`；`LocalLlmContent.test.tsx` 增加断言与 mock。
+- 验证：LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：cloud（OpenRouter）/ remote（vast.ai）/ phone / guided / re-clone 等。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

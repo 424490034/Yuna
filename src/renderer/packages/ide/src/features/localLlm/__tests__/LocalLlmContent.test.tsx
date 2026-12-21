@@ -30,6 +30,17 @@ jest.mock('../apis/localLlmApi', () => ({
     datasetList: jest.fn(async () => []),
     promptsList: jest.fn(async () => []),
     wbenchList: jest.fn(async () => []),
+    apiServerStatus: jest.fn(async () => ({ running: false, port: null, address: null })),
+    apiServerLogs: jest.fn(async () => []),
+    apiServerSettingsGet: jest.fn(async () => ({
+      autoStart: false,
+      port: 8765,
+      bind: 'localhost' as const,
+      apiKey: '',
+      cors: true,
+      defaultModelId: '',
+      unknownModelFallback: false,
+    })),
   },
 }));
 
@@ -61,6 +72,10 @@ describe('LocalLlmPage 模式切换', () => {
     fireEvent.click(screen.getByText('写作基准'));
     await waitFor(() => expect(localLlmApi.wbenchList).toHaveBeenCalled());
     expect(screen.getAllByText('写作基准').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByText('开发者'));
+    await waitFor(() => expect(screen.getByText('本地 API 服务器')).toBeInTheDocument());
+    expect(localLlmApi.apiServerStatus).toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());
