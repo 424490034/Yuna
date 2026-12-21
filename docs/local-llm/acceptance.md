@@ -1301,6 +1301,22 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Reverse engineering 完整实现。
 
+## 121. Reverse engineering 完整化 1：REA MCP 工具、会话与工具循环
+
+- 新增 `shared/localLlm/re.ts`：`ReToolInfo`、`ReToolCall`、`ReMessage`（user / assistant / tool，带 toolCalls / toolCallId / name）、`ReSession`、`ReSessionSummary`、`ReChatRequest`、`ReChatResponse`。
+- 新增 `main/utils/localLlm/reTools.ts`：`listReaTools`（通过 Yuna MCP 服务列出所有 server 的工具，筛选 `rea__` 前缀）、`callReaTool`（经 `mcpDataPlane.callTool` 调用，返回文本与 isError）。
+- 新增 `main/utils/localLlm/reSessionStore.ts`：`<配置目录>/re/sessions.json` 会话持久化（list / get / create / save / delete）。
+- 新增 `main/utils/localLlm/reToolChat.ts`：`runReChatTurn(deps, session, text)`：
+  - `RE_TOOL_SYSTEM_PROMPT`（工具版逆向工程师提示词）+ re 模式附加提示；
+  - 把 `ReToolInfo` 转为 OpenAI `tools` 定义（`tool_choice: 'auto'`），以 re 模式采样调用 `chatCompletions`；
+  - 模型返回 `tool_calls` 时逐个执行 REA 工具（参数 JSON 解析失败 / 未知工具 / 工具异常都会回填错误文本），把结果作为 `tool` 消息追加后继续，最多 12 轮，直到模型给出最终文本；
+  - 记录 `toolsUsed`。
+- 新增 6 条路由：`/local-llm/re/tools`、`sessions`、`session-get`、`session-create`、`session-delete`、`turn`；`LocalLlmApi` 新增对应方法。
+- `ReWorkspace` 重写：会话列表（新建 / 打开 / 删除）、REA 工具数量提示（未检测到时提示在 MCP 设置中配置 REA 服务器）、对话消息（user / assistant / tool 调用结果）、发送走 `reTurn` 工具循环。
+- 验证：新增 `reToolChat.test.ts`（假模型客户端 + 假工具：模型先调用 `rea__open_binary`，结果回填后给出最终回答）；reToolChat / reChat / contracts / handlers / LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE 练习 / 批量运行 / 轨迹与评分（按参考项目继续补齐）。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

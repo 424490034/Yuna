@@ -124,6 +124,15 @@ import {
   parseChapterProposals,
   parseSceneProposals,
 } from '../../../../../shared/localLlm/writingGuided';
+import type {
+  ReChatResponse,
+  ReSession,
+  ReSessionSummary,
+  ReToolInfo,
+} from '../../../../../shared/localLlm/re';
+import { ReSessionStore } from '../../../localLlm/reSessionStore';
+import { callReaTool, listReaTools } from '../../../localLlm/reTools';
+import { runReChatTurn } from '../../../localLlm/reToolChat';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -475,6 +484,24 @@ export interface LocalLlmRouteHandlers {
   writingGuidedPlanScenes: (
     context?: LocalLlmHandlerContext<{ id: string; chapterId: string }>,
   ) => Promise<WritingSceneProposal[]>;
+  // 列出 REA MCP 工具
+  reTools: () => Promise<ReToolInfo[]>;
+  // 列出 RE 会话
+  reSessions: () => Promise<ReSessionSummary[]>;
+  // 读取 RE 会话
+  reSessionGet: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<ReSession | null>;
+  // 新建 RE 会话
+  reSessionCreate: (
+    context?: LocalLlmHandlerContext<{ title?: string; modelId?: string | null }>,
+  ) => Promise<ReSession>;
+  // 删除 RE 会话
+  reSessionDelete: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<{ ok: true }>;
+  // RE 会话发送消息（工具循环）
+  reTurn: (
+    context?: LocalLlmHandlerContext<{ sessionId: string; text: string }>,
+  ) => Promise<ReChatResponse>;
   // Coding 模式对话
   codingChat: (
     context?: LocalLlmHandlerContext<{
@@ -542,6 +569,14 @@ export function createLocalLlmHandlers(
   let adventureStore: AdventureStore | null = null;
   let adventureRuns: AdventureRuns | null = null;
   let buildUpdater: LlamaBuildUpdater | null = null;
+  let reStore: ReSessionStore | null = null;
+  // 延迟创建 RE 会话存储
+  const getReStore = (service: LocalLlmService): ReSessionStore => {
+    if (!reStore) {
+      reStore = new ReSessionStore(path.join(path.dirname(service.getConfigFilePath()), 're'));
+    }
+    return reStore;
+  };
   let writingStore: WritingStore | null = null;
   let writingRuns: WritingRuns | null = null;
   // 延迟创建写作存储与任务管理
@@ -2041,6 +2076,85 @@ export function createLocalLlmHandlers(
           },
         );
         return parseSceneProposals(result.text);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reTools() {
+      try {
+        return await listReaTools();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reSessions() {
+      const service = requireService(getService);
+      try {
+        return await getReStore(service).list();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reSessionGet(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getReStore(service).get(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reSessionCreate(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      const title = isRecord(body) && typeof body.title === 'string' ? body.title : '';
+      const modelId =
+        isRecord(body) && typeof body.modelId === 'string' && body.modelId ? body.modelId : null;
+      try {
+        return await getReStore(service).create(title, modelId);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reSessionDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        await getReStore(service).delete(body.id);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reTurn(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.sessionId !== 'string' ||
+        typeof body.text !== 'string' ||
+        !body.text.trim()
+      ) {
+        throw unavailable();
+      }
+      try {
+        const store = getReStore(service);
+        const session = await store.get(body.sessionId);
+        if (!session) throw unavailable();
+        const result = await runReChatTurn(
+          {
+            service,
+            modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+            listTools: listReaTools,
+            callTool: callReaTool,
+          },
+          session,
+          body.text,
+        );
+        await store.save(result.session);
+        return result;
       } catch {
         throw unavailable();
       }

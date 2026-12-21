@@ -1614,6 +1614,18 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmWritingGuidedPlanScenes',
     path: '/local-llm/writing/guided-plan-scenes',
   },
+  // 列出 REA MCP 工具
+  reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
+  // 列出 RE 会话
+  reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
+  // 读取 RE 会话
+  reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },
+  // 新建 RE 会话
+  reSessionCreate: { name: 'LocalLlmReSessionCreate', path: '/local-llm/re/session-create' },
+  // 删除 RE 会话
+  reSessionDelete: { name: 'LocalLlmReSessionDelete', path: '/local-llm/re/session-delete' },
+  // RE 会话发送消息（工具循环）
+  reTurn: { name: 'LocalLlmReTurn', path: '/local-llm/re/turn' },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话

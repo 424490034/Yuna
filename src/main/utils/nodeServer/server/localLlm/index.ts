@@ -204,3 +204,16 @@ export const localLlmWritingGuidedSaveHandler = handlers.writingGuidedSave;
 export const localLlmWritingGuidedPlanChaptersHandler = handlers.writingGuidedPlanChapters;
 // guided 规划场景
 export const localLlmWritingGuidedPlanScenesHandler = handlers.writingGuidedPlanScenes;
+
+// 列出 REA MCP 工具
+export const localLlmReToolsHandler = handlers.reTools;
+// 列出 RE 会话
+export const localLlmReSessionsHandler = handlers.reSessions;
+// 读取 RE 会话
+export const localLlmReSessionGetHandler = handlers.reSessionGet;
+// 新建 RE 会话
+export const localLlmReSessionCreateHandler = handlers.reSessionCreate;
+// 删除 RE 会话
+export const localLlmReSessionDeleteHandler = handlers.reSessionDelete;
+// RE 会话发送消息（工具循环）
+export const localLlmReTurnHandler = handlers.reTurn;

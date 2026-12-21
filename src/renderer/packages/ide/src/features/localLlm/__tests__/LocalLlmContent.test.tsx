@@ -25,6 +25,8 @@ jest.mock('../apis/localLlmApi', () => ({
     writingJobs: jest.fn(async () => []),
     getModeDefaults: jest.fn(async () => ({})),
     getLoadedPreset: jest.fn(async () => null),
+    reSessions: jest.fn(async () => []),
+    reTools: jest.fn(async () => []),
   },
 }));
 
@@ -45,7 +47,9 @@ describe('LocalLlmPage 模式切换', () => {
     expect(screen.getByLabelText('Coding 对话')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Reverse engineering'));
-    expect(screen.getByLabelText('Reverse engineering 对话')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /新建会话/ })).toBeInTheDocument(),
+    );
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());

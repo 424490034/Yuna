@@ -83,6 +83,12 @@ import type {
   WritingGuidedState,
   WritingSceneProposal,
 } from '../../../../../../../shared/localLlm/writing';
+import type {
+  ReChatResponse,
+  ReSession,
+  ReSessionSummary,
+  ReToolInfo,
+} from '../../../../../../../shared/localLlm/re';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -317,6 +323,18 @@ export interface LocalLlmApi {
   writingGuidedPlanChapters: (id: string) => Promise<WritingChapterProposal[]>;
   // guided 规划场景
   writingGuidedPlanScenes: (id: string, chapterId: string) => Promise<WritingSceneProposal[]>;
+  // 列出 REA MCP 工具
+  reTools: () => Promise<ReToolInfo[]>;
+  // 列出 RE 会话
+  reSessions: () => Promise<ReSessionSummary[]>;
+  // 读取 RE 会话
+  reSessionGet: (id: string) => Promise<ReSession | null>;
+  // 新建 RE 会话
+  reSessionCreate: (title?: string, modelId?: string | null) => Promise<ReSession>;
+  // 删除 RE 会话
+  reSessionDelete: (id: string) => Promise<void>;
+  // RE 会话发送消息（工具循环）
+  reTurn: (sessionId: string, text: string) => Promise<ReChatResponse>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1317,6 +1335,27 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingGuidedPlanScenes(id, chapterId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedPlanScenes.path, { id, chapterId })) as WritingSceneProposal[];
+  },
+  async reTools() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];
+  },
+  async reSessions() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSessions.path, {})) as ReSessionSummary[];
+  },
+  async reSessionGet(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSessionGet.path, { id })) as ReSession | null;
+  },
+  async reSessionCreate(title, modelId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSessionCreate.path, {
+      ...(title !== undefined ? { title } : {}),
+      ...(modelId !== undefined ? { modelId } : {}),
+    })) as ReSession;
+  },
+  async reSessionDelete(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSessionDelete.path, { id });
+  },
+  async reTurn(sessionId, text) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTurn.path, { sessionId, text })) as ReChatResponse;
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {
