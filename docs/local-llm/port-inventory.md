@@ -10,7 +10,7 @@
 | 参考模块 | 行数 | 状态 | 我们的对应物 / 缺口 |
 | --- | ---: | --- | --- |
 | adventure | 980 | ✅ | `adventureStore.ts` / `adventureRuns.ts` / `shared/adventure*.ts` / Adventure 工作区 |
-| bench（wbench 写作基准） | 1064 | ✗ | 未搬运 |
+| bench（wbench 写作基准） | 1064 | ◐ | `shared/localLlm/writingBench.ts` 纯逻辑已搬（提示词 / 候选 / 输出 / 配对 / Elo / 速度 / 校验）；缺主进程 runner 与 wbench 页面 |
 | chat | — | — | 排除（Chat 不搬） |
 | cloud（OpenRouter） | 2207 | ✗ | 未搬运 |
 | compare（对话对比） | 81 | — | 属于 Chat，排除 |
@@ -34,7 +34,7 @@
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
 | voice（语音） | 428 | ✗ | 未搬运 |
-| wbench | 50 | ✗ | 未搬运 |
+| wbench | 50 | ◐ | 共享逻辑已搬；缺 runner 与页面 |
 | web（网页抓取 / 搜索工具） | 295 | ✅ | `web.ts` + `webHtml.ts` + `webTools.ts` + `webSettingsStore.ts`；设置路由 / API；接入 RE 工具循环（RE 设置窗口可开关、选提供方、SearXNG 地址、允许本机） |
 | writing（写作任务） | 981 | ✅ | `writingRuns.ts` / `writingPrompts.ts` / `WritingEditor` |
 

@@ -1585,6 +1585,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：wbench（写作基准，依赖 judge）。
 
+## 161. 写作基准（wbench）共享纯逻辑
+
+- 新增 `shared/localLlm/writingBench.ts`：
+  - 类型：`BenchPrompt` / `BenchCandidate`（sampling 用 `LocalLlmModeSampling`、load 用 `LocalLlmLoadPreset`）/ `BenchOutput` / `BenchPair` / `WritingBenchRun` / `BenchScore` / `BenchSpeed`；
+  - 常量：`BENCH_SYSTEM_PROMPT`、`BUILTIN_PROMPTS`（8 条）、`ELO_START` / `ELO_K`；
+  - 纯函数：`benchMessages`、`outputKey`、`newRun`、`nextOutput`、`addPairs`、`nextPair`、`newEloStat`、`applyEloVote`、`scores`（you / judge）、`speedByCandidate`、`randomSeeds`、`cleanPrompts`、`cleanRun`。
+- 新增 `writingBench.test.ts`（运行规划数量与 key、配对 + 投票 + Elo、速度统计与校验）。
+- 验证：writingBench 测试 3 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：wbench 主进程 runner 与页面。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
