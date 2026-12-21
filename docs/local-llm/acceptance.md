@@ -1488,6 +1488,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 141. Writing 侧栏新增“上下文”分页：提示词预览
+
+- `WritingSidePanel` 新增“上下文”分页（位于 场景 之后）：显示发给模型的用户消息预览（`writingUserMessage(state, sceneId, 'continue')`），包含章节 / 场景信息、设定集、状态事实与正文；说明中注明不含系统提示与模式附加提示词。
+- `WritingEditor` 用 `useMemo` 计算 `promptPreview` 并传入侧栏。
+- `WritingEditor.test.tsx` 新增“上下文”分页断言（预览包含场景节拍文本）。
+- 验证：WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 140. Writing 场景面板补齐：视角人物 / 在场人物 / 固定带入设定
 
 - `WritingScene` 早已有 `pov` / `present` / `sticky`（触发匹配用），但 UI 未暴露；本轮在 `WritingSidePanel` 的“场景”分页补齐：

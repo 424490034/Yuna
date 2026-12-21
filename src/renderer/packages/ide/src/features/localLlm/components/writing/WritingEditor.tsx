@@ -26,6 +26,7 @@ import {
 import styled from 'styled-components';
 import type { WritingOutline, WritingSceneStatus } from '../../../../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../../../../shared/localLlm/writing';
+import { writingUserMessage } from '../../../../../../../../shared/localLlm/writingPrompts';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
@@ -561,6 +562,12 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     };
   }, [outline, projectState, state.selectedSceneId, text]);
 
+  // 发给模型的用户消息预览
+  const promptPreview = useMemo(() => {
+    if (!projectState || !state.selectedSceneId) return '';
+    return writingUserMessage(projectState, state.selectedSceneId, 'continue');
+  }, [projectState, state.selectedSceneId]);
+
   if (!projectState || !outline) {
     return <Wrap />;
   }
@@ -878,6 +885,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           bible={projectState.bible ?? []}
           wordCount={text.length}
           checking={checking}
+          promptPreview={promptPreview}
           onPatchScene={patchScene}
           onRunCheck={() => void runCheck()}
           onOpenState={() => setStateOpen(true)}

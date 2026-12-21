@@ -19,11 +19,12 @@ import { WRITING_STATE_KIND_LABELS } from '../../../../../../../../shared/localL
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 
 // 分页
-type PanelTab = 'scene' | 'checks' | 'state' | 'bible' | 'project';
+type PanelTab = 'scene' | 'context' | 'checks' | 'state' | 'bible' | 'project';
 
 // 分页定义
 const TABS: { id: PanelTab; label: string }[] = [
   { id: 'scene', label: '场景' },
+  { id: 'context', label: '上下文' },
   { id: 'checks', label: '检查' },
   { id: 'state', label: '状态' },
   { id: 'bible', label: '设定' },
@@ -123,6 +124,22 @@ const Hint = styled.div`
   line-height: 1.6;
 `;
 
+// 提示词预览
+const PromptBox = styled.pre`
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-sm);
+  background: ${theme.overlay};
+  color: ${theme.textPrimary};
+  font-size: var(--void-font-size-xs);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 460px;
+  overflow-y: auto;
+`;
+
 // 卡片
 const Card = styled.div`
   border: 1px solid ${theme.borderSoft};
@@ -165,6 +182,8 @@ interface WritingSidePanelProps {
   bible: WritingBibleEntry[];
   wordCount: number;
   checking: boolean;
+  // 发给模型的用户消息预览
+  promptPreview: string;
   onPatchScene: (
     patch: Partial<{
       title: string;
@@ -311,6 +330,16 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
               />
             </Field>
             <Hint>章节：{props.chapter.title || '未命名章节'}</Hint>
+          </>
+        ) : null}
+        {tab === 'context' ? (
+          <>
+            <Hint>
+              发给模型的用户消息预览（不含系统提示与模式附加提示词）。包含章节 / 场景信息、设定集、状态事实与正文。
+            </Hint>
+            <PromptBox aria-label="提示词预览">
+              {props.promptPreview || '选择一个场景后显示。'}
+            </PromptBox>
           </>
         ) : null}
         {tab === 'checks' ? (
