@@ -98,7 +98,7 @@ export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
       ) : null}
       {props.measuredVramBytes !== null && props.measuredVramBytes !== undefined ? (
         <MutedText>
-          本机实测显存增量 {formatBytes(props.measuredVramBytes)}（来自 GPU 层数扫描）
+          本机实测显存增量 {formatBytes(props.measuredVramBytes)}（来自 GPU 层数扫描，已用于校准上方估算）
         </MutedText>
       ) : null}
       <MutedText>主权重 {formatBytes(props.model.sizeBytes)}</MutedText>

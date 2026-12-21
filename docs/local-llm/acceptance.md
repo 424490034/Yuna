@@ -984,6 +984,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 说明：这是实测参考值展示，尚未把校准值反馈到引擎 `estimate` 的数值或拟合成本模型。
 
+## 93. 部署功能补齐 39：实测显存回写加载估算展示
+
+- `applyVramCalibration(estimate, measuredVramBytes)`：用本机实测显存增量替换 `vramBytes`，把差值计入 `totalBytes`，并按 `totalBytes <= memoryBudgetBytes` 重新计算 `fits`；无实测值原样返回。
+- `ModelLoadPanel` 读取当前五维校准值后，在传给 `MemoryEstimate` 前应用该函数；`MemoryEstimate` 的实测提示改为“已用于校准上方估算”。
+- 验证：`localLlmCalibration.test.ts` 新增用例（900 total / 600 vram / 1000 budget → measured 800 → total 1100, fits false），2 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+说明：这是 UI 侧的显存数值替换与重新判定，不改引擎侧返回的原始 estimate；build 自动更新器与按模式设置仍未接。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

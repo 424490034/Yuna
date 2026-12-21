@@ -28,6 +28,7 @@ import {
   type LoadPresetFormState,
 } from '../utils/loadPreset';
 import {
+  applyVramCalibration,
   buildVramCalibrationKey,
   readVramCalibration,
 } from '../utils/localLlmCalibration';
@@ -132,6 +133,11 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
         }),
       ),
     [form.batchSize, form.cpuMoeMode, form.gpuLayers, form.kvCacheType, model.id],
+  );
+  // 校准后的估算：有实测显存时替换显存部分并重新判断是否放得下
+  const calibratedEstimate = useMemo(
+    () => (estimate ? applyVramCalibration(estimate, measuredVramBytes) : null),
+    [estimate, measuredVramBytes],
   );
 
   // 表单变化后防抖请求动态估算；组件卸载或表单再次变化时丢弃旧结果
@@ -251,7 +257,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
         model={model}
         capabilities={capabilities}
         backend={form.backend}
-        estimate={estimate}
+        estimate={calibratedEstimate}
         measuredVramBytes={measuredVramBytes}
       />
       <SectionBlock>
