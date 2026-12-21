@@ -156,3 +156,6 @@ export const localLlmWritingJobsHandler = handlers.writingJobs;
 export const localLlmWritingAbortHandler = handlers.writingAbort;
 // 忘掉写作任务
 export const localLlmWritingDismissHandler = handlers.writingDismiss;
+
+// Coding 模式对话
+export const localLlmCodingChatHandler = handlers.codingChat;

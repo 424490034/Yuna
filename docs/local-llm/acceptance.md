@@ -1163,6 +1163,20 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：本地实机验收 Writing 窗口；然后 Coding、Reverse engineering。
 
+## 110. 部署功能补齐 56：Coding 模式对话
+
+- 新增 `main/utils/localLlm/codingChat.ts`：`runCodingChat(service, modeDefaults, { modelId, messages })`：
+  - 模型解析：优先使用已就绪实例（指定模型或当前已加载）；否则用 coding 模式的加载覆盖调用 `loadInstance` 并轮询到就绪（120s 超时）；
+  - 采样取 `resolveModeSampling('coding')`（temperature / top_p / top_k / min_p / repeat_penalty / presence_penalty / frequency_penalty / max_tokens / seed），默认 `max_tokens: 1024`；
+  - 系统提示 `CODING_SYSTEM_PROMPT`（代码助手）+ coding 模式附加提示词；
+  - 调用 `chatCompletions` 返回模型文本。
+- 新增路由 `/local-llm/coding/chat` 与 `LocalLlmApi.codingChat`；handler 校验 messages（user / assistant，非空）。
+- 新增 `CodingWorkspace` 窗口（模式切换新增 **Coding**）：对话消息列表、输入框（Ctrl+Enter 发送）、模型选择（当前已加载或指定模型）、清空对话、错误提示。
+- 说明：参考项目的 Coding 模式没有独立页面（供 Coding Agent 使用其加载 / 采样 / 提示词设置）；这里在本地模型窗口内提供使用同一套 coding 模式设置的代码问答工作区。
+- 验证：新增 `codingChat.test.ts`（假模型客户端：system 提示、消息透传、max_tokens 1024）通过；contracts / handlers / controller 测试通过（共 122 tests）。ESLint exit 0；本改动文件无 TS 错误（并行会话把共享 node_modules 的 electron 升级到 44.11.5 后，typecheck 出现 40 个与本改动无关的 clipboard / Electron 类型错误）。
+
+下一步：Reverse engineering 模式；本地实机验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

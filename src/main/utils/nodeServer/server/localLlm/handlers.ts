@@ -100,6 +100,7 @@ import type {
 } from '../../../../../shared/localLlm/writing';
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
+import { runCodingChat } from '../../../localLlm/codingChat';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -383,6 +384,13 @@ export interface LocalLlmRouteHandlers {
   writingAbort: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
   // 忘掉写作任务
   writingDismiss: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
+  // Coding 模式对话
+  codingChat: (
+    context?: LocalLlmHandlerContext<{
+      modelId?: string | null;
+      messages: { role: 'user' | 'assistant'; content: string }[];
+    }>,
+  ) => Promise<{ text: string }>;
 }
 
 // 构造统一不可用错误
@@ -1617,6 +1625,36 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
       getWriting(service).runs.dismiss(body.jobId);
       return { ok: true as const };
+    },
+    async codingChat(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        !Array.isArray(body.messages) ||
+        body.messages.length === 0 ||
+        body.messages.some(
+          (item) =>
+            !isRecord(item) ||
+            (item.role !== 'user' && item.role !== 'assistant') ||
+            typeof item.content !== 'string',
+        )
+      ) {
+        throw unavailable();
+      }
+      const modelId = typeof body.modelId === 'string' && body.modelId ? body.modelId : null;
+      try {
+        return await runCodingChat(
+          service,
+          (id) => service.getModeDefaults()[id],
+          {
+            modelId,
+            messages: body.messages as { role: 'user' | 'assistant'; content: string }[],
+          },
+        );
+      } catch {
+        throw unavailable();
+      }
     },
   };
 }

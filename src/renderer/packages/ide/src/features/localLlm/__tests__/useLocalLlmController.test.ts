@@ -102,6 +102,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     writingJobs: jest.fn(async () => []),
     writingAbort: jest.fn(async () => undefined),
     writingDismiss: jest.fn(async () => undefined),
+    codingChat: jest.fn(async () => ({ text: '' })),
     ...overrides,
   };
 }

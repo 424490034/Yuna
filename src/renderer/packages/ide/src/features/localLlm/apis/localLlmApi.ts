@@ -263,6 +263,11 @@ export interface LocalLlmApi {
   writingAbort: (jobId: string) => Promise<void>;
   // 忘掉写作任务
   writingDismiss: (jobId: string) => Promise<void>;
+  // Coding 模式对话
+  codingChat: (input: {
+    modelId: string | null;
+    messages: { role: 'user' | 'assistant'; content: string }[];
+  }) => Promise<{ text: string }>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -1198,5 +1203,10 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingDismiss(jobId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingDismiss.path, { jobId });
+  },
+  async codingChat(input) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {
+      text: string;
+    };
   },
 };
