@@ -1,0 +1,53 @@
+/**
+ * WritingStore 测试：创建项目、读取、保存大纲与场景正文、更新与删除。
+ * @jest-environment node
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { WritingStore } from '../writingStore';
+
+describe('WritingStore', () => {
+  it('创建项目并读写大纲、场景正文、标题与模型', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      expect(project.title).toBe('灯塔');
+      const state = await store.get(project.id);
+      expect(state.outline.chapters).toHaveLength(1);
+      const scene = state.outline.chapters[0].scenes[0];
+      expect(scene.title).toBe('场景 1');
+      expect(state.texts[scene.id]).toBe('');
+
+      await store.saveSceneText(project.id, scene.id, '夜色里，灯塔亮着。');
+      state.outline.chapters[0].scenes[0].beats = '主角来到灯塔';
+      state.outline.chapters[0].scenes[0].status = 'draft';
+      await store.saveOutline(project.id, state.outline);
+      await store.updateProject(project.id, { title: '灯塔（修订）', modelId: 'model-a' });
+
+      const fresh = await store.get(project.id);
+      expect(fresh.project.title).toBe('灯塔（修订）');
+      expect(fresh.project.modelId).toBe('model-a');
+      expect(fresh.outline.chapters[0].scenes[0].beats).toBe('主角来到灯塔');
+      expect(fresh.outline.chapters[0].scenes[0].status).toBe('draft');
+      expect(fresh.texts[scene.id]).toBe('夜色里，灯塔亮着。');
+
+      const list = await store.list();
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({
+        id: project.id,
+        title: '灯塔（修订）',
+        chapterCount: 1,
+        sceneCount: 1,
+      });
+      expect(list[0].wordCount).toBeGreaterThan(0);
+
+      await store.delete(project.id);
+      await expect(store.get(project.id)).rejects.toThrow('没有找到');
+      expect(await store.list()).toEqual([]);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
+});

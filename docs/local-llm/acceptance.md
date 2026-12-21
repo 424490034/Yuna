@@ -1125,6 +1125,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：本地实机验收构建更新窗口；继续 Writing、Coding、Reverse engineering。
 
+## 107. 部署功能补齐 53：Writing 模式共享类型与项目存储
+
+- 新增 `shared/localLlm/writing.ts`：`WRITING_FORMAT`、`WritingProject`、`WritingScene`、`WritingChapter`、`WritingOutline`、`WritingProjectSummary`、`WritingProjectState`、`WritingJob` / `WritingJobKind` / `WritingJobStatus`、`WritingSaveSceneRequest`。
+- 新增 `main/utils/localLlm/writingStore.ts` 的 `WritingStore`：每个项目一个文件夹（`project.json`、`outline.json`、`manuscript/<sceneId>.md`）。
+  - `create(title)`：创建项目并初始化一章一个场景；
+  - `list()`：项目摘要（章节数、场景数、字数，按更新时间排序）；
+  - `get(id)`：项目 + 大纲 + 全部场景正文；
+  - `updateProject(id, { title?, modelId? })`、`saveOutline(id, outline)`（归一化章节 / 场景）、`saveSceneText(id, sceneId, text)`、`delete(id)`；
+  - `checkWritingId` 校验项目 ID。
+- 验证：新增 `writingStore.test.ts` 1 test（创建、读写大纲与正文、更新标题 / 模型、列表摘要、删除）通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：Writing 生成任务（续写 / 起草）与路由、窗口 UI。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

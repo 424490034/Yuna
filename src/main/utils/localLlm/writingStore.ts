@@ -1,0 +1,268 @@
+/**
+ * Writing 项目存档：每个项目一个文件夹（project.json、outline.json、manuscript/*.md）。
+ */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  WRITING_FORMAT,
+  type WritingChapter,
+  type WritingOutline,
+  type WritingProject,
+  type WritingProjectState,
+  type WritingProjectSummary,
+  type WritingScene,
+  type WritingSceneStatus,
+} from '../../../shared/localLlm/writing';
+import { readJson, writeJsonAtomic } from './adventureJsonFile';
+
+// 项目 ID 格式
+const WRITING_ID = /^[a-z0-9-]{8,64}$/i;
+
+// 校验项目 ID
+export function checkWritingId(id: unknown): string {
+  if (typeof id !== 'string' || !WRITING_ID.test(id)) {
+    throw new Error('这不是一个有效的写作项目 ID。');
+  }
+  return id;
+}
+
+// 场景状态集合
+const SCENE_STATUS: WritingSceneStatus[] = ['idea', 'beats', 'draft', 'revised'];
+
+// 生成一个安全 ID
+function newId(): string {
+  return randomUUID();
+}
+
+// 场景正文文件名
+function sceneFile(sceneId: string): string {
+  return `${sceneId}.md`;
+}
+
+// 归一化一个场景
+function normalizeScene(raw: unknown): WritingScene | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const s = raw as Record<string, unknown>;
+  if (typeof s.id !== 'string' || !WRITING_ID.test(s.id)) return null;
+  return {
+    id: s.id,
+    title: typeof s.title === 'string' ? s.title : '',
+    beats: typeof s.beats === 'string' ? s.beats : '',
+    summary: typeof s.summary === 'string' ? s.summary : '',
+    status: SCENE_STATUS.includes(s.status as WritingSceneStatus)
+      ? (s.status as WritingSceneStatus)
+      : 'idea',
+    targetWords: typeof s.targetWords === 'number' ? s.targetWords : null,
+  };
+}
+
+// 归一化一个章节
+function normalizeChapter(raw: unknown): WritingChapter | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.id !== 'string' || !WRITING_ID.test(c.id)) return null;
+  const scenes = Array.isArray(c.scenes)
+    ? c.scenes.map(normalizeScene).filter((s): s is WritingScene => s !== null)
+    : [];
+  return {
+    id: c.id,
+    title: typeof c.title === 'string' ? c.title : '',
+    act: typeof c.act === 'string' ? c.act : '',
+    summary: typeof c.summary === 'string' ? c.summary : '',
+    scenes,
+  };
+}
+
+// 归一化大纲
+function normalizeOutline(raw: unknown): WritingOutline {
+  const o = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const chapters = Array.isArray(o.chapters)
+    ? o.chapters.map(normalizeChapter).filter((c): c is WritingChapter => c !== null)
+    : [];
+  return { format: WRITING_FORMAT, chapters };
+}
+
+// 统计字数（去掉空白）
+function countWords(text: string): number {
+  return text.replace(/\s+/g, '').length;
+}
+
+// Writing 项目存储
+export class WritingStore {
+  constructor(private readonly dir: string) {}
+
+  // 项目目录
+  private projectDir(id: string): string {
+    return path.join(this.dir, checkWritingId(id));
+  }
+
+  // 读取项目
+  private async readProject(id: string): Promise<WritingProject | null> {
+    const raw = await readJson<unknown>(path.join(this.projectDir(id), 'project.json'), null);
+    if (typeof raw !== 'object' || raw === null) return null;
+    const p = raw as Record<string, unknown>;
+    if (p.id !== id || typeof p.title !== 'string') return null;
+    return {
+      format: typeof p.format === 'number' ? p.format : WRITING_FORMAT,
+      id,
+      title: p.title,
+      createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
+      updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : Date.now(),
+      modelId: typeof p.modelId === 'string' ? p.modelId : null,
+    };
+  }
+
+  // 列出全部项目
+  async list(): Promise<WritingProjectSummary[]> {
+    const names = await fs.readdir(this.dir).catch(() => [] as string[]);
+    const out: WritingProjectSummary[] = [];
+    for (const name of names) {
+      if (!WRITING_ID.test(name)) continue;
+      const project = await this.readProject(name).catch(() => null);
+      if (!project) continue;
+      const outline = await this.readOutline(name);
+      const scenes = outline.chapters.flatMap((c) => c.scenes);
+      let wordCount = 0;
+      for (const scene of scenes) {
+        const text = await this.readSceneText(name, scene.id);
+        wordCount += countWords(text);
+      }
+      out.push({
+        id: project.id,
+        title: project.title,
+        updatedAt: project.updatedAt,
+        chapterCount: outline.chapters.length,
+        sceneCount: scenes.length,
+        wordCount,
+      });
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  // 读取大纲
+  private async readOutline(id: string): Promise<WritingOutline> {
+    const raw = await readJson<unknown>(path.join(this.projectDir(id), 'outline.json'), null);
+    return normalizeOutline(raw);
+  }
+
+  // 读取场景正文
+  private async readSceneText(id: string, sceneId: string): Promise<string> {
+    try {
+      return await fs.readFile(
+        path.join(this.projectDir(id), 'manuscript', sceneFile(sceneId)),
+        'utf8',
+      );
+    } catch {
+      return '';
+    }
+  }
+
+  // 读取项目完整状态
+  async get(id: string): Promise<WritingProjectState> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    const outline = await this.readOutline(id);
+    const texts: Record<string, string> = {};
+    for (const chapter of outline.chapters) {
+      for (const scene of chapter.scenes) {
+        texts[scene.id] = await this.readSceneText(id, scene.id);
+      }
+    }
+    return { project, outline, texts };
+  }
+
+  // 创建项目
+  async create(title: string): Promise<WritingProject> {
+    const id = newId();
+    const now = Date.now();
+    const project: WritingProject = {
+      format: WRITING_FORMAT,
+      id,
+      title: title.trim() || '未命名小说',
+      createdAt: now,
+      updatedAt: now,
+      modelId: null,
+    };
+    const chapterId = newId();
+    const sceneId = newId();
+    const outline: WritingOutline = {
+      format: WRITING_FORMAT,
+      chapters: [
+        {
+          id: chapterId,
+          title: '第一章',
+          act: '',
+          summary: '',
+          scenes: [
+            {
+              id: sceneId,
+              title: '场景 1',
+              beats: '',
+              summary: '',
+              status: 'idea',
+              targetWords: null,
+            },
+          ],
+        },
+      ],
+    };
+    const dir = this.projectDir(id);
+    await fs.mkdir(path.join(dir, 'manuscript'), { recursive: true });
+    await writeJsonAtomic(path.join(dir, 'project.json'), project);
+    await writeJsonAtomic(path.join(dir, 'outline.json'), outline);
+    await fs.writeFile(path.join(dir, 'manuscript', sceneFile(sceneId)), '', 'utf8');
+    return project;
+  }
+
+  // 更新项目标题或模型
+  async updateProject(
+    id: string,
+    patch: { title?: string; modelId?: string | null },
+  ): Promise<WritingProject> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    const next: WritingProject = {
+      ...project,
+      title: patch.title !== undefined ? patch.title.trim() || project.title : project.title,
+      modelId: patch.modelId !== undefined ? patch.modelId : project.modelId,
+      updatedAt: Date.now(),
+    };
+    await writeJsonAtomic(path.join(this.projectDir(id), 'project.json'), next);
+    return next;
+  }
+
+  // 保存大纲
+  async saveOutline(id: string, outline: WritingOutline): Promise<WritingOutline> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    const next = normalizeOutline(outline);
+    await writeJsonAtomic(path.join(this.projectDir(id), 'outline.json'), next);
+    await writeJsonAtomic(path.join(this.projectDir(id), 'project.json'), {
+      ...project,
+      updatedAt: Date.now(),
+    });
+    return next;
+  }
+
+  // 保存场景正文
+  async saveSceneText(id: string, sceneId: string, text: string): Promise<void> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    if (!WRITING_ID.test(sceneId)) throw new Error('无效的场景 ID。');
+    const manuscriptDir = path.join(this.projectDir(id), 'manuscript');
+    await fs.mkdir(manuscriptDir, { recursive: true });
+    await fs.writeFile(path.join(manuscriptDir, sceneFile(sceneId)), text, 'utf8');
+    await writeJsonAtomic(path.join(this.projectDir(id), 'project.json'), {
+      ...project,
+      updatedAt: Date.now(),
+    });
+  }
+
+  // 删除项目
+  async delete(id: string): Promise<void> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    await fs.rm(this.projectDir(id), { recursive: true, force: true });
+  }
+}

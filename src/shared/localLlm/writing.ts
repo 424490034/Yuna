@@ -1,0 +1,101 @@
+/**
+ * Writing 模式（小说写作）共享类型：项目、大纲（章节 / 场景）、场景正文与生成任务。
+ */
+
+// 项目文件格式版本
+export const WRITING_FORMAT = 1;
+
+// 场景状态
+export type WritingSceneStatus = 'idea' | 'beats' | 'draft' | 'revised';
+
+// 写作项目
+export interface WritingProject {
+  format: number;
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  // 使用的模型；null 表示当前已加载的模型
+  modelId: string | null;
+}
+
+// 场景
+export interface WritingScene {
+  id: string;
+  title: string;
+  // 本场景的计划 / 节拍
+  beats: string;
+  // 已写内容的摘要
+  summary: string;
+  status: WritingSceneStatus;
+  // 目标字数
+  targetWords: number | null;
+}
+
+// 章节
+export interface WritingChapter {
+  id: string;
+  title: string;
+  // 章节分组标签，如「第一幕」
+  act: string;
+  summary: string;
+  scenes: WritingScene[];
+}
+
+// 大纲
+export interface WritingOutline {
+  format: number;
+  chapters: WritingChapter[];
+}
+
+// 项目列表条目
+export interface WritingProjectSummary {
+  id: string;
+  title: string;
+  updatedAt: number;
+  chapterCount: number;
+  sceneCount: number;
+  wordCount: number;
+}
+
+// 项目完整状态
+export interface WritingProjectState {
+  project: WritingProject;
+  outline: WritingOutline;
+  // 场景 ID → 正文
+  texts: Record<string, string>;
+}
+
+// 写作任务类型
+export type WritingJobKind = 'continue' | 'draft';
+
+// 写作任务状态
+export type WritingJobStatus =
+  | 'queued'
+  | 'preparing'
+  | 'writing'
+  | 'done'
+  | 'stopped'
+  | 'error';
+
+// 写作生成任务
+export interface WritingJob {
+  id: string;
+  projectId: string;
+  sceneId: string;
+  kind: WritingJobKind;
+  status: WritingJobStatus;
+  // 模型生成的文本
+  text: string;
+  error: string | null;
+  warnings: string[];
+  startedAt: number;
+  endedAt: number | null;
+}
+
+// 写入场景正文的请求
+export interface WritingSaveSceneRequest {
+  projectId: string;
+  sceneId: string;
+  text: string;
+}
