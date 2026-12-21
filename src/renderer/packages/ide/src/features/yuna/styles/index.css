@@ -22948,9 +22948,9 @@ button.ref-scm-section-head--toggle:hover {
   border-bottom: 1px solid var(--void-border-soft);
 }
 
-/* info 插件模型行：仅展示态弱化（不可选中/编辑，等待调用侧接线） */
+/* info 插件模型行：与内置模型同等可选可编辑（仅以分组标题区分来源） */
 .ref-model-dd-row.is-plugin {
-  opacity: 0.72;
+  opacity: 1;
 }
 
 .ref-model-dd-label {

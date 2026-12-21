@@ -44,12 +44,35 @@ export interface CordisLlmModelEntry {
   description?: string;
 }
 
+/** 插件模型运行态元数据（供会话能力解析读取，来源为官方精确模型解析） */
+export interface CordisLlmModelMeta {
+  /** 支持输入模态（官方 inputModalities 口径） */
+  inputModalities?: string[];
+  /** 上下文窗口 token 数 */
+  contextWindowTokens?: number;
+  /** 默认最大输出 token 数 */
+  maxOutputTokens?: number;
+  /** 是否声明了推理能力（官方 reasoning 元数据存在即视为可推理） */
+  reasoningSupported?: boolean;
+}
+
 /** 官方 LLM 服务窄接口（结构类型，避免 import 官方包类型） */
 interface CordisLlmRuntimeSource {
   /** 列出已注册 provider 路由（注册顺序） */
   listProviders: () => Array<{ id: string; name: string }>;
   /** 列出某 provider 下的模型目录（adapter catalog 驱动，实时） */
   listModels: (provider: string) => Promise<Array<{ id?: unknown; name?: unknown; description?: unknown }>>;
+  /** 解析单个精确模型信息（可选能力面） */
+  resolveModelInfo?: (
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ) => Promise<{
+    inputModalities?: unknown;
+    context?: { contextWindow?: unknown };
+    defaultMaxTokens?: unknown;
+    reasoning?: unknown;
+  }>;
 }
 
 /** 事件订阅宿主窄接口 */
@@ -158,6 +181,10 @@ const llmRegistryState = getSharedPluginState('cordisLlmModelsRegistry.state', (
   llmSource: undefined as CordisLlmRuntimeSource | undefined,
   /** 运行态聚合缓存失效回调（消费方注入；未注入时事件为 no-op） */
   invalidator: undefined as (() => void) | undefined,
+  /** provider+modelId → 精确模型元数据（模型目录刷新时同步更新） */
+  modelMeta: new Map<string, CordisLlmModelMeta>(),
+  /** 运行时源代次：换源/重置时递增，阻断旧异步目录读取回写元数据缓存 */
+  generation: 0,
 }));
 
 /**
@@ -167,6 +194,8 @@ const llmRegistryState = getSharedPluginState('cordisLlmModelsRegistry.state', (
  */
 export function setCordisLlmRuntimeSource(ctx: unknown): void {
   const source = ctx as { llm?: CordisLlmRuntimeSource } | null;
+  llmRegistryState.generation += 1;
+  llmRegistryState.modelMeta.clear();
   if (source?.llm && typeof source.llm.listProviders === 'function' && typeof source.llm.listModels === 'function') {
     installProviderOwnershipTracking(source.llm);
     llmRegistryState.llmSource = source.llm;
@@ -178,7 +207,28 @@ export function setCordisLlmRuntimeSource(ctx: unknown): void {
 /** 清空实时读源与 provider 归属表（运行时整体关闭时调用） */
 export function resetCordisLlmRuntimeSource(): void {
   llmRegistryState.llmSource = undefined;
+  llmRegistryState.generation += 1;
+  llmRegistryState.modelMeta.clear();
   resetCordisLlmProviderOwners();
+}
+
+/** 模型元数据缓存键（provider 与 modelId 以 NUL 分隔避免拼接歧义） */
+function modelMetaKey(provider: string, modelId: string): string {
+  return `${provider}\u0000${modelId}`;
+}
+
+/**
+ * 读取插件模型运行态元数据（同步；未知模型或目录未刷新时返回 undefined）
+ *
+ * @param provider provider 路由标识
+ * @param modelId 模型 id
+ * @returns 精确模型元数据
+ */
+export function getCordisLlmModelMeta(
+  provider: string,
+  modelId: string,
+): CordisLlmModelMeta | undefined {
+  return llmRegistryState.modelMeta.get(modelMetaKey(provider, modelId));
 }
 
 /**
@@ -228,6 +278,43 @@ async function listModelsWithTimeout(
   }
 }
 
+/** 单模型精确解析超时（毫秒）：仅用于富集运行态元数据，超时按缺失处理 */
+const MODEL_INFO_TIMEOUT_MS = 1500;
+
+/**
+ * 带超时的精确模型解析（失败/超时返回 undefined，不阻断目录读取）
+ *
+ * @param llm llm 服务窄接口
+ * @param provider provider id
+ * @param modelId 模型 id
+ * @returns 精确解析结果；不可用返回 undefined
+ */
+async function resolveModelInfoWithTimeout(
+  llm: CordisLlmRuntimeSource,
+  provider: string,
+  modelId: string,
+): Promise<Awaited<ReturnType<NonNullable<CordisLlmRuntimeSource['resolveModelInfo']>>> | undefined> {
+  const resolver = llm.resolveModelInfo;
+  if (typeof resolver !== 'function') {
+    return undefined;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      resolver.call(llm, provider, modelId),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), MODEL_INFO_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
  * 实时读取插件模型目录（官方语义：权威在 llm 服务，读取即真值）
  *
@@ -235,22 +322,78 @@ async function listModelsWithTimeout(
  */
 export async function listCordisLlmModels(): Promise<CordisLlmModelEntry[]> {
   if (!llmRegistryState.llmSource) {
+    llmRegistryState.modelMeta.clear();
     return [];
   }
   // info 模块级 let 的收窄不会传入异步回调：先固化到局部常量
   const source = llmRegistryState.llmSource;
+  /** 本次读取所属运行时代次（异步返回时校验，防旧结果污染新源缓存） */
+  const generation = llmRegistryState.generation;
   const collected = new Map<string, CordisLlmModelEntry>();
   let providers: Array<{ id: string; name: string }>;
   try {
     providers = source.listProviders();
   } catch {
+    llmRegistryState.modelMeta.clear();
     return [];
   }
   // info 各 provider 并行读取（带超时）：最坏耗时 = 单 provider 超时上限，而非累加
   const perProvider = await Promise.all(
     providers.map(async (provider) => ({ provider, models: await listModelsWithTimeout(source, provider.id) })),
   );
+  /** 新一轮目录对应的运行态元数据缓存（读取完成后原子替换，避免残留已下架模型） */
+  const nextMeta = new Map<string, CordisLlmModelMeta>();
   for (const { provider, models } of perProvider) {
+    const resolvedInfos = await Promise.all(
+      models.map(async (model) => {
+        if (typeof model?.id !== 'string' || model.id.length === 0) {
+          return undefined;
+        }
+        return resolveModelInfoWithTimeout(source, provider.id, model.id);
+      }),
+    );
+    models.forEach((model, index) => {
+      if (typeof model?.id !== 'string' || model.id.length === 0) {
+        return;
+      }
+      const info = resolvedInfos[index];
+      const meta: CordisLlmModelMeta = {};
+      if (Array.isArray(info?.inputModalities)) {
+        const modalities = info.inputModalities.filter(
+          (item): item is string => typeof item === 'string' && item.length > 0,
+        );
+        if (modalities.length > 0) {
+          meta.inputModalities = modalities;
+        }
+      }
+      const contextWindow = info?.context?.contextWindow;
+      if (typeof contextWindow === 'number' && Number.isFinite(contextWindow) && contextWindow > 0) {
+        meta.contextWindowTokens = Math.floor(contextWindow);
+      }
+      if (
+        typeof info?.defaultMaxTokens === 'number' &&
+        Number.isFinite(info.defaultMaxTokens) &&
+        info.defaultMaxTokens > 0
+      ) {
+        meta.maxOutputTokens = Math.floor(info.defaultMaxTokens);
+      }
+      const reasoning = info?.reasoning as { efforts?: unknown } | undefined;
+      const reasoningEfforts = Array.isArray(reasoning?.efforts) ? reasoning.efforts : [];
+      if (
+        reasoningEfforts.some(
+          (item) =>
+            typeof item === 'object' &&
+            item !== null &&
+            typeof (item as { id?: unknown }).id === 'string' &&
+            (item as { id: string }).id !== 'off',
+        )
+      ) {
+        meta.reasoningSupported = true;
+      }
+      if (Object.keys(meta).length > 0) {
+        nextMeta.set(modelMetaKey(provider.id, model.id), meta);
+      }
+    });
     for (const model of models) {
       // info 宽进窄出：id/name 非合法字符串的条目直接丢弃
       if (typeof model?.id !== 'string' || model.id.length === 0) {
@@ -274,6 +417,9 @@ export async function listCordisLlmModels(): Promise<CordisLlmModelEntry[]> {
           : {}),
       });
     }
+  }
+  if (llmRegistryState.llmSource === source && llmRegistryState.generation === generation) {
+    llmRegistryState.modelMeta = nextMeta;
   }
   return [...collected.values()];
 }

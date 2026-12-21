@@ -74,7 +74,7 @@ export function buildModelPickerItems(index: ModelSelectorIndex, t: TFunction): 
   return items;
 }
 
-/** 插件模型条目 → 选择器展示项（追加在用户模型之后；本阶段仅展示，不可选为默认模型） */
+/** 插件模型条目 → 选择器展示项（追加在用户模型之后；可选为默认/会话模型并编辑能力开关） */
 export function buildPluginModelPickerItems(
   models: readonly PluginModelEntryView[]
 ): ModelPickerItem[] {

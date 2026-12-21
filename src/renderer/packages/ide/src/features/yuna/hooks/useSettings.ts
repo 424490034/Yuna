@@ -644,7 +644,7 @@ export function useSettings(
 
 	const modelPickerItems = useMemo(
 		(): ModelPickerItem[] => [
-			// info 用户模型在前，插件模型以「插件模型」分组追加在后（本阶段仅展示不可选）
+			// info 用户模型在前，插件模型以「插件模型」分组追加在后（可选中并配置能力开关）
 			...buildModelPickerItems(modelSelectorIndex, t),
 			...buildPluginModelPickerItems(pluginRuntimeState.models),
 		],

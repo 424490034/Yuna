@@ -18,7 +18,6 @@ import {
   type CordisLlmStreamOptions,
 } from '../cordisLlmBridgeTypes';
 import { createCordisLanguageModel } from '../cordisLanguageModel';
-import { AiRuntimeError } from '../types';
 
 /** 基础用户文本 prompt */
 const TEXT_PROMPT: LanguageModelV3CallOptions['prompt'] = [
@@ -280,7 +279,7 @@ describe('思考档位解析', () => {
   });
 });
 
-describe('思考档位提前校验', () => {
+describe('思考档位按模型能力折算（不提前判死）', () => {
   it('携带档位时调用精确模型解析并放行支持档位', async () => {
     installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['off', 'low', 'medium', 'high']) });
     const model = createCordisLanguageModel('acme', 'm1', 'Acme');
@@ -289,23 +288,22 @@ describe('思考档位提前校验', () => {
       providerOptions: { openai: { reasoningEffort: 'medium' } },
     });
     expect(resolveCalls).toBe(1);
+    expect(captured?.reasoningEffort).toBe('medium');
     expect(parts.some((part) => part.type === 'finish')).toBe(true);
   });
 
-  it('档位不在模型 efforts 内时拒绝（UNSUPPORTED_REASONING_EFFORT）', async () => {
+  it('档位不在模型 efforts 内时就近折算，不抛 UNSUPPORTED_REASONING_EFFORT', async () => {
     installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['off', 'low', 'medium', 'high']) });
     const model = createCordisLanguageModel('acme', 'm1', 'Acme');
-    const error = await Promise.resolve(
-      model.doStream({
-        prompt: TEXT_PROMPT,
-        providerOptions: { openai: { reasoningEffort: 'xhigh' } },
-      }),
-    ).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(AiRuntimeError);
-    expect((error as AiRuntimeError).code).toBe('UNSUPPORTED_REASONING_EFFORT');
+    const parts = await readStreamParts(model, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'xhigh' } },
+    });
+    expect(captured?.reasoningEffort).toBe('high');
+    expect(parts.some((part) => part.type === 'finish')).toBe(true);
   });
 
-  it('模型无推理能力时拒绝显式档位', async () => {
+  it('模型无推理能力时不下发显式档位（走适配器缺省策略）', async () => {
     installSource({
       resolveModelInfo: async () => ({
         provider: 'acme',
@@ -314,27 +312,53 @@ describe('思考档位提前校验', () => {
       }),
     });
     const model = createCordisLanguageModel('acme', 'm1', 'Acme');
-    const error = await Promise.resolve(
-      model.doStream({
-        prompt: TEXT_PROMPT,
-        providerOptions: { openai: { reasoningEffort: 'high' } },
-      }),
-    ).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(AiRuntimeError);
-    expect((error as AiRuntimeError).code).toBe('UNSUPPORTED_REASONING_EFFORT');
-  });
-
-  it('off 档位在 efforts 内时放行', async () => {
-    installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['off', 'low']) });
-    const model = createCordisLanguageModel('acme', 'm1', 'Acme');
     const parts = await readStreamParts(model, {
       prompt: TEXT_PROMPT,
-      providerOptions: { openai: { reasoningEffort: 'off' } },
+      providerOptions: { openai: { reasoningEffort: 'high' } },
     });
+    expect(captured?.reasoningEffort).toBeUndefined();
     expect(parts.some((part) => part.type === 'finish')).toBe(true);
   });
 
-  it('源未提供精确解析时跳过校验直接下发', async () => {
+  it('模型仅声明 off 档位时高思考档位降级为不下发', async () => {
+    installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['off']) });
+    const model = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'high' } },
+    });
+    expect(captured?.reasoningEffort).toBeUndefined();
+  });
+
+  it('未知档位词表不下发（不猜测映射到已声明档位）', async () => {
+    installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['low', 'high']) });
+    const model = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'turbo' } },
+    });
+    expect(captured?.reasoningEffort).toBeUndefined();
+  });
+
+  it('off 档位在 efforts 内时放行；模型不支持关闭时不下发', async () => {
+    installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['off', 'low']) });
+    const model = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'off' } },
+    });
+    expect(captured?.reasoningEffort).toBe('off');
+
+    installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['low', 'high']) });
+    const model2 = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model2, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'off' } },
+    });
+    expect(captured?.reasoningEffort).toBeUndefined();
+  });
+
+  it('源未提供精确解析时跳过能力折算直接下发', async () => {
     installSource();
     const model = createCordisLanguageModel('acme', 'm1', 'Acme');
     await readStreamParts(model, {
@@ -345,19 +369,43 @@ describe('思考档位提前校验', () => {
     expect(captured?.reasoningEffort).toBe('medium');
   });
 
-  it('精确解析失败时归一宿主错误', async () => {
+  it('精确解析失败时不下发档位并继续流（真实错误交给流层）', async () => {
     installSource({
       resolveModelInfo: async () => {
         throw new Error('模型目录不可用');
       },
     });
     const model = createCordisLanguageModel('acme', 'm1', 'Acme');
-    await expect(
-      model.doStream({
-        prompt: TEXT_PROMPT,
-        providerOptions: { openai: { reasoningEffort: 'medium' } },
-      }),
-    ).rejects.toThrow('模型目录不可用');
+    const parts = await readStreamParts(model, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'high' } },
+    });
+    expect(captured?.reasoningEffort).toBeUndefined();
+    expect(parts.some((part) => part.type === 'finish')).toBe(true);
+  });
+
+  it('cordis.thinkingLevel 表达显式 off/max 并优先于 openai 档位', async () => {
+    installSource({ resolveModelInfo: async () => modelInfoWithEfforts(['off', 'low', 'medium', 'high', 'max']) });
+    const model = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'high' }, cordis: { thinkingLevel: 'max' } },
+    });
+    expect(captured?.reasoningEffort).toBe('max');
+
+    const model2 = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model2, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'high' }, cordis: { thinkingLevel: 'off' } },
+    });
+    expect(captured?.reasoningEffort).toBe('off');
+
+    const model3 = createCordisLanguageModel('acme', 'm1', 'Acme');
+    await readStreamParts(model3, {
+      prompt: TEXT_PROMPT,
+      providerOptions: { openai: { reasoningEffort: 'high' }, cordis: { thinkingLevel: 'auto' } },
+    });
+    expect(captured?.reasoningEffort).toBeUndefined();
   });
 });
 

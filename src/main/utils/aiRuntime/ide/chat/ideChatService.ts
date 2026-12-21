@@ -148,6 +148,8 @@ import { getRetryAfterMsFromHeaders } from '../../core/retryAfterCore';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 import { buildIdeModelCapabilities } from './ideModelCapabilitiesCore';
+import { resolvePluginModelRuntimeOverrides } from './pluginModelRuntimeCore';
+import { getCordisLlmModelMeta } from '../plugins/cordis/cordisLlmModelsRegistry';
 import { readIdeDiscoveredModelMetadata } from './ideDiscoveredModelMetadata';
 import type { DiscoveredModelMetadata } from '../../../aiHelper/ai/provider/discoveredModelMetadataCore';
 import { stripInlineImageRefTokens, stripPasteRefTokens } from './attachmentRefTextCore';
@@ -20728,11 +20730,23 @@ export function resolveIdeModelRuntimeConfig(
     const pluginSnapshot = ideSettingsStore.get(
       StoreStorageKey.IdeYunaSettingsStore,
     ) as IdeModelSettingsSnapshot | undefined;
+    const pluginOverrides = resolvePluginModelRuntimeOverrides({
+      entryId: modelId!,
+      modelId: pluginParsed.modelId,
+      snapshot: pluginSnapshot,
+      meta: getCordisLlmModelMeta(pluginParsed.provider, pluginParsed.modelId),
+    });
     return {
       ok: true,
       entryId: modelId!,
       // info 思考档位与用户模型同表（models.thinkingByModelId[条目id]；非法/未配置回退 high）
-      thinkingLevel: coerceIdeThinkingLevel(pluginSnapshot?.models?.thinkingByModelId?.[modelId!]),
+      thinkingLevel: pluginOverrides.thinkingLevel,
+      ...(pluginOverrides.contextWindowTokens !== undefined
+        ? { contextWindowTokens: pluginOverrides.contextWindowTokens }
+        : {}),
+      ...(pluginOverrides.maxOutputTokens !== undefined
+        ? { maxOutputTokens: pluginOverrides.maxOutputTokens }
+        : {}),
       config: {
         providerKey: `plm:${pluginParsed.provider}`,
         accountId: modelId!,
@@ -20746,6 +20760,8 @@ export function resolveIdeModelRuntimeConfig(
         // info cordis 标记：createLanguageModel 据此改派 cordis 语言模型桥
         cordisRoute: { provider: pluginParsed.provider, providerDisplayName: pluginParsed.provider },
         dshProviderRoute: pluginParsed.provider,
+        // info 视觉/上下文/推理能力：插件模型元数据与用户 per-model 开关统一合并
+        capabilities: pluginOverrides.capabilities,
       },
     };
   }
@@ -25703,10 +25719,13 @@ export async function runIdeChatTurn(
         `[ide-agent] service tier 降级: family=${serviceTierApply.family ?? 'unknown'}, reason=${serviceTierApply.omittedReason ?? 'unknown'}`,
       );
     }
-    // info 合并 thinking 与服务等级 providerOptions（同名供应商组浅合并）
+    // info 合并 thinking、服务等级与插件路由思考档位（插件模型经 cordis 通道表达显式 off/档位）
+    const cordisThinkingProviderOptions = resolution.config.cordisRoute
+      ? { cordis: { thinkingLevel: effectiveThinkingLevel } }
+      : undefined;
     const mergedProviderOptions = mergeProviderOptions(
-      thinkingProviderOptions,
-      serviceTierApply.providerOptions,
+      mergeProviderOptions(thinkingProviderOptions, serviceTierApply.providerOptions),
+      cordisThinkingProviderOptions,
     );
     // info 开启思考时温度强制 1、输出上限抬到 budget 之上（官方 API 校验 budget_tokens < max_tokens）
     const anthropicThinkingConstraints =

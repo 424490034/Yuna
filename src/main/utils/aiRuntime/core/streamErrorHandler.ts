@@ -244,6 +244,37 @@ function extractRetryAfterMs(error: unknown): number | undefined {
   return extractQuotaResetMs(extractErrorBodyText(error));
 }
 
+/**
+ * 解包 AI SDK 外层包装错误，取回底层宿主/流内错误
+ *
+ * streamText 把流内错误或重试耗尽包装为 AI_NoOutputGeneratedError / AI_RetryError，
+ * 真正原因位于 cause 或 lastError；不解包会导致插件模型等确定性错误被误判成网络中断。
+ *
+ * @param error 原始错误
+ * @returns 解包后的底层错误；无可解包层时原样返回
+ */
+function unwrapAiSdkError(error: unknown): unknown {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (current instanceof AiRuntimeError) {
+      return current;
+    }
+    if (!current || typeof current !== 'object') {
+      return current;
+    }
+    const record = current as { name?: unknown; cause?: unknown; lastError?: unknown };
+    if (record.name !== 'AI_NoOutputGeneratedError' && record.name !== 'AI_RetryError') {
+      return current;
+    }
+    const next = record.cause !== undefined ? record.cause : record.lastError;
+    if (next === undefined || next === current) {
+      return current;
+    }
+    current = next;
+  }
+  return current;
+}
+
 // info 纯分类（无副作用、不抛出）：错误 → 分类后的 AiRuntimeError
 // info 分支优先级：HTTP 状态码优先，回退文本匹配（formatLlmSdkError 分类语义）
 // info 上游 JSON 错误壳（{type:error,error:{type,message}} 等）提取后：
@@ -252,6 +283,11 @@ function extractRetryAfterMs(error: unknown): number | undefined {
 function buildClassifiedErrorCore(error: unknown): AiRuntimeError {
   if (error instanceof AiRuntimeError) {
     return error;
+  }
+  // info AI SDK 外层包装（无产出/重试耗尽）：优先还原底层错误（含宿主 AiRuntimeError）
+  const unwrapped = unwrapAiSdkError(error);
+  if (unwrapped !== error) {
+    return buildClassifiedErrorCore(unwrapped);
   }
 
   // info 兼容非 Error 的结构化对象：有 message 字段则取用（如从 error chunk 重建的伪错误）

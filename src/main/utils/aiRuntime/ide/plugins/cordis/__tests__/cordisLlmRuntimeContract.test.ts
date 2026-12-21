@@ -6,7 +6,10 @@
  */
 import {
   attachCordisLlmModelsWatcher,
+  getCordisLlmModelMeta,
   getCordisLlmProviderOwner,
+  listCordisLlmModels,
+  resetCordisLlmRuntimeSource,
   setCordisLlmModelsInvalidator,
   setCordisLlmRuntimeSource,
 } from '../cordisLlmModelsRegistry';
@@ -88,6 +91,7 @@ describe('cordis LLM 运行时契约', () => {
 
   afterEach(() => {
     resetCordisServiceHost();
+    resetCordisLlmRuntimeSource();
   });
 
   test('同一根上下文的模型事件监听只安装一次', () => {
@@ -125,5 +129,82 @@ describe('cordis LLM 运行时契约', () => {
     releaseCordisPluginServices(pluginId);
     expect(getCordisLlmProviderOwner('trae-global')).toBeUndefined();
     expect(invalidations).toBe(1);
+  });
+
+  test('模型目录读取同步缓存精确模型元数据（多模态/上下文/输出/推理）并于重置清空', async () => {
+    const llm = {
+      listProviders: () => [{ id: 'acme', name: 'Acme' }],
+      listModels: async () => [
+        { id: 'm1', name: 'M1', inputModalities: ['text', 'image'], description: '多模态模型' },
+      ],
+      resolveModelInfo: async (provider: string, model: string) => ({
+        provider,
+        id: model,
+        name: 'M1',
+        inputModalities: ['text', 'image'],
+        context: { contextWindow: 1_000_000 },
+        defaultMaxTokens: 32_000,
+        reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+      }),
+      registerAdapter: () => Object.assign(() => undefined, { replace: () => undefined }),
+    };
+    setCordisLlmRuntimeSource({ llm });
+    const entries = await listCordisLlmModels();
+    expect(entries).toEqual([
+      {
+        provider: 'acme',
+        providerName: 'Acme',
+        modelId: 'm1',
+        modelName: 'M1',
+        description: '多模态模型',
+      },
+    ]);
+    expect(getCordisLlmModelMeta('acme', 'm1')).toEqual({
+      inputModalities: ['text', 'image'],
+      contextWindowTokens: 1_000_000,
+      maxOutputTokens: 32_000,
+      reasoningSupported: true,
+    });
+    resetCordisLlmRuntimeSource();
+    expect(getCordisLlmModelMeta('acme', 'm1')).toBeUndefined();
+  });
+
+  test('仅声明 off 档位的模型不标记为支持推理', async () => {
+    setCordisLlmRuntimeSource({
+      llm: {
+        listProviders: () => [{ id: 'acme', name: 'Acme' }],
+        listModels: async () => [{ id: 'plain', name: 'Plain' }],
+        resolveModelInfo: async (provider: string, model: string) => ({
+          provider,
+          id: model,
+          name: 'Plain',
+          reasoning: { efforts: [{ id: 'off', name: 'Off' }] },
+        }),
+        registerAdapter: () => Object.assign(() => undefined, { replace: () => undefined }),
+      },
+    });
+    await listCordisLlmModels();
+    expect(getCordisLlmModelMeta('acme', 'plain')?.reasoningSupported).toBeUndefined();
+  });
+
+  test('目录读取期间运行时重置：旧异步结果不回写元数据缓存', async () => {
+    let release!: (value: { inputModalities: string[] }) => void;
+    const pending = new Promise<{ inputModalities: string[] }>((resolve) => {
+      release = resolve;
+    });
+    setCordisLlmRuntimeSource({
+      llm: {
+        listProviders: () => [{ id: 'acme', name: 'Acme' }],
+        listModels: async () => [{ id: 'm1', name: 'M1' }],
+        resolveModelInfo: async () => pending,
+        registerAdapter: () => Object.assign(() => undefined, { replace: () => undefined }),
+      },
+    });
+    const listing = listCordisLlmModels();
+    await Promise.resolve();
+    resetCordisLlmRuntimeSource();
+    release({ inputModalities: ['text', 'image'] });
+    await listing;
+    expect(getCordisLlmModelMeta('acme', 'm1')).toBeUndefined();
   });
 });

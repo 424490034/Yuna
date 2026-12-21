@@ -9,6 +9,7 @@ import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
 import { createTranslate, I18nProvider } from '../../../i18n';
 import type { ModelPickerItem } from '../../menus/ModelPickerDropdown';
 import type { ModelPickerOptionsCapability } from '../ModelPickerPopover';
+import { PLUGIN_MODEL_GROUP } from '../../../utils/modelSelectorIndex';
 
 // info 富输入依赖 react-dom/server，与模型浮层契约无关，替换为空壳
 jest.mock('../ComposerRichInput', () => ({
@@ -259,6 +260,45 @@ describe('AgentChatPanel 模型选择浮层', () => {
 		expect(container.querySelector('.ref-model-dd-inner')).toBeTruthy();
 	});
 
+	it('插件模型行同样可选中并编辑多模态/更大上下文开关', () => {
+		const onModelChange = jest.fn();
+		const onMultimodalChange = jest.fn();
+		const onMaxContextChange = jest.fn();
+		const modelOptions: ModelPickerOptionsCapability = {
+			getThinkingLevel: () => 'high',
+			onThinkingLevelChange: jest.fn(),
+			getMaxContext: () => false,
+			onMaxContextChange,
+			getMultimodal: () => false,
+			onMultimodalChange,
+		};
+		const { container } = renderPanel({
+			items: [
+				MODEL_ITEMS[0]!,
+				{ id: 'plm-acme:m1', label: 'Plugin Model', description: '', providerLabel: 'Acme', group: PLUGIN_MODEL_GROUP },
+			],
+			defaultModel: 'model-1',
+			onModelChange,
+			modelOptions,
+		});
+
+		fireEvent.click(container.querySelector('.ref-model-pill')!);
+		const pluginRow = screen.getByRole('option', { name: /Plugin Model/ });
+		expect(pluginRow.getAttribute('aria-disabled')).toBeNull();
+		fireEvent.click(pluginRow);
+		expect(onModelChange).toHaveBeenCalledWith('plm-acme:m1');
+
+		// info 重新打开并编辑插件模型：多模态与更大上下文开关均写入该插件条目 id
+		fireEvent.click(container.querySelector('.ref-model-pill')!);
+		const pluginRowAgain = screen.getByRole('option', { name: /Plugin Model/ });
+		fireEvent.click(pluginRowAgain.querySelector('.ref-model-dd-edit')!);
+		const switches = container.querySelectorAll('[role="switch"]');
+		fireEvent.click(switches[1]!);
+		expect(onMultimodalChange).toHaveBeenCalledWith('plm-acme:m1', true);
+		fireEvent.click(switches[2]!);
+		expect(onMaxContextChange).toHaveBeenCalledWith('plm-acme:m1', true);
+	});
+
 	it('未传 onModelChange 时点击胶囊不渲染面板内浮层（IDE 既有行为不变）', () => {
 		const { container } = renderPanel({ items: MODEL_ITEMS, defaultModel: 'model-1' });
 
@@ -267,5 +307,4 @@ describe('AgentChatPanel 模型选择浮层', () => {
 		expect(screen.queryByTestId('model-picker-popover')).toBeNull();
 	});
 });
-
 

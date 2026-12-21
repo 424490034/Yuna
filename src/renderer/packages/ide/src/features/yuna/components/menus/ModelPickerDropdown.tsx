@@ -257,11 +257,11 @@ export function ModelPickerDropdown({
 		}
 	};
 
-	/** 渲染单个模型行（插件模型行可选中为会话/默认模型；编辑与思考档位仍限用户模型） */
+	/** 渲染单个模型行（插件模型与内置模型同样可选择、编辑开关与思考档位） */
 	const renderPickerRow = (m: ModelPickerItem) => {
 		const isSel = selectedId === m.id;
 		const rowThink = getThinkingLevel(m.id);
-		// info 是否为插件模型行（可选；右侧编辑入口与思考徽标仍不提供）
+		// info 是否为插件模型行（可选可编辑；仅行内徽标沿用插件自定义 label 渲染）
 		const isPluginItem = m.group === PLUGIN_MODEL_GROUP;
 		return (
 			<div
@@ -330,20 +330,18 @@ export function ModelPickerDropdown({
 					{m.subtitle ? <span className="ref-model-dd-sub">{m.subtitle}</span> : null}
 				</span>
 				<div className="ref-model-dd-trailing">
-					{!isPluginItem ? (
-						<button
-							type="button"
-							className="ref-model-dd-edit"
-							onClick={(e) => {
-								e.preventDefault();
-								e.stopPropagation();
-								setOptsModelId(m.id);
-								setOptsOpen(true);
-							}}
-						>
-							{t('modelPicker.edit')}
-						</button>
-					) : null}
+					<button
+						type="button"
+						className="ref-model-dd-edit"
+						onClick={(e) => {
+							e.preventDefault();
+							e.stopPropagation();
+							setOptsModelId(m.id);
+							setOptsOpen(true);
+						}}
+					>
+						{t('modelPicker.edit')}
+					</button>
 					{isSel ? (
 						<span className="ref-model-dd-check" aria-hidden>
 							<IconCheck />

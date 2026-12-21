@@ -106,6 +106,33 @@ export function resolveRequestedEffort(
   return undefined;
 }
 
+/**
+ * 把宿主 IDE 思考档位映射为官方 GenerateOptions 档位 id
+ *
+ * IDE 档位词表与官方 efforts 的交集直接同名映射；auto 表示不显式指定
+ * （由插件适配器缺省策略决定）；off 显式表达关闭意图（是否可关闭由适配器能力决定）。
+ *
+ * @param level 宿主 thinkingLevel 原始值（providerOptions.cordis.thinkingLevel）
+ * @returns 官方档位 id；auto/非法值返回 undefined
+ */
+export function resolveCordisThinkingLevel(level: unknown): string | undefined {
+  if (typeof level !== 'string') {
+    return undefined;
+  }
+  switch (level) {
+    case 'off':
+    case 'minimal':
+    case 'low':
+    case 'medium':
+    case 'high':
+    case 'xhigh':
+    case 'max':
+      return level;
+    default:
+      return undefined;
+  }
+}
+
 /** 从 anthropic/google thinking 配置中读取 budget 数值 */
 function pickThinkingBudget(
   container: unknown,
@@ -164,6 +191,88 @@ export async function validateEffortAgainstModel(
       false,
     );
   }
+}
+
+/** 推理档位从低到高排序（用于按模型能力就近折算） */
+const EFFORT_LADDER: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * 按插件模型实际声明的推理能力折算请求档位
+ *
+ * 官方 LLM 运行时会拒绝模型未声明的显式档位（UNSUPPORTED_REASONING_EFFORT），
+ * 而插件模型目录可能不声明推理能力（纯文本/回退目录）或只声明部分档位。
+ * 本函数读取官方精确模型解析结果后：
+ * - 请求档位在模型 efforts 内 → 原样下发；
+ * - 模型 no_reasoning / efforts 为空 → 不下发（交给适配器缺省，不阻断请求）；
+ * - 请求 off 但模型不支持关闭 → 不下发（保持适配器默认，不阻断请求）；
+ * - 请求档位不受支持 → 折算到最接近的已声明档位；模型无可用非 off 档位时不下发。
+ * 精确解析缺失或失败时同样不下发显式档位，让流层返回真实错误而非提前判死。
+ *
+ * @param effort 请求档位（已由宿主或 providerOptions 解析）
+ * @param resolveModelInfo 官方精确模型解析面
+ * @param provider provider 路由 id
+ * @param model 模型 id
+ * @param signal 取消信号
+ * @returns 最终下发给官方 ctx.llm.stream 的档位；undefined 表示不下发
+ */
+export async function resolveSupportedEffort(
+  effort: string | undefined,
+  resolveModelInfo: NonNullable<CordisLlmStreamSource['resolveModelInfo']> | undefined,
+  provider: string,
+  model: string,
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> {
+  if (effort === undefined) {
+    return undefined;
+  }
+  // info 源未提供精确解析（测试替身/旧适配器）：保持原样透传，不额外阻断
+  if (!resolveModelInfo) {
+    return effort;
+  }
+  let info: CordisLlmResolvedModelInfo;
+  try {
+    info = await resolveModelInfo(provider, model, signal);
+  } catch {
+    // info 解析失败交给后续 stream 返回真实错误，避免在此处误判为参数拒绝
+    return undefined;
+  }
+  const supported = (info.reasoning?.efforts ?? [])
+    .map((item) => item.id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  if (supported.includes(effort)) {
+    return effort;
+  }
+  // info 模型未声明推理能力 / 仅声明 off：不下发档位，使用适配器缺省策略
+  const active = supported.filter((id) => id !== 'off');
+  if (active.length === 0) {
+    return undefined;
+  }
+  // info 用户要求关闭但模型不支持关闭：不下发（由适配器默认档位兜底）
+  if (effort === 'off') {
+    return undefined;
+  }
+  const targetRank = EFFORT_LADDER.indexOf(effort);
+  if (targetRank < 0) {
+    // info 未知档位（非官方词表）不猜测映射，交给适配器缺省策略
+    return undefined;
+  }
+  let best = active[0]!;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const candidate of active) {
+    const rank = EFFORT_LADDER.indexOf(candidate);
+    if (rank < 0) {
+      continue;
+    }
+    const distance = Math.abs(rank - targetRank);
+    // info 同距离优先较低档位（避免无意抬高成本）；先到先得保持声明顺序
+    if (distance < bestDistance || (distance === bestDistance && rank < bestRank)) {
+      best = candidate;
+      bestDistance = distance;
+      bestRank = rank;
+    }
+  }
+  return best;
 }
 
 /**

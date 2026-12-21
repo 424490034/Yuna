@@ -34,8 +34,9 @@ import {
 import {
   convertTools,
   isToolChoiceNone,
+  resolveCordisThinkingLevel,
   resolveRequestedEffort,
-  validateEffortAgainstModel,
+  resolveSupportedEffort,
 } from './cordisLanguageModelRequest';
 import { convertPromptMessages } from './cordisLanguageModelMessages';
 import {
@@ -133,10 +134,19 @@ export function createCordisLanguageModel(
         tools = undefined;
       }
       // info 档位解析（openai/google/budget 折算/旧 thinkingEffort 优先级）与提前校验
-      const effort = resolveRequestedEffort(providerOptions);
-      if (effort !== undefined && source.resolveModelInfo) {
-        await validateEffortAgainstModel(effort, source.resolveModelInfo, provider, model, options.abortSignal);
-      }
+      // info 插件主链经 providerOptions.cordis.thinkingLevel 传宿主档位（含显式 off/max）；
+      //      其余调用方回落官方 providerOptions 档位表达，再按模型声明能力折算
+      const requestedEffort =
+        typeof routeRecord.thinkingLevel === 'string'
+          ? resolveCordisThinkingLevel(routeRecord.thinkingLevel)
+          : resolveRequestedEffort(providerOptions);
+      const effort = await resolveSupportedEffort(
+        requestedEffort,
+        source.resolveModelInfo,
+        provider,
+        model,
+        options.abortSignal,
+      );
       const streamOptions: CordisLlmStreamOptions = {
         provider,
         model,

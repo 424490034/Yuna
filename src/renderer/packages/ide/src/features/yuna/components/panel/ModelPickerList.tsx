@@ -51,7 +51,7 @@ export function ModelPickerList({
           {items.map((item, index) => {
             // info 当前行是否为已选模型
             const selected = item.id === selectedId;
-            // info 是否为插件模型行（本阶段仅展示：不可选中、不可编辑）
+            // info 是否为插件模型行（与内置模型同样可选中、可编辑能力开关）
             const isPluginItem = item.group === PLUGIN_MODEL_GROUP;
             // info 插件模型分组标题：首个插件行前插入一次
             const showPluginGroupHeader =
@@ -68,12 +68,12 @@ export function ModelPickerList({
                   role="option"
                   tabIndex={-1}
                   aria-selected={selected}
-                  aria-disabled={saving || isPluginItem || undefined}
+                  aria-disabled={saving || undefined}
                   className={`ref-model-dd-row ref-model-dd-row--list${selected ? ' is-selected' : ''}${isPluginItem ? ' is-plugin' : ''}`}
                   data-model-id={item.id}
                   onClick={() => {
-                    // info 插件模型仅展示：点击不改变默认模型（调用侧仍走插件适配器路由）
-                    if (!saving && !isPluginItem) {
+                    // info 插件模型与内置模型一致：点击切换当前模型（调用侧走插件适配器路由）
+                    if (!saving) {
                       onSelectModel(item.id);
                     }
                   }}
@@ -94,21 +94,19 @@ export function ModelPickerList({
                     ) : null}
                   </span>
                   <div className="ref-model-dd-trailing">
-                    {!isPluginItem ? (
-                      <button
-                        type="button"
-                        className="ref-model-dd-edit"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          if (!saving) {
-                            onEditModel(item.id);
-                          }
-                        }}
-                      >
-                        {t('modelPicker.edit')}
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      className="ref-model-dd-edit"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (!saving) {
+                          onEditModel(item.id);
+                        }
+                      }}
+                    >
+                      {t('modelPicker.edit')}
+                    </button>
                     {selected ? (
                       <span className="ref-model-dd-check" aria-hidden>
                         <svg

@@ -50,6 +50,36 @@ describe('describeStreamError 上游详情透出', () => {
     expect(desc.detail).toBe('upstream 503 body');
   });
 
+  it('AI SDK 无产出包装错误按 cause 还原底层 AiRuntimeError（不误判网络中断）', () => {
+    const inner = new AiRuntimeError(
+      'UNKNOWN',
+      'provider "workbuddy-global" model "m" does not support reasoning effort "high"',
+      'code=UNKNOWN',
+      false,
+    );
+    const wrapped = Object.assign(new Error('No output generated. Check the stream for errors.'), {
+      name: 'AI_NoOutputGeneratedError',
+      cause: inner,
+    });
+    const desc = describeStreamError(wrapped);
+    expect(desc.code).toBe('UNKNOWN');
+    expect(desc.retryable).toBe(false);
+    expect(desc.detail).toBe('code=UNKNOWN');
+    expect(desc.message).toContain('does not support reasoning effort');
+  });
+
+  it('AI SDK 重试耗尽包装按 lastError 还原底层 AiRuntimeError', () => {
+    const inner = new AiRuntimeError('UNKNOWN', '插件模型适配器真实报错', 'code=UNKNOWN', false);
+    const wrapped = Object.assign(new Error('Failed after 3 attempts'), {
+      name: 'AI_RetryError',
+      lastError: inner,
+    });
+    const desc = describeStreamError(wrapped);
+    expect(desc.code).toBe('UNKNOWN');
+    expect(desc.detail).toBe('code=UNKNOWN');
+    expect(desc.message).toBe('插件模型适配器真实报错');
+  });
+
   it('非 Error 的结构化伪错误对象 → 仍能取到 message 作为 detail', () => {
     const desc = describeStreamError({ message: 'stream aborted by provider', statusCode: 400 });
     expect(desc.statusCode).toBe(400);
