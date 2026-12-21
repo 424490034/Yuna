@@ -1644,6 +1644,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：cloud（OpenRouter）/ remote（vast.ai）/ phone / guided / re-clone 等。
 
+## 166. OpenRouter 云模型共享类型与纯函数
+
+- 新增 `shared/localLlm/cloud.ts`：常量（`CLOUD_ID_PREFIX`、限额 / 上下文 / 回复上限）、类型（`CloudPrices` / `CloudReasoning` / `CloudModelInfo` / `CloudModelDef` / `CloudOptions` / `CloudKeyInfo` / `CloudSpend` / `CloudState` / `CloudCatalog` / `CloudErrorKind` / `SamplerSupport`）、`FATAL_CLOUD_ERRORS`、`isFatalCloudError`、`isCloudModelId`、`cloudModelId`、`isLocalInstance`、`isLocalModel`、`usd`、`formatUsd`、`formatPerMillion`、`samplerSupport`。
+- 新增 `cloud.test.ts`（id / 本地判断、金额格式与错误分类、采样支持）。
+- 验证：cloud 测试 3 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：OpenRouter 主进程（密钥 / 目录 / 账本 / 网关）与页面。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
