@@ -35,7 +35,7 @@
 | util | 122 | ✅ | 等价工具已内置于各模块 |
 | voice（语音） | 428 | ✗ | 未搬运 |
 | wbench | 50 | ✗ | 未搬运 |
-| web（网页抓取 / 搜索工具） | 295 | ✗ | 未搬运 |
+| web（网页抓取 / 搜索工具） | 295 | ◐ | `shared/localLlm/web.ts` + `webHtml.ts` + `webTools.ts` 已搬（web_search / fetch_url、地址检查、HTML 抽取）；缺设置持久化与接入 RE 工具循环 |
 | writing（写作任务） | 981 | ✅ | `writingRuns.ts` / `writingPrompts.ts` / `WritingEditor` |
 
 ## 参考页面与状态

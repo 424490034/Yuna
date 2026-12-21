@@ -1531,6 +1531,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：prompts / python / web / judge / wbench。
 
+## 156. 网页工具搬运（web_search / fetch_url）
+
+- 新增 `shared/localLlm/web.ts`：`WebToolSettings` / `DEFAULT_WEB_SETTINGS`、`WEB_SEARCH_TOOL` / `FETCH_URL_TOOL` / `WEB_TOOLS`、`WEB_PROVIDER_LABELS`、`WebSearchResult`、`formatResults`。
+- 新增 `main/utils/localLlm/webHtml.ts`：`decodeEntities`、`htmlTitle`、`htmlToText`（去脚本样式导航、保留标题 / 段落 / 列表 / 表格行）。
+- 新增 `main/utils/localLlm/webTools.ts`：`WEB_TOOL_DEFS`、`isPrivateAddress`、`fetchPage`（跟随重定向、逐次地址检查、20s 超时、3MB 上限）、`fetchUrlTool`（分页 offset / max_chars）、`parseDuckDuckGo`、`searchWeb`（DuckDuckGo / Brave / SearXNG）、`webSearchTool`、`runWebTool`。
+- 新增 `webTools.test.ts`（实体解码 / HTML 文本、私有地址、DuckDuckGo 解析、工具关闭与非法地址）。
+- 验证：webTools 测试 4 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：网页工具设置持久化与接入 RE 工具循环。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
