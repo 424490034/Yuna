@@ -1488,6 +1488,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 152. 新目标：全量搬运清单与 Dataset 纯逻辑
+
+- 新增 `docs/local-llm/port-inventory.md`：逐个参考 main 模块 / 页面列出状态（✅ / ◐ / ✗ / —）与缺口、后续搬运顺序。
+- 新增 `shared/localLlm/dataset.ts`（数据集生成器纯逻辑）：`parseCsv`、`parseInputs`、`inputColumns`、`templateFields`、`fillTemplate`、`datasetProblems`、`planItems`、`summarize`、`itemText`、`usable`、`datasetRows`（train / pairs / dropped）、`cleanRun` 及全部类型（DatasetConfig / DatasetItem / DatasetRun / DatasetSummary …）。
+- 新增 `dataset.test.ts`（CSV 引号转义、输入解析、模板字段、问题校验、条目规划、摘要 / 训练行 / 规范化）。
+- 验证：dataset 测试 4 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Dataset 主进程运行服务、路由与页面。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

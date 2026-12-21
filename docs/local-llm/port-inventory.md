@@ -1,0 +1,74 @@
+# 参考项目功能搬运清单（本地 LLM 功能）
+
+对比基准：参考项目 `apps/rulz-llm-suite/src`（main / shared / renderer）。
+范围：除 Chat 以外的全部功能。
+
+状态说明：✅ 已搬运 / ◐ 部分搬运 / ✗ 未搬运 / — 不适用（Chat 或宿主已有等价能力）。
+
+## 参考 main 模块与状态
+
+| 参考模块 | 行数 | 状态 | 我们的对应物 / 缺口 |
+| --- | ---: | --- | --- |
+| adventure | 980 | ✅ | `adventureStore.ts` / `adventureRuns.ts` / `shared/adventure*.ts` / Adventure 工作区 |
+| bench（wbench 写作基准） | 1064 | ✗ | 未搬运 |
+| chat | — | — | 排除（Chat 不搬） |
+| cloud（OpenRouter） | 2207 | ✗ | 未搬运 |
+| compare（对话对比） | 81 | — | 属于 Chat，排除 |
+| dataset（数据集批量生成 / 评审） | 390 | ◐ | `shared/localLlm/dataset.ts` 纯逻辑已搬（解析、模板、条目规划、训练行）；缺 main 运行服务与页面 |
+| discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |
+| engine（llama.cpp 进程管理） | 4902 | ✅ | `LocalLlmSupervisor.ts` / `LocalLlmService.ts` / `LocalLlmProcessTree.ts` 等 |
+| files（文件工具） | 753 | ✅ | 等价工具已内置于各 store（adventureJsonFile 等） |
+| guided（guided 写作完整流程） | 9159 | ◐ | `writingGuided.ts` + `WritingGuidedDialog`（故事设定 → 章节 → 场景 → 写作，简化版） |
+| judge（评审） | 179 | ✗ | 未搬运 |
+| mcp（参考的 MCP 页） | 713 | — | 宿主已有 MCP 管理；REA 工具经宿主 MCP 调用 |
+| models（模型管理） | 3111 | ✅ | `LocalLlmService` / 模型库 / 量化 / imatrix / LoRA / HF 转换 / GPU 扫描 |
+| novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts`；缺 records / watch / voice 等 |
+| pdf（PDF 抽取） | 1396 | ✗ | 未搬运 |
+| phone（手机访问） | 784 | ✗ | 未搬运 |
+| prompts（提示词库） | 105 | ✗ | 未搬运 |
+| python（Python 沙箱工具） | 124 | ✗ | 未搬运 |
+| rag（文档 RAG） | 661 | ✗ | 未搬运 |
+| re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置已搬；缺 clone、skills、pool、remote API |
+| remote（vast.ai 租用） | 6102 | ✗ | 未搬运 |
+| server（本地 API 服务器） | 2672 | ✗ | 未搬运 |
+| settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
+| util | 122 | ✅ | 等价工具已内置于各模块 |
+| voice（语音） | 428 | ✗ | 未搬运 |
+| wbench | 50 | ✗ | 未搬运 |
+| web（网页抓取 / 搜索工具） | 295 | ✗ | 未搬运 |
+| writing（写作任务） | 981 | ✅ | `writingRuns.ts` / `writingPrompts.ts` / `WritingEditor` |
+
+## 参考页面与状态
+
+| 页面 | 行数 | 状态 | 说明 |
+| --- | ---: | --- | --- |
+| WritingPage | 81 | ✅ | Writing 工作区（三栏写作台） |
+| ReversePage | 802 | ✅ | Reverse engineering 工作区 |
+| AdventurePage | 16 | ✅ | Adventure 工作区 |
+| ModelsPage | 707 | ✅ | 模型库 |
+| DiscoverPage | 177 | ✅ | `DiscoverDialog` |
+| DatasetPage | 432 | ✗ | 数据集运行 / 评审 |
+| DeveloperPage | 355 | ✗ | API 服务器 / 开发者选项 |
+| OpenRouterPage | 38 | ✗ | OpenRouter 云模型 |
+| VastPage | 115 | ✗ | vast.ai GPU 租用 |
+| SettingsPage | 334 | ◐ | 部分设置（按模式设置等）已有 |
+| McpPage | 356 | — | 宿主 MCP 页等价 |
+| ChatPage | 30 | — | 排除 |
+
+## 后续搬运顺序（按可行性与用户可见度）
+
+1. Dataset（批量生成 / 评审，依赖模型调用与模板）
+2. prompts（提示词库）
+3. python / web（工具沙箱）
+4. judge
+5. wbench（写作基准）
+6. voice
+7. rag / pdf
+8. server（本地 API 服务器）
+9. cloud（OpenRouter）
+10. remote（vast.ai）
+11. phone
+12. guided 完整流程
+13. re clone / skills
+
+> 每次搬运完成后更新本表的状态，最终以本表的加权统计作为完成度审查依据。
