@@ -12,6 +12,7 @@ import {
   FileTextOutlined,
   ImportOutlined,
   LineChartOutlined,
+  ShareAltOutlined,
   PartitionOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
@@ -77,6 +78,8 @@ interface SummaryBarProps {
   onOpenLlamaBuild: () => void;
   // 打开 GPU 层数扫描窗口
   onOpenGpuSweep: () => void;
+  // 打开 PEFT LoRA 转换窗口
+  onOpenLoraConvert: () => void;
 }
 
 // 描述当前硬件
@@ -167,6 +170,15 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           size="small"
           onSelectFolder={props.onSelectFolder}
           onSelectFile={props.onSelectFile}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<ShareAltOutlined />}
+          title="PEFT LoRA 转为 GGUF"
+          aria-label="PEFT LoRA 转为 GGUF"
+          onClick={props.onOpenLoraConvert}
         />
         <Button
           type="text"

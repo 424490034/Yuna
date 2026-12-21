@@ -31,6 +31,7 @@ import { ImatrixDialog } from './ImatrixDialog';
 import { HfConvertDialog } from './HfConvertDialog';
 import { LlamaBuildDialog } from './LlamaBuildDialog';
 import { GpuSweepDialog } from './GpuSweepDialog';
+import { LoraConvertDialog } from './LoraConvertDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
@@ -94,6 +95,8 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const [llamaBuildOpen, setLlamaBuildOpen] = useState(false);
   // GPU 层数扫描窗口是否打开
   const [gpuSweepOpen, setGpuSweepOpen] = useState(false);
+  // PEFT LoRA 转换窗口是否打开
+  const [loraConvertOpen, setLoraConvertOpen] = useState(false);
 
   // 偏好变化后写入本地存储，重启后恢复筛选、排序与上次模型
   useEffect(() => {
@@ -192,6 +195,10 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   const handleOpenGpuSweep = useCallback(() => setGpuSweepOpen(true), []);
   // 关闭 GPU 层数扫描窗口
   const handleCloseGpuSweep = useCallback(() => setGpuSweepOpen(false), []);
+  // 打开 PEFT LoRA 转换窗口
+  const handleOpenLoraConvert = useCallback(() => setLoraConvertOpen(true), []);
+  // 关闭 PEFT LoRA 转换窗口
+  const handleCloseLoraConvert = useCallback(() => setLoraConvertOpen(false), []);
 
   // 可选系列
   const familyOptions = useMemo(
@@ -256,6 +263,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenHfConvert={handleOpenHfConvert}
         onOpenLlamaBuild={handleOpenLlamaBuild}
         onOpenGpuSweep={handleOpenGpuSweep}
+        onOpenLoraConvert={handleOpenLoraConvert}
       />
       <MainLayout>
         <LibraryColumn>
@@ -331,6 +339,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onClose={handleCloseGpuSweep}
         snapshot={snapshot}
       />
+      <LoraConvertDialog open={loraConvertOpen} onClose={handleCloseLoraConvert} />
     </>
   );
 }

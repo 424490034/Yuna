@@ -1000,6 +1000,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：PEFT 转换窗口 UI、Adapter 元数据（架构/alpha/base model）读取；build 自动更新器与按模式设置仍未接。
 
+## 95. 部署功能补齐 41：PEFT LoRA 转 GGUF 窗口 UI
+
+- 模型摘要栏新增“PEFT LoRA 转为 GGUF”图标按钮；新增 `LoraConvertDialog`：填写 PEFT 目录、基础模型目录、可选脚本路径，选择输出类型 f16/bf16/f32/q8_0；启动按钮 loading，运行中禁用表单。
+- 启动后每 800ms 轮询 `/local-llm/lora-convert/status`，显示正在转换的 adapterName/outType、完成后的 outputFileName（模型目录自动重扫）、取消或失败信息；提供“取消转换”按钮（loading）。
+- 验证：ESLint exit 0、serial typecheck exit 0；`ModelLibrary.test.tsx` 4 tests 通过。
+
+仍未接入：Adapter 元数据（架构/alpha/base model）读取；build 自动更新器与按模式设置仍未接。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
