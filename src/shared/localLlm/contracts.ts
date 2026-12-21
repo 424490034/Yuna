@@ -1651,6 +1651,9 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   datasetRetry: { name: 'LocalLlmDatasetRetry', path: '/local-llm/dataset/retry' },
   datasetDelete: { name: 'LocalLlmDatasetDelete', path: '/local-llm/dataset/delete' },
   datasetExport: { name: 'LocalLlmDatasetExport', path: '/local-llm/dataset/export' },
+  // 网页工具设置
+  webSettingsGet: { name: 'LocalLlmWebSettingsGet', path: '/local-llm/web/settings-get' },
+  webSettingsSave: { name: 'LocalLlmWebSettingsSave', path: '/local-llm/web/settings-save' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

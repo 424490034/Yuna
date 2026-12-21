@@ -80,6 +80,7 @@ import type { WritingCheckResult } from '../../../../../../../shared/localLlm/wr
 import type { WritingHistoryItem } from '../../../../../../../shared/localLlm/writing';
 import type { WritingTrashItem } from '../../../../../../../shared/localLlm/writing';
 import type { WritingStateChange } from '../../../../../../../shared/localLlm/writingState';
+import type { WebToolSettings } from '../../../../../../../shared/localLlm/web';
 import type {
   DatasetCreate,
   DatasetItem,
@@ -386,6 +387,9 @@ export interface LocalLlmApi {
     id: string,
     undecided: boolean,
   ) => Promise<{ outDir: string; train: number; pairs: number; dropped: Record<string, number> }>;
+  // 网页工具设置
+  webSettingsGet: () => Promise<WebToolSettings>;
+  webSettingsSave: (settings: WebToolSettings) => Promise<WebToolSettings>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1476,6 +1480,12 @@ export const localLlmApi: LocalLlmApi = {
   },
   async datasetExport(id, undecided) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.datasetExport.path, { id, undecided })) as { outDir: string; train: number; pairs: number; dropped: Record<string, number> };
+  },
+  async webSettingsGet() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.webSettingsGet.path, {})) as WebToolSettings;
+  },
+  async webSettingsSave(settings) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.webSettingsSave.path, { settings })) as WebToolSettings;
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

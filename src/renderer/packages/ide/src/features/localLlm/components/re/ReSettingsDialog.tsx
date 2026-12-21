@@ -3,9 +3,11 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Modal } from 'antd';
+import { Button, Input, InputNumber, Modal, Select, Switch } from 'antd';
 import styled from 'styled-components';
 import type { ReSettings } from '../../../../../../../../shared/localLlm/rePractice';
+import type { WebToolSettings } from '../../../../../../../../shared/localLlm/web';
+import { DEFAULT_WEB_SETTINGS, WEB_PROVIDER_LABELS } from '../../../../../../../../shared/localLlm/web';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
@@ -43,6 +45,8 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
   const [settings, setSettings] = useState<ReSettings>(DEFAULT_SETTINGS);
   // 保存中
   const [saving, setSaving] = useState(false);
+  // 网页工具设置
+  const [web, setWeb] = useState<WebToolSettings>(DEFAULT_WEB_SETTINGS);
 
   // 打开时读取设置
   useEffect(() => {
@@ -51,6 +55,10 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
       .reSettingsGet()
       .then(setSettings)
       .catch(() => setSettings(DEFAULT_SETTINGS));
+    void localLlmApi
+      .webSettingsGet()
+      .then(setWeb)
+      .catch(() => setWeb(DEFAULT_WEB_SETTINGS));
   }, [props.open]);
 
   // 保存
@@ -59,11 +67,12 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
     setSaving(true);
     try {
       await localLlmApi.reSettingsSave(settings);
+      await localLlmApi.webSettingsSave(web);
       props.onClose();
     } finally {
       setSaving(false);
     }
-  }, [props, saving, settings]);
+  }, [props, saving, settings, web]);
 
   return (
     <Modal
@@ -107,6 +116,41 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
           onChange={(event) =>
             setSettings((previous) => ({ ...previous, modelId: event.target.value }))
           }
+        />
+      </Field>
+      <Field>
+        <span>网页工具（web_search / fetch_url，接入 RE 工具循环）</span>
+        <Switch
+          checked={web.enabled}
+          onChange={(checked) => setWeb((previous) => ({ ...previous, enabled: checked }))}
+        />
+      </Field>
+      <Field>
+        <span>搜索提供方</span>
+        <Select
+          value={web.provider}
+          disabled={!web.enabled}
+          options={Object.entries(WEB_PROVIDER_LABELS).map(([value, label]) => ({ value, label }))}
+          onChange={(value: WebToolSettings['provider']) =>
+            setWeb((previous) => ({ ...previous, provider: value }))
+          }
+        />
+      </Field>
+      <Field>
+        <span>SearXNG 地址（provider = searxng 时）</span>
+        <Input
+          value={web.searxngUrl}
+          disabled={!web.enabled}
+          placeholder="http://127.0.0.1:8888"
+          onChange={(event) => setWeb((previous) => ({ ...previous, searxngUrl: event.target.value }))}
+        />
+      </Field>
+      <Field>
+        <span>允许打开本机 / 内网地址</span>
+        <Switch
+          checked={web.allowLocal}
+          disabled={!web.enabled}
+          onChange={(checked) => setWeb((previous) => ({ ...previous, allowLocal: checked }))}
         />
       </Field>
       <Row>

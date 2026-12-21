@@ -272,3 +272,7 @@ export const localLlmDatasetMarkHandler = handlers.datasetMark;
 export const localLlmDatasetRetryHandler = handlers.datasetRetry;
 export const localLlmDatasetDeleteHandler = handlers.datasetDelete;
 export const localLlmDatasetExportHandler = handlers.datasetExport;
+
+// 网页工具设置
+export const localLlmWebSettingsGetHandler = handlers.webSettingsGet;
+export const localLlmWebSettingsSaveHandler = handlers.webSettingsSave;

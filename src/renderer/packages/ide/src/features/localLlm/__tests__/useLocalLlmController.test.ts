@@ -137,6 +137,8 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     datasetRetry: jest.fn(),
     datasetDelete: jest.fn(async () => undefined),
     datasetExport: jest.fn(),
+    webSettingsGet: jest.fn(async () => ({ enabled: false, provider: 'duckduckgo' as const, searxngUrl: '', allowLocal: false })),
+    webSettingsSave: jest.fn(),
     reTools: jest.fn(async () => []),
     reSessions: jest.fn(async () => []),
     reSessionGet: jest.fn(async () => null),

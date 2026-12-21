@@ -151,6 +151,9 @@ import type {
 import { gradeTask, listPractice, readKitTasks } from '../../../localLlm/rePractice';
 import { readReSettings, writeReSettings } from '../../../localLlm/reSettings';
 import { exportReTraces } from '../../../localLlm/reTraceExport';
+import { readWebSettings, writeWebSettings } from '../../../localLlm/webSettingsStore';
+import { runWebTool, WEB_TOOL_DEFS } from '../../../localLlm/webTools';
+import type { WebToolSettings } from '../../../../../shared/localLlm/web';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
 import { DatasetService } from '../../../localLlm/datasetService';
 import type {
@@ -572,6 +575,11 @@ export interface LocalLlmRouteHandlers {
   datasetExport: (
     context?: LocalLlmHandlerContext<{ id: string; undecided: boolean }>,
   ) => Promise<{ outDir: string; train: number; pairs: number; dropped: Record<string, number> }>;
+  // 网页工具设置
+  webSettingsGet: () => Promise<WebToolSettings>;
+  webSettingsSave: (
+    context?: LocalLlmHandlerContext<{ settings: WebToolSettings }>,
+  ) => Promise<WebToolSettings>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -2513,6 +2521,27 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
     },
+    async webSettingsGet() {
+      const service = requireService(getService);
+      try {
+        return await readWebSettings(path.dirname(service.getConfigFilePath()));
+      } catch {
+        throw unavailable();
+      }
+    },
+    async webSettingsSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
+      try {
+        return await writeWebSettings(
+          path.dirname(service.getConfigFilePath()),
+          body.settings as unknown as WebToolSettings,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
     async reTools() {
       try {
         return await listReaTools();
@@ -2585,12 +2614,39 @@ export function createLocalLlmHandlers(
         const settings = await readReSettings(
           path.join(path.dirname(service.getConfigFilePath()), 're'),
         );
+        const webSettings = await readWebSettings(path.dirname(service.getConfigFilePath()));
+        const webTools: ReToolInfo[] = webSettings.enabled
+          ? WEB_TOOL_DEFS.map((def) => ({
+              serverId: 'builtin-web',
+              serverName: 'web',
+              name: def.name,
+              description: def.description,
+              inputSchema: def.inputSchema,
+            }))
+          : [];
+        const listTools = async (): Promise<ReToolInfo[]> => [
+          ...(await listReaTools()),
+          ...webTools,
+        ];
+        const callTool = async (
+          tool: ReToolInfo,
+          args: Record<string, unknown>,
+        ): Promise<{ text: string; isError: boolean }> => {
+          if (tool.serverId === 'builtin-web') {
+            const result = await runWebTool(tool.name, args, {
+              settings: () => webSettings,
+              braveKey: () => null,
+            });
+            return result ?? { text: `未知工具：${tool.name}`, isError: true };
+          }
+          return callReaTool(tool, args);
+        };
         const result = await runReChatTurn(
           {
             service,
             modeDefaults: (modelId) => service.getModeDefaults()[modelId],
-            listTools: listReaTools,
-            callTool: callReaTool,
+            listTools,
+            callTool,
             maxRounds: settings.maxToolRounds,
           },
           session,

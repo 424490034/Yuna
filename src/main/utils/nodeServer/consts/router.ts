@@ -1203,6 +1203,8 @@ export enum NodeIPCServerUrl {
   LocalLlmDatasetRetry = '/local-llm/dataset/retry',
   LocalLlmDatasetDelete = '/local-llm/dataset/delete',
   LocalLlmDatasetExport = '/local-llm/dataset/export',
+  LocalLlmWebSettingsGet = '/local-llm/web/settings-get',
+  LocalLlmWebSettingsSave = '/local-llm/web/settings-save',
   LocalLlmReTools = '/local-llm/re/tools',
   LocalLlmReSessions = '/local-llm/re/sessions',
   LocalLlmReSessionGet = '/local-llm/re/session-get',

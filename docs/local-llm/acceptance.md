@@ -1541,6 +1541,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：网页工具设置持久化与接入 RE 工具循环。
 
+## 157. 网页工具设置持久化并接入 RE 工具循环
+
+- 新增 `main/utils/localLlm/webSettingsStore.ts`：`<配置目录>/web-tools.json` 读写与规范化（provider 非法回退 duckduckgo）。
+- 新增路由 `/local-llm/web/settings-get`、`webSettingsSave`；`LocalLlmApi.webSettingsGet` / `webSettingsSave`。
+- `reTurn` 处理：读取网页工具设置；启用时把 `web_search` / `fetch_url`（`serverId: 'builtin-web'`）加入 RE 工具列表；`callTool` 对 builtin-web 调 `runWebTool`，其余走 `callReaTool`。
+- `ReSettingsDialog` 新增网页工具设置区：启用开关、搜索提供方、SearXNG 地址、允许本机 / 内网地址；保存时一并写 `webSettingsSave`。
+- 修复 `contracts.test.ts` 中 IPC 通道期望缺失 `pickDatasetInput`（上一轮新增通道的测试遗漏）。
+- 验证：webSettingsStore / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：prompts / python / judge / wbench。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

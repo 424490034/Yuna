@@ -520,6 +520,7 @@ describe('导出常量冻结', () => {
       snapshotChanged: 'local-llm:snapshot:changed',
       pickModuleFolder: 'local-llm:module:pick-folder',
       pickModuleFile: 'local-llm:module:pick-file',
+      pickDatasetInput: 'local-llm:dataset:pick-input',
     });
     expect(new Set(Object.values(LOCAL_LLM_IPC_CHANNELS)).size).toBe(
       Object.keys(LOCAL_LLM_IPC_CHANNELS).length,
@@ -755,6 +756,8 @@ describe('导出常量冻结', () => {
       datasetRetry: { name: 'LocalLlmDatasetRetry', path: '/local-llm/dataset/retry' },
       datasetDelete: { name: 'LocalLlmDatasetDelete', path: '/local-llm/dataset/delete' },
       datasetExport: { name: 'LocalLlmDatasetExport', path: '/local-llm/dataset/export' },
+      webSettingsGet: { name: 'LocalLlmWebSettingsGet', path: '/local-llm/web/settings-get' },
+      webSettingsSave: { name: 'LocalLlmWebSettingsSave', path: '/local-llm/web/settings-save' },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },
