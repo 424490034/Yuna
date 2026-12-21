@@ -252,3 +252,6 @@ export const localLlmWritingStyleSaveHandler = handlers.writingStyleSave;
 
 // 从场景提取状态更新建议
 export const localLlmWritingStateUpdateSuggestHandler = handlers.writingStateUpdateSuggest;
+
+// 写作角色访谈
+export const localLlmWritingInterviewHandler = handlers.writingInterview;

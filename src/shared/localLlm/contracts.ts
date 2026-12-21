@@ -1630,6 +1630,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingTrashPurge: { name: 'LocalLlmWritingTrashPurge', path: '/local-llm/writing/trash-purge' },
   // 保存写作风格说明
   writingStyleSave: { name: 'LocalLlmWritingStyleSave', path: '/local-llm/writing/style-save' },
+  // 写作角色访谈
+  writingInterview: { name: 'LocalLlmWritingInterview', path: '/local-llm/writing/interview' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

@@ -121,7 +121,10 @@ import { runWritingCheck } from '../../../localLlm/writingCheck';
 import { runWritingStateUpdate } from '../../../localLlm/writingStateUpdate';
 import type { WritingStateChange } from '../../../../../shared/localLlm/writingState';
 import { runModeChat } from '../../../localLlm/codingChat';
-import { writingSystemMessage } from '../../../../../shared/localLlm/writingPrompts';
+import {
+  writingInterviewSystem,
+  writingSystemMessage,
+} from '../../../../../shared/localLlm/writingPrompts';
 import {
   guidedChaptersPrompt,
   guidedScenesPrompt,
@@ -517,6 +520,14 @@ export interface LocalLlmRouteHandlers {
   // 保存写作风格说明
   writingStyleSave: (
     context?: LocalLlmHandlerContext<{ id: string; text: string }>,
+  ) => Promise<{ text: string }>;
+  // 写作角色访谈
+  writingInterview: (
+    context?: LocalLlmHandlerContext<{
+      id: string;
+      entryId: string;
+      messages: { role: 'user' | 'assistant'; content: string }[];
+    }>,
   ) => Promise<{ text: string }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
@@ -2241,6 +2252,47 @@ export function createLocalLlmHandlers(
       try {
         const text = await getWriting(service).store.saveStyle(body.id, body.text);
         return { text };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingInterview(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.entryId !== 'string' ||
+        !Array.isArray(body.messages)
+      ) {
+        throw unavailable();
+      }
+      try {
+        const state = await getWriting(service).store.get(body.id);
+        const system = writingInterviewSystem(state, body.entryId);
+        if (!system) throw unavailable();
+        const messages: { role: 'user' | 'assistant'; content: string }[] = [];
+        for (const item of body.messages) {
+          if (typeof item !== 'object' || item === null) continue;
+          const message = item as { role?: unknown; content?: unknown };
+          if (
+            (message.role === 'user' || message.role === 'assistant') &&
+            typeof message.content === 'string'
+          ) {
+            messages.push({ role: message.role, content: message.content });
+          }
+        }
+        const result = await runModeChat(
+          service,
+          (modelId) => service.getModeDefaults()[modelId],
+          {
+            mode: 'writing',
+            systemPrompt: system,
+            modelId: state.project.modelId,
+            messages,
+          },
+        );
+        return { text: result.text };
       } catch {
         throw unavailable();
       }

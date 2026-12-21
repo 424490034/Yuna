@@ -343,6 +343,12 @@ export interface LocalLlmApi {
   writingTrashPurge: (trashId: string) => Promise<void>;
   // 保存写作风格说明
   writingStyleSave: (id: string, text: string) => Promise<string>;
+  // 写作角色访谈
+  writingInterview: (
+    id: string,
+    entryId: string,
+    messages: { role: 'user' | 'assistant'; content: string }[],
+  ) => Promise<string>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1388,6 +1394,10 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingStyleSave(id, text) {
     const raw = (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStyleSave.path, { id, text })) as { text: string };
+    return raw.text;
+  },
+  async writingInterview(id, entryId, messages) {
+    const raw = (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingInterview.path, { id, entryId, messages })) as { text: string };
     return raw.text;
   },
   async reTools() {

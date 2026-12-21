@@ -2,7 +2,11 @@
  * Writing 提示词测试：改写 / 扩写 / 压缩 / 对话化 / 总结场景与章节。
  */
 import type { WritingProjectState } from '../writing';
-import { writingCheckUserMessage, writingUserMessage } from '../writingPrompts';
+import {
+  writingCheckUserMessage,
+  writingInterviewSystem,
+  writingUserMessage,
+} from '../writingPrompts';
 
 // 构造测试项目
 function makeState(): WritingProjectState {
@@ -64,5 +68,28 @@ describe('writingUserMessage actions', () => {
     state.style = '短句，克制。';
     expect(writingUserMessage(state, 's1', 'draft')).toContain('短句，克制。');
     expect(writingCheckUserMessage(state, 's1')).toContain('短句，克制。');
+  });
+
+  it('角色访谈系统提示包含角色条目与风格', () => {
+    const state = makeState();
+    state.style = '短句，克制。';
+    state.bible = [
+      {
+        id: 'wren',
+        name: 'Wren',
+        kind: 'character',
+        aliases: [],
+        triggers: [],
+        priority: 50,
+        always: false,
+        body: 'Lighthouse keeper.',
+        problems: [],
+      },
+    ];
+    const system = writingInterviewSystem(state, 'wren');
+    expect(system).toContain('Wren');
+    expect(system).toContain('Lighthouse keeper.');
+    expect(system).toContain('短句，克制。');
+    expect(writingInterviewSystem(state, 'missing')).toBe('');
   });
 });

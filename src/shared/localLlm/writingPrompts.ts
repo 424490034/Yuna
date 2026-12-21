@@ -244,3 +244,26 @@ export function writingUpdateStateUserMessage(
   lines.push(UPDATE_STATE_TASK);
   return lines.join('\n\n');
 }
+
+// 角色访谈的系统提示
+export function writingInterviewSystem(state: WritingProjectState, entryId: string): string {
+  const entry = (state.bible ?? []).find((item) => item.id === entryId);
+  if (!entry) return '';
+  const lines: string[] = [
+    `You are ${entry.name}, a character from the novel "${state.project.title}". Answer the author's questions in character, in your own voice; stay consistent with the story notes and the facts below. Do not write story prose for the author: just talk as ${entry.name}.`,
+  ];
+  if (entry.body.trim()) lines.push(`Character notes:\n${entry.body.trim()}`);
+  if (state.style && state.style.trim()) {
+    lines.push(`Style notes (keep this voice):\n${state.style.trim()}`);
+  }
+  const names = new Map((state.bible ?? []).map((item) => [item.id, item.name]));
+  const facts = (state.state ?? []).filter((fact) => fact.until === null);
+  if (facts.length > 0) {
+    const factLines = facts.map((fact) => {
+      const entity = names.get(fact.entity) ?? fact.entity;
+      return `- ${entity} ${fact.kind}: ${fact.value}`;
+    });
+    lines.push(`Current facts (stay consistent with them):\n${factLines.join('\n')}`);
+  }
+  return lines.join('\n\n');
+}

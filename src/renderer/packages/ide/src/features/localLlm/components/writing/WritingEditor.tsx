@@ -22,6 +22,7 @@ import { WritingStateDialog } from './WritingStateDialog';
 import { WritingHistoryDialog } from './WritingHistoryDialog';
 import { WritingGuidedDialog } from './WritingGuidedDialog';
 import { WritingStyleDialog } from './WritingStyleDialog';
+import { WritingInterviewDialog } from './WritingInterviewDialog';
 
 // 容器
 const Wrap = styled.div`
@@ -183,6 +184,8 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const [guidedOpen, setGuidedOpen] = useState(false);
   // 风格说明窗口是否打开
   const [styleOpen, setStyleOpen] = useState(false);
+  // 角色访谈窗口是否打开
+  const [interviewOpen, setInterviewOpen] = useState(false);
 
   // 项目变化时重置本地副本
   useEffect(() => {
@@ -439,6 +442,9 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
         </Button>
         <Button size="small" onClick={() => setStyleOpen(true)}>
           风格
+        </Button>
+        <Button size="small" onClick={() => setInterviewOpen(true)}>
+          访谈
         </Button>
       </Header>
       <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
@@ -703,6 +709,14 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           onSaved={() => {
             void state.refreshProject();
           }}
+        />
+      ) : null}
+      {projectState ? (
+        <WritingInterviewDialog
+          open={interviewOpen}
+          onClose={() => setInterviewOpen(false)}
+          projectId={projectState.project.id}
+          bible={projectState.bible ?? []}
         />
       ) : null}
     </Wrap>

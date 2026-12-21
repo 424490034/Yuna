@@ -1416,6 +1416,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 其余补齐项或 RE 其余项。
 
+## 131. Writing 完整化 11：角色访谈
+
+- `writingPrompts.ts` 新增 `writingInterviewSystem(state, entryId)`：以设定条目角色身份对话的系统提示（角色名 + 条目正文 + 风格说明 + 当前未结束的状态事实）。
+- 新增路由 `/local-llm/writing/interview`：`{ id, entryId, messages }` → `{ text }`；用 writing 模式设置调用 `runModeChat`，system 为角色访谈提示。
+- `LocalLlmApi.writingInterview(id, entryId, messages)`。
+- 新增 `WritingInterviewDialog`（编辑器顶栏“访谈”按钮打开）：
+  - 选择设定条目（角色）；
+  - 消息气泡（user / assistant）与输入框 + 发送（发送中 loading / 禁用）；
+  - 切换条目清空对话；没有设定条目时提示先创建。
+- 验证：`writingPrompts.test.ts` 新增访谈系统提示用例（角色名 / 条目正文 / 风格 / 缺失条目返回空）；prompts / contracts / handlers 共 116 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Writing 其余补齐项或 RE 其余项。
+
 ## 130. Writing 完整化 10：AI 状态更新建议
 
 - `shared/localLlm/writingState.ts` 新增 `WritingStateChange`（add / end）、`UPDATE_STATE_SCHEMA`、`UPDATE_STATE_TASK`、`parseUpdateStateReply`（容错 JSON / 代码围栏；add 需 entity + value，kind 未知归 other；end 需 factId）。
