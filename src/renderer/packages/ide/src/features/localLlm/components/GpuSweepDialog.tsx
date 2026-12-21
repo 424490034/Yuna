@@ -22,6 +22,7 @@ import {
   createLoadPresetForm,
 } from '../utils/loadPreset';
 import { readSavedLoadForm, writeSavedLoadForm } from '../utils/localLlmPreferences';
+import { formatBytes } from '../utils/modelFormat';
 
 // 表单行
 const FieldRow = styled.div`
@@ -46,7 +47,7 @@ const ResultTable = styled.div`
 // 单行结果
 const ResultRow = styled.div`
   display: grid;
-  grid-template-columns: 48px 68px 55px 55px 60px 68px 82px 1fr 70px;
+  grid-template-columns: 48px 66px 52px 52px 58px 66px 78px 84px 1fr 72px;
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid ${theme.borderSoft};
@@ -317,7 +318,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
       open={props.open}
       title="GPU 层数扫描"
       footer={null}
-      width={820}
+      width={980}
       destroyOnHidden
       onCancel={props.onClose}
       getContainer={getYunaRootPopupContainer}
@@ -412,6 +413,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                 <span>状态</span>
                 <span>耗时(ms)</span>
                 <span>token/s</span>
+                <span>显存</span>
                 <span>错误</span>
                 <span>操作</span>
               </ResultHead>
@@ -426,6 +428,11 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
                   <span>{row.state}</span>
                   <span>{row.elapsedMs ?? '-'}</span>
                   <span>{row.tokensPerSecond ?? '-'}</span>
+                  <span>
+                    {row.measuredVramBytes === null
+                      ? '-'
+                      : formatBytes(row.measuredVramBytes)}
+                  </span>
                   <span>{row.error ?? ''}</span>
                   <span>
                     {row.state === 'done' ? (

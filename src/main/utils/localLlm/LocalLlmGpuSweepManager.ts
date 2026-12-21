@@ -12,6 +12,7 @@ import type {
 } from '../../../shared/localLlm/contracts';
 import type { LocalLlmHttpClient } from './LocalLlmHttpClient';
 import { runLocalLlmBenchmark } from './LocalLlmBenchmark';
+import { sampleGpuUsedMemoryBytes } from './LocalLlmGpuMemory';
 
 // 扫描宿主依赖（LocalLlmService 满足）
 export interface LocalLlmGpuSweepHost {
@@ -50,9 +51,15 @@ export class LocalLlmGpuSweepManager {
   private readonly tasks = new Map<string, SweepTask>();
   // 宿主
   private readonly host: LocalLlmGpuSweepHost;
+  // 显存采样器
+  private readonly sampleVramBytes: () => Promise<number | null>;
 
-  constructor(host: LocalLlmGpuSweepHost) {
+  constructor(
+    host: LocalLlmGpuSweepHost,
+    sampleVramBytes: () => Promise<number | null> = sampleGpuUsedMemoryBytes,
+  ) {
     this.host = host;
+    this.sampleVramBytes = sampleVramBytes;
   }
 
   // 开始扫描；候选最多 8 个并由调用方校验
@@ -76,6 +83,7 @@ export class LocalLlmGpuSweepManager {
               state: 'pending' as const,
               elapsedMs: null,
               tokensPerSecond: null,
+              measuredVramBytes: null,
               error: null,
             })),
           ),
@@ -127,6 +135,7 @@ export class LocalLlmGpuSweepManager {
           kvCacheType: null,
           batchSize: null,
           cpuMoeMode: null,
+          measuredVramBytes: null,
           state: 'failed',
           elapsedMs: null,
           tokensPerSecond: null,
@@ -140,6 +149,7 @@ export class LocalLlmGpuSweepManager {
         kvCacheType: null,
         batchSize: null,
         cpuMoeMode: null,
+        measuredVramBytes: null,
       state: 'failed',
       elapsedMs: null,
       tokensPerSecond: null,
@@ -173,6 +183,7 @@ export class LocalLlmGpuSweepManager {
       await this.waitUntilAbsent(request.modelId);
       for (const row of task.rows) {
         row.state = 'running';
+        const baselineVram = await this.sampleVramBytes();
         const loaded = await this.host.loadInstance({
           modelId: request.modelId,
           preset: {
@@ -194,6 +205,11 @@ export class LocalLlmGpuSweepManager {
           row.error = loadError.error;
           continue;
         }
+        const afterVram = await this.sampleVramBytes();
+        row.measuredVramBytes =
+          afterVram !== null && baselineVram !== null
+            ? Math.max(0, afterVram - baselineVram)
+            : null;
         const client = this.host.getSupervisor().getHttpClient();
         const instance = this.host
           .getSnapshot()

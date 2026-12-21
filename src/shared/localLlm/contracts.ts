@@ -1789,6 +1789,8 @@ export interface LocalLlmGpuSweepRow {
   elapsedMs: number | null;
   // 中位输出速度（token/s）
   tokensPerSecond: number | null;
+  // 加载后相对加载前的实测显存增量（字节）；无采样时为 null
+  measuredVramBytes: number | null;
   // 错误代码
   error: string | null;
 }

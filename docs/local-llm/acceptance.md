@@ -948,6 +948,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：基准显存校准、build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收。
 
+## 88. 部署功能补齐 37：GPU 扫描显存实测采样
+
+- 新增 `sampleGpuUsedMemoryBytes()`：通过 `nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits` 读取所有 GPU 已用显存之和；无工具或失败返回 null。
+- `LocalLlmGpuSweepManager` 支持注入显存采样器（默认 nvidia-smi）：每档加载前采样 baseline、实例 ready 后再次采样，记录 `measuredVramBytes = max(0, after - baseline)`；sampler 不可用时为 null，不影响测速。
+- `LocalLlmGpuSweepRow` 新增 `measuredVramBytes`；API 解析该字段；`GpuSweepDialog` 结果表新增“显存”列（格式化 bytes，宽 980）。
+- 验证：manager test 注入 sampler 断言每项 `measuredVramBytes=512`；gpu sweep / contracts / handlers 113 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+说明：当前只记录实测差值并展示，尚未回写到 load estimate 的校准模型；build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收仍未接。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

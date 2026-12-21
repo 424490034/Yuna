@@ -54,13 +54,20 @@ describe('LocalLlmGpuSweepManager', () => {
         };
       }),
     };
-    const manager = new LocalLlmGpuSweepManager({
-      getSnapshot: () => snapshot,
-      refreshInstances: async () => ({ snapshot, fault: null }),
-      loadInstance,
-      unloadInstance,
-      getSupervisor: () => ({ getHttpClient: () => client as never }),
-    });
+    let sample = 1000;
+    const manager = new LocalLlmGpuSweepManager(
+      {
+        getSnapshot: () => snapshot,
+        refreshInstances: async () => ({ snapshot, fault: null }),
+        loadInstance,
+        unloadInstance,
+        getSupervisor: () => ({ getHttpClient: () => client as never }),
+      },
+      async () => {
+        sample += 512;
+        return sample;
+      },
+    );
     const task = manager.start({
       modelId: 'model-a',
       preset: { backend: 'cuda' },
@@ -70,6 +77,7 @@ describe('LocalLlmGpuSweepManager', () => {
     expect(done?.state).toBe('done');
     expect(done?.rows.map((row) => row.gpuLayers)).toEqual([8, 16]);
     expect(done?.rows.every((row) => row.state === 'done' && row.elapsedMs !== null)).toBe(true);
+    expect(done?.rows.every((row) => row.measuredVramBytes === 512)).toBe(true);
     expect(loadInstance.mock.calls.map((call) => call[0].preset.gpuLayers)).toEqual([8, 16]);
     expect(unloadInstance).toHaveBeenCalledTimes(2);
     expect(client.chatCompletions).toHaveBeenCalledTimes(2);

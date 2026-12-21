@@ -640,6 +640,7 @@ function parseGpuSweepStatus(input: unknown): LocalLlmGpuSweepStatus {
       (row.elapsedMs !== null && typeof row.elapsedMs !== 'number') ||
       (row.tokensPerSecond !== null && typeof row.tokensPerSecond !== 'number') ||
       (row.error !== null && typeof row.error !== 'string')
+      || (row.measuredVramBytes !== null && typeof row.measuredVramBytes !== 'number')
     ) {
       throw new Error('local_llm_gpu_sweep_invalid');
     }
@@ -651,6 +652,7 @@ function parseGpuSweepStatus(input: unknown): LocalLlmGpuSweepStatus {
       state: row.state as LocalLlmGpuSweepStatus['rows'][number]['state'],
       elapsedMs: row.elapsedMs,
       tokensPerSecond: row.tokensPerSecond,
+      measuredVramBytes: row.measuredVramBytes,
       error: row.error,
     };
   });
