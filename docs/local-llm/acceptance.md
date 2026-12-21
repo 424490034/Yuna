@@ -1488,6 +1488,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 142. Writing 大纲侧栏补齐：删除章节 / 删除场景
+
+- 参考项目的大纲树支持删除章节与场景，我们的侧栏此前只能添加；本轮在 `WritingEditor` 侧栏补齐：
+  - 每个章节标题行右侧“删除章节”图标按钮（Popconfirm，提示该章场景会一起从大纲移除）；
+  - 每个场景行右侧“删除场景”图标按钮（Popconfirm，提示正文文件保留但不再出现在大纲）；
+  - 删除后若选中的是被删场景，自动选中同章剩余第一个场景；删章节时选中剩余第一章的第一个场景或 null。
+- `useWritingWorkspace` 的 `selectScene` 签名放宽为 `string | null`。
+- `WritingEditor.test.tsx` 增加删除按钮 aria-label 断言。
+- 验证：WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 141. Writing 侧栏新增“上下文”分页：提示词预览
 
 - `WritingSidePanel` 新增“上下文”分页（位于 场景 之后）：显示发给模型的用户消息预览（`writingUserMessage(state, sceneId, 'continue')`），包含章节 / 场景信息、设定集、状态事实与正文；说明中注明不含系统提示与模式附加提示词。

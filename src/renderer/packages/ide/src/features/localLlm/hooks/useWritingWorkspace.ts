@@ -49,7 +49,7 @@ export interface WritingWorkspaceController {
   // 删除项目
   deleteProject: (id: string) => Promise<void>;
   // 选中场景
-  selectScene: (sceneId: string) => void;
+  selectScene: (sceneId: string | null) => void;
   // 开始写作任务
   startWrite: (kind: WritingJobKind) => Promise<void>;
   // 中止任务
@@ -229,7 +229,7 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
   );
 
   // 选中场景
-  const selectScene = useCallback((sceneId: string) => setSelectedSceneId(sceneId), []);
+  const selectScene = useCallback((sceneId: string | null) => setSelectedSceneId(sceneId), []);
 
   // 开始写作任务
   const startWrite = useCallback(

@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Select } from 'antd';
+import { Button, Input, Popconfirm, Select } from 'antd';
 import {
   ArrowLeftOutlined,
   BgColorsOutlined,
@@ -11,6 +11,7 @@ import {
   CompassOutlined,
   CompressOutlined,
   DatabaseOutlined,
+  DeleteOutlined,
   EditOutlined,
   ExpandOutlined,
   FileTextOutlined,
@@ -233,6 +234,8 @@ const ChapterCard = styled.div`
 
 // 场景按钮
 const SceneButton = styled.button<{ $active: boolean }>`
+  flex: 1;
+  min-width: 0;
   border: none;
   text-align: left;
   cursor: pointer;
@@ -241,6 +244,23 @@ const SceneButton = styled.button<{ $active: boolean }>`
   background: ${(p) => (p.$active ? theme.selected : 'transparent')};
   color: ${(p) => (p.$active ? theme.accent : theme.textPrimary)};
   font-size: var(--void-font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+// 章节标题行
+const ChapterHead = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 2px;
+`;
+
+// 场景行
+const SceneRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 2px;
 `;
 
 // 行
@@ -462,6 +482,38 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     state.selectScene(sceneId);
   }, [outline, state]);
 
+  // 删除场景
+  const deleteScene = useCallback(
+    (chapterId: string, sceneId: string) => {
+      if (!outline) return;
+      const chapter = outline.chapters.find((item) => item.id === chapterId);
+      if (!chapter) return;
+      const remaining = chapter.scenes.filter((scene) => scene.id !== sceneId);
+      setOutline({
+        ...outline,
+        chapters: outline.chapters.map((item) =>
+          item.id === chapterId ? { ...item, scenes: remaining } : item,
+        ),
+      });
+      if (state.selectedSceneId === sceneId) state.selectScene(remaining[0]?.id ?? null);
+    },
+    [outline, state],
+  );
+
+  // 删除章节
+  const deleteChapter = useCallback(
+    (chapterId: string) => {
+      if (!outline) return;
+      const chapters = outline.chapters.filter((item) => item.id !== chapterId);
+      const removed = outline.chapters.find((item) => item.id === chapterId);
+      setOutline({ ...outline, chapters });
+      if (removed?.scenes.some((scene) => scene.id === state.selectedSceneId)) {
+        state.selectScene(chapters[0]?.scenes[0]?.id ?? null);
+      }
+    },
+    [outline, state],
+  );
+
   // 保存大纲
   const saveOutline = useCallback(async () => {
     if (!outline) return;
@@ -671,27 +723,62 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
         <Side>
           {outline.chapters.map((chapter) => (
             <ChapterCard key={chapter.id}>
-              <Input
-                size="small"
-                value={chapter.title}
-                onChange={(event) =>
-                  setOutline({
-                    ...outline,
-                    chapters: outline.chapters.map((item) =>
-                      item.id === chapter.id ? { ...item, title: event.target.value } : item,
-                    ),
-                  })
-                }
-              />
-              {chapter.scenes.map((scene) => (
-                <SceneButton
-                  key={scene.id}
-                  type="button"
-                  $active={scene.id === state.selectedSceneId}
-                  onClick={() => state.selectScene(scene.id)}
+              <ChapterHead>
+                <Input
+                  size="small"
+                  value={chapter.title}
+                  onChange={(event) =>
+                    setOutline({
+                      ...outline,
+                      chapters: outline.chapters.map((item) =>
+                        item.id === chapter.id ? { ...item, title: event.target.value } : item,
+                      ),
+                    })
+                  }
+                />
+                <Popconfirm
+                  title="删除这一章？"
+                  description="章节里的场景会一起从大纲中移除。"
+                  okText="删除"
+                  cancelText="取消"
+                  onConfirm={() => deleteChapter(chapter.id)}
                 >
-                  {scene.title || '未命名场景'}
-                </SceneButton>
+                  <Button
+                    type="text"
+                    shape="circle"
+                    size="small"
+                    icon={<DeleteOutlined />}
+                    title="删除章节"
+                    aria-label={`删除章节 ${chapter.title || ''}`}
+                  />
+                </Popconfirm>
+              </ChapterHead>
+              {chapter.scenes.map((scene) => (
+                <SceneRow key={scene.id}>
+                  <SceneButton
+                    type="button"
+                    $active={scene.id === state.selectedSceneId}
+                    onClick={() => state.selectScene(scene.id)}
+                  >
+                    {scene.title || '未命名场景'}
+                  </SceneButton>
+                  <Popconfirm
+                    title="删除这个场景？"
+                    description="场景正文文件会保留，但不再出现在大纲中。"
+                    okText="删除"
+                    cancelText="取消"
+                    onConfirm={() => deleteScene(chapter.id, scene.id)}
+                  >
+                    <Button
+                      type="text"
+                      shape="circle"
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      title="删除场景"
+                      aria-label={`删除场景 ${scene.title || ''}`}
+                    />
+                  </Popconfirm>
+                </SceneRow>
               ))}
               <Button
                 size="small"
