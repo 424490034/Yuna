@@ -1,0 +1,54 @@
+/**
+ * 本地模型页模式切换冒烟测试：模型库 / Adventure / Writing / Coding / Reverse engineering。
+ */
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { LocalLlmPage } from '../index';
+import { localLlmApi } from '../apis/localLlmApi';
+
+jest.mock('../hooks/useLocalLlmController', () => ({
+  useLocalLlmController: () => {
+    const { createControllerStub, READY_SNAPSHOT } = jest.requireActual(
+      './helpers/localLlmTestUtils',
+    ) as typeof import('./helpers/localLlmTestUtils');
+    return createControllerStub({ snapshot: READY_SNAPSHOT });
+  },
+}));
+
+jest.mock('../apis/localLlmApi', () => ({
+  localLlmApi: {
+    adventureList: jest.fn(async () => []),
+    adventureStarters: jest.fn(async () => []),
+    adventureModels: jest.fn(async () => []),
+    adventureJobs: jest.fn(async () => []),
+    writingList: jest.fn(async () => []),
+    writingJobs: jest.fn(async () => []),
+  },
+}));
+
+describe('LocalLlmPage 模式切换', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('可在模型库与四个模式之间切换', async () => {
+    render(<LocalLlmPage />);
+    expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Writing'));
+    await waitFor(() => expect(screen.getByText('你的写作项目')).toBeInTheDocument());
+    expect(localLlmApi.writingList).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Coding'));
+    expect(screen.getByLabelText('Coding 对话')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Reverse engineering'));
+    expect(screen.getByLabelText('Reverse engineering 对话')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Adventure'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText('模型库'));
+    expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
+  });
+});

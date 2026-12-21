@@ -1188,6 +1188,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：本地实机验收各模式窗口与构建更新窗口；整理收尾。
 
+## 112. 模式切换 UI 冒烟测试
+
+- 新增 `LocalLlmContent.test.tsx`：mock 本地模型控制器（就绪快照）与 `localLlmApi`，渲染 `LocalLlmPage`：
+  - 默认显示“模型库”标题；
+  - 点击 Writing → 显示“你的写作项目”并调用 `writingList`；
+  - 点击 Coding → 显示 `Coding 对话` 区域；
+  - 点击 Reverse engineering → 显示 `Reverse engineering 对话` 区域；
+  - 点击 Adventure → 显示“新建冒险”按钮；
+  - 点击模型库 → 回到“本地模型”标题。
+- 验证：该测试 1 test 通过；ESLint exit 0；本改动文件无 TS 错误（仍有并行会话 electron 44 升级带来的 40 个无关 clipboard 类型错误）。
+
+仍未做：Electron 实机窗口验收（明暗主题、布局与真实模型调用）。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
