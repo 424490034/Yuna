@@ -14,7 +14,7 @@
 | chat | — | — | 排除（Chat 不搬） |
 | cloud（OpenRouter） | 2207 | ✗ | 未搬运 |
 | compare（对话对比） | 81 | — | 属于 Chat，排除 |
-| dataset（数据集批量生成 / 评审） | 390 | ◐ | `shared/localLlm/dataset.ts` 纯逻辑 + `datasetService.ts` 运行服务 + 9 条路由 / API 已搬；缺 Dataset 页面 UI |
+| dataset（数据集批量生成 / 评审） | 390 | ◐ | 纯逻辑 + 运行服务 + 路由 / API + Dataset 页面（列表 / 新建 / 运行详情 / 评审 / 重试 / 导出）已搬；缺文件导入对话框、删除运行按钮 |
 | discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |
 | engine（llama.cpp 进程管理） | 4902 | ✅ | `LocalLlmSupervisor.ts` / `LocalLlmService.ts` / `LocalLlmProcessTree.ts` 等 |
 | files（文件工具） | 753 | ✅ | 等价工具已内置于各 store（adventureJsonFile 等） |
@@ -47,7 +47,7 @@
 | AdventurePage | 16 | ✅ | Adventure 工作区 |
 | ModelsPage | 707 | ✅ | 模型库 |
 | DiscoverPage | 177 | ✅ | `DiscoverDialog` |
-| DatasetPage | 432 | ✗ | 数据集运行 / 评审 |
+| DatasetPage | 432 | ◐ | Dataset 工作区（左列表 / 新建表单 / 运行详情）已接入模式页签 |
 | DeveloperPage | 355 | ✗ | API 服务器 / 开发者选项 |
 | OpenRouterPage | 38 | ✗ | OpenRouter 云模型 |
 | VastPage | 115 | ✗ | vast.ai GPU 租用 |

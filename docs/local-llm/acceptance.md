@@ -1510,6 +1510,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Dataset 页面 UI（新建运行、条目列表、评审 / 编辑 / 重试、导出）。
 
+## 154. Dataset 页面 UI 与模式页签
+
+- 新增 `components/dataset/DatasetWorkspace.tsx`：左侧运行列表（标题、进度 / 保留 / 拒绝）+ 右侧新建或详情；运行中每秒轮询 `datasetGet`；操作含创建并开始、开始 / 继续、停止（写完当前 / 立即）、评审、重试、导出。
+- 新增 `DatasetNewRun.tsx`：名称、输入（纯文本 / JSONL / CSV）+ 解析预览、模板（`{{字段}}` 字段提示 + 首条预览）、系统提示、模型多选、采样数 / 温度 / 最大 token；用 `datasetProblems` 校验后创建。
+- 新增 `DatasetRunView.tsx`：状态与进度、开始 / 停止、逐条输出（状态标签、输入 / 模型 / 采样、可编辑文本、保留 / 拒绝 / 重试）与导出按钮（保留项 / 保留 + 未决）。
+- `LocalLlmContent` 模式页签新增 `Dataset`，渲染 `DatasetWorkspace`。
+- `LocalLlmContent.test.tsx` 增加 Dataset 页签断言。
+- 验证：LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Dataset 收尾（文件导入、删除运行），然后 prompts / python / web / judge / wbench。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

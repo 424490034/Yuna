@@ -27,6 +27,7 @@ jest.mock('../apis/localLlmApi', () => ({
     getLoadedPreset: jest.fn(async () => null),
     reSessions: jest.fn(async () => []),
     reTools: jest.fn(async () => []),
+    datasetList: jest.fn(async () => []),
   },
 }));
 
@@ -50,6 +51,10 @@ describe('LocalLlmPage 模式切换', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /新建会话/ })).toBeInTheDocument(),
     );
+
+    fireEvent.click(screen.getByText('Dataset'));
+    await waitFor(() => expect(screen.getByText('Datasets')).toBeInTheDocument());
+    expect(localLlmApi.datasetList).toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());
