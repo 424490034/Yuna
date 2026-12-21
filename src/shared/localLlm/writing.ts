@@ -72,6 +72,8 @@ export interface WritingProjectState {
   texts: Record<string, string>;
   // 设定集条目
   bible: WritingBibleEntry[];
+  // 状态追踪事实
+  state: WritingStateFact[];
 }
 
 // 设定条目类型
@@ -93,6 +95,32 @@ export interface WritingBibleEntry {
   body: string;
   // front matter 解析问题
   problems: string[];
+}
+
+// 状态事实类型
+export type WritingStateKind =
+  | 'location'
+  | 'knows'
+  | 'carries'
+  | 'condition'
+  | 'relationship'
+  | 'other';
+
+// 一条状态事实
+export interface WritingStateFact {
+  // 'f' + 随机
+  id: string;
+  // 设定条目 id
+  entity: string;
+  kind: WritingStateKind;
+  // 单行，1–300 字符
+  value: string;
+  // relationship 时的另一条目 id
+  about: string | null;
+  // 从哪个场景开始为真
+  from: string;
+  // 到哪个场景不再为真；null 表示仍为真
+  until: string | null;
 }
 
 // 写作任务类型

@@ -680,6 +680,16 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingBibleDelete',
         path: '/local-llm/writing/bible-delete',
       },
+      writingStateList: {
+        name: 'LocalLlmWritingStateList',
+        path: '/local-llm/writing/state-list',
+      },
+      writingStateAdd: { name: 'LocalLlmWritingStateAdd', path: '/local-llm/writing/state-add' },
+      writingStateEnd: { name: 'LocalLlmWritingStateEnd', path: '/local-llm/writing/state-end' },
+      writingStateDelete: {
+        name: 'LocalLlmWritingStateDelete',
+        path: '/local-llm/writing/state-delete',
+      },
       codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
       reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
       loadedPreset: { name: 'LocalLlmLoadedPreset', path: '/local-llm/loaded-preset' },

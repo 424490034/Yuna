@@ -9,6 +9,7 @@ import type {
   WritingScene,
 } from './writing';
 import { matchEntries } from './writingTriggers';
+import { stateLinesForScene } from './writingState';
 
 // 设定集提示词字符预算
 export const WRITING_BIBLE_BUDGET = 4000;
@@ -107,6 +108,17 @@ export function writingUserMessage(
   if (bible) {
     lines.push(
       `Story bible (use these characters and places; stay consistent with them):\n${bible}`,
+    );
+  }
+  const stateLines = stateLinesForScene(
+    state.state ?? [],
+    state.outline,
+    sceneId,
+    state.bible ?? [],
+  );
+  if (stateLines.length > 0) {
+    lines.push(
+      `Tracked state (true before this scene; stay consistent with it):\n${stateLines.join('\n')}`,
     );
   }
   const text = state.texts[sceneId] ?? '';

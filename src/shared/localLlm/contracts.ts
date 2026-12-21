@@ -1570,6 +1570,17 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmWritingBibleDelete',
     path: '/local-llm/writing/bible-delete',
   },
+  // 列出写作状态事实
+  writingStateList: { name: 'LocalLlmWritingStateList', path: '/local-llm/writing/state-list' },
+  // 新增写作状态事实
+  writingStateAdd: { name: 'LocalLlmWritingStateAdd', path: '/local-llm/writing/state-add' },
+  // 结束一条写作状态事实
+  writingStateEnd: { name: 'LocalLlmWritingStateEnd', path: '/local-llm/writing/state-end' },
+  // 删除写作状态事实
+  writingStateDelete: {
+    name: 'LocalLlmWritingStateDelete',
+    path: '/local-llm/writing/state-delete',
+  },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话

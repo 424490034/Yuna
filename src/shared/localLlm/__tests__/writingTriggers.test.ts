@@ -77,6 +77,7 @@ describe('writingTriggers / bible prompt', () => {
         ],
       },
       texts: { s1: '' },
+      state: [],
       bible: [
         entry({ id: 'wren', name: 'Wren', body: 'A young lamplighter.' }),
         entry({ id: 'sea', name: 'The Sea', always: true, body: 'Cold and grey.' }),

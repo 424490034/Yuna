@@ -86,4 +86,29 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('状态事实可新增、结束与删除', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      const state = await store.get(project.id);
+      const sceneId = state.outline.chapters[0].scenes[0].id;
+      const fact = await store.addStateFact(project.id, {
+        entity: 'wren',
+        kind: 'location',
+        value: 'Lighthouse',
+        about: null,
+        from: sceneId,
+        until: null,
+      });
+      expect((await store.get(project.id)).state).toHaveLength(1);
+      await store.endStateFact(project.id, fact.id, sceneId);
+      expect((await store.readState(project.id))[0].until).toBe(sceneId);
+      await store.deleteStateFact(project.id, fact.id);
+      expect(await store.readState(project.id)).toEqual([]);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

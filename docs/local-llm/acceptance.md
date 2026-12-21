@@ -1249,6 +1249,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：状态追踪（每场景事实）、检查、历史版本、guided 模式。
 
+## 117. Writing 完整化 3：状态追踪（每场景事实）
+
+- `shared/localLlm/writing.ts` 新增 `WritingStateKind`（location / knows / carries / condition / relationship / other）、`WritingStateFact`（id、entity、kind、value、about、from、until）；`WritingProjectState` 新增 `state`。
+- 新增 `shared/localLlm/writingState.ts`：`scenePositions`、`activeStateFacts`（从 `from` 起生效、`until` 后失效）、`stateLinesForScene`（带设定条目名字的中文提示词行）、`WRITING_STATE_KIND_LABELS`。
+- `writingPrompts.ts` 的 `writingUserMessage` 加入 “Tracked state” 段落（当前场景生效的事实）。
+- `WritingStore` 新增 `readState` / `saveState` / `addStateFact` / `endStateFact` / `deleteStateFact`，状态存于 `<项目>/state.json`（`{ format: 1, facts }`）；`get()` 返回 `state`。
+- 新增 4 条路由：`/local-llm/writing/state-list`、`state-add`、`state-end`、`state-delete`；`LocalLlmApi` 新增对应方法。
+- 新增 `WritingStateDialog` 窗口（编辑器顶栏“状态”按钮打开）：事实列表（名称 / 类型 / 值 / 当前生效标记）、新增事实（设定条目 + 类型 + 值 + relationship 对象）、结束于当前场景、删除。
+- 验证：新增 `writingState.test.ts`、`writingStore.test.ts` 状态用例；state / triggers / store 共 6 tests 通过；contracts / handlers 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：检查（continuity 等）、历史版本、guided 模式。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

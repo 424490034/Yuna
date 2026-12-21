@@ -75,6 +75,7 @@ import type {
   WritingBibleEntry,
   WritingBibleKind,
 } from '../../../../../../../shared/localLlm/writing';
+import type { WritingStateFact } from '../../../../../../../shared/localLlm/writing';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -280,6 +281,17 @@ export interface LocalLlmApi {
   writingBibleSave: (id: string, entry: WritingBibleEntry) => Promise<WritingBibleEntry>;
   // 删除写作设定集条目
   writingBibleDelete: (id: string, entryId: string) => Promise<void>;
+  // 列出写作状态事实
+  writingStateList: (id: string) => Promise<WritingStateFact[]>;
+  // 新增写作状态事实
+  writingStateAdd: (
+    id: string,
+    fact: Omit<WritingStateFact, 'id'>,
+  ) => Promise<WritingStateFact>;
+  // 结束一条写作状态事实
+  writingStateEnd: (id: string, factId: string, until: string) => Promise<void>;
+  // 删除写作状态事实
+  writingStateDelete: (id: string, factId: string) => Promise<void>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1239,6 +1251,18 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingBibleDelete(id, entryId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingBibleDelete.path, { id, entryId });
+  },
+  async writingStateList(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStateList.path, { id })) as WritingStateFact[];
+  },
+  async writingStateAdd(id, fact) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStateAdd.path, { id, fact })) as WritingStateFact;
+  },
+  async writingStateEnd(id, factId, until) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStateEnd.path, { id, factId, until });
+  },
+  async writingStateDelete(id, factId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStateDelete.path, { id, factId });
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {

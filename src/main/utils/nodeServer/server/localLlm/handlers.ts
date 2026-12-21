@@ -103,6 +103,7 @@ import type {
   WritingBibleEntry,
   WritingBibleKind,
 } from '../../../../../shared/localLlm/writing';
+import type { WritingStateFact } from '../../../../../shared/localLlm/writing';
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
@@ -405,6 +406,22 @@ export interface LocalLlmRouteHandlers {
   // 删除写作设定集条目
   writingBibleDelete: (
     context?: LocalLlmHandlerContext<{ id: string; entryId: string }>,
+  ) => Promise<{ ok: true }>;
+  // 列出写作状态事实
+  writingStateList: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<WritingStateFact[]>;
+  // 新增写作状态事实
+  writingStateAdd: (
+    context?: LocalLlmHandlerContext<{ id: string; fact: Omit<WritingStateFact, 'id'> }>,
+  ) => Promise<WritingStateFact>;
+  // 结束一条写作状态事实
+  writingStateEnd: (
+    context?: LocalLlmHandlerContext<{ id: string; factId: string; until: string }>,
+  ) => Promise<{ ok: true }>;
+  // 删除写作状态事实
+  writingStateDelete: (
+    context?: LocalLlmHandlerContext<{ id: string; factId: string }>,
   ) => Promise<{ ok: true }>;
   // Coding 模式对话
   codingChat: (
@@ -1728,6 +1745,77 @@ export function createLocalLlmHandlers(
       }
       try {
         await getWriting(service).store.deleteBibleEntry(body.id, body.entryId);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingStateList(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getWriting(service).store.readState(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingStateAdd(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || !isRecord(body.fact)) {
+        throw unavailable();
+      }
+      const fact = body.fact;
+      if (
+        typeof fact.entity !== 'string' ||
+        typeof fact.kind !== 'string' ||
+        typeof fact.value !== 'string' ||
+        typeof fact.from !== 'string' ||
+        (fact.about !== null && typeof fact.about !== 'string') ||
+        (fact.until !== null && typeof fact.until !== 'string')
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).store.addStateFact(
+          body.id,
+          fact as unknown as Omit<WritingStateFact, 'id'>,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingStateEnd(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.factId !== 'string' ||
+        typeof body.until !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        await getWriting(service).store.endStateFact(body.id, body.factId, body.until);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingStateDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.factId !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        await getWriting(service).store.deleteStateFact(body.id, body.factId);
         return { ok: true as const };
       } catch {
         throw unavailable();

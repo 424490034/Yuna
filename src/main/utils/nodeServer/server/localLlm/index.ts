@@ -174,3 +174,12 @@ export const localLlmWritingBibleCreateHandler = handlers.writingBibleCreate;
 export const localLlmWritingBibleSaveHandler = handlers.writingBibleSave;
 // 删除写作设定集条目
 export const localLlmWritingBibleDeleteHandler = handlers.writingBibleDelete;
+
+// 列出写作状态事实
+export const localLlmWritingStateListHandler = handlers.writingStateList;
+// 新增写作状态事实
+export const localLlmWritingStateAddHandler = handlers.writingStateAdd;
+// 结束一条写作状态事实
+export const localLlmWritingStateEndHandler = handlers.writingStateEnd;
+// 删除写作状态事实
+export const localLlmWritingStateDeleteHandler = handlers.writingStateDelete;

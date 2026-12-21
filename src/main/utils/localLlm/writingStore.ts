@@ -19,6 +19,10 @@ import {
   parseBibleEntry,
 } from '../../../shared/localLlm/writingFrontMatter';
 import type { WritingBibleEntry, WritingBibleKind } from '../../../shared/localLlm/writing';
+import type {
+  WritingStateFact,
+  WritingStateKind,
+} from '../../../shared/localLlm/writing';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // 项目 ID 格式
@@ -180,7 +184,97 @@ export class WritingStore {
       }
     }
     const bible = await this.listBible(id);
-    return { project, outline, texts, bible };
+    const state = await this.readState(id);
+    return { project, outline, texts, bible, state };
+  }
+
+  // 读取状态事实
+  async readState(id: string): Promise<WritingStateFact[]> {
+    const raw = await readJson<unknown>(path.join(this.projectDir(id), 'state.json'), null);
+    if (typeof raw !== 'object' || raw === null) return [];
+    const facts = (raw as { facts?: unknown }).facts;
+    if (!Array.isArray(facts)) return [];
+    const kinds: WritingStateKind[] = [
+      'location',
+      'knows',
+      'carries',
+      'condition',
+      'relationship',
+      'other',
+    ];
+    const out: WritingStateFact[] = [];
+    for (const item of facts) {
+      if (typeof item !== 'object' || item === null) continue;
+      const f = item as Record<string, unknown>;
+      if (
+        typeof f.id !== 'string' ||
+        typeof f.entity !== 'string' ||
+        typeof f.kind !== 'string' ||
+        !kinds.includes(f.kind as WritingStateKind) ||
+        typeof f.value !== 'string' ||
+        typeof f.from !== 'string'
+      ) {
+        continue;
+      }
+      out.push({
+        id: f.id,
+        entity: f.entity,
+        kind: f.kind as WritingStateKind,
+        value: f.value,
+        about: typeof f.about === 'string' ? f.about : null,
+        from: f.from,
+        until: typeof f.until === 'string' ? f.until : null,
+      });
+    }
+    return out;
+  }
+
+  // 保存状态事实
+  async saveState(id: string, facts: WritingStateFact[]): Promise<void> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    await writeJsonAtomic(path.join(this.projectDir(id), 'state.json'), {
+      format: 1,
+      facts,
+    });
+  }
+
+  // 新增状态事实
+  async addStateFact(
+    id: string,
+    input: Omit<WritingStateFact, 'id'>,
+  ): Promise<WritingStateFact> {
+    const value = input.value.trim();
+    if (!value || value.length > 300 || /[\r\n]/.test(value)) {
+      throw new Error('状态值必须是单行文本（1–300 字符）。');
+    }
+    const facts = await this.readState(id);
+    const fact: WritingStateFact = {
+      ...input,
+      id: `f-${randomUUID().slice(0, 8)}`,
+      value,
+    };
+    facts.push(fact);
+    await this.saveState(id, facts);
+    return fact;
+  }
+
+  // 结束一条状态事实（until = 场景 id）
+  async endStateFact(id: string, factId: string, until: string): Promise<void> {
+    const facts = await this.readState(id);
+    const next = facts.map((fact) =>
+      fact.id === factId ? { ...fact, until } : fact,
+    );
+    await this.saveState(id, next);
+  }
+
+  // 删除状态事实
+  async deleteStateFact(id: string, factId: string): Promise<void> {
+    const facts = await this.readState(id);
+    await this.saveState(
+      id,
+      facts.filter((fact) => fact.id !== factId),
+    );
   }
 
   // 读取全部设定条目
