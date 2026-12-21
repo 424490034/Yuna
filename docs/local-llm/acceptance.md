@@ -1045,6 +1045,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Adventure 主进程存储（`AdventureStore`）、生成任务运行器与路由，然后渲染层 store 与窗口 UI。
 
+## 100. 部署功能补齐 46：Adventure 存档 `AdventureStore`
+
+- 新增 `main/utils/localLlm/adventureJsonFile.ts`：`readJson`（损坏 JSON 改名保留并回落 fallback）、`writeJsonAtomic`（串行写入 + 临时文件改名 + Windows 短暂锁定重试）、`corruptName`。
+- 新增 `main/utils/localLlm/adventureStore.ts`：每个冒险一个 JSON 文件（`<dir>/<id>.json`），包含 `list` / `get` / `create` / `updateSetup` / `setCurrent` / `addNode` / `setChoosing`（按 `baseRev` 拒绝覆盖手工编辑，并 `carryDown` 重算后代状态）/ `edit`（冲突检测、状态差异写回）/ `deleteBranch`（拒绝删根、过期 rev、生成中的分支）/ `delete`；同一冒险的写入串行化，`commit` 提升 rev 并通过 `emit` 通知变更。
+- 错误提示为中文；`normalizeSetup` / `normalizeState` 做字段裁剪与非法值回落。
+- 验证：移植并适配 `adventureStore.test.ts` 21 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：Adventure 生成任务运行器与 nodeServer 路由，然后渲染层 store 与窗口 UI。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
