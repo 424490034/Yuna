@@ -20,6 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import cuaNativeBuildPlan from './cua-native-build-plan.cjs';
+import cuaAppCastBuildEnv from './cua-app-cast-build-env.cjs';
 
 // 原生构建计划工具集
 const {
@@ -499,8 +500,11 @@ const environment = process.platform === 'win32' ? windowsDeveloperEnvironment()
 const appCastRoot = packageDir('@deepseek-ai/dsh-app-cast');
 // 操作动画 helper 所属包目录
 const animationsRoot = packageDir('@deepseek-ai/dsh-cua-animations');
-// 构建应用捕获 helper
-buildHelper('@deepseek-ai/dsh-app-cast', environment);
+// 构建应用捕获 helper（Windows 下兼容新版 MSVC 的 C++/WinRT 头文件检查）
+const appCastEnvironment = process.platform === 'win32'
+  ? cuaAppCastBuildEnv.withWindowsCoroutineCompat(environment)
+  : environment;
+buildHelper('@deepseek-ai/dsh-app-cast', appCastEnvironment);
 // 构建操作动画 helper
 buildHelper('@deepseek-ai/dsh-cua-animations', environment);
 if (process.platform === 'win32') {

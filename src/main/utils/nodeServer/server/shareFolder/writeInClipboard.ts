@@ -21,7 +21,7 @@ export default async function (requestData: WriteInClipboardProps) {
 
   try {
     if (text && typeof text === 'string') {
-      clipboard.writeText(text);
+      await clipboard.writeText(text);
       electronLog.info(`写入剪切板成功: ${text}`);
       sendNotification({
         title: '写入剪切板成功',

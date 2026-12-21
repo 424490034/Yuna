@@ -1,12 +1,11 @@
 /**
  * clipboardWriteFilePathsRpc — 把文件绝对路径写入系统剪贴板（Windows CF_HDROP）。
  *
- * 经 Electron clipboard.writeBuffer('FileNameW', ...) 写入文件列表；
+ * 经原生剪贴板接口写入文件列表；
  * 非 Windows 或写入失败返回 ok:false，调用方静默处理。
  */
 
-import { clipboard } from 'electron';
-import { writeClipboardFilePaths } from './clipboardFilePathBufferCore';
+import { writeClipboardFiles } from '../../../native/clipboard';
 
 /** 写入系统剪贴板文件路径响应 */
 export type ClipboardWriteFilePathsResp = {
@@ -34,6 +33,6 @@ function pathsFromBody(body: unknown): string[] {
 /** /clipboard/write/file-paths：写入系统剪贴板文件列表（POST） */
 export default async function (request: ClipboardWriteFilePathsRequest): Promise<ClipboardWriteFilePathsResp> {
 	const paths = pathsFromBody(request?.requestBody?.body);
-	const ok = writeClipboardFilePaths(process.platform, (format, buffer) => clipboard.writeBuffer(format, buffer), paths);
+	const ok = process.platform === 'win32' ? writeClipboardFiles(paths) : false;
 	return { ok };
 }

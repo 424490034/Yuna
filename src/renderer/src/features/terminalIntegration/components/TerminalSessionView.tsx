@@ -260,8 +260,8 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       };
 
       // info 粘贴剪贴板文本到会话
-      const handlePaste = () => {
-        const text = window.electron?.clipboard.getLatestText();
+      const handlePaste = async () => {
+        const text = await window.electron?.clipboard.getLatestText();
 
         if (text) {
           writeCurrentSession(text);
@@ -297,7 +297,7 @@ export const TerminalSessionView = memo<TerminalSessionViewProps>(
       // info 粘贴事件处理
       const handlePasteEvent = (event: ClipboardEvent) => {
         event.preventDefault();
-        handlePaste();
+        void handlePaste();
       };
 
       container.addEventListener('copy', handleCopyEvent);

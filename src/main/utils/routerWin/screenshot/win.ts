@@ -2,7 +2,6 @@ import {
   app,
   shell,
   BrowserWindow,
-  clipboard,
   dialog,
   nativeImage,
   screen,
@@ -11,7 +10,7 @@ import {
   ipcMain,
 } from 'electron';
 import path from 'node:path';
-import { writeFile, existsSync, mkdirSync } from 'node:fs';
+import { writeFile, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import {
   HDR_TONEMAP_ALGORITHM,
   HDR_TONEMAP_EXPOSURE,
@@ -20,6 +19,7 @@ import {
 import { PreloadPath, ScreenshotsPath } from '../../../main';
 import { IpcMainKey } from '../../../consts';
 import { captureScreen } from '../../native/capture';
+import { writeClipboardImageBuffer } from '../../clipboard/clipboardW3c';
 
 let shotScreenWin: BrowserWindow | null = null;
 // 多显示器窗口池（按需创建，截图结束后销毁）
@@ -321,8 +321,13 @@ async function downloadImg(file: {
 
 // 复制图片到剪贴板（传入文件路径）
 function copyImg(filePath: string) {
-  const data = Buffer.from(`file://${encodeURI(filePath)}`, 'utf-8');
-  clipboard.writeBuffer('image/png', data);
+  try {
+    void writeClipboardImageBuffer(readFileSync(filePath)).catch((error: unknown) => {
+      console.error('复制图片到剪贴板失败', error);
+    });
+  } catch (error) {
+    console.error('读取截图文件失败', error);
+  }
 }
 
 function setShotScreenAlwaysOnTop(isOnTop: boolean) {

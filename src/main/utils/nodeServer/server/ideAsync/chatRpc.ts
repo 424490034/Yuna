@@ -9538,7 +9538,7 @@ function interceptShareCommand(
           `[ide-chat] /share seal 自定义分享失败，已回退本地分享: ${custom.error}`,
         );
       }
-      clipboard.writeText(sealFile);
+      await clipboard.writeText(sealFile);
       appendCompactCommandResult(
         yunaWinId,
         threadId,
@@ -9558,7 +9558,7 @@ function interceptShareCommand(
     }
     if (!written) {
       const locator = formatClipLocator(payload.id);
-      clipboard.writeText(locator);
+      await clipboard.writeText(locator);
       appendCompactCommandResult(
         yunaWinId,
         threadId,
@@ -9587,7 +9587,7 @@ function interceptShareCommand(
       );
     }
     // info 复制路径便于粘贴分发（片段正文不落剪贴板，避免大文本污染）
-    clipboard.writeText(file);
+    await clipboard.writeText(file);
     appendCompactCommandResult(
       yunaWinId,
       threadId,

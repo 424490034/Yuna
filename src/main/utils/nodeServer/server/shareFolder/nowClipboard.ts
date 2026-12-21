@@ -1,5 +1,7 @@
 import { clipboard } from 'electron';
 import { errorLogger } from '../../../logger';
+import { getClipboardImage } from '../../../native/clipboard';
+import { readClipboardImageBuffer } from '../../../clipboard/clipboardW3c';
 
 export type NowClipboardResponse = {
   type: 'image' | 'text';
@@ -10,21 +12,19 @@ export type NowClipboardResponse = {
 export default async function (): Promise<NowClipboardResponse> {
   try {
     // 优先检测图片
-    if (clipboard.availableFormats().some((f) => f.startsWith('image/'))) {
-      const image = clipboard.readImage();
-      if (!image.isEmpty()) {
-        return {
-          type: 'image',
-          data: image.toPNG().toString('base64'),
-          mimeType: 'image/png', // 可选类型：也可用 toJPEG()
-        };
-      }
+    const imageBuffer = getClipboardImage() ?? (await readClipboardImageBuffer());
+    if (imageBuffer?.length) {
+      return {
+        type: 'image',
+        data: imageBuffer.toString('base64'),
+        mimeType: 'image/png', // 可选类型：也可用 toJPEG()
+      };
     }
 
     // 默认返回文本
     return {
       type: 'text',
-      data: clipboard.readText(),
+      data: await clipboard.readText(),
     };
   } catch (e) {
     errorLogger.error(e);

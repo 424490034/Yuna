@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { clipboard } from 'electron';
 import { getClipboardFiles, getClipboardImage } from '../../../native/clipboard';
+import { readClipboardImageBuffer } from '../../../clipboard/clipboardW3c';
 import { LogicFuncProps } from '../../router';
 import {
   CommonFilesPasteClipboardRequest,
@@ -39,23 +39,17 @@ const isPathInsideRoot = (targetPath: string, rootPath: string): boolean => {
 };
 
 // info 获取剪贴板图片数据
-const getClipboardImageBuffer = (): Buffer | null => {
+const getClipboardImageBuffer = async (): Promise<Buffer | null> => {
   const nativeImageBuffer = getClipboardImage();
 
   if (nativeImageBuffer?.length) return nativeImageBuffer;
 
-  if (!clipboard.availableFormats().some((format) => format.startsWith('image/'))) return null;
-
-  const image = clipboard.readImage();
-
-  if (image.isEmpty()) return null;
-
-  return image.toPNG();
+  return readClipboardImageBuffer();
 };
 
 // info 写入剪贴板图片到目标目录
-const writeClipboardImageToTarget = (targetPath: string): string | null => {
-  const imageBuffer = getClipboardImageBuffer();
+const writeClipboardImageToTarget = async (targetPath: string): Promise<string | null> => {
+  const imageBuffer = await getClipboardImageBuffer();
 
   if (!imageBuffer?.length) return null;
 
@@ -99,7 +93,7 @@ export default async (props: CommonFilesPasteClipboardProps) => {
     };
   }
 
-  const imageTargetPath = writeClipboardImageToTarget(normalizedTargetPath);
+  const imageTargetPath = await writeClipboardImageToTarget(normalizedTargetPath);
 
   if (imageTargetPath) {
     return {

@@ -11,6 +11,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  ClipboardItem,
   ipcMain,
   Menu,
   WebContentsView,
@@ -1265,9 +1266,13 @@ function showGuestContextMenu(
         label: '复制链接地址',
         click: () => {
           // info Copy Link：剪贴板同时写 text 与 html（粘贴富文本可点击）
-          clipboard.write({
-            text: params.linkURL,
-            html: `<a href="${params.linkURL}">${params.linkText || params.linkURL}</a>`,
+          void clipboard.write([
+            new ClipboardItem({
+              'text/plain': params.linkURL,
+              'text/html': `<a href="${params.linkURL}">${params.linkText || params.linkURL}</a>`,
+            }),
+          ]).catch((error: unknown) => {
+            console.error('复制链接地址失败', error);
           });
         },
       },
@@ -1297,7 +1302,9 @@ function showGuestContextMenu(
       {
         label: '复制图片地址',
         click: () => {
-          clipboard.writeText(params.srcURL.toString());
+          void clipboard.writeText(params.srcURL.toString()).catch((error: unknown) => {
+            console.error('复制图片地址失败', error);
+          });
         },
       },
       { type: 'separator' },

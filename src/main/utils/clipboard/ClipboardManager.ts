@@ -1,5 +1,6 @@
 import Store from 'electron-store';
-import { clipboard } from 'electron';
+import { clipboard, nativeImage } from 'electron';
+import { readClipboardImageBuffer } from './clipboardW3c';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -102,7 +103,7 @@ export class ClipboardManager {
 
   public start() {
     startClipboardListener((data: NativeClipboardData) => {
-      this.handleClipboardUpdate(data);
+      void this.handleClipboardUpdate(data);
     });
   }
 
@@ -235,7 +236,7 @@ export class ClipboardManager {
     return path.join(this.imageDirectory, `${id}${ClipboardImageFileExtension}`);
   }
 
-  private handleClipboardUpdate(data: NativeClipboardData) {
+  private async handleClipboardUpdate(data: NativeClipboardData) {
     if (data.shouldIgnore) {
       return;
     }
@@ -256,7 +257,7 @@ export class ClipboardManager {
     }
 
     if (data.isText) {
-      const text = data.text || getClipboardText() || clipboard.readText();
+      const text = data.text || getClipboardText() || (await clipboard.readText());
       if (text && text.trim().length > 0) {
         const item: ClipboardItem = {
           id,
@@ -284,16 +285,19 @@ export class ClipboardManager {
         return;
       }
 
-      const image = clipboard.readImage();
-      if (!image.isEmpty()) {
-        const item: ClipboardItem = {
-          id,
-          type: 'image',
-          content: image.toDataURL(),
-          timestamp,
-          description: `Image ${image.getSize().width}x${image.getSize().height}`,
-        };
-        void this.addToHistory(item);
+      const imageBuffer = await readClipboardImageBuffer();
+      if (imageBuffer?.length) {
+        const image = nativeImage.createFromBuffer(imageBuffer);
+        if (!image.isEmpty()) {
+          const item: ClipboardItem = {
+            id,
+            type: 'image',
+            content: `data:image/png;base64,${imageBuffer.toString('base64')}`,
+            timestamp,
+            description: `Image ${image.getSize().width}x${image.getSize().height}`,
+          };
+          void this.addToHistory(item);
+        }
       }
     }
   }

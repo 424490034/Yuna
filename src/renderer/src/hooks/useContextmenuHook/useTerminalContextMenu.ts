@@ -251,10 +251,10 @@ export const useTerminalContextMenu = (): TerminalContextMenuProps => {
     }
   }, []);
 
-  const handlePasteTerminal = useCallback(({ params }: ActionFuncType) => {
+  const handlePasteTerminal = useCallback(async ({ params }: ActionFuncType) => {
     if (params && params.pid && window.terminalHandle?.[params.pid as string]) {
       const actions = window.terminalHandle?.[params.pid as string];
-      const str = window.electron?.clipboard.getLatestText();
+      const str = await window.electron?.clipboard.getLatestText();
       if (str) {
         actions.terminalPaste?.(str.replace(/^'|'$/g, ''));
       }

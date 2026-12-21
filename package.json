@@ -917,7 +917,7 @@
     "drizzle-orm": "^0.44.7",
     "echarts": "^5.4.3",
     "echarts-for-react": "^3.0.2",
-    "electron": "^42.11.3",
+    "electron": "^44.11.5",
     "electron-builder": "^26.8.1",
     "electron-debug": "^4.1.0",
     "electron-devtools-installer": "^4.0.0",

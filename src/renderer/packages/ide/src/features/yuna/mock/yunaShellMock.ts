@@ -180,8 +180,8 @@ type PlatformElectronApi = {
     set?: (key: unknown, value: unknown) => void;
   };
   clipboard?: {
-    getLatestText?: () => string;
-    writeText?: (text: string) => void;
+    getLatestText?: () => Promise<string> | string;
+    writeText?: (text: string) => Promise<void> | void;
   };
   openExternal?: (url: string) => unknown;
 };
@@ -2633,7 +2633,7 @@ const invokeHandler = async (
       // info 平台桥接系统剪贴板（preload 暴露 getLatestText）；浏览器模式回落 navigator.clipboard
       const electron = getPlatformElectron();
       if (electron?.clipboard?.getLatestText) {
-        return String(electron.clipboard.getLatestText() ?? '');
+        return String((await electron.clipboard.getLatestText()) ?? '');
       }
       try {
         return (await navigator.clipboard.readText()) ?? '';

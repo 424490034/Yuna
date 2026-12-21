@@ -378,8 +378,8 @@ declare global {
         trashFile: (filePath: string) => Promise<void>;
       };
       clipboard: {
-        getLatestText: () => string | undefined;
-        writeText: (text: string) => void;
+        getLatestText: () => Promise<string> | string | undefined;
+        writeText: (text: string) => Promise<void> | void;
       };
       utils: {
         onQueryFilePath: (file: File) => string;

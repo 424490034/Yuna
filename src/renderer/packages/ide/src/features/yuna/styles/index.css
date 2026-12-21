@@ -2684,16 +2684,19 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
+/* 通知与底部栏必须同时显式落在第二行第一列：任一列自动落位都会为避让另一项新建隐式列，把会话列表与设置拆成左右两栏。 */
 /* 官方 settings.notice 不占 launcher 行高度，内容浮在工作区列表底部。 */
 .ref-agent-settings-notice {
   position: relative;
   grid-row: 2;
+  grid-column: 1 / -1;
   height: 0;
   min-width: 0;
   z-index: 2;
@@ -2707,6 +2710,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-left-footer--agent {
   grid-row: 2;
+  grid-column: 1 / -1;
 }
 
 /* Agent 布局左栏：略收紧字号、图标与间距（相对编辑器侧栏更密） */
@@ -48939,11 +48943,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 /* info DSH 生态插件主题令牌别名层：dsh 插件按 --dsw-alias-x / --dsw-radius-x 等令牌取色，
    本层把别名映射到 --void-x 令牌，插件 UI 无需改造即可随明暗主题自适应。
-   作用域：.ref-plugin-slot-scope（Outlet 贡献子树）、.yuna-scope（宿主共享弹层容器，
-   插件经 portal 挂回该容器时同样命中）与 div[data-dsh-market-portal]（dsh 市场自有
-   浮层 portal 宿主，挂 document.body，不在上述容器内）。仅追加映射规则，不新增字面色。 */
+   作用域：.ref-plugin-slot-scope（Outlet 贡献子树）、.yuna-scope（宿主共享弹层容器）、
+   [data-document-portal]（文档传送门挂到 body 后的宿主插件浮层）与 div[data-dsh-market-portal]
+   （dsh 市场自有浮层 portal 宿主）。仅追加映射规则，不新增字面色。 */
 .ref-plugin-slot-scope,
 .yuna-scope,
+[data-document-portal],
 div[data-dsh-market-portal] {
   --dsw-alias-bg-base: var(--void-bg-0);
   --dsw-alias-bg-l1: var(--void-bg-1);

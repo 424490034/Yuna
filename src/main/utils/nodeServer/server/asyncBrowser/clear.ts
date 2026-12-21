@@ -36,7 +36,6 @@ export default async function (props: Props): Promise<YunaBrowserClearResp> {
         'indexdb',
         'localstorage',
         'shadercache',
-        'websql',
         'serviceworkers',
       ],
     });

@@ -1,4 +1,5 @@
-import { clipboard, nativeImage } from 'electron';
+import { nativeImage } from 'electron';
+import { writeClipboardImage } from '../../../native/clipboard';
 import { LogicFuncProps } from '../../router';
 
 export type ScreenshotCopyRequest = {
@@ -23,6 +24,6 @@ export default async function ({
   if (image.isEmpty()) {
     throw new Error('invalid image data');
   }
-  clipboard.writeImage(image);
+  writeClipboardImage(image.toPNG());
   return { status: 'success' };
 }
