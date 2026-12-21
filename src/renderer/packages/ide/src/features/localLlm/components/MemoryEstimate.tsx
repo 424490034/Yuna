@@ -40,6 +40,8 @@ interface MemoryEstimateProps {
   backend?: LocalLlmBackendKind;
   // 当前表单的动态估算结果；缺省时回落到模型静态估算
   estimate?: LocalLlmEstimateResponse | null;
+  // 该表单维度曾由 GPU 层数扫描测得的显存增量
+  measuredVramBytes?: number | null;
 }
 
 // 显存估算区块
@@ -92,6 +94,11 @@ export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
         <MutedText>
           {props.estimate.fits ? '按当前预设可放入内存预算' : '按当前预设超出内存预算'}
           {` · 显存 ${formatBytes(props.estimate.vramBytes)} · 内存 ${formatBytes(props.estimate.ramBytes)}`}
+        </MutedText>
+      ) : null}
+      {props.measuredVramBytes !== null && props.measuredVramBytes !== undefined ? (
+        <MutedText>
+          本机实测显存增量 {formatBytes(props.measuredVramBytes)}（来自 GPU 层数扫描）
         </MutedText>
       ) : null}
       <MutedText>主权重 {formatBytes(props.model.sizeBytes)}</MutedText>

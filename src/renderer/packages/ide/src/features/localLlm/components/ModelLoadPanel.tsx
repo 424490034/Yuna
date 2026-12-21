@@ -27,6 +27,10 @@ import {
   createLoadPresetForm,
   type LoadPresetFormState,
 } from '../utils/loadPreset';
+import {
+  buildVramCalibrationKey,
+  readVramCalibration,
+} from '../utils/localLlmCalibration';
 import { readSavedLoadForm, writeSavedLoadForm } from '../utils/localLlmPreferences';
 import { InstanceStatusList } from './InstanceStatusList';
 import { LoadPresetFields } from './LoadPresetFields';
@@ -116,6 +120,19 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
   const [autoGpuLayersLoading, setAutoGpuLayersLoading] = useState(false);
   // 自动查找结果提示
   const [autoGpuLayersMessage, setAutoGpuLayersMessage] = useState<string | null>(null);
+  // 当前加载表单维度对应的已测显存校准值
+  const measuredVramBytes = useMemo(
+    () =>
+      readVramCalibration(
+        buildVramCalibrationKey(model.id, {
+          gpuLayers: form.gpuLayers,
+          kvCacheType: form.kvCacheType,
+          batchSize: form.batchSize,
+          cpuMoeMode: form.cpuMoeMode,
+        }),
+      ),
+    [form.batchSize, form.cpuMoeMode, form.gpuLayers, form.kvCacheType, model.id],
+  );
 
   // 表单变化后防抖请求动态估算；组件卸载或表单再次变化时丢弃旧结果
   useEffect(() => {
@@ -235,6 +252,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
         capabilities={capabilities}
         backend={form.backend}
         estimate={estimate}
+        measuredVramBytes={measuredVramBytes}
       />
       <SectionBlock>
         <ToggleRow>

@@ -975,6 +975,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 用当前引擎 debug `yuna-local-llm.exe` + CUDA 测试模块运行 `smoke-debug-moe.ps1`，加载 preset `backend=cuda, gpuLayers=99, cpuMoeMode=all`；实例进入 `ready`；真实 chat 返回 `Hello.`（prompt 49 / completion 3，约 60.1 tok/s）；卸载成功，`LLAMA_PROCS_AFTER_STOP=0`，引擎进程已清理。
 - 结论：真实 MoE 架构模型 + `cpuMoeMode=all` 加载/推理链路验证通过（`--cpu-moe` 的参数构造由 Rust 单测覆盖）。
 
+## 92. 部署功能补齐 38：实测显存结果缓存并在加载表单展示
+
+- 新增 `localLlmCalibration`：按 `modelId|gpuLayers|kvCacheType|batchSize|cpuMoeMode` 生成 key，把 GPU 扫描得到的实测 `measuredVramBytes` 存入 `localStorage`（`yuna.local-llm.vram-calibration.v1`）。
+- `GpuSweepDialog` 在候选 `done` 且有实测值时写入校准缓存。
+- `ModelLoadPanel` 用当前表单的五个维度读取校准值，并传给 `MemoryEstimate`；后者新增一行“本机实测显存增量 X（来自 GPU 层数扫描）”。
+- 验证：新增 `localLlmCalibration.test.ts` 通过；ESLint exit 0、serial typecheck exit 0。
+
+说明：这是实测参考值展示，尚未把校准值反馈到引擎 `estimate` 的数值或拟合成本模型。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

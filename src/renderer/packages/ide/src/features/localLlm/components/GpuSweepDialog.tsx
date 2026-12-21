@@ -23,6 +23,10 @@ import {
 } from '../utils/loadPreset';
 import { readSavedLoadForm, writeSavedLoadForm } from '../utils/localLlmPreferences';
 import { formatBytes } from '../utils/modelFormat';
+import {
+  buildVramCalibrationKey,
+  writeVramCalibration,
+} from '../utils/localLlmCalibration';
 
 // 表单行
 const FieldRow = styled.div`
@@ -210,6 +214,26 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
         .catch(() => undefined);
     }, 800);
     return () => clearInterval(timer);
+  }, [task]);
+
+  // 完成的候选结果写入本地显存校准缓存
+  useEffect(() => {
+    if (!task) {
+      return;
+    }
+    for (const row of task.rows) {
+      if (row.state === 'done' && row.measuredVramBytes !== null) {
+        writeVramCalibration(
+          buildVramCalibrationKey(task.modelId, {
+            gpuLayers: row.gpuLayers,
+            kvCacheType: row.kvCacheType,
+            batchSize: row.batchSize,
+            cpuMoeMode: row.cpuMoeMode,
+          }),
+          row.measuredVramBytes,
+        );
+      }
+    }
   }, [task]);
 
   // 启动扫描
