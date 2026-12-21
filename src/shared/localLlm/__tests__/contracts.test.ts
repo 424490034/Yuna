@@ -591,6 +591,34 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmModeDefaultsSet',
         path: '/local-llm/mode-defaults/set',
       },
+      adventureList: { name: 'LocalLlmAdventureList', path: '/local-llm/adventure/list' },
+      adventureGet: { name: 'LocalLlmAdventureGet', path: '/local-llm/adventure/get' },
+      adventureCreate: { name: 'LocalLlmAdventureCreate', path: '/local-llm/adventure/create' },
+      adventureUpdateSetup: {
+        name: 'LocalLlmAdventureUpdateSetup',
+        path: '/local-llm/adventure/update-setup',
+      },
+      adventureSetCurrent: {
+        name: 'LocalLlmAdventureSetCurrent',
+        path: '/local-llm/adventure/set-current',
+      },
+      adventureEdit: { name: 'LocalLlmAdventureEdit', path: '/local-llm/adventure/edit' },
+      adventureDelete: { name: 'LocalLlmAdventureDelete', path: '/local-llm/adventure/delete' },
+      adventureDeleteBranch: {
+        name: 'LocalLlmAdventureDeleteBranch',
+        path: '/local-llm/adventure/delete-branch',
+      },
+      adventurePlay: { name: 'LocalLlmAdventurePlay', path: '/local-llm/adventure/play' },
+      adventureRetry: { name: 'LocalLlmAdventureRetry', path: '/local-llm/adventure/retry' },
+      adventureJobs: { name: 'LocalLlmAdventureJobs', path: '/local-llm/adventure/jobs' },
+      adventureAbort: { name: 'LocalLlmAdventureAbort', path: '/local-llm/adventure/abort' },
+      adventureDismiss: { name: 'LocalLlmAdventureDismiss', path: '/local-llm/adventure/dismiss' },
+      adventureStarters: {
+        name: 'LocalLlmAdventureStarters',
+        path: '/local-llm/adventure/starters',
+      },
+      adventureModels: { name: 'LocalLlmAdventureModels', path: '/local-llm/adventure/models' },
+      adventureExport: { name: 'LocalLlmAdventureExport', path: '/local-llm/adventure/export' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

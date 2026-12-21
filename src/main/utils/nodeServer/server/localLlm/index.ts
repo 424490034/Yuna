@@ -86,3 +86,35 @@ export const localLlmConvertLoraCancelHandler = handlers.cancelLoraConvert;
 export const localLlmModeDefaultsHandler = handlers.getModeDefaults;
 // 设置或清除某模型某模式的覆盖设置
 export const localLlmModeDefaultsSetHandler = handlers.setModeDefaults;
+// 冒险列表
+export const localLlmAdventureListHandler = handlers.adventureList;
+// 读取单个冒险
+export const localLlmAdventureGetHandler = handlers.adventureGet;
+// 创建冒险
+export const localLlmAdventureCreateHandler = handlers.adventureCreate;
+// 更新冒险设置
+export const localLlmAdventureUpdateSetupHandler = handlers.adventureUpdateSetup;
+// 设置重新打开的位置
+export const localLlmAdventureSetCurrentHandler = handlers.adventureSetCurrent;
+// 手工编辑一个段落
+export const localLlmAdventureEditHandler = handlers.adventureEdit;
+// 删除一个冒险
+export const localLlmAdventureDeleteHandler = handlers.adventureDelete;
+// 删除段落分支
+export const localLlmAdventureDeleteBranchHandler = handlers.adventureDeleteBranch;
+// 开始写新段落
+export const localLlmAdventurePlayHandler = handlers.adventurePlay;
+// 重试段落或选项
+export const localLlmAdventureRetryHandler = handlers.adventureRetry;
+// 列出冒险任务
+export const localLlmAdventureJobsHandler = handlers.adventureJobs;
+// 中止任务
+export const localLlmAdventureAbortHandler = handlers.adventureAbort;
+// 忘掉任务
+export const localLlmAdventureDismissHandler = handlers.adventureDismiss;
+// 读取预设开局
+export const localLlmAdventureStartersHandler = handlers.adventureStarters;
+// 读取可用模型列表
+export const localLlmAdventureModelsHandler = handlers.adventureModels;
+// 导出 Markdown
+export const localLlmAdventureExportHandler = handlers.adventureExport;

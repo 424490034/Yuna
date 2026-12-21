@@ -1066,6 +1066,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Adventure nodeServer 路由与 API，然后渲染层 store 与窗口 UI。
 
+## 102. 部署功能补齐 48：Adventure nodeServer 路由与渲染层 API
+
+- 新增 16 条路由（`/local-llm/adventure/*`）：list / get / create / update-setup / set-current / edit / delete / delete-branch / play / retry / jobs / abort / dismiss / starters / models / export。
+- handler 工厂内延迟创建 `AdventureStore`（目录为 `<配置目录>/adventures`）与 `AdventureRuns`，共享 `modeDefaults`（按模型取 adventure 模式覆盖）；`adventureModels` 返回模型列表与是否已加载；`adventureExport` 返回 Markdown 与文件名；删除冒险/分支前检查运行中任务。
+- 渲染层 `LocalLlmApi` 新增对应 16 个方法（`adventureList`、`adventureGet`、`adventureCreate`、`adventureUpdateSetup`、`adventureSetCurrent`、`adventureEdit`、`adventureDelete`、`adventureDeleteBranch`、`adventurePlay`、`adventureRetry`、`adventureJobs`、`adventureAbort`、`adventureDismiss`、`adventureStarters`、`adventureModels`、`adventureExport`）；controller 测试 mock 同步补齐。
+- 验证：contracts / handlers / controller 共 121 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：Adventure 渲染层 store 与本地模型窗口内的模式切换 UI。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

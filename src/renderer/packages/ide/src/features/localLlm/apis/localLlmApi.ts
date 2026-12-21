@@ -45,6 +45,17 @@ import {
   type LocalLlmUnloadInstanceRequest,
 } from '../../../../../../../shared/localLlm/contracts';
 import { validateLocalLlmSnapshot } from '../../../../../../../shared/localLlm/validation';
+import type {
+  Adventure,
+  AdventureChange,
+  AdventureEdit,
+  AdventureJob,
+  AdventureMeta,
+  AdventureSetup,
+  AdventureStarter,
+  PlayRequest,
+  RetryRequest,
+} from '../../../../../../../shared/localLlm/adventure';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -163,6 +174,38 @@ export interface LocalLlmApi {
     mode: LocalLlmAppMode,
     defaults: LocalLlmModeDefaults | null,
   ) => Promise<LocalLlmModeDefaults | null>;
+  // 列出全部冒险
+  adventureList: () => Promise<AdventureMeta[]>;
+  // 读取单个冒险
+  adventureGet: (id: string) => Promise<Adventure>;
+  // 创建冒险
+  adventureCreate: (setup: Partial<AdventureSetup>) => Promise<Adventure>;
+  // 更新冒险设置
+  adventureUpdateSetup: (id: string, patch: Partial<AdventureSetup>) => Promise<AdventureChange>;
+  // 设置重新打开的位置
+  adventureSetCurrent: (id: string, nodeId: string) => Promise<AdventureChange>;
+  // 手工编辑一个段落
+  adventureEdit: (edit: AdventureEdit) => Promise<AdventureChange>;
+  // 删除一个冒险
+  adventureDelete: (id: string) => Promise<void>;
+  // 删除段落分支
+  adventureDeleteBranch: (id: string, nodeId: string, rev: number) => Promise<AdventureChange>;
+  // 开始写新段落
+  adventurePlay: (request: PlayRequest) => Promise<AdventureJob>;
+  // 重试段落或选项
+  adventureRetry: (request: RetryRequest) => Promise<AdventureJob>;
+  // 列出冒险任务
+  adventureJobs: (adventureId: string) => Promise<AdventureJob[]>;
+  // 中止任务
+  adventureAbort: (jobId: string) => Promise<void>;
+  // 忘掉任务
+  adventureDismiss: (jobId: string) => Promise<void>;
+  // 读取预设开局
+  adventureStarters: () => Promise<AdventureStarter[]>;
+  // 读取可用模型列表
+  adventureModels: () => Promise<{ id: string; name: string; loaded: boolean }[]>;
+  // 导出 Markdown
+  adventureExport: (id: string, nodeId?: string | null) => Promise<{ markdown: string; fileName: string }>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -963,5 +1006,80 @@ export const localLlmApi: LocalLlmApi = {
       defaults,
     });
     return raw as LocalLlmModeDefaults | null;
+  },
+  async adventureList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureList.path, {})) as AdventureMeta[];
+  },
+  async adventureGet(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureGet.path, { id })) as Adventure;
+  },
+  async adventureCreate(setup) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureCreate.path, {
+      setup,
+    })) as Adventure;
+  },
+  async adventureUpdateSetup(id, patch) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureUpdateSetup.path, {
+      id,
+      patch,
+    })) as AdventureChange;
+  },
+  async adventureSetCurrent(id, nodeId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureSetCurrent.path, {
+      id,
+      nodeId,
+    })) as AdventureChange;
+  },
+  async adventureEdit(edit) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureEdit.path, {
+      ...edit,
+    })) as AdventureChange;
+  },
+  async adventureDelete(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureDelete.path, { id });
+  },
+  async adventureDeleteBranch(id, nodeId, rev) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureDeleteBranch.path, {
+      id,
+      nodeId,
+      rev,
+    })) as AdventureChange;
+  },
+  async adventurePlay(request) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventurePlay.path, {
+      ...request,
+    })) as AdventureJob;
+  },
+  async adventureRetry(request) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureRetry.path, {
+      ...request,
+    })) as AdventureJob;
+  },
+  async adventureJobs(adventureId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureJobs.path, {
+      adventureId,
+    })) as AdventureJob[];
+  },
+  async adventureAbort(jobId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureAbort.path, { jobId });
+  },
+  async adventureDismiss(jobId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureDismiss.path, { jobId });
+  },
+  async adventureStarters() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureStarters.path, {})) as AdventureStarter[];
+  },
+  async adventureModels() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureModels.path, {})) as {
+      id: string;
+      name: string;
+      loaded: boolean;
+    }[];
+  },
+  async adventureExport(id, nodeId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureExport.path, {
+      id,
+      ...(nodeId !== undefined ? { nodeId } : {}),
+    })) as { markdown: string; fileName: string };
   },
 };

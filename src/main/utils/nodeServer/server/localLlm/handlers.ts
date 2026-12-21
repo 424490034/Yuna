@@ -5,6 +5,8 @@
  * 由既有路由错误处理返回非 2xx，底层错误文本与路径不会进入响应。
  */
 
+import path from 'node:path';
+
 import {
   LOCAL_LLM_KV_CACHE_TYPES,
   LOCAL_LLM_CPU_MOE_MODES,
@@ -63,6 +65,24 @@ import { LocalLlmHfConvertManager } from '../../../localLlm/LocalLlmHfConvertMan
 import { LocalLlmGpuSweepManager } from '../../../localLlm/LocalLlmGpuSweepManager';
 import { LocalLlmLoraConvertManager } from '../../../localLlm/LocalLlmLoraConvertManager';
 import { isLocalLlmAppMode } from '../../../localLlm/LocalLlmModeConfig';
+import type {
+  Adventure,
+  AdventureChange,
+  AdventureEdit,
+  AdventureJob,
+  AdventureMeta,
+  AdventureSetup,
+  AdventureStarter,
+  PlayRequest,
+  RetryRequest,
+} from '../../../../../shared/localLlm/adventure';
+import {
+  ADVENTURE_STARTERS,
+  exportFileName,
+  exportMarkdown,
+} from '../../../../../shared/localLlm/adventurePrompts';
+import { AdventureStore } from '../../../localLlm/adventureStore';
+import { AdventureRuns } from '../../../localLlm/adventureRuns';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -252,6 +272,50 @@ export interface LocalLlmRouteHandlers {
       defaults: unknown;
     }>,
   ) => Promise<LocalLlmModeDefaults | null>;
+  // 列出全部冒险
+  adventureList: () => Promise<AdventureMeta[]>;
+  // 读取单个冒险
+  adventureGet: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<Adventure>;
+  // 创建冒险
+  adventureCreate: (
+    context?: LocalLlmHandlerContext<{ setup: Partial<AdventureSetup> }>,
+  ) => Promise<Adventure>;
+  // 更新冒险设置
+  adventureUpdateSetup: (
+    context?: LocalLlmHandlerContext<{ id: string; patch: Partial<AdventureSetup> }>,
+  ) => Promise<AdventureChange>;
+  // 设置重新打开的位置
+  adventureSetCurrent: (
+    context?: LocalLlmHandlerContext<{ id: string; nodeId: string }>,
+  ) => Promise<AdventureChange>;
+  // 手工编辑一个段落
+  adventureEdit: (context?: LocalLlmHandlerContext<AdventureEdit>) => Promise<AdventureChange>;
+  // 删除一个冒险
+  adventureDelete: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
+  // 删除段落分支
+  adventureDeleteBranch: (
+    context?: LocalLlmHandlerContext<{ id: string; nodeId: string; rev: number }>,
+  ) => Promise<AdventureChange>;
+  // 开始写新段落
+  adventurePlay: (context?: LocalLlmHandlerContext<PlayRequest>) => Promise<AdventureJob>;
+  // 重试段落或选项
+  adventureRetry: (context?: LocalLlmHandlerContext<RetryRequest>) => Promise<AdventureJob>;
+  // 列出冒险任务
+  adventureJobs: (
+    context?: LocalLlmHandlerContext<{ adventureId: string }>,
+  ) => Promise<AdventureJob[]>;
+  // 中止任务
+  adventureAbort: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
+  // 忘掉任务
+  adventureDismiss: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
+  // 读取预设开局
+  adventureStarters: () => Promise<AdventureStarter[]>;
+  // 读取可用模型列表
+  adventureModels: () => Promise<{ id: string; name: string; loaded: boolean }[]>;
+  // 导出 Markdown
+  adventureExport: (
+    context?: LocalLlmHandlerContext<{ id: string; nodeId?: string | null }>,
+  ) => Promise<{ markdown: string; fileName: string }>;
 }
 
 // 构造统一不可用错误
@@ -298,6 +362,25 @@ export function createLocalLlmHandlers(
   const hfConvertManager = new LocalLlmHfConvertManager();
   let gpuSweepManager: LocalLlmGpuSweepManager | null = null;
   const loraConvertManager = new LocalLlmLoraConvertManager();
+  let adventureStore: AdventureStore | null = null;
+  let adventureRuns: AdventureRuns | null = null;
+  // 延迟创建冒险存储与任务管理
+  const getAdventure = (
+    service: LocalLlmService,
+  ): { store: AdventureStore; runs: AdventureRuns } => {
+    if (!adventureStore || !adventureRuns) {
+      adventureStore = new AdventureStore({
+        dir: path.join(path.dirname(service.getConfigFilePath()), 'adventures'),
+      });
+      adventureRuns = new AdventureRuns({
+        store: adventureStore,
+        service,
+        emit: () => undefined,
+        modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+      });
+    }
+    return { store: adventureStore, runs: adventureRuns };
+  };
   return {
     async snapshot(context) {
       // 快照读取不依赖请求体
@@ -1064,6 +1147,196 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return service.setModeDefaults(body.modelId, body.mode as LocalLlmAppMode, defaults);
+    },
+    async adventureList() {
+      const service = requireService(getService);
+      return getAdventure(service).store.list();
+    },
+    async adventureGet(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getAdventure(service).store.get(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureCreate(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.setup)) throw unavailable();
+      try {
+        return await getAdventure(service).store.create(body.setup as Partial<AdventureSetup>);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureUpdateSetup(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        !isRecord(body.patch)
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getAdventure(service).store.updateSetup(
+          body.id,
+          body.patch as Partial<AdventureSetup>,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureSetCurrent(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || typeof body.nodeId !== 'string') {
+        throw unavailable();
+      }
+      try {
+        return await getAdventure(service).store.setCurrent(body.id, body.nodeId);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureEdit(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.adventureId !== 'string' ||
+        typeof body.nodeId !== 'string' ||
+        typeof body.rev !== 'number'
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getAdventure(service).store.edit(body as unknown as AdventureEdit);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      const adventure = getAdventure(service);
+      if (adventure.runs.hasRunning(body.id)) throw unavailable();
+      try {
+        await adventure.store.delete(body.id);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureDeleteBranch(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.nodeId !== 'string' ||
+        typeof body.rev !== 'number'
+      ) {
+        throw unavailable();
+      }
+      const adventure = getAdventure(service);
+      try {
+        return await adventure.store.deleteBranch(body.id, body.nodeId, body.rev, (removed) =>
+          adventure.runs.branchInUse(body.id as string, removed),
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventurePlay(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.adventureId !== 'string') throw unavailable();
+      try {
+        return await getAdventure(service).runs.play(body as unknown as PlayRequest);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureRetry(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.adventureId !== 'string' ||
+        typeof body.nodeId !== 'string' ||
+        (body.what !== 'passage' && body.what !== 'choices')
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getAdventure(service).runs.retry(body as unknown as RetryRequest);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureJobs(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.adventureId !== 'string') throw unavailable();
+      try {
+        return getAdventure(service).runs.list(body.adventureId);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async adventureAbort(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
+      getAdventure(service).runs.abort(body.jobId);
+      return { ok: true as const };
+    },
+    async adventureDismiss(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
+      getAdventure(service).runs.dismiss(body.jobId);
+      return { ok: true as const };
+    },
+    async adventureStarters() {
+      return ADVENTURE_STARTERS;
+    },
+    async adventureModels() {
+      const service = requireService(getService);
+      const snapshot = service.getSnapshot();
+      const ready = new Set(
+        snapshot.instances
+          .filter(
+            (item) => item.state === 'ready' || item.state === 'busy' || item.state === 'idle',
+          )
+          .map((item) => item.modelId),
+      );
+      return snapshot.models.map((model) => ({
+        id: model.id,
+        name: model.displayName,
+        loaded: ready.has(model.id),
+      }));
+    },
+    async adventureExport(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        const adv = await getAdventure(service).store.get(body.id);
+        const nodeId = typeof body.nodeId === 'string' ? body.nodeId : null;
+        return {
+          markdown: exportMarkdown(adv, nodeId),
+          fileName: exportFileName(adv.setup.title),
+        };
+      } catch {
+        throw unavailable();
+      }
     },
   };
 }

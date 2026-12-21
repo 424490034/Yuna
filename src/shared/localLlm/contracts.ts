@@ -1458,6 +1458,47 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   getModeDefaults: { name: 'LocalLlmModeDefaults', path: '/local-llm/mode-defaults' },
   // 设置或清除某模型某模式的覆盖设置
   setModeDefaults: { name: 'LocalLlmModeDefaultsSet', path: '/local-llm/mode-defaults/set' },
+  // 列出全部冒险
+  adventureList: { name: 'LocalLlmAdventureList', path: '/local-llm/adventure/list' },
+  // 读取单个冒险
+  adventureGet: { name: 'LocalLlmAdventureGet', path: '/local-llm/adventure/get' },
+  // 创建冒险
+  adventureCreate: { name: 'LocalLlmAdventureCreate', path: '/local-llm/adventure/create' },
+  // 更新冒险设置
+  adventureUpdateSetup: {
+    name: 'LocalLlmAdventureUpdateSetup',
+    path: '/local-llm/adventure/update-setup',
+  },
+  // 设置重新打开的位置
+  adventureSetCurrent: {
+    name: 'LocalLlmAdventureSetCurrent',
+    path: '/local-llm/adventure/set-current',
+  },
+  // 手工编辑一个段落
+  adventureEdit: { name: 'LocalLlmAdventureEdit', path: '/local-llm/adventure/edit' },
+  // 删除一个冒险
+  adventureDelete: { name: 'LocalLlmAdventureDelete', path: '/local-llm/adventure/delete' },
+  // 删除段落分支
+  adventureDeleteBranch: {
+    name: 'LocalLlmAdventureDeleteBranch',
+    path: '/local-llm/adventure/delete-branch',
+  },
+  // 开始写新段落
+  adventurePlay: { name: 'LocalLlmAdventurePlay', path: '/local-llm/adventure/play' },
+  // 重试段落或选项
+  adventureRetry: { name: 'LocalLlmAdventureRetry', path: '/local-llm/adventure/retry' },
+  // 列出冒险任务
+  adventureJobs: { name: 'LocalLlmAdventureJobs', path: '/local-llm/adventure/jobs' },
+  // 中止任务
+  adventureAbort: { name: 'LocalLlmAdventureAbort', path: '/local-llm/adventure/abort' },
+  // 忘掉任务
+  adventureDismiss: { name: 'LocalLlmAdventureDismiss', path: '/local-llm/adventure/dismiss' },
+  // 读取预设开局
+  adventureStarters: { name: 'LocalLlmAdventureStarters', path: '/local-llm/adventure/starters' },
+  // 读取可用模型列表
+  adventureModels: { name: 'LocalLlmAdventureModels', path: '/local-llm/adventure/models' },
+  // 导出 Markdown
+  adventureExport: { name: 'LocalLlmAdventureExport', path: '/local-llm/adventure/export' },
   // 开始 GPU 层数加载参数扫描
   gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
   // 查询 GPU 层数加载参数扫描状态
