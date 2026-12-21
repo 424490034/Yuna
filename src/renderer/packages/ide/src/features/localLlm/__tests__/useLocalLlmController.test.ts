@@ -16,6 +16,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     unsubscribe: jest.fn(async () => undefined),
     requestSnapshot: jest.fn(async () => READY_SNAPSHOT),
     pickModule: jest.fn(async () => null),
+    pickDatasetInputFile: jest.fn(async () => null),
     readSnapshot: jest.fn(async () => READY_SNAPSHOT),
     selectModule: jest.fn(async () => READY_SNAPSHOT),
     clearModule: jest.fn(async () => READY_SNAPSHOT),

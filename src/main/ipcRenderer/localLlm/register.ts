@@ -8,7 +8,11 @@ import { BrowserWindow } from 'electron';
 import { IpcMainKey } from '../../consts';
 import { ipcMainHandle } from '../ipcMain';
 import { getOrCreateLocalLlmService } from '../../utils/localLlm/LocalLlmServiceRuntime';
-import { pickLocalLlmModuleFile, pickLocalLlmModuleFolder } from './index';
+import {
+  pickLocalLlmDatasetInputFile,
+  pickLocalLlmModuleFile,
+  pickLocalLlmModuleFolder,
+} from './index';
 
 // 是否已经完成注册，避免多个窗口入口重复绑定
 let registered = false;
@@ -47,5 +51,9 @@ export function registerLocalLlmIpc(): void {
   ipcMainHandle(IpcMainKey.LocalLlmPickModuleFile, async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     return pickLocalLlmModuleFile({ window: win });
+  });
+  ipcMainHandle(IpcMainKey.LocalLlmPickDatasetInput, async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    return pickLocalLlmDatasetInputFile({ window: win });
   });
 }

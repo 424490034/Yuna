@@ -1521,6 +1521,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Dataset 收尾（文件导入、删除运行），然后 prompts / python / web / judge / wbench。
 
+## 155. Dataset 收尾：文件导入与删除运行
+
+- 新增 IPC 通道 `local-llm:dataset:pick-input`（`IpcMainKey.LocalLlmPickDatasetInput` / `LOCAL_LLM_IPC_CHANNELS.pickDatasetInput`）：`pickLocalLlmDatasetInputFile` 打开文件对话框（jsonl / csv / txt 过滤），读取文本（最大 20 MB）返回 `{ text, file }`；注册在 `registerLocalLlmIpc`。
+- `LocalLlmApi.pickDatasetInputFile`（经 `invokeIpc`）；`DatasetNewRun` 新增“从文件导入”按钮：按扩展名自动切换输入格式（.jsonl → JSONL，.csv → CSV，其余按纯文本）。
+- `DatasetRunView` 新增“删除运行”按钮（Popconfirm）；`DatasetWorkspace.removeRun` 调 `datasetDelete` 并刷新列表。
+- 新增 dialog 适配测试（读取临时 jsonl 文本、扩展名过滤、取消返回 null）。
+- 验证：dialog adapter 测试 4 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：prompts / python / web / judge / wbench。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

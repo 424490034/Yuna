@@ -5,7 +5,11 @@
  */
 
 import type { OpenDialogReturnValue } from 'electron';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
+  pickLocalLlmDatasetInputFile,
   pickLocalLlmModuleFile,
   pickLocalLlmModuleFolder,
   type LocalLlmDialogPort,
@@ -75,5 +79,21 @@ describe('localLlm dialog adapter', () => {
     expect(
       await pickLocalLlmModuleFile({ dialogPort: emptyPort.port }),
     ).toBeNull();
+  });
+
+  it('数据集输入文件读取文本并按扩展名筛选', async () => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'dataset-input-'));
+    try {
+      const file = path.join(dir, 'inputs.jsonl');
+      await fs.promises.writeFile(file, '{"input":"a"}\n', 'utf8');
+      const { port, calls } = createDialogPort({ canceled: false, filePaths: [file] });
+      const result = await pickLocalLlmDatasetInputFile({ dialogPort: port });
+      expect(result).toEqual({ text: '{"input":"a"}\n', file });
+      expect(calls[0].options.filters?.[0]?.extensions).toEqual(['jsonl', 'csv', 'txt']);
+      const canceled = createDialogPort({ canceled: true, filePaths: [] });
+      expect(await pickLocalLlmDatasetInputFile({ dialogPort: canceled.port })).toBeNull();
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -252,6 +252,21 @@ export function DatasetWorkspace(): ReactElement {
     [run],
   );
 
+  // 删除当前运行
+  const removeRun = useCallback(async () => {
+    if (!run) return;
+    setBusy(true);
+    try {
+      await localLlmApi.datasetDelete(run.id);
+      setRun(null);
+      await refreshList();
+    } catch {
+      setError('无法删除这次运行');
+    } finally {
+      setBusy(false);
+    }
+  }, [refreshList, run]);
+
   return (
     <Wrap>
       <Side>
@@ -299,6 +314,7 @@ export function DatasetWorkspace(): ReactElement {
             onMark={(itemId, patch) => void mark(itemId, patch)}
             onRetry={(itemIds) => void retry(itemIds)}
             onExport={(undecided) => void exportRun(undecided)}
+            onDelete={() => void removeRun()}
           />
         ) : (
           <DatasetNewRun

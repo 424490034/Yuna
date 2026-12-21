@@ -1,7 +1,7 @@
 /**
  * Dataset 新建运行表单：标题、输入（JSONL / CSV / 纯文本）、模板、系统提示、模型与采样数。
  */
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Select } from 'antd';
 import styled from 'styled-components';
@@ -17,6 +17,7 @@ import {
   templateFields,
 } from '../../../../../../../../shared/localLlm/dataset';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { localLlmApi } from '../../apis/localLlmApi';
 
 // 字段
 const Field = styled.label`
@@ -107,6 +108,28 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
   const [temperature, setTemperature] = useState(0.8);
   // 最大 token
   const [maxTokens, setMaxTokens] = useState(1024);
+  // 导入中
+  const [importing, setImporting] = useState(false);
+  // 导入错误
+  const [importError, setImportError] = useState<string | null>(null);
+
+  // 从文件导入输入文本
+  const importFile = useCallback(async () => {
+    if (importing) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const picked = await localLlmApi.pickDatasetInputFile();
+      if (!picked) return;
+      setInputText(picked.text);
+      const lower = picked.file.toLowerCase();
+      setKind(lower.endsWith('.jsonl') ? 'jsonl' : lower.endsWith('.csv') ? 'csv' : 'lines');
+    } catch {
+      setImportError('无法读取这个文件');
+    } finally {
+      setImporting(false);
+    }
+  }, [importing]);
 
   // 解析输入
   const parsed = useMemo((): { inputs: DatasetInput[]; error: string | null } => {
@@ -157,6 +180,10 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
             onChange={(value: 'jsonl' | 'csv' | 'lines') => setKind(value)}
           />
         </KindSelect>
+        <Button loading={importing} disabled={importing} onClick={() => void importFile()}>
+          从文件导入
+        </Button>
+        {importError ? <ErrorText>{importError}</ErrorText> : null}
         <Input.TextArea
           rows={4}
           value={inputText}

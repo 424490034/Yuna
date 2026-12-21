@@ -6,6 +6,7 @@
  */
 
 import { dialog } from 'electron';
+import fs from 'node:fs/promises';
 import type {
   BrowserWindow,
   OpenDialogOptions,
@@ -109,4 +110,29 @@ export async function pickLocalLlmModuleFile(
   }
   const selection: LocalLlmModuleSelection = { kind: 'file', path: pickedPath };
   return selection;
+}
+
+// 选择数据集输入文件并读取文本
+export async function pickLocalLlmDatasetInputFile(
+  options: LocalLlmPickModuleOptions = {},
+): Promise<{ text: string; file: string } | null> {
+  const dialogPort = options.dialogPort ?? electronLocalLlmDialogPort;
+  const result = await dialogPort.showOpenDialog({
+    window: options.window,
+    options: {
+      title: '选择数据集输入文件',
+      buttonLabel: '选择文件',
+      properties: ['openFile'],
+      filters: [
+        { name: '数据集输入', extensions: ['jsonl', 'csv', 'txt'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    },
+  });
+  const pickedPath = toPickedPath(result);
+  if (pickedPath === null) return null;
+  const stat = await fs.stat(pickedPath);
+  if (stat.size > 20 * 1024 * 1024) throw new Error('文件太大（最多 20 MB）。');
+  const text = await fs.readFile(pickedPath, 'utf8');
+  return { text, file: pickedPath };
 }

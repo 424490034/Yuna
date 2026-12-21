@@ -1362,6 +1362,8 @@ export const LOCAL_LLM_IPC_CHANNELS = {
   pickModuleFolder: 'local-llm:module:pick-folder',
   // 打开模块文件选择对话框
   pickModuleFile: 'local-llm:module:pick-file',
+  // 打开数据集输入文件选择对话框（读取文本）
+  pickDatasetInput: 'local-llm:dataset:pick-input',
 } as const;
 
 // IPC 通道名类型

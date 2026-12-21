@@ -3,7 +3,7 @@
  */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input } from 'antd';
+import { Button, Input, Popconfirm } from 'antd';
 import styled from 'styled-components';
 import type {
   DatasetItem,
@@ -76,6 +76,7 @@ interface DatasetRunViewProps {
   onMark: (itemId: string, patch: { verdict?: DatasetVerdict; edited?: string | null }) => void;
   onRetry: (itemIds: string[]) => void;
   onExport: (undecided: boolean) => void;
+  onDelete: () => void;
 }
 
 // 运行详情
@@ -125,6 +126,17 @@ export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
         <Button size="small" loading={props.busy} disabled={props.busy} onClick={() => props.onExport(true)}>
           导出保留 + 未决
         </Button>
+        <Popconfirm
+          title="删除这次运行？"
+          description="运行记录与输出会一起删除。"
+          okText="删除"
+          cancelText="取消"
+          onConfirm={props.onDelete}
+        >
+          <Button size="small" danger loading={props.busy} disabled={props.busy}>
+            删除运行
+          </Button>
+        </Popconfirm>
       </Row>
       {props.exportResult ? <Hint>{props.exportResult}</Hint> : null}
       {run.items.map((item) => (

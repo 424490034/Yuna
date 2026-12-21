@@ -128,6 +128,8 @@ export interface LocalLlmApi {
   requestSnapshot: () => Promise<LocalLlmSnapshot>;
   // 打开原生选择框并返回 selection 或取消
   pickModule: (kind: 'folder' | 'file') => Promise<LocalLlmModulePickResult>;
+  // 选择数据集输入文件并读取文本
+  pickDatasetInputFile: () => Promise<{ text: string; file: string } | null>;
   // 读取当前派生快照
   readSnapshot: () => Promise<LocalLlmSnapshot>;
   // 保存模块选择并触发校验
@@ -1012,6 +1014,13 @@ export const localLlmApi: LocalLlmApi = {
         ? LOCAL_LLM_IPC_CHANNELS.pickModuleFolder
         : LOCAL_LLM_IPC_CHANNELS.pickModuleFile;
     return parseSelection(await invokeIpc(channel));
+  },
+  async pickDatasetInputFile() {
+    const raw = await invokeIpc(LOCAL_LLM_IPC_CHANNELS.pickDatasetInput);
+    if (!raw || typeof raw !== 'object') return null;
+    const value = raw as { text?: unknown; file?: unknown };
+    if (typeof value.text !== 'string' || typeof value.file !== 'string') return null;
+    return { text: value.text, file: value.file };
   },
   async readSnapshot() {
     // 快照管理路由同时作为 IPC 不可用时的只读兜底
