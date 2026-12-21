@@ -59,7 +59,7 @@ const PATCHED_EXTRACT_MACRO = [
   '    ${endIf}',
   `    DetailPrint "${FATAL_EXTRACT_FAILURE_DETAIL}"`,
   '    ${if} $yuanRollbackDir != ""',
-  '      IfFileExists "$yuanRollbackDir\\" 0 yuan_extract_show_error',
+  '      IfFileExists "$yuanRollbackDir\\*.*" 0 yuan_extract_show_error',
   `      DetailPrint "${ROLLBACK_EXTRACT_FAILURE_DETAIL}..."`,
   '      SetOutPath $TEMP',
   '      RMDir /r "$INSTDIR"',
@@ -103,6 +103,7 @@ function isTemplateHealthy(content) {
     && content.includes('SetErrorLevel 2')
     && content.includes('Quit')
     && content.includes('rd /s /q "$INSTDIR\\resources\\openclaw\\dist"')
+    && content.includes('IfFileExists "$yuanRollbackDir\\*.*" 0 yuan_extract_show_error')
     && !content.includes('$(appCannotBeClosed)')
     && !content.includes(LEGACY_CONTINUE_ON_EXTRACT_FAILURE);
 }

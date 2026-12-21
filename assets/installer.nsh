@@ -112,7 +112,7 @@ Function YuanMoveLegacyInstallDir
         Goto _yuan_legacy_move_done
     ${endIf}
 
-    IfFileExists "$R6\" 0 _yuan_legacy_move_done
+    IfFileExists "$R6\*.*" 0 _yuan_legacy_move_done
         DetailPrint "Moving previous Yuan installation at $R6 out of the way..."
         SetOutPath $TEMP
         nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith('$R6', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
@@ -122,7 +122,7 @@ Function YuanMoveLegacyInstallDir
         StrCpy $R8 0
 
     _yuan_legacy_find_free_stale:
-        IfFileExists "$R6._stale_$R8\" 0 _yuan_legacy_found_free_stale
+        IfFileExists "$R6._stale_$R8\*.*" 0 _yuan_legacy_found_free_stale
         IntOp $R8 $R8 + 1
         Goto _yuan_legacy_find_free_stale
 
@@ -254,7 +254,7 @@ FunctionEnd
         ReadRegStr $yuanLegacyMachineDir HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
         SetOutPath $TEMP
 
-        IfFileExists "$INSTDIR\" 0 _instdir_clean
+        IfFileExists "$INSTDIR\*.*" 0 _instdir_clean
             Push $INSTDIR
             Call YuanCheckProductInstallDir
             ${if} $R4 != 1
@@ -266,7 +266,7 @@ FunctionEnd
             DetailPrint "Moving previous installation out of the way..."
             StrCpy $R8 0
         _find_free_stale:
-            IfFileExists "$INSTDIR._stale_$R8\" 0 _found_free_stale
+            IfFileExists "$INSTDIR._stale_$R8\*.*" 0 _found_free_stale
             IntOp $R8 $R8 + 1
             Goto _find_free_stale
 
@@ -287,7 +287,7 @@ FunctionEnd
                 Pop $1
                 Sleep 2000
                 RMDir "$INSTDIR"
-                IfFileExists "$INSTDIR\" 0 _recreate_clean_instdir
+                IfFileExists "$INSTDIR\*.*" 0 _recreate_clean_instdir
                     DetailPrint "Failed to remove previous installation directory; aborting to avoid leaving the old version installed."
                     MessageBox MB_OK|MB_ICONEXCLAMATION "Unable to replace the previous ${PRODUCT_NAME} installation because files are still locked. Please close ${PRODUCT_NAME} and retry installation." /SD IDOK
                     SetErrorLevel 2
@@ -300,7 +300,7 @@ FunctionEnd
             CreateDirectory "$INSTDIR"
         _instdir_clean:
 
-        IfFileExists "$INSTDIR\resources\openclaw\skills\" 0 _openclaw_skills_clean
+        IfFileExists "$INSTDIR\resources\openclaw\skills\*.*" 0 _openclaw_skills_clean
             DetailPrint "Removing stale bundled OpenClaw skills from previous install..."
             nsExec::ExecToStack 'cmd.exe /c rd /s /q "$INSTDIR\resources\openclaw\skills"'
             Pop $0
