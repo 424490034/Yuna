@@ -159,3 +159,6 @@ export const localLlmWritingDismissHandler = handlers.writingDismiss;
 
 // Coding 模式对话
 export const localLlmCodingChatHandler = handlers.codingChat;
+
+// Reverse engineering 模式对话
+export const localLlmReChatHandler = handlers.reChat;

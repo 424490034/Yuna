@@ -1177,6 +1177,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Reverse engineering 模式；本地实机验收。
 
+## 111. 部署功能补齐 57：Reverse engineering 模式对话
+
+- `codingChat.ts` 重构出通用 `runModeChat(service, modeDefaults, { mode, systemPrompt, modelId, messages })`（按模式解析加载覆盖、采样与附加提示词），`runCodingChat` 变为 `mode: 'coding'` 的包装。
+- 新增 `main/utils/localLlm/reChat.ts`：`RE_SYSTEM_PROMPT`（逆向工程师系统提示，明确说明当前没有工具、需要用户粘贴证据）与 `runReChat`（`mode: 're'`）。
+- 新增路由 `/local-llm/re/chat` 与 `LocalLlmApi.reChat`；handler 校验 messages（user / assistant，非空）。
+- 新增 `ReWorkspace` 窗口（模式切换新增 **Reverse engineering**）：对话消息列表、证据粘贴输入框（Ctrl+Enter 发送）、模型选择、清空对话、错误提示。
+- 说明：参考项目的 Reverse engineering 模式依赖 REA MCP 工具（`rea__*`：反编译、符号、交叉引用、调试等），Yuna 当前没有该工具集；本工作区提供使用 re 模式设置的证据分析对话，并在界面与提示词中明确没有工具。
+- 验证：新增 `reChat.test.ts`（假模型客户端：system 提示含 reverse engineer / no tools，消息透传）通过；reChat / codingChat / contracts / handlers / controller 共 123 tests 通过。ESLint exit 0；本改动文件无 TS 错误（并行会话升级 electron 44.11.5 引起的 40 个无关 clipboard 类型错误仍在）。
+
+下一步：本地实机验收各模式窗口与构建更新窗口；整理收尾。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

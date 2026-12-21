@@ -69,6 +69,7 @@ async function resolveModel(
   service: CodingChatService,
   modelId: string | null,
   modeDefaults: (modelId: string) => Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>> | undefined,
+  mode: LocalLlmAppMode,
 ): Promise<{ modelId: string; contextLength: number }> {
   const findReady = (snapshot: LocalLlmSnapshot) => {
     const candidates = modelId
@@ -82,7 +83,7 @@ async function resolveModel(
     if (modelId === null) {
       throw new Error('当前没有已加载的模型。请先加载一个模型，或选择要使用的模型。');
     }
-    const preset = resolveModeLoad({}, modeDefaults(modelId), 'coding');
+    const preset = resolveModeLoad({}, modeDefaults(modelId), mode);
     const loaded = await service.loadInstance({ modelId, preset });
     if (loaded.fault) throw new Error('无法加载该模型。');
     const deadline = Date.now() + 120000;
@@ -100,20 +101,32 @@ async function resolveModel(
 }
 
 // 运行一次 Coding 模式对话
-export async function runCodingChat(
+export interface ModeChatInput {
+  // 模式（决定加载与采样覆盖）
+  mode: LocalLlmAppMode;
+  // 系统提示词
+  systemPrompt: string;
+  // 模型；null 表示当前已加载
+  modelId: string | null;
+  // 对话消息
+  messages: CodingChatMessage[];
+}
+
+// 运行一次指定模式的对话
+export async function runModeChat(
   service: CodingChatService,
   modeDefaults: (modelId: string) => Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>> | undefined,
-  input: { modelId: string | null; messages: CodingChatMessage[] },
+  input: ModeChatInput,
 ): Promise<{ text: string }> {
   if (!Array.isArray(input.messages) || input.messages.length === 0) {
     throw new Error('消息不能为空。');
   }
-  const model = await resolveModel(service, input.modelId, modeDefaults);
+  const model = await resolveModel(service, input.modelId, modeDefaults, input.mode);
   const client = service.getSupervisor().getHttpClient();
   if (!client) throw new Error('本地模型引擎尚未就绪。');
   const modes = modeDefaults(model.modelId);
-  const sampling = resolveModeSampling(modes, 'coding');
-  const system = withPromptExtra(CODING_SYSTEM_PROMPT, modePromptExtra(modes, 'coding'));
+  const sampling = resolveModeSampling(modes, input.mode);
+  const system = withPromptExtra(input.systemPrompt, modePromptExtra(modes, input.mode));
   const messages: LocalLlmChatMessage[] = [
     { role: 'system', content: system },
     ...input.messages.map((message) => ({ role: message.role, content: message.content })),
@@ -126,4 +139,17 @@ export async function runCodingChat(
   if (!result.ok) throw new Error('模型调用失败。');
   const text = result.value.choices[0]?.message?.content ?? '';
   return { text };
+}
+
+// 运行一次 Coding 模式对话
+export async function runCodingChat(
+  service: CodingChatService,
+  modeDefaults: (modelId: string) => Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>> | undefined,
+  input: { modelId: string | null; messages: CodingChatMessage[] },
+): Promise<{ text: string }> {
+  return runModeChat(service, modeDefaults, {
+    mode: 'coding',
+    systemPrompt: CODING_SYSTEM_PROMPT,
+    ...input,
+  });
 }

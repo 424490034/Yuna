@@ -1558,6 +1558,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingDismiss: { name: 'LocalLlmWritingDismiss', path: '/local-llm/writing/dismiss' },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
+  // Reverse engineering 模式对话
+  reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
   // 开始 GPU 层数加载参数扫描
   gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
   // 查询 GPU 层数加载参数扫描状态

@@ -101,6 +101,7 @@ import type {
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
+import { runReChat } from '../../../localLlm/reChat';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -386,6 +387,13 @@ export interface LocalLlmRouteHandlers {
   writingDismiss: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
   // Coding 模式对话
   codingChat: (
+    context?: LocalLlmHandlerContext<{
+      modelId?: string | null;
+      messages: { role: 'user' | 'assistant'; content: string }[];
+    }>,
+  ) => Promise<{ text: string }>;
+  // Reverse engineering 模式对话
+  reChat: (
     context?: LocalLlmHandlerContext<{
       modelId?: string | null;
       messages: { role: 'user' | 'assistant'; content: string }[];
@@ -1652,6 +1660,32 @@ export function createLocalLlmHandlers(
             messages: body.messages as { role: 'user' | 'assistant'; content: string }[],
           },
         );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reChat(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        !Array.isArray(body.messages) ||
+        body.messages.length === 0 ||
+        body.messages.some(
+          (item) =>
+            !isRecord(item) ||
+            (item.role !== 'user' && item.role !== 'assistant') ||
+            typeof item.content !== 'string',
+        )
+      ) {
+        throw unavailable();
+      }
+      const modelId = typeof body.modelId === 'string' && body.modelId ? body.modelId : null;
+      try {
+        return await runReChat(service, (id) => service.getModeDefaults()[id], {
+          modelId,
+          messages: body.messages as { role: 'user' | 'assistant'; content: string }[],
+        });
       } catch {
         throw unavailable();
       }

@@ -268,6 +268,11 @@ export interface LocalLlmApi {
     modelId: string | null;
     messages: { role: 'user' | 'assistant'; content: string }[];
   }) => Promise<{ text: string }>;
+  // Reverse engineering 模式对话
+  reChat: (input: {
+    modelId: string | null;
+    messages: { role: 'user' | 'assistant'; content: string }[];
+  }) => Promise<{ text: string }>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -1206,6 +1211,11 @@ export const localLlmApi: LocalLlmApi = {
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {
+      text: string;
+    };
+  },
+  async reChat(input) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reChat.path, input)) as {
       text: string;
     };
   },

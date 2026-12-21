@@ -10,6 +10,7 @@ import { ModelLibrary } from '../components/ModelLibrary';
 import { AdventureWorkspace } from '../components/adventure/AdventureWorkspace';
 import { WritingWorkspace } from '../components/writing/WritingWorkspace';
 import { CodingWorkspace } from '../components/coding/CodingWorkspace';
+import { ReWorkspace } from '../components/re/ReWorkspace';
 import { ModuleGate } from '../components/ModuleGate';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
@@ -22,7 +23,7 @@ import { useLocalLlmControllerContext } from '../context/LocalLlmControllerConte
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 
 // 工作区模式
-type WorkspaceMode = 'library' | 'adventure' | 'writing' | 'coding';
+type WorkspaceMode = 'library' | 'adventure' | 'writing' | 'coding' | 're';
 
 // 模式切换栏
 const ModeBar = styled.div`
@@ -58,6 +59,7 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
             { label: 'Adventure', value: 'adventure' },
             { label: 'Writing', value: 'writing' },
             { label: 'Coding', value: 'coding' },
+            { label: 'Reverse engineering', value: 're' },
           ]}
           onChange={(value) => setMode(value as WorkspaceMode)}
         />
@@ -80,6 +82,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
         <ModelLibrary controller={controller} snapshot={snapshot} />
       ) : mode === 'coding' ? (
         <CodingWorkspace />
+      ) : mode === 're' ? (
+        <ReWorkspace />
       ) : mode === 'writing' ? (
         <WritingWorkspace />
       ) : (
