@@ -427,6 +427,20 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     [current, outline],
   );
 
+  // 更新当前章节
+  const patchChapter = useCallback(
+    (patch: Partial<{ title: string; act: string; summary: string }>) => {
+      if (!outline || !current) return;
+      setOutline({
+        ...outline,
+        chapters: outline.chapters.map((chapter) =>
+          chapter.id === current.chapter.id ? { ...chapter, ...patch } : chapter,
+        ),
+      });
+    },
+    [current, outline],
+  );
+
   // 添加场景
   const addScene = useCallback(
     (chapterId: string) => {
@@ -1085,6 +1099,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           promptPreview={promptPreview}
           triggered={triggered}
           onPatchScene={patchScene}
+          onPatchChapter={patchChapter}
           onRunCheck={() => void runCheck()}
           onOpenState={() => setStateOpen(true)}
           onOpenBible={() => setBibleOpen(true)}

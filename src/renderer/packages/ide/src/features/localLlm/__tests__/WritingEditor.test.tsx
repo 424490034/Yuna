@@ -72,6 +72,7 @@ describe('WritingEditor 布局', () => {
     expect(screen.getByText(/本场景/)).toBeInTheDocument();
     expect(screen.getByText('视角人物（POV）')).toBeInTheDocument();
     expect(screen.getByText('在场人物')).toBeInTheDocument();
+    expect(screen.getByText(/章节摘要/)).toBeInTheDocument();
     expect(screen.getByLabelText('删除场景 到达')).toBeInTheDocument();
     expect(screen.getByLabelText('删除章节 第一章')).toBeInTheDocument();
     expect(screen.getByLabelText('上移章节 第一章')).toBeInTheDocument();

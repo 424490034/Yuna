@@ -1488,6 +1488,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 147. Writing 场景面板补齐：章节分组与章节摘要编辑
+
+- `WritingChapter` 已有 `act` 与 `summary` 字段，但 UI 只读；本轮在 `WritingSidePanel` 的“场景”分页增加：
+  - 章节分组输入（如「第一幕」）；
+  - 章节摘要文本域（标签带章节名）。
+- `WritingEditor` 新增 `patchChapter`（修改当前章节的 title / act / summary 并写入本地大纲，保存大纲后落盘），传入侧栏。
+- `WritingEditor.test.tsx` 增加“章节摘要”字段断言。
+- 验证：WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 146. Writing 补齐：导出全书（Markdown / 纯文本）
 
 - 新增 `shared/localLlm/writingExport.ts`：`exportWritingBook(state, format)` 把大纲与正文拼成 Markdown（`# 作品 / ## 章节 / ### 场景`）或纯文本；跳过没有正文的场景。

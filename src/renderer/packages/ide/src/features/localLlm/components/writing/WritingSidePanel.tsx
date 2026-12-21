@@ -198,6 +198,7 @@ interface WritingSidePanelProps {
       sticky: string[];
     }>,
   ) => void;
+  onPatchChapter: (patch: Partial<{ title: string; act: string; summary: string }>) => void;
   onRunCheck: () => void;
   onOpenState: () => void;
   onOpenBible: () => void;
@@ -343,7 +344,21 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
                 onChange={(event) => props.onPatchScene({ summary: event.target.value })}
               />
             </Field>
-            <Hint>章节：{props.chapter.title || '未命名章节'}</Hint>
+            <Field>
+              <span>章节分组（如「第一幕」）</span>
+              <Input
+                value={props.chapter.act ?? ''}
+                onChange={(event) => props.onPatchChapter({ act: event.target.value })}
+              />
+            </Field>
+            <Field>
+              <span>章节摘要（{props.chapter.title || '未命名章节'}）</span>
+              <Input.TextArea
+                rows={3}
+                value={props.chapter.summary}
+                onChange={(event) => props.onPatchChapter({ summary: event.target.value })}
+              />
+            </Field>
           </>
         ) : null}
         {tab === 'context' ? (
