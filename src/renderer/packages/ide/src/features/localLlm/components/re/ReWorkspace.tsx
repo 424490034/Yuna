@@ -4,7 +4,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Popconfirm, Select } from 'antd';
-import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined, SendOutlined } from '@ant-design/icons';
+import {
+  ArrowLeftOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  ExperimentOutlined,
+  PlusOutlined,
+  SendOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
 import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import type { ReSession, ReSessionSummary } from '../../../../../../../../shared/localLlm/re';
@@ -122,18 +130,6 @@ const ErrorText = styled.div`
 const Hint = styled.div`
   color: ${theme.textMuted};
   font-size: var(--void-font-size-xs);
-  padding: 0 24px;
-`;
-
-// 会话列表
-const List = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 16px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 `;
 
 // 会话行
@@ -144,6 +140,135 @@ const Row = styled.div`
   padding: 8px 12px;
   border: 1px solid ${theme.borderSoft};
   border-radius: var(--void-radius-sm);
+`;
+
+// 滚动区
+const Scroll = styled.div`
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+`;
+
+// 居中列
+const Column = styled.div`
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 20px 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`;
+
+// 页头
+const PageHead = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+`;
+
+// 页标题
+const PageTitle = styled.h1`
+  margin: 0;
+  color: ${theme.textPrimary};
+  font-size: var(--void-font-size-lg);
+  font-weight: var(--void-font-weight-semibold);
+`;
+
+// 页说明
+const PageDesc = styled.div`
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  line-height: 1.6;
+`;
+
+// 工具状态行
+const ToolRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 状态点
+const Dot = styled.span<{ $ok: boolean }>`
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: ${(p) => (p.$ok ? theme.success : theme.textMuted)};
+`;
+
+// 卡片
+const Card = styled.section`
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-md);
+  background: ${theme.panel};
+  overflow: hidden;
+`;
+
+// 卡片头
+const CardHead = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid ${theme.borderSoft};
+`;
+
+// 卡片标题
+const CardTitle = styled.div`
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+  letter-spacing: 0.04em;
+`;
+
+// 卡片计数
+const CardMeta = styled.div`
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 会话行
+const SessionRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid ${theme.borderSoft};
+
+  &:last-child {
+    border-bottom: none;
+  }
+`;
+
+// 会话主体
+const SessionMain = styled.div`
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+`;
+
+// 会话标题
+const SessionTitle = styled.div`
+  color: ${theme.textPrimary};
+  font-size: var(--void-font-size-sm);
+  font-weight: var(--void-font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+// 会话元信息
+const SessionMeta = styled.div`
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 `;
 
 // Reverse engineering 工作区
@@ -308,54 +433,83 @@ export function ReWorkspace(): ReactElement {
   if (!session) {
     return (
       <Wrap>
-        <Header>
-          <Title>Reverse engineering</Title>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-            新建会话
-          </Button>
-          <Button onClick={() => setPracticeOpen(true)}>练习</Button>
-          <Button onClick={() => void exportTraces()}>导出轨迹</Button>
-          <Button onClick={() => setSettingsOpen(true)}>设置</Button>
-        </Header>
-        <Hint>
-          {toolCount === null
-            ? '正在读取 REA MCP 工具…'
-            : toolCount > 0
-              ? `REA 工具：${toolCount} 个可用`
-              : '未检测到 REA MCP 工具：请在 MCP 设置中配置 REA 服务器（工具名以 rea__ 开头）。'}
-        </Hint>
-        {error ? <ErrorText>{error}</ErrorText> : null}
-        {exportMessage ? <Hint>{exportMessage}</Hint> : null}
-        <List>
-          {sessions.length === 0 ? (
-            <Empty>还没有逆向会话。点击“新建会话”开始。</Empty>
-          ) : (
-            sessions.map((item) => (
-              <Row key={item.id}>
-                <Title>{item.title}</Title>
-                <Hint>{item.messageCount} 条消息</Hint>
-                <Button size="small" onClick={() => void open(item.id)}>
-                  打开
-                </Button>
-                <Popconfirm
-                  title="删除这个会话？"
-                  okText="删除"
-                  cancelText="取消"
-                  onConfirm={() => void remove(item.id)}
-                >
-                  <Button
-                    type="text"
-                    shape="circle"
-                    size="small"
-                    icon={<DeleteOutlined />}
-                    title="删除会话"
-                    aria-label={`删除会话 ${item.title}`}
-                  />
-                </Popconfirm>
-              </Row>
-            ))
-          )}
-        </List>
+        <Scroll>
+          <Column>
+            <PageHead>
+              <PageTitle>Reverse Engineering</PageTitle>
+              <PageDesc>
+                用本地模型和 REA 工具分析程序。会话会被记录；完成后可评定结果，并导出轨迹作为训练数据。
+              </PageDesc>
+            </PageHead>
+            <ToolRow>
+              <Dot $ok={toolCount !== null && toolCount > 0} />
+              <span>
+                {toolCount === null
+                  ? '正在读取 REA MCP 工具…'
+                  : toolCount > 0
+                    ? `REA 工具：${toolCount} 个可用`
+                    : '未检测到 REA MCP 工具：请在 MCP 设置中配置 REA 服务器（工具名以 rea__ 开头）。'}
+              </span>
+            </ToolRow>
+            <Row>
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+                新建会话
+              </Button>
+              <Button icon={<ExperimentOutlined />} onClick={() => setPracticeOpen(true)}>
+                练习
+              </Button>
+              <Button icon={<DownloadOutlined />} onClick={() => void exportTraces()}>
+                导出轨迹
+              </Button>
+              <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
+                设置
+              </Button>
+            </Row>
+            {error ? <ErrorText>{error}</ErrorText> : null}
+            {exportMessage ? <Hint>{exportMessage}</Hint> : null}
+            <Card>
+              <CardHead>
+                <CardTitle>会话</CardTitle>
+                <CardMeta>{sessions.length} 个</CardMeta>
+              </CardHead>
+              {sessions.length === 0 ? (
+                <Empty>还没有逆向会话。点击“新建会话”开始。</Empty>
+              ) : (
+                sessions.map((item) => (
+                  <SessionRow key={item.id}>
+                    <SessionMain>
+                      <SessionTitle>{item.title}</SessionTitle>
+                      <SessionMeta>
+                        {item.messageCount} 条消息 ·{' '}
+                        {OUTCOME_OPTIONS.find((option) => option.value === item.outcome)?.label ??
+                          '未评定'}
+                        {item.target ? ` · ${item.target}` : ''}
+                      </SessionMeta>
+                    </SessionMain>
+                    <Button size="small" onClick={() => void open(item.id)}>
+                      打开
+                    </Button>
+                    <Popconfirm
+                      title="删除这个会话？"
+                      okText="删除"
+                      cancelText="取消"
+                      onConfirm={() => void remove(item.id)}
+                    >
+                      <Button
+                        type="text"
+                        shape="circle"
+                        size="small"
+                        icon={<DeleteOutlined />}
+                        title="删除会话"
+                        aria-label={`删除会话 ${item.title}`}
+                      />
+                    </Popconfirm>
+                  </SessionRow>
+                ))
+              )}
+            </Card>
+          </Column>
+        </Scroll>
         {creating ? (
           <Modal
             open={creating}

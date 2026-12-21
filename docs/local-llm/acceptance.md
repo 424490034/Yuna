@@ -1464,6 +1464,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE 页面风格对齐，以及 Writing 其余面板。
 
+## 135. UI 风格对齐 2：RE 页面列表页重构
+
+- `ReWorkspace` 会话列表页对齐参考项目 ReversePage 的版式：
+  - 滚动区 + 居中列（max-width 960px），页头 `Reverse Engineering` + 说明文字；
+  - 工具状态行：状态点 + “REA 工具：N 个可用 / 未检测到 REA MCP 工具…”；
+  - 操作行：新建会话（主按钮）、练习、导出轨迹、设置（带图标）；
+  - 会话卡片：卡片头“会话 · N 个”，行内显示标题、消息数、结果（未评定 / 已解决 / 部分解决 / 失败）、目标；打开 / 删除。
+- 会话页头部与消息区保持原样；提示文字不再带 24px 横向内边距以适配居中列。
+- 验证：LocalLlmContent / WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Writing 其余窗口/面板的统一风格，或 RE 会话页细化。
+
 ## 131. Writing 完整化 11：角色访谈
 
 - `writingPrompts.ts` 新增 `writingInterviewSystem(state, entryId)`：以设定条目角色身份对话的系统提示（角色名 + 条目正文 + 风格说明 + 当前未结束的状态事实）。
