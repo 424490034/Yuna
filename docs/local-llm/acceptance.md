@@ -1405,6 +1405,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 风格说明（style.md）或 RE 其余项。
 
+## 129. Writing 完整化 9：风格说明（style.md）
+
+- `WritingProjectState` 新增 `style: string`。
+- `WritingStore` 新增 `readStyle(id)` / `saveStyle(id, text)`，读写 `<项目>/style.md`；`get()` 返回 `style`。
+- `writingUserMessage` 与 `writingCheckUserMessage` 在提示词中加入 `Style notes` 段（写作必须遵循、检查对照）。
+- 新增路由 `/local-llm/writing/style-save`（`{ id, text }` → `{ text }`）；`LocalLlmApi.writingStyleSave`。
+- 新增 `WritingStyleDialog`（编辑器顶栏“风格”按钮打开）：多行输入风格说明（视角 / 语气 / 句式 / 用词偏好 / 禁忌），保存后刷新项目状态。
+- 验证：`writingStore.test.ts` 新增风格读写用例；`writingPrompts.test.ts` 新增风格说明进入写作与检查提示词的用例；prompts / triggers / check / store 等 13 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Writing 其余补齐项或 RE 其余项。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

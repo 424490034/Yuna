@@ -172,4 +172,18 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('风格说明可保存并随项目状态返回', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      expect(await store.readStyle(project.id)).toBe('');
+      await store.saveStyle(project.id, '短句，克制。');
+      expect(await store.readStyle(project.id)).toBe('短句，克制。');
+      expect((await store.get(project.id)).style).toBe('短句，克制。');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

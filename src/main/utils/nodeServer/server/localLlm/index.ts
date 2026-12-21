@@ -246,3 +246,6 @@ export const localLlmWritingTrashListHandler = handlers.writingTrashList;
 export const localLlmWritingTrashRestoreHandler = handlers.writingTrashRestore;
 // 彻底删除回收站项目
 export const localLlmWritingTrashPurgeHandler = handlers.writingTrashPurge;
+
+// 保存写作风格说明
+export const localLlmWritingStyleSaveHandler = handlers.writingStyleSave;

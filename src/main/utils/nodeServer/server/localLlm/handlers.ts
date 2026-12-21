@@ -508,6 +508,10 @@ export interface LocalLlmRouteHandlers {
   writingTrashPurge: (
     context?: LocalLlmHandlerContext<{ trashId: string }>,
   ) => Promise<{ ok: true }>;
+  // 保存写作风格说明
+  writingStyleSave: (
+    context?: LocalLlmHandlerContext<{ id: string; text: string }>,
+  ) => Promise<{ text: string }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -2200,6 +2204,19 @@ export function createLocalLlmHandlers(
       try {
         await getWriting(service).store.purgeTrash(body.trashId);
         return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingStyleSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || typeof body.text !== 'string') {
+        throw unavailable();
+      }
+      try {
+        const text = await getWriting(service).store.saveStyle(body.id, body.text);
+        return { text };
       } catch {
         throw unavailable();
       }

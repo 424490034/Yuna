@@ -122,6 +122,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     writingTrashList: jest.fn(async () => []),
     writingTrashRestore: jest.fn(),
     writingTrashPurge: jest.fn(async () => undefined),
+    writingStyleSave: jest.fn(async () => ''),
     reTools: jest.fn(async () => []),
     reSessions: jest.fn(async () => []),
     reSessionGet: jest.fn(async () => null),

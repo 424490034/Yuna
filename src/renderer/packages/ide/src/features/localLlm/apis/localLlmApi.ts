@@ -338,6 +338,8 @@ export interface LocalLlmApi {
   writingTrashRestore: (trashId: string) => Promise<WritingProject>;
   // 彻底删除回收站项目
   writingTrashPurge: (trashId: string) => Promise<void>;
+  // 保存写作风格说明
+  writingStyleSave: (id: string, text: string) => Promise<string>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1377,6 +1379,10 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingTrashPurge(trashId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingTrashPurge.path, { trashId });
+  },
+  async writingStyleSave(id, text) {
+    const raw = (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStyleSave.path, { id, text })) as { text: string };
+    return raw.text;
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

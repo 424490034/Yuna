@@ -1189,6 +1189,7 @@ export enum NodeIPCServerUrl {
   LocalLlmWritingTrashList = '/local-llm/writing/trash-list',
   LocalLlmWritingTrashRestore = '/local-llm/writing/trash-restore',
   LocalLlmWritingTrashPurge = '/local-llm/writing/trash-purge',
+  LocalLlmWritingStyleSave = '/local-llm/writing/style-save',
   LocalLlmReTools = '/local-llm/re/tools',
   LocalLlmReSessions = '/local-llm/re/sessions',
   LocalLlmReSessionGet = '/local-llm/re/session-get',

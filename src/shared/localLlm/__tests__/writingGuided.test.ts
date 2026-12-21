@@ -39,6 +39,7 @@ const state: WritingProjectState = {
     writingSceneId: null,
     updatedAt: 0,
   },
+  style: '',
 };
 
 describe('writingGuided', () => {

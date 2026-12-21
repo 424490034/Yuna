@@ -105,6 +105,9 @@ export function writingUserMessage(
   if (scene.title.trim()) lines.push(`Scene: ${scene.title.trim()}`);
   if (scene.beats.trim()) lines.push(`Scene plan:\n${scene.beats.trim()}`);
   if (scene.summary.trim()) lines.push(`What happens in this scene so far:\n${scene.summary.trim()}`);
+  if (state.style && state.style.trim()) {
+    lines.push(`Style notes (follow them):\n${state.style.trim()}`);
+  }
   const bible = bibleTextForScene(state, sceneId);
   if (bible) {
     lines.push(
@@ -195,6 +198,9 @@ export function writingCheckUserMessage(
   if (scene.title.trim()) lines.push(`Scene: ${scene.title.trim()}`);
   if (scene.beats.trim()) lines.push(`Scene plan:\n${scene.beats.trim()}`);
   if (scene.summary.trim()) lines.push(`What happens in this scene so far:\n${scene.summary.trim()}`);
+  if (state.style && state.style.trim()) {
+    lines.push(`Style notes (the scene must follow them):\n${state.style.trim()}`);
+  }
   const bible = bibleTextForScene(state, sceneId);
   if (bible) lines.push(`Story bible:\n${bible}`);
   const stateLines = stateLinesForScene(

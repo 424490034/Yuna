@@ -76,6 +76,8 @@ export interface WritingProjectState {
   state: WritingStateFact[];
   // guided 向导状态
   guided: WritingGuidedState;
+  // 风格说明（style.md）
+  style: string;
 }
 
 // 设定条目类型

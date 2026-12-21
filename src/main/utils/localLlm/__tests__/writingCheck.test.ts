@@ -69,6 +69,7 @@ describe('runWritingCheck', () => {
         writingSceneId: null,
         updatedAt: 0,
       },
+      style: '',
     };
     const findings = await runWritingCheck(service, () => undefined, state, 's1');
     expect(findings).toHaveLength(1);

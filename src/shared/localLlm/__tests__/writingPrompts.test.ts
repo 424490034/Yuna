@@ -2,7 +2,7 @@
  * Writing 提示词测试：改写 / 扩写 / 压缩 / 对话化 / 总结场景与章节。
  */
 import type { WritingProjectState } from '../writing';
-import { writingUserMessage } from '../writingPrompts';
+import { writingCheckUserMessage, writingUserMessage } from '../writingPrompts';
 
 // 构造测试项目
 function makeState(): WritingProjectState {
@@ -33,6 +33,7 @@ function makeState(): WritingProjectState {
       writingSceneId: null,
       updatedAt: 0,
     },
+    style: '',
   };
 }
 
@@ -56,5 +57,12 @@ describe('writingUserMessage actions', () => {
     expect(chapter).toContain('Summarize this chapter');
     expect(chapter).toContain('Wren reached the cliff.');
     expect(chapter).toContain('The lighthouse was dark.');
+  });
+
+  it('风格说明进入写作与检查提示词', () => {
+    const state = makeState();
+    state.style = '短句，克制。';
+    expect(writingUserMessage(state, 's1', 'draft')).toContain('短句，克制。');
+    expect(writingCheckUserMessage(state, 's1')).toContain('短句，克制。');
   });
 });

@@ -1623,6 +1623,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   },
   // 彻底删除回收站项目
   writingTrashPurge: { name: 'LocalLlmWritingTrashPurge', path: '/local-llm/writing/trash-purge' },
+  // 保存写作风格说明
+  writingStyleSave: { name: 'LocalLlmWritingStyleSave', path: '/local-llm/writing/style-save' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

@@ -198,7 +198,25 @@ export class WritingStore {
     const bible = await this.listBible(id);
     const state = await this.readState(id);
     const guided = await this.readGuided(id);
-    return { project, outline, texts, bible, state, guided };
+    const style = await this.readStyle(id);
+    return { project, outline, texts, bible, state, guided, style };
+  }
+
+  // 读取风格说明
+  async readStyle(id: string): Promise<string> {
+    try {
+      return await fs.readFile(path.join(this.projectDir(id), 'style.md'), 'utf8');
+    } catch {
+      return '';
+    }
+  }
+
+  // 保存风格说明
+  async saveStyle(id: string, text: string): Promise<string> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    await fs.writeFile(path.join(this.projectDir(id), 'style.md'), text, 'utf8');
+    return text;
   }
 
   // 默认 guided 状态

@@ -732,6 +732,10 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingTrashPurge',
         path: '/local-llm/writing/trash-purge',
       },
+      writingStyleSave: {
+        name: 'LocalLlmWritingStyleSave',
+        path: '/local-llm/writing/style-save',
+      },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },
