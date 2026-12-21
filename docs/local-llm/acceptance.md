@@ -1054,6 +1054,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Adventure 生成任务运行器与 nodeServer 路由，然后渲染层 store 与窗口 UI。
 
+## 101. 部署功能补齐 47：Adventure 生成任务运行器
+
+- 新增 `main/utils/localLlm/adventureRuns.ts` 的 `AdventureRuns`：
+  - `play` / `retry` 校验并规划任务（choice 必须仍在父节点、ended 只能输入 action、action 截断 2000 字符、retry 拒绝重写开篇）；`list` / `abort` / `dismiss` / `hasRunning` / `branchInUse`；保留每冒险最多 20 个已结束任务。
+  - 任务状态 `preparing → writing → choosing → done/stopped/error`；`emit` 每次状态变化回调快照。
+  - 模型解析：优先找已就绪实例；没有则用模式 `adventure` 的加载覆盖（无覆盖时用引擎默认预设）调用 `LocalLlmService.loadInstance`，轮询 `refreshInstances` 直到 ready/faulted，超时 120s。
+  - 采样：`resolveModeSampling('adventure')` 转成 chat 请求字段（temperature / top_p / top_k / min_p / repeat_penalty / presence_penalty / frequency_penalty），冒险 `temperature` 覆盖生效；系统提示词追加模式附加提示。
+  - 段落请求：`fitStory` 裁剪上下文（按字符估算 token），`chatCompletions` 后 `cleanPassage`、`store.addNode`；选项请求：`response_format` 传 `choosingSchema`（引擎原样转发给 llama-server），`parseChoosing` 失败只警告不保存，成功 `store.setChoosing(..., baseRev)`；中止走 `AbortController`。
+- 验证：新增 `adventureRuns.test.ts`（真实 `AdventureStore` + 假模型客户端：两次调用依次返回段落与选项 JSON，断言存档段落、选项、状态变化与 `choosing` 状态）；1 test 通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：Adventure nodeServer 路由与 API，然后渲染层 store 与窗口 UI。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
