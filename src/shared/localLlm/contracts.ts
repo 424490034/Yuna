@@ -1632,6 +1632,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
   // 导出 RE 轨迹
   reTracesExport: { name: 'LocalLlmReTracesExport', path: '/local-llm/re/traces-export' },
+  // 开始 RE 批量运行
+  reBatchStart: { name: 'LocalLlmReBatchStart', path: '/local-llm/re/batch-start' },
+  // 查询 RE 批量运行状态
+  reBatchStatus: { name: 'LocalLlmReBatchStatus', path: '/local-llm/re/batch-status' },
   // 读取 RE 设置
   reSettingsGet: { name: 'LocalLlmReSettingsGet', path: '/local-llm/re/settings-get' },
   // 保存 RE 设置

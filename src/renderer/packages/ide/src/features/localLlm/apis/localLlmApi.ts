@@ -96,6 +96,7 @@ import type {
   RePracticeInfo,
   ReSettings,
 } from '../../../../../../../shared/localLlm/rePractice';
+import type { ReBatchStatus } from '../../../../../../../shared/localLlm/reBatch';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -348,6 +349,10 @@ export interface LocalLlmApi {
   reTraces: () => Promise<ReTraceInfo[]>;
   // 导出 RE 轨迹
   reTracesExport: () => Promise<{ path: string; count: number }>;
+  // 开始 RE 批量运行
+  reBatchStart: (taskIds?: string[]) => Promise<ReBatchStatus>;
+  // 查询 RE 批量运行状态
+  reBatchStatus: () => Promise<ReBatchStatus>;
   // 读取 RE 设置
   reSettingsGet: () => Promise<ReSettings>;
   // 保存 RE 设置
@@ -1386,6 +1391,14 @@ export const localLlmApi: LocalLlmApi = {
   },
   async reTracesExport() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTracesExport.path, {})) as { path: string; count: number };
+  },
+  async reBatchStart(taskIds) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reBatchStart.path, {
+      ...(taskIds ? { taskIds } : {}),
+    })) as ReBatchStatus;
+  },
+  async reBatchStatus() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reBatchStatus.path, {})) as ReBatchStatus;
   },
   async reSettingsGet() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSettingsGet.path, {})) as ReSettings;

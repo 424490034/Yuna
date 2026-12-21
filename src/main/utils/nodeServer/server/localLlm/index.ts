@@ -234,3 +234,8 @@ export const localLlmRePracticeGradeHandler = handlers.rePracticeGrade;
 
 // 导出 RE 轨迹
 export const localLlmReTracesExportHandler = handlers.reTracesExport;
+
+// 开始 RE 批量运行
+export const localLlmReBatchStartHandler = handlers.reBatchStart;
+// 查询 RE 批量运行状态
+export const localLlmReBatchStatusHandler = handlers.reBatchStatus;

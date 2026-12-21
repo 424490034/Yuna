@@ -729,6 +729,8 @@ describe('导出常量冻结', () => {
       reSessionUpdate: { name: 'LocalLlmReSessionUpdate', path: '/local-llm/re/session-update' },
       reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
       reTracesExport: { name: 'LocalLlmReTracesExport', path: '/local-llm/re/traces-export' },
+      reBatchStart: { name: 'LocalLlmReBatchStart', path: '/local-llm/re/batch-start' },
+      reBatchStatus: { name: 'LocalLlmReBatchStatus', path: '/local-llm/re/batch-status' },
       reSettingsGet: { name: 'LocalLlmReSettingsGet', path: '/local-llm/re/settings-get' },
       reSettingsSave: { name: 'LocalLlmReSettingsSave', path: '/local-llm/re/settings-save' },
       rePracticeList: { name: 'LocalLlmRePracticeList', path: '/local-llm/re/practice-list' },

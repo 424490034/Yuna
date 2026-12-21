@@ -143,6 +143,8 @@ import type {
 import { gradeTask, listPractice, readKitTasks } from '../../../localLlm/rePractice';
 import { readReSettings, writeReSettings } from '../../../localLlm/reSettings';
 import { exportReTraces } from '../../../localLlm/reTraceExport';
+import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
+import type { ReBatchStatus } from '../../../../../shared/localLlm/reBatch';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -520,6 +522,10 @@ export interface LocalLlmRouteHandlers {
   reTraces: () => Promise<ReTraceInfo[]>;
   // 导出 RE 轨迹
   reTracesExport: () => Promise<{ path: string; count: number }>;
+  // 开始 RE 批量运行
+  reBatchStart: (context?: LocalLlmHandlerContext<{ taskIds?: string[] }>) => Promise<ReBatchStatus>;
+  // 查询 RE 批量运行状态
+  reBatchStatus: () => Promise<ReBatchStatus>;
   // 读取 RE 设置
   reSettingsGet: () => Promise<ReSettings>;
   // 保存 RE 设置
@@ -598,6 +604,55 @@ export function createLocalLlmHandlers(
   let adventureRuns: AdventureRuns | null = null;
   let buildUpdater: LlamaBuildUpdater | null = null;
   let reStore: ReSessionStore | null = null;
+  let reBatchManager: ReBatchManager | null = null;
+  // 延迟创建 RE 批量运行管理器
+  const getReBatch = (service: LocalLlmService): ReBatchManager => {
+    if (!reBatchManager) {
+      reBatchManager = new ReBatchManager({
+        getTasks: async () => {
+          const dir = path.join(path.dirname(service.getConfigFilePath()), 're');
+          const settings = await readReSettings(dir);
+          return { kitDir: settings.kitDir, tasks: await readKitTasks(settings.kitDir) };
+        },
+        runTask: async (task, kitDir) => {
+          const exe = path.join(kitDir, 'build', 'bin', task.id, task.binary);
+          const session: ReSession = {
+            id: `batch-${task.id}-${Date.now()}`,
+            title: task.id,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            modelId: null,
+            messages: [],
+            target: exe,
+            goal: task.prompt,
+            outcome: 'unrated',
+            notes: '',
+          };
+          const result = await runReChatTurn(
+            {
+              service,
+              modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+              listTools: listReaTools,
+              callTool: callReaTool,
+            },
+            session,
+            `Task: ${task.prompt}\nTarget: ${exe}\nWhen you have the answer, end with a final line: ANSWER: <value>`,
+          );
+          const answer = extractAnswer(result.reply);
+          const grade = await gradeTask(kitDir, task, answer);
+          return {
+            taskId: task.id,
+            prompt: task.prompt,
+            answer,
+            expected: grade.expected,
+            passed: grade.passed,
+            error: null,
+          };
+        },
+      });
+    }
+    return reBatchManager;
+  };
   // 延迟创建 RE 会话存储
   const getReStore = (service: LocalLlmService): ReSessionStore => {
     if (!reStore) {
@@ -2248,6 +2303,23 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async reBatchStart(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      const taskIds =
+        isRecord(body) && Array.isArray(body.taskIds)
+          ? body.taskIds.filter((item): item is string => typeof item === 'string')
+          : undefined;
+      try {
+        return getReBatch(service).start(taskIds);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reBatchStatus() {
+      const service = requireService(getService);
+      return getReBatch(service).get();
     },
     async reSettingsGet() {
       const service = requireService(getService);

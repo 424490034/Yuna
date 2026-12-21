@@ -9,6 +9,7 @@ import type {
   RePracticeInfo,
   RePracticeTask,
 } from '../../../../../../../../shared/localLlm/rePractice';
+import type { ReBatchStatus } from '../../../../../../../../shared/localLlm/reBatch';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
@@ -76,6 +77,8 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
   const [grades, setGrades] = useState<Record<string, string>>({});
   // 忙碌
   const [busy, setBusy] = useState(false);
+  // 批量运行状态
+  const [batch, setBatch] = useState<ReBatchStatus | null>(null);
 
   // 打开时读取设置与练习列表
   useEffect(() => {
@@ -91,6 +94,43 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
       .then(setInfo)
       .catch(() => setInfo({ sets: [], tasks: [], error: '无法读取练习列表' }));
   }, [props.open]);
+
+  // 打开时读取批量状态
+  useEffect(() => {
+    if (!props.open) return;
+    void localLlmApi
+      .reBatchStatus()
+      .then(setBatch)
+      .catch(() => undefined);
+  }, [props.open]);
+
+  // 运行中轮询批量状态
+  useEffect(() => {
+    if (!batch?.running) return;
+    const timer = setInterval(() => {
+      void localLlmApi
+        .reBatchStatus()
+        .then(setBatch)
+        .catch(() => undefined);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [batch]);
+
+  // 开始批量运行
+  const startBatch = useCallback(async () => {
+    try {
+      setBatch(await localLlmApi.reBatchStart());
+    } catch {
+      setBatch({
+        running: false,
+        total: 0,
+        done: 0,
+        results: [],
+        currentTaskId: null,
+        error: '无法开始批量运行',
+      });
+    }
+  }, []);
 
   // 保存 kit 目录并重新读取
   const saveKitDir = useCallback(async () => {
@@ -155,6 +195,29 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
       {info && info.tasks.length > 0 ? (
         <>
           <Hint>共 {info.tasks.length} 个练习任务</Hint>
+          <Row>
+            <Button
+              loading={batch?.running}
+              disabled={batch?.running}
+              onClick={() => void startBatch()}
+            >
+              批量运行全部任务
+            </Button>
+            {batch ? (
+              <Hint>
+                批量：{batch.done}/{batch.total}
+                {batch.running && batch.currentTaskId ? ` · 当前 ${batch.currentTaskId}` : ''}
+              </Hint>
+            ) : null}
+          </Row>
+          {batch?.error ? <Hint>{batch.error}</Hint> : null}
+          {batch?.results.map((result) => (
+            <Hint key={result.taskId}>
+              {result.taskId}：{result.passed ? '✓ 通过' : '✗ 未通过'}
+              {result.answer ? ` · 答案 ${result.answer}` : ''}
+              {result.error ? ` · ${result.error}` : ''}
+            </Hint>
+          ))}
           {info.tasks.map((task) => (
             <TaskCard key={task.id}>
               <Hint>

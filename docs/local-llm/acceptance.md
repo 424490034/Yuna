@@ -1362,6 +1362,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE 批量运行。
 
+## 126. Reverse engineering 完整化 6：批量运行
+
+- 新增 `shared/localLlm/reBatch.ts`：`ReBatchResult`（taskId、prompt、answer、expected、passed、error）、`ReBatchStatus`（running、total、done、results、currentTaskId、error）。
+- 新增 `main/utils/localLlm/reBatch.ts`：
+  - `extractAnswer(text)` 取最后一行 `ANSWER: <value>`；
+  - `ReBatchManager`：`start(taskIds?)` 逐个运行练习任务（可指定子集，运行中重复调用返回当前状态）、`get()` 读取状态；单个任务抛错记入该条 `error`，整体读 kit 失败记入 `status.error`；结束后 `running=false`。
+- 处理流程（handler）：读 RE 设置 → 读 kit 任务 → 对每个任务创建临时 RE 会话（target = kit 二进制路径，goal = prompt）→ `runReChatTurn`（带 REA 工具循环）→ `extractAnswer` → `gradeTask` 评分。
+- 新增 2 条路由：`/local-llm/re/batch-start`（可选 `taskIds`）、`/local-llm/re/batch-status`；`LocalLlmApi.reBatchStart` / `reBatchStatus`。
+- `RePracticeDialog` 新增“批量运行全部任务”按钮、进度（done/total · 当前任务）与逐条结果（通过 / 未通过 · 答案 · 错误），运行中每 1.5 秒轮询状态。
+- 验证：新增 `reBatch.test.ts`（ANSWER 提取、顺序运行、错误记录）；reBatch / contracts / handlers 共 114 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE 剩余的 clone 会话 / 更多 RE 设置项，或回到 Writing 的其余补齐项。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
