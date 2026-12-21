@@ -1036,6 +1036,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍待接入：现有本地模型窗口内的模式切换与四个模式实际功能（store / 运行逻辑 / UI）；build 自动更新器。
 
+## 99. 部署功能补齐 45：Adventure 模式共享契约、提示词与纯逻辑
+
+- 新增 `shared/localLlm/adventure.ts`：Adventure 数据结构（Setup / State / StateChanges / Choice / NodeInput / AdventureNode / Adventure / AdventureMeta / AdventureJob 等）与纯逻辑（`applyChange`、`childrenOf`、`pathTo`、`siblingsOf`、`descendantsOf`、`childForChoice`、`newestLeaf`、`applyStateChanges`、`diffState`、`metaOf`、`emptyState`、`noChanges`）。
+- 新增 `shared/localLlm/prose.ts`：`cleanProse` 去掉开场白、代码围栏、分隔线、结尾说明与整段引号。
+- 新增 `shared/localLlm/adventurePrompts.ts`：`systemMessage`、`stepLine`、`stateLines`、`passageFinal`、`choosingFinal`、`choosingSchema`、`fitStory`（按 8 段一批裁剪上下文）、`parseChoosing` / `normalizeChanges`（容错解析选项与状态变化）、`cleanPassage`、`exportMarkdown` / `exportFileName`、`worldDigest`、`ADVENTURE_STARTERS`（8 个预设开局）。
+- 验证：移植并适配的 `adventurePrompts.test.ts` 25 tests 通过；新增 `adventure.test.ts` 2 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：Adventure 主进程存储（`AdventureStore`）、生成任务运行器与路由，然后渲染层 store 与窗口 UI。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
