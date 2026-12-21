@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Popconfirm, Select } from 'antd';
 import {
+  ArrowDownOutlined,
   ArrowLeftOutlined,
+  ArrowUpOutlined,
   BgColorsOutlined,
   BookOutlined,
   CompassOutlined,
@@ -514,6 +516,54 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     [outline, state],
   );
 
+  // 上移 / 下移章节
+  const moveChapter = useCallback(
+    (chapterId: string, delta: -1 | 1) => {
+      if (!outline) return;
+      const index = outline.chapters.findIndex((item) => item.id === chapterId);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= outline.chapters.length) return;
+      const chapters = [...outline.chapters];
+      const [item] = chapters.splice(index, 1);
+      chapters.splice(target, 0, item);
+      setOutline({ ...outline, chapters });
+    },
+    [outline],
+  );
+
+  // 上移 / 下移场景（跨章节时移到相邻章节的末尾 / 开头）
+  const moveScene = useCallback(
+    (chapterId: string, sceneId: string, delta: -1 | 1) => {
+      if (!outline) return;
+      const ci = outline.chapters.findIndex((item) => item.id === chapterId);
+      if (ci < 0) return;
+      const chapter = outline.chapters[ci];
+      const si = chapter.scenes.findIndex((scene) => scene.id === sceneId);
+      if (si < 0) return;
+      const chapters = outline.chapters.map((item) => ({ ...item, scenes: [...item.scenes] }));
+      const [scene] = chapters[ci].scenes.splice(si, 1);
+      if (delta === -1) {
+        if (si > 0) {
+          chapters[ci].scenes.splice(si - 1, 0, scene);
+        } else if (ci > 0) {
+          chapters[ci - 1].scenes.push(scene);
+        } else {
+          chapters[ci].scenes.splice(si, 0, scene);
+          return;
+        }
+      } else if (si < chapter.scenes.length - 1) {
+        chapters[ci].scenes.splice(si + 1, 0, scene);
+      } else if (ci < chapters.length - 1) {
+        chapters[ci + 1].scenes.unshift(scene);
+      } else {
+        chapters[ci].scenes.splice(si, 0, scene);
+        return;
+      }
+      setOutline({ ...outline, chapters });
+    },
+    [outline],
+  );
+
   // 保存大纲
   const saveOutline = useCallback(async () => {
     if (!outline) return;
@@ -736,6 +786,26 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                     })
                   }
                 />
+                <Button
+                  type="text"
+                  shape="circle"
+                  size="small"
+                  icon={<ArrowUpOutlined />}
+                  title="上移章节"
+                  aria-label={`上移章节 ${chapter.title || ''}`}
+                  disabled={outline.chapters[0]?.id === chapter.id}
+                  onClick={() => moveChapter(chapter.id, -1)}
+                />
+                <Button
+                  type="text"
+                  shape="circle"
+                  size="small"
+                  icon={<ArrowDownOutlined />}
+                  title="下移章节"
+                  aria-label={`下移章节 ${chapter.title || ''}`}
+                  disabled={outline.chapters[outline.chapters.length - 1]?.id === chapter.id}
+                  onClick={() => moveChapter(chapter.id, 1)}
+                />
                 <Popconfirm
                   title="删除这一章？"
                   description="章节里的场景会一起从大纲中移除。"
@@ -753,7 +823,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                   />
                 </Popconfirm>
               </ChapterHead>
-              {chapter.scenes.map((scene) => (
+              {chapter.scenes.map((scene, sceneIndex) => (
                 <SceneRow key={scene.id}>
                   <SceneButton
                     type="button"
@@ -762,6 +832,31 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                   >
                     {scene.title || '未命名场景'}
                   </SceneButton>
+                  <Button
+                    type="text"
+                    shape="circle"
+                    size="small"
+                    icon={<ArrowUpOutlined />}
+                    title="上移场景"
+                    aria-label={`上移场景 ${scene.title || ''}`}
+                    disabled={
+                      outline.chapters[0]?.id === chapter.id && sceneIndex === 0
+                    }
+                    onClick={() => moveScene(chapter.id, scene.id, -1)}
+                  />
+                  <Button
+                    type="text"
+                    shape="circle"
+                    size="small"
+                    icon={<ArrowDownOutlined />}
+                    title="下移场景"
+                    aria-label={`下移场景 ${scene.title || ''}`}
+                    disabled={
+                      outline.chapters[outline.chapters.length - 1]?.id === chapter.id &&
+                      sceneIndex === chapter.scenes.length - 1
+                    }
+                    onClick={() => moveScene(chapter.id, scene.id, 1)}
+                  />
                   <Popconfirm
                     title="删除这个场景？"
                     description="场景正文文件会保留，但不再出现在大纲中。"

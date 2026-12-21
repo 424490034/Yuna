@@ -74,6 +74,8 @@ describe('WritingEditor 布局', () => {
     expect(screen.getByText('在场人物')).toBeInTheDocument();
     expect(screen.getByLabelText('删除场景 到达')).toBeInTheDocument();
     expect(screen.getByLabelText('删除章节 第一章')).toBeInTheDocument();
+    expect(screen.getByLabelText('上移章节 第一章')).toBeInTheDocument();
+    expect(screen.getByLabelText('上移场景 到达')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '上下文' }));
     expect(screen.getByLabelText('提示词预览').textContent).toContain('主角来到灯塔');
