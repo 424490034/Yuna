@@ -1488,6 +1488,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 137. UI 风格对齐 4：Coding 与 RE 会话页居中对话布局
+
+- 对照参考 ChatView（顶栏 48px、消息居中列 max-width 768px）：
+  - `CodingWorkspace`：顶栏高度 48px、左右 20px 内边距；消息区改为居中列（max-width 768px，行距 18px）；输入区改为居中列。
+  - `ReWorkspace` 会话页：消息区与输入区同样改为居中列（max-width 820px）。
+- 验证：LocalLlmContent / WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 131. Writing 完整化 11：角色访谈
 
 - `writingPrompts.ts` 新增 `writingInterviewSystem(state, entryId)`：以设定条目角色身份对话的系统提示（角色名 + 条目正文 + 风格说明 + 当前未结束的状态事实）。

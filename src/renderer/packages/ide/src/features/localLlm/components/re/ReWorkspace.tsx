@@ -65,7 +65,15 @@ const Messages = styled.div`
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 24px;
+  padding: 0 24px;
+`;
+
+// 消息居中列
+const MessageColumn = styled.div`
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 16px 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -112,11 +120,18 @@ const Empty = styled.div`
 
 // 输入区
 const Composer = styled.div`
+  padding: 12px 24px;
+  border-top: 1px solid ${theme.borderSoft};
+`;
+
+// 输入居中列
+const ComposerColumn = styled.div`
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 12px 24px;
-  border-top: 1px solid ${theme.borderSoft};
 `;
 
 // 错误
@@ -590,50 +605,54 @@ export function ReWorkspace(): ReactElement {
         />
       </Header>
       <Messages aria-label="Reverse engineering 对话">
-        {session.messages.length === 0 ? (
-          <Empty>
-            描述要分析的二进制或程序，模型会通过 REA MCP 工具（rea__*）获取证据并解释。没有 REA 工具时，请把需要的证据粘贴进来。
-          </Empty>
-        ) : (
-          session.messages.map((message, index) =>
-            message.role === 'tool' ? (
-              <ToolBox key={`tool-${index}`}>
-                {message.name ? `工具 ${message.name}：` : ''}
-                {message.content.slice(0, 2000)}
-              </ToolBox>
-            ) : (
-              <Bubble key={`${message.role}-${index}`} $role={message.role}>
-                {message.content || (message.toolCalls ? `调用工具：${message.toolCalls.map((c) => c.name).join('、')}` : '')}
-              </Bubble>
-            ),
-          )
-        )}
-        <div ref={bottomRef} />
+        <MessageColumn>
+          {session.messages.length === 0 ? (
+            <Empty>
+              描述要分析的二进制或程序，模型会通过 REA MCP 工具（rea__*）获取证据并解释。没有 REA 工具时，请把需要的证据粘贴进来。
+            </Empty>
+          ) : (
+            session.messages.map((message, index) =>
+              message.role === 'tool' ? (
+                <ToolBox key={`tool-${index}`}>
+                  {message.name ? `工具 ${message.name}：` : ''}
+                  {message.content.slice(0, 2000)}
+                </ToolBox>
+              ) : (
+                <Bubble key={`${message.role}-${index}`} $role={message.role}>
+                  {message.content || (message.toolCalls ? `调用工具：${message.toolCalls.map((c) => c.name).join('、')}` : '')}
+                </Bubble>
+              ),
+            )
+          )}
+          <div ref={bottomRef} />
+        </MessageColumn>
       </Messages>
       {error ? <ErrorText>{error}</ErrorText> : null}
       <Composer>
-        <Input.TextArea
-          rows={3}
-          value={input}
-          placeholder="输入问题或要分析的目标…（Ctrl+Enter 发送）"
-          disabled={sending}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-              event.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <Button
-          type="primary"
-          icon={<SendOutlined />}
-          loading={sending}
-          disabled={sending || !input.trim()}
-          onClick={() => void send()}
-        >
-          发送
-        </Button>
+        <ComposerColumn>
+          <Input.TextArea
+            rows={3}
+            value={input}
+            placeholder="输入问题或要分析的目标…（Ctrl+Enter 发送）"
+            disabled={sending}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <Button
+            type="primary"
+            icon={<SendOutlined />}
+            loading={sending}
+            disabled={sending || !input.trim()}
+            onClick={() => void send()}
+          >
+            发送
+          </Button>
+        </ComposerColumn>
       </Composer>
     </Wrap>
   );

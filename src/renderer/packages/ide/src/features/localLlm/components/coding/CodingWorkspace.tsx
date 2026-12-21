@@ -30,7 +30,8 @@ const Header = styled.header`
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
+  height: 48px;
+  padding: 0 20px;
   border-bottom: 1px solid ${theme.borderSoft};
 `;
 
@@ -47,10 +48,18 @@ const Messages = styled.div`
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 24px;
+  padding: 0 24px;
+`;
+
+// 消息居中列
+const MessageColumn = styled.div`
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 24px 0 8px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 18px;
 `;
 
 // 消息气泡
@@ -70,7 +79,7 @@ const Bubble = styled.div<{ $user: boolean }>`
 
 // 空状态
 const Empty = styled.div`
-  margin: auto;
+  margin: 72px auto;
   color: ${theme.textMuted};
   font-size: var(--void-font-size-sm);
   text-align: center;
@@ -79,11 +88,18 @@ const Empty = styled.div`
 
 // 输入区
 const Composer = styled.div`
+  padding: 12px 24px;
+  border-top: 1px solid ${theme.borderSoft};
+`;
+
+// 输入居中列
+const ComposerColumn = styled.div`
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 12px 24px;
-  border-top: 1px solid ${theme.borderSoft};
 `;
 
 // 错误
@@ -175,45 +191,49 @@ export function CodingWorkspace(): ReactElement {
       </Header>
       <ModeReloadBar mode="coding" modelId={modelId} />
       <Messages aria-label="Coding 对话">
-        {messages.length === 0 ? (
-          <Empty>
-            向本地模型提问代码问题。对话使用“按模式设置”中 Coding 模式的加载、采样与附加提示词设置。
-          </Empty>
-        ) : (
-          messages.map((message, index) => (
-            <Bubble key={`${message.role}-${index}`} $user={message.role === 'user'}>
-              {message.content}
-            </Bubble>
-          ))
-        )}
-        <div ref={bottomRef} />
+        <MessageColumn>
+          {messages.length === 0 ? (
+            <Empty>
+              向本地模型提问代码问题。对话使用“按模式设置”中 Coding 模式的加载、采样与附加提示词设置。
+            </Empty>
+          ) : (
+            messages.map((message, index) => (
+              <Bubble key={`${message.role}-${index}`} $user={message.role === 'user'}>
+                {message.content}
+              </Bubble>
+            ))
+          )}
+          <div ref={bottomRef} />
+        </MessageColumn>
       </Messages>
       {error ? <ErrorText>{error}</ErrorText> : null}
       <Composer>
-        <Input.TextArea
-          rows={3}
-          value={input}
-          placeholder="输入代码问题…（Ctrl+Enter 发送）"
-          disabled={sending}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-              event.preventDefault();
+        <ComposerColumn>
+          <Input.TextArea
+            rows={3}
+            value={input}
+            placeholder="输入代码问题…（Ctrl+Enter 发送）"
+            disabled={sending}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <Button
+            type="primary"
+            icon={<SendOutlined />}
+            loading={sending}
+            disabled={sending || !input.trim()}
+            onClick={() => {
               void send();
-            }
-          }}
-        />
-        <Button
-          type="primary"
-          icon={<SendOutlined />}
-          loading={sending}
-          disabled={sending || !input.trim()}
-          onClick={() => {
-            void send();
-          }}
-        >
-          发送
-        </Button>
+            }}
+          >
+            发送
+          </Button>
+        </ComposerColumn>
       </Composer>
     </Wrap>
   );
