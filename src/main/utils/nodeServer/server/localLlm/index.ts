@@ -76,3 +76,9 @@ export const localLlmModelBuildSetHandler = handlers.setModelBuild;
 export const localLlmGpuSweepHandler = handlers.gpuSweep;
 // 查询 GPU 层数扫描状态
 export const localLlmGpuSweepStatusHandler = handlers.gpuSweepStatus;
+// 把 PEFT LoRA 目录转换为 GGUF 适配器
+export const localLlmConvertLoraHandler = handlers.convertLoraToGguf;
+// 查询 PEFT LoRA 转换任务状态
+export const localLlmConvertLoraStatusHandler = handlers.convertLoraStatus;
+// 取消 PEFT LoRA 转换任务
+export const localLlmConvertLoraCancelHandler = handlers.cancelLoraConvert;

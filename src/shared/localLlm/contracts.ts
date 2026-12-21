@@ -1435,6 +1435,12 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   getModelBuild: { name: 'LocalLlmModelBuild', path: '/local-llm/model-build' },
   // 设置或清除某个模型固定的 llama.cpp 构建目录
   setModelBuild: { name: 'LocalLlmModelBuildSet', path: '/local-llm/model-build/set' },
+  // 把 PEFT LoRA 目录转换为 GGUF 适配器
+  convertLoraToGguf: { name: 'LocalLlmConvertLora', path: '/local-llm/lora-convert' },
+  // 查询 PEFT LoRA 转换任务状态
+  convertLoraStatus: { name: 'LocalLlmConvertLoraStatus', path: '/local-llm/lora-convert/status' },
+  // 取消 PEFT LoRA 转换任务
+  cancelLoraConvert: { name: 'LocalLlmConvertLoraCancel', path: '/local-llm/lora-convert/cancel' },
   // 开始 GPU 层数加载参数扫描
   gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
   // 查询 GPU 层数加载参数扫描状态
@@ -1751,6 +1757,34 @@ export interface LocalLlmModelBuildResponse {
   modelId: string;
   // 固定构建目录；null 表示使用全局默认构建
   directory: string | null;
+}
+
+// PEFT LoRA 目录转 GGUF 请求
+export interface LocalLlmLoraConvertRequest {
+  // PEFT 目录（含 adapter_config.json + adapter_model.safetensors）
+  peftDir: string;
+  // 对应的基础模型目录（用于读取 config.json）
+  baseDir: string;
+  // 可选 convert_lora_to_gguf.py 脚本路径
+  scriptPath?: string;
+  // 输出类型
+  outType?: 'f16' | 'bf16' | 'f32' | 'q8_0';
+}
+
+// PEFT LoRA 转 GGUF 任务状态
+export interface LocalLlmLoraConvertStatus {
+  // 任务 ID
+  taskId: string;
+  // PEFT 目录名（不含完整路径）
+  adapterName: string;
+  // 输出类型
+  outType: string;
+  // running / done / failed / cancelled
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  // 成功后输出文件名
+  outputFileName: string | null;
+  // 失败原因代码
+  error: string | null;
 }
 
 // GPU 层数加载参数扫描请求

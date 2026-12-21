@@ -30,6 +30,9 @@ import {
   localLlmModelBuildSetHandler,
   localLlmGpuSweepHandler,
   localLlmGpuSweepStatusHandler,
+  localLlmConvertLoraHandler,
+  localLlmConvertLoraStatusHandler,
+  localLlmConvertLoraCancelHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -72,4 +75,7 @@ export default {
   [NodeIPCServerUrl.LocalLlmModelBuildSet]: localLlmModelBuildSetHandler,
   [NodeIPCServerUrl.LocalLlmGpuSweep]: localLlmGpuSweepHandler,
   [NodeIPCServerUrl.LocalLlmGpuSweepStatus]: localLlmGpuSweepStatusHandler,
+  [NodeIPCServerUrl.LocalLlmConvertLora]: localLlmConvertLoraHandler,
+  [NodeIPCServerUrl.LocalLlmConvertLoraStatus]: localLlmConvertLoraStatusHandler,
+  [NodeIPCServerUrl.LocalLlmConvertLoraCancel]: localLlmConvertLoraCancelHandler,
 };

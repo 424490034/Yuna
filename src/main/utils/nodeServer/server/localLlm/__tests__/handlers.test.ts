@@ -160,6 +160,15 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmGpuSweepStatus).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.gpuSweepStatus.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmConvertLora).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.convertLoraToGguf.path,
+    );
+    expect(NodeIPCServerUrl.LocalLlmConvertLoraStatus).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.convertLoraStatus.path,
+    );
+    expect(NodeIPCServerUrl.LocalLlmConvertLoraCancel).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.cancelLoraConvert.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );

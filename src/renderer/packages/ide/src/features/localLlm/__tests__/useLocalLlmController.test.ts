@@ -57,6 +57,9 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     setModelBuild: jest.fn(async (modelId: string) => ({ modelId, directory: null })),
     startGpuSweep: jest.fn(),
     getGpuSweepStatus: jest.fn(),
+    convertLoraToGguf: jest.fn(),
+    getLoraConvertStatus: jest.fn(),
+    cancelLoraConvert: jest.fn(),
     ...overrides,
   };
 }

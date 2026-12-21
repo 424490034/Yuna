@@ -1130,6 +1130,9 @@ export enum NodeIPCServerUrl {
   LocalLlmModelBuildSet = '/local-llm/model-build/set',
   LocalLlmGpuSweep = '/local-llm/gpu-sweep',
   LocalLlmGpuSweepStatus = '/local-llm/gpu-sweep/status',
+  LocalLlmConvertLora = '/local-llm/lora-convert',
+  LocalLlmConvertLoraStatus = '/local-llm/lora-convert/status',
+  LocalLlmConvertLoraCancel = '/local-llm/lora-convert/cancel',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

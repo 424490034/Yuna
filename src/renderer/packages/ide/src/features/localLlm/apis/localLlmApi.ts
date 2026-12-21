@@ -27,6 +27,8 @@ import {
   type LocalLlmModelBuildResponse,
   type LocalLlmGpuSweepRequest,
   type LocalLlmGpuSweepStatus,
+  type LocalLlmLoraConvertRequest,
+  type LocalLlmLoraConvertStatus,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -144,6 +146,12 @@ export interface LocalLlmApi {
   startGpuSweep: (input: LocalLlmGpuSweepRequest) => Promise<LocalLlmGpuSweepStatus>;
   // 查询 GPU 层数扫描状态
   getGpuSweepStatus: (taskId: string) => Promise<LocalLlmGpuSweepStatus>;
+  // 把 PEFT LoRA 目录转换为 GGUF 适配器
+  convertLoraToGguf: (input: LocalLlmLoraConvertRequest) => Promise<LocalLlmLoraConvertStatus>;
+  // 查询 PEFT LoRA 转换任务状态
+  getLoraConvertStatus: (taskId: string) => Promise<LocalLlmLoraConvertStatus>;
+  // 取消 PEFT LoRA 转换任务
+  cancelLoraConvert: (taskId: string) => Promise<LocalLlmLoraConvertStatus>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -665,6 +673,32 @@ function parseGpuSweepStatus(input: unknown): LocalLlmGpuSweepStatus {
   };
 }
 
+// 校验 PEFT LoRA 转换状态
+function parseLoraConvertStatus(input: unknown): LocalLlmLoraConvertStatus {
+  const record = input as Record<string, unknown> | null;
+  const states = ['running', 'done', 'failed', 'cancelled'];
+  if (
+    !record ||
+    typeof record.taskId !== 'string' ||
+    typeof record.adapterName !== 'string' ||
+    typeof record.outType !== 'string' ||
+    typeof record.state !== 'string' ||
+    !states.includes(record.state) ||
+    (record.outputFileName !== null && typeof record.outputFileName !== 'string') ||
+    (record.error !== null && typeof record.error !== 'string')
+  ) {
+    throw new Error('local_llm_lora_convert_invalid');
+  }
+  return {
+    taskId: record.taskId,
+    adapterName: record.adapterName,
+    outType: record.outType,
+    state: record.state as LocalLlmLoraConvertStatus['state'],
+    outputFileName: record.outputFileName,
+    error: record.error,
+  };
+}
+
 // 实际使用的管理数据访问实现
 export const localLlmApi: LocalLlmApi = {
   onSnapshotChanged(listener) {
@@ -890,5 +924,21 @@ export const localLlmApi: LocalLlmApi = {
       taskId,
     });
     return parseGpuSweepStatus(raw);
+  },
+  async convertLoraToGguf(input) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.convertLoraToGguf.path, input);
+    return parseLoraConvertStatus(raw);
+  },
+  async getLoraConvertStatus(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.convertLoraStatus.path, {
+      taskId,
+    });
+    return parseLoraConvertStatus(raw);
+  },
+  async cancelLoraConvert(taskId) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cancelLoraConvert.path, {
+      taskId,
+    });
+    return parseLoraConvertStatus(raw);
   },
 };

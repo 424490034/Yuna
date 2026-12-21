@@ -28,6 +28,7 @@ import {
   type LocalLlmLlamaBuildResponse,
   type LocalLlmModelBuildResponse,
   type LocalLlmGpuSweepStatus,
+  type LocalLlmLoraConvertStatus,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -57,6 +58,7 @@ import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager
 import { findAutoGpuLayers } from '../../../localLlm/LocalLlmAutoGpuLayers';
 import { LocalLlmHfConvertManager } from '../../../localLlm/LocalLlmHfConvertManager';
 import { LocalLlmGpuSweepManager } from '../../../localLlm/LocalLlmGpuSweepManager';
+import { LocalLlmLoraConvertManager } from '../../../localLlm/LocalLlmLoraConvertManager';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -219,6 +221,23 @@ export interface LocalLlmRouteHandlers {
   gpuSweepStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmGpuSweepStatus>;
+  // 把 PEFT LoRA 目录转换为 GGUF 适配器
+  convertLoraToGguf: (
+    context?: LocalLlmHandlerContext<{
+      peftDir: string;
+      baseDir: string;
+      scriptPath?: string;
+      outType?: string;
+    }>,
+  ) => Promise<LocalLlmLoraConvertStatus>;
+  // 查询 PEFT LoRA 转换任务状态
+  convertLoraStatus: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmLoraConvertStatus>;
+  // 取消 PEFT LoRA 转换任务
+  cancelLoraConvert: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmLoraConvertStatus>;
 }
 
 // 构造统一不可用错误
@@ -264,6 +283,7 @@ export function createLocalLlmHandlers(
   const imatrixManager = new LocalLlmImatrixManager();
   const hfConvertManager = new LocalLlmHfConvertManager();
   let gpuSweepManager: LocalLlmGpuSweepManager | null = null;
+  const loraConvertManager = new LocalLlmLoraConvertManager();
   return {
     async snapshot(context) {
       // 快照读取不依赖请求体
@@ -935,6 +955,66 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       const status = gpuSweepManager.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async convertLoraToGguf(context) {
+      const service = requireService(getService);
+      const modelsDir = service.getModelsDirectory();
+      const body = context?.requestBody?.body;
+      if (
+        !modelsDir ||
+        !isRecord(body) ||
+        typeof body.peftDir !== 'string' ||
+        !body.peftDir.trim() ||
+        typeof body.baseDir !== 'string' ||
+        !body.baseDir.trim() ||
+        (body.scriptPath !== undefined && typeof body.scriptPath !== 'string')
+      ) {
+        throw unavailable();
+      }
+      const outTypes = ['f16', 'bf16', 'f32', 'q8_0'];
+      if (body.outType !== undefined && (typeof body.outType !== 'string' || !outTypes.includes(body.outType))) {
+        throw unavailable();
+      }
+      const scriptPath =
+        typeof body.scriptPath === 'string' && body.scriptPath.trim()
+          ? body.scriptPath.trim()
+          : service.getLlamaToolPath('convert_lora_to_gguf.py');
+      if (!scriptPath) {
+        throw unavailable();
+      }
+      try {
+        return loraConvertManager.start({
+          peftDir: body.peftDir.trim(),
+          baseDir: body.baseDir.trim(),
+          scriptPath,
+          modelsDir,
+          outType: (body.outType ?? 'f16') as 'f16' | 'bf16' | 'f32' | 'q8_0',
+        });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async convertLoraStatus(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = loraConvertManager.get(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async cancelLoraConvert(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = loraConvertManager.cancel(body.taskId);
       if (!status) {
         throw unavailable();
       }

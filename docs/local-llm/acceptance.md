@@ -992,6 +992,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 说明：这是 UI 侧的显存数值替换与重新判定，不改引擎侧返回的原始 estimate；build 自动更新器与按模式设置仍未接。
 
+## 94. 部署功能补齐 40：PEFT LoRA → GGUF 转换后端
+
+- 新增 `LocalLlmLoraConvertManager`：要求 `peftDir/adapter_config.json`、`baseDir/config.json` 与脚本存在；调用 `python convert_lora_to_gguf.py <peftDir> --outfile <temp> --outtype <type> --base <baseDir>`，成功后改名为 `<modelsDir>/<safePeftName>-<outType>-lora.gguf`；支持 outType f16/bf16/f32/q8_0；同名输出拒绝；失败清理临时文件；支持取消。
+- 新增路由 `/local-llm/lora-convert`、`/local-llm/lora-convert/status`、`/local-llm/lora-convert/cancel` 与 `LocalLlmApi.convertLoraToGguf` / `getLoraConvertStatus` / `cancelLoraConvert`；handler 校验 peftDir/baseDir/scriptPath/outType，默认在运行时查 `convert_lora_to_gguf.py`。
+- 验证：新增 `LocalLlmLoraConvertManager.test.ts` 2 tests（--base 参数、输出改名、缺 adapter_config 拒绝）；lora convert / contracts / handlers 共 114 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：PEFT 转换窗口 UI、Adapter 元数据（架构/alpha/base model）读取；build 自动更新器与按模式设置仍未接。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
