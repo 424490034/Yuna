@@ -61,6 +61,22 @@ interface WritingHistoryDialogProps {
   onRestored: (text: string) => void;
 }
 
+// 把紧凑时间戳（20261122T101500）转成可读的本地时间
+function stampLabel(stamp: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(stamp);
+  if (!m) return stamp;
+  const date = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+  );
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 // 写作历史版本窗口
 export function WritingHistoryDialog(props: WritingHistoryDialogProps): ReactElement {
   // 快照列表
@@ -122,14 +138,15 @@ export function WritingHistoryDialog(props: WritingHistoryDialogProps): ReactEle
       onCancel={props.onClose}
       getContainer={getYunaRootPopupContainer}
     >
+      <Hint>恢复旧版本时，当前正文会先保存为新的历史快照，不会丢失。</Hint>
       {items.length === 0 ? (
         <Hint>这个场景还没有历史版本（保存正文时会自动为旧文本建立快照）。</Hint>
       ) : (
         <List>
           {items.map((item) => (
             <Row key={item.stamp}>
-              <span>
-                {item.stamp} · {item.bytes} 字节
+              <span title={item.stamp}>
+                {stampLabel(item.stamp)} · {item.bytes} 字节
               </span>
               <Button size="small" onClick={() => void handlePreview(item)}>
                 预览

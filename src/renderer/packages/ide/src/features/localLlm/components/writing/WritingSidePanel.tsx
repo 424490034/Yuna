@@ -403,14 +403,14 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
             </Row>
             {!props.checkResult ? (
               <Hint>还没有检查结果。检查会对照风格、设定集、前文与状态事实，报告连续性问题。</Hint>
-            ) : visibleFindings.length === 0 ? (
-              <Hint>检查完成：没有发现问题。</Hint>
             ) : (
               <>
                 {props.checkResult.textHash && props.checkResult.textHash !== props.textHash ? (
                   <Hint>正文在检查后有修改，以下结果可能已过期，可重新检查。</Hint>
                 ) : null}
-                {visibleFindings.map(({ finding, index }) => (
+                {visibleFindings.length === 0 ? (
+                  <Hint>检查完成：没有发现问题。</Hint>
+                ) : visibleFindings.map(({ finding, index }) => (
                   <FindingCard key={`${index}-${finding.quote}`}>
                     <CardTitle>
                       {FINDING_LABELS[finding.type]} · {finding.problem}
