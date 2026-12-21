@@ -1614,6 +1614,15 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmWritingGuidedPlanScenes',
     path: '/local-llm/writing/guided-plan-scenes',
   },
+  // 列出写作回收站
+  writingTrashList: { name: 'LocalLlmWritingTrashList', path: '/local-llm/writing/trash-list' },
+  // 从回收站恢复写作项目
+  writingTrashRestore: {
+    name: 'LocalLlmWritingTrashRestore',
+    path: '/local-llm/writing/trash-restore',
+  },
+  // 彻底删除回收站项目
+  writingTrashPurge: { name: 'LocalLlmWritingTrashPurge', path: '/local-llm/writing/trash-purge' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

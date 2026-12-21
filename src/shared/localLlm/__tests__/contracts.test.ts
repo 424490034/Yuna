@@ -720,6 +720,18 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingGuidedPlanScenes',
         path: '/local-llm/writing/guided-plan-scenes',
       },
+      writingTrashList: {
+        name: 'LocalLlmWritingTrashList',
+        path: '/local-llm/writing/trash-list',
+      },
+      writingTrashRestore: {
+        name: 'LocalLlmWritingTrashRestore',
+        path: '/local-llm/writing/trash-restore',
+      },
+      writingTrashPurge: {
+        name: 'LocalLlmWritingTrashPurge',
+        path: '/local-llm/writing/trash-purge',
+      },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },

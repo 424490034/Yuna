@@ -239,3 +239,10 @@ export const localLlmReTracesExportHandler = handlers.reTracesExport;
 export const localLlmReBatchStartHandler = handlers.reBatchStart;
 // 查询 RE 批量运行状态
 export const localLlmReBatchStatusHandler = handlers.reBatchStatus;
+
+// 列出写作回收站
+export const localLlmWritingTrashListHandler = handlers.writingTrashList;
+// 从回收站恢复写作项目
+export const localLlmWritingTrashRestoreHandler = handlers.writingTrashRestore;
+// 彻底删除回收站项目
+export const localLlmWritingTrashPurgeHandler = handlers.writingTrashPurge;

@@ -1393,6 +1393,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 其余补齐项或 RE clone / 设置。
 
+## 128. Writing 完整化 8：回收站
+
+- `shared/localLlm/writing.ts` 新增 `WritingTrashItem`（id、projectId、title、deletedAt、label）。
+- `WritingStore.delete` 改为移入回收站：项目目录重命名到 `<写作目录>/.trash/<id>-<时间戳>/` 并写入 `trash.json` 清单；`list()` 不受影响。
+- 新增 `listTrash()`（按删除时间倒序）、`restoreTrash(trashId)`（同名项目存在时报错）、`purgeTrash(trashId)`（校验 id 后彻底删除）。
+- 新增 3 条路由：`/local-llm/writing/trash-list`、`trash-restore`、`trash-purge`；`LocalLlmApi.writingTrashList` / `writingTrashRestore` / `writingTrashPurge`。
+- 新增 `WritingTrashDialog`：列出回收站项目（标题 · 删除时间），可“恢复”或“彻底删除”（二次确认）；恢复后刷新项目列表。
+- `WritingProjectList`：新建行新增“回收站”按钮；删除确认文案改为“移入回收站，可随时恢复”。
+- 验证：`writingStore.test.ts` 新增回收站用例（删除 → 列表为空 → 回收站 1 条 → 恢复 → 再删 → 彻底删除）；store / contracts / handlers 共 118 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Writing 风格说明（style.md）或 RE 其余项。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

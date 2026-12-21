@@ -28,6 +28,7 @@ import type {
   WritingCheckResult,
 } from '../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../shared/localLlm/writing';
+import type { WritingTrashItem } from '../../../shared/localLlm/writing';
 import type { WritingGuidedState, WritingGuidedStep } from '../../../shared/localLlm/writing';
 import {
   listSnapshots,
@@ -551,10 +552,64 @@ export class WritingStore {
     return text;
   }
 
-  // 删除项目
+  // 回收站根目录
+  private trashRoot(): string {
+    return path.join(this.dir, '.trash');
+  }
+
+  // 删除项目（移入回收站）
   async delete(id: string): Promise<void> {
     const project = await this.readProject(id);
     if (!project) throw new Error('没有找到这个写作项目。');
-    await fs.rm(this.projectDir(id), { recursive: true, force: true });
+    const trashId = `${id}-${Date.now()}`;
+    const trashDir = path.join(this.trashRoot(), trashId);
+    await fs.mkdir(this.trashRoot(), { recursive: true });
+    await fs.rename(this.projectDir(id), trashDir);
+    const manifest: WritingTrashItem = {
+      id: trashId,
+      projectId: id,
+      title: project.title,
+      deletedAt: Date.now(),
+      label: `写作项目「${project.title}」`,
+    };
+    await writeJsonAtomic(path.join(trashDir, 'trash.json'), manifest);
+  }
+
+  // 列出回收站项目
+  async listTrash(): Promise<WritingTrashItem[]> {
+    const names = await fs.readdir(this.trashRoot()).catch(() => [] as string[]);
+    const out: WritingTrashItem[] = [];
+    for (const name of names) {
+      const manifest = await readJson<WritingTrashItem | null>(
+        path.join(this.trashRoot(), name, 'trash.json'),
+        null,
+      ).catch(() => null);
+      if (!manifest || typeof manifest.id !== 'string') continue;
+      out.push(manifest);
+    }
+    return out.sort((a, b) => b.deletedAt - a.deletedAt);
+  }
+
+  // 从回收站恢复项目
+  async restoreTrash(trashId: string): Promise<WritingProject> {
+    const trashDir = path.join(this.trashRoot(), trashId);
+    const manifest = await readJson<WritingTrashItem | null>(
+      path.join(trashDir, 'trash.json'),
+      null,
+    );
+    if (!manifest) throw new Error('没有找到这个回收站项目。');
+    if (await this.readProject(manifest.projectId)) {
+      throw new Error('同名项目已经存在，无法恢复。');
+    }
+    await fs.rename(trashDir, this.projectDir(manifest.projectId));
+    const project = await this.readProject(manifest.projectId);
+    if (!project) throw new Error('恢复项目失败。');
+    return project;
+  }
+
+  // 彻底删除回收站项目
+  async purgeTrash(trashId: string): Promise<void> {
+    if (!/^[\w-]+$/.test(trashId)) throw new Error('无效的回收站条目。');
+    await fs.rm(path.join(this.trashRoot(), trashId), { recursive: true, force: true });
   }
 }

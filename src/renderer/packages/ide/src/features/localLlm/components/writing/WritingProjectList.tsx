@@ -8,6 +8,7 @@ import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
+import { WritingTrashDialog } from './WritingTrashDialog';
 
 // 容器
 const Wrap = styled.div`
@@ -101,6 +102,8 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
   const { state } = props;
   // 新项目标题
   const [title, setTitle] = useState('');
+  // 回收站窗口是否打开
+  const [trashOpen, setTrashOpen] = useState(false);
 
   return (
     <Wrap>
@@ -138,6 +141,7 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
           >
             新建项目
           </Button>
+          <Button onClick={() => setTrashOpen(true)}>回收站</Button>
         </CreateRow>
         <section>
           <Meta>你的写作项目</Meta>
@@ -167,8 +171,8 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
                   </Button>
                   <Popconfirm
                     title="删除这个写作项目？"
-                    description="它的全部大纲与正文都会一起删除。"
-                    okText="删除"
+                    description="项目会移入回收站，可随时恢复。"
+                    okText="移入回收站"
                     cancelText="取消"
                     onConfirm={() => {
                       void state.deleteProject(item.id);
@@ -188,6 +192,15 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
             </div>
           )}
         </section>
+        {trashOpen ? (
+          <WritingTrashDialog
+            open={trashOpen}
+            onClose={() => setTrashOpen(false)}
+            onRestored={() => {
+              void state.refreshList();
+            }}
+          />
+        ) : null}
       </Column>
     </Wrap>
   );

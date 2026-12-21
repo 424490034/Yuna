@@ -150,4 +150,26 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('删除项目移入回收站，可恢复或彻底删除', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      await store.delete(project.id);
+      expect(await store.list()).toEqual([]);
+      const trash = await store.listTrash();
+      expect(trash).toHaveLength(1);
+      expect(trash[0].projectId).toBe(project.id);
+      const restored = await store.restoreTrash(trash[0].id);
+      expect(restored.id).toBe(project.id);
+      expect(await store.list()).toHaveLength(1);
+      await store.delete(project.id);
+      const again = await store.listTrash();
+      await store.purgeTrash(again[0].id);
+      expect(await store.listTrash()).toEqual([]);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

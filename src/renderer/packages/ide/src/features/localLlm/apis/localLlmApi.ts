@@ -78,6 +78,7 @@ import type {
 import type { WritingStateFact } from '../../../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../../../../../shared/localLlm/writing';
+import type { WritingTrashItem } from '../../../../../../../shared/localLlm/writing';
 import type {
   WritingChapterProposal,
   WritingGuidedState,
@@ -331,6 +332,12 @@ export interface LocalLlmApi {
   writingGuidedPlanChapters: (id: string) => Promise<WritingChapterProposal[]>;
   // guided 规划场景
   writingGuidedPlanScenes: (id: string, chapterId: string) => Promise<WritingSceneProposal[]>;
+  // 列出写作回收站
+  writingTrashList: () => Promise<WritingTrashItem[]>;
+  // 从回收站恢复写作项目
+  writingTrashRestore: (trashId: string) => Promise<WritingProject>;
+  // 彻底删除回收站项目
+  writingTrashPurge: (trashId: string) => Promise<void>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1361,6 +1368,15 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingGuidedPlanScenes(id, chapterId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedPlanScenes.path, { id, chapterId })) as WritingSceneProposal[];
+  },
+  async writingTrashList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingTrashList.path, {})) as WritingTrashItem[];
+  },
+  async writingTrashRestore(trashId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingTrashRestore.path, { trashId })) as WritingProject;
+  },
+  async writingTrashPurge(trashId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingTrashPurge.path, { trashId });
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

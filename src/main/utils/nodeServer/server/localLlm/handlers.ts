@@ -106,6 +106,7 @@ import type {
 import type { WritingStateFact } from '../../../../../shared/localLlm/writing';
 import type { WritingCheckResult } from '../../../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../../../shared/localLlm/writing';
+import type { WritingTrashItem } from '../../../../../shared/localLlm/writing';
 import { WRITING_JOB_KINDS } from '../../../../../shared/localLlm/writing';
 import type {
   WritingChapterProposal,
@@ -497,6 +498,16 @@ export interface LocalLlmRouteHandlers {
   writingGuidedPlanScenes: (
     context?: LocalLlmHandlerContext<{ id: string; chapterId: string }>,
   ) => Promise<WritingSceneProposal[]>;
+  // 列出写作回收站
+  writingTrashList: () => Promise<WritingTrashItem[]>;
+  // 从回收站恢复写作项目
+  writingTrashRestore: (
+    context?: LocalLlmHandlerContext<{ trashId: string }>,
+  ) => Promise<WritingProject>;
+  // 彻底删除回收站项目
+  writingTrashPurge: (
+    context?: LocalLlmHandlerContext<{ trashId: string }>,
+  ) => Promise<{ ok: true }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -2160,6 +2171,35 @@ export function createLocalLlmHandlers(
           },
         );
         return parseSceneProposals(result.text);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingTrashList() {
+      const service = requireService(getService);
+      try {
+        return await getWriting(service).store.listTrash();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingTrashRestore(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.trashId !== 'string') throw unavailable();
+      try {
+        return await getWriting(service).store.restoreTrash(body.trashId);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingTrashPurge(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.trashId !== 'string') throw unavailable();
+      try {
+        await getWriting(service).store.purgeTrash(body.trashId);
+        return { ok: true as const };
       } catch {
         throw unavailable();
       }

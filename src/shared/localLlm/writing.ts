@@ -158,6 +158,17 @@ export interface WritingHistoryItem {
   bytes: number;
 }
 
+// 回收站里的写作项目
+export interface WritingTrashItem {
+  // 回收站条目 id
+  id: string;
+  // 原项目 id
+  projectId: string;
+  title: string;
+  deletedAt: number;
+  label: string;
+}
+
 // guided 向导步骤
 export type WritingGuidedStep = 'settings' | 'chapters' | 'scenes' | 'write' | 'done';
 
