@@ -29,6 +29,9 @@ import {
   type LocalLlmModelBuildResponse,
   type LocalLlmGpuSweepStatus,
   type LocalLlmLoraConvertStatus,
+  type LocalLlmAllModeDefaults,
+  type LocalLlmAppMode,
+  type LocalLlmModeDefaults,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
@@ -59,6 +62,7 @@ import { findAutoGpuLayers } from '../../../localLlm/LocalLlmAutoGpuLayers';
 import { LocalLlmHfConvertManager } from '../../../localLlm/LocalLlmHfConvertManager';
 import { LocalLlmGpuSweepManager } from '../../../localLlm/LocalLlmGpuSweepManager';
 import { LocalLlmLoraConvertManager } from '../../../localLlm/LocalLlmLoraConvertManager';
+import { isLocalLlmAppMode } from '../../../localLlm/LocalLlmModeConfig';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -238,6 +242,16 @@ export interface LocalLlmRouteHandlers {
   cancelLoraConvert: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmLoraConvertStatus>;
+  // 读取全部模型的按模式覆盖设置
+  getModeDefaults: () => Promise<LocalLlmAllModeDefaults>;
+  // 设置或清除某模型某模式的覆盖设置
+  setModeDefaults: (
+    context?: LocalLlmHandlerContext<{
+      modelId: string;
+      mode: string;
+      defaults: unknown;
+    }>,
+  ) => Promise<LocalLlmModeDefaults | null>;
 }
 
 // 构造统一不可用错误
@@ -1019,6 +1033,37 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       return status;
+    },
+    async getModeDefaults() {
+      const service = requireService(getService);
+      return service.getModeDefaults();
+    },
+    async setModeDefaults(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.modelId !== 'string' ||
+        !body.modelId ||
+        typeof body.mode !== 'string' ||
+        !isLocalLlmAppMode(body.mode)
+      ) {
+        throw unavailable();
+      }
+      let defaults: LocalLlmModeDefaults | null;
+      if (body.defaults === null) {
+        defaults = null;
+      } else if (
+        isRecord(body.defaults) &&
+        (body.defaults.load === null || isRecord(body.defaults.load)) &&
+        (body.defaults.sampling === null || isRecord(body.defaults.sampling)) &&
+        typeof body.defaults.systemPrompt === 'string'
+      ) {
+        defaults = body.defaults as unknown as LocalLlmModeDefaults;
+      } else {
+        throw unavailable();
+      }
+      return service.setModeDefaults(body.modelId, body.mode as LocalLlmAppMode, defaults);
     },
   };
 }

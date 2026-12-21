@@ -586,6 +586,11 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmConvertLoraCancel',
         path: '/local-llm/lora-convert/cancel',
       },
+      getModeDefaults: { name: 'LocalLlmModeDefaults', path: '/local-llm/mode-defaults' },
+      setModeDefaults: {
+        name: 'LocalLlmModeDefaultsSet',
+        path: '/local-llm/mode-defaults/set',
+      },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

@@ -16,6 +16,9 @@ import {
   type LocalLlmEstimateResponse,
   type LocalLlmInstallableModule,
   type LocalLlmLoadRequest,
+  type LocalLlmAllModeDefaults,
+  type LocalLlmAppMode,
+  type LocalLlmModeDefaults,
   type LocalLlmLogTailResponse,
   type LocalLlmModuleSelection,
   type LocalLlmResult,
@@ -36,6 +39,10 @@ import {
   writeModelBuildConfig,
   writeLlamaBuildConfig,
 } from './LocalLlmBuildConfig';
+import {
+  readModeDefaultsConfig,
+  writeModeDefaultsConfig,
+} from './LocalLlmModeConfig';
 import { LocalLlmModuleInstaller } from './LocalLlmModuleInstaller';
 import type {
   LocalLlmInstalledModule,
@@ -167,6 +174,8 @@ export class LocalLlmService {
   private appliedLlamaBuildDir: string | null = null;
   // 模型级固定构建目录映射
   private modelBuildDirs: Record<string, string> = {};
+  // 按模型、按模式的覆盖设置
+  private modeDefaults: LocalLlmAllModeDefaults = {};
   // 是否已释放
   private disposed = false;
 
@@ -477,6 +486,37 @@ export class LocalLlmService {
     return this.modelBuildDirs[modelId] ?? null;
   }
 
+  // 读取全部模型的按模式覆盖设置
+  getModeDefaults(): LocalLlmAllModeDefaults {
+    return JSON.parse(JSON.stringify(this.modeDefaults)) as LocalLlmAllModeDefaults;
+  }
+
+  // 设置或清除某模型某模式的覆盖设置；defaults 为 null 时删除该模式条目
+  async setModeDefaults(
+    modelId: string,
+    mode: LocalLlmAppMode,
+    defaults: LocalLlmModeDefaults | null,
+  ): Promise<LocalLlmModeDefaults | null> {
+    const configDir = path.dirname(this.configStore.filePath);
+    const next: LocalLlmAllModeDefaults = JSON.parse(
+      JSON.stringify(this.modeDefaults),
+    ) as LocalLlmAllModeDefaults;
+    const modes = { ...(next[modelId] ?? {}) };
+    if (defaults === null) {
+      delete modes[mode];
+    } else {
+      modes[mode] = defaults;
+    }
+    if (Object.keys(modes).length > 0) {
+      next[modelId] = modes;
+    } else {
+      delete next[modelId];
+    }
+    await writeModeDefaultsConfig(configDir, next);
+    this.modeDefaults = next;
+    return defaults;
+  }
+
   // 设置或清除模型级固定构建目录；下次加载该模型时生效
   async setModelBuildDirectory(
     modelId: string,
@@ -618,6 +658,7 @@ export class LocalLlmService {
     try {
       const configDir = path.dirname(this.configStore.filePath);
       this.modelBuildDirs = await readModelBuildConfig(configDir);
+      this.modeDefaults = await readModeDefaultsConfig(configDir);
       const buildConfig = await readLlamaBuildConfig(configDir);
       if (buildConfig) {
         const server = resolveLlamaServer(buildConfig.directory);

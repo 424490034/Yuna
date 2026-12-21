@@ -1454,6 +1454,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   convertLoraStatus: { name: 'LocalLlmConvertLoraStatus', path: '/local-llm/lora-convert/status' },
   // 取消 PEFT LoRA 转换任务
   cancelLoraConvert: { name: 'LocalLlmConvertLoraCancel', path: '/local-llm/lora-convert/cancel' },
+  // 读取全部模型的按模式覆盖设置
+  getModeDefaults: { name: 'LocalLlmModeDefaults', path: '/local-llm/mode-defaults' },
+  // 设置或清除某模型某模式的覆盖设置
+  setModeDefaults: { name: 'LocalLlmModeDefaultsSet', path: '/local-llm/mode-defaults/set' },
   // 开始 GPU 层数加载参数扫描
   gpuSweep: { name: 'LocalLlmGpuSweep', path: '/local-llm/gpu-sweep' },
   // 查询 GPU 层数加载参数扫描状态
@@ -1799,6 +1803,41 @@ export interface LocalLlmLoraConvertStatus {
   // 失败原因代码
   error: string | null;
 }
+
+// 可按模式覆盖本地模型设置的模式（不含普通 Chat）
+export const LOCAL_LLM_APP_MODES = ['re', 'adventure', 'writing', 'coding'] as const;
+
+// 按模式设置的模式标识
+export type LocalLlmAppMode = (typeof LOCAL_LLM_APP_MODES)[number];
+
+// 按模式的采样覆盖（未写的字段回落到模式内置或默认）
+export interface LocalLlmModeSampling {
+  temperature?: number;
+  top_p?: number;
+  top_k?: number;
+  min_p?: number;
+  repeat_penalty?: number;
+  presence_penalty?: number;
+  frequency_penalty?: number;
+  max_tokens?: number;
+  seed?: number;
+}
+
+// 某模型在某模式下的覆盖设置；null/缺省字段表示回落
+export interface LocalLlmModeDefaults {
+  // 加载设置覆盖；null 表示模型默认
+  load: LocalLlmLoadPreset | null;
+  // 采样覆盖；null 表示模式内置采样
+  sampling: LocalLlmModeSampling | null;
+  // 模式附加系统提示词（Chat 之外的模式作为附加提示）
+  systemPrompt: string;
+}
+
+// 全部模型的按模式覆盖设置
+export type LocalLlmAllModeDefaults = Record<
+  string,
+  Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>>
+>;
 
 // GPU 层数加载参数扫描请求
 export interface LocalLlmGpuSweepRequest {

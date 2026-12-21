@@ -1133,6 +1133,8 @@ export enum NodeIPCServerUrl {
   LocalLlmConvertLora = '/local-llm/lora-convert',
   LocalLlmConvertLoraStatus = '/local-llm/lora-convert/status',
   LocalLlmConvertLoraCancel = '/local-llm/lora-convert/cancel',
+  LocalLlmModeDefaults = '/local-llm/mode-defaults',
+  LocalLlmModeDefaultsSet = '/local-llm/mode-defaults/set',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

@@ -82,3 +82,7 @@ export const localLlmConvertLoraHandler = handlers.convertLoraToGguf;
 export const localLlmConvertLoraStatusHandler = handlers.convertLoraStatus;
 // 取消 PEFT LoRA 转换任务
 export const localLlmConvertLoraCancelHandler = handlers.cancelLoraConvert;
+// 读取全部模型的按模式覆盖设置
+export const localLlmModeDefaultsHandler = handlers.getModeDefaults;
+// 设置或清除某模型某模式的覆盖设置
+export const localLlmModeDefaultsSetHandler = handlers.setModeDefaults;

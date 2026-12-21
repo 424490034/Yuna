@@ -60,6 +60,8 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     convertLoraToGguf: jest.fn(),
     getLoraConvertStatus: jest.fn(),
     cancelLoraConvert: jest.fn(),
+    getModeDefaults: jest.fn(async () => ({})),
+    setModeDefaults: jest.fn(async () => null),
     ...overrides,
   };
 }

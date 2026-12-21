@@ -29,6 +29,9 @@ import {
   type LocalLlmGpuSweepStatus,
   type LocalLlmLoraConvertRequest,
   type LocalLlmLoraConvertStatus,
+  type LocalLlmAllModeDefaults,
+  type LocalLlmAppMode,
+  type LocalLlmModeDefaults,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
   type LocalLlmLogTailResponse,
@@ -152,6 +155,14 @@ export interface LocalLlmApi {
   getLoraConvertStatus: (taskId: string) => Promise<LocalLlmLoraConvertStatus>;
   // 取消 PEFT LoRA 转换任务
   cancelLoraConvert: (taskId: string) => Promise<LocalLlmLoraConvertStatus>;
+  // 读取全部模型的按模式覆盖设置
+  getModeDefaults: () => Promise<LocalLlmAllModeDefaults>;
+  // 设置或清除某模型某模式的覆盖设置
+  setModeDefaults: (
+    modelId: string,
+    mode: LocalLlmAppMode,
+    defaults: LocalLlmModeDefaults | null,
+  ) => Promise<LocalLlmModeDefaults | null>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -940,5 +951,17 @@ export const localLlmApi: LocalLlmApi = {
       taskId,
     });
     return parseLoraConvertStatus(raw);
+  },
+  async getModeDefaults() {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.getModeDefaults.path, {});
+    return raw as LocalLlmAllModeDefaults;
+  },
+  async setModeDefaults(modelId, mode, defaults) {
+    const raw = await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.setModeDefaults.path, {
+      modelId,
+      mode,
+      defaults,
+    });
+    return raw as LocalLlmModeDefaults | null;
   },
 };

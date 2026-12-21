@@ -33,6 +33,8 @@ import {
   localLlmConvertLoraHandler,
   localLlmConvertLoraStatusHandler,
   localLlmConvertLoraCancelHandler,
+  localLlmModeDefaultsHandler,
+  localLlmModeDefaultsSetHandler,
   localLlmModelsEstimateHandler,
   localLlmScanModelsHandler,
   localLlmSelectModuleHandler,
@@ -78,4 +80,6 @@ export default {
   [NodeIPCServerUrl.LocalLlmConvertLora]: localLlmConvertLoraHandler,
   [NodeIPCServerUrl.LocalLlmConvertLoraStatus]: localLlmConvertLoraStatusHandler,
   [NodeIPCServerUrl.LocalLlmConvertLoraCancel]: localLlmConvertLoraCancelHandler,
+  [NodeIPCServerUrl.LocalLlmModeDefaults]: localLlmModeDefaultsHandler,
+  [NodeIPCServerUrl.LocalLlmModeDefaultsSet]: localLlmModeDefaultsSetHandler,
 };

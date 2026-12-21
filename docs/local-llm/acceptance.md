@@ -1017,6 +1017,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：build 自动更新器与按模式设置。
 
+## 97. 部署功能补齐 43：按模式设置基础（模式 / 持久化 / API）
+
+- 共享契约新增 `LOCAL_LLM_APP_MODES = ['re','adventure','writing','coding']`（不含 Chat），`LocalLlmAppMode`、`LocalLlmModeDefaults`（`load` / `sampling` / `systemPrompt`）、`LocalLlmAllModeDefaults`。
+- 新增 `LocalLlmModeConfig`：`model-mode-defaults.json` 持久化 `modelId -> mode -> defaults`；读取时过滤未知模式与非法结构。
+- `LocalLlmService` 新增 `getModeDefaults()` / `setModeDefaults(modelId, mode, defaults|null)`，初始化时加载模式配置；clear 会移除空模型条目。
+- 新增路由 `/local-llm/mode-defaults`、`/local-llm/mode-defaults/set` 与 `LocalLlmApi.getModeDefaults` / `setModeDefaults`；handler 校验 modelId、模式白名单与 defaults 形状。
+- 验证：`LocalLlmModeConfig.test.ts` + contracts + handlers 共 113 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍待接入：按模式设置窗口（ModeDefaultsEditor）与模式切换 UI；四个模式实际功能页面/store；build 自动更新器。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

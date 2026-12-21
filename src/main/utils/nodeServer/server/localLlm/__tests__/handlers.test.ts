@@ -169,6 +169,12 @@ describe('localLlm 管理路由处理器', () => {
     expect(NodeIPCServerUrl.LocalLlmConvertLoraCancel).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.cancelLoraConvert.path,
     );
+    expect(NodeIPCServerUrl.LocalLlmModeDefaults).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.getModeDefaults.path,
+    );
+    expect(NodeIPCServerUrl.LocalLlmModeDefaultsSet).toBe(
+      LOCAL_LLM_MANAGEMENT_ROUTES.setModeDefaults.path,
+    );
     expect(NodeIPCServerUrl.LocalLlmInstallModule).toBe(
       LOCAL_LLM_MANAGEMENT_ROUTES.installModule.path,
     );
