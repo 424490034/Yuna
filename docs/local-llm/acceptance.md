@@ -1665,6 +1665,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：OpenRouter 对话网关（请求 / 花费扣减）与 OpenRouter 页面 UI。
 
+## 168. OpenRouter 页面 UI
+
+- 新增 `components/cloud/OpenRouterWorkspace.tsx`：
+  - 密钥：状态、重新检查、额度 / 今日用量 / 免费层信息、输入并保存密钥；
+  - 选项：每日限额（美元）+ 今日已花、允许路由到会保留 / 训练提示的提供方；
+  - 已添加模型：名称、每百万价格、allowApps 开关（`cloudUpdateModel`）、移除；
+  - 模型目录：搜索、价格 / Free 标签、添加按钮（已添加的禁用）。
+- `LocalLlmContent` 模式页签新增“OpenRouter”，渲染 `OpenRouterWorkspace`；`LocalLlmContent.test.tsx` 增加断言与 mock。
+- 验证：LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：OpenRouter 对话网关（请求 / 花费扣减）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

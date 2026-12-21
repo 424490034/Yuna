@@ -12,7 +12,7 @@
 | adventure | 980 | ✅ | `adventureStore.ts` / `adventureRuns.ts` / `shared/adventure*.ts` / Adventure 工作区 |
 | bench（wbench 写作基准） | 1064 | ✅ | `writingBench.ts` 纯逻辑 + `writingBenchService.ts`（运行 / 提示词存储、后台生成、自动配对）+ 8 条路由 / API + 写作基准页面（运行列表 / 新建 / 输出 / 投票 / Elo） |
 | chat | — | — | 排除（Chat 不搬） |
-| cloud（OpenRouter） | 2207 | ◐ | `cloud.ts` 类型与纯函数 + `openRouterService.ts`（加密密钥 / 目录 / 已添加模型 / 选项 / 花费记录骨架）+ 8 条路由 / API 已搬；缺对话网关、花费扣减、页面 |
+| cloud（OpenRouter） | 2207 | ◐ | `cloud.ts` + `openRouterService.ts` + 8 条路由 / API + OpenRouter 页面（密钥 / 限额 / 目录 / 已添加模型）已搬；缺对话网关与花费扣减 |
 | compare（对话对比） | 81 | — | 属于 Chat，排除 |
 | dataset（数据集批量生成 / 评审） | 390 | ✅ | 纯逻辑 + 运行服务 + 路由 / API + Dataset 页面（列表 / 新建 / 运行详情 / 评审 / 重试 / 导出 / 文件导入 / 删除运行） |
 | discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |
@@ -49,7 +49,7 @@
 | DiscoverPage | 177 | ✅ | `DiscoverDialog` |
 | DatasetPage | 432 | ✅ | Dataset 工作区（左列表 / 新建表单 / 运行详情）已接入模式页签 |
 | DeveloperPage | 355 | ◐ | 开发者页签（API 服务器设置 / 启停 / 日志） |
-| OpenRouterPage | 38 | ✗ | OpenRouter 云模型 |
+| OpenRouterPage | 38 | ◐ | OpenRouter 页面已接入模式页签（密钥、每日限额、模型目录与已添加模型） |
 | VastPage | 115 | ✗ | vast.ai GPU 租用 |
 | SettingsPage | 334 | ◐ | 部分设置（按模式设置等）已有 |
 | McpPage | 356 | — | 宿主 MCP 页等价 |

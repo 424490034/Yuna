@@ -41,6 +41,17 @@ jest.mock('../apis/localLlmApi', () => ({
       defaultModelId: '',
       unknownModelFallback: false,
     })),
+    cloudState: jest.fn(async () => ({
+      rev: 1,
+      keySaved: false,
+      key: null,
+      error: null,
+      options: { dailyLimitUsd: 1, allowTraining: false },
+      models: [],
+      spend: { day: '2026-12-22', spent: 0, reserved: 0, models: {}, days: [] },
+      spendError: null,
+    })),
+    cloudCatalog: jest.fn(async () => ({ models: [], at: 1 })),
   },
 }));
 
@@ -76,6 +87,9 @@ describe('LocalLlmPage 模式切换', () => {
     fireEvent.click(screen.getByText('开发者'));
     await waitFor(() => expect(screen.getByText('本地 API 服务器')).toBeInTheDocument());
     expect(localLlmApi.apiServerStatus).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('OpenRouter'));
+    await waitFor(() => expect(localLlmApi.cloudState).toHaveBeenCalled());
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());
