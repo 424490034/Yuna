@@ -12,6 +12,7 @@ import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
 import { RePracticeDialog } from './RePracticeDialog';
+import { ReSettingsDialog } from './ReSettingsDialog';
 import type { RePracticeTask } from '../../../../../../../../shared/localLlm/rePractice';
 
 // 结果选项
@@ -165,6 +166,8 @@ export function ReWorkspace(): ReactElement {
   const [practiceOpen, setPracticeOpen] = useState(false);
   // 导出提示
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  // 设置窗口
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // 新会话标题
   const [newTitle, setNewTitle] = useState('');
   // 编辑中的目标
@@ -312,6 +315,7 @@ export function ReWorkspace(): ReactElement {
           </Button>
           <Button onClick={() => setPracticeOpen(true)}>练习</Button>
           <Button onClick={() => void exportTraces()}>导出轨迹</Button>
+          <Button onClick={() => setSettingsOpen(true)}>设置</Button>
         </Header>
         <Hint>
           {toolCount === null
@@ -375,6 +379,9 @@ export function ReWorkspace(): ReactElement {
             onClose={() => setPracticeOpen(false)}
             onStartTask={(task, target) => void startTask(task, target)}
           />
+        ) : null}
+        {settingsOpen ? (
+          <ReSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
         ) : null}
       </Wrap>
     );

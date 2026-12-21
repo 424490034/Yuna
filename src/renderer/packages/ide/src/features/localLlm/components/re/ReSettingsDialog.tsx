@@ -1,0 +1,120 @@
+/**
+ * RE 设置窗口：training kit 目录、每轮工具调用轮数上限、新会话默认模型。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, InputNumber, Modal } from 'antd';
+import styled from 'styled-components';
+import type { ReSettings } from '../../../../../../../../shared/localLlm/rePractice';
+import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { localLlmApi } from '../../apis/localLlmApi';
+import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+
+// 字段
+const Field = styled.label`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 行
+const Row = styled.div`
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+`;
+
+// 默认设置
+const DEFAULT_SETTINGS: ReSettings = { kitDir: '', maxToolRounds: 12, modelId: '' };
+
+// RE 设置窗口属性
+interface ReSettingsDialogProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+// RE 设置窗口
+export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
+  // 设置
+  const [settings, setSettings] = useState<ReSettings>(DEFAULT_SETTINGS);
+  // 保存中
+  const [saving, setSaving] = useState(false);
+
+  // 打开时读取设置
+  useEffect(() => {
+    if (!props.open) return;
+    void localLlmApi
+      .reSettingsGet()
+      .then(setSettings)
+      .catch(() => setSettings(DEFAULT_SETTINGS));
+  }, [props.open]);
+
+  // 保存
+  const save = useCallback(async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await localLlmApi.reSettingsSave(settings);
+      props.onClose();
+    } finally {
+      setSaving(false);
+    }
+  }, [props, saving, settings]);
+
+  return (
+    <Modal
+      open={props.open}
+      title="Reverse engineering 设置"
+      footer={null}
+      width={560}
+      destroyOnHidden
+      onCancel={props.onClose}
+      getContainer={getYunaRootPopupContainer}
+    >
+      <Field>
+        <span>training kit 目录（build/tasks.jsonl 与 build/bin/&lt;task id&gt;/）</span>
+        <Input
+          value={settings.kitDir}
+          placeholder="例如 D:\\re-training-kit"
+          onChange={(event) =>
+            setSettings((previous) => ({ ...previous, kitDir: event.target.value }))
+          }
+        />
+      </Field>
+      <Field>
+        <span>每轮对话最多调用工具的轮数（1–64）</span>
+        <InputNumber
+          min={1}
+          max={64}
+          value={settings.maxToolRounds}
+          onChange={(value) =>
+            setSettings((previous) => ({
+              ...previous,
+              maxToolRounds: typeof value === 'number' ? value : previous.maxToolRounds,
+            }))
+          }
+        />
+      </Field>
+      <Field>
+        <span>新会话默认模型 ID（留空 = 使用已加载的模型）</span>
+        <Input
+          value={settings.modelId}
+          placeholder="模型 ID"
+          onChange={(event) =>
+            setSettings((previous) => ({ ...previous, modelId: event.target.value }))
+          }
+        />
+      </Field>
+      <Row>
+        <Button onClick={props.onClose}>取消</Button>
+        <Button type="primary" loading={saving} disabled={saving} onClick={() => void save()}>
+          保存设置
+        </Button>
+      </Row>
+    </Modal>
+  );
+}

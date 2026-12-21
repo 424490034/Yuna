@@ -2326,9 +2326,15 @@ export function createLocalLlmHandlers(
       const service = requireService(getService);
       const body = context?.requestBody?.body;
       const title = isRecord(body) && typeof body.title === 'string' ? body.title : '';
-      const modelId =
+      let modelId =
         isRecord(body) && typeof body.modelId === 'string' && body.modelId ? body.modelId : null;
       try {
+        if (modelId === null) {
+          const settings = await readReSettings(
+            path.join(path.dirname(service.getConfigFilePath()), 're'),
+          );
+          if (settings.modelId) modelId = settings.modelId;
+        }
         return await getReStore(service).create(title, modelId);
       } catch {
         throw unavailable();
@@ -2360,12 +2366,16 @@ export function createLocalLlmHandlers(
         const store = getReStore(service);
         const session = await store.get(body.sessionId);
         if (!session) throw unavailable();
+        const settings = await readReSettings(
+          path.join(path.dirname(service.getConfigFilePath()), 're'),
+        );
         const result = await runReChatTurn(
           {
             service,
             modeDefaults: (modelId) => service.getModeDefaults()[modelId],
             listTools: listReaTools,
             callTool: callReaTool,
+            maxRounds: settings.maxToolRounds,
           },
           session,
           body.text,
@@ -2465,6 +2475,9 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
       const settings: ReSettings = {
         kitDir: typeof body.settings.kitDir === 'string' ? body.settings.kitDir : '',
+        maxToolRounds:
+          typeof body.settings.maxToolRounds === 'number' ? body.settings.maxToolRounds : 12,
+        modelId: typeof body.settings.modelId === 'string' ? body.settings.modelId : '',
       };
       try {
         return await writeReSettings(

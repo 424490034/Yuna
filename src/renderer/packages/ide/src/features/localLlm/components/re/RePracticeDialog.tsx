@@ -8,6 +8,7 @@ import styled from 'styled-components';
 import type {
   RePracticeInfo,
   RePracticeTask,
+  ReSettings,
 } from '../../../../../../../../shared/localLlm/rePractice';
 import type { ReBatchStatus } from '../../../../../../../../shared/localLlm/reBatch';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
@@ -67,8 +68,12 @@ interface RePracticeDialogProps {
 
 // RE 练习窗口
 export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
-  // kit 目录
-  const [kitDir, setKitDir] = useState('');
+  // RE 设置
+  const [settings, setSettings] = useState<ReSettings>({
+    kitDir: '',
+    maxToolRounds: 12,
+    modelId: '',
+  });
   // 练习信息
   const [info, setInfo] = useState<RePracticeInfo | null>(null);
   // 各任务的答案
@@ -87,7 +92,7 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
     setAnswers({});
     void localLlmApi
       .reSettingsGet()
-      .then((settings) => setKitDir(settings.kitDir))
+      .then(setSettings)
       .catch(() => undefined);
     void localLlmApi
       .rePracticeList()
@@ -137,14 +142,14 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
     if (busy) return;
     setBusy(true);
     try {
-      await localLlmApi.reSettingsSave({ kitDir });
+      await localLlmApi.reSettingsSave(settings);
       setInfo(await localLlmApi.rePracticeList());
     } catch {
       setInfo({ sets: [], tasks: [], error: '无法保存设置' });
     } finally {
       setBusy(false);
     }
-  }, [busy, kitDir]);
+  }, [busy, settings]);
 
   // 评分
   const grade = useCallback(
@@ -182,9 +187,11 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
         <span>training kit 目录（含 build/tasks.jsonl 与 build/bin/&lt;task id&gt;/）</span>
         <Row>
           <Input
-            value={kitDir}
+            value={settings.kitDir}
             placeholder="例如 D:\\re-training-kit"
-            onChange={(event) => setKitDir(event.target.value)}
+            onChange={(event) =>
+              setSettings((previous) => ({ ...previous, kitDir: event.target.value }))
+            }
           />
           <Button loading={busy} disabled={busy} onClick={() => void saveKitDir()}>
             保存并读取任务
@@ -239,7 +246,7 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
                 <Button
                   size="small"
                   onClick={() =>
-                    props.onStartTask(task, `${kitDir}\\build\\bin\\${task.id}\\${task.binary}`)
+                    props.onStartTask(task, `${settings.kitDir}\\build\\bin\\${task.id}\\${task.binary}`)
                   }
                 >
                   开始会话

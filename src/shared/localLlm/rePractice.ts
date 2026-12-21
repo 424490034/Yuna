@@ -51,4 +51,8 @@ export interface RePracticeGrade {
 export interface ReSettings {
   // training kit 目录
   kitDir: string;
+  // 每轮对话最多调用工具的轮数
+  maxToolRounds: number;
+  // 新会话默认模型 ID；空 = 使用已加载的模型
+  modelId: string;
 }

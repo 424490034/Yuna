@@ -1416,6 +1416,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 其余补齐项或 RE 其余项。
 
+## 132. Reverse engineering 完整化 7：RE 设置扩展（工具轮数、默认模型）
+
+- `ReSettings` 新增 `maxToolRounds`（1–64，默认 12）与 `modelId`（新会话默认模型，空 = 已加载的模型）；`reSettings.ts` 读取旧文件时补默认值、写入时规范化（夹取 1..64、trim）。
+- handler：
+  - `reTurn` 读取 RE 设置并把 `maxToolRounds` 传给 `runReChatTurn` 的 `maxRounds`；
+  - `reSessionCreate` 未指定 modelId 时使用设置里的 `modelId`；
+  - `reSettingsSave` 解析新字段。
+- 新增 `ReSettingsDialog`（RE 会话列表顶栏“设置”按钮打开）：training kit 目录、每轮最多工具轮数（InputNumber 1–64）、新会话默认模型 ID；保存走 `reSettingsSave`。
+- `RePracticeDialog` 改为保存完整 `ReSettings`（不再只写 kitDir）。
+- 验证：新增 `reSettings.test.ts`（默认值、读写、轮数夹取 64 / 1）；reSettings / rePractice / contracts / handlers 共 114 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Writing / RE 其余项或收尾评估。
+
 ## 131. Writing 完整化 11：角色访谈
 
 - `writingPrompts.ts` 新增 `writingInterviewSystem(state, entryId)`：以设定条目角色身份对话的系统提示（角色名 + 条目正文 + 风格说明 + 当前未结束的状态事实）。
