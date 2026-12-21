@@ -969,6 +969,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 用当前引擎 debug `yuna-local-llm.exe` + CPU 测试模块，加载 preset `useDraft=true, draftKind=draft-simple, draftTokens=4`。实例 ready；真实 chat 返回 `Hello.`，timings 明确包含 `draft_n=4, draft_n_accepted=1`；卸载成功，`LLAMA_PROCS_AFTER_STOP=0`，引擎进程已清理。
 - 结论：draft 投机解码实际加载、草稿生成与接受路径验证通过（本轮使用同家族 Qwen2.5 0.5B 作为 draft，仅做功能验证，不代表性能收益）。
 
+## 91. 真实 MoE 模型 + CPU MoE 卸载验收
+
+- 下载 `bartowski/granite-3.1-3b-a800m-instruct-GGUF` 的 `granite-3.1-3b-a800m-instruct-Q4_K_M.gguf`（约 2.0GB）到 CUDA 测试模块 models 目录；扫描识别 `architecture=granitemoe`、`family=granite-3.1`、`parameterCount≈3.3B`、`loadable=true`。
+- 用当前引擎 debug `yuna-local-llm.exe` + CUDA 测试模块运行 `smoke-debug-moe.ps1`，加载 preset `backend=cuda, gpuLayers=99, cpuMoeMode=all`；实例进入 `ready`；真实 chat 返回 `Hello.`（prompt 49 / completion 3，约 60.1 tok/s）；卸载成功，`LLAMA_PROCS_AFTER_STOP=0`，引擎进程已清理。
+- 结论：真实 MoE 架构模型 + `cpuMoeMode=all` 加载/推理链路验证通过（`--cpu-moe` 的参数构造由 Rust 单测覆盖）。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
