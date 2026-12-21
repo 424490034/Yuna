@@ -23,6 +23,8 @@ jest.mock('../apis/localLlmApi', () => ({
     adventureJobs: jest.fn(async () => []),
     writingList: jest.fn(async () => []),
     writingJobs: jest.fn(async () => []),
+    getModeDefaults: jest.fn(async () => ({})),
+    getLoadedPreset: jest.fn(async () => null),
   },
 }));
 

@@ -8,6 +8,7 @@ import {
   modePromptExtra,
   resolveModeLoad,
   resolveModeSampling,
+  sameLoadPreset,
   withPromptExtra,
 } from '../modes';
 
@@ -42,5 +43,7 @@ describe('localLlm modes', () => {
     expect(
       modeDefaultsEmpty({ load: null, sampling: null, systemPrompt: 'x' }),
     ).toBe(false);
+    expect(sameLoadPreset({ contextSize: 4096, gpuLayers: 10 }, { gpuLayers: 10, contextSize: 4096 })).toBe(true);
+    expect(sameLoadPreset({ contextSize: 4096 }, { contextSize: 8192 })).toBe(false);
   });
 });

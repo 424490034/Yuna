@@ -1201,6 +1201,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未做：Electron 实机窗口验收（明暗主题、布局与真实模型调用）。
 
+## 113. 部署功能补齐 58：模式重新加载提示条（ModeReloadBar）
+
+- `LocalLlmService` 记录每个模型最近一次成功加载的预设：`loadedPresets`（`loadInstance` 成功时写入，`unloadInstance` 后按剩余实例清理，`reset` / 构建变更重启时清空），新增 `getLoadedPreset(modelId)`。
+- 新增路由 `/local-llm/loaded-preset` 与 `LocalLlmApi.getLoadedPreset(modelId)`；`shared/localLlm/modes.ts` 新增 `sameLoadPreset(a, b)`（字段顺序无关比较）。
+- 新增 `ModeReloadBar` 组件：在 Adventure / Writing / Coding / Reverse engineering 工作区顶部，当存在已就绪实例且该模式有加载覆盖、但最近加载预设与覆盖不一致时显示提示条，提供“按模式设置重新加载”按钮（先 `unloadInstance` 再 `loadInstance`，期间 loading / 禁用）。
+- 验证：`modes.test.ts` 补充 `sameLoadPreset` 用例；modes / contracts / handlers / controller / LocalLlmContent 共 124 tests 通过；ESLint exit 0；本改动文件无 TS 错误（仍有 40 个无关 clipboard 类型错误）。
+
+下一步：Electron 实机验收与收尾。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

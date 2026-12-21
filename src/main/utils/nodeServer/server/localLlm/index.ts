@@ -162,3 +162,6 @@ export const localLlmCodingChatHandler = handlers.codingChat;
 
 // Reverse engineering 模式对话
 export const localLlmReChatHandler = handlers.reChat;
+
+// 读取模型最近一次加载使用的预设
+export const localLlmLoadedPresetHandler = handlers.loadedPreset;

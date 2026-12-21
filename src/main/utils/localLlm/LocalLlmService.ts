@@ -16,6 +16,7 @@ import {
   type LocalLlmEstimateResponse,
   type LocalLlmInstallableModule,
   type LocalLlmLoadRequest,
+  type LocalLlmLoadPreset,
   type LocalLlmAllModeDefaults,
   type LocalLlmAppMode,
   type LocalLlmModeDefaults,
@@ -176,6 +177,8 @@ export class LocalLlmService {
   private modelBuildDirs: Record<string, string> = {};
   // 按模型、按模式的覆盖设置
   private modeDefaults: LocalLlmAllModeDefaults = {};
+  // 每个模型最近一次成功加载使用的预设
+  private loadedPresets = new Map<string, LocalLlmLoadPreset>();
   // 是否已释放
   private disposed = false;
 
@@ -347,6 +350,7 @@ export class LocalLlmService {
       this.stopModelWatcher();
       try {
         const result = await this.supervisor.reset();
+        this.loadedPresets.clear();
         if (result.fault) {
           await this.recordFault(result.fault);
         }
@@ -376,6 +380,7 @@ export class LocalLlmService {
     }
     let result = await this.invokeSupervisor(() => this.supervisor.loadInstance(request));
     if (!result.fault || result.fault.code !== 'model_insufficient_memory') {
+      if (!result.fault) this.loadedPresets.set(request.modelId, request.preset);
       return result;
     }
     // 显存不足时按最近最少使用顺序卸载空闲实例后重试
@@ -399,6 +404,7 @@ export class LocalLlmService {
       );
       result = await this.invokeSupervisor(() => this.supervisor.loadInstance(request));
       if (!result.fault || result.fault.code !== 'model_insufficient_memory') {
+        if (!result.fault) this.loadedPresets.set(request.modelId, request.preset);
         return result;
       }
     }
@@ -564,6 +570,7 @@ export class LocalLlmService {
     return this.enqueueMutation(async () => {
       try {
         await this.supervisor.stop();
+        this.loadedPresets.clear();
         const result = await this.supervisor.start(module);
         if (result.fault) {
           await this.recordFault(result.fault);
@@ -619,15 +626,27 @@ export class LocalLlmService {
   }
 
   // 卸载模型实例
-  unloadInstance(
+  async unloadInstance(
     input: LocalLlmUnloadInstanceRequest,
   ): Promise<LocalLlmSupervisorOperationResult> {
-    return this.invokeSupervisor(() =>
+    const result = await this.invokeSupervisor(() =>
       this.supervisor.unloadInstance({
         instanceId: input.instanceId,
         ...(input.force !== undefined ? { force: input.force } : {}),
       }),
     );
+    if (!result.fault) {
+      const remaining = new Set(result.snapshot.instances.map((instance) => instance.modelId));
+      for (const modelId of [...this.loadedPresets.keys()]) {
+        if (!remaining.has(modelId)) this.loadedPresets.delete(modelId);
+      }
+    }
+    return result;
+  }
+
+  // 读取某个模型最近一次成功加载使用的预设
+  getLoadedPreset(modelId: string): LocalLlmLoadPreset | null {
+    return this.loadedPresets.get(modelId) ?? null;
   }
 
   // 释放服务：退订、取消适配器等待并停止引擎；任何失败都不抛出

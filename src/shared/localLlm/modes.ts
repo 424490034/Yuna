@@ -10,6 +10,22 @@ import type {
   LocalLlmModeSampling,
 } from './contracts';
 
+// 递归按键名排序后的 JSON 字符串，用于比较两份加载预设
+function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const record = item as Record<string, unknown>;
+      return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]));
+    }
+    return item;
+  });
+}
+
+// 两份加载预设是否等价（字段顺序无关）
+export function sameLoadPreset(a: LocalLlmLoadPreset, b: LocalLlmLoadPreset): boolean {
+  return stableStringify(a) === stableStringify(b);
+}
+
 // 模式显示名称
 export const LOCAL_LLM_MODE_LABELS: Record<LocalLlmAppMode, string> = {
   re: 'Reverse engineering',

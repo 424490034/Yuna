@@ -35,6 +35,7 @@ import {
   type LocalLlmAppMode,
   type LocalLlmModeDefaults,
   type LocalLlmLoadRequest,
+  type LocalLlmLoadPreset,
   type LocalLlmLogTailResponse,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmModuleSelection,
@@ -399,6 +400,10 @@ export interface LocalLlmRouteHandlers {
       messages: { role: 'user' | 'assistant'; content: string }[];
     }>,
   ) => Promise<{ text: string }>;
+  // 读取模型最近一次加载使用的预设
+  loadedPreset: (
+    context?: LocalLlmHandlerContext<{ modelId: string }>,
+  ) => Promise<LocalLlmLoadPreset | null>;
 }
 
 // 构造统一不可用错误
@@ -1689,6 +1694,12 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async loadedPreset(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.modelId !== 'string') throw unavailable();
+      return service.getLoadedPreset(body.modelId);
     },
   };
 }

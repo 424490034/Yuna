@@ -1171,6 +1171,7 @@ export enum NodeIPCServerUrl {
   LocalLlmWritingDismiss = '/local-llm/writing/dismiss',
   LocalLlmCodingChat = '/local-llm/coding/chat',
   LocalLlmReChat = '/local-llm/re/chat',
+  LocalLlmLoadedPreset = '/local-llm/loaded-preset',
 
   // info Super Agent 外部模块加载管理接口
   SuperAgentModuleSnapshot = '/super-agent/module/snapshot',

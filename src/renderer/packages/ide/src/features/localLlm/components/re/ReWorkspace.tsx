@@ -8,6 +8,7 @@ import { ClearOutlined, SendOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { ModeReloadBar } from '../ModeReloadBar';
 import { localLlmApi } from '../../apis/localLlmApi';
 
 // 一条消息
@@ -173,6 +174,7 @@ export function ReWorkspace(): ReactElement {
           清空
         </Button>
       </Header>
+      <ModeReloadBar mode="re" modelId={modelId} />
       <Messages aria-label="Reverse engineering 对话">
         {messages.length === 0 ? (
           <Empty>

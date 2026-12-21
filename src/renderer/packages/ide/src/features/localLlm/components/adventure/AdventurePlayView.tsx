@@ -18,6 +18,7 @@ import {
   type AdventureNode,
 } from '../../../../../../../../shared/localLlm/adventure';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { ModeReloadBar } from '../ModeReloadBar';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
 import { localLlmApi } from '../../apis/localLlmApi';
 
@@ -245,6 +246,7 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
           复制导出
         </Button>
       </Header>
+      <ModeReloadBar mode="adventure" modelId={adv.setup.modelId} />
       <Body>
         <Column>
           {path.map((item, index) => (

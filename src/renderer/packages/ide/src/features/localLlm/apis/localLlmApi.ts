@@ -34,6 +34,7 @@ import {
   type LocalLlmModeDefaults,
   type LocalLlmLoadInstanceRequest,
   type LocalLlmLoadRequest,
+  type LocalLlmLoadPreset,
   type LocalLlmLogTailResponse,
   type LocalLlmDistributionListing,
   type LocalLlmManagementRoutePath,
@@ -273,6 +274,8 @@ export interface LocalLlmApi {
     modelId: string | null;
     messages: { role: 'user' | 'assistant'; content: string }[];
   }) => Promise<{ text: string }>;
+  // 读取模型最近一次加载使用的预设
+  getLoadedPreset: (modelId: string) => Promise<LocalLlmLoadPreset | null>;
 }
 
 // 读取 preload 暴露的 IPC 桥
@@ -1218,5 +1221,10 @@ export const localLlmApi: LocalLlmApi = {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reChat.path, input)) as {
       text: string;
     };
+  },
+  async getLoadedPreset(modelId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.loadedPreset.path, {
+      modelId,
+    })) as LocalLlmLoadPreset | null;
   },
 };

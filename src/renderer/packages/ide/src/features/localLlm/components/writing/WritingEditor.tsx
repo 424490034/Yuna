@@ -13,6 +13,7 @@ import {
 import styled from 'styled-components';
 import type { WritingOutline, WritingSceneStatus } from '../../../../../../../../shared/localLlm/writing';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { ModeReloadBar } from '../ModeReloadBar';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
 import { localLlmApi } from '../../apis/localLlmApi';
 
@@ -344,6 +345,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           onChange={(value: string) => void state.updateProject({ modelId: value || null })}
         />
       </Header>
+      <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
       <Body>
         <Side>
           {outline.chapters.map((chapter) => (
