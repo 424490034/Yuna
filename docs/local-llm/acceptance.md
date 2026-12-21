@@ -957,6 +957,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 说明：当前只记录实测差值并展示，尚未回写到 load estimate 的校准模型；build 自动更新器、按模式设置与视觉/draft/MoE 真实模型验收仍未接。
 
+## 89. 真实视觉模型 + mmproj 验收
+
+- 下载 `ggml-org/SmolVLM-500M-Instruct-GGUF` 的 `SmolVLM-500M-Instruct-Q8_0.gguf`（约 437MB）与 `mmproj-SmolVLM-500M-Instruct-Q8_0.gguf`（约 109MB）到 CUDA 测试模块 models 目录（模型目录不进签名清单，模块签名保持有效）。
+- 用当前引擎 debug `yuna-local-llm.exe` + CUDA 测试模块运行 `smoke-debug-vision.ps1`：加载 `smolvlm-500m-instruct:q8_0`（backend=cuda，gpuLayers=99）成功；llama-server 日志明确出现 `load_model: loaded multimodal model, '...\\mmproj-SmolVLM-500M-Instruct-Q8_0.gguf'`；以带 data:image/png;base64 的 image_url 用户消息调用 chat，返回 ` Picture.`（prompt 150 / completion 3），随后卸载成功，`LLAMA_PROCS_AFTER_STOP=0`，引擎进程已清理。
+- 结论：视觉模型 + mmproj 的加载与图片消息真实推理链路验证通过；仍未做 MoE 模型与真实 draft 投机解码模型验收。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
