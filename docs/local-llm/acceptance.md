@@ -1488,6 +1488,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 138. UI 风格对齐 5：Adventure 列表页对齐 Welcome 版式
+
+- `AdventureList` 对齐 Writing 欢迎页的版式：
+  - 居中列 max-width 680px，上下留白 40/48px；说明文字字号与行高统一；
+  - 分节标题加粗 + 字距；
+  - 冒险卡片整行可点击（role=button，Enter / 空格可打开），hover / focus 时边框与背景变化；删除按钮 stopPropagation 避免误打开；
+  - 去掉行内的“打开”按钮。
+- 验证：LocalLlmContent 模式切换测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 137. UI 风格对齐 4：Coding 与 RE 会话页居中对话布局
 
 - 对照参考 ChatView（顶栏 48px、消息居中列 max-width 768px）：

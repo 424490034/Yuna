@@ -15,16 +15,16 @@ const Wrap = styled.div`
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px;
+  padding: 40px 24px 48px;
 `;
 
 // 内容列
 const Column = styled.div`
-  max-width: 760px;
+  max-width: 680px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 `;
 
 // 标题
@@ -39,7 +39,7 @@ const Title = styled.h1`
 const Intro = styled.p`
   margin: 0;
   color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
+  font-size: var(--void-font-size-xs);
   line-height: 1.6;
 `;
 
@@ -52,6 +52,13 @@ const Row = styled.div`
   border: 1px solid ${theme.borderSoft};
   border-radius: var(--void-radius-md);
   background: ${theme.panel};
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: ${theme.border};
+    background: ${theme.hover};
+  }
 `;
 
 // 冒险信息
@@ -94,6 +101,8 @@ const ListStack = styled.div`
 // 区块标签
 const SectionLabel = styled(Meta)`
   margin-bottom: 8px;
+  font-weight: var(--void-font-weight-semibold);
+  letter-spacing: 0.04em;
 `;
 
 // 冒险列表属性
@@ -135,7 +144,20 @@ export function AdventureList(props: AdventureListProps): ReactElement {
           ) : (
             <ListStack>
               {state.list.map((item) => (
-                <Row key={item.id}>
+                <Row
+                  key={item.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    if (!state.busy) void state.open(item.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      if (!state.busy) void state.open(item.id);
+                    }
+                  }}
+                >
                   <Info>
                     <RowTitle>
                       {item.title}
@@ -147,16 +169,6 @@ export function AdventureList(props: AdventureListProps): ReactElement {
                         .join(' · ')}
                     </Meta>
                   </Info>
-                  <Button
-                    size="small"
-                    loading={state.busy}
-                    disabled={state.busy}
-                    onClick={() => {
-                      void state.open(item.id);
-                    }}
-                  >
-                    打开
-                  </Button>
                   <Popconfirm
                     title="删除这个冒险？"
                     description="它的所有分支都会一起删除。"
@@ -173,6 +185,7 @@ export function AdventureList(props: AdventureListProps): ReactElement {
                       icon={<DeleteOutlined />}
                       title="删除冒险"
                       aria-label={`删除冒险 ${item.title}`}
+                      onClick={(event) => event.stopPropagation()}
                     />
                   </Popconfirm>
                 </Row>
