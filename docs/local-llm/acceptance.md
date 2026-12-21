@@ -1138,6 +1138,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 生成任务（续写 / 起草）与路由、窗口 UI。
 
+## 108. 部署功能补齐 54：Writing 生成任务与提示词
+
+- 新增 `shared/localLlm/writingPrompts.ts`：`writingSystemMessage`（小说家系统提示）、`findWritingScene`、`previousTextOf`、`writingUserMessage`（章节 / 场景 / 计划 / 已有正文与续写或起草指令）。
+- 新增 `main/utils/localLlm/writingRuns.ts` 的 `WritingRuns`：
+  - `start({ projectId, sceneId, kind: 'continue' | 'draft' })`：校验项目与场景后创建任务，状态 `preparing → writing → done / stopped / error`；`list(projectId)` / `abort(jobId)` / `dismiss(jobId)`；每个项目保留最多 10 个已结束任务。
+  - 模型解析：优先使用项目指定的已就绪实例；否则用模式 `writing` 的加载覆盖调用 `loadInstance` 并轮询到就绪（120s 超时）；采样取 `resolveModeSampling('writing')`，系统提示追加模式附加提示。
+  - 生成：调用 `chatCompletions`（非流式，max_tokens 1024），成功后任务 `text` 为模型文本，由界面决定是否写入场景。
+- 验证：新增 `writingRuns.test.ts`（真实 `WritingStore` + 假模型客户端：起草场景返回模型文本，校验系统/用户消息与 max_tokens）通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：Writing 的 nodeServer 路由、渲染层 API 与窗口 UI。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
