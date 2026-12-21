@@ -156,6 +156,12 @@ import { runWebTool, WEB_TOOL_DEFS } from '../../../localLlm/webTools';
 import type { WebToolSettings } from '../../../../../shared/localLlm/web';
 import { PromptStore } from '../../../localLlm/promptStore';
 import type { SavedPrompt } from '../../../../../shared/localLlm/prompts';
+import { JudgeService } from '../../../localLlm/judgeService';
+import type {
+  JudgeJob,
+  JudgeProgress,
+  JudgeVerdictEvent,
+} from '../../../../../shared/localLlm/judge';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
 import { DatasetService } from '../../../localLlm/datasetService';
 import type {
@@ -593,6 +599,13 @@ export interface LocalLlmRouteHandlers {
     context?: LocalLlmHandlerContext<{ text: string }>,
   ) => Promise<{ added: number; skipped: number; list: SavedPrompt[] }>;
   promptsExport: () => Promise<{ count: number; json: string }>;
+  // 评审模型
+  judgeStart: (context?: LocalLlmHandlerContext<{ job: JudgeJob }>) => Promise<{ jobId: string }>;
+  judgeStop: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
+  judgeActive: () => Promise<JudgeProgress[]>;
+  judgeVerdicts: (
+    context?: LocalLlmHandlerContext<{ jobId: string }>,
+  ) => Promise<JudgeVerdictEvent[]>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -704,6 +717,17 @@ export function createLocalLlmHandlers(
   let reBatchManager: ReBatchManager | null = null;
   let datasetService: DatasetService | null = null;
   let promptStore: PromptStore | null = null;
+  let judgeService: JudgeService | null = null;
+  // 延迟创建评审服务
+  const getJudge = (service: LocalLlmService): JudgeService => {
+    if (!judgeService) {
+      judgeService = new JudgeService({
+        service,
+        modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+      });
+    }
+    return judgeService;
+  };
   // 延迟创建提示词库
   const getPrompts = (service: LocalLlmService): PromptStore => {
     if (!promptStore) {
@@ -2621,6 +2645,38 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async judgeStart(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.job)) throw unavailable();
+      try {
+        const jobId = getJudge(service).start(body.job as unknown as JudgeJob);
+        return { jobId };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async judgeStop(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
+      try {
+        getJudge(service).stop(body.jobId);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async judgeActive() {
+      const service = requireService(getService);
+      return getJudge(service).active();
+    },
+    async judgeVerdicts(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.jobId !== 'string') throw unavailable();
+      return getJudge(service).getVerdicts(body.jobId);
     },
     async reTools() {
       try {

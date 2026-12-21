@@ -1575,6 +1575,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：python / judge / wbench 等。
 
+## 160. 评审模型（judge）搬运
+
+- 新增 `shared/localLlm/judge.ts`：`JudgeWinner` / `JudgeVerdict` / `JudgeItem` / `JudgeJob` / `JudgeProgress` / `JudgeVerdictEvent`、`DEFAULT_JUDGE_CRITERIA`、`clipForJudge`、`judgeMessages`、`parseJudgeAnswer`（JSON 或文本 winner）、`winnerOf`、`combineOrders`、`cleanVerdict`、`agreement`、`cleanJob`。
+- 新增 `main/utils/localLlm/judgeService.ts`（`JudgeService`）：`start(job)` 后台逐个评审（可 `bothOrders` 正反各问一次，不一致按平局）、`stop` / `stopAll`、`active`、`getVerdicts(jobId)`；确保评审模型就绪（必要时 loadInstance）。
+- 新增 4 条路由：`/local-llm/judge/start|stop|active|verdicts`；`LocalLlmApi` 新增 `judgeStart` / `judgeStop` / `judgeActive` / `judgeVerdicts`。
+- 新增 `judge.test.ts`（截取 / 消息 / 解析 / 换算 / 合并 / 校验 / 一致度）与 `judgeService.test.ts`（假模型客户端：单次裁决 a 胜；正反两次不一致 → tie）。
+- 验证：judge / judgeService / contracts / handlers 共 117 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：wbench（写作基准，依赖 judge）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

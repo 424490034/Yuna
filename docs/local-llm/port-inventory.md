@@ -19,7 +19,7 @@
 | engine（llama.cpp 进程管理） | 4902 | ✅ | `LocalLlmSupervisor.ts` / `LocalLlmService.ts` / `LocalLlmProcessTree.ts` 等 |
 | files（文件工具） | 753 | ✅ | 等价工具已内置于各 store（adventureJsonFile 等） |
 | guided（guided 写作完整流程） | 9159 | ◐ | `writingGuided.ts` + `WritingGuidedDialog`（故事设定 → 章节 → 场景 → 写作，简化版） |
-| judge（评审） | 179 | ✗ | 未搬运 |
+| judge（评审） | 179 | ◐ | `shared/localLlm/judge.ts` + `judgeService.ts` + 4 条路由 / API 已搬（单次 / 正反两次裁决、解析、合并、一致度）；缺 wbench / compare 的评审 UI |
 | mcp（参考的 MCP 页） | 713 | — | 宿主已有 MCP 管理；REA 工具经宿主 MCP 调用 |
 | models（模型管理） | 3111 | ✅ | `LocalLlmService` / 模型库 / 量化 / imatrix / LoRA / HF 转换 / GPU 扫描 |
 | novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts`；缺 records / watch / voice 等 |

@@ -83,6 +83,11 @@ import type { WritingStateChange } from '../../../../../../../shared/localLlm/wr
 import type { WebToolSettings } from '../../../../../../../shared/localLlm/web';
 import type { SavedPrompt } from '../../../../../../../shared/localLlm/prompts';
 import type {
+  JudgeJob,
+  JudgeProgress,
+  JudgeVerdictEvent,
+} from '../../../../../../../shared/localLlm/judge';
+import type {
   DatasetCreate,
   DatasetItem,
   DatasetRun,
@@ -398,6 +403,11 @@ export interface LocalLlmApi {
   promptsUsed: (id: string) => Promise<void>;
   promptsImport: (text: string) => Promise<{ added: number; skipped: number; list: SavedPrompt[] }>;
   promptsExport: () => Promise<{ count: number; json: string }>;
+  // 评审模型
+  judgeStart: (job: JudgeJob) => Promise<{ jobId: string }>;
+  judgeStop: (jobId: string) => Promise<void>;
+  judgeActive: () => Promise<JudgeProgress[]>;
+  judgeVerdicts: (jobId: string) => Promise<JudgeVerdictEvent[]>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1512,6 +1522,18 @@ export const localLlmApi: LocalLlmApi = {
   },
   async promptsExport() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.promptsExport.path, {})) as { count: number; json: string };
+  },
+  async judgeStart(job) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.judgeStart.path, { job })) as { jobId: string };
+  },
+  async judgeStop(jobId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.judgeStop.path, { jobId });
+  },
+  async judgeActive() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.judgeActive.path, {})) as JudgeProgress[];
+  },
+  async judgeVerdicts(jobId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.judgeVerdicts.path, { jobId })) as JudgeVerdictEvent[];
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

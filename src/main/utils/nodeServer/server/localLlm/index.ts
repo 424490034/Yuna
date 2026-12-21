@@ -284,3 +284,9 @@ export const localLlmPromptsDeleteHandler = handlers.promptsDelete;
 export const localLlmPromptsUsedHandler = handlers.promptsUsed;
 export const localLlmPromptsImportHandler = handlers.promptsImport;
 export const localLlmPromptsExportHandler = handlers.promptsExport;
+
+// 评审模型
+export const localLlmJudgeStartHandler = handlers.judgeStart;
+export const localLlmJudgeStopHandler = handlers.judgeStop;
+export const localLlmJudgeActiveHandler = handlers.judgeActive;
+export const localLlmJudgeVerdictsHandler = handlers.judgeVerdicts;

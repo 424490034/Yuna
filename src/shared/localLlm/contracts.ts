@@ -1661,6 +1661,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   promptsUsed: { name: 'LocalLlmPromptsUsed', path: '/local-llm/prompts/used' },
   promptsImport: { name: 'LocalLlmPromptsImport', path: '/local-llm/prompts/import' },
   promptsExport: { name: 'LocalLlmPromptsExport', path: '/local-llm/prompts/export' },
+  // 评审模型
+  judgeStart: { name: 'LocalLlmJudgeStart', path: '/local-llm/judge/start' },
+  judgeStop: { name: 'LocalLlmJudgeStop', path: '/local-llm/judge/stop' },
+  judgeActive: { name: 'LocalLlmJudgeActive', path: '/local-llm/judge/active' },
+  judgeVerdicts: { name: 'LocalLlmJudgeVerdicts', path: '/local-llm/judge/verdicts' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话
