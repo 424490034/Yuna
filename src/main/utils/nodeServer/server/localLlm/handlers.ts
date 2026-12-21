@@ -142,6 +142,7 @@ import type {
 } from '../../../../../shared/localLlm/rePractice';
 import { gradeTask, listPractice, readKitTasks } from '../../../localLlm/rePractice';
 import { readReSettings, writeReSettings } from '../../../localLlm/reSettings';
+import { exportReTraces } from '../../../localLlm/reTraceExport';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -517,6 +518,8 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<ReSession | null>;
   // 读取 RE 会话轨迹摘要
   reTraces: () => Promise<ReTraceInfo[]>;
+  // 导出 RE 轨迹
+  reTracesExport: () => Promise<{ path: string; count: number }>;
   // 读取 RE 设置
   reSettingsGet: () => Promise<ReSettings>;
   // 保存 RE 设置
@@ -2233,6 +2236,15 @@ export function createLocalLlmHandlers(
             updatedAt: session.updatedAt,
           };
         });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reTracesExport() {
+      const service = requireService(getService);
+      try {
+        const dir = path.join(path.dirname(service.getConfigFilePath()), 're');
+        return await exportReTraces(dir, getReStore(service));
       } catch {
         throw unavailable();
       }

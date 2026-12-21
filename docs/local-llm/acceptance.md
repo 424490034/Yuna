@@ -1353,6 +1353,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE 批量运行 / 轨迹导出。
 
+## 125. Reverse engineering 完整化 5：轨迹导出
+
+- 新增 `main/utils/localLlm/reTraceExport.ts`：`exportReTraces(dir, store)` 把全部会话（含消息、工具调用与结果）逐行写入 `<配置目录>/re/exports/re-traces-<时间戳>.jsonl`，同名时追加序号，返回 `{ path, count }`。
+- 新增路由 `/local-llm/re/traces-export` 与 `LocalLlmApi.reTracesExport`。
+- `ReWorkspace` 会话列表顶栏新增“导出轨迹”按钮，完成后显示“已导出 N 个会话到 <路径>”。
+- 验证：新增 `reTraceExport.test.ts`（写入 JSONL、count、重复导出不覆盖）；reTraceExport / contracts / handlers 共 113 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE 批量运行。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

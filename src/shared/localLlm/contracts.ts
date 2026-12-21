@@ -1630,6 +1630,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   reSessionUpdate: { name: 'LocalLlmReSessionUpdate', path: '/local-llm/re/session-update' },
   // 读取 RE 会话轨迹摘要
   reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
+  // 导出 RE 轨迹
+  reTracesExport: { name: 'LocalLlmReTracesExport', path: '/local-llm/re/traces-export' },
   // 读取 RE 设置
   reSettingsGet: { name: 'LocalLlmReSettingsGet', path: '/local-llm/re/settings-get' },
   // 保存 RE 设置

@@ -163,6 +163,8 @@ export function ReWorkspace(): ReactElement {
   const [creating, setCreating] = useState(false);
   // 练习窗口
   const [practiceOpen, setPracticeOpen] = useState(false);
+  // 导出提示
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
   // 新会话标题
   const [newTitle, setNewTitle] = useState('');
   // 编辑中的目标
@@ -257,6 +259,16 @@ export function ReWorkspace(): ReactElement {
     [refresh],
   );
 
+  // 导出轨迹
+  const exportTraces = useCallback(async () => {
+    try {
+      const result = await localLlmApi.reTracesExport();
+      setExportMessage(`已导出 ${result.count} 个会话到 ${result.path}`);
+    } catch {
+      setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    }
+  }, []);
+
   // 更新会话字段
   const patchSession = useCallback(
     async (patch: Parameters<typeof localLlmApi.reSessionUpdate>[1]) => {
@@ -299,6 +311,7 @@ export function ReWorkspace(): ReactElement {
             新建会话
           </Button>
           <Button onClick={() => setPracticeOpen(true)}>练习</Button>
+          <Button onClick={() => void exportTraces()}>导出轨迹</Button>
         </Header>
         <Hint>
           {toolCount === null
@@ -308,6 +321,7 @@ export function ReWorkspace(): ReactElement {
               : '未检测到 REA MCP 工具：请在 MCP 设置中配置 REA 服务器（工具名以 rea__ 开头）。'}
         </Hint>
         {error ? <ErrorText>{error}</ErrorText> : null}
+        {exportMessage ? <Hint>{exportMessage}</Hint> : null}
         <List>
           {sessions.length === 0 ? (
             <Empty>还没有逆向会话。点击“新建会话”开始。</Empty>

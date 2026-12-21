@@ -346,6 +346,8 @@ export interface LocalLlmApi {
   reSessionUpdate: (id: string, patch: ReSessionPatch) => Promise<ReSession | null>;
   // 读取 RE 会话轨迹摘要
   reTraces: () => Promise<ReTraceInfo[]>;
+  // 导出 RE 轨迹
+  reTracesExport: () => Promise<{ path: string; count: number }>;
   // 读取 RE 设置
   reSettingsGet: () => Promise<ReSettings>;
   // 保存 RE 设置
@@ -1381,6 +1383,9 @@ export const localLlmApi: LocalLlmApi = {
   },
   async reTraces() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTraces.path, {})) as ReTraceInfo[];
+  },
+  async reTracesExport() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTracesExport.path, {})) as { path: string; count: number };
   },
   async reSettingsGet() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSettingsGet.path, {})) as ReSettings;

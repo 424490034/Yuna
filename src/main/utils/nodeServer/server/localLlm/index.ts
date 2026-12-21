@@ -231,3 +231,6 @@ export const localLlmReSettingsSaveHandler = handlers.reSettingsSave;
 export const localLlmRePracticeListHandler = handlers.rePracticeList;
 // 评分 RE 练习答案
 export const localLlmRePracticeGradeHandler = handlers.rePracticeGrade;
+
+// 导出 RE 轨迹
+export const localLlmReTracesExportHandler = handlers.reTracesExport;

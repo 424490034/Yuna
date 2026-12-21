@@ -127,6 +127,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     reTurn: jest.fn(),
     reSessionUpdate: jest.fn(),
     reTraces: jest.fn(async () => []),
+    reTracesExport: jest.fn(async () => ({ path: '', count: 0 })),
     reSettingsGet: jest.fn(async () => ({ kitDir: '' })),
     reSettingsSave: jest.fn(),
     rePracticeList: jest.fn(async () => ({ sets: [], tasks: [], error: null })),
