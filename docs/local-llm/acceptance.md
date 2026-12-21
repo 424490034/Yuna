@@ -963,6 +963,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 用当前引擎 debug `yuna-local-llm.exe` + CUDA 测试模块运行 `smoke-debug-vision.ps1`：加载 `smolvlm-500m-instruct:q8_0`（backend=cuda，gpuLayers=99）成功；llama-server 日志明确出现 `load_model: loaded multimodal model, '...\\mmproj-SmolVLM-500M-Instruct-Q8_0.gguf'`；以带 data:image/png;base64 的 image_url 用户消息调用 chat，返回 ` Picture.`（prompt 150 / completion 3），随后卸载成功，`LLAMA_PROCS_AFTER_STOP=0`，引擎进程已清理。
 - 结论：视觉模型 + mmproj 的加载与图片消息真实推理链路验证通过；仍未做 MoE 模型与真实 draft 投机解码模型验收。
 
+## 90. 真实 draft 投机解码验收
+
+- 在 CPU 测试模块的 `models/drafts/` 放置 `qwen2.5-0.5b-draft.gguf`（复制的 Qwen2.5-0.5B-Instruct GGUF）；重新扫描得到 `qwen2.5-0.5b-instruct:q4_k_m` 的 `pairing.draft` 为 `drafts/qwen2.5-0.5b-draft.gguf`，能力 `speculativeDecoding=true`。
+- 用当前引擎 debug `yuna-local-llm.exe` + CPU 测试模块，加载 preset `useDraft=true, draftKind=draft-simple, draftTokens=4`。实例 ready；真实 chat 返回 `Hello.`，timings 明确包含 `draft_n=4, draft_n_accepted=1`；卸载成功，`LLAMA_PROCS_AFTER_STOP=0`，引擎进程已清理。
+- 结论：draft 投机解码实际加载、草稿生成与接受路径验证通过（本轮使用同家族 Qwen2.5 0.5B 作为 draft，仅做功能验证，不代表性能收益）。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
