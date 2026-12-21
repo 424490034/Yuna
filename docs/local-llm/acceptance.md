@@ -1608,6 +1608,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：wbench 页面 UI。
 
+## 163. 写作基准页面 UI
+
+- 新增 `components/wbench/WbenchWorkspace.tsx`：左侧运行列表（label、输出数、配对数），右侧新建或详情；运行中每秒轮询 `wbenchGet`；创建（`newRun` → `wbenchSave` → `wbenchStart`）、开始 / 继续、停止、删除、投票（`wbenchSave` 保存）。
+- 新增 `WbenchNewRun.tsx`：标签、内置提示词多选、候选模型多选、温度 / 种子数 / 最大 token；提示输出数 = 提示词 × 候选 × 种子。
+- 新增 `WbenchRunView.tsx`：状态与进度、Elo 分数表（胜 / 负 / 平 / 票数）、成对投票（A 更好 / B 更好 / 平局 / 跳过，对比两段文本）、输出列表（提示词 · 候选 · 种子 · 状态 · 耗时 · 文本）。
+- `LocalLlmContent` 模式页签新增“写作基准”，渲染 `WbenchWorkspace`；`LocalLlmContent.test.tsx` 增加断言与 mock。
+- 验证：LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：voice / rag / pdf / server / cloud / remote / phone / guided / re-clone。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

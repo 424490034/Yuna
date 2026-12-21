@@ -29,6 +29,7 @@ jest.mock('../apis/localLlmApi', () => ({
     reTools: jest.fn(async () => []),
     datasetList: jest.fn(async () => []),
     promptsList: jest.fn(async () => []),
+    wbenchList: jest.fn(async () => []),
   },
 }));
 
@@ -56,6 +57,10 @@ describe('LocalLlmPage 模式切换', () => {
     fireEvent.click(screen.getByText('Dataset'));
     await waitFor(() => expect(screen.getByText('Datasets')).toBeInTheDocument());
     expect(localLlmApi.datasetList).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('写作基准'));
+    await waitFor(() => expect(localLlmApi.wbenchList).toHaveBeenCalled());
+    expect(screen.getAllByText('写作基准').length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());

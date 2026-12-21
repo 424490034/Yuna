@@ -12,6 +12,7 @@ import { WritingWorkspace } from '../components/writing/WritingWorkspace';
 import { CodingWorkspace } from '../components/coding/CodingWorkspace';
 import { ReWorkspace } from '../components/re/ReWorkspace';
 import { DatasetWorkspace } from '../components/dataset/DatasetWorkspace';
+import { WbenchWorkspace } from '../components/wbench/WbenchWorkspace';
 import { ModuleGate } from '../components/ModuleGate';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
@@ -24,7 +25,7 @@ import { useLocalLlmControllerContext } from '../context/LocalLlmControllerConte
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 
 // 工作区模式
-type WorkspaceMode = 'library' | 'adventure' | 'writing' | 'coding' | 're' | 'dataset';
+type WorkspaceMode = 'library' | 'adventure' | 'writing' | 'coding' | 're' | 'dataset' | 'wbench';
 
 // 模式切换栏
 const ModeBar = styled.div`
@@ -62,6 +63,7 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
             { label: 'Coding', value: 'coding' },
             { label: 'Reverse engineering', value: 're' },
             { label: 'Dataset', value: 'dataset' },
+            { label: '写作基准', value: 'wbench' },
           ]}
           onChange={(value) => setMode(value as WorkspaceMode)}
         />
@@ -82,6 +84,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
       ) : null}
       {mode === 'library' ? (
         <ModelLibrary controller={controller} snapshot={snapshot} />
+      ) : mode === 'wbench' ? (
+        <WbenchWorkspace />
       ) : mode === 'dataset' ? (
         <DatasetWorkspace />
       ) : mode === 'coding' ? (
