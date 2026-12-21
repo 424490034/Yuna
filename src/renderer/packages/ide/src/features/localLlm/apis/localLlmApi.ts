@@ -81,6 +81,7 @@ import type { WritingHistoryItem } from '../../../../../../../shared/localLlm/wr
 import type { WritingTrashItem } from '../../../../../../../shared/localLlm/writing';
 import type { WritingStateChange } from '../../../../../../../shared/localLlm/writingState';
 import type { WebToolSettings } from '../../../../../../../shared/localLlm/web';
+import type { SavedPrompt } from '../../../../../../../shared/localLlm/prompts';
 import type {
   DatasetCreate,
   DatasetItem,
@@ -390,6 +391,13 @@ export interface LocalLlmApi {
   // 网页工具设置
   webSettingsGet: () => Promise<WebToolSettings>;
   webSettingsSave: (settings: WebToolSettings) => Promise<WebToolSettings>;
+  // 提示词库
+  promptsList: () => Promise<SavedPrompt[]>;
+  promptsSave: (prompt: { id?: string; title: string; text: string }) => Promise<SavedPrompt[]>;
+  promptsDelete: (id: string) => Promise<SavedPrompt[]>;
+  promptsUsed: (id: string) => Promise<void>;
+  promptsImport: (text: string) => Promise<{ added: number; skipped: number; list: SavedPrompt[] }>;
+  promptsExport: () => Promise<{ count: number; json: string }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1486,6 +1494,24 @@ export const localLlmApi: LocalLlmApi = {
   },
   async webSettingsSave(settings) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.webSettingsSave.path, { settings })) as WebToolSettings;
+  },
+  async promptsList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.promptsList.path, {})) as SavedPrompt[];
+  },
+  async promptsSave(prompt) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.promptsSave.path, { prompt })) as SavedPrompt[];
+  },
+  async promptsDelete(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.promptsDelete.path, { id })) as SavedPrompt[];
+  },
+  async promptsUsed(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.promptsUsed.path, { id });
+  },
+  async promptsImport(text) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.promptsImport.path, { text })) as { added: number; skipped: number; list: SavedPrompt[] };
+  },
+  async promptsExport() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.promptsExport.path, {})) as { count: number; json: string };
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

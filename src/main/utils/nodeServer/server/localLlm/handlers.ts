@@ -154,6 +154,8 @@ import { exportReTraces } from '../../../localLlm/reTraceExport';
 import { readWebSettings, writeWebSettings } from '../../../localLlm/webSettingsStore';
 import { runWebTool, WEB_TOOL_DEFS } from '../../../localLlm/webTools';
 import type { WebToolSettings } from '../../../../../shared/localLlm/web';
+import { PromptStore } from '../../../localLlm/promptStore';
+import type { SavedPrompt } from '../../../../../shared/localLlm/prompts';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
 import { DatasetService } from '../../../localLlm/datasetService';
 import type {
@@ -580,6 +582,17 @@ export interface LocalLlmRouteHandlers {
   webSettingsSave: (
     context?: LocalLlmHandlerContext<{ settings: WebToolSettings }>,
   ) => Promise<WebToolSettings>;
+  // 提示词库
+  promptsList: () => Promise<SavedPrompt[]>;
+  promptsSave: (
+    context?: LocalLlmHandlerContext<{ prompt: { id?: string; title: string; text: string } }>,
+  ) => Promise<SavedPrompt[]>;
+  promptsDelete: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<SavedPrompt[]>;
+  promptsUsed: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
+  promptsImport: (
+    context?: LocalLlmHandlerContext<{ text: string }>,
+  ) => Promise<{ added: number; skipped: number; list: SavedPrompt[] }>;
+  promptsExport: () => Promise<{ count: number; json: string }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -690,6 +703,16 @@ export function createLocalLlmHandlers(
   let reStore: ReSessionStore | null = null;
   let reBatchManager: ReBatchManager | null = null;
   let datasetService: DatasetService | null = null;
+  let promptStore: PromptStore | null = null;
+  // 延迟创建提示词库
+  const getPrompts = (service: LocalLlmService): PromptStore => {
+    if (!promptStore) {
+      promptStore = new PromptStore(
+        path.join(path.dirname(service.getConfigFilePath()), 'prompts.json'),
+      );
+    }
+    return promptStore;
+  };
   // 延迟创建数据集服务
   const getDataset = (service: LocalLlmService): DatasetService => {
     if (!datasetService) {
@@ -2538,6 +2561,63 @@ export function createLocalLlmHandlers(
           path.dirname(service.getConfigFilePath()),
           body.settings as unknown as WebToolSettings,
         );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async promptsList() {
+      const service = requireService(getService);
+      try {
+        return await getPrompts(service).all();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async promptsSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.prompt)) throw unavailable();
+      try {
+        return await getPrompts(service).save(body.prompt);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async promptsDelete(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getPrompts(service).remove(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async promptsUsed(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        await getPrompts(service).used(body.id);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async promptsImport(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.text !== 'string') throw unavailable();
+      try {
+        return await getPrompts(service).importText(body.text);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async promptsExport() {
+      const service = requireService(getService);
+      try {
+        return await getPrompts(service).exportJson();
       } catch {
         throw unavailable();
       }

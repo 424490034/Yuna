@@ -1654,6 +1654,13 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   // 网页工具设置
   webSettingsGet: { name: 'LocalLlmWebSettingsGet', path: '/local-llm/web/settings-get' },
   webSettingsSave: { name: 'LocalLlmWebSettingsSave', path: '/local-llm/web/settings-save' },
+  // 提示词库
+  promptsList: { name: 'LocalLlmPromptsList', path: '/local-llm/prompts/list' },
+  promptsSave: { name: 'LocalLlmPromptsSave', path: '/local-llm/prompts/save' },
+  promptsDelete: { name: 'LocalLlmPromptsDelete', path: '/local-llm/prompts/delete' },
+  promptsUsed: { name: 'LocalLlmPromptsUsed', path: '/local-llm/prompts/used' },
+  promptsImport: { name: 'LocalLlmPromptsImport', path: '/local-llm/prompts/import' },
+  promptsExport: { name: 'LocalLlmPromptsExport', path: '/local-llm/prompts/export' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

@@ -1552,6 +1552,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：prompts / python / judge / wbench。
 
+## 158. 提示词库搬运：共享逻辑、存储与路由
+
+- 新增 `shared/localLlm/prompts.ts`：`SavedPrompt` / `PromptField` / 上限常量、`promptFields`、`fillPrompt`、`builtinValues`、`slashQuery`、`matchPrompts`、`cleanPrompt`、`parsePromptFile`。
+- 新增 `main/utils/localLlm/promptStore.ts`（`PromptStore`）：`<配置目录>/prompts.json` 读写；`all` / `save`（新增或按 id 修改，校验标题与正文长度）/ `remove` / `used`（使用计数）/ `importText`（同标题 + 同正文跳过）/ `exportJson`。
+- 新增 6 条路由：`/local-llm/prompts/list|save|delete|used|import|export`；`LocalLlmApi` 新增 `promptsList` / `promptsSave` / `promptsDelete` / `promptsUsed` / `promptsImport` / `promptsExport`。
+- 新增 `prompts.test.ts`（字段 / 填充 / 斜杠查询 / 匹配 / 规范化）与 `promptStore.test.ts`（保存、修改、计数、导入去重、导出、删除）。
+- 验证：prompts / promptStore / contracts / handlers 共 116 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：提示词库 UI（窗口与输入框 “/” 命令）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

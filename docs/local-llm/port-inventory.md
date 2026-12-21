@@ -25,7 +25,7 @@
 | novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts`；缺 records / watch / voice 等 |
 | pdf（PDF 抽取） | 1396 | ✗ | 未搬运 |
 | phone（手机访问） | 784 | ✗ | 未搬运 |
-| prompts（提示词库） | 105 | ✗ | 未搬运 |
+| prompts（提示词库） | 105 | ◐ | `shared/localLlm/prompts.ts` + `promptStore.ts` + 6 条路由 / API 已搬（保存 / 删除 / 使用计数 / 导入导出）；缺 UI（提示词库窗口与输入框 “/” 命令） |
 | python（Python 沙箱工具） | 124 | ✗ | 未搬运 |
 | rag（文档 RAG） | 661 | ✗ | 未搬运 |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置已搬；缺 clone、skills、pool、remote API |
