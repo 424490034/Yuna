@@ -56,4 +56,46 @@ describe('rePractice', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('读取 sets/* 任务集并带上各自的 setDir', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 're-practice-'));
+    try {
+      await fs.promises.mkdir(path.join(root, 'build'), { recursive: true });
+      await fs.promises.writeFile(
+        path.join(root, 'build', 'tasks.jsonl'),
+        `${JSON.stringify({
+          id: 't1',
+          family: 'exact',
+          tier: 'easy',
+          binary: 't1.exe',
+          prompt: 'p',
+          answer: 'a',
+          check: { type: 'exact', value: 'a' },
+        })}\n`,
+      );
+      const setDir = path.join(root, 'sets', 'set-a');
+      await fs.promises.mkdir(setDir, { recursive: true });
+      await fs.promises.writeFile(path.join(setDir, 'set.json'), JSON.stringify({ label: 'Set A' }));
+      await fs.promises.writeFile(
+        path.join(setDir, 'tasks.jsonl'),
+        `${JSON.stringify({
+          id: 't2',
+          family: 'keyword',
+          tier: 'easy',
+          binary: 't2.exe',
+          prompt: 'p',
+          answer: 'a',
+          check: { type: 'keyword', accept: 'a', reject: [] },
+        })}\n`,
+      );
+      const list = await listPractice(root);
+      expect(list.error).toBeNull();
+      expect(list.tasks).toHaveLength(2);
+      expect(list.sets.map((set) => set.id)).toEqual(['original', 'set-a']);
+      expect(list.sets[1]).toMatchObject({ label: 'Set A', count: 1 });
+      expect(list.tasks.find((task) => task.id === 't2')?.setDir).toBe(setDir);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

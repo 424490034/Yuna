@@ -246,7 +246,10 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
                 <Button
                   size="small"
                   onClick={() =>
-                    props.onStartTask(task, `${settings.kitDir}\\build\\bin\\${task.id}\\${task.binary}`)
+                    props.onStartTask(
+                      task,
+                      `${task.setDir ?? `${settings.kitDir}\\build`}\\bin\\${task.id}\\${task.binary}`,
+                    )
                   }
                 >
                   开始会话

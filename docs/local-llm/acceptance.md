@@ -1488,6 +1488,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 144. RE 练习补齐：多任务集（sets/*）
+
+- `rePractice.readKitTasks` 现在读取 `<kit>/build/tasks.jsonl`（original）以及 `<kit>/sets/<name>/`（需要 `set.json` + `tasks.jsonl` 且 id 合法）；每个任务带上 `set` 与 `setDir`。
+- `listPractice` 按任务集分组返回 `sets`（非 original 的标签读自 `set.json.label`）。
+- `gradeTask`、批量运行 `runTask`、`RePracticeDialog` 的“开始会话”目标路径都优先使用 `task.setDir`，否则回退 `build`。
+- 新增 `rePractice.test.ts` 多任务集用例（sets 顺序、标签、setDir）。
+- 验证：rePractice / contracts / handlers 共 114 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 143. Writing 大纲侧栏补齐：章节 / 场景上移下移
 
 - 参考项目 OutlineTree 支持上移 / 下移章节与场景（含跨章节），本轮在 `WritingEditor` 侧栏补齐：

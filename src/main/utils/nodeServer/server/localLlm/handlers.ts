@@ -648,7 +648,12 @@ export function createLocalLlmHandlers(
           return { kitDir: settings.kitDir, tasks: await readKitTasks(settings.kitDir) };
         },
         runTask: async (task, kitDir) => {
-          const exe = path.join(kitDir, 'build', 'bin', task.id, task.binary);
+          const exe = path.join(
+            task.setDir ?? path.join(kitDir, 'build'),
+            'bin',
+            task.id,
+            task.binary,
+          );
           const session: ReSession = {
             id: `batch-${task.id}-${Date.now()}`,
             title: task.id,

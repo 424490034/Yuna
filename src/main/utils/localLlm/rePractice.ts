@@ -16,6 +16,9 @@ import type {
 // 任务 ID 格式
 const TASK_ID_RE = /^[\w-]{1,80}$/;
 
+// 任务集 ID 格式
+const SET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
 // 解析 tasks.jsonl
 function parseTasks(text: string): RePracticeTask[] {
   return text
@@ -28,10 +31,38 @@ function parseTasks(text: string): RePracticeTask[] {
     );
 }
 
-// 读取 kit 的 build/tasks.jsonl
-export async function readKitTasks(kitDir: string): Promise<RePracticeTask[]> {
-  const text = await fs.readFile(path.join(kitDir, 'build', 'tasks.jsonl'), 'utf8');
+// 读取一个 tasks.jsonl 文件
+async function readTasksFile(file: string): Promise<RePracticeTask[]> {
+  const text = await fs.readFile(file, 'utf8');
   return parseTasks(text);
+}
+
+// 读取 kit 的全部任务（build 原任务集 + sets/* 生成的完整任务集）
+export async function readKitTasks(kitDir: string): Promise<RePracticeTask[]> {
+  const buildDir = path.join(kitDir, 'build');
+  const original = await readTasksFile(path.join(buildDir, 'tasks.jsonl'));
+  const out: RePracticeTask[] = original.map((task) => ({
+    ...task,
+    set: 'original',
+    setDir: buildDir,
+  }));
+  const names = await fs.readdir(path.join(kitDir, 'sets')).catch(() => [] as string[]);
+  for (const name of [...names].sort()) {
+    if (!SET_ID_RE.test(name) || name === 'original') continue;
+    const dir = path.join(kitDir, 'sets', name);
+    const hasMeta = await fs
+      .stat(path.join(dir, 'set.json'))
+      .then((stat) => stat.isFile())
+      .catch(() => false);
+    const hasTasks = await fs
+      .stat(path.join(dir, 'tasks.jsonl'))
+      .then((stat) => stat.isFile())
+      .catch(() => false);
+    if (!hasMeta || !hasTasks) continue;
+    const tasks = await readTasksFile(path.join(dir, 'tasks.jsonl')).catch(() => []);
+    out.push(...tasks.map((task) => ({ ...task, set: name, setDir: dir })));
+  }
+  return out;
 }
 
 // 列出练习任务与任务集
@@ -41,13 +72,34 @@ export async function listPractice(kitDir: string): Promise<RePracticeInfo> {
   }
   try {
     const tasks = await readKitTasks(kitDir);
-    const set: RePracticeSet = {
-      id: 'original',
-      label: 'Original',
-      count: tasks.length,
-      families: [...new Set(tasks.map((task) => task.family))],
-    };
-    return { sets: [set], tasks: tasks.map((task) => ({ ...task, set: 'original' })), error: null };
+    const groups = new Map<string, RePracticeTask[]>();
+    for (const task of tasks) {
+      const id = task.set ?? 'original';
+      const list = groups.get(id) ?? [];
+      list.push(task);
+      groups.set(id, list);
+    }
+    const sets: RePracticeSet[] = [];
+    for (const [id, items] of groups) {
+      let label = id === 'original' ? 'Original' : id;
+      if (id !== 'original') {
+        try {
+          const meta = JSON.parse(
+            await fs.readFile(path.join(kitDir, 'sets', id, 'set.json'), 'utf8'),
+          ) as { label?: unknown };
+          if (typeof meta.label === 'string' && meta.label.trim()) label = meta.label.trim();
+        } catch {
+          // 读取元数据失败时用任务集 ID 作为标签
+        }
+      }
+      sets.push({
+        id,
+        label,
+        count: items.length,
+        families: [...new Set(items.map((task) => task.family))],
+      });
+    }
+    return { sets, tasks, error: null };
   } catch (error) {
     return {
       sets: [],
@@ -182,7 +234,7 @@ export async function gradeTask(
   task: RePracticeTask,
   answer: string | null,
 ): Promise<RePracticeGrade> {
-  const exe = path.join(kitDir, 'build', 'bin', task.id, task.binary);
+  const exe = path.join(task.setDir ?? path.join(kitDir, 'build'), 'bin', task.id, task.binary);
   let passed = false;
   try {
     passed = await checkAnswer(task, answer, exe);
