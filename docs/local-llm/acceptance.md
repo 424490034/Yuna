@@ -1075,6 +1075,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Adventure 渲染层 store 与本地模型窗口内的模式切换 UI。
 
+## 103. 部署功能补齐 49：Adventure 渲染层窗口与模式切换
+
+- `LocalLlmContent` 增加工作区模式切换（`Segmented`：模型库 / Adventure），模型库默认不变；Adventure 复用现有本地模型窗口与主题。
+- 新增 `useAdventureWorkspace` 钩子：冒险列表读取、打开（定位到 `currentId` / `rootId`）、关闭、创建后自动开始开篇、`play` / `choose` / `retry` / `abort` / `go` / `remove`；运行中任务每 700ms 轮询 `adventureJobs`，任务结束重新读取冒险并更新位置与列表。
+- 新增 Adventure 组件：
+  - `AdventureList`：已有冒险列表（题材、段落数、深度）、打开 / 删除（确认）与“新建冒险”入口；
+  - `NewAdventureDialog`：预设开局按钮、标题、题材、前提（必填）、角色、基调、段落长度、选项数、模型（含已加载标记）与温度；
+  - `AdventurePlayView`：段落路径（含选择 / 行动步骤说明）、选项按钮、自由行动输入、重写段落、重新生成选项、删除分支（确认）、返回上一段、状态面板（物品 / 属性 / 事实）、任务状态与警告 / 错误、停止、复制 Markdown 导出；
+  - `AdventureWorkspace`：列表与游玩视图切换。
+- 验证：新增 `useAdventureWorkspace.test.ts` 2 tests（挂载读列表并打开定位、创建后立即开始开篇）通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：本地实机验收 Adventure 窗口；然后继续 Writing、Coding、Reverse engineering 与 build 自动更新器。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

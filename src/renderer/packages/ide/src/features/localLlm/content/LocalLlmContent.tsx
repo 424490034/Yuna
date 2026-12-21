@@ -2,10 +2,14 @@
  * 本地 LLM 管理页内容组件：读取控制器并组合门控、统一提示与模型库。
  */
 import type { ReactElement } from 'react';
-import { Button } from 'antd';
+import { useState } from 'react';
+import { Button, Segmented } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
+import styled from 'styled-components';
 import { ModelLibrary } from '../components/ModelLibrary';
+import { AdventureWorkspace } from '../components/adventure/AdventureWorkspace';
 import { ModuleGate } from '../components/ModuleGate';
+import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
   FailureBanner,
   FailureText,
@@ -15,6 +19,18 @@ import {
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 
+// 工作区模式
+type WorkspaceMode = 'library' | 'adventure';
+
+// 模式切换栏
+const ModeBar = styled.div`
+  display: flex;
+  align-items: center;
+  padding: 8px 24px;
+  border-bottom: 1px solid ${theme.borderSoft};
+  background: ${theme.background};
+`;
+
 // 就绪后的工作区属性
 interface ReadyWorkspaceProps {
   // 页面控制器
@@ -23,6 +39,8 @@ interface ReadyWorkspaceProps {
 
 // 就绪后的工作区：统一失败提示 + 模型库
 function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | null {
+  // 当前工作区模式
+  const [mode, setMode] = useState<WorkspaceMode>('library');
   // 读取当前快照
   const snapshot = controller.snapshot;
   if (!snapshot) {
@@ -30,6 +48,16 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
   }
   return (
     <WorkspaceRoot>
+      <ModeBar>
+        <Segmented
+          value={mode}
+          options={[
+            { label: '模型库', value: 'library' },
+            { label: 'Adventure', value: 'adventure' },
+          ]}
+          onChange={(value) => setMode(value as WorkspaceMode)}
+        />
+      </ModeBar>
       {controller.failureMessage ? (
         <FailureBanner role="alert">
           <FailureText>{controller.failureMessage}</FailureText>
@@ -44,7 +72,11 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
           />
         </FailureBanner>
       ) : null}
-      <ModelLibrary controller={controller} snapshot={snapshot} />
+      {mode === 'library' ? (
+        <ModelLibrary controller={controller} snapshot={snapshot} />
+      ) : (
+        <AdventureWorkspace />
+      )}
     </WorkspaceRoot>
   );
 }
