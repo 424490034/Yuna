@@ -690,6 +690,8 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingStateDelete',
         path: '/local-llm/writing/state-delete',
       },
+      writingCheck: { name: 'LocalLlmWritingCheck', path: '/local-llm/writing/check' },
+      writingChecks: { name: 'LocalLlmWritingChecks', path: '/local-llm/writing/checks' },
       codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
       reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
       loadedPreset: { name: 'LocalLlmLoadedPreset', path: '/local-llm/loaded-preset' },

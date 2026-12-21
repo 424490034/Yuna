@@ -123,6 +123,29 @@ export interface WritingStateFact {
   until: string | null;
 }
 
+// 检查发现的问题类型
+export type WritingFindingType = 'continuity' | 'character' | 'timeline' | 'pov' | 'tense' | 'other';
+
+// 一条检查发现
+export interface WritingCheckFinding {
+  type: WritingFindingType;
+  // 场景中的原文引用
+  quote: string;
+  // 问题说明
+  problem: string;
+  // 与什么冲突
+  conflictsWith: string;
+  // 修改建议
+  suggestion: string;
+}
+
+// 某个场景的检查结果
+export interface WritingCheckResult {
+  sceneId: string;
+  findings: WritingCheckFinding[];
+  checkedAt: number;
+}
+
 // 写作任务类型
 export type WritingJobKind = 'continue' | 'draft';
 

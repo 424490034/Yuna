@@ -1581,6 +1581,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmWritingStateDelete',
     path: '/local-llm/writing/state-delete',
   },
+  // 检查一个写作场景
+  writingCheck: { name: 'LocalLlmWritingCheck', path: '/local-llm/writing/check' },
+  // 读取写作检查结果
+  writingChecks: { name: 'LocalLlmWritingChecks', path: '/local-llm/writing/checks' },
   // Coding 模式对话
   codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
   // Reverse engineering 模式对话

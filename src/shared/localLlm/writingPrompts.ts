@@ -10,6 +10,7 @@ import type {
 } from './writing';
 import { matchEntries } from './writingTriggers';
 import { stateLinesForScene } from './writingState';
+import { WRITING_CHECK_TASK } from './writingChecks';
 
 // 设定集提示词字符预算
 export const WRITING_BIBLE_BUDGET = 4000;
@@ -131,5 +132,34 @@ export function writingUserMessage(
       ? `Continue this scene from where it stops, writing about ${words} characters of new prose. Output only the new text.`
       : `Write this scene as prose, about ${words} characters. Output only the scene text.`,
   );
+  return lines.join('\n\n');
+}
+
+// 检查场景的用户消息
+export function writingCheckUserMessage(
+  state: WritingProjectState,
+  sceneId: string,
+): string {
+  const found = findWritingScene(state, sceneId);
+  if (!found) return '';
+  const { chapter, scene } = found;
+  const lines: string[] = [];
+  if (chapter.title.trim()) lines.push(`Chapter: ${chapter.title.trim()}`);
+  if (chapter.summary.trim()) lines.push(`Chapter summary: ${chapter.summary.trim()}`);
+  if (scene.title.trim()) lines.push(`Scene: ${scene.title.trim()}`);
+  if (scene.beats.trim()) lines.push(`Scene plan:\n${scene.beats.trim()}`);
+  if (scene.summary.trim()) lines.push(`What happens in this scene so far:\n${scene.summary.trim()}`);
+  const bible = bibleTextForScene(state, sceneId);
+  if (bible) lines.push(`Story bible:\n${bible}`);
+  const stateLines = stateLinesForScene(
+    state.state ?? [],
+    state.outline,
+    sceneId,
+    state.bible ?? [],
+  );
+  if (stateLines.length > 0) lines.push(`Tracked state before this scene:\n${stateLines.join('\n')}`);
+  const text = state.texts[sceneId] ?? '';
+  lines.push(`The scene:\n${text}`);
+  lines.push(WRITING_CHECK_TASK);
   return lines.join('\n\n');
 }

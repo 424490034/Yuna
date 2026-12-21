@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import type { WritingOutline, WritingSceneStatus } from '../../../../../../../../shared/localLlm/writing';
+import type { WritingCheckResult } from '../../../../../../../../shared/localLlm/writing';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
@@ -169,6 +170,10 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const [bibleOpen, setBibleOpen] = useState(false);
   // 状态追踪窗口是否打开
   const [stateOpen, setStateOpen] = useState(false);
+  // 检查结果（按场景）
+  const [checks, setChecks] = useState<Record<string, WritingCheckResult>>({});
+  // 检查中
+  const [checking, setChecking] = useState(false);
 
   // 项目变化时重置本地副本
   useEffect(() => {
@@ -193,6 +198,15 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
       .then(setModels)
       .catch(() => undefined);
   }, []);
+
+  // 读取已保存的检查结果
+  useEffect(() => {
+    if (!projectState) return;
+    void localLlmApi
+      .writingChecks(projectState.project.id)
+      .then(setChecks)
+      .catch(() => undefined);
+  }, [projectState]);
 
   // 当前场景及其章节
   const current = useMemo(() => {
@@ -306,6 +320,23 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     setMessage('正文已保存');
   }, [state, text]);
 
+  // 检查当前场景
+  const runCheck = useCallback(async () => {
+    if (!projectState || !state.selectedSceneId || checking) return;
+    setChecking(true);
+    try {
+      const result = await localLlmApi.writingCheck(
+        projectState.project.id,
+        state.selectedSceneId,
+      );
+      setChecks((previous) => ({ ...previous, [result.sceneId]: result }));
+    } catch {
+      setMessage('检查失败');
+    } finally {
+      setChecking(false);
+    }
+  }, [checking, projectState, state.selectedSceneId]);
+
   // 保存项目标题
   const saveTitle = useCallback(() => {
     if (projectState && title.trim() && title !== projectState.project.title) {
@@ -318,6 +349,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   }
 
   const running = state.job !== null && ['queued', 'preparing', 'writing'].includes(state.job.status);
+  const checkResult = state.selectedSceneId ? (checks[state.selectedSceneId] ?? null) : null;
 
   return (
     <Wrap>
@@ -475,6 +507,9 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                 >
                   续写
                 </Button>
+                <Button loading={checking} disabled={checking || running} onClick={() => void runCheck()}>
+                  检查连续性
+                </Button>
                 {running ? (
                   <Button icon={<StopOutlined />} onClick={() => void state.abort()}>
                     停止
@@ -507,6 +542,20 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                     </Button>
                   </Row>
                 </>
+              ) : null}
+              {checkResult ? (
+                <ResultBox aria-label="场景检查结果">
+                  {checkResult.findings.length === 0
+                    ? '检查完成：没有发现问题。'
+                    : checkResult.findings
+                        .map(
+                          (finding, index) =>
+                            `${index + 1}. [${finding.type}] ${finding.problem}\n   引用：${finding.quote}${
+                              finding.conflictsWith ? `\n   冲突：${finding.conflictsWith}` : ''
+                            }${finding.suggestion ? `\n   建议：${finding.suggestion}` : ''}`,
+                        )
+                        .join('\n\n')}
+                </ResultBox>
               ) : null}
               {message ? <Hint>{message}</Hint> : null}
               {state.error ? <ErrorText>{state.error}</ErrorText> : null}

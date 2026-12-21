@@ -23,6 +23,10 @@ import type {
   WritingStateFact,
   WritingStateKind,
 } from '../../../shared/localLlm/writing';
+import type {
+  WritingCheckFinding,
+  WritingCheckResult,
+} from '../../../shared/localLlm/writing';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // 项目 ID 格式
@@ -275,6 +279,51 @@ export class WritingStore {
       id,
       facts.filter((fact) => fact.id !== factId),
     );
+  }
+
+  // 读取全部场景的检查结果
+  async readChecks(id: string): Promise<Record<string, WritingCheckResult>> {
+    const raw = await readJson<unknown>(path.join(this.projectDir(id), 'checks.json'), null);
+    if (typeof raw !== 'object' || raw === null) return {};
+    const byScene = (raw as { byScene?: unknown }).byScene;
+    if (typeof byScene !== 'object' || byScene === null) return {};
+    const out: Record<string, WritingCheckResult> = {};
+    for (const [sceneId, value] of Object.entries(byScene as Record<string, unknown>)) {
+      if (typeof value !== 'object' || value === null) continue;
+      const v = value as { findings?: unknown; checkedAt?: unknown };
+      if (!Array.isArray(v.findings)) continue;
+      const findings: WritingCheckFinding[] = [];
+      for (const item of v.findings) {
+        if (typeof item !== 'object' || item === null) continue;
+        const f = item as Record<string, unknown>;
+        if (typeof f.quote !== 'string' || typeof f.problem !== 'string') continue;
+        findings.push({
+          type: typeof f.type === 'string' ? (f.type as WritingCheckFinding['type']) : 'other',
+          quote: f.quote,
+          problem: f.problem,
+          conflictsWith: typeof f.conflictsWith === 'string' ? f.conflictsWith : '',
+          suggestion: typeof f.suggestion === 'string' ? f.suggestion : '',
+        });
+      }
+      out[sceneId] = {
+        sceneId,
+        findings,
+        checkedAt: typeof v.checkedAt === 'number' ? v.checkedAt : 0,
+      };
+    }
+    return out;
+  }
+
+  // 保存某场景的检查结果
+  async saveCheckResult(id: string, result: WritingCheckResult): Promise<void> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    const existing = await this.readChecks(id);
+    existing[result.sceneId] = result;
+    await writeJsonAtomic(path.join(this.projectDir(id), 'checks.json'), {
+      format: 1,
+      byScene: existing,
+    });
   }
 
   // 读取全部设定条目

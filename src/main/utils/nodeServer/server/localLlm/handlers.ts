@@ -104,10 +104,12 @@ import type {
   WritingBibleKind,
 } from '../../../../../shared/localLlm/writing';
 import type { WritingStateFact } from '../../../../../shared/localLlm/writing';
+import type { WritingCheckResult } from '../../../../../shared/localLlm/writing';
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
 import { runReChat } from '../../../localLlm/reChat';
+import { runWritingCheck } from '../../../localLlm/writingCheck';
 
 // 路由请求上下文的最小结构
 export interface LocalLlmHandlerContext<T = unknown> {
@@ -423,6 +425,14 @@ export interface LocalLlmRouteHandlers {
   writingStateDelete: (
     context?: LocalLlmHandlerContext<{ id: string; factId: string }>,
   ) => Promise<{ ok: true }>;
+  // 检查一个写作场景
+  writingCheck: (
+    context?: LocalLlmHandlerContext<{ id: string; sceneId: string }>,
+  ) => Promise<WritingCheckResult>;
+  // 读取写作检查结果
+  writingChecks: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<Record<string, WritingCheckResult>>;
   // Coding 模式对话
   codingChat: (
     context?: LocalLlmHandlerContext<{
@@ -1817,6 +1827,46 @@ export function createLocalLlmHandlers(
       try {
         await getWriting(service).store.deleteStateFact(body.id, body.factId);
         return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingCheck(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.sceneId !== 'string'
+      ) {
+        throw unavailable();
+      }
+      try {
+        const writing = getWriting(service);
+        const state = await writing.store.get(body.id);
+        const findings = await runWritingCheck(
+          service,
+          (modelId) => service.getModeDefaults()[modelId],
+          state,
+          body.sceneId,
+        );
+        const result: WritingCheckResult = {
+          sceneId: body.sceneId,
+          findings,
+          checkedAt: Date.now(),
+        };
+        await writing.store.saveCheckResult(body.id, result);
+        return result;
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingChecks(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        return await getWriting(service).store.readChecks(body.id);
       } catch {
         throw unavailable();
       }

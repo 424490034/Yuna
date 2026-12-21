@@ -1261,6 +1261,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：检查（continuity 等）、历史版本、guided 模式。
 
+## 118. Writing 完整化 4：场景检查（连续性 / 角色 / 时间线 / 视角 / 时态）
+
+- `shared/localLlm/writing.ts` 新增 `WritingFindingType`、`WritingCheckFinding`（type、quote、problem、conflictsWith、suggestion）、`WritingCheckResult`（sceneId、findings、checkedAt）。
+- 新增 `shared/localLlm/writingChecks.ts`：`CHECK_SCHEMA`（findings 数组，最多 20 条）、`WRITING_CHECK_TASK`（检查说明）与 `parseWritingCheckReply`（容错解析 JSON / 代码围栏，过滤空 quote/problem，未知类型归为 other）。
+- `writingPrompts.ts` 新增 `writingCheckUserMessage`（章节 / 场景 / 设定集 / 状态 / 场景正文 + 检查任务）。
+- 新增 `main/utils/localLlm/writingCheck.ts` 的 `runWritingCheck`：解析模型（优先已就绪，否则按 writing 模式加载覆盖加载），用 `response_format` JSON Schema 发送检查请求，返回 findings。
+- `WritingStore` 新增 `readChecks` / `saveCheckResult`（`checks.json`：`{ format: 1, byScene }`）。
+- 新增路由 `/local-llm/writing/check`（检查并保存）与 `/local-llm/writing/checks`（读取已保存结果）；`LocalLlmApi.writingCheck` / `writingChecks`。
+- `WritingEditor` 新增“检查连续性”按钮与检查结果展示（类型、问题、引用、冲突、建议）。
+- 验证：新增 `writingChecks.test.ts`（解析）、`writingCheck.test.ts`（假模型客户端：请求含场景正文与 JSON Schema，解析 findings）；checks / check / contracts / handlers 共 115 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：历史版本、guided 模式；然后 Reverse engineering。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

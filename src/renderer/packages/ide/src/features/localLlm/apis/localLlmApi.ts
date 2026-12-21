@@ -76,6 +76,7 @@ import type {
   WritingBibleKind,
 } from '../../../../../../../shared/localLlm/writing';
 import type { WritingStateFact } from '../../../../../../../shared/localLlm/writing';
+import type { WritingCheckResult } from '../../../../../../../shared/localLlm/writing';
 import { getServePort } from '../../../config/setupAxios';
 
 // 管理页使用的 preload 最小能力形状
@@ -292,6 +293,10 @@ export interface LocalLlmApi {
   writingStateEnd: (id: string, factId: string, until: string) => Promise<void>;
   // 删除写作状态事实
   writingStateDelete: (id: string, factId: string) => Promise<void>;
+  // 检查一个写作场景
+  writingCheck: (id: string, sceneId: string) => Promise<WritingCheckResult>;
+  // 读取写作检查结果
+  writingChecks: (id: string) => Promise<Record<string, WritingCheckResult>>;
   // Coding 模式对话
   codingChat: (input: {
     modelId: string | null;
@@ -1263,6 +1268,12 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingStateDelete(id, factId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStateDelete.path, { id, factId });
+  },
+  async writingCheck(id, sceneId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingCheck.path, { id, sceneId })) as WritingCheckResult;
+  },
+  async writingChecks(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingChecks.path, { id })) as Record<string, WritingCheckResult>;
   },
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {

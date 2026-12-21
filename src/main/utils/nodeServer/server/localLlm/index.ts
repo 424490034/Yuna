@@ -183,3 +183,8 @@ export const localLlmWritingStateAddHandler = handlers.writingStateAdd;
 export const localLlmWritingStateEndHandler = handlers.writingStateEnd;
 // 删除写作状态事实
 export const localLlmWritingStateDeleteHandler = handlers.writingStateDelete;
+
+// 检查一个写作场景
+export const localLlmWritingCheckHandler = handlers.writingCheck;
+// 读取写作检查结果
+export const localLlmWritingChecksHandler = handlers.writingChecks;
