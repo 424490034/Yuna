@@ -3,11 +3,24 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Select } from 'antd';
+import { Button, Input, Select } from 'antd';
 import {
   ArrowLeftOutlined,
+  BgColorsOutlined,
+  BookOutlined,
+  CompassOutlined,
+  CompressOutlined,
+  DatabaseOutlined,
+  EditOutlined,
+  ExpandOutlined,
+  FileTextOutlined,
+  HistoryOutlined,
+  MessageOutlined,
   PlusOutlined,
+  PlayCircleOutlined,
+  ReadOutlined,
   SaveOutlined,
+  SafetyCertificateOutlined,
   StopOutlined,
 } from '@ant-design/icons';
 import styled from 'styled-components';
@@ -23,6 +36,7 @@ import { WritingHistoryDialog } from './WritingHistoryDialog';
 import { WritingGuidedDialog } from './WritingGuidedDialog';
 import { WritingStyleDialog } from './WritingStyleDialog';
 import { WritingInterviewDialog } from './WritingInterviewDialog';
+import { WritingSidePanel } from './WritingSidePanel';
 
 // 容器
 const Wrap = styled.div`
@@ -60,15 +74,131 @@ const Side = styled.aside`
   gap: 8px;
 `;
 
-// 右栏
+// 中间编辑区
 const Main = styled.div`
   flex: 1;
   min-width: 0;
-  overflow-y: auto;
-  padding: 16px 20px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+`;
+
+// 顶栏标题输入
+const TitleInput = styled(Input)`
+  && {
+    width: 240px;
+    border-color: transparent;
+    background: transparent;
+    font-weight: var(--void-font-weight-semibold);
+  }
+`;
+
+// 顶栏占位
+const HeaderSpacer = styled.div`
+  flex: 1;
+`;
+
+// 场景标题栏
+const SceneBar = styled.div`
+  display: flex;
+  align-items: center;
   gap: 10px;
+  padding: 14px 24px 8px;
+`;
+
+// 场景标题组
+const SceneHeading = styled.div`
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+`;
+
+// 场景名
+const SceneName = styled.div`
+  font-size: var(--void-font-size-lg);
+  font-weight: var(--void-font-weight-semibold);
+  color: ${theme.textPrimary};
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+// 场景状态标签
+const Chip = styled.span`
+  flex-shrink: 0;
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textMuted};
+  border: 1px solid ${theme.borderSoft};
+  border-radius: 999px;
+  padding: 1px 8px;
+`;
+
+// 场景元信息
+const SceneMeta = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 工具栏
+const Toolbar = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 24px 10px;
+`;
+
+// 工具组
+const ToolGroup = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+`;
+
+// 工具分隔线
+const ToolDivider = styled.div`
+  width: 1px;
+  height: 18px;
+  background: ${theme.borderSoft};
+  margin: 0 4px;
+`;
+
+// 正文区
+const Prose = styled.div`
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0 24px 12px;
+`;
+
+// 正文输入
+const ProseInput = styled(Input.TextArea)`
+  && {
+    flex: 1;
+    resize: none;
+    font-size: var(--void-font-size-sm);
+    line-height: 1.9;
+  }
+`;
+
+// 空状态
+const EmptyHint = styled.div`
+  margin: auto;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-sm);
+`;
+
+// 结果区容器
+const ResultArea = styled.div`
+  padding: 0 24px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 `;
 
 // 章节卡片
@@ -99,15 +229,6 @@ const Row = styled.div`
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-`;
-
-// 字段
-const Field = styled.label`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
 `;
 
 // 提示
@@ -396,6 +517,9 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
 
   const running = state.job !== null && ['queued', 'preparing', 'writing'].includes(state.job.status);
   const checkResult = state.selectedSceneId ? (checks[state.selectedSceneId] ?? null) : null;
+  const statusLabel = current
+    ? (STATUS_OPTIONS.find((item) => item.value === current.scene.status)?.label ?? '')
+    : '';
 
   return (
     <Wrap>
@@ -409,9 +533,10 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           aria-label="返回项目列表"
           onClick={state.closeProject}
         />
-        <Input
+        <TitleInput
           size="small"
           value={title}
+          aria-label="项目标题"
           onChange={(event) => setTitle(event.target.value)}
           onBlur={saveTitle}
           onPressEnter={saveTitle}
@@ -428,24 +553,61 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           ]}
           onChange={(value: string) => void state.updateProject({ modelId: value || null })}
         />
-        <Button size="small" onClick={() => setBibleOpen(true)}>
-          设定集
-        </Button>
-        <Button size="small" onClick={() => setStateOpen(true)}>
-          状态
-        </Button>
-        <Button size="small" onClick={() => setHistoryOpen(true)}>
-          历史
-        </Button>
-        <Button size="small" onClick={() => setGuidedOpen(true)}>
-          向导
-        </Button>
-        <Button size="small" onClick={() => setStyleOpen(true)}>
-          风格
-        </Button>
-        <Button size="small" onClick={() => setInterviewOpen(true)}>
-          访谈
-        </Button>
+        <HeaderSpacer />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<BookOutlined />}
+          title="设定集"
+          aria-label="设定集"
+          onClick={() => setBibleOpen(true)}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<DatabaseOutlined />}
+          title="状态追踪"
+          aria-label="状态追踪"
+          onClick={() => setStateOpen(true)}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<HistoryOutlined />}
+          title="历史版本"
+          aria-label="历史版本"
+          onClick={() => setHistoryOpen(true)}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<CompassOutlined />}
+          title="写作向导"
+          aria-label="写作向导"
+          onClick={() => setGuidedOpen(true)}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<BgColorsOutlined />}
+          title="风格说明"
+          aria-label="风格说明"
+          onClick={() => setStyleOpen(true)}
+        />
+        <Button
+          type="text"
+          shape="circle"
+          size="small"
+          icon={<MessageOutlined />}
+          title="角色访谈"
+          aria-label="角色访谈"
+          onClick={() => setInterviewOpen(true)}
+        />
       </Header>
       <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
       <Body>
@@ -494,163 +656,187 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
         <Main>
           {current ? (
             <>
-              <Row>
-                <Field>
-                  <span>场景标题</span>
-                  <Input
-                    value={current.scene.title}
-                    onChange={(event) => patchScene({ title: event.target.value })}
-                  />
-                </Field>
-                <Field>
-                  <span>状态</span>
-                  <Select
-                    value={current.scene.status}
-                    options={STATUS_OPTIONS}
-                    onChange={(status: WritingSceneStatus) => patchScene({ status })}
-                  />
-                </Field>
-                <Field>
-                  <span>目标字数</span>
-                  <InputNumber
-                    value={current.scene.targetWords}
-                    min={0}
-                    onChange={(value) => patchScene({ targetWords: typeof value === 'number' ? value : null })}
-                  />
-                </Field>
-              </Row>
-              <Field>
-                <span>场景计划 / 节拍</span>
-                <Input.TextArea
-                  rows={3}
-                  value={current.scene.beats}
-                  onChange={(event) => patchScene({ beats: event.target.value })}
-                />
-              </Field>
-              <Field>
-                <span>已写内容摘要</span>
-                <Input.TextArea
-                  rows={2}
-                  value={current.scene.summary}
-                  onChange={(event) => patchScene({ summary: event.target.value })}
-                />
-              </Field>
-              <Field>
-                <span>场景正文（{text.length} 字）</span>
-                <Input.TextArea
-                  rows={14}
-                  value={text}
-                  onChange={(event) => setText(event.target.value)}
-                />
-              </Field>
-              <Row>
+              <SceneBar>
+                <SceneHeading>
+                  <SceneName>{current.scene.title || '未命名场景'}</SceneName>
+                  <Chip>{statusLabel}</Chip>
+                </SceneHeading>
+                <SceneMeta>
+                  <span>{text.length} 字</span>
+                  <Button
+                    type="primary"
+                    size="small"
+                    icon={<SaveOutlined />}
+                    loading={saving}
+                    onClick={() => void saveText()}
+                  >
+                    保存正文
+                  </Button>
+                </SceneMeta>
+              </SceneBar>
+              <Toolbar role="toolbar" aria-label="写作动作">
+                <ToolGroup role="group" aria-label="写作">
+                  <Button
+                    size="small"
+                    icon={<EditOutlined />}
+                    loading={running}
+                    disabled={running}
+                    onClick={() => void state.startWrite('draft')}
+                  >
+                    起草
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<PlayCircleOutlined />}
+                    disabled={running}
+                    onClick={() => void state.startWrite('continue')}
+                  >
+                    续写
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<MessageOutlined />}
+                    disabled={running}
+                    onClick={() => void state.startWrite('dialogue')}
+                  >
+                    对话
+                  </Button>
+                </ToolGroup>
+                <ToolDivider />
+                <ToolGroup role="group" aria-label="改写">
+                  <Button
+                    size="small"
+                    icon={<EditOutlined />}
+                    disabled={running}
+                    onClick={() => void state.startWrite('rewrite')}
+                  >
+                    改写
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<ExpandOutlined />}
+                    disabled={running}
+                    onClick={() => void state.startWrite('expand')}
+                  >
+                    扩写
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<CompressOutlined />}
+                    disabled={running}
+                    onClick={() => void state.startWrite('condense')}
+                  >
+                    压缩
+                  </Button>
+                </ToolGroup>
+                <ToolDivider />
+                <ToolGroup role="group" aria-label="总结">
+                  <Button
+                    size="small"
+                    icon={<FileTextOutlined />}
+                    disabled={running}
+                    onClick={() => void state.startWrite('summarizeScene')}
+                  >
+                    总结场景
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<ReadOutlined />}
+                    disabled={running}
+                    onClick={() => void state.startWrite('summarizeChapter')}
+                  >
+                    总结章节
+                  </Button>
+                </ToolGroup>
+                <ToolDivider />
                 <Button
-                  type="primary"
-                  icon={<SaveOutlined />}
-                  loading={saving}
-                  onClick={() => void saveText()}
+                  size="small"
+                  icon={<SafetyCertificateOutlined />}
+                  loading={checking}
+                  disabled={checking || running}
+                  onClick={() => void runCheck()}
                 >
-                  保存正文
-                </Button>
-                <Button
-                  loading={running}
-                  disabled={running}
-                  onClick={() => void state.startWrite('draft')}
-                >
-                  起草本场景
-                </Button>
-                <Button
-                  disabled={running}
-                  onClick={() => void state.startWrite('continue')}
-                >
-                  续写
-                </Button>
-                <Button disabled={running} onClick={() => void state.startWrite('rewrite')}>
-                  改写
-                </Button>
-                <Button disabled={running} onClick={() => void state.startWrite('dialogue')}>
-                  对话化
-                </Button>
-                <Button disabled={running} onClick={() => void state.startWrite('expand')}>
-                  扩写
-                </Button>
-                <Button disabled={running} onClick={() => void state.startWrite('condense')}>
-                  压缩
-                </Button>
-                <Button disabled={running} onClick={() => void state.startWrite('summarizeScene')}>
-                  总结场景
-                </Button>
-                <Button disabled={running} onClick={() => void state.startWrite('summarizeChapter')}>
-                  总结章节
-                </Button>
-                <Button loading={checking} disabled={checking || running} onClick={() => void runCheck()}>
                   检查连续性
                 </Button>
                 {running ? (
-                  <Button icon={<StopOutlined />} onClick={() => void state.abort()}>
+                  <Button size="small" danger icon={<StopOutlined />} onClick={() => void state.abort()}>
                     停止
                   </Button>
                 ) : null}
-              </Row>
-              {state.job ? (
-                <Hint>
-                  任务状态：{state.job.status}
-                  {state.job.error ? ` · ${state.job.error}` : ''}
-                  {state.job.warnings.length ? ` · ${state.job.warnings.join(' ')}` : ''}
-                </Hint>
-              ) : null}
-              {state.job?.status === 'done' && state.job.text ? (
-                <>
-                  <ResultBox aria-label="模型生成的正文">{state.job.text}</ResultBox>
-                  {state.job.kind === 'summarizeScene' || state.job.kind === 'summarizeChapter' ? (
-                    <Row>
-                      <Button type="primary" size="small" onClick={() => void applySummary()}>
-                        {state.job.kind === 'summarizeScene' ? '写入场景概要' : '写入章节概要'}
-                      </Button>
-                      <Button size="small" onClick={state.clearJob}>
-                        放弃
-                      </Button>
-                    </Row>
-                  ) : (
-                    <Row>
-                      <Button
-                        type="primary"
-                        size="small"
-                        onClick={() => void state.applyJobResult('append')}
-                      >
-                        追加到正文
-                      </Button>
-                      <Button size="small" onClick={() => void state.applyJobResult('replace')}>
-                        替换正文
-                      </Button>
-                      <Button size="small" onClick={state.clearJob}>
-                        放弃
-                      </Button>
-                    </Row>
-                  )}
-                </>
-              ) : null}
-              {checkResult ? (
-                <ResultBox aria-label="场景检查结果">
-                  {checkResult.findings.length === 0
-                    ? '检查完成：没有发现问题。'
-                    : checkResult.findings
-                        .map(
-                          (finding, index) =>
-                            `${index + 1}. [${finding.type}] ${finding.problem}\n   引用：${finding.quote}${
-                              finding.conflictsWith ? `\n   冲突：${finding.conflictsWith}` : ''
-                            }${finding.suggestion ? `\n   建议：${finding.suggestion}` : ''}`,
-                        )
-                        .join('\n\n')}
-                </ResultBox>
-              ) : null}
-              {message ? <Hint>{message}</Hint> : null}
-              {state.error ? <ErrorText>{state.error}</ErrorText> : null}
+              </Toolbar>
+              <ResultArea>
+                {state.job ? (
+                  <Hint>
+                    任务状态：{state.job.status}
+                    {state.job.error ? ` · ${state.job.error}` : ''}
+                    {state.job.warnings.length ? ` · ${state.job.warnings.join(' ')}` : ''}
+                  </Hint>
+                ) : null}
+                {state.job?.status === 'done' && state.job.text ? (
+                  <>
+                    <ResultBox aria-label="模型生成的正文">{state.job.text}</ResultBox>
+                    {state.job.kind === 'summarizeScene' || state.job.kind === 'summarizeChapter' ? (
+                      <Row>
+                        <Button type="primary" size="small" onClick={() => void applySummary()}>
+                          {state.job.kind === 'summarizeScene' ? '写入场景概要' : '写入章节概要'}
+                        </Button>
+                        <Button size="small" onClick={state.clearJob}>
+                          放弃
+                        </Button>
+                      </Row>
+                    ) : (
+                      <Row>
+                        <Button
+                          type="primary"
+                          size="small"
+                          onClick={() => void state.applyJobResult('append')}
+                        >
+                          追加到正文
+                        </Button>
+                        <Button size="small" onClick={() => void state.applyJobResult('replace')}>
+                          替换正文
+                        </Button>
+                        <Button size="small" onClick={state.clearJob}>
+                          放弃
+                        </Button>
+                      </Row>
+                    )}
+                  </>
+                ) : null}
+                {message ? <Hint>{message}</Hint> : null}
+                {state.error ? <ErrorText>{state.error}</ErrorText> : null}
+              </ResultArea>
+              <Prose>
+                <ProseInput
+                  value={text}
+                  placeholder="在这里写正文，或用上方按钮让模型起草、续写与改写……"
+                  onChange={(event) => setText(event.target.value)}
+                />
+              </Prose>
             </>
           ) : (
-            <Hint>在左侧选择或添加一个场景。</Hint>
+            <EmptyHint>在左侧选择或添加一个场景。</EmptyHint>
           )}
         </Main>
+        <WritingSidePanel
+          chapter={current?.chapter ?? null}
+          scene={current?.scene ?? null}
+          outline={outline}
+          sceneId={state.selectedSceneId}
+          checkResult={checkResult}
+          stateFacts={projectState.state ?? []}
+          bible={projectState.bible ?? []}
+          wordCount={text.length}
+          checking={checking}
+          onPatchScene={patchScene}
+          onRunCheck={() => void runCheck()}
+          onOpenState={() => setStateOpen(true)}
+          onOpenBible={() => setBibleOpen(true)}
+          onOpenGuided={() => setGuidedOpen(true)}
+          onOpenStyle={() => setStyleOpen(true)}
+          onOpenInterview={() => setInterviewOpen(true)}
+          onOpenHistory={() => setHistoryOpen(true)}
+        />
       </Body>
       {projectState ? (
         <WritingBibleDialog

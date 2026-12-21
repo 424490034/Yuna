@@ -1452,6 +1452,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - typecheck 仅剩 40 个与本任务无关的既有 clipboard / Electron 类型错误（共享 node_modules 的 electron 版本变化所致），localLlm 相关文件无 TS 错误。
 - 工作区非本任务的 `resources/browser-relay/extension/offscreen.js` 修改未提交。
 
+## 134. UI 风格对齐 1：Writing 编辑器三栏布局
+
+- `WritingEditor` 重排为「大纲侧栏 | 场景编辑区 | 右侧面板」三栏：
+  - 顶栏：返回、项目标题（无边框输入）、模型选择、右侧图标按钮（设定集 / 状态 / 历史 / 向导 / 风格 / 访谈，均有 title 与 aria-label）。
+  - 中间：场景标题栏（场景名、状态标签、字数、保存正文）、写作工具栏（写作组：起草 / 续写 / 对话；改写组：改写 / 扩写 / 压缩；总结组：总结场景 / 总结章节；检查连续性；停止）、结果区、正文输入（占满剩余高度）。
+  - 场景字段（标题 / 状态 / 目标字数 / 节拍 / 摘要）与检查结果移入右侧面板。
+- 新增 `WritingSidePanel`：分页 场景 / 检查 / 状态 / 设定 / 项目；检查分页显示发现列表，状态分页显示生效事实，设定分页列出条目，项目分页显示统计与向导 / 风格 / 访谈 / 历史入口。
+- 新增 `WritingEditor.test.tsx` 渲染冒烟测试：打开项目后可见三栏布局、写作工具栏与侧栏分页切换。
+- 验证：LocalLlmContent / WritingEditor 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE 页面风格对齐，以及 Writing 其余面板。
+
 ## 131. Writing 完整化 11：角色访谈
 
 - `writingPrompts.ts` 新增 `writingInterviewSystem(state, entryId)`：以设定条目角色身份对话的系统提示（角色名 + 条目正文 + 风格说明 + 当前未结束的状态事实）。

@@ -1,0 +1,372 @@
+/**
+ * Writing 右侧面板：场景信息、检查、状态、设定与项目几个分页。
+ */
+import { useMemo, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, InputNumber, Select } from 'antd';
+import styled from 'styled-components';
+import type {
+  WritingBibleEntry,
+  WritingChapter,
+  WritingCheckResult,
+  WritingFindingType,
+  WritingOutline,
+  WritingScene,
+  WritingSceneStatus,
+  WritingStateFact,
+} from '../../../../../../../../shared/localLlm/writing';
+import { WRITING_STATE_KIND_LABELS } from '../../../../../../../../shared/localLlm/writingState';
+import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+
+// 分页
+type PanelTab = 'scene' | 'checks' | 'state' | 'bible' | 'project';
+
+// 分页定义
+const TABS: { id: PanelTab; label: string }[] = [
+  { id: 'scene', label: '场景' },
+  { id: 'checks', label: '检查' },
+  { id: 'state', label: '状态' },
+  { id: 'bible', label: '设定' },
+  { id: 'project', label: '项目' },
+];
+
+// 场景状态选项
+const STATUS_OPTIONS: { value: WritingSceneStatus; label: string }[] = [
+  { value: 'idea', label: '构思' },
+  { value: 'beats', label: '节拍' },
+  { value: 'draft', label: '草稿' },
+  { value: 'revised', label: '修订' },
+];
+
+// 发现类型标签
+const FINDING_LABELS: Record<WritingFindingType, string> = {
+  continuity: '连续性',
+  character: '角色',
+  timeline: '时间线',
+  pov: '视角',
+  tense: '时态',
+  other: '其他',
+};
+
+// 设定条目类型标签
+const BIBLE_KIND_LABELS: Record<WritingBibleEntry['kind'], string> = {
+  character: '角色',
+  place: '地点',
+  lore: '设定',
+  other: '其他',
+};
+
+// 侧栏
+const Panel = styled.aside`
+  width: 340px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid ${theme.borderSoft};
+  background: ${theme.panel};
+`;
+
+// 分页条
+const Tabs = styled.div`
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  border-bottom: 1px solid ${theme.borderSoft};
+`;
+
+// 分页按钮
+const TabButton = styled.button<{ $active: boolean }>`
+  flex: 1;
+  border: none;
+  cursor: pointer;
+  padding: 6px 0;
+  border-radius: var(--void-radius-sm);
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-medium);
+  background: ${(p) => (p.$active ? theme.selected : 'transparent')};
+  color: ${(p) => (p.$active ? theme.accent : theme.textMuted)};
+`;
+
+// 分页内容
+const Body = styled.div`
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`;
+
+// 字段
+const Field = styled.label`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 行
+const Row = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+`;
+
+// 提示
+const Hint = styled.div`
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  line-height: 1.6;
+`;
+
+// 卡片
+const Card = styled.div`
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-sm);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: ${theme.overlay};
+`;
+
+// 卡片标题
+const CardTitle = styled.div`
+  color: ${theme.textPrimary};
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+`;
+
+// 检查发现卡片
+const FindingCard = styled(Card)`
+  border-left: 3px solid ${theme.warning};
+`;
+
+// 统计行
+const StatRow = styled.div`
+  display: flex;
+  justify-content: space-between;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 侧栏属性
+interface WritingSidePanelProps {
+  chapter: WritingChapter | null;
+  scene: WritingScene | null;
+  outline: WritingOutline;
+  sceneId: string | null;
+  checkResult: WritingCheckResult | null;
+  stateFacts: WritingStateFact[];
+  bible: WritingBibleEntry[];
+  wordCount: number;
+  checking: boolean;
+  onPatchScene: (
+    patch: Partial<{
+      title: string;
+      beats: string;
+      summary: string;
+      status: WritingSceneStatus;
+      targetWords: number | null;
+    }>,
+  ) => void;
+  onRunCheck: () => void;
+  onOpenState: () => void;
+  onOpenBible: () => void;
+  onOpenGuided: () => void;
+  onOpenStyle: () => void;
+  onOpenInterview: () => void;
+  onOpenHistory: () => void;
+}
+
+// Writing 右侧面板
+export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
+  // 当前分页
+  const [tab, setTab] = useState<PanelTab>('scene');
+
+  // 设定条目名字
+  const names = useMemo(
+    () => new Map(props.bible.map((entry) => [entry.id, entry.name])),
+    [props.bible],
+  );
+  // 当前场景生效的状态事实
+  const activeFacts = useMemo(
+    () => props.stateFacts.filter((fact) => fact.until === null),
+    [props.stateFacts],
+  );
+
+  return (
+    <Panel>
+      <Tabs role="tablist" aria-label="写作侧栏">
+        {TABS.map((item) => (
+          <TabButton
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            $active={tab === item.id}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+            {item.id === 'checks' && props.checkResult?.findings.length
+              ? ` (${props.checkResult.findings.length})`
+              : ''}
+          </TabButton>
+        ))}
+      </Tabs>
+      <Body role="tabpanel">
+        {tab === 'scene' && props.scene && props.chapter ? (
+          <>
+            <Field>
+              <span>场景标题</span>
+              <Input
+                value={props.scene.title}
+                onChange={(event) => props.onPatchScene({ title: event.target.value })}
+              />
+            </Field>
+            <Field>
+              <span>状态</span>
+              <Select
+                value={props.scene.status}
+                options={STATUS_OPTIONS}
+                onChange={(status: WritingSceneStatus) => props.onPatchScene({ status })}
+              />
+            </Field>
+            <Field>
+              <span>目标字数</span>
+              <InputNumber
+                value={props.scene.targetWords}
+                min={0}
+                onChange={(value) =>
+                  props.onPatchScene({ targetWords: typeof value === 'number' ? value : null })
+                }
+              />
+            </Field>
+            <Field>
+              <span>场景计划 / 节拍</span>
+              <Input.TextArea
+                rows={4}
+                value={props.scene.beats}
+                onChange={(event) => props.onPatchScene({ beats: event.target.value })}
+              />
+            </Field>
+            <Field>
+              <span>已写内容摘要</span>
+              <Input.TextArea
+                rows={3}
+                value={props.scene.summary}
+                onChange={(event) => props.onPatchScene({ summary: event.target.value })}
+              />
+            </Field>
+            <Hint>章节：{props.chapter.title || '未命名章节'}</Hint>
+          </>
+        ) : null}
+        {tab === 'checks' ? (
+          <>
+            <Row>
+              <Button size="small" loading={props.checking} disabled={props.checking} onClick={props.onRunCheck}>
+                检查当前场景
+              </Button>
+            </Row>
+            {!props.checkResult ? (
+              <Hint>还没有检查结果。检查会对照风格、设定集、前文与状态事实，报告连续性问题。</Hint>
+            ) : props.checkResult.findings.length === 0 ? (
+              <Hint>检查完成：没有发现问题。</Hint>
+            ) : (
+              props.checkResult.findings.map((finding, index) => (
+                <FindingCard key={`${index}-${finding.quote}`}>
+                  <CardTitle>
+                    {FINDING_LABELS[finding.type]} · {finding.problem}
+                  </CardTitle>
+                  <Hint>引用：{finding.quote}</Hint>
+                  {finding.conflictsWith ? <Hint>冲突：{finding.conflictsWith}</Hint> : null}
+                  {finding.suggestion ? <Hint>建议：{finding.suggestion}</Hint> : null}
+                </FindingCard>
+              ))
+            )}
+          </>
+        ) : null}
+        {tab === 'state' ? (
+          <>
+            <Row>
+              <Button size="small" onClick={props.onOpenState}>
+                打开状态追踪
+              </Button>
+            </Row>
+            {activeFacts.length === 0 ? (
+              <Hint>还没有生效中的状态事实。</Hint>
+            ) : (
+              activeFacts.map((fact) => (
+                <Card key={fact.id}>
+                  <CardTitle>
+                    {names.get(fact.entity) ?? fact.entity} · {WRITING_STATE_KIND_LABELS[fact.kind]}
+                  </CardTitle>
+                  <Hint>{fact.value}</Hint>
+                </Card>
+              ))
+            )}
+          </>
+        ) : null}
+        {tab === 'bible' ? (
+          <>
+            <Row>
+              <Button size="small" onClick={props.onOpenBible}>
+                打开设定集
+              </Button>
+            </Row>
+            {props.bible.length === 0 ? (
+              <Hint>还没有设定条目。</Hint>
+            ) : (
+              props.bible.map((entry) => (
+                <Card key={entry.id}>
+                  <CardTitle>{entry.name}</CardTitle>
+                  <Hint>
+                    {BIBLE_KIND_LABELS[entry.kind]}
+                    {entry.always ? ' · 常驻' : ''}
+                  </Hint>
+                </Card>
+              ))
+            )}
+          </>
+        ) : null}
+        {tab === 'project' ? (
+          <>
+            <Card>
+              <StatRow>
+                <span>章节</span>
+                <span>{props.outline.chapters.length}</span>
+              </StatRow>
+              <StatRow>
+                <span>场景</span>
+                <span>{props.outline.chapters.reduce((sum, chapter) => sum + chapter.scenes.length, 0)}</span>
+              </StatRow>
+              <StatRow>
+                <span>当前场景字数</span>
+                <span>{props.wordCount}</span>
+              </StatRow>
+            </Card>
+            <Row>
+              <Button size="small" onClick={props.onOpenGuided}>
+                写作向导
+              </Button>
+              <Button size="small" onClick={props.onOpenStyle}>
+                风格说明
+              </Button>
+              <Button size="small" onClick={props.onOpenInterview}>
+                角色访谈
+              </Button>
+              <Button size="small" onClick={props.onOpenHistory}>
+                历史版本
+              </Button>
+            </Row>
+            <Hint>写作提示词会带上设定集（按触发 / 常驻）、生效中的状态事实与风格说明。</Hint>
+          </>
+        ) : null}
+      </Body>
+    </Panel>
+  );
+}
