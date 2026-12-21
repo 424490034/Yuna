@@ -1429,6 +1429,29 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing / RE 其余项或收尾评估。
 
+## 133. 阶段总结：Writing 与 Reverse engineering 补齐
+
+本轮目标（Writing 完整化 + Reverse engineering 完整化）落地的提交（由旧到新）：
+
+- `9b1b2a6b4` Writing 设定集条目存储 → `03a69e686` 设定集接入提示词与编辑器（触发 / 常驻 / 优先级 / 预算）。
+- `ad47883be` 状态追踪（每场景事实、state.json、提示词注入、状态窗口）→ `0befd284b` AI 状态更新建议（JSON Schema + 建议应用）。
+- `2d8bedd2e` 场景检查（连续性 / 角色 / 时间线 / 视角 / 时态，JSON Schema + 检查窗口）。
+- `fa9956767` 历史版本（快照、稀疏保留、预览 / 恢复）。
+- `24bd1a64d` guided 写作向导（故事设定 → 章节规划 → 场景规划 → 写作）。
+- `eaa3225ff` 改写 / 扩写 / 压缩 / 对话化 / 场景与章节总结。
+- `5f54a2c15` 回收站（移入 / 列表 / 恢复 / 彻底删除）。
+- `8df3f5411` 风格说明 style.md → `a4a601689` 角色访谈。
+- `56b012a14` Reverse engineering：REA MCP 工具发现 / 调用、会话存储、工具循环（tool_calls → 工具结果回填 → 继续）→ `3685788b1` 会话目标 / 结果 / 轨迹摘要。
+- `326eab401` RE 练习（training kit）后端 → `bdcab4fcb` 练习窗口 UI → `57e2adcaf` 批量运行。
+- `b8f744adc` 轨迹导出（JSONL）→ `802ba6969` RE 设置（工具轮数、默认模型、kit 目录）。
+
+验证（本轮收尾）：
+
+- 全量 localLlm 回归：`68 suites / 460 tests` 全部通过。
+- 每个提交均通过改动文件 ESLint（exit 0）。
+- typecheck 仅剩 40 个与本任务无关的既有 clipboard / Electron 类型错误（共享 node_modules 的 electron 版本变化所致），localLlm 相关文件无 TS 错误。
+- 工作区非本任务的 `resources/browser-relay/extension/offscreen.js` 修改未提交。
+
 ## 131. Writing 完整化 11：角色访谈
 
 - `writingPrompts.ts` 新增 `writingInterviewSystem(state, entryId)`：以设定条目角色身份对话的系统提示（角色名 + 条目正文 + 风格说明 + 当前未结束的状态事实）。
