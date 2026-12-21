@@ -653,6 +653,24 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     state.clearJob();
   }, [current, outline, state]);
 
+  // 忽略一条检查发现
+  const dismissFinding = useCallback(
+    async (index: number) => {
+      if (!projectState || !state.selectedSceneId) return;
+      try {
+        const next = await localLlmApi.writingCheckDismiss(
+          projectState.project.id,
+          state.selectedSceneId,
+          index,
+        );
+        if (next) setChecks((previous) => ({ ...previous, [next.sceneId]: next }));
+      } catch {
+        setMessage('忽略失败');
+      }
+    },
+    [projectState, state.selectedSceneId],
+  );
+
   // 保存项目标题
   const saveTitle = useCallback(() => {
     if (projectState && title.trim() && title !== projectState.project.title) {
@@ -1101,6 +1119,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           onPatchScene={patchScene}
           onPatchChapter={patchChapter}
           onRunCheck={() => void runCheck()}
+          onDismissFinding={(index) => void dismissFinding(index)}
           onOpenState={() => setStateOpen(true)}
           onOpenBible={() => setBibleOpen(true)}
           onOpenGuided={() => setGuidedOpen(true)}

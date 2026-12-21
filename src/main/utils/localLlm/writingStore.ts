@@ -379,6 +379,7 @@ export class WritingStore {
           problem: f.problem,
           conflictsWith: typeof f.conflictsWith === 'string' ? f.conflictsWith : '',
           suggestion: typeof f.suggestion === 'string' ? f.suggestion : '',
+          ...(f.dismissed === true ? { dismissed: true } : {}),
         });
       }
       out[sceneId] = {
@@ -400,6 +401,25 @@ export class WritingStore {
       format: 1,
       byScene: existing,
     });
+  }
+
+  // 忽略某场景检查结果里的一条发现
+  async dismissCheckFinding(
+    id: string,
+    sceneId: string,
+    index: number,
+  ): Promise<WritingCheckResult | null> {
+    const existing = await this.readChecks(id);
+    const result = existing[sceneId];
+    if (!result || index < 0 || index >= result.findings.length) return null;
+    const next: WritingCheckResult = {
+      ...result,
+      findings: result.findings.map((finding, i) =>
+        i === index ? { ...finding, dismissed: true } : finding,
+      ),
+    };
+    await this.saveCheckResult(id, next);
+    return next;
   }
 
   // 读取全部设定条目

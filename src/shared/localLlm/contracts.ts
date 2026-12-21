@@ -1590,6 +1590,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingCheck: { name: 'LocalLlmWritingCheck', path: '/local-llm/writing/check' },
   // 读取写作检查结果
   writingChecks: { name: 'LocalLlmWritingChecks', path: '/local-llm/writing/checks' },
+  // 忽略写作检查的一条发现
+  writingCheckDismiss: {
+    name: 'LocalLlmWritingCheckDismiss',
+    path: '/local-llm/writing/check-dismiss',
+  },
   // 列出写作场景历史快照
   writingHistoryList: {
     name: 'LocalLlmWritingHistoryList',

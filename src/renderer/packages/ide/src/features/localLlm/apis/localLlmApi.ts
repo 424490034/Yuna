@@ -321,6 +321,12 @@ export interface LocalLlmApi {
   writingCheck: (id: string, sceneId: string) => Promise<WritingCheckResult>;
   // 读取写作检查结果
   writingChecks: (id: string) => Promise<Record<string, WritingCheckResult>>;
+  // 忽略写作检查的一条发现
+  writingCheckDismiss: (
+    id: string,
+    sceneId: string,
+    index: number,
+  ) => Promise<WritingCheckResult | null>;
   // 列出写作场景历史快照
   writingHistoryList: (id: string, sceneId: string) => Promise<WritingHistoryItem[]>;
   // 读取写作历史快照文本
@@ -1364,6 +1370,9 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingChecks(id) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingChecks.path, { id })) as Record<string, WritingCheckResult>;
+  },
+  async writingCheckDismiss(id, sceneId, index) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingCheckDismiss.path, { id, sceneId, index })) as WritingCheckResult | null;
   },
   async writingHistoryList(id, sceneId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingHistoryList.path, { id, sceneId })) as WritingHistoryItem[];

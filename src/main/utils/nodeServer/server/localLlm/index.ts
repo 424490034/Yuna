@@ -258,3 +258,6 @@ export const localLlmWritingInterviewHandler = handlers.writingInterview;
 
 // 导出写作全书
 export const localLlmWritingExportHandler = handlers.writingExport;
+
+// 忽略写作检查的一条发现
+export const localLlmWritingCheckDismissHandler = handlers.writingCheckDismiss;

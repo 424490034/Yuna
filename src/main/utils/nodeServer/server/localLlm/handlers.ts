@@ -479,6 +479,10 @@ export interface LocalLlmRouteHandlers {
   writingChecks: (
     context?: LocalLlmHandlerContext<{ id: string }>,
   ) => Promise<Record<string, WritingCheckResult>>;
+  // 忽略写作检查的一条发现
+  writingCheckDismiss: (
+    context?: LocalLlmHandlerContext<{ id: string; sceneId: string; index: number }>,
+  ) => Promise<WritingCheckResult | null>;
   // 列出写作场景历史快照
   writingHistoryList: (
     context?: LocalLlmHandlerContext<{ id: string; sceneId: string }>,
@@ -2087,6 +2091,27 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
       try {
         return await getWriting(service).store.readChecks(body.id);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingCheckDismiss(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        typeof body.sceneId !== 'string' ||
+        typeof body.index !== 'number'
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).store.dismissCheckFinding(
+          body.id,
+          body.sceneId,
+          body.index,
+        );
       } catch {
         throw unavailable();
       }

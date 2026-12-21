@@ -204,4 +204,30 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('检查发现可忽略并持久化', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      const state = await store.get(project.id);
+      const sceneId = state.outline.chapters[0].scenes[0].id;
+      await store.saveCheckResult(project.id, {
+        sceneId,
+        checkedAt: 1,
+        findings: [
+          { type: 'other', quote: 'q', problem: 'p', conflictsWith: '', suggestion: '' },
+          { type: 'other', quote: 'q2', problem: 'p2', conflictsWith: '', suggestion: '' },
+        ],
+      });
+      const next = await store.dismissCheckFinding(project.id, sceneId, 0);
+      expect(next?.findings[0].dismissed).toBe(true);
+      const checks = await store.readChecks(project.id);
+      expect(checks[sceneId].findings[0].dismissed).toBe(true);
+      expect(checks[sceneId].findings[1].dismissed).toBeUndefined();
+      expect(await store.dismissCheckFinding(project.id, sceneId, 9)).toBeNull();
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -200,6 +200,8 @@ interface WritingSidePanelProps {
   ) => void;
   onPatchChapter: (patch: Partial<{ title: string; act: string; summary: string }>) => void;
   onRunCheck: () => void;
+  // 忽略一条检查发现（按原始索引）
+  onDismissFinding: (index: number) => void;
   onOpenState: () => void;
   onOpenBible: () => void;
   onOpenGuided: () => void;
@@ -248,6 +250,14 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
     if (reason.startsWith('via: ')) return `由 ${reason.slice('via: '.length)} 带出`;
     return reason;
   };
+  // 未忽略的检查发现
+  const visibleFindings = useMemo(
+    () =>
+      (props.checkResult?.findings ?? [])
+        .map((finding, index) => ({ finding, index }))
+        .filter(({ finding }) => !finding.dismissed),
+    [props.checkResult],
+  );
 
   return (
     <Panel>
@@ -391,10 +401,10 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
             </Row>
             {!props.checkResult ? (
               <Hint>还没有检查结果。检查会对照风格、设定集、前文与状态事实，报告连续性问题。</Hint>
-            ) : props.checkResult.findings.length === 0 ? (
+            ) : visibleFindings.length === 0 ? (
               <Hint>检查完成：没有发现问题。</Hint>
             ) : (
-              props.checkResult.findings.map((finding, index) => (
+              visibleFindings.map(({ finding, index }) => (
                 <FindingCard key={`${index}-${finding.quote}`}>
                   <CardTitle>
                     {FINDING_LABELS[finding.type]} · {finding.problem}
@@ -402,6 +412,11 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
                   <Hint>引用：{finding.quote}</Hint>
                   {finding.conflictsWith ? <Hint>冲突：{finding.conflictsWith}</Hint> : null}
                   {finding.suggestion ? <Hint>建议：{finding.suggestion}</Hint> : null}
+                  <Row>
+                    <Button size="small" onClick={() => props.onDismissFinding(index)}>
+                      忽略
+                    </Button>
+                  </Row>
                 </FindingCard>
               ))
             )}

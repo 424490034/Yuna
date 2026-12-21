@@ -1488,6 +1488,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 148. Writing 检查面板补齐：忽略单条发现
+
+- `WritingCheckFinding` 新增可选 `dismissed`。
+- `WritingStore`：`readChecks` 保留 `dismissed`；新增 `dismissCheckFinding(id, sceneId, index)`（按原始索引标记并保存，索引越界返回 null）。
+- 新增路由 `/local-llm/writing/check-dismiss` 与 `LocalLlmApi.writingCheckDismiss`。
+- `WritingSidePanel` 检查分页：只显示未忽略的发现，每条带“忽略”按钮（传入原始索引）；`WritingEditor` 调接口后更新 checks。
+- 验证：`writingStore.test.ts` 新增忽略用例；store / contracts / handlers / WritingEditor 共 122 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 147. Writing 场景面板补齐：章节分组与章节摘要编辑
 
 - `WritingChapter` 已有 `act` 与 `summary` 字段，但 UI 只读；本轮在 `WritingSidePanel` 的“场景”分页增加：

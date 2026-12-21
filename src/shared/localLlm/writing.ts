@@ -141,6 +141,8 @@ export interface WritingCheckFinding {
   conflictsWith: string;
   // 修改建议
   suggestion: string;
+  // 是否已被忽略
+  dismissed?: boolean;
 }
 
 // 某个场景的检查结果
