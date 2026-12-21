@@ -249,3 +249,6 @@ export const localLlmWritingTrashPurgeHandler = handlers.writingTrashPurge;
 
 // 保存写作风格说明
 export const localLlmWritingStyleSaveHandler = handlers.writingStyleSave;
+
+// 从场景提取状态更新建议
+export const localLlmWritingStateUpdateSuggestHandler = handlers.writingStateUpdateSuggest;

@@ -1416,6 +1416,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 其余补齐项或 RE 其余项。
 
+## 130. Writing 完整化 10：AI 状态更新建议
+
+- `shared/localLlm/writingState.ts` 新增 `WritingStateChange`（add / end）、`UPDATE_STATE_SCHEMA`、`UPDATE_STATE_TASK`、`parseUpdateStateReply`（容错 JSON / 代码围栏；add 需 entity + value，kind 未知归 other；end 需 factId）。
+- `writingPrompts.ts` 新增 `writingUpdateStateUserMessage`：章节 / 场景 / 设定集 / “State before this scene”（带 `[factId]` 的生效事实）/ 场景正文 + 任务说明。
+- 新增 `main/utils/localLlm/writingStateUpdate.ts` 的 `runWritingStateUpdate`：解析模型，`response_format` JSON Schema 请求，返回 changes。
+- 新增路由 `/local-llm/writing/state-update-suggest`；`LocalLlmApi.writingStateUpdateSuggest`。
+- `WritingStateDialog` 新增“从本场景提取状态变化”按钮与建议列表（新增：实体 · 类型 · 值；结束：factId（原因）），每条可“应用”：
+  - add：按名字匹配设定条目 id（找不到则用原名字），调用 `writingStateAdd`（from = 当前场景）；
+  - end：调用 `writingStateEnd`（until = 当前场景）。
+- 验证：`writingState.test.ts` 新增解析用例；新增 `writingStateUpdate.test.ts`（假模型客户端：请求含 `[f1] Wren` 与场景正文、JSON Schema，解析 changes）；state / stateUpdate / contracts / handlers 共 115 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Writing 其余补齐项或 RE 其余项。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

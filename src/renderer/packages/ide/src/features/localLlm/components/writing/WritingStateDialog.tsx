@@ -15,6 +15,7 @@ import {
   WRITING_STATE_KIND_LABELS,
   activeStateFacts,
 } from '../../../../../../../../shared/localLlm/writingState';
+import type { WritingStateChange } from '../../../../../../../../shared/localLlm/writingState';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
@@ -87,6 +88,10 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
   const [value, setValue] = useState('');
   const [about, setAbout] = useState('');
   const [busy, setBusy] = useState(false);
+  // 模型建议的状态变化
+  const [proposals, setProposals] = useState<WritingStateChange[]>([]);
+  // 正在提取建议
+  const [suggesting, setSuggesting] = useState(false);
 
   // 打开时复制事实
   useEffect(() => {
@@ -96,6 +101,7 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
     setKind('location');
     setValue('');
     setAbout('');
+    setProposals([]);
   }, [props.open, props.state, props.bible]);
 
   // 名称查找
@@ -173,6 +179,62 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
 
   const bibleOptions = props.bible.map((entry) => ({ value: entry.id, label: entry.name }));
 
+  // 从当前场景提取状态变化建议
+  const suggest = useCallback(async () => {
+    const sceneId = props.currentSceneId;
+    if (suggesting || !sceneId) return;
+    setSuggesting(true);
+    try {
+      setProposals(await localLlmApi.writingStateUpdateSuggest(props.projectId, sceneId));
+    } catch {
+      setProposals([]);
+    } finally {
+      setSuggesting(false);
+    }
+  }, [props.currentSceneId, props.projectId, suggesting]);
+
+  // 应用一条状态变化建议
+  const applyProposal = useCallback(
+    async (change: WritingStateChange) => {
+      const sceneId = props.currentSceneId;
+      if (busy || !sceneId) return;
+      setBusy(true);
+      try {
+        if (change.op === 'add') {
+          const entry = props.bible.find(
+            (item) => item.name.toLowerCase() === change.entity.toLowerCase(),
+          );
+          const aboutEntry = change.about
+            ? props.bible.find(
+                (item) => item.name.toLowerCase() === (change.about ?? '').toLowerCase(),
+              )
+            : undefined;
+          const fact = await localLlmApi.writingStateAdd(props.projectId, {
+            entity: entry?.id ?? change.entity,
+            kind: change.kind,
+            value: change.value,
+            about: aboutEntry?.id ?? change.about,
+            from: sceneId,
+            until: null,
+          });
+          setFacts((previous) => [...previous, fact]);
+        } else {
+          await localLlmApi.writingStateEnd(props.projectId, change.factId, sceneId);
+          setFacts((previous) =>
+            previous.map((item) =>
+              item.id === change.factId ? { ...item, until: sceneId } : item,
+            ),
+          );
+        }
+        setProposals((previous) => previous.filter((item) => item !== change));
+        props.onChanged();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, props],
+  );
+
   return (
     <Modal
       open={props.open}
@@ -184,6 +246,32 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
       getContainer={getYunaRootPopupContainer}
     >
       <Hint>状态事实按场景生效：从某个场景开始为真，可以结束于某个场景。写作提示词会带上当前场景生效的事实。</Hint>
+      <Row>
+        <Button
+          size="small"
+          loading={suggesting}
+          disabled={suggesting || busy || !props.currentSceneId}
+          onClick={() => void suggest()}
+        >
+          从本场景提取状态变化
+        </Button>
+      </Row>
+      {proposals.length > 0 ? (
+        <List>
+          {proposals.map((change, index) => (
+            <FactRow key={`${change.op}-${index}`}>
+              <span>
+                {change.op === 'add'
+                  ? `新增：${change.entity} · ${WRITING_STATE_KIND_LABELS[change.kind]} · ${change.value}`
+                  : `结束：${change.factId}${change.reason ? `（${change.reason}）` : ''}`}
+              </span>
+              <Button size="small" disabled={busy} onClick={() => void applyProposal(change)}>
+                应用
+              </Button>
+            </FactRow>
+          ))}
+        </List>
+      ) : null}
       <List>
         {facts.length === 0 ? (
           <Hint>还没有状态事实。</Hint>

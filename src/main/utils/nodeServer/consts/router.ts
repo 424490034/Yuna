@@ -1177,6 +1177,7 @@ export enum NodeIPCServerUrl {
   LocalLlmWritingStateAdd = '/local-llm/writing/state-add',
   LocalLlmWritingStateEnd = '/local-llm/writing/state-end',
   LocalLlmWritingStateDelete = '/local-llm/writing/state-delete',
+  LocalLlmWritingStateUpdateSuggest = '/local-llm/writing/state-update-suggest',
   LocalLlmWritingCheck = '/local-llm/writing/check',
   LocalLlmWritingChecks = '/local-llm/writing/checks',
   LocalLlmWritingHistoryList = '/local-llm/writing/history-list',

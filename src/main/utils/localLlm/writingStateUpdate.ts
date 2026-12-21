@@ -1,0 +1,94 @@
+/**
+ * Writing 状态更新建议：让模型读本场景并提议状态事实的新增与结束。
+ */
+import { modePromptExtra, resolveModeLoad, resolveModeSampling, withPromptExtra } from '../../../shared/localLlm/modes';
+import type {
+  LocalLlmAppMode,
+  LocalLlmModeDefaults,
+  LocalLlmSnapshot,
+} from '../../../shared/localLlm/contracts';
+import type { WritingProjectState } from '../../../shared/localLlm/writing';
+import {
+  parseUpdateStateReply,
+  UPDATE_STATE_SCHEMA,
+  type WritingStateChange,
+} from '../../../shared/localLlm/writingState';
+import { writingSystemMessage, writingUpdateStateUserMessage } from '../../../shared/localLlm/writingPrompts';
+import type { CodingChatService } from './codingChat';
+
+// 等待指定毫秒
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 是否已就绪
+function isReady(state: string): boolean {
+  return state === 'ready' || state === 'busy' || state === 'idle';
+}
+
+// 解析模型：优先已就绪实例，否则按 writing 模式加载并等待
+async function resolveModel(
+  service: CodingChatService,
+  modelId: string | null,
+  modeDefaults: (modelId: string) => Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>> | undefined,
+): Promise<string> {
+  const findReady = (snapshot: LocalLlmSnapshot) => {
+    const candidates = modelId
+      ? snapshot.instances.filter((item) => item.modelId === modelId)
+      : snapshot.instances;
+    return candidates.find((item) => isReady(item.state)) ?? null;
+  };
+  let snapshot = service.getSnapshot();
+  let instance = findReady(snapshot);
+  if (!instance) {
+    if (modelId === null) throw new Error('当前没有已加载的模型。');
+    const preset = resolveModeLoad({}, modeDefaults(modelId), 'writing');
+    const loaded = await service.loadInstance({ modelId, preset });
+    if (loaded.fault) throw new Error('无法加载该写作项目的模型。');
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      await sleep(200);
+      await service.refreshInstances().catch(() => undefined);
+      snapshot = service.getSnapshot();
+      instance = findReady(snapshot);
+      if (instance) break;
+    }
+    if (!instance) throw new Error('等待模型加载超时。');
+  }
+  return instance.modelId;
+}
+
+// 运行一次状态更新建议
+export async function runWritingStateUpdate(
+  service: CodingChatService,
+  modeDefaults: (modelId: string) => Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>> | undefined,
+  state: WritingProjectState,
+  sceneId: string,
+): Promise<WritingStateChange[]> {
+  const modelId = await resolveModel(service, state.project.modelId, modeDefaults);
+  const client = service.getSupervisor().getHttpClient();
+  if (!client) throw new Error('本地模型引擎尚未就绪。');
+  const modes = modeDefaults(modelId);
+  const sampling = resolveModeSampling(modes, 'writing');
+  const system = withPromptExtra(writingSystemMessage(state.project), modePromptExtra(modes, 'writing'));
+  const user = writingUpdateStateUserMessage(state, sceneId);
+  if (!user) throw new Error('没有找到这个场景。');
+  const request: Record<string, unknown> = {
+    model: modelId,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    max_tokens: 1024,
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'writing_state_update', strict: true, schema: UPDATE_STATE_SCHEMA },
+    },
+  };
+  if (sampling.temperature !== undefined) request.temperature = sampling.temperature;
+  if (sampling.top_p !== undefined) request.top_p = sampling.top_p;
+  const result = await client.chatCompletions(request as never);
+  if (!result.ok) throw new Error('模型调用失败。');
+  const text = result.value.choices[0]?.message?.content ?? '';
+  return parseUpdateStateReply(text);
+}

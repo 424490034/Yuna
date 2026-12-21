@@ -79,6 +79,7 @@ import type { WritingStateFact } from '../../../../../../../shared/localLlm/writ
 import type { WritingCheckResult } from '../../../../../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../../../../../shared/localLlm/writing';
 import type { WritingTrashItem } from '../../../../../../../shared/localLlm/writing';
+import type { WritingStateChange } from '../../../../../../../shared/localLlm/writingState';
 import type {
   WritingChapterProposal,
   WritingGuidedState,
@@ -314,6 +315,8 @@ export interface LocalLlmApi {
   writingStateEnd: (id: string, factId: string, until: string) => Promise<void>;
   // 删除写作状态事实
   writingStateDelete: (id: string, factId: string) => Promise<void>;
+  // 从场景提取状态更新建议
+  writingStateUpdateSuggest: (id: string, sceneId: string) => Promise<WritingStateChange[]>;
   // 检查一个写作场景
   writingCheck: (id: string, sceneId: string) => Promise<WritingCheckResult>;
   // 读取写作检查结果
@@ -1341,6 +1344,9 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingStateDelete(id, factId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStateDelete.path, { id, factId });
+  },
+  async writingStateUpdateSuggest(id, sceneId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStateUpdateSuggest.path, { id, sceneId })) as WritingStateChange[];
   },
   async writingCheck(id, sceneId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingCheck.path, { id, sceneId })) as WritingCheckResult;

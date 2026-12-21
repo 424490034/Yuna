@@ -110,6 +110,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     writingStateAdd: jest.fn(),
     writingStateEnd: jest.fn(async () => undefined),
     writingStateDelete: jest.fn(async () => undefined),
+    writingStateUpdateSuggest: jest.fn(async () => []),
     writingCheck: jest.fn(),
     writingChecks: jest.fn(async () => ({})),
     writingHistoryList: jest.fn(async () => []),

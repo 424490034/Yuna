@@ -118,6 +118,8 @@ import { WritingRuns } from '../../../localLlm/writingRuns';
 import { runCodingChat } from '../../../localLlm/codingChat';
 import { runReChat } from '../../../localLlm/reChat';
 import { runWritingCheck } from '../../../localLlm/writingCheck';
+import { runWritingStateUpdate } from '../../../localLlm/writingStateUpdate';
+import type { WritingStateChange } from '../../../../../shared/localLlm/writingState';
 import { runModeChat } from '../../../localLlm/codingChat';
 import { writingSystemMessage } from '../../../../../shared/localLlm/writingPrompts';
 import {
@@ -462,6 +464,10 @@ export interface LocalLlmRouteHandlers {
   writingStateDelete: (
     context?: LocalLlmHandlerContext<{ id: string; factId: string }>,
   ) => Promise<{ ok: true }>;
+  // 从场景提取状态更新建议
+  writingStateUpdateSuggest: (
+    context?: LocalLlmHandlerContext<{ id: string; sceneId: string }>,
+  ) => Promise<WritingStateChange[]>;
   // 检查一个写作场景
   writingCheck: (
     context?: LocalLlmHandlerContext<{ id: string; sceneId: string }>,
@@ -2003,6 +2009,24 @@ export function createLocalLlmHandlers(
       try {
         await getWriting(service).store.deleteStateFact(body.id, body.factId);
         return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingStateUpdateSuggest(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || typeof body.sceneId !== 'string') {
+        throw unavailable();
+      }
+      try {
+        const state = await getWriting(service).store.get(body.id);
+        return await runWritingStateUpdate(
+          service,
+          (modelId) => service.getModeDefaults()[modelId],
+          state,
+          body.sceneId,
+        );
       } catch {
         throw unavailable();
       }

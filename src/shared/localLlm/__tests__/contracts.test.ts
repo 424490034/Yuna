@@ -690,6 +690,10 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingStateDelete',
         path: '/local-llm/writing/state-delete',
       },
+      writingStateUpdateSuggest: {
+        name: 'LocalLlmWritingStateUpdateSuggest',
+        path: '/local-llm/writing/state-update-suggest',
+      },
       writingCheck: { name: 'LocalLlmWritingCheck', path: '/local-llm/writing/check' },
       writingChecks: { name: 'LocalLlmWritingChecks', path: '/local-llm/writing/checks' },
       writingHistoryList: {

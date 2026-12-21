@@ -1581,6 +1581,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmWritingStateDelete',
     path: '/local-llm/writing/state-delete',
   },
+  // 从场景提取状态更新建议
+  writingStateUpdateSuggest: {
+    name: 'LocalLlmWritingStateUpdateSuggest',
+    path: '/local-llm/writing/state-update-suggest',
+  },
   // 检查一个写作场景
   writingCheck: { name: 'LocalLlmWritingCheck', path: '/local-llm/writing/check' },
   // 读取写作检查结果

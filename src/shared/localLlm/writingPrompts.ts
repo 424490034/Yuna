@@ -9,7 +9,7 @@ import type {
   WritingScene,
 } from './writing';
 import { matchEntries } from './writingTriggers';
-import { stateLinesForScene } from './writingState';
+import { activeStateFacts, stateLinesForScene, UPDATE_STATE_TASK } from './writingState';
 import { WRITING_CHECK_TASK } from './writingChecks';
 
 // 设定集提示词字符预算
@@ -213,5 +213,34 @@ export function writingCheckUserMessage(
   const text = state.texts[sceneId] ?? '';
   lines.push(`The scene:\n${text}`);
   lines.push(WRITING_CHECK_TASK);
+  return lines.join('\n\n');
+}
+
+// 更新状态建议的用户消息
+export function writingUpdateStateUserMessage(
+  state: WritingProjectState,
+  sceneId: string,
+): string {
+  const found = findWritingScene(state, sceneId);
+  if (!found) return '';
+  const { chapter, scene } = found;
+  const lines: string[] = [];
+  if (chapter.title.trim()) lines.push(`Chapter: ${chapter.title.trim()}`);
+  if (scene.title.trim()) lines.push(`Scene: ${scene.title.trim()}`);
+  if (scene.summary.trim()) lines.push(`What happens in this scene so far:\n${scene.summary.trim()}`);
+  const bible = bibleTextForScene(state, sceneId);
+  if (bible) lines.push(`Story bible:\n${bible}`);
+  const names = new Map((state.bible ?? []).map((entry) => [entry.id, entry.name]));
+  const active = activeStateFacts(state.state ?? [], state.outline, sceneId);
+  const stateLines = active.map((fact) => {
+    const entity = names.get(fact.entity) ?? fact.entity;
+    const about = fact.about ? ` about ${names.get(fact.about) ?? fact.about}` : '';
+    return `[${fact.id}] ${entity} ${fact.kind}${about}: ${fact.value}`;
+  });
+  lines.push(
+    `State before this scene (fact ids in brackets):\n${stateLines.length > 0 ? stateLines.join('\n') : '(none)'}`,
+  );
+  lines.push(`The scene:\n${state.texts[sceneId] ?? ''}`);
+  lines.push(UPDATE_STATE_TASK);
   return lines.join('\n\n');
 }

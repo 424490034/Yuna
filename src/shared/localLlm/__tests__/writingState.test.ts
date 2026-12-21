@@ -4,6 +4,7 @@
 import type { WritingBibleEntry, WritingOutline, WritingStateFact } from '../writing';
 import {
   activeStateFacts,
+  parseUpdateStateReply,
   scenePositions,
   stateLinesForScene,
 } from '../writingState';
@@ -64,5 +65,23 @@ describe('writingState', () => {
     expect(activeStateFacts(facts, outline, 's3').map((f) => f.id)).toEqual(['f1', 'f3']);
     const lines = stateLinesForScene(facts, outline, 's2', [entry('wren', 'Wren')]);
     expect(lines).toEqual(['- Wren 位置: Lighthouse', '- Wren 携带: Map']);
+  });
+
+  it('解析状态更新建议并过滤无效项', () => {
+    const raw = JSON.stringify({
+      changes: [
+        { op: 'add', entity: 'Wren', kind: 'location', value: 'Lighthouse', about: null },
+        { op: 'add', entity: '', kind: 'location', value: 'drop', about: null },
+        { op: 'end', factId: 'f1', reason: 'left' },
+        { op: 'end', factId: '', reason: 'drop' },
+        { op: 'weird' },
+      ],
+    });
+    expect(parseUpdateStateReply(raw)).toEqual([
+      { op: 'add', entity: 'Wren', kind: 'location', value: 'Lighthouse', about: null },
+      { op: 'end', factId: 'f1', reason: 'left' },
+    ]);
+    expect(parseUpdateStateReply('not json')).toEqual([]);
+    expect(parseUpdateStateReply('```json\n{"changes":[]}\n```')).toEqual([]);
   });
 });
