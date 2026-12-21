@@ -205,6 +205,7 @@ interface WritingSidePanelProps {
   onOpenStyle: () => void;
   onOpenInterview: () => void;
   onOpenHistory: () => void;
+  onOpenExport: () => void;
 }
 
 // Writing 右侧面板
@@ -462,6 +463,9 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
               </Button>
               <Button size="small" onClick={props.onOpenHistory}>
                 历史版本
+              </Button>
+              <Button size="small" onClick={props.onOpenExport}>
+                导出全书
               </Button>
             </Row>
             <Hint>写作提示词会带上设定集（按触发 / 常驻）、生效中的状态事实与风格说明。</Hint>

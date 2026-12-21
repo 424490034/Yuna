@@ -1488,6 +1488,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：其余面板 / 窗口风格统一。
 
+## 146. Writing 补齐：导出全书（Markdown / 纯文本）
+
+- 新增 `shared/localLlm/writingExport.ts`：`exportWritingBook(state, format)` 把大纲与正文拼成 Markdown（`# 作品 / ## 章节 / ### 场景`）或纯文本；跳过没有正文的场景。
+- `WritingStore.exportBook(id, format)` 写入 `<项目>/exports/<标题>-<时间戳>.md|txt`，返回 `{ path, words }`（非空白字符数）。
+- 新增路由 `/local-llm/writing/export` 与 `LocalLlmApi.writingExport`。
+- 新增 `WritingExportDialog`（项目分页“导出全书”按钮打开）：格式选择（Markdown / 纯文本）、“导出”按钮与结果路径提示。
+- 验证：新增 `writingExport.test.ts`（Markdown 标题层级、跳过空场景、纯文本无标题）、`writingStore.test.ts` 导出用例；export / store / contracts / handlers / WritingEditor 共 123 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 145. Writing 上下文分页：显示本次命中的设定条目与原因
 
 - `WritingEditor` 用 `matchEntries` 计算当前场景命中的设定条目（扫描节拍 + 摘要 + 正文末 3000 字），把名称与原因传入侧栏。

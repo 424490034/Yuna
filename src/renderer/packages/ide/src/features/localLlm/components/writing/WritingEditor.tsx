@@ -42,6 +42,7 @@ import { WritingGuidedDialog } from './WritingGuidedDialog';
 import { WritingStyleDialog } from './WritingStyleDialog';
 import { WritingInterviewDialog } from './WritingInterviewDialog';
 import { WritingSidePanel } from './WritingSidePanel';
+import { WritingExportDialog } from './WritingExportDialog';
 
 // 容器
 const Wrap = styled.div`
@@ -350,6 +351,8 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const [styleOpen, setStyleOpen] = useState(false);
   // 角色访谈窗口是否打开
   const [interviewOpen, setInterviewOpen] = useState(false);
+  // 导出窗口是否打开
+  const [exportOpen, setExportOpen] = useState(false);
 
   // 项目变化时重置本地副本
   useEffect(() => {
@@ -1089,6 +1092,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           onOpenStyle={() => setStyleOpen(true)}
           onOpenInterview={() => setInterviewOpen(true)}
           onOpenHistory={() => setHistoryOpen(true)}
+          onOpenExport={() => setExportOpen(true)}
         />
       </Body>
       <StatusBar role="status" aria-label="写作状态栏">
@@ -1163,6 +1167,13 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           onClose={() => setInterviewOpen(false)}
           projectId={projectState.project.id}
           bible={projectState.bible ?? []}
+        />
+      ) : null}
+      {projectState ? (
+        <WritingExportDialog
+          open={exportOpen}
+          onClose={() => setExportOpen(false)}
+          projectId={projectState.project.id}
         />
       ) : null}
     </Wrap>

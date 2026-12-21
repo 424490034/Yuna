@@ -255,3 +255,6 @@ export const localLlmWritingStateUpdateSuggestHandler = handlers.writingStateUpd
 
 // 写作角色访谈
 export const localLlmWritingInterviewHandler = handlers.writingInterview;
+
+// 导出写作全书
+export const localLlmWritingExportHandler = handlers.writingExport;

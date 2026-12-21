@@ -186,4 +186,22 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('导出全书写入 exports 目录', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      const state = await store.get(project.id);
+      const sceneId = state.outline.chapters[0].scenes[0].id;
+      await store.saveSceneText(project.id, sceneId, '夜色里，灯塔亮了。');
+      const result = await store.exportBook(project.id, 'markdown');
+      expect(result.words).toBeGreaterThan(0);
+      const text = await fs.promises.readFile(result.path, 'utf8');
+      expect(text).toContain('# 灯塔');
+      expect(text).toContain('夜色里，灯塔亮了。');
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

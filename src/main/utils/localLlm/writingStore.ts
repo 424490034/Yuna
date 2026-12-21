@@ -29,6 +29,8 @@ import type {
 } from '../../../shared/localLlm/writing';
 import type { WritingHistoryItem } from '../../../shared/localLlm/writing';
 import type { WritingTrashItem } from '../../../shared/localLlm/writing';
+import { exportWritingBook } from '../../../shared/localLlm/writingExport';
+import type { WritingExportFormat } from '../../../shared/localLlm/writingExport';
 import type { WritingGuidedState, WritingGuidedStep } from '../../../shared/localLlm/writing';
 import {
   listSnapshots,
@@ -629,5 +631,21 @@ export class WritingStore {
   async purgeTrash(trashId: string): Promise<void> {
     if (!/^[\w-]+$/.test(trashId)) throw new Error('无效的回收站条目。');
     await fs.rm(path.join(this.trashRoot(), trashId), { recursive: true, force: true });
+  }
+
+  // 导出全书到项目 exports 目录
+  async exportBook(
+    id: string,
+    format: WritingExportFormat,
+  ): Promise<{ path: string; words: number }> {
+    const state = await this.get(id);
+    const content = exportWritingBook(state, format);
+    const dir = path.join(this.projectDir(id), 'exports');
+    await fs.mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+    const safeTitle = state.project.title.replace(/[\\/:*?"<>|]/g, '_').trim() || 'book';
+    const file = path.join(dir, `${safeTitle}-${stamp}.${format === 'markdown' ? 'md' : 'txt'}`);
+    await fs.writeFile(file, content, 'utf8');
+    return { path: file, words: content.replace(/\s+/g, '').length };
   }
 }

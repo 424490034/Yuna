@@ -529,6 +529,10 @@ export interface LocalLlmRouteHandlers {
       messages: { role: 'user' | 'assistant'; content: string }[];
     }>,
   ) => Promise<{ text: string }>;
+  // 导出写作全书
+  writingExport: (
+    context?: LocalLlmHandlerContext<{ id: string; format: 'markdown' | 'text' }>,
+  ) => Promise<{ path: string; words: number }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -2298,6 +2302,22 @@ export function createLocalLlmHandlers(
           },
         );
         return { text: result.text };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingExport(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'string' ||
+        (body.format !== 'markdown' && body.format !== 'text')
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getWriting(service).store.exportBook(body.id, body.format);
       } catch {
         throw unavailable();
       }

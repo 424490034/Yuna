@@ -349,6 +349,11 @@ export interface LocalLlmApi {
     entryId: string,
     messages: { role: 'user' | 'assistant'; content: string }[],
   ) => Promise<string>;
+  // 导出写作全书
+  writingExport: (
+    id: string,
+    format: 'markdown' | 'text',
+  ) => Promise<{ path: string; words: number }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1399,6 +1404,9 @@ export const localLlmApi: LocalLlmApi = {
   async writingInterview(id, entryId, messages) {
     const raw = (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingInterview.path, { id, entryId, messages })) as { text: string };
     return raw.text;
+  },
+  async writingExport(id, format) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingExport.path, { id, format })) as { path: string; words: number };
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

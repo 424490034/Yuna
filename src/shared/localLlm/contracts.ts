@@ -1632,6 +1632,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingStyleSave: { name: 'LocalLlmWritingStyleSave', path: '/local-llm/writing/style-save' },
   // 写作角色访谈
   writingInterview: { name: 'LocalLlmWritingInterview', path: '/local-llm/writing/interview' },
+  // 导出写作全书
+  writingExport: { name: 'LocalLlmWritingExport', path: '/local-llm/writing/export' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

@@ -741,6 +741,7 @@ describe('导出常量冻结', () => {
         path: '/local-llm/writing/style-save',
       },
       writingInterview: { name: 'LocalLlmWritingInterview', path: '/local-llm/writing/interview' },
+      writingExport: { name: 'LocalLlmWritingExport', path: '/local-llm/writing/export' },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },
