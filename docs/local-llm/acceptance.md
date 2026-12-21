@@ -1088,6 +1088,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：本地实机验收 Adventure 窗口；然后继续 Writing、Coding、Reverse engineering 与 build 自动更新器。
 
+## 104. 部署功能补齐 50：llama.cpp 构建更新器纯辅助逻辑
+
+- 按参考项目的来源与策略新增 `main/utils/localLlm/llamaBuildUpdaterHelpers.ts`：
+  - `pickNewestBuildRelease`（GitHub releases 中最大 `b<N>` 正式发布，跳过 draft 与其他 tag 系列）、`parseBuild`（解析 `build N, commit` 版本文字）、`nextBuildFolder` / `reserveBuildFolder`（`build-cuda-b<N>` 及重名序号）；
+  - `parseCMakeCache`、`generatorInfo`、`cmakeArgsFromCache`（复制旧构建 `GGML_*` / `LLAMA_*` 的 BOOL/STRING/UNINITIALIZED 选项、`CMAKE_CUDA_ARCHITECTURES`、伴随选项、生成器与平台/工具集，跳过空值与 `*_FOUND`、版本号类条目）；
+  - `findVcvars`、`parseSetOutput`、`mergeEnv`；
+  - `isUpstreamUrl`（https/ssh 上游地址识别）、`parseRemotes`、`buildConfigOf`、`findBuildDir`、`isLlamaCheckout`、`isLocalDrivePath`、`locateCheckout`、`samePath`。
+- 来源与策略与参考一致：`https://api.github.com/repos/ggml-org/llama.cpp/releases` 取最新 `b<N>`，本地 checkout fast-forward 后按旧构建 CMake 选项编译到新的 `build-cuda-b<N>` 目录，不覆盖正在使用的构建。
+- 验证：新增 `llamaBuildUpdaterHelpers.test.ts` 7 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：EngineUpdater 任务编排（检查更新、git fetch/checkout、cmake 构建、新构建冒烟测试、切换与旧构建清理）。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
