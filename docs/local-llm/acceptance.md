@@ -1100,6 +1100,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：EngineUpdater 任务编排（检查更新、git fetch/checkout、cmake 构建、新构建冒烟测试、切换与旧构建清理）。
 
+## 105. 部署功能补齐 51：llama.cpp 构建更新器编排
+
+- 新增 `shared/localLlm/llamaBuildUpdate.ts` 类型：`LocalLlmBuildUpdateCheck`、`LocalLlmBuildRecord`、`LocalLlmBuildUpdateStatus` / `Outcome`、`LocalLlmBuildCleanupItem` / `Result`。
+- 新增 `main/utils/localLlm/llamaBuildUpdater.ts` 的 `LlamaBuildUpdater`：
+  - `checkNow()`：从当前全局构建目录解析 llama-server → 读 `--version` 得 build/commit → 由 `CMakeCache.txt` 定位源码树 → git 检查（浅克隆 / detached HEAD / 未提交修改 / 上游 remote）→ 读取 GitHub releases（3 页，最大 `b<N>`）→ 返回 `installedBuild`、`newest`、`updateAvailable`、`problem`。
+  - `start(build)`：校验并规划 → 后台执行：`git fetch --no-tags -- <remote> refs/tags/<tag>:refs/tags/<tag>`、`merge-base --is-ancestor`、`merge --ff-only`、`rev-parse --short=9 HEAD`、`rev-list --count HEAD` → `reserveBuildFolder` 新建 `build-cuda-b<N>` → `cmake` 配置（沿用旧构建参数）→ `cmake --build ... --config ... --target llama-server -j` → 冒烟测试（`--version` 的 build 号一致、`--list-devices` 的设备数不少于旧构建）→ 记录 `ready`；失败记录 `failed`；`cancel()` 可中止 cmake 阶段并清理半成品目录。
+  - `switchTo(dir)` 仅允许已 `ready` 的构建，调用 `setBuildDirectory`（复用既有切换与引擎重启）；`cleanupList()` / `cleanup(dirs)` 保护当前构建与模型固定构建，其余旧构建目录删除并移除记录。
+  - 记录持久化到 `<配置目录>/llama-build-updates.json`，`init()` 把上次中断的 `building` 记录标记为 `failed`。
+- 验证：新增 `llamaBuildUpdater.test.ts` 3 tests（检查当前构建与最新发布、脏工作区给出问题、完整更新流程 fast-forward → 构建到新目录 → 冒烟测试 → ready 记录与持久化重载）通过；ESLint exit 0、serial typecheck exit 0。
+
+下一步：构建更新路由与窗口 UI（检查更新 / 开始更新 / 状态轮询 / 切换构建 / 清理旧构建）。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。
