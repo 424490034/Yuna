@@ -64,6 +64,29 @@ export interface WritingProjectState {
   outline: WritingOutline;
   // 场景 ID → 正文
   texts: Record<string, string>;
+  // 设定集条目
+  bible: WritingBibleEntry[];
+}
+
+// 设定条目类型
+export type WritingBibleKind = 'character' | 'place' | 'lore' | 'other';
+
+// 设定集条目（角色 / 地点 / 背景等）
+export interface WritingBibleEntry {
+  // 文件 id（bible/<id>.md）
+  id: string;
+  name: string;
+  kind: WritingBibleKind;
+  aliases: string[];
+  triggers: string[];
+  // 0–100，越高越优先保留
+  priority: number;
+  // 是否每次请求都带上
+  always: boolean;
+  // Markdown 正文
+  body: string;
+  // front matter 解析问题
+  problems: string[];
 }
 
 // 写作任务类型

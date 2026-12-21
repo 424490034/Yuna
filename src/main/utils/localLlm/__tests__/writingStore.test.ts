@@ -50,4 +50,40 @@ describe('WritingStore', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('设定集条目可新建、保存、读取与删除', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'writing-store-'));
+    try {
+      const store = new WritingStore(root);
+      const project = await store.create('灯塔');
+      const created = await store.createBibleEntry(project.id, 'Wren', 'character');
+      expect(created.name).toBe('Wren');
+      expect(created.kind).toBe('character');
+
+      const saved = await store.saveBibleEntry(project.id, {
+        ...created,
+        aliases: ['The lamplighter'],
+        triggers: ['lighthouse'],
+        priority: 80,
+        always: true,
+        body: 'A stubborn young lamplighter.',
+      });
+      expect(saved.aliases).toEqual(['The lamplighter']);
+      expect(saved.always).toBe(true);
+
+      const state = await store.get(project.id);
+      expect(state.bible).toHaveLength(1);
+      expect(state.bible[0]).toMatchObject({
+        name: 'Wren',
+        kind: 'character',
+        priority: 80,
+        body: 'A stubborn young lamplighter.',
+      });
+
+      await store.deleteBibleEntry(project.id, created.id);
+      expect(await store.listBible(project.id)).toEqual([]);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

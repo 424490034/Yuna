@@ -1229,6 +1229,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
   - Coding 模式为本地模型窗口内的代码问答，未自动接入 Yuna 的编码 Agent 请求；
   - 并行会话升级 electron 44.11.5 后 typecheck 有 40 个与本改动无关的 clipboard 类型错误；本改动文件无 TS 错误。
 
+## 115. Writing 完整化 1：设定集（bible）条目存储
+
+- 新增 `shared/localLlm/writingFrontMatter.ts`：`parseBibleEntry` / `formatBibleEntry`（受限 YAML front matter + Markdown 正文；解析永不抛错，问题记入 `problems`；保留未知的 front matter 行）。
+- `shared/localLlm/writing.ts` 新增 `WritingBibleKind`（character / place / lore / other）、`WritingBibleEntry`（id、name、kind、aliases、triggers、priority、always、body、problems）；`WritingProjectState` 新增 `bible`。
+- `WritingStore` 新增 `listBible` / `createBibleEntry` / `saveBibleEntry` / `deleteBibleEntry`，条目文件为 `<项目>/bible/<entryId>.md`；创建项目时建立 `bible` 目录；`get()` 返回 `bible`。
+- 验证：新增 `writingFrontMatter.test.ts` 3 tests、`writingStore.test.ts` 新增设定集用例（共 5 tests）通过；ESLint exit 0；本改动文件无 TS 错误（仍有 40 个无关 clipboard 类型错误）。
+
+下一步：设定集接入写作提示词与编辑器 UI；继续状态追踪、检查、历史版本与 guided 模式。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

@@ -14,6 +14,11 @@ import {
   type WritingScene,
   type WritingSceneStatus,
 } from '../../../shared/localLlm/writing';
+import {
+  formatBibleEntry,
+  parseBibleEntry,
+} from '../../../shared/localLlm/writingFrontMatter';
+import type { WritingBibleEntry, WritingBibleKind } from '../../../shared/localLlm/writing';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // 项目 ID 格式
@@ -169,7 +174,69 @@ export class WritingStore {
         texts[scene.id] = await this.readSceneText(id, scene.id);
       }
     }
-    return { project, outline, texts };
+    const bible = await this.listBible(id);
+    return { project, outline, texts, bible };
+  }
+
+  // 读取全部设定条目
+  async listBible(id: string): Promise<WritingBibleEntry[]> {
+    const dir = path.join(this.projectDir(id), 'bible');
+    const names = await fs.readdir(dir).catch(() => [] as string[]);
+    const out: WritingBibleEntry[] = [];
+    for (const name of names) {
+      if (!/\.md$/i.test(name)) continue;
+      const text = await fs.readFile(path.join(dir, name), 'utf8').catch(() => null);
+      if (text === null) continue;
+      out.push(parseBibleEntry(name.replace(/\.md$/i, ''), text));
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // 新建设定条目
+  async createBibleEntry(
+    id: string,
+    name: string,
+    kind: WritingBibleKind,
+  ): Promise<WritingBibleEntry> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    const dir = path.join(this.projectDir(id), 'bible');
+    await fs.mkdir(dir, { recursive: true });
+    const entryId = `bible-${randomUUID().slice(0, 8)}`;
+    const entry: Omit<WritingBibleEntry, 'id' | 'problems'> = {
+      name: name.trim() || '未命名条目',
+      kind,
+      aliases: [],
+      triggers: [],
+      priority: 50,
+      always: false,
+      body: '',
+    };
+    await fs.writeFile(path.join(dir, `${entryId}.md`), formatBibleEntry(entry), 'utf8');
+    return parseBibleEntry(entryId, formatBibleEntry(entry));
+  }
+
+  // 保存设定条目
+  async saveBibleEntry(
+    id: string,
+    entry: Omit<WritingBibleEntry, 'problems'>,
+  ): Promise<WritingBibleEntry> {
+    const project = await this.readProject(id);
+    if (!project) throw new Error('没有找到这个写作项目。');
+    if (!WRITING_ID.test(entry.id)) throw new Error('无效的设定条目 ID。');
+    const dir = path.join(this.projectDir(id), 'bible');
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, `${entry.id}.md`);
+    const original = await fs.readFile(file, 'utf8').catch(() => undefined);
+    const text = formatBibleEntry(entry, original);
+    await fs.writeFile(file, text, 'utf8');
+    return parseBibleEntry(entry.id, text);
+  }
+
+  // 删除设定条目
+  async deleteBibleEntry(id: string, entryId: string): Promise<void> {
+    if (!WRITING_ID.test(entryId)) throw new Error('无效的设定条目 ID。');
+    await fs.rm(path.join(this.projectDir(id), 'bible', `${entryId}.md`), { force: true });
   }
 
   // 创建项目
@@ -209,6 +276,7 @@ export class WritingStore {
     };
     const dir = this.projectDir(id);
     await fs.mkdir(path.join(dir, 'manuscript'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'bible'), { recursive: true });
     await writeJsonAtomic(path.join(dir, 'project.json'), project);
     await writeJsonAtomic(path.join(dir, 'outline.json'), outline);
     await fs.writeFile(path.join(dir, 'manuscript', sceneFile(sceneId)), '', 'utf8');
