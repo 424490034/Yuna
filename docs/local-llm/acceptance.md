@@ -1476,6 +1476,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing 其余窗口/面板的统一风格，或 RE 会话页细化。
 
+## 136. UI 风格对齐 3：Writing 欢迎页（项目列表）
+
+- `WritingProjectList` 对齐参考项目 Welcome 版式：
+  - 居中列 max-width 680px，上下留白 40/48px；`Writing` 标题 + 说明；
+  - 新建行：标题输入 + 主按钮“新建项目”+“回收站”（带图标）；
+  - 分节标题“你的写作项目”，项目卡片：标题、章节 / 场景数、右侧字数与更新日期；整行可点击（role=button，Enter / 空格可打开），hover 边框与背景变化；
+  - 删除按钮在卡片内，点击会 stopPropagation 避免误打开；删除仍走回收站确认。
+- `WritingEditor.test.tsx` 打开项目的方式改为点击项目卡片。
+- 验证：LocalLlmContent / WritingEditor 冒烟测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：其余面板 / 窗口风格统一。
+
 ## 131. Writing 完整化 11：角色访谈
 
 - `writingPrompts.ts` 新增 `writingInterviewSystem(state, entryId)`：以设定条目角色身份对话的系统提示（角色名 + 条目正文 + 风格说明 + 当前未结束的状态事实）。

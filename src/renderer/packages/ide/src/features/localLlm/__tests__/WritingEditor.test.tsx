@@ -59,10 +59,8 @@ jest.mock('../components/ModeReloadBar', () => ({
 describe('WritingEditor 布局', () => {
   it('打开项目后显示三栏布局、工具栏与侧栏分页', async () => {
     render(<WritingWorkspace />);
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /打\s*开/ })).toBeInTheDocument(),
-    );
-    fireEvent.click(screen.getByRole('button', { name: /打\s*开/ }));
+    await waitFor(() => expect(screen.getByText('灯塔')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('灯塔'));
     await waitFor(() =>
       expect(screen.getByRole('toolbar', { name: '写作动作' })).toBeInTheDocument(),
     );

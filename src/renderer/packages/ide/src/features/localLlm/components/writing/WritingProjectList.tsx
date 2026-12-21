@@ -15,16 +15,16 @@ const Wrap = styled.div`
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px;
+  padding: 40px 24px 48px;
 `;
 
 // 内容列
 const Column = styled.div`
-  max-width: 760px;
+  max-width: 680px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 `;
 
 // 标题
@@ -39,7 +39,7 @@ const Title = styled.h1`
 const Intro = styled.p`
   margin: 0;
   color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
+  font-size: var(--void-font-size-xs);
   line-height: 1.6;
 `;
 
@@ -47,11 +47,27 @@ const Intro = styled.p`
 const CreateRow = styled.div`
   display: flex;
   gap: 8px;
-  max-width: 480px;
+  max-width: 520px;
 `;
 
-// 项目行
-const Row = styled.div`
+// 列表
+const List = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`;
+
+// 分节标题
+const SectionTitle = styled.div`
+  margin-bottom: 8px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+  letter-spacing: 0.04em;
+`;
+
+// 项目卡片
+const ProjectCard = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
@@ -59,6 +75,19 @@ const Row = styled.div`
   border: 1px solid ${theme.borderSoft};
   border-radius: var(--void-radius-md);
   background: ${theme.panel};
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: ${theme.border};
+    background: ${theme.hover};
+  }
+`;
+
+// 右侧计数
+const Count = styled.div`
+  flex-shrink: 0;
+  text-align: right;
 `;
 
 // 项目信息
@@ -111,7 +140,7 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
         <div>
           <Title>Writing</Title>
           <Intro>
-            用本地模型写小说：按章节与场景组织大纲，场景正文保存为 Markdown；可以让模型起草一个场景或从当前正文续写。
+            用本地模型写小说。一个项目就是一个纯 Markdown 文件夹：正文、设定集与大纲；可以让模型起草、续写、改写与检查。
           </Intro>
         </div>
         <CreateRow>
@@ -141,34 +170,43 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
           >
             新建项目
           </Button>
-          <Button onClick={() => setTrashOpen(true)}>回收站</Button>
+          <Button icon={<DeleteOutlined />} onClick={() => setTrashOpen(true)}>
+            回收站
+          </Button>
         </CreateRow>
         <section>
-          <Meta>你的写作项目</Meta>
+          <SectionTitle>你的写作项目</SectionTitle>
           {!state.loaded ? (
             <Meta>正在读取…</Meta>
           ) : state.list.length === 0 ? (
             <Empty>还没有写作项目。输入标题新建一个。</Empty>
           ) : (
-            <div>
+            <List>
               {state.list.map((item) => (
-                <Row key={item.id}>
+                <ProjectCard
+                  key={item.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    if (!state.busy) void state.openProject(item.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      if (!state.busy) void state.openProject(item.id);
+                    }
+                  }}
+                >
                   <Info>
                     <RowTitle>{item.title}</RowTitle>
                     <Meta>
-                      {item.chapterCount} 章 · {item.sceneCount} 个场景 · {item.wordCount} 字
+                      {item.chapterCount} 章 · {item.sceneCount} 个场景
                     </Meta>
                   </Info>
-                  <Button
-                    size="small"
-                    loading={state.busy}
-                    disabled={state.busy}
-                    onClick={() => {
-                      void state.openProject(item.id);
-                    }}
-                  >
-                    打开
-                  </Button>
+                  <Count>
+                    <RowTitle>{item.wordCount.toLocaleString('en-US')} 字</RowTitle>
+                    <Meta>{formatDate(item.updatedAt)}</Meta>
+                  </Count>
                   <Popconfirm
                     title="删除这个写作项目？"
                     description="项目会移入回收站，可随时恢复。"
@@ -185,11 +223,12 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
                       icon={<DeleteOutlined />}
                       title="删除项目"
                       aria-label={`删除项目 ${item.title}`}
+                      onClick={(event) => event.stopPropagation()}
                     />
                   </Popconfirm>
-                </Row>
+                </ProjectCard>
               ))}
-            </div>
+            </List>
           )}
         </section>
         {trashOpen ? (
@@ -204,4 +243,11 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
       </Column>
     </Wrap>
   );
+}
+
+// 格式化日期
+function formatDate(value: number): string {
+  const date = new Date(value);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
