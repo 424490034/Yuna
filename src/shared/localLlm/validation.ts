@@ -340,6 +340,9 @@ const localLlmModelResourceSchema: z.ZodType<LocalLlmModelResource> = z
   .object({
     file: z.string().regex(LOCAL_LLM_SAFE_RELATIVE_PATH_REGEX),
     sizeBytes: z.number().int().min(0).nullable(),
+    architecture: z.string().max(256).nullable().optional(),
+    loraAlpha: z.number().nullable().optional(),
+    baseModel: z.string().max(1024).nullable().optional(),
   })
   .strict();
 
@@ -741,6 +744,16 @@ export const localLlmModelSummarySchema: z.ZodType<LocalLlmModelSummary> = z
         mmprojFile: z.string().max(1024).nullable().optional(),
         draftFile: z.string().max(1024).nullable().optional(),
         loraFiles: z.array(z.string().max(1024)).optional(),
+        loraDetails: z
+          .array(
+            z.object({
+              file: z.string().max(1024),
+              architecture: z.string().max(256).nullable(),
+              loraAlpha: z.number().nullable(),
+              baseModel: z.string().max(1024).nullable(),
+            }),
+          )
+          .optional(),
       })
       .strict(),
     estimatedMemoryBytes: z.number().int().min(0).nullable(),

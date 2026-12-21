@@ -663,6 +663,12 @@ export interface LocalLlmModelResource {
   file: string;
   // 文件字节数；未知时为 null
   sizeBytes: number | null;
+  // GGUF 架构；未知时为缺省
+  architecture?: string | null;
+  // LoRA alpha；未知时为缺省
+  loraAlpha?: number | null;
+  // LoRA 基础模型名；未知时为缺省
+  baseModel?: string | null;
 }
 
 // 单个模型的配对资源集合
@@ -1209,6 +1215,13 @@ export interface LocalLlmModelSummary {
     draftFile?: string | null;
     // LoRA 文件相对路径列表；无或无旧数据时缺省
     loraFiles?: string[];
+    // LoRA 元数据列表；无旧数据时缺省
+    loraDetails?: Array<{
+      file: string;
+      architecture: string | null;
+      loraAlpha: number | null;
+      baseModel: string | null;
+    }>;
   };
   // 预计显存占用字节数
   estimatedMemoryBytes: number | null;

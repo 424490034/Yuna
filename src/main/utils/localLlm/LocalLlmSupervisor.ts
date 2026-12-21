@@ -358,6 +358,12 @@ function buildModelSummary(
       mmprojFile: record.pairing.mmproj?.file ?? null,
       draftFile: record.pairing.draft?.file ?? null,
       loraFiles: record.pairing.lora.map((item) => item.file),
+      loraDetails: record.pairing.lora.map((item) => ({
+        file: item.file,
+        architecture: item.architecture ?? null,
+        loraAlpha: item.loraAlpha ?? null,
+        baseModel: item.baseModel ?? null,
+      })),
     },
     estimatedMemoryBytes: record.estimatedMemoryBytes,
     loadable: record.loadable,

@@ -1008,6 +1008,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 仍未接入：Adapter 元数据（架构/alpha/base model）读取；build 自动更新器与按模式设置仍未接。
 
+## 96. 部署功能补齐 42：LoRA 适配器元数据（架构 / alpha / base model）
+
+- Rust `ModelResource` 新增可选 `architecture`、`lora_alpha`（u32 取整）、`base_model`；`model_index::resource_for` 从 GGUF metadata 读取 `general.architecture`、`adapter.lora.alpha`、`general.base_model.0.name` / `general.base_model.name` / `adapter.base_model`。
+- TS `LocalLlmModelResource` 同步可选字段；`LocalLlmModelSummary.resources` 新增 `loraDetails[]`；Supervisor 映射 `pairing.lora` 的元数据。`validation.ts` 校验新字段并重新生成共享 JSON schema；引擎契约副本与哈希同步，Rust `cargo test --workspace --offline` 通过。
+- `AdaptersDialog` 现在从 `loraDetails` 显示每个适配器的架构、alpha、基础模型（缺失显示“元数据未知”），兼容模型列表保持不变。
+- 验证：contracts 94 + supervisor 16 共 110 tests 通过；ESLint exit 0、serial typecheck exit 0。
+
+仍未接入：build 自动更新器与按模式设置。
+
 ## 80. 部署功能补齐 32：GPU 扫描结果设为默认加载表单
 
 - `GpuSweepDialog` 结果表新增操作列；每个 `done` 行有“设为默认”文字按钮，把该行 `gpuLayers` 写入对应模型 `writeSavedLoadForm` 持久化的默认加载表单（保留其他已保存字段），并显示“已把 GPU 层数 N 保存为 X 的默认加载设置”。

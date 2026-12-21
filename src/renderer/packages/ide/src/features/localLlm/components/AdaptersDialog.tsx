@@ -63,18 +63,34 @@ interface AdaptersDialogProps {
 export function AdaptersDialog(props: AdaptersDialogProps): ReactElement {
   // 汇总每个适配器及其关联模型
   const adapters = useMemo(() => {
-    const byPath = new Map<string, string[]>();
+    const byPath = new Map<
+      string,
+      {
+        models: string[];
+        architecture: string | null;
+        loraAlpha: number | null;
+        baseModel: string | null;
+      }
+    >();
     for (const model of props.models) {
+      const details = new Map(
+        (model.resources.loraDetails ?? []).map((item) => [item.file, item]),
+      );
       for (const path of model.resources.loraFiles ?? []) {
-        const names = byPath.get(path) ?? [];
-        if (!names.includes(model.displayName)) {
-          names.push(model.displayName);
+        const entry = byPath.get(path) ?? {
+          models: [] as string[],
+          architecture: details.get(path)?.architecture ?? null,
+          loraAlpha: details.get(path)?.loraAlpha ?? null,
+          baseModel: details.get(path)?.baseModel ?? null,
+        };
+        if (!entry.models.includes(model.displayName)) {
+          entry.models.push(model.displayName);
         }
-        byPath.set(path, names);
+        byPath.set(path, entry);
       }
     }
     return [...byPath.entries()]
-      .map(([path, models]) => ({ path, models: models.sort() }))
+      .map(([path, entry]) => ({ path, ...entry, models: entry.models.sort() }))
       .sort((left, right) => left.path.localeCompare(right.path));
   }, [props.models]);
 
@@ -94,6 +110,15 @@ export function AdaptersDialog(props: AdaptersDialogProps): ReactElement {
           {adapters.map((adapter) => (
             <AdapterItem key={adapter.path}>
               <AdapterPath>{adapter.path}</AdapterPath>
+              <AdapterModels>
+                {[
+                  adapter.architecture ? `架构：${adapter.architecture}` : null,
+                  adapter.loraAlpha !== null ? `alpha：${adapter.loraAlpha}` : null,
+                  adapter.baseModel ? `基础模型：${adapter.baseModel}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || '元数据未知'}
+              </AdapterModels>
               <AdapterModels>兼容模型：{adapter.models.join('、')}</AdapterModels>
             </AdapterItem>
           ))}
