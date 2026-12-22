@@ -141,12 +141,16 @@ export function OpenRouterWorkspace(): ReactElement {
 
   // 检查密钥
   const checkKey = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       setState(await localLlmApi.cloudCheckKey());
     } catch {
       setMessage('检查密钥失败');
+    } finally {
+      setBusy(false);
     }
-  }, []);
+  }, [busy]);
 
   // 添加模型
   const addModel = useCallback(async (slug: string) => {
@@ -160,12 +164,16 @@ export function OpenRouterWorkspace(): ReactElement {
 
   // 移除模型
   const removeModel = useCallback(async (slug: string) => {
+    if (busy) return;
+    setBusy(true);
     try {
       setState(await localLlmApi.cloudRemoveModel(slug));
     } catch {
       setMessage('移除失败');
+    } finally {
+      setBusy(false);
     }
-  }, []);
+  }, [busy]);
 
   // 修改选项
   const setOptions = useCallback(
@@ -205,7 +213,14 @@ export function OpenRouterWorkspace(): ReactElement {
           <Row>
             <strong>密钥</strong>
             <Hint>{state?.keySaved ? '已保存' : '未保存'}</Hint>
-            <Button size="small" onClick={() => void checkKey()}>
+            <Button
+              size="small"
+              title="重新校验密钥与额度"
+              aria-label="重新检查密钥"
+              loading={busy}
+              disabled={busy}
+              onClick={() => void checkKey()}
+            >
               重新检查
             </Button>
           </Row>
@@ -266,7 +281,7 @@ export function OpenRouterWorkspace(): ReactElement {
                 onChange={(checked) => void toggleApps(model.slug, checked)}
               />
               <Hint>其他程序</Hint>
-              <Button size="small" danger onClick={() => void removeModel(model.slug)}>
+              <Button size="small" danger loading={busy} disabled={busy} onClick={() => void removeModel(model.slug)}>
                 移除
               </Button>
             </ModelRow>

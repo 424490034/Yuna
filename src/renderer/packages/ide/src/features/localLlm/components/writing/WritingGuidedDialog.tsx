@@ -162,6 +162,8 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
   // 保存向导状态
   const saveGuided = useCallback(
     async (next: WritingGuidedState) => {
+      if (busy) return guided;
+      setBusy(true);
       try {
         const saved = await localLlmApi.writingGuidedSave(props.projectId, next);
         setGuided(saved);
@@ -169,9 +171,11 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
       } catch {
         setMessage('无法保存向导状态');
         return guided;
+      } finally {
+        setBusy(false);
       }
     },
-    [guided, props.projectId],
+    [busy, guided, props.projectId],
   );
 
   // 更新设定字段
@@ -592,7 +596,13 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
             >
               开始写作
             </Button>
-            <Button onClick={() => void saveGuided({ ...guided, step: 'done' })}>完成向导</Button>
+          <Button
+            loading={busy}
+            disabled={busy}
+            onClick={() => void saveGuided({ ...guided, step: 'done' })}
+          >
+            完成向导
+          </Button>
           </Row>
         </>
       ) : null}
@@ -600,7 +610,7 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
         <>
           <Hint>向导已完成。可以继续在编辑器中写作。</Hint>
           <Row>
-            <Button onClick={() => void saveGuided({ ...guided, step: 'settings' })}>
+            <Button loading={busy} disabled={busy} onClick={() => void saveGuided({ ...guided, step: 'settings' })}>
               重新开始向导
             </Button>
           </Row>

@@ -180,6 +180,8 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
   const adv = state.adv;
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  // 导出中
+  const [exporting, setExporting] = useState(false);
 
   // 当前路径
   const path = useMemo(
@@ -204,14 +206,18 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
   // 复制 Markdown 导出
   const exportStory = useCallback(async () => {
     if (!adv) return;
+    if (exporting) return;
+    setExporting(true);
     try {
       const result = await localLlmApi.adventureExport(adv.id, state.position);
       await navigator.clipboard.writeText(result.markdown);
       setMessage(`已把《${adv.setup.title}》的 Markdown 复制到剪贴板（${result.fileName}）`);
     } catch {
       setMessage('导出失败');
+    } finally {
+      setExporting(false);
     }
-  }, [adv, state.position]);
+  }, [adv, exporting, state.position]);
 
   if (!adv) {
     return <Wrap />;
@@ -242,7 +248,15 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
             停止
           </Button>
         ) : null}
-        <Button size="small" icon={<CopyOutlined />} onClick={() => void exportStory()}>
+        <Button
+          size="small"
+          icon={<CopyOutlined />}
+          title="导出并复制全篇"
+          aria-label="复制导出"
+          loading={exporting}
+          disabled={exporting}
+          onClick={() => void exportStory()}
+        >
           复制导出
         </Button>
       </Header>

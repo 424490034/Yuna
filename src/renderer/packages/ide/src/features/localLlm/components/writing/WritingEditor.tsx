@@ -335,6 +335,12 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const [models, setModels] = useState<{ id: string; name: string; loaded: boolean }[]>([]);
   // 保存中
   const [saving, setSaving] = useState(false);
+  // 应用概要中
+  const [applying, setApplying] = useState(false);
+  // 停止生成请求中
+  const [aborting, setAborting] = useState(false);
+  // 应用任务正文中
+  const [applyingText, setApplyingText] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
   // 设定集窗口是否打开
@@ -646,6 +652,8 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const applySummary = useCallback(async () => {
     const finished = state.job;
     if (!finished || !finished.text || !outline || !current) return;
+    if (applying) return;
+    setApplying(true);
     let next = outline;
     if (finished.kind === 'summarizeScene') {
       next = {
@@ -674,7 +682,33 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
     setOutline(next);
     await state.saveOutline(next);
     state.clearJob();
-  }, [current, outline, state]);
+    setApplying(false);
+  }, [applying, current, outline, state]);
+
+  // 应用任务结果（追加 / 替换），带进行中保护
+  const applyResult = useCallback(
+    async (mode: 'append' | 'replace') => {
+      if (applyingText) return;
+      setApplyingText(true);
+      try {
+        await state.applyJobResult(mode);
+      } finally {
+        setApplyingText(false);
+      }
+    },
+    [applyingText, state],
+  );
+
+  // 停止当前生成（防重复点击）
+  const abortJob = useCallback(async () => {
+    if (aborting) return;
+    setAborting(true);
+    try {
+      await state.abort();
+    } finally {
+      setAborting(false);
+    }
+  }, [aborting, state]);
 
   // 忽略一条检查发现
   const dismissFinding = useCallback(
@@ -1093,7 +1127,15 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                   检查连续性
                 </Button>
                 {running ? (
-                  <Button size="small" danger icon={<StopOutlined />} onClick={() => void state.abort()}>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<StopOutlined />}
+                    title="停止当前生成"
+                    aria-label="停止生成"
+                    disabled={aborting}
+                    onClick={() => void abortJob()}
+                  >
                     停止
                   </Button>
                 ) : null}
@@ -1111,7 +1153,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                     <ResultBox aria-label="模型生成的正文">{state.job.text}</ResultBox>
                     {state.job.kind === 'summarizeScene' || state.job.kind === 'summarizeChapter' ? (
                       <Row>
-                        <Button type="primary" size="small" onClick={() => void applySummary()}>
+                        <Button type="primary" size="small" loading={applying} disabled={applying} onClick={() => void applySummary()}>
                           {state.job.kind === 'summarizeScene' ? '写入场景概要' : '写入章节概要'}
                         </Button>
                         <Button size="small" onClick={state.clearJob}>
@@ -1123,11 +1165,13 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                         <Button
                           type="primary"
                           size="small"
-                          onClick={() => void state.applyJobResult('append')}
+                          loading={applyingText}
+                          disabled={applyingText}
+                          onClick={() => void applyResult('append')}
                         >
                           追加到正文
                         </Button>
-                        <Button size="small" onClick={() => void state.applyJobResult('replace')}>
+                        <Button size="small" loading={applyingText} disabled={applyingText} onClick={() => void applyResult('replace')}>
                           替换正文
                         </Button>
                         <Button size="small" onClick={state.clearJob}>

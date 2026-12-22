@@ -2135,6 +2135,13 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 搬运与审查完成，进入结项。
 
+## 221. 前端 UI 审查与防重复修复
+
+- 机械化检查全部通过：无内联样式 / 无硬编码色值（含 rgba）/ Modal 均带 getYunaRootPopupContainer / 无 any / 渲染层无 SSE·WebSocket·EventSource 常驻连接 / check-localhost-banned、check-comment-sanitize、check-renderer-sse-banned 三脚本 PASS。
+- 交互审查发现 33 处异步按钮缺少 loading/disabled 反馈，违反“Loading 强制规则”，已按既有模式修复（复用或新增局部 busy 状态，点击即禁用并给出 loading，回调加进行中早退保护）：AdventurePlayView 复制导出；OpenRouter 重新检查 / 移除模型；Developer 刷新 / 导出 / 清空 / 断开客户端；Rag 更新索引 / 完全重建 / 移除；RePractice 停止批量；ReWorkspace 打开会话 / 导出轨迹；Vast 刷新 / 关闭隧道 / 附着 / 收藏 / 忽略×4；Voice 开始录音 / 停止朗读 / 停止并识别（另补识别中禁用）；WritingEditor 写入概要 / 追加 / 替换 / 停止生成（新增 applyResult / abortJob 包装）；WritingGuidedDialog 完成向导 / 回步骤（saveGuided 加 busy 保护）；LlamaBuildUpdateSection 取消更新 / 查看旧构建。
+- 复扫不合规按钮 = 0；ESLint exit 0；渲染层 12 suites / 54 tests 全过；typecheck 维持基线 40。
+- 遗留观察项（未改动，建议后续单独处理）：`features/localLlm/components` 下 28 个文件超过 250 行上限（最大 WritingEditor 1264 行），建议按组件 / hooks / styled 拆分。
+
 ## 216. RE 批量池模型轮换
 
 - `ReSettings.poolModelIds?`（≤8，read/write 规范化）；`ReBatchResult.modelId?`。

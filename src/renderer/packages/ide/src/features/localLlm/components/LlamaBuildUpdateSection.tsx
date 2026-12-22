@@ -91,6 +91,8 @@ export function LlamaBuildUpdateSection(): ReactElement {
   const [cleanup, setCleanup] = useState<LocalLlmBuildCleanupItem[] | null>(null);
   // 检查中
   const [checking, setChecking] = useState(false);
+  // 取消 / 清理请求中
+  const [acting, setActing] = useState(false);
   // 启动中
   const [starting, setStarting] = useState(false);
   // 清理中
@@ -158,13 +160,17 @@ export function LlamaBuildUpdateSection(): ReactElement {
 
   // 取消更新
   const handleCancel = useCallback(async () => {
+    if (acting) return;
+    setActing(true);
     try {
       await localLlmApi.buildUpdateCancel();
       await refreshStatus();
     } catch {
       setFailed(true);
+    } finally {
+      setActing(false);
     }
-  }, [refreshStatus]);
+  }, [acting, refreshStatus]);
 
   // 切换构建
   const handleSwitch = useCallback(
@@ -184,13 +190,17 @@ export function LlamaBuildUpdateSection(): ReactElement {
 
   // 读取可清理旧构建
   const handleCleanupList = useCallback(async () => {
+    if (acting) return;
+    setActing(true);
     setFailed(false);
     try {
       setCleanup(await localLlmApi.buildUpdateCleanupList());
     } catch {
       setFailed(true);
+    } finally {
+      setActing(false);
     }
-  }, []);
+  }, [acting]);
 
   // 清理旧构建
   const handleCleanup = useCallback(
@@ -247,11 +257,11 @@ export function LlamaBuildUpdateSection(): ReactElement {
           </Button>
         ) : null}
         {running ? (
-          <Button size="small" onClick={() => void handleCancel()}>
+          <Button size="small" loading={acting} disabled={acting} onClick={() => void handleCancel()}>
             取消更新
           </Button>
         ) : null}
-        <Button size="small" onClick={() => void handleCleanupList()}>
+        <Button size="small" loading={acting} disabled={acting} onClick={() => void handleCleanupList()}>
           查看可清理的旧构建
         </Button>
       </Row>

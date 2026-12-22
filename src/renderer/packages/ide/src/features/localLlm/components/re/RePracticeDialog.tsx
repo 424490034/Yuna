@@ -96,6 +96,8 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
   const [batch, setBatch] = useState<ReBatchStatus | null>(null);
   // 并行车道数
   const [lanes, setLanes] = useState(1);
+  // 停止请求发送中
+  const [stopping, setStopping] = useState(false);
 
   // 打开时读取设置与练习列表
   useEffect(() => {
@@ -184,12 +186,16 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
 
   // 停止批量运行
   const stopBatch = useCallback(async () => {
+    if (stopping) return;
+    setStopping(true);
     try {
       setBatch(await localLlmApi.reBatchStop());
     } catch {
       setBatch((previous) => (previous ? { ...previous, stopping: true } : previous));
+    } finally {
+      setStopping(false);
     }
-  }, []);
+  }, [stopping]);
 
   // 保存 kit 目录并重新读取
   const saveKitDir = useCallback(async () => {
@@ -287,7 +293,7 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
               />
             ) : null}
             {batch?.running ? (
-              <Button size="small" onClick={() => void stopBatch()}>
+              <Button size="small" loading={stopping} disabled={stopping} onClick={() => void stopBatch()}>
                 停止批量
               </Button>
             ) : null}

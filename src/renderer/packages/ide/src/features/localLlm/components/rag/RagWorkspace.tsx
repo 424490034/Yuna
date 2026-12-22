@@ -164,27 +164,35 @@ export function RagWorkspace(): ReactElement {
   // 重建索引
   const reindex = useCallback(
     async (id: string, full: boolean) => {
+      if (busy) return;
+      setBusy(true);
       try {
         await localLlmApi.ragReindex(id, full);
         await refresh();
       } catch {
         setMessage('重建索引失败');
+      } finally {
+        setBusy(false);
       }
     },
-    [refresh],
+    [busy, refresh],
   );
 
   // 移除文件夹
   const remove = useCallback(
     async (id: string) => {
+      if (busy) return;
+      setBusy(true);
       try {
         await localLlmApi.ragRemove(id);
         await refresh();
       } catch {
         setMessage('移除失败');
+      } finally {
+        setBusy(false);
       }
     },
-    [refresh],
+    [busy, refresh],
   );
 
   // 保存设置
@@ -254,13 +262,13 @@ export function RagWorkspace(): ReactElement {
                     ? `错误：${folder.error}`
                     : `${folder.model ?? '未建索引'}${folder.indexedAt ? ` · ${new Date(folder.indexedAt).toLocaleTimeString()}` : ''}`}
               </Hint>
-              <Button size="small" onClick={() => void reindex(folder.id, false)}>
+              <Button size="small" loading={busy} disabled={busy} onClick={() => void reindex(folder.id, false)}>
                 更新索引
               </Button>
-              <Button size="small" onClick={() => void reindex(folder.id, true)}>
+              <Button size="small" loading={busy} disabled={busy} onClick={() => void reindex(folder.id, true)}>
                 完全重建
               </Button>
-              <Button size="small" danger onClick={() => void remove(folder.id)}>
+              <Button size="small" danger loading={busy} disabled={busy} onClick={() => void remove(folder.id)}>
                 移除
               </Button>
             </FolderRow>

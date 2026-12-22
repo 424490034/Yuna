@@ -144,6 +144,12 @@ export function VastWorkspace(): ReactElement {
   const [rentals, setRentals] = useState<{ app: number[]; attached: number[] }>({ app: [], attached: [] });
   // 租用中
   const [renting, setRenting] = useState<number | null>(null);
+  // 标记请求中（防重复点击）
+  const [marking, setMarking] = useState<string | null>(null);
+  // 附着操作请求中
+  const [attaching, setAttaching] = useState(false);
+  // 页面数据刷新中
+  const [pageLoading, setPageLoading] = useState(false);
   // 探测中的实例
   const [probing, setProbing] = useState<number | null>(null);
   // 探测结果（含失败信息）
@@ -228,13 +234,17 @@ export function VastWorkspace(): ReactElement {
 
   // 关闭隧道
   const closeTunnel = useCallback(async (key: string) => {
+    if (tunnelBusy) return;
+    setTunnelBusy(true);
     try {
       await localLlmApi.remoteTunnelClose(key);
       setTunnels((previous) => previous.filter((item) => item.key !== key));
     } catch {
       setMessage('关闭隧道失败');
+    } finally {
+      setTunnelBusy(false);
     }
-  }, []);
+  }, [tunnelBusy]);
 
   // 启动一个后台操作
   const runOp = useCallback(
@@ -309,14 +319,18 @@ export function VastWorkspace(): ReactElement {
 
   // 读取状态与机器列表
   const refresh = useCallback(async () => {
+    if (pageLoading) return;
+    setPageLoading(true);
     try {
       setStatus(await localLlmApi.vastStatus());
       setMachines(await localLlmApi.vastMachines());
       setRentals(await localLlmApi.vastRentals());
     } catch {
       setMessage('无法读取 vast.ai 状态');
+    } finally {
+      setPageLoading(false);
     }
-  }, []);
+  }, [pageLoading]);
 
   // 租下一台优惠实例
   const rentOffer = useCallback(
@@ -340,6 +354,8 @@ export function VastWorkspace(): ReactElement {
   // 附着 / 停止使用实例
   const toggleAttach = useCallback(
     async (instanceId: number, attached: boolean) => {
+      if (attaching) return;
+      setAttaching(true);
       try {
         setRentals(
           attached
@@ -348,9 +364,11 @@ export function VastWorkspace(): ReactElement {
         );
       } catch {
         setMessage('操作失败');
+      } finally {
+        setAttaching(false);
       }
     },
-    [],
+    [attaching],
   );
 
   useEffect(() => {
@@ -423,6 +441,8 @@ export function VastWorkspace(): ReactElement {
   // 标记 / 取消机器
   const mark = useCallback(
     async (kind: 'ignore' | 'favorite', machineId: number, unmark: boolean) => {
+      if (marking !== null) return;
+      setMarking(`${kind}:${machineId}`);
       try {
         const next = unmark
           ? await localLlmApi.vastUnmarkMachine(kind, machineId)
@@ -436,9 +456,11 @@ export function VastWorkspace(): ReactElement {
         setMachines(next);
       } catch {
         setMessage('标记失败');
+      } finally {
+        setMarking(null);
       }
     },
-    [],
+    [marking],
   );
 
   const ignored = new Set((machines?.ignored ?? []).map((m) => m.machineId));
@@ -458,7 +480,7 @@ export function VastWorkspace(): ReactElement {
                 ? `已配置（${status.keySource ?? ''}）${status.credit !== null ? ` · 余额 $${status.credit}` : ''}`
                 : '未配置'}
             </Hint>
-            <Button size="small" onClick={() => void refresh()}>
+            <Button size="small" loading={pageLoading} disabled={pageLoading} onClick={() => void refresh()}>
               刷新
             </Button>
           </Row>
@@ -595,7 +617,7 @@ export function VastWorkspace(): ReactElement {
                   {`vast/${tunnel.name} → 127.0.0.1:${tunnel.localPort}（${
                     tunnel.status === 'ready' ? '就绪' : tunnel.status === 'opening' ? '连接中' : '已断开'
                   }）`}
-                  <Button size="small" onClick={() => void closeTunnel(tunnel.key)}>
+                  <Button size="small" loading={tunnelBusy} disabled={tunnelBusy} onClick={() => void closeTunnel(tunnel.key)}>
                     关闭
                   </Button>
                 </Hint>
@@ -620,6 +642,8 @@ export function VastWorkspace(): ReactElement {
               </Button>
               <Button
                 size="small"
+                loading={attaching}
+                disabled={attaching}
                 onClick={() => void toggleAttach(instance.id, !rentals.attached.includes(instance.id))}
               >
                 {rentals.attached.includes(instance.id) ? '停止使用' : '附着使用'}
@@ -703,10 +727,20 @@ export function VastWorkspace(): ReactElement {
               >
                 租用
               </Button>
-              <Button size="small" onClick={() => void mark('favorite', offer.machineId, favorites.has(offer.machineId))}>
+              <Button
+                size="small"
+                loading={marking === `favorite:${offer.machineId}`}
+                disabled={marking !== null}
+                onClick={() => void mark('favorite', offer.machineId, favorites.has(offer.machineId))}
+              >
                 {favorites.has(offer.machineId) ? '取消收藏' : '收藏'}
               </Button>
-              <Button size="small" onClick={() => void mark('ignore', offer.machineId, ignored.has(offer.machineId))}>
+              <Button
+                size="small"
+                loading={marking === `ignore:${offer.machineId}`}
+                disabled={marking !== null}
+                onClick={() => void mark('ignore', offer.machineId, ignored.has(offer.machineId))}
+              >
                 {ignored.has(offer.machineId) ? '取消忽略' : '忽略'}
               </Button>
             </ItemRow>
@@ -718,7 +752,12 @@ export function VastWorkspace(): ReactElement {
             <ItemRow key={`f-${favorite.machineId}`}>
               <Name>机器 {favorite.machineId} · {favorite.gpu}</Name>
               <Hint>{favorite.note}</Hint>
-              <Button size="small" onClick={() => void mark('favorite', favorite.machineId, true)}>
+              <Button
+                size="small"
+                loading={marking === `favorite:${favorite.machineId}`}
+                disabled={marking !== null}
+                onClick={() => void mark('favorite', favorite.machineId, true)}
+              >
                 取消收藏
               </Button>
             </ItemRow>
@@ -727,7 +766,12 @@ export function VastWorkspace(): ReactElement {
             <ItemRow key={`i-${ignoredMachine.machineId}`}>
               <Name>机器 {ignoredMachine.machineId} · {ignoredMachine.gpu}</Name>
               <Hint>{ignoredMachine.note}</Hint>
-              <Button size="small" onClick={() => void mark('ignore', ignoredMachine.machineId, true)}>
+              <Button
+                size="small"
+                loading={marking === `ignore:${ignoredMachine.machineId}`}
+                disabled={marking !== null}
+                onClick={() => void mark('ignore', ignoredMachine.machineId, true)}
+              >
                 取消忽略
               </Button>
             </ItemRow>

@@ -112,6 +112,8 @@ export function DeveloperWorkspace(): ReactElement {
   const [busy, setBusy] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 辅助操作进行中（刷新 / 记录 / 断开）
+  const [opsBusy, setOpsBusy] = useState(false);
   // 写作训练记录概况
   const [records, setRecords] = useState<{
     count: number;
@@ -125,16 +127,22 @@ export function DeveloperWorkspace(): ReactElement {
 
   // 导出训练记录
   const exportRecords = useCallback(async () => {
+    if (opsBusy) return;
+    setOpsBusy(true);
     try {
       const result = await localLlmApi.writingRecordsExport();
       setExported(`${result.file}（${result.count} 条）`);
     } catch {
       setMessage('导出失败');
+    } finally {
+      setOpsBusy(false);
     }
-  }, []);
+  }, [opsBusy]);
 
   // 清空训练记录
   const clearRecords = useCallback(async () => {
+    if (opsBusy) return;
+    setOpsBusy(true);
     try {
       await localLlmApi.writingRecordsClear();
       setRecords(await localLlmApi.writingRecordsInfo());
@@ -142,11 +150,15 @@ export function DeveloperWorkspace(): ReactElement {
       setMessage('已清空训练记录');
     } catch {
       setMessage('清空失败');
+    } finally {
+      setOpsBusy(false);
     }
-  }, []);
+  }, [opsBusy]);
 
   // 读取状态与日志
   const refresh = useCallback(async () => {
+    if (opsBusy) return;
+    setOpsBusy(true);
     try {
       setStatus(await localLlmApi.apiServerStatus());
       setLogs(await localLlmApi.apiServerLogs());
@@ -154,8 +166,10 @@ export function DeveloperWorkspace(): ReactElement {
       setRecords(await localLlmApi.writingRecordsInfo());
     } catch {
       setMessage('无法读取服务器状态');
+    } finally {
+      setOpsBusy(false);
     }
-  }, []);
+  }, [opsBusy]);
 
   // 切换手机访问
   const setPhoneEnabled = useCallback(async (enabled: boolean) => {
@@ -188,13 +202,17 @@ export function DeveloperWorkspace(): ReactElement {
 
   // 断开一个手机
   const disconnectPhone = useCallback(async (clientId: string) => {
+    if (opsBusy) return;
+    setOpsBusy(true);
     try {
       await localLlmApi.phoneDisconnect(clientId);
       setPhone(await localLlmApi.phoneStatus());
     } catch {
       setMessage('断开失败');
+    } finally {
+      setOpsBusy(false);
     }
-  }, []);
+  }, [opsBusy]);
 
   // 打开时读取
   useEffect(() => {
@@ -268,7 +286,7 @@ export function DeveloperWorkspace(): ReactElement {
             <Button size="small" loading={busy} disabled={busy} onClick={() => void save()}>
               保存设置
             </Button>
-            <Button size="small" onClick={() => void refresh()}>
+            <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void refresh()}>
               刷新日志
             </Button>
           </Row>
@@ -394,7 +412,7 @@ export function DeveloperWorkspace(): ReactElement {
               <Hint>
                 {client.device} · {client.address} · {new Date(client.connectedAt).toLocaleTimeString()}
               </Hint>
-              <Button size="small" onClick={() => void disconnectPhone(client.id)}>
+              <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void disconnectPhone(client.id)}>
                 断开
               </Button>
             </Row>
@@ -410,10 +428,10 @@ export function DeveloperWorkspace(): ReactElement {
                   }${records.journal ? ` · 流水 ${records.journal.lines} 行` : ''}`
                 : '未读取'}
             </Hint>
-            <Button size="small" onClick={() => void exportRecords()}>
+            <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void exportRecords()}>
               导出 JSONL
             </Button>
-            <Button size="small" onClick={() => void clearRecords()}>
+            <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void clearRecords()}>
               清空
             </Button>
           </Row>

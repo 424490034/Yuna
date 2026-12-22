@@ -338,6 +338,10 @@ export function ReWorkspace(): ReactElement {
   const [practiceOpen, setPracticeOpen] = useState(false);
   // 导出提示
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  // 导出轨迹中
+  const [exporting, setExporting] = useState(false);
+  // 打开会话中
+  const [opening, setOpening] = useState(false);
   // 设置窗口
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 新会话标题
@@ -393,13 +397,17 @@ export function ReWorkspace(): ReactElement {
 
   // 打开会话
   const open = useCallback(async (id: string) => {
+    if (opening) return;
+    setOpening(true);
     try {
       setSession(await localLlmApi.reSessionGet(id));
       setError(null);
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    } finally {
+      setOpening(false);
     }
-  }, []);
+  }, [opening]);
 
   // 新建会话
   const create = useCallback(async () => {
@@ -473,13 +481,17 @@ export function ReWorkspace(): ReactElement {
 
   // 导出轨迹
   const exportTraces = useCallback(async () => {
+    if (exporting) return;
+    setExporting(true);
     try {
       const result = await localLlmApi.reTracesExport();
       setExportMessage(`已导出 ${result.count} 个会话到 ${result.path}`);
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    } finally {
+      setExporting(false);
     }
-  }, []);
+  }, [exporting]);
 
   // 更新会话字段
   const patchSession = useCallback(
@@ -551,7 +563,14 @@ export function ReWorkspace(): ReactElement {
               <Button icon={<ExperimentOutlined />} onClick={() => setPracticeOpen(true)}>
                 练习
               </Button>
-              <Button icon={<DownloadOutlined />} onClick={() => void exportTraces()}>
+            <Button
+              icon={<DownloadOutlined />}
+              title="导出全部轨迹为 JSONL"
+              aria-label="导出轨迹"
+              loading={exporting}
+              disabled={exporting}
+              onClick={() => void exportTraces()}
+            >
                 导出轨迹
               </Button>
               <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
@@ -579,7 +598,7 @@ export function ReWorkspace(): ReactElement {
                         {item.target ? ` · ${item.target}` : ''}
                       </SessionMeta>
                     </SessionMain>
-                    <Button size="small" onClick={() => void open(item.id)}>
+                    <Button size="small" loading={opening} disabled={opening} onClick={() => void open(item.id)}>
                       打开
                     </Button>
                     <Popconfirm

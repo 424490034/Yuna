@@ -108,6 +108,12 @@ export function VoiceWorkspace(): ReactElement {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // 录音中
   const [recording, setRecording] = useState(false);
+  // 开始录音请求中（麦克风授权等待）
+  const [starting, setStarting] = useState(false);
+  // 停止朗读请求中
+  const [stoppingSpeak, setStoppingSpeak] = useState(false);
+  // 识别请求中
+  const [transcribing, setTranscribing] = useState(false);
   // 录音器
   const recorderRef = useRef<MediaRecorder | null>(null);
   // 录音数据块
@@ -198,14 +204,19 @@ export function VoiceWorkspace(): ReactElement {
 
   // 停止朗读
   const stopSpeaking = useCallback(async () => {
+    if (stoppingSpeak) return;
+    setStoppingSpeak(true);
     audioRef.current?.pause();
     audioRef.current = null;
     await localLlmApi.voiceStopSpeaking().catch(() => undefined);
-  }, []);
+    setStoppingSpeak(false);
+  }, [stoppingSpeak]);
 
   // 开始录音
   const startRecording = useCallback(async () => {
     if (recording) return;
+    if (starting) return;
+    setStarting(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -217,6 +228,7 @@ export function VoiceWorkspace(): ReactElement {
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
         void (async () => {
+          setTranscribing(true);
           setMessage('正在识别…');
           try {
             const wavBase64 = await blobToWavBase64(
@@ -231,6 +243,8 @@ export function VoiceWorkspace(): ReactElement {
             }
           } catch {
             setMessage('语音识别失败');
+          } finally {
+            setTranscribing(false);
           }
         })();
       };
@@ -239,8 +253,10 @@ export function VoiceWorkspace(): ReactElement {
       setTranscript('');
     } catch {
       setMessage('无法访问麦克风');
+    } finally {
+      setStarting(false);
     }
-  }, [recording]);
+  }, [recording, starting]);
 
   // 停止录音并识别
   const stopRecording = useCallback(() => {
@@ -346,7 +362,7 @@ export function VoiceWorkspace(): ReactElement {
             <Button size="small" type="primary" loading={busy} disabled={busy || !speakText.trim()} onClick={() => void speak()}>
               朗读
             </Button>
-            <Button size="small" onClick={() => void stopSpeaking()}>
+              <Button size="small" loading={stoppingSpeak} disabled={stoppingSpeak} onClick={() => void stopSpeaking()}>
               停止
             </Button>
           </Row>
@@ -356,11 +372,11 @@ export function VoiceWorkspace(): ReactElement {
           <Hint>用麦克风录一段话，松开后由 whisper-server 转写。</Hint>
           <Row>
             {recording ? (
-              <Button size="small" danger onClick={stopRecording}>
+              <Button size="small" danger disabled={transcribing} onClick={stopRecording}>
                 停止并识别
               </Button>
             ) : (
-              <Button size="small" type="primary" onClick={() => void startRecording()}>
+              <Button size="small" type="primary" loading={starting} disabled={starting} onClick={() => void startRecording()}>
                 开始录音
               </Button>
             )}
