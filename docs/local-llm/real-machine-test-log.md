@@ -23,10 +23,23 @@
 
 - 应用内 supervisor 启动引擎后，健康/能力校验报 `engine_protocol_error: invalid_engine_payload`，managerState 停在 unavailable（快照 userMessage 显示统一增值提示）。同版本引擎在外部 shell 手工复现全部正常，差异在实例进程环境；候选原因：系统代理（IE 代理 127.0.0.1:10808 开启，axios 代理策略）或 spawn 环境差异。下一步按此顺序排查。
 
+## Round2：阻塞根因与解除（2026-12-22）
+
+- 根因定位：主进程 `[schema_fail]` 诊断捕获到引擎 `/v1/capabilities` 真实载荷 —— 旧冒烟模块（12/19 构建的 `yuna-local-llm.exe`）的 `advancedParameters` 只有 11 个字段，缺 `visionProjector / speculativeDecoding / moeOffload / mlock / chatTemplate / extraArgs / thinking` 7 项；worktree 契约（12/21 后）为 18 字段 strict 校验 → `invalid_engine_payload`。属**引擎二进制落后于契约**，非宿主环境问题。
+- 解除方式：用 `yuna-platform-rust\localModels\target\release\yuna-local-llm.exe`（12/20 19:26，已含全量字段）重组 `D:\code\me\yuna-test\local-llm-rm-module`（models junction 复用测试模型，runtime 复制），`scripts/local-llm/sign-module.mjs` 以 dev 私钥签名：模块 `dev.yuna.local-llm-rm@0.2.0`，keyId `yuna-local-llm-dev-20261219`（公钥已入 trusted-keys.json）。
+- 验证结果（经 CDP 在 IDE 页内直连主进程 nodeServer 13115）：
+  - `module/select` → **managerState=ready**，capabilities 完整（cpu+cuda、RTX 4070、3 模型、18 项高级参数）。
+  - `instances/load`（SmolLM2-135M，preset 信封）→ inst-1 queued → ready。
+  - `coding/chat` 真实模型往返成功（返回文本非空）。
+- 驱动修正：vite `/api` 代理目标为旧端口（502）；正式通路 = 页面内直连 `http://127.0.0.1:13115/api/**`（CORS 已放行 dev origin）。`localLlmRmDriver.mjs` 已改为直连 + `RM_PORT` 覆盖。
+- 临时诊断代码 `LocalLlmHttpClient.ts` 的 `[llm-diag]` 文件日志为验收期临时件，全部功能测完后回滚（见收尾清单）。
+
 ## 功能覆盖计划（验收清单）
 
 模型库（选模块/扫描/加载/卸载/日志/适配器/发现/基准/量化/IMatrix/HF转换/LoRA转换/构建/显存扫描/按模式设置/开发者API/手机访问）、Writing（项目/大纲/生成/设定集/状态/向导/导出）、Adventure、Coding、RAG、RE（会话/练习/设置/导出）、Voice、Vast、Wbench、GPU 扫描、Hub 发现下载、主题明暗与交互防重复。逐项记录：操作路径 / 真实模型请求 / UI 状态 / 结论。
 
 ## 收尾清单
 
-- 停止实例与 vite watcher，删除 `localLlmRmDriver.mjs` 与 `trusted-keys.json` 的调试改动（或按结论保留），清理 userdata-rt 与 junction。
+- 回滚 `LocalLlmHttpClient.ts` 的 `[llm-diag]` 临时日志与 `vite.config.ts` 的 YUNA_DEV_NO_APP 开关（或固化为正式开关需评审）。
+- 停止实例与 vite watcher，清理 userdata-rt、junction 与调试脚本（按结论保留或移除）。
+- 全部功能验收后：acceptance.md 记录实机轮次结论并提交测试记录文档。

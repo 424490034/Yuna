@@ -28,14 +28,19 @@ if (!page) {
 }
 
 const expression = `(async () => {
-  const port = (window.__DSH_SERVE_PORT__ ?? 13114);
-  const res = await fetch('http://127.0.0.1:' + port + '/api${apiPath}', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(${argsJson}),
-  });
-  const text = await res.text();
-  return JSON.stringify({ status: res.status, text: text.slice(0, 6000) });
+  try {
+    // info 直连主进程 nodeServer（dev 端口 13115，被占时 +1 回退，可用 RM_PORT 覆盖）
+    const port = ${process.env.RM_PORT ?? 13115};
+    const r = await fetch('http://127.0.0.1:' + port + '/api${apiPath}', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(${argsJson}),
+    });
+    const t = await r.text();
+    return JSON.stringify({ status: r.status, text: t.slice(0, 6000) });
+  } catch (error) {
+    return JSON.stringify({ error: String(error).slice(0, 200) });
+  }
 })()`;
 
 const ws = new WebSocket(page.webSocketDebuggerUrl);
