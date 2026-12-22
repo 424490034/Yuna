@@ -84,3 +84,20 @@
 - SA 群团队工作区生效（第一刀）：团队模式下的 ide_delegate 委派改用群级 	eam_workspace（覆盖成员个人工作区绑定）；显式 workspace 参数不在共享工作区时仍被拒。
 - 还没有限制成员其它工具执行目录（仅 IDE 委派路径）。
 
+
+## 完成度总览（2026-12-22 第 8 轮）
+
+已完成：
+- 任务板：create/list/get/update/snapshot、依赖、owner、revision CAS、writeScopes（严格校验 + 重叠提示）、墓碑、256 上限、损坏态 TEAM_STATE_CORRUPT、离群 owner 释放、schemaVersion。
+- SA 群团队（固定成员）：team_enabled / team_workspace（默认继承协调者）、四个任务板工具 + send_message/list_agents/wait_agent/interrupt_agent、team_inbox、轮末进度、群设置 UI、任务列表。
+- IDE 团队 v2：team 模式改走单代理 Lead 循环；Lead 与 subagent 队友都拿到 Team Core 任务板工具；策略 prompt；live 流与过程区按普通对话渲染；交互门可按单代理续跑。
+- Team Core 唯一权威在 IDE，SA 经 osa-bridge / SA 窗口经 IPC。
+- 测试：Jest team 相关 41 例 + gate 67 例；Rust team 5 例；typecheck:changed / ESLint / rules:check 通过。
+
+未完成（如实记录）：
+- 旧 8 阶段编排器代码与旧 Team UI 未删除（仅不再被 normal 派发，legacy export 保留）。
+- IDE 团队 v2 没有专门的任务板/成员 UI（模型可通过工具读写，聊天流可显示）。
+- SA 协调者 subagent 树未在 Rust 侧实现（目前’subagent 树‘由 IDE team 模式的 Lead 经既有 TaskCreate 子代理能力承担）。
+- 成员其它工具（文件/终端）仍未按群工作区限制（只覆盖 ide_delegate）。
+- wait_agent 仍是轮询近似；interrupt_agent 只在工具调用边界生效。
+- 996day 真模型实机验收尚未（按要求等开发完成后统一做）。
