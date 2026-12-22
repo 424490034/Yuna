@@ -192,7 +192,8 @@ export function DeveloperWorkspace(): ReactElement {
             </Button>
           </Row>
           <Hint>
-            其他程序可用 OpenAI 兼容接口访问本机模型：GET /v1/models，POST /v1/chat/completions（支持 stream）。
+            其他程序可用 OpenAI 兼容接口访问本机模型：GET /v1/models，POST /v1/chat/completions（支持
+            stream）；也支持 Anthropic 格式：POST /v1/messages（含流式）与 /v1/messages/count_tokens。
           </Hint>
           {message ? <Hint>{message}</Hint> : null}
         </Card>

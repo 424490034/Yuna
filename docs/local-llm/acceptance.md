@@ -1923,6 +1923,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：phone（手机访问）或 re clone / VastPage / server 其余端点。
 
+## 193. 本地 API 服务器增加 Anthropic /v1/messages
+
+- `LocalApiServer` 新增 `POST /v1/messages`（非流式与 SSE 流式）：system / 文本块转对话，未知模型解析与 chat 一致，finish_reason length → stop_reason max_tokens；流式按 message_start / content_block_* / message_delta / message_stop 事件输出。
+- 新增 `POST /v1/messages/count_tokens`：system + 消息文本 + 工具定义按字符 / 4 估算。
+- `resolveRequestedModel` 辅助方法统一模型解析与未加载时的加载；图片 / 工具块返回 400。
+- `DeveloperWorkspace` 端点说明更新。
+- `localApiServer.test.ts` 新增用例：非流式映射（含 usage）、流式事件、count_tokens、图片块 400。
+- 验证：全量 localLlm 回归 101 suites / 548 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：phone（手机访问）或 re clone / VastPage。
+
 ## 192. OpenRouter 重试与语音自动朗读接入
 
 - `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。

@@ -30,7 +30,7 @@
 | rag（文档 RAG） | 661 | ✅ | `rag.ts` + `ragChunk.ts` + `ragEmbedder.ts` + `ragService.ts` + `ragSettingsStore.ts` + 7 条路由 / API + 文档页签（文件夹 / 索引状态 / 设置 / 搜索测试）+ Coding 对话注入（附加文件夹 → `ragBlock` 前置 + 来源回显） |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（资源、解析、加载器、load_skill 工具与系统提示技能段）已搬；缺 clone、pool、remote API |
 | remote（vast.ai 租用） | 6102 | ◐ | `remote.ts` 类型 + `vastApi.ts` REST 客户端 + `remoteSecrets.ts`（加密密钥 / 环境与 CLI 回退 / 日志抹除）+ `vastMachines.ts`（忽略 / 收藏列表、收藏优先挑选）已搬；缺 SSH、租用服务与页面 |
-| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签（设置 / 启停 / 日志）已搬；缺更多 OpenAI 兼容端点与自动启动 |
+| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、Anthropic /v1/messages 含流式与 count_tokens、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签已搬；缺自动启动与 tokenize 等扩展端点 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
 | voice（语音） | 428 | ✅ | `voice.ts` + `voiceSettingsStore.ts` + `voiceDownload.ts` + `voiceService.ts` + 8 条路由 / API + 语音页签（状态 / 下载 / 设置 / 朗读 / 麦克风录音转写）+ `useVoiceAutoRead` 接入 Coding / RE 自动朗读 |

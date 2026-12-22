@@ -1,5 +1,5 @@
 /**
- * 本地 API 服务器测试：/v1/models、/v1/chat/completions、鉴权与未知模型。
+ * 本地 API 服务器测试：/v1/models、/v1/chat/completions、Anthropic /v1/messages、鉴权与未知模型。
  * @jest-environment node
  */
 import type { LocalLlmSnapshot } from '../../../../shared/localLlm/contracts';
@@ -46,6 +46,100 @@ describe('LocalApiServer', () => {
       });
       expect(unknown.status).toBe(404);
       expect(server.getLogs().length).toBeGreaterThan(0);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('提供 Anthropic /v1/messages（非流式 / 流式）与 count_tokens', async () => {
+    const chatCompletions = jest.fn(async () => ({
+      ok: true as const,
+      value: {
+        choices: [{ index: 0, message: { role: 'assistant', content: 'answer' }, finish_reason: 'length' }],
+        usage: { prompt_tokens: 12, completion_tokens: 7 },
+      },
+    }));
+    const chatCompletionsStream = jest.fn(async () => ({
+      ok: true as const,
+      value: {
+        response: {} as Response,
+        cancel: async () => undefined,
+        stream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            const enc = new TextEncoder();
+            controller.enqueue(
+              enc.encode(
+                'data: {"choices":[{"delta":{"content":"par"}}]}\n\ndata: {"choices":[{"delta":{"content":"tial"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+              ),
+            );
+            controller.close();
+          },
+        }),
+      },
+    }));
+    const snapshot = {
+      instances: [{ id: 'inst-1', modelId: 'm1', state: 'ready' }],
+      models: [{ id: 'm1', contextLength: 8192 }],
+    } as unknown as LocalLlmSnapshot;
+    const service = {
+      getSnapshot: () => snapshot,
+      refreshInstances: async () => undefined,
+      loadInstance: async () => ({ fault: null }),
+      getSupervisor: () => ({ getHttpClient: () => ({ chatCompletions, chatCompletionsStream }) as never }),
+    };
+    const server = new LocalApiServer({ service: service as never });
+    const status = await server.start({ ...DEFAULT_API_SERVER_SETTINGS, port: 0 });
+    try {
+      const base = `http://127.0.0.1:${status.port}`;
+      const headers = { 'Content-Type': 'application/json' };
+      const res = await fetch(`${base}/v1/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: 'm1',
+          system: 'be brief',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+        }),
+      });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        type: string;
+        content: { type: string; text: string }[];
+        stop_reason: string;
+        usage: { input_tokens: number; output_tokens: number };
+      };
+      expect(json.type).toBe('message');
+      expect(json.content[0]).toEqual({ type: 'text', text: 'answer' });
+      expect(json.stop_reason).toBe('max_tokens');
+      expect(json.usage).toEqual({ input_tokens: 12, output_tokens: 7 });
+      const call = (chatCompletions.mock.calls[0] as unknown as [{ model: string; messages: { role: string; content: string }[]; max_tokens: number }])[0];
+      expect(call.messages[0]).toEqual({ role: 'system', content: 'be brief' });
+      expect(call.max_tokens).toBe(64);
+      const stream = await fetch(`${base}/v1/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: 'm1', max_tokens: 16, stream: true, messages: [{ role: 'user', content: 'go' }] }),
+      });
+      expect(stream.headers.get('content-type')).toContain('text/event-stream');
+      const sse = await stream.text();
+      expect(sse).toContain('event: message_start');
+      expect(sse).toContain('"text_delta"');
+      expect(sse).toContain('"text":"par"');
+      expect(sse).toContain('"text":"tial"');
+      expect(sse).toContain('event: message_stop');
+      const counted = await fetch(`${base}/v1/messages/count_tokens`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(40) }] }),
+      });
+      expect(((await counted.json()) as { input_tokens: number }).input_tokens).toBe(10);
+      const bad = await fetch(`${base}/v1/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: 'm1', messages: [{ role: 'user', content: [{ type: 'image', source: {} }] }] }),
+      });
+      expect(bad.status).toBe(400);
     } finally {
       await server.stop();
     }

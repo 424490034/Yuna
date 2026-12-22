@@ -122,6 +122,14 @@ export class LocalApiServer {
       await this.chat(req, res);
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/v1/messages') {
+      await this.anthropicMessages(req, res);
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/messages/count_tokens') {
+      await this.anthropicCountTokens(req, res);
+      return;
+    }
     this.respond(res, 404, { error: { message: `Unknown path ${url.pathname}` } });
   }
 
@@ -258,5 +266,284 @@ export class LocalApiServer {
     } finally {
       log.durationMs = this.now() - started;
     }
+  }
+
+  // 解析请求里的模型（未加载时尝试加载）；失败已回应并返回空串
+  private async resolveRequestedModel(
+    requestedModel: string,
+    log: ApiRequestLog,
+    res: http.ServerResponse,
+  ): Promise<string> {
+    const settings = this.settings;
+    if (!settings) {
+      this.respond(res, 503, { error: { message: 'Server is not ready.' } });
+      return '';
+    }
+    const snapshot = this.deps.service.getSnapshot();
+    const known = new Set(snapshot.models.map((m) => m.id));
+    log.requestedModel = requestedModel || undefined;
+    let modelId = requestedModel && known.has(requestedModel) ? requestedModel : '';
+    if (!modelId && requestedModel && !settings.unknownModelFallback) {
+      log.status = 404;
+      log.error = 'Unknown model.';
+      this.respond(res, 404, { error: { message: `The model ${requestedModel} is not in the library.` } });
+      return '';
+    }
+    if (!modelId && settings.defaultModelId && known.has(settings.defaultModelId)) {
+      modelId = settings.defaultModelId;
+    }
+    if (!modelId) {
+      const loaded = snapshot.instances.find((i) => i.state === 'ready' || i.state === 'busy' || i.state === 'idle');
+      modelId = loaded?.modelId ?? '';
+    }
+    if (!modelId) {
+      log.status = 400;
+      log.error = 'No model specified and none loaded.';
+      this.respond(res, 400, { error: { message: 'No model specified and none loaded.' } });
+      return '';
+    }
+    log.model = modelId;
+    const ready = snapshot.instances.some(
+      (i) => i.modelId === modelId && (i.state === 'ready' || i.state === 'busy' || i.state === 'idle'),
+    );
+    if (!ready) {
+      const preset = resolveModeLoad({}, undefined, 'coding');
+      await this.deps.service.loadInstance({ modelId, preset }).catch(() => undefined);
+    }
+    return modelId;
+  }
+
+  // 从字符串或文本块数组里取文本；出现不支持的块返回 null
+  private static blocksText(content: unknown): string | null {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return null;
+    const parts: string[] = [];
+    for (const item of content) {
+      if (!item || typeof item !== 'object') return null;
+      const block = item as Record<string, unknown>;
+      if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+      else return null;
+    }
+    return parts.join('\n');
+  }
+
+  // Anthropic /v1/messages 兼容端点：转成对话调用，回 Anthropic 形状
+  private async anthropicMessages(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    const started = this.now();
+    const log: ApiRequestLog = {
+      id: this.newId(),
+      at: started,
+      method: 'POST',
+      path: '/v1/messages',
+    };
+    this.logs.push(log);
+    if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
+    try {
+      let body: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(await this.readBody(req));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid body');
+        body = parsed as Record<string, unknown>;
+      } catch {
+        log.status = 400;
+        this.respond(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'Invalid JSON body.' } });
+        return;
+      }
+      const modelId = await this.resolveRequestedModel(
+        typeof body.model === 'string' ? body.model : '',
+        log,
+        res,
+      );
+      if (!modelId) return;
+      const chatMessages: { role: string; content: string }[] = [];
+      if (body.system !== undefined) {
+        const system = LocalApiServer.blocksText(body.system);
+        if (system === null) {
+          log.status = 400;
+          this.respond(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'system must be text blocks.' } });
+          return;
+        }
+        if (system.trim()) chatMessages.push({ role: 'system', content: system });
+      }
+      if (!Array.isArray(body.messages) || body.messages.length === 0) {
+        log.status = 400;
+        this.respond(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'messages is required.' } });
+        return;
+      }
+      for (const item of body.messages) {
+        const m = (item ?? {}) as Record<string, unknown>;
+        const role = m.role === 'assistant' ? 'assistant' : m.role === 'user' ? 'user' : null;
+        const text = LocalApiServer.blocksText(m.content);
+        if (!role || text === null) {
+          log.status = 400;
+          this.respond(res, 400, {
+            type: 'error',
+            error: { type: 'invalid_request_error', message: 'Only user/assistant messages with text blocks are supported.' },
+          });
+          return;
+        }
+        chatMessages.push({ role, content: text });
+      }
+      const request: Record<string, unknown> = {
+        model: modelId,
+        messages: chatMessages,
+        max_tokens:
+          typeof body.max_tokens === 'number' && body.max_tokens > 0 ? Math.floor(body.max_tokens) : 1024,
+      };
+      if (typeof body.temperature === 'number') request.temperature = body.temperature;
+      if (typeof body.top_p === 'number') request.top_p = body.top_p;
+      if (Array.isArray(body.stop_sequences)) {
+        request.stop = (body.stop_sequences as unknown[]).filter((s): s is string => typeof s === 'string');
+      }
+      const client = this.deps.service.getSupervisor().getHttpClient();
+      if (!client) throw new Error('Local model engine is not ready.');
+      const id = `localmsg_${this.newId().replace(/-/g, '').slice(0, 20)}`;
+      // 结束原因映射
+      const stopReason = (finish: string | null | undefined): string =>
+        finish === 'length' ? 'max_tokens' : 'end_turn';
+      const stream = body.stream === true;
+      log.stream = stream;
+      if (stream) {
+        const result = await client.chatCompletionsStream(request as never);
+        if (!result.ok) {
+          log.status = 502;
+          this.respond(res, 502, { type: 'error', error: { type: 'api_error', message: 'Model request failed.' } });
+          return;
+        }
+        log.status = 200;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+        const send = (event: string, data: unknown): void => {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+        send('message_start', {
+          type: 'message_start',
+          message: {
+            id,
+            type: 'message',
+            role: 'assistant',
+            model: modelId,
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 0, output_tokens: 0 },
+          },
+        });
+        send('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+        const reader = result.value.stream.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finish: string | undefined;
+        let outChars = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let at = buffer.indexOf('\n\n');
+            while (at >= 0) {
+              const rawEvent = buffer.slice(0, at);
+              buffer = buffer.slice(at + 2);
+              for (const line of rawEvent.split('\n')) {
+                if (!line.startsWith('data:')) continue;
+                const payload = line.slice(5).trim();
+                if (!payload || payload === '[DONE]') continue;
+                try {
+                  const chunk = JSON.parse(payload) as {
+                    choices?: { delta?: { content?: string }; finish_reason?: string | null }[];
+                  };
+                  const choice = chunk.choices?.[0];
+                  const piece = choice?.delta?.content ?? '';
+                  if (piece) {
+                    outChars += piece.length;
+                    send('content_block_delta', {
+                      type: 'content_block_delta',
+                      index: 0,
+                      delta: { type: 'text_delta', text: piece },
+                    });
+                  }
+                  if (choice?.finish_reason) finish = choice.finish_reason;
+                } catch {
+                  // 忽略非 JSON 行
+                }
+              }
+              at = buffer.indexOf('\n\n');
+            }
+          }
+          send('content_block_stop', { type: 'content_block_stop', index: 0 });
+          send('message_delta', {
+            type: 'message_delta',
+            delta: { stop_reason: stopReason(finish), stop_sequence: null },
+            usage: { output_tokens: Math.ceil(outChars / 4) },
+          });
+          send('message_stop', { type: 'message_stop' });
+        } finally {
+          res.end();
+        }
+        return;
+      }
+      const result = await client.chatCompletions(request as never);
+      if (!result.ok) {
+        log.status = 502;
+        this.respond(res, 502, { type: 'error', error: { type: 'api_error', message: 'Model request failed.' } });
+        return;
+      }
+      const value = result.value as {
+        choices?: { message?: { content?: string }; finish_reason?: string | null }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      const choice = value.choices?.[0];
+      const text = choice?.message?.content ?? '';
+      log.status = 200;
+      this.respond(res, 200, {
+        id,
+        type: 'message',
+        role: 'assistant',
+        model: modelId,
+        content: [{ type: 'text', text }],
+        stop_reason: stopReason(choice?.finish_reason),
+        stop_sequence: null,
+        usage: {
+          input_tokens:
+            value.usage?.prompt_tokens ?? Math.ceil(JSON.stringify(chatMessages).length / 4),
+          output_tokens: value.usage?.completion_tokens ?? Math.ceil(text.length / 4),
+        },
+      });
+    } catch (error) {
+      log.status = 500;
+      log.error = error instanceof Error ? error.message : String(error);
+      this.respond(res, 500, { type: 'error', error: { type: 'api_error', message: log.error } });
+    } finally {
+      log.durationMs = this.now() - started;
+    }
+  }
+
+  // Anthropic 计数端点：按字符估算输入 token
+  private async anthropicCountTokens(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(await this.readBody(req));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid body');
+      body = parsed as Record<string, unknown>;
+    } catch {
+      this.respond(res, 400, { type: 'error', error: { type: 'invalid_request_error', message: 'Invalid JSON body.' } });
+      return;
+    }
+    let chars = 0;
+    const system = body.system === undefined ? '' : LocalApiServer.blocksText(body.system);
+    if (system) chars += system.length;
+    if (Array.isArray(body.messages)) {
+      for (const item of body.messages) {
+        const text = LocalApiServer.blocksText((item as { content?: unknown })?.content);
+        if (text) chars += text.length;
+      }
+    }
+    if (body.tools !== undefined) chars += JSON.stringify(body.tools).length;
+    this.respond(res, 200, { input_tokens: Math.ceil(chars / 4) });
   }
 }
