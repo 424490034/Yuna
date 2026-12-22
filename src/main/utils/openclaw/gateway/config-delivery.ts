@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import JSON5 from 'json5';
@@ -38,9 +38,20 @@ interface FileConfigSnapshot {
   raw: string | undefined;
 }
 
+/** 文件配置缓存项：按路径 + mtime/size 命中，避免每次读取都 JSON5 重解析 */
+interface CachedFileConfig {
+  path: string;
+  mtimeMs: number;
+  size: number;
+  raw: string;
+  config: OpenClawConfig;
+}
+
 let gatewayManager: ConfigDeliveryGatewayManager | undefined;
 let transactionTail: Promise<void> = Promise.resolve();
 const activeMutation = new AsyncLocalStorage<ActiveMutationContext>();
+/** 最近一次解析成功的配置文件（返回给调用方的 config 为克隆副本，防调用方修改污染缓存） */
+let fileConfigCache: CachedFileConfig | null = null;
 
 function parseConfig(raw: string): OpenClawConfig {
   const parsed = JSON5.parse(raw) as unknown;
@@ -147,10 +158,27 @@ async function applyNestedMutator(
 
 async function readFileConfig(configPath: string): Promise<FileConfigSnapshot> {
   try {
+    const fileStat = await stat(configPath);
+    if (
+      fileConfigCache !== null &&
+      fileConfigCache.path === configPath &&
+      fileConfigCache.mtimeMs === fileStat.mtimeMs &&
+      fileConfigCache.size === fileStat.size
+    ) {
+      return {
+        config: structuredClone(fileConfigCache.config) as OpenClawConfig,
+        raw: fileConfigCache.raw,
+      };
+    }
     const raw = await readFile(configPath, 'utf8');
-    return { config: parseConfig(raw), raw };
+    const config = parseConfig(raw);
+    fileConfigCache = { path: configPath, mtimeMs: fileStat.mtimeMs, size: fileStat.size, raw, config };
+    return { config: structuredClone(config) as OpenClawConfig, raw };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (fileConfigCache?.path === configPath) {
+        fileConfigCache = null;
+      }
       return { config: {}, raw: undefined };
     }
     throw error;
@@ -212,6 +240,8 @@ async function mutateFileConfig(
         }
 
         await rename(temporaryPath, configPath);
+        // info 文件替换后使缓存失效，下一次读取获取新 mtime/size
+        fileConfigCache = null;
         return true;
       } finally {
         await removeTemporaryFile(temporaryPath);
@@ -308,4 +338,5 @@ export function reloadOpenClawSecretsIfRunning(): Promise<boolean> {
 export function resetOpenClawConfigCoordinatorForTests(): void {
   gatewayManager = undefined;
   transactionTail = Promise.resolve();
+  fileConfigCache = null;
 }

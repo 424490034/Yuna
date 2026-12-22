@@ -100,6 +100,12 @@ export type PendingGateSink = {
 	 * 快照缺工具块；消费端 pushTool 落定后调用本方法补齐（无挂起门时实现应早退）。
 	 */
 	refresh: (threadId: string, partialTurn: string) => void;
+	/**
+	 * 查询该线程是否存在挂起的交互门。
+	 * 调用方据此决定是否执行高开销的轮次序列化（全轮同步 JSON.stringify），
+	 * 无挂起门时跳过序列化，避免长轮次里每次工具调用都重复序列化整轮内容。
+	 */
+	hasPending: (threadId: string) => boolean;
 };
 
 /** 合法门 kind 集合（归一化校验用） */

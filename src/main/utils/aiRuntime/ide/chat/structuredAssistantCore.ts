@@ -482,6 +482,11 @@ export interface StructuredTurnBuilder {
   isEmpty(): boolean;
   /** 序列化为落库字符串 */
   serialize(): string;
+  /**
+   * 距上次序列化以来内容是否发生变更（参考 DSH 把流式累积与持久提交分离：
+   * 调用方按需决定是否重新序列化，避免长轮次里每次工具调用都同步 JSON.stringify 整轮内容）。
+   */
+  hasUnserializedChanges(): boolean;
   /** 拼接全部文本块（预览/命名用，忽略工具块） */
   flattenText(): string;
   /** 工具调用总数 */
@@ -564,16 +569,20 @@ export function createStructuredTurnBuilder(options?: {
   let flattenCache: string | null = '';
   /** 工具调用计数（pushTool 时递增） */
   let toolCallCount = 0;
+  /** 内容在最近一次 serialize 之后是否发生变更（惰性序列化依据） */
+  let serializedDirty = true;
 
   return {
     markStepBoundary(): void {
       currentStep += 1;
+      serializedDirty = true;
     },
     appendText(text: string): void {
       if (!text) {
         return;
       }
       flattenCache = null;
+      serializedDirty = true;
       const last = parts[parts.length - 1];
       if (last?.type === 'text' && last.step === currentStep) {
         appendChunkedText(last, text);
@@ -589,6 +598,7 @@ export function createStructuredTurnBuilder(options?: {
       model?: string;
     }): void {
       const { text, signature, redactedData, model } = options;
+      serializedDirty = true;
       // info 脱敏思考独立成块（正文为空、不带签名，回放为 redacted_thinking，不与普通思考混块）
       if (redactedData) {
         reasoningBlocks.push({
@@ -679,6 +689,7 @@ export function createStructuredTurnBuilder(options?: {
       resultStructured?: AgentToolResultContent,
     ): void {
       toolCallCount += 1;
+      serializedDirty = true;
       parts.push({
         type: 'tool',
         toolUseId,
@@ -700,6 +711,7 @@ export function createStructuredTurnBuilder(options?: {
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
         if (p.type === 'tool' && p.toolUseId === toolUseId) {
+          serializedDirty = true;
           p.result = result;
           p.success = success;
           if (resultStructured !== undefined) {
@@ -729,6 +741,9 @@ export function createStructuredTurnBuilder(options?: {
     isEmpty(): boolean {
       return parts.length === 0;
     },
+    hasUnserializedChanges(): boolean {
+      return serializedDirty;
+    },
     serialize(): string {
       // info 落库前截断 parts 内工具结果全文：单条载荷可达数百 KB，是会话历史膨胀主因；
       // info 截断只影响落库载荷（实时事件流与回放预览不受影响），完整原文仍可从工具产物文件回读
@@ -748,12 +763,15 @@ export function createStructuredTurnBuilder(options?: {
         }
       }
       const budgetedReasoning = budgetReasoningBlocks(reasoningBlocks, toolSteps ?? new Set());
-      return stringifyAgentAssistantPayload({
+      const serialized = stringifyAgentAssistantPayload({
         _asyncAssistant: 1,
         v: 1,
         parts: spilled.parts,
         ...(budgetedReasoning.length > 0 ? { reasoning: budgetedReasoning } : {}),
       });
+      // info 只在成功产出序列化结果后清除脏标记：抛错时可重试，不会丢最新变更提示
+      serializedDirty = false;
+      return serialized;
     },
     flattenText(): string {
       if (flattenCache !== null) {

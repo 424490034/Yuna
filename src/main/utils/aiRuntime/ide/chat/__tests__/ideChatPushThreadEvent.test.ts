@@ -47,6 +47,8 @@ jest.mock('ai', () => ({
 import { getYunaWindowById } from '../../../../routerWin/ide/yunaAppWindow';
 import {
   IDE_CHAT_EVENT_CHANNEL,
+  TOOL_RESULT_DISPLAY_MAX_CHARS,
+  boundToolResultForDisplay,
   pushIdeChatEvent,
   subscribeIdeChatThreadEvents,
 } from '../ideChatService';
@@ -95,5 +97,52 @@ describe('pushIdeChatEvent 线程订阅', () => {
     expect(() => pushIdeChatEvent('win-push', payload)).not.toThrow();
     expect(send).toHaveBeenCalledWith(IDE_CHAT_EVENT_CHANNEL, payload);
     unsubscribe();
+  });
+});
+
+
+describe('boundToolResultForDisplay 显示预算截断', () => {
+  it('非 tool_result 事件原样返回（不改变引用）', () => {
+    const payload = { type: 'delta', threadId: 't1', text: 'x' };
+    expect(boundToolResultForDisplay(payload)).toBe(payload);
+    const done = { type: 'done', threadId: 't1', text: 'x' };
+    expect(boundToolResultForDisplay(done)).toBe(done);
+  });
+
+  it('tool_result 未超 3 万字符原样返回', () => {
+    const payload = { type: 'tool_result', threadId: 't1', name: 'read', result: 'a'.repeat(TOOL_RESULT_DISPLAY_MAX_CHARS), success: true };
+    expect(boundToolResultForDisplay(payload)).toBe(payload);
+  });
+
+  it('超 3 万字符保留头尾并附省略说明，且不改原始载荷', () => {
+    const full = 'HEAD' + 'm'.repeat(TOOL_RESULT_DISPLAY_MAX_CHARS + 200) + 'TAILTAIL';
+    expect(full.length).toBeGreaterThan(TOOL_RESULT_DISPLAY_MAX_CHARS);
+    const payload = { type: 'tool_result', threadId: 't1', name: 'read', result: full, success: true };
+    const out = boundToolResultForDisplay(payload) as Record<string, unknown>;
+    expect(out).not.toBe(payload);
+    const text = out.result as string;
+    expect(out.displayTruncated).toBe(true);
+    // 头尾窗口 30000 + 省略说明行（~80）：截断后应与原文字符数相当但不超 30k+说明
+    expect(text.length).toBeLessThanOrEqual(TOOL_RESULT_DISPLAY_MAX_CHARS + 100);
+    expect(text.length).toBeGreaterThan(TOOL_RESULT_DISPLAY_MAX_CHARS);
+    expect(text.startsWith('HEAD')).toBe(true);
+    expect(text.endsWith('TAILTAIL')).toBe(true);
+    expect(text).toContain('display truncated');
+    // 完整结果未变（会话记录/模型上下文仍持有原文）
+    expect(payload.result).toBe(full);
+  });
+
+  it('pushIdeChatEvent 仅窗口推送走截断副本，线程订阅者仍拿原始载荷', () => {
+    const send = jest.fn();
+    (getYunaWindowById as jest.Mock).mockReturnValue(makeWindowStub(send));
+    const seen: unknown[] = [];
+    const unsubscribe = subscribeIdeChatThreadEvents('thread-bound', (ev) => seen.push(ev));
+    const raw = { type: 'tool_result', threadId: 'thread-bound', name: 'read', result: 'X'.repeat(TOOL_RESULT_DISPLAY_MAX_CHARS + 200), success: true };
+    pushIdeChatEvent('win-bound', raw);
+    unsubscribe();
+    expect(seen[0]).toBe(raw);
+    const sent = send.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(sent.displayTruncated).toBe(true);
+    expect((sent.result as string).length).toBeLessThan(raw.result.length - 40);
   });
 });

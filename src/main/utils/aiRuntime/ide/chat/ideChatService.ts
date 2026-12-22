@@ -278,7 +278,8 @@ import { resolveBlobRefsInMessages } from './blobFetchCore';
 // info 图像外链托管：出站图片优先改写为远端引用（失败回落 base64）
 import { getBlobBrokerService } from './blobBroker/service';
 import { resolveBlobBrokerSettings } from './blobBroker/settings';
-import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
+import { buildSyntaxGuardNotice } from './editSyntaxGuardCore';
+import { guardFileSyntaxOffMain } from './editSyntaxGuardWorkerCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
 import {
   executeLspAction,
@@ -1217,7 +1218,7 @@ import {
 } from './workspaceToolsCore';
 import {
   readTextFileSyncWithMetadata,
-  writeTextFileAtomicSync,
+  writeTextFileAtomic,
   isProbablyTextBuffer,
   decodeTextBuffer,
   decodeShellOutput,
@@ -1998,7 +1999,6 @@ import {
   toolResultMarkerLegacy,
   resolveToolResultDisplayText,
   createTranscriptAppender,
-  type TranscriptAppender,
 } from './subAgentTranscriptCore';
 import { getAgentTombstonePath, serializeTombstoneRecord } from './subagentTombstoneCore';
 import {
@@ -2831,6 +2831,33 @@ function persistSubagentState(
 
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
+
+/** 渲染层 tool_result 显示预算（字符；参考 DSH 有界工具输出：IPC 副本有界，完整结果仍保存在会话记录/产物文件） */
+export const TOOL_RESULT_DISPLAY_MAX_CHARS = 30_000;
+
+/**
+ * 渲染层显示预算截断（仅作用于发往窗口的 IPC 副本，不改动会话记录与模型上下文）：
+ * 超预算保留头尾窗口（早期报错与结尾汇总都不丢），并附省略说明；非 tool_result 事件原样透传。
+ */
+export function boundToolResultForDisplay(payload: unknown): unknown {
+  if (typeof payload !== 'object' || payload === null) {
+    return payload;
+  }
+  const record = payload as Record<string, unknown>;
+  if (record.type !== 'tool_result' || typeof record.result !== 'string') {
+    return payload;
+  }
+  const full = record.result;
+  if (full.length <= TOOL_RESULT_DISPLAY_MAX_CHARS) {
+    return payload;
+  }
+  const headBudget = Math.floor(TOOL_RESULT_DISPLAY_MAX_CHARS * 0.2);
+  const tailBudget = TOOL_RESULT_DISPLAY_MAX_CHARS - headBudget;
+  const head = full.slice(0, headBudget);
+  const tail = full.slice(full.length - tailBudget);
+  const notice = `\n... (display truncated: ${full.length} chars total, showing first ${headBudget} + last ${tailBudget}) ...\n`;
+  return { ...record, result: `${head}${notice}${tail}`, displayTruncated: true };
+}
 
 /** 线程事件订阅入口（无 UI 渠道按线程消费轮次事件） */
 export {
@@ -10871,9 +10898,12 @@ export async function buildIdeToolSet(
         // info shell 副作用快照钩子（命令造成的文件变化纳入审阅与回滚体系）
         // info 执行前仅捕获脏状态到内存（内容缓存），执行后对内容实际变化文件统一登记快照
         const snapshotHookActive = Boolean(threadId && workspaceRoot);
-        const shellGitBeforeState = snapshotHookActive
-          ? await captureShellGitState(workspaceRoot)
-          : null;
+        // 执行前快照捕获只影响命令后对账的基线，不阻塞命令启动（少一次主进程同步 git 阻塞）
+        const shellGitBeforePromise: Promise<Awaited<ReturnType<typeof captureShellGitState>>> = snapshotHookActive
+          ? captureShellGitState(workspaceRoot)
+          : Promise.resolve(null);
+        // 失败降级 null（对账按无基线处理）；命令结束后再取结果，缩短首次命令等待
+        const shellGitBeforeStatePromise = shellGitBeforePromise.catch(() => null);
         // info Windows 命令方言：GNU 标记（-x/--x/()/!）走 Git Bash，cmd 开关（/c、/t、/all 等）走 cmd.exe
         const isWin = process.platform === 'win32';
         const winBash = isWin ? detectWindowsPosixShell() : null;
@@ -10950,6 +10980,8 @@ export async function buildIdeToolSet(
           getExitCode: () => number | null;
           /** 读取进程组号（POSIX detached shell 的 pid 即组号；未启动时 undefined） */
           getPid: () => number | undefined;
+          /** 等待命令结束后台快照对账完成（供轮次收尾补丁生成前按需等待） */
+          waitSnapshot: () => Promise<void>;
         } => {
           // info kill/计时器句柄（promise 执行体同步赋值；供后台路由转接控制权）
           let killChildTree = (): void => undefined;
@@ -10960,6 +10992,8 @@ export async function buildIdeToolSet(
           let exitCode: number | null = null;
           // info 超时/输出封顶等强制终止标记：close 不得把失败退出码覆盖回成功
           let forcedFailure = false;
+          let snapshotPending: Promise<void> = Promise.resolve();
+          let shellSettled = false;
           const promise = new Promise<string>((resolve) => {
             // info 内建命令执行信号：真实 shell 启动前由 kill 中止
             const builtinController = new AbortController();
@@ -10995,10 +11029,11 @@ export async function buildIdeToolSet(
               // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
               try {
                 if (workspaceRoot && threadId) {
+                  const beforeState = await shellGitBeforeStatePromise;
                   await recordShellWorkspaceSnapshots(
                     threadId,
                     workspaceRoot,
-                    shellGitBeforeState,
+                    beforeState,
                     await captureShellGitState(workspaceRoot),
                   );
                 }
@@ -11011,19 +11046,20 @@ export async function buildIdeToolSet(
                 return;
               }
               settled = true;
+              shellSettled = true;
               cancelTimer();
               detachAbort();
-              // info 快照对账 + 溢出落盘判定完成后才返回命令结果（await 语义），保证轮次收尾补丁含命令变更
-              void snapshotShellChanges().finally(() => {
-                const spillResult = spillWriter?.finalize();
-                const artifactPath =
-                  spillResult?.spilled === true ? spillResult.logRelPath : undefined;
-                // info 溢出产物统一落 local:// 根：提示 read/grep 回读，不再有内存产物分支
-                const spillNotice = artifactPath
-                  ? `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
-                  : '';
-                resolve(truncateCommandOutput(result, { artifactPath }) + spillNotice);
-              });
+              // info 快照对账不再阻塞命令结果返回：后台异步对账（不让 git status/读取/解码占住工具轮）；
+              // 轮次收尾补丁生成前会对账完成（buildPendingPatchesForThread 读取登记快照，异步写入队列独立于主流程）
+              snapshotPending = snapshotShellChanges();
+              const spillResult = spillWriter?.finalize();
+              const artifactPath =
+                spillResult?.spilled === true ? spillResult.logRelPath : undefined;
+              // info 溢出产物统一落 local:// 根：提示 read/grep 回读，不再有内存产物分支
+              const spillNotice = artifactPath
+                ? `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
+                : '';
+              resolve(truncateCommandOutput(result, { artifactPath }) + spillNotice);
             };
             // info 超时截止：deadlineMs 为 null 时不装计时器（不设命令截止时间）
             if (deadlineMs !== null) {
@@ -11210,6 +11246,13 @@ export async function buildIdeToolSet(
             kill: () => killChildTree(),
             getExitCode: () => exitCode,
             getPid: () => shellPid,
+            /** 等待命令结束后的后台快照对账（正常短任务无需等待，供轮次收尾生成补丁前使用） */
+            waitSnapshot: async (): Promise<void> => {
+              // 仅命令已结束时等待后台对账（运行中的后台任务不能被轮次收尾拖住）
+              if (shellSettled) {
+                await snapshotPending;
+              }
+            },
           };
         };
         // info 后台路由前置判定：无线程归属/未装配管理器/容量满 → 全程前台直跑；
@@ -11247,6 +11290,10 @@ export async function buildIdeToolSet(
           ? acquireSteerSignal(jobThreadId)
           : undefined;
         const started = startCommandProcess(interaction?.signal, timeoutMs);
+        // 记录最近一次前台命令的后台快照对账：使用返回的显式等待器（在 startCommandProcess 闭包内可见 snapshotPending）
+        if (threadId) {
+          recentShellSnapshotWaiters.set(threadId, started.waitSnapshot);
+        }
         const settlement = await raceJobSettlement(
           started.promise,
           waitMs,
@@ -13609,9 +13656,8 @@ export async function buildIdeToolSet(
             return `error: 插件拒绝本次写入：${error instanceof Error ? error.message : String(error)}`;
           }
           try {
-            await fs.mkdir(path.dirname(abs), { recursive: true });
-            // info 原子写（临时文件 + rename，防半写损坏）
-            writeTextFileAtomicSync(abs, writeContent, writeEncoding);
+            // info 异步原子写（临时文件 + rename，防半写损坏；异步 fs 不阻塞主进程事件循环）
+            await writeTextFileAtomic(abs, writeContent, writeEncoding);
           } catch (err) {
             return `error: ${err instanceof Error ? err.message : String(err)}`;
           }
@@ -13650,14 +13696,14 @@ export async function buildIdeToolSet(
             sessionKey: resolveCapabilitySessionKey(threadId, interaction),
             kind: 'write',
             onFormatted: async (finalContent) => {
-              writeTextFileAtomicSync(abs, finalContent, writeEncoding);
+              await writeTextFileAtomic(abs, finalContent, writeEncoding);
               invalidateCachedFileText(abs);
               return finalContent;
             },
           });
           // info 写后语法回归检查（B1）：JSON 精确/脚本编译器诊断/括号启发式分层，
           // 检出问题以提示性警告附于成功文本（不硬失败），主模型下一步自修复
-          const writeGuard = await guardFileSyntax(normalized, writeContent);
+          const writeGuard = await guardFileSyntaxOffMain({ relPath: normalized, content: writeContent });
           const writeGuardNotice = buildSyntaxGuardNotice(normalized, writeGuard);
           // info Created/Updated 区分 + 行数反馈（"Updated/Created X (N lines)"；空内容计 1 行）
           // info 写类触碰登记（touchFileInThread Write/Edit 统一触发；edit_file 相同）：
@@ -13901,8 +13947,8 @@ export async function buildIdeToolSet(
             return `error: 插件拒绝本次编辑：${error instanceof Error ? error.message : String(error)}`;
           }
           try {
-            // info 原子写 + 编码保留（按读入时检测到的编码写回）
-            writeTextFileAtomicSync(abs, nextContent, meta.encoding);
+            // info 异步原子写 + 编码保留（按读入时检测到的编码写回；异步 fs 不阻塞主进程事件循环）
+            await writeTextFileAtomic(abs, nextContent, meta.encoding);
           } catch (err) {
             return `error: ${err instanceof Error ? err.message : String(err)}`;
           }
@@ -13946,7 +13992,7 @@ export async function buildIdeToolSet(
                 sessionKey: resolveCapabilitySessionKey(threadId, interaction),
                 kind: 'edit',
                 onFormatted: async (finalContent) => {
-                  writeTextFileAtomicSync(abs, finalContent, meta.encoding);
+                  await writeTextFileAtomic(abs, finalContent, meta.encoding);
                   invalidateCachedFileText(abs);
                   return finalContent;
                 },
@@ -13960,7 +14006,7 @@ export async function buildIdeToolSet(
           const strategySuffix =
             plan.strategy !== 'exact' ? ` [${plan.strategy} match]` : '';
           // info 编辑后语法回归检查（B1）：提示性警告附于成功文本（不硬失败），主模型下一步自修复
-          const editGuard = await guardFileSyntax(normalized, nextContent);
+          const editGuard = await guardFileSyntaxOffMain({ relPath: normalized, content: nextContent });
           const editGuardNotice = buildSyntaxGuardNotice(normalized, editGuard);
           // info 首处命中行号（"Applied edit to X at line N"），供模型自校验与定位
           // info 模糊区间全替时取首区间起始偏移（字符串路径取子串首个出现位置）
@@ -16175,7 +16221,7 @@ export async function buildIdeToolSet(
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
               // info ②transcript .md 落盘（正文/thinking 全文 + [tool]/[result] 摘要）
               // info ③registry messages（子 agent 自身对话骨架，TaskOutput 与快照回放数据源）
-              const appendTranscript: TranscriptAppender =
+              const appendTranscript =
                 createTranscriptAppender(
                   resolveSubAgentTranscriptStoreDir(),
                   (file, chunk) => {
@@ -16380,6 +16426,8 @@ export async function buildIdeToolSet(
               subTimeoutManager.stop();
               // info 本轮生产结束（完成度探测回到非活跃；keepAlive 驻留等待期间不探测）
               subRoundActive = false;
+              // info 冲刷本轮子代理转录缓冲（异步合批落盘，回合结束保证最终片段写出）
+              await appendTranscript.flush(threadId, task.id).catch(() => undefined);
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
               // info worker 路径预算耗尽标记（进程内路径无该字段，恒 false）
@@ -22104,6 +22152,8 @@ function resolveLiveChatTarget(
 
 /** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；发起窗口失效时回退宿主或线程现展示窗口） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
+  // info 渲染层显示预算截断（参考 DSH spill/retention：IPC 副本有界，会话记录与模型上下文保留完整结果）
+  const displayPayload = boundToolResultForDisplay(payload);
   // info 先通知线程事件订阅者（无 UI 渠道按线程消费）；订阅者异常不影响窗口推送
   const eventThreadId = readIdeChatEventThreadId(payload);
   if (eventThreadId) {
@@ -22125,7 +22175,7 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   if (!target) {
     return;
   }
-  target.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
+  target.webContents.send(IDE_CHAT_EVENT_CHANNEL, displayPayload);
   // info 交互门事件在窗口失焦/最小化时触发系统通知（基于实际投递窗口状态判定）
   if (!eventThreadId || !isPetChatThreadId(eventThreadId)) {
     notifyInteractionGateIfNeeded(yunaWinId, payload, target);
@@ -23290,6 +23340,9 @@ async function tryInlineTurnAutoRetry(params: {
   return { retried: true };
 }
 
+/** 线程最近一次 run_command 的后台快照对账等待器（轮次收尾生成补丁前按需等待；按线程隔离） */
+const recentShellSnapshotWaiters = new Map<string, () => Promise<void>>();
+
 /**
  * 运行一轮 IDE 内置 agent 对话（含工具循环）
  * 事件实时推送渲染层，结束后回调 onFinish 落库
@@ -23297,6 +23350,7 @@ async function tryInlineTurnAutoRetry(params: {
 export async function runIdeChatTurn(
   options: IdeChatTurnOptions,
 ): Promise<void> {
+
   const {
     yunaWinId,
     threadId,
@@ -27818,7 +27872,9 @@ export async function runIdeChatTurn(
           // info 竞态补偿刷新（SP-1）：SDK 在 tool-call part 入队后不等待消费端即启动工具 execute，
           // 审批门可能先于本次 pushTool 挂起并写快照（partialTurn 缺工具块）；
           // pushTool 落定后以最新序列化覆写该线程活门记录（无挂起门时 sink 早退零开销）
-          pendingGateSink?.refresh(threadId, turnBuilder.serialize());
+          if (pendingGateSink && pendingGateSink.hasPending(threadId) && turnBuilder.hasUnserializedChanges()) {
+            pendingGateSink.refresh(threadId, turnBuilder.serialize());
+          }
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_call',
             threadId,
@@ -28616,7 +28672,9 @@ export async function runIdeChatTurn(
               args: (evt.args ?? {}) as Record<string, unknown>,
             });
           }
-          pendingGateSink?.refresh(threadId, turnBuilder.serialize());
+          if (pendingGateSink && pendingGateSink.hasPending(threadId) && turnBuilder.hasUnserializedChanges()) {
+            pendingGateSink.refresh(threadId, turnBuilder.serialize());
+          }
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_call',
             threadId,
@@ -29293,7 +29351,9 @@ export async function runIdeChatTurn(
             (evt.args ?? {}) as Record<string, unknown>,
           );
           // info 竞态补偿刷新（SP-1）：续写轮工具同样会挂审批门，pushTool 落定后补齐快照工具块
-          pendingGateSink?.refresh(threadId, turnBuilder.serialize());
+          if (pendingGateSink && pendingGateSink.hasPending(threadId) && turnBuilder.hasUnserializedChanges()) {
+            pendingGateSink.refresh(threadId, turnBuilder.serialize());
+          }
           continue;
         }
         if (evt.type === 'tool-result' || evt.type === 'tool-error') {
@@ -29523,7 +29583,9 @@ export async function runIdeChatTurn(
             evt.toolName,
             (evt.args ?? {}) as Record<string, unknown>,
           );
-          pendingGateSink?.refresh(threadId, turnBuilder.serialize());
+          if (pendingGateSink && pendingGateSink.hasPending(threadId) && turnBuilder.hasUnserializedChanges()) {
+            pendingGateSink.refresh(threadId, turnBuilder.serialize());
+          }
           continue;
         }
         if (evt.type === 'tool-result' || evt.type === 'tool-error') {
@@ -30195,6 +30257,13 @@ export async function runIdeChatTurn(
     > = [];
     if (workspaceRoot) {
       try {
+        // 等待后台快照对账完成：确保本线程最近一次已结束命令的文件变化已登记，补丁生成不再漏掉命令改动
+        // （按线程隔离且仅等待已结束命令，运行中的后台任务不阻塞轮次收尾）
+        const waitShellSnapshot = recentShellSnapshotWaiters.get(threadId);
+        if (waitShellSnapshot) {
+          recentShellSnapshotWaiters.delete(threadId);
+          await waitShellSnapshot();
+        }
         pendingAgentPatches = await buildPendingPatchesForThread(threadId);
       } catch (err) {
         aiLogger.warn(

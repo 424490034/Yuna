@@ -53,4 +53,27 @@ describe('structuredAssistantCore 累积与截断性能边界', () => {
     expect(result.truncated).toBe(0);
     expect(result.parts).toBe(parts);
   });
+
+  it('hasUnserializedChanges 跟踪内容变更，序列化后清零，避免无变更重复序列化', () => {
+    const builder = createStructuredTurnBuilder();
+    // 初始状态视为需要序列化（内容尚未落库）
+    expect(builder.hasUnserializedChanges()).toBe(true);
+    builder.appendText('正文');
+    expect(builder.hasUnserializedChanges()).toBe(true);
+    builder.serialize();
+    // 无新内容时不应再判定为脏
+    expect(builder.hasUnserializedChanges()).toBe(false);
+    // 各类变更入口都会重新标记
+    builder.pushTool('t1', 'read_file', { path: 'a' });
+    builder.serialize();
+    expect(builder.hasUnserializedChanges()).toBe(false);
+    builder.fillResult('t1', 'ok', true);
+    expect(builder.hasUnserializedChanges()).toBe(true);
+    builder.serialize();
+    builder.appendReasoning({ text: '思考' });
+    expect(builder.hasUnserializedChanges()).toBe(true);
+    builder.serialize();
+    builder.markStepBoundary();
+    expect(builder.hasUnserializedChanges()).toBe(true);
+  });
 });

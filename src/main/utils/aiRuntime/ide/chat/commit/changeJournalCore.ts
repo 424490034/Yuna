@@ -21,6 +21,11 @@ import {
 	toLines,
 	type LineDelta,
 } from './changeLineDeltaCore';
+import {
+	computeChangeJournalOffMain,
+	type ComputedBlob,
+	type ComputedDelta,
+} from './changeJournalComputeWorkerCore';
 
 /** 日志文件名 */
 const JOURNAL_FILE = 'changes.jsonl';
@@ -203,7 +208,10 @@ export class ChangeJournal {
 			return;
 		}
 		const at = Date.now();
+		// 行增量 diff、内容哈希与 gzip 属重 CPU 计算：异步让出给事件循环执行，避免同步占用主线程
 		this.#enqueue(async () => {
+			// 让出到下一宏任务，避免长任务密集时连续同步执行挤压 IPC 响应
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
 			const record: ChangeRecord = {
 				type: 'change',
 				at,
@@ -218,14 +226,43 @@ export class ChangeJournal {
 				(text) => text === null || (text.length <= MAX_BLOB_BYTES && !text.includes('\0')),
 			);
 			if (stored) {
-				const beforeLines = toLines(input.before);
-				if (tip === undefined) {
-					record.base = input.before === null ? null : await this.#storeBlob(input.before);
-				} else if (tip !== input.before) {
-					record.gap = await this.#storeDelta(lineDelta(toLines(tip), beforeLines));
+				// info 优先在 worker 内计算行增量 + 摘要 + gzip（把重计算移出请求热路径）；
+				// worker 不可用/超时时回退原本线程计算，保持记录格式完全一致
+				const computed = await computeChangeJournalOffMain({
+					before: input.before,
+					after: input.after,
+					...(tip !== undefined ? { tip } : {}),
+					needBase: tip === undefined && input.before !== null,
+				});
+				const canUseComputed =
+					computed !== null &&
+					computed.stored === stored &&
+					(!stored ||
+						(computed.edit !== undefined &&
+							(tip !== undefined || input.before === null || computed.base !== undefined)));
+				if (canUseComputed && computed !== null) {
+					if (computed.stored) {
+						if (tip === undefined) {
+							record.base = input.before === null ? null : undefined;
+							if (input.before !== null && computed.base) {
+								record.base = await this.#storeComputedBlob(computed.base);
+							}
+						} else if (tip !== input.before) {
+							record.gap = await this.#resolveComputedDelta(computed.gap);
+						}
+						record.edit = await this.#resolveComputedDelta(computed.edit);
+						record.sum = computed.sum ?? contentSum(input.after);
+					}
+				} else {
+					const beforeLines = toLines(input.before);
+					if (tip === undefined) {
+						record.base = input.before === null ? null : await this.#storeBlob(input.before);
+					} else if (tip !== input.before) {
+						record.gap = await this.#storeDelta(lineDelta(toLines(tip), beforeLines));
+					}
+					record.edit = await this.#storeDelta(lineDelta(beforeLines, toLines(input.after)));
+					record.sum = contentSum(input.after);
 				}
-				record.edit = await this.#storeDelta(lineDelta(beforeLines, toLines(input.after)));
-				record.sum = contentSum(input.after);
 			}
 			await this.#append(record);
 			if (stored) {
@@ -433,6 +470,27 @@ export class ChangeJournal {
 			return delta;
 		}
 		return key;
+	}
+
+	/** 写出 worker 预压缩好的 blob（内容寻址键由 worker 计算），返回键 */
+	async #storeComputedBlob(blob: ComputedBlob): Promise<string> {
+		if (!this.#storedBlobs.has(blob.key)) {
+			await this.#ensureDir();
+			await fs.writeFile(path.join(this.dir, BLOB_DIR, blob.key), Buffer.from(blob.gzipped));
+			this.#storedBlobs.add(blob.key);
+		}
+		return blob.key;
+	}
+
+	/** 将 worker 返回的增量结果落成记录字段（内联数组或 blob 键） */
+	async #resolveComputedDelta(delta: ComputedDelta | undefined): Promise<StoredDelta | undefined> {
+		if (!delta) {
+			return undefined;
+		}
+		if (delta.blob) {
+			return this.#storeComputedBlob(delta.blob);
+		}
+		return delta.inline;
 	}
 
 	/** 读取增量；缺失或损坏时返回 undefined */

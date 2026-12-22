@@ -1574,12 +1574,22 @@ function runShutdownCleanupOnce(): Promise<void> {
       activeStartupCoordinators.length = 0;
     }
 
+    // info 代理文件快照异步合批队列退出兜底（排空未落盘的会话快照批次）
+    try {
+      const { flushAgentSnapshotService } = await import(
+        './utils/aiRuntime/ide/chat/agentSnapshotService'
+      );
+      await flushAgentSnapshotService();
+    } catch (flushErr) {
+      log.error(`[shutdown] 排空代理文件快照队列失败: ${flushErr}`);
+    }
     // info IDE 会话快照防抖落盘兜底（退出前强制刷盘，防挂起窗口丢失最近变更）
     try {
-      const { flushIdeChatStore } = await import(
+      const { flushIdeChatStore, flushSubAgentTranscripts } = await import(
         './utils/nodeServer/server/ideAsync/chatRpc'
       );
       flushIdeChatStore();
+      await flushSubAgentTranscripts();
     } catch (flushErr) {
       log.error(`[shutdown] 刷新 IDE 会话快照失败: ${flushErr}`);
     }

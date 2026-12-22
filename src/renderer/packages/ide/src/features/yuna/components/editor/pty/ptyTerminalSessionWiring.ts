@@ -1,5 +1,6 @@
 import type { Terminal } from '@xterm/xterm';
 import type { MutableRefObject } from 'react';
+import { createTerminalWriteBatcher, type TerminalWriteBatcher } from '../../terminalShared/terminalWriteBatcher';
 
 // 会话数据壳：引擎守卫后已确认具备数据订阅能力
 export type PtyTerminalSessionShell = {
@@ -32,6 +33,13 @@ export function wirePtyTerminalSession(deps: PtyTerminalSessionDeps): PtyTermina
 
 	let cancelled = false;
 	let seenSeq = 0;
+	// 输出写入合批器：编辑器内终端与独立终端窗同构，按帧合并当前页内数据到达的多个输出块，
+	// 避免 xterm 逐条 IPC 解析/渲染占满渲染主线程（高频 bash/agent 输出时尤其明显）。
+	const writeBatcher: TerminalWriteBatcher = createTerminalWriteBatcher({
+		write: (data) => {
+			term.write(data);
+		},
+	});
 
 	// 会话历史回放：附着时写入既有内容，按 seq 去重，alive 为 false 时回调退出
 	void shell
@@ -48,7 +56,7 @@ export function wirePtyTerminalSession(deps: PtyTerminalSessionDeps): PtyTermina
 			}
 			seenSeq = typeof sub.slice.seq === 'number' ? sub.slice.seq : 0;
 			if (sub.slice.content) {
-				term.write(sub.slice.content);
+				writeBatcher.enqueue(sub.slice.content);
 			}
 			if (sub.slice.alive === false) {
 				onExit();
@@ -86,7 +94,7 @@ export function wirePtyTerminalSession(deps: PtyTerminalSessionDeps): PtyTermina
 			return;
 		}
 		seenSeq = seq || seenSeq + 1;
-		term.write(data);
+		writeBatcher.enqueue(data);
 		if (cwdRefreshTimerRef.current !== null) {
 			window.clearTimeout(cwdRefreshTimerRef.current);
 		}
@@ -115,6 +123,7 @@ export function wirePtyTerminalSession(deps: PtyTerminalSessionDeps): PtyTermina
 	// 卸载时先移除输入写回监听（保持与既有清理顺序一致）
 	const disposeData = (): void => {
 		onDataDisposer.dispose();
+		writeBatcher.dispose();
 	};
 
 	// 卸载时清理 cwd 防抖、取消回放并退订会话

@@ -85,13 +85,14 @@ describe('subAgentTranscriptCore', () => {
       expect(writes).toHaveLength(0);
     });
 
-    it('追加内容落盘到 sanitize 后的分层路径', () => {
+    it('追加内容落盘到 sanitize 后的分层路径（按定时/阈值合批异步写）', async () => {
       const appender = createTranscriptAppender(tmpRoot, (file, chunk) => {
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, chunk, { flag: 'a', encoding: 'utf8' });
       });
       appender('thread/x 1', 'ta-1', '第一段');
       appender('thread/x 1', 'ta-1', '\n[tool] Read {"p":"a.ts"}\n');
+      await appender.flush('thread/x 1', 'ta-1');
       const file = getAgentTranscriptPath(tmpRoot, 'thread/x 1', 'ta-1');
       expect(file).toContain('thread_x_1');
       const content = readFileSync(file!, 'utf8');
@@ -99,20 +100,60 @@ describe('subAgentTranscriptCore', () => {
     });
 
     it('storeDir 为 null 时静默跳过', () => {
-      const appender = createTranscriptAppender(null, () => {
-        throw new Error('不应被调用');
+      const writes: Array<[string, string]> = [];
+      const appender = createTranscriptAppender(null, (file, chunk) => {
+        writes.push([file, chunk]);
       });
       expect(() => appender('t', 'a', 'x')).not.toThrow();
+      expect(writes).toHaveLength(0);
     });
 
-    it('写盘异常告警不抛出', () => {
+    it('写盘异常告警不抛出，且保留缓冲待下次重试', async () => {
       const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      const appender = createTranscriptAppender(tmpRoot, () => {
-        throw new Error('disk full');
+      let fail = true;
+      const written: string[] = [];
+      const appender = createTranscriptAppender(tmpRoot, (file, chunk) => {
+        if (fail) {
+          throw new Error('disk full');
+        }
+        written.push(chunk);
       });
       expect(() => appender('t', 'a', 'x')).not.toThrow();
+      await appender.flush();
       expect(warnSpy).toHaveBeenCalled();
+      expect(written).toHaveLength(0);
+      // 磁盘恢复后再次冲刷，之前保留的缓冲应补写
+      fail = false;
+      appender('t', 'a', 'y');
+      await appender.flush();
+      expect(written).toEqual(['xy']);
+      // 默认定时冲刷：等待批处理窗口到期后应自动写出
+      const autoWritten: string[] = [];
+      const auto = createTranscriptAppender(tmpRoot, (file, chunk) => {
+        autoWritten.push(chunk);
+      }, { flushIntervalMs: 10 });
+      auto('t2', 'a2', 'z');
+      expect(autoWritten).toHaveLength(0);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(autoWritten).toEqual(['z']);
       warnSpy.mockRestore();
+    });
+
+    it('同一文件多次追加按顺序合并为一次写盘，并按阈值触发立即冲刷', async () => {
+      const writes: Array<string> = [];
+      const appender = createTranscriptAppender(tmpRoot, (file, chunk) => {
+        writes.push(chunk);
+      }, { flushThresholdChars: 3 });
+      appender('t', 'a', '1');
+      appender('t', 'a', '2');
+      appender('t', 'a', '3');
+      await appender.flush();
+      expect(writes).toEqual(['123']);
+      // 不同 agent 各自独立成批
+      appender('t', 'a', 'A');
+      appender('t', 'b', 'B');
+      await appender.flush();
+      expect(writes.join('')).toBe('123AB');
     });
   });
 });

@@ -4171,6 +4171,15 @@ function refreshThreadPendingGateRecords(threadId: string, partialTurn: string):
   }
 }
 
+/**
+ * 查询线程是否存在挂起的交互门。
+ * 无挂起门时调用方可跳过全轮序列化；实现只读内存快照，不触发序列化或写盘。
+ */
+function hasPendingGateRecord(threadId: string): boolean {
+  const list = readSnapshot().pendingInteractions[threadId];
+  return Array.isArray(list) && list.length > 0;
+}
+
 // info 审批记录落盘宿主（模块初始化一次；审批链事件按线程写入会话 JSONL）
 function installChatRpcRegistrationSinks(): void {
   installToolApprovalRecordHost({
@@ -4185,6 +4194,7 @@ function installChatRpcRegistrationSinks(): void {
     add: addPendingGateRecord,
     remove: removePendingGateRecord,
     refresh: refreshThreadPendingGateRecords,
+    hasPending: hasPendingGateRecord,
   });
 
   // info 中止对账后处理 sink 注入（模块初始化一次）：对账强制清理 runningTurns 后联动收敛
@@ -4342,6 +4352,11 @@ const subAgentTranscriptAppender = createTranscriptAppender(subAgentTranscriptRo
   mkdirSync(path.dirname(file), { recursive: true });
   appendFileSync(file, chunk, 'utf8');
 });
+
+/** 排空子代理转录异步合批缓冲（退出前兜底，防最近片段未落盘） */
+export function flushSubAgentTranscripts(): Promise<void> {
+  return subAgentTranscriptAppender.flush();
+}
 
 /** 注册轨迹 sink 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
 function installChatRpcSubAgentSinks(): void {

@@ -555,8 +555,11 @@ export interface PendingPatchView {
 export async function buildPendingPatches(
   entries: SnapshotEntry[],
   currentContentOf: (entry: SnapshotEntry) => Promise<string | null>,
+  options?: { totalCharsBudget?: number },
 ): Promise<PendingPatchView[]> {
   const patches: PendingPatchView[] = [];
+  const totalBudget = options?.totalCharsBudget ?? Number.POSITIVE_INFINITY;
+  let usedChars = 0;
   for (const entry of entries) {
     let current = await currentContentOf(entry);
     if (current === null) {
@@ -573,6 +576,15 @@ export async function buildPendingPatches(
     if (!chunk) {
       continue;
     }
+    // 总预算：单文件 diff 超预算时截断该补丁内容并停止继续计算（保留已生成的最小信息）
+    if (usedChars + chunk.length > totalBudget) {
+      const remain = Math.max(0, totalBudget - usedChars);
+      if (remain > 0) {
+        patches.push({ id: makePatchId(), chunk: chunk.slice(0, remain), relPath: entry.relPath });
+      }
+      break;
+    }
+    usedChars += chunk.length;
     patches.push({ id: makePatchId(), chunk, relPath: entry.relPath });
   }
   return patches;

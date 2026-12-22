@@ -13,6 +13,8 @@ jest.mock('node:fs/promises', () => ({
   mkdir: jest.fn(async () => undefined),
   rm: jest.fn(async () => undefined),
   writeFile: jest.fn(async () => undefined),
+  rename: jest.fn(async () => undefined),
+  unlink: jest.fn(async () => undefined),
 }));
 
 // info 隔离工作区根解析（避免加载 workspaceRpc 重依赖链）
@@ -36,6 +38,7 @@ import {
   listSnapshotPaths,
   recordShellWorkspaceSnapshots,
   registerSnapshotBeforeWrite,
+  shouldSnapshotShellPath,
   type ShellGitDirtyState,
 } from '../agentSnapshotService';
 
@@ -257,5 +260,16 @@ describe('agentSnapshotService shell 对账跨会话归属排除', () => {
     await recordShellWorkspaceSnapshots('t-self-case', 'd:/ws', beforeState, afterState);
 
     expect(listSnapshotPaths('t-self-case')).toEqual([]);
+  });
+
+  it('shell 快照路径过滤：生成目录/二进制扩展名跳过，普通源码纳入', () => {
+    expect(shouldSnapshotShellPath('src/app.ts')).toBe(true);
+    expect(shouldSnapshotShellPath('docs/readme.md')).toBe(true);
+    expect(shouldSnapshotShellPath('node_modules/pkg/index.js')).toBe(false);
+    expect(shouldSnapshotShellPath('dist/main.js')).toBe(false);
+    expect(shouldSnapshotShellPath('web/dist/bundle.js')).toBe(false);
+    expect(shouldSnapshotShellPath('assets/logo.png')).toBe(false);
+    expect(shouldSnapshotShellPath('package-lock.json')).toBe(false);
+    expect(shouldSnapshotShellPath('.git/HEAD')).toBe(false);
   });
 });

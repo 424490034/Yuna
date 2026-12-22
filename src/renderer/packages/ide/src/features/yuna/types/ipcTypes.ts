@@ -295,6 +295,8 @@ type ChatStreamPayloadCore =
 			result: string;
 			success: boolean;
 			toolCallId: string;
+			/** main 进程显示预算截断标记（仅 IPC 副本，会话记录与模型上下文保留完整结果） */
+			displayTruncated?: boolean;
 			/** bash 命令结束目录与起始目录不同（下一条命令仍从自身 cwd 开始） */
 			movedCwd?: boolean;
 			/** bash 命令结束时处于 set -e 状态（下一条命令默认关闭） */

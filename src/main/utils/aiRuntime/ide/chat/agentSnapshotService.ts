@@ -9,11 +9,11 @@
  * 快照以 threadId 为键全量持久化（简单可靠；单会话文件数有限无需分片）。
  */
 import path from 'node:path';
+import * as nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import Store from 'electron-store';
-import { StoreStorageKey } from '../../../../consts';
+import { app } from 'electron';
 import { aiLogger } from '../../../logger';
 // info 快照会话级保留判定（会话数与总体积双上限，淘汰最旧会话）
 import { planSnapshotRetention } from './snapshotRetentionCore';
@@ -34,7 +34,7 @@ import {
 import { readIdeWorkspaceRoot } from '../../../nodeServer/server/ideAsync/workspaceRpc';
 
 /** 持久化快照形状（threadId → 会话条目；v 为结构版本） */
-interface SnapshotStoreShape {
+export interface SnapshotStoreShape {
   v?: number;
   sessions: Record<string, SnapshotEntry[]>;
 }
@@ -42,41 +42,241 @@ interface SnapshotStoreShape {
 /** 快照存储结构版本（结构漂移时读取端清空重建，防旧/损坏结构导致运行时异常） */
 const SNAPSHOT_STORE_VERSION = 1;
 
-/** 快照持久化（electron-store 单键；条目内容随 store 落盘） */
-const snapshotStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-agent-snapshots',
-});
+/** 快照文件路径（与既有 electron-store 文件名一致，兼容旧快照数据） */
+function resolveSnapshotStoreFilePath(): string | null {
+  try {
+    const userData = app.getPath('userData');
+    return userData ? path.join(userData, 'ide-yuna-agent-snapshots.json') : null;
+  } catch {
+    return null;
+  }
+}
 
-/** 读取全量快照（缺省兜底） */
-function readStore(): SnapshotStoreShape {
-  const raw = snapshotStore.get(StoreStorageKey.IdeYunaAgentSnapshots) as
-    | Partial<SnapshotStoreShape>
-    | undefined;
-  // info 版本校验：显式不匹配的版本号清空重建；
-  // 缺失版本号视为存量旧数据按当前结构兼容解析（不清空用户可回滚记录）
-  if (
-    raw &&
-    typeof raw.v === 'number' &&
-    raw.v !== SNAPSHOT_STORE_VERSION
-  ) {
+/** 稳定快照存储文件路径（无 Electron 环境的测试回退 null） */
+const snapshotStoreFilePath = resolveSnapshotStoreFilePath();
+
+/** 异步合批持久化选项（定时窗口 250ms 合并同批写入；可由测试覆盖） */
+const SNAPSHOT_PERSIST_BATCH_MS = 250;
+
+/** 待落盘会话（同一微任务内的多次登记合并为一次异步批次写入） */
+const pendingPersist = new Map<string, SnapshotSession>();
+
+/** 内存快照权威副本：启动期异步预载一次，之后运行期不再逐次同步读盘 */
+let snapshotStoreCache: SnapshotStoreShape | null = null;
+
+/** 归一化快照存储原始数据（版本校验与缺省结构收口） */
+function normalizeSnapshotStoreRaw(raw: unknown): SnapshotStoreShape {
+  const parsed = raw as Partial<SnapshotStoreShape> | undefined;
+  if (parsed && typeof parsed.v === 'number' && parsed.v !== SNAPSHOT_STORE_VERSION) {
     aiLogger.warn('[agentSnapshot] 快照存储版本不匹配，清空重建');
     return { v: SNAPSHOT_STORE_VERSION, sessions: {} };
   }
-  return { v: SNAPSHOT_STORE_VERSION, sessions: raw?.sessions ?? {} };
+  return { v: SNAPSHOT_STORE_VERSION, sessions: parsed?.sessions ?? {} };
 }
 
-/** 写入全量快照（带结构版本号） */
-function writeStore(store: SnapshotStoreShape): void {
-  snapshotStore.set(StoreStorageKey.IdeYunaAgentSnapshots, {
+/** 启动期异步预载快照文件（不占主线程读盘，首次交互前尽量完成） */
+async function preloadSnapshotStoreCache(): Promise<void> {
+  if (snapshotStoreFilePath === null || snapshotStoreCache !== null) {
+    return;
+  }
+  try {
+    const raw = await fs.readFile(snapshotStoreFilePath, 'utf8');
+    if (snapshotStoreCache === null) {
+      snapshotStoreCache = normalizeSnapshotStoreRaw(JSON.parse(raw) as unknown);
+    }
+  } catch {
+    // 文件不存在/损坏时保持空快照，后续读取按缺省结构兜底
+    if (snapshotStoreCache === null) {
+      snapshotStoreCache = { v: SNAPSHOT_STORE_VERSION, sessions: {} };
+    }
+  }
+}
+
+// 启动期异步预载（不阻塞主线程；单测环境不发起额外读盘请求，避免干扰 mock 断言）
+if (snapshotStoreFilePath !== null && process.env.NODE_ENV !== 'test') {
+  void preloadSnapshotStoreCache();
+}
+
+/** 读取全量快照（进程内缓存；同步冷读仅在预载未完成的首个调用发生，避免逐次同步读整文件） */
+function readStore(): SnapshotStoreShape {
+  if (snapshotStoreCache !== null) {
+    return snapshotStoreCache;
+  }
+  if (snapshotStoreFilePath === null) {
+    snapshotStoreCache = { v: SNAPSHOT_STORE_VERSION, sessions: {} };
+    return snapshotStoreCache;
+  }
+  try {
+    const raw = nodeFs.readFileSync(snapshotStoreFilePath, 'utf8');
+    snapshotStoreCache = normalizeSnapshotStoreRaw(JSON.parse(raw) as unknown);
+  } catch {
+    // info 版本校验/文件缺失/损坏：按缺省空快照兜底
+    snapshotStoreCache = { v: SNAPSHOT_STORE_VERSION, sessions: {} };
+  }
+  return snapshotStoreCache;
+}
+
+/**
+ * 写入全量快照（带结构版本号）：更新内存权威副本后异步原子落盘。
+ * 绕开 electron-store/conf 的同步整文件读写，避免交互期阻塞主进程事件循环
+ * （与落盘同目录临时文件 + rename 发布，格式保持 conf 默认的 tab 缩进 JSON）。
+ */
+async function writeStore(store: SnapshotStoreShape): Promise<void> {
+  snapshotStoreCache = store;
+  const payload = {
     v: SNAPSHOT_STORE_VERSION,
     ...store,
-  } as unknown as Record<string, unknown>);
+  } as unknown as Record<string, unknown>;
+  const filePath = resolveSnapshotStoreFilePath();
+  if (filePath === null) {
+    // 无 Electron userData 环境（纯单测）仅保留内存权威副本，不写盘
+    return;
+  }
+  await persistSnapshotStoreFile(filePath, payload);
+}
+
+/**
+ * 原子写出快照文件（同目录临时文件 + rename；格式与 conf 默认序列化一致）：
+ * 供持久化队列异步调用，也供单测直接验证磁盘格式与原子替换语义。
+ */
+export async function persistSnapshotStoreFile(
+  filePath: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const serialized = JSON.stringify(payload, undefined, '\t');
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  try {
+    await fs.writeFile(tempPath, serialized, 'utf8');
+    await fs.rename(tempPath, filePath);
+  } catch (error) {
+    try {
+      await fs.unlink(tempPath);
+    } catch {
+      // 临时文件清理失败不覆盖原始写入错误
+    }
+    throw error;
+  }
 }
 
 /** 清空快照存储与内存缓存（IDE 数据目录重置用） */
 export function clearIdeAgentSnapshotStore(): void {
   sessionCache.clear();
-  snapshotStore.delete(StoreStorageKey.IdeYunaAgentSnapshots);
+  pendingPersist.clear();
+  snapshotStoreCache = null;
+  if (snapshotPersistTimer !== null) {
+    clearTimeout(snapshotPersistTimer);
+    snapshotPersistTimer = null;
+  }
+  const pendingResolvers = snapshotPersistBatchResolvers;
+  snapshotPersistBatchResolvers = [];
+  for (const resolve of pendingResolvers) {
+    resolve();
+  }
+  if (snapshotStoreFilePath !== null) {
+    try {
+      nodeFs.unlinkSync(snapshotStoreFilePath);
+    } catch {
+      // 文件不存在时删除静默跳过
+    }
+  }
+}
+
+/** 快照持久化串行队列：进程退出前 (before-quit) 调用 flushAgentSnapshotService 排空队列 */
+let snapshotPersistQueue: Promise<void> = Promise.resolve();
+/** 合批定时器（非空表示已安排落盘窗口） */
+let snapshotPersistTimer: ReturnType<typeof setTimeout> | null = null;
+/** 等待当前待落盘窗口的解析器表（真正落盘后 resolve） */
+let snapshotPersistBatchResolvers: Array<() => void> = [];
+
+/** 将当前全部会话快照落盘（一次写入；由定时合批队列调用） */
+function persistAgentSnapshotStoreNow(): void {
+  // 同步取出本批待落盘数据：落盘期间新到的写入进入下一批，避免窗口边界漏写
+  const pending = new Map<string, SnapshotSession>();
+  for (const [id, latest] of pendingPersist) {
+    pending.set(id, latest);
+  }
+  pendingPersist.clear();
+  const resolvers = snapshotPersistBatchResolvers;
+  snapshotPersistBatchResolvers = [];
+  if (pending.size === 0) {
+    for (const resolve of resolvers) {
+      resolve();
+    }
+    return;
+  }
+  // 队列串行：上一批落盘未完成时，当前批排队等待；失败时保留最新数据待下次合批重试
+  snapshotPersistQueue = snapshotPersistQueue
+    .then(async () => {
+      const store = readStore();
+      for (const [id, latest] of pending) {
+        if (latest.entries.length > 0) {
+          store.sessions[id] = latest.entries;
+        } else {
+          delete store.sessions[id];
+        }
+      }
+      applySnapshotRetention(store);
+      try {
+        await writeStore(store);
+      } catch (error) {
+        aiLogger.warn(
+          `[agentSnapshot] 快照异步落盘失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        // 失败保留回待写队列（不覆盖落盘期间新到的更新版本），下一次合批/flush 重试
+        for (const [id, latest] of pending) {
+          if (!pendingPersist.has(id)) {
+            pendingPersist.set(id, latest);
+          }
+        }
+      }
+    })
+    .catch((error: unknown) => {
+      // 存储引擎外的异常（保留治理/序列化抛出）：告警并保留本批稍后重试，不让队列永久拒绝
+      aiLogger.warn(
+        `[agentSnapshot] 快照异步落盘异常: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      for (const [id, latest] of pending) {
+        if (!pendingPersist.has(id)) {
+          pendingPersist.set(id, latest);
+        }
+      }
+    })
+    .finally(() => {
+      for (const resolve of resolvers) {
+        resolve();
+      }
+      if (pendingPersist.size > 0) {
+        scheduleAgentSnapshotPersist();
+      }
+    });
+}
+
+/** 在异步批次窗口中安排落盘（250ms 窗口合并，避免每次命令结束同步整包写盘） */
+function scheduleAgentSnapshotPersist(): void {
+  if (snapshotPersistTimer !== null) {
+    return;
+  }
+  // 窗口结束即触发落盘；不阻塞调用方事件循环
+  snapshotPersistTimer = setTimeout(() => {
+    snapshotPersistTimer = null;
+    persistAgentSnapshotStoreNow();
+  }, SNAPSHOT_PERSIST_BATCH_MS);
+  snapshotPersistTimer.unref?.();
+}
+
+/** 等待全部已安排快照落盘完成（测试/退出前使用） */
+export async function flushAgentSnapshotService(): Promise<void> {
+  if (snapshotPersistTimer !== null) {
+    clearTimeout(snapshotPersistTimer);
+    snapshotPersistTimer = null;
+  }
+  persistAgentSnapshotStoreNow();
+  await snapshotPersistQueue;
+  // 落盘期间新到的写入进入下一批：循环至 pending 清空且队列空闲
+  while (pendingPersist.size > 0) {
+    persistAgentSnapshotStoreNow();
+    await snapshotPersistQueue;
+  }
 }
 
 /** 会话登记表内存缓存（threadId → session；运行期免反复读 store） */
@@ -94,11 +294,6 @@ function getSession(threadId: string): SnapshotSession {
   return session;
 }
 
-/** 待落盘会话（同一微任务内多次登记合并为一次 store 全量写入） */
-const pendingPersist = new Map<string, SnapshotSession>();
-/** 当前合并写盘的 promise（同批调用共享，保证返回即已落盘） */
-let persistFlush: Promise<void> | null = null;
-
 /**
  * 持久化线程登记表（批量合并 + 返回即落盘）：
  * 同一微任务内的多个线程/多次登记合并成一次 store 写，避免并行工具写触发写盘风暴；
@@ -106,33 +301,11 @@ let persistFlush: Promise<void> | null = null;
  */
 function persistSession(threadId: string, session: SnapshotSession): Promise<void> {
   pendingPersist.set(threadId, session);
-  if (persistFlush === null) {
-    persistFlush = Promise.resolve()
-      .then(() => {
-        // info 取出本批脏会话并复位队列，后续调用重新排队
-        const batch = [...pendingPersist];
-        pendingPersist.clear();
-        persistFlush = null;
-        const store = readStore();
-        for (const [id, latest] of batch) {
-          if (latest.entries.length > 0) {
-            store.sessions[id] = latest.entries;
-          } else {
-            delete store.sessions[id];
-          }
-        }
-        // info 快照保留治理：会话数与总体积双上限，超限淘汰最旧会话（防快照存储无界增长）
-        applySnapshotRetention(store);
-        writeStore(store);
-      })
-      .catch((error: unknown) => {
-        // info 写盘失败：清空队列并上抛，调用方保持写前快照失败语义
-        pendingPersist.clear();
-        persistFlush = null;
-        throw error;
-      });
-  }
-  return persistFlush;
+  // 异步合批：登记即写内存缓存；定时窗口后统一落盘（不阻塞命令/工具结果返回）
+  scheduleAgentSnapshotPersist();
+  return new Promise<void>((resolve) => {
+    snapshotPersistBatchResolvers.push(resolve);
+  });
 }
 
 /** 按会话数/总体积上限淘汰最旧快照会话（写盘前执行；已结算条目由 keepSnapshot 清除） */
@@ -196,6 +369,9 @@ async function readFileOrNull(absPath: string): Promise<string | null> {
   }
 }
 
+/** done 事件一次性生成/下发的全部 pending patches 字符预算：超预算截断后续补丁，防重载荷卡住渲染线程 */
+const PENDING_PATCHES_TOTAL_CHARS = 400_000;
+
 /** 快照登记结果 */
 export interface SnapshotRegisterResult {
   ok: boolean;
@@ -249,9 +425,14 @@ export async function registerSnapshotBeforeWrite(
  */
 export async function buildPendingPatchesForThread(threadId: string): Promise<PendingPatchView[]> {
   const session = getSession(threadId);
-  return buildPendingPatches(session.entries, async (entry) =>
+  // 补丁生成是 O(文件数 × LCS) 的同步计算：超过预算的会话不再为全部文件同时生成 diff（保留限于上限内，防 done 事件载荷过大）
+  const entries = session.entries;
+  const budget = PENDING_PATCHES_TOTAL_CHARS;
+  const patches = await buildPendingPatches(entries, async (entry) =>
     readFileOrNull(entry.absPath),
+    { totalCharsBudget: budget },
   );
+  return patches;
 }
 
 /** shell git 脏状态 */
@@ -293,6 +474,68 @@ function decodeGitPorcelainPath(raw: string): string {
 
 /** promisify 的 execFile（git 子进程异步执行，不阻塞主进程事件循环） */
 const execFileAsync = promisify(execFile);
+
+/** 快照对账的单文件大小上限（超过即跳过：二进制/构建产物等大文件不进快照，避免主线程解码与整包持久化失控） */
+export const MAX_SHELL_SNAPSHOT_FILE_BYTES = 1024 * 1024;
+
+/** 快照对账的单次脏文件登记上限（超限截断，防止超大脏集拖垮主进程） */
+export const MAX_SHELL_SNAPSHOT_FILES = 2000;
+
+/** 不进入 shell 快照的生成/依赖目录（按路径段匹配） */
+const SHELL_SNAPSHOT_SKIPPED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'dist-electron',
+  'coverage',
+  'release',
+  '.next',
+  '.turbo',
+  '.cache',
+]);
+
+/** 不进入 shell 快照的二进制/资源扩展名 */
+const SHELL_SNAPSHOT_SKIPPED_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.tiff',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot',
+  '.zip', '.gz', '.tar', '.7z', '.rar', '.jar', '.exe', '.dll', '.so', '.dylib', '.node', '.wasm',
+  '.mp3', '.mp4', '.wav', '.ogg', '.webm', '.pdf', '.docx', '.xlsx', '.pptx',
+  '.sqlite', '.db', '.lock', '.log', '.map',
+]);
+
+/** 不进入 shell 快照的锁文件/生成清单文件名（小写比较） */
+const SHELL_SNAPSHOT_SKIPPED_NAMES = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+]);
+
+/**
+ * 判断路径是否进入 shell 快照对账：
+ * 排除生成/依赖目录与二进制/资源扩展名（按有界保留原则，减少无意义大文件读取与快照膨胀）。
+ */
+export function shouldSnapshotShellPath(wsRel: string): boolean {
+  const normalized = wsRel.replace(/\\/g, '/');
+  const segments = normalized.split('/');
+  for (const segment of segments) {
+    if (SHELL_SNAPSHOT_SKIPPED_DIRS.has(segment)) {
+      return false;
+    }
+  }
+  const baseName = segments[segments.length - 1]?.toLowerCase() ?? '';
+  if (SHELL_SNAPSHOT_SKIPPED_NAMES.has(baseName)) {
+    return false;
+  }
+  const dot = normalized.lastIndexOf('.');
+  if (dot >= 0) {
+    const ext = normalized.slice(dot).toLowerCase();
+    if (SHELL_SNAPSHOT_SKIPPED_EXTS.has(ext)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * 捕获 shell git 脏状态（非 git 仓库/命令失败返回 null，快照钩子静默跳过）
@@ -352,18 +595,34 @@ export async function captureShellGitState(root?: string): Promise<ShellGitDirty
       if (!wsRel || contentByWsPath.has(wsRel)) {
         continue;
       }
-      entries.push({ repoRel, wsRel });
+      // info 只纳入参与审阅的文本文件：跳过依赖/生成目录、二进制资源与超大文件，避免无意义读取与快照膨胀
+      if (!shouldSnapshotShellPath(wsRel)) {
+        continue;
+      }
+      if (entries.length >= MAX_SHELL_SNAPSHOT_FILES) {
+        aiLogger.warn(
+          `[agentSnapshot] shell 脏文件超过 ${MAX_SHELL_SNAPSHOT_FILES}，已截断后续快照对账`,
+        );
+        break;
+      }
+      const absPath = path.resolve(root, wsRel);
       let content: string | null = null;
       let encoding: TextEncoding | undefined;
       try {
+        // info 超过单文件上限的大文件不进入快照（保持单文件解码与快照开销有界）
+        const stat = await fs.stat(absPath);
+        if (stat.size > MAX_SHELL_SNAPSHOT_FILE_BYTES) {
+          continue;
+        }
         // info 编码嗅探解码（GBK 脏文件基线不再以 utf-8 硬解出乱码）
-        const buf = await fs.readFile(path.resolve(root, wsRel));
+        const buf = await fs.readFile(absPath);
         const decoded = decodeTextBuffer(buf);
         content = decoded.text;
         encoding = decoded.encoding;
       } catch {
         content = null;
       }
+      entries.push({ repoRel, wsRel });
       contentByWsPath.set(wsRel, content);
       if (encoding) {
         encodingByWsPath.set(wsRel, encoding);
