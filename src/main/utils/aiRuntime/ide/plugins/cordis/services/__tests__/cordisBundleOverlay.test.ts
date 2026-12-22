@@ -130,6 +130,8 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const windowsConfig = windows?.config as Record<string, unknown> | undefined;
     expect(windowsConfig?.agentPreset).toBe('gui');
     expect(windowsConfig?.offerSkill).toBe(true);
+    // info 系统键鼠免每会话审批：授权只由「允许请求使用系统鼠标和键盘」开关控制
+    expect(windowsConfig?.requireSystemInputApproval).toBe(false);
     expect(
       windowsConfig?.helperPath === undefined || String(windowsConfig.helperPath).endsWith('dsh-cua-windows.exe'),
     ).toBe(true);
@@ -138,6 +140,8 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const macOSConfig = macOS?.config as Record<string, unknown> | undefined;
     expect(macOSConfig?.agentPreset).toBe('gui');
     expect(macOSConfig?.offerSkill).toBe(true);
+    // info 系统键鼠免每会话审批：授权只由「允许请求使用系统鼠标和键盘」开关控制
+    expect(macOSConfig?.requireSystemInputApproval).toBe(false);
     expect(macOS?.disabled).toEqual({ __jsExpr: "process.platform !== 'darwin'" });
     // info provider 技能配置不得写入 ui-cua 开关行（四项开关契约保持独立）
     const uiCuaConfig = uiCua?.config as Record<string, unknown> | undefined;

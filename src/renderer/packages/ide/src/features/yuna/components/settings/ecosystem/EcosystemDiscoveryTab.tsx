@@ -138,7 +138,7 @@ export function EcosystemDiscoveryTab(props: EcosystemDiscoveryTabProps) {
 										{t('ecosystem.discovery.kept', { source: duplicate.kept.source, path: duplicate.kept.path })}
 									</PathText>
 									{duplicate.dropped.map((dropped) => (
-										<PathText key={`${dropped.source}:${dropped.path}`}>
+										<PathText key={`${dropped.source}:${dropped.path}:${dropped.name}`}>
 											{t('ecosystem.discovery.dropped', { source: dropped.source, path: dropped.path })}
 										</PathText>
 									))}

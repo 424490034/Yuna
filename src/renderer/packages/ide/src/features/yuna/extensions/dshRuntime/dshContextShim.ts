@@ -56,7 +56,7 @@ import { EMPTY_CONVERSATION_SNAPSHOT, dshConversationRuntime } from './dshConver
 import { getDshForgeChangesCompatibilityService } from './dshForgeCompatibility';
 import { dshConversationService } from './dshConversationService';
 import { dshJobsService } from './dshJobsService';
-import { getDshCurrentWorkspaceSource } from './dshWorkspaceNavigationBridge';
+import { getDshCurrentWorkspaceSource, getDshWorkspaceNavigationSnapshot, publishDshWorkspaceNavigationSnapshot } from './dshWorkspaceNavigationBridge';
 import {
   bumpDshLocaleRevision,
   dshLocaleLookupOrder,
@@ -64,6 +64,7 @@ import {
   resolveDshLocalizedText,
   subscribeDshHostLocale,
 } from './dshLocaleBridge';
+import { applyDshCuaLocaleOverrides } from './dshCuaCopyOverrides';
 import { resolveConfigByPackage } from './syncedConfig';
 import { composerSegmentsActions } from '../../utils/composerStore';
 import { bytesToBase64, randomUUID } from '@deepseek-ai/dsh-util-crypto';
@@ -2227,7 +2228,7 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (!dictsOrLocale || typeof dictsOrLocale !== 'object') {
         return () => undefined;
       }
-      const dicts = dictsOrLocale as DshLocaleDicts;
+      const dicts = applyDshCuaLocaleOverrides(ns, dictsOrLocale as DshLocaleDicts);
       locales.set(ns, dicts);
       bumpDshLocaleRevision();
       invalidateDshTranslators();
@@ -4293,6 +4294,25 @@ const dshFileUploadService = (() => {
 
 /** 宿主输入选择器 hook（官方 useInput 消费子集：selector/equality 兼容） */
 const dshUseInput = observableHook(dshInputFace as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void });
+
+/**
+ * 同步 app-cast 预览所依赖的"当前在屏会话"快照
+ *
+ * 远端重构后 ctx.sidebarRight.mounted 是 uiWorkspace.current 的只读视图，
+ * 写入统一走 workspace 导航桥（同时驱动 currentSessionId 等全部消费面）。
+ *
+ * @param sessionId 当前显示的会话线程 id；无在屏会话时传 undefined
+ */
+export function setDshOnScreenSession(sessionId: string | undefined): void {
+  /** 归一后的会话 id（空白串视为无会话） */
+  const normalized = typeof sessionId === 'string' && sessionId.trim() ? sessionId : undefined;
+  /** 当前导航快照（sessionId 变化才发布，避免冗余通知） */
+  const current = getDshWorkspaceNavigationSnapshot().getSnapshot();
+  if (current.sessionId === normalized) {
+    return;
+  }
+  publishDshWorkspaceNavigationSnapshot({ ...current, sessionId: normalized });
+}
 
 /** 宿主侧连接代际服务（官方 connection 语义消费子集：generation 快照） */
 const connectionService = {

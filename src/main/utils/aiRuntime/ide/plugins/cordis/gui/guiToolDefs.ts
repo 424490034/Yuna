@@ -102,6 +102,8 @@ export interface GuiToolDeps {
   callCua: GuiCallCua;
   /** 截图裁剪实现（缺省抛 CROP_UNAVAILABLE） */
   cropImage?: GuiCropImage;
+  /** 是否允许模型请求系统键鼠（缺省 true；false 时 schema 与说明不暴露 useSystemInput） */
+  systemInput?: boolean;
 }
 
 /** 参数记录类型别名 */
@@ -697,6 +699,10 @@ const SYSTEM_INPUT_SCHEMA = {
  * @returns 工具名 → 定义映射
  */
 export function createGuiToolDefinitions(deps: GuiToolDeps): Record<GuiToolName, GuiToolDefinition> {
+  /** 是否向模型暴露系统键鼠参数（仅当允许请求系统键鼠时为 true） */
+  const systemInputAllowed = deps.systemInput !== false;
+  /** 系统键鼠参数片段（不允许时为空对象，模型看不到也传不进该参数） */
+  const systemInputSchema = systemInputAllowed ? SYSTEM_INPUT_SCHEMA : {};
   /**
    * 构造已织入执行上下文的原生调用面（每个 execute 调用独立一份）
    *
@@ -772,20 +778,22 @@ export function createGuiToolDefinitions(deps: GuiToolDeps): Record<GuiToolName,
     ),
     gui_click: define(
       'gui_click',
-      '在元素或坐标处单击。优先元素 token（后台无障碍点击）；仅 hover/前台控件才用坐标 + useSystemInput。',
-      objectSchema({ ...clickTarget, ...SYSTEM_INPUT_SCHEMA, mouseButton: { type: 'string', enum: ['left', 'right', 'middle'], description: '鼠标键（缺省 left）' } }),
+      systemInputAllowed
+        ? '在元素或坐标处单击。优先元素 token（后台无障碍点击）；仅 hover/前台控件才用坐标 + useSystemInput。'
+        : '在元素或坐标处单击。优先元素 token（后台无障碍点击）；仅 hover/前台控件才用坐标。',
+      objectSchema({ ...clickTarget, ...systemInputSchema, mouseButton: { type: 'string', enum: ['left', 'right', 'middle'], description: '鼠标键（缺省 left）' } }),
       (call, exec, args) => runClickFamily(call, deps, exec, args, 'left', 1),
     ),
     gui_right_click: define(
       'gui_right_click',
       '在元素或坐标处右键单击（打开上下文菜单）。',
-      objectSchema({ ...clickTarget, ...SYSTEM_INPUT_SCHEMA }),
+      objectSchema({ ...clickTarget, ...systemInputSchema }),
       (call, exec, args) => runClickFamily(call, deps, exec, args, 'right', 1),
     ),
     gui_double_click: define(
       'gui_double_click',
       '在元素或坐标处双击（进入编辑/打开项）。',
-      objectSchema({ ...clickTarget, ...SYSTEM_INPUT_SCHEMA }),
+      objectSchema({ ...clickTarget, ...systemInputSchema }),
       (call, exec, args) => runClickFamily(call, deps, exec, args, 'left', 2),
     ),
     gui_drag: define(
@@ -796,7 +804,7 @@ export function createGuiToolDefinitions(deps: GuiToolDeps): Record<GuiToolName,
         windowId: { type: 'string', description: '窗口 id' },
         from: objectSchema({ ...COORD_SCHEMA, zoomId: { type: 'string', description: 'zoom 标识（可选）' } }, ['x', 'y']),
         to: objectSchema({ ...COORD_SCHEMA, zoomId: { type: 'string', description: 'zoom 标识（可选）' } }, ['x', 'y']),
-        ...SYSTEM_INPUT_SCHEMA,
+        ...systemInputSchema,
       }, ['appHandle', 'windowId', 'from', 'to']),
       (call, exec, args) => runDrag(call, deps, exec, args),
     ),
@@ -810,7 +818,7 @@ export function createGuiToolDefinitions(deps: GuiToolDeps): Record<GuiToolName,
         y: { type: 'number', description: '滚动中心 y' },
         deltaLinesX: { type: 'number', description: '横向滚动行数（-10..10，缺省 0）' },
         deltaLinesY: { type: 'number', description: '纵向滚动行数（-10..10，缺省 0）' },
-        ...SYSTEM_INPUT_SCHEMA,
+        ...systemInputSchema,
       }, ['appHandle', 'windowId', 'x', 'y']),
       (call, exec, args) => runScroll(call, deps, exec, args),
     ),
@@ -822,7 +830,7 @@ export function createGuiToolDefinitions(deps: GuiToolDeps): Record<GuiToolName,
         windowId: { type: 'string', description: '窗口 id（可选）' },
         key: { type: 'string', description: '键名（如 Enter、Tab、Escape）' },
         modifiers: { type: 'array', items: { type: 'string' }, description: '修饰键（Ctrl/Shift 等）' },
-        ...SYSTEM_INPUT_SCHEMA,
+        ...systemInputSchema,
       }, ['appHandle', 'key']),
       (call, exec, args) => runKey(call, deps, exec, args),
     ),
@@ -833,7 +841,7 @@ export function createGuiToolDefinitions(deps: GuiToolDeps): Record<GuiToolName,
         appHandle: { type: 'string', description: '应用句柄' },
         windowId: { type: 'string', description: '窗口 id（可选）' },
         text: { type: 'string', description: '输入文本' },
-        ...SYSTEM_INPUT_SCHEMA,
+        ...systemInputSchema,
       }, ['appHandle', 'text']),
       (call, exec, args) => runType(call, deps, exec, args),
     ),

@@ -4,7 +4,7 @@
 /**
  * 宿主 ctx 服务面用例：CUA / app-cast 消费的 7 个服务与 ctx.inject / ctx.plugin 子作用域语义。
  */
-import { createDshPluginContext, resetProvidedServicesForTest, resetSessionPanelActivitiesForTest } from '../dshContextShim';
+import { createDshPluginContext, resetProvidedServicesForTest, resetSessionPanelActivitiesForTest, setDshOnScreenSession } from '../dshContextShim';
 import { createSnapshotStore } from '../dshClientStoreBridge';
 import { PLUGIN_SETTINGS_OPEN_EVENT } from '../../pluginSlotsCore';
 import { publishDshWorkspaceNavigationSnapshot } from '../dshWorkspaceNavigationBridge';
@@ -80,6 +80,26 @@ describe('宿主 ctx 服务面', () => {
     expect(sidebarRight.mounted.getSnapshot()).toBe('thread-1');
     unsubscribe();
     publishDshWorkspaceNavigationSnapshot({});
+  });
+
+  it('setDshOnScreenSession 写入 sidebarRight.mounted 并通知订阅（空串归一为 undefined）', () => {
+    const bundle = createDshPluginContext('test:services');
+    const sidebarRight = bundle.ctx.sidebarRight as {
+      mounted: ReturnType<typeof createSnapshotStore<string | undefined>>;
+    };
+    setDshOnScreenSession(undefined);
+    const listener = jest.fn();
+    const unsubscribe = sidebarRight.mounted.subscribe(listener);
+    setDshOnScreenSession('thread-9');
+    expect(sidebarRight.mounted.getSnapshot()).toBe('thread-9');
+    expect(listener).toHaveBeenCalledTimes(1);
+    // info 值未变不重复通知
+    setDshOnScreenSession('thread-9');
+    expect(listener).toHaveBeenCalledTimes(1);
+    setDshOnScreenSession('   ');
+    expect(sidebarRight.mounted.getSnapshot()).toBeUndefined();
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
   });
 
   it('pluginNavigation.openItem 派发设置页打开事件', () => {

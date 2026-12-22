@@ -25,24 +25,50 @@ function makeHost(): GuiToolsHost {
   };
 }
 
-/** 构造 preset scope ctx 替身（tools.register + computerUse 锚点） */
-function makeCtx(): { ctx: Record<string, unknown>; registered: string[] } {
+/** 官方 cuaInputPreference 偏好替身 */
+type PreferenceStub = {
+  /** 当前是否禁止系统键鼠 */
+  blocked: { get: () => boolean };
+  /** 订阅偏好变化 */
+  onChange: (listener: () => void) => () => void;
+};
+
+/** 已注册工具定义最小形状 */
+type RegisteredTool = {
+  /** 工具名 */
+  name: string;
+  /** 模型可见说明 */
+  description: string;
+  /** 参数 JSON Schema */
+  parameters: Record<string, unknown>;
+};
+
+/** 构造 preset scope ctx 替身（tools.register + computerUse 锚点 + 可选系统键鼠偏好） */
+function makeCtx(preference?: PreferenceStub): {
+  ctx: Record<string, unknown>;
+  registered: string[];
+  definitions: Map<string, RegisteredTool>;
+} {
   const registered: string[] = [];
+  const definitions = new Map<string, RegisteredTool>();
   const ctx = {
     computerUse: { providerName: 'dsh-cua' },
+    get: (name: string): unknown => (name === 'cuaInputPreference' ? preference : undefined),
     tools: {
-      register: (def: { name: string }) => {
+      register: (def: RegisteredTool) => {
         registered.push(def.name);
+        definitions.set(def.name, def);
         return () => {
           const index = registered.indexOf(def.name);
           if (index >= 0) {
             registered.splice(index, 1);
           }
+          definitions.delete(def.name);
         };
       },
     },
   };
-  return { ctx, registered };
+  return { ctx, registered, definitions };
 }
 
 describe('registerGuiToolsBuiltin', () => {
@@ -69,6 +95,49 @@ describe('registerGuiToolsBuiltin', () => {
     expect(registered).toHaveLength(13);
     dispose();
     expect(registered).toHaveLength(0);
+  });
+
+  it('gui-tools 随 cuaInputPreference 联动：关闭时移除 useSystemInput 并重注册，开启后恢复', () => {
+    const loader = makeLoader();
+    registerGuiToolsBuiltin(loader, { resolveHost: () => makeHost() });
+    const plugin = loader.builtins['gui-tools'] as { apply: (ctx: unknown) => () => void };
+    let listeners: Array<() => void> = [];
+    let blocked = false;
+    const preference: PreferenceStub = {
+      blocked: { get: () => blocked },
+      onChange: (listener) => {
+        listeners.push(listener);
+        return () => {
+          listeners = listeners.filter((item) => item !== listener);
+        };
+      },
+    };
+    const { ctx, registered, definitions } = makeCtx(preference);
+    const dispose = plugin.apply(ctx);
+    expect(registered).toHaveLength(13);
+    /** 当前 gui_click 参数是否含 useSystemInput */
+    const hasUseSystemInput = (): boolean => {
+      const parameters = definitions.get('gui_click')?.parameters as { properties: Record<string, unknown> } | undefined;
+      return parameters !== undefined && Object.prototype.hasOwnProperty.call(parameters.properties, 'useSystemInput');
+    };
+    expect(hasUseSystemInput()).toBe(true);
+    // info 关闭开关（blocked=true）：工具重注册且模型看不到 useSystemInput
+    blocked = true;
+    for (const listener of [...listeners]) {
+      listener();
+    }
+    expect(registered).toHaveLength(13);
+    expect(hasUseSystemInput()).toBe(false);
+    expect(definitions.get('gui_click')?.description).not.toContain('useSystemInput');
+    // info 重新开启（blocked=false）：参数与说明恢复
+    blocked = false;
+    for (const listener of [...listeners]) {
+      listener();
+    }
+    expect(hasUseSystemInput()).toBe(true);
+    dispose();
+    expect(registered).toHaveLength(0);
+    expect(listeners).toHaveLength(0);
   });
 
   it('依赖解析失败：激活时抛错（fail-closed）', () => {

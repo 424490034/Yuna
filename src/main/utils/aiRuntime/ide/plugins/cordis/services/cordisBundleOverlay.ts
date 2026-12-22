@@ -155,11 +155,14 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
   const guiAgentPreset = { agentPreset: 'gui' };
   // info 平台匹配时注入 helperPath 配置，开发态保持官方默认解析；
   // info provider 开启 computer-use 运行时技能，使模型技能索引包含完整操作规范
+  // info 系统键鼠授权只由「允许请求使用系统鼠标和键盘」开关（ui-cua.blockSystemInput）控制：
+  //      开启后直接放行，不再走官方每会话一次的手动审批
   const macosHelperConfig = {
     config: {
       ...guiAgentPreset,
       offerSkill: true,
       screenshotTarget: cuaScreenshotTarget,
+      requireSystemInputApproval: false,
       ...(cuaHelperPath !== undefined && process.platform === 'darwin' ? { helperPath: cuaHelperPath } : {}),
     },
   };
@@ -168,6 +171,7 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       ...guiAgentPreset,
       offerSkill: true,
       screenshotTarget: cuaScreenshotTarget,
+      requireSystemInputApproval: false,
       ...(cuaHelperPath !== undefined && process.platform === 'win32' ? { helperPath: cuaHelperPath } : {}),
     },
   };

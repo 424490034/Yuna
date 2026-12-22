@@ -84,6 +84,8 @@ function readyCtx(): void {
 }
 
 describe('dshTtsCloudEngine', () => {
+  /** fetch 替身引用（beforeEach 注入，用例内断言调用形状） */
+  const fetchMock = jest.fn();
   beforeEach(() => {
     jest.clearAllMocks();
     mockCtx = undefined;
@@ -97,7 +99,7 @@ describe('dshTtsCloudEngine', () => {
       code: 'LOCAL_TTS_FAILED',
     });
     expect(mockPlay).not.toHaveBeenCalled();
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('无可用凭据抛 LOCAL_TTS_FAILED 且不发起请求', async () => {
@@ -108,7 +110,7 @@ describe('dshTtsCloudEngine', () => {
     await expect(engine.speak(makeContext('测试'))).rejects.toMatchObject({
       code: 'LOCAL_TTS_FAILED',
     });
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('官方契约请求形状（endpoint/voice_id/pcm）+ PCM 转 WAV 播放', async () => {
