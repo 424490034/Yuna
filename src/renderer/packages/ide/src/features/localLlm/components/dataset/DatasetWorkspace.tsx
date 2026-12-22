@@ -128,11 +128,13 @@ export function DatasetWorkspace(): ReactElement {
             ? { ...previous, items: previous.items.map((x) => (x.id === itemId ? item : x)) }
             : previous,
         );
+        // 评审后同步左侧列表的保留/拒绝计数
+        await refreshList();
       } catch {
         setError('无法保存评审');
       }
     },
-    [run],
+    [refreshList, run],
   );
 
   // 重试
