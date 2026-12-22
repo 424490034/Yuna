@@ -1732,6 +1732,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RE clone / pool / remote 等剩余项，或 remote（vast.ai）。
 
+## 174. 写作基准页接入评审模型（judge UI）
+
+- `WbenchRunView`：
+  - 分数表新增“评审 Elo”列（`scores(run, 'judge')`）；
+  - 新增“评审模型裁决”卡片：评审模型选择、评审标准输入、正反两次开关、开始评审 / 停止评审、进度（done/total + note）；
+  - 每对回答显示裁决（A 更好 / B 更好 / 平局）、理由，正反不一致时标注“按平局”。
+- `WbenchWorkspace`：`startJudge` 用配对（两个输出都完成）的提示词与文本构造 `JudgeJob`（source `wbench`、sourceId = run.id）并 `judgeStart`；每 1.5s 轮询 `judgeActive`，结束后 `judgeVerdicts` 写回 `pairs[].judge` 并 `wbenchSave`；`stopJudge` 调 `judgeStop`。
+- 验证：ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：remote（vast.ai）或 guided 增强。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

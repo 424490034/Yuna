@@ -1,8 +1,9 @@
 /**
  * 写作基准运行详情：进度、候选 Elo 分数、输出列表与成对投票。
  */
+import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button } from 'antd';
+import { Button, Input, Select, Switch } from 'antd';
 import styled from 'styled-components';
 import type {
   BenchOutput,
@@ -72,6 +73,17 @@ const Table = styled.table`
   }
 `;
 
+// 评审模型选择框
+const JudgeModelBox = styled.div`
+  min-width: 200px;
+`;
+
+// 评审标准输入框
+const CriteriaBox = styled.div`
+  min-width: 240px;
+  flex: 1;
+`;
+
 // 运行详情属性
 interface WbenchRunViewProps {
   run: WritingBenchRun;
@@ -80,6 +92,12 @@ interface WbenchRunViewProps {
   onStop: () => void;
   onDelete: () => void;
   onVote: (pairId: string, vote: BenchVote) => void;
+  // 评审模型选项
+  models: { id: string; name: string }[];
+  // 正在进行的评审
+  judgeProgress: { done: number; total: number; note: string | null } | null;
+  onJudge: (modelId: string, criteria: string, bothOrders: boolean) => void;
+  onStopJudge: () => void;
 }
 
 // 运行详情
@@ -93,6 +111,14 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
   const candidateOf = (candidateId: string): string =>
     run.candidates.find((candidate) => candidate.id === candidateId)?.label ?? candidateId;
   const scoreRows = scores(run, 'you');
+  const judgeRows = scores(run, 'judge');
+  const judgeRating = new Map(judgeRows.map((row) => [row.candidateId, row.rating]));
+  // 评审模型
+  const [judgeModel, setJudgeModel] = useState('');
+  // 评审标准
+  const [criteria, setCriteria] = useState('');
+  // 正反各问一次
+  const [bothOrders, setBothOrders] = useState(true);
   const outputLabel = (output: BenchOutput | undefined): string =>
     output ? `${promptOf(output.promptId)} · ${candidateOf(output.candidateId)} · 种子 ${output.seed}` : '';
 
@@ -122,6 +148,7 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
           <tr>
             <th>候选</th>
             <th>Elo</th>
+            <th>评审 Elo</th>
             <th>胜 / 负 / 平</th>
             <th>票数</th>
           </tr>
@@ -131,6 +158,7 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
             <tr key={row.candidateId}>
               <td>{candidateOf(row.candidateId)}</td>
               <td>{Math.round(row.rating)}</td>
+              <td>{Math.round(judgeRating.get(row.candidateId) ?? 1000)}</td>
               <td>
                 {row.wins} / {row.losses} / {row.ties}
               </td>
@@ -139,6 +167,52 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
           ))}
         </tbody>
       </Table>
+      <Card>
+        <strong>评审模型裁决</strong>
+        <Hint>
+          让一个模型读同一任务的两个回答并判断哪个更好（可正反各问一次，不一致按平局）。评审结果与你的投票分开保存。
+        </Hint>
+        <Row>
+          <JudgeModelBox>
+            <Select
+              size="small"
+              value={judgeModel || undefined}
+              placeholder="评审模型"
+              options={props.models.map((model) => ({ value: model.id, label: model.name }))}
+              onChange={(value: string) => setJudgeModel(value)}
+            />
+          </JudgeModelBox>
+          <CriteriaBox>
+            <Input
+              size="small"
+              value={criteria}
+              placeholder="评审标准（留空 = 默认）"
+              onChange={(event) => setCriteria(event.target.value)}
+            />
+          </CriteriaBox>
+          <Hint>正反两次</Hint>
+          <Switch size="small" checked={bothOrders} onChange={setBothOrders} />
+          <Button
+            size="small"
+            type="primary"
+            disabled={!judgeModel || props.judgeProgress !== null}
+            onClick={() => props.onJudge(judgeModel, criteria, bothOrders)}
+          >
+            开始评审
+          </Button>
+          {props.judgeProgress ? (
+            <Button size="small" danger onClick={props.onStopJudge}>
+              停止评审
+            </Button>
+          ) : null}
+        </Row>
+        {props.judgeProgress ? (
+          <Hint>
+            评审中 {props.judgeProgress.done}/{props.judgeProgress.total}
+            {props.judgeProgress.note ? ` · ${props.judgeProgress.note}` : ''}
+          </Hint>
+        ) : null}
+      </Card>
       {run.pairs.length > 0 ? <Hint>成对投票（同提示词、同种子）：</Hint> : null}
       {run.pairs.map((pair) => (
         <Card key={pair.id}>
@@ -161,6 +235,13 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
               </Button>
             ))}
           </Row>
+          {pair.judge ? (
+            <Hint>
+              评审：{pair.judge.winner === 'a' ? 'A 更好' : pair.judge.winner === 'b' ? 'B 更好' : '平局'}
+              {pair.judge.reason ? ` — ${pair.judge.reason}` : ''}
+              {pair.judge.consistent === false ? '（正反不一致，按平局）' : ''}
+            </Hint>
+          ) : null}
         </Card>
       ))}
       <Hint>输出：</Hint>

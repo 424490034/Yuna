@@ -111,6 +111,14 @@ export function WbenchWorkspace(): ReactElement {
   const [busy, setBusy] = useState(false);
   // 错误
   const [error, setError] = useState<string | null>(null);
+  // 正在进行的评审
+  const [judgeJob, setJudgeJob] = useState<{
+    jobId: string;
+    runId: string;
+    done: number;
+    total: number;
+    note: string | null;
+  } | null>(null);
 
   // 刷新列表
   const refreshList = useCallback(async () => {
@@ -241,6 +249,96 @@ export function WbenchWorkspace(): ReactElement {
     [run],
   );
 
+  // 开始评审
+  const startJudge = useCallback(
+    async (modelId: string, criteria: string, bothOrders: boolean) => {
+      if (!run || judgeJob) return;
+      const byKey = new Map(run.outputs.map((output) => [output.key, output]));
+      const items = run.pairs.flatMap((pair) => {
+        const a = byKey.get(pair.a);
+        const b = byKey.get(pair.b);
+        if (!a || !b || !a.text.trim() || !b.text.trim()) return [];
+        return [
+          {
+            key: pair.id,
+            task: run.prompts.find((prompt) => prompt.id === pair.promptId)?.text ?? '',
+            a: a.text,
+            b: b.text,
+          },
+        ];
+      });
+      if (items.length === 0) {
+        setError('没有可评审的配对（需要两个候选的输出都已完成）。');
+        return;
+      }
+      try {
+        const { jobId } = await localLlmApi.judgeStart({
+          source: 'wbench',
+          sourceId: run.id,
+          modelId,
+          criteria,
+          bothOrders,
+          items,
+        });
+        setJudgeJob({ jobId, runId: run.id, done: 0, total: items.length, note: null });
+        setError(null);
+      } catch {
+        setError('无法开始评审');
+      }
+    },
+    [judgeJob, run],
+  );
+
+  // 停止评审
+  const stopJudge = useCallback(async () => {
+    if (!judgeJob) return;
+    try {
+      await localLlmApi.judgeStop(judgeJob.jobId);
+    } catch {
+      setError('无法停止评审');
+    }
+    setJudgeJob(null);
+  }, [judgeJob]);
+
+  // 轮询评审进度，结束后写回裁决
+  useEffect(() => {
+    if (!judgeJob) return;
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const active = await localLlmApi.judgeActive();
+          const progress = active.find((item) => item.jobId === judgeJob.jobId);
+          if (progress) {
+            setJudgeJob((previous) =>
+              previous
+                ? { ...previous, done: progress.done, total: progress.total, note: progress.note }
+                : previous,
+            );
+            return;
+          }
+          const verdicts = await localLlmApi.judgeVerdicts(judgeJob.jobId);
+          const byKey = new Map(verdicts.map((event) => [event.key, event.verdict]));
+          setRun((previous) => {
+            if (!previous || previous.id !== judgeJob.runId) return previous;
+            const updated: WritingBenchRun = {
+              ...previous,
+              pairs: previous.pairs.map((pair) =>
+                byKey.has(pair.id) ? { ...pair, judge: byKey.get(pair.id) ?? null } : pair,
+              ),
+            };
+            void localLlmApi.wbenchSave(updated).catch(() => undefined);
+            return updated;
+          });
+          setJudgeJob(null);
+        } catch {
+          setJudgeJob(null);
+          setError('读取评审结果失败');
+        }
+      })();
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [judgeJob]);
+
   return (
     <Wrap>
       <Side>
@@ -290,6 +388,14 @@ export function WbenchWorkspace(): ReactElement {
             onStop={() => void stop()}
             onDelete={() => void remove()}
             onVote={(pairId, value) => void vote(pairId, value)}
+            models={models}
+            judgeProgress={
+              judgeJob
+                ? { done: judgeJob.done, total: judgeJob.total, note: judgeJob.note }
+                : null
+            }
+            onJudge={(modelId, criteria, bothOrders) => void startJudge(modelId, criteria, bothOrders)}
+            onStopJudge={() => void stopJudge()}
           />
         ) : (
           <WbenchNewRun models={models} busy={busy} onCreate={(input) => void create(input)} />
