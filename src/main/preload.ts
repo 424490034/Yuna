@@ -316,6 +316,17 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke(IpcMainKey.OsaWindowToggleMaximize),
     closeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.OsaWindowClose),
   },
+  // info SA 群聊团队任务板 IPC（Team Core 唯一权威在 IDE 主进程；只走 IPC，不建 HTTP 长连接）
+  saTeam: {
+    /** 读取本群任务板（teamId 形如 sa-group:12） */
+    list: (teamId: string, actorId = 'lead', roster?: unknown) =>
+      ipcRenderer.invoke('sa-team:invoke', { action: 'team.list', env: { teamId, actorId, roster, payload: { limit: 100 } } }),
+    /** 读取单个任务 */
+    get: (teamId: string, taskId: string, actorId = 'lead', roster?: unknown) =>
+      ipcRenderer.invoke('sa-team:invoke', { action: 'team.get', env: { teamId, taskId, actorId, roster, payload: { taskId } } }),
+    /** 通用团队动作（仅 team.* 白名单；命名空间限 sa-group:*） */
+    invoke: (action: string, env: unknown) => ipcRenderer.invoke('sa-team:invoke', { action, env }),
+  },
   // info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道（port 由 preload 代持）
   extHostNode: {
     // info 请求主进程建立通道（主进程会拉起宿主子进程并下发端口）

@@ -245,3 +245,50 @@ it('browser.relayStatus 准备失败时返回 ok:false 与错误信息', async (
 
 	expect((res as unknown as { payload?: unknown }).payload).toEqual({ ok: false, error: 'relay-boom' });
 });
+
+it('team.update 经由 Team Core 权威建任务并返回任务视图（真实桥到 Team Core 接线）', async () => {
+	const os = await import('node:os');
+	const pathMod = await import('node:path');
+	const fsMod = await import('node:fs');
+	const { setTeamCoreRoot } = await import('../../../aiRuntime/ide/team/teamCoreStore');
+	const dir = fsMod.mkdtempSync(pathMod.join(os.tmpdir(), 'osa-bridge-team-'));
+	setTeamCoreRoot(dir);
+	try {
+		const token = newIdeBridgeToken();
+		const env = {
+			teamId: 'sa-group:77',
+			actorId: '1',
+			roster: {
+				leadId: '1',
+				members: [
+					{ id: '1', name: 'lead', isLead: true },
+					{ id: '2', name: 'member-1', isLead: false },
+				],
+				workspace: 'D:\\repo',
+				enabled: true,
+			},
+			payload: { action: 'create', title: '桥接建任务' },
+		};
+		const { req, res } = makeReqRes(token, { action: 'team.update', args: [env] });
+		await MIDDLEWARE(req, res, () => undefined);
+		const payload = (res as unknown as { payload?: { ok?: boolean; task?: { id?: string; owner?: string } } }).payload;
+		expect(payload?.ok).toBe(true);
+		expect(payload?.task?.id).toBe('task-1');
+
+		const listReq = makeReqRes(token, { action: 'team.list', args: [env] });
+		await MIDDLEWARE(listReq.req, listReq.res, () => undefined);
+		const list = (listReq.res as unknown as { payload?: { tasks?: Array<{ id: string }> } }).payload;
+		expect(list?.tasks?.map((t) => t.id)).toEqual(['task-1']);
+	} finally {
+		fsMod.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+it('team.update 未知动作/缺信封返回 ok:false 且带错误码（不崩桥）', async () => {
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'team.update', args: [] });
+	await MIDDLEWARE(req, res, () => undefined);
+	const payload = (res as unknown as { payload?: { ok?: boolean; code?: string } }).payload;
+	expect(payload?.ok).toBe(false);
+	expect(payload?.code).toBe('TEAM_TASK_INVALID');
+});

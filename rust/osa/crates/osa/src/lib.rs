@@ -1,4 +1,4 @@
-﻿//! Super Agent 的服务端。各模块做什么见 docs/architecture.md 的“代码目录”，规则和约定写在各模块开头。
+//! Super Agent 的服务端。各模块做什么见 docs/architecture.md 的“代码目录”，规则和约定写在各模块开头。
 //! 语言包、应用清单、技能、模板、配方这些数据在仓库的 osa/ 下面，编译时编进来。
 
 pub mod config;
@@ -64,6 +64,7 @@ pub mod stream_guard;
 pub mod tasklog;
 pub mod taskstore;
 pub mod teach;
+pub mod team;
 pub mod templates;
 pub mod tools;
 pub mod unfurl;
@@ -72,6 +73,13 @@ pub mod videos;
 pub mod watchdog;
 pub mod websearch;
 pub mod worker;
+
+/// 启动时安装需要注册的模块（团队任务板工具）
+pub fn install_modules() {
+    if let Err(e) = team::install() {
+        tracing::warn!("{e}");
+    }
+}
 
 /// 各模块自己的表
 pub fn modules_migrate() {
@@ -92,6 +100,7 @@ pub fn modules_migrate() {
     consolidate::migrate();
     board::migrate();
     taskstore::migrate();
+    team::migrate();
 }
 
 /// 后台循环（清理、刷新价格……）

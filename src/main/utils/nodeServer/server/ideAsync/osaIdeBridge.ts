@@ -248,6 +248,14 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
       return { ok: false, error: (e as Error).message };
     }
   },
+  /**
+   * 团队任务板（Team Core 唯一权威在 IDE 侧）：args[0] = {teamId, actorId, roster, payload}
+   * 动作：team.snapshot / team.list / team.get / team.update
+   */
+  'team.snapshot': (body) => handleTeamCoreBridge('team.snapshot', body),
+  'team.list': (body) => handleTeamCoreBridge('team.list', body),
+  'team.get': (body) => handleTeamCoreBridge('team.get', body),
+  'team.update': (body) => handleTeamCoreBridge('team.update', body),
   /** 桥健康/能力声明 */
   'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),
   /** 查询常用浏览器 relay 状态：args[0] = {ensure?: boolean}；ensure 时按需拉起中继与升级扩展 */
@@ -329,4 +337,14 @@ export function osaIdeBridgeMiddleware(): express.RequestHandler {
       res.status(500).json({ ok: false, error: (e as Error).message });
     }
   };
+}
+
+/** 团队任务板桥：懒加载 Team Core（避免桥模块加载期就引入 electron 依赖） */
+async function handleTeamCoreBridge(action: string, body: BridgeBody): Promise<unknown> {
+  try {
+    const { handleTeamBridgeAction } = await import('../../../aiRuntime/ide/team/teamCoreBridge');
+    return await handleTeamBridgeAction(action, (body.args?.[0] ?? undefined) as Parameters<typeof handleTeamBridgeAction>[1]);
+  } catch (e) {
+    return { ok: false, code: 'TEAM_TASK_INVALID', error: e instanceof Error ? e.message : String(e) };
+  }
 }

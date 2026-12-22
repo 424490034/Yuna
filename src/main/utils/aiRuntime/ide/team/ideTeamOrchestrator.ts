@@ -10,6 +10,13 @@
  * 专家执行：AI SDK streamText/generateText + buildIdeToolSet（与 ideChatService 同栈）。
  */
 import { randomUUID } from 'node:crypto';
+import {
+  claimExpertTask,
+  completeExpertTask,
+  initExpertTeamBoard,
+  type ExpertPlanTask,
+  type ExpertTeamMember,
+} from './expertTeamBridge';
 import Store from 'electron-store';
 import { generateText, streamText, stepCountIs, type ToolSet } from 'ai';
 import { StoreStorageKey } from '../../../../consts';
@@ -265,6 +272,8 @@ interface TeamRuntimeContext {
   reviewReplanBudget: number;
   /** 团队门持久化观察者注销函数（SP-1；会话终态调用） */
   unregisterTeamGates?: () => void;
+  /** 团队任务板（IDE 侧 Team Core 权威）的团队命名空间与任务映射 */
+  board?: { teamId: string; byTaskId: Record<string, { taskId: string; revision: number }> };
 }
 
 /** 团队会话存储（electron-store 单键） */
@@ -1754,6 +1763,23 @@ async function runExpertTask(
     const thinkingOptions = thinkingOptionsForResolution(resolution);
     // info 流超时配置（团队专家与主对话同口径设置；idle 档 + watchdog 开关）
     const expertTimeoutConfig = resolveStreamTimeoutConfig(readAgentSettingsSnapshot());
+    // 认领任务板（若本轮已初始化 Team Core 任务板）
+    if (ctx.board) {
+        const claimedRev = await claimBoardTask(ctx, task);
+        if (claimedRev === null) {
+          task.status = 'failed';
+          task.result = '任务板认领失败（任务未就绪、已有负责人或 revision 过期）。';
+          persistRecord(ctx.record);
+          pushTeamEvent(ctx, {
+            type: 'team_expert_done',
+            taskId: task.id,
+            expertId: expert.id,
+            success: false,
+            result: task.result,
+          });
+          return null;
+        }
+    }
     await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
     const streamResult = await withLlmTransportRetry(
       async () =>
@@ -2076,6 +2102,8 @@ async function runExpertTask(
     task.result = result;
     // info 专家完整输出归档（恢复链路详情面板重建 workflow 用）
     task.transcript = [result];
+    // 任务板完成（CAS revision 由 claim 时更新后的值携带）
+    await completeBoardTask(ctx, task);
     persistRecord(ctx.record);
     pushTeamEvent(ctx, {
       type: 'team_expert_done',
@@ -2198,6 +2226,82 @@ function buildTasksFromPlan(plan: LeadPlanJson, revision: number): TeamCoreTask[
   return tasks;
 }
 
+/**
+ * 把本轮 Lead 计划任务写入 IDE 侧 Team Core 任务板，建立内部 taskId → 板内 (taskId, revision) 映射。
+ * 失败只记日志不阻塞执行（任务板是持久权威，执行记录仍以本记录可恢复）。
+ */
+async function initTeamBoardForRound(
+  ctx: TeamRuntimeContext,
+): Promise<{ teamId: string; byTaskId: Record<string, { taskId: string; revision: number }> } | undefined> {
+  try {
+    const members: ExpertTeamMember[] = (ctx.settings.experts ?? [])
+      .filter((e) => e.enabled !== false)
+      .map((e) => ({ id: e.id, name: e.name, isLead: e.roleType === 'team_lead', instructions: e.summary }));
+    const lead = members.find((m) => m.isLead) ?? members[0];
+    const planTasks: ExpertPlanTask[] = ctx.record.tasks.map((t) => ({
+      key: t.id,
+      title: t.expertName ? `${t.expertName}：${t.description.slice(0, 40)}` : t.description.slice(0, 40),
+      description: t.description,
+      dependsOn: t.dependencies,
+      expertId: t.expertId,
+    }));
+    const board = await initExpertTeamBoard({
+      threadId: ctx.record.threadId,
+      workspace: ctx.workspaceRoot ?? '',
+      members: members.length ? members : [{ id: 'lead', name: 'lead', isLead: true }],
+      planTasks,
+    });
+    const byTaskId: Record<string, { taskId: string; revision: number }> = {};
+    for (const t of ctx.record.tasks) {
+      const boardTaskId = board.byKey[t.id];
+      const found = board.tasks.find((x) => x.id === boardTaskId);
+      if (boardTaskId && found) byTaskId[t.id] = { taskId: boardTaskId, revision: found.revision };
+    }
+    void lead;
+    return { teamId: board.teamId, byTaskId };
+  } catch (e) {
+    aiLogger.warn(`[ide-team] 初始化 Team Core 任务板失败（不阻塞执行）: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  }
+}
+
+/** 专家认领任务（Team Core CAS）：返回新 revision 或 null（认领失败时任务不应继续执行） */
+async function claimBoardTask(
+  ctx: TeamRuntimeContext,
+  task: TeamCoreTask,
+): Promise<number | null> {
+  const bind = ctx.board?.byTaskId[task.id];
+  if (!bind) return null;
+  const r = await claimExpertTask({
+    teamId: ctx.board!.teamId,
+    expertId: task.expertId,
+    taskId: bind.taskId,
+    expectedRevision: bind.revision,
+  });
+  if (!r.ok) {
+    aiLogger.warn(`[ide-team] 任务板认领被拒（${task.id}）: ${r.error}`);
+    return null;
+  }
+  bind.revision = r.task.revision;
+  return r.task.revision;
+}
+
+/** 专家完成任务（Team Core CAS） */
+async function completeBoardTask(ctx: TeamRuntimeContext, task: TeamCoreTask): Promise<void> {
+  const bind = ctx.board?.byTaskId[task.id];
+  if (!bind) return;
+  const r = await completeExpertTask({
+    teamId: ctx.board!.teamId,
+    expertId: task.expertId,
+    taskId: bind.taskId,
+    expectedRevision: bind.revision,
+  });
+  if (r.ok) {
+    bind.revision = r.task.revision;
+  } else {
+    aiLogger.warn(`[ide-team] 任务板完成被拒（${task.id}）: ${r.error}`);
+  }
+}
 /** 推送全部任务卡片（team_task_created） */
 function pushTaskCreatedEvents(ctx: TeamRuntimeContext): void {
   for (const task of ctx.record.tasks) {
@@ -3345,6 +3449,8 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
   ctx.record.planSummary = String(planJson.summary ?? '').trim() || '团队执行计划已生成';
   ctx.record.leaderMessage = ctx.record.planSummary;
   persistRecord(ctx.record);
+  // info 任务板切换：把本轮计划写入 IDE 侧 Team Core 任务板（唯一权威；执行前后通过 CAS claim/complete）
+  ctx.board = await initTeamBoardForRound(ctx);
   pushTaskCreatedEvents(ctx);
   pushTeamEvent(ctx, { type: 'team_plan_summary', summary: ctx.record.planSummary });
 

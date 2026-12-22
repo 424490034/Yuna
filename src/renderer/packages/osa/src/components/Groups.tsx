@@ -4,6 +4,7 @@ import type { Bot, Chat } from '../types'
 import { lang, t, tc } from '../i18n'
 import { Icon } from '../icons'
 import BotAvatar from './BotAvatar'
+import { TeamSettings, TeamTaskPanel } from './TeamSettings'
 import { ComputerPanel } from './Computer'
 import { TasksPanel } from './Tasks'
 import { ask } from './Dialog'
@@ -84,7 +85,7 @@ export function GroupPanel({ chat, onClose, tab, setTab }: { chat: Chat; onClose
         <button className="icon-btn" onClick={onClose} title={t('关闭')} aria-label={t('关闭')}><Icon name="x" size={18} /></button>
       </div>
       {cur === 'tasks' ? <TasksPanel key={chat.id} chatId={chat.id} /> : <div className="panel-body">
-        {cur === 'computer' ? <ComputerPanel key={chat.id} botId={chat.lead ?? chat.bot_ids[0]} /> : <GroupSettings key={chat.id} chat={chat} onClose={onClose} />}
+        {cur === 'computer' ? <ComputerPanel key={chat.id} botId={chat.lead ?? chat.bot_ids[0]} /> : <><GroupSettings key={chat.id} chat={chat} onClose={onClose} /></>}
       </div>}
     </aside>
   )
@@ -160,6 +161,9 @@ function GroupSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
           <div key={x.thread} className="mini-task"><span className="dot" />{bots.find(b => b.id === x.bot_id)?.name || t('小助手')} 委派 IDE（{x.thread}）{x.goal.slice(0, 50)}</div>
         ))}
       </> : <div className="muted small">{t('没有正在进行的任务')}</div>}
+      <h4>{t('团队协作')}</h4>
+      <TeamSettings chat={chat} onErr={setErr} />
+      {Boolean(chat.team_enabled) && <><h4>{t('团队任务板')}</h4><TeamTaskPanel chatId={chat.id} /></>}
       <h4>{t('管理')}</h4>
       <button className="btn danger" onClick={del}>{t('删除这个群聊')}</button>
     </>

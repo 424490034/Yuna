@@ -3,6 +3,7 @@
 use crate::web::{ApiError, Body, Q, Res, int, ok, qi, todo};
 use crate::{
     approvals, auth, bots, config, groups, i18n, mcp_hub, media, memories, memory, providers, py, router, routines, settings, tasklog,
+    team,
 };
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -297,6 +298,17 @@ async fn create_group(Body(d): Body) -> Res {
 }
 
 async fn update_group(Path(chat_id): Path<i64>, Body(d): Body) -> Res {
+    // 团队开关/共享工作区：请求里出现这两个字段就先走 set_team（校验工作区目录、默认工作区继承）
+    let team_has = d.get("team_enabled").is_some() || d.get("team_workspace").is_some();
+    if team_has {
+        let cur = bots::chat(chat_id).ok_or_else(|| ApiError::not_found(t!("没有这个群聊")))?;
+        let enabled = match d.get("team_enabled") {
+            Some(v) if !v.is_null() => py::truthy(v),
+            _ => cur["team_enabled"].as_i64().unwrap_or(0) != 0,
+        };
+        let ws_arg = d.get("team_workspace").and_then(|v| v.as_str());
+        team::set_team(chat_id, enabled, ws_arg).map_err(ApiError::bad)?;
+    }
     let g = bots::update_group(chat_id, d["title"].as_str(), &d["bot_ids"], &d["lead"], d["image"].as_str())?;
     broadcast(json!({"type": "bots_changed"}));
     ok(g)
@@ -324,6 +336,7 @@ async fn delete_group(Path(chat_id): Path<i64>) -> Res {
     for i in &inside {
         groups::forget(*i);
     }
+    crate::team::forget(chat_id);
     crate::channels::chat_removed(chat_id);
     broadcast(json!({"type": "bots_changed"}));
     ok(json!({"ok": true}))
@@ -615,6 +628,7 @@ pub async fn startup() {
     tasklog::startup();
     settings::apply();
     crate::builtin::load(); // 内置的事件来源要先登记好，导入旧版触发器时要用
+    crate::install_modules();
     if let Some(p) = bots::primary() {
         routines::import_legacy(p["id"].as_i64().unwrap_or(0));
     }

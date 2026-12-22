@@ -1611,3 +1611,15 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .hljs-emphasis { font-style: italic; }
 .hljs-meta { color: var(--fg3); }
 .hljs-operator, .hljs-punctuation { color: var(--fg2); }
+
+/* 群设置：团队协作（与现有面板同一套变量；颜色/圆角取本文件已有 -- 变量，不新增硬编码） */
+.team-settings { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.team-settings .team-toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.team-settings .team-toggle input[type='checkbox'] { width: 16px; height: 16px; flex: none; cursor: pointer; }
+.team-settings > p.muted { margin: 0; line-height: 1.5; }
+.team-tasks { display: flex; flex-direction: column; gap: 6px; }
+.team-task-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.team-task-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-task-status { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--bg3); color: var(--fg2); }
+.team-task-status.s-in_progress { background: var(--info-bg); color: var(--link); }
+.team-task-status.s-completed { background: var(--good-bg); color: var(--good); }

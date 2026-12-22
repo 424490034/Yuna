@@ -72,6 +72,12 @@ impl Group {
             turns += 1;
             self.handoffs.lock().clear();
             let tn = if why == "dm" { turn.clone() } else { Turn::with_depth(turn.depth()) };
+            // 团队模式：被叫醒的成员先消费收件箱（未读留言作为可见记录进群），执行期间登记 busy
+            let team_on = bots::chat(self.chat_id).map(|c| crate::team::enabled(&c)).unwrap_or(false);
+            if team_on {
+                crate::team::deliver_inbox_to_group(self.chat_id, bot_id);
+            }
+            let _busy = crate::groups::busy_guard(self.chat_id, bot_id);
             if let Err(e) = router::runtime(bot_id).respond(self.chat_id, tn).await {
                 tracing::error!("群聊 {} 里 Bot {bot_id} 出错：{e:#}", self.chat_id);
                 server::broadcast(json!({"type": "error", "chat_id": self.chat_id,
@@ -137,6 +143,54 @@ fn message(chat_id: i64, role: &str, content: &str, bot_id: Option<i64>, meta: V
     mid
 }
 
+/// 带明确 bot 归属的可见系统记录（团队留言：用户能看到谁给谁留了言，bot_id 归目标成员）
+pub fn note_pair(chat_id: i64, bot_id: i64, from_id: i64, text: &str, mut meta: Value) {
+    if let Some(m) = meta.as_object_mut() {
+        m.insert("kind".into(), json!("team_message"));
+        m.insert("from".into(), json!(from_id));
+        m.insert("to".into(), json!(bot_id));
+    }
+    message(chat_id, "task", &format!("[{text}]"), Some(bot_id), meta);
+}
+
+/// 正在执行轮次的成员（团队通信：list_agents 的 busy、wait_agent 的成员等待、interrupt_agent 的中止）
+static BUSY: LazyLock<Mutex<HashMap<i64, std::collections::HashSet<i64>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 标记某成员在本群某段执行中（RAII 守卫，Drop 自动移除）；返回守卫
+pub fn busy_guard(chat_id: i64, bot_id: i64) -> BusyGuard {
+    BUSY.lock().entry(chat_id).or_default().insert(bot_id);
+    BusyGuard { chat_id, bot_id }
+}
+
+/// busy 守卫（Drop 时回收）
+pub struct BusyGuard {
+    chat_id: i64,
+    bot_id: i64,
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        let mut map = BUSY.lock();
+        if let Some(set) = map.get_mut(&self.chat_id) {
+            set.remove(&self.bot_id);
+        }
+    }
+}
+
+/// 某群当前在忙的成员集合（拷贝，避免外部持有锁）
+pub fn busy_bots(chat_id: i64) -> std::collections::HashSet<i64> {
+    BUSY.lock().get(&chat_id).cloned().unwrap_or_default()
+}
+
+/// 中止某成员在当前群的轮次（中断信号：由 router 检查后停止该成员本轮的工具循环）
+/// 返回是否发出过中断（不在忙时返回 false）
+pub fn interrupt_member(chat_id: i64, bot_id: i64) -> bool {
+    if !busy_bots(chat_id).contains(&bot_id) {
+        return false;
+    }
+    crate::router::interrupt_task(chat_id, bot_id)
+}
 pub fn note(chat_id: i64, text: &str) {
     message(chat_id, "task", &format!("[{text}]"), None, json!({"kind": "note"}));
 }

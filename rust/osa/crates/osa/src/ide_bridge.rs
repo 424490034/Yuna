@@ -1,4 +1,4 @@
-﻿//! ide_bridge — Super Agent 调 IDE 内核的桥客户端（委派模式）
+//! ide_bridge — Super Agent 调 IDE 内核的桥客户端（委派模式）
 //!
 //! 链路：osa-server → 宿主 nodeServer 的 `/osa-bridge`（token 鉴权）→ IDE chat RPC。
 //! 宿主 spawn osa-server 时经 OSA_IDE_BRIDGE_URL / OSA_IDE_BRIDGE_TOKEN 注入地址与令牌；
@@ -567,6 +567,11 @@ fn parse_browser_relay_status(v: &Value) -> Result<Value, String> {
         return Ok(v["status"].clone());
     }
     Err(py::str_of(&v["error"]))
+}
+
+/// 通用桥动作：供团队任务板等直接透传（args 为 JSON 数组，与 call 同形）
+pub async fn bridge_action(action: &str, args: Value) -> Result<Value, String> {
+    call(action, args).await
 }
 
 /// 查询常用浏览器 relay 状态（ensure=true 时由宿主按需拉起中继与升级扩展）

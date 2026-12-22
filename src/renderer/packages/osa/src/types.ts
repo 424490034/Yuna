@@ -7,11 +7,19 @@ export type Bot = {
   is_primary: boolean; created: number; chat_id: number
   workspaces?: BotWorkspace[]   // 绑定的工作区；旧版服务没有这一项
 }
+export type TeamTaskStatus = 'pending' | 'in_progress' | 'completed'
+// 团队任务板上的任务视图（owner 为成员展示名或成员 id；任务板由 IDE Team Core 托管）
+export type TeamTaskView = {
+  id: string; title: string; detail: string; status: TeamTaskStatus
+  owner?: string; dependsOn: string[]; writeScopes: string[]; revision: number; updatedAt: number
+}
 export type Chat = {
   id: number; kind: 'direct' | 'group'; title: string; bot_ids: number[]
   // pinned：置顶的时间（侧栏上面那排按它排，先置顶的在前），0 是没置顶。lead：群聊的协调者
   pinned: number; updated: number; preview: string; lead: number | null
   image: string | null   // 群聊自己的头像图片；没有就用成员的头像拼
+  team_enabled?: boolean | number   // 群聊团队协作开关（任务板由 IDE Team Core 托管）
+  team_workspace?: string   // 群级共享工作区（启用时默认取协调者当前工作区）
   threads?: number       // 下面有几个讨论串：有的话对话顶上显示“讨论串”按钮
   unread?: number        // 你还没看过的 Bot 消息数（服务端算的，不含讨论串里的）；页面里用 store 的 unread
 }
