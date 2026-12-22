@@ -1721,6 +1721,15 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   phonePairing: { name: 'LocalLlmPhonePairing', path: '/local-llm/phone/pairing' },
   phoneNewToken: { name: 'LocalLlmPhoneNewToken', path: '/local-llm/phone/new-token' },
   phoneDisconnect: { name: 'LocalLlmPhoneDisconnect', path: '/local-llm/phone/disconnect' },
+  // vast.ai 租用
+  vastStatus: { name: 'LocalLlmVastStatus', path: '/local-llm/vast/status' },
+  vastSetKey: { name: 'LocalLlmVastSetKey', path: '/local-llm/vast/set-key' },
+  vastOffers: { name: 'LocalLlmVastOffers', path: '/local-llm/vast/offers' },
+  vastInstances: { name: 'LocalLlmVastInstances', path: '/local-llm/vast/instances' },
+  vastInstanceAction: { name: 'LocalLlmVastInstanceAction', path: '/local-llm/vast/instance-action' },
+  vastMachines: { name: 'LocalLlmVastMachines', path: '/local-llm/vast/machines' },
+  vastMarkMachine: { name: 'LocalLlmVastMarkMachine', path: '/local-llm/vast/mark-machine' },
+  vastUnmarkMachine: { name: 'LocalLlmVastUnmarkMachine', path: '/local-llm/vast/unmark-machine' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

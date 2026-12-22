@@ -78,6 +78,8 @@ jest.mock('../apis/localLlmApi', () => ({
       budgetTokens: 3000,
       allowCloud: false,
     })),
+    vastStatus: jest.fn(async () => ({ keySaved: false, keySource: null, credit: null, error: null })),
+    vastMachines: jest.fn(async () => ({ ignored: [], favorites: [], error: null })),
   },
 }));
 
@@ -122,6 +124,9 @@ describe('LocalLlmPage 模式切换', () => {
 
     fireEvent.click(screen.getByText('文档'));
     await waitFor(() => expect(localLlmApi.ragList).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByText('GPU 租用'));
+    await waitFor(() => expect(localLlmApi.vastStatus).toHaveBeenCalled());
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());

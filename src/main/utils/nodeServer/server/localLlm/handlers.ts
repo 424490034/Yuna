@@ -204,6 +204,15 @@ import { SkillLibrary, bundledSkillsDir } from '../../../localLlm/reSkills';
 import { SKILL_TOOL, skillsPromptSection, unknownSkillText } from '../../../../../shared/localLlm/skills';
 import { cloneToolDefs, runCloneTool } from '../../../localLlm/reCloneTools';
 import { clonePrompt } from '../../../../../shared/localLlm/re';
+import { VastService } from '../../../localLlm/vastService';
+import type {
+  MachineLists,
+  MarkMachineRequest,
+  OfferFilter,
+  OfferSearch,
+  VastStatus,
+} from '../../../../../shared/localLlm/remote';
+import type { VastInstanceDetail } from '../../../localLlm/vastApi';
 import { VoiceService } from '../../../localLlm/voiceService';
 import { readVoiceSettings, writeVoiceSettings } from '../../../localLlm/voiceSettingsStore';
 import {
@@ -778,6 +787,23 @@ export interface LocalLlmRouteHandlers {
   phoneDisconnect: (
     context?: LocalLlmHandlerContext<{ clientId: string }>,
   ) => Promise<{ ok: true }>;
+  // vast.ai 租用
+  vastStatus: () => Promise<VastStatus>;
+  vastSetKey: (context?: LocalLlmHandlerContext<{ key: string }>) => Promise<VastStatus>;
+  vastOffers: (
+    context?: LocalLlmHandlerContext<{ filter: OfferFilter }>,
+  ) => Promise<OfferSearch>;
+  vastInstances: () => Promise<VastInstanceDetail[]>;
+  vastInstanceAction: (
+    context?: LocalLlmHandlerContext<{ id: number; action: 'start' | 'stop' | 'destroy' }>,
+  ) => Promise<{ ok: true }>;
+  vastMachines: () => Promise<MachineLists>;
+  vastMarkMachine: (
+    context?: LocalLlmHandlerContext<{ kind: 'ignore' | 'favorite'; req: MarkMachineRequest }>,
+  ) => Promise<MachineLists>;
+  vastUnmarkMachine: (
+    context?: LocalLlmHandlerContext<{ kind: 'ignore' | 'favorite'; machineId: number }>,
+  ) => Promise<MachineLists>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -898,6 +924,17 @@ export function createLocalLlmHandlers(
   let wbenchService: WritingBenchService | null = null;
   let apiServer: LocalApiServer | null = null;
   let phoneServer: PhoneServer | null = null;
+  let vastService: VastService | null = null;
+  // 延迟创建 vast.ai 服务
+  const getVast = (service: LocalLlmService): VastService => {
+    if (!vastService) {
+      vastService = new VastService({
+        dir: path.join(path.dirname(service.getConfigFilePath()), 'vast'),
+        safeStorage,
+      });
+    }
+    return vastService;
+  };
   let phoneState: PhoneStatus['state'] = 'off';
   let phoneError: string | null = null;
   let phoneAddresses: string[] = [];
@@ -3442,6 +3479,95 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || typeof body.clientId !== 'string') throw unavailable();
       phoneServer?.disconnect(body.clientId);
       return { ok: true as const };
+    },
+    async vastStatus() {
+      const service = requireService(getService);
+      return getVast(service).status();
+    },
+    async vastSetKey(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.key !== 'string') throw unavailable();
+      try {
+        await getVast(service).setKey(body.key);
+        return getVast(service).status();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async vastOffers(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.filter)) throw unavailable();
+      try {
+        return await getVast(service).searchOffers(body.filter as unknown as OfferFilter);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async vastInstances() {
+      const service = requireService(getService);
+      try {
+        return await getVast(service).instances();
+      } catch {
+        throw unavailable();
+      }
+    },
+    async vastInstanceAction(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.id !== 'number' ||
+        (body.action !== 'start' && body.action !== 'stop' && body.action !== 'destroy')
+      ) {
+        throw unavailable();
+      }
+      try {
+        await getVast(service).instanceAction(body.id, body.action);
+        return { ok: true as const };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async vastMachines() {
+      const service = requireService(getService);
+      return getVast(service).machines();
+    },
+    async vastMarkMachine(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        (body.kind !== 'ignore' && body.kind !== 'favorite') ||
+        !isRecord(body.req)
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getVast(service).markMachine(
+          body.kind,
+          body.req as unknown as MarkMachineRequest,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async vastUnmarkMachine(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        (body.kind !== 'ignore' && body.kind !== 'favorite') ||
+        typeof body.machineId !== 'number'
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getVast(service).unmarkMachine(body.kind, body.machineId);
+      } catch {
+        throw unavailable();
+      }
     },
     async pythonSettingsGet() {
       const service = requireService(getService);

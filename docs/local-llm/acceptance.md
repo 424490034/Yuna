@@ -1959,6 +1959,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：VastPage / cloud 流式 / settings 其余项 / novel records。
 
+## 196. vast.ai 面板（VastPage）
+
+- `shared/localLlm/remote.ts` 新增 `VastStatus`。
+- 新增 `main/utils/localLlm/vastService.ts`（`VastService`）：密钥（`SecretStore` 加密 / 环境 / CLI 回退）与余额、`searchOffers`、`instances`、`instanceAction(start|stop|destroy)`、`machines` / `markMachine` / `unmarkMachine`（`vastMachines` 共享文件）。
+- 新增 8 条路由 `/local-llm/vast/*` 与 `LocalLlmApi` 方法。
+- 新增 `components/vast/VastWorkspace.tsx`：密钥保存与来源 / 余额、实例列表（状态 / $/h、启动 / 停止 / 销毁）、优惠搜索（显存、$/h、型号、排序 + 结果收藏 / 忽略）、忽略 / 收藏列表管理。
+- `LocalLlmContent` 新增“GPU 租用”页签；测试补 mock 与断言。
+- 新增 `vastService.test.ts`（假 fetch + 假 safeStorage：保存密钥 → 余额 8.5 → 实例 → 停止 → 搜索收藏取消）。
+- 验证：全量 localLlm 回归 107 suites / 556 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：cloud 流式 / settings 其余项 / novel records / 完成度审查。
+
 ## 192. OpenRouter 重试与语音自动朗读接入
 
 - `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。

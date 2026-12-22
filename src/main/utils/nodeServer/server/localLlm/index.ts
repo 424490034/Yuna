@@ -355,3 +355,13 @@ export const localLlmPhoneSetEnabledHandler = handlers.phoneSetEnabled;
 export const localLlmPhonePairingHandler = handlers.phonePairing;
 export const localLlmPhoneNewTokenHandler = handlers.phoneNewToken;
 export const localLlmPhoneDisconnectHandler = handlers.phoneDisconnect;
+
+// vast.ai 租用
+export const localLlmVastStatusHandler = handlers.vastStatus;
+export const localLlmVastSetKeyHandler = handlers.vastSetKey;
+export const localLlmVastOffersHandler = handlers.vastOffers;
+export const localLlmVastInstancesHandler = handlers.vastInstances;
+export const localLlmVastInstanceActionHandler = handlers.vastInstanceAction;
+export const localLlmVastMachinesHandler = handlers.vastMachines;
+export const localLlmVastMarkMachineHandler = handlers.vastMarkMachine;
+export const localLlmVastUnmarkMachineHandler = handlers.vastUnmarkMachine;

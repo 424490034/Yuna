@@ -118,6 +118,15 @@ import type {
 import type { PythonToolSettings } from '../../../../../../../shared/localLlm/python';
 import type { PhonePairing, PhoneStatus } from '../../../../../../../shared/localLlm/phone';
 import type {
+  MachineLists,
+  MarkMachineRequest,
+  OfferFilter,
+  OfferSearch,
+  RemoteOffer,
+  VastInstance,
+  VastStatus,
+} from '../../../../../../../shared/localLlm/remote';
+import type {
   DatasetCreate,
   DatasetItem,
   DatasetRun,
@@ -512,6 +521,15 @@ export interface LocalLlmApi {
   phonePairing: () => Promise<PhonePairing>;
   phoneNewToken: () => Promise<PhonePairing>;
   phoneDisconnect: (clientId: string) => Promise<void>;
+  // vast.ai 租用
+  vastStatus: () => Promise<VastStatus>;
+  vastSetKey: (key: string) => Promise<VastStatus>;
+  vastOffers: (filter: OfferFilter) => Promise<{ offers: RemoteOffer[]; hidden: RemoteOffer[]; ignoreError: string | null }>;
+  vastInstances: () => Promise<VastInstance[]>;
+  vastInstanceAction: (id: number, action: 'start' | 'stop' | 'destroy') => Promise<void>;
+  vastMachines: () => Promise<MachineLists>;
+  vastMarkMachine: (kind: 'ignore' | 'favorite', req: MarkMachineRequest) => Promise<MachineLists>;
+  vastUnmarkMachine: (kind: 'ignore' | 'favorite', machineId: number) => Promise<MachineLists>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1802,6 +1820,30 @@ export const localLlmApi: LocalLlmApi = {
   },
   async phoneDisconnect(clientId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.phoneDisconnect.path, { clientId });
+  },
+  async vastStatus() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastStatus.path, {})) as VastStatus;
+  },
+  async vastSetKey(key) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastSetKey.path, { key })) as VastStatus;
+  },
+  async vastOffers(filter) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastOffers.path, { filter })) as OfferSearch;
+  },
+  async vastInstances() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastInstances.path, {})) as VastInstance[];
+  },
+  async vastInstanceAction(id, action) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastInstanceAction.path, { id, action });
+  },
+  async vastMachines() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastMachines.path, {})) as MachineLists;
+  },
+  async vastMarkMachine(kind, req) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastMarkMachine.path, { kind, req })) as MachineLists;
+  },
+  async vastUnmarkMachine(kind, machineId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastUnmarkMachine.path, { kind, machineId })) as MachineLists;
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

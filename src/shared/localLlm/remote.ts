@@ -319,3 +319,14 @@ export function cleanBatchTarget(raw: unknown): BatchTarget {
 
 // 计费相关通道
 export const BILLING_CHANNELS = ['remote:rent', 'remote:start', 'remote:stop', 'remote:destroy'] as const;
+
+// vast.ai 面板状态
+export interface VastStatus {
+  // 是否已有可用密钥
+  keySaved: boolean;
+  // 密钥来源（应用内保存 / 环境变量 / CLI 文件）
+  keySource: string | null;
+  // 账户余额（美元）；未读取为 null
+  credit: number | null;
+  error: string | null;
+}

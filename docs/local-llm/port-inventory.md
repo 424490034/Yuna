@@ -29,7 +29,7 @@
 | python（Python 沙箱工具） | 124 | ✅ | `shared/localLlm/python.ts` + `pythonSandbox.ts`（权限模型 + Pyodide 子进程、超时击杀）+ `runner.cjs` 资源 + `pythonSettingsStore.ts` + 3 条路由 / API + 接入 RE 工具循环（run_python）+ RE 设置开关 / 超时 |
 | rag（文档 RAG） | 661 | ✅ | `rag.ts` + `ragChunk.ts` + `ragEmbedder.ts` + `ragService.ts` + `ragSettingsStore.ts` + 7 条路由 / API + 文档页签（文件夹 / 索引状态 / 设置 / 搜索测试）+ Coding 对话注入（附加文件夹 → `ragBlock` 前置 + 来源回显） |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（资源、解析、加载器、load_skill）+ clone（克隆会话：范围 / 语言 / 输出目录、write_file / read_file 受限工具、克隆提示段、更高轮数上限）已搬；缺 pool、remote API |
-| remote（vast.ai 租用） | 6102 | ◐ | `remote.ts` 类型 + `vastApi.ts` REST 客户端 + `remoteSecrets.ts`（加密密钥 / 环境与 CLI 回退 / 日志抹除）+ `vastMachines.ts`（忽略 / 收藏列表、收藏优先挑选）已搬；缺 SSH、租用服务与页面 |
+| remote（vast.ai 租用） | 6102 | ◐ | `remote.ts` 类型 + `vastApi.ts` 客户端 + `remoteSecrets.ts` + `vastMachines.ts` + `vastService.ts`（面板服务）+ 8 条路由 / API + “GPU 租用”页签（密钥 / 余额 / 实例开关销毁 / 优惠搜索 / 忽略收藏）已搬；缺 SSH 引擎安装与租用跑模型流程 |
 | server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、Anthropic /v1/messages 含流式与 count_tokens、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签已搬；缺自动启动与 tokenize 等扩展端点 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
@@ -50,7 +50,7 @@
 | DatasetPage | 432 | ✅ | Dataset 工作区（左列表 / 新建表单 / 运行详情）已接入模式页签 |
 | DeveloperPage | 355 | ◐ | 开发者页签（API 服务器设置 / 启停 / 日志） |
 | OpenRouterPage | 38 | ◐ | OpenRouter 页面已接入模式页签（密钥、每日限额、模型目录与已添加模型） |
-| VastPage | 115 | ✗ | vast.ai GPU 租用 |
+| VastPage | 115 | ✅ | “GPU 租用”页签（vast.ai 面板：密钥、余额、实例操作、优惠搜索、忽略 / 收藏机器） |
 | SettingsPage | 334 | ◐ | 部分设置（按模式设置等）已有 |
 | McpPage | 356 | — | 宿主 MCP 页等价 |
 | ChatPage | 30 | — | 排除 |

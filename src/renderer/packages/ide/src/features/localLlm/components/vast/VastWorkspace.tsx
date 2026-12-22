@@ -1,0 +1,358 @@
+/**
+ * vast.ai 面板：密钥与余额、实例列表与开关 / 销毁、优惠搜索、忽略 / 收藏机器。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, InputNumber, Select } from 'antd';
+import styled from 'styled-components';
+import type {
+  MachineLists,
+  OfferFilter,
+  OfferSort,
+  RemoteOffer,
+  VastInstance,
+  VastStatus,
+} from '../../../../../../../../shared/localLlm/remote';
+import { DEFAULT_OFFER_FILTER, OFFER_SORTS } from '../../../../../../../../shared/localLlm/remote';
+import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { localLlmApi } from '../../apis/localLlmApi';
+
+// 页面
+const Wrap = styled.div`
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px;
+`;
+
+// 居中列
+const Column = styled.div`
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`;
+
+// 标题
+const Title = styled.h1`
+  margin: 0;
+  font-size: var(--void-font-size-lg);
+  font-weight: var(--void-font-weight-semibold);
+  color: ${theme.textPrimary};
+`;
+
+// 卡片
+const Card = styled.section`
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-md);
+  background: ${theme.panel};
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`;
+
+// 行
+const Row = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+`;
+
+// 提示
+const Hint = styled.div`
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  line-height: 1.6;
+`;
+
+// 机器行
+const ItemRow = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid ${theme.borderSoft};
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textPrimary};
+`;
+
+// 名称
+const Name = styled.span`
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+// 排序选项文案
+const SORT_LABELS: Record<OfferSort, string> = {
+  price: '价格从低到高',
+  value: '性价比（DLPerf / $）',
+  vram: '显存从大到小',
+  reliability: '可靠性优先',
+  down: '下行带宽优先',
+};
+
+// vast.ai 面板
+export function VastWorkspace(): ReactElement {
+  // 状态
+  const [status, setStatus] = useState<VastStatus | null>(null);
+  // 密钥输入
+  const [keyInput, setKeyInput] = useState('');
+  // 实例
+  const [instances, setInstances] = useState<VastInstance[]>([]);
+  // 优惠
+  const [offers, setOffers] = useState<RemoteOffer[] | null>(null);
+  // 隐藏数
+  const [hiddenCount, setHiddenCount] = useState(0);
+  // 筛选
+  const [filter, setFilter] = useState<OfferFilter>(DEFAULT_OFFER_FILTER);
+  // 机器列表
+  const [machines, setMachines] = useState<MachineLists | null>(null);
+  // 忙碌
+  const [busy, setBusy] = useState(false);
+  // 提示
+  const [message, setMessage] = useState<string | null>(null);
+
+  // 读取状态与机器列表
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await localLlmApi.vastStatus());
+      setMachines(await localLlmApi.vastMachines());
+    } catch {
+      setMessage('无法读取 vast.ai 状态');
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  // 保存密钥
+  const saveKey = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setStatus(await localLlmApi.vastSetKey(keyInput.trim()));
+      setKeyInput('');
+      setMessage('密钥已保存');
+    } catch {
+      setMessage('密钥无效或无法连接 vast.ai');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, keyInput]);
+
+  // 读取实例
+  const loadInstances = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setInstances(await localLlmApi.vastInstances());
+      setMessage(null);
+    } catch {
+      setMessage('读取实例失败');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy]);
+
+  // 实例操作
+  const act = useCallback(
+    async (id: number, action: 'start' | 'stop' | 'destroy') => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        await localLlmApi.vastInstanceAction(id, action);
+        setInstances(await localLlmApi.vastInstances());
+      } catch {
+        setMessage('操作失败');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy],
+  );
+
+  // 搜索优惠
+  const search = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await localLlmApi.vastOffers(filter);
+      setOffers(result.offers);
+      setHiddenCount(result.hidden.length);
+      setMessage(result.ignoreError ?? null);
+    } catch {
+      setMessage('搜索失败（检查 API key）');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, filter]);
+
+  // 标记 / 取消机器
+  const mark = useCallback(
+    async (kind: 'ignore' | 'favorite', machineId: number, unmark: boolean) => {
+      try {
+        const next = unmark
+          ? await localLlmApi.vastUnmarkMachine(kind, machineId)
+          : await localLlmApi.vastMarkMachine(kind, {
+              machineId,
+              note: '',
+              gpu: '',
+              hostId: null,
+              dph: null,
+            });
+        setMachines(next);
+      } catch {
+        setMessage('标记失败');
+      }
+    },
+    [],
+  );
+
+  const ignored = new Set((machines?.ignored ?? []).map((m) => m.machineId));
+  const favorites = new Set((machines?.favorites ?? []).map((m) => m.machineId));
+
+  return (
+    <Wrap>
+      <Column>
+        <Title>vast.ai</Title>
+        <Hint>管理 vast.ai 账户的实例与机器列表。租用的实例需自行配置运行环境。</Hint>
+        {message ? <Hint>{message}</Hint> : null}
+        <Card>
+          <Row>
+            <strong>API 密钥</strong>
+            <Hint>
+              {status?.keySaved
+                ? `已配置（${status.keySource ?? ''}）${status.credit !== null ? ` · 余额 $${status.credit}` : ''}`
+                : '未配置'}
+            </Hint>
+            <Button size="small" onClick={() => void refresh()}>
+              刷新
+            </Button>
+          </Row>
+          {status?.error ? <Hint>{status.error}</Hint> : null}
+          <Row>
+            <Input.Password
+              value={keyInput}
+              placeholder="vast.ai API key（留空保存 = 清除应用内密钥）"
+              onChange={(event) => setKeyInput(event.target.value)}
+            />
+            <Button size="small" type="primary" loading={busy} disabled={busy} onClick={() => void saveKey()}>
+              保存密钥
+            </Button>
+          </Row>
+        </Card>
+        <Card>
+          <Row>
+            <strong>实例（{instances.length}）</strong>
+            <Button size="small" loading={busy} disabled={busy} onClick={() => void loadInstances()}>
+              读取实例
+            </Button>
+          </Row>
+          {instances.map((instance) => (
+            <ItemRow key={instance.id}>
+              <Name>
+                #{instance.id} {instance.label || instance.gpuName} · {instance.numGpus}×{instance.gpuRamMiB}MiB
+              </Name>
+              <Hint>{`${instance.status} · $${instance.dollarsPerHour.toFixed(3)}/h`}</Hint>
+              <Button size="small" disabled={busy} onClick={() => void act(instance.id, 'start')}>
+                启动
+              </Button>
+              <Button size="small" disabled={busy} onClick={() => void act(instance.id, 'stop')}>
+                停止
+              </Button>
+              <Button size="small" danger disabled={busy} onClick={() => void act(instance.id, 'destroy')}>
+                销毁
+              </Button>
+            </ItemRow>
+          ))}
+        </Card>
+        <Card>
+          <strong>优惠搜索</strong>
+          <Row>
+            <Hint>显存 ≥ GB</Hint>
+            <InputNumber
+              size="small"
+              min={1}
+              max={2000}
+              value={filter.minVramGb}
+              onChange={(value) =>
+                setFilter((p) => ({ ...p, minVramGb: typeof value === 'number' ? value : p.minVramGb }))
+              }
+            />
+            <Hint>$/时 ≤</Hint>
+            <InputNumber
+              size="small"
+              min={0.01}
+              step={0.1}
+              value={filter.maxDollarsPerHour ?? undefined}
+              onChange={(value) =>
+                setFilter((p) => ({ ...p, maxDollarsPerHour: typeof value === 'number' ? value : null }))
+              }
+            />
+            <Input
+              size="small"
+              value={filter.gpuName}
+              placeholder="显卡型号（可空）"
+              onChange={(event) => setFilter((p) => ({ ...p, gpuName: event.target.value }))}
+            />
+            <Select
+              size="small"
+              value={filter.sort}
+              options={OFFER_SORTS.map((s) => ({ value: s, label: SORT_LABELS[s] }))}
+              onChange={(value: OfferSort) => setFilter((p) => ({ ...p, sort: value }))}
+            />
+            <Button size="small" type="primary" loading={busy} disabled={busy} onClick={() => void search()}>
+              搜索
+            </Button>
+          </Row>
+          {offers ? <Hint>返回 {offers.length} 条（忽略名单隐藏 {hiddenCount} 条）</Hint> : null}
+          {(offers ?? []).slice(0, 20).map((offer) => (
+            <ItemRow key={offer.id}>
+              <Name>
+                {offer.gpuName} ×{offer.numGpus} · {offer.geolocation} · 机器 {offer.machineId}
+              </Name>
+              <Hint>
+                ${offer.dollarsPerHour.toFixed(3)}/h · 可靠性 {Math.round(offer.reliability * 100)}%
+              </Hint>
+              <Button size="small" onClick={() => void mark('favorite', offer.machineId, favorites.has(offer.machineId))}>
+                {favorites.has(offer.machineId) ? '取消收藏' : '收藏'}
+              </Button>
+              <Button size="small" onClick={() => void mark('ignore', offer.machineId, ignored.has(offer.machineId))}>
+                {ignored.has(offer.machineId) ? '取消忽略' : '忽略'}
+              </Button>
+            </ItemRow>
+          ))}
+        </Card>
+        <Card>
+          <strong>忽略 {machines?.ignored.length ?? 0} · 收藏 {machines?.favorites.length ?? 0}</strong>
+          {(machines?.favorites ?? []).map((favorite) => (
+            <ItemRow key={`f-${favorite.machineId}`}>
+              <Name>机器 {favorite.machineId} · {favorite.gpu}</Name>
+              <Hint>{favorite.note}</Hint>
+              <Button size="small" onClick={() => void mark('favorite', favorite.machineId, true)}>
+                取消收藏
+              </Button>
+            </ItemRow>
+          ))}
+          {(machines?.ignored ?? []).map((ignoredMachine) => (
+            <ItemRow key={`i-${ignoredMachine.machineId}`}>
+              <Name>机器 {ignoredMachine.machineId} · {ignoredMachine.gpu}</Name>
+              <Hint>{ignoredMachine.note}</Hint>
+              <Button size="small" onClick={() => void mark('ignore', ignoredMachine.machineId, true)}>
+                取消忽略
+              </Button>
+            </ItemRow>
+          ))}
+        </Card>
+      </Column>
+    </Wrap>
+  );
+}
