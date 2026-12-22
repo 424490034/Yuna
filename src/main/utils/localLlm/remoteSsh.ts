@@ -436,7 +436,18 @@ export class SshRunner implements ScriptRunner {
       }
       stdin.on('error', () => undefined);
       const framed = frameScript(script);
-      stdin.end(typeof opts.stdin === 'string' ? framed + opts.stdin : framed);
+      const data = opts.stdin;
+      if (data === undefined || typeof data === 'string') {
+        stdin.end(typeof data === 'string' ? framed + data : framed);
+      } else {
+        // 可读流：先送脚本，再管道数据（pipe 结束自动关闭 stdin）
+        stdin.write(framed);
+        data.on('error', () => {
+          kill();
+          finish(() => reject(new SshError('transport', 'Reading the file to send failed.')));
+        });
+        data.pipe(stdin as unknown as Parameters<typeof data.pipe>[0]);
+      }
     });
   }
 

@@ -233,6 +233,8 @@ import {
 import type { RemoteOpKind, RemoteOpState } from '../../../../../shared/localLlm/remoteOps';
 import { RemoteTunnelRegistry } from '../../../localLlm/remoteTunnels';
 import type { RemoteTunnelInfo as RemoteTunnel } from '../../../../../shared/localLlm/remoteTunnels';
+import { uploadInputs } from '../../../localLlm/remoteUpload';
+import type { StdinSource } from '../../../../../shared/localLlm/remoteSshTypes';
 import type { RemoteProbe } from '../../../../../shared/localLlm/remote';
 import type {
   MachineLists,
@@ -867,6 +869,7 @@ export interface LocalLlmRouteHandlers {
       ctxSize?: number;
       repo?: string;
       folder?: string;
+      localPath?: string;
     }>,
   ) => Promise<RemoteOpState>;
   // 查询后台操作状态
@@ -3926,7 +3929,8 @@ export function createLocalLlmHandlers(
         kind !== 'start' &&
         kind !== 'status' &&
         kind !== 'stop' &&
-        kind !== 'download'
+        kind !== 'download' &&
+        kind !== 'upload'
       ) {
         throw unavailable();
       }
@@ -3936,6 +3940,7 @@ export function createLocalLlmHandlers(
       const port = typeof body.port === 'number' ? body.port : 8080;
       let script = '';
       let timeoutMs = 120_000;
+      let remoteStdin: StdinSource | undefined;
       try {
         if (kind === 'install') {
           script = installScript();
@@ -3958,13 +3963,21 @@ export function createLocalLlmHandlers(
               : repo.replace(/\//g, '__').toLowerCase();
           script = downloadScript(repo, folder);
           timeoutMs = 3_600_000;
+        } else if (kind === 'upload') {
+          const localPath = typeof body.localPath === 'string' ? body.localPath : '';
+          const folder =
+            typeof body.folder === 'string' && body.folder ? body.folder : 'upload';
+          const inputs = await uploadInputs(localPath, folder);
+          remoteStdin = inputs.stdin;
+          script = inputs.script;
+          timeoutMs = 5_400_000;
         } else {
           script = serverStopScript(name);
         }
       } catch {
         throw unavailable();
       }
-      return getRemoteOps(service).start(kind, body.instanceId, script, timeoutMs);
+      return getRemoteOps(service).start(kind, body.instanceId, script, timeoutMs, remoteStdin);
     },
     async remoteOpsStatus() {
       const service = requireService(getService);

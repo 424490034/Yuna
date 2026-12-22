@@ -2079,6 +2079,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：re 上传 / guided 场景循环 / act 规划 / re 池 / 远端入池，然后复评。
 
+## 215. 本地模型文件上传到租用实例
+
+- `RunOptions.stdin` 升级为 `StdinSource`（字符串或结构化可读流），`SshRunner.runOn` 支持“脚本先行、数据管道随后”。
+- 新增 `remoteUpload.ts`：`uploadReceiveScript`（mkdir + cat 到 .part + 非空校验 + 原子改名 + 回字节数；目录/文件名校验）、`uploadInputs`（≤32GB，返回脚本+流+大小）、`uploadFile`（直接运行并解析 UPLOADED）。
+- `RemoteOpKind` 增 `upload`，`RemoteOps.start` 支持 stdin；remoteOpsStart 接 uploadInputs。
+- `VastWorkspace`：本机文件路径输入 + “上传到实例”（运行中禁用，走 RemoteOps 输出区跟进度）。
+- 测试：`remoteUpload.test.ts`（脚本 / 校验 / 流读取 / uploadFile 解析）+ `remoteSsh.test.ts` 流式 stdin 用例。
+- 审查文档更新 v3：95.1%（全口径）/ 97.5%（排除不适用）。
+- 验证：全量 localLlm 回归 118 suites / 589 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：re 实例池 / guided 场景循环与 act 规划 / 连续性回写 / 远端入池，然后复评。
+
 ## 211. 租用实例远程操作（安装 / 启动 / 状态 / 停止）
 
 - 新增 `shared/localLlm/remoteOps.ts`：RemoteOpKind / RemoteOpState。

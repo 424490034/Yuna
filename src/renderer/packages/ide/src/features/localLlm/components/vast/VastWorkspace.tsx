@@ -164,6 +164,8 @@ export function VastWorkspace(): ReactElement {
   const [tunnelBusy, setTunnelBusy] = useState(false);
   // 模型仓库 id
   const [repo, setRepo] = useState('');
+  // 本地文件路径（上传用）
+  const [localPath, setLocalPath] = useState('');
   // 实例上的模型文件
   const [modelFiles, setModelFiles] = useState<{ path: string; size: number; name: string }[]>([]);
   // 读取文件中
@@ -540,6 +542,35 @@ export function VastWorkspace(): ReactElement {
             </Button>
             <Button size="small" loading={filesBusy} disabled={opInstanceId === null || filesBusy} onClick={() => void loadModelFiles()}>
               列出模型文件
+            </Button>
+          </Row>
+          <Row>
+            <Input
+              placeholder="本机模型文件绝对路径（上传，≤32GB）"
+              value={localPath}
+              onChange={(event) => setLocalPath(event.target.value)}
+            />
+            <Button
+              size="small"
+              disabled={opInstanceId === null || !!ops?.running || !localPath.trim()}
+              onClick={() =>
+                void (async () => {
+                  if (opInstanceId === null) return;
+                  try {
+                    setOps(
+                      await localLlmApi.remoteOpsStart({
+                        kind: 'upload',
+                        instanceId: opInstanceId,
+                        localPath: localPath.trim(),
+                      }),
+                    );
+                  } catch {
+                    setMessage('上传任务未能启动');
+                  }
+                })()
+              }
+            >
+              上传到实例
             </Button>
           </Row>
           {modelFiles.map((file) => (

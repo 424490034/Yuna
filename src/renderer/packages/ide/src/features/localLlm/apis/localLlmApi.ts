@@ -563,7 +563,7 @@ export interface LocalLlmApi {
   remoteForgetHostkey: (instanceId: number) => Promise<{ ok: true }>;
   // 启动租用实例后台操作
   remoteOpsStart: (input: {
-    kind: 'install' | 'start' | 'status' | 'stop' | 'download';
+    kind: 'install' | 'start' | 'status' | 'stop' | 'download' | 'upload';
     instanceId: number;
     modelPath?: string;
     name?: string;
@@ -571,6 +571,7 @@ export interface LocalLlmApi {
     ctxSize?: number;
     repo?: string;
     folder?: string;
+    localPath?: string;
   }) => Promise<RemoteOpState>;
   // 查询后台操作状态
   remoteOpsStatus: () => Promise<RemoteOpState>;

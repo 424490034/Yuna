@@ -3,7 +3,7 @@
  */
 
 // 操作类型
-export type RemoteOpKind = 'install' | 'start' | 'status' | 'stop' | 'download';
+export type RemoteOpKind = 'install' | 'start' | 'status' | 'stop' | 'download' | 'upload';
 
 // 操作状态
 export interface RemoteOpState {

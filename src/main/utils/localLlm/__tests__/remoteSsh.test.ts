@@ -127,4 +127,37 @@ describe('remoteSsh', () => {
     const runner = new SshRunner({ directory: dir, knownHostsDir: '/tmp', sshPath: () => 'ssh' });
     await expect(runner.run(5, 'x')).rejects.toThrow(/not running/i);
   });
+
+  it('支持流式 stdin：脚本先发、数据随后', async () => {
+    const dir = directory(rental([{ route: 'direct', host: 'h', port: 22 }]));
+    const writes: string[] = [];
+    const runner = new SshRunner({
+      directory: dir,
+      knownHostsDir: '/tmp',
+      sshPath: () => 'ssh',
+      spawn: () => {
+        const child = fakeChild((c) => {
+          c.stdout.emit('data', 'ok');
+          c.emit('close', 0);
+        });
+        const originalWrite = child.stdin.write;
+        child.stdin.write = (data: string) => {
+          writes.push(data);
+          return originalWrite === undefined ? true : true;
+        };
+        return child as unknown as ChildProcess;
+      },
+    });
+    const source = {
+      pipe: (dest: { write: (c: Uint8Array) => unknown }) => {
+        dest.write(new Uint8Array([1, 2, 3]));
+        (dest as unknown as { end?: () => void }).end?.();
+        return dest;
+      },
+      on: () => source,
+    };
+    const result = await runner.run(5, 'cat > f', { stdin: source, timeoutMs: 0 });
+    expect(result.stdout).toBe('ok');
+    expect(writes[0].startsWith('__rz_main()')).toBe(true);
+  });
 });

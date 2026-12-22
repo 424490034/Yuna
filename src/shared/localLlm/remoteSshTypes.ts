@@ -30,10 +30,18 @@ export interface RentalDirectory {
   note(rentalId: number, message: string): void;
 }
 
+// 跟随脚本发送的数据源：字符串或可读流（结构化，避免在共享层引入 node 类型）
+export type StdinSource =
+  | string
+  | {
+      pipe: (dest: { write: (chunk: Uint8Array) => unknown; end?: () => unknown }) => unknown;
+      on: (event: string, cb: (arg: unknown) => void) => unknown;
+    };
+
 // 脚本运行选项
 export interface RunOptions {
-  // 跟随脚本之后的 stdin 数据（字符串）
-  stdin?: string;
+  // 跟随脚本之后的 stdin 数据
+  stdin?: StdinSource;
   // 超时（0 = 不限），默认 60 秒
   timeoutMs?: number;
   // 逐行回调

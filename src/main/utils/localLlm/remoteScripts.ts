@@ -4,7 +4,7 @@
  */
 import { assertFileName, assertInstanceId, assertSlug, shq, SshError } from './remoteSsh';
 import type { ScriptRunner } from './remoteSsh';
-import type { RunResult } from '../../../shared/localLlm/remoteSshTypes';
+import type { RunResult, StdinSource } from '../../../shared/localLlm/remoteSshTypes';
 import type { RemoteOpKind, RemoteOpState } from '../../../shared/localLlm/remoteOps';
 
 // 实例上的服务目录
@@ -202,7 +202,13 @@ export class RemoteOps {
   }
 
   // 启动一个操作；运行中拒绝
-  start(kind: RemoteOpKind, instanceId: number, script: string, timeoutMs: number): RemoteOpState {
+  start(
+    kind: RemoteOpKind,
+    instanceId: number,
+    script: string,
+    timeoutMs: number,
+    stdin?: StdinSource,
+  ): RemoteOpState {
     if (this.state.running) return this.get();
     const now = this.deps.now ?? Date.now;
     this.state = { running: true, kind, instanceId, lines: [], error: null, finishedAt: null };
@@ -210,6 +216,7 @@ export class RemoteOps {
       try {
         const result: RunResult = await this.deps.runner.run(instanceId, script, {
           timeoutMs,
+          ...(stdin ? { stdin } : {}),
           onLine: (line) => {
             this.state.lines.push(line);
             if (this.state.lines.length > MAX_OP_LINES) {
