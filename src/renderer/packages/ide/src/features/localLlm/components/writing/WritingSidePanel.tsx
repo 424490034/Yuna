@@ -3,19 +3,21 @@
  */
 import { useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Select } from 'antd';
+import { Button } from 'antd';
 import type {
   WritingBibleEntry,
   WritingChapter,
   WritingCheckResult,
-  WritingFindingType,
   WritingOutline,
   WritingScene,
-  WritingSceneStatus,
   WritingStateFact,
 } from '../../../../../../../../shared/localLlm/writing';
+import type { SceneFieldPatch } from './writingSidePanelHelpers';
 import { WRITING_STATE_KIND_LABELS } from '../../../../../../../../shared/localLlm/writingState';
-import { Panel, Tabs, TabButton, Body, Field, Row, Hint, PromptBox, Card, CardTitle, FindingCard, StatRow } from './writingSidePanelStyled';
+import { Panel, Tabs, TabButton, Body, Row, Hint, Card, CardTitle, StatRow } from './writingSidePanelStyled';
+import { SideContextTab } from './SideContextTab';
+import { SideSceneTab } from './SideSceneTab';
+import { SideChecksTab } from './SideChecksTab';
 
 // 分页
 type PanelTab = 'scene' | 'context' | 'checks' | 'state' | 'bible' | 'project';
@@ -29,24 +31,6 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: 'bible', label: '设定' },
   { id: 'project', label: '项目' },
 ];
-
-// 场景状态选项
-const STATUS_OPTIONS: { value: WritingSceneStatus; label: string }[] = [
-  { value: 'idea', label: '构思' },
-  { value: 'beats', label: '节拍' },
-  { value: 'draft', label: '草稿' },
-  { value: 'revised', label: '修订' },
-];
-
-// 发现类型标签
-const FINDING_LABELS: Record<WritingFindingType, string> = {
-  continuity: '连续性',
-  character: '角色',
-  timeline: '时间线',
-  pov: '视角',
-  tense: '时态',
-  other: '其他',
-};
 
 // 设定条目类型标签
 const BIBLE_KIND_LABELS: Record<WritingBibleEntry['kind'], string> = {
@@ -73,18 +57,7 @@ interface WritingSidePanelProps {
   triggered: { name: string; reason: string }[];
   // 当前正文的指纹（用于判断检查结果是否过期）
   textHash: string;
-  onPatchScene: (
-    patch: Partial<{
-      title: string;
-      beats: string;
-      summary: string;
-      status: WritingSceneStatus;
-      targetWords: number | null;
-      pov: string | null;
-      present: string[];
-      sticky: string[];
-    }>,
-  ) => void;
+  onPatchScene: (patch: SceneFieldPatch) => void;
   onPatchChapter: (patch: Partial<{ title: string; act: string; summary: string }>) => void;
   onRunCheck: () => void;
   // 忽略一条检查发现（按原始索引）
@@ -127,25 +100,6 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
     [props.bible],
   );
 
-  // 命中原因的中文说明
-  const reasonLabel = (reason: string): string => {
-    if (reason === 'always') return '常驻';
-    if (reason === 'pov') return '视角人物';
-    if (reason === 'present') return '在场';
-    if (reason === 'sticky') return '固定带入';
-    if (reason.startsWith('trigger: ')) return `关键词 ${reason.slice('trigger: '.length)}`;
-    if (reason.startsWith('via: ')) return `由 ${reason.slice('via: '.length)} 带出`;
-    return reason;
-  };
-  // 未忽略的检查发现
-  const visibleFindings = useMemo(
-    () =>
-      (props.checkResult?.findings ?? [])
-        .map((finding, index) => ({ finding, index }))
-        .filter(({ finding }) => !finding.dismissed),
-    [props.checkResult],
-  );
-
   return (
     <Panel>
       <Tabs role="tablist" aria-label="写作侧栏">
@@ -167,152 +121,26 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
       </Tabs>
       <Body role="tabpanel">
         {tab === 'scene' && props.scene && props.chapter ? (
-          <>
-            <Field>
-              <span>场景标题</span>
-              <Input
-                value={props.scene.title}
-                onChange={(event) => props.onPatchScene({ title: event.target.value })}
-              />
-            </Field>
-            <Field>
-              <span>状态</span>
-              <Select
-                value={props.scene.status}
-                options={STATUS_OPTIONS}
-                onChange={(status: WritingSceneStatus) => props.onPatchScene({ status })}
-              />
-            </Field>
-            <Field>
-              <span>目标字数</span>
-              <InputNumber
-                value={props.scene.targetWords}
-                min={0}
-                onChange={(value) =>
-                  props.onPatchScene({ targetWords: typeof value === 'number' ? value : null })
-                }
-              />
-            </Field>
-            <Field>
-              <span>视角人物（POV）</span>
-              <Select
-                allowClear
-                value={props.scene.pov ?? undefined}
-                placeholder="不指定"
-                options={characterOptions}
-                onChange={(value?: string) => props.onPatchScene({ pov: value ?? null })}
-              />
-            </Field>
-            <Field>
-              <span>在场人物</span>
-              <Select
-                mode="multiple"
-                allowClear
-                value={props.scene.present ?? []}
-                placeholder="选择在场人物"
-                options={characterOptions}
-                onChange={(value: string[]) => props.onPatchScene({ present: value })}
-              />
-            </Field>
-            <Field>
-              <span>固定带入的设定</span>
-              <Select
-                mode="multiple"
-                allowClear
-                value={props.scene.sticky ?? []}
-                placeholder="选择总是带入提示词的条目"
-                options={bibleOptions}
-                onChange={(value: string[]) => props.onPatchScene({ sticky: value })}
-              />
-            </Field>
-            <Field>
-              <span>场景计划 / 节拍</span>
-              <Input.TextArea
-                rows={4}
-                value={props.scene.beats}
-                onChange={(event) => props.onPatchScene({ beats: event.target.value })}
-              />
-            </Field>
-            <Field>
-              <span>已写内容摘要</span>
-              <Input.TextArea
-                rows={3}
-                value={props.scene.summary}
-                onChange={(event) => props.onPatchScene({ summary: event.target.value })}
-              />
-            </Field>
-            <Field>
-              <span>章节分组（如「第一幕」）</span>
-              <Input
-                value={props.chapter.act ?? ''}
-                onChange={(event) => props.onPatchChapter({ act: event.target.value })}
-              />
-            </Field>
-            <Field>
-              <span>章节摘要（{props.chapter.title || '未命名章节'}）</span>
-              <Input.TextArea
-                rows={3}
-                value={props.chapter.summary}
-                onChange={(event) => props.onPatchChapter({ summary: event.target.value })}
-              />
-            </Field>
-          </>
+          <SideSceneTab
+            scene={props.scene}
+            chapter={props.chapter}
+            characterOptions={characterOptions}
+            bibleOptions={bibleOptions}
+            onPatchScene={props.onPatchScene}
+            onPatchChapter={props.onPatchChapter}
+          />
         ) : null}
         {tab === 'context' ? (
-          <>
-            {props.triggered.length > 0 ? (
-              <>
-                <Hint>本次命中的设定条目：</Hint>
-                {props.triggered.map((item) => (
-                  <Card key={item.name}>
-                    <CardTitle>{item.name}</CardTitle>
-                    <Hint>{reasonLabel(item.reason)}</Hint>
-                  </Card>
-                ))}
-              </>
-            ) : null}
-            <Hint>
-              发给模型的用户消息预览（不含系统提示与模式附加提示词）。包含章节 / 场景信息、设定集、状态事实与正文。
-            </Hint>
-            <PromptBox aria-label="提示词预览">
-              {props.promptPreview || '选择一个场景后显示。'}
-            </PromptBox>
-          </>
+          <SideContextTab triggered={props.triggered} promptPreview={props.promptPreview} />
         ) : null}
         {tab === 'checks' ? (
-          <>
-            <Row>
-              <Button size="small" loading={props.checking} disabled={props.checking} onClick={props.onRunCheck}>
-                检查当前场景
-              </Button>
-            </Row>
-            {!props.checkResult ? (
-              <Hint>还没有检查结果。检查会对照风格、设定集、前文与状态事实，报告连续性问题。</Hint>
-            ) : (
-              <>
-                {props.checkResult.textHash && props.checkResult.textHash !== props.textHash ? (
-                  <Hint>正文在检查后有修改，以下结果可能已过期，可重新检查。</Hint>
-                ) : null}
-                {visibleFindings.length === 0 ? (
-                  <Hint>检查完成：没有发现问题。</Hint>
-                ) : visibleFindings.map(({ finding, index }) => (
-                  <FindingCard key={`${index}-${finding.quote}`}>
-                    <CardTitle>
-                      {FINDING_LABELS[finding.type]} · {finding.problem}
-                    </CardTitle>
-                    <Hint>引用：{finding.quote}</Hint>
-                    {finding.conflictsWith ? <Hint>冲突：{finding.conflictsWith}</Hint> : null}
-                    {finding.suggestion ? <Hint>建议：{finding.suggestion}</Hint> : null}
-                    <Row>
-                      <Button size="small" onClick={() => props.onDismissFinding(index)}>
-                        忽略
-                      </Button>
-                    </Row>
-                  </FindingCard>
-                ))}
-              </>
-            )}
-          </>
+          <SideChecksTab
+            checkResult={props.checkResult}
+            checking={props.checking}
+            textHash={props.textHash}
+            onRunCheck={props.onRunCheck}
+            onDismissFinding={props.onDismissFinding}
+          />
         ) : null}
         {tab === 'state' ? (
           <>

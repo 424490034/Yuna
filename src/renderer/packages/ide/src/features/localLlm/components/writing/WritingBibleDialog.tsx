@@ -3,22 +3,16 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Modal, Select, Switch } from 'antd';
+import { Modal } from 'antd';
 import type {
   WritingBibleEntry,
   WritingBibleKind,
 } from '../../../../../../../../shared/localLlm/writing';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
-import { KindSelectWrap, Layout, List, ListItem, Form, Field, Row, Hint } from './writingBibleDialogStyled';
-
-// 设定条目类型选项
-const KIND_OPTIONS: { value: WritingBibleKind; label: string }[] = [
-  { value: 'character', label: '角色' },
-  { value: 'place', label: '地点' },
-  { value: 'lore', label: '背景' },
-  { value: 'other', label: '其他' },
-];
+import { Layout, List, ListItem, Form, Hint } from './writingBibleDialogStyled';
+import { BibleEntryForm } from './BibleEntryForm';
+import { BibleCreateRow } from './BibleCreateRow';
 
 // 设定集窗口属性
 interface WritingBibleDialogProps {
@@ -231,43 +225,18 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
       onCancel={props.onClose}
       getContainer={getYunaRootPopupContainer}
     >
-      <Row>
-        <Input
-          value={newName}
-          placeholder="新设定条目名称"
-          disabled={busy}
-          onChange={(event) => setNewName(event.target.value)}
-        />
-        <KindSelectWrap>
-          <Select
-            value={newKind}
-            options={KIND_OPTIONS}
-            disabled={busy}
-            onChange={(value: WritingBibleKind) => setNewKind(value)}
-          />
-        </KindSelectWrap>
-        <Button
-          loading={busy}
-          disabled={busy || !newName.trim()}
-          onClick={() => void handleCreate()}
-        >
-          新建条目
-        </Button>
-      </Row>
-      <Row>
-        <Button size="small" loading={assistBusy} disabled={assistBusy} onClick={() => void handleSuggest()}>
-          按故事建议条目
-        </Button>
-        {cards && cards.length === 0 ? <Hint>没有给出建议。</Hint> : null}
-      </Row>
-      {(cards ?? []).map((card) => (
-        <Row key={card.name}>
-          <span>{card.name}：{card.line}</span>
-          <Button size="small" disabled={busy} onClick={() => void addCard(card)}>
-            加入
-          </Button>
-        </Row>
-      ))}
+      <BibleCreateRow
+        newName={newName}
+        newKind={newKind}
+        busy={busy}
+        assistBusy={assistBusy}
+        cards={cards}
+        onName={(value) => setNewName(value)}
+        onKind={(value) => setNewKind(value)}
+        onCreate={() => void handleCreate()}
+        onSuggest={() => void handleSuggest()}
+        onAddCard={(card) => void addCard(card)}
+      />
       <Layout>
         <List>
           {entries.map((entry) => (
@@ -283,79 +252,30 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
         </List>
         {selected ? (
           <Form>
-            <Field>
-              <span>名称</span>
-              <Input value={name} onChange={(event) => setName(event.target.value)} />
-            </Field>
-            <Row>
-              <Field>
-                <span>类型</span>
-                <Select
-                  value={kind}
-                  options={KIND_OPTIONS}
-                  onChange={(value: WritingBibleKind) => setKind(value)}
-                />
-              </Field>
-              <Field>
-                <span>优先级（0–100）</span>
-                <InputNumber
-                  value={priority}
-                  min={0}
-                  max={100}
-                  onChange={(value) => setPriority(typeof value === 'number' ? value : 50)}
-                />
-              </Field>
-              <Field>
-                <span>每次请求都带上</span>
-                <Switch checked={always} onChange={setAlways} />
-              </Field>
-            </Row>
-            <Field>
-              <span>别名（逗号分隔）</span>
-              <Input value={aliases} onChange={(event) => setAliases(event.target.value)} />
-            </Field>
-            <Field>
-              <span>触发词（逗号分隔）</span>
-              <Input value={triggers} onChange={(event) => setTriggers(event.target.value)} />
-            </Field>
-            <Field>
-              <span>正文</span>
-              <Input.TextArea
-                rows={6}
-                value={body}
-                onChange={(event) => setBody(event.target.value)}
-              />
-            </Field>
-            <Row>
-              <Button size="small" loading={assistBusy} disabled={assistBusy} onClick={() => void handleOptions()}>
-                三种描述备选
-              </Button>
-            </Row>
-            {(options ?? []).map((option, index) => (
-              <Row key={`${index}-${option.slice(0, 12)}`}>
-                <span>{option}</span>
-                <Button size="small" onClick={() => { setBody(option); setOptions(null); }}>
-                  采用
-                </Button>
-              </Row>
-            ))}
-            {selected.problems.length > 0 ? (
-              <Hint>{selected.problems.join(' ')}</Hint>
-            ) : null}
-            <Row>
-              <Button
-                type="primary"
-                loading={busy}
-                disabled={busy}
-                onClick={() => void handleSave()}
-              >
-                保存条目
-              </Button>
-              <Button danger loading={busy} disabled={busy} onClick={() => void handleDelete()}>
-                删除条目
-              </Button>
-              {message ? <Hint>{message}</Hint> : null}
-            </Row>
+            <BibleEntryForm
+              draft={{ name, kind, aliases, triggers, priority, always, body }}
+              problems={selected.problems}
+              message={message}
+              busy={busy}
+              assistBusy={assistBusy}
+              options={options}
+              onPatch={(patch) => {
+                if (patch.name !== undefined) setName(patch.name);
+                if (patch.kind !== undefined) setKind(patch.kind);
+                if (patch.aliases !== undefined) setAliases(patch.aliases);
+                if (patch.triggers !== undefined) setTriggers(patch.triggers);
+                if (patch.priority !== undefined) setPriority(patch.priority);
+                if (patch.always !== undefined) setAlways(patch.always);
+                if (patch.body !== undefined) setBody(patch.body);
+              }}
+              onSuggestOptions={() => void handleOptions()}
+              onApplyOption={(option) => {
+                setBody(option);
+                setOptions(null);
+              }}
+              onSave={() => void handleSave()}
+              onDelete={() => void handleDelete()}
+            />
           </Form>
         ) : (
           <Hint>还没有设定条目。输入名称新建一个。</Hint>

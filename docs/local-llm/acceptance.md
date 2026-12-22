@@ -2470,3 +2470,11 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - 验证：`LocalLlmHubDiscover.test.ts` 新增已下载判定/越界路径测试，5 tests 通过；ESLint exit 0、serial typecheck exit 0。
 
 仍未接入：模型更新后自动重新检查与模型重载提示、真正的暂停/任务组/批量下载、其它部署待办。
+
+## 224. 组件拆分第三批（WritingSidePanel / WritingBible / GpuSweep / SummaryBar / ModelLibrary）
+
+- WritingSidePanel（371 -> 220）：场景页抽 `SideSceneTab`、检查页抽 `SideChecksTab`（FINDING_LABELS 随迁）、上下文页抽 `SideContextTab`；选项常量与 reasonLabel 迁 `writingSidePanelHelpers.ts`。
+- WritingBibleDialog（353 -> 274）：条目表单抽 `BibleEntryForm`（draft + onPatch），新建 / 建议区抽 `BibleCreateRow`，`KIND_OPTIONS` 迁 `writingBibleDialogHelpers.ts`。
+- GpuSweepDialog：4 个候选解析函数外迁 `utils/gpuSweepParse.ts`（357 行）；SummaryBar：硬件摘要 / 活动目标迁 `utils/summaryHelpers.ts`（273 行）。
+- ModelLibrary：11 个工具弹窗抽 `ModelToolDialogs`（295 行）。
+- 验证：全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40。
