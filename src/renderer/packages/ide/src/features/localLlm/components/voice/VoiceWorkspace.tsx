@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Select, Switch } from 'antd';
+import { Button, Input } from 'antd';
 import {
   DEFAULT_VOICE_SETTINGS,
   encodeWav,
@@ -12,7 +12,9 @@ import {
   type VoiceStatus,
 } from '../../../../../../../../shared/localLlm/voice';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Title, Card, Field, Row, Hint } from './voiceWorkspaceStyled';
+import { Wrap, Column, Title, Card, Row, Hint } from './voiceWorkspaceStyled';
+import { VoiceDownloadCard } from './VoiceDownloadCard';
+import { VoiceSettingsCard } from './VoiceSettingsCard';
 
 // 把浏览器录制的音频转成 16 kHz 单声道 WAV 的 base64
 async function blobToWavBase64(blob: Blob): Promise<string> {
@@ -222,78 +224,18 @@ export function VoiceWorkspace(): ReactElement {
             </Button>
           </Row>
         </Card>
-        <Card>
-          <strong>下载</strong>
-          <Row>
-            <Button size="small" loading={busy} disabled={busy} onClick={() => void download({ kind: 'whisper-build', gpu: false }, 'whisper.cpp（CPU）')}>
-              下载 whisper.cpp（CPU）
-            </Button>
-            <Button size="small" loading={busy} disabled={busy} onClick={() => void download({ kind: 'whisper-build', gpu: true }, 'whisper.cpp（CUDA）')}>
-              下载 whisper.cpp（CUDA）
-            </Button>
-          </Row>
-          <Row>
-            <Select
-              size="small"
-              value={whisperFile}
-              options={WHISPER_MODELS.map((model) => ({ value: model.file, label: model.label }))}
-              onChange={(value: string) => setWhisperFile(value)}
-            />
-            <Button size="small" loading={busy} disabled={busy} onClick={() => void download({ kind: 'whisper-model', file: whisperFile }, '语音识别模型')}>
-              下载语音识别模型
-            </Button>
-          </Row>
-          <Row>
-            <Button size="small" loading={busy} disabled={busy} onClick={() => void download({ kind: 'tts' }, '朗读模型')}>
-              下载朗读模型（OuteTTS + WavTokenizer）
-            </Button>
-          </Row>
-        </Card>
-        <Card>
-          <strong>语音设置</strong>
-          <Field>
-            <span>whisper-server 路径（留空 = 使用下载的那份）</span>
-            <Input value={settings.whisperServer} onChange={(event) => setSettings((p) => ({ ...p, whisperServer: event.target.value }))} />
-          </Field>
-          <Field>
-            <span>语音识别模型路径（.bin；留空 = 使用下载的那份）</span>
-            <Input value={settings.whisperModel} onChange={(event) => setSettings((p) => ({ ...p, whisperModel: event.target.value }))} />
-          </Field>
-          <Field>
-            <span>语言（auto 或 en / de / zh 等）</span>
-            <Input value={settings.language} onChange={(event) => setSettings((p) => ({ ...p, language: event.target.value }))} />
-          </Field>
-          <Row>
-            <span>让 whisper 使用 GPU</span>
-            <Switch checked={settings.whisperGpu} onChange={(checked) => setSettings((p) => ({ ...p, whisperGpu: checked }))} />
-          </Row>
-          <Field>
-            <span>TTS 模型路径（.gguf）</span>
-            <Input value={settings.ttsModel} onChange={(event) => setSettings((p) => ({ ...p, ttsModel: event.target.value }))} />
-          </Field>
-          <Field>
-            <span>WavTokenizer 路径（.gguf）</span>
-            <Input value={settings.ttsVocoder} onChange={(event) => setSettings((p) => ({ ...p, ttsVocoder: event.target.value }))} />
-          </Field>
-          <Field>
-            <span>朗读 GPU 层数（0 = CPU）</span>
-            <InputNumber
-              min={0}
-              max={999}
-              value={settings.ttsGpuLayers}
-              onChange={(value) => setSettings((p) => ({ ...p, ttsGpuLayers: typeof value === 'number' ? value : p.ttsGpuLayers }))}
-            />
-          </Field>
-          <Row>
-            <span>新的回复完成后自动朗读</span>
-            <Switch checked={settings.autoRead} onChange={(checked) => setSettings((p) => ({ ...p, autoRead: checked }))} />
-          </Row>
-          <Row>
-            <Button type="primary" size="small" loading={busy} disabled={busy} onClick={() => void save()}>
-              保存语音设置
-            </Button>
-          </Row>
-        </Card>
+        <VoiceDownloadCard
+          busy={busy}
+          whisperFile={whisperFile}
+          onWhisperFile={(value) => setWhisperFile(value)}
+          onDownload={(what, label) => void download(what, label)}
+        />
+        <VoiceSettingsCard
+          settings={settings}
+          busy={busy}
+          onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))}
+          onSave={() => void save()}
+        />
         <Card>
           <strong>朗读测试</strong>
           <Input.TextArea rows={2} value={speakText} onChange={(event) => setSpeakText(event.target.value)} placeholder="输入要朗读的文本" />

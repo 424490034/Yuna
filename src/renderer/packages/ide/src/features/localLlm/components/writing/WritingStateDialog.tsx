@@ -17,7 +17,9 @@ import {
 import type { WritingStateChange } from '../../../../../../../../shared/localLlm/writingState';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
-import { FactRow, List, Row, Hint, FieldWidth } from './writingStateDialogStyled';
+import { Row, Hint, FieldWidth } from './writingStateDialogStyled';
+import { StateProposals } from './StateProposals';
+import { StateFactsList } from './StateFactsList';
 
 // 状态事实类型选项
 const KIND_OPTIONS = (Object.keys(WRITING_STATE_KIND_LABELS) as WritingStateKind[]).map(
@@ -254,55 +256,21 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
         </Button>
       </Row>
       {proposals.length > 0 ? (
-        <List>
-          <Row>
-            <Button
-              size="small"
-              type="primary"
-              loading={busy}
-              disabled={busy}
-              onClick={() => void applyAll()}
-            >
-              全部应用（{proposals.length}）
-            </Button>
-          </Row>
-          {proposals.map((change, index) => (
-            <FactRow key={`${change.op}-${index}`}>
-              <span>
-                {change.op === 'add'
-                  ? `新增：${change.entity} · ${WRITING_STATE_KIND_LABELS[change.kind]} · ${change.value}`
-                  : `结束：${change.factId}${change.reason ? `（${change.reason}）` : ''}`}
-              </span>
-              <Button size="small" disabled={busy} onClick={() => void applyProposal(change)}>
-                应用
-              </Button>
-            </FactRow>
-          ))}
-        </List>
+        <StateProposals
+          proposals={proposals}
+          busy={busy}
+          onApplyAll={() => void applyAll()}
+          onApply={(change) => void applyProposal(change)}
+        />
       ) : null}
-      <List>
-        {facts.length === 0 ? (
-          <Hint>还没有状态事实。</Hint>
-        ) : (
-          facts.map((fact) => (
-            <FactRow key={fact.id}>
-              <span>
-                {names.get(fact.entity) ?? fact.entity} · {WRITING_STATE_KIND_LABELS[fact.kind]} ·{' '}
-                {fact.value}
-                {fact.until ? '（已结束）' : activeIds.has(fact.id) ? '（当前生效）' : ''}
-              </span>
-              {!fact.until && activeIds.has(fact.id) ? (
-                <Button size="small" disabled={busy} onClick={() => void handleEnd(fact)}>
-                  结束于当前场景
-                </Button>
-              ) : null}
-              <Button size="small" danger disabled={busy} onClick={() => void handleDelete(fact)}>
-                删除
-              </Button>
-            </FactRow>
-          ))
-        )}
-      </List>
+      <StateFactsList
+        facts={facts}
+        names={names}
+        activeIds={activeIds}
+        busy={busy}
+        onEnd={(fact) => void handleEnd(fact)}
+        onDelete={(fact) => void handleDelete(fact)}
+      />
       <Row>
         <FieldWidth $w={160}>
           <Select

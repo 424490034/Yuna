@@ -28,7 +28,7 @@ import {
 } from '../utils/loadPreset';
 import { readSavedLoadForm } from '../utils/localLlmPreferences';
 import { LoadPresetFields } from './LoadPresetFields';
-import { ModeSamplingFields } from './ModeSamplingFields';
+import { ModeSamplingSection } from './ModeSamplingSection';
 import { FieldRow, SwitchRow, SectionDivider, Hint, StatusText, ActionRow } from './modeDefaultsDialogStyled';
 
 // 模式设置窗口属性
@@ -268,33 +268,21 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
               </Button>
             </>
           ) : null}
-          <SectionDivider />
-          <SwitchRow>
-            <span>自定义采样（不开启时使用该模式内置采样）</span>
-            <Switch
-              checked={ownSampling}
-              disabled={saving}
-              onChange={(checked) => {
-                if (checked) {
-                  setSampling((current) =>
-                    Object.keys(current).length > 0 ? current : builtInModeSampling(mode),
-                  );
-                }
-                setOwnSampling(checked);
-              }}
-            />
-          </SwitchRow>
-          {ownSampling ? (
-            <ModeSamplingFields
-              value={sampling}
-              disabled={saving}
-              onChange={(patch) => setSampling((current) => ({ ...current, ...patch }))}
-            />
-          ) : (
-            <Hint>
-              内置采样：{Object.entries(builtIn).map(([key, value]) => `${key} ${value}`).join(' · ')}
-            </Hint>
-          )}
+          <ModeSamplingSection
+            ownSampling={ownSampling}
+            sampling={sampling}
+            builtIn={builtIn}
+            disabled={saving}
+            onToggle={(checked) => {
+              if (checked) {
+                setSampling((current) =>
+                  Object.keys(current).length > 0 ? current : builtInModeSampling(mode),
+                );
+              }
+              setOwnSampling(checked);
+            }}
+            onChange={(patch) => setSampling((current) => ({ ...current, ...patch }))}
+          />
           <SectionDivider />
           <FieldRow>
             <span>附加系统提示词（追加在内置提示词之后）</span>

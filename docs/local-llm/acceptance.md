@@ -2486,3 +2486,12 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - WritingGuidedDialog（376 -> 321）：章节步抽 `GuidedChaptersStep`，场景 / 写作 / 完成三步抽 `GuidedPlanSteps.tsx`。
 - DiscoverDialog（415 -> 276）：结果列表抽 `DiscoverResults`（含 isActive 下载态判定），主文件仅留搜索与下载调度。
 - 验证：渲染层 12 suites / 54 tests、全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+## 226. 组件拆分第五批（State / Advanced / ModeDefaults / Voice / Wbench）
+
+- WritingStateDialog（342 -> 310）：建议区抽 `StateProposals`，事实列表抽 `StateFactsList`。
+- AdvancedPresetFields（400 -> 296）：草稿模型（投机解码）字段组抽 `DraftPresetFields`（DRAFT_* 选项随迁）。
+- ModeDefaultsDialog（327 -> 315）：采样区抽 `ModeSamplingSection`（开关 + 字段 + 内置摘要）。
+- VoiceWorkspace（326 -> 268）：设置卡抽 `VoiceSettingsCard`，下载卡抽 `VoiceDownloadCard`。
+- WbenchWorkspace（311 -> 219）：评审发起 / 停止 / 进度轮询回写抽 `hooks/useWbenchJudge.ts`。
+- 验证：渲染层 12 suites / 54 tests 通过；ESLint exit 0。
