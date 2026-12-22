@@ -45,6 +45,27 @@ describe('LocalApiServer', () => {
         body: JSON.stringify({ model: 'nope', messages: [] }),
       });
       expect(unknown.status).toBe(404);
+      // 传统补全端点与模型别名 / 单模型查询
+      const legacy = await fetch(`${base}/v1/completions`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'm1', prompt: 'hi' }),
+      });
+      expect(legacy.status).toBe(200);
+      const legacyBody = (await legacy.json()) as { object: string; choices: { text: string }[] };
+      expect(legacyBody.object).toBe('text_completion');
+      expect(legacyBody.choices[0].text).toBe('hi');
+      const alias = await fetch(`${base}/models`, { headers: { Authorization: 'Bearer secret' } });
+      expect(alias.status).toBe(200);
+      const one = await fetch(`${base}/v1/models/m1`, { headers: { Authorization: 'Bearer secret' } });
+      expect(one.status).toBe(200);
+      expect(((await one.json()) as { id: string }).id).toBe('m1');
+      const noPrompt = await fetch(`${base}/v1/completions`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'm1' }),
+      });
+      expect(noPrompt.status).toBe(400);
       expect(server.getLogs().length).toBeGreaterThan(0);
     } finally {
       await server.stop();

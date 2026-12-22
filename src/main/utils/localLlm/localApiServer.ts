@@ -99,6 +99,7 @@ export class LocalApiServer {
       return;
     }
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const route = url.pathname.replace(/\/+$/, '') || '/';
     if (settings.apiKey) {
       const auth = req.headers.authorization ?? '';
       if (auth !== `Bearer ${settings.apiKey}`) {
@@ -106,7 +107,7 @@ export class LocalApiServer {
         return;
       }
     }
-    if (req.method === 'GET' && url.pathname === '/v1/models') {
+    if (req.method === 'GET' && (route === '/v1/models' || route === '/models' || route === '/api/v0/models')) {
       const snapshot = this.deps.service.getSnapshot();
       this.respond(res, 200, {
         object: 'list',
@@ -118,8 +119,22 @@ export class LocalApiServer {
       });
       return;
     }
+    if (req.method === 'GET' && route.startsWith('/v1/models/')) {
+      const id = decodeURIComponent(route.slice('/v1/models/'.length));
+      const model = this.deps.service.getSnapshot().models.find((m) => m.id === id);
+      if (!model) {
+        this.respond(res, 404, { error: { message: 'Unknown model.' } });
+        return;
+      }
+      this.respond(res, 200, { id: model.id, object: 'model', owned_by: 'local-llm' });
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
       await this.chat(req, res);
+      return;
+    }
+    if (req.method === 'POST' && (route === '/v1/completions' || route === '/completions')) {
+      await this.completions(req, res);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/v1/messages') {
@@ -325,6 +340,146 @@ export class LocalApiServer {
       else return null;
     }
     return parts.join('\n');
+  }
+
+  // 传统文本补全端点：prompt 映射为一条用户消息
+  private async completions(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const started = this.now();
+    const log: ApiRequestLog = { id: this.newId(), at: started, method: 'POST', path: '/v1/completions' };
+    this.logs.push(log);
+    if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
+    try {
+      let body: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(await this.readBody(req));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid body');
+        body = parsed as Record<string, unknown>;
+      } catch {
+        log.status = 400;
+        this.respond(res, 400, { error: { message: 'Invalid JSON body.' } });
+        return;
+      }
+      const requested = typeof body.model === 'string' ? body.model : '';
+      const modelId = await this.resolveRequestedModel(requested, log, res);
+      if (!modelId) return;
+      const prompt = Array.isArray(body.prompt)
+        ? (body.prompt as unknown[]).map((p) => String(p)).join('\n')
+        : String(body.prompt ?? '');
+      if (!prompt.trim()) {
+        log.status = 400;
+        this.respond(res, 400, { error: { message: 'prompt is required.' } });
+        return;
+      }
+      const request: Record<string, unknown> = {
+        model: modelId,
+        messages: [{ role: 'user', content: prompt }],
+        max_tokens:
+          typeof body.max_tokens === 'number' && body.max_tokens > 0 ? Math.floor(body.max_tokens) : 1024,
+      };
+      if (typeof body.temperature === 'number') request.temperature = body.temperature;
+      if (typeof body.top_p === 'number') request.top_p = body.top_p;
+      if (Array.isArray(body.stop)) {
+        request.stop = (body.stop as unknown[]).filter((s): s is string => typeof s === 'string');
+      }
+      if (typeof body.seed === 'number') request.seed = body.seed;
+      const client = this.deps.service.getSupervisor().getHttpClient();
+      if (!client) throw new Error('Local model engine is not ready.');
+      const id = `cmpl-${this.newId().replace(/-/g, '').slice(0, 20)}`;
+      const created = Math.floor(started / 1000);
+      const stream = body.stream === true;
+      log.stream = stream;
+      if (stream) {
+        const result = await client.chatCompletionsStream(request as never);
+        if (!result.ok) {
+          log.status = 502;
+          this.respond(res, 502, { error: { message: 'Model request failed.' } });
+          return;
+        }
+        log.status = 200;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+        const reader = result.value.stream.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let at = buffer.indexOf('\n\n');
+            while (at >= 0) {
+              const rawEvent = buffer.slice(0, at);
+              buffer = buffer.slice(at + 2);
+              for (const line of rawEvent.split('\n')) {
+                if (!line.startsWith('data:')) continue;
+                const payload = line.slice(5).trim();
+                if (!payload || payload === '[DONE]') continue;
+                try {
+                  const chunk = JSON.parse(payload) as {
+                    choices?: { delta?: { content?: string }; finish_reason?: string | null }[];
+                  };
+                  const choice = chunk.choices?.[0];
+                  res.write(
+                    `data: ${JSON.stringify({
+                      id,
+                      object: 'text_completion',
+                      created,
+                      model: modelId,
+                      choices: [
+                        {
+                          index: 0,
+                          text: choice?.delta?.content ?? '',
+                          finish_reason: choice?.finish_reason ?? null,
+                        },
+                      ],
+                    })}\n\n`,
+                  );
+                } catch {
+                  // 忽略非 JSON 行
+                }
+              }
+              at = buffer.indexOf('\n\n');
+            }
+          }
+          res.write('data: [DONE]\n\n');
+        } finally {
+          res.end();
+        }
+        return;
+      }
+      const result = await client.chatCompletions(request as never);
+      if (!result.ok) {
+        log.status = 502;
+        this.respond(res, 502, { error: { message: 'Model request failed.' } });
+        return;
+      }
+      const value = result.value as {
+        choices?: { message?: { content?: string }; finish_reason?: string | null }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      const choice = value.choices?.[0];
+      log.status = 200;
+      this.respond(res, 200, {
+        id,
+        object: 'text_completion',
+        created,
+        model: modelId,
+        choices: [
+          {
+            index: 0,
+            text: choice?.message?.content ?? '',
+            logprobs: null,
+            finish_reason: choice?.finish_reason ?? null,
+          },
+        ],
+        usage: value.usage ?? null,
+      });
+    } catch (error) {
+      log.status = 500;
+      log.error = error instanceof Error ? error.message : String(error);
+      this.respond(res, 500, { error: { message: log.error } });
+    } finally {
+      log.durationMs = this.now() - started;
+    }
   }
 
   // Anthropic /v1/messages 兼容端点：转成对话调用，回 Anthropic 形状

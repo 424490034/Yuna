@@ -1993,6 +1993,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：cloud 流式 / settings 其余项，然后完成度审查。
 
+## 202. API 服务器：/v1/completions 与模型别名
+
+- `LocalApiServer.handle`：路由去掉尾部斜杠；`GET /v1/models` 同时接受 `/models` 与 `/api/v0/models`；新增 `GET /v1/models/<id>` 单查。
+- 新增 `POST /v1/completions`（及 `/completions` 别名）：prompt（字符串或数组拼接）映射为单条用户消息，复用模型解析 / 加载；非流返回 `text_completion` 对象（text + finish_reason + usage），流式把 OpenAI 对话 SSE 改写为传统 chunk 并以 `[DONE]` 收尾；空 prompt 返回 400。
+- `DeveloperWorkspace` 端点说明更新。
+- 验证：全量 localLlm 回归 110 suites / 561 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：cloud 流式 / settings 其余项，然后完成度审查。
+
 ## 201. 场景保存冲突检测（baseHash）
 
 - `WritingStore.saveSceneTextChecked(id, sceneId, text, baseHash?)`：给定 baseHash 时先对比磁盘文本哈希，不一致返回 conflict 且不写；无 baseHash 保持原行为；`saveSceneText` 转调无校验版本。

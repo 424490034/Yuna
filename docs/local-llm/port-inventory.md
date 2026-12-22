@@ -30,7 +30,7 @@
 | rag（文档 RAG） | 661 | ✅ | `rag.ts` + `ragChunk.ts` + `ragEmbedder.ts` + `ragService.ts` + `ragSettingsStore.ts` + 7 条路由 / API + 文档页签（文件夹 / 索引状态 / 设置 / 搜索测试）+ Coding 对话注入（附加文件夹 → `ragBlock` 前置 + 来源回显） |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（资源、解析、加载器、load_skill）+ clone（克隆会话：范围 / 语言 / 输出目录、write_file / read_file 受限工具、克隆提示段、更高轮数上限）已搬；缺 pool、remote API |
 | remote（vast.ai 租用） | 6102 | ◐ | `remote.ts` 类型 + `vastApi.ts` 客户端 + `remoteSecrets.ts` + `vastMachines.ts` + `vastService.ts`（面板服务）+ 8 条路由 / API + “GPU 租用”页签（密钥 / 余额 / 实例开关销毁 / 优惠搜索 / 忽略收藏）已搬；缺 SSH 引擎安装与租用跑模型流程 |
-| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、Anthropic /v1/messages 含流式与 count_tokens、鉴权、CORS、日志、autoStart）+ 6 条路由 / API + 开发者页签已搬；缺 tokenize 等扩展端点 |
+| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models 别名与单查、/v1/chat/completions 含流式、/v1/completions 含流式、Anthropic /v1/messages 含流式与 count_tokens、鉴权、CORS、日志、autoStart）+ 6 条路由 / API + 开发者页签已搬；缺 tokenize / 文档注入等扩展 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
 | voice（语音） | 428 | ✅ | `voice.ts` + `voiceSettingsStore.ts` + `voiceDownload.ts` + `voiceService.ts` + 8 条路由 / API + 语音页签（状态 / 下载 / 设置 / 朗读 / 麦克风录音转写）+ `useVoiceAutoRead` 接入 Coding / RE 自动朗读 |
