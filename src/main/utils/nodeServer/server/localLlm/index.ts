@@ -343,3 +343,8 @@ export const localLlmRagSettingsSaveHandler = handlers.ragSettingsSave;
 
 // PDF 读取
 export const localLlmPdfReadHandler = handlers.pdfRead;
+
+// Python 沙箱工具
+export const localLlmPythonSettingsGetHandler = handlers.pythonSettingsGet;
+export const localLlmPythonSettingsSaveHandler = handlers.pythonSettingsSave;
+export const localLlmPythonRunHandler = handlers.pythonRun;

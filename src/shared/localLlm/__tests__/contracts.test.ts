@@ -819,6 +819,15 @@ describe('导出常量冻结', () => {
       ragSettingsGet: { name: 'LocalLlmRagSettingsGet', path: '/local-llm/rag/settings-get' },
       ragSettingsSave: { name: 'LocalLlmRagSettingsSave', path: '/local-llm/rag/settings-save' },
       pdfRead: { name: 'LocalLlmPdfRead', path: '/local-llm/pdf/read' },
+      pythonSettingsGet: {
+        name: 'LocalLlmPythonSettingsGet',
+        path: '/local-llm/python/settings-get',
+      },
+      pythonSettingsSave: {
+        name: 'LocalLlmPythonSettingsSave',
+        path: '/local-llm/python/settings-save',
+      },
+      pythonRun: { name: 'LocalLlmPythonRun', path: '/local-llm/python/run' },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },

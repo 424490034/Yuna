@@ -154,6 +154,14 @@ import { exportReTraces } from '../../../localLlm/reTraceExport';
 import { readWebSettings, writeWebSettings } from '../../../localLlm/webSettingsStore';
 import { runWebTool, WEB_TOOL_DEFS } from '../../../localLlm/webTools';
 import type { WebToolSettings } from '../../../../../shared/localLlm/web';
+import {
+  resolvePythonSandboxPaths,
+  runPythonTool,
+  PYTHON_TOOL_DEF,
+  type PythonDeps,
+} from '../../../localLlm/pythonSandbox';
+import { readPythonSettings, writePythonSettings } from '../../../localLlm/pythonSettingsStore';
+import type { PythonToolSettings } from '../../../../../shared/localLlm/python';
 import { PromptStore } from '../../../localLlm/promptStore';
 import type { SavedPrompt } from '../../../../../shared/localLlm/prompts';
 import { JudgeService } from '../../../localLlm/judgeService';
@@ -636,6 +644,14 @@ export interface LocalLlmRouteHandlers {
   webSettingsSave: (
     context?: LocalLlmHandlerContext<{ settings: WebToolSettings }>,
   ) => Promise<WebToolSettings>;
+  // Python 沙箱工具
+  pythonSettingsGet: () => Promise<PythonToolSettings>;
+  pythonSettingsSave: (
+    context?: LocalLlmHandlerContext<{ settings: PythonToolSettings }>,
+  ) => Promise<PythonToolSettings>;
+  pythonRun: (
+    context?: LocalLlmHandlerContext<{ code: string; timeoutSeconds?: number }>,
+  ) => Promise<{ text: string; isError: boolean }>;
   // 提示词库
   promptsList: () => Promise<SavedPrompt[]>;
   promptsSave: (
@@ -3256,6 +3272,43 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
     },
+    async pythonSettingsGet() {
+      const service = requireService(getService);
+      return readPythonSettings(path.dirname(service.getConfigFilePath()));
+    },
+    async pythonSettingsSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
+      try {
+        return await writePythonSettings(
+          path.dirname(service.getConfigFilePath()),
+          body.settings as unknown as PythonToolSettings,
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async pythonRun(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.code !== 'string') throw unavailable();
+      const settings = await readPythonSettings(path.dirname(service.getConfigFilePath()));
+      const deps: PythonDeps = {
+        settings: () => settings,
+        paths: () =>
+          resolvePythonSandboxPaths({
+            appPath: app.getAppPath(),
+            packaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            pyodideDir: process.env.LOCAL_LLM_PYODIDE_DIR,
+          }),
+      };
+      const args: Record<string, unknown> = { code: body.code };
+      if (typeof body.timeoutSeconds === 'number') args.timeout_seconds = body.timeoutSeconds;
+      const result = await runPythonTool('run_python', args, deps);
+      return result ?? { text: '未知工具。', isError: true };
+    },
     async pdfRead(context) {
       const body = context?.requestBody?.body;
       if (!isRecord(body) || typeof body.path !== 'string' || !body.path.trim()) throw unavailable();
@@ -3338,6 +3391,7 @@ export function createLocalLlmHandlers(
           path.join(path.dirname(service.getConfigFilePath()), 're'),
         );
         const webSettings = await readWebSettings(path.dirname(service.getConfigFilePath()));
+        const pythonSettings = await readPythonSettings(path.dirname(service.getConfigFilePath()));
         // 技能（内置 + 用户目录）
         const skills = settings.skills
           ? await new SkillLibrary({
@@ -3379,6 +3433,17 @@ export function createLocalLlmHandlers(
           ...(await listReaTools()),
           ...webTools,
           ...skillTools,
+          ...(pythonSettings.enabled
+            ? [
+                {
+                  serverId: 'builtin-python',
+                  serverName: 'python',
+                  name: PYTHON_TOOL_DEF.name,
+                  description: PYTHON_TOOL_DEF.description,
+                  inputSchema: PYTHON_TOOL_DEF.inputSchema,
+                },
+              ]
+            : []),
         ];
         const callTool = async (
           tool: ReToolInfo,
@@ -3400,6 +3465,20 @@ export function createLocalLlmHandlers(
                   text: unknownSkillText(name, skills.map((item) => item.name)),
                   isError: true,
                 };
+          }
+          if (tool.serverId === 'builtin-python') {
+            const deps: PythonDeps = {
+              settings: () => pythonSettings,
+              paths: () =>
+                resolvePythonSandboxPaths({
+                  appPath: app.getAppPath(),
+                  packaged: app.isPackaged,
+                  resourcesPath: process.resourcesPath,
+                  pyodideDir: process.env.LOCAL_LLM_PYODIDE_DIR,
+                }),
+            };
+            const result = await runPythonTool(tool.name, args, deps);
+            return result ?? { text: `未知工具：${tool.name}`, isError: true };
           }
           return callReaTool(tool, args);
         };

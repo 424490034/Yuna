@@ -1901,6 +1901,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：phone（手机访问）或 guided 增强 / re clone。
 
+## 190. Python 沙箱工具（run_python）
+
+- 新增 `shared/localLlm/python.ts`：`PythonToolSettings`、超时上下限、`DEFAULT_PYTHON_SETTINGS`、代码 / 输出上限。
+- 新增 `resources/local-llm/python-sandbox/runner.cjs`：沙箱子进程脚本（Node 权限模型自检、Pyodide 加载、切断模块加载 / 进程绑定 / 网络 API、stdout 单行 JSON）。
+- 新增 `main/utils/localLlm/pythonSandbox.ts`：`PYTHON_TOOL_DEF`、`resolvePythonSandboxPaths`（打包 / 开发态与 `LOCAL_LLM_PYODIDE_DIR`）、`runInSandbox`（干净环境、超时 SIGKILL、AbortSignal）、`formatRun`、`runPythonTool`。
+- 新增 `main/utils/localLlm/pythonSettingsStore.ts`：`python.json` 读写与超时夹取（5–300）。
+- 新增路由 `/local-llm/python/settings-get|settings-save|run` 与 API；RE 工具循环在启用时并入 `run_python`（`builtin-python`），`ReSettingsDialog` 新增开关与单次最长秒数。
+- 新增 `pythonSandbox.test.ts`（路径解析、成功运行、关闭 / 空码 / 超长码、超时击杀）与 `pythonSettingsStore.test.ts`。
+- 验证：全量 localLlm 回归 101 suites / 543 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：phone（手机访问）或 guided 增强 / re clone / VastPage。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

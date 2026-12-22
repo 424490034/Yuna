@@ -8,6 +8,8 @@ import styled from 'styled-components';
 import type { ReSettings } from '../../../../../../../../shared/localLlm/rePractice';
 import type { WebToolSettings } from '../../../../../../../../shared/localLlm/web';
 import { DEFAULT_WEB_SETTINGS, WEB_PROVIDER_LABELS } from '../../../../../../../../shared/localLlm/web';
+import type { PythonToolSettings } from '../../../../../../../../shared/localLlm/python';
+import { DEFAULT_PYTHON_SETTINGS } from '../../../../../../../../shared/localLlm/python';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
@@ -53,6 +55,8 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
   const [saving, setSaving] = useState(false);
   // 网页工具设置
   const [web, setWeb] = useState<WebToolSettings>(DEFAULT_WEB_SETTINGS);
+  // Python 工具设置
+  const [python, setPython] = useState<PythonToolSettings>(DEFAULT_PYTHON_SETTINGS);
 
   // 打开时读取设置
   useEffect(() => {
@@ -65,6 +69,10 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
       .webSettingsGet()
       .then(setWeb)
       .catch(() => setWeb(DEFAULT_WEB_SETTINGS));
+    void localLlmApi
+      .pythonSettingsGet()
+      .then(setPython)
+      .catch(() => setPython(DEFAULT_PYTHON_SETTINGS));
   }, [props.open]);
 
   // 保存
@@ -74,11 +82,12 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
     try {
       await localLlmApi.reSettingsSave(settings);
       await localLlmApi.webSettingsSave(web);
+      await localLlmApi.pythonSettingsSave(python);
       props.onClose();
     } finally {
       setSaving(false);
     }
-  }, [props, saving, settings, web]);
+  }, [props, python, saving, settings, web]);
 
   return (
     <Modal
@@ -174,6 +183,28 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
           checked={web.allowLocal}
           disabled={!web.enabled}
           onChange={(checked) => setWeb((previous) => ({ ...previous, allowLocal: checked }))}
+        />
+      </Field>
+      <Field>
+        <span>Python 沙箱工具（run_python，接入 RE 工具循环）</span>
+        <Switch
+          checked={python.enabled}
+          onChange={(checked) => setPython((previous) => ({ ...previous, enabled: checked }))}
+        />
+      </Field>
+      <Field>
+        <span>单次运行最长秒数（5–300）</span>
+        <InputNumber
+          min={5}
+          max={300}
+          value={python.timeoutSeconds}
+          disabled={!python.enabled}
+          onChange={(value) =>
+            setPython((previous) => ({
+              ...previous,
+              timeoutSeconds: typeof value === 'number' ? value : previous.timeoutSeconds,
+            }))
+          }
         />
       </Field>
       <Row>

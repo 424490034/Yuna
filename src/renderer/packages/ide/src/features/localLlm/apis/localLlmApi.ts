@@ -115,6 +115,7 @@ import type {
   RagChatSource,
   RagSettings,
 } from '../../../../../../../shared/localLlm/rag';
+import type { PythonToolSettings } from '../../../../../../../shared/localLlm/python';
 import type {
   DatasetCreate,
   DatasetItem,
@@ -496,6 +497,13 @@ export interface LocalLlmApi {
     query?: string;
     offset?: number;
   }) => Promise<{ text: string; isError: boolean }>;
+  // Python 沙箱工具
+  pythonSettingsGet: () => Promise<PythonToolSettings>;
+  pythonSettingsSave: (settings: PythonToolSettings) => Promise<PythonToolSettings>;
+  pythonRun: (
+    code: string,
+    timeoutSeconds?: number,
+  ) => Promise<{ text: string; isError: boolean }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1752,6 +1760,18 @@ export const localLlmApi: LocalLlmApi = {
   },
   async readPdf(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.pdfRead.path, input)) as {
+      text: string;
+      isError: boolean;
+    };
+  },
+  async pythonSettingsGet() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.pythonSettingsGet.path, {})) as PythonToolSettings;
+  },
+  async pythonSettingsSave(settings) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.pythonSettingsSave.path, { settings })) as PythonToolSettings;
+  },
+  async pythonRun(code, timeoutSeconds) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.pythonRun.path, { code, timeoutSeconds })) as {
       text: string;
       isError: boolean;
     };

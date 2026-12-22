@@ -1711,6 +1711,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   ragSettingsSave: { name: 'LocalLlmRagSettingsSave', path: '/local-llm/rag/settings-save' },
   // PDF 读取
   pdfRead: { name: 'LocalLlmPdfRead', path: '/local-llm/pdf/read' },
+  // Python 沙箱工具
+  pythonSettingsGet: { name: 'LocalLlmPythonSettingsGet', path: '/local-llm/python/settings-get' },
+  pythonSettingsSave: { name: 'LocalLlmPythonSettingsSave', path: '/local-llm/python/settings-save' },
+  pythonRun: { name: 'LocalLlmPythonRun', path: '/local-llm/python/run' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话
