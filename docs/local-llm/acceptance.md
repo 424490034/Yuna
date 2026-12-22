@@ -1845,6 +1845,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RAG 索引服务（扫描文件夹、建索引持久化、检索）与路由 / 页面。
 
+## 185. RAG 索引服务
+
+- 新增 `main/utils/localLlm/ragService.ts`（`RagService`）：
+  - `listRagFiles`（最多 20 层、跳过隐藏 / 链接 / RAG_SKIP_DIRS，按扩展名筛选）；
+  - `init` / `list` / `add`（校验绝对路径、目录存在、去重）/ `remove`；
+  - `reindex(id, full)` 队列 + 后台 `build`：按 size / mtime 复用未变文件、`chunksOf`（文本 / HTML → htmlToText / PDF 经 `readPdf`）、`embedPrefixes(model).doc` 前缀 + 批量嵌入、维度校验、原子写 `vectors.bin` 与 `index.json`（每文件夹一份索引）、进度与错误记录；
+  - `search(folderIds, query, k)`：查询前缀嵌入 → 余弦点积排序 → `RagHit`（行号或页号、四舍五入 score）。
+- 新增 `ragService.test.ts`（扫描过滤、建索引、检索 alpha 命中 a.md、重复添加报错、移除）。
+- 验证：ragService 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RAG 路由 / API 与文档文件夹页面。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
