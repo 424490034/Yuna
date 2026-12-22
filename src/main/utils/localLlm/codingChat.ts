@@ -11,6 +11,8 @@ import type {
   LocalLlmSnapshot,
 } from '../../../shared/localLlm/contracts';
 import type { LocalLlmHttpClient } from './LocalLlmHttpClient';
+import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getOpenRouterRuntime } from './openRouterRuntime';
 
 // 对话使用的服务端口
 export interface CodingChatService {
@@ -18,6 +20,8 @@ export interface CodingChatService {
   refreshInstances(): Promise<unknown>;
   loadInstance(request: LocalLlmLoadRequest): Promise<{ fault: unknown }>;
   getSupervisor(): { getHttpClient(): LocalLlmHttpClient | null };
+  // 配置目录（用于 OpenRouter 等服务）；测试假服务可缺省
+  getConfigFilePath?: () => string;
 }
 
 // 一条对话消息
@@ -120,6 +124,27 @@ export async function runModeChat(
 ): Promise<{ text: string }> {
   if (!Array.isArray(input.messages) || input.messages.length === 0) {
     throw new Error('消息不能为空。');
+  }
+  // 云模型：经 OpenRouter 网关（不加载本地实例）
+  if (input.modelId && isCloudModelId(input.modelId)) {
+    const router = getOpenRouterRuntime(service);
+    if (!router) throw new Error('OpenRouter 服务不可用。');
+    const modes = modeDefaults(input.modelId);
+    const sampling = resolveModeSampling(modes, input.mode);
+    const system = withPromptExtra(input.systemPrompt, modePromptExtra(modes, input.mode));
+    const result = await router.chat({
+      model: input.modelId.slice(CLOUD_ID_PREFIX.length),
+      messages: [
+        { role: 'system', content: system },
+        ...input.messages.map((message) => ({ role: message.role, content: message.content })),
+      ],
+      ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
+      ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
+      ...(sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? { max_tokens: sampling.max_tokens } : {}),
+    });
+    if (!result.ok) throw new Error(result.error);
+    const value = result.value as { choices?: { message?: { content?: string } }[] };
+    return { text: value.choices?.[0]?.message?.content ?? '' };
   }
   const model = await resolveModel(service, input.modelId, modeDefaults, input.mode);
   const client = service.getSupervisor().getHttpClient();

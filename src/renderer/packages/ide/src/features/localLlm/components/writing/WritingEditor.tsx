@@ -373,10 +373,19 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
 
   // 读取模型列表
   useEffect(() => {
-    void localLlmApi
-      .adventureModels()
-      .then(setModels)
-      .catch(() => undefined);
+    void Promise.all([
+      localLlmApi.adventureModels().catch(() => []),
+      localLlmApi
+        .cloudState()
+        .then((state) =>
+          state.models.map((model) => ({
+            id: `openrouter/${model.slug}`,
+            name: `${model.info.name || model.slug}（OpenRouter）`,
+            loaded: true,
+          })),
+        )
+        .catch(() => []),
+    ]).then(([local, cloud]) => setModels([...local, ...cloud]));
   }, []);
 
   // 读取已保存的检查结果

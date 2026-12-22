@@ -1686,6 +1686,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：把云模型接入 Writing / Adventure / RE（模型解析）、remote（vast.ai）等。
 
+## 170. 云模型 id（openrouter/<slug>）接入 Coding 与 Writing
+
+- 新增 `main/utils/localLlm/openRouterRuntime.ts`：主进程共享的 `OpenRouterService` 单例（`getOpenRouterRuntime(service)` 需要 `getConfigFilePath`，测试假服务缺省时返回 null）。
+- `CodingChatService` / `AdventureRunsService` 新增可选 `getConfigFilePath?: () => string`。
+- `runModeChat`（Coding 及使用它的模式对话）：`modelId` 以 `openrouter/` 开头时走 `OpenRouterService.chat`（系统提示 + 模式采样 temperature / top_p / max_tokens），不加载本地实例。
+- `writingRuns.run`：项目 modelId 为云模型时用 OpenRouter 网关（system + 用户消息），本地模型仍走原路径。
+- `WritingEditor` / `CodingWorkspace` 模型下拉在本地模型后追加 OpenRouter 已添加模型（id `openrouter/<slug>`，名称带“（OpenRouter）”）。
+- `codingChat.test.ts` 新增云模型分支用例；`WritingEditor.test.tsx` 的 mock 增加 `cloudState`。
+- 验证：codingChat / writingRuns / WritingEditor 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Adventure / RE 等其余模式接入云模型；remote（vast.ai）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

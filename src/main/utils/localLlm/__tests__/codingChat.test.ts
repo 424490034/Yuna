@@ -3,7 +3,7 @@
  * @jest-environment node
  */
 import type { LocalLlmSnapshot } from '../../../../shared/localLlm/contracts';
-import { CODING_SYSTEM_PROMPT, runCodingChat } from '../codingChat';
+import { CODING_SYSTEM_PROMPT, runCodingChat, runModeChat } from '../codingChat';
 
 describe('runCodingChat', () => {
   it('构造 system 提示与对话消息并返回模型文本', async () => {
@@ -41,5 +41,22 @@ describe('runCodingChat', () => {
     expect(call.messages[1]).toEqual({ role: 'user', content: 'print 1' });
     expect(call.max_tokens).toBe(1024);
     expect(CODING_SYSTEM_PROMPT).toContain('coding assistant');
+  });
+
+  it('云模型 id 走 OpenRouter 分支（缺少配置路径时报错）', async () => {
+    const service = {
+      getSnapshot: () => ({ instances: [], models: [] }) as unknown as LocalLlmSnapshot,
+      refreshInstances: async () => undefined,
+      loadInstance: async () => ({ fault: null }),
+      getSupervisor: () => ({ getHttpClient: () => null }),
+    };
+    await expect(
+      runModeChat(service, () => undefined, {
+        mode: 'coding',
+        systemPrompt: 'sys',
+        modelId: 'openrouter/a/b',
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    ).rejects.toThrow('OpenRouter 服务不可用');
   });
 });

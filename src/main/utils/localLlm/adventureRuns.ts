@@ -42,6 +42,8 @@ export interface AdventureRunsService {
   refreshInstances(): Promise<unknown>;
   loadInstance(request: LocalLlmLoadRequest): Promise<{ fault: unknown }>;
   getSupervisor(): { getHttpClient(): LocalLlmHttpClient | null };
+  // 配置目录（用于 OpenRouter 等服务）；测试假服务可缺省
+  getConfigFilePath?: () => string;
 }
 
 // 生成任务依赖

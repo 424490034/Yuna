@@ -17,6 +17,8 @@ import { WRITING_JOB_KINDS } from '../../../shared/localLlm/writing';
 import type { AdventureRunsService } from './adventureRuns';
 import { checkWritingId, type WritingStore } from './writingStore';
 import type { LocalLlmModeSampling } from '../../../shared/localLlm/contracts';
+import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getOpenRouterRuntime } from './openRouterRuntime';
 
 // 写作任务依赖
 export interface WritingRunsDeps {
@@ -248,33 +250,57 @@ export class WritingRuns {
   // 执行一次写作
   private async run(rec: JobRec): Promise<void> {
     const state = await this.deps.store.get(rec.job.projectId);
-    const model = await this.resolveModel(state.project.modelId);
+    const cloudModel = !!state.project.modelId && isCloudModelId(state.project.modelId);
+    const model = cloudModel
+      ? { modelId: state.project.modelId ?? '', contextLength: 32768 }
+      : await this.resolveModel(state.project.modelId);
     if (rec.stopRequested) return this.finish(rec, 'stopped');
     const modes = this.deps.modeDefaults?.(model.modelId);
     const sampling = resolveModeSampling(modes, 'writing');
     const system = withPromptExtra(writingSystemMessage(state.project), modePromptExtra(modes, 'writing'));
     const user = writingUserMessage(state, rec.job.sceneId, rec.job.kind);
     if (!user) throw new Error('没有找到这个场景。');
-    const client = this.deps.service.getSupervisor().getHttpClient();
-    if (!client) throw new Error('本地模型引擎尚未就绪。');
+    const client = cloudModel ? null : this.deps.service.getSupervisor().getHttpClient();
+    if (!cloudModel && !client) throw new Error('本地模型引擎尚未就绪。');
     this.setStatus(rec, 'writing', { text: '' });
     const controller = new AbortController();
     rec.controller = controller;
     try {
-      const result = await client.chatCompletions(
-        {
-          model: model.modelId,
+      let text: string;
+      if (cloudModel) {
+        const router = getOpenRouterRuntime(this.deps.service);
+        if (!router) throw new Error('OpenRouter 服务不可用。');
+        const result = await router.chat({
+          model: model.modelId.slice(CLOUD_ID_PREFIX.length),
           messages: [
             { role: 'system', content: system },
             { role: 'user', content: user },
           ],
-          ...samplingRequest(sampling, 1024, this.seed()),
-        },
-        { signal: controller.signal },
-      );
-      if (rec.stopRequested) return this.finish(rec, 'stopped');
-      if (!result.ok) throw new Error('模型调用失败。');
-      const text = result.value.choices[0]?.message?.content ?? '';
+          ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
+          ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
+          max_tokens: sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? sampling.max_tokens : 1024,
+        });
+        if (rec.stopRequested) return this.finish(rec, 'stopped');
+        if (!result.ok) throw new Error(result.error);
+        const value = result.value as { choices?: { message?: { content?: string } }[] };
+        text = value.choices?.[0]?.message?.content ?? '';
+      } else {
+        if (!client) throw new Error('本地模型引擎尚未就绪。');
+        const result = await client.chatCompletions(
+          {
+            model: model.modelId,
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: user },
+            ],
+            ...samplingRequest(sampling, 1024, this.seed()),
+          },
+          { signal: controller.signal },
+        );
+        if (rec.stopRequested) return this.finish(rec, 'stopped');
+        if (!result.ok) throw new Error('模型调用失败。');
+        text = result.value.choices[0]?.message?.content ?? '';
+      }
       if (!text.trim()) throw new Error('模型没有返回文本。');
       this.finish(rec, 'done', { text });
     } finally {

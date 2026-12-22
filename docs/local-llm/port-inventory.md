@@ -12,7 +12,7 @@
 | adventure | 980 | ✅ | `adventureStore.ts` / `adventureRuns.ts` / `shared/adventure*.ts` / Adventure 工作区 |
 | bench（wbench 写作基准） | 1064 | ✅ | `writingBench.ts` 纯逻辑 + `writingBenchService.ts`（运行 / 提示词存储、后台生成、自动配对）+ 8 条路由 / API + 写作基准页面（运行列表 / 新建 / 输出 / 投票 / Elo） |
 | chat | — | — | 排除（Chat 不搬） |
-| cloud（OpenRouter） | 2207 | ◐ | `cloud.ts` + `openRouterService.ts`（含 chat 网关与按 usage 的花费扣减 / 每日限额）+ 9 条路由 / API + OpenRouter 页面已搬；缺流式 / 重试细节与把云模型接入 Writing / Adventure / RE 各模式 |
+| cloud（OpenRouter） | 2207 | ◐ | `cloud.ts` + `openRouterService.ts`（含 chat 网关与按 usage 的花费扣减 / 每日限额）+ 9 条路由 / API + OpenRouter 页面 + `openrouter/<slug>` 模型 id 接入 Coding（runModeChat）与 Writing（writingRuns、模型下拉）已搬；缺流式 / 重试细节与 Adventure / RE 接入 |
 | compare（对话对比） | 81 | — | 属于 Chat，排除 |
 | dataset（数据集批量生成 / 评审） | 390 | ✅ | 纯逻辑 + 运行服务 + 路由 / API + Dataset 页面（列表 / 新建 / 运行详情 / 评审 / 重试 / 导出 / 文件导入 / 删除运行） |
 | discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |

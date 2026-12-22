@@ -47,6 +47,7 @@ jest.mock('../apis/localLlmApi', () => ({
     writingJobs: jest.fn(async () => []),
     writingChecks: jest.fn(async () => ({})),
     adventureModels: jest.fn(async () => []),
+    cloudState: jest.fn(async () => ({ models: [] })),
     getModeDefaults: jest.fn(async () => ({})),
     getLoadedPreset: jest.fn(async () => null),
   },
