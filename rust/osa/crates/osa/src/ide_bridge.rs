@@ -169,7 +169,7 @@ fn thread_gone(err: &str) -> bool {
 }
 
 /// 建委派线程 + 把任务发进去，返回线程号。桥连不上时先尽力拉起 IDE 再重试一次。
-async fn create_and_send(workspace: &str, goal: &str) -> Result<String, String> {
+async fn create_and_send(workspace: &str, goal: &str, team_mode: bool) -> Result<String, String> {
     let made = match call("chat.createThread", json!([{"workspacePath": workspace}])).await {
         Ok(x) => x,
         Err(first_err) => {
@@ -195,7 +195,12 @@ async fn create_and_send(workspace: &str, goal: &str) -> Result<String, String> 
         return Err(t!("IDE 里建不了委派线程（{why}）", why = py::str_of(&made["error"])));
     }
     let thread = py::str_of(&made["id"]);
-    let sent = call("chat.send", json!([{"threadId": thread.clone(), "text": goal}])).await?;
+    // 团队群（有共享工作区）的委派以 IDE team 模式执行：IDE 侧 Lead 可派生 subagent 树协作
+    let mut payload = json!({"threadId": thread.clone(), "text": goal});
+    if team_mode {
+        payload["mode"] = json!("team");
+    }
+    let sent = call("chat.send", json!([payload])).await?;
     if !py::truthy(&sent["ok"]) {
         return Err(t!("任务发不进 IDE（{why}）", why = py::str_of(&sent["error"])));
     }
@@ -313,6 +318,14 @@ pub async fn tool_delegate(c: Call) -> Out {
         return blocked("没写 task（要做什么）。写清楚任务再委派".to_string());
     }
     // 1. 启动基线：工作区指纹（建线程前取一次，握手时用它判断「IDE 是不是真的在干活」）
+    // 团队模式群（有群共享工作区）：IDE 委派用 team 模式，让 IDE Lead 承担 subagent 树
+    let team_mode = crate::bots::chat(c.chat_id)
+        .map(|chat| {
+            chat["kind"] == "group"
+                && crate::team::enabled(&chat)
+                && !crate::team::workspace(&chat).is_empty()
+        })
+        .unwrap_or(false);
     let base_fp = match call("chat.activity", json!([{"workspacePath": chosen}])).await {
         Ok(x) => py::str_of(&x["fp"]),
         Err(_) => String::new(),
@@ -323,7 +336,7 @@ pub async fn tool_delegate(c: Call) -> Out {
     let mut restarts: u32 = 0;
     let mut thread = String::new();
     loop {
-        match create_and_send(&chosen, &goal).await {
+    match create_and_send(&chosen, &goal, team_mode).await {
             Ok(t) => thread = t,
             Err(e) => return blocked(e),
         }
