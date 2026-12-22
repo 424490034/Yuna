@@ -2478,3 +2478,11 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - GpuSweepDialog：4 个候选解析函数外迁 `utils/gpuSweepParse.ts`（357 行）；SummaryBar：硬件摘要 / 活动目标迁 `utils/summaryHelpers.ts`（273 行）。
 - ModelLibrary：11 个工具弹窗抽 `ModelToolDialogs`（295 行）。
 - 验证：全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+## 225. 组件拆分第四批（Re / Vast / Guided / Discover）
+
+- ReWorkspace（497 -> 347）：会话列表视图抽 `ReListView`、消息流抽 `ReMessages`、会话头部抽 `ReSessionHeader`，`OUTCOME_OPTIONS` 迁 `reWorkspaceHelpers.ts`。
+- VastWorkspace（468 -> 302）：探测 / 后台任务 / 隧道 / 模型文件整段逻辑抽 `hooks/useVastRemoteOps.ts`（组件解构同名变量，JSX 零改动）。
+- WritingGuidedDialog（376 -> 321）：章节步抽 `GuidedChaptersStep`，场景 / 写作 / 完成三步抽 `GuidedPlanSteps.tsx`。
+- DiscoverDialog（415 -> 276）：结果列表抽 `DiscoverResults`（含 isActive 下载态判定），主文件仅留搜索与下载调度。
+- 验证：渲染层 12 suites / 54 tests、全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40。

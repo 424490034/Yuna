@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Modal, Select } from 'antd';
+import { Modal } from 'antd';
 import type {
   WritingChapterProposal,
   WritingGuidedSettings,
@@ -15,7 +15,9 @@ import type {
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
 import { GuidedSettingsStep } from './GuidedSettingsStep';
-import { Steps, StepActive, Row, Proposal, Hint, SelectWidth } from './writingGuidedDialogStyled';
+import { GuidedChaptersStep } from './GuidedChaptersStep';
+import { GuidedScenesStep, GuidedWriteStep, GuidedDoneStep } from './GuidedPlanSteps';
+import { Steps, StepActive, Hint } from './writingGuidedDialogStyled';
 
 // 步骤标签
 const STEP_LABELS: Record<WritingGuidedState['step'], string> = {
@@ -289,109 +291,44 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
         />
       ) : null}
       {guided.step === 'chapters' ? (
-        <>
-          <Row>
-            <Button size="small" loading={busy} disabled={busy} onClick={() => void planActs()}>
-              先分幕（两阶段规划）
-            </Button>
-            <Button size="small" disabled={busy || (acts.length === 0 && (guided.acts ?? []).length === 0)} onClick={() => void clearActs()}>
-              清除幕
-            </Button>
-          </Row>
-          {(acts.length ? acts : guided.acts ?? []).map((act, index) => (
-            <Proposal key={`${act.title}-${index}`}>
-              {`第 ${index + 1} 幕 ${act.title}：${act.intent}`}
-            </Proposal>
-          ))}
-          <Row>
-            <Button loading={busy} disabled={busy} onClick={() => void planChapters()}>
-              重新生成章节规划
-            </Button>
-            <Button
-              type="primary"
-              loading={busy}
-              disabled={busy || !chapters || chapters.length === 0}
-              onClick={() => void adoptChapters()}
-            >
-              采用章节规划
-            </Button>
-          </Row>
-          {chapters?.map((chapter, index) => (
-            <Proposal key={`${chapter.title}-${index}`}>
-              {chapter.title}：{chapter.summary}
-            </Proposal>
-          ))}
-          <Hint>采用后会替换现有大纲章节（场景为空），然后进入场景规划。</Hint>
-        </>
+        <GuidedChaptersStep
+          guided={guided}
+          acts={acts}
+          chapters={chapters}
+          busy={busy}
+          onPlanActs={() => void planActs()}
+          onClearActs={() => void clearActs()}
+          onPlanChapters={() => void planChapters()}
+          onAdopt={() => void adoptChapters()}
+        />
       ) : null}
       {guided.step === 'scenes' ? (
-        <>
-          <Row>
-            <SelectWidth>
-              <Select
-                value={guided.planningChapterId ?? undefined}
-                options={props.state.outline.chapters.map((chapter) => ({
-                  value: chapter.id,
-                  label: chapter.title,
-                }))}
-                onChange={(value: string) => {
-                  void saveGuided({ ...guided, planningChapterId: value });
-                  setScenes(null);
-                }}
-              />
-            </SelectWidth>
-            <Button loading={busy} disabled={busy} onClick={() => void planScenes()}>
-              生成场景规划
-            </Button>
-            <Button
-              type="primary"
-              loading={busy}
-              disabled={busy || !scenes || scenes.length === 0}
-              onClick={() => void adoptScenes()}
-            >
-              采用场景规划
-            </Button>
-          </Row>
-          {scenes?.map((scene, index) => (
-            <Proposal key={`${scene.title}-${index}`}>
-              {scene.title}：{scene.beats}
-            </Proposal>
-          ))}
-          <Hint>采用后会替换该章节的场景列表，然后进入写作步骤。</Hint>
-        </>
+        <GuidedScenesStep
+          guided={guided}
+          outline={props.state.outline}
+          scenes={scenes}
+          busy={busy}
+          onSelectChapter={(value) => {
+            void saveGuided({ ...guided, planningChapterId: value });
+            setScenes(null);
+          }}
+          onPlan={() => void planScenes()}
+          onAdopt={() => void adoptScenes()}
+        />
       ) : null}
       {guided.step === 'write' ? (
-        <>
-          <Hint>章节与场景规划已完成。在编辑器中写场景（起草 / 续写 / 检查 / 历史 / 设定集 / 状态）。</Hint>
-          <Row>
-            <Button
-              type="primary"
-              onClick={() => {
-                if (guided.writingSceneId) props.selectScene(guided.writingSceneId);
-                props.onClose();
-              }}
-            >
-              开始写作
-            </Button>
-          <Button
-            loading={busy}
-            disabled={busy}
-            onClick={() => void saveGuided({ ...guided, step: 'done' })}
-          >
-            完成向导
-          </Button>
-          </Row>
-        </>
+        <GuidedWriteStep
+          writingSceneId={guided.writingSceneId}
+          busy={busy}
+          onStart={() => {
+            if (guided.writingSceneId) props.selectScene(guided.writingSceneId);
+            props.onClose();
+          }}
+          onFinish={() => void saveGuided({ ...guided, step: 'done' })}
+        />
       ) : null}
       {guided.step === 'done' ? (
-        <>
-          <Hint>向导已完成。可以继续在编辑器中写作。</Hint>
-          <Row>
-            <Button loading={busy} disabled={busy} onClick={() => void saveGuided({ ...guided, step: 'settings' })}>
-              重新开始向导
-            </Button>
-          </Row>
-        </>
+        <GuidedDoneStep busy={busy} onRestart={() => void saveGuided({ ...guided, step: 'settings' })} />
       ) : null}
       {message ? <Hint>{message}</Hint> : null}
     </Modal>

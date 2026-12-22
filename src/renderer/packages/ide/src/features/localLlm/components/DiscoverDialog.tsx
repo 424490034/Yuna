@@ -3,15 +3,8 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal, Spin } from 'antd';
+import { Input, Modal } from 'antd';
 import {
-  CheckCircleOutlined,
-  DownloadOutlined,
-  FileSearchOutlined,
-  StopOutlined,
-} from '@ant-design/icons';
-import {
-  LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDiscoverFile,
   type LocalLlmDiscoverModel,
   type LocalLlmModelDownloadStatus,
@@ -19,10 +12,9 @@ import {
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
-import { formatBytes } from '../utils/modelFormat';
-import { ResultList, ResultItem, RepoId, RepoHeader, RepoMain, RepoMeta, FileList, FileRow, FileInfo, DownloadMeta, Notice } from './discoverDialogStyled';
 import { DiscoverUpdates } from './DiscoverUpdates';
-import { fitLabel, formatCount, isActiveDownload } from './discoverHelpers';
+import { DiscoverResults } from './DiscoverResults';
+import { isActiveDownload } from './discoverHelpers';
 
 // 发现窗口属性
 interface DiscoverDialogProps {
@@ -275,141 +267,21 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
         onCheck={() => void handleCheckUpdates()}
         onApply={(notice) => void handleApplyUpdate(notice)}
       />
-      {loading ? (
-        <Notice>
-          <Spin size="small" /> 正在搜索…
-        </Notice>
-      ) : failed ? (
-        <Notice>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</Notice>
-      ) : models === null ? (
-        <Notice>输入关键词后搜索 Hugging Face 上的 GGUF 仓库。</Notice>
-      ) : models.length === 0 ? (
-        <Notice>没有找到匹配的 GGUF 仓库。</Notice>
-      ) : (
-        <ResultList aria-label="Hugging Face GGUF 搜索结果">
-          {models.map((model) => (
-            <ResultItem key={model.id}>
-              <RepoHeader>
-                <RepoMain>
-                  <RepoId>{model.id}</RepoId>
-                </RepoMain>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<FileSearchOutlined />}
-                  title="查看 GGUF 文件"
-                  aria-label={`查看 ${model.id} 的 GGUF 文件`}
-                  loading={filesLoadingId === model.id}
-                  disabled={filesLoadingId !== null && filesLoadingId !== model.id}
-                  onClick={() => {
-                    void handleOpenFiles(model.id);
-                  }}
-                />
-              </RepoHeader>
-              <RepoMeta>
-                下载 {formatCount(model.downloads)} · 点赞 {formatCount(model.likes)} ·{' '}
-                {model.gated ? '需要授权' : '公开'} · {model.ggufFiles.length} 个 GGUF 文件
-              </RepoMeta>
-              {model.ggufFiles.length > 0 ? (
-                <RepoMeta>{model.ggufFiles.slice(0, 4).join('、')}</RepoMeta>
-              ) : null}
-              {detailId === model.id ? (
-                <FileList aria-label={`${model.id} 的 GGUF 文件`}>
-                  {detailFailed
-                    ? LOCAL_LLM_UNAVAILABLE_MESSAGE
-                    : detailFiles.length === 0
-                      ? '没有可用的 GGUF 文件详情。'
-                      : detailFiles.map((file) => (
-                          <FileRow key={file.name}>
-                            <FileInfo>
-                              {file.name} ·{' '}
-                              {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
-                              {file.quantization ?? '未知量化'} · {fitLabel(file.fit)}
-                              {file.downloaded ? ' · 已下载' : ''}
-                            </FileInfo>
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={
-                                downloadTask?.repoId === model.id &&
-                                downloadTask.fileName === file.name &&
-                                downloadTask.state === 'done' ? (
-                                  <CheckCircleOutlined />
-                                ) : (
-                                  <DownloadOutlined />
-                                )
-                              }
-                              title="下载此 GGUF 文件"
-                              aria-label={`下载 ${file.name}`}
-                              loading={
-                                downloadTask?.repoId === model.id &&
-                                downloadTask.fileName === file.name &&
-                                (downloadTask.state === 'queued' ||
-                                  downloadTask.state === 'downloading' ||
-                                  downloadTask.state === 'verifying')
-                              }
-                              disabled={
-                                file.downloaded ||
-                                (downloadTask?.repoId === model.id &&
-                                  downloadTask.fileName === file.name &&
-                                  downloadTask.state === 'done') ||
-                                Boolean(
-                                  downloadTask &&
-                                    (downloadTask.state === 'queued' ||
-                                      downloadTask.state === 'downloading' ||
-                                      downloadTask.state === 'verifying') &&
-                                    (downloadTask.repoId !== model.id ||
-                                      downloadTask.fileName !== file.name),
-                                )
-                              }
-                              onClick={() => {
-                                void handleStartDownload(model.id, file);
-                              }}
-                            />
-                          </FileRow>
-                        ))}
-                  {downloadTask && downloadTask.repoId === model.id ? (
-                    <DownloadMeta>
-                      <span>
-                        {downloadTask.state === 'done'
-                        ? `${downloadTask.fileName} 下载完成，模型目录会自动重扫。`
-                          : downloadTask.state === 'cancelled'
-                            ? `${downloadTask.fileName} 已取消下载，可重新点击下载继续（保留断点）。`
-                            : downloadTask.state === 'failed'
-                              ? `${downloadTask.fileName} 下载失败：${downloadTask.error ?? '未知错误'}`
-                              : `${downloadTask.fileName}：${downloadTask.state} · ${
-                                  downloadTask.totalBytes
-                                    ? `${Math.min(100, Math.round((downloadTask.loadedBytes / downloadTask.totalBytes) * 100))}%`
-                                    : `${downloadTask.loadedBytes} 字节`
-                                }`}
-                      </span>
-                      {downloadTask.state === 'queued' ||
-                      downloadTask.state === 'downloading' ||
-                      downloadTask.state === 'verifying' ? (
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<StopOutlined />}
-                          title="取消下载"
-                          aria-label="取消下载"
-                          loading={cancelLoading}
-                          disabled={cancelLoading}
-                          onClick={() => {
-                            void handleCancelDownload();
-                          }}
-                        />
-                      ) : null}
-                    </DownloadMeta>
-                  ) : null}
-                  {downloadRequestFailed ? (
-                    <DownloadMeta>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</DownloadMeta>
-                  ) : null}
-                </FileList>
-              ) : null}
-            </ResultItem>
-          ))}
-        </ResultList>
-      )}
+      <DiscoverResults
+        loading={loading}
+        failed={failed}
+        models={models}
+        filesLoadingId={filesLoadingId}
+        detailId={detailId}
+        detailFiles={detailFiles}
+        detailFailed={detailFailed}
+        downloadTask={downloadTask}
+        downloadRequestFailed={downloadRequestFailed}
+        cancelLoading={cancelLoading}
+        onOpenFiles={(id) => void handleOpenFiles(id)}
+        onDownload={(repoId, file) => void handleStartDownload(repoId, file)}
+        onCancel={() => void handleCancelDownload()}
+      />
     </Modal>
   );
 }

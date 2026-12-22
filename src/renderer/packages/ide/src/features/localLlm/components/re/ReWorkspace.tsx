@@ -3,15 +3,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Popconfirm, Select } from 'antd';
+import { Button, Input } from 'antd';
 import {
-  ArrowLeftOutlined,
-  DeleteOutlined,
-  DownloadOutlined,
-  ExperimentOutlined,
-  PlusOutlined,
   SendOutlined,
-  SettingOutlined,
 } from '@ant-design/icons';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import type { ReSession, ReSessionSummary } from '../../../../../../../../shared/localLlm/re';
@@ -25,17 +19,12 @@ import { localLlmApi } from '../../apis/localLlmApi';
 import { RePracticeDialog } from './RePracticeDialog';
 import { ReSettingsDialog } from './ReSettingsDialog';
 import { ReCreateDialog } from './ReCreateDialog';
+import { ReListView } from './ReListView';
+import { ReMessages } from './ReMessages';
+import { ReSessionHeader } from './ReSessionHeader';
 import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RePracticeTask } from '../../../../../../../../shared/localLlm/rePractice';
-import { Wrap, Header, Title, Messages, MessageColumn, Bubble, ToolBox, Empty, Composer, ComposerColumn, ErrorText, Hint, Row, Scroll, Column, PageHead, PageTitle, PageDesc, ToolRow, Dot, Card, CardHead, CardTitle, CardMeta, SessionRow, SessionMain, SessionTitle, SessionMeta } from './reWorkspaceStyled';
-
-// 结果选项
-const OUTCOME_OPTIONS = [
-  { value: 'unrated', label: '未评定' },
-  { value: 'solved', label: '已解决' },
-  { value: 'partial', label: '部分解决' },
-  { value: 'failed', label: '失败' },
-];
+import { Wrap, Composer, ComposerColumn, ErrorText } from './reWorkspaceStyled';
 
 // Reverse engineering 工作区
 export function ReWorkspace(): ReactElement {
@@ -270,98 +259,22 @@ export function ReWorkspace(): ReactElement {
 
   if (!session) {
     return (
-      <Wrap>
-        <Scroll>
-          <Column>
-            <PageHead>
-              <PageTitle>Reverse Engineering</PageTitle>
-              <PageDesc>
-                用本地模型和 REA 工具分析程序。会话会被记录；完成后可评定结果，并导出轨迹作为训练数据。
-              </PageDesc>
-              {overview ? (
-                <PageDesc>
-                  共 {overview.counts.total} 个会话 · 已解决 {overview.counts.solved} · 克隆{" "}
-                  {overview.counts.clone} · 工具轮 {overview.counts.toolRounds}
-                  {overview.models.length ? ` · 常用模型 ${overview.models[0].model}` : ''}
-                </PageDesc>
-              ) : null}
-            </PageHead>
-            <ToolRow>
-              <Dot $ok={toolCount !== null && toolCount > 0} />
-              <span>
-                {toolCount === null
-                  ? '正在读取 REA MCP 工具…'
-                  : toolCount > 0
-                    ? `REA 工具：${toolCount} 个可用`
-                    : '未检测到 REA MCP 工具：请在 MCP 设置中配置 REA 服务器（工具名以 rea__ 开头）。'}
-              </span>
-            </ToolRow>
-            <Row>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-                新建会话
-              </Button>
-              <Button icon={<ExperimentOutlined />} onClick={() => setPracticeOpen(true)}>
-                练习
-              </Button>
-            <Button
-              icon={<DownloadOutlined />}
-              title="导出全部轨迹为 JSONL"
-              aria-label="导出轨迹"
-              loading={exporting}
-              disabled={exporting}
-              onClick={() => void exportTraces()}
-            >
-                导出轨迹
-              </Button>
-              <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
-                设置
-              </Button>
-            </Row>
-            {error ? <ErrorText>{error}</ErrorText> : null}
-            {exportMessage ? <Hint>{exportMessage}</Hint> : null}
-            <Card>
-              <CardHead>
-                <CardTitle>会话</CardTitle>
-                <CardMeta>{sessions.length} 个</CardMeta>
-              </CardHead>
-              {sessions.length === 0 ? (
-                <Empty>还没有逆向会话。点击“新建会话”开始。</Empty>
-              ) : (
-                sessions.map((item) => (
-                  <SessionRow key={item.id}>
-                    <SessionMain>
-                      <SessionTitle>{item.title}</SessionTitle>
-                      <SessionMeta>
-                        {item.messageCount} 条消息 ·{' '}
-                        {OUTCOME_OPTIONS.find((option) => option.value === item.outcome)?.label ??
-                          '未评定'}
-                        {item.target ? ` · ${item.target}` : ''}
-                      </SessionMeta>
-                    </SessionMain>
-                    <Button size="small" loading={opening} disabled={opening} onClick={() => void open(item.id)}>
-                      打开
-                    </Button>
-                    <Popconfirm
-                      title="删除这个会话？"
-                      okText="删除"
-                      cancelText="取消"
-                      onConfirm={() => void remove(item.id)}
-                    >
-                      <Button
-                        type="text"
-                        shape="circle"
-                        size="small"
-                        icon={<DeleteOutlined />}
-                        title="删除会话"
-                        aria-label={`删除会话 ${item.title}`}
-                      />
-                    </Popconfirm>
-                  </SessionRow>
-                ))
-              )}
-            </Card>
-          </Column>
-        </Scroll>
+      <>
+        <ReListView
+          overview={overview}
+          toolCount={toolCount}
+          error={error}
+          exportMessage={exportMessage}
+          sessions={sessions}
+          opening={opening}
+          exporting={exporting}
+          onNew={() => setCreating(true)}
+          onPractice={() => setPracticeOpen(true)}
+          onExport={() => void exportTraces()}
+          onSettings={() => setSettingsOpen(true)}
+          onOpen={(id) => void open(id)}
+          onDelete={(id) => void remove(id)}
+        />
         {creating ? (
           <ReCreateDialog
             open={creating}
@@ -390,81 +303,33 @@ export function ReWorkspace(): ReactElement {
         {settingsOpen ? (
           <ReSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
         ) : null}
-      </Wrap>
+      </>
     );
   }
 
   return (
     <Wrap>
-      <Header>
-        <Button
-          type="text"
-          shape="circle"
-          size="small"
-          icon={<ArrowLeftOutlined />}
-          title="返回会话列表"
-          aria-label="返回会话列表"
-          onClick={() => {
-            setSession(null);
-            void refresh();
-          }}
-        />
-        <Title>{session.title}</Title>
-        <Hint>
-          {toolCount === null
-            ? ''
-            : toolCount > 0
-              ? `${toolCount} 个 REA 工具`
-              : '无 REA 工具'}
-        </Hint>
-        <Input
-          size="small"
-          value={targetText}
-          placeholder="目标文件/文件夹"
-          onChange={(event) => setTargetText(event.target.value)}
-          onBlur={() => {
-            if (targetText !== session.target) void patchSession({ target: targetText });
-          }}
-        />
-        <Input
-          size="small"
-          value={goalText}
-          placeholder="目标说明"
-          onChange={(event) => setGoalText(event.target.value)}
-          onBlur={() => {
-            if (goalText !== session.goal) void patchSession({ goal: goalText });
-          }}
-        />
-        <Select
-          size="small"
-          value={session.outcome}
-          options={OUTCOME_OPTIONS}
-          onChange={(value: string) => void patchSession({ outcome: value as ReSession['outcome'] })}
-        />
-      </Header>
-      <Messages aria-label="Reverse engineering 对话">
-        <MessageColumn>
-          {session.messages.length === 0 ? (
-            <Empty>
-              描述要分析的二进制或程序，模型会通过 REA MCP 工具（rea__*）获取证据并解释。没有 REA 工具时，请把需要的证据粘贴进来。
-            </Empty>
-          ) : (
-            session.messages.map((message, index) =>
-              message.role === 'tool' ? (
-                <ToolBox key={`tool-${index}`}>
-                  {message.name ? `工具 ${message.name}：` : ''}
-                  {message.content.slice(0, 2000)}
-                </ToolBox>
-              ) : (
-                <Bubble key={`${message.role}-${index}`} $role={message.role}>
-                  {message.content || (message.toolCalls ? `调用工具：${message.toolCalls.map((c) => c.name).join('、')}` : '')}
-                </Bubble>
-              ),
-            )
-          )}
-          <div ref={bottomRef} />
-        </MessageColumn>
-      </Messages>
+      <ReSessionHeader
+        title={session.title}
+        toolCount={toolCount}
+        targetText={targetText}
+        goalText={goalText}
+        outcome={session.outcome}
+        onBack={() => {
+          setSession(null);
+          void refresh();
+        }}
+        onTarget={(value) => setTargetText(value)}
+        onTargetCommit={() => {
+          if (targetText !== session.target) void patchSession({ target: targetText });
+        }}
+        onGoal={(value) => setGoalText(value)}
+        onGoalCommit={() => {
+          if (goalText !== session.goal) void patchSession({ goal: goalText });
+        }}
+        onOutcome={(value) => void patchSession({ outcome: value })}
+      />
+      <ReMessages messages={session.messages} bottomRef={bottomRef} />
       {error ? <ErrorText>{error}</ErrorText> : null}
       <Composer>
         <ComposerColumn>
