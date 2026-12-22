@@ -33,7 +33,7 @@
 | server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签（设置 / 启停 / 日志）已搬；缺更多 OpenAI 兼容端点与自动启动 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
-| voice（语音） | 428 | ✗ | 未搬运 |
+| voice（语音） | 428 | ◐ | `shared/localLlm/voice.ts` 类型与纯函数（转写清理 / 可朗读文本 / 分段 / WAV 编码）+ `voiceSettingsStore.ts` 已搬；缺 whisper-server / llama-tts 进程服务、下载与页面 |
 | wbench | 50 | ✅ | 共享逻辑 + 主进程服务 + 页面已搬（模式页签“写作基准”） |
 | web（网页抓取 / 搜索工具） | 295 | ✅ | `web.ts` + `webHtml.ts` + `webTools.ts` + `webSettingsStore.ts`；设置路由 / API；接入 RE 工具循环（RE 设置窗口可开关、选提供方、SearXNG 地址、允许本机） |
 | writing（写作任务） | 981 | ✅ | `writingRuns.ts` / `writingPrompts.ts` / `WritingEditor` |

@@ -1773,6 +1773,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：vast.ai 租用服务（state / SSH / 模型上传）或 VastPage。
 
+## 178. 语音（voice）共享类型、纯函数与设置存储
+
+- 新增 `shared/localLlm/voice.ts`：`VoiceSettings` / `DEFAULT_VOICE_SETTINGS`、`WHISPER_MODELS` / `WHISPER_REPO`、`TTS_FILES`、`VoiceStatus` / `VoiceDownload` / `VoiceGet`、`cleanTranscript`、`speakableText`、`speechParts`、`encodeWav`、`isWav`。
+- 新增 `main/utils/localLlm/voiceSettingsStore.ts`：`normalizeVoiceSettings`（字符串 trim、ttsGpuLayers 0–999、空 language 回退 auto）、`readVoiceSettings` / `writeVoiceSettings`（`<配置目录>/voice.json`）。
+- 新增 `voice.test.ts`（转写清理、可朗读文本、分段上限、WAV 编码识别）与 `voiceSettingsStore.test.ts`（默认值、规范化、往返）。
+- 验证：voice / voiceSettingsStore 共 5 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：语音服务（whisper-server / llama-tts 进程、状态、下载）与语音设置 UI。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
