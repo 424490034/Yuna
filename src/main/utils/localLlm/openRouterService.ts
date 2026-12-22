@@ -429,4 +429,95 @@ export class OpenRouterService {
     }
     return { ok: true, value: json, cost };
   }
+
+  // 流式对话：原始 SSE 转发给 onChunk，结束后按 usage 记花费
+  async chatStream(
+    body: Record<string, unknown>,
+    onChunk: (chunk: Uint8Array) => void,
+    signal?: AbortSignal,
+  ): Promise<
+    | { ok: true; cost: number }
+    | { ok: false; error: string; kind: CloudErrorKind }
+  > {
+    // 用量形状
+    type ChatUsage = { prompt_tokens?: number; completion_tokens?: number };
+    await this.load();
+    const key = this.apiKey;
+    if (!key) return { ok: false, error: '未保存 OpenRouter 密钥。', kind: 'cloud_key' };
+    const slug = typeof body.model === 'string' ? body.model : '';
+    const def = this.state.models.find((model) => model.slug === slug);
+    if (!def) return { ok: false, error: '模型未添加到 OpenRouter 列表。', kind: 'cloud_request' };
+    const limit = this.state.options.dailyLimitUsd;
+    if (limit !== null && usd(this.state.spend.spent) >= limit) {
+      return { ok: false, error: '已达到每日限额。', kind: 'cloud_limit' };
+    }
+    const f = this.deps.fetchImpl ?? fetch;
+    let res: Response;
+    try {
+      res = await f(`${OPENROUTER_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ ...body, model: slug, stream: true }),
+        signal,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        kind: 'cloud_error',
+      };
+    }
+    if (!res.ok || !res.body) {
+      return { ok: false, error: `OpenRouter 请求失败（HTTP ${res.status}）。`, kind: 'cloud_error' };
+    }
+    // 转发原始字节并从 data 行里找 usage
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let usage: ChatUsage | null = null;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      onChunk(value);
+      buffer += decoder.decode(value, { stream: true });
+      let at = buffer.indexOf('\n');
+      while (at >= 0) {
+        const line = buffer.slice(0, at).trim();
+        buffer = buffer.slice(at + 1);
+        if (line.startsWith('data:')) {
+          const payload = line.slice(5).trim();
+          if (payload && payload !== '[DONE]') {
+            try {
+              const parsed = JSON.parse(payload) as { usage?: ChatUsage };
+              if (parsed.usage) usage = parsed.usage;
+            } catch {
+              // 忽略非 JSON 行
+            }
+          }
+        }
+        at = buffer.indexOf('\n');
+      }
+    }
+    const cost = Math.round(
+      (usage?.prompt_tokens ?? 0) * def.info.prices.promptMax +
+        (usage?.completion_tokens ?? 0) * def.info.prices.completionMax +
+        def.info.prices.request,
+    );
+    if (cost > 0) {
+      this.state = {
+        ...this.state,
+        spend: {
+          ...this.state.spend,
+          spent: this.state.spend.spent + cost,
+          models: {
+            ...this.state.spend.models,
+            [slug]: (this.state.spend.models[slug] ?? 0) + cost,
+          },
+        },
+        rev: this.state.rev + 1,
+      };
+      await this.save();
+    }
+    return { ok: true, cost };
+  }
 }

@@ -165,4 +165,48 @@ describe('LocalApiServer', () => {
       await server.stop();
     }
   });
+
+  it('openrouter/ 模型经云适配转发（列表 / 非流 / 流式）', async () => {
+    const snapshot = { instances: [], models: [] } as unknown as LocalLlmSnapshot;
+    const service = {
+      getSnapshot: () => snapshot,
+      refreshInstances: async () => undefined,
+      loadInstance: async () => ({ fault: null }),
+      getSupervisor: () => ({ getHttpClient: () => null }),
+    };
+    const cloud = {
+      listModels: async () => [{ id: 'openrouter/a/b' }],
+      chat: jest.fn(async () => ({ ok: true, value: { id: 'x', choices: [{ message: { content: 'cloud' } }] } })),
+      chatStream: jest.fn(async (_body: Record<string, unknown>, onChunk: (c: Uint8Array) => void) => {
+        onChunk(new TextEncoder().encode('data: hi\n\n'));
+        return { ok: true };
+      }),
+    };
+    const server = new LocalApiServer({ service: service as never, cloud: cloud as never });
+    const status = await server.start({ ...DEFAULT_API_SERVER_SETTINGS, port: 0 });
+    try {
+      const base = `http://127.0.0.1:${status.port}`;
+      const models = await fetch(`${base}/v1/models`);
+      const list = (await models.json()) as { data: { id: string }[] };
+      expect(list.data.some((m) => m.id === 'openrouter/a/b')).toBe(true);
+      const chat = await fetch(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'openrouter/a/b', messages: [{ role: 'user', content: 'q' }] }),
+      });
+      expect(chat.status).toBe(200);
+      const body = (await chat.json()) as { choices: { message: { content: string } }[] };
+      expect(body.choices[0].message.content).toBe('cloud');
+      expect((cloud.chat as jest.Mock).mock.calls[0][0].model).toBe('a/b');
+      const stream = await fetch(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'openrouter/a/b', stream: true, messages: [] }),
+      });
+      expect(stream.headers.get('content-type')).toContain('text/event-stream');
+      expect(await stream.text()).toBe('data: hi\n\n');
+    } finally {
+      await server.stop();
+    }
+  });
 });

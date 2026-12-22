@@ -1993,6 +1993,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：cloud 流式 / settings 其余项，然后完成度审查。
 
+## 203. OpenRouter 流式对话与 API 服务器云模型直通
+
+- `OpenRouterService.chatStream(body, onChunk, signal?)`：带 `stream: true` 请求，原始 SSE 字节转发；从 `data:` 行解析 usage（prompt / completion tokens），结束后按价格记花费并持久化；限额 / 密钥校验与非流一致。
+- `LocalApiServer`：新增 `LocalApiCloudAdapter` 依赖（`listModels` / `chat` / `chatStream`）；`/v1/models` 列表并入 `allowApps` 的 OpenRouter 模型；`/v1/chat/completions` 对 `openrouter/` 前缀模型直通云端（非流 JSON 透传、流式 SSE 透传），不触碰本地实例。
+- handlers：`getApiServer` 注入云适配（`getOpenRouter`）。
+- 测试：`openRouterService.test.ts` 流式用例（假 SSE 流：转发块数与花费 2000）；`localApiServer.test.ts` 云用例（列表含 openrouter id、非流映射去掉前缀、流式原样返回）。
+- 验证：全量 localLlm 回归 110 suites / 563 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / guided 深度，然后完成度审查。
+
 ## 202. API 服务器：/v1/completions 与模型别名
 
 - `LocalApiServer.handle`：路由去掉尾部斜杠；`GET /v1/models` 同时接受 `/models` 与 `/api/v0/models`；新增 `GET /v1/models/<id>` 单查。

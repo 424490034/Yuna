@@ -1158,7 +1158,28 @@ export function createLocalLlmHandlers(
   };
   // 延迟创建本地 API 服务器
   const getApiServer = (service: LocalLlmService): LocalApiServer => {
-    if (!apiServer) apiServer = new LocalApiServer({ service });
+    if (!apiServer) {
+      apiServer = new LocalApiServer({
+        service,
+        // openrouter/ 模型经云网关
+        cloud: {
+          listModels: async () => {
+            const state = await getOpenRouter(service).getState();
+            return state.models
+              .filter((model) => model.allowApps)
+              .map((model) => ({ id: `openrouter/${model.slug}` }));
+          },
+          chat: async (body) => {
+            const result = await getOpenRouter(service).chat(body);
+            return result.ok ? { ok: true, value: result.value } : { ok: false, error: result.error };
+          },
+          chatStream: async (body, onChunk) => {
+            const result = await getOpenRouter(service).chatStream(body, onChunk);
+            return result.ok ? { ok: true } : { ok: false, error: result.error };
+          },
+        },
+      });
+    }
     return apiServer;
   };
   // 延迟创建写作基准服务

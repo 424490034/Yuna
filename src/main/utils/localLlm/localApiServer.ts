@@ -11,12 +11,25 @@ import type {
 } from '../../../shared/localLlm/apiServer';
 import { resolveModeLoad } from '../../../shared/localLlm/modes';
 import type { CodingChatService } from './codingChat';
+import { CLOUD_ID_PREFIX } from '../../../shared/localLlm/cloud';
 
 // 服务器依赖
 export interface LocalApiServerDeps {
   service: CodingChatService;
+  // 云模型适配（提供时 openrouter/ 前缀的请求走云端）
+  cloud?: LocalApiCloudAdapter;
   now?: () => number;
   newId?: () => string;
+}
+
+// 云模型适配接口
+export interface LocalApiCloudAdapter {
+  listModels(): Promise<{ id: string }[]>;
+  chat(body: Record<string, unknown>): Promise<{ ok: boolean; value?: unknown; error?: string }>;
+  chatStream(
+    body: Record<string, unknown>,
+    onChunk: (chunk: Uint8Array) => void,
+  ): Promise<{ ok: boolean; error?: string }>;
 }
 
 // 请求体上限
@@ -109,13 +122,14 @@ export class LocalApiServer {
     }
     if (req.method === 'GET' && (route === '/v1/models' || route === '/models' || route === '/api/v0/models')) {
       const snapshot = this.deps.service.getSnapshot();
+      const cloud = this.deps.cloud ? await this.deps.cloud.listModels() : [];
       this.respond(res, 200, {
         object: 'list',
         data: snapshot.models.map((model) => ({
           id: model.id,
           object: 'model',
           owned_by: 'local-llm',
-        })),
+        })).concat(cloud.map((model) => ({ id: model.id, object: 'model', owned_by: 'openrouter' }))),
       });
       return;
     }
@@ -197,6 +211,40 @@ export class LocalApiServer {
       }
       const requestedModel = typeof body.model === 'string' ? body.model : '';
       log.requestedModel = requestedModel || undefined;
+      // 云模型：经 OpenRouter 适配，不加载本地实例
+      if (requestedModel.startsWith(CLOUD_ID_PREFIX)) {
+        if (!this.deps.cloud) {
+          log.status = 404;
+          log.error = 'Unknown model.';
+          this.respond(res, 404, { error: { message: `The model ${requestedModel} is not available.` } });
+          return;
+        }
+        const cloudBody: Record<string, unknown> = {
+          ...body,
+          model: requestedModel.slice(CLOUD_ID_PREFIX.length),
+        };
+        log.model = requestedModel;
+        const stream = body.stream === true;
+        log.stream = stream;
+        if (stream) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+          const result = await this.deps.cloud.chatStream(cloudBody, (chunk) => res.write(Buffer.from(chunk)));
+          log.status = result.ok ? 200 : 502;
+          if (!result.ok) log.error = result.error ?? 'Cloud request failed.';
+          res.end();
+          return;
+        }
+        const result = await this.deps.cloud.chat(cloudBody);
+        if (!result.ok || result.value === undefined) {
+          log.status = 502;
+          log.error = result.error ?? 'Cloud request failed.';
+          this.respond(res, 502, { error: { message: 'Cloud request failed.' } });
+          return;
+        }
+        log.status = 200;
+        this.respond(res, 200, result.value);
+        return;
+      }
       const snapshot = this.deps.service.getSnapshot();
       const known = new Set(snapshot.models.map((m) => m.id));
       let modelId = requestedModel && known.has(requestedModel) ? requestedModel : '';

@@ -106,6 +106,55 @@ describe('OpenRouterService', () => {
     }
   });
 
+  it('流式对话转发原始 SSE 并按 usage 记花费', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openrouter-'));
+    try {
+      const sse = new TextEncoder().encode(
+        'data: {"choices":[{"delta":{"content":"par"}}]}\n\ndata: {"choices":[{"delta":{"content":"tial"}}],"usage":{"prompt_tokens":1000,"completion_tokens":500}}\n\ndata: [DONE]\n\n',
+      );
+      const fetchImpl = jest.fn(async (url: string) => {
+        if (url.endsWith('/key')) return { ok: true, json: async () => ({ data: { label: 'k' } }) };
+        if (url.endsWith('/models')) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: [{ id: 'a/b', context_length: 8000, pricing: { prompt: '0.000001', completion: '0.000002' } }],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(sse);
+              controller.close();
+            },
+          }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch;
+      const safeStorage = {
+        isEncryptionAvailable: () => true,
+        encryptString: (text: string) => Buffer.from(`enc:${text}`),
+        decryptString: (data: Buffer) => data.toString().replace(/^enc:/, ''),
+      };
+      const service = new OpenRouterService({ dir: root, fetchImpl, safeStorage });
+      await service.setKey('sk');
+      await service.catalog(true);
+      await service.addModel('a/b');
+      const chunks: number[] = [];
+      const result = await service.chatStream({ model: 'a/b', messages: [] }, (chunk) => {
+        chunks.push(chunk.length);
+      });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.cost).toBe(2000);
+      expect(chunks.length).toBeGreaterThan(0);
+      expect((await service.getState()).spend.spent).toBe(2000);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('网络错误与 429/5xx 按退避重试后成功', async () => {
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openrouter-'));
     try {
