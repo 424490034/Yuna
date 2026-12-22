@@ -1763,6 +1763,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：vast.ai 租用服务（state / 租用管理 / SSH / 模型上传）或 VastPage。
 
+## 177. vast.ai 密钥存储与机器列表
+
+- 新增 `main/utils/localLlm/remoteSecrets.ts`（`SecretStore`）：vast.ai key / HF token 经 `safeStorage` 加密保存（无加密能力时拒绝并提示改用环境变量）；读取顺序：应用内 → `VAST_API_KEY` / `HF_TOKEN` → vastai / Hugging Face CLI 文件；`scrub` 从日志中抹掉已知密钥（长优先）。
+- 新增 `main/utils/localLlm/vastMachines.ts`：`ignoreFilePath`、`machineKey`、`readMachines`（损坏 / 版本过高返回空列表与原因）、`addIgnored` / `addFavorite` / `removeIgnored` / `removeFavorite`（两个列表互斥，一份 `vast-machines.json` version 1）、`pinFavorites`（收藏置前并标 `favorite: true`）、`pickWithFavorites`（最低价 × (1 + 15%) 内的最便宜收藏）。
+- `vastApi.ts` 改用 `vastMachines.pinFavorites`（收藏标记）。
+- 新增 `remoteSecrets.test.ts`（加密保存 / 覆盖 / 清除 / 抹除 / 无加密拒绝 + 环境变量回退）与 `vastMachines.test.ts`（互斥、增删、文件往返、收藏置前、自动挑选）。
+- 验证：remoteSecrets / vastMachines / vastApi 共 7 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：vast.ai 租用服务（state / SSH / 模型上传）或 VastPage。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

@@ -10,6 +10,7 @@ import {
   type RemoteOffer,
   type VastInstance,
 } from '../../../shared/localLlm/remote';
+import { pinFavorites } from './vastMachines';
 
 const BASE = 'https://console.vast.ai/api/v0';
 const USER_AGENT = 'local-llm';
@@ -265,14 +266,6 @@ function messageOf(body: unknown): string {
     if (typeof v === 'string' && v.trim()) return v.trim().slice(0, 200);
   }
   return '';
-}
-
-// 收藏的机器排在前面
-function pinFavorites(offers: RemoteOffer[], favorites: Set<number>): RemoteOffer[] {
-  return [
-    ...offers.filter((offer) => favorites.has(offer.machineId)),
-    ...offers.filter((offer) => !favorites.has(offer.machineId)),
-  ];
 }
 
 // vast.ai REST 客户端
