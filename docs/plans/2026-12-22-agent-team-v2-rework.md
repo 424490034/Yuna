@@ -79,3 +79,8 @@
 - Renderer v2 适配：team 模式且无旧 teamSession 时，live 流式尾部与过程区按普通 agent 对话渲染（旧 team 时间线仍保留）。
 - 旧团队状态机的重启门特判移除（gateResumeCore）；team 模式交互门现在可按单代理语义续跑。
 
+
+### 进度（第 7 轮）
+- SA 群团队工作区生效（第一刀）：团队模式下的 ide_delegate 委派改用群级 	eam_workspace（覆盖成员个人工作区绑定）；显式 workspace 参数不在共享工作区时仍被拒。
+- 还没有限制成员其它工具执行目录（仅 IDE 委派路径）。
+

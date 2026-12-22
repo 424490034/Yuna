@@ -260,7 +260,15 @@ pub async fn tool_delegate(c: Call) -> Out {
         crate::groups::note(c.chat_id, &t!("⚠️ {name} 的委派被拦截：{why}", name = name, why = why));
         Out::Text(why)
     };
-    let ws = crate::bots::workspaces_of(bot_id);
+    // 团队模式：群级共享工作区优先（团队所有委派落在同一目录，覆盖成员个人绑定）
+    let team_ws = crate::bots::chat(c.chat_id)
+        .filter(|chat| chat["kind"] == "group" && crate::team::enabled(chat))
+        .map(|chat| crate::team::workspace(&chat))
+        .filter(|w| !w.is_empty());
+    let ws = match &team_ws {
+        Some(w) => vec![json!({"path": w, "name": w.rsplit(['\\', '/']).next().unwrap_or(w.as_str())})],
+        None => crate::bots::workspaces_of(bot_id),
+    };
     if ws.is_empty() {
         return blocked(t!("这个助手没有绑定工作区（在助手详情的「工作区」里绑定后才能委派）"));
     }
