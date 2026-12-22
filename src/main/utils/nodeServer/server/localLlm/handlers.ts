@@ -120,6 +120,13 @@ import { runCodingChat } from '../../../localLlm/codingChat';
 import { runReChat } from '../../../localLlm/reChat';
 import { runWritingCheck } from '../../../localLlm/writingCheck';
 import { checkTextHash } from '../../../../../shared/localLlm/writingChecks';
+import {
+  assistOptionsPrompt,
+  assistSuggestPrompt,
+  ASSIST_SYSTEM,
+  parseAssistOptions,
+  parseAssistSuggest,
+} from '../../../../../shared/localLlm/writingAssist';
 import { runWritingStateUpdate } from '../../../localLlm/writingStateUpdate';
 import type { WritingStateChange } from '../../../../../shared/localLlm/writingState';
 import { runModeChat } from '../../../localLlm/codingChat';
@@ -824,6 +831,19 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<{ ok: true; text: OfficeText } | { ok: false; error: string }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
+  // 设定条目辅助
+  writingAssist: (
+    context?: LocalLlmHandlerContext<{
+      projectId: string;
+      kind: 'options' | 'suggest';
+      entryId?: string;
+      entryKind?: string;
+    }>,
+  ) => Promise<{
+    ok: true;
+    options?: string[];
+    cards?: { name: string; line: string }[];
+  }>;
   // 列出 RE 会话
   reSessions: () => Promise<ReSessionSummary[]>;
   // 读取 RE 会话
@@ -3772,6 +3792,78 @@ export function createLocalLlmHandlers(
         query: typeof body.query === 'string' ? body.query : '',
         offset: typeof body.offset === 'number' ? body.offset : undefined,
       });
+    },
+    async writingAssist(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.projectId !== 'string' ||
+        (body.kind !== 'options' && body.kind !== 'suggest')
+      ) {
+        throw unavailable();
+      }
+      try {
+        const writing = getWriting(service);
+        const state = await writing.store.get(body.projectId);
+        const story = {
+          title: state.project.title,
+          genre: state.guided.settings.genre,
+          premise: state.guided.settings.premise,
+        };
+        if (body.kind === 'options') {
+          if (typeof body.entryId !== 'string') throw unavailable();
+          const entry = state.bible.find((item) => item.id === body.entryId);
+          if (!entry) throw unavailable();
+          const result = await runModeChat(
+            service,
+            (modelId) => service.getModeDefaults()[modelId],
+            {
+              mode: 'writing',
+              systemPrompt: ASSIST_SYSTEM,
+              modelId: state.project.modelId,
+              messages: [
+                {
+                  role: 'user',
+                  content: assistOptionsPrompt({
+                    kind: entry.kind,
+                    name: entry.name,
+                    aliases: entry.aliases,
+                    body: entry.body,
+                    story,
+                  }),
+                },
+              ],
+            },
+          );
+          return { ok: true as const, options: parseAssistOptions(result.text) };
+        }
+        const entryKind = typeof body.entryKind === 'string' ? body.entryKind : 'character';
+        const result = await runModeChat(
+          service,
+          (modelId) => service.getModeDefaults()[modelId],
+          {
+            mode: 'writing',
+            systemPrompt: ASSIST_SYSTEM,
+            modelId: state.project.modelId,
+            messages: [
+              {
+                role: 'user',
+                content: assistSuggestPrompt({
+                  kind: entryKind,
+                  existingNames: state.bible
+                    .filter((item) => item.kind === entryKind)
+                    .map((item) => item.name),
+                  story,
+                }),
+              },
+            ],
+          },
+        );
+        return { ok: true as const, cards: parseAssistSuggest(result.text) };
+      } catch {
+        throw unavailable();
+      }
     },
     async reTools() {
       try {

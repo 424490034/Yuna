@@ -18,7 +18,7 @@
 | discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |
 | engine（llama.cpp 进程管理） | 4902 | ✅ | `LocalLlmSupervisor.ts` / `LocalLlmService.ts` / `LocalLlmProcessTree.ts` 等 |
 | files（文件工具） | 753 | ✅ | 等价工具已内置于各 store（adventureJsonFile 等） |
-| guided（guided 写作完整流程） | 9159 | ◐ | `writingGuided.ts` + `WritingGuidedDialog`（故事设定 → 章节 → 场景 → 写作）；设定含长度 / 规划方式 / 规模数字 / canon 规则 / 作者 / 语言 / 提问数与跳过，规划提示按规模给目标；缺两模型与 act 级规划等完整版流程 |
+| guided（guided 写作完整流程） | 9159 | ◐ | `writingGuided.ts` + `WritingGuidedDialog`（设定 → 章节 → 场景 → 写作，含长度 / 规模 / canon / 书元信息）+ `writingAssist.ts`（设定条目三种描述备选、按故事建议新条目，WritingBibleDialog 内采用 / 加入）；缺两模型与 act 级规划等完整版流程 |
 | judge（评审） | 179 | ✅ | `shared/localLlm/judge.ts` + `judgeService.ts` + 4 条路由 / API + 写作基准页评审区（选评审模型 / 标准 / 正反两次、进度、停止、裁决与理由、评审 Elo 列） |
 | mcp（参考的 MCP 页） | 713 | — | 宿主已有 MCP 管理；REA 工具经宿主 MCP 调用 |
 | models（模型管理） | 3111 | ✅ | `LocalLlmService` / 模型库 / 量化 / imatrix / LoRA / HF 转换 / GPU 扫描 |

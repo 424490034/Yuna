@@ -2013,6 +2013,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / guided 深度 / remote 深水区，然后完成度审查。
 
+## 206. 设定条目辅助（描述备选 / 建议条目）
+
+- 新增 `shared/localLlm/writingAssist.ts`：`ASSIST_SYSTEM`、`BIBLE_KIND_LABELS`、`assistOptionsPrompt` / `assistSuggestPrompt`、`parseAssistOptions`（≤3）/ `parseAssistSuggest`（≤6 卡片）；`writingGuided.ts` 导出 `findJson` 复用 JSON 提取。
+- 新增路由 `/local-llm/writing/assist`：options 取条目 + 故事背景经 `runModeChat('writing')` 返回三种描述；suggest 按条目类型与已有名字返回建议卡片；`LocalLlmApi.writingAssist`。
+- `WritingBibleDialog`：“按故事建议条目”（卡片可一键加入并带上说明）与“三种描述备选”（可逐条采用到正文）。
+- 新增 `writingAssist.test.ts`（提示词内容与解析截断）。
+- 验证：全量 localLlm 回归 113 suites / 568 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / remote 深水区，然后完成度审查。
+
 ## 205. 写作外部改动检测（替代目录监听推送）
 
 - `WritingChange` 类型；`WritingProjectState.changed?` 表示自上次读取以来的外部改动（project / outline / 场景 id 列表）。

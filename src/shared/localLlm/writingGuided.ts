@@ -288,7 +288,7 @@ export function guidedScenesPrompt(state: WritingProjectState, chapterId: string
 }
 
 // 从回复中找出 JSON 对象
-function findJson(raw: string): unknown {
+export function findJson(raw: string): unknown {
   const text = raw.trim();
   const tryParse = (value: string): unknown => {
     try {

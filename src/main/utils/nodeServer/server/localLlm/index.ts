@@ -374,3 +374,6 @@ export const localLlmWritingRecordsClearHandler = handlers.writingRecordsClear;
 
 // Office 文本读取
 export const localLlmOfficeReadHandler = handlers.officeRead;
+
+// 设定条目辅助
+export const localLlmWritingAssistHandler = handlers.writingAssist;

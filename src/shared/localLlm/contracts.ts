@@ -1739,6 +1739,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   writingRecordsClear: { name: 'LocalLlmWritingRecordsClear', path: '/local-llm/writing/records-clear' },
   // Office 文本读取
   officeRead: { name: 'LocalLlmOfficeRead', path: '/local-llm/office/read' },
+  // 设定条目辅助
+  writingAssist: { name: 'LocalLlmWritingAssist', path: '/local-llm/writing/assist' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

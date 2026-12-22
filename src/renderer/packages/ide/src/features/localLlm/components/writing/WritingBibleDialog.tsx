@@ -129,6 +129,12 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
   const [busy, setBusy] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 辅助生成中
+  const [assistBusy, setAssistBusy] = useState(false);
+  // 描述备选
+  const [options, setOptions] = useState<string[] | null>(null);
+  // 建议条目卡片
+  const [cards, setCards] = useState<{ name: string; line: string }[] | null>(null);
 
   // 选中条目
   const selected = useMemo(
@@ -223,6 +229,65 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
     }
   }, [busy, entries, props, selected]);
 
+  // 生成三种描述备选
+  const handleOptions = useCallback(async () => {
+    if (!selected || assistBusy) return;
+    setAssistBusy(true);
+    try {
+      const result = await localLlmApi.writingAssist({
+        projectId: props.projectId,
+        kind: 'options',
+        entryId: selected.id,
+      });
+      setOptions(result.options ?? []);
+      if ((result.options ?? []).length === 0) setMessage('模型没有给出可用的备选');
+    } catch {
+      setMessage('辅助生成失败');
+    } finally {
+      setAssistBusy(false);
+    }
+  }, [assistBusy, props.projectId, selected]);
+
+  // 按故事建议新条目
+  const handleSuggest = useCallback(async () => {
+    if (assistBusy) return;
+    setAssistBusy(true);
+    try {
+      const result = await localLlmApi.writingAssist({
+        projectId: props.projectId,
+        kind: 'suggest',
+        entryKind: newKind,
+      });
+      setCards(result.cards ?? []);
+      if ((result.cards ?? []).length === 0) setMessage('模型没有给出建议条目');
+    } catch {
+      setMessage('辅助生成失败');
+    } finally {
+      setAssistBusy(false);
+    }
+  }, [assistBusy, newKind, props.projectId]);
+
+  // 按建议新建条目并带上说明
+  const addCard = useCallback(
+    async (card: { name: string; line: string }) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const created = await localLlmApi.writingBibleCreate(props.projectId, card.name, newKind);
+        const saved = await localLlmApi.writingBibleSave(props.projectId, { ...created, body: card.line });
+        setEntries((previous) => [...previous.filter((item) => item.id !== saved.id), saved]);
+        setSelectedId(saved.id);
+        setCards((previous) => (previous ?? []).filter((item) => item.name !== card.name));
+        props.onChanged();
+      } catch {
+        setMessage('加入失败');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, newKind, props],
+  );
+
   return (
     <Modal
       open={props.open}
@@ -256,6 +321,20 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
           新建条目
         </Button>
       </Row>
+      <Row>
+        <Button size="small" loading={assistBusy} disabled={assistBusy} onClick={() => void handleSuggest()}>
+          按故事建议条目
+        </Button>
+        {cards && cards.length === 0 ? <Hint>没有给出建议。</Hint> : null}
+      </Row>
+      {(cards ?? []).map((card) => (
+        <Row key={card.name}>
+          <span>{card.name}：{card.line}</span>
+          <Button size="small" disabled={busy} onClick={() => void addCard(card)}>
+            加入
+          </Button>
+        </Row>
+      ))}
       <Layout>
         <List>
           {entries.map((entry) => (
@@ -314,6 +393,19 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
                 onChange={(event) => setBody(event.target.value)}
               />
             </Field>
+            <Row>
+              <Button size="small" loading={assistBusy} disabled={assistBusy} onClick={() => void handleOptions()}>
+                三种描述备选
+              </Button>
+            </Row>
+            {(options ?? []).map((option, index) => (
+              <Row key={`${index}-${option.slice(0, 12)}`}>
+                <span>{option}</span>
+                <Button size="small" onClick={() => { setBody(option); setOptions(null); }}>
+                  采用
+                </Button>
+              </Row>
+            ))}
             {selected.problems.length > 0 ? (
               <Hint>{selected.problems.join(' ')}</Hint>
             ) : null}
