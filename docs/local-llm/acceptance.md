@@ -2023,6 +2023,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / remote 深水区，然后完成度审查。
 
+## 208. vast.ai 租用与附着流程
+
+- `VastService` 新增 `rent(offerId, {diskGb,label})`（PUT /asks，成功后记入 `rentals.json` 的 app 列表）、`attach` / `detach` / `rentals()`。
+- 新增 4 条路由 `/local-llm/vast/rent|rentals|attach|detach` 与 `LocalLlmApi` 方法。
+- `VastWorkspace`：优惠行“租用”按钮（用当前筛选的磁盘大小与自动标签，loading 防重）；实例行显示“本应用租的 / 已附着”标记与“附着使用 / 停止使用”；刷新时并读租用名单。
+- `vastService.test.ts` 扩展：PUT /asks 返回 new_contract → 名单记录 → attach / detach 往返。
+- 验证：全量 localLlm 回归 113 suites / 568 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / remote SSH 引擎流程，然后完成度审查。
+
 ## 207. guided 规划模型（planModelId）
 
 - `WritingGuidedSettings.planModelId?`：章节 / 场景规划与设定辅助使用的模型；留空 = 项目写作模型。

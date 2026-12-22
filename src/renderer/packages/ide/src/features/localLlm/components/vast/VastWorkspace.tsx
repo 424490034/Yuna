@@ -118,16 +118,56 @@ export function VastWorkspace(): ReactElement {
   const [busy, setBusy] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 租用名单
+  const [rentals, setRentals] = useState<{ app: number[]; attached: number[] }>({ app: [], attached: [] });
+  // 租用中
+  const [renting, setRenting] = useState<number | null>(null);
 
   // 读取状态与机器列表
   const refresh = useCallback(async () => {
     try {
       setStatus(await localLlmApi.vastStatus());
       setMachines(await localLlmApi.vastMachines());
+      setRentals(await localLlmApi.vastRentals());
     } catch {
       setMessage('无法读取 vast.ai 状态');
     }
   }, []);
+
+  // 租下一台优惠实例
+  const rentOffer = useCallback(
+    async (offerId: number) => {
+      if (renting !== null) return;
+      setRenting(offerId);
+      try {
+        const result = await localLlmApi.vastRent(offerId, filter.diskGb, `yuna-${Date.now().toString(36)}`);
+        setMessage(`已租下实例 ${result.contractId}（需自行配置运行环境）`);
+        setRentals(await localLlmApi.vastRentals());
+        setInstances(await localLlmApi.vastInstances());
+      } catch {
+        setMessage('租用失败（检查余额与优惠是否仍在）');
+      } finally {
+        setRenting(null);
+      }
+    },
+    [filter.diskGb, renting],
+  );
+
+  // 附着 / 停止使用实例
+  const toggleAttach = useCallback(
+    async (instanceId: number, attached: boolean) => {
+      try {
+        setRentals(
+          attached
+            ? await localLlmApi.vastAttach(instanceId)
+            : await localLlmApi.vastDetach(instanceId),
+        );
+      } catch {
+        setMessage('操作失败');
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     void refresh();
@@ -262,6 +302,14 @@ export function VastWorkspace(): ReactElement {
                 #{instance.id} {instance.label || instance.gpuName} · {instance.numGpus}×{instance.gpuRamMiB}MiB
               </Name>
               <Hint>{`${instance.status} · $${instance.dollarsPerHour.toFixed(3)}/h`}</Hint>
+              {rentals.app.includes(instance.id) ? <Hint>本应用租的</Hint> : null}
+              {rentals.attached.includes(instance.id) ? <Hint>已附着</Hint> : null}
+              <Button
+                size="small"
+                onClick={() => void toggleAttach(instance.id, !rentals.attached.includes(instance.id))}
+              >
+                {rentals.attached.includes(instance.id) ? '停止使用' : '附着使用'}
+              </Button>
               <Button size="small" disabled={busy} onClick={() => void act(instance.id, 'start')}>
                 启动
               </Button>
@@ -322,6 +370,15 @@ export function VastWorkspace(): ReactElement {
               <Hint>
                 ${offer.dollarsPerHour.toFixed(3)}/h · 可靠性 {Math.round(offer.reliability * 100)}%
               </Hint>
+              <Button
+                size="small"
+                type="primary"
+                loading={renting === offer.id}
+                disabled={renting !== null}
+                onClick={() => void rentOffer(offer.id)}
+              >
+                租用
+              </Button>
               <Button size="small" onClick={() => void mark('favorite', offer.machineId, favorites.has(offer.machineId))}>
                 {favorites.has(offer.machineId) ? '取消收藏' : '收藏'}
               </Button>

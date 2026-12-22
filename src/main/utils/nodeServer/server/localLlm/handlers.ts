@@ -217,6 +217,7 @@ import { SKILL_TOOL, skillsPromptSection, unknownSkillText } from '../../../../.
 import { cloneToolDefs, runCloneTool } from '../../../localLlm/reCloneTools';
 import { clonePrompt } from '../../../../../shared/localLlm/re';
 import { VastService } from '../../../localLlm/vastService';
+import type { RentalsFile } from '../../../localLlm/vastService';
 import type {
   MachineLists,
   MarkMachineRequest,
@@ -821,6 +822,13 @@ export interface LocalLlmRouteHandlers {
   vastUnmarkMachine: (
     context?: LocalLlmHandlerContext<{ kind: 'ignore' | 'favorite'; machineId: number }>,
   ) => Promise<MachineLists>;
+  // vast.ai 租用
+  vastRent: (
+    context?: LocalLlmHandlerContext<{ offerId: number; diskGb: number; label: string }>,
+  ) => Promise<{ contractId: number }>;
+  vastRentals: () => Promise<RentalsFile>;
+  vastAttach: (context?: LocalLlmHandlerContext<{ instanceId: number }>) => Promise<RentalsFile>;
+  vastDetach: (context?: LocalLlmHandlerContext<{ instanceId: number }>) => Promise<RentalsFile>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<WritingRecordsInfo>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -3704,6 +3712,43 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async vastRent(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.offerId !== 'number' ||
+        typeof body.diskGb !== 'number' ||
+        typeof body.label !== 'string' ||
+        !body.label.trim()
+      ) {
+        throw unavailable();
+      }
+      try {
+        return await getVast(service).rent(body.offerId, {
+          diskGb: body.diskGb,
+          label: body.label.trim().slice(0, 80),
+        });
+      } catch {
+        throw unavailable();
+      }
+    },
+    async vastRentals() {
+      const service = requireService(getService);
+      return getVast(service).rentals();
+    },
+    async vastAttach(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
+      return getVast(service).attach(body.instanceId);
+    },
+    async vastDetach(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
+      return getVast(service).detach(body.instanceId);
     },
     async writingRecordsInfo() {
       const service = requireService(getService);

@@ -37,6 +37,14 @@ describe('VastService', () => {
               }),
           } as never;
         }
+        // 租用请求：返回新合约号
+        if (url.includes('/asks/') && init?.method === 'PUT') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ success: true, new_contract: 99 }),
+          } as never;
+        }
         return { ok: true, status: 200, text: async () => '{}' } as never;
       }) as unknown as typeof fetch;
       const safeStorage = {
@@ -60,6 +68,14 @@ describe('VastService', () => {
       const cleared = await service.unmarkMachine('favorite', 77);
       expect(cleared.favorites).toHaveLength(0);
       expect((await service.machines()).ignored).toEqual([]);
+      // 租用与附着名单
+      const rented = await service.rent(11, { diskGb: 40, label: 'yuna-test' });
+      expect(rented.contractId).toBe(99);
+      expect((await service.rentals()).app).toContain(99);
+      const attached = await service.attach(5);
+      expect(attached.attached).toContain(5);
+      const detached = await service.detach(5);
+      expect(detached.attached).not.toContain(5);
     } finally {
       if (prevEnv === undefined) delete process.env.LOCAL_LLM_VAST_MACHINES_FILE;
       else process.env.LOCAL_LLM_VAST_MACHINES_FILE = prevEnv;

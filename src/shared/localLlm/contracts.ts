@@ -1730,6 +1730,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   vastMachines: { name: 'LocalLlmVastMachines', path: '/local-llm/vast/machines' },
   vastMarkMachine: { name: 'LocalLlmVastMarkMachine', path: '/local-llm/vast/mark-machine' },
   vastUnmarkMachine: { name: 'LocalLlmVastUnmarkMachine', path: '/local-llm/vast/unmark-machine' },
+  // vast.ai 租用
+  vastRent: { name: 'LocalLlmVastRent', path: '/local-llm/vast/rent' },
+  vastRentals: { name: 'LocalLlmVastRentals', path: '/local-llm/vast/rentals' },
+  vastAttach: { name: 'LocalLlmVastAttach', path: '/local-llm/vast/attach' },
+  vastDetach: { name: 'LocalLlmVastDetach', path: '/local-llm/vast/detach' },
   // 写作训练记录
   writingRecordsInfo: { name: 'LocalLlmWritingRecordsInfo', path: '/local-llm/writing/records-info' },
   writingRecordsExport: {

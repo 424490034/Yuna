@@ -377,3 +377,9 @@ export const localLlmOfficeReadHandler = handlers.officeRead;
 
 // 设定条目辅助
 export const localLlmWritingAssistHandler = handlers.writingAssist;
+
+// vast.ai 租用
+export const localLlmVastRentHandler = handlers.vastRent;
+export const localLlmVastRentalsHandler = handlers.vastRentals;
+export const localLlmVastAttachHandler = handlers.vastAttach;
+export const localLlmVastDetachHandler = handlers.vastDetach;

@@ -536,6 +536,11 @@ export interface LocalLlmApi {
   vastMachines: () => Promise<MachineLists>;
   vastMarkMachine: (kind: 'ignore' | 'favorite', req: MarkMachineRequest) => Promise<MachineLists>;
   vastUnmarkMachine: (kind: 'ignore' | 'favorite', machineId: number) => Promise<MachineLists>;
+  // vast.ai 租用
+  vastRent: (offerId: number, diskGb: number, label: string) => Promise<{ contractId: number }>;
+  vastRentals: () => Promise<{ app: number[]; attached: number[] }>;
+  vastAttach: (instanceId: number) => Promise<{ app: number[]; attached: number[] }>;
+  vastDetach: (instanceId: number) => Promise<{ app: number[]; attached: number[] }>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -1875,6 +1880,31 @@ export const localLlmApi: LocalLlmApi = {
   },
   async vastUnmarkMachine(kind, machineId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastUnmarkMachine.path, { kind, machineId })) as MachineLists;
+  },
+  async vastRent(offerId, diskGb, label) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastRent.path, {
+      offerId,
+      diskGb,
+      label,
+    })) as { contractId: number };
+  },
+  async vastRentals() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastRentals.path, {})) as {
+      app: number[];
+      attached: number[];
+    };
+  },
+  async vastAttach(instanceId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastAttach.path, { instanceId })) as {
+      app: number[];
+      attached: number[];
+    };
+  },
+  async vastDetach(instanceId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastDetach.path, { instanceId })) as {
+      app: number[];
+      attached: number[];
+    };
   },
   async writingRecordsInfo() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsInfo.path, {})) as {

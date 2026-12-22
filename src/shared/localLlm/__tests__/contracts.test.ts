@@ -844,6 +844,10 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmVastUnmarkMachine',
         path: '/local-llm/vast/unmark-machine',
       },
+      vastRent: { name: 'LocalLlmVastRent', path: '/local-llm/vast/rent' },
+      vastRentals: { name: 'LocalLlmVastRentals', path: '/local-llm/vast/rentals' },
+      vastAttach: { name: 'LocalLlmVastAttach', path: '/local-llm/vast/attach' },
+      vastDetach: { name: 'LocalLlmVastDetach', path: '/local-llm/vast/detach' },
       writingRecordsInfo: {
         name: 'LocalLlmWritingRecordsInfo',
         path: '/local-llm/writing/records-info',

@@ -22,6 +22,15 @@ import {
   removeIgnored,
 } from './vastMachines';
 import type { SafeStorageLike } from './openRouterService';
+import { readJson, writeJsonAtomic } from './adventureJsonFile';
+
+// 本机记录的租用名单
+export interface RentalsFile {
+  // 由本应用租下的实例 id
+  app: number[];
+  // 附着使用的他人实例 id
+  attached: number[];
+}
 
 // 服务依赖
 export interface VastServiceDeps {
@@ -144,5 +153,66 @@ export class VastService {
     const file = this.machinesFile();
     if (kind === 'ignore') return removeIgnored(machineId, file);
     return removeFavorite(machineId, file);
+  }
+
+  // 租用名单文件
+  private rentalsFile(): string {
+    return path.join(this.deps.dir, 'rentals.json');
+  }
+
+  // 读取租用名单
+  async rentals(): Promise<RentalsFile> {
+    const raw = await readJson<unknown>(this.rentalsFile(), null);
+    const r = (raw ?? {}) as Record<string, unknown>;
+    const nums = (v: unknown): number[] =>
+      Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number') : [];
+    return { app: nums(r.app), attached: nums(r.attached) };
+  }
+
+  // 保存租用名单
+  private async saveRentals(next: RentalsFile): Promise<void> {
+    await writeJsonAtomic(this.rentalsFile(), next);
+  }
+
+  // 租下一台实例：记录唯一标签防重复租
+  async rent(offerId: number, opts: { diskGb: number; label: string }): Promise<{ contractId: number }> {
+    const image = 'vastai/base-image';
+    const { contractId } = await this.api.rent({
+      offerId,
+      image,
+      diskGb: Math.max(10, Math.floor(opts.diskGb) || 30),
+      label: opts.label,
+      // 只租实例：不在启动脚本里安装引擎
+      onstart: '',
+    });
+    const rentals = await this.rentals();
+    if (!rentals.app.includes(contractId)) {
+      await this.saveRentals({ ...rentals, app: [...rentals.app, contractId] });
+    }
+    return { contractId };
+  }
+
+  // 附着使用账户里已有的实例
+  async attach(instanceId: number): Promise<RentalsFile> {
+    const rentals = await this.rentals();
+    const next: RentalsFile = {
+      app: rentals.app,
+      attached: rentals.attached.includes(instanceId)
+        ? rentals.attached
+        : [...rentals.attached, instanceId],
+    };
+    await this.saveRentals(next);
+    return next;
+  }
+
+  // 停止使用一个实例（不销毁）
+  async detach(instanceId: number): Promise<RentalsFile> {
+    const rentals = await this.rentals();
+    const next: RentalsFile = {
+      app: rentals.app.filter((id) => id !== instanceId),
+      attached: rentals.attached.filter((id) => id !== instanceId),
+    };
+    await this.saveRentals(next);
+    return next;
   }
 }
