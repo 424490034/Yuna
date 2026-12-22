@@ -475,38 +475,19 @@ fn tool_list_agents(chat: &Value, self_bot: i64) -> registry::Out {
 async fn tool_wait_agent(chat: &Value, self_bot: i64, args: &Value) -> registry::Out {
     let chat_id = chat["id"].as_i64().unwrap_or(0);
     let timeout_ms = args["timeout_ms"].as_u64().unwrap_or(20_000).clamp(1_000, 60_000);
-    let task_id = args["task_id"].as_str().unwrap_or("").trim().to_string();
-    let agent = args["agent"].as_str().unwrap_or("").trim().to_string();
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     // 轮询间隔：先快后慢，避免空转占 CPU
     let mut wait_ms: u64 = 500;
     loop {
-        // 收件箱优先：有未读就立刻返回（也顺手把它们发到群里）
+        // DSH 语义：只等自己的收件箱；有未读就立刻返回（也顺手把它们发到群里）。
+        // 任务变化、成员空闲不会结束等待——需要谁行动要用 send_message 显式通知。
         let unread = inbox_unread_count(chat_id, self_bot);
         if unread > 0 {
             let n = deliver_inbox_to_group(chat_id, self_bot);
             return format!("收到 {n} 条新留言（已列在群里）。").into();
         }
-        // 等待任务完成：查任务板，看该任务是否 completed
-        if !task_id.is_empty() && crate::ide_bridge::available() {
-            let payload = json!({"taskId": task_id});
-            if let Ok(r) = bridge_call(chat_id, self_bot, "team.get", payload).await {
-                if r["ok"].as_bool() == Some(true)
-                    && r["task"]["status"].as_str() == Some("completed")
-                {
-                    return format!("任务 {task_id} 已完成。").into();
-                }
-            }
-        }
-        // 等待成员完成当前轮次：看该成员是否仍在忙
-        if !agent.is_empty()
-            && let Some((target_id, target_name, _)) = resolve_member(chat, &agent)
-            && !crate::groups::busy_bots(chat_id).contains(&target_id)
-        {
-            return format!("{target_name} 不在忙。").into();
-        }
         if std::time::Instant::now() >= deadline {
-            return "等待超时：没有收到新留言或目标尚未完成。可以继续做别的，或者稍后再查。".into();
+            return "等待超时：收件箱还没有新留言。任务板变化不会结束等待；需要谁行动就用 send_message 通知。".into();
         }
         tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
         wait_ms = (wait_ms * 2).min(3_000);
@@ -554,7 +535,7 @@ pub fn policy_block(chat: &Value) -> String {
         "{} {}\n{}",
         t!("本群已开启团队模式，成员共享同一块任务板（由 IDE 托管，持久化），团队内用 lead / member-1… 称呼成员（list_agents 可查）。"),
         ws_line,
-        t!("任务板流程：team_task_list 看板 → team_task_get 读详情 → team_task_update 认领（claim，带 expected_revision，成功后拿到新 revision）→ 干活 → complete；依赖没完成的 pending 任务不能认领。只有协调者能把任务重新分配给别人；其他成员自己认领就绪任务。写范围重叠只是提示不是锁。任务变化不会自动叫醒谁——需要谁行动就用 send_message 发留言（对方下次被叫醒时收到未读留言，群里也会出现一条留言记录），也可以用 handoff 马上交给它接着说。wait_agent 可等自己的未读留言或某个任务/成员完成；只有协调者能 interrupt_agent 中止成员的当前轮次。"),
+        t!("任务板流程：team_task_list 看板 → team_task_get 读详情 → team_task_update 认领（claim，带 expected_revision，成功后拿到新 revision）→ 干活 → complete；依赖没完成的 pending 任务不能认领。只有协调者能把任务重新分配给别人；其他成员自己认领就绪任务。写范围重叠只是提示不是锁。任务变化不会自动叫醒谁——需要谁行动就用 send_message 发留言（对方下次被叫醒时收到未读留言，群里也会出现一条留言记录），也可以用 handoff 马上交给它接着说。wait_agent 只等自己的收件箱新留言（任务完成不会结束等待）；只有协调者能 interrupt_agent 中止成员的当前轮次。"),
     )
 }
 

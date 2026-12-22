@@ -2755,21 +2755,13 @@
     "type": "function",
     "function": {
       "name": "wait_agent",
-      "description": "等待你自己的未读留言，或等待指定任务/成员完成（短超时轮询）。不会替对方开始工作；要对方行动用 send_message。",
+      "description": "等待自己的收件箱出现新留言（DSH 语义）：有未读就结束等待；任务板变化、成员空闲都不会结束等待——需要谁行动就用 send_message 通知。",
       "parameters": {
         "type": "object",
         "properties": {
           "timeout_ms": {
             "description": "可选：等待毫秒数（默认 20000，上限 60000）",
             "type": "integer"
-          },
-          "task_id": {
-            "description": "可选：等待这个任务完成（task-3）",
-            "type": "string"
-          },
-          "agent": {
-            "description": "可选：等待这个成员不再忙",
-            "type": "string"
           }
         },
         "required": []

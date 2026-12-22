@@ -101,3 +101,7 @@
 - 成员其它工具（文件/终端）仍未按群工作区限制（只覆盖 ide_delegate）。
 - wait_agent 仍是轮询近似；interrupt_agent 只在工具调用边界生效。
 - 996day 真模型实机验收尚未（按要求等开发完成后统一做）。
+
+### 进度（第 9 轮）
+- wait_agent 收敛为 DSH 语义：只等自己的收件箱新留言；任务完成/成员空闲不再结束等待（要谁行动用 send_message）。schema 只剩 timeout_ms；策略提示同步更新。
+
