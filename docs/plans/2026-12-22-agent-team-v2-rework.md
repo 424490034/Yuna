@@ -61,3 +61,11 @@
 - [ ] `send_message` / `list_agents` / `wait_agent` / `interrupt_agent` Rust 单测
 - [ ] 真实 Electron osa-bridge（token/端口）+ osa-server 联调
 - [ ] 并发 claim、重开恢复、真实 UI 路径
+
+
+## 进度（2026-12-22 第三轮）
+
+- IDE team 模式分流改为**单代理 Lead 循环**（chatRpc 不再调旧 8 阶段 startTeamTurn；旧函数保留为 legacy export）。
+- 新增 `ideAgentTeamTools.ts`：Lead 的 `team_task_create/list/get/update` + `team_snapshot`（teamId = `ide-thread:<threadId>`），注入 team 模式的工具集与 system prompt。
+- 团队任务板损坏态（TEAM_STATE_CORRUPT）、离群 owner 释放、writeScopes 严格校验已落地并有测试。
+- 待做：子代理队友的团队工具面、旧 8 阶段/旧 UI 清理、专家团 v2 界面、subagent 树（SA Lead）、996day 实机（等全部开发完成）。

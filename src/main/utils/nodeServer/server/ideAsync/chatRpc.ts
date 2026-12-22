@@ -5547,7 +5547,7 @@ function dispatchTeamTurn(
  * 团队轮次发送入口（chat:send mode:'team'）：用户消息落库后分流编排器
  * 与 startChatSend 同构，仅派发目标不同
  */
-function startChatSendForTeam(
+export function startChatSendForTeam(
   yunaWinId: string,
   payload: Record<string, unknown>,
 ): IdeChatRpcResp {
@@ -6639,11 +6639,8 @@ function attemptDrain(threadId: string): void {
   };
   // info 队列出队保留团队路由：mode=team 的排队消息不能被降级为普通单代理轮；
   // info /review 例外：审查命令在各模式统一走主进程审查
-  const queuedReview = resolveBuiltinSlashCommand(head.text);
-  const result =
-    head.mode === 'team' && queuedReview?.name !== 'review'
-      ? startChatSendForTeam(winId, drainPayload)
-      : startChatSend(winId, drainPayload);
+  // 团队模式 v2 由单代理 Lead 循环执行（不再走旧 8 阶段编排器）
+  const result = startChatSend(winId, drainPayload);
   // info 自动派发由主进程直接开启新轮，未经渲染层发送路径：需显式通知渲染层重挂
   // info in-flight 路由，否则该轮全部流式事件会被渲染层门控丢弃（消息落库但界面不可见）；
   // info 本地命令（/loop stop 等）不产生流，通知会让等待态永久悬挂，按条目类型区分
@@ -12700,11 +12697,11 @@ async function executeChatRpcAction(
       }
       // info mode:'team' 分流到团队编排器（用户消息落库逻辑共用）
       if (asString(payload.mode) === 'team') {
-        return startChatSendForTeam(yunaWinId, payload);
+        return startChatSend(yunaWinId, payload);
       }
       // info 自动升级：复杂请求或改动规模达标时走团队编排（设置可关）
       if (await shouldAutoUpgradeToTeam(yunaWinId, payload)) {
-        return startChatSendForTeam(yunaWinId, { ...payload, mode: 'team' });
+        return startChatSend(yunaWinId, { ...payload, mode: 'team' });
       }
       return startChatSend(yunaWinId, payload);
     }

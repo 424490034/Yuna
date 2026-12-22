@@ -1382,6 +1382,7 @@ import {
   type IdeComposerMode,
 } from './chatModeCore';
 // info 工具分层档位声明（外移条目的 declaredModes 收集源）
+import { IDE_TEAM_POLICY_PROMPT } from '../team/ideAgentTeamTools';
 import { declareToolTiers } from './ideToolLoadModeCore';
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
@@ -18862,6 +18863,17 @@ export async function buildIdeToolSet(
       }
     }
   }
+  // info 团队模式 v2：Lead 拿到模型面任务板工具（任务板由 Team Core 持久化）
+  if (mode === 'team' && threadId && !interaction?.agentId) {
+    try {
+      const { buildIdeTeamTools } = await import('../team/ideAgentTeamTools');
+      for (const [name, tool] of Object.entries(buildIdeTeamTools({ threadId, ...(workspaceRoot ? { workspaceRoot } : {}) }))) {
+        if (!(name in set)) set[name] = tool;
+      }
+    } catch (error) {
+      aiLogger.warn(`[ide-team] 团队工具装配失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   const wrappedFinal: Record<string, unknown> = {};
   for (const name of orderedToolNamesForWire(Object.keys(set))) {
     const binding = speculativeKey
@@ -19839,6 +19851,10 @@ async function buildIdeSystemPrompt(
   // info Debug 模式注入（根因/最小复现/最小修复/验证；目录覆盖优先）
   if (mode === 'debug') {
     pushStatic('modeDebug', catalogPromptText('agent.mode.debug', IDE_DEBUG_MODE_PROMPT));
+  }
+  // info 团队模式 v2：Lead 团队策略提示（任务板 + 子代理树）
+  if (mode === 'team') {
+    pushStatic('modeTeam', IDE_TEAM_POLICY_PROMPT);
   }
   // info creator 向导模式：注入对应内置角色指令（技能/规则/子代理创建）
   const roleDefinition = loadIdeCreatorRoleDefinition(
