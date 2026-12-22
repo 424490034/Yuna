@@ -130,6 +130,7 @@ import type {
   WritingSceneProposal,
 } from '../../../../../../../shared/localLlm/writing';
 import type {
+  ReClone,
   ReChatResponse,
   ReSession,
   ReSessionPatch,
@@ -518,7 +519,11 @@ export interface LocalLlmApi {
   // 读取 RE 会话
   reSessionGet: (id: string) => Promise<ReSession | null>;
   // 新建 RE 会话
-  reSessionCreate: (title?: string, modelId?: string | null) => Promise<ReSession>;
+  reSessionCreate: (
+    title?: string,
+    modelId?: string | null,
+    clone?: ReClone | null,
+  ) => Promise<ReSession>;
   // 删除 RE 会话
   reSessionDelete: (id: string) => Promise<void>;
   // RE 会话发送消息（工具循环）
@@ -1807,10 +1812,11 @@ export const localLlmApi: LocalLlmApi = {
   async reSessionGet(id) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSessionGet.path, { id })) as ReSession | null;
   },
-  async reSessionCreate(title, modelId) {
+  async reSessionCreate(title, modelId, clone) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reSessionCreate.path, {
       ...(title !== undefined ? { title } : {}),
       ...(modelId !== undefined ? { modelId } : {}),
+      ...(clone ? { clone } : {}),
     })) as ReSession;
   },
   async reSessionDelete(id) {

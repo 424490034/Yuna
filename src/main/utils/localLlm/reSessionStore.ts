@@ -3,7 +3,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { ReSession, ReSessionPatch, ReSessionSummary } from '../../../shared/localLlm/re';
+import type { ReClone, ReSession, ReSessionPatch, ReSessionSummary } from '../../../shared/localLlm/re';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // RE 会话存储
@@ -75,7 +75,11 @@ export class ReSessionStore {
   }
 
   // 新建会话
-  async create(title: string, modelId: string | null = null): Promise<ReSession> {
+  async create(
+    title: string,
+    modelId: string | null = null,
+    clone?: ReClone | null,
+  ): Promise<ReSession> {
     const now = Date.now();
     const session: ReSession = {
       id: `re-${randomUUID().slice(0, 12)}`,
@@ -88,6 +92,7 @@ export class ReSessionStore {
       goal: '',
       outcome: 'unrated',
       notes: '',
+      ...(clone ? { clone } : {}),
     };
     const sessions = await this.readAll();
     sessions.push(session);

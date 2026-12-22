@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal, Popconfirm, Select } from 'antd';
+import { Button, Input, Modal, Popconfirm, Select, Switch } from 'antd';
 import {
   ArrowLeftOutlined,
   DeleteOutlined,
@@ -16,6 +16,12 @@ import {
 import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import type { ReSession, ReSessionSummary } from '../../../../../../../../shared/localLlm/re';
+import {
+  cloneFirstMessage,
+  CLONE_LANGUAGES,
+  CLONE_PIECES,
+  type ReClone,
+} from '../../../../../../../../shared/localLlm/re';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
@@ -31,6 +37,26 @@ const OUTCOME_OPTIONS = [
   { value: 'partial', label: '部分解决' },
   { value: 'failed', label: '失败' },
 ];
+
+// 新建窗口字段
+const CreateField = styled.label`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
+
+// 新建窗口行
+const CreateRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+`;
 
 // 容器
 const Wrap = styled.div`
@@ -317,6 +343,18 @@ export function ReWorkspace(): ReactElement {
   const [targetText, setTargetText] = useState('');
   // 编辑中的目标说明
   const [goalText, setGoalText] = useState('');
+  // 新建时启用克隆
+  const [cloneOn, setCloneOn] = useState(false);
+  // 克隆范围
+  const [cloneScope, setCloneScope] = useState<ReClone['scope']>('pieces');
+  // 克隆说明
+  const [cloneDetails, setCloneDetails] = useState('');
+  // 克隆语言
+  const [cloneLang, setCloneLang] = useState('');
+  // 克隆输出目录
+  const [cloneOut, setCloneOut] = useState('');
+  // 克隆目标路径
+  const [cloneTarget, setCloneTarget] = useState('');
   // 底部锚点
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -362,15 +400,39 @@ export function ReWorkspace(): ReactElement {
   // 新建会话
   const create = useCallback(async () => {
     try {
-      const created = await localLlmApi.reSessionCreate(newTitle.trim() || '新的逆向会话');
+      const clone: ReClone | null =
+        cloneOn && cloneOut.trim()
+          ? {
+              scope: cloneScope,
+              details: cloneDetails,
+              language: cloneLang,
+              outputDir: cloneOut.trim(),
+            }
+          : null;
+      let created = await localLlmApi.reSessionCreate(
+        newTitle.trim() || (clone ? '新的克隆会话' : '新的逆向会话'),
+        undefined,
+        clone,
+      );
+      if (clone && cloneTarget.trim()) {
+        const updated = await localLlmApi
+          .reSessionUpdate(created.id, { target: cloneTarget.trim() })
+          .catch(() => null);
+        if (updated) created = updated;
+        setInput(cloneFirstMessage(clone, cloneTarget.trim()));
+      }
       setCreating(false);
       setNewTitle('');
+      setCloneOn(false);
+      setCloneDetails('');
+      setCloneOut('');
+      setCloneTarget('');
       setSession(created);
       await refresh();
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     }
-  }, [newTitle, refresh]);
+  }, [cloneDetails, cloneLang, cloneOn, cloneOut, cloneScope, cloneTarget, newTitle, refresh]);
 
   // 删除会话
   const remove = useCallback(
@@ -545,6 +607,69 @@ export function ReWorkspace(): ReactElement {
               placeholder="会话标题"
               onChange={(event) => setNewTitle(event.target.value)}
             />
+            <CreateRow>
+              <span>克隆会话（把目标重写为新代码）</span>
+              <Switch checked={cloneOn} onChange={setCloneOn} />
+            </CreateRow>
+            {cloneOn ? (
+              <>
+                <CreateField>
+                  <span>目标文件 / 文件夹</span>
+                  <Input
+                    value={cloneTarget}
+                    placeholder="例如 C:\\apps\\tool.exe"
+                    onChange={(event) => setCloneTarget(event.target.value)}
+                  />
+                </CreateField>
+                <CreateField>
+                  <span>克隆范围</span>
+                  <Select
+                    value={cloneScope}
+                    options={[
+                      { value: 'pieces', label: '指定部分' },
+                      { value: 'full', label: '整个程序' },
+                    ]}
+                    onChange={(value: ReClone['scope']) => setCloneScope(value)}
+                  />
+                </CreateField>
+                <CreateField>
+                  <span>输出目录（新代码写到那里）</span>
+                  <Input
+                    value={cloneOut}
+                    placeholder="例如 D:\\clones\\tool"
+                    onChange={(event) => setCloneOut(event.target.value)}
+                  />
+                </CreateField>
+                <CreateField>
+                  <span>语言（留空 = 模型决定）</span>
+                  <Select
+                    value={cloneLang}
+                    options={CLONE_LANGUAGES.map((lang) => ({
+                      value: lang,
+                      label: lang || '自动',
+                    }))}
+                    onChange={(value: string) => setCloneLang(value)}
+                  />
+                </CreateField>
+                <CreateField>
+                  <span>要克隆的部分</span>
+                  <Select
+                    placeholder="从常见起点选择"
+                    allowClear
+                    options={CLONE_PIECES.map((piece) => ({ value: piece.text, label: piece.label }))}
+                    onChange={(value: string) => {
+                      if (value) setCloneDetails(value);
+                    }}
+                  />
+                  <Input.TextArea
+                    rows={3}
+                    value={cloneDetails}
+                    placeholder="描述要重建的行为、格式、协议……"
+                    onChange={(event) => setCloneDetails(event.target.value)}
+                  />
+                </CreateField>
+              </>
+            ) : null}
           </Modal>
         ) : null}
         {practiceOpen ? (

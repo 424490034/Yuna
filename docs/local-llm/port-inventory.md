@@ -28,7 +28,7 @@
 | prompts（提示词库） | 105 | ✅ | 纯逻辑 + 存储 + 6 条路由 / API + 提示词库窗口（编辑 / 删除 / 导入导出）+ Coding 输入框 “/” 命令匹配与字段填充 |
 | python（Python 沙箱工具） | 124 | ✅ | `shared/localLlm/python.ts` + `pythonSandbox.ts`（权限模型 + Pyodide 子进程、超时击杀）+ `runner.cjs` 资源 + `pythonSettingsStore.ts` + 3 条路由 / API + 接入 RE 工具循环（run_python）+ RE 设置开关 / 超时 |
 | rag（文档 RAG） | 661 | ✅ | `rag.ts` + `ragChunk.ts` + `ragEmbedder.ts` + `ragService.ts` + `ragSettingsStore.ts` + 7 条路由 / API + 文档页签（文件夹 / 索引状态 / 设置 / 搜索测试）+ Coding 对话注入（附加文件夹 → `ragBlock` 前置 + 来源回显） |
-| re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（资源、解析、加载器、load_skill 工具与系统提示技能段）已搬；缺 clone、pool、remote API |
+| re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（资源、解析、加载器、load_skill）+ clone（克隆会话：范围 / 语言 / 输出目录、write_file / read_file 受限工具、克隆提示段、更高轮数上限）已搬；缺 pool、remote API |
 | remote（vast.ai 租用） | 6102 | ◐ | `remote.ts` 类型 + `vastApi.ts` REST 客户端 + `remoteSecrets.ts`（加密密钥 / 环境与 CLI 回退 / 日志抹除）+ `vastMachines.ts`（忽略 / 收藏列表、收藏优先挑选）已搬；缺 SSH、租用服务与页面 |
 | server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、Anthropic /v1/messages 含流式与 count_tokens、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签已搬；缺自动启动与 tokenize 等扩展端点 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |

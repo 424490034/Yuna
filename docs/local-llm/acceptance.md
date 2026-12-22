@@ -1947,6 +1947,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：re clone / VastPage / cloud 流式 / settings 其余项。
 
+## 195. RE 克隆会话（clone）
+
+- `shared/localLlm/re.ts` 新增 `ReClone`（scope / details / language / outputDir）、`CLONE_PIECES`（6 个常见起点）、`CLONE_LANGUAGES`、`clonePrompt`（输出目录 / write_file / NOTES.md / README 约定）、`cloneFirstMessage`；`ReSession.clone?`。
+- `ReSettings` 新增可选 `cloneMaxToolRounds`（缺省 400，1–2000）；`reSettings.ts` 读写规范化。
+- 新增 `main/utils/localLlm/reCloneTools.ts`：`cloneToolDefs()`（`builtin-clone` 的 write_file / read_file）与 `runCloneTool`（写只限输出目录、append、2MB 上限；读允许输出目录与目标所在目录，offset/limit 行分页，越界拒绝）。
+- handlers：`reSessionCreate` 接受 `clone`（带 outputDir 才生效）；`reTurn` 对克隆会话并入文件工具、追加克隆提示段、使用 `cloneMaxToolRounds`；`reSessionStore.create(title, modelId, clone)`。
+- `ReWorkspace` 新建窗口加“克隆会话”：目标、范围（指定部分 / 整个程序）、输出目录、语言（可自动）、常见起点选择 + 说明；创建后把 `cloneFirstMessage` 填入输入框并写回 target。
+- 新增 `reCloneTools.test.ts`（定义、写读 / 追加 / 越界 / 目标读取）与 `reClone.test.ts`（提示与首条消息）。
+- 验证：全量 localLlm 回归 106 suites / 555 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：VastPage / cloud 流式 / settings 其余项 / novel records。
+
 ## 192. OpenRouter 重试与语音自动朗读接入
 
 - `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。

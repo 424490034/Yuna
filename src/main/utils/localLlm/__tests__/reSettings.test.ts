@@ -23,6 +23,7 @@ describe('reSettings', () => {
         kitDir: 'C:\\kit',
         maxToolRounds: 64,
         modelId: 'model-a',
+        cloneMaxToolRounds: 400,
         skills: false,
         skillsDir: 'C:\\skills',
       });

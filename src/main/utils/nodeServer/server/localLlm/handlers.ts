@@ -133,6 +133,7 @@ import {
   parseSceneProposals,
 } from '../../../../../shared/localLlm/writingGuided';
 import type {
+  ReClone,
   ReChatResponse,
   ReSession,
   ReSessionPatch,
@@ -201,6 +202,8 @@ import {
 } from '../../../../../shared/localLlm/phone';
 import { SkillLibrary, bundledSkillsDir } from '../../../localLlm/reSkills';
 import { SKILL_TOOL, skillsPromptSection, unknownSkillText } from '../../../../../shared/localLlm/skills';
+import { cloneToolDefs, runCloneTool } from '../../../localLlm/reCloneTools';
+import { clonePrompt } from '../../../../../shared/localLlm/re';
 import { VoiceService } from '../../../localLlm/voiceService';
 import { readVoiceSettings, writeVoiceSettings } from '../../../localLlm/voiceSettingsStore';
 import {
@@ -783,7 +786,11 @@ export interface LocalLlmRouteHandlers {
   reSessionGet: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<ReSession | null>;
   // 新建 RE 会话
   reSessionCreate: (
-    context?: LocalLlmHandlerContext<{ title?: string; modelId?: string | null }>,
+    context?: LocalLlmHandlerContext<{
+      title?: string;
+      modelId?: string | null;
+      clone?: ReClone | null;
+    }>,
   ) => Promise<ReSession>;
   // 删除 RE 会话
   reSessionDelete: (
@@ -3513,6 +3520,20 @@ export function createLocalLlmHandlers(
       const title = isRecord(body) && typeof body.title === 'string' ? body.title : '';
       let modelId =
         isRecord(body) && typeof body.modelId === 'string' && body.modelId ? body.modelId : null;
+      // 克隆会话定义（可选；无输出目录则按普通会话）
+      let clone: ReClone | null = null;
+      if (isRecord(body) && isRecord(body.clone)) {
+        const c = body.clone as Record<string, unknown>;
+        const outputDir = typeof c.outputDir === 'string' ? c.outputDir.trim() : '';
+        if (outputDir) {
+          clone = {
+            scope: c.scope === 'full' ? 'full' : 'pieces',
+            details: typeof c.details === 'string' ? c.details : '',
+            language: typeof c.language === 'string' ? c.language.trim() : '',
+            outputDir,
+          };
+        }
+      }
       try {
         if (modelId === null) {
           const settings = await readReSettings(
@@ -3520,7 +3541,7 @@ export function createLocalLlmHandlers(
           );
           if (settings.modelId) modelId = settings.modelId;
         }
-        return await getReStore(service).create(title, modelId);
+        return await getReStore(service).create(title, modelId, clone);
       } catch {
         throw unavailable();
       }
@@ -3565,6 +3586,12 @@ export function createLocalLlmHandlers(
             }).list()
           : [];
         const skillsSection = skillsPromptSection(skills);
+        // 克隆会话：带输出 / 读取文件工具与克隆提示段
+        const clone = session.clone ?? null;
+        const cloneTools: ReToolInfo[] = clone ? cloneToolDefs() : [];
+        const systemExtra = [skillsSection, clone ? clonePrompt(clone) : '']
+          .filter((part) => part.trim())
+          .join('\n\n');
         const skillTools: ReToolInfo[] =
           skills.length > 0
             ? [
@@ -3597,6 +3624,7 @@ export function createLocalLlmHandlers(
           ...(await listReaTools()),
           ...webTools,
           ...skillTools,
+          ...cloneTools,
           ...(pythonSettings.enabled
             ? [
                 {
@@ -3644,6 +3672,12 @@ export function createLocalLlmHandlers(
             const result = await runPythonTool(tool.name, args, deps);
             return result ?? { text: `未知工具：${tool.name}`, isError: true };
           }
+          if (tool.serverId === 'builtin-clone' && clone) {
+            return runCloneTool(tool.name, args, {
+              outputDir: clone.outputDir,
+              target: session.target,
+            });
+          }
           return callReaTool(tool, args);
         };
         const result = await runReChatTurn(
@@ -3652,8 +3686,8 @@ export function createLocalLlmHandlers(
             modeDefaults: (modelId) => service.getModeDefaults()[modelId],
             listTools,
             callTool,
-            maxRounds: settings.maxToolRounds,
-            systemPromptExtra: skillsSection,
+            maxRounds: clone ? settings.cloneMaxToolRounds : settings.maxToolRounds,
+            systemPromptExtra: systemExtra,
           },
           session,
           body.text,
@@ -3756,6 +3790,9 @@ export function createLocalLlmHandlers(
         maxToolRounds:
           typeof body.settings.maxToolRounds === 'number' ? body.settings.maxToolRounds : 12,
         modelId: typeof body.settings.modelId === 'string' ? body.settings.modelId : '',
+        ...(typeof body.settings.cloneMaxToolRounds === 'number'
+          ? { cloneMaxToolRounds: body.settings.cloneMaxToolRounds }
+          : {}),
         skills: body.settings.skills !== false,
         skillsDir: typeof body.settings.skillsDir === 'string' ? body.settings.skillsDir : '',
       };

@@ -7,7 +7,13 @@ import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // 默认设置
 export function defaultReSettings(): ReSettings {
-  return { kitDir: '', maxToolRounds: 12, modelId: '', skills: true, skillsDir: '' };
+  return { kitDir: '', maxToolRounds: 12, modelId: '', cloneMaxToolRounds: 400, skills: true, skillsDir: '' };
+}
+
+// 规范化工具轮数（可给更高的上限，克隆用）
+function normalizeRoundsMax(value: unknown, fallback: number, hi: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(hi, Math.max(1, Math.floor(value)));
 }
 
 // 规范化工具轮数
@@ -25,6 +31,7 @@ export async function readReSettings(dir: string): Promise<ReSettings> {
     kitDir: typeof record.kitDir === 'string' ? record.kitDir : '',
     maxToolRounds: normalizeRounds(record.maxToolRounds),
     modelId: typeof record.modelId === 'string' ? record.modelId : '',
+    cloneMaxToolRounds: normalizeRoundsMax(record.cloneMaxToolRounds, 400, 2000),
     skills: record.skills !== false,
     skillsDir: typeof record.skillsDir === 'string' ? record.skillsDir : '',
   };
@@ -36,6 +43,8 @@ export async function writeReSettings(dir: string, settings: ReSettings): Promis
     kitDir: settings.kitDir.trim(),
     maxToolRounds: normalizeRounds(settings.maxToolRounds),
     modelId: settings.modelId.trim(),
+    // 缺省按 400
+    cloneMaxToolRounds: normalizeRoundsMax(settings.cloneMaxToolRounds ?? 400, 400, 2000),
     skills: settings.skills !== false,
     skillsDir: settings.skillsDir.trim(),
   };
