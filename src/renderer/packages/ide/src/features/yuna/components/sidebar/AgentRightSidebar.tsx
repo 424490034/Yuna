@@ -840,6 +840,10 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 		// info 插件 tab 面板：头部提示取选中注册项的 title，正文仅渲染选中插件贡献（收起时卸载）
 		const pluginTabTitle = resolvePluginSlotTitle(selectedPluginTab?.meta) || t('settings.nav.plugins');
 		const selectedPluginTabId = selectedPluginTab?.pluginId ?? null;
+		/** 选中插件 tab 的 keyed 格键（官方 main 面板经 key 寻址） */
+		const selectedPluginTabCellKey = selectedPluginTab?.cellKey ?? selectedPluginTab?.options?.key;
+		/** 选中插件 tab 的条目过滤键（Outlet 按 entryId 优先、缺省回落 cellKey 过滤） */
+		const selectedPluginTabEntryId = selectedPluginTab?.entryId ?? selectedPluginTab?.cellKey;
 		content = open ? (
 			<div className="ref-plugin-tab-shell">
 				{/* info 左缘拖拽条：与主分隔条共用 rail 宽度状态，提供足够命中区域 */}
@@ -882,6 +886,8 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 							slotId="sidebar.right.tab"
 							context={pluginTabContext}
 							pluginId={selectedPluginTabId}
+							entryKey={selectedPluginTabCellKey}
+							only={selectedPluginTabEntryId}
 						/>
 					) : null}
 				</div>
