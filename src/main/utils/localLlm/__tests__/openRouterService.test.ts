@@ -55,4 +55,54 @@ describe('OpenRouterService', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('对话请求按 usage 累计花费，超限后返回 cloud_limit', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openrouter-'));
+    try {
+      const fetchImpl = jest.fn(async (url: string) => {
+        if (url.endsWith('/key')) {
+          return { ok: true, json: async () => ({ data: { label: 'k' } }) };
+        }
+        if (url.endsWith('/models')) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: [
+                {
+                  id: 'a/b',
+                  context_length: 8000,
+                  pricing: { prompt: '0.000001', completion: '0.000002' },
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'hi' } }],
+            usage: { prompt_tokens: 1000, completion_tokens: 500 },
+          }),
+        };
+      }) as unknown as typeof fetch;
+      const safeStorage = {
+        isEncryptionAvailable: () => true,
+        encryptString: (text: string) => Buffer.from(`enc:${text}`),
+        decryptString: (data: Buffer) => data.toString().replace(/^enc:/, ''),
+      };
+      const service = new OpenRouterService({ dir: root, fetchImpl, safeStorage });
+      await service.setKey('sk-test');
+      await service.catalog(true);
+      await service.addModel('a/b');
+      const result = await service.chat({ model: 'a/b', messages: [] });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.cost).toBe(2000);
+      expect((await service.getState()).spend.spent).toBe(2000);
+      await service.setOptions({ dailyLimitUsd: 0.0001 });
+      const limited = await service.chat({ model: 'a/b', messages: [] });
+      expect(limited).toMatchObject({ ok: false, kind: 'cloud_limit' });
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

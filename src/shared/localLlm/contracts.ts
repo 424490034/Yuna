@@ -1691,6 +1691,7 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   cloudUpdateModel: { name: 'LocalLlmCloudUpdateModel', path: '/local-llm/cloud/update-model' },
   cloudRemoveModel: { name: 'LocalLlmCloudRemoveModel', path: '/local-llm/cloud/remove-model' },
   cloudSetOptions: { name: 'LocalLlmCloudSetOptions', path: '/local-llm/cloud/set-options' },
+  cloudChat: { name: 'LocalLlmCloudChat', path: '/local-llm/cloud/chat' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

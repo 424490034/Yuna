@@ -796,6 +796,7 @@ describe('导出常量冻结', () => {
       cloudUpdateModel: { name: 'LocalLlmCloudUpdateModel', path: '/local-llm/cloud/update-model' },
       cloudRemoveModel: { name: 'LocalLlmCloudRemoveModel', path: '/local-llm/cloud/remove-model' },
       cloudSetOptions: { name: 'LocalLlmCloudSetOptions', path: '/local-llm/cloud/set-options' },
+      cloudChat: { name: 'LocalLlmCloudChat', path: '/local-llm/cloud/chat' },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },

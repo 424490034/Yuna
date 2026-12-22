@@ -99,6 +99,7 @@ import type {
 } from '../../../../../../../shared/localLlm/apiServer';
 import type {
   CloudCatalog,
+  CloudErrorKind,
   CloudModelPatch,
   CloudOptions,
   CloudState,
@@ -449,6 +450,9 @@ export interface LocalLlmApi {
   cloudUpdateModel: (slug: string, patch: CloudModelPatch) => Promise<CloudState>;
   cloudRemoveModel: (slug: string) => Promise<CloudState>;
   cloudSetOptions: (patch: Partial<CloudOptions>) => Promise<CloudState>;
+  cloudChat: (
+    request: Record<string, unknown>,
+  ) => Promise<{ ok: true; value: unknown; cost: number } | { ok: false; error: string; kind: CloudErrorKind }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1641,6 +1645,11 @@ export const localLlmApi: LocalLlmApi = {
   },
   async cloudSetOptions(patch) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudSetOptions.path, { patch })) as CloudState;
+  },
+  async cloudChat(request) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudChat.path, { request })) as
+      | { ok: true; value: unknown; cost: number }
+      | { ok: false; error: string; kind: CloudErrorKind };
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

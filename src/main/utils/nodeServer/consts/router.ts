@@ -1237,6 +1237,7 @@ export enum NodeIPCServerUrl {
   LocalLlmCloudUpdateModel = '/local-llm/cloud/update-model',
   LocalLlmCloudRemoveModel = '/local-llm/cloud/remove-model',
   LocalLlmCloudSetOptions = '/local-llm/cloud/set-options',
+  LocalLlmCloudChat = '/local-llm/cloud/chat',
   LocalLlmReTools = '/local-llm/re/tools',
   LocalLlmReSessions = '/local-llm/re/sessions',
   LocalLlmReSessionGet = '/local-llm/re/session-get',

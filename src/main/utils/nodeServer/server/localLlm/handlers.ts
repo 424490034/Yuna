@@ -663,6 +663,12 @@ export interface LocalLlmRouteHandlers {
   cloudSetOptions: (
     context?: LocalLlmHandlerContext<{ patch: Partial<CloudOptions> }>,
   ) => Promise<CloudState>;
+  cloudChat: (
+    context?: LocalLlmHandlerContext<{ request: Record<string, unknown> }>,
+  ) => Promise<
+    | { ok: true; value: unknown; cost: number }
+    | { ok: false; error: string; kind: import('../../../../../shared/localLlm/cloud').CloudErrorKind }
+  >;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -2953,6 +2959,16 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || !isRecord(body.patch)) throw unavailable();
       try {
         return await getOpenRouter(service).setOptions(body.patch as unknown as Partial<CloudOptions>);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async cloudChat(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.request)) throw unavailable();
+      try {
+        return await getOpenRouter(service).chat(body.request);
       } catch {
         throw unavailable();
       }

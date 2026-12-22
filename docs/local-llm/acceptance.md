@@ -1677,6 +1677,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：OpenRouter 对话网关（请求 / 花费扣减）。
 
+## 169. OpenRouter 对话网关与花费扣减
+
+- `OpenRouterService.chat(body)`：无密钥 → `cloud_key`；模型未添加 → `cloud_request`；超过每日限额 → `cloud_limit`；POST `${OPENROUTER_BASE}/chat/completions`（Bearer 密钥，model 用 slug）；按 HTTP 状态映射错误类型（401/403 → cloud_key、402 → cloud_credits、429 → cloud_rate、400 → cloud_request）；读 `usage.prompt_tokens / completion_tokens`，按模型价格（微美元 / token）累加 `spend.spent` 与 `spend.models[slug]` 并持久化，返回 `{ ok, value, cost }`。
+- 新增路由 `/local-llm/cloud/chat` 与 `LocalLlmApi.cloudChat`。
+- `openRouterService.test.ts` 新增用例：假 fetch 返回 usage → cost 2000 micro → spend 累计 2000 → 设置极低每日限额后返回 `cloud_limit`。
+- 验证：openRouterService / contracts / handlers 共 114 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：把云模型接入 Writing / Adventure / RE（模型解析）、remote（vast.ai）等。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

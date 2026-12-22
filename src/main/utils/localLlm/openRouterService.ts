@@ -15,9 +15,11 @@ import type {
 import {
   DEFAULT_CONTEXT_LIMIT,
   DEFAULT_REPLY_LIMIT,
+  usd,
   MIN_CONTEXT_LIMIT,
   MIN_REPLY_LIMIT,
 } from '../../../shared/localLlm/cloud';
+import type { CloudErrorKind } from '../../../shared/localLlm/cloud';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // OpenRouter 地址
@@ -322,5 +324,80 @@ export class OpenRouterService {
     };
     await this.save();
     return structuredClone(this.state);
+  }
+
+  // 对话请求结果
+  async chat(
+    body: Record<string, unknown>,
+  ): Promise<
+    | { ok: true; value: unknown; cost: number }
+    | { ok: false; error: string; kind: CloudErrorKind }
+  > {
+    await this.load();
+    const key = this.apiKey;
+    if (!key) return { ok: false, error: '未保存 OpenRouter 密钥。', kind: 'cloud_key' };
+    const slug = typeof body.model === 'string' ? body.model : '';
+    const def = this.state.models.find((model) => model.slug === slug);
+    if (!def) return { ok: false, error: '模型未添加到 OpenRouter 列表。', kind: 'cloud_request' };
+    const limit = this.state.options.dailyLimitUsd;
+    if (limit !== null && usd(this.state.spend.spent) >= limit) {
+      return { ok: false, error: '已达到每日限额。', kind: 'cloud_limit' };
+    }
+    const f = this.deps.fetchImpl ?? fetch;
+    let res: Response;
+    try {
+      res = await f(`${OPENROUTER_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, model: slug }),
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        kind: 'cloud_error',
+      };
+    }
+    if (!res.ok) {
+      const kind: CloudErrorKind =
+        res.status === 401 || res.status === 403
+          ? 'cloud_key'
+          : res.status === 402
+            ? 'cloud_credits'
+            : res.status === 429
+              ? 'cloud_rate'
+              : res.status === 400
+                ? 'cloud_request'
+                : 'cloud_error';
+      return { ok: false, error: `OpenRouter 请求失败（HTTP ${res.status}）。`, kind };
+    }
+    let json: Record<string, unknown>;
+    try {
+      json = (await res.json()) as Record<string, unknown>;
+    } catch {
+      return { ok: false, error: 'OpenRouter 返回了无法解析的响应。', kind: 'cloud_error' };
+    }
+    const usage = (json.usage ?? {}) as { prompt_tokens?: number; completion_tokens?: number };
+    const cost = Math.round(
+      (usage.prompt_tokens ?? 0) * def.info.prices.promptMax +
+        (usage.completion_tokens ?? 0) * def.info.prices.completionMax +
+        def.info.prices.request,
+    );
+    if (cost > 0) {
+      this.state = {
+        ...this.state,
+        spend: {
+          ...this.state.spend,
+          spent: this.state.spend.spent + cost,
+          models: {
+            ...this.state.spend.models,
+            [slug]: (this.state.spend.models[slug] ?? 0) + cost,
+          },
+        },
+        rev: this.state.rev + 1,
+      };
+      await this.save();
+    }
+    return { ok: true, value: json, cost };
   }
 }

@@ -171,6 +171,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     cloudUpdateModel: jest.fn(),
     cloudRemoveModel: jest.fn(),
     cloudSetOptions: jest.fn(),
+    cloudChat: jest.fn(),
     reTools: jest.fn(async () => []),
     reSessions: jest.fn(async () => []),
     reSessionGet: jest.fn(async () => null),

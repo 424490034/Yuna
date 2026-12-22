@@ -318,3 +318,6 @@ export const localLlmCloudAddModelHandler = handlers.cloudAddModel;
 export const localLlmCloudUpdateModelHandler = handlers.cloudUpdateModel;
 export const localLlmCloudRemoveModelHandler = handlers.cloudRemoveModel;
 export const localLlmCloudSetOptionsHandler = handlers.cloudSetOptions;
+
+// OpenRouter 云模型对话
+export const localLlmCloudChatHandler = handlers.cloudChat;
