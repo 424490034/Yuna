@@ -1290,6 +1290,7 @@ export enum NodeIPCServerUrl {
   LocalLlmReOverview = '/local-llm/re/overview',
   LocalLlmReTracesExport = '/local-llm/re/traces-export',
   LocalLlmReBatchStart = '/local-llm/re/batch-start',
+  LocalLlmReBatchStop = '/local-llm/re/batch-stop',
   LocalLlmReBatchStatus = '/local-llm/re/batch-status',
   LocalLlmReSettingsGet = '/local-llm/re/settings-get',
   LocalLlmReSettingsSave = '/local-llm/re/settings-save',

@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal } from 'antd';
+import { Button, Input, InputNumber, Modal } from 'antd';
 import styled from 'styled-components';
 import type {
   RePracticeInfo,
@@ -86,6 +86,8 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
   const [busy, setBusy] = useState(false);
   // 批量运行状态
   const [batch, setBatch] = useState<ReBatchStatus | null>(null);
+  // 并行车道数
+  const [lanes, setLanes] = useState(1);
 
   // 打开时读取设置与练习列表
   useEffect(() => {
@@ -126,16 +128,27 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
   // 开始批量运行
   const startBatch = useCallback(async () => {
     try {
-      setBatch(await localLlmApi.reBatchStart());
+      setBatch(await localLlmApi.reBatchStart(undefined, lanes));
     } catch {
       setBatch({
         running: false,
         total: 0,
         done: 0,
         results: [],
-        currentTaskId: null,
+        currentTaskIds: [],
+        lanes: 1,
+        stopping: false,
         error: '无法开始批量运行',
       });
+    }
+  }, [lanes]);
+
+  // 停止批量运行
+  const stopBatch = useCallback(async () => {
+    try {
+      setBatch(await localLlmApi.reBatchStop());
+    } catch {
+      setBatch((previous) => (previous ? { ...previous, stopping: true } : previous));
     }
   }, []);
 
@@ -212,10 +225,27 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
             >
               批量运行全部任务
             </Button>
+            {!batch?.running ? (
+              <InputNumber
+                size="small"
+                min={1}
+                max={8}
+                value={lanes}
+                onChange={(value) => setLanes(typeof value === 'number' ? value : 1)}
+              />
+            ) : null}
+            {batch?.running ? (
+              <Button size="small" onClick={() => void stopBatch()}>
+                停止批量
+              </Button>
+            ) : null}
             {batch ? (
               <Hint>
                 批量：{batch.done}/{batch.total}
-                {batch.running && batch.currentTaskId ? ` · 当前 ${batch.currentTaskId}` : ''}
+                {batch.running && batch.currentTaskIds.length
+                  ? ` · 在跑 ${batch.currentTaskIds.join(', ')}`
+                  : ''}
+                {batch.stopping ? ' · 停止中' : ''}
               </Hint>
             ) : null}
           </Row>

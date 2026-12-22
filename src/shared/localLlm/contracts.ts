@@ -1767,6 +1767,7 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   reTracesExport: { name: 'LocalLlmReTracesExport', path: '/local-llm/re/traces-export' },
   // 开始 RE 批量运行
   reBatchStart: { name: 'LocalLlmReBatchStart', path: '/local-llm/re/batch-start' },
+  reBatchStop: { name: 'LocalLlmReBatchStop', path: '/local-llm/re/batch-stop' },
   // 查询 RE 批量运行状态
   reBatchStatus: { name: 'LocalLlmReBatchStatus', path: '/local-llm/re/batch-status' },
   // 读取 RE 设置

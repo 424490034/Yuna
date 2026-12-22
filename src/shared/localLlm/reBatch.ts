@@ -19,6 +19,11 @@ export interface ReBatchStatus {
   total: number;
   done: number;
   results: ReBatchResult[];
-  currentTaskId: string | null;
+  // 正在运行的任务（按车道）
+  currentTaskIds: string[];
+  // 并行车道数（1–8）
+  lanes: number;
+  // 已请求停止（跑完当前任务后停）
+  stopping: boolean;
   error: string | null;
 }

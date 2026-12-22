@@ -33,24 +33,35 @@ export class ReBatchManager {
     total: 0,
     done: 0,
     results: [],
-    currentTaskId: null,
+    currentTaskIds: [],
+    lanes: 1,
+    stopping: false,
     error: null,
   };
 
   constructor(private readonly deps: ReBatchDeps) {}
 
   // 开始批量运行
-  start(taskIds?: string[]): ReBatchStatus {
+  start(taskIds?: string[], lanes?: number): ReBatchStatus {
     if (this.status.running) return this.get();
+    const n = Math.min(8, Math.max(1, Math.floor(lanes ?? 1)));
     this.status = {
       running: true,
       total: 0,
       done: 0,
       results: [],
-      currentTaskId: null,
+      currentTaskIds: [],
+      lanes: n,
+      stopping: false,
       error: null,
     };
     void this.run(taskIds);
+    return this.get();
+  }
+
+  // 请求停止：跑完在途任务后不再领取新任务
+  stop(): ReBatchStatus {
+    this.status.stopping = true;
     return this.get();
   }
 
@@ -59,7 +70,7 @@ export class ReBatchManager {
     return { ...this.status, results: [...this.status.results] };
   }
 
-  // 依次运行任务
+  // 按车道领取并运行任务
   private async run(taskIds?: string[]): Promise<void> {
     try {
       const { kitDir, tasks } = await this.deps.getTasks();
@@ -68,27 +79,44 @@ export class ReBatchManager {
           ? tasks.filter((task) => taskIds.includes(task.id))
           : tasks;
       this.status.total = selected.length;
-      for (const task of selected) {
-        this.status.currentTaskId = task.id;
-        try {
-          this.status.results.push(await this.deps.runTask(task, kitDir));
-        } catch (error) {
-          this.status.results.push({
-            taskId: task.id,
-            prompt: task.prompt,
-            answer: null,
-            expected: task.answer,
-            passed: false,
-            error: error instanceof Error ? error.message : String(error),
-          });
+      let cursor = 0;
+      const active = new Set<string>();
+      // 每条车道依次领取任务
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          if (this.status.stopping) return;
+          const task = selected[cursor];
+          if (!task) return;
+          cursor += 1;
+          active.add(task.id);
+          this.status.currentTaskIds = [...active];
+          try {
+            this.status.results.push(await this.deps.runTask(task, kitDir));
+          } catch (error) {
+            this.status.results.push({
+              taskId: task.id,
+              prompt: task.prompt,
+              answer: null,
+              expected: task.answer,
+              passed: false,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          } finally {
+            active.delete(task.id);
+            this.status.currentTaskIds = [...active];
+            this.status.done += 1;
+          }
         }
-        this.status.done += 1;
-      }
+      };
+      const workers = Math.min(this.status.lanes, selected.length);
+      await Promise.all(
+        Array.from({ length: workers }, () => worker()),
+      );
     } catch (error) {
       this.status.error = error instanceof Error ? error.message : String(error);
     } finally {
       this.status.running = false;
-      this.status.currentTaskId = null;
+      this.status.currentTaskIds = [];
     }
   }
 }

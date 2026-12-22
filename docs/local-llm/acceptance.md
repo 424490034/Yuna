@@ -2033,6 +2033,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / remote SSH 引擎流程，然后完成度审查。
 
+## 209. RE 批量多车道并行
+
+- `ReBatchStatus`：`currentTaskId` 改为 `currentTaskIds: string[]`，新增 `lanes`（1–8）与 `stopping`。
+- `ReBatchManager.start(taskIds?, lanes?)`：N 条车道共享游标领取任务；`stop()` 置 stopping，跑完在途任务后不再领取。
+- 新增路由 `/local-llm/re/batch-stop`；`reBatchStart` 透传 lanes；`LocalLlmApi.reBatchStop`。
+- `RePracticeDialog`：车道数 InputNumber（运行时隐藏）、“停止批量”按钮、进度显示在跑任务与“停止中”。
+- `reBatch.test.ts` 新用例：并发不超车道数、stop 后完成数在 [2,5] 内。
+- 验证：全量 localLlm 回归 113 suites / 569 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / remote SSH 引擎流程，然后完成度审查。
+
 ## 207. guided 规划模型（planModelId）
 
 - `WritingGuidedSettings.planModelId?`：章节 / 场景规划与设定辅助使用的模型；留空 = 项目写作模型。

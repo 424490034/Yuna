@@ -883,7 +883,11 @@ export interface LocalLlmRouteHandlers {
   // 导出 RE 轨迹
   reTracesExport: () => Promise<{ path: string; count: number }>;
   // 开始 RE 批量运行
-  reBatchStart: (context?: LocalLlmHandlerContext<{ taskIds?: string[] }>) => Promise<ReBatchStatus>;
+  reBatchStart: (
+    context?: LocalLlmHandlerContext<{ taskIds?: string[]; lanes?: number }>,
+  ) => Promise<ReBatchStatus>;
+  // 停止 RE 批量运行
+  reBatchStop: () => Promise<ReBatchStatus>;
   // 查询 RE 批量运行状态
   reBatchStatus: () => Promise<ReBatchStatus>;
   // 读取 RE 设置
@@ -4181,11 +4185,16 @@ export function createLocalLlmHandlers(
         isRecord(body) && Array.isArray(body.taskIds)
           ? body.taskIds.filter((item): item is string => typeof item === 'string')
           : undefined;
+      const lanes = isRecord(body) && typeof body.lanes === 'number' ? body.lanes : undefined;
       try {
-        return getReBatch(service).start(taskIds);
+        return getReBatch(service).start(taskIds, lanes);
       } catch {
         throw unavailable();
       }
+    },
+    async reBatchStop() {
+      const service = requireService(getService);
+      return getReBatch(service).stop();
     },
     async reBatchStatus() {
       const service = requireService(getService);

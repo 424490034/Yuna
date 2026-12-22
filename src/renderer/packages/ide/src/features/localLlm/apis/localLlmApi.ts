@@ -584,7 +584,8 @@ export interface LocalLlmApi {
   // 导出 RE 轨迹
   reTracesExport: () => Promise<{ path: string; count: number }>;
   // 开始 RE 批量运行
-  reBatchStart: (taskIds?: string[]) => Promise<ReBatchStatus>;
+  reBatchStart: (taskIds?: string[], lanes?: number) => Promise<ReBatchStatus>;
+  reBatchStop: () => Promise<ReBatchStatus>;
   // 查询 RE 批量运行状态
   reBatchStatus: () => Promise<ReBatchStatus>;
   // 读取 RE 设置
@@ -1969,10 +1970,14 @@ export const localLlmApi: LocalLlmApi = {
   async reTracesExport() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTracesExport.path, {})) as { path: string; count: number };
   },
-  async reBatchStart(taskIds) {
+  async reBatchStart(taskIds, lanes) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reBatchStart.path, {
       ...(taskIds ? { taskIds } : {}),
+      ...(lanes ? { lanes } : {}),
     })) as ReBatchStatus;
+  },
+  async reBatchStop() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reBatchStop.path, {})) as ReBatchStatus;
   },
   async reBatchStatus() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reBatchStatus.path, {})) as ReBatchStatus;

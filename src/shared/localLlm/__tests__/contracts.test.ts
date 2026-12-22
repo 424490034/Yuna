@@ -873,6 +873,7 @@ describe('导出常量冻结', () => {
       reOverview: { name: 'LocalLlmReOverview', path: '/local-llm/re/overview' },
       reTracesExport: { name: 'LocalLlmReTracesExport', path: '/local-llm/re/traces-export' },
       reBatchStart: { name: 'LocalLlmReBatchStart', path: '/local-llm/re/batch-start' },
+      reBatchStop: { name: 'LocalLlmReBatchStop', path: '/local-llm/re/batch-stop' },
       reBatchStatus: { name: 'LocalLlmReBatchStatus', path: '/local-llm/re/batch-status' },
       reSettingsGet: { name: 'LocalLlmReSettingsGet', path: '/local-llm/re/settings-get' },
       reSettingsSave: { name: 'LocalLlmReSettingsSave', path: '/local-llm/re/settings-save' },
