@@ -1,0 +1,32 @@
+# localLlm 实机测试记录（目标：全功能实机验收）
+
+## 环境台账（round1, 2026-12-22）
+
+- 被测代码：worktree `D:\code\me\yuna-test\yuan-platform-local-llm`，分支 `feat/local-llm-local`，基线提交 `8aa26da35`（拆分批次全部本地提交完毕；工作区仅并行会话的 `resources/browser-relay/extension/offscreen.js` 未提交，不属于本任务）。
+- 启动方式（因共享 node_modules 的 electronmon 与 ELECTRON_RUN_AS_NODE 串台，改为手动直启 + vite watcher 分离）：
+  - vite 监视构建：后台 job `pwsh-c556cc6957a7412a`（PORT=3120，`YUNA_DEV_NO_APP=1`，日志 `D:\code\me\yuna-test\real-machine\round1\vite.log`）
+  - 应用实例：`D:\code\me\yuan-platform\node_modules\.pnpm\electron@44.11.5\...\electron.exe . --no-sandbox --remote-debugging-port=9323`
+    - 关键环境：先 `Remove-Item Env:ELECTRON_RUN_AS_NODE`（否则 electron 以纯 node 跑 main.js 直接崩）
+    - `PORT=3120`、`NODE_ENV=development`、`YUNA_DEBUG_STARTUP=ide`、`YUNA_DEBUG_FORCE_DEV=1`、`YUNA_DEBUG_USER_DATA=D:\code\me\yuna-test\local-llm-ui-userdata-rt`（全新目录，避免旧 userData 的 leveldb 锁文件抢占）
+  - 端口登记：vite 3120 / CDP 9323（实测生效）/ nodeServer 13114 / 主实例 PID 以任务记录为准
+- 驱动工具：`scripts/localLlmRmDriver.mjs`（CDP 在 IDE 页内 fetch nodeServer 契约路由；用法 `--call /local-llm/xxx '{json}' [waitMs]`），配合 `scripts/cdp-driver.mjs`（list/snapshot/click/fill/eval，`--port 9323`）。
+- 测试模型：`D:\code\me\yuna-test\local-llm-test-module\models\`（SmolLM2-135M / Qwen2.5-0.5B / Llama-3.2-1B，Q4_K_M，含 drafts）。
+- 模块包：同一目录即 release 签名模块（keyId `yuna-local-llm-release-win-20261220`，`yuna.exe` 生产实例即从此目录加载成功）。
+
+## 已验证事实
+
+1. 引擎手动拉起正常：握手 `{"protocolVersion":1,"port":...,"moduleVersion":"0.1.0"}`，`/v1/health`、`/v1/models`（3 模型）、`/v1/capabilities`（cpu+cuda、features 全）均返回合法信封。
+2. 直启实例窗口成功：CDP 可见 `Yuna IDE` 页面（`http://127.0.0.1:3120/packages/ide/ide.html...#/yuna`），nodeServer 13114 契约路由工作（`/api/local-llm/snapshot` 返回完整 schema 快照）。
+3. `resources/local-llm/trusted-keys.json` 追加了 dev 公钥（keyId `yuna-local-llm-dev-20261219`）用于旧冒烟模块——该改动留在工作区，暂不提交。
+
+## 当前阻塞（round1 遗留）
+
+- 应用内 supervisor 启动引擎后，健康/能力校验报 `engine_protocol_error: invalid_engine_payload`，managerState 停在 unavailable（快照 userMessage 显示统一增值提示）。同版本引擎在外部 shell 手工复现全部正常，差异在实例进程环境；候选原因：系统代理（IE 代理 127.0.0.1:10808 开启，axios 代理策略）或 spawn 环境差异。下一步按此顺序排查。
+
+## 功能覆盖计划（验收清单）
+
+模型库（选模块/扫描/加载/卸载/日志/适配器/发现/基准/量化/IMatrix/HF转换/LoRA转换/构建/显存扫描/按模式设置/开发者API/手机访问）、Writing（项目/大纲/生成/设定集/状态/向导/导出）、Adventure、Coding、RAG、RE（会话/练习/设置/导出）、Voice、Vast、Wbench、GPU 扫描、Hub 发现下载、主题明暗与交互防重复。逐项记录：操作路径 / 真实模型请求 / UI 状态 / 结论。
+
+## 收尾清单
+
+- 停止实例与 vite watcher，删除 `localLlmRmDriver.mjs` 与 `trusted-keys.json` 的调试改动（或按结论保留），清理 userdata-rt 与 junction。
