@@ -35,6 +35,17 @@ export interface DatasetServiceDeps {
   modeDefaults?: (
     modelId: string,
   ) => Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>> | undefined;
+  // 事件推送（手机等订阅方）
+  emit?: (event: DatasetRunEvent) => void;
+}
+
+// 运行事件
+export interface DatasetRunEvent {
+  type: 'item' | 'run';
+  runId: string;
+  itemId?: string;
+  state?: string;
+  status?: string;
 }
 
 // 运行中的任务
@@ -230,6 +241,10 @@ export class DatasetService {
         if (!item) break;
         await this.write(run, item, active);
         await this.save(run);
+        // 条目结束就推送一次
+        if (item.state === 'done' || item.state === 'error' || item.state === 'stopped') {
+          this.deps.emit?.({ type: 'item', runId: run.id, itemId: item.id, state: item.state });
+        }
         if (item.state === 'error' && item.error?.startsWith('无法加载模型')) {
           for (const x of run.items) {
             if (x.state === 'pending' && x.modelId === item.modelId) {
@@ -244,6 +259,7 @@ export class DatasetService {
       run.status = left ? 'idle' : 'done';
       run.note = left && active.stop ? '已停止。再次开始会接着未完成的条目。' : null;
       if (this.runs.has(run.id)) await this.save(run);
+      this.deps.emit?.({ type: 'run', runId: run.id, status: run.status });
     }
   }
 

@@ -943,6 +943,10 @@ export function createLocalLlmHandlers(
     }
   };
   let phoneServer: PhoneServer | null = null;
+  // 向手机推送事件（未监听时无操作）
+  const phoneEmit = (channel: string, payload: unknown): void => {
+    phoneServer?.send(channel, payload);
+  };
   let vastService: VastService | null = null;
   // 延迟创建 vast.ai 服务
   const getVast = (service: LocalLlmService): VastService => {
@@ -1165,6 +1169,7 @@ export function createLocalLlmHandlers(
       datasetService = new DatasetService({
         dir: path.join(path.dirname(service.getConfigFilePath()), 'datasets'),
         service,
+        emit: (event) => phoneEmit('dataset:item', event),
         modeDefaults: (modelId) => service.getModeDefaults()[modelId],
       });
     }
@@ -1245,6 +1250,7 @@ export function createLocalLlmHandlers(
       writingRuns = new WritingRuns({
         store: writingStore,
         service,
+        emit: (job) => phoneEmit('writing:job', job),
         modeDefaults: (modelId) => service.getModeDefaults()[modelId],
         // 成功写作请求记入训练记录
         onFinished: (job, prompt) => {
@@ -1301,7 +1307,7 @@ export function createLocalLlmHandlers(
       adventureRuns = new AdventureRuns({
         store: adventureStore,
         service,
-        emit: () => undefined,
+        emit: (job) => phoneEmit('adventure:job', job),
         modeDefaults: (modelId) => service.getModeDefaults()[modelId],
       });
     }

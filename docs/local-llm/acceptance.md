@@ -1983,6 +1983,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：phone 事件通道 / cloud 流式 / settings 其余项，然后完成度审查。
 
+## 198. 手机事件推送通道
+
+- `shared/localLlm/phone.ts`：`PHONE_EVENTS` 定为 `writing:job` / `adventure:job` / `dataset:item`（`PhoneServer.send` 按此白名单过滤）。
+- `DatasetService` 依赖新增 `emit`：条目结束（done / error / stopped）推 `item` 事件，循环收尾推 `run` 事件。
+- handlers：新增 `phoneEmit`；`WritingRuns.emit` → `writing:job`、`AdventureRuns.emit` → `adventure:job`、`DatasetService.emit` → `dataset:item`，手机在监听时收到 JSON `{t:'event', channel, payload}`。
+- `phone.test.ts` 断言事件集合。
+- 验证：全量 localLlm 回归 108 suites / 557 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：cloud 流式 / settings 其余项，然后完成度审查。
+
 ## 192. OpenRouter 重试与语音自动朗读接入
 
 - `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。

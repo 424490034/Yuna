@@ -63,8 +63,8 @@ export const PHONE_INVOKE_CHANNELS = [
 ] as const;
 export type PhoneInvokeChannel = (typeof PHONE_INVOKE_CHANNELS)[number];
 
-// 允许推送的事件通道（当前版本为空集合）
-export const PHONE_EVENTS = new Set<string>([]);
+// 允许推送的事件通道
+export const PHONE_EVENTS = new Set<string>(['writing:job', 'adventure:job', 'dataset:item']);
 
 // 拼接配对链接
 export function pairingUrl(host: string, port: number, token: string): string {
