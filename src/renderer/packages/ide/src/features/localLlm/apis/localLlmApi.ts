@@ -141,6 +141,7 @@ import type {
 import type {
   ReClone,
   ReChatResponse,
+  ReOverview,
   ReSession,
   ReSessionPatch,
   ReSessionSummary,
@@ -566,6 +567,8 @@ export interface LocalLlmApi {
   reSessionUpdate: (id: string, patch: ReSessionPatch) => Promise<ReSession | null>;
   // 读取 RE 会话轨迹摘要
   reTraces: () => Promise<ReTraceInfo[]>;
+  // RE 总览
+  reOverview: () => Promise<ReOverview>;
   // 导出 RE 轨迹
   reTracesExport: () => Promise<{ path: string; count: number }>;
   // 开始 RE 批量运行
@@ -1915,6 +1918,9 @@ export const localLlmApi: LocalLlmApi = {
   },
   async reTraces() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTraces.path, {})) as ReTraceInfo[];
+  },
+  async reOverview() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reOverview.path, {})) as ReOverview;
   },
   async reTracesExport() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTracesExport.path, {})) as { path: string; count: number };

@@ -865,6 +865,7 @@ describe('导出常量冻结', () => {
       reTurn: { name: 'LocalLlmReTurn', path: '/local-llm/re/turn' },
       reSessionUpdate: { name: 'LocalLlmReSessionUpdate', path: '/local-llm/re/session-update' },
       reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
+      reOverview: { name: 'LocalLlmReOverview', path: '/local-llm/re/overview' },
       reTracesExport: { name: 'LocalLlmReTracesExport', path: '/local-llm/re/traces-export' },
       reBatchStart: { name: 'LocalLlmReBatchStart', path: '/local-llm/re/batch-start' },
       reBatchStatus: { name: 'LocalLlmReBatchStatus', path: '/local-llm/re/batch-status' },

@@ -143,6 +143,8 @@ import type {
   ReToolInfo,
 } from '../../../../../shared/localLlm/re';
 import { ReSessionStore } from '../../../localLlm/reSessionStore';
+import { buildReOverview, reSessionTrace } from '../../../localLlm/reOverview';
+import type { ReOverview } from '../../../../../shared/localLlm/re';
 import { callReaTool, listReaTools } from '../../../localLlm/reTools';
 import { runReChatTurn } from '../../../localLlm/reToolChat';
 import type {
@@ -848,6 +850,8 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<ReSession | null>;
   // 读取 RE 会话轨迹摘要
   reTraces: () => Promise<ReTraceInfo[]>;
+  // RE 总览
+  reOverview: () => Promise<ReOverview>;
   // 导出 RE 轨迹
   reTracesExport: () => Promise<{ path: string; count: number }>;
   // 开始 RE 批量运行
@@ -4009,24 +4013,17 @@ export function createLocalLlmHandlers(
       const service = requireService(getService);
       try {
         const sessions = await getReStore(service).all();
-        return sessions.map((session): ReTraceInfo => {
-          const assistants = session.messages.filter((message) => message.role === 'assistant');
-          const models = [
-            ...new Set(
-              assistants
-                .map((message) => message.model)
-                .filter((model): model is string => typeof model === 'string' && model !== ''),
-            ),
-          ];
-          return {
-            sessionId: session.id,
-            responses: assistants.length,
-            toolRounds: assistants.filter((message) => (message.toolCalls?.length ?? 0) > 0).length,
-            models,
-            bytes: JSON.stringify(session.messages).length,
-            updatedAt: session.updatedAt,
-          };
-        });
+        return sessions.map((session) => reSessionTrace(session));
+      } catch {
+        throw unavailable();
+      }
+    },
+    async reOverview() {
+      const service = requireService(getService);
+      try {
+        const sessions = await getReStore(service).all();
+        const batch = getReBatch(service).get();
+        return buildReOverview(sessions, batch.running);
       } catch {
         throw unavailable();
       }

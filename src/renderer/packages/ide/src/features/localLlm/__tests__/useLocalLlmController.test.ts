@@ -216,6 +216,13 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     reTurn: jest.fn(),
     reSessionUpdate: jest.fn(),
     reTraces: jest.fn(async () => []),
+    reOverview: jest.fn(async () => ({
+      object: 'local-llm.re.overview' as const,
+      sessions: [],
+      counts: { total: 0, unrated: 0, solved: 0, partial: 0, failed: 0, clone: 0, toolRounds: 0 },
+      models: [],
+      recording: false,
+    })),
     reTracesExport: jest.fn(async () => ({ path: '', count: 0 })),
     reBatchStart: jest.fn(),
     reBatchStatus: jest.fn(async () => ({

@@ -222,6 +222,7 @@ export const localLlmReTurnHandler = handlers.reTurn;
 export const localLlmReSessionUpdateHandler = handlers.reSessionUpdate;
 // 读取 RE 会话轨迹摘要
 export const localLlmReTracesHandler = handlers.reTraces;
+export const localLlmReOverviewHandler = handlers.reOverview;
 
 // 读取 RE 设置
 export const localLlmReSettingsGetHandler = handlers.reSettingsGet;

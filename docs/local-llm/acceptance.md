@@ -2003,6 +2003,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / guided 深度，然后完成度审查。
 
+## 204. RE 总览（overview）
+
+- `shared/localLlm/re.ts` 新增 `ReKind` / `ReOverviewSession` / `ReOverview`。
+- 新增 `main/utils/localLlm/reOverview.ts`：`kindOf`（analyse / clone-pieces / clone-full）、`reSessionTrace`（回复数 / 工具轮 / 模型 / 字节）、`buildReOverview`（按更新时间排序、上限 300、计数、Top10 模型、录制标志）；`reTraces` 路由改用 `reSessionTrace`。
+- 新增路由 `/local-llm/re/overview` 与 `LocalLlmApi.reOverview`；`ReWorkspace` 列表页头部显示总览统计行。
+- 新增 `reOverview.test.ts`（种类判定、轨迹、计数与模型汇总）。
+- 验证：全量 localLlm 回归 111 suites / 564 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / guided 深度 / remote 深水区，然后完成度审查。
+
 ## 202. API 服务器：/v1/completions 与模型别名
 
 - `LocalApiServer.handle`：路由去掉尾部斜杠；`GET /v1/models` 同时接受 `/models` 与 `/api/v0/models`；新增 `GET /v1/models/<id>` 单查。

@@ -136,6 +136,39 @@ export interface ReTraceInfo {
   updatedAt: number;
 }
 
+// 会话种类（总览用）
+export type ReKind = 'analyse' | 'clone-pieces' | 'clone-full';
+
+// 总览里的一条会话
+export interface ReOverviewSession {
+  id: string;
+  title: string;
+  kind: ReKind;
+  target: string;
+  outcome: ReOutcome;
+  responses: number;
+  toolRounds: number;
+  models: string[];
+  updatedAt: number;
+}
+
+// RE 总览（供其它界面读取）
+export interface ReOverview {
+  object: 'local-llm.re.overview';
+  sessions: ReOverviewSession[];
+  counts: {
+    total: number;
+    unrated: number;
+    solved: number;
+    partial: number;
+    failed: number;
+    clone: number;
+    toolRounds: number;
+  };
+  models: { model: string; sessions: number }[];
+  recording: boolean;
+}
+
 // 会话可更新的字段
 export interface ReSessionPatch {
   title?: string;

@@ -16,6 +16,7 @@ import {
 import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import type { ReSession, ReSessionSummary } from '../../../../../../../../shared/localLlm/re';
+import type { ReOverview } from '../../../../../../../../shared/localLlm/re';
 import {
   cloneFirstMessage,
   CLONE_LANGUAGES,
@@ -317,6 +318,8 @@ const SessionMeta = styled.div`
 export function ReWorkspace(): ReactElement {
   // 会话列表
   const [sessions, setSessions] = useState<ReSessionSummary[]>([]);
+  // RE 总览
+  const [overview, setOverview] = useState<ReOverview | null>(null);
   // 当前会话
   const [session, setSession] = useState<ReSession | null>(null);
   // 可用工具数量
@@ -362,6 +365,7 @@ export function ReWorkspace(): ReactElement {
   const refresh = useCallback(async () => {
     try {
       setSessions(await localLlmApi.reSessions());
+      setOverview(await localLlmApi.reOverview());
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     }
@@ -522,6 +526,13 @@ export function ReWorkspace(): ReactElement {
               <PageDesc>
                 用本地模型和 REA 工具分析程序。会话会被记录；完成后可评定结果，并导出轨迹作为训练数据。
               </PageDesc>
+              {overview ? (
+                <PageDesc>
+                  共 {overview.counts.total} 个会话 · 已解决 {overview.counts.solved} · 克隆{" "}
+                  {overview.counts.clone} · 工具轮 {overview.counts.toolRounds}
+                  {overview.models.length ? ` · 常用模型 ${overview.models[0].model}` : ''}
+                </PageDesc>
+              ) : null}
             </PageHead>
             <ToolRow>
               <Dot $ok={toolCount !== null && toolCount > 0} />

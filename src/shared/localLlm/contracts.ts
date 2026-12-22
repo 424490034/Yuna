@@ -1755,6 +1755,7 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   reSessionUpdate: { name: 'LocalLlmReSessionUpdate', path: '/local-llm/re/session-update' },
   // 读取 RE 会话轨迹摘要
   reTraces: { name: 'LocalLlmReTraces', path: '/local-llm/re/traces' },
+  reOverview: { name: 'LocalLlmReOverview', path: '/local-llm/re/overview' },
   // 导出 RE 轨迹
   reTracesExport: { name: 'LocalLlmReTracesExport', path: '/local-llm/re/traces-export' },
   // 开始 RE 批量运行
