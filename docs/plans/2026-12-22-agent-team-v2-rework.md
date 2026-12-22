@@ -105,3 +105,12 @@
 ### 进度（第 9 轮）
 - wait_agent 收敛为 DSH 语义：只等自己的收件箱新留言；任务完成/成员空闲不再结束等待（要谁行动用 send_message）。schema 只剩 timeout_ms；策略提示同步更新。
 
+
+### 进度（第 10 轮）：996day 真模型实机（IDE 团队模式 v2）
+
+- 隔离 userData（来自真实 Yuna 的 settings/providers，带 996day key）+ 隔离端口启动 start:debug:ide（18766 / CDP 19765）。
+- 通过 chatRpc 建线程并 `chat:send {mode:'team'}`，真实 996day 模型（super_agent_gateway）运行：
+  - `team_task_create` 建 task-1 → 模型首次 `team_task_update(claim)` 未带 expected_revision → `TEAM_TASK_STALE_REVISION` → 读 `team_task_get` 拿 revision → claim（rev2）→ complete（rev3）→ 文本汇报。
+  - 落盘 `team-core/ide-thread_<threadId>.json`：status=completed、ownerName=lead、revision=3。
+- 发现的易用性问题：`expected_revision` 在 schema 里是可选的，真实模型第一次就漏了；已改为 **required**（并更新描述：先 get 取 revision）。
+- 说明：这是 chatRpc 调用路径，不是页面点击的 UI 验收；SA 群聊的 996day 群消息此前（开发中）也验证通过一次。

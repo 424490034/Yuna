@@ -179,12 +179,12 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
   /** 更新任务（claim / complete / release / reopen / edit / delete，CAS via expected_revision） */
   const team_task_update = aiTool({
     description:
-      '更新团队任务板：action 为 claim / complete / release / reopen / edit / delete。除 claim 之外修改字段一般需带 expected_revision（上次 team_task_get 得到）。' +
-      '只有 Lead 能改别人的任务或重新分配；revision 过期会被拒绝。',
+      '更新团队任务板：action 为 claim / complete / release / reopen / edit / delete。必须带 expected_revision（先 team_task_get 拿 rev，或在 create / 上次返回的 task.revision 里取）。' +
+      '只有 Lead 能改别人的任务或重新分配；revision 过期会被拒绝（再 team_task_get 一次拿新 revision）。',
     inputSchema: z.object({
       action: z.enum(['claim', 'complete', 'release', 'reopen', 'edit', 'delete']),
       task_id: z.string().min(1),
-      expected_revision: z.number().int().optional(),
+      expected_revision: z.number().int(),
       title: z.string().optional(),
       detail: z.string().optional(),
       depends_on: z.array(z.string()).optional(),
@@ -194,7 +194,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
     execute: async (arg: {
       action: 'claim' | 'complete' | 'release' | 'reopen' | 'edit' | 'delete';
       task_id: string;
-      expected_revision?: number;
+      expected_revision: number;
       title?: string;
       detail?: string;
       depends_on?: string[];
@@ -216,7 +216,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
           teamId,
           actorId,
           command,
-          ...(arg.expected_revision !== undefined ? { expectedRevision: arg.expected_revision } : {}),
+          expectedRevision: arg.expected_revision,
         });
         return toText({ ok: true, task: r.result.task, overlaps: r.result.overlaps });
       } catch (e) {
