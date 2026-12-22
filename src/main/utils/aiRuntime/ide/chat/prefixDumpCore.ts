@@ -202,6 +202,38 @@ export function indexLogLine(snapshot: RequestSnapshot): string {
   );
 }
 
+/** 由 index.log 摘要行反推对应快照文件名（无法解析返回 null） */
+export function snapshotFileNameFromIndexLine(line: string): string | null {
+  const match = /^seq=(\d+) ts=(\S+) label=(.*) model=/.exec(line);
+  if (!match) {
+    return null;
+  }
+  const seq = String(Number(match[1])).padStart(3, '0');
+  const ts = match[2].replace(/[:.]/g, '-');
+  return `${seq}-${ts}-${match[3]}.json`;
+}
+
+/**
+ * 用仍然存在的快照文件名集合裁剪 index.log（去掉已轮转删除快照的摘要行）。
+ * 无法解析的旧格式行原样保留，避免误删诊断信息。
+ * @param content index.log 原文
+ * @param existingFiles 目录内仍存在的文件名集合
+ * @returns 裁剪后的 index.log 文本
+ */
+export function pruneIndexLogContent(content: string, existingFiles: ReadonlySet<string>): string {
+  const kept: string[] = [];
+  for (const line of content.split('\n')) {
+    if (!line.trim()) {
+      continue;
+    }
+    const fileName = snapshotFileNameFromIndexLine(line);
+    if (fileName === null || existingFiles.has(fileName)) {
+      kept.push(line);
+    }
+  }
+  return kept.length > 0 ? `${kept.join('\n')}\n` : '';
+}
+
 /** 写入一个请求快照（含 index.log 追加 + 轮转清理）；失败静默（诊断设施不阻塞对话） */
 export async function writeRequestDump(snapshot: RequestSnapshot): Promise<void> {
   const root = resolvePrefixDumpDir();
@@ -214,14 +246,38 @@ export async function writeRequestDump(snapshot: RequestSnapshot): Promise<void>
   if (Buffer.byteLength(payload, 'utf8') > PREFIX_DUMP_MAX_FILE_BYTES) {
     return;
   }
-  try {
-    await mkdir(threadDir, { recursive: true });
-    const file = path.join(threadDir, snapshotFileName(snapshot.meta));
-    await writeFileUtf8(file, payload);
-    await appendFile(path.join(threadDir, 'index.log'), `${indexLogLine(snapshot)}\n`, 'utf8');
-    await rotateOldDumps(threadDir);
-  } catch {
-    // 诊断落盘失败静默：不影响对话主链路
+  // info 同线程目录写入串行化：追加索引与轮转裁剪索引必须原子衔接，避免并发写把行写丢或把已删行写回
+  await enqueueThreadDumpWrite(threadDir, async () => {
+    try {
+      await mkdir(threadDir, { recursive: true });
+      const file = path.join(threadDir, snapshotFileName(snapshot.meta));
+      await writeFileUtf8(file, payload);
+      await appendFile(path.join(threadDir, 'index.log'), `${indexLogLine(snapshot)}\n`, 'utf8');
+      await rotateOldDumps(threadDir);
+    } catch {
+      // 诊断落盘失败静默：不影响对话主链路
+    }
+  });
+}
+
+/** 线程目录写入队列（同目录串行、不同目录并行） */
+const threadDumpWriteQueues = new Map<string, Promise<void>>();
+
+/**
+ * 把一次快照写入排入同线程目录的串行队列。
+ * @param threadDir 线程快照目录
+ * @param task 写入任务
+ */
+async function enqueueThreadDumpWrite(threadDir: string, task: () => Promise<void>): Promise<void> {
+  const previous = threadDumpWriteQueues.get(threadDir) ?? Promise.resolve();
+  const run = previous.then(task, task).then(
+    () => undefined,
+    () => undefined,
+  );
+  threadDumpWriteQueues.set(threadDir, run);
+  await run;
+  if (threadDumpWriteQueues.get(threadDir) === run) {
+    threadDumpWriteQueues.delete(threadDir);
   }
 }
 
@@ -230,7 +286,10 @@ async function writeFileUtf8(file: string, content: string): Promise<void> {
   await writeFile(file, content, 'utf8');
 }
 
-/** 轮转：每线程目录只保留最近 N 份快照（按文件名 seq 排序，删除最旧） */
+/**
+ * 轮转：每线程目录只保留最近 N 份快照（按文件名 seq 排序，删除最旧），
+ * 并同步裁剪 index.log，仅保留仍存在的快照摘要行。
+ */
 export async function rotateOldDumps(threadDir: string): Promise<void> {
   let entries: string[];
   try {
@@ -246,6 +305,23 @@ export async function rotateOldDumps(threadDir: string): Promise<void> {
     } catch {
       // 轮转失败静默
     }
+  }
+  // info 删除后以实际仍存在的快照文件为准裁剪索引（删除失败的文件其索引行也保留）
+  let remaining: string[];
+  try {
+    remaining = (await readdir(threadDir)).filter((name) => name.endsWith('.json'));
+  } catch {
+    return;
+  }
+  try {
+    const indexFile = path.join(threadDir, 'index.log');
+    const content = await readFile(indexFile, 'utf8');
+    const next = pruneIndexLogContent(content, new Set(remaining));
+    if (next !== content) {
+      await writeFile(indexFile, next, 'utf8');
+    }
+  } catch {
+    // 索引裁剪失败静默（诊断设施不阻塞对话）
   }
 }
 

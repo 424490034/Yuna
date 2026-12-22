@@ -77,13 +77,22 @@ describe('P8：syncProcessRules 传全 filePath/description 字段', () => {
 describe('命令通道 URL 文件系统接线（run_command）', () => {
   it('审批门后装配 IdeUrlShellFsSession 并 prepareCommand；失败按 errno 风格作工具结果', () => {
     const idx = indexOfOrThrow('const urlShellSession = new IdeUrlShellFsSession({');
-    const block = chatServiceSource.slice(idx, idx + 2200);
+    const block = chatServiceSource.slice(idx, idx + 3000);
     expect(block).toContain('prepareCommand(effectiveCommand)');
     expect(block).toContain('error: ${err.code} ${err.message}');
     // info 超档写审批缝与原生工具 URL 写门共用同一 fail-closed 工厂
     expect(block).toContain('requestApproval: createUrlWriteApprovalFn(interaction)');
     // info out:// 回复经 finalize 投递（注入缝入转录；线程无注入缝时兜底回显）
     expect(block).toContain('const finalized = await urlShellSession.finalize(urlShellPrepared');
+  });
+
+  it('命令通道会话形状携带 xdevState（bash/run_command 读 xd:// 不再报未挂载）', () => {
+    // info 设备状态在执行期按线程读取当前装配运行时快照，供命令通道的 xd:// 解析使用
+    const idx = indexOfOrThrow('const urlShellXdevRuntime = threadId ? getThreadXdevRuntime(threadId) : undefined;');
+    const block = chatServiceSource.slice(idx, idx + 1400);
+    expect(block).toContain('session: {');
+    expect(block).toContain('xdevState: toSessionXdevState(urlShellXdevRuntime, threadId)');
+    expect(block).toContain('threadId,');
   });
 
   it('下游消费 preparedCommand（pty 写行 / shell spawn）且执行完成 finalize', () => {

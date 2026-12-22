@@ -13,6 +13,7 @@ jest.mock('../../plugins/PluginManagerService', () => ({
   setPluginEnabled: jest.fn(),
   uninstallPlugin: jest.fn(),
   installFromMarketplace: jest.fn(),
+  installPluginFromSourceInput: jest.fn(),
   reloadPluginRuntime: jest.fn(),
   refreshPluginDiscovery: jest.fn(),
 }));
@@ -37,6 +38,7 @@ import {
   setPluginEnabled,
   uninstallPlugin,
   installFromMarketplace,
+  installPluginFromSourceInput,
   reloadPluginRuntime,
   refreshPluginDiscovery,
 } from '../../plugins/PluginManagerService';
@@ -55,6 +57,7 @@ const mockScanInstalled = scanInstalledPlugins as jest.Mock;
 const mockSetEnabled = setPluginEnabled as jest.Mock;
 const mockUninstall = uninstallPlugin as jest.Mock;
 const mockInstall = installFromMarketplace as jest.Mock;
+const mockInstallSource = installPluginFromSourceInput as jest.Mock;
 const mockReload = reloadPluginRuntime as jest.Mock;
 const mockRefreshDiscovery = refreshPluginDiscovery as jest.Mock;
 const mockRowViews = listPluginBundleRowViews as jest.Mock;
@@ -93,6 +96,7 @@ beforeEach(() => {
   mockSetEnabled.mockResolvedValue({ ok: true });
   mockUninstall.mockResolvedValue({ ok: true });
   mockInstall.mockResolvedValue({ ok: true, installDir: 'D:\\plugins\\dsh-computer-use' });
+  mockInstallSource.mockResolvedValue({ ok: true });
   mockReload.mockResolvedValue({ ok: true });
   mockRefreshDiscovery.mockResolvedValue({ installed: 1 });
   mockRowViews.mockReturnValue([]);
@@ -279,14 +283,48 @@ describe('plugin_manager install / remove', () => {
     expect(result.plugin).toBe('@deepseek-ai/dsh-computer-use');
   });
 
-  it('install_bundle 未知市场插件返回 failed + 引导文案', async () => {
+  it('install_bundle 市场未收录时回退直装源（npm 包名走同一安装管线）', async () => {
+    const tool = buildPluginManagerToolConfig();
+    const result = JSON.parse(await tool.execute({ action: 'install_bundle', target: 'dsh-orb' })) as {
+      application: string;
+      source: string;
+      plugin: string;
+    };
+    expect(mockInstall).not.toHaveBeenCalled();
+    expect(mockInstallSource).toHaveBeenCalledWith({ sourceInput: 'dsh-orb', scope: 'user' });
+    expect(result.application).toBe('applied');
+    expect(result.source).toBe('direct');
+    expect(result.plugin).toBe('dsh-orb');
+  });
+
+  it('install_bundle 未收录的 scoped 包回退直装（target 整体作 sourceInput）', async () => {
+    const tool = buildPluginManagerToolConfig();
+    await tool.execute({ action: 'install_bundle', target: '@dmh2002/dsh-connect-qoder' });
+    expect(mockInstallSource).toHaveBeenCalledWith({
+      sourceInput: '@dmh2002/dsh-connect-qoder',
+      scope: 'user',
+    });
+  });
+
+  it('install_bundle 市场未收录且直装失败：返回合并错误与下一步', async () => {
+    mockInstallSource.mockResolvedValue({ ok: false, error: 'npm 404 not found' });
     const tool = buildPluginManagerToolConfig();
     const result = JSON.parse(await tool.execute({ action: 'install_bundle', target: 'dsh-ghost' })) as {
       application: string;
+      error: string;
       nextStep: string;
     };
     expect(result.application).toBe('failed');
-    expect(result.nextStep).toContain('marketplace');
+    expect(result.error).toContain('not found in known marketplaces');
+    expect(result.error).toContain('npm 404 not found');
+    expect(result.nextStep).toContain('package name');
+  });
+
+  it('install_bundle 市场命中时不走直装回退', async () => {
+    const tool = buildPluginManagerToolConfig();
+    await tool.execute({ action: 'install_bundle', target: 'dsh-pet' });
+    expect(mockInstall).toHaveBeenCalled();
+    expect(mockInstallSource).not.toHaveBeenCalled();
   });
 
   it('install_bundle 闸门拒绝（requires dsh）附豁免提示', async () => {

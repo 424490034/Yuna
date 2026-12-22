@@ -15,7 +15,7 @@ import {
   type UsageFacts,
 } from './usageRollupCore';
 import { isDecisionModelApi, sideChannelCategory } from './sideChannelsCore';
-import { resolveAgentType, type AgentType } from './usageEventClassCore';
+import { isUsageEventFailed, resolveAgentType, type AgentType } from './usageEventClassCore';
 import type { UsageJournalRecord } from './usageJournalCore';
 import {
   mergeToolApprovalRecords,
@@ -172,7 +172,8 @@ function accumulateAiuNano(totals: UsageJournalTotals, value: number | undefined
 /** 累计一条记录到合计 */
 function accumulate(totals: UsageJournalTotals, record: UsageJournalRecord): void {
   totals.requests += 1;
-  totals.failed += record.failed === true || Boolean(record.errorMessage) ? 1 : 0;
+  // info 失败轮旧记录可能只有 purpose=turn-error 而无 failed 标记，按统一失败口径计入
+  totals.failed += record.failed === true || isUsageEventFailed(record) ? 1 : 0;
   totals.inputTokens += Math.max(0, record.input ?? 0);
   totals.outputTokens += Math.max(0, record.output ?? 0);
   totals.cacheReadTokens += Math.max(0, record.cacheRead ?? 0);
@@ -321,7 +322,7 @@ export function journalRecordToUsageEventFacts(record: UsageJournalRecord): Usag
     cacheRead: record.cacheRead,
     cacheWrite: record.cacheWrite,
     total: record.totalTokens,
-    failed: record.failed === true || Boolean(record.errorMessage),
+    failed: record.failed === true || isUsageEventFailed(record),
     ttftMs: record.ttftMs,
     durationMs: record.durationMs,
     costTotal: record.costTotal,

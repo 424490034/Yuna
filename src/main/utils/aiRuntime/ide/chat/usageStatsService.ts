@@ -23,6 +23,7 @@ import { createUsageLedger } from './usageLedgerCore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
 import {
   classifyUsageEventKind,
+  isUsageEventFailed,
   normalizeAgentTypeValue,
   resolveAgentType,
   type AgentType,
@@ -203,8 +204,8 @@ function toRollupEvent(event: IdeUsageEvent): UsageEventFacts {
     output: event.output,
     cacheRead: event.cacheRead,
     cacheWrite: event.cacheWrite,
-    // info 带错误信息的事件计入 rollup 失败数（成功事件无该字段，口径与既有保持一致）
-    failed: Boolean(event.errorMessage),
+    // info 失败轮以 purpose=turn-error 落账（不携带 errorMessage），失败计数须同口径并入
+    failed: isUsageEventFailed(event),
     aiuNano: event.aiuNano,
     agentType: resolveAgentType(event),
   };
@@ -233,6 +234,9 @@ function toUsageJournalRecord(event: IdeUsageEvent): UsageJournalRecord {
     record.failed = true;
     record.errorMessage = event.errorMessage;
   }
+  // info 失败/中止轮以 purpose=turn-error 落账（通常无 errorMessage）：显式标记失败，
+  // info 否则账本与 rollup 的 failed 恒为 0（主轮失败被漏报）
+  if (isUsageEventFailed(event)) record.failed = true;
   // info 代理来源按现有事件来源映射，主代理缺省不写以保持旧记录字节形状
   const agentType = resolveAgentType(event);
   if (agentType !== 'main') {

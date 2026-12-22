@@ -178,6 +178,33 @@ describe('writeRequestDump（开关/落盘/轮转/index.log）', () => {
     // 最旧的 seq=1..5 已被删除
     expect(jsons.some((f) => f.startsWith('001-'))).toBe(false);
     expect(jsons.some((f) => f.startsWith('006-'))).toBe(true);
+    // info 索引必须随轮转同步清理：只保留仍存在快照的摘要行
+    const indexLines = (await readFile(path.join(threadDir, 'index.log'), 'utf8'))
+      .split('\n')
+      .filter((line) => line.trim());
+    expect(indexLines).toHaveLength(PREFIX_DUMP_KEEP_PER_THREAD);
+    expect(indexLines.some((line) => line.startsWith('seq=1 '))).toBe(false);
+    expect(indexLines.some((line) => line.startsWith('seq=5 '))).toBe(false);
+    expect(indexLines[0]).toContain('seq=6 ');
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('并发写入同一线程：索引行数与存活快照数保持一致', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'prefix-rotate-concurrent-'));
+    process.env.YUNA_PREFIX_DUMP_DIR = dir;
+    const total = PREFIX_DUMP_KEEP_PER_THREAD + 7;
+    await Promise.all(
+      Array.from({ length: total }, (_, i) =>
+        writeRequestDump(buildRequestSnapshot({ ...makeSnap(), meta: { ...meta, seq: i + 1 } })),
+      ),
+    );
+    const threadDir = path.join(dir, 'thread-x');
+    const jsons = (await readdir(threadDir)).filter((f) => f.endsWith('.json'));
+    const indexLines = (await readFile(path.join(threadDir, 'index.log'), 'utf8'))
+      .split('\n')
+      .filter((line) => line.trim());
+    expect(jsons).toHaveLength(PREFIX_DUMP_KEEP_PER_THREAD);
+    expect(indexLines).toHaveLength(jsons.length);
     await rm(dir, { recursive: true, force: true });
   });
 

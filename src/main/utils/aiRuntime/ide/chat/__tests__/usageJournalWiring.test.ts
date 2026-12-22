@@ -98,6 +98,18 @@ describe('用量账本接入', () => {
     ]);
   });
 
+  it('失败/中止轮（purpose=turn-error）在账本与小时 rollup 中均计入 failed', async () => {
+    const at = Date.now();
+    recordUsageEvent({ at, modelId: 'm', purpose: 'turn-error', input: 10, output: 2 });
+    await flushIdeUsageJournal();
+    const aggregate = await readIdeUsageJournalAggregate();
+    expect(aggregate?.total.failed).toBe(1);
+    flushIdeUsageStore();
+    const range = readUsageStatsRange(at, at);
+    expect(range.facts.failed).toBe(1);
+    expect(range.facts.requests).toBe(1);
+  });
+
   it('未配置文件目录时聚合查询返回 null（沿用既有存储）', async () => {
     overrideUsageSettingReaderForTest(() => ({ enabled: true, dataDir: '' }));
     await expect(readIdeUsageJournalAggregate()).resolves.toBeNull();

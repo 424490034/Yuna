@@ -7,6 +7,7 @@ import type {
   UsageAuditEvent,
   UsageAuditFacts,
 } from './metricsAuditCore';
+import { isUsageEventFailed } from './usageEventClassCore';
 
 /** 读取有限数字（非法值归零） */
 export function num(value: unknown): number {
@@ -43,7 +44,7 @@ export function auditUsageFacts(
   facts: UsageAuditFacts,
 ): MetricsAuditCheck[] {
   /** 失败事件数 */
-  const failed = events.filter((event) => Boolean(event.errorMessage)).length;
+  const failed = events.filter((event) => isUsageEventFailed(event)).length;
   return [
     check('usage.requests', events.length, facts.requests),
     check('usage.failed', failed, facts.failed),

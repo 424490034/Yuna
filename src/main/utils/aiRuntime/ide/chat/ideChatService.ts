@@ -10716,6 +10716,9 @@ export async function buildIdeToolSet(
         }
         // info 命令通道 URL 文件系统：把命令中的 scheme:// 操作数（重定向/普通词/cd/glob）
         // info 改写为宿主路径（读定位/虚拟资源物化）与 out:// 回复槽；审批门之后装配
+        // info 会话形状：命令通道解析 xd:// 等会话绑定资源也要带设备状态，
+        // info 缺失会让 xd handler 报「设备状态未挂载」并经 errno 归类变成 EIO
+        const urlShellXdevRuntime = threadId ? getThreadXdevRuntime(threadId) : undefined;
         const urlShellSession = new IdeUrlShellFsSession({
           context: {
             cwd: effectiveCwd ?? workspaceRoot,
@@ -10725,6 +10728,12 @@ export async function buildIdeToolSet(
                   localProtocolOptions: {
                     sessionId: threadId,
                     artifactsDir: resolveThreadArtifactsDir(threadId),
+                  },
+                  session: {
+                    threadId,
+                    ...(urlShellXdevRuntime
+                      ? { xdevState: toSessionXdevState(urlShellXdevRuntime, threadId) }
+                      : {}),
                   },
                 }
               : {}),

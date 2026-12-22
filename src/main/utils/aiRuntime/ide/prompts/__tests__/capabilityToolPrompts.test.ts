@@ -102,6 +102,15 @@ describe('能力工具提示词资源', () => {
 		}
 	});
 
+	it('浏览器条目含节奏控制与风控停止提示（不催促、不绕过）', () => {
+		const text = readPromptText('tool.browser');
+		expect(text).toContain('Pacing and risk control');
+		expect(text).toContain('One step at a time');
+		expect(text).toContain('429');
+		expect(text).toContain('stop immediately');
+		expect(text).toContain('No tight loops over pages');
+	});
+
 	it('浏览器条目含关键方法的参数形状', () => {
 		const text = readPromptText('tool.browser');
 		expect(text).toContain('observe ({selector?, compact?})');

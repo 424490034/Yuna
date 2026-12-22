@@ -159,12 +159,23 @@ export function classifyUsageEventKind(event: {
   return 'turn';
 }
 
+/**
+ * 判定用量事件是否失败。
+ * 主轮失败以 purpose=turn-error 落账且不带 errorMessage，仅按 errorMessage 判定会漏报；
+ * 失败轮与携带错误信息的副调用统一视为失败。
+ * @param event 含用途与错误信息的事件
+ * @returns 失败时 true
+ */
+export function isUsageEventFailed(event: { purpose?: string; errorMessage?: string }): boolean {
+  return event.purpose === 'turn-error' || Boolean(event.errorMessage);
+}
+
 /** 累加一条事件到合计（input 含缓存，total 不重复叠加缓存腿） */
 function addEvent(totals: UsageEventClassTotals, event: UsageEventClassInput): void {
   const input = Math.max(0, event.input ?? 0);
   const output = Math.max(0, event.output ?? 0);
   totals.requests += 1;
-  totals.failed += event.errorMessage ? 1 : 0;
+  totals.failed += isUsageEventFailed(event) ? 1 : 0;
   totals.inputTokens += input;
   totals.outputTokens += output;
   totals.cacheReadTokens += Math.max(0, event.cacheRead ?? 0);

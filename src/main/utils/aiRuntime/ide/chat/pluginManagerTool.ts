@@ -11,7 +11,8 @@
  *   - refresh → 强制重扫磁盘插件清单（refreshPluginDiscovery，不热重载）
  *   - set_plugin   → 启停插件（setPluginEnabled，双写+回滚）
  *   - set_bundle   → 启停插件或（携带 rowId 时）改写 bundle patch 行级开关（热重载生效）
- *   - install_bundle → 市场安装（target 支持 `pluginName` / `pluginName@marketplaceName`）
+ *   - install_bundle → 市场安装（target 支持 `pluginName` / `pluginName@marketplaceName`）；
+ *                      市场未收录时自动回退直装源（npm 包名/版本、GitHub、git、本地目录）
  *   - remove_bundle → 卸载（引用保护与真实卸载共用 uninstallPlugin）
  *   - list_version_exemptions → dsh 版本豁免记录
  *   - set_version_exemption → `pkg@version` 登记（acceptRisk 必须显式 true）/ 撤销
@@ -107,7 +108,8 @@ export function buildPluginManagerToolConfig(): {
   return {
     description:
       'Manage IDE plugins from the conversation: discover installed plugins and bundles, ' +
-      'enable/disable plugins or bundle rows, install from a marketplace, uninstall, ' +
+      'enable/disable plugins or bundle rows, install from a marketplace (with direct npm/GitHub/git/local-source fallback ' +
+      'when the package is not in any known marketplace), uninstall, ' +
       'and manage dsh version exemptions (accepting crash/data-loss risk explicitly). ' +
       'Mutating actions change the host and may hot-reload the runtime.',
     inputSchema,
@@ -225,10 +227,24 @@ async function runPluginManagerAction(input: z.infer<typeof inputSchema>): Promi
       const state = await PluginManagerService.getPluginPanelState();
       const marketplaceName = locateMarket(state.marketplaces, pluginName, marketplaceHint ?? input.registry);
       if (!marketplaceName) {
+        // info 市场未收录不等于包不可安装：回退直装通道（npm 包名/name@version/GitHub/git/本地目录），
+        // info 与面板「粘贴包名或地址」共用 installPluginFromSourceInput 的完整安装管线
+        const direct = await PluginManagerService.installPluginFromSourceInput({
+          sourceInput: target,
+          scope: 'user',
+        });
+        if (direct.ok) {
+          return JSON.stringify(
+            withNextStep(
+              { application: 'applied', plugin: pluginName, source: 'direct' },
+              'not in known marketplaces; installed directly from the package source; use list_plugins / list_bundles to inspect.',
+            ),
+          );
+        }
         return JSON.stringify(
           failed(
-            `plugin "${pluginName}" not found in known marketplaces`,
-            'add a marketplace index first (settings plugins panel) then retry install_bundle.',
+            `plugin "${pluginName}" not found in known marketplaces; direct install failed: ${direct.error ?? 'unknown error'}`,
+            'check the package name / GitHub URL / version, or add a marketplace index first and retry install_bundle.',
           ),
         );
       }
