@@ -37,6 +37,8 @@ import type { LocalLlmHttpClient } from './LocalLlmHttpClient';
 import { checkAdventureId, type AdventureStore } from './adventureStore';
 import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
 import { getOpenRouterRuntime } from './openRouterRuntime';
+import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
+import { getRemoteRuntime } from './remoteRuntime';
 
 // 生成任务依赖的服务端口
 export interface AdventureRunsService {
@@ -381,6 +383,10 @@ export class AdventureRuns {
     if (setup.modelId && isCloudModelId(setup.modelId)) {
       return { modelId: setup.modelId, contextLength: 32768 };
     }
+    // 租用实例模型：经隧道访问，不加载本地实例
+    if (setup.modelId && isRemoteModelId(setup.modelId)) {
+      return { modelId: setup.modelId, contextLength: 8192 };
+    }
     const service = this.deps.service;
     const findReady = (snapshot: LocalLlmSnapshot) => {
       const candidates = setup.modelId
@@ -448,6 +454,25 @@ export class AdventureRuns {
       } finally {
         rec.controller = null;
       }
+    }
+    // 租用实例：经隧道直连实例 llama-server
+    if (isRemoteModelId(request.model)) {
+      const runtime = getRemoteRuntime(this.deps.service);
+      if (!runtime) throw new Error('租用运行时未就绪。');
+      const body: Record<string, unknown> = {
+        model: request.model.slice(REMOTE_MODEL_PREFIX.length),
+        messages: request.messages,
+      };
+      if (request.temperature !== undefined) body.temperature = request.temperature;
+      if (request.top_p !== undefined) body.top_p = request.top_p;
+      if (request.max_tokens !== undefined) body.max_tokens = request.max_tokens;
+      const result = await runtime.chat(String(body.model), body);
+      if (!result.ok) throw new Error(`模型调用失败：${result.error}`);
+      const value = result.value as {
+        choices?: { message?: { content?: string }; finish_reason?: string }[];
+      };
+      const choice = value.choices?.[0];
+      return { text: choice?.message?.content ?? '', finishReason: choice?.finish_reason ?? null };
     }
     const client = this.deps.service.getSupervisor().getHttpClient();
     if (!client) throw new Error('本地模型引擎尚未就绪。');

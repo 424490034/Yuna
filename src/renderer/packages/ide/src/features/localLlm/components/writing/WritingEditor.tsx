@@ -386,7 +386,19 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           })),
         )
         .catch(() => []),
-    ]).then(([local, cloud]) => setModels([...local, ...cloud]));
+      localLlmApi
+        .remoteTunnelList()
+        .then((list) =>
+          list
+            .filter((tunnel) => tunnel.status === 'ready')
+            .map((tunnel) => ({
+              id: `vast/${tunnel.name}`,
+              name: `${tunnel.name}（租用实例）`,
+              loaded: true,
+            })),
+        )
+        .catch(() => []),
+    ]).then(([local, cloud, remote]) => setModels([...local, ...cloud, ...remote]));
   }, []);
 
   // 读取已保存的检查结果

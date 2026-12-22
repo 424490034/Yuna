@@ -19,6 +19,8 @@ import { checkWritingId, type WritingStore } from './writingStore';
 import type { LocalLlmModeSampling } from '../../../shared/localLlm/contracts';
 import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
 import { getOpenRouterRuntime } from './openRouterRuntime';
+import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
+import { getRemoteRuntime } from './remoteRuntime';
 
 // 写作任务依赖
 export interface WritingRunsDeps {
@@ -256,8 +258,9 @@ export class WritingRuns {
   private async run(rec: JobRec): Promise<void> {
     const state = await this.deps.store.get(rec.job.projectId);
     const cloudModel = !!state.project.modelId && isCloudModelId(state.project.modelId);
-    const model = cloudModel
-      ? { modelId: state.project.modelId ?? '', contextLength: 32768 }
+    const remoteModel = !!state.project.modelId && isRemoteModelId(state.project.modelId);
+    const model = cloudModel || remoteModel
+      ? { modelId: state.project.modelId ?? '', contextLength: cloudModel ? 32768 : 8192 }
       : await this.resolveModel(state.project.modelId);
     if (rec.stopRequested) return this.finish(rec, 'stopped');
     const modes = this.deps.modeDefaults?.(model.modelId);
@@ -272,6 +275,23 @@ export class WritingRuns {
     rec.controller = controller;
     // 单次模型调用（沿用中止信号与采样）
     const chatOnce = async (userText: string): Promise<string> => {
+      // 租用实例：经隧道直连实例上的 llama-server
+      if (remoteModel) {
+        const runtime = getRemoteRuntime(this.deps.service);
+        if (!runtime) throw new Error('租用运行时未就绪。');
+        const result = await runtime.chat(model.modelId.slice(REMOTE_MODEL_PREFIX.length), {
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: userText },
+          ],
+          ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
+          ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
+          max_tokens: sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? sampling.max_tokens : 1024,
+        });
+        if (!result.ok) throw new Error(result.error);
+        const value = result.value as { choices?: { message?: { content?: string } }[] };
+        return value.choices?.[0]?.message?.content ?? '';
+      }
       if (cloudModel) {
         const router = getOpenRouterRuntime(this.deps.service);
         if (!router) throw new Error('OpenRouter 服务不可用。');

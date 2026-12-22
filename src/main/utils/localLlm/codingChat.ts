@@ -13,6 +13,8 @@ import type {
 import type { LocalLlmHttpClient } from './LocalLlmHttpClient';
 import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
 import { getOpenRouterRuntime } from './openRouterRuntime';
+import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
+import { getRemoteRuntime } from './remoteRuntime';
 
 // 对话使用的服务端口
 export interface CodingChatService {
@@ -134,6 +136,26 @@ export async function runModeChat(
     const system = withPromptExtra(input.systemPrompt, modePromptExtra(modes, input.mode));
     const result = await router.chat({
       model: input.modelId.slice(CLOUD_ID_PREFIX.length),
+      messages: [
+        { role: 'system', content: system },
+        ...input.messages.map((message) => ({ role: message.role, content: message.content })),
+      ],
+      ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
+      ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
+      ...(sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? { max_tokens: sampling.max_tokens } : {}),
+    });
+    if (!result.ok) throw new Error(result.error);
+    const value = result.value as { choices?: { message?: { content?: string } }[] };
+    return { text: value.choices?.[0]?.message?.content ?? '' };
+  }
+  // 租用实例模型：经隧道直连实例上的 llama-server
+  if (input.modelId && isRemoteModelId(input.modelId)) {
+    const runtime = getRemoteRuntime(service);
+    if (!runtime) throw new Error('租用运行时未就绪。');
+    const modes = modeDefaults(input.modelId);
+    const sampling = resolveModeSampling(modes, input.mode);
+    const system = withPromptExtra(input.systemPrompt, modePromptExtra(modes, input.mode));
+    const result = await runtime.chat(input.modelId.slice(REMOTE_MODEL_PREFIX.length), {
       messages: [
         { role: 'system', content: system },
         ...input.messages.map((message) => ({ role: message.role, content: message.content })),

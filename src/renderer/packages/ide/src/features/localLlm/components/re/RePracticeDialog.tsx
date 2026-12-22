@@ -121,11 +121,23 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
           })),
         )
         .catch(() => []),
+      localLlmApi
+        .remoteTunnelList()
+        .then((list) =>
+          list
+            .filter((tunnel) => tunnel.status === 'ready')
+            .map((tunnel) => ({
+              id: `vast/${tunnel.name}`,
+              name: `${tunnel.name}（租用实例）`,
+            })),
+        )
+        .catch(() => []),
     ])
-      .then(([local, cloud]) =>
+      .then(([local, cloud, remote]) =>
         setModelChoices([
           ...local.map((model) => ({ id: model.id, name: model.name })),
           ...cloud,
+          ...remote,
         ]),
       )
       .catch(() => undefined);

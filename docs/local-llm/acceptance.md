@@ -2111,6 +2111,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：act 规划 / 远端入池，然后终评。
 
+## 219. 租用实例并入模型池（remoteRuntime）
+
+- 新增 `main/utils/localLlm/remoteRuntime.ts`：`bindRemoteRuntime`（工厂绑定，处理器把自身 vast/ssh/tunnels 单例暴露为全局运行时，避免双实例）+ `getRemoteRuntime`（默认按配置目录懒建）+ `remoteModelIds`；`chat/chatStream` 按隧道名访问 `http://127.0.0.1:<localPort>/v1/chat/completions`。
+- handlers：定义 `remoteChat / remoteChatStream` 并绑定运行时；`getApiServer` 的 remote 适配改为复用同一对函数（去重）。
+- 四模式接入：`codingChat.runModeChat`、`writingRuns`（chatOnce）、`adventureRuns`（resolveModel + chat）、`reToolChat`（resolveModel 跳过 + 回合调用）新增 `vast/` 前缀分支，隧道未就绪时报明确错误。
+- 选择器：Coding / Writing 编辑器 / Guided 规划模型 / RE 池模型四处下拉并入就绪隧道（`vast/<name>`（租用实例））。
+- 测试：`remoteRuntime.test.ts`（绑定后 runModeChat 走隧道、假服务 null、remoteModelIds）；`WritingEditor.test.tsx` 补 remoteTunnelList 替身。
+- 审查 v7：功能口径 **99.2%**，全口径 96.7%；仅剩 ① act 两阶段规划。
+- 验证：全量 localLlm 回归 119 suites / 593 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：act 级两阶段规划，然后终评。
+
 ## 216. RE 批量池模型轮换
 
 - `ReSettings.poolModelIds?`（≤8，read/write 规范化）；`ReBatchResult.modelId?`。

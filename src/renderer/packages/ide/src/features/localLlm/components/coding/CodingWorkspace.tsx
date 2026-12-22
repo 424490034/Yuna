@@ -200,19 +200,31 @@ export function CodingWorkspace(): ReactElement {
 
   // 读取模型列表
   useEffect(() => {
-    void Promise.all([
-      localLlmApi.adventureModels().catch(() => []),
+void Promise.all([
+     localLlmApi.adventureModels().catch(() => []),
+     localLlmApi
+       .cloudState()
+       .then((state) =>
+         state.models.map((model) => ({
+           id: `openrouter/${model.slug}`,
+           name: `${model.info.name || model.slug}（OpenRouter）`,
+           loaded: true,
+         })),
+       )
+       .catch(() => []),
       localLlmApi
-        .cloudState()
-        .then((state) =>
-          state.models.map((model) => ({
-            id: `openrouter/${model.slug}`,
-            name: `${model.info.name || model.slug}（OpenRouter）`,
-            loaded: true,
-          })),
+        .remoteTunnelList()
+        .then((list) =>
+          list
+            .filter((tunnel) => tunnel.status === 'ready')
+            .map((tunnel) => ({
+              id: `vast/${tunnel.name}`,
+              name: `${tunnel.name}（租用实例）`,
+              loaded: true,
+            })),
         )
         .catch(() => []),
-    ]).then(([local, cloud]) => setModels([...local, ...cloud]));
+    ]).then(([local, cloud, remote]) => setModels([...local, ...cloud, ...remote]));
   }, []);
 
   // 滚动到底部

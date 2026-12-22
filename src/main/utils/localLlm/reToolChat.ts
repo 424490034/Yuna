@@ -19,6 +19,8 @@ import type {
 import type { CodingChatService } from './codingChat';
 import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
 import { getOpenRouterRuntime } from './openRouterRuntime';
+import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
+import { getRemoteRuntime } from './remoteRuntime';
 
 // 工具版 RE 系统提示
 export const RE_TOOL_SYSTEM_PROMPT = [
@@ -146,11 +148,12 @@ export async function runReChatTurn(
   const userMessage: ReMessage = { role: 'user', content: text, createdAt: Date.now() };
   const next: ReSession = { ...session, messages: [...session.messages, userMessage] };
   const cloudModel = !!session.modelId && isCloudModelId(session.modelId);
-  const modelId = cloudModel
+  const remoteModel = !!session.modelId && isRemoteModelId(session.modelId);
+  const modelId = cloudModel || remoteModel
     ? (session.modelId as string)
     : await resolveModel(deps.service, session.modelId, deps.modeDefaults);
-  const client = cloudModel ? null : deps.service.getSupervisor().getHttpClient();
-  if (!cloudModel && !client) throw new Error('本地模型引擎尚未就绪。');
+  const client = cloudModel || remoteModel ? null : deps.service.getSupervisor().getHttpClient();
+  if (!cloudModel && !remoteModel && !client) throw new Error('本地模型引擎尚未就绪。');
   const modes = deps.modeDefaults(modelId);
   const sampling = resolveModeSampling(modes, 're');
   const baseSystem = withPromptExtra(RE_TOOL_SYSTEM_PROMPT, modePromptExtra(modes, 're'));
@@ -189,6 +192,19 @@ export async function runReChatTurn(
       const result = await router.chat({
         ...request,
         model: modelId.slice(CLOUD_ID_PREFIX.length),
+      });
+      if (!result.ok) throw new Error(`模型调用失败：${result.error}`);
+      const value = result.value as {
+        choices?: { message?: { content?: string | null; tool_calls?: LocalLlmToolCall[] } }[];
+      };
+      message = value.choices?.[0]?.message;
+    } else if (remoteModel) {
+      // 租用实例：经隧道直连，工具调用按 OpenAI 形状透传
+      const runtime = getRemoteRuntime(deps.service);
+      if (!runtime) throw new Error('租用运行时未就绪。');
+      const result = await runtime.chat(modelId.slice(REMOTE_MODEL_PREFIX.length), {
+        ...request,
+        model: modelId.slice(REMOTE_MODEL_PREFIX.length),
       });
       if (!result.ok) throw new Error(`模型调用失败：${result.error}`);
       const value = result.value as {

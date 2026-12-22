@@ -234,6 +234,7 @@ import type { RemoteOpKind, RemoteOpState } from '../../../../../shared/localLlm
 import { RemoteTunnelRegistry } from '../../../localLlm/remoteTunnels';
 import type { RemoteTunnelInfo as RemoteTunnel } from '../../../../../shared/localLlm/remoteTunnels';
 import { uploadInputs } from '../../../localLlm/remoteUpload';
+import { bindRemoteRuntime } from '../../../localLlm/remoteRuntime';
 import type { StdinSource } from '../../../../../shared/localLlm/remoteSshTypes';
 import type { RemoteProbe } from '../../../../../shared/localLlm/remote';
 import type {
@@ -1086,6 +1087,65 @@ export function createLocalLlmHandlers(
     if (!remoteTunnels) remoteTunnels = new RemoteTunnelRegistry({ runner: getRemoteSsh(service) });
     return remoteTunnels;
   };
+  // 租用运行时：隧道非流 / 流式调用（API 服务器与各模式共用）
+  const remoteChat = async (
+    service: LocalLlmService,
+    name: string,
+    body: Record<string, unknown>,
+  ): Promise<{ ok: true; value: unknown } | { ok: false; error: string }> => {
+    const tunnel = getRemoteTunnels(service).find(name);
+    if (!tunnel) return { ok: false, error: '该实例的隧道未就绪。' };
+    try {
+      const res = await fetch(`http://127.0.0.1:${tunnel.localPort}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, model: name }),
+      });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      return { ok: true, value: await res.json() };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  const remoteChatStream = async (
+    service: LocalLlmService,
+    name: string,
+    body: Record<string, unknown>,
+    onChunk: (chunk: Uint8Array) => void,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const tunnel = getRemoteTunnels(service).find(name);
+    if (!tunnel) return { ok: false, error: '该实例的隧道未就绪。' };
+    try {
+      const res = await fetch(`http://127.0.0.1:${tunnel.localPort}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ ...body, model: name, stream: true }),
+      });
+      if (!res.ok || !res.body) return { ok: false, error: `HTTP ${res.status}` };
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        onChunk(value);
+      }
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  // 把本工厂的单例绑定为全局租用运行时
+  bindRemoteRuntime((service) =>
+    typeof (service as LocalLlmService).getConfigFilePath === 'function'
+      ? {
+          vast: getVast(service as LocalLlmService),
+          ssh: getRemoteSsh(service as LocalLlmService),
+          tunnels: getRemoteTunnels(service as LocalLlmService),
+          chat: (name, body) => remoteChat(service as LocalLlmService, name, body),
+          chatStream: (name, body, onChunk) =>
+            remoteChatStream(service as LocalLlmService, name, body, onChunk),
+        }
+      : null,
+  );
   let phoneState: PhoneStatus['state'] = 'off';
   let phoneError: string | null = null;
   let phoneAddresses: string[] = [];
@@ -1302,42 +1362,8 @@ export function createLocalLlmHandlers(
               .list()
               .filter((tunnel) => tunnel.status === 'ready')
               .map((tunnel) => ({ id: `vast/${tunnel.name}` })),
-          chat: async (name, body) => {
-            const tunnel = getRemoteTunnels(service).find(name);
-            if (!tunnel) return { ok: false, error: '该实例的隧道未就绪。' };
-            try {
-              const res = await fetch(`http://127.0.0.1:${tunnel.localPort}/v1/chat/completions`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...body, model: name }),
-              });
-              if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-              return { ok: true, value: await res.json() };
-            } catch (error) {
-              return { ok: false, error: error instanceof Error ? error.message : String(error) };
-            }
-          },
-          chatStream: async (name, body, onChunk) => {
-            const tunnel = getRemoteTunnels(service).find(name);
-            if (!tunnel) return { ok: false, error: '该实例的隧道未就绪。' };
-            try {
-              const res = await fetch(`http://127.0.0.1:${tunnel.localPort}/v1/chat/completions`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-                body: JSON.stringify({ ...body, model: name, stream: true }),
-              });
-              if (!res.ok || !res.body) return { ok: false, error: `HTTP ${res.status}` };
-              const reader = res.body.getReader();
-              for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                onChunk(value);
-              }
-              return { ok: true };
-            } catch (error) {
-              return { ok: false, error: error instanceof Error ? error.message : String(error) };
-            }
-          },
+          chat: (name, body) => remoteChat(service, name, body),
+          chatStream: (name, body, onChunk) => remoteChatStream(service, name, body, onChunk),
         },
       });
     }
