@@ -1701,6 +1701,14 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   voiceCancelGet: { name: 'LocalLlmVoiceCancelGet', path: '/local-llm/voice/cancel-get' },
   voiceSettingsGet: { name: 'LocalLlmVoiceSettingsGet', path: '/local-llm/voice/settings-get' },
   voiceSettingsSave: { name: 'LocalLlmVoiceSettingsSave', path: '/local-llm/voice/settings-save' },
+  // 文档 RAG
+  ragList: { name: 'LocalLlmRagList', path: '/local-llm/rag/list' },
+  ragAdd: { name: 'LocalLlmRagAdd', path: '/local-llm/rag/add' },
+  ragRemove: { name: 'LocalLlmRagRemove', path: '/local-llm/rag/remove' },
+  ragReindex: { name: 'LocalLlmRagReindex', path: '/local-llm/rag/reindex' },
+  ragSearch: { name: 'LocalLlmRagSearch', path: '/local-llm/rag/search' },
+  ragSettingsGet: { name: 'LocalLlmRagSettingsGet', path: '/local-llm/rag/settings-get' },
+  ragSettingsSave: { name: 'LocalLlmRagSettingsSave', path: '/local-llm/rag/settings-save' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

@@ -190,6 +190,15 @@ import {
   type VoiceSettings,
   type VoiceStatus,
 } from '../../../../../shared/localLlm/voice';
+import { RagService } from '../../../localLlm/ragService';
+import { ServerEmbedder } from '../../../localLlm/ragEmbedder';
+import { resolveLlamaServer } from '../../../localLlm/LocalLlmBuildConfig';
+import { readRagSettings, writeRagSettings } from '../../../localLlm/ragSettingsStore';
+import type {
+  RagFolder,
+  RagHit,
+  RagSettings,
+} from '../../../../../shared/localLlm/rag';
 import { OpenRouterService } from '../../../localLlm/openRouterService';
 import type {
   CloudCatalog,
@@ -700,6 +709,22 @@ export interface LocalLlmRouteHandlers {
   voiceSettingsSave: (
     context?: LocalLlmHandlerContext<{ settings: VoiceSettings }>,
   ) => Promise<VoiceSettings>;
+  // 文档 RAG
+  ragList: () => Promise<RagFolder[]>;
+  ragAdd: (
+    context?: LocalLlmHandlerContext<{ path: string }>,
+  ) => Promise<{ ok: true; folder: RagFolder } | { ok: false; error: string }>;
+  ragRemove: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
+  ragReindex: (
+    context?: LocalLlmHandlerContext<{ id: string; full?: boolean }>,
+  ) => Promise<{ ok: true }>;
+  ragSearch: (
+    context?: LocalLlmHandlerContext<{ folderIds: string[]; query: string }>,
+  ) => Promise<{ ok: true; hits: RagHit[] } | { ok: false; error: string }>;
+  ragSettingsGet: () => Promise<RagSettings>;
+  ragSettingsSave: (
+    context?: LocalLlmHandlerContext<{ settings: RagSettings }>,
+  ) => Promise<RagSettings>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -818,6 +843,41 @@ export function createLocalLlmHandlers(
   let voiceService: VoiceService | null = null;
   let voiceSettingsCache: VoiceSettings | null = null;
   let voiceAudioSink: { part: number; wav: Uint8Array; last: boolean }[] | null = null;
+  let ragService: RagService | null = null;
+  let ragEmbedder: ServerEmbedder | null = null;
+  let ragSettingsCache: RagSettings | null = null;
+  // 延迟创建 RAG 服务
+  const getRag = (service: LocalLlmService): RagService => {
+    if (!ragService) {
+      ragEmbedder = new ServerEmbedder({
+        resolveExe: async () => {
+          const dir = service.getLlamaBuildDirectory?.() ?? null;
+          const exe = dir ? resolveLlamaServer(dir) : null;
+          if (exe) return exe;
+          const envServer = process.env.YUNA_LOCAL_LLM_LLAMA_SERVER;
+          if (envServer) return envServer;
+          throw new Error('llama-server path is unknown.');
+        },
+        model: () => {
+          const id = ragSettingsCache?.embeddingModelId;
+          if (!id) return null;
+          const p = service.getModelSourcePath(id);
+          return p ? { path: p, gpuLayers: ragSettingsCache?.gpuLayers ?? 0 } : null;
+        },
+      });
+      ragService = new RagService({
+        dataDir: path.join(path.dirname(service.getConfigFilePath()), 'rag'),
+        embedder: ragEmbedder,
+        onChange: () => undefined,
+      });
+    }
+    return ragService;
+  };
+  // 读取并缓存 RAG 设置
+  const loadRagSettings = async (service: LocalLlmService): Promise<RagSettings> => {
+    ragSettingsCache = await readRagSettings(path.join(path.dirname(service.getConfigFilePath()), 'rag'));
+    return ragSettingsCache;
+  };
   // 延迟创建语音服务
   const getVoice = (service: LocalLlmService): VoiceService => {
     if (!voiceService) {
@@ -3101,6 +3161,82 @@ export function createLocalLlmHandlers(
         );
         voiceSettingsCache = saved;
         return saved;
+      } catch {
+        throw unavailable();
+      }
+    },
+    async ragList() {
+      const service = requireService(getService);
+      const rag = getRag(service);
+      await rag.init();
+      return rag.list();
+    },
+    async ragAdd(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.path !== 'string') throw unavailable();
+      await loadRagSettings(service);
+      const rag = getRag(service);
+      await rag.init();
+      return rag.add(body.path);
+    },
+    async ragRemove(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      await loadRagSettings(service);
+      const rag = getRag(service);
+      await rag.init();
+      await rag.remove(body.id);
+      return { ok: true as const };
+    },
+    async ragReindex(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      await loadRagSettings(service);
+      const rag = getRag(service);
+      await rag.init();
+      rag.reindex(body.id, body.full === true);
+      return { ok: true as const };
+    },
+    async ragSearch(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !Array.isArray(body.folderIds) || typeof body.query !== 'string') {
+        throw unavailable();
+      }
+      const settings = await loadRagSettings(service);
+      const rag = getRag(service);
+      await rag.init();
+      try {
+        const hits = await rag.search(
+          body.folderIds.filter((id): id is string => typeof id === 'string'),
+          body.query,
+          settings.topK,
+        );
+        return { ok: true as const, hits };
+      } catch (error) {
+        return {
+          ok: false as const,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+    async ragSettingsGet() {
+      const service = requireService(getService);
+      return loadRagSettings(service);
+    },
+    async ragSettingsSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
+      try {
+        ragSettingsCache = await writeRagSettings(
+          path.join(path.dirname(service.getConfigFilePath()), 'rag'),
+          body.settings as unknown as RagSettings,
+        );
+        return ragSettingsCache;
       } catch {
         throw unavailable();
       }

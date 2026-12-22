@@ -110,6 +110,11 @@ import type {
   VoiceStatus,
 } from '../../../../../../../shared/localLlm/voice';
 import type {
+  RagFolder,
+  RagHit,
+  RagSettings,
+} from '../../../../../../../shared/localLlm/rag';
+import type {
   DatasetCreate,
   DatasetItem,
   DatasetRun,
@@ -472,6 +477,17 @@ export interface LocalLlmApi {
   voiceCancelGet: () => Promise<void>;
   voiceSettingsGet: () => Promise<VoiceSettings>;
   voiceSettingsSave: (settings: VoiceSettings) => Promise<VoiceSettings>;
+  // 文档 RAG
+  ragList: () => Promise<RagFolder[]>;
+  ragAdd: (path: string) => Promise<{ ok: true; folder: RagFolder } | { ok: false; error: string }>;
+  ragRemove: (id: string) => Promise<void>;
+  ragReindex: (id: string, full?: boolean) => Promise<void>;
+  ragSearch: (
+    folderIds: string[],
+    query: string,
+  ) => Promise<{ ok: true; hits: RagHit[] } | { ok: false; error: string }>;
+  ragSettingsGet: () => Promise<RagSettings>;
+  ragSettingsSave: (settings: RagSettings) => Promise<RagSettings>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1699,6 +1715,31 @@ export const localLlmApi: LocalLlmApi = {
   },
   async voiceSettingsSave(settings) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceSettingsSave.path, { settings })) as VoiceSettings;
+  },
+  async ragList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragList.path, {})) as RagFolder[];
+  },
+  async ragAdd(path) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragAdd.path, { path })) as
+      | { ok: true; folder: RagFolder }
+      | { ok: false; error: string };
+  },
+  async ragRemove(id) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragRemove.path, { id });
+  },
+  async ragReindex(id, full) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragReindex.path, { id, full: full === true });
+  },
+  async ragSearch(folderIds, query) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragSearch.path, { folderIds, query })) as
+      | { ok: true; hits: RagHit[] }
+      | { ok: false; error: string };
+  },
+  async ragSettingsGet() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragSettingsGet.path, {})) as RagSettings;
+  },
+  async ragSettingsSave(settings) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragSettingsSave.path, { settings })) as RagSettings;
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

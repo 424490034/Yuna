@@ -331,3 +331,12 @@ export const localLlmVoiceGetHandler = handlers.voiceGet;
 export const localLlmVoiceCancelGetHandler = handlers.voiceCancelGet;
 export const localLlmVoiceSettingsGetHandler = handlers.voiceSettingsGet;
 export const localLlmVoiceSettingsSaveHandler = handlers.voiceSettingsSave;
+
+// 文档 RAG
+export const localLlmRagListHandler = handlers.ragList;
+export const localLlmRagAddHandler = handlers.ragAdd;
+export const localLlmRagRemoveHandler = handlers.ragRemove;
+export const localLlmRagReindexHandler = handlers.ragReindex;
+export const localLlmRagSearchHandler = handlers.ragSearch;
+export const localLlmRagSettingsGetHandler = handlers.ragSettingsGet;
+export const localLlmRagSettingsSaveHandler = handlers.ragSettingsSave;

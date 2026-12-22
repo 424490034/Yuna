@@ -1857,6 +1857,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RAG 路由 / API 与文档文件夹页面。
 
+## 186. RAG 路由、API 与设置存储
+
+- 新增 `main/utils/localLlm/ragSettingsStore.ts`：`normalizeRagSettings`（topK 1–30、budgetTokens 300–32000、gpuLayers 0–999）、`readRagSettings` / `writeRagSettings`（`<配置目录>/rag/rag.json`）。
+- 新增 7 条路由：`/local-llm/rag/list|add|remove|reindex|search|settings-get|settings-save`；`LocalLlmApi` 新增对应方法。
+- `handlers.ts`：延迟创建 `RagService`（dataDir `<配置目录>/rag`）与 `ServerEmbedder`（`resolveExe` 用 `resolveLlamaServer(getLlamaBuildDirectory())` 或环境变量；`model` 用 `getModelSourcePath(embeddingModelId)` 与 `gpuLayers`），`ragSearch` 用 `topK`，异常转成 `{ ok: false, error }`。
+- 验证：contracts / handlers 共 112 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RAG 页面 UI（文件夹列表 / 添加 / 重建 / 搜索测试 / 设置）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
