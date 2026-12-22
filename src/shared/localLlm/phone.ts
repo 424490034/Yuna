@@ -58,8 +58,11 @@ export const PHONE_INVOKE_CHANNELS = [
   'models:list',
   'writing:list',
   'writing:state',
+  'writing:save-scene',
   'adventure:list',
   'prompts:list',
+  'prompts:save',
+  'prompts:delete',
 ] as const;
 export type PhoneInvokeChannel = (typeof PHONE_INVOKE_CHANNELS)[number];
 

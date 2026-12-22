@@ -1993,6 +1993,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：cloud 流式 / settings 其余项，然后完成度审查。
 
+## 200. 手机写通道
+
+- `PHONE_INVOKE_CHANNELS` 新增 `writing:save-scene`、`prompts:save`、`prompts:delete`。
+- `invokePhone`：save-scene 走 `WritingStore.saveSceneText`；prompts:save / delete 走 `PromptStore.save / remove`；缺参抛错由服务器回 `result ok:false`。
+- `phone.test.ts` 断言新通道。
+- 验证：全量 localLlm 回归 109 suites / 560 tests 通过；ESLint exit 0；typecheck 维持基线 40；phone 行转 ✅。
+
+下一步：cloud 流式 / settings 其余项，然后完成度审查。
+
 ## 199. Office 文本抽取（docx / pptx / xlsx）
 
 - 新增 `main/utils/localLlm/zipLite.ts`：只读 zip 解析（EOCD → 中央目录 → 局部头），支持 stored / deflate（node:zlib inflateRaw），不依赖新包；`hasZipMagic` / `listZipEntries` / `readZipEntry`。

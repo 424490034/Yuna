@@ -999,10 +999,27 @@ export function createLocalLlmHandlers(
         if (!id) throw new Error('Project id is required.');
         return getWriting(service).store.get(id);
       }
+      case 'writing:save-scene': {
+        const projectId = typeof args[0] === 'string' ? args[0] : '';
+        const sceneId = typeof args[1] === 'string' ? args[1] : '';
+        const text = typeof args[2] === 'string' ? args[2] : '';
+        if (!projectId || !sceneId) throw new Error('Project and scene id are required.');
+        await getWriting(service).store.saveSceneText(projectId, sceneId, text);
+        return { ok: true };
+      }
       case 'adventure:list':
         return getAdventure(service).store.list();
       case 'prompts:list':
         return getPrompts(service).all();
+      case 'prompts:save': {
+        const raw = (args[0] ?? {}) as Record<string, unknown>;
+        return getPrompts(service).save(raw);
+      }
+      case 'prompts:delete': {
+        const id = typeof args[0] === 'string' ? args[0] : '';
+        if (!id) throw new Error('Prompt id is required.');
+        return getPrompts(service).remove(id);
+      }
       default:
         throw new Error('That is not available from the phone.');
     }

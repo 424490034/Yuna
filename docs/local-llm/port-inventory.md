@@ -24,7 +24,7 @@
 | models（模型管理） | 3111 | ✅ | `LocalLlmService` / 模型库 / 量化 / imatrix / LoRA / HF 转换 / GPU 扫描 |
 | novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts` + `writingRecords.ts`（成功请求记录 / 导出 JSONL / 清空，面板可见）；缺 watch 与请求级全量 journal |
 | pdf（PDF 抽取） | 1396 | ◐ | `pdf.ts` + `pdfText.ts` + `pdfExtract.ts` + `pdfService.ts`（read_pdf / 附件 / RAG 页读取）+ `/local-llm/pdf/read` + `zipLite.ts` / `officeText.ts`（docx / pptx / xlsx，自带 zip 解析无新依赖）+ `/local-llm/office/read` 已搬；缺图片页与 UI 入口 |
-| phone（手机访问） | 784 | ◐ | 契约 + `phoneServer.ts`（配对 / 锁定 / 心跳 / 事件）+ `phoneSettingsStore.ts` + `phoneNetwork.ts` + 5 条路由 / API + 开发者页手机访问区 + 事件推送（writing:job / adventure:job / dataset:item）已搬；通道为只读子集，缺手机写操作 |
+| phone（手机访问） | 784 | ✅ | 契约 + `phoneServer.ts`（配对 / 锁定 / 心跳 / 事件）+ `phoneSettingsStore.ts` + `phoneNetwork.ts` + 5 条路由 / API + 开发者页手机访问区 + 事件推送（writing:job / adventure:job / dataset:item）+ 写通道（writing:save-scene / prompts:save / prompts:delete）已搬 |
 | prompts（提示词库） | 105 | ✅ | 纯逻辑 + 存储 + 6 条路由 / API + 提示词库窗口（编辑 / 删除 / 导入导出）+ Coding 输入框 “/” 命令匹配与字段填充 |
 | python（Python 沙箱工具） | 124 | ✅ | `shared/localLlm/python.ts` + `pythonSandbox.ts`（权限模型 + Pyodide 子进程、超时击杀）+ `runner.cjs` 资源 + `pythonSettingsStore.ts` + 3 条路由 / API + 接入 RE 工具循环（run_python）+ RE 设置开关 / 超时 |
 | rag（文档 RAG） | 661 | ✅ | `rag.ts` + `ragChunk.ts` + `ragEmbedder.ts` + `ragService.ts` + `ragSettingsStore.ts` + 7 条路由 / API + 文档页签（文件夹 / 索引状态 / 设置 / 搜索测试）+ Coding 对话注入（附加文件夹 → `ragBlock` 前置 + 来源回显） |
