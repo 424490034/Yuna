@@ -2091,6 +2091,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：re 实例池 / guided 场景循环与 act 规划 / 连续性回写 / 远端入池，然后复评。
 
+## 217. guided 场景循环（先计划后成稿）
+
+- `WritingJobKind` 增 `scene`；`writingUserMessage` 增 scene 计划指令（先给不超过 5 条计划，不写正文）。
+- `WritingRuns.run` 抽出 `chatOnce`（本地 / 云统一单次调用，共享中止信号与采样）：`scene` 任务两次调用——计划 → “按以下计划写成正文”草稿；两步之间可中止；warnings 记录“已生成场景计划（N 行）”；训练记录取最终成稿请求。
+- `WritingEditor` 工具条新增“一键成稿”（ThunderboltOutlined，loading/disabled 防重）。
+- 测试：`writingRuns.test.ts` scene 用例（两次调用、第二次请求含计划上下文、结果文本与警告断言）。
+- 审查 v5：全口径 96.7%，功能口径 99.2%（越过 98% 线，剩余 4 项继续收敛）。
+- 验证：全量 localLlm 回归 118 suites / 591 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：act 规划 / 连续性回写 / 远端入池，然后终评。
+
 ## 216. RE 批量池模型轮换
 
 - `ReSettings.poolModelIds?`（≤8，read/write 规范化）；`ReBatchResult.modelId?`。

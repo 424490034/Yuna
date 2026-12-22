@@ -19,6 +19,7 @@ import {
   FileTextOutlined,
   HistoryOutlined,
   MessageOutlined,
+  ThunderboltOutlined,
   PlusOutlined,
   PlayCircleOutlined,
   ReadOutlined,
@@ -994,6 +995,17 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                     onClick={() => void state.startWrite('draft')}
                   >
                     起草
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<ThunderboltOutlined />}
+                    loading={running}
+                    disabled={running}
+                    title="先计划后成稿，两次模型调用"
+                    aria-label="一键成稿"
+                    onClick={() => void state.startWrite('scene')}
+                  >
+                    一键成稿
                   </Button>
                   <Button
                     size="small"

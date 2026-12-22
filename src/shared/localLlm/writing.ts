@@ -252,6 +252,7 @@ export interface WritingSceneProposal {
 export type WritingJobKind =
   | 'continue'
   | 'draft'
+  | 'scene'
   | 'rewrite'
   | 'expand'
   | 'condense'
@@ -263,6 +264,7 @@ export type WritingJobKind =
 export const WRITING_JOB_KINDS: WritingJobKind[] = [
   'continue',
   'draft',
+  'scene',
   'rewrite',
   'expand',
   'condense',

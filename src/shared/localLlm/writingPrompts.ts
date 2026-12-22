@@ -147,6 +147,11 @@ export function writingUserMessage(
         `Continue this scene from where it stops, writing about ${words} characters of new prose. Output only the new text.`,
       );
       break;
+    case 'scene':
+      lines.push(
+        'First give a short writing plan for this scene: at most 5 numbered points covering the entry, how the conflict develops, the turn, and the closing hook. Do not write the prose yet.',
+      );
+      break;
     case 'draft':
       lines.push(`Write this scene as prose, about ${words} characters. Output only the scene text.`);
       break;

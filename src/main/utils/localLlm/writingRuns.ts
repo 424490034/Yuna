@@ -270,8 +270,8 @@ export class WritingRuns {
     this.setStatus(rec, 'writing', { text: '' });
     const controller = new AbortController();
     rec.controller = controller;
-    try {
-      let text: string;
+    // 单次模型调用（沿用中止信号与采样）
+    const chatOnce = async (userText: string): Promise<string> => {
       if (cloudModel) {
         const router = getOpenRouterRuntime(this.deps.service);
         if (!router) throw new Error('OpenRouter 服务不可用。');
@@ -279,36 +279,49 @@ export class WritingRuns {
           model: model.modelId.slice(CLOUD_ID_PREFIX.length),
           messages: [
             { role: 'system', content: system },
-            { role: 'user', content: user },
+            { role: 'user', content: userText },
           ],
           ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
           ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
           max_tokens: sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? sampling.max_tokens : 1024,
         });
-        if (rec.stopRequested) return this.finish(rec, 'stopped');
         if (!result.ok) throw new Error(result.error);
         const value = result.value as { choices?: { message?: { content?: string } }[] };
-        text = value.choices?.[0]?.message?.content ?? '';
-      } else {
-        if (!client) throw new Error('本地模型引擎尚未就绪。');
-        const result = await client.chatCompletions(
-          {
-            model: model.modelId,
-            messages: [
-              { role: 'system', content: system },
-              { role: 'user', content: user },
-            ],
-            ...samplingRequest(sampling, 1024, this.seed()),
-          },
-          { signal: controller.signal },
-        );
+        return value.choices?.[0]?.message?.content ?? '';
+      }
+      if (!client) throw new Error('本地模型引擎尚未就绪。');
+      const result = await client.chatCompletions(
+        {
+          model: model.modelId,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: userText },
+          ],
+          ...samplingRequest(sampling, 1024, this.seed()),
+        },
+        { signal: controller.signal },
+      );
+      if (!result.ok) throw new Error('模型调用失败。');
+      return result.value.choices[0]?.message?.content ?? '';
+    };
+    try {
+      let lastUser = user;
+      let text = await chatOnce(user);
+      if (rec.stopRequested) return this.finish(rec, 'stopped');
+      // 场景循环：先计划后成稿，两次调用
+      if (rec.job.kind === 'scene') {
+        const plan = text.trim();
+        this.setStatus(rec, 'writing', {
+          warnings: [`已生成场景计划（${plan.split(/\r?\n/).filter(Boolean).length} 行）`],
+          text: '',
+        });
+        lastUser = `${writingUserMessage(state, rec.job.sceneId, 'draft')}\n\n按以下计划写成正文：\n${plan}`;
+        text = await chatOnce(lastUser);
         if (rec.stopRequested) return this.finish(rec, 'stopped');
-        if (!result.ok) throw new Error('模型调用失败。');
-        text = result.value.choices[0]?.message?.content ?? '';
       }
       if (!text.trim()) throw new Error('模型没有返回文本。');
       this.finish(rec, 'done', { text });
-      this.deps.onFinished?.(rec.job, { system, user, modelId: model.modelId });
+      this.deps.onFinished?.(rec.job, { system, user: lastUser, modelId: model.modelId });
     } finally {
       rec.controller = null;
     }
