@@ -13,12 +13,11 @@ import {
 } from '@ant-design/icons';
 import {
   pathTo,
-  type AdventureJob,
-  type AdventureNode,
 } from '../../../../../../../../shared/localLlm/adventure';
 import { ModeReloadBar } from '../ModeReloadBar';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { jobStatusText, stepText } from './adventurePlayHelpers';
 import { Wrap, Header, Title, Status, Body, Column, Passage, Step, ChoiceList, ActionRow, Notice, ErrorNotice, StatePanel, EndTag } from './adventurePlayViewStyled';
 
 // 游玩视图属性
@@ -27,35 +26,6 @@ interface AdventurePlayViewProps {
   state: AdventureWorkspaceController;
 }
 
-// 任务状态文字
-function jobStatusText(job: AdventureJob): string {
-  switch (job.status) {
-    case 'queued':
-    case 'preparing':
-      return '正在准备…';
-    case 'waiting':
-      return '模型正在阅读故事…';
-    case 'writing':
-      return '正在写段落…';
-    case 'choosing':
-      return '正在生成选项…';
-    case 'done':
-      return '完成';
-    case 'stopped':
-      return '已停止';
-    case 'error':
-      return `出错：${job.error ?? '未知错误'}`;
-    default:
-      return '';
-  }
-}
-
-// 步骤文字
-function stepText(node: AdventureNode): string {
-  if (node.input.kind === 'choice') return `你选择：${node.input.text}`;
-  if (node.input.kind === 'action') return `你：${node.input.text}`;
-  return '';
-}
 
 // 游玩视图
 export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {

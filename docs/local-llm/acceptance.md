@@ -2510,3 +2510,10 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - VastWorkspace（302 -> 161）：账户状态与动作（状态 / 密钥 / 实例 / 租用 / 附着 / 搜索 / 名单）抽 `hooks/useVastAccount.ts`（markMachine 参数对象原样保留）。
 - WritingGuidedDialog（321 -> 138）：向导状态读写、模型清单聚合（本地 + OpenRouter + 隧道）与规划生成 / 采用抽 `hooks/useGuidedFlow.ts`。
 - 验证：渲染层 12 suites / 54 tests 通过；ESLint exit 0。
+
+## 229. 组件拆分第八批（loadPreset 分域 / 冒险文案 / 高级参数分组）
+
+- `utils/loadPreset.ts`（518 -> 15，改为再导出门面）：类型拆 `loadPresetTypes.ts`，表单初始与回填拆 `loadPresetForm.ts`，解析与选项拆 `loadPresetParse.ts`，能力钳制构建拆 `loadPresetBuild.ts`；所有引用方无需改动，loadPreset 既有 5 项测试保持通过。
+- AdventurePlayView（276 -> 247）：jobStatusText / stepText 迁 `adventurePlayHelpers.ts`。
+- AdvancedPresetFields（296 -> 195）：选项常量迁 `presetFieldOptions.ts`，显存与并行字段组抽 `MemoryPresetFields.tsx`（草稿组上一批已抽 DraftPresetFields）。
+- 验证：渲染层 12 suites / 54 tests 通过；ESLint exit 0。
