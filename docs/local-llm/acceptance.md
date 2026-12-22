@@ -1751,6 +1751,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：vast.ai REST 客户端（优惠搜索 / 租用 / 实例管理）。
 
+## 176. vast.ai REST 客户端
+
+- 新增 `main/utils/localLlm/vastApi.ts`（`VastApi` 实现 `VastApiClient`）：
+  - 类型与错误：`FetchResponse` / `FetchLike` / `VastApiDeps` / `VastErrorKind` / `VastApiError`（`definite` 表示 vast.ai 肯定未执行）/ `SshRoute` / `VastInstanceDetail`；
+  - 纯函数：`cleanOfferFilter`（夹取 / 校验 gpuName / sort）、`offerSearchBody`（limit 64、rentable / rented / verified / amd64 / cuda 12.8+、显存、可靠性、网络、磁盘，可选价格与型号）、`parseOffer`、`parseRoutes`（直连优先，其次代理）、`parseInstance`（状态小写、存储费换算）；
+  - 客户端：`searchOffers`（过滤被忽略机器、收藏置前）、`findOffer`、`rent`（PUT `/asks/{id}/`，只发一次，`success` / `new_contract` 校验）、`showInstance`、`listInstances`（v1 分页 + next_token）、`startInstance` / `stopInstance` / `destroyInstance`、`sshKeys` / `addSshKey`、`currentUser`；
+  - 429 按 1/2/4/8 秒退避重试（租用不重试）、401/403 → auth、5xx → server、4xx → client；超时 20s（租用 30s）。
+- 新增 `vastApi.test.ts`（筛选 / 搜索体、优惠与实例解析、假 fetch 下的搜索 / 租用 / 余额 / SSH key / 实例列表 / 无密钥报错）。
+- 验证：vastApi 测试 3 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：vast.ai 租用服务（state / 租用管理 / SSH / 模型上传）或 VastPage。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
