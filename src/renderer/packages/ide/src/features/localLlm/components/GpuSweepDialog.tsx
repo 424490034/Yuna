@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select } from 'antd';
-import styled from 'styled-components';
 import {
   LOCAL_LLM_KV_CACHE_TYPES,
   LOCAL_LLM_CPU_MOE_MODES,
@@ -16,7 +15,6 @@ import {
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
-import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
   buildLoadPreset,
   createLoadPresetForm,
@@ -27,51 +25,7 @@ import {
   buildVramCalibrationKey,
   writeVramCalibration,
 } from '../utils/localLlmCalibration';
-
-// 表单行
-const FieldRow = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 10px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 结果表
-const ResultTable = styled.div`
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 单行结果
-const ResultRow = styled.div`
-  display: grid;
-  grid-template-columns: 48px 66px 52px 52px 58px 66px 78px 84px 1fr 72px;
-  gap: 6px;
-  padding: 6px 8px;
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-sm);
-`;
-
-// 结果标题
-const ResultHead = styled(ResultRow)`
-  color: ${theme.textMuted};
-  border: none;
-  padding-top: 0;
-  padding-bottom: 0;
-`;
-
-// 提示文字
-const Notice = styled.div`
-  margin-top: 12px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
+import { FieldRow, ResultTable, ResultRow, ResultHead, Notice } from './gpuSweepDialogStyled';
 
 // 扫描窗口属性
 interface GpuSweepDialogProps {

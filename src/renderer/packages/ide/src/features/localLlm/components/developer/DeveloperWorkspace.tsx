@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Select, Switch } from 'antd';
-import styled from 'styled-components';
 import type {
   ApiRequestLog,
   ApiServerSettings,
@@ -15,86 +14,8 @@ import type {
   PhonePairing,
   PhoneStatus,
 } from '../../../../../../../../shared/localLlm/phone';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
-
-// 页面
-const Wrap = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 24px;
-`;
-
-// 居中列
-const Column = styled.div`
-  max-width: 760px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-`;
-
-// 标题
-const Title = styled.h1`
-  margin: 0;
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
-  color: ${theme.textPrimary};
-`;
-
-// 字段
-const Field = styled.label`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 行
-const Row = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-`;
-
-// 提示
-const Hint = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  line-height: 1.6;
-`;
-
-// 卡片
-const Card = styled.section`
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
-  background: ${theme.panel};
-  padding: 12px 14px;
-`;
-
-// 表格
-const Table = styled.table`
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--void-font-size-xs);
-  color: ${theme.textPrimary};
-
-  th,
-  td {
-    text-align: left;
-    padding: 4px 6px;
-    border-bottom: 1px solid ${theme.borderSoft};
-  }
-
-  th {
-    color: ${theme.textMuted};
-    font-weight: var(--void-font-weight-medium);
-  }
-`;
+import { Wrap, Column, Title, Field, Row, Hint, Card, Table } from './developerWorkspaceStyled';
 
 // 开发者工作区
 export function DeveloperWorkspace(): ReactElement {

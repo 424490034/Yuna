@@ -4,76 +4,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal } from 'antd';
-import styled from 'styled-components';
 import type { SavedPrompt } from '../../../../../../../../shared/localLlm/prompts';
 import { promptFields } from '../../../../../../../../shared/localLlm/prompts';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
-
-// 布局
-const Layout = styled.div`
-  display: flex;
-  gap: 12px;
-  min-height: 320px;
-`;
-
-// 左列表
-const List = styled.div`
-  width: 200px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 420px;
-  overflow-y: auto;
-`;
-
-// 列表项
-const ListItem = styled.button<{ $active: boolean }>`
-  border: none;
-  text-align: left;
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: var(--void-radius-sm);
-  background: ${(p) => (p.$active ? theme.selected : 'transparent')};
-  color: ${(p) => (p.$active ? theme.accent : theme.textPrimary)};
-  font-size: var(--void-font-size-xs);
-  display: flex;
-  flex-direction: column;
-`;
-
-// 右侧表单
-const Form = styled.div`
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`;
-
-// 字段
-const Field = styled.label`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 行
-const Row = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-`;
-
-// 提示
-const Hint = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
+import { Layout, List, ListItem, Form, Field, Row, Hint } from './promptLibraryDialogStyled';
 
 // 窗口属性
 interface PromptLibraryDialogProps {

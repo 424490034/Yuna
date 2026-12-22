@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Select } from 'antd';
-import styled from 'styled-components';
 import type {
   MachineLists,
   OfferFilter,
@@ -16,100 +15,8 @@ import type {
 import { DEFAULT_OFFER_FILTER, OFFER_SORTS } from '../../../../../../../../shared/localLlm/remote';
 import type { RemoteOpState } from '../../../../../../../../shared/localLlm/remoteOps';
 import type { RemoteTunnelInfo } from '../../../../../../../../shared/localLlm/remoteTunnels';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
-
-// 页面
-const Wrap = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 24px;
-`;
-
-// 居中列
-const Column = styled.div`
-  max-width: 860px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-`;
-
-// 标题
-const Title = styled.h1`
-  margin: 0;
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
-  color: ${theme.textPrimary};
-`;
-
-// 卡片
-const Card = styled.section`
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
-  background: ${theme.panel};
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`;
-
-// 行
-const Row = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-`;
-
-// 提示
-const Hint = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  line-height: 1.6;
-`;
-
-// 固定宽度的选择器容器
-const SelectWidth = styled.div`
-  width: 200px;
-`;
-
-// 操作输出块
-const OpsOutput = styled.pre`
-  margin: 4px 0 8px;
-  padding: 8px;
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-sm);
-  background: ${theme.panel};
-  color: ${theme.textSecondary};
-  font-size: var(--void-font-size-xs);
-  max-height: 180px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-`;
-
-// 机器行
-const ItemRow = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 4px 0;
-  border-bottom: 1px solid ${theme.borderSoft};
-  font-size: var(--void-font-size-xs);
-  color: ${theme.textPrimary};
-`;
-
-// 名称
-const Name = styled.span`
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
+import { Wrap, Column, Title, Card, Row, Hint, SelectWidth, OpsOutput, ItemRow, Name } from './vastWorkspaceStyled';
 
 // 排序选项文案
 const SORT_LABELS: Record<OfferSort, string> = {

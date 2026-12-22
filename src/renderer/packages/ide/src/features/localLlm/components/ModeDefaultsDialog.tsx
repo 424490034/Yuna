@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Select, Switch } from 'antd';
-import styled from 'styled-components';
 import {
   LOCAL_LLM_APP_MODES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
@@ -21,7 +20,6 @@ import {
 } from '../../../../../../../shared/localLlm/modes';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
-import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
   buildLoadPreset,
   createLoadPresetForm,
@@ -31,57 +29,7 @@ import {
 import { readSavedLoadForm } from '../utils/localLlmPreferences';
 import { LoadPresetFields } from './LoadPresetFields';
 import { ModeSamplingFields } from './ModeSamplingFields';
-
-// 表单行
-const FieldRow = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 10px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 开关行
-const SwitchRow = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 12px 0 8px;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 区块分隔线
-const SectionDivider = styled.hr`
-  margin: 14px 0 8px;
-  border: none;
-  border-top: 1px solid ${theme.borderSoft};
-`;
-
-// 提示文字
-const Hint = styled.div`
-  margin: 4px 0 8px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  line-height: 1.5;
-`;
-
-// 状态文字
-const StatusText = styled.div`
-  margin-top: 10px;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 操作按钮行
-const ActionRow = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-`;
+import { FieldRow, SwitchRow, SectionDivider, Hint, StatusText, ActionRow } from './modeDefaultsDialogStyled';
 
 // 模式设置窗口属性
 interface ModeDefaultsDialogProps {

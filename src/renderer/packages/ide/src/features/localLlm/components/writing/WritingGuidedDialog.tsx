@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select, Switch } from 'antd';
-import styled from 'styled-components';
 import type {
   WritingChapterProposal,
   WritingGuidedSettings,
@@ -13,7 +12,6 @@ import type {
   WritingProjectState,
   WritingSceneProposal,
 } from '../../../../../../../../shared/localLlm/writing';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import {
   canonRulesFromText,
@@ -21,61 +19,7 @@ import {
   GUIDED_QUESTIONS_PER_ROUND,
 } from '../../../../../../../../shared/localLlm/writingGuided';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
-
-// 步骤条
-const Steps = styled.div`
-  display: flex;
-  gap: 8px;
-  margin-bottom: 10px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 当前步骤
-const StepActive = styled.span`
-  color: ${theme.accent};
-  font-weight: var(--void-font-weight-semibold);
-`;
-
-// 字段
-const Field = styled.label`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 行
-const Row = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 8px 0;
-`;
-
-// 提案项
-const Proposal = styled.div`
-  padding: 6px 10px;
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-sm);
-  font-size: var(--void-font-size-xs);
-  color: ${theme.textPrimary};
-  margin-bottom: 4px;
-`;
-
-// 提示
-const Hint = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 固定宽度的选择器容器
-const SelectWidth = styled.div`
-  width: 240px;
-`;
+import { Steps, StepActive, Field, Row, Proposal, Hint, SelectWidth } from './writingGuidedDialogStyled';
 
 // 步骤标签
 const STEP_LABELS: Record<WritingGuidedState['step'], string> = {

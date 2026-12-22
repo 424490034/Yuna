@@ -11,7 +11,6 @@ import {
   StopOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
-import styled from 'styled-components';
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDiscoverFile,
@@ -21,122 +20,8 @@ import {
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
-import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import { formatBytes } from '../utils/modelFormat';
-
-// 结果列表容器
-const ResultList = styled.ul`
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`;
-
-// 单个仓库条目
-const ResultItem = styled.li`
-  padding: 10px 12px;
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
-  background: ${theme.background};
-`;
-
-// 仓库 ID
-const RepoId = styled.div`
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-`;
-
-// 仓库标题行（名称与查看文件按钮）
-const RepoHeader = styled.div`
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-`;
-
-// 仓库主要信息列
-const RepoMain = styled.div`
-  min-width: 0;
-`;
-
-// 仓库元信息
-const RepoMeta = styled.div`
-  margin-top: 4px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// GGUF 文件详情列表
-const FileList = styled.div`
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid ${theme.borderSoft};
-  color: ${theme.textMuted};
-  font-family: var(--void-code-font-family);
-  font-size: var(--void-font-size-sm);
-  overflow-wrap: anywhere;
-`;
-
-// 单个 GGUF 文件行
-const FileRow = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-`;
-
-// GGUF 文件信息
-const FileInfo = styled.span`
-  min-width: 0;
-  overflow-wrap: anywhere;
-`;
-
-// 下载状态行
-const DownloadMeta = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 空结果或失败提示
-const Notice = styled.div`
-  padding: 24px 12px;
-  text-align: center;
-  color: ${theme.textMuted};
-`;
-
-// 更新检查结果区域
-const UpdatesBox = styled.div`
-  margin-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-  overflow-wrap: anywhere;
-`;
-
-// 更新检查按钮行
-const UpdatesAction = styled.div`
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 8px;
-`;
-
-// 单条更新检查结果行
-const UpdateRow = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-`;
+import { ResultList, ResultItem, RepoId, RepoHeader, RepoMain, RepoMeta, FileList, FileRow, FileInfo, DownloadMeta, Notice, UpdatesBox, UpdatesAction, UpdateRow } from './discoverDialogStyled';
 
 // 数量格式化
 function formatCount(value: number): string {

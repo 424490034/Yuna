@@ -19,7 +19,6 @@ import {
   ThunderboltOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
-import styled from 'styled-components';
 import type {
   LocalLlmActivity,
   LocalLlmModelSummary,
@@ -37,15 +36,7 @@ import {
   TopBarActions,
   TopBarMain,
 } from './localLlm.styles';
-
-// 可截断的硬件标签
-const TruncatedChip = styled(Chip)`
-  display: inline-block;
-  max-width: 340px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-`;
+import { TruncatedChip } from './summaryBarStyled';
 
 // 摘要栏属性
 interface SummaryBarProps {

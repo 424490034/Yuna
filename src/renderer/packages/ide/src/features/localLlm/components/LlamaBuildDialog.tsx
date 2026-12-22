@@ -5,46 +5,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Select } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
-import styled from 'styled-components';
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
-import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import { LlamaBuildUpdateSection } from './LlamaBuildUpdateSection';
-
-// 说明文字
-const Hint = styled.div`
-  margin: 6px 0 10px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 当前状态
-const StatusText = styled.div`
-  margin-top: 12px;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-  overflow-wrap: anywhere;
-`;
-
-// 按钮行
-const ActionRow = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-`;
-
-// 区块分隔线
-const SectionDivider = styled.hr`
-  margin: 16px 0 10px;
-  border: none;
-  border-top: 1px solid ${theme.borderSoft};
-`;
+import { Hint, StatusText, ActionRow, SectionDivider } from './llamaBuildDialogStyled';
 
 // 构建目录窗口属性
 interface LlamaBuildDialogProps {

@@ -4,85 +4,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Switch } from 'antd';
-import styled from 'styled-components';
 import type {
   CloudCatalog,
   CloudState,
 } from '../../../../../../../../shared/localLlm/cloud';
 import { formatPerMillion, formatUsd } from '../../../../../../../../shared/localLlm/cloud';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
-
-// 页面
-const Wrap = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 24px;
-`;
-
-// 居中列
-const Column = styled.div`
-  max-width: 820px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-`;
-
-// 标题
-const Title = styled.h1`
-  margin: 0;
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
-  color: ${theme.textPrimary};
-`;
-
-// 卡片
-const Card = styled.section`
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
-  background: ${theme.panel};
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`;
-
-// 行
-const Row = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-`;
-
-// 提示
-const Hint = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  line-height: 1.6;
-`;
-
-// 模型行
-const ModelRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-  border-bottom: 1px solid ${theme.borderSoft};
-  font-size: var(--void-font-size-xs);
-  color: ${theme.textPrimary};
-`;
-
-// 模型名
-const ModelName = styled.span`
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
+import { Wrap, Column, Title, Card, Row, Hint, ModelRow, ModelName } from './openRouterWorkspaceStyled';
 
 // OpenRouter 页面
 export function OpenRouterWorkspace(): ReactElement {

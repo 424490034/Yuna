@@ -5,9 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Select } from 'antd';
 import { ClearOutlined, SendOutlined } from '@ant-design/icons';
-import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import { localLlmApi } from '../../apis/localLlmApi';
 import {
@@ -20,6 +18,7 @@ import {
 import { PromptLibraryDialog } from '../prompts/PromptLibraryDialog';
 import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RagChatSource } from '../../../../../../../../shared/localLlm/rag';
+import { Wrap, Header, Title, Messages, MessageColumn, Bubble, Empty, Composer, ComposerColumn, PromptMatches, ErrorText, Sources } from './codingWorkspaceStyled';
 
 // 一条消息
 interface ChatMessage {
@@ -27,116 +26,6 @@ interface ChatMessage {
   content: string;
   sources?: RagChatSource[];
 }
-
-// 容器
-const Wrap = styled.div`
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-`;
-
-// 顶栏
-const Header = styled.header`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 48px;
-  padding: 0 20px;
-  border-bottom: 1px solid ${theme.borderSoft};
-`;
-
-// 标题
-const Title = styled.div`
-  flex: 1;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-  font-weight: var(--void-font-weight-semibold);
-`;
-
-// 消息区
-const Messages = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 24px;
-`;
-
-// 消息居中列
-const MessageColumn = styled.div`
-  width: 100%;
-  max-width: 768px;
-  margin: 0 auto;
-  padding: 24px 0 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-`;
-
-// 消息气泡
-const Bubble = styled.div<{ $user: boolean }>`
-  max-width: 820px;
-  padding: 10px 14px;
-  border-radius: var(--void-radius-md);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
-  font-size: var(--void-font-size-sm);
-  color: ${theme.textPrimary};
-  background: ${(p) => (p.$user ? theme.selected : theme.panel)};
-  border: 1px solid ${theme.borderSoft};
-  align-self: ${(p) => (p.$user ? 'flex-end' : 'flex-start')};
-`;
-
-// 空状态
-const Empty = styled.div`
-  margin: 72px auto;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-  text-align: center;
-  line-height: 1.7;
-`;
-
-// 输入区
-const Composer = styled.div`
-  padding: 12px 24px;
-  border-top: 1px solid ${theme.borderSoft};
-`;
-
-// 输入居中列
-const ComposerColumn = styled.div`
-  width: 100%;
-  max-width: 768px;
-  margin: 0 auto;
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-`;
-
-// 提示词匹配列表
-const PromptMatches = styled.div`
-  width: 100%;
-  max-width: 768px;
-  margin: 0 auto 6px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-`;
-
-// 错误
-const ErrorText = styled.div`
-  color: ${theme.danger};
-  font-size: var(--void-font-size-xs);
-  padding: 0 24px;
-`;
-
-// 引用来源
-const Sources = styled.div`
-  margin-top: 6px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  line-height: 1.6;
-`;
 
 // Coding 工作区
 export function CodingWorkspace(): ReactElement {

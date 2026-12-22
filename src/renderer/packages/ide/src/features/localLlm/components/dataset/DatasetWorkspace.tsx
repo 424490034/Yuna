@@ -5,101 +5,16 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
-import styled from 'styled-components';
 import type {
   DatasetCreate,
   DatasetRun,
   DatasetSummary,
   DatasetVerdict,
 } from '../../../../../../../../shared/localLlm/dataset';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { DatasetNewRun, type DatasetModelOption } from './DatasetNewRun';
 import { DatasetRunView } from './DatasetRunView';
-
-// 容器
-const Wrap = styled.div`
-  flex: 1;
-  min-height: 0;
-  display: flex;
-`;
-
-// 左侧列表
-const Side = styled.aside`
-  width: 240px;
-  flex-shrink: 0;
-  border-right: 1px solid ${theme.borderSoft};
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-`;
-
-// 左侧头部
-const SideHead = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 12px;
-  border-bottom: 1px solid ${theme.borderSoft};
-`;
-
-// 侧栏标题
-const SideTitle = styled.div`
-  flex: 1;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-  font-weight: var(--void-font-weight-semibold);
-`;
-
-// 列表
-const List = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`;
-
-// 列表项
-const ListItem = styled.button<{ $active: boolean }>`
-  border: none;
-  text-align: left;
-  cursor: pointer;
-  padding: 6px 8px;
-  border-radius: var(--void-radius-sm);
-  background: ${(p) => (p.$active ? theme.selected : 'transparent')};
-  color: ${(p) => (p.$active ? theme.accent : theme.textPrimary)};
-  font-size: var(--void-font-size-xs);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-`;
-
-// 列表项次要文字
-const ListMeta = styled.span`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 右侧主体
-const Main = styled.div`
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-`;
-
-// 提示
-const Hint = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
+import { Wrap, Side, SideHead, SideTitle, List, ListItem, ListMeta, Main, Hint } from './datasetWorkspaceStyled';
 
 // Dataset 工作区
 export function DatasetWorkspace(): ReactElement {

@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal, Popconfirm, Select, Switch } from 'antd';
+import { Button, Input, Popconfirm, Select } from 'antd';
 import {
   ArrowLeftOutlined,
   DeleteOutlined,
@@ -13,23 +13,21 @@ import {
   SendOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
-import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import type { ReSession, ReSessionSummary } from '../../../../../../../../shared/localLlm/re';
+import type { ReCreateDraft } from './ReCreateDialog';
 import type { ReOverview } from '../../../../../../../../shared/localLlm/re';
 import {
   cloneFirstMessage,
-  CLONE_LANGUAGES,
-  CLONE_PIECES,
   type ReClone,
 } from '../../../../../../../../shared/localLlm/re';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
 import { RePracticeDialog } from './RePracticeDialog';
 import { ReSettingsDialog } from './ReSettingsDialog';
+import { ReCreateDialog } from './ReCreateDialog';
 import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RePracticeTask } from '../../../../../../../../shared/localLlm/rePractice';
+import { Wrap, Header, Title, Messages, MessageColumn, Bubble, ToolBox, Empty, Composer, ComposerColumn, ErrorText, Hint, Row, Scroll, Column, PageHead, PageTitle, PageDesc, ToolRow, Dot, Card, CardHead, CardTitle, CardMeta, SessionRow, SessionMain, SessionTitle, SessionMeta } from './reWorkspaceStyled';
 
 // 结果选项
 const OUTCOME_OPTIONS = [
@@ -38,281 +36,6 @@ const OUTCOME_OPTIONS = [
   { value: 'partial', label: '部分解决' },
   { value: 'failed', label: '失败' },
 ];
-
-// 新建窗口字段
-const CreateField = styled.label`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 新建窗口行
-const CreateRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 容器
-const Wrap = styled.div`
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-`;
-
-// 顶栏
-const Header = styled.header`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid ${theme.borderSoft};
-`;
-
-// 标题
-const Title = styled.div`
-  flex: 1;
-  min-width: 0;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-  font-weight: var(--void-font-weight-semibold);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
-// 消息区
-const Messages = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 24px;
-`;
-
-// 消息居中列
-const MessageColumn = styled.div`
-  width: 100%;
-  max-width: 820px;
-  margin: 0 auto;
-  padding: 16px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-`;
-
-// 消息气泡
-const Bubble = styled.div<{ $role: string }>`
-  max-width: 820px;
-  padding: 10px 14px;
-  border-radius: var(--void-radius-md);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
-  font-size: var(--void-font-size-sm);
-  color: ${theme.textPrimary};
-  background: ${(p) => (p.$role === 'user' ? theme.selected : theme.panel)};
-  border: 1px solid ${theme.borderSoft};
-  align-self: ${(p) => (p.$role === 'user' ? 'flex-end' : 'flex-start')};
-`;
-
-// 工具调用
-const ToolBox = styled.div`
-  max-width: 820px;
-  padding: 6px 10px;
-  border-radius: var(--void-radius-sm);
-  border: 1px dashed ${theme.border};
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 200px;
-  overflow-y: auto;
-`;
-
-// 空状态
-const Empty = styled.div`
-  margin: auto;
-  max-width: 560px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-  text-align: center;
-  line-height: 1.7;
-`;
-
-// 输入区
-const Composer = styled.div`
-  padding: 12px 24px;
-  border-top: 1px solid ${theme.borderSoft};
-`;
-
-// 输入居中列
-const ComposerColumn = styled.div`
-  width: 100%;
-  max-width: 820px;
-  margin: 0 auto;
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-`;
-
-// 错误
-const ErrorText = styled.div`
-  color: ${theme.danger};
-  font-size: var(--void-font-size-xs);
-  padding: 0 24px;
-`;
-
-// 提示
-const Hint = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 会话行
-const Row = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-sm);
-`;
-
-// 滚动区
-const Scroll = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-`;
-
-// 居中列
-const Column = styled.div`
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 20px 24px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-`;
-
-// 页头
-const PageHead = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`;
-
-// 页标题
-const PageTitle = styled.h1`
-  margin: 0;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
-`;
-
-// 页说明
-const PageDesc = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  line-height: 1.6;
-`;
-
-// 工具状态行
-const ToolRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 状态点
-const Dot = styled.span<{ $ok: boolean }>`
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: ${(p) => (p.$ok ? theme.success : theme.textMuted)};
-`;
-
-// 卡片
-const Card = styled.section`
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
-  background: ${theme.panel};
-  overflow: hidden;
-`;
-
-// 卡片头
-const CardHead = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid ${theme.borderSoft};
-`;
-
-// 卡片标题
-const CardTitle = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  font-weight: var(--void-font-weight-semibold);
-  letter-spacing: 0.04em;
-`;
-
-// 卡片计数
-const CardMeta = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 会话行
-const SessionRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid ${theme.borderSoft};
-
-  &:last-child {
-    border-bottom: none;
-  }
-`;
-
-// 会话主体
-const SessionMain = styled.div`
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-`;
-
-// 会话标题
-const SessionTitle = styled.div`
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-  font-weight: var(--void-font-weight-semibold);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
-// 会话元信息
-const SessionMeta = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
 
 // Reverse engineering 工作区
 export function ReWorkspace(): ReactElement {
@@ -334,6 +57,8 @@ export function ReWorkspace(): ReactElement {
   const [error, setError] = useState<string | null>(null);
   // 新建会话窗口
   const [creating, setCreating] = useState(false);
+  // 创建请求发送中
+  const [submitting, setSubmitting] = useState(false);
   // 练习窗口
   const [practiceOpen, setPracticeOpen] = useState(false);
   // 导出提示
@@ -364,6 +89,17 @@ export function ReWorkspace(): ReactElement {
   const [cloneTarget, setCloneTarget] = useState('');
   // 底部锚点
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  // 更新新建草稿字段
+  const patchCreate = useCallback((patch: Partial<ReCreateDraft>) => {
+    if (patch.title !== undefined) setNewTitle(patch.title);
+    if (patch.cloneOn !== undefined) setCloneOn(patch.cloneOn);
+    if (patch.cloneScope !== undefined) setCloneScope(patch.cloneScope);
+    if (patch.cloneDetails !== undefined) setCloneDetails(patch.cloneDetails);
+    if (patch.cloneLang !== undefined) setCloneLang(patch.cloneLang);
+    if (patch.cloneOut !== undefined) setCloneOut(patch.cloneOut);
+    if (patch.cloneTarget !== undefined) setCloneTarget(patch.cloneTarget);
+  }, []);
 
   // 读取会话列表与工具
   const refresh = useCallback(async () => {
@@ -411,6 +147,8 @@ export function ReWorkspace(): ReactElement {
 
   // 新建会话
   const create = useCallback(async () => {
+    if (submitting) return;
+    setSubmitting(true);
     try {
       const clone: ReClone | null =
         cloneOn && cloneOut.trim()
@@ -443,8 +181,10 @@ export function ReWorkspace(): ReactElement {
       await refresh();
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    } finally {
+      setSubmitting(false);
     }
-  }, [cloneDetails, cloneLang, cloneOn, cloneOut, cloneScope, cloneTarget, newTitle, refresh]);
+  }, [cloneDetails, cloneLang, cloneOn, cloneOut, cloneScope, cloneTarget, newTitle, refresh, submitting]);
 
   // 删除会话
   const remove = useCallback(
@@ -623,84 +363,22 @@ export function ReWorkspace(): ReactElement {
           </Column>
         </Scroll>
         {creating ? (
-          <Modal
+          <ReCreateDialog
             open={creating}
-            title="新建逆向会话"
-            okText="创建"
-            cancelText="取消"
+            draft={{
+              title: newTitle,
+              cloneOn,
+              cloneTarget,
+              cloneScope,
+              cloneOut,
+              cloneLang,
+              cloneDetails,
+            }}
+            creating={submitting}
+            onChange={patchCreate}
             onOk={() => void create()}
             onCancel={() => setCreating(false)}
-            getContainer={getYunaRootPopupContainer}
-          >
-            <Input
-              value={newTitle}
-              placeholder="会话标题"
-              onChange={(event) => setNewTitle(event.target.value)}
-            />
-            <CreateRow>
-              <span>克隆会话（把目标重写为新代码）</span>
-              <Switch checked={cloneOn} onChange={setCloneOn} />
-            </CreateRow>
-            {cloneOn ? (
-              <>
-                <CreateField>
-                  <span>目标文件 / 文件夹</span>
-                  <Input
-                    value={cloneTarget}
-                    placeholder="例如 C:\\apps\\tool.exe"
-                    onChange={(event) => setCloneTarget(event.target.value)}
-                  />
-                </CreateField>
-                <CreateField>
-                  <span>克隆范围</span>
-                  <Select
-                    value={cloneScope}
-                    options={[
-                      { value: 'pieces', label: '指定部分' },
-                      { value: 'full', label: '整个程序' },
-                    ]}
-                    onChange={(value: ReClone['scope']) => setCloneScope(value)}
-                  />
-                </CreateField>
-                <CreateField>
-                  <span>输出目录（新代码写到那里）</span>
-                  <Input
-                    value={cloneOut}
-                    placeholder="例如 D:\\clones\\tool"
-                    onChange={(event) => setCloneOut(event.target.value)}
-                  />
-                </CreateField>
-                <CreateField>
-                  <span>语言（留空 = 模型决定）</span>
-                  <Select
-                    value={cloneLang}
-                    options={CLONE_LANGUAGES.map((lang) => ({
-                      value: lang,
-                      label: lang || '自动',
-                    }))}
-                    onChange={(value: string) => setCloneLang(value)}
-                  />
-                </CreateField>
-                <CreateField>
-                  <span>要克隆的部分</span>
-                  <Select
-                    placeholder="从常见起点选择"
-                    allowClear
-                    options={CLONE_PIECES.map((piece) => ({ value: piece.text, label: piece.label }))}
-                    onChange={(value: string) => {
-                      if (value) setCloneDetails(value);
-                    }}
-                  />
-                  <Input.TextArea
-                    rows={3}
-                    value={cloneDetails}
-                    placeholder="描述要重建的行为、格式、协议……"
-                    onChange={(event) => setCloneDetails(event.target.value)}
-                  />
-                </CreateField>
-              </>
-            ) : null}
-          </Modal>
+          />
         ) : null}
         {practiceOpen ? (
           <RePracticeDialog

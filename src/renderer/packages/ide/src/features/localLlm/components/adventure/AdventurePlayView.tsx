@@ -3,7 +3,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Popconfirm, Tag } from 'antd';
+import { Button, Input, Popconfirm } from 'antd';
 import {
   ArrowLeftOutlined,
   CopyOutlined,
@@ -11,132 +11,15 @@ import {
   ReloadOutlined,
   StopOutlined,
 } from '@ant-design/icons';
-import styled from 'styled-components';
 import {
   pathTo,
   type AdventureJob,
   type AdventureNode,
 } from '../../../../../../../../shared/localLlm/adventure';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { ModeReloadBar } from '../ModeReloadBar';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
 import { localLlmApi } from '../../apis/localLlmApi';
-
-// 容器
-const Wrap = styled.div`
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-`;
-
-// 顶栏
-const Header = styled.header`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid ${theme.borderSoft};
-`;
-
-// 标题
-const Title = styled.div`
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--void-font-weight-semibold);
-  color: ${theme.textPrimary};
-`;
-
-// 状态文字
-const Status = styled.span`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
-
-// 主体
-const Body = styled.div`
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 20px 24px;
-`;
-
-// 内容列
-const Column = styled.div`
-  max-width: 820px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-`;
-
-// 段落
-const Passage = styled.article`
-  white-space: pre-wrap;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-md);
-  line-height: 1.75;
-`;
-
-// 步骤说明
-const Step = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-  font-style: italic;
-  border-left: 2px solid ${theme.border};
-  padding-left: 10px;
-`;
-
-// 选项列表
-const ChoiceList = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`;
-
-// 操作行
-const ActionRow = styled.div`
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-`;
-
-// 提示条
-const Notice = styled.div`
-  padding: 8px 12px;
-  border-radius: var(--void-radius-sm);
-  border: 1px solid ${theme.borderSoft};
-  background: ${theme.panel};
-  color: ${theme.textSecondary};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 错误条
-const ErrorNotice = styled(Notice)`
-  border-color: ${theme.danger};
-  color: ${theme.danger};
-  background: ${theme.dangerSoft};
-`;
-
-// 状态面板
-const StatePanel = styled.section`
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
-  padding: 10px 14px;
-  background: ${theme.panel};
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  line-height: 1.6;
-`;
-
-// 完结标记
-const EndTag = styled(Tag)`
-  margin-left: 8px;
-`;
+import { Wrap, Header, Title, Status, Body, Column, Passage, Step, ChoiceList, ActionRow, Notice, ErrorNotice, StatePanel, EndTag } from './adventurePlayViewStyled';
 
 // 游玩视图属性
 interface AdventurePlayViewProps {

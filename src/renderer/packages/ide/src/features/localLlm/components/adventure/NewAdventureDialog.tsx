@@ -4,43 +4,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select, Segmented } from 'antd';
-import styled from 'styled-components';
 import type { AdventureSetup, AdventureStarter } from '../../../../../../../../shared/localLlm/adventure';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
-import { localLlmTheme as theme } from '../../theme/localLlmTheme';
-
-// 表单行
-const FieldRow = styled.label`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 10px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 两列表单
-const TwoColumn = styled.div`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-`;
-
-// 预设开局按钮组
-const StarterRow = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
-`;
-
-// 提示文字
-const Hint = styled.div`
-  margin: 4px 0 10px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-`;
+import { FieldRow, TwoColumn, StarterRow, Hint } from './newAdventureDialogStyled';
 
 // 新建冒险窗口属性
 interface NewAdventureDialogProps {

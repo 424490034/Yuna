@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Checkbox, Input, InputNumber, Modal, Select } from 'antd';
 import { StopOutlined } from '@ant-design/icons';
-import styled from 'styled-components';
 import {
   LOCAL_LLM_QUANTIZATION_TYPES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
@@ -15,39 +14,7 @@ import {
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
-import { localLlmTheme as theme } from '../theme/localLlmTheme';
-
-// 表单行
-const FieldRow = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 10px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 状态展示
-const StatusText = styled.div`
-  margin-top: 12px;
-  color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
-  overflow-wrap: anywhere;
-`;
-
-// 空模型提示
-const Notice = styled.div`
-  margin-top: 16px;
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-sm);
-`;
-
-// 操作按钮行
-const ActionRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`;
+import { FieldRow, StatusText, Notice, ActionRow } from './quantizeDialogStyled';
 
 // 量化窗口属性
 interface QuantizeDialogProps {

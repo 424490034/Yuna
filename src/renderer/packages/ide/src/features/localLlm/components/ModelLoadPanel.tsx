@@ -10,7 +10,6 @@ import {
   PoweroffOutlined,
   UpOutlined,
 } from '@ant-design/icons';
-import styled from 'styled-components';
 import type {
   LocalLlmActivity,
   LocalLlmCapabilitiesResponse,
@@ -21,7 +20,6 @@ import type {
 } from '../../../../../../../shared/localLlm/contracts';
 import type { LocalLlmAction } from '../hooks/useLocalLlmController';
 import { localLlmApi } from '../apis/localLlmApi';
-import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
   buildLoadPreset,
   createLoadPresetForm,
@@ -37,44 +35,7 @@ import { InstanceStatusList } from './InstanceStatusList';
 import { LoadPresetFields } from './LoadPresetFields';
 import { MemoryEstimate } from './MemoryEstimate';
 import { SectionBlock, SectionTitle } from './localLlmDetail.styles';
-
-// 加载面板根容器
-const PanelWrap = styled.section`
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-`;
-
-// 参数折叠行
-const ToggleRow = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-`;
-
-// 底部操作区
-const Footer = styled.div`
-  position: sticky;
-  bottom: -20px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 4px -20px -20px;
-  padding: 12px 20px;
-  border-top: 1px solid ${theme.border};
-  background: ${theme.panel};
-`;
-
-// 操作提示
-const ActionHint = styled.span`
-  flex: 1;
-  min-width: 0;
-  font-size: var(--void-font-size-xs);
-  line-height: 1.4;
-  color: ${theme.textMuted};
-`;
+import { PanelWrap, ToggleRow, Footer, ActionHint } from './modelLoadPanelStyled';
 
 // 模型加载面板属性
 interface ModelLoadPanelProps {
