@@ -1698,6 +1698,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Adventure / RE 等其余模式接入云模型；remote（vast.ai）。
 
+## 171. 云模型接入 Adventure 与 Reverse engineering
+
+- `adventureRuns.ts`：
+  - `resolveModel(setup)` 对 `openrouter/` 模型直接返回（contextLength 按 32768），不加载本地实例；
+  - `chat()` 对云模型经 `OpenRouterService.chat`（messages、temperature、top_p、max_tokens、response_format），解析 choices 的 content / finish_reason。
+- `reToolChat.ts`：`runReChatTurn` 当会话 modelId 是云模型时走 OpenRouter 网关（带 tools / tool_choice / 采样），继续原有的工具调用回填循环。
+- 验证：adventureRuns / reToolChat 既有测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：Adventure / RE 的模型选择 UI 加入云模型；remote（vast.ai）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

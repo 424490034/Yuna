@@ -17,6 +17,8 @@ import type {
   ReToolInfo,
 } from '../../../shared/localLlm/re';
 import type { CodingChatService } from './codingChat';
+import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getOpenRouterRuntime } from './openRouterRuntime';
 
 // 工具版 RE 系统提示
 export const RE_TOOL_SYSTEM_PROMPT = [
@@ -141,9 +143,12 @@ export async function runReChatTurn(
 ): Promise<ReChatResponse> {
   const userMessage: ReMessage = { role: 'user', content: text, createdAt: Date.now() };
   const next: ReSession = { ...session, messages: [...session.messages, userMessage] };
-  const modelId = await resolveModel(deps.service, session.modelId, deps.modeDefaults);
-  const client = deps.service.getSupervisor().getHttpClient();
-  if (!client) throw new Error('本地模型引擎尚未就绪。');
+  const cloudModel = !!session.modelId && isCloudModelId(session.modelId);
+  const modelId = cloudModel
+    ? (session.modelId as string)
+    : await resolveModel(deps.service, session.modelId, deps.modeDefaults);
+  const client = cloudModel ? null : deps.service.getSupervisor().getHttpClient();
+  if (!cloudModel && !client) throw new Error('本地模型引擎尚未就绪。');
   const modes = deps.modeDefaults(modelId);
   const sampling = resolveModeSampling(modes, 're');
   const system = withPromptExtra(RE_TOOL_SYSTEM_PROMPT, modePromptExtra(modes, 're'));
@@ -172,9 +177,25 @@ export async function runReChatTurn(
           }
         : {}),
     };
-    const result = await client.chatCompletions(request);
-    if (!result.ok) throw new Error('模型调用失败。');
-    const message = result.value.choices[0]?.message;
+    let message: { content?: string | null; tool_calls?: LocalLlmToolCall[] } | undefined;
+    if (cloudModel) {
+      const router = getOpenRouterRuntime(deps.service);
+      if (!router) throw new Error('OpenRouter 服务不可用。');
+      const result = await router.chat({
+        ...request,
+        model: modelId.slice(CLOUD_ID_PREFIX.length),
+      });
+      if (!result.ok) throw new Error(`模型调用失败：${result.error}`);
+      const value = result.value as {
+        choices?: { message?: { content?: string | null; tool_calls?: LocalLlmToolCall[] } }[];
+      };
+      message = value.choices?.[0]?.message;
+    } else {
+      if (!client) throw new Error('本地模型引擎尚未就绪。');
+      const result = await client.chatCompletions(request);
+      if (!result.ok) throw new Error('模型调用失败。');
+      message = result.value.choices[0]?.message;
+    }
     const toolCalls = (message?.tool_calls ?? []) as LocalLlmToolCall[];
     const content = message?.content ?? '';
     if (toolCalls.length === 0) {

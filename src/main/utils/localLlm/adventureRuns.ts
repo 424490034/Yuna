@@ -35,6 +35,8 @@ import type {
 } from '../../../shared/localLlm/contracts';
 import type { LocalLlmHttpClient } from './LocalLlmHttpClient';
 import { checkAdventureId, type AdventureStore } from './adventureStore';
+import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getOpenRouterRuntime } from './openRouterRuntime';
 
 // 生成任务依赖的服务端口
 export interface AdventureRunsService {
@@ -375,6 +377,10 @@ export class AdventureRuns {
 
   // 等待指定模型就绪，必要时加载
   private async resolveModel(setup: AdventureSetup): Promise<{ modelId: string; contextLength: number }> {
+    // 云模型：不加载本地实例
+    if (setup.modelId && isCloudModelId(setup.modelId)) {
+      return { modelId: setup.modelId, contextLength: 32768 };
+    }
     const service = this.deps.service;
     const findReady = (snapshot: LocalLlmSnapshot) => {
       const candidates = setup.modelId
@@ -417,6 +423,32 @@ export class AdventureRuns {
     rec: JobRec,
     request: LocalLlmChatRequest,
   ): Promise<{ text: string; finishReason: string | null }> {
+    // 云模型：经 OpenRouter 网关
+    if (isCloudModelId(request.model)) {
+      const router = getOpenRouterRuntime(this.deps.service);
+      if (!router) throw new Error('OpenRouter 服务不可用。');
+      const controller = new AbortController();
+      rec.controller = controller;
+      try {
+        const body: Record<string, unknown> = {
+          model: request.model.slice(CLOUD_ID_PREFIX.length),
+          messages: request.messages,
+        };
+        if (request.temperature !== undefined) body.temperature = request.temperature;
+        if (request.top_p !== undefined) body.top_p = request.top_p;
+        if (request.max_tokens !== undefined) body.max_tokens = request.max_tokens;
+        if (request.response_format !== undefined) body.response_format = request.response_format;
+        const result = await router.chat(body);
+        if (!result.ok) throw new Error(`模型调用失败：${result.error}`);
+        const value = result.value as {
+          choices?: { message?: { content?: string }; finish_reason?: string }[];
+        };
+        const choice = value.choices?.[0];
+        return { text: choice?.message?.content ?? '', finishReason: choice?.finish_reason ?? null };
+      } finally {
+        rec.controller = null;
+      }
+    }
     const client = this.deps.service.getSupervisor().getHttpClient();
     if (!client) throw new Error('本地模型引擎尚未就绪。');
     const controller = new AbortController();
