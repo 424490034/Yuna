@@ -1708,6 +1708,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Adventure / RE 的模型选择 UI 加入云模型；remote（vast.ai）。
 
+## 172. RE 技能库（skills）：内置资源、解析与加载器
+
+- 把参考项目的技能资源（MIT，含 LICENSE / SOURCE.md）复制到 `resources/local-llm/re-skills/`（24 个文件）。
+- 新增 `shared/localLlm/skills.ts`：`SKILL_TOOL = 'load_skill'`、`SKILL_NAME`、上限常量、`parseSkillFile`（front matter name / description + 正文）、`cleanDescription`、`mergeSkills`、`skillsPromptSection`、`withSkillsSection`、`unknownSkillText`。
+- 新增 `main/utils/localLlm/reSkills.ts`：`bundledSkillsDir`、`loadSkillRoot`（最多两层目录，跳过无效 / 过大文件）、`SkillLibrary`（内置 + 用户目录，同名用户覆盖，路径键缓存，`reload`）。
+- 新增 `skills.test.ts` 与 `reSkills.test.ts`（解析 / 合并 / 提示段；内置资源加载、用户覆盖、缺失返回 null）。
+- 验证：skills / reSkills 测试 4 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：把 skills 接入 RE 工具循环（load_skill 工具 + 系统提示技能段 + RE 设置里开技能 / 用户技能目录）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
