@@ -122,6 +122,51 @@ export function VastWorkspace(): ReactElement {
   const [rentals, setRentals] = useState<{ app: number[]; attached: number[] }>({ app: [], attached: [] });
   // 租用中
   const [renting, setRenting] = useState<number | null>(null);
+  // 探测中的实例
+  const [probing, setProbing] = useState<number | null>(null);
+  // 探测结果（含失败信息）
+  const [probes, setProbes] = useState<
+    Record<number, { text: string; hostkey?: boolean }>
+  >({});
+
+  // 探测一台实例（ssh）
+  const probeInstance = useCallback(async (instanceId: number) => {
+    if (probing !== null) return;
+    setProbing(instanceId);
+    try {
+      const result = await localLlmApi.remoteProbe(instanceId);
+      if (result.ok) {
+        const { gpus, diskFreeGb, os, hasLlama } = result.probe;
+        setProbes((previous) => ({
+          ...previous,
+          [instanceId]: {
+            text: `GPU ${gpus.length} × ${gpus[0]?.name ?? '?'} · 剩余 ${diskFreeGb}GB · ${os} · llama.cpp ${
+              hasLlama ? '已装' : '未装'
+            }${result.note ? ` · ${result.note}` : ''}`,
+          },
+        }));
+      } else {
+        setProbes((previous) => ({
+          ...previous,
+          [instanceId]: { text: `${result.error}`, hostkey: result.kind === 'hostkey' },
+        }));
+      }
+    } catch {
+      setProbes((previous) => ({ ...previous, [instanceId]: { text: '探测失败' } }));
+    } finally {
+      setProbing(null);
+    }
+  }, [probing]);
+
+  // 遗忘主机密钥后重试由用户再次点探测
+  const forgetHostkey = useCallback(async (instanceId: number) => {
+    try {
+      await localLlmApi.remoteForgetHostkey(instanceId);
+      setProbes((previous) => ({ ...previous, [instanceId]: { text: '已遗忘主机密钥，可重新探测' } }));
+    } catch {
+      setMessage('清除主机密钥失败');
+    }
+  }, []);
 
   // 读取状态与机器列表
   const refresh = useCallback(async () => {
@@ -306,10 +351,28 @@ export function VastWorkspace(): ReactElement {
               {rentals.attached.includes(instance.id) ? <Hint>已附着</Hint> : null}
               <Button
                 size="small"
+                loading={probing === instance.id}
+                disabled={probing !== null}
+                onClick={() => void probeInstance(instance.id)}
+              >
+                探测
+              </Button>
+              <Button
+                size="small"
                 onClick={() => void toggleAttach(instance.id, !rentals.attached.includes(instance.id))}
               >
                 {rentals.attached.includes(instance.id) ? '停止使用' : '附着使用'}
               </Button>
+              {probes[instance.id] ? (
+                <Hint>
+                  {probes[instance.id].text}
+                  {probes[instance.id].hostkey ? (
+                    <Button size="small" onClick={() => void forgetHostkey(instance.id)}>
+                      遗忘主机密钥
+                    </Button>
+                  ) : null}
+                </Hint>
+              ) : null}
               <Button size="small" disabled={busy} onClick={() => void act(instance.id, 'start')}>
                 启动
               </Button>

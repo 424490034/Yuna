@@ -848,6 +848,11 @@ describe('导出常量冻结', () => {
       vastRentals: { name: 'LocalLlmVastRentals', path: '/local-llm/vast/rentals' },
       vastAttach: { name: 'LocalLlmVastAttach', path: '/local-llm/vast/attach' },
       vastDetach: { name: 'LocalLlmVastDetach', path: '/local-llm/vast/detach' },
+      remoteProbe: { name: 'LocalLlmRemoteProbe', path: '/local-llm/remote/probe' },
+      remoteForgetHostkey: {
+        name: 'LocalLlmRemoteForgetHostkey',
+        path: '/local-llm/remote/forget-hostkey',
+      },
       writingRecordsInfo: {
         name: 'LocalLlmWritingRecordsInfo',
         path: '/local-llm/writing/records-info',

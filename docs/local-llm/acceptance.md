@@ -2033,6 +2033,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / remote SSH 引擎流程，然后完成度审查。
 
+## 210. 租用实例 ssh 通道与探测
+
+- 新增 `shared/localLlm/remoteSshTypes.ts`：SshRoute / RentalInfo / RentalDirectory / RunOptions / RunResult / TunnelProc。
+- 新增 `main/utils/localLlm/remoteSsh.ts`：`shq` 单引号包裹、`findSsh`（PATH / Windows OpenSSH）、`buildSshArgs`（主机 / 端口校验、accept-new、BatchMode、每实例 known_hosts、隧道 -L）、`frameScript`（bash 按行读管道脚本）、`describeSshFailure`（hostkey / auth / unreachable / transport / timeout / aborted 分类）、`SshRunner`（路线按上次成功优先、两次全量重试、失败记 note、tunnel()）。
+- 新增 `remoteProbe.ts`：PROBE_SCRIPT（nvidia-smi CSV / df / uname / llama.cpp 目录）与 parseProbe；`shared/localLlm/remote.ts` 增 RemoteProbe。
+- `VastService`：`refreshRental`（showInstance → 缓存 routes）、`rentalDirectory` / `rentalNote`。
+- 新增路由 `/local-llm/remote/probe` 与 `/local-llm/remote/forget-hostkey` + `LocalLlmApi.remoteProbe / remoteForgetHostkey`。
+- `VastWorkspace`：实例行“探测”按钮（probing 防重、结果行、hostkey 错误可“遗忘主机密钥”）。
+- 新增 `remoteSsh.test.ts`（引号 / 参数校验 / 错误分类 / 路线重试 / not-running）与 `remoteProbe.test.ts`（段解析 / 无 GPU）。
+- 验证：全量 localLlm 回归 115 suites / 576 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：remote 引擎安装脚本，settings 其余项，然后完成度审查。
+
 ## 209. RE 批量多车道并行
 
 - `ReBatchStatus`：`currentTaskId` 改为 `currentTaskIds: string[]`，新增 `lanes`（1–8）与 `stopping`。

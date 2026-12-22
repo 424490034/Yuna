@@ -541,6 +541,24 @@ export interface LocalLlmApi {
   vastRentals: () => Promise<{ app: number[]; attached: number[] }>;
   vastAttach: (instanceId: number) => Promise<{ app: number[]; attached: number[] }>;
   vastDetach: (instanceId: number) => Promise<{ app: number[]; attached: number[] }>;
+  // 租用实例 ssh 探测
+  remoteProbe: (
+    instanceId: number,
+  ) => Promise<
+    | {
+        ok: true;
+        probe: {
+          gpus: { index: number; name: string; totalMiB: number; usedMiB: number; utilization: number }[];
+          diskFreeGb: number;
+          os: string;
+          hasLlama: boolean;
+        };
+        note: string | null;
+      }
+    | { ok: false; error: string; kind?: string }
+  >;
+  // 忘掉实例主机密钥
+  remoteForgetHostkey: (instanceId: number) => Promise<{ ok: true }>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -1906,6 +1924,25 @@ export const localLlmApi: LocalLlmApi = {
       app: number[];
       attached: number[];
     };
+  },
+  async remoteProbe(instanceId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteProbe.path, { instanceId })) as
+      | {
+          ok: true;
+          probe: {
+            gpus: { index: number; name: string; totalMiB: number; usedMiB: number; utilization: number }[];
+            diskFreeGb: number;
+            os: string;
+            hasLlama: boolean;
+          };
+          note: string | null;
+        }
+      | { ok: false; error: string; kind?: string };
+  },
+  async remoteForgetHostkey(instanceId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteForgetHostkey.path, {
+      instanceId,
+    })) as { ok: true };
   },
   async writingRecordsInfo() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsInfo.path, {})) as {

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SecretStore } from './remoteSecrets';
 import { VastApi, type VastInstanceDetail } from './vastApi';
+import type { RentalDirectory, RentalInfo } from '../../../shared/localLlm/remoteSshTypes';
 import type {
   MachineLists,
   MarkMachineRequest,
@@ -167,6 +168,43 @@ export class VastService {
     const nums = (v: unknown): number[] =>
       Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number') : [];
     return { app: nums(r.app), attached: nums(r.attached) };
+  }
+
+  // 实例 ssh 信息的同步缓存（运行前刷新）
+  private rentalCache = new Map<number, RentalInfo>();
+  // 最近一次 ssh 失败备注
+  private rentalNotes = new Map<number, string>();
+
+  // 拉取实例的 ssh 路线并缓存
+  async refreshRental(id: number): Promise<RentalInfo | null> {
+    const detail = await this.api.showInstance(id);
+    if (!detail) {
+      this.rentalCache.delete(id);
+      return null;
+    }
+    const info: RentalInfo = {
+      rentalId: id,
+      label: detail.label || `instance ${id}`,
+      running: detail.status === 'running',
+      routes: detail.routes,
+    };
+    this.rentalCache.set(id, info);
+    return info;
+  }
+
+  // ssh 运行器用的实例目录
+  rentalDirectory(): RentalDirectory {
+    return {
+      info: (rentalId) => this.rentalCache.get(rentalId) ?? null,
+      note: (rentalId, message) => {
+        this.rentalNotes.set(rentalId, message);
+      },
+    };
+  }
+
+  // 最近一次运行器记录的失败备注
+  rentalNote(rentalId: number): string | null {
+    return this.rentalNotes.get(rentalId) ?? null;
   }
 
   // 保存租用名单

@@ -183,6 +183,18 @@ export interface RemoteGpu {
   utilization: number;
 }
 
+// 远端探测结果（ssh 在租用实例上执行）
+export interface RemoteProbe {
+  // GPU 列表
+  gpus: RemoteGpu[];
+  // 家目录剩余 GB
+  diskFreeGb: number;
+  // 系统描述
+  os: string;
+  // 是否已有 llama.cpp
+  hasLlama: boolean;
+}
+
 // 租用上的一个模型
 export interface RentalModel {
   modelId: string;

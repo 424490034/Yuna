@@ -384,3 +384,7 @@ export const localLlmVastRentHandler = handlers.vastRent;
 export const localLlmVastRentalsHandler = handlers.vastRentals;
 export const localLlmVastAttachHandler = handlers.vastAttach;
 export const localLlmVastDetachHandler = handlers.vastDetach;
+
+// 租用实例探测
+export const localLlmRemoteProbeHandler = handlers.remoteProbe;
+export const localLlmRemoteForgetHostkeyHandler = handlers.remoteForgetHostkey;

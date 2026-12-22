@@ -1735,6 +1735,9 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   vastRentals: { name: 'LocalLlmVastRentals', path: '/local-llm/vast/rentals' },
   vastAttach: { name: 'LocalLlmVastAttach', path: '/local-llm/vast/attach' },
   vastDetach: { name: 'LocalLlmVastDetach', path: '/local-llm/vast/detach' },
+  // 租用实例探测
+  remoteProbe: { name: 'LocalLlmRemoteProbe', path: '/local-llm/remote/probe' },
+  remoteForgetHostkey: { name: 'LocalLlmRemoteForgetHostkey', path: '/local-llm/remote/forget-hostkey' },
   // 写作训练记录
   writingRecordsInfo: { name: 'LocalLlmWritingRecordsInfo', path: '/local-llm/writing/records-info' },
   writingRecordsExport: {

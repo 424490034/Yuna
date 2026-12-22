@@ -218,6 +218,9 @@ import { cloneToolDefs, runCloneTool } from '../../../localLlm/reCloneTools';
 import { clonePrompt } from '../../../../../shared/localLlm/re';
 import { VastService } from '../../../localLlm/vastService';
 import type { RentalsFile } from '../../../localLlm/vastService';
+import { SshError, SshRunner } from '../../../localLlm/remoteSsh';
+import { parseProbe, PROBE_SCRIPT } from '../../../localLlm/remoteProbe';
+import type { RemoteProbe } from '../../../../../shared/localLlm/remote';
 import type {
   MachineLists,
   MarkMachineRequest,
@@ -829,6 +832,17 @@ export interface LocalLlmRouteHandlers {
   vastRentals: () => Promise<RentalsFile>;
   vastAttach: (context?: LocalLlmHandlerContext<{ instanceId: number }>) => Promise<RentalsFile>;
   vastDetach: (context?: LocalLlmHandlerContext<{ instanceId: number }>) => Promise<RentalsFile>;
+  // 租用实例 ssh 探测
+  remoteProbe: (
+    context?: LocalLlmHandlerContext<{ instanceId: number }>,
+  ) => Promise<
+    | { ok: true; probe: RemoteProbe; note: string | null }
+    | { ok: false; error: string; kind?: string }
+  >;
+  // 忘掉实例主机密钥
+  remoteForgetHostkey: (
+    context?: LocalLlmHandlerContext<{ instanceId: number }>,
+  ) => Promise<{ ok: true }>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<WritingRecordsInfo>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -995,6 +1009,8 @@ export function createLocalLlmHandlers(
     phoneServer?.send(channel, payload);
   };
   let vastService: VastService | null = null;
+  // 延迟创建 ssh 运行器（复用 vast 服务的实例目录）
+  let remoteSshRunner: SshRunner | null = null;
   // 延迟创建 vast.ai 服务
   const getVast = (service: LocalLlmService): VastService => {
     if (!vastService) {
@@ -1004,6 +1020,16 @@ export function createLocalLlmHandlers(
       });
     }
     return vastService;
+  };
+  // 延迟创建实例 ssh 运行器
+  const getRemoteSsh = (service: LocalLlmService): SshRunner => {
+    if (!remoteSshRunner) {
+      remoteSshRunner = new SshRunner({
+        directory: getVast(service).rentalDirectory(),
+        knownHostsDir: path.join(path.dirname(service.getConfigFilePath()), 'vast'),
+      });
+    }
+    return remoteSshRunner;
   };
   let phoneState: PhoneStatus['state'] = 'off';
   let phoneError: string | null = null;
@@ -3753,6 +3779,35 @@ export function createLocalLlmHandlers(
       const body = context?.requestBody?.body;
       if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
       return getVast(service).detach(body.instanceId);
+    },
+    async remoteProbe(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
+      try {
+        const info = await getVast(service).refreshRental(body.instanceId);
+        if (!info) return { ok: false as const, error: '没有找到这个实例。' };
+        if (!info.running) return { ok: false as const, error: '实例未在运行，先启动再探测。', kind: 'not-running' };
+        const result = await getRemoteSsh(service).run(body.instanceId, PROBE_SCRIPT, { timeoutMs: 45_000 });
+        return {
+          ok: true as const,
+          probe: parseProbe(result.stdout),
+          note: getVast(service).rentalNote(body.instanceId),
+        };
+      } catch (error) {
+        return {
+          ok: false as const,
+          kind: error instanceof SshError ? error.kind : 'transport',
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+    async remoteForgetHostkey(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
+      getRemoteSsh(service).forgetHostKey(body.instanceId);
+      return { ok: true as const };
     },
     async writingRecordsInfo() {
       const service = requireService(getService);

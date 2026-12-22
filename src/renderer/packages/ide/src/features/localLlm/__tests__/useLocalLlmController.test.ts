@@ -208,6 +208,8 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     vastRentals: jest.fn(async () => ({ app: [], attached: [] })),
     vastAttach: jest.fn(),
     vastDetach: jest.fn(),
+    remoteProbe: jest.fn(),
+    remoteForgetHostkey: jest.fn(),
     writingRecordsInfo: jest.fn(),
     writingRecordsExport: jest.fn(),
     writingRecordsClear: jest.fn(async () => undefined),
