@@ -1816,6 +1816,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：麦克风录音 → `voiceTranscribe` 的输入按钮与自动朗读接入。
 
+## 182. 语音页签：麦克风录音转写
+
+- `VoiceWorkspace` 新增“语音识别测试”卡片：
+  - `navigator.mediaDevices.getUserMedia({ audio: true })` + `MediaRecorder` 录音；
+  - `blobToWavBase64`：`AudioContext.decodeAudioData` → 16 kHz 单声道重采样 → `encodeWav` → base64；
+  - 停止后调 `voiceTranscribe(wavBase64)` 显示识别文本，可“填入朗读文本”做朗读测试。
+- 验证：ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：自动朗读接入各模式回复，或 pdf / rag / phone / guided 等剩余模块。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

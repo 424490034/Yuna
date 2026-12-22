@@ -7,12 +7,28 @@ import { Button, Input, InputNumber, Select, Switch } from 'antd';
 import styled from 'styled-components';
 import {
   DEFAULT_VOICE_SETTINGS,
+  encodeWav,
   WHISPER_MODELS,
   type VoiceSettings,
   type VoiceStatus,
 } from '../../../../../../../../shared/localLlm/voice';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
+
+// 把浏览器录制的音频转成 16 kHz 单声道 WAV 的 base64
+async function blobToWavBase64(blob: Blob): Promise<string> {
+  const decoded = await new AudioContext().decodeAudioData(await blob.arrayBuffer());
+  const rate = 16000;
+  const ratio = decoded.sampleRate / rate;
+  const length = Math.floor(decoded.length / ratio);
+  const channel = decoded.getChannelData(0);
+  const samples = new Float32Array(length);
+  for (let i = 0; i < length; i += 1) samples[i] = channel[Math.floor(i * ratio)] ?? 0;
+  const wav = encodeWav(samples, rate);
+  let binary = '';
+  for (let i = 0; i < wav.length; i += 1) binary += String.fromCharCode(wav[i]);
+  return btoa(binary);
+}
 
 // 页面
 const Wrap = styled.div`
@@ -90,6 +106,14 @@ export function VoiceWorkspace(): ReactElement {
   const [whisperFile, setWhisperFile] = useState<string>(WHISPER_MODELS[0].file);
   // 播放中的音频
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // 录音中
+  const [recording, setRecording] = useState(false);
+  // 录音器
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  // 录音数据块
+  const chunksRef = useRef<Blob[]>([]);
+  // 语音识别结果
+  const [transcript, setTranscript] = useState('');
 
   // 读取状态
   const refresh = useCallback(async () => {
@@ -177,6 +201,51 @@ export function VoiceWorkspace(): ReactElement {
     audioRef.current?.pause();
     audioRef.current = null;
     await localLlmApi.voiceStopSpeaking().catch(() => undefined);
+  }, []);
+
+  // 开始录音
+  const startRecording = useCallback(async () => {
+    if (recording) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      chunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        void (async () => {
+          setMessage('正在识别…');
+          try {
+            const wavBase64 = await blobToWavBase64(
+              new Blob(chunksRef.current, { type: recorder.mimeType }),
+            );
+            const result = await localLlmApi.voiceTranscribe(wavBase64);
+            if (result.ok) {
+              setTranscript(result.text);
+              setMessage('识别完成');
+            } else {
+              setMessage(result.error);
+            }
+          } catch {
+            setMessage('语音识别失败');
+          }
+        })();
+      };
+      recorder.start();
+      setRecording(true);
+      setTranscript('');
+    } catch {
+      setMessage('无法访问麦克风');
+    }
+  }, [recording]);
+
+  // 停止录音并识别
+  const stopRecording = useCallback(() => {
+    recorderRef.current?.stop();
+    setRecording(false);
   }, []);
 
   return (
@@ -281,6 +350,31 @@ export function VoiceWorkspace(): ReactElement {
               停止
             </Button>
           </Row>
+        </Card>
+        <Card>
+          <strong>语音识别测试</strong>
+          <Hint>用麦克风录一段话，松开后由 whisper-server 转写。</Hint>
+          <Row>
+            {recording ? (
+              <Button size="small" danger onClick={stopRecording}>
+                停止并识别
+              </Button>
+            ) : (
+              <Button size="small" type="primary" onClick={() => void startRecording()}>
+                开始录音
+              </Button>
+            )}
+          </Row>
+          {transcript ? (
+            <>
+              <Hint>识别结果：{transcript}</Hint>
+              <Row>
+                <Button size="small" onClick={() => setSpeakText(transcript)}>
+                  填入朗读文本
+                </Button>
+              </Row>
+            </>
+          ) : null}
         </Card>
       </Column>
     </Wrap>
