@@ -8,7 +8,7 @@
 import { tool as aiTool } from 'ai';
 import { z } from 'zod';
 import { applyTeamUpdate, ensureTeam, getTeamList, getTeamSnapshot } from './teamCoreStore';
-import type { TeamSnapshot, TeamTask, TeamTaskFilter, TeamUpdateCommand } from './teamCoreBoard';
+import type { TeamMember, TeamSnapshot, TeamTask, TeamTaskFilter, TeamUpdateCommand } from './teamCoreBoard';
 
 /** IDE 团队 Lead 的团队策略提示段（注入 system prompt） */
 export const IDE_TEAM_POLICY_PROMPT = [
@@ -28,6 +28,24 @@ export interface IdeTeamToolsInput {
   threadId: string;
   /** 共享工作区根（可为空） */
   workspaceRoot?: string;
+  /** 调用方成员 id（Lead 为 'lead'；子代理为其 taskId，如 ta-3） */
+  actorId?: string;
+  /** 调用方在团队里的展示名（子代理默认 sub:<actorId>） */
+  actorName?: string;
+}
+
+/** 正在以团队模式运行的线程（主代理建工具时登记，子代理建工具时据此继承团队身份） */
+const teamModeThreads = new Set<string>();
+
+/** 标记线程是否处于团队模式（主代理 buildIdeToolSet 时登记/清除） */
+export function markIdeThreadTeamMode(threadId: string, on: boolean): void {
+  if (on) teamModeThreads.add(threadId);
+  else teamModeThreads.delete(threadId);
+}
+
+/** 查询线程是否处于团队模式（子代理判断是否注入团队工具） */
+export function isIdeThreadTeamMode(threadId: string): boolean {
+  return teamModeThreads.has(threadId);
 }
 
 /** 把工具结果序列化成模型可读字符串 */
@@ -43,16 +61,27 @@ function toText(value: unknown): string {
 export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unknown> {
   /** 团队命名空间：与 SA 群团队（sa-group:*）不冲突 */
   const teamId = `ide-thread:${input.threadId}`;
-  /** 固定的 Lead 花名册（v2 第一版：只有 Lead；队友在子代理会话里） */
-  const roster = { leadId: LEAD_ID, members: [{ id: LEAD_ID, name: 'lead', isLead: true }] };
+  /** 调用方成员 id：Lead 或子代理 */
+  const actorId = input.actorId?.trim() || LEAD_ID;
+  /** 调用方展示名 */
+  const actorName = input.actorName?.trim() || (actorId === LEAD_ID ? 'lead' : `sub:${actorId}`);
+  /** 花名册基础项：Lead */
+  const leadMember: TeamMember = { id: LEAD_ID, name: 'lead', isLead: true };
 
-  /** 确保团队已初始化（幂等；工作区为空时不覆盖已有值） */
+  /** 确保团队已初始化（幂等；保留已登记的子代理成员，不因 Lead 调用把队友踢出花名册；工作区为空时不覆盖已有值） */
   async function ensure(): Promise<void> {
+    const snap = await getTeamSnapshot(teamId);
+    const merged = new Map<string, TeamMember>();
+    merged.set(LEAD_ID, leadMember);
+    for (const m of snap?.roster?.members ?? []) merged.set(m.id, m);
+    if (!merged.has(actorId)) {
+      merged.set(actorId, { id: actorId, name: actorName, isLead: false });
+    }
     await ensureTeam({
       teamId,
       enabled: true,
       ...(input.workspaceRoot ? { workspace: input.workspaceRoot } : {}),
-      roster,
+      roster: { leadId: LEAD_ID, members: [...merged.values()] },
     });
   }
 
@@ -139,7 +168,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
           ...(arg.write_scopes !== undefined ? { writeScopes: arg.write_scopes } : {}),
           ...(arg.owner !== undefined ? { owner: arg.owner } : {}),
         };
-        const r = await applyTeamUpdate({ teamId, actorId: LEAD_ID, command });
+        const r = await applyTeamUpdate({ teamId, actorId, command });
         return toText({ ok: true, task: r.result.task, overlaps: r.result.overlaps });
       } catch (e) {
         return fail(e);
@@ -185,7 +214,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
         };
         const r = await applyTeamUpdate({
           teamId,
-          actorId: LEAD_ID,
+          actorId,
           command,
           ...(arg.expected_revision !== undefined ? { expectedRevision: arg.expected_revision } : {}),
         });
@@ -211,7 +240,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
             teamId,
             enabled: snap?.enabled ?? true,
             workspace: snap?.workspace ?? '',
-            roster: snap?.roster ?? roster,
+            roster: snap?.roster ?? { leadId: LEAD_ID, members: [leadMember] },
             ...(arg.include_tasks === false ? {} : { tasks }),
             updatedAt: snap?.updatedAt ?? 0,
           },

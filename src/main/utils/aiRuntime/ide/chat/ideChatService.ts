@@ -18863,12 +18863,23 @@ export async function buildIdeToolSet(
       }
     }
   }
-  // info 团队模式 v2：Lead 拿到模型面任务板工具（任务板由 Team Core 持久化）
-  if (mode === 'team' && threadId && !interaction?.agentId) {
+  // info 团队模式 v2：Lead 与它派生的子代理（teammate）都拿到模型面任务板工具
+  if (threadId) {
     try {
-      const { buildIdeTeamTools } = await import('../team/ideAgentTeamTools');
-      for (const [name, tool] of Object.entries(buildIdeTeamTools({ threadId, ...(workspaceRoot ? { workspaceRoot } : {}) }))) {
-        if (!(name in set)) set[name] = tool;
+      const { buildIdeTeamTools, isIdeThreadTeamMode, markIdeThreadTeamMode } = await import(
+        '../team/ideAgentTeamTools'
+      );
+      if (!interaction?.agentId) {
+        // 主代理建工具时登记/清除线程的团队模式（子代理建工具时据此继承团队身份）
+        markIdeThreadTeamMode(threadId, mode === 'team');
+      }
+      if (mode === 'team' || isIdeThreadTeamMode(threadId)) {
+        const actorId = interaction?.agentId || undefined;
+        for (const [name, tool] of Object.entries(
+          buildIdeTeamTools({ threadId, ...(workspaceRoot ? { workspaceRoot } : {}), ...(actorId ? { actorId } : {}) }),
+        )) {
+          if (!(name in set)) set[name] = tool;
+        }
       }
     } catch (error) {
       aiLogger.warn(`[ide-team] 团队工具装配失败: ${error instanceof Error ? error.message : String(error)}`);

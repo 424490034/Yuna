@@ -69,6 +69,23 @@ describe('ideAgentTeamTools', () => {
     expect(snap.snapshot.workspace).toBe('D:\\repo');
   });
 
+  it('Lead 派生的子代理（actorId=taskId）能认领任务；Lead 再调用不会把它踢出花名册', async () => {
+    const leadTools = buildIdeTeamTools({ threadId: 'thread-4' });
+    const created = JSON.parse(await run(leadTools.team_task_create, { title: '子代理任务' })) as { task: { id: string } };
+    const subTools = buildIdeTeamTools({ threadId: 'thread-4', actorId: 'ta-1' });
+    const claimed = JSON.parse(
+      await run(subTools.team_task_update, { action: 'claim', task_id: created.task.id, expected_revision: 1 }),
+    ) as { ok: boolean; task: { ownerName: string; ownerId: string } };
+    expect(claimed.ok).toBe(true);
+    expect(claimed.task.ownerId).toBe('ta-1');
+    expect(claimed.task.ownerName).toBe('sub:ta-1');
+    // Lead 再次列任务：花名册必须仍含 ta-1（否则孤儿释放会把任务清主）
+    await run(leadTools.team_task_list, {});
+    const got = JSON.parse(await run(leadTools.team_task_get, { task_id: created.task.id })) as {
+      task: { ownerId: string };
+    };
+    expect(got.task.ownerId).toBe('ta-1');
+  });
   it('write_scopes 非法值被拒绝，依赖未完成不可 claim', async () => {
     const tools = buildIdeTeamTools({ threadId: 'thread-3' });
     const bad = JSON.parse(await run(tools.team_task_create, { title: 'x', write_scopes: ['/abs'] })) as { ok: boolean };

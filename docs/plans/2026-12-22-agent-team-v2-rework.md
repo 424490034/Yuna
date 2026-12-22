@@ -69,3 +69,8 @@
 - 新增 `ideAgentTeamTools.ts`：Lead 的 `team_task_create/list/get/update` + `team_snapshot`（teamId = `ide-thread:<threadId>`），注入 team 模式的工具集与 system prompt。
 - 团队任务板损坏态（TEAM_STATE_CORRUPT）、离群 owner 释放、writeScopes 严格校验已落地并有测试。
 - 待做：子代理队友的团队工具面、旧 8 阶段/旧 UI 清理、专家团 v2 界面、subagent 树（SA Lead）、996day 实机（等全部开发完成）。
+
+### 进度（第 4 轮）
+- Lead 的 subagent 队友也注入团队工具：子代理以 	askId（ta-N）作为 actorId 加入花名册（展示名 sub:ta-N）；花名册按并集保留，不会因 Lead 再次调用被踢出。
+- 代码：ideAgentTeamTools.ts 增加 ctorId/actorName、markIdeThreadTeamMode/isIdeThreadTeamMode；uildIdeToolSet 对 team 线程的所有代理（Lead + 子代理）注入团队工具。
+- 测试：ideAgentTeamTools 4 例通过（含子代理认领任务、花名册保留）。
