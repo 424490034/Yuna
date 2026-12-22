@@ -1744,6 +1744,8 @@ export const messagesEn: Record<string, string> = {
   'modelPicker.saving': 'Saving model…',
   'modelPicker.saveFailed': 'Failed to save the model; previous state restored. Please retry.',
   'modelPicker.emptyHint': 'No models yet. Use “Add models” below to open Settings and add a provider plus models.',
+  'modelPicker.searchPlaceholder': 'Search models…',
+  'modelPicker.searchEmpty': 'No matching models',
   'modelPicker.requestNameMissing': 'Request name empty',
   'modelPicker.selectAria': 'Select model',
   'modelPicker.edit': 'Edit',

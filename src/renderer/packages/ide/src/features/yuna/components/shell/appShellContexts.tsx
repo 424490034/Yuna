@@ -127,6 +127,7 @@ export type AppShellSettingsValue = Pick<
 	| 'hasSelectedModel'
 	| 'modelPickerItems'
 	| 'modelPillLabel'
+	| 'pluginRuntimeState'
 	| 'isModelVisionEnabled'
 	| 'agentCustomization'
 	| 'setAgentCustomization'

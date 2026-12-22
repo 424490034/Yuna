@@ -7,6 +7,7 @@ import {
   buildModelPickerItems,
   buildModelSelectorIndex,
   isModelVisionEnabledByIndex,
+  resolvePluginModelPillLabel,
   resolveModelPillLabel,
 } from '../modelSelectorIndex';
 import { mergeEnabledIdsWithAllModels, type UserLlmProvider, type UserModelEntry } from '../modelCatalog';
@@ -89,5 +90,17 @@ describe('buildModelSelectorIndex', () => {
     expect(new Set(merged).size).toBe(1000);
     expect(merged[0]).toBe('m-999');
     expect(elapsedMs).toBeLessThan(200);
+  });
+
+  it('插件模型胶囊标签剥离 plm- 路由前缀：目录命中取展示名，缺省取路由 modelId', () => {
+    expect(
+      resolvePluginModelPillLabel(
+        [{ id: 'plm-workbuddy-global:deepseek-v4.1-flash', provider: 'workbuddy-global', providerName: 'WorkBuddy', modelName: 'DeepSeek V4.1 Flash' }],
+        'plm-workbuddy-global:deepseek-v4.1-flash',
+      ),
+    ).toBe('DeepSeek V4.1 Flash');
+    expect(resolvePluginModelPillLabel([], 'plm-workbuddy-global:deepseek-v4.1-flash')).toBe('deepseek-v4.1-flash');
+    // info 非插件 id 原样返回（helper 只服务 plm- 路由）
+    expect(resolvePluginModelPillLabel([], 'm-1')).toBe('m-1');
   });
 });

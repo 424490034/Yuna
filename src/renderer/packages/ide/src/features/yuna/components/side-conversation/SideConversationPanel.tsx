@@ -21,6 +21,7 @@ import { useTurnActions } from '../../hooks/useTurnActions';
 import { useRewindSession } from '../../hooks/useRewindSession';
 import { generateSideSummary } from '../../apis/sideConversationApi';
 import type { UserModelEntry } from '../../utils/modelCatalog';
+import { resolvePluginModelPillLabel } from '../../utils/modelSelectorIndex';
 import { isAsideChatMessage, type SideConversationTab } from '../../types/threadTypes';
 import type { SideConversationChatApi } from '../../hooks/sideConversationChat/useSideConversationChat';
 import type { ComposerAnchorSlot } from '../panel/ChatComposer';
@@ -118,6 +119,10 @@ export function SideConversationPanel({
 	);
 	/** 模型胶囊文案：目录命中展示名，未命中回落 id */
 	const modelPillLabel = useMemo(() => {
+		// info 插件模型（plm-*）剥离 plm-<provider>: 路由前缀，胶囊只展示模型名
+		if (selectedModelId.startsWith('plm-')) {
+			return resolvePluginModelPillLabel([], selectedModelId);
+		}
 		const entry = modelEntries.find((item) => item.id === selectedModelId);
 		return entry ? entry.displayName || entry.requestName || entry.id : selectedModelId;
 	}, [modelEntries, selectedModelId]);

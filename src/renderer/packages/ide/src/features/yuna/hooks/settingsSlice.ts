@@ -37,6 +37,7 @@ export function buildSettingsSlice(source: SettingsSliceSource): AppShellSetting
 		hasSelectedModel: source.hasSelectedModel,
 		modelPickerItems: source.modelPickerItems,
 		modelPillLabel: source.modelPillLabel,
+		pluginRuntimeState: source.pluginRuntimeState,
 		isModelVisionEnabled: source.isModelVisionEnabled,
 		agentCustomization: source.agentCustomization,
 		setAgentCustomization: source.setAgentCustomization,

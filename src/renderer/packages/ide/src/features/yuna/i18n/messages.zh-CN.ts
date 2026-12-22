@@ -1704,6 +1704,8 @@ export const messagesZhCN: Record<string, string> = {
   'modelPicker.saving': '正在保存模型…',
   'modelPicker.saveFailed': '模型保存失败，已恢复原状态，请重试。',
   'modelPicker.emptyHint': '暂无可用模型。请点击下方「添加模型」到设置里添加提供商与模型。',
+  'modelPicker.searchPlaceholder': '搜索模型…',
+  'modelPicker.searchEmpty': '未找到匹配的模型',
   'modelPicker.requestNameMissing': '未填写请求名',
   'modelPicker.selectAria': '选择模型',
   'modelPicker.edit': '编辑',

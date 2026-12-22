@@ -186,6 +186,7 @@ import {
   resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange, type ModelAtMenuSource } from '../utils/composerAtMention';
+import { resolvePluginModelPillLabel } from '../utils/modelSelectorIndex';
 import { projectModelSupportedSpeeds, type ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
 import { domPlainPrefixForAt, textBeforeCaretForAt } from '../utils/composerRichDom';
 import { insertComposerFileReference } from '../utils/composerInsertion';
@@ -868,6 +869,7 @@ function AppMainWorkspaceInner() {
     hasSelectedModel,
     modelPickerItems,
     modelPillLabel,
+    pluginRuntimeState,
     isModelVisionEnabled,
     agentCustomization,
     refreshWorkspaceDiskSkills,
@@ -1138,11 +1140,15 @@ function AppMainWorkspaceInner() {
   /** 会话生效模型的胶囊标签：会话覆盖优先，缺省回落全局默认模型的标签 */
   const effectiveModelPillLabel = useMemo(() => {
     if (!currentThreadModelId) return modelPillLabel;
+    // info 插件模型（plm-*）剥离 plm-<provider>: 路由前缀，胶囊只展示模型名
+    if (currentThreadModelId.startsWith('plm-')) {
+      return resolvePluginModelPillLabel(pluginRuntimeState.models, currentThreadModelId);
+    }
     const entry = modelEntries.find((x) => x.id === currentThreadModelId);
     return entry
       ? (entry.displayName ?? '').trim() || entry.requestName || currentThreadModelId
       : currentThreadModelId;
-  }, [currentThreadModelId, modelPillLabel, modelEntries]);
+  }, [currentThreadModelId, modelPillLabel, modelEntries, pluginRuntimeState.models]);
 
   /** 后台线程有新回复的未读集合 */
   const [unreadAgentThreadIds, setUnreadAgentThreadIds] = useState<Set<string>>(

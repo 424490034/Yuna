@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
@@ -118,6 +118,22 @@ export function ModelPickerDropdown({
 	const [optsOpen, setOptsOpen] = useState(false);
 	const [optsModelId, setOptsModelId] = useState<string | null>(null);
 	const [rendered, setRendered] = useState(open);
+	/** 底部快捷搜索框关键词（纯客户端过滤，大小写不敏感） */
+	const [searchQuery, setSearchQuery] = useState('');
+	/** 搜索过滤后的可见条目（按名称/提供商/说明/条目 id 匹配） */
+	const visibleItems = useMemo(() => {
+		const query = searchQuery.trim().toLowerCase();
+		if (!query) {
+			return items;
+		}
+		return items.filter(
+			(item) =>
+				item.label.toLowerCase().includes(query)
+				|| (item.providerLabel ?? '').toLowerCase().includes(query)
+				|| item.description.toLowerCase().includes(query)
+				|| item.id.toLowerCase().includes(query),
+		);
+	}, [items, searchQuery]);
 
 	const panelModelId = optsOpen ? (optsModelId ?? selectedId) : selectedId;
 	const thinkingLevel = getThinkingLevel(panelModelId);
@@ -137,6 +153,7 @@ export function ModelPickerDropdown({
 	useEffect(() => {
 		if (open) {
 			setRendered(true);
+			setSearchQuery('');
 			return;
 		}
 		if (!rendered) {
@@ -173,7 +190,7 @@ export function ModelPickerDropdown({
 		const vh = window.innerHeight;
 		const listMinW = Math.max(280, Math.ceil(r.width));
 		const totalW = listMinW + (optsOpen ? OPTIONS_PANEL_W : 0);
-		const estimate = Math.min(420, Math.max(160, items.length * 52 + 140));
+		const estimate = Math.min(420, Math.max(160, visibleItems.length * 52 + 140));
 		const natural =
 			menu && menu.scrollHeight > 48 ? Math.max(menu.scrollHeight, estimate) : estimate;
 		const L = computeClampedPopoverLayout(r, {
@@ -183,7 +200,7 @@ export function ModelPickerDropdown({
 			contentHeight: natural,
 		});
 		setMenuLayout({ ...L, minWidth: totalW, listMinW });
-	}, [anchorRef, items.length, optsOpen]);
+	}, [anchorRef, visibleItems.length, optsOpen]);
 
 	useLayoutEffect(() => {
 		if (!open) {
@@ -242,9 +259,9 @@ export function ModelPickerDropdown({
 	}
 
 	const focusId = optsOpen && optsModelId ? optsModelId : hoveredId ?? selectedId;
-	// 右栏聚焦项查找（hover 行时展示其说明）
+	// 右栏聚焦项查找（hover 行时展示其说明；过滤后仅命中可见条目）
 	const focusItem =
-		items.find((i) => i.id === focusId) ??
+		visibleItems.find((i) => i.id === focusId) ??
 		items.find((i) => i.id === selectedId);
 
 	const setThinkingToggle = (modelId: string, on: boolean) => {
@@ -354,10 +371,10 @@ export function ModelPickerDropdown({
 
 	/** 渲染模型行序列：首个插件模型行前插入「插件模型」分组标题 */
 	const renderRows = () =>
-		items.map((m, index) => {
+		visibleItems.map((m, index) => {
 			const showPluginGroupHeader =
 				m.group === PLUGIN_MODEL_GROUP &&
-				(index === 0 || items[index - 1]?.group !== PLUGIN_MODEL_GROUP);
+				(index === 0 || visibleItems[index - 1]?.group !== PLUGIN_MODEL_GROUP);
 			return (
 				<Fragment key={m.id}>
 					{showPluginGroupHeader ? (
@@ -404,7 +421,34 @@ export function ModelPickerDropdown({
 								<p className="ref-model-dd-empty-text">{t('modelPicker.emptyHint')}</p>
 							</div>
 						) : null}
+						{items.length > 0 && visibleItems.length === 0 ? (
+							<div className="ref-model-dd-empty">
+								<p className="ref-model-dd-empty-text">{t('modelPicker.searchEmpty')}</p>
+							</div>
+						) : null}
 						{renderRows()}
+					</div>
+					{/* 底部快捷搜索框：输入即时过滤模型列表，Enter 选中首个可见项 */}
+					<div className="ref-model-dd-search">
+						<input
+							type="text"
+							className="ref-model-dd-search-input"
+							value={searchQuery}
+							placeholder={t('modelPicker.searchPlaceholder')}
+							aria-label={t('modelPicker.searchPlaceholder')}
+							autoFocus
+							onChange={(e) => setSearchQuery(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === 'Enter') {
+									e.preventDefault();
+									const first = visibleItems[0];
+									if (first) {
+										void onSelectModel(first.id);
+										onClose();
+									}
+								}
+							}}
+						/>
 					</div>
 					<div className="ref-model-dd-sep" role="separator" />
 					<button type="button" className="ref-model-dd-add" onClick={() => { onAddModels(); onClose(); }}>

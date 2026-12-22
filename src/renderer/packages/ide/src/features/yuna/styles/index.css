@@ -23166,6 +23166,34 @@ button.ref-scm-section-head--toggle:hover {
   background: var(--void-bg-2);
 }
 
+/* 模型选择器底部快捷搜索框：输入即时过滤列表（--void-* 令牌，随明暗主题自适应） */
+.ref-model-dd-search {
+  padding: 6px 8px;
+  border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-model-dd-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm, 8px);
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: 12px;
+  line-height: 1.3;
+  font-family: inherit;
+  outline: none;
+}
+
+.ref-model-dd-search-input::placeholder {
+  color: var(--void-fg-3);
+}
+
+.ref-model-dd-search-input:focus {
+  border-color: var(--void-accent);
+}
+
 /* Composer ＋ 主菜单与子菜单：各自独立的 fixed 浮层，由 JS 计算定位 */
 .ref-plus-menu {
   box-sizing: border-box;

@@ -4,6 +4,7 @@ import type { ModelRequestParadigm } from '../types/llmProvider';
 import type { TFunction } from '../i18n';
 import type { PluginModelEntryView } from '../types/pluginRuntimeTypes';
 import type { UserLlmProvider, UserModelEntry } from './modelCatalog';
+import { parsePluginModelRoute } from '../extensions/pluginSlotRenderUtils';
 
 /** 插件模型分组标识（选择器按此插入分组标题行） */
 export const PLUGIN_MODEL_GROUP = 'plugin';
@@ -99,6 +100,30 @@ export function resolveModelPillLabel(
   }
   const entry = index.entryById.get(defaultModel);
   return entry ? (entry.displayName ?? '').trim() || entry.requestName || defaultModel : defaultModel;
+}
+
+/**
+ * 插件模型条目 → 胶囊展示名（剥离 `plm-<provider>:` 路由前缀）
+ *
+ * 会话覆盖模型未命中用户目录时直接回显整条 id，插件模型会展示
+ * `plm-workbuddy-global:deepseek-v4.1-flash` 这类超长前缀；这里按
+ * 插件运行态目录命中展示名，缺省回落路由的 modelId 段。
+ *
+ * @param models 插件运行态模型目录
+ * @param modelId 会话生效模型条目 id
+ * @returns 胶囊展示名（无前缀）
+ */
+export function resolvePluginModelPillLabel(
+  models: readonly PluginModelEntryView[],
+  modelId: string,
+): string {
+  const entry = models.find((item) => item.id === modelId);
+  const name = (entry?.modelName ?? '').trim();
+  if (name) {
+    return name;
+  }
+  const route = parsePluginModelRoute(modelId);
+  return route.modelId || modelId;
 }
 
 /** 判定模型是否启用视觉输入（多模态显式开关优先，否则回落条目视觉能力） */
