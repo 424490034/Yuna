@@ -116,6 +116,7 @@ import type {
   RagSettings,
 } from '../../../../../../../shared/localLlm/rag';
 import type { PythonToolSettings } from '../../../../../../../shared/localLlm/python';
+import type { PhonePairing, PhoneStatus } from '../../../../../../../shared/localLlm/phone';
 import type {
   DatasetCreate,
   DatasetItem,
@@ -504,6 +505,12 @@ export interface LocalLlmApi {
     code: string,
     timeoutSeconds?: number,
   ) => Promise<{ text: string; isError: boolean }>;
+  // 手机访问
+  phoneStatus: () => Promise<PhoneStatus>;
+  phoneSetEnabled: (enabled: boolean) => Promise<PhoneStatus>;
+  phonePairing: () => Promise<PhonePairing>;
+  phoneNewToken: () => Promise<PhonePairing>;
+  phoneDisconnect: (clientId: string) => Promise<void>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1775,6 +1782,21 @@ export const localLlmApi: LocalLlmApi = {
       text: string;
       isError: boolean;
     };
+  },
+  async phoneStatus() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.phoneStatus.path, {})) as PhoneStatus;
+  },
+  async phoneSetEnabled(enabled) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.phoneSetEnabled.path, { enabled })) as PhoneStatus;
+  },
+  async phonePairing() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.phonePairing.path, {})) as PhonePairing;
+  },
+  async phoneNewToken() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.phoneNewToken.path, {})) as PhonePairing;
+  },
+  async phoneDisconnect(clientId) {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.phoneDisconnect.path, { clientId });
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

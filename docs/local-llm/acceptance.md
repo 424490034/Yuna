@@ -1934,6 +1934,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：phone（手机访问）或 re clone / VastPage。
 
+## 194. 手机访问（phone）搬运
+
+- 新增 `shared/localLlm/phone.ts`：协议常量（`PHONE_PATH='/local-llm'`、默认端口 7421、`PHONE_LINK_SCHEME`）、上下行消息类型、`PhoneClient` / `PhoneStatus` / `PhonePairing`、`PHONE_INVOKE_CHANNELS`（app:ping / models:list / writing:list / writing:state / adventure:list / prompts:list）、`pairingUrl`。
+- 新增 `main/utils/localLlm/phoneServer.ts`：`PhoneServer`（ws WebSocketServer 挂载 HTTP upgrade、origin 白名单、pending 上限、错码 10 次锁定 10 分钟、hello 超时、同设备重连顶掉旧连接、心跳 ping、`newToken` / `tokenMatches` 定长比较）。
+- 新增 `main/utils/localLlm/phoneSettingsStore.ts`：`phone.json`（enabled / port / token，首次读取生成配对码）。
+- 新增 `main/utils/localLlm/phoneNetwork.ts`：Tailscale IPv4 判定与地址枚举、无 Tailscale 时退回局域网 IPv4、MagicDNS 名。
+- handlers：`applyPhone` 按设置启停监听；host 通道按上表白名单应答（复用写作 / 冒险 / 提示词存储与模型快照）；新增 5 条路由 `phoneStatus|set-enabled|pairing|new-token|disconnect` 与 `LocalLlmApi` 方法。
+- `DeveloperWorkspace` 新增“手机访问”卡片：开关、状态 / 端口 / 地址、配对链接、换新配对码、客户端列表与断开。
+- 新增 `phone.test.ts` / `phoneServer.test.ts`（真实 ws 客户端：错码 denied、welcome→invoke→result、未知通道报错）与 `phoneSettingsStore.test.ts`。
+- 验证：全量 localLlm 回归 104 suites / 551 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：re clone / VastPage / cloud 流式 / settings 其余项。
+
 ## 192. OpenRouter 重试与语音自动朗读接入
 
 - `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。

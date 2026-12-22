@@ -188,6 +188,17 @@ import type {
 } from '../../../../../shared/localLlm/apiServer';
 import { safeStorage } from 'electron';
 import { app } from 'electron';
+import { hostname } from 'node:os';
+import { newToken as newPhoneToken, PhoneServer } from '../../../localLlm/phoneServer';
+import { readPhoneSettings, writePhoneSettings } from '../../../localLlm/phoneSettingsStore';
+import { phoneListenAddresses } from '../../../localLlm/phoneNetwork';
+import {
+  pairingUrl,
+  PHONE_INVOKE_CHANNELS,
+  PHONE_PROTOCOL,
+  type PhonePairing,
+  type PhoneStatus,
+} from '../../../../../shared/localLlm/phone';
 import { SkillLibrary, bundledSkillsDir } from '../../../localLlm/reSkills';
 import { SKILL_TOOL, skillsPromptSection, unknownSkillText } from '../../../../../shared/localLlm/skills';
 import { VoiceService } from '../../../localLlm/voiceService';
@@ -754,6 +765,16 @@ export interface LocalLlmRouteHandlers {
       offset?: number;
     }>,
   ) => Promise<{ text: string; isError: boolean }>;
+  // 手机访问
+  phoneStatus: () => Promise<PhoneStatus>;
+  phoneSetEnabled: (
+    context?: LocalLlmHandlerContext<{ enabled: boolean }>,
+  ) => Promise<PhoneStatus>;
+  phonePairing: () => Promise<PhonePairing>;
+  phoneNewToken: () => Promise<PhonePairing>;
+  phoneDisconnect: (
+    context?: LocalLlmHandlerContext<{ clientId: string }>,
+  ) => Promise<{ ok: true }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -869,6 +890,103 @@ export function createLocalLlmHandlers(
   let judgeService: JudgeService | null = null;
   let wbenchService: WritingBenchService | null = null;
   let apiServer: LocalApiServer | null = null;
+  let phoneServer: PhoneServer | null = null;
+  let phoneState: PhoneStatus['state'] = 'off';
+  let phoneError: string | null = null;
+  let phoneAddresses: string[] = [];
+  // 手机可调用的通道集合
+  const phoneChannels = new Set<string>(PHONE_INVOKE_CHANNELS);
+  // 应答一次手机调用
+  const invokePhone = async (
+    service: LocalLlmService,
+    channel: string,
+    args: unknown[],
+  ): Promise<unknown> => {
+    if (!phoneChannels.has(channel)) throw new Error('That is not available from the phone.');
+    switch (channel) {
+      case 'app:ping':
+        return { ok: true, protocol: PHONE_PROTOCOL };
+      case 'models:list': {
+        const snapshot = service.getSnapshot();
+        const loaded = new Set(
+          snapshot.instances
+            .filter((i) => i.state === 'ready' || i.state === 'busy' || i.state === 'idle')
+            .map((i) => i.modelId),
+        );
+        return snapshot.models.map((model) => ({
+          id: model.id,
+          name: model.displayName,
+          loaded: loaded.has(model.id),
+        }));
+      }
+      case 'writing:list':
+        return getWriting(service).store.list();
+      case 'writing:state': {
+        const id = typeof args[0] === 'string' ? args[0] : '';
+        if (!id) throw new Error('Project id is required.');
+        return getWriting(service).store.get(id);
+      }
+      case 'adventure:list':
+        return getAdventure(service).store.list();
+      case 'prompts:list':
+        return getPrompts(service).all();
+      default:
+        throw new Error('That is not available from the phone.');
+    }
+  };
+  // 手机设置文件目录
+  const phoneDir = (service: LocalLlmService): string => path.dirname(service.getConfigFilePath());
+  // 按设置启动 / 重启监听
+  const applyPhone = async (service: LocalLlmService): Promise<void> => {
+    const settings = await readPhoneSettings(phoneDir(service));
+    if (!settings.enabled) {
+      if (phoneServer) await phoneServer.close().catch(() => undefined);
+      phoneServer = null;
+      phoneState = 'off';
+      phoneError = null;
+      phoneAddresses = [];
+      return;
+    }
+    const addresses = phoneListenAddresses();
+    if (addresses.length === 0) {
+      if (phoneServer) await phoneServer.close().catch(() => undefined);
+      phoneServer = null;
+      phoneState = 'error';
+      phoneError = 'This computer has no Tailscale or LAN address to listen on.';
+      return;
+    }
+    const server = new PhoneServer(
+      {
+        invoke: async (_owner, channel, args) => invokePhone(service, channel, args),
+        version: app.getVersion(),
+        name: hostname(),
+      },
+      () => undefined,
+    );
+    try {
+      await server.listen(addresses, settings.port, settings.token);
+    } catch (error) {
+      phoneState = 'error';
+      phoneError = error instanceof Error ? error.message : String(error);
+      return;
+    }
+    if (phoneServer) await phoneServer.close().catch(() => undefined);
+    phoneServer = server;
+    phoneState = 'on';
+    phoneError = null;
+    phoneAddresses = addresses;
+  };
+  // 组装状态
+  const phoneStatusOf = (enabled: boolean): PhoneStatus => {
+    return {
+      enabled,
+      state: phoneState,
+      port: phoneServer?.port ?? 0,
+      addresses: phoneAddresses,
+      clients: phoneServer?.clients() ?? [],
+      ...(phoneError ? { error: phoneError } : {}),
+    };
+  };
   let openRouterService: OpenRouterService | null = null;
   let voiceService: VoiceService | null = null;
   let voiceSettingsCache: VoiceSettings | null = null;
@@ -3271,6 +3389,52 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async phoneStatus() {
+      const service = requireService(getService);
+      await applyPhone(service);
+      const settings = await readPhoneSettings(phoneDir(service));
+      return phoneStatusOf(settings.enabled);
+    },
+    async phoneSetEnabled(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.enabled !== 'boolean') throw unavailable();
+      const settings = await writePhoneSettings(phoneDir(service), { enabled: body.enabled });
+      await applyPhone(service);
+      return phoneStatusOf(settings.enabled);
+    },
+    async phonePairing() {
+      const service = requireService(getService);
+      await applyPhone(service);
+      const settings = await readPhoneSettings(phoneDir(service));
+      const host = phoneAddresses[0] ?? '';
+      if (!host) throw unavailable();
+      return {
+        url: pairingUrl(host, phoneServer?.port ?? settings.port, settings.token),
+        host,
+        port: phoneServer?.port ?? settings.port,
+        token: settings.token,
+      } satisfies PhonePairing;
+    },
+    async phoneNewToken() {
+      const service = requireService(getService);
+      // 强制轮换配对码：已配对手机需要重新配对
+      const rotated = await writePhoneSettings(phoneDir(service), { token: newPhoneToken() });
+      phoneServer?.setToken(rotated.token);
+      const host = phoneAddresses[0] ?? '';
+      return {
+        url: host ? pairingUrl(host, phoneServer?.port ?? rotated.port, rotated.token) : '',
+        host,
+        port: phoneServer?.port ?? rotated.port,
+        token: rotated.token,
+      } satisfies PhonePairing;
+    },
+    async phoneDisconnect(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.clientId !== 'string') throw unavailable();
+      phoneServer?.disconnect(body.clientId);
+      return { ok: true as const };
     },
     async pythonSettingsGet() {
       const service = requireService(getService);

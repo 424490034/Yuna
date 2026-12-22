@@ -11,6 +11,10 @@ import type {
   ApiServerStatus,
 } from '../../../../../../../../shared/localLlm/apiServer';
 import { DEFAULT_API_SERVER_SETTINGS } from '../../../../../../../../shared/localLlm/apiServer';
+import type {
+  PhonePairing,
+  PhoneStatus,
+} from '../../../../../../../../shared/localLlm/phone';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 
@@ -100,6 +104,10 @@ export function DeveloperWorkspace(): ReactElement {
   const [status, setStatus] = useState<ApiServerStatus>({ running: false, port: null, address: null });
   // 日志
   const [logs, setLogs] = useState<ApiRequestLog[]>([]);
+  // 手机访问状态
+  const [phone, setPhone] = useState<PhoneStatus | null>(null);
+  // 配对信息
+  const [pairing, setPairing] = useState<PhonePairing | null>(null);
   // 忙碌
   const [busy, setBusy] = useState(false);
   // 提示
@@ -110,8 +118,48 @@ export function DeveloperWorkspace(): ReactElement {
     try {
       setStatus(await localLlmApi.apiServerStatus());
       setLogs(await localLlmApi.apiServerLogs());
+      setPhone(await localLlmApi.phoneStatus());
     } catch {
       setMessage('无法读取服务器状态');
+    }
+  }, []);
+
+  // 切换手机访问
+  const setPhoneEnabled = useCallback(async (enabled: boolean) => {
+    try {
+      setPhone(await localLlmApi.phoneSetEnabled(enabled));
+      setPairing(null);
+    } catch {
+      setMessage('无法切换手机访问');
+    }
+  }, []);
+
+  // 读取配对链接
+  const loadPairing = useCallback(async () => {
+    try {
+      setPairing(await localLlmApi.phonePairing());
+    } catch {
+      setMessage('手机访问未就绪，无法生成配对链接');
+    }
+  }, []);
+
+  // 轮换配对码
+  const rotateToken = useCallback(async () => {
+    try {
+      setPairing(await localLlmApi.phoneNewToken());
+      setPhone(await localLlmApi.phoneStatus());
+    } catch {
+      setMessage('无法生成新的配对码');
+    }
+  }, []);
+
+  // 断开一个手机
+  const disconnectPhone = useCallback(async (clientId: string) => {
+    try {
+      await localLlmApi.phoneDisconnect(clientId);
+      setPhone(await localLlmApi.phoneStatus());
+    } catch {
+      setMessage('断开失败');
     }
   }, []);
 
@@ -279,6 +327,37 @@ export function DeveloperWorkspace(): ReactElement {
               ))}
             </tbody>
           </Table>
+        </Card>
+        <Card>
+          <Row>
+            <strong>手机访问</strong>
+            <Hint>
+              {phone
+                ? `${phone.state === 'on' ? `监听中 · 端口 ${phone.port}${phone.addresses.length ? ` · ${phone.addresses.join(', ')}` : ''}` : phone.state === 'error' ? `错误：${phone.error ?? '未知'}` : '未开启'} · 已连接 ${phone.clients.length} 台`
+                : '未读取'}
+            </Hint>
+            <Switch
+              checked={phone?.enabled ?? false}
+              onChange={(checked) => void setPhoneEnabled(checked)}
+            />
+            <Button size="small" disabled={!phone?.enabled} onClick={() => void loadPairing()}>
+              配对链接
+            </Button>
+            <Button size="small" disabled={!phone?.enabled} onClick={() => void rotateToken()}>
+              换新配对码
+            </Button>
+          </Row>
+          {pairing ? <Input.TextArea readOnly rows={2} value={pairing.url} aria-label="手机配对链接" /> : null}
+          {(phone?.clients ?? []).map((client) => (
+            <Row key={client.id}>
+              <Hint>
+                {client.device} · {client.address} · {new Date(client.connectedAt).toLocaleTimeString()}
+              </Hint>
+              <Button size="small" onClick={() => void disconnectPhone(client.id)}>
+                断开
+              </Button>
+            </Row>
+          ))}
         </Card>
       </Column>
     </Wrap>

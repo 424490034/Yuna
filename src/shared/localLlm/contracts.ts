@@ -1715,6 +1715,12 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   pythonSettingsGet: { name: 'LocalLlmPythonSettingsGet', path: '/local-llm/python/settings-get' },
   pythonSettingsSave: { name: 'LocalLlmPythonSettingsSave', path: '/local-llm/python/settings-save' },
   pythonRun: { name: 'LocalLlmPythonRun', path: '/local-llm/python/run' },
+  // 手机访问
+  phoneStatus: { name: 'LocalLlmPhoneStatus', path: '/local-llm/phone/status' },
+  phoneSetEnabled: { name: 'LocalLlmPhoneSetEnabled', path: '/local-llm/phone/set-enabled' },
+  phonePairing: { name: 'LocalLlmPhonePairing', path: '/local-llm/phone/pairing' },
+  phoneNewToken: { name: 'LocalLlmPhoneNewToken', path: '/local-llm/phone/new-token' },
+  phoneDisconnect: { name: 'LocalLlmPhoneDisconnect', path: '/local-llm/phone/disconnect' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

@@ -348,3 +348,10 @@ export const localLlmPdfReadHandler = handlers.pdfRead;
 export const localLlmPythonSettingsGetHandler = handlers.pythonSettingsGet;
 export const localLlmPythonSettingsSaveHandler = handlers.pythonSettingsSave;
 export const localLlmPythonRunHandler = handlers.pythonRun;
+
+// 手机访问
+export const localLlmPhoneStatusHandler = handlers.phoneStatus;
+export const localLlmPhoneSetEnabledHandler = handlers.phoneSetEnabled;
+export const localLlmPhonePairingHandler = handlers.phonePairing;
+export const localLlmPhoneNewTokenHandler = handlers.phoneNewToken;
+export const localLlmPhoneDisconnectHandler = handlers.phoneDisconnect;
