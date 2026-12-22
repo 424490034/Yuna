@@ -1993,6 +1993,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：cloud 流式 / settings 其余项，然后完成度审查。
 
+## 201. 场景保存冲突检测（baseHash）
+
+- `WritingStore.saveSceneTextChecked(id, sceneId, text, baseHash?)`：给定 baseHash 时先对比磁盘文本哈希，不一致返回 conflict 且不写；无 baseHash 保持原行为；`saveSceneText` 转调无校验版本。
+- `writingSaveScene` 路由：接受可选 `baseHash`，返回 `{ ok, saved }`；冲突时 saved=false 且不改磁盘。
+- `useWritingWorkspace.saveScene`：以当前已加载文本的 `checkTextHash` 作为 baseHash 发送；冲突提示“场景正文在别处被改动，本次保存已跳过”。
+- 新增 `writingStoreConflict.test.ts`（首存 saved → 外部改动 → 旧哈希 conflict → 无哈希强制保存）。
+- 验证：全量 localLlm 回归 110 suites / 561 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：cloud 流式 / settings 其余项，然后完成度审查。
+
 ## 200. 手机写通道
 
 - `PHONE_INVOKE_CHANNELS` 新增 `writing:save-scene`、`prompts:save`、`prompts:delete`。

@@ -333,7 +333,12 @@ export interface LocalLlmApi {
   // 保存写作大纲
   writingSaveOutline: (id: string, outline: WritingOutline) => Promise<WritingOutline>;
   // 保存场景正文
-  writingSaveScene: (projectId: string, sceneId: string, text: string) => Promise<void>;
+  writingSaveScene: (
+    projectId: string,
+    sceneId: string,
+    text: string,
+    baseHash?: string,
+  ) => Promise<{ ok: boolean; saved: boolean }>;
   // 删除写作项目
   writingDelete: (id: string) => Promise<void>;
   // 开始写作生成
@@ -1513,8 +1518,13 @@ export const localLlmApi: LocalLlmApi = {
   async writingSaveOutline(id, outline) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingSaveOutline.path, { id, outline })) as WritingOutline;
   },
-  async writingSaveScene(projectId, sceneId, text) {
-    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingSaveScene.path, { projectId, sceneId, text });
+  async writingSaveScene(projectId, sceneId, text, baseHash) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingSaveScene.path, {
+      projectId,
+      sceneId,
+      text,
+      ...(baseHash ? { baseHash } : {}),
+    })) as { ok: boolean; saved: boolean };
   },
   async writingDelete(id) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingDelete.path, { id });

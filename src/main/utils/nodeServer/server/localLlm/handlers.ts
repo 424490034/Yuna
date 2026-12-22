@@ -521,8 +521,13 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<WritingOutline>;
   // 保存场景正文
   writingSaveScene: (
-    context?: LocalLlmHandlerContext<{ projectId: string; sceneId: string; text: string }>,
-  ) => Promise<{ ok: true }>;
+    context?: LocalLlmHandlerContext<{
+      projectId: string;
+      sceneId: string;
+      text: string;
+      baseHash?: string;
+    }>,
+  ) => Promise<{ ok: boolean; saved: boolean }>;
   // 删除写作项目
   writingDelete: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
   // 开始写作生成
@@ -2413,9 +2418,15 @@ export function createLocalLlmHandlers(
       ) {
         throw unavailable();
       }
+      const baseHash = typeof body.baseHash === 'string' && body.baseHash ? body.baseHash : undefined;
       try {
-        await getWriting(service).store.saveSceneText(body.projectId, body.sceneId, body.text);
-        return { ok: true as const };
+        const saved = await getWriting(service).store.saveSceneTextChecked(
+          body.projectId,
+          body.sceneId,
+          body.text,
+          baseHash,
+        );
+        return { ok: saved === 'saved', saved: saved === 'saved' };
       } catch {
         throw unavailable();
       }

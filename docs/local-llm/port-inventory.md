@@ -22,7 +22,7 @@
 | judge（评审） | 179 | ✅ | `shared/localLlm/judge.ts` + `judgeService.ts` + 4 条路由 / API + 写作基准页评审区（选评审模型 / 标准 / 正反两次、进度、停止、裁决与理由、评审 Elo 列） |
 | mcp（参考的 MCP 页） | 713 | — | 宿主已有 MCP 管理；REA 工具经宿主 MCP 调用 |
 | models（模型管理） | 3111 | ✅ | `LocalLlmService` / 模型库 / 量化 / imatrix / LoRA / HF 转换 / GPU 扫描 |
-| novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts` + `writingRecords.ts`（成功请求记录 / 导出 JSONL / 清空，面板可见）；缺 watch 与请求级全量 journal |
+| novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts` + `writingRecords.ts`（成功请求记录 / 导出 / 清空）+ 场景保存 baseHash 冲突检测（磁盘被别处改动时跳过写入并提示）；缺目录监听推送与请求级全量 journal |
 | pdf（PDF 抽取） | 1396 | ◐ | `pdf.ts` + `pdfText.ts` + `pdfExtract.ts` + `pdfService.ts`（read_pdf / 附件 / RAG 页读取）+ `/local-llm/pdf/read` + `zipLite.ts` / `officeText.ts`（docx / pptx / xlsx，自带 zip 解析无新依赖）+ `/local-llm/office/read` 已搬；缺图片页与 UI 入口 |
 | phone（手机访问） | 784 | ✅ | 契约 + `phoneServer.ts`（配对 / 锁定 / 心跳 / 事件）+ `phoneSettingsStore.ts` + `phoneNetwork.ts` + 5 条路由 / API + 开发者页手机访问区 + 事件推送（writing:job / adventure:job / dataset:item）+ 写通道（writing:save-scene / prompts:save / prompts:delete）已搬 |
 | prompts（提示词库） | 105 | ✅ | 纯逻辑 + 存储 + 6 条路由 / API + 提示词库窗口（编辑 / 删除 / 导入导出）+ Coding 输入框 “/” 命令匹配与字段填充 |

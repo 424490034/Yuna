@@ -2,6 +2,7 @@
  * Writing 模式窗口状态：项目列表、当前项目、选中场景、写作任务与轮询。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { checkTextHash } from '../../../../../../../shared/localLlm/writingChecks';
 import type {
   WritingJob,
   WritingJobKind,
@@ -197,7 +198,16 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
       const current = stateRef.current;
       if (!current) return;
       try {
-        await api.writingSaveScene(current.project.id, sceneId, text);
+        const result = await api.writingSaveScene(
+          current.project.id,
+          sceneId,
+          text,
+          checkTextHash(current.texts[sceneId] ?? ''),
+        );
+        if (!result.saved) {
+          setError('场景正文在别处被改动，本次保存已跳过；请刷新项目后再编辑。');
+          return;
+        }
         setState((previous) =>
           previous
             ? { ...previous, texts: { ...previous.texts, [sceneId]: text } }

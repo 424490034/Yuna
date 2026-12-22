@@ -97,7 +97,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     writingCreate: jest.fn(),
     writingUpdate: jest.fn(),
     writingSaveOutline: jest.fn(),
-    writingSaveScene: jest.fn(async () => undefined),
+    writingSaveScene: jest.fn(async () => ({ ok: true, saved: true })),
     writingDelete: jest.fn(async () => undefined),
     writingStart: jest.fn(),
     writingJobs: jest.fn(async () => []),

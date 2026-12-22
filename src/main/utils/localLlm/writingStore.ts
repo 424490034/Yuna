@@ -18,6 +18,7 @@ import {
   formatBibleEntry,
   parseBibleEntry,
 } from '../../../shared/localLlm/writingFrontMatter';
+import { checkTextHash } from '../../../shared/localLlm/writingChecks';
 import type { WritingBibleEntry, WritingBibleKind } from '../../../shared/localLlm/writing';
 import type {
   WritingStateFact,
@@ -554,6 +555,20 @@ export class WritingStore {
 
   // 保存场景正文
   async saveSceneText(id: string, sceneId: string, text: string): Promise<void> {
+    await this.saveSceneTextChecked(id, sceneId, text);
+  }
+
+  // 带基准哈希的保存：磁盘文本已变则返回冲突且不写
+  async saveSceneTextChecked(
+    id: string,
+    sceneId: string,
+    text: string,
+    baseHash?: string,
+  ): Promise<'saved' | 'conflict'> {
+    if (baseHash) {
+      const current = await this.readSceneText(id, sceneId);
+      if (checkTextHash(current ?? '') !== baseHash) return 'conflict';
+    }
     const project = await this.readProject(id);
     if (!project) throw new Error('没有找到这个写作项目。');
     if (!WRITING_ID.test(sceneId)) throw new Error('无效的场景 ID。');
@@ -568,6 +583,7 @@ export class WritingStore {
       ...project,
       updatedAt: Date.now(),
     });
+    return 'saved';
   }
 
   // 列出某场景的历史快照
