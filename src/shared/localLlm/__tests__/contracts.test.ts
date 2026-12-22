@@ -853,6 +853,8 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmRemoteForgetHostkey',
         path: '/local-llm/remote/forget-hostkey',
       },
+      remoteOpsStart: { name: 'LocalLlmRemoteOpsStart', path: '/local-llm/remote/ops-start' },
+      remoteOpsStatus: { name: 'LocalLlmRemoteOpsStatus', path: '/local-llm/remote/ops-status' },
       writingRecordsInfo: {
         name: 'LocalLlmWritingRecordsInfo',
         path: '/local-llm/writing/records-info',

@@ -2046,6 +2046,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：remote 引擎安装脚本，settings 其余项，然后完成度审查。
 
+## 211. 租用实例远程操作（安装 / 启动 / 状态 / 停止）
+
+- 新增 `shared/localLlm/remoteOps.ts`：RemoteOpKind / RemoteOpState。
+- 新增 `main/utils/localLlm/remoteScripts.ts`：`installScript`（依赖 + git clone + cmake CUDA 构建）、`serverStartScript`（nohup llama-server、pid / 日志落 `~/.llmsrv`，模型路径 / 服务名 / 端口严格校验，shq 包裹）、`serverStatusScript` + `parseServerStatus`（进程 / 健康 / 日志尾）、`serverStopScript`、`RemoteOps`（同刻单操作、onLine 收集 ≤200 行、退出码记录）。
+- 新增路由 `/local-llm/remote/ops-start`、`/local-llm/remote/ops-status` 与 API 方法。
+- `VastWorkspace`：操作条（实例选择 / 模型路径 / 端口 / 安装 / 启动 / 查询 / 停止，运行中禁用）+ 输出块 + 2 秒轮询。
+- 新增 `remoteScripts.test.ts`（脚本内容 / 校验异常 / 状态解析 / RemoteOps 串行与收集）。
+- 验证：全量 localLlm 回归 116 suites / 579 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：remote 隧道接入实例列表 / settings 其余项，然后完成度审查。
+
 ## 209. RE 批量多车道并行
 
 - `ReBatchStatus`：`currentTaskId` 改为 `currentTaskIds: string[]`，新增 `lanes`（1–8）与 `stopping`。

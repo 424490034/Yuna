@@ -220,6 +220,14 @@ import { VastService } from '../../../localLlm/vastService';
 import type { RentalsFile } from '../../../localLlm/vastService';
 import { SshError, SshRunner } from '../../../localLlm/remoteSsh';
 import { parseProbe, PROBE_SCRIPT } from '../../../localLlm/remoteProbe';
+import {
+  installScript,
+  RemoteOps,
+  serverStartScript,
+  serverStatusScript,
+  serverStopScript,
+} from '../../../localLlm/remoteScripts';
+import type { RemoteOpKind, RemoteOpState } from '../../../../../shared/localLlm/remoteOps';
 import type { RemoteProbe } from '../../../../../shared/localLlm/remote';
 import type {
   MachineLists,
@@ -843,6 +851,19 @@ export interface LocalLlmRouteHandlers {
   remoteForgetHostkey: (
     context?: LocalLlmHandlerContext<{ instanceId: number }>,
   ) => Promise<{ ok: true }>;
+  // 启动租用实例后台操作（安装 / 启动 / 查询 / 停止）
+  remoteOpsStart: (
+    context?: LocalLlmHandlerContext<{
+      kind: RemoteOpKind;
+      instanceId: number;
+      modelPath?: string;
+      name?: string;
+      port?: number;
+      ctxSize?: number;
+    }>,
+  ) => Promise<RemoteOpState>;
+  // 查询后台操作状态
+  remoteOpsStatus: () => Promise<RemoteOpState>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<WritingRecordsInfo>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -1030,6 +1051,12 @@ export function createLocalLlmHandlers(
       });
     }
     return remoteSshRunner;
+  };
+  // 延迟创建后台操作管理器
+  let remoteOps: RemoteOps | null = null;
+  const getRemoteOps = (service: LocalLlmService): RemoteOps => {
+    if (!remoteOps) remoteOps = new RemoteOps({ runner: getRemoteSsh(service) });
+    return remoteOps;
   };
   let phoneState: PhoneStatus['state'] = 'off';
   let phoneError: string | null = null;
@@ -3808,6 +3835,46 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
       getRemoteSsh(service).forgetHostKey(body.instanceId);
       return { ok: true as const };
+    },
+    async remoteOpsStart(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
+      const kind = body.kind;
+      if (kind !== 'install' && kind !== 'start' && kind !== 'status' && kind !== 'stop') {
+        throw unavailable();
+      }
+      const info = await getVast(service).refreshRental(body.instanceId);
+      if (!info) throw unavailable();
+      const name = typeof body.name === 'string' && body.name ? body.name : `srv${body.instanceId}`;
+      const port = typeof body.port === 'number' ? body.port : 8080;
+      let script = '';
+      let timeoutMs = 120_000;
+      try {
+        if (kind === 'install') {
+          script = installScript();
+          timeoutMs = 1_500_000;
+        } else if (kind === 'start') {
+          script = serverStartScript({
+            modelPath: typeof body.modelPath === 'string' ? body.modelPath : '',
+            name,
+            port,
+            ctxSize: typeof body.ctxSize === 'number' ? body.ctxSize : undefined,
+          });
+          timeoutMs = 60_000;
+        } else if (kind === 'status') {
+          script = serverStatusScript(name, port);
+        } else {
+          script = serverStopScript(name);
+        }
+      } catch {
+        throw unavailable();
+      }
+      return getRemoteOps(service).start(kind, body.instanceId, script, timeoutMs);
+    },
+    async remoteOpsStatus() {
+      const service = requireService(getService);
+      return getRemoteOps(service).get();
     },
     async writingRecordsInfo() {
       const service = requireService(getService);

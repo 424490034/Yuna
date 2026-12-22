@@ -388,3 +388,7 @@ export const localLlmVastDetachHandler = handlers.vastDetach;
 // 租用实例探测
 export const localLlmRemoteProbeHandler = handlers.remoteProbe;
 export const localLlmRemoteForgetHostkeyHandler = handlers.remoteForgetHostkey;
+
+// 租用实例后台操作
+export const localLlmRemoteOpsStartHandler = handlers.remoteOpsStart;
+export const localLlmRemoteOpsStatusHandler = handlers.remoteOpsStatus;

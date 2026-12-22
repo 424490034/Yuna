@@ -1276,6 +1276,8 @@ export enum NodeIPCServerUrl {
   LocalLlmVastDetach = '/local-llm/vast/detach',
   LocalLlmRemoteProbe = '/local-llm/remote/probe',
   LocalLlmRemoteForgetHostkey = '/local-llm/remote/forget-hostkey',
+  LocalLlmRemoteOpsStart = '/local-llm/remote/ops-start',
+  LocalLlmRemoteOpsStatus = '/local-llm/remote/ops-status',
   LocalLlmWritingRecordsInfo = '/local-llm/writing/records-info',
   LocalLlmWritingRecordsExport = '/local-llm/writing/records-export',
   LocalLlmWritingRecordsClear = '/local-llm/writing/records-clear',

@@ -82,6 +82,15 @@ jest.mock('../apis/localLlmApi', () => ({
     vastMachines: jest.fn(async () => ({ ignored: [], favorites: [], error: null })),
     vastRentals: jest.fn(async () => ({ app: [], attached: [] })),
     remoteProbe: jest.fn(async () => ({ ok: false as const, error: '' })),
+    remoteOpsStart: jest.fn(),
+    remoteOpsStatus: jest.fn(async () => ({
+      running: false,
+      kind: null,
+      instanceId: null,
+      lines: [],
+      error: null,
+      finishedAt: null,
+    })),
   },
 }));
 

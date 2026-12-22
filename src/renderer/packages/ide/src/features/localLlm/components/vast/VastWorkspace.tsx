@@ -14,6 +14,7 @@ import type {
   VastStatus,
 } from '../../../../../../../../shared/localLlm/remote';
 import { DEFAULT_OFFER_FILTER, OFFER_SORTS } from '../../../../../../../../shared/localLlm/remote';
+import type { RemoteOpState } from '../../../../../../../../shared/localLlm/remoteOps';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 
@@ -66,6 +67,26 @@ const Hint = styled.div`
   color: ${theme.textMuted};
   font-size: var(--void-font-size-xs);
   line-height: 1.6;
+`;
+
+// 固定宽度的选择器容器
+const SelectWidth = styled.div`
+  width: 200px;
+`;
+
+// 操作输出块
+const OpsOutput = styled.pre`
+  margin: 4px 0 8px;
+  padding: 8px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-sm);
+  background: ${theme.panel};
+  color: ${theme.textSecondary};
+  font-size: var(--void-font-size-xs);
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 `;
 
 // 机器行
@@ -128,6 +149,46 @@ export function VastWorkspace(): ReactElement {
   const [probes, setProbes] = useState<
     Record<number, { text: string; hostkey?: boolean }>
   >({});
+  // 操作目标实例
+  const [opInstanceId, setOpInstanceId] = useState<number | null>(null);
+  // 模型路径
+  const [modelPath, setModelPath] = useState('');
+  // 服务端口
+  const [opPort, setOpPort] = useState(8080);
+  // 后台操作状态
+  const [ops, setOps] = useState<RemoteOpState | null>(null);
+
+  // 启动一个后台操作
+  const runOp = useCallback(
+    async (kind: 'install' | 'start' | 'status' | 'stop') => {
+      if (opInstanceId === null || ops?.running) return;
+      try {
+        setOps(
+          await localLlmApi.remoteOpsStart({
+            kind,
+            instanceId: opInstanceId,
+            modelPath,
+            port: opPort,
+          }),
+        );
+      } catch {
+        setMessage('操作未能启动（检查密钥与实例状态）');
+      }
+    },
+    [modelPath, opInstanceId, opPort, ops],
+  );
+
+  // 操作运行中轮询状态
+  useEffect(() => {
+    if (!ops?.running) return undefined;
+    const timer = setInterval(() => {
+      void localLlmApi
+        .remoteOpsStatus()
+        .then(setOps)
+        .catch(() => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [ops]);
 
   // 探测一台实例（ssh）
   const probeInstance = useCallback(async (instanceId: number) => {
@@ -341,6 +402,55 @@ export function VastWorkspace(): ReactElement {
               读取实例
             </Button>
           </Row>
+          <Row>
+            <SelectWidth>
+              <Select
+                placeholder="操作实例"
+                value={opInstanceId ?? undefined}
+                options={instances.map((instance) => ({
+                  value: instance.id,
+                  label: `#${instance.id} ${instance.label || instance.gpuName}`,
+                }))}
+                onChange={(value: number) => setOpInstanceId(value)}
+              />
+            </SelectWidth>
+            <Input
+              placeholder="实例上的模型文件绝对路径"
+              value={modelPath}
+              onChange={(event) => setModelPath(event.target.value)}
+            />
+            <InputNumber
+              size="small"
+              min={1024}
+              max={65535}
+              value={opPort}
+              onChange={(value) => setOpPort(typeof value === 'number' ? value : 8080)}
+            />
+            <Button size="small" disabled={opInstanceId === null || !!ops?.running} onClick={() => void runOp('install')}>
+              安装环境
+            </Button>
+            <Button
+              size="small"
+              type="primary"
+              disabled={opInstanceId === null || !!ops?.running || !modelPath.trim()}
+              onClick={() => void runOp('start')}
+            >
+              启动服务
+            </Button>
+            <Button size="small" disabled={opInstanceId === null || !!ops?.running} onClick={() => void runOp('status')}>
+              查询状态
+            </Button>
+            <Button size="small" danger disabled={opInstanceId === null || !!ops?.running} onClick={() => void runOp('stop')}>
+              停止服务
+            </Button>
+          </Row>
+          {ops ? (
+            <OpsOutput aria-label="远程操作输出">
+              {ops.running ? `执行中（${ops.kind} · 实例 ${ops.instanceId}）\n` : ''}
+              {ops.error ? `错误：${ops.error}\n` : ''}
+              {ops.lines.slice(-12).join('\n')}
+            </OpsOutput>
+          ) : null}
           {instances.map((instance) => (
             <ItemRow key={instance.id}>
               <Name>

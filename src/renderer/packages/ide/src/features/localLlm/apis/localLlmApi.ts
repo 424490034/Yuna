@@ -126,6 +126,7 @@ import type {
   VastInstance,
   VastStatus,
 } from '../../../../../../../shared/localLlm/remote';
+import type { RemoteOpState } from '../../../../../../../shared/localLlm/remoteOps';
 import type {
   DatasetCreate,
   DatasetItem,
@@ -559,6 +560,17 @@ export interface LocalLlmApi {
   >;
   // 忘掉实例主机密钥
   remoteForgetHostkey: (instanceId: number) => Promise<{ ok: true }>;
+  // 启动租用实例后台操作
+  remoteOpsStart: (input: {
+    kind: 'install' | 'start' | 'status' | 'stop';
+    instanceId: number;
+    modelPath?: string;
+    name?: string;
+    port?: number;
+    ctxSize?: number;
+  }) => Promise<RemoteOpState>;
+  // 查询后台操作状态
+  remoteOpsStatus: () => Promise<RemoteOpState>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -1943,6 +1955,12 @@ export const localLlmApi: LocalLlmApi = {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteForgetHostkey.path, {
       instanceId,
     })) as { ok: true };
+  },
+  async remoteOpsStart(input) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteOpsStart.path, input)) as RemoteOpState;
+  },
+  async remoteOpsStatus() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteOpsStatus.path, {})) as RemoteOpState;
   },
   async writingRecordsInfo() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsInfo.path, {})) as {

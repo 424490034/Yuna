@@ -1738,6 +1738,9 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   // 租用实例探测
   remoteProbe: { name: 'LocalLlmRemoteProbe', path: '/local-llm/remote/probe' },
   remoteForgetHostkey: { name: 'LocalLlmRemoteForgetHostkey', path: '/local-llm/remote/forget-hostkey' },
+  // 租用实例后台操作
+  remoteOpsStart: { name: 'LocalLlmRemoteOpsStart', path: '/local-llm/remote/ops-start' },
+  remoteOpsStatus: { name: 'LocalLlmRemoteOpsStatus', path: '/local-llm/remote/ops-status' },
   // 写作训练记录
   writingRecordsInfo: { name: 'LocalLlmWritingRecordsInfo', path: '/local-llm/writing/records-info' },
   writingRecordsExport: {
