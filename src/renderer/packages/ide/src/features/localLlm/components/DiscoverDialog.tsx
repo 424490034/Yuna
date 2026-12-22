@@ -9,7 +9,6 @@ import {
   DownloadOutlined,
   FileSearchOutlined,
   StopOutlined,
-  SyncOutlined,
 } from '@ant-design/icons';
 import {
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
@@ -21,40 +20,9 @@ import {
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
 import { formatBytes } from '../utils/modelFormat';
-import { ResultList, ResultItem, RepoId, RepoHeader, RepoMain, RepoMeta, FileList, FileRow, FileInfo, DownloadMeta, Notice, UpdatesBox, UpdatesAction, UpdateRow } from './discoverDialogStyled';
-
-// 数量格式化
-function formatCount(value: number): string {
-  return new Intl.NumberFormat('zh-CN').format(value);
-}
-
-// 文件内存适配结果文案
-function fitLabel(fit: LocalLlmDiscoverFile['fit']): string {
-  switch (fit) {
-    case 'fits':
-      return '可放入单张显卡显存';
-    case 'partial':
-      return '可能需部分卸载到 CPU / 内存';
-    case 'too_large':
-      return '当前显存与内存可能不够';
-    default:
-      return '适配情况未知';
-  }
-}
-
-// 更新检查状态文案
-function updateStateLabel(state: LocalLlmModelUpdateNotice['state']): string {
-  switch (state) {
-    case 'update':
-      return '有更新';
-    case 'removed':
-      return '上游已移除';
-    case 'missing':
-      return '本地文件缺失';
-    default:
-      return '无更新';
-  }
-}
+import { ResultList, ResultItem, RepoId, RepoHeader, RepoMain, RepoMeta, FileList, FileRow, FileInfo, DownloadMeta, Notice } from './discoverDialogStyled';
+import { DiscoverUpdates } from './DiscoverUpdates';
+import { fitLabel, formatCount, isActiveDownload } from './discoverHelpers';
 
 // 发现窗口属性
 interface DiscoverDialogProps {
@@ -298,62 +266,15 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
           void handleSearch(value);
         }}
       />
-      <UpdatesAction>
-        <Button
-          type="text"
-          size="small"
-          icon={<SyncOutlined />}
-          title="检查已下载模型更新"
-          aria-label="检查已下载模型更新"
-          loading={updatesLoading}
-          disabled={updatesLoading}
-          onClick={() => {
-            void handleCheckUpdates();
-          }}
-        />
-      </UpdatesAction>
-      {updatesFailed ? (
-        <UpdatesBox>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</UpdatesBox>
-      ) : updateNotices ? (
-        <UpdatesBox aria-label="模型更新检查结果">
-          {updateNotices.length === 0
-            ? '没有已下载的 Hugging Face 模型来源记录。'
-            : updateNotices.map((notice) => (
-                <UpdateRow key={`${notice.repoId}/${notice.fileName}`}>
-                  <span>
-                    {notice.repoId} · {notice.fileName} · {updateStateLabel(notice.state)}
-                  </span>
-                  {notice.state === 'update' ? (
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<DownloadOutlined />}
-                      title="下载更新并替换旧文件"
-                      aria-label={`下载更新 ${notice.fileName}`}
-                      loading={
-                        downloadTask?.repoId === notice.repoId &&
-                        downloadTask.fileName === notice.fileName &&
-                        (downloadTask.state === 'queued' ||
-                          downloadTask.state === 'downloading' ||
-                          downloadTask.state === 'verifying')
-                      }
-                      disabled={Boolean(
-                        downloadTask &&
-                          (downloadTask.state === 'queued' ||
-                            downloadTask.state === 'downloading' ||
-                            downloadTask.state === 'verifying') &&
-                          (downloadTask.repoId !== notice.repoId ||
-                            downloadTask.fileName !== notice.fileName),
-                      )}
-                      onClick={() => {
-                        void handleApplyUpdate(notice);
-                      }}
-                    />
-                  ) : null}
-                </UpdateRow>
-              ))}
-        </UpdatesBox>
-      ) : null}
+      <DiscoverUpdates
+        updatesLoading={updatesLoading}
+        updatesFailed={updatesFailed}
+        updateNotices={updateNotices}
+        downloadActive={isActiveDownload(downloadTask?.state)}
+        downloadNoticeKey={downloadTask && isActiveDownload(downloadTask.state) ? `${downloadTask.repoId}/${downloadTask.fileName}` : null}
+        onCheck={() => void handleCheckUpdates()}
+        onApply={(notice) => void handleApplyUpdate(notice)}
+      />
       {loading ? (
         <Notice>
           <Spin size="small" /> 正在搜索…

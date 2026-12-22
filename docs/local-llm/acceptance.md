@@ -2145,6 +2145,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：继续拆分剩余超限组件。
 
+## 223. 组件拆分第二批（大页面按区块再拆）
+
+- VastWorkspace（690 → 447）：实例操作区抽 `VastInstancesCard`（含探测 / 附着 / 隧道 / 模型文件 / 下载 / 上传），优惠搜索与忽略 / 收藏抽 `VastOffersCard`（`SORT_LABELS` 随迁），上传逻辑从内联 async 收编为 `uploadLocal` 回调。
+- WritingGuidedDialog（566 → 415）：第一步设定表单整体抽 `GuidedSettingsStep`（题材 / 前提 / 基调 / 视角 / 风格 / 长度 / 规划方式 / 规划模型 / 规模 / canon / 书元信息 / 提问数 / 跳过开关）。
+- DeveloperWorkspace（352 → 300 前已 258）：设置参数卡抽 `DeveloperSettingsCard`，请求日志抽 `DeveloperLogCard`，手机访问抽 `DeveloperPhoneCard`。
+- ReWorkspace（543 → 481）：新建会话克隆表单抽 `ReCreateDialog`（草稿对象 + patchCreate），补 `submitting` 防重复创建。
+- DiscoverDialog（494 → 404）：更新检查区抽 `DiscoverUpdates`（补齐下载中 loading / disabled 语义），文案函数迁 `discoverHelpers.ts`。
+- ModelLibrary（358 → 295）：十一个工具窗口抽 `ModelToolDialogs`（onClose 判别联合），删除已无用的 close 回调与对话框导入。
+- GpuSweep / SummaryBar 纯函数外迁：`utils/gpuSweepParse.ts`（4 个候选解析）与 `utils/summaryHelpers.ts`（硬件摘要 / 活动目标名），原文件对应内联实现删除。
+- 验证：全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：继续拆分 WritingSidePanel / WritingBible / State / ModeDefaults / Voice / Wbench 等余量文件。
+
 ## 221. 前端 UI 审查与防重复修复
 
 - 机械化检查全部通过：无内联样式 / 无硬编码色值（含 rgba）/ Modal 均带 getYunaRootPopupContainer / 无 any / 渲染层无 SSE·WebSocket·EventSource 常驻连接 / check-localhost-banned、check-comment-sanitize、check-renderer-sse-banned 三脚本 PASS。

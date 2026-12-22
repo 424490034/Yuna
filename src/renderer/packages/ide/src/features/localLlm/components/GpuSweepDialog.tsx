@@ -9,8 +9,6 @@ import {
   LOCAL_LLM_CPU_MOE_MODES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmGpuSweepStatus,
-  type LocalLlmKvCacheType,
-  type LocalLlmCpuMoeMode,
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
@@ -26,6 +24,12 @@ import {
   writeVramCalibration,
 } from '../utils/localLlmCalibration';
 import { FieldRow, ResultTable, ResultRow, ResultHead, Notice } from './gpuSweepDialogStyled';
+import {
+  parseBatchSizes,
+  parseCandidates,
+  parseCpuMoeModes,
+  parseKvCacheTypes,
+} from '../utils/gpuSweepParse';
 
 // 扫描窗口属性
 interface GpuSweepDialogProps {
@@ -35,80 +39,6 @@ interface GpuSweepDialogProps {
   onClose: () => void;
   // 当前快照
   snapshot: LocalLlmSnapshot;
-}
-
-// 解析候选层数：逗号/空白分隔，去重后 1–8 个、0–200
-function parseCandidates(input: string): number[] | null {
-  const values = input
-    .split(/[\s,，]+/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => Number(part));
-  if (
-    values.length === 0 ||
-    values.length > 8 ||
-    values.some((value) => !Number.isInteger(value) || value < 0 || value > 200)
-  ) {
-    return null;
-  }
-  return [...new Set(values)];
-}
-
-// 解析 KV 缓存类型候选；空文本表示不增加这一维
-function parseKvCacheTypes(input: string): LocalLlmKvCacheType[] | null {
-  if (!input.trim()) {
-    return [];
-  }
-  const values = input
-    .split(/[\s,，]+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (
-    values.some(
-      (value) => !LOCAL_LLM_KV_CACHE_TYPES.includes(value as LocalLlmKvCacheType),
-    )
-  ) {
-    return null;
-  }
-  return [...new Set(values)] as LocalLlmKvCacheType[];
-}
-
-// 解析批次大小候选；空文本表示不增加这一维
-function parseBatchSizes(input: string): number[] | null {
-  if (!input.trim()) {
-    return [];
-  }
-  const values = input
-    .split(/[\s,，]+/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => Number(part));
-  if (
-    values.length === 0 ||
-    values.some((value) => !Number.isInteger(value) || value < 1 || value > 65536)
-  ) {
-    return null;
-  }
-  return [...new Set(values)];
-}
-
-// 解析 CPU MoE 模式候选；空文本表示不增加这一维
-function parseCpuMoeModes(input: string): LocalLlmCpuMoeMode[] | null {
-  if (!input.trim()) {
-    return [];
-  }
-  const values = input
-    .split(/[\s,，]+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (
-    values.some(
-      (value) => !LOCAL_LLM_CPU_MOE_MODES.includes(value as LocalLlmCpuMoeMode),
-    )
-  ) {
-    return null;
-  }
-  return [...new Set(values)] as LocalLlmCpuMoeMode[];
 }
 
 // GPU 层数扫描窗口

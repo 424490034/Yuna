@@ -22,20 +22,10 @@ import {
   writeModelLibraryPreferences,
 } from '../utils/localLlmPreferences';
 import { LibraryToolbar } from './LibraryToolbar';
-import { ModelLogDialog } from './ModelLogDialog';
-import { AdaptersDialog } from './AdaptersDialog';
-import { DiscoverDialog } from './DiscoverDialog';
-import { BenchmarkDialog } from './BenchmarkDialog';
-import { QuantizeDialog } from './QuantizeDialog';
-import { ImatrixDialog } from './ImatrixDialog';
-import { HfConvertDialog } from './HfConvertDialog';
-import { LlamaBuildDialog } from './LlamaBuildDialog';
-import { GpuSweepDialog } from './GpuSweepDialog';
-import { LoraConvertDialog } from './LoraConvertDialog';
-import { ModeDefaultsDialog } from './ModeDefaultsDialog';
 import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
+import { ModelToolDialogs } from './ModelToolDialogs';
 import { LibraryColumn, MainLayout } from './localLlm.styles';
 
 // 模型库属性
@@ -164,49 +154,16 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
   }, []);
   // 打开运行日志窗口
   const handleOpenLogs = useCallback(() => setLogsOpen(true), []);
-  // 关闭运行日志窗口
-  const handleCloseLogs = useCallback(() => setLogsOpen(false), []);
-  // 打开 LoRA 适配器窗口
   const handleOpenAdapters = useCallback(() => setAdaptersOpen(true), []);
-  // 关闭 LoRA 适配器窗口
-  const handleCloseAdapters = useCallback(() => setAdaptersOpen(false), []);
-  // 打开 Hugging Face 模型发现窗口
   const handleOpenDiscover = useCallback(() => setDiscoverOpen(true), []);
-  // 关闭 Hugging Face 模型发现窗口
-  const handleCloseDiscover = useCallback(() => setDiscoverOpen(false), []);
-  // 打开速度测试窗口
   const handleOpenBenchmark = useCallback(() => setBenchmarkOpen(true), []);
-  // 关闭速度测试窗口
-  const handleCloseBenchmark = useCallback(() => setBenchmarkOpen(false), []);
-  // 打开量化任务窗口
   const handleOpenQuantize = useCallback(() => setQuantizeOpen(true), []);
-  // 关闭量化任务窗口
-  const handleCloseQuantize = useCallback(() => setQuantizeOpen(false), []);
-  // 打开 imatrix 生成窗口
   const handleOpenImatrix = useCallback(() => setImatrixOpen(true), []);
-  // 关闭 imatrix 生成窗口
-  const handleCloseImatrix = useCallback(() => setImatrixOpen(false), []);
-  // 打开 HF 转 GGUF 窗口
   const handleOpenHfConvert = useCallback(() => setHfConvertOpen(true), []);
-  // 关闭 HF 转 GGUF 窗口
-  const handleCloseHfConvert = useCallback(() => setHfConvertOpen(false), []);
-  // 打开 llama.cpp 构建目录窗口
   const handleOpenLlamaBuild = useCallback(() => setLlamaBuildOpen(true), []);
-  // 关闭 llama.cpp 构建目录窗口
-  const handleCloseLlamaBuild = useCallback(() => setLlamaBuildOpen(false), []);
-  // 打开 GPU 层数扫描窗口
   const handleOpenGpuSweep = useCallback(() => setGpuSweepOpen(true), []);
-  // 关闭 GPU 层数扫描窗口
-  const handleCloseGpuSweep = useCallback(() => setGpuSweepOpen(false), []);
-  // 打开 PEFT LoRA 转换窗口
   const handleOpenLoraConvert = useCallback(() => setLoraConvertOpen(true), []);
-  // 关闭 PEFT LoRA 转换窗口
-  const handleCloseLoraConvert = useCallback(() => setLoraConvertOpen(false), []);
-  // 打开按模式设置窗口
   const handleOpenModeDefaults = useCallback(() => setModeDefaultsOpen(true), []);
-  // 关闭按模式设置窗口
-  const handleCloseModeDefaults = useCallback(() => setModeDefaultsOpen(false), []);
-
   // 可选系列
   const familyOptions = useMemo(
     () => collectDistinctValues(snapshot.models.map((model) => model.family)),
@@ -314,44 +271,32 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
           onRenameModel={handleRenameModel}
         />
       </MainLayout>
-      <ModelLogDialog open={logsOpen} onClose={handleCloseLogs} />
-      <AdaptersDialog
-        open={adaptersOpen}
-        onClose={handleCloseAdapters}
-        models={snapshot.models}
-      />
-      <DiscoverDialog open={discoverOpen} onClose={handleCloseDiscover} />
-      <BenchmarkDialog
-        open={benchmarkOpen}
-        onClose={handleCloseBenchmark}
+      <ModelToolDialogs
         snapshot={snapshot}
-      />
-      <QuantizeDialog
-        open={quantizeOpen}
-        onClose={handleCloseQuantize}
-        snapshot={snapshot}
-      />
-      <ImatrixDialog
-        open={imatrixOpen}
-        onClose={handleCloseImatrix}
-        snapshot={snapshot}
-      />
-      <HfConvertDialog open={hfConvertOpen} onClose={handleCloseHfConvert} />
-      <LlamaBuildDialog
-        open={llamaBuildOpen}
-        onClose={handleCloseLlamaBuild}
-        snapshot={snapshot}
-      />
-      <GpuSweepDialog
-        open={gpuSweepOpen}
-        onClose={handleCloseGpuSweep}
-        snapshot={snapshot}
-      />
-      <LoraConvertDialog open={loraConvertOpen} onClose={handleCloseLoraConvert} />
-      <ModeDefaultsDialog
-        open={modeDefaultsOpen}
-        onClose={handleCloseModeDefaults}
-        snapshot={snapshot}
+        logsOpen={logsOpen}
+        adaptersOpen={adaptersOpen}
+        discoverOpen={discoverOpen}
+        benchmarkOpen={benchmarkOpen}
+        quantizeOpen={quantizeOpen}
+        imatrixOpen={imatrixOpen}
+        hfConvertOpen={hfConvertOpen}
+        llamaBuildOpen={llamaBuildOpen}
+        gpuSweepOpen={gpuSweepOpen}
+        loraConvertOpen={loraConvertOpen}
+        modeDefaultsOpen={modeDefaultsOpen}
+        onClose={(which) => {
+          if (which === 'logs') setLogsOpen(false);
+          if (which === 'adapters') setAdaptersOpen(false);
+          if (which === 'discover') setDiscoverOpen(false);
+          if (which === 'benchmark') setBenchmarkOpen(false);
+          if (which === 'quantize') setQuantizeOpen(false);
+          if (which === 'imatrix') setImatrixOpen(false);
+          if (which === 'hfConvert') setHfConvertOpen(false);
+          if (which === 'llamaBuild') setLlamaBuildOpen(false);
+          if (which === 'gpuSweep') setGpuSweepOpen(false);
+          if (which === 'loraConvert') setLoraConvertOpen(false);
+          if (which === 'modeDefaults') setModeDefaultsOpen(false);
+        }}
       />
     </>
   );

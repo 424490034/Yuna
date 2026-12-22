@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Select, Switch } from 'antd';
+import { Button } from 'antd';
 import type {
   ApiRequestLog,
   ApiServerSettings,
@@ -15,7 +15,10 @@ import type {
   PhoneStatus,
 } from '../../../../../../../../shared/localLlm/phone';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Title, Field, Row, Hint, Card, Table } from './developerWorkspaceStyled';
+import { Wrap, Column, Title, Row, Hint, Card } from './developerWorkspaceStyled';
+import { DeveloperLogCard } from './DeveloperLogCard';
+import { DeveloperPhoneCard } from './DeveloperPhoneCard';
+import { DeveloperSettingsCard } from './DeveloperSettingsCard';
 
 // 开发者工作区
 export function DeveloperWorkspace(): ReactElement {
@@ -218,127 +221,20 @@ export function DeveloperWorkspace(): ReactElement {
           </Hint>
           {message ? <Hint>{message}</Hint> : null}
         </Card>
-        <Card>
-          <Field>
-            <span>端口</span>
-            <InputNumber
-              min={1024}
-              max={65535}
-              value={settings.port}
-              onChange={(value) =>
-                setSettings((previous) => ({ ...previous, port: typeof value === 'number' ? value : previous.port }))
-              }
-            />
-          </Field>
-          <Field>
-            <span>监听地址</span>
-            <Select
-              value={settings.bind}
-              options={[
-                { value: 'localhost', label: '仅 127.0.0.1' },
-                { value: 'lan', label: '所有网卡（局域网可访问）' },
-              ]}
-              onChange={(value: 'localhost' | 'lan') => setSettings((previous) => ({ ...previous, bind: value }))}
-            />
-          </Field>
-          <Field>
-            <span>API Key（留空 = 不鉴权；客户端用 Authorization: Bearer &lt;key&gt;）</span>
-            <Input
-              value={settings.apiKey}
-              onChange={(event) => setSettings((previous) => ({ ...previous, apiKey: event.target.value }))}
-            />
-          </Field>
-          <Field>
-            <span>默认模型 ID（请求未指定模型时；空 = 已加载的模型）</span>
-            <Input
-              value={settings.defaultModelId}
-              onChange={(event) =>
-                setSettings((previous) => ({ ...previous, defaultModelId: event.target.value }))
-              }
-            />
-          </Field>
-          <Field>
-            <span>允许跨域（CORS）</span>
-            <Switch
-              checked={settings.cors}
-              onChange={(checked) => setSettings((previous) => ({ ...previous, cors: checked }))}
-            />
-          </Field>
-          <Field>
-            <span>未知模型时回退到默认 / 已加载模型</span>
-            <Switch
-              checked={settings.unknownModelFallback}
-              onChange={(checked) =>
-                setSettings((previous) => ({ ...previous, unknownModelFallback: checked }))
-              }
-            />
-          </Field>
-          <Field>
-            <span>应用打开管理页时自动启动服务器</span>
-            <Switch
-              checked={settings.autoStart}
-              onChange={(checked) => setSettings((previous) => ({ ...previous, autoStart: checked }))}
-            />
-          </Field>
-        </Card>
-        <Card>
-          <Hint>请求日志（最近 {logs.length} 条）</Hint>
-          <Table>
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>路径</th>
-                <th>模型</th>
-                <th>状态</th>
-                <th>耗时</th>
-                <th>流式</th>
-              </tr>
-            </thead>
-            <tbody>
-              {logs.slice(0, 50).map((log) => (
-                <tr key={log.id}>
-                  <td>{new Date(log.at).toLocaleTimeString()}</td>
-                  <td>{log.path}</td>
-                  <td>{log.model ?? log.requestedModel ?? ''}</td>
-                  <td>{log.status ?? ''}</td>
-                  <td>{log.durationMs !== undefined ? `${log.durationMs}ms` : ''}</td>
-                  <td>{log.stream ? '是' : ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-        <Card>
-          <Row>
-            <strong>手机访问</strong>
-            <Hint>
-              {phone
-                ? `${phone.state === 'on' ? `监听中 · 端口 ${phone.port}${phone.addresses.length ? ` · ${phone.addresses.join(', ')}` : ''}` : phone.state === 'error' ? `错误：${phone.error ?? '未知'}` : '未开启'} · 已连接 ${phone.clients.length} 台`
-                : '未读取'}
-            </Hint>
-            <Switch
-              checked={phone?.enabled ?? false}
-              onChange={(checked) => void setPhoneEnabled(checked)}
-            />
-            <Button size="small" disabled={!phone?.enabled} onClick={() => void loadPairing()}>
-              配对链接
-            </Button>
-            <Button size="small" disabled={!phone?.enabled} onClick={() => void rotateToken()}>
-              换新配对码
-            </Button>
-          </Row>
-          {pairing ? <Input.TextArea readOnly rows={2} value={pairing.url} aria-label="手机配对链接" /> : null}
-          {(phone?.clients ?? []).map((client) => (
-            <Row key={client.id}>
-              <Hint>
-                {client.device} · {client.address} · {new Date(client.connectedAt).toLocaleTimeString()}
-              </Hint>
-              <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void disconnectPhone(client.id)}>
-                断开
-              </Button>
-            </Row>
-          ))}
-        </Card>
+        <DeveloperSettingsCard
+          settings={settings}
+          onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))}
+        />
+        <DeveloperLogCard logs={logs} />
+        <DeveloperPhoneCard
+          phone={phone}
+          pairingUrl={pairing?.url ?? null}
+          busy={opsBusy}
+          onToggle={(checked) => void setPhoneEnabled(checked)}
+          onLoadPairing={() => void loadPairing()}
+          onRotate={() => void rotateToken()}
+          onDisconnect={(id) => void disconnectPhone(id)}
+        />
         <Card>
           <Row>
             <strong>写作训练记录</strong>

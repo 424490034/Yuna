@@ -3,29 +3,21 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Select } from 'antd';
+import { Button, Input } from 'antd';
 import type {
   MachineLists,
   OfferFilter,
-  OfferSort,
   RemoteOffer,
   VastInstance,
   VastStatus,
 } from '../../../../../../../../shared/localLlm/remote';
-import { DEFAULT_OFFER_FILTER, OFFER_SORTS } from '../../../../../../../../shared/localLlm/remote';
+import { DEFAULT_OFFER_FILTER } from '../../../../../../../../shared/localLlm/remote';
 import type { RemoteOpState } from '../../../../../../../../shared/localLlm/remoteOps';
 import type { RemoteTunnelInfo } from '../../../../../../../../shared/localLlm/remoteTunnels';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Title, Card, Row, Hint, SelectWidth, OpsOutput, ItemRow, Name } from './vastWorkspaceStyled';
-
-// 排序选项文案
-const SORT_LABELS: Record<OfferSort, string> = {
-  price: '价格从低到高',
-  value: '性价比（DLPerf / $）',
-  vram: '显存从大到小',
-  reliability: '可靠性优先',
-  down: '下行带宽优先',
-};
+import { Wrap, Column, Title, Card, Row, Hint } from './vastWorkspaceStyled';
+import { VastInstancesCard } from './VastInstancesCard';
+import { VastOffersCard } from './VastOffersCard';
 
 // vast.ai 面板
 export function VastWorkspace(): ReactElement {
@@ -172,6 +164,22 @@ export function VastWorkspace(): ReactElement {
     },
     [modelPath, opInstanceId, opPort, ops],
   );
+
+  // 启动本机文件上传任务
+  const uploadLocal = useCallback(async () => {
+    if (opInstanceId === null || ops?.running || !localPath.trim()) return;
+    try {
+      setOps(
+        await localLlmApi.remoteOpsStart({
+          kind: 'upload',
+          instanceId: opInstanceId,
+          localPath: localPath.trim(),
+        }),
+      );
+    } catch {
+      setMessage('上传任务未能启动');
+    }
+  }, [localPath, opInstanceId, ops]);
 
   // 操作运行中轮询状态
   useEffect(() => {
@@ -403,287 +411,57 @@ export function VastWorkspace(): ReactElement {
             </Button>
           </Row>
         </Card>
-        <Card>
-          <Row>
-            <strong>实例（{instances.length}）</strong>
-            <Button size="small" loading={busy} disabled={busy} onClick={() => void loadInstances()}>
-              读取实例
-            </Button>
-          </Row>
-          <Row>
-            <SelectWidth>
-              <Select
-                placeholder="操作实例"
-                value={opInstanceId ?? undefined}
-                options={instances.map((instance) => ({
-                  value: instance.id,
-                  label: `#${instance.id} ${instance.label || instance.gpuName}`,
-                }))}
-                onChange={(value: number) => setOpInstanceId(value)}
-              />
-            </SelectWidth>
-            <Input
-              placeholder="实例上的模型文件绝对路径"
-              value={modelPath}
-              onChange={(event) => setModelPath(event.target.value)}
-            />
-            <InputNumber
-              size="small"
-              min={1024}
-              max={65535}
-              value={opPort}
-              onChange={(value) => setOpPort(typeof value === 'number' ? value : 8080)}
-            />
-            <Button size="small" disabled={opInstanceId === null || !!ops?.running} onClick={() => void runOp('install')}>
-              安装环境
-            </Button>
-            <Button
-              size="small"
-              type="primary"
-              disabled={opInstanceId === null || !!ops?.running || !modelPath.trim()}
-              onClick={() => void runOp('start')}
-            >
-              启动服务
-            </Button>
-            <Button size="small" disabled={opInstanceId === null || !!ops?.running} onClick={() => void runOp('status')}>
-              查询状态
-            </Button>
-            <Button size="small" danger disabled={opInstanceId === null || !!ops?.running} onClick={() => void runOp('stop')}>
-              停止服务
-            </Button>
-            <Button
-              size="small"
-              loading={tunnelBusy}
-              disabled={opInstanceId === null || tunnelBusy}
-              onClick={() => void openTunnel()}
-            >
-              暴露到本地
-            </Button>
-          </Row>
-          <Row>
-            <Input
-              placeholder="模型仓库 org/name（下载 GGUF 到实例）"
-              value={repo}
-              onChange={(event) => setRepo(event.target.value)}
-            />
-            <Button size="small" disabled={opInstanceId === null || !!ops?.running || !repo.trim()} onClick={() => void downloadModel()}>
-              下载模型
-            </Button>
-            <Button size="small" loading={filesBusy} disabled={opInstanceId === null || filesBusy} onClick={() => void loadModelFiles()}>
-              列出模型文件
-            </Button>
-          </Row>
-          <Row>
-            <Input
-              placeholder="本机模型文件绝对路径（上传，≤32GB）"
-              value={localPath}
-              onChange={(event) => setLocalPath(event.target.value)}
-            />
-            <Button
-              size="small"
-              disabled={opInstanceId === null || !!ops?.running || !localPath.trim()}
-              onClick={() =>
-                void (async () => {
-                  if (opInstanceId === null) return;
-                  try {
-                    setOps(
-                      await localLlmApi.remoteOpsStart({
-                        kind: 'upload',
-                        instanceId: opInstanceId,
-                        localPath: localPath.trim(),
-                      }),
-                    );
-                  } catch {
-                    setMessage('上传任务未能启动');
-                  }
-                })()
-              }
-            >
-              上传到实例
-            </Button>
-          </Row>
-          {modelFiles.map((file) => (
-            <Row key={file.path}>
-              <Hint>{`${file.name} · ${Math.round(file.size / 1024 / 1024)}MB · ${file.path}`}</Hint>
-              <Button size="small" onClick={() => setModelPath(file.path)}>
-                用作启动路径
-              </Button>
-            </Row>
-          ))}
-          {ops ? (
-            <OpsOutput aria-label="远程操作输出">
-              {ops.running ? `执行中（${ops.kind} · 实例 ${ops.instanceId}）\n` : ''}
-              {ops.error ? `错误：${ops.error}\n` : ''}
-              {ops.lines.slice(-12).join('\n')}
-            </OpsOutput>
-          ) : null}
-          {tunnels.length > 0 ? (
-            <Row>
-              {tunnels.map((tunnel) => (
-                <Hint key={tunnel.key}>
-                  {`vast/${tunnel.name} → 127.0.0.1:${tunnel.localPort}（${
-                    tunnel.status === 'ready' ? '就绪' : tunnel.status === 'opening' ? '连接中' : '已断开'
-                  }）`}
-                  <Button size="small" loading={tunnelBusy} disabled={tunnelBusy} onClick={() => void closeTunnel(tunnel.key)}>
-                    关闭
-                  </Button>
-                </Hint>
-              ))}
-            </Row>
-          ) : null}
-          {instances.map((instance) => (
-            <ItemRow key={instance.id}>
-              <Name>
-                #{instance.id} {instance.label || instance.gpuName} · {instance.numGpus}×{instance.gpuRamMiB}MiB
-              </Name>
-              <Hint>{`${instance.status} · $${instance.dollarsPerHour.toFixed(3)}/h`}</Hint>
-              {rentals.app.includes(instance.id) ? <Hint>本应用租的</Hint> : null}
-              {rentals.attached.includes(instance.id) ? <Hint>已附着</Hint> : null}
-              <Button
-                size="small"
-                loading={probing === instance.id}
-                disabled={probing !== null}
-                onClick={() => void probeInstance(instance.id)}
-              >
-                探测
-              </Button>
-              <Button
-                size="small"
-                loading={attaching}
-                disabled={attaching}
-                onClick={() => void toggleAttach(instance.id, !rentals.attached.includes(instance.id))}
-              >
-                {rentals.attached.includes(instance.id) ? '停止使用' : '附着使用'}
-              </Button>
-              {probes[instance.id] ? (
-                <Hint>
-                  {probes[instance.id].text}
-                  {probes[instance.id].hostkey ? (
-                    <Button size="small" onClick={() => void forgetHostkey(instance.id)}>
-                      遗忘主机密钥
-                    </Button>
-                  ) : null}
-                </Hint>
-              ) : null}
-              <Button size="small" disabled={busy} onClick={() => void act(instance.id, 'start')}>
-                启动
-              </Button>
-              <Button size="small" disabled={busy} onClick={() => void act(instance.id, 'stop')}>
-                停止
-              </Button>
-              <Button size="small" danger disabled={busy} onClick={() => void act(instance.id, 'destroy')}>
-                销毁
-              </Button>
-            </ItemRow>
-          ))}
-        </Card>
-        <Card>
-          <strong>优惠搜索</strong>
-          <Row>
-            <Hint>显存 ≥ GB</Hint>
-            <InputNumber
-              size="small"
-              min={1}
-              max={2000}
-              value={filter.minVramGb}
-              onChange={(value) =>
-                setFilter((p) => ({ ...p, minVramGb: typeof value === 'number' ? value : p.minVramGb }))
-              }
-            />
-            <Hint>$/时 ≤</Hint>
-            <InputNumber
-              size="small"
-              min={0.01}
-              step={0.1}
-              value={filter.maxDollarsPerHour ?? undefined}
-              onChange={(value) =>
-                setFilter((p) => ({ ...p, maxDollarsPerHour: typeof value === 'number' ? value : null }))
-              }
-            />
-            <Input
-              size="small"
-              value={filter.gpuName}
-              placeholder="显卡型号（可空）"
-              onChange={(event) => setFilter((p) => ({ ...p, gpuName: event.target.value }))}
-            />
-            <Select
-              size="small"
-              value={filter.sort}
-              options={OFFER_SORTS.map((s) => ({ value: s, label: SORT_LABELS[s] }))}
-              onChange={(value: OfferSort) => setFilter((p) => ({ ...p, sort: value }))}
-            />
-            <Button size="small" type="primary" loading={busy} disabled={busy} onClick={() => void search()}>
-              搜索
-            </Button>
-          </Row>
-          {offers ? <Hint>返回 {offers.length} 条（忽略名单隐藏 {hiddenCount} 条）</Hint> : null}
-          {(offers ?? []).slice(0, 20).map((offer) => (
-            <ItemRow key={offer.id}>
-              <Name>
-                {offer.gpuName} ×{offer.numGpus} · {offer.geolocation} · 机器 {offer.machineId}
-              </Name>
-              <Hint>
-                ${offer.dollarsPerHour.toFixed(3)}/h · 可靠性 {Math.round(offer.reliability * 100)}%
-              </Hint>
-              <Button
-                size="small"
-                type="primary"
-                loading={renting === offer.id}
-                disabled={renting !== null}
-                onClick={() => void rentOffer(offer.id)}
-              >
-                租用
-              </Button>
-              <Button
-                size="small"
-                loading={marking === `favorite:${offer.machineId}`}
-                disabled={marking !== null}
-                onClick={() => void mark('favorite', offer.machineId, favorites.has(offer.machineId))}
-              >
-                {favorites.has(offer.machineId) ? '取消收藏' : '收藏'}
-              </Button>
-              <Button
-                size="small"
-                loading={marking === `ignore:${offer.machineId}`}
-                disabled={marking !== null}
-                onClick={() => void mark('ignore', offer.machineId, ignored.has(offer.machineId))}
-              >
-                {ignored.has(offer.machineId) ? '取消忽略' : '忽略'}
-              </Button>
-            </ItemRow>
-          ))}
-        </Card>
-        <Card>
-          <strong>忽略 {machines?.ignored.length ?? 0} · 收藏 {machines?.favorites.length ?? 0}</strong>
-          {(machines?.favorites ?? []).map((favorite) => (
-            <ItemRow key={`f-${favorite.machineId}`}>
-              <Name>机器 {favorite.machineId} · {favorite.gpu}</Name>
-              <Hint>{favorite.note}</Hint>
-              <Button
-                size="small"
-                loading={marking === `favorite:${favorite.machineId}`}
-                disabled={marking !== null}
-                onClick={() => void mark('favorite', favorite.machineId, true)}
-              >
-                取消收藏
-              </Button>
-            </ItemRow>
-          ))}
-          {(machines?.ignored ?? []).map((ignoredMachine) => (
-            <ItemRow key={`i-${ignoredMachine.machineId}`}>
-              <Name>机器 {ignoredMachine.machineId} · {ignoredMachine.gpu}</Name>
-              <Hint>{ignoredMachine.note}</Hint>
-              <Button
-                size="small"
-                loading={marking === `ignore:${ignoredMachine.machineId}`}
-                disabled={marking !== null}
-                onClick={() => void mark('ignore', ignoredMachine.machineId, true)}
-              >
-                取消忽略
-              </Button>
-            </ItemRow>
-          ))}
-        </Card>
+        <VastInstancesCard
+          instances={instances}
+          busy={busy}
+          pageLoading={pageLoading}
+          opInstanceId={opInstanceId}
+          modelPath={modelPath}
+          opPort={opPort}
+          repo={repo}
+          localPath={localPath}
+          modelFiles={modelFiles}
+          ops={ops}
+          tunnels={tunnels}
+          rentals={rentals}
+          attaching={attaching}
+          tunnelBusy={tunnelBusy}
+          filesBusy={filesBusy}
+          probing={probing}
+          probes={probes}
+          onSetOpInstance={(value) => setOpInstanceId(value)}
+          onSetModelPath={(value) => setModelPath(value)}
+          onSetOpPort={(value) => setOpPort(value)}
+          onSetRepo={(value) => setRepo(value)}
+          onSetLocalPath={(value) => setLocalPath(value)}
+          onRunOp={(kind) => void runOp(kind)}
+          onDownload={() => void downloadModel()}
+          onUpload={() => void uploadLocal()}
+          onListFiles={() => void loadModelFiles()}
+          onOpenTunnel={() => void openTunnel()}
+          onCloseTunnel={(key) => void closeTunnel(key)}
+          onProbe={(id) => void probeInstance(id)}
+          onToggleAttach={(id, attach) => void toggleAttach(id, attach)}
+          onForgetHostkey={(id) => void forgetHostkey(id)}
+          onAct={(id, action) => void act(id, action)}
+          onLoadInstances={() => void loadInstances()}
+          onRefresh={() => void refresh()}
+        />
+        <VastOffersCard
+          filter={filter}
+          onFilter={(patch) => setFilter((previous) => ({ ...previous, ...patch }))}
+          busy={busy}
+          onSearch={() => void search()}
+          offers={offers}
+          hiddenCount={hiddenCount}
+          renting={renting}
+          marking={marking}
+          ignored={ignored}
+          favorites={favorites}
+          machines={machines}
+          onRent={(id) => void rentOffer(id)}
+          onMark={(kind, machineId, unmark) => void mark(kind, machineId, unmark)}
+        />
       </Column>
     </Wrap>
   );
