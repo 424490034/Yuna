@@ -1782,6 +1782,20 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：语音服务（whisper-server / llama-tts 进程、状态、下载）与语音设置 UI。
 
+## 179. 语音服务（whisper-server 转写 / llama-tts 朗读 / 资源下载）
+
+- 新增 `main/utils/localLlm/voiceDownload.ts`：`downloadFile`（`.part` → 校验大小 / sha256 → 改名）、`hfFileInfo`（HEAD 读 x-linked-etag / x-linked-size）、`pickWhisperAsset`（CPU / CUDA 资产、新版本优先）。
+- 新增 `main/utils/localLlm/voiceService.ts`：
+  - `whisperArgs` / `ttsArgs` / `findFile`；`freePort`（net 临时监听取端口）；`killTree` 用 `terminateLocalLlmProcessTree`；
+  - `VoiceService.status()`：whisper-server / 模型 / llama-tts / TTS 模型路径与当前下载；
+  - `transcribe(wav)`：WAV 校验与大小上限 → 按配置复用 / 启动 whisper-server（等待最多 2 分钟、CPU 隐藏 GPU）→ POST `/inference` → `cleanTranscript`；空闲 10 分钟自动停止；
+  - `speak(id, text)`：`speakableText` + `speechParts` 分段 → llama-tts 每段一个 WAV → `onAudio({ id, part, wav, last })`；兼容不支持 `-o` 的旧版本；
+  - `get(what)`：whisper 模型 / TTS 两个文件 / whisper.cpp 发布包下载解压；`cancelGet` / `stopSpeaking` / `dispose`。
+- 新增 `voiceService.test.ts`（参数、资产挑选、findFile、status、转写输入校验）。
+- 验证：voiceService 测试 3 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：语音路由 / API 与语音设置 UI（麦克风转写、朗读按钮）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
