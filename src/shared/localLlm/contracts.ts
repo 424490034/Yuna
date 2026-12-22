@@ -1709,6 +1709,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   ragSearch: { name: 'LocalLlmRagSearch', path: '/local-llm/rag/search' },
   ragSettingsGet: { name: 'LocalLlmRagSettingsGet', path: '/local-llm/rag/settings-get' },
   ragSettingsSave: { name: 'LocalLlmRagSettingsSave', path: '/local-llm/rag/settings-save' },
+  // PDF 读取
+  pdfRead: { name: 'LocalLlmPdfRead', path: '/local-llm/pdf/read' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

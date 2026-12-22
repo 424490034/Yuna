@@ -23,7 +23,7 @@
 | mcp（参考的 MCP 页） | 713 | — | 宿主已有 MCP 管理；REA 工具经宿主 MCP 调用 |
 | models（模型管理） | 3111 | ✅ | `LocalLlmService` / 模型库 / 量化 / imatrix / LoRA / HF 转换 / GPU 扫描 |
 | novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts`；缺 records / watch / voice 等 |
-| pdf（PDF 抽取） | 1396 | ✗ | 未搬运 |
+| pdf（PDF 抽取） | 1396 | ◐ | `pdf.ts` 类型 + `pdfText.ts`（页码 / 拼行 / 搜索 / 排版）+ `pdfExtract.ts`（pdf.js 读取）+ `pdfService.ts`（read_pdf / 附件 / RAG 页读取）+ `/local-llm/pdf/read` 路由 / API + RAG 索引已接入；缺 office / 图片页与 UI 入口 |
 | phone（手机访问） | 784 | ✗ | 未搬运 |
 | prompts（提示词库） | 105 | ✅ | 纯逻辑 + 存储 + 6 条路由 / API + 提示词库窗口（编辑 / 删除 / 导入导出）+ Coding 输入框 “/” 命令匹配与字段填充 |
 | python（Python 沙箱工具） | 124 | ✗ | 未搬运 |

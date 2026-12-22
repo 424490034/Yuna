@@ -195,6 +195,8 @@ import { ServerEmbedder } from '../../../localLlm/ragEmbedder';
 import { resolveLlamaServer } from '../../../localLlm/LocalLlmBuildConfig';
 import { readRagSettings, writeRagSettings } from '../../../localLlm/ragSettingsStore';
 import { ragBlock, withinBudget } from '../../../../../shared/localLlm/rag';
+import { readPdfTool } from '../../../localLlm/pdfService';
+import { readPdfPages } from '../../../localLlm/pdfService';
 import type {
   RagFolder,
   RagHit,
@@ -727,6 +729,15 @@ export interface LocalLlmRouteHandlers {
   ragSettingsSave: (
     context?: LocalLlmHandlerContext<{ settings: RagSettings }>,
   ) => Promise<RagSettings>;
+  // PDF 读取
+  pdfRead: (
+    context?: LocalLlmHandlerContext<{
+      path: string;
+      pages?: string | null;
+      query?: string;
+      offset?: number;
+    }>,
+  ) => Promise<{ text: string; isError: boolean }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -871,6 +882,7 @@ export function createLocalLlmHandlers(
       ragService = new RagService({
         dataDir: path.join(path.dirname(service.getConfigFilePath()), 'rag'),
         embedder: ragEmbedder,
+        readPdf: (target, signal) => readPdfPages(target, signal),
         onChange: () => undefined,
       });
     }
@@ -3243,6 +3255,15 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async pdfRead(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.path !== 'string' || !body.path.trim()) throw unavailable();
+      return readPdfTool(body.path.trim(), {
+        pages: typeof body.pages === 'string' ? body.pages : null,
+        query: typeof body.query === 'string' ? body.query : '',
+        offset: typeof body.offset === 'number' ? body.offset : undefined,
+      });
     },
     async reTools() {
       try {

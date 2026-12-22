@@ -1889,6 +1889,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：Writing / Adventure / RE 的对话注入，或 pdf / phone / guided / re-clone。
 
+## 189. PDF 抽取（pdf.js）与 read_pdf 入口
+
+- 新增 `shared/localLlm/pdf.ts`：`MAX_PDF_ATTACH_BYTES`、`isPdfFile`、`PdfAttachmentResult`。
+- 新增 `main/utils/localLlm/pdfText.ts`：`PdfProblem`、`parsePageRange`、`formatPageList`、`itemsToText`（基线 / 间隙拼行）、`matchesOnPage`、`renderPages`（预算截断 + 续读 offset/pages）、`renderSearch`、`attachmentText`（字符上限截断）。
+- 新增 `main/utils/localLlm/pdfExtract.ts`：`loadPdfjs`（legacy 构建 + 假 worker + DOMMatrix/Path2D 空壳）、`hasPdfMagic`、`runPdfJob`（pages / search / document 三种任务，禁用字体 / XFA / 网络取回，页间 stop 检查；`pdfjsWorker.d.ts` 补类型）。
+- 新增 `main/utils/localLlm/pdfService.ts`：`readPdfTool`（路径 / 大小 / 魔数校验、网络路径拒绝、query 或 pages+offset 用法、超时 60s）、`readPdfAttachment`、`readPdfPages`（RAG 索引用）；handlers 的 `getRag` 接入 `readPdf`。
+- 新增路由 `/local-llm/pdf/read` 与 `LocalLlmApi.readPdf`。
+- 新增 `pdfText.test.ts`（5 用例）与 `pdfService.test.ts`（2 用例，抽取层用桩：Jest CJS 无法直接加载 ESM）。
+- 验证：全量 localLlm 回归 99 suites / 538 tests 通过；ESLint exit 0；typecheck 维持基线 40 个无关错误。
+
+下一步：phone（手机访问）或 guided 增强 / re clone。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

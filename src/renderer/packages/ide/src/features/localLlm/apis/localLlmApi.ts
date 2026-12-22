@@ -489,6 +489,13 @@ export interface LocalLlmApi {
   ) => Promise<{ ok: true; hits: RagHit[] } | { ok: false; error: string }>;
   ragSettingsGet: () => Promise<RagSettings>;
   ragSettingsSave: (settings: RagSettings) => Promise<RagSettings>;
+  // PDF 读取
+  readPdf: (input: {
+    path: string;
+    pages?: string | null;
+    query?: string;
+    offset?: number;
+  }) => Promise<{ text: string; isError: boolean }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1742,6 +1749,12 @@ export const localLlmApi: LocalLlmApi = {
   },
   async ragSettingsSave(settings) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.ragSettingsSave.path, { settings })) as RagSettings;
+  },
+  async readPdf(input) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.pdfRead.path, input)) as {
+      text: string;
+      isError: boolean;
+    };
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

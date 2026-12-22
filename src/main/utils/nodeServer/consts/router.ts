@@ -1253,6 +1253,7 @@ export enum NodeIPCServerUrl {
   LocalLlmRagSearch = '/local-llm/rag/search',
   LocalLlmRagSettingsGet = '/local-llm/rag/settings-get',
   LocalLlmRagSettingsSave = '/local-llm/rag/settings-save',
+  LocalLlmPdfRead = '/local-llm/pdf/read',
   LocalLlmReTools = '/local-llm/re/tools',
   LocalLlmReSessions = '/local-llm/re/sessions',
   LocalLlmReSessionGet = '/local-llm/re/session-get',

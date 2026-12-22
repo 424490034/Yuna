@@ -187,6 +187,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     ragSearch: jest.fn(),
     ragSettingsGet: jest.fn(),
     ragSettingsSave: jest.fn(),
+    readPdf: jest.fn(),
     reTools: jest.fn(async () => []),
     reSessions: jest.fn(async () => []),
     reSessionGet: jest.fn(async () => null),

@@ -818,6 +818,7 @@ describe('导出常量冻结', () => {
       ragSearch: { name: 'LocalLlmRagSearch', path: '/local-llm/rag/search' },
       ragSettingsGet: { name: 'LocalLlmRagSettingsGet', path: '/local-llm/rag/settings-get' },
       ragSettingsSave: { name: 'LocalLlmRagSettingsSave', path: '/local-llm/rag/settings-save' },
+      pdfRead: { name: 'LocalLlmPdfRead', path: '/local-llm/pdf/read' },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },

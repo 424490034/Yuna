@@ -340,3 +340,6 @@ export const localLlmRagReindexHandler = handlers.ragReindex;
 export const localLlmRagSearchHandler = handlers.ragSearch;
 export const localLlmRagSettingsGetHandler = handlers.ragSettingsGet;
 export const localLlmRagSettingsSaveHandler = handlers.ragSettingsSave;
+
+// PDF 读取
+export const localLlmPdfReadHandler = handlers.pdfRead;
