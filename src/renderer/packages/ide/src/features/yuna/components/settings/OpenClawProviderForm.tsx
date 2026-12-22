@@ -18,6 +18,12 @@ import {
 import type { ProviderProxyOverride } from '../../../../../../../../shared/ide/proxySettings';
 import type { ProviderPolicySetting } from '../../types/providerPolicyTypes';
 import { ModelsProviderPolicyFields } from './models/ModelsProviderPolicyFields';
+import { OpenClawModelPickerField } from './OpenClawModelPickerField';
+import { normalizeOpenClawModels } from '../../utils/openClawModelPickerCore';
+import {
+	useOpenClawModelDiscovery,
+	type OpenClawModelDiscoveryShell,
+} from '../../hooks/useOpenClawModelDiscovery';
 import type {
 	OpenClawAccountItem,
 	OpenClawAccountPayload,
@@ -66,6 +72,8 @@ export interface OpenClawProviderFormProps {
 	policy?: ProviderPolicySetting;
 	/** 策略变更（变更即落盘，与本地抽屉语义一致） */
 	onPolicyChange?: (next: ProviderPolicySetting) => void;
+	/** 渲染进程 shell（模型发现走 settings:discoverProviderModels） */
+	shell?: OpenClawModelDiscoveryShell | null;
 	onCancel: () => void;
 }
 
@@ -75,21 +83,6 @@ const PROTOCOL_OPTIONS = [
 	'openai-responses',
 	'anthropic-messages',
 ] as const;
-
-/** 规范化多模型列表（按行拆分、去空白、去重） */
-function normalizeModelsText(text: string): string[] {
-	const seen = new Set<string>();
-	const out: string[] = [];
-	for (const line of text.split('\n')) {
-		const model = line.trim();
-		if (!model || seen.has(model)) {
-			continue;
-		}
-		seen.add(model);
-		out.push(model);
-	}
-	return out;
-}
 
 /** 判定 vendor 是否可在 IDE 表单配置（仅 api_key/local 类，纯 OAuth 预设排除） */
 function isKeyConfigurableVendor(vendor: OpenClawVendorItem): boolean {
@@ -106,6 +99,7 @@ export function OpenClawProviderForm({
 	initialIdentityOverride,
 	policy,
 	onPolicyChange,
+	shell,
 	onCancel,
 }: OpenClawProviderFormProps) {
 	const { t } = useI18n();
@@ -116,11 +110,13 @@ export function OpenClawProviderForm({
 	const [apiKey, setApiKey] = useState('');
 	const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? '');
 	const [modelId, setModelId] = useState(editing?.model ?? '');
-	const [modelsText, setModelsText] = useState(
-		(editing?.fallbackModels ?? []).join('\n'),
+	const [fallbackModels, setFallbackModels] = useState<string[]>(() =>
+		normalizeOpenClawModels(editing?.fallbackModels),
 	);
 	const [apiProtocol, setApiProtocol] = useState(
-		editing?.apiProtocol ?? 'openai-completions',
+		editing?.apiProtocol ??
+			vendors.find((vendor) => vendor.id === editing?.type)?.apiProtocol ??
+			'openai-completions',
 	);
 	const [enableVision, setEnableVision] = useState(
 		(editing?.metadata?.enableVision as boolean | undefined) === true,
@@ -183,12 +179,26 @@ export function OpenClawProviderForm({
 		selectedVendorId === 'custom' || selectedVendorId === 'ollama';
 	const requiresKey = selectedVendor?.requiresApiKey === true;
 
+	// info 模型列表发现：按当前 URL / API Key / 协议拉取，主模型与备选模型下拉共用
+	const discoveryBaseUrl = baseUrl.trim() || selectedVendor?.defaultBaseUrl || '';
+	const modelDiscovery = useOpenClawModelDiscovery({
+		shell: shell ?? null,
+		editingAccountId: editing?.id,
+		// info 未展示地址输入的预设沿用供应商默认地址；展示地址输入时以表单值为准
+		baseUrl: discoveryBaseUrl,
+		apiKey,
+		apiProtocol,
+		requireBaseUrl: showBaseUrl && !selectedVendor?.defaultBaseUrl,
+		requiresApiKey: selectedVendor?.requiresApiKey !== false,
+	});
+
 	/** 切换预设时回填默认值 */
 	const handleSelectVendor = useCallback(
 		(vendor: OpenClawVendorItem) => {
 			setSelectedVendorId(vendor.id);
 			setBaseUrl(vendor.defaultBaseUrl ?? '');
 			setModelId(vendor.defaultModelId ?? '');
+			setApiProtocol(vendor.apiProtocol ?? 'openai-completions');
 			setError(null);
 			setTestHint(null);
 		},
@@ -218,7 +228,7 @@ export function OpenClawProviderForm({
 		setTestHint(null);
 		try {
 			// info 探测模型 id：模型 ID 字段优先，回落多模型列表首项（均无则不传，由后端兜底）
-			const probeModelId = modelId.trim() || normalizeModelsText(modelsText)[0] || undefined;
+			const probeModelId = modelId.trim() || fallbackModels[0] || undefined;
 			const result = await onValidate({
 				providerId: editing?.id || selectedVendor.id,
 				apiKey: apiKey.trim() || undefined,
@@ -236,7 +246,7 @@ export function OpenClawProviderForm({
 		} finally {
 			setTesting(false);
 		}
-	}, [apiKey, apiProtocol, baseUrl, editing?.id, isCustomish, modelId, modelsText, onValidate, selectedVendor, t]);
+	}, [apiKey, apiProtocol, baseUrl, editing?.id, fallbackModels, isCustomish, modelId, onValidate, selectedVendor, t]);
 
 	/** 提交保存（新增/编辑共用，字段校验沿用 openclaw 规则） */
 	const handleSubmit = useCallback(async () => {
@@ -289,7 +299,7 @@ export function OpenClawProviderForm({
 						...(showBaseUrl ? { baseUrl: baseUrl.trim() || undefined } : {}),
 						...(isCustomish ? { apiProtocol } : {}),
 						...(showModelId ? { model: trimmedModelId || undefined } : {}),
-						fallbackModels: normalizeModelsText(modelsText),
+						fallbackModels: normalizeOpenClawModels(fallbackModels),
 						metadata,
 					},
 					apiKey: trimmedKey || undefined,
@@ -311,7 +321,7 @@ export function OpenClawProviderForm({
 						baseUrl: baseUrl.trim() || undefined,
 						apiProtocol: isCustomish ? apiProtocol : undefined,
 						model: showModelId ? trimmedModelId || undefined : undefined,
-						fallbackModels: normalizeModelsText(modelsText),
+						fallbackModels: normalizeOpenClawModels(fallbackModels),
 						metadata: { enableVision },
 						enabled: true,
 						isDefault: false,
@@ -340,7 +350,7 @@ export function OpenClawProviderForm({
 		isCustomish,
 		label,
 		modelId,
-		modelsText,
+		fallbackModels,
 		onSubmit,
 		selectedVendor,
 		selectedVendorId,
@@ -478,28 +488,20 @@ export function OpenClawProviderForm({
 						</label>
 					) : null}
 					{showModelId ? (
-						<label className="ref-settings-field ref-settings-field--compact">
-							<span>{t('settings.openclawFormModelId')}</span>
-							<input
-								value={modelId}
-								onChange={(e) => setModelId(e.target.value)}
-								placeholder={selectedVendor.modelIdPlaceholder}
-								autoComplete="off"
-							/>
-						</label>
-					) : null}
-					<div className="ref-settings-field ref-settings-field--compact">
-						<span>{t('settings.openclawFormModelsList')}</span>
-						<textarea
-							className="ref-settings-ocp-models"
-							value={modelsText}
-							onChange={(e) => setModelsText(e.target.value)}
-							placeholder={t('settings.openclawFormModelsListPh')}
+						<OpenClawModelPickerField
+							label={t('settings.openclawFormModelId')}
+							testId="openclaw-primary-model"
+							discovery={modelDiscovery}
+							selection={{ mode: 'single', value: modelId, onChange: setModelId }}
 						/>
-						<p className="ref-settings-field-hint">
-							{t('settings.openclawFormModelsListHint')}
-						</p>
-					</div>
+					) : null}
+					<OpenClawModelPickerField
+						label={t('settings.openclawFormModelsList')}
+						testId="openclaw-fallback-models"
+						hint={t('settings.openclawFormModelsListHint')}
+						discovery={modelDiscovery}
+						selection={{ mode: 'multiple', values: fallbackModels, onChange: setFallbackModels }}
+					/>
 					{isCustomish ? (
 						<div className="ref-settings-field ref-settings-field--compact">
 							<span>{t('settings.openclawFormProtocol')}</span>

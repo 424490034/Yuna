@@ -1,4 +1,5 @@
 /** Provider 供应商静态注册表（本地处理，不通过 Gateway RPC） */
+import { getProviderConfig } from '../../../../openclaw/utils/provider-registry';
 
 /** 供应商定义 */
 interface ProviderVendorDefinition {
@@ -306,7 +307,21 @@ const PROVIDER_VENDORS: ProviderVendorDefinition[] = [
   },
 ];
 
-/** 返回供应商列表（本地静态数据，不经过 Gateway RPC） */
+/** 共享注册表未声明的供应商协议兜底（仅用于拉取模型列表） */
+const VENDOR_API_PROTOCOL_FALLBACKS: Record<string, string> = {
+  anthropic: 'anthropic-messages',
+  google: 'google-gemini',
+};
+
+/** 返回供应商列表（本地静态数据，不经过 Gateway RPC；补齐共享注册表的默认地址与协议） */
 export default async function () {
-  return PROVIDER_VENDORS;
+  return PROVIDER_VENDORS.map((vendor) => {
+    const providerConfig = getProviderConfig(vendor.id);
+    return {
+      ...vendor,
+      defaultBaseUrl: vendor.defaultBaseUrl ?? providerConfig?.baseUrl,
+      apiProtocol:
+        providerConfig?.api ?? VENDOR_API_PROTOCOL_FALLBACKS[vendor.id],
+    };
+  });
 }

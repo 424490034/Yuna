@@ -41,6 +41,8 @@ export interface OpenClawVendorItem {
   placeholder?: string;
   requiresApiKey?: boolean;
   defaultBaseUrl?: string;
+  /** 请求协议（由共享注册表补齐，模型发现用） */
+  apiProtocol?: string;
   showBaseUrl?: boolean;
   showModelId?: boolean;
   showModelIdInDevModeOnly?: boolean;

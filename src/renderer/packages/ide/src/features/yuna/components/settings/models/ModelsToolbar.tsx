@@ -168,6 +168,7 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 					initialIdentityOverride={editingOpenclawAccount ? providerIdentityOverrides?.[`ocp-${editingOpenclawAccount.id}`] : undefined}
 					policy={editingPolicy}
 					onPolicyChange={handleEditingPolicyChange}
+					shell={shell}
 					onCancel={openclawBridge.closeOpenclawForm}
 				/>
 			</SettingsOverlayDrawer>
