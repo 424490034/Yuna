@@ -63,6 +63,22 @@
 - module/select → ready；instances/load → inst-1 ready；coding/chat → 200 真实文本。
 - 工具弹窗批量 10 项全部 OK（含运行日志真实 llama-server 内容、按模式内置采样、GPU 扫描候选表单）。
 
+## Round4：Writing 深度 / Adventure / RE / 开发者 API
+
+| 功能 | 操作路径 | 结果 |
+| --- | --- | --- |
+| Writing 设定集 | 侧栏「设定」→ 打开设定集 → 新建「林晚（主角）」→ 填正文保存 | 通过（条目列表与表单回显正常） |
+| Writing 状态追踪 | 侧栏「状态」→ 打开状态追踪 → 新增事实 | 通过：「林晚（主角） · 位置 · 位于东京中央博物馆修复室（当前生效）」 |
+| Writing 续写 | 「续写」按钮 → 任务状态轮询 | done，正文增长 |
+| Adventure 新建 | 新建冒险 → 填标题/前提 → 开始 | 通过：开局段落生成，状态「完成」 |
+| Adventure 自定义行动 | 行动输入框 + Enter | 通过：新分支生成，状态面板出现「物品/属性/事实」结构化字段（SmolLM2 输出语义乱，属模型能力，链路正确） |
+| RE 新建会话 | 新建会话（标题）→ 创建 | 通过 |
+| RE 对话 | 输入问题 → 发送 | 通过：模型回复渲染（无 REA 工具提示也正确显示） |
+| 开发者 API 服务器 | UI 启动 → 外部 curl 等价验证 → UI 停止 | 通过：`GET /v1/models`（3 模型）、OpenAI chat 200、**Anthropic /v1/messages 200**、**stream SSE data 帧正常**；停止成功 |
+| 手机访问 | phone/status 查询 | 正常（off 态，结构完整） |
+
+结论：模型库、Writing（项目/大纲/起草/续写/设定集/状态）、Adventure、Coding、RE、开发者 API（OpenAI+Anthropic+流式）、全部工具弹窗、12 标签视图均已在真实 Electron 窗口 + 真实本地模型下通过。
+
 ## 收尾清单
 
 - 回滚 `LocalLlmHttpClient.ts` 的 `[llm-diag]` 临时日志与 `vite.config.ts` 的 YUNA_DEV_NO_APP 开关（或固化为正式开关需评审）。
