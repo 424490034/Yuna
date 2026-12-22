@@ -250,4 +250,49 @@ describe('LocalApiServer', () => {
       await server.stop();
     }
   });
+
+  it('提供 /health 与 /v1/tokenize（透传就绪实例）', async () => {
+    const snapshot = {
+      instances: [{ id: 'i1', state: 'ready' }],
+      models: [{ id: 'm1' }],
+    } as unknown as LocalLlmSnapshot;
+    const service = {
+      getSnapshot: () => snapshot,
+      refreshInstances: async () => undefined,
+      loadInstance: async () => ({ fault: null }),
+      getSupervisor: () => ({ getHttpClient: () => ({ baseUrl: 'http://127.0.0.1:9099' }) }),
+    };
+    const upstreamFetch = jest.fn(async (url: string) => {
+      if (String(url).endsWith('/tokenize')) {
+        return { ok: true, json: async () => ({ tokens: [1, 2, 3], token_count: 3 }) } as never;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as never;
+    });
+    const realFetch = global.fetch;
+    (global as { fetch: unknown }).fetch = upstreamFetch;
+    const server = new LocalApiServer({ service: service as never });
+    try {
+      const status = await server.start({ ...DEFAULT_API_SERVER_SETTINGS, port: 0 });
+      const base = `http://127.0.0.1:${status.port}`;
+      const health = await (await realFetch(`${base}/health`)).json();
+      expect(health).toMatchObject({ status: 'ok', instances: 1 });
+      const tok = await realFetch(`${base}/v1/tokenize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'hello world' }),
+      });
+      const tokBody = (await tok.json()) as { token_count: number };
+      expect(tokBody.token_count).toBe(3);
+      expect(upstreamFetch).toHaveBeenCalled();
+      const bad = await realFetch(`${base}/v1/tokenize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(bad.status).toBe(400);
+      await server.stop();
+    } finally {
+      (global as { fetch: unknown }).fetch = realFetch;
+    }
+  });
 });

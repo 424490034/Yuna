@@ -38,6 +38,8 @@ export interface CloudModelInfo {
   name: string;
   description: string;
   contextLength: number;
+  // 模型支持的参数（旧缓存可能缺失）
+  supportedParameters?: string[];
   maxReply: number | null;
   prices: CloudPrices;
   free: boolean;

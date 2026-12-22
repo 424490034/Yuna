@@ -88,6 +88,8 @@ export function parseCloudModel(raw: unknown): CloudModelInfo | null {
     name: typeof r.name === 'string' ? r.name : slug,
     description: typeof r.description === 'string' ? r.description : '',
     contextLength: typeof r.context_length === 'number' ? r.context_length : DEFAULT_CONTEXT_LIMIT,
+    // 模型支持的参数（tools / response_format 等）
+    supportedParameters: supported,
     maxReply: typeof topProvider.max_completion_tokens === 'number' ? topProvider.max_completion_tokens : null,
     prices: {
       prompt,

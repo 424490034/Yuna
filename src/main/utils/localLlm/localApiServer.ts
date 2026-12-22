@@ -171,6 +171,16 @@ export class LocalApiServer {
       await this.completions(req, res);
       return;
     }
+    if (req.method === 'POST' && route === '/v1/tokenize') {
+      await this.tokenize(req, res);
+      return;
+    }
+    if (req.method === 'GET' && (route === '/health' || route === '/v1/health')) {
+      const snapshot = this.deps.service.getSnapshot();
+      const ready = snapshot.instances.filter((instance) => instance.state === 'ready').length;
+      this.respond(res, 200, { status: 'ok', models: snapshot.models.length, instances: ready });
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/v1/messages') {
       await this.anthropicMessages(req, res);
       return;
@@ -439,6 +449,68 @@ export class LocalApiServer {
       else return null;
     }
     return parts.join('\n');
+  }
+
+  // 分词端点：透传到就绪实例的 /tokenize
+  private async tokenize(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const started = this.now();
+    const log: ApiRequestLog = { id: this.newId(), at: started, method: 'POST', path: '/v1/tokenize' };
+    this.logs.push(log);
+    if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
+    try {
+      let body: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(await this.readBody(req));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid body');
+        body = parsed as Record<string, unknown>;
+      } catch {
+        log.status = 400;
+        this.respond(res, 400, { error: { message: 'Invalid JSON body.' } });
+        return;
+      }
+      const content =
+        typeof body.prompt === 'string'
+          ? body.prompt
+          : typeof body.input === 'string'
+            ? body.input
+            : '';
+      if (!content) {
+        log.status = 400;
+        this.respond(res, 400, { error: { message: 'prompt is required.' } });
+        return;
+      }
+      const client = this.deps.service.getSupervisor().getHttpClient();
+      if (!client) {
+        log.status = 409;
+        this.respond(res, 409, { error: { message: 'No model instance is ready.' } });
+        return;
+      }
+      const upstream = await fetch(`${client.baseUrl}/tokenize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, add_bos: body.add_bos === true }),
+      });
+      if (!upstream.ok) {
+        log.status = 502;
+        this.respond(res, 502, { error: { message: `Engine tokenize failed (HTTP ${upstream.status}).` } });
+        return;
+      }
+      const data = (await upstream.json()) as { tokens?: unknown[]; token_count?: number };
+      const tokens = Array.isArray(data.tokens) ? data.tokens : [];
+      log.status = 200;
+      this.respond(res, 200, {
+        object: 'tokenize.list',
+        model: client.baseUrl,
+        tokens,
+        token_count: typeof data.token_count === 'number' ? data.token_count : tokens.length,
+      });
+    } catch (error) {
+      log.status = 500;
+      log.error = error instanceof Error ? error.message : String(error);
+      this.respond(res, 500, { error: { message: log.error } });
+    } finally {
+      log.durationMs = this.now() - started;
+    }
   }
 
   // 传统文本补全端点：prompt 映射为一条用户消息

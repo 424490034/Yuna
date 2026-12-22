@@ -583,7 +583,13 @@ export interface LocalLlmApi {
     instanceId: number,
   ) => Promise<{ files: { path: string; size: number; name: string }[] } | { error: string }>;
   // 写作训练记录
-  writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
+  writingRecordsInfo: () => Promise<{
+    count: number;
+    bytes: number;
+    lastAt: number | null;
+    file: string;
+    journal?: { lines: number; file: string };
+  }>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
   writingRecordsClear: () => Promise<void>;
   // Office 文本读取

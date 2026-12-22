@@ -22,7 +22,7 @@
 | judge（评审） | 179 | ✅ | `shared/localLlm/judge.ts` + `judgeService.ts` + 4 条路由 / API + 写作基准页评审区（选评审模型 / 标准 / 正反两次、进度、停止、裁决与理由、评审 Elo 列） |
 | mcp（参考的 MCP 页） | 713 | — | 宿主已有 MCP 管理；REA 工具经宿主 MCP 调用 |
 | models（模型管理） | 3111 | ✅ | `LocalLlmService` / 模型库 / 量化 / imatrix / LoRA / HF 转换 / GPU 扫描 |
-| novel（写作存储） | 3653 | ◐ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts` + `writingRecords.ts` + 场景保存 baseHash 冲突检测 + 外部改动检测（get 时对比 project / outline / 场景 mtime 基线，编辑器提示条）；缺请求级全量 journal |
+| novel（写作存储） | 3653 | ✅ | `writingStore.ts` / `writingRuns.ts` / `writingHistory.ts` + `writingRecords.ts`（含请求级 journal，成败均记）+ 场景保存 baseHash 冲突检测 + 外部改动检测（get 时对比 mtime 基线，编辑器提示条）；长尾随宿主架构不再单列 |
 | pdf（PDF 抽取） | 1396 | ◐ | `pdf.ts` + `pdfText.ts` + `pdfExtract.ts` + `pdfService.ts`（read_pdf / 附件 / RAG 页读取）+ `/local-llm/pdf/read` + `zipLite.ts` / `officeText.ts`（docx / pptx / xlsx，自带 zip 解析无新依赖）+ `/local-llm/office/read` 已搬；缺图片页与 UI 入口 |
 | phone（手机访问） | 784 | ✅ | 契约 + `phoneServer.ts`（配对 / 锁定 / 心跳 / 事件）+ `phoneSettingsStore.ts` + `phoneNetwork.ts` + 5 条路由 / API + 开发者页手机访问区 + 事件推送（writing:job / adventure:job / dataset:item）+ 写通道（writing:save-scene / prompts:save / prompts:delete）已搬 |
 | prompts（提示词库） | 105 | ✅ | 纯逻辑 + 存储 + 6 条路由 / API + 提示词库窗口（编辑 / 删除 / 导入导出）+ Coding 输入框 “/” 命令匹配与字段填充 |
@@ -30,7 +30,7 @@
 | rag（文档 RAG） | 661 | ✅ | `rag.ts` + `ragChunk.ts` + `ragEmbedder.ts` + `ragService.ts` + `ragSettingsStore.ts` + 7 条路由 / API + 文档页签（文件夹 / 索引状态 / 设置 / 搜索测试）+ Coding 对话注入（附加文件夹 → `ragBlock` 前置 + 来源回显） |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量（多车道 1–8 并行、停止中语义）/ 轨迹导出 / 设置 + skills + clone + overview 已搬；缺实例池调度与更多对外端点 |
 | remote（vast.ai 租用） | 6102 | ◐ | `remote.ts` 类型 + `vastApi.ts` 客户端 + `remoteSecrets.ts` + `vastMachines.ts` + `vastService.ts` + `remoteSsh.ts`（ssh 通道）+ `remoteProbe.ts`（探测）+ `remoteScripts.ts`（安装 / 启停 / hf 下载 / 文件列表脚本）+ `remoteTunnels.ts`（ssh -L 隧道）+ API 服务器 `vast/` 模型直通 + 20 条路由 / API + 页签操作条（安装 / 启动 / 状态 / 停止 / 下载 / 文件 / 暴露）已搬；缺本地文件上传与引擎实例列表深度集成 |
-| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models 别名与单查、/v1/chat/completions 含流式、/v1/completions 含流式、Anthropic /v1/messages 含流式与 count_tokens、鉴权、CORS、日志、autoStart）+ 6 条路由 / API + 开发者页签已搬；缺 tokenize / 文档注入等扩展 |
+| server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models 别名与单查、/v1/chat/completions 含流式、/v1/completions 含流式、/v1/tokenize 透传、/health、Anthropic /v1/messages 含流式与 count_tokens、鉴权、CORS、日志、autoStart、云/租用直通）+ 6 条路由 / API + 开发者页签已搬；缺文档注入等长尾 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
 | voice（语音） | 428 | ✅ | `voice.ts` + `voiceSettingsStore.ts` + `voiceDownload.ts` + `voiceService.ts` + 8 条路由 / API + 语音页签（状态 / 下载 / 设置 / 朗读 / 麦克风录音转写）+ `useVoiceAutoRead` 接入 Coding / RE 自动朗读 |

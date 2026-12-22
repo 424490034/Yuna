@@ -118,6 +118,7 @@ export function DeveloperWorkspace(): ReactElement {
     bytes: number;
     lastAt: number | null;
     file: string;
+    journal?: { lines: number; file: string };
   } | null>(null);
   // 导出结果
   const [exported, setExported] = useState<string | null>(null);
@@ -406,7 +407,7 @@ export function DeveloperWorkspace(): ReactElement {
               {records
                 ? `${records.count} 条 · ${Math.round(records.bytes / 1024)} KB${
                     records.lastAt ? ` · 最近 ${new Date(records.lastAt).toLocaleString()}` : ''
-                  }`
+                  }${records.journal ? ` · 流水 ${records.journal.lines} 行` : ''}`
                 : '未读取'}
             </Hint>
             <Button size="small" onClick={() => void exportRecords()}>

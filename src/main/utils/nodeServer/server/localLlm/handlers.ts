@@ -1476,6 +1476,17 @@ export function createLocalLlmHandlers(
               ms: job.endedAt !== null ? job.endedAt - job.startedAt : 0,
             })
             .catch(() => undefined);
+          // 请求流水：成败都记一行
+          void records
+            .appendJournal({
+              kind: job.kind,
+              modelId: prompt.modelId,
+              ok: job.error === null,
+              chars: job.text.length,
+              ms: job.endedAt !== null ? job.endedAt - job.startedAt : 0,
+              error: job.error,
+            })
+            .catch(() => undefined);
         },
       });
     }
@@ -4001,7 +4012,10 @@ export function createLocalLlmHandlers(
     },
     async writingRecordsInfo() {
       const service = requireService(getService);
-      return getWritingRecords(service).info();
+      const records = getWritingRecords(service);
+      const info = await records.info();
+      const journal = await records.journalInfo();
+      return { ...info, journal };
     },
     async writingRecordsExport() {
       const service = requireService(getService);

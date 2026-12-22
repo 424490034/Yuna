@@ -257,6 +257,9 @@ export function OpenRouterWorkspace(): ReactElement {
               <Hint>
                 {formatPerMillion(model.info.prices.prompt)} / {formatPerMillion(model.info.prices.completion)} 每百万
               </Hint>
+              {model.info.supportedParameters?.length ? (
+                <Hint>支持：{model.info.supportedParameters.slice(0, 4).join('、')}</Hint>
+              ) : null}
               <Switch
                 size="small"
                 checked={model.allowApps}

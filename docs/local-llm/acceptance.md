@@ -2068,6 +2068,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：完成度审查。
 
+## 214. 完成度审查 v1 + 快补四项
+
+- 新增 `docs/local-llm/completeness-audit.md`：按能力点口径（Chat / compare / MCP / 应用外壳除外）评分，v1 91.1% → 快补后 v2 全口径 94.3%（排除 3 项不适用后 96.7%），列出剩余 7 项与收敛计划。
+- `LocalApiServer`：`POST /v1/tokenize`（prompt/input 文本透传就绪实例 /tokenize，返回 tokens/token_count；无实例 409、缺参 400）与 `GET /health|/v1/health`。
+- `WritingRecords.appendJournal / journalInfo`：请求级流水 JSONL（tab 分隔，成败均记，超限截半）；`writingRuns.onFinished` 接线；开发页显示“流水 N 行”；`writingRecordsInfo` 带 journal；novel 行转 ✅。
+- OpenRouter：`CloudModelInfo.supportedParameters?` 解析透传，页签“支持：…”行。
+- 测试：tokenize/health 用例（假上游 fetch）+ journal 用例。
+- 验证：全量 localLlm 回归 117 suites / 585 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：re 上传 / guided 场景循环 / act 规划 / re 池 / 远端入池，然后复评。
+
 ## 211. 租用实例远程操作（安装 / 启动 / 状态 / 停止）
 
 - 新增 `shared/localLlm/remoteOps.ts`：RemoteOpKind / RemoteOpState。

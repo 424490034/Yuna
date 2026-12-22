@@ -24,16 +24,60 @@ export interface WritingRecordsInfo {
   bytes: number;
   lastAt: number | null;
   file: string;
+  // 请求流水概况
+  journal?: { lines: number; file: string };
 }
 
 // 条数上限（超出丢最旧）
 const MAX_RECORDS = 2000;
 // 单条文本上限
 const MAX_TEXT_CHARS = 200_000;
+// 流水日志行数上限（超出截半重写）
+const MAX_JOURNAL_LINES = 5000;
 
 // 写作记录存储
 export class WritingRecords {
   constructor(private readonly file: string, private readonly now: () => number = Date.now) {}
+
+  // 请求流水文件（与记录同目录）
+  private journalFile(): string {
+    return `${this.file.replace(/\.json$/, '')}-journal.jsonl`;
+  }
+
+  // 追加一条请求流水（成功与失败都记）
+  async appendJournal(entry: {
+    kind: string;
+    modelId: string;
+    ok: boolean;
+    chars: number;
+    ms: number;
+    error?: string | null;
+  }): Promise<void> {
+    const line = `${this.now()}\t${entry.kind}\t${entry.modelId}\t${entry.ok ? 'ok' : 'fail'}\t${entry.chars}\t${entry.ms}\t${(entry.error ?? '').replace(/\s+/g, ' ').slice(0, 200)}`;
+    await fs.mkdir(path.dirname(this.journalFile()), { recursive: true });
+    await fs.appendFile(this.journalFile(), `${line}\n`, 'utf8');
+    const stat = await fs.stat(this.journalFile());
+    // 粗略按 120 字节一行判断，超限后截半重写
+    if (stat.size > MAX_JOURNAL_LINES * 120) {
+      const all = await fs.readFile(this.journalFile(), 'utf8');
+      const lines = all.split('\n').filter((x) => x !== '');
+      await fs.writeFile(
+        this.journalFile(),
+        `${lines.slice(-Math.floor(MAX_JOURNAL_LINES / 2)).join('\n')}\n`,
+        'utf8',
+      );
+    }
+  }
+
+  // 流水概况
+  async journalInfo(): Promise<{ lines: number; file: string }> {
+    try {
+      const all = await fs.readFile(this.journalFile(), 'utf8');
+      return { lines: all.split('\n').filter((x) => x !== '').length, file: this.journalFile() };
+    } catch {
+      return { lines: 0, file: this.journalFile() };
+    }
+  }
 
   // 读取全部记录
   async all(): Promise<WritingRecordLine[]> {

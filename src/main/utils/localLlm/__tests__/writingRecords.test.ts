@@ -50,4 +50,31 @@ describe('writingRecords', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('请求流水按行追加并可读取概况', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'wr-journal-'));
+    try {
+      const records = new WritingRecords(path.join(root, 'records.json'), () => 5);
+      await records.appendJournal({ kind: 'draft', modelId: 'm1', ok: true, chars: 100, ms: 20 });
+      await records.appendJournal({
+        kind: 'continue',
+        modelId: 'm1',
+        ok: false,
+        chars: 0,
+        ms: 3,
+        error: 'engine down',
+      });
+      const info = await records.journalInfo();
+      expect(info.lines).toBe(2);
+      const text = await fs.promises.readFile(info.file, 'utf8');
+      expect(text).toContain('\tok\t');
+      expect(text).toContain('\tfail\t');
+      expect(text).toContain('engine down');
+      // 清空记录不影响流水
+      await records.clear();
+      expect((await records.journalInfo()).lines).toBe(2);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });
