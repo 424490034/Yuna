@@ -73,6 +73,8 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
     kitDir: '',
     maxToolRounds: 12,
     modelId: '',
+    skills: true,
+    skillsDir: '',
   });
   // 练习信息
   const [info, setInfo] = useState<RePracticeInfo | null>(null);

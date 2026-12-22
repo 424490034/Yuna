@@ -7,7 +7,7 @@ import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // 默认设置
 export function defaultReSettings(): ReSettings {
-  return { kitDir: '', maxToolRounds: 12, modelId: '' };
+  return { kitDir: '', maxToolRounds: 12, modelId: '', skills: true, skillsDir: '' };
 }
 
 // 规范化工具轮数
@@ -25,6 +25,8 @@ export async function readReSettings(dir: string): Promise<ReSettings> {
     kitDir: typeof record.kitDir === 'string' ? record.kitDir : '',
     maxToolRounds: normalizeRounds(record.maxToolRounds),
     modelId: typeof record.modelId === 'string' ? record.modelId : '',
+    skills: record.skills !== false,
+    skillsDir: typeof record.skillsDir === 'string' ? record.skillsDir : '',
   };
 }
 
@@ -34,6 +36,8 @@ export async function writeReSettings(dir: string, settings: ReSettings): Promis
     kitDir: settings.kitDir.trim(),
     maxToolRounds: normalizeRounds(settings.maxToolRounds),
     modelId: settings.modelId.trim(),
+    skills: settings.skills !== false,
+    skillsDir: settings.skillsDir.trim(),
   };
   await writeJsonAtomic(path.join(dir, 'settings.json'), next);
   return next;

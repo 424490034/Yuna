@@ -44,6 +44,8 @@ export interface ReChatDeps {
     args: Record<string, unknown>,
   ) => Promise<{ text: string; isError: boolean }>;
   maxRounds?: number;
+  // 追加到系统提示末尾（如技能段）
+  systemPromptExtra?: string;
 }
 
 // 等待指定毫秒
@@ -151,7 +153,10 @@ export async function runReChatTurn(
   if (!cloudModel && !client) throw new Error('本地模型引擎尚未就绪。');
   const modes = deps.modeDefaults(modelId);
   const sampling = resolveModeSampling(modes, 're');
-  const system = withPromptExtra(RE_TOOL_SYSTEM_PROMPT, modePromptExtra(modes, 're'));
+  const baseSystem = withPromptExtra(RE_TOOL_SYSTEM_PROMPT, modePromptExtra(modes, 're'));
+  const system = deps.systemPromptExtra?.trim()
+    ? `${baseSystem}\n\n${deps.systemPromptExtra.trim()}`
+    : baseSystem;
   const tools = await deps.listTools();
   const toolByName = new Map(tools.map((tool) => [tool.name, tool]));
   const toolsUsed: string[] = [];

@@ -31,7 +31,13 @@ const Row = styled.div`
 `;
 
 // 默认设置
-const DEFAULT_SETTINGS: ReSettings = { kitDir: '', maxToolRounds: 12, modelId: '' };
+const DEFAULT_SETTINGS: ReSettings = {
+  kitDir: '',
+  maxToolRounds: 12,
+  modelId: '',
+  skills: true,
+  skillsDir: '',
+};
 
 // RE 设置窗口属性
 interface ReSettingsDialogProps {
@@ -123,6 +129,23 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
         <Switch
           checked={web.enabled}
           onChange={(checked) => setWeb((previous) => ({ ...previous, enabled: checked }))}
+        />
+      </Field>
+      <Field>
+        <span>在 RE 会话中提供技能（load_skill 工具 + 系统提示技能段）</span>
+        <Switch
+          checked={settings.skills}
+          onChange={(checked) => setSettings((previous) => ({ ...previous, skills: checked }))}
+        />
+      </Field>
+      <Field>
+        <span>用户技能目录（含 技能名/SKILL.md；留空 = 只用内置技能）</span>
+        <Input
+          value={settings.skillsDir}
+          disabled={!settings.skills}
+          onChange={(event) =>
+            setSettings((previous) => ({ ...previous, skillsDir: event.target.value }))
+          }
         />
       </Field>
       <Field>

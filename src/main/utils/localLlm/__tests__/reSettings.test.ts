@@ -16,10 +16,18 @@ describe('reSettings', () => {
         kitDir: '  C:\\kit  ',
         maxToolRounds: 999,
         modelId: '  model-a ',
+        skills: false,
+        skillsDir: '  C:\\skills  ',
       });
-      expect(saved).toEqual({ kitDir: 'C:\\kit', maxToolRounds: 64, modelId: 'model-a' });
+      expect(saved).toEqual({
+        kitDir: 'C:\\kit',
+        maxToolRounds: 64,
+        modelId: 'model-a',
+        skills: false,
+        skillsDir: 'C:\\skills',
+      });
       expect(await readReSettings(root)).toEqual(saved);
-      const low = await writeReSettings(root, { kitDir: '', maxToolRounds: 0, modelId: '' });
+      const low = await writeReSettings(root, { kitDir: '', maxToolRounds: 0, modelId: '', skills: true, skillsDir: '' });
       expect(low.maxToolRounds).toBe(1);
     } finally {
       await fs.promises.rm(root, { recursive: true, force: true });

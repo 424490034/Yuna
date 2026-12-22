@@ -1718,6 +1718,20 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：把 skills 接入 RE 工具循环（load_skill 工具 + 系统提示技能段 + RE 设置里开技能 / 用户技能目录）。
 
+## 173. 把 skills 接入 RE 工具循环与设置
+
+- `ReSettings` 新增 `skills: boolean`（默认 true）与 `skillsDir: string`；`reSettings.ts` 与 `reSettingsSave` handler 解析 / 规范化。
+- `reToolChat.ts`：`ReChatDeps` 新增 `systemPromptExtra?: string`，追加到系统提示末尾（技能段）。
+- `reTurn` handler：
+  - 设置启用 skills 时用 `SkillLibrary` 加载内置（`bundledSkillsDir(app.getAppPath(), app.isPackaged, process.resourcesPath)`）+ 用户目录（`skillsDir`）技能；
+  - 有技能时加入 `load_skill` 工具（`serverId: 'builtin-skills'`，inputSchema `{ name }`）；
+  - `callTool` 对 builtin-skills 返回技能正文，缺失时返回 `unknownSkillText`；
+  - 系统提示追加 `skillsPromptSection(skills)`。
+- `ReSettingsDialog` 新增“提供技能”开关与“用户技能目录”输入；`RePracticeDialog` / `ReSettingsDialog` 默认设置补新字段。
+- 验证：reToolChat（含 systemPromptExtra 断言）/ reSettings / contracts / handlers 共 114 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RE clone / pool / remote 等剩余项，或 remote（vast.ai）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

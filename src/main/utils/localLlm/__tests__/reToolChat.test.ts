@@ -82,6 +82,7 @@ describe('runReChatTurn', () => {
         modeDefaults: () => undefined,
         listTools: async () => tools,
         callTool,
+        systemPromptExtra: 'SKILLS SECTION HERE',
       },
       session,
       'Analyse x.exe',
@@ -94,5 +95,9 @@ describe('runReChatTurn', () => {
     const firstCall = (chatCompletions.mock.calls[0] as unknown as [{ tools: unknown[]; tool_choice: string }])[0];
     expect(firstCall.tools).toHaveLength(1);
     expect(firstCall.tool_choice).toBe('auto');
+    const firstMessages = (
+      chatCompletions.mock.calls[0] as unknown as [{ messages: { content: string }[] }]
+    )[0].messages;
+    expect(firstMessages[0].content).toContain('SKILLS SECTION HERE');
   });
 });

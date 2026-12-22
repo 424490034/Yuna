@@ -28,7 +28,7 @@
 | prompts（提示词库） | 105 | ✅ | 纯逻辑 + 存储 + 6 条路由 / API + 提示词库窗口（编辑 / 删除 / 导入导出）+ Coding 输入框 “/” 命令匹配与字段填充 |
 | python（Python 沙箱工具） | 124 | ✗ | 未搬运 |
 | rag（文档 RAG） | 661 | ✗ | 未搬运 |
-| re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（内置技能资源、解析、加载器）已搬；缺 load_skill 工具接入、clone、pool、remote API |
+| re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（资源、解析、加载器、load_skill 工具与系统提示技能段）已搬；缺 clone、pool、remote API |
 | remote（vast.ai 租用） | 6102 | ✗ | 未搬运 |
 | server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签（设置 / 启停 / 日志）已搬；缺更多 OpenAI 兼容端点与自动启动 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |

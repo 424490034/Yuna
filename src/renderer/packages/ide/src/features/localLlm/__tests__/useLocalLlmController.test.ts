@@ -190,7 +190,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
       currentTaskId: null,
       error: null,
     })),
-    reSettingsGet: jest.fn(async () => ({ kitDir: '', maxToolRounds: 12, modelId: '' })),
+    reSettingsGet: jest.fn(async () => ({ kitDir: '', maxToolRounds: 12, modelId: '', skills: true, skillsDir: '' })),
     reSettingsSave: jest.fn(),
     rePracticeList: jest.fn(async () => ({ sets: [], tasks: [], error: null })),
     rePracticeGrade: jest.fn(),

@@ -179,6 +179,9 @@ import type {
   ApiServerStatus,
 } from '../../../../../shared/localLlm/apiServer';
 import { safeStorage } from 'electron';
+import { app } from 'electron';
+import { SkillLibrary, bundledSkillsDir } from '../../../localLlm/reSkills';
+import { SKILL_TOOL, skillsPromptSection, unknownSkillText } from '../../../../../shared/localLlm/skills';
 import { OpenRouterService } from '../../../localLlm/openRouterService';
 import type {
   CloudCatalog,
@@ -3046,6 +3049,34 @@ export function createLocalLlmHandlers(
           path.join(path.dirname(service.getConfigFilePath()), 're'),
         );
         const webSettings = await readWebSettings(path.dirname(service.getConfigFilePath()));
+        // 技能（内置 + 用户目录）
+        const skills = settings.skills
+          ? await new SkillLibrary({
+              bundledDir: () =>
+                bundledSkillsDir(app.getAppPath(), app.isPackaged, process.resourcesPath),
+              userDir: () => settings.skillsDir,
+            }).list()
+          : [];
+        const skillsSection = skillsPromptSection(skills);
+        const skillTools: ReToolInfo[] =
+          skills.length > 0
+            ? [
+                {
+                  serverId: 'builtin-skills',
+                  serverName: 'skills',
+                  name: SKILL_TOOL,
+                  description:
+                    'Load one of your available skills by its name and follow its method.',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string', description: 'The skill name from the Skills list.' },
+                    },
+                    required: ['name'],
+                  },
+                },
+              ]
+            : [];
         const webTools: ReToolInfo[] = webSettings.enabled
           ? WEB_TOOL_DEFS.map((def) => ({
               serverId: 'builtin-web',
@@ -3058,6 +3089,7 @@ export function createLocalLlmHandlers(
         const listTools = async (): Promise<ReToolInfo[]> => [
           ...(await listReaTools()),
           ...webTools,
+          ...skillTools,
         ];
         const callTool = async (
           tool: ReToolInfo,
@@ -3070,6 +3102,16 @@ export function createLocalLlmHandlers(
             });
             return result ?? { text: `未知工具：${tool.name}`, isError: true };
           }
+          if (tool.serverId === 'builtin-skills') {
+            const name = typeof args.name === 'string' ? args.name : '';
+            const skill = skills.find((item) => item.name === name);
+            return skill
+              ? { text: skill.body, isError: false }
+              : {
+                  text: unknownSkillText(name, skills.map((item) => item.name)),
+                  isError: true,
+                };
+          }
           return callReaTool(tool, args);
         };
         const result = await runReChatTurn(
@@ -3079,6 +3121,7 @@ export function createLocalLlmHandlers(
             listTools,
             callTool,
             maxRounds: settings.maxToolRounds,
+            systemPromptExtra: skillsSection,
           },
           session,
           body.text,
@@ -3181,6 +3224,8 @@ export function createLocalLlmHandlers(
         maxToolRounds:
           typeof body.settings.maxToolRounds === 'number' ? body.settings.maxToolRounds : 12,
         modelId: typeof body.settings.modelId === 'string' ? body.settings.modelId : '',
+        skills: body.settings.skills !== false,
+        skillsDir: typeof body.settings.skillsDir === 'string' ? body.settings.skillsDir : '',
       };
       try {
         return await writeReSettings(

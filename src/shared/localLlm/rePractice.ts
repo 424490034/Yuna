@@ -55,4 +55,8 @@ export interface ReSettings {
   maxToolRounds: number;
   // 新会话默认模型 ID；空 = 使用已加载的模型
   modelId: string;
+  // 在 RE 会话中提供技能（load_skill 工具与系统提示技能段）
+  skills: boolean;
+  // 用户自己的技能目录；空 = 无
+  skillsDir: string;
 }
