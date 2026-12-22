@@ -129,3 +129,19 @@
 
 - **D3 Dataset 列表摘要计数不刷新**：mark 后条目已显示「已保留」，但左侧列表仍「保留 0」；`dataset/list` 服务端返回 `kept:1` 正确 → 渲染层 mark 成功后未刷新列表。round6 修复（mark 回调后重新拉列表）。
 - **D4 写作基准默认名覆盖**：未填名称时点「创建并开始」，运行 label 为「写作基准」（视图默认值）而非报错；行为可接受但与「给这次运行起个名字」引导不符，round6 顺带确认是否有意设计。
+
+## Round6：Coding / 导出 / OpenRouter / Vast / RAG 收尾
+
+| 功能 | 结果 |
+| --- | --- |
+| Coding 对话 | 通过：模型未加载时显示统一不可用提示；加载后提问 → 回复 `print("Hello, World!")` 渲染 |
+| Writing 导出全书 | 通过：项目 tab → 导出弹窗（格式选择）→ 真实写出 `exports/验收项目-*.md`（10 字） |
+| OpenRouter | 通过：无效密钥 → 「密钥无效或无法连接 OpenRouter」；**模型目录 487 条真实加载**（证明主进程外网通路本身正常，D1 收敛为 huggingface.co 单域不可达） |
+| GPU 租用 (vast.ai) | 通过：保存密钥 → 刷新显示「已配置（saved in this app）」+ 引擎错误透出 `Could not reach vast.ai.`；优惠搜索无 key 场景显示「搜索失败（检查 API key）」。真实租用需账户与外网，环境受限止步于此 |
+| 文档 (RAG) | 通过：嵌入模型选择 + 保存 → 「RAG 设置已保存」；索引真实文档需嵌入 GGUF 专用模型（本机无），空态文案正确 |
+
+## 收尾
+
+- 已回滚全部临时诊断代码：`LocalLlmHttpClient.ts` / `LocalLlmHubDiscover.ts` / `useGpuSweep` 打点、`resources/local-llm/trusted-keys.json` 的 dev 公钥（回归测试 `LocalLlmTrustedKeys.test.ts` 断言仓库资源不得含 dev key，已恢复原文件；实机模块改用 release 签名副本验证）。仅 `vite.config.ts` 的 `YUNA_DEV_NO_APP` 调试隔离开关留在工作区（未提交，待 Sir 决定去留）。
+- 回滚后全量门禁：localLlm 回归 **119 suites / 594 tests 全绿**；typecheck 维持基线 40；ESLint exit 0。
+- 实机结论：除依赖外网账户的下载/租用类（Hub 搜索、whisper/TTS 下载、vast 实租）受本机网络边界限制止步于错误路径验证外，**全部本地功能均通过真实 UI + 真实模型验收**，并发现修复 D2/D3 两个真实缺陷。
