@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal, Select, Switch } from 'antd';
+import { Button, Input, Modal, Select } from 'antd';
 import {
   LOCAL_LLM_APP_MODES,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
@@ -27,9 +27,9 @@ import {
   type LoadPresetFormState,
 } from '../utils/loadPreset';
 import { readSavedLoadForm } from '../utils/localLlmPreferences';
-import { LoadPresetFields } from './LoadPresetFields';
+import { ModeLoadSection } from './ModeLoadSection';
 import { ModeSamplingSection } from './ModeSamplingSection';
-import { FieldRow, SwitchRow, SectionDivider, Hint, StatusText, ActionRow } from './modeDefaultsDialogStyled';
+import { FieldRow, SectionDivider, Hint, StatusText, ActionRow } from './modeDefaultsDialogStyled';
 
 // 模式设置窗口属性
 interface ModeDefaultsDialogProps {
@@ -232,42 +232,25 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
               onChange={(value: LocalLlmAppMode) => setMode(value)}
             />
           </FieldRow>
-          <SwitchRow>
-            <span>自定义加载设置（不开启时沿用该模型默认加载设置）</span>
-            <Switch
-              checked={ownLoad}
-              disabled={saving || !form}
-              onChange={(checked) => {
-                if (checked && !form && model) {
-                  setForm({
-                    ...createLoadPresetForm(model),
-                    ...(readSavedLoadForm(model.id) ?? {}),
-                  });
-                }
-                setOwnLoad(checked);
-              }}
-            />
-          </SwitchRow>
-          {ownLoad && form ? (
-            <>
-              <LoadPresetFields
-                form={form}
-                capabilities={props.snapshot.capabilities}
-                loraFiles={model?.resources.loraFiles ?? []}
-                hasMmproj={Boolean(model?.resources.mmprojFile)}
-                hasDraft={Boolean(model?.resources.draftFile)}
-                advancedOpen={advancedOpen}
-                onChange={(patch) => setForm((current) => (current ? { ...current, ...patch } : current))}
-              />
-              <Button
-                type="link"
-                size="small"
-                onClick={() => setAdvancedOpen((open) => !open)}
-              >
-                {advancedOpen ? '收起高级参数' : '展开高级参数'}
-              </Button>
-            </>
-          ) : null}
+          <ModeLoadSection
+            ownLoad={ownLoad}
+            form={form}
+            model={model}
+            snapshot={props.snapshot}
+            advancedOpen={advancedOpen}
+            disabled={saving}
+            onToggle={(checked) => {
+              if (checked && !form && model) {
+                setForm({
+                  ...createLoadPresetForm(model),
+                  ...(readSavedLoadForm(model.id) ?? {}),
+                });
+              }
+              setOwnLoad(checked);
+            }}
+            onChange={(patch) => setForm((current) => (current ? { ...current, ...patch } : current))}
+            onToggleAdvanced={() => setAdvancedOpen((open) => !open)}
+          />
           <ModeSamplingSection
             ownSampling={ownSampling}
             sampling={sampling}

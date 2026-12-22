@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal, Select } from 'antd';
+import { Button, Modal } from 'antd';
 import type {
   WritingBibleEntry,
   WritingOutline,
@@ -11,20 +11,15 @@ import type {
   WritingStateKind,
 } from '../../../../../../../../shared/localLlm/writing';
 import {
-  WRITING_STATE_KIND_LABELS,
   activeStateFacts,
 } from '../../../../../../../../shared/localLlm/writingState';
 import type { WritingStateChange } from '../../../../../../../../shared/localLlm/writingState';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
-import { Row, Hint, FieldWidth } from './writingStateDialogStyled';
+import { Row, Hint } from './writingStateDialogStyled';
 import { StateProposals } from './StateProposals';
 import { StateFactsList } from './StateFactsList';
-
-// 状态事实类型选项
-const KIND_OPTIONS = (Object.keys(WRITING_STATE_KIND_LABELS) as WritingStateKind[]).map(
-  (value) => ({ value, label: WRITING_STATE_KIND_LABELS[value] }),
-);
+import { StateAddForm } from './StateAddForm';
 
 // 状态追踪窗口属性
 interface WritingStateDialogProps {
@@ -271,52 +266,19 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
         onEnd={(fact) => void handleEnd(fact)}
         onDelete={(fact) => void handleDelete(fact)}
       />
-      <Row>
-        <FieldWidth $w={160}>
-          <Select
-            value={entity || undefined}
-            placeholder="设定条目"
-            options={bibleOptions}
-            disabled={busy}
-            onChange={(value: string) => setEntity(value)}
-          />
-        </FieldWidth>
-        <FieldWidth $w={110}>
-          <Select
-            value={kind}
-            options={KIND_OPTIONS}
-            disabled={busy}
-            onChange={(value: WritingStateKind) => setKind(value)}
-          />
-        </FieldWidth>
-        {kind === 'relationship' ? (
-          <FieldWidth $w={140}>
-            <Select
-              value={about || undefined}
-              placeholder="对象"
-              options={bibleOptions}
-              disabled={busy}
-              onChange={(value: string) => setAbout(value)}
-            />
-          </FieldWidth>
-        ) : null}
-        <FieldWidth $w={200}>
-          <Input
-            value={value}
-            placeholder="状态值（单行）"
-            disabled={busy}
-            onChange={(event) => setValue(event.target.value)}
-          />
-        </FieldWidth>
-        <Button
-          type="primary"
-          loading={busy}
-          disabled={busy || !entity || !value.trim() || !props.currentSceneId}
-          onClick={() => void handleAdd()}
-        >
-          新增事实
-        </Button>
-      </Row>
+      <StateAddForm
+        draft={{ entity, kind, about, value }}
+        bibleOptions={bibleOptions}
+        busy={busy}
+        canAdd={!!entity && !!value.trim() && !!props.currentSceneId}
+        onPatch={(patch) => {
+          if (patch.entity !== undefined) setEntity(patch.entity);
+          if (patch.kind !== undefined) setKind(patch.kind);
+          if (patch.about !== undefined) setAbout(patch.about);
+          if (patch.value !== undefined) setValue(patch.value);
+        }}
+        onAdd={() => void handleAdd()}
+      />
       {!props.currentSceneId ? <Hint>请先选择一个场景。</Hint> : null}
     </Modal>
   );

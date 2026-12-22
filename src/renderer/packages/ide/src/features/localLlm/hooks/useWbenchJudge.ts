@@ -3,8 +3,8 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import type { WritingBenchRun } from '../../../../../../../../shared/localLlm/writingBench';
-import type { JudgeVerdict } from '../../../../../../../../shared/localLlm/judge';
+import type { WritingBenchRun } from '../../../../../../../shared/localLlm/writingBench';
+import type { JudgeVerdict } from '../../../../../../../shared/localLlm/judge';
 import { localLlmApi } from '../apis/localLlmApi';
 
 // 评审任务状态

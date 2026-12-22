@@ -15,11 +15,8 @@ interface StateProposalsProps {
   onApply: (change: WritingStateChange) => void;
 }
 
-// 建议区
+// 建议区（外层已按 proposals.length 条件渲染）
 export function StateProposals(props: StateProposalsProps): ReactElement {
-  if (props.proposals.length === 0) {
-    return null;
-  }
   return (
     <List>
       <Row>

@@ -2495,3 +2495,11 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - VoiceWorkspace（326 -> 268）：设置卡抽 `VoiceSettingsCard`，下载卡抽 `VoiceDownloadCard`。
 - WbenchWorkspace（311 -> 219）：评审发起 / 停止 / 进度轮询回写抽 `hooks/useWbenchJudge.ts`。
 - 验证：渲染层 12 suites / 54 tests 通过；ESLint exit 0。
+
+## 227. 组件拆分第六批（GpuSweep / Re / State / ModeDefaults）
+
+- GpuSweepDialog（357 -> 62）：扫描调度（候选解析 / 启动 / 轮询 / 校准回写 / 设为默认）抽 `hooks/useGpuSweep.ts`，候选表单抽 `GpuSweepForm`，结果表抽 `GpuSweepResultTable`。
+- ReWorkspace（347 -> 316）：会话视图整体抽 `ReSessionView`（头部 + 消息流 + 输入区）。
+- WritingStateDialog（342 -> 273）：手动新增表单抽 `StateAddForm`（KIND_OPTIONS 随迁），建议区 / 事实列表上一批已抽。
+- ModeDefaultsDialog（327 -> 298）：加载设置区抽 `ModeLoadSection`，采样区抽 `ModeSamplingSection`。
+- 验证：全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40；顺手删除一个未被引用的错误草稿文件（无导入方）。

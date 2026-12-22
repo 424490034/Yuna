@@ -3,10 +3,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input } from 'antd';
-import {
-  SendOutlined,
-} from '@ant-design/icons';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import type { ReSession, ReSessionSummary } from '../../../../../../../../shared/localLlm/re';
 import type { ReCreateDraft } from './ReCreateDialog';
@@ -20,11 +16,10 @@ import { RePracticeDialog } from './RePracticeDialog';
 import { ReSettingsDialog } from './ReSettingsDialog';
 import { ReCreateDialog } from './ReCreateDialog';
 import { ReListView } from './ReListView';
-import { ReMessages } from './ReMessages';
-import { ReSessionHeader } from './ReSessionHeader';
+import { ReSessionView } from './ReSessionView';
 import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RePracticeTask } from '../../../../../../../../shared/localLlm/rePractice';
-import { Wrap, Composer, ComposerColumn, ErrorText } from './reWorkspaceStyled';
+
 
 // Reverse engineering 工作区
 export function ReWorkspace(): ReactElement {
@@ -308,55 +303,30 @@ export function ReWorkspace(): ReactElement {
   }
 
   return (
-    <Wrap>
-      <ReSessionHeader
-        title={session.title}
-        toolCount={toolCount}
-        targetText={targetText}
-        goalText={goalText}
-        outcome={session.outcome}
-        onBack={() => {
-          setSession(null);
-          void refresh();
-        }}
-        onTarget={(value) => setTargetText(value)}
-        onTargetCommit={() => {
-          if (targetText !== session.target) void patchSession({ target: targetText });
-        }}
-        onGoal={(value) => setGoalText(value)}
-        onGoalCommit={() => {
-          if (goalText !== session.goal) void patchSession({ goal: goalText });
-        }}
-        onOutcome={(value) => void patchSession({ outcome: value })}
-      />
-      <ReMessages messages={session.messages} bottomRef={bottomRef} />
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      <Composer>
-        <ComposerColumn>
-          <Input.TextArea
-            rows={3}
-            value={input}
-            placeholder="输入问题或要分析的目标…（Ctrl+Enter 发送）"
-            disabled={sending}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <Button
-            type="primary"
-            icon={<SendOutlined />}
-            loading={sending}
-            disabled={sending || !input.trim()}
-            onClick={() => void send()}
-          >
-            发送
-          </Button>
-        </ComposerColumn>
-      </Composer>
-    </Wrap>
+    <ReSessionView
+      session={session}
+      toolCount={toolCount}
+      error={error}
+      input={input}
+      sending={sending}
+      targetText={targetText}
+      goalText={goalText}
+      bottomRef={bottomRef}
+      onBack={() => {
+        setSession(null);
+        void refresh();
+      }}
+      onTarget={(value) => setTargetText(value)}
+      onTargetCommit={() => {
+        if (targetText !== session.target) void patchSession({ target: targetText });
+      }}
+      onGoal={(value) => setGoalText(value)}
+      onGoalCommit={() => {
+        if (goalText !== session.goal) void patchSession({ goal: goalText });
+      }}
+      onOutcome={(value) => void patchSession({ outcome: value })}
+      onInput={(value) => setInput(value)}
+      onSend={() => void send()}
+    />
   );
 }
