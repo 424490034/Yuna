@@ -119,3 +119,7 @@
 - SA 团队群（有共享工作区）的 ide_delegate 委派现在会以 IDE team 模式运行：IDE 侧由 Lead 承担 subagent 树（SA 调度员 → IDE Lead → subagents）。
 - create_and_send 增加 team_mode 参数并在 chat.send payload 带 mode='team'；非团队群保持原 agent 模式。
 
+
+### 进度（继续推进 - 1）
+- SA 成员每轮开始时清除上一轮遗留的 interrupt_agent 标记，避免跨轮误伤第一个工具调用。
+

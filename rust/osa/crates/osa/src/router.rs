@@ -333,6 +333,8 @@ impl Router {
                     turn_need: None,
                     team_progress_task: None,
                 };
+                // info 进入新一轮前清掉上一轮遗留的团队中断标记，避免误伤本轮第一个工具调用
+                take_interrupt(chat_id, me.bot_id);
                 match me.think(&mut ctx).await {
                     Ok(shown) => {
                         // 团队模式：本轮改过任务板就自动往群里汇报一条进度（不靠模型复述）
