@@ -102,7 +102,7 @@ describe('reconcilePendingInteractions', () => {
 		expect(snapshot.pendingInteractions.t1[0].interruptedReason).toBeUndefined();
 	});
 
-	it('team 模式门记录对账直接降级灰态（团队状态机已终止，无法续跑）', () => {
+	it('team 模式门记录对账走通用恢复态（v2 单代理 Lead，不再有旧状态机特判）', () => {
 		const record = makeRecord({ turnMeta: { mode: 'team' } });
 		const snapshot = {
 			pendingInteractions: { t1: [record] },
@@ -110,9 +110,7 @@ describe('reconcilePendingInteractions', () => {
 		const cb = makeCallbacks(['t1']);
 		reconcilePendingInteractions(snapshot, cb.isKnownThread, cb.liveIdsForThread);
 		expect(snapshot.pendingInteractions.t1[0].interrupted).toBe(true);
-		expect(snapshot.pendingInteractions.t1[0].interruptedReason).toBe(
-			'团队会话已随重启结束，无法自动续跑',
-		);
+		expect(snapshot.pendingInteractions.t1[0].interruptedReason).toBeUndefined();
 	});
 
 	it('活门不受 team 降级影响（waiter 表仍有的门原样保留）', () => {
