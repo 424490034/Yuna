@@ -2023,6 +2023,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / remote 深水区，然后完成度审查。
 
+## 207. guided 规划模型（planModelId）
+
+- `WritingGuidedSettings.planModelId?`：章节 / 场景规划与设定辅助使用的模型；留空 = 项目写作模型。
+- `normalizeGuidedSettings` 保留该字段；`writingGuidedPlanChapters` / `writingGuidedPlanScenes` / `writingAssist`（options 与 suggest）改用 `planModelId ?? project.modelId`。
+- `WritingGuidedDialog` 设定步新增“规划模型”选择（本地 + OpenRouter 模型列表，可清除）。
+- `writingGuided.test.ts` 断言规范化保留 planModelId。
+- 验证：全量 localLlm 回归 113 suites / 568 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / remote 深水区，然后完成度审查。
+
 ## 205. 写作外部改动检测（替代目录监听推送）
 
 - `WritingChange` 类型；`WritingProjectState.changed?` 表示自上次读取以来的外部改动（project / outline / 场景 id 列表）。

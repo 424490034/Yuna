@@ -186,6 +186,9 @@ export function normalizeGuidedSettings(raw: Record<string, unknown>): WritingGu
   if (raw.questionsPerRound !== undefined) out.questionsPerRound = numOrNull(raw.questionsPerRound);
   if (raw.autoQuestions !== undefined) out.autoQuestions = boolOrNull(raw.autoQuestions);
   if (raw.draftMethod === 'beats' || raw.draftMethod === 'whole') out.draftMethod = raw.draftMethod;
+  if (raw.planModelId !== undefined) {
+    out.planModelId = typeof raw.planModelId === 'string' && raw.planModelId ? raw.planModelId : null;
+  }
   if (raw.bookAuthor !== undefined) out.bookAuthor = typeof raw.bookAuthor === 'string' ? raw.bookAuthor : null;
   if (raw.bookLanguage !== undefined) out.bookLanguage = typeof raw.bookLanguage === 'string' ? raw.bookLanguage : null;
   return out;

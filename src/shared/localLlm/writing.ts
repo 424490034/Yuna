@@ -217,6 +217,8 @@ export interface WritingGuidedSettings {
   autoQuestions?: boolean | null;
   // 起草方式：逐 beat / 一次成篇
   draftMethod?: 'beats' | 'whole' | null;
+  // 规划模型（章节 / 场景 / 辅助）；缺省 = 项目模型
+  planModelId?: string | null;
   // 书名作者
   bookAuthor?: string | null;
   // 书的语言标签

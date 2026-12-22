@@ -2846,7 +2846,7 @@ export function createLocalLlmHandlers(
           {
             mode: 'writing',
             systemPrompt: writingSystemMessage(state.project),
-            modelId: state.project.modelId,
+            modelId: state.guided.settings.planModelId ?? state.project.modelId,
             messages: [{ role: 'user', content: guidedChaptersPrompt(state) }],
           },
         );
@@ -2876,7 +2876,7 @@ export function createLocalLlmHandlers(
           {
             mode: 'writing',
             systemPrompt: writingSystemMessage(state.project),
-            modelId: state.project.modelId,
+            modelId: state.guided.settings.planModelId ?? state.project.modelId,
             messages: [{ role: 'user', content: prompt }],
           },
         );
@@ -3821,7 +3821,7 @@ export function createLocalLlmHandlers(
             {
               mode: 'writing',
               systemPrompt: ASSIST_SYSTEM,
-              modelId: state.project.modelId,
+              modelId: state.guided.settings.planModelId ?? state.project.modelId,
               messages: [
                 {
                   role: 'user',
@@ -3845,7 +3845,7 @@ export function createLocalLlmHandlers(
           {
             mode: 'writing',
             systemPrompt: ASSIST_SYSTEM,
-            modelId: state.project.modelId,
+            modelId: state.guided.settings.planModelId ?? state.project.modelId,
             messages: [
               {
                 role: 'user',

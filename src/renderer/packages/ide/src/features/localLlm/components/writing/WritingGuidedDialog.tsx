@@ -109,6 +109,30 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
   const [busy, setBusy] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 可选规划模型（本地 + OpenRouter）
+  const [modelChoices, setModelChoices] = useState<{ id: string; name: string }[]>([]);
+
+  // 打开时读取模型列表
+  useEffect(() => {
+    if (!props.open) return;
+    void Promise.all([
+      localLlmApi.adventureModels().catch(() => []),
+      localLlmApi
+        .cloudState()
+        .then((state) =>
+          state.models.map((model) => ({
+            id: `openrouter/${model.slug}`,
+            name: `${model.info.name || model.slug}（OpenRouter）`,
+          })),
+        )
+        .catch(() => []),
+    ]).then(([local, cloud]) =>
+      setModelChoices([
+        ...local.map((model) => ({ id: model.id, name: model.name })),
+        ...cloud,
+      ]),
+    );
+  }, [props.open]);
 
   // 打开时复制向导状态
   useEffect(() => {
@@ -333,6 +357,18 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
               </SelectWidth>
             </Field>
           </Row>
+          <Field>
+            <span>规划模型（章节 / 场景 / 辅助用；留空 = 项目模型）</span>
+            <SelectWidth>
+              <Select
+                allowClear
+                value={guided.settings.planModelId ?? undefined}
+                placeholder="使用项目模型"
+                options={modelChoices.map((model) => ({ value: model.id, label: model.name }))}
+                onChange={(value?: string) => patchSettings({ planModelId: value ?? null })}
+              />
+            </SelectWidth>
+          </Field>
           <Row>
             <Field>
               <span>章节数（留空 = 长度默认）</span>

@@ -113,11 +113,13 @@ describe('writingGuided', () => {
       draftMethod: 'whole',
       bookAuthor: 'Ada',
       bookLanguage: 'zh',
+      planModelId: 'model-x',
       bogus: 1,
     });
     expect(normalized.length).toBe('novella');
     expect(normalized.planning).toBe('full');
     expect(normalized.chapters).toBe(5);
+    expect(normalized.planModelId).toBe('model-x');
     expect(normalized.canonRules).toEqual(['r1', 'r2']);
     expect(normalized.skipQuestions).toBe(true);
     expect(normalized.draftMethod).toBe('whole');
