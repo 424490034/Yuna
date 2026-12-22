@@ -1187,6 +1187,7 @@ export enum NodeIPCServerUrl {
   LocalLlmWritingGuidedGet = '/local-llm/writing/guided-get',
   LocalLlmWritingGuidedSave = '/local-llm/writing/guided-save',
   LocalLlmWritingGuidedPlanChapters = '/local-llm/writing/guided-plan-chapters',
+  LocalLlmWritingGuidedPlanActs = '/local-llm/writing/guided-plan-acts',
   LocalLlmWritingGuidedPlanScenes = '/local-llm/writing/guided-plan-scenes',
   LocalLlmWritingTrashList = '/local-llm/writing/trash-list',
   LocalLlmWritingTrashRestore = '/local-llm/writing/trash-restore',

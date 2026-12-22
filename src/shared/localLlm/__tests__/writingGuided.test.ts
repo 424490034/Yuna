@@ -6,10 +6,13 @@ import {
   canonRulesOf,
   canonRulesProblem,
   guidedChaptersPrompt,
+  guidedActsPrompt,
   guidedSizeProblem,
   guidedStorySize,
+  normalizeGuidedActs,
   normalizeGuidedSettings,
   parseChapterProposals,
+  parseActProposals,
   parseSceneProposals,
 } from '../writingGuided';
 import type { WritingProjectState } from '../writing';
@@ -125,5 +128,27 @@ describe('writingGuided', () => {
     expect(normalized.draftMethod).toBe('whole');
     expect(normalized.bookLanguage).toBe('zh');
     expect((normalized as Record<string, unknown>).bogus).toBeUndefined();
+  });
+
+  it('幕规划：提示、解析与规范化', () => {
+    const withActs = {
+      ...state,
+      guided: { ...state.guided, acts: [{ title: '第一幕', intent: '建立世界' }] },
+    };
+    expect(guidedActsPrompt(state)).toContain('acts');
+    const chapters = guidedChaptersPrompt(withActs);
+    expect(chapters).toContain('第一幕');
+    expect(chapters).toContain('建立世界');
+    expect(
+      parseActProposals('{"acts":[{"title":"A1","intent":"i1"},{"title":"","intent":"x"},{"title":"A2"}]}'),
+    ).toEqual([
+      { title: 'A1', intent: 'i1' },
+      { title: 'A2', intent: '' },
+    ]);
+    expect(parseActProposals('nope')).toEqual([]);
+    expect(
+      normalizeGuidedActs([{ title: ' B ', intent: 'x'.repeat(700) }, null, { title: '' }]),
+    ).toEqual([{ title: 'B', intent: 'x'.repeat(600) }]);
+    expect(normalizeGuidedActs(undefined)).toEqual([]);
   });
 });

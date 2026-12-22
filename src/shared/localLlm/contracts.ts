@@ -1621,6 +1621,11 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmWritingGuidedPlanChapters',
     path: '/local-llm/writing/guided-plan-chapters',
   },
+  // 幕规划
+  writingGuidedPlanActs: {
+    name: 'LocalLlmWritingGuidedPlanActs',
+    path: '/local-llm/writing/guided-plan-acts',
+  },
   // guided 规划场景
   writingGuidedPlanScenes: {
     name: 'LocalLlmWritingGuidedPlanScenes',

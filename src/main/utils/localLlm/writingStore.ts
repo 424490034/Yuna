@@ -35,6 +35,7 @@ import { exportWritingBook } from '../../../shared/localLlm/writingExport';
 import type { WritingExportFormat } from '../../../shared/localLlm/writingExport';
 import type { WritingGuidedState, WritingGuidedStep } from '../../../shared/localLlm/writing';
 import { normalizeGuidedSettings } from '../../../shared/localLlm/writingGuided';
+import { normalizeGuidedActs } from '../../../shared/localLlm/writingGuided';
 import {
   listSnapshots,
   readSnapshot,
@@ -306,6 +307,7 @@ export class WritingStore {
       planningChapterId: typeof g.planningChapterId === 'string' ? g.planningChapterId : null,
       writingSceneId: typeof g.writingSceneId === 'string' ? g.writingSceneId : null,
       updatedAt: typeof g.updatedAt === 'number' ? g.updatedAt : Date.now(),
+      acts: normalizeGuidedActs(g.acts),
     };
   }
 

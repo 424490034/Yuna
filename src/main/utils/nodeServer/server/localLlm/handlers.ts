@@ -137,6 +137,8 @@ import {
 import {
   guidedChaptersPrompt,
   guidedScenesPrompt,
+  guidedActsPrompt,
+  parseActProposals,
   parseChapterProposals,
   parseSceneProposals,
 } from '../../../../../shared/localLlm/writingGuided';
@@ -643,6 +645,10 @@ export interface LocalLlmRouteHandlers {
   writingGuidedPlanChapters: (
     context?: LocalLlmHandlerContext<{ id: string }>,
   ) => Promise<WritingChapterProposal[]>;
+  // 幕规划
+  writingGuidedPlanActs: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<{ title: string; intent: string }[]>;
   // guided 规划场景
   writingGuidedPlanScenes: (
     context?: LocalLlmHandlerContext<{ id: string; chapterId: string }>,
@@ -3033,6 +3039,28 @@ export function createLocalLlmHandlers(
           },
         );
         return parseChapterProposals(result.text);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingGuidedPlanActs(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') throw unavailable();
+      try {
+        const writing = getWriting(service);
+        const state = await writing.store.get(body.id);
+        const result = await runModeChat(
+          service,
+          (modelId) => service.getModeDefaults()[modelId],
+          {
+            mode: 'writing',
+            systemPrompt: writingSystemMessage(state.project),
+            modelId: state.guided.settings.planModelId ?? state.project.modelId,
+            messages: [{ role: 'user', content: guidedActsPrompt(state) }],
+          },
+        );
+        return parseActProposals(result.text);
       } catch {
         throw unavailable();
       }

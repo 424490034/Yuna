@@ -2123,6 +2123,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：act 级两阶段规划，然后终评。
 
+## 220. act 级两阶段规划 + 终评
+
+- `WritingGuidedState.acts?`（≤6 幕，`normalizeGuidedActs` 在读取 guided.json 时规范化，旧数据兼容）。
+- `guidedActsPrompt`（按故事规模推 2–5 幕）与 `parseActProposals`；`guidedChaptersPrompt` 在已有幕时把“幕 → 意图”清单并入章节规划上下文（两阶段：先分幕再分章）。
+- 新增路由 `/local-llm/writing/guided-plan-acts`（规划模型优先）与 `LocalLlmApi.writingGuidedPlanActs`。
+- `WritingGuidedDialog` 章节步新增“先分幕（两阶段规划）/ 清除幕”按钮与幕列表展示，采用即随 guided 状态持久化；重新分幕会清空旧章节提案。
+- 测试：幕提示包含 acts、章节提示并入幕、解析截断空标题、规范化裁剪。
+- 审查 v8 终评：**功能口径 120/120 = 100%，全口径 97.6%，判定通过**；guided 行转 ✅。
+- 验证：全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+搬运与审查完成，进入结项。
+
 ## 216. RE 批量池模型轮换
 
 - `ReSettings.poolModelIds?`（≤8，read/write 规范化）；`ReBatchResult.modelId?`。

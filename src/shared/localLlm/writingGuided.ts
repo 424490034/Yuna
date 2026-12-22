@@ -266,12 +266,65 @@ function settingsLines(state: WritingProjectState): string[] {
 // 规划章节的用户消息
 export function guidedChaptersPrompt(state: WritingProjectState): string {
   const size = guidedStorySize(state.guided.settings);
+  const acts = state.guided.acts ?? [];
   return [
     ...settingsLines(state),
+    acts.length
+      ? `\nThe story is divided into acts; distribute the chapters across them and serve each act's purpose:\n${acts
+          .map((act, index) => `${index + 1}. ${act.title} — ${act.intent}`)
+          .join('\n')}`
+      : '',
     '',
     `Plan the chapters of this novel (about ${size.chapters} chapters). Give each chapter a short title and a summary of what happens in it.`,
     'Reply as JSON: {"chapters": [{"title": "...", "summary": "..."}]}.',
   ].join('\n');
+}
+
+// 规范化管理保存时的幕列表
+export function normalizeGuidedActs(raw: unknown): { title: string; intent: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { title: string; intent: string }[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+    if (!title) continue;
+    out.push({
+      title: title.slice(0, 120),
+      intent: typeof rec.intent === 'string' ? rec.intent.slice(0, 600) : '',
+    });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+// 规划幕的用户消息（两阶段规划第一阶段）
+export function guidedActsPrompt(state: WritingProjectState): string {
+  const size = guidedStorySize(state.guided.settings);
+  const actCount = size.chapters > 24 ? 5 : size.chapters > 12 ? 4 : size.chapters > 6 ? 3 : 2;
+  return [
+    ...settingsLines(state),
+    '',
+    `Split this story into ${actCount} acts first (before chapters). For each act give a short title and its purpose: what changes for the protagonist and what the act ends on.`,
+    'Reply as JSON: {"acts": [{"title": "...", "intent": "..."}]}.',
+  ].join('\n');
+}
+
+// 解析幕提案（最多 6 幕）
+export function parseActProposals(raw: string): { title: string; intent: string }[] {
+  const found = findJson(raw) as { acts?: unknown } | undefined;
+  const list = Array.isArray(found?.acts) ? found.acts : [];
+  const out: { title: string; intent: string }[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+    const intent = typeof rec.intent === 'string' ? rec.intent.trim() : '';
+    if (!title) continue;
+    out.push({ title: title.slice(0, 120), intent: intent.slice(0, 600) });
+    if (out.length >= 6) break;
+  }
+  return out;
 }
 
 // 规划某章节场景的用户消息

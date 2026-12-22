@@ -400,3 +400,6 @@ export const localLlmRemoteTunnelListHandler = handlers.remoteTunnelList;
 
 // 实例模型文件
 export const localLlmRemoteModelFilesHandler = handlers.remoteModelFiles;
+
+// 幕规划
+export const localLlmWritingGuidedPlanActsHandler = handlers.writingGuidedPlanActs;

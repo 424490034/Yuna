@@ -103,6 +103,8 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
   const [guided, setGuided] = useState<WritingGuidedState>(props.state.guided);
   // 章节提案
   const [chapters, setChapters] = useState<WritingChapterProposal[] | null>(null);
+  // 幕提案
+  const [acts, setActs] = useState<{ title: string; intent: string }[]>([]);
   // 场景提案
   const [scenes, setScenes] = useState<WritingSceneProposal[] | null>(null);
   // 忙碌
@@ -151,6 +153,7 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
     if (props.open) {
       setGuided(props.state.guided);
       setChapters(null);
+      setActs(props.state.guided.acts ?? []);
       setScenes(null);
       setMessage(null);
     }
@@ -194,6 +197,38 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
       setBusy(false);
     }
   }, [busy, guided, props.projectId, saveGuided]);
+
+  // 先生成幕规划并保存
+  const planActs = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const proposals = await localLlmApi.writingGuidedPlanActs(props.projectId);
+      setActs(proposals);
+      setChapters(null);
+      const saved = await saveGuided({ ...guided, acts: proposals });
+      setGuided(saved);
+      if (proposals.length === 0) setMessage('模型没有给出幕规划');
+    } catch {
+      setMessage('无法生成幕规划');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, guided, props.projectId, saveGuided]);
+
+  // 清除幕规划
+  const clearActs = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setActs([]);
+      const saved = await saveGuided({ ...guided, acts: [] });
+      setGuided(saved);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, guided, saveGuided]);
 
   // 采用章节规划
   const adoptChapters = useCallback(async () => {
@@ -474,6 +509,19 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
       ) : null}
       {guided.step === 'chapters' ? (
         <>
+          <Row>
+            <Button size="small" loading={busy} disabled={busy} onClick={() => void planActs()}>
+              先分幕（两阶段规划）
+            </Button>
+            <Button size="small" disabled={busy || (acts.length === 0 && (guided.acts ?? []).length === 0)} onClick={() => void clearActs()}>
+              清除幕
+            </Button>
+          </Row>
+          {(acts.length ? acts : guided.acts ?? []).map((act, index) => (
+            <Proposal key={`${act.title}-${index}`}>
+              {`第 ${index + 1} 幕 ${act.title}：${act.intent}`}
+            </Proposal>
+          ))}
           <Row>
             <Button loading={busy} disabled={busy} onClick={() => void planChapters()}>
               重新生成章节规划

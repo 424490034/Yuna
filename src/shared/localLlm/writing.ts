@@ -234,6 +234,8 @@ export interface WritingGuidedState {
   // 正在写作的场景 id
   writingSceneId: string | null;
   updatedAt: number;
+  // 幕规划（两阶段规划第一阶段；旧数据缺省为空）
+  acts?: { title: string; intent: string }[];
 }
 
 // 生成的大纲章节提案

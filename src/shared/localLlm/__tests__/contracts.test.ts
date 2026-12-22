@@ -725,6 +725,10 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingGuidedPlanChapters',
         path: '/local-llm/writing/guided-plan-chapters',
       },
+      writingGuidedPlanActs: {
+        name: 'LocalLlmWritingGuidedPlanActs',
+        path: '/local-llm/writing/guided-plan-acts',
+      },
       writingGuidedPlanScenes: {
         name: 'LocalLlmWritingGuidedPlanScenes',
         path: '/local-llm/writing/guided-plan-scenes',

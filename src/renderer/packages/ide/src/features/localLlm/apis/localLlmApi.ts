@@ -403,6 +403,8 @@ export interface LocalLlmApi {
   writingGuidedSave: (id: string, guided: WritingGuidedState) => Promise<WritingGuidedState>;
   // guided 规划章节
   writingGuidedPlanChapters: (id: string) => Promise<WritingChapterProposal[]>;
+  // 幕规划
+  writingGuidedPlanActs: (id: string) => Promise<{ title: string; intent: string }[]>;
   // guided 规划场景
   writingGuidedPlanScenes: (id: string, chapterId: string) => Promise<WritingSceneProposal[]>;
   // 列出写作回收站
@@ -1660,6 +1662,12 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingGuidedPlanChapters(id) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedPlanChapters.path, { id })) as WritingChapterProposal[];
+  },
+  async writingGuidedPlanActs(id) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedPlanActs.path, { id })) as {
+      title: string;
+      intent: string;
+    }[];
   },
   async writingGuidedPlanScenes(id, chapterId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingGuidedPlanScenes.path, { id, chapterId })) as WritingSceneProposal[];

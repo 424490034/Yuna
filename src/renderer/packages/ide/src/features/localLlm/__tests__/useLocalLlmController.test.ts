@@ -121,6 +121,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     writingGuidedGet: jest.fn(),
     writingGuidedSave: jest.fn(),
     writingGuidedPlanChapters: jest.fn(async () => []),
+    writingGuidedPlanActs: jest.fn(async () => []),
     writingGuidedPlanScenes: jest.fn(async () => []),
     writingTrashList: jest.fn(async () => []),
     writingTrashRestore: jest.fn(),
