@@ -27,7 +27,6 @@ interface MockRootContext {
   deepseekAuth: { candidates: typeof mockCandidates };
 }
 let mockCtx: MockRootContext | undefined;
-const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
 jest.mock('../../../plugins/cordis/cordisRuntime', () => ({
   getRootCtx: () => mockCtx,
 }));
