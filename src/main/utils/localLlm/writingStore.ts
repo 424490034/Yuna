@@ -14,6 +14,7 @@ import {
   type WritingScene,
   type WritingSceneStatus,
 } from '../../../shared/localLlm/writing';
+import type { WritingChange } from '../../../shared/localLlm/writing';
 import {
   formatBibleEntry,
   parseBibleEntry,
@@ -203,7 +204,61 @@ export class WritingStore {
     const state = await this.readState(id);
     const guided = await this.readGuided(id);
     const style = await this.readStyle(id);
-    return { project, outline, texts, bible, state, guided, style };
+    const changed = await this.detectChange(
+      id,
+      outline.chapters.flatMap((chapter) => chapter.scenes.map((scene) => scene.id)),
+    );
+    return {
+      project,
+      outline,
+      texts,
+      bible,
+      state,
+      guided,
+      style,
+      ...(changed ? { changed } : {}),
+    };
+  }
+
+  // 项目文件的时间戳基线（用于外部改动检测）
+  private baselines = new Map<
+    string,
+    { projectMs: number; outlineMs: number; scenes: Map<string, number> }
+  >();
+
+  // 单个文件的修改时间（读不到为 0）
+  private async fileMs(file: string): Promise<number> {
+    try {
+      return (await fs.stat(file)).mtimeMs;
+    } catch {
+      return 0;
+    }
+  }
+
+  // 对比基线找出外部改动，并更新基线；首次读取返回 undefined
+  private async detectChange(id: string, sceneIds: string[]): Promise<WritingChange | undefined> {
+    const dir = this.projectDir(id);
+    const projectMs = await this.fileMs(path.join(dir, 'project.json'));
+    const outlineMs = await this.fileMs(path.join(dir, 'outline.json'));
+    const scenes = new Map<string, number>();
+    for (const sceneId of sceneIds) {
+      scenes.set(sceneId, await this.fileMs(path.join(dir, 'manuscript', sceneFile(sceneId))));
+    }
+    const previous = this.baselines.get(id);
+    this.baselines.set(id, { projectMs, outlineMs, scenes });
+    if (!previous) return undefined;
+    const changedScenes = sceneIds.filter(
+      (sceneId) => (previous.scenes.get(sceneId) ?? 0) !== (scenes.get(sceneId) ?? 0),
+    );
+    const project = previous.projectMs !== projectMs;
+    const outline = previous.outlineMs !== outlineMs;
+    if (!project && !outline && changedScenes.length === 0) return undefined;
+    return { project, outline, scenes: changedScenes };
+  }
+
+  // 本项目自身写入后重置基线，避免把自家保存当成外部改动
+  private forgetBaseline(id: string): void {
+    this.baselines.delete(id);
   }
 
   // 读取风格说明
@@ -537,6 +592,7 @@ export class WritingStore {
       updatedAt: Date.now(),
     };
     await writeJsonAtomic(path.join(this.projectDir(id), 'project.json'), next);
+    this.forgetBaseline(id);
     return next;
   }
 
@@ -550,6 +606,7 @@ export class WritingStore {
       ...project,
       updatedAt: Date.now(),
     });
+    this.forgetBaseline(id);
     return next;
   }
 
@@ -583,6 +640,7 @@ export class WritingStore {
       ...project,
       updatedAt: Date.now(),
     });
+    this.forgetBaseline(id);
     return 'saved';
   }
 
@@ -612,6 +670,7 @@ export class WritingStore {
   async delete(id: string): Promise<void> {
     const project = await this.readProject(id);
     if (!project) throw new Error('没有找到这个写作项目。');
+    this.forgetBaseline(id);
     const trashId = `${id}-${Date.now()}`;
     const trashDir = path.join(this.trashRoot(), trashId);
     await fs.mkdir(this.trashRoot(), { recursive: true });

@@ -829,6 +829,17 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
         />
       </Header>
       <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
+      {projectState.changed ? (
+        <StatusBar role="alert" aria-label="外部改动提示">
+          <span>
+            检测到外部改动：
+            {projectState.changed.project ? '项目信息 ' : ''}
+            {projectState.changed.outline ? '大纲 ' : ''}
+            {projectState.changed.scenes.length ? `${projectState.changed.scenes.length} 个场景正文 ` : ''}
+            ，以上显示的是磁盘上的最新内容。
+          </span>
+        </StatusBar>
+      ) : null}
       <Body>
         <Side>
           {outline.chapters.map((chapter) => (

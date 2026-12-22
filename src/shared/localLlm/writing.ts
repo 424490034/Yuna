@@ -78,6 +78,8 @@ export interface WritingProjectState {
   guided: WritingGuidedState;
   // 风格说明（style.md）
   style: string;
+  // 自上次读取以来的外部改动（首次读取没有）
+  changed?: WritingChange;
 }
 
 // 设定条目类型
@@ -177,6 +179,16 @@ export interface WritingTrashItem {
 
 // guided 向导步骤
 export type WritingGuidedStep = 'settings' | 'chapters' | 'scenes' | 'write' | 'done';
+
+// 自上次读取以来的外部改动
+export interface WritingChange {
+  // project.json 被改动
+  project: boolean;
+  // outline.json 被改动
+  outline: boolean;
+  // 被改动的场景正文 id
+  scenes: string[];
+}
 
 // guided 向导的故事设定
 export interface WritingGuidedSettings {

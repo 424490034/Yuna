@@ -2013,6 +2013,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / guided 深度 / remote 深水区，然后完成度审查。
 
+## 205. 写作外部改动检测（替代目录监听推送）
+
+- `WritingChange` 类型；`WritingProjectState.changed?` 表示自上次读取以来的外部改动（project / outline / 场景 id 列表）。
+- `WritingStore`：按项目维护 project.json / outline.json / manuscript/*.md 的 mtime 基线；`get()` 对比并更新基线，返回 changed；自身写入（保存场景 / 大纲 / 更新项目 / 删除）后重置基线避免误报。
+- `WritingEditor`：在重载提示条下方新增“检测到外部改动……”提示行。
+- 新增 `writingStoreChange.test.ts`（首读无标记 → 外部直写标记 → 自身保存清除）。
+- 验证：全量 localLlm 回归 112 suites / 565 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / guided 深度 / remote 深水区，然后完成度审查。
+
 ## 202. API 服务器：/v1/completions 与模型别名
 
 - `LocalApiServer.handle`：路由去掉尾部斜杠；`GET /v1/models` 同时接受 `/models` 与 `/api/v0/models`；新增 `GET /v1/models/<id>` 单查。
