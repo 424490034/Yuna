@@ -43,6 +43,8 @@ export interface TeamTask {
 
 /** 团队协作快照：任务板 + 模式 + 成员花名册 */
 export interface TeamSnapshot {
+  /** 快照结构版本（缺省 1；用于未来迁移与损坏检测） */
+  schemaVersion?: number;
   /** 团队命名空间，如 sa-group:12 / ide-thread:abc */
   teamId: string;
   /** 是否开启团队模式 */
@@ -256,12 +258,15 @@ function cleanDeps(raw: string[] | undefined, selfId: string | undefined, tasks:
   return list;
 }
 
-/** 校验写范围：非法前缀（绝对路径、..）直接拒绝 */
-function cleanScopes(raw: string[] | undefined): string[] {
+/** 校验写范围：绝对路径、盘符路径、.. 越界一律拒绝（不静默丢弃） */
+function cleanScopes(raw: string[] | undefined, err: TeamErrorFactory): string[] {
   const list: string[] = [];
   for (const item of raw ?? []) {
-    const s = normalizeScope(item);
-    if (s) list.push(s);
+    const trimmed = String(item ?? '').trim();
+    if (!trimmed) continue;
+    const s = normalizeScope(trimmed);
+    if (!s) throw err(INVALID, `write_scopes 只能是相对工作区的路径前缀，拒绝：${trimmed}`);
+    list.push(s);
   }
   return Array.from(new Set(list));
 }
@@ -337,7 +342,7 @@ export function applyTeamCommand(input: {
       ownerId,
       ownerName: ownerNameOf(roster, ownerId),
       dependsOn: deps,
-      writeScopes: cleanScopes(command.writeScopes),
+      writeScopes: cleanScopes(command.writeScopes, err),
       createdAt: now,
       updatedAt: now,
       revision: 1,
@@ -426,7 +431,7 @@ export function applyTeamCommand(input: {
     }
     if (command.detail !== undefined) current.detail = String(command.detail);
     if (command.dependsOn !== undefined) current.dependsOn = cleanDeps(command.dependsOn, current.id, board, err);
-    if (command.writeScopes !== undefined) current.writeScopes = cleanScopes(command.writeScopes);
+    if (command.writeScopes !== undefined) current.writeScopes = cleanScopes(command.writeScopes, err);
     if (command.owner !== undefined) {
       const value = String(command.owner).trim();
       if (!value) {

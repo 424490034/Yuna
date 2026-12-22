@@ -2,7 +2,7 @@
  * teamCoreStore.test — 团队任务板持久化与串行 CAS：
  * 落盘、重启读回、并发 claim 只有一个成功、桥信封处理（snapshot/list/get/update）与错误码。
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { dropTeam, ensureTeam, getTeamList, resetTeam, setTeamCoreRoot } from './teamCoreStore';
@@ -115,5 +115,46 @@ describe('teamCoreStore 持久化与并发', () => {
     // dropTeam 删了文件；重建前查询应报未初始化
     const missing = await getTeamList({ teamId: 'sa-group:12' }).catch((e: Error) => e);
     expect(missing).toBeInstanceOf(Error);
+  });
+
+  it('任务板文件损坏时返回 TEAM_STATE_CORRUPT（不当作空团队静默覆盖）', async () => {
+    // 文件名由 teamId 安全化：sa-group:bad → sa-group_bad.json
+    writeFileSync(path.join(root, 'sa-group_bad.json'), '{not-json', 'utf8');
+    const err = await getTeamList({ teamId: 'sa-group:bad' }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as { code?: string }).code).toBe('TEAM_STATE_CORRUPT');
+  });
+
+  it('成员退出后：孤儿 owner 的未完成任务释放回 pending；已完成任务保留 owner', async () => {
+    const full = {
+      leadId: '1',
+      members: [
+        { id: '1', name: 'lead', isLead: true },
+        { id: '2', name: 'member-1', isLead: false },
+        { id: '3', name: 'member-2', isLead: false },
+      ],
+      workspace: 'D:\\repo',
+      enabled: true,
+    };
+    const env = (actorId: string) => ({ teamId: 'sa-group:88', actorId, roster: full, payload: {} });
+    // 建两个任务给成员 2：一个做完，一个进行中
+    const c1 = await handleTeamBridgeAction('team.update', { ...env('1'), payload: { action: 'create', title: '已完成', owner: '2' } });
+    expect(c1.ok).toBe(true);
+    const t1 = c1.task as { id: string; revision: number };
+    const cl1 = await handleTeamBridgeAction('team.update', { ...env('2'), payload: { action: 'claim', taskId: t1.id, expectedRevision: t1.revision } });
+    const claimRev = (cl1.task as { revision: number }).revision;
+    await handleTeamBridgeAction('team.update', { ...env('2'), payload: { action: 'complete', taskId: t1.id, expectedRevision: claimRev } });
+    const c2 = await handleTeamBridgeAction('team.update', { ...env('1'), payload: { action: 'create', title: '进行中', owner: '2' } });
+    const t2 = c2.task as { id: string; revision: number };
+    await handleTeamBridgeAction('team.update', { ...env('2'), payload: { action: 'claim', taskId: t2.id, expectedRevision: t2.revision } });
+    // 成员 2 退出：roster 只剩 1、3
+    const shrunk = { ...full, members: full.members.filter((m) => m.id !== '2') };
+    await ensureTeam({ teamId: 'sa-group:88', roster: shrunk });
+    const list = await getTeamList({ teamId: 'sa-group:88' });
+    const done = list.tasks.find((t) => t.id === t1.id)!;
+    const released = list.tasks.find((t) => t.id === t2.id)!;
+    expect(done.ownerId).toBe('2');
+    expect(released.ownerId).toBe('');
+    expect(released.status).toBe('pending');
   });
 });

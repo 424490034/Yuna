@@ -185,6 +185,7 @@ pub fn register_tools(ctx: &registry::Context) {
     }
     // 工具名必须与 assets/schemas.json 的 function.name 完全一致（模型看到的名字就是调用名）
     let all = [
+        "team_task_create",
         "team_task_list",
         "team_task_get",
         "team_task_update",
@@ -224,6 +225,19 @@ async fn run_team_tool(call: registry::Call, action: &str) -> registry::Out {
         "list_agents" => tool_list_agents(&chat, bot_id),
         "wait_agent" => tool_wait_agent(&chat, bot_id, &args).await,
         "interrupt_agent" => tool_interrupt_agent(&chat, bot_id, &args),
+        "team_task_create" => {
+            // 独立建任务工具：等价于 team_task_update{action:create}
+            let mut a = translate_owner(&chat, bot_id, args);
+            a["action"] = json!("create");
+            let task_id = a["task_id"].as_str().map(String::from);
+            match bridge_call(chat_id, bot_id, "team.update", a).await {
+                Ok(v) => {
+                    crate::router::mark_team_progress(chat_id, bot_id, task_id);
+                    registry::Out::Text(compact_result(v))
+                }
+                Err(e) => registry::Out::Text(format!("团队任务板操作失败：{e}")),
+            }
+        }
         "team_task_list" | "team_task_get" | "team_task_update" | "team_snapshot" => {
             // 模型面名字 → 桥 action
             let bridge_action = match action {

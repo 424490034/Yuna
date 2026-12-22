@@ -1,0 +1,63 @@
+# Agent Team v2 重做计划（2026-12-22）
+
+> 目标：把 DSH Agent Teams 的设计模式更完整地落到 IDE 内核与 Super Agent 群聊；
+> 成员默认固定（SA 群内 Bot / IDE 专家），**协调者（Lead）可以承担 subagent 树**；
+> 全部完成后用 996day 的真实模型做实机验收。
+
+## 已确认决策（用户口径）
+
+1. SA 群成员保持固定（现有 Bot，默认扁平）；协调者（lead）可承担 / 派生 subagent 树。
+2. Team Core 仍在 IDE 侧（TS）作为唯一权威，SA 经 `osa-bridge` 调用，不降级。
+3. 群级共享工作区：开启团队时默认取协调者当前工作区，之后独立保存。
+4. 任务板持久化：保留现有「每团队一 JSON 文件 + 串行 CAS」模型，补齐严格校验 / 损坏态 / 恢复语义，
+   不重做成 DSH 的 Session 事件溯源投影。
+5. IDE 专家团按 DSH Agent Teams 模型重做：去掉 8 阶段状态机 / 方案审批，Lead 以模型面工具自主拆任务，
+   队友认领/完成；执行内核仍是 IDE 自己的 Yuna 内核。
+
+## 目标架构
+
+- **Team Core（IDE TS）**：任务板领域语义（已落地 v1）+ 版本化文件、严格字段校验、损坏检测、恢复语义。
+- **SA 群聊（Rust）**：固定成员 + 团队工具/收件箱/等待中断（v1 已落地）；协调者作为 Lead，
+  可派生 subagent 树（待做）。
+- **IDE 专家团 v2**：Lead = 线程内 Lead Agent；teammates = Lead 通过 IDE 现有 subagent 能力派生的子代理；
+  两者共享 Team Core 任务板与 `send_message` / `list_agents` / `wait_agent` / `interrupt_agent`。
+  UI 改为常规对话 + 任务板 / 成员列表，移除旧流程卡片。
+- **验收**：逻辑测试 + 真实 osa-server/IDE 桥 + 996day 模型实机（隔离端口与 userData）。
+
+## 工作清单
+
+### A. Team Core / 任务板补齐
+- [ ] `team_task_create` 独立工具（v1.x 已加 schema + osa 分发，待接入 IDE 专家团工具面）
+- [x] `writeScopes` 对绝对路径 / `..` 严格报错（不静默丢弃）
+- [ ] 任务板文件版本化 + 损坏态错误码（`TEAM_STATE_CORRUPT`）
+- [ ] 持久化确认语义（写盘失败不吞）
+- [ ] 重启后 in_progress 任务的恢复/归一策略
+- [ ] 团队成员退出 / 协调者变更时的任务归属规则
+- [ ] 成员身份：把 actor/roster 的权威来源收口（不再只信任 SA 断言）
+
+### B. SA 固定成员 + 协调者 subagent 树
+- [ ] 设计并实现「协调者派生的 subagent」在 SA 内的表示（不进群成员列表）
+- [ ] `subagent` / `subagent_fork`（或等价）与 `send_message` / `list_agents` / `wait_agent` / `interrupt_agent` 打通
+- [ ] 嵌套深度/并发上限/回收
+- [ ] 真实群聊验收：lead 派一个子代理干活，子代理认领任务并回复 lead
+
+### C. IDE 专家团按 DSH 模型重做
+- [ ] 移除 8 阶段状态机 / 方案审批 / preflight / 旧评审流程（以及对应 UI 依赖）
+- [ ] Lead Agent 走 IDE 单代理（或专用 Lead loop）并拿到团队工具
+- [ ] 队友 = Lead 通过现有 IDE subagent 能力派生的子代理，并拿到团队工具
+- [ ] 任务板 teamId 固定到线程/轮次并可恢复（替换当前 `:r<timestamp>` 临时 teamId）
+- [ ] 团队 UI 改造为对话 + 任务板 + 成员列表；移除旧 TeamSession 状态机消费
+- [ ] 旧 teamSession 数据/旧轮次的兼容或迁移
+
+### D. 996day 真实模型实机验收
+- [ ] 从真实 Yuna userData 取 996-ai 配置（settings.models + yuanx-providers 的 apiKey）到隔离 userData
+- [ ] 隔离端口启动 `start:debug:ide` 并确认模型可用（非 401）
+- [ ] SA 群聊：真实模型走通建任务 → 认领 → 完成 → 留言 → 等待
+- [ ] IDE 专家团 v2：真实模型 Lead 派生队友、任务板闭环、交付
+- [ ] 明暗主题 UI 核对；取消/重复/异常路径
+
+### E. 测试
+- [ ] `expertTeamBridge` jest（已补 3 例）
+- [ ] `send_message` / `list_agents` / `wait_agent` / `interrupt_agent` Rust 单测
+- [ ] 真实 Electron osa-bridge（token/端口）+ osa-server 联调
+- [ ] 并发 claim、重开恢复、真实 UI 路径

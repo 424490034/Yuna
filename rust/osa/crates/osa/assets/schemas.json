@@ -2537,6 +2537,47 @@
       }
     }
   ],
+  "team_task_create": {
+    "type": "function",
+    "function": {
+      "name": "team_task_create",
+      "description": "在本群共享任务板新建一个任务：写入标题、详情、可选依赖列表与预期写入范围；创建后由成员认领或协调者指派。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "任务标题"
+          },
+          "detail": {
+            "type": "string",
+            "description": "可选：详情/验收标准"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "可选：依赖的任务编号列表"
+          },
+          "write_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "可选：预期修改的路径前缀（相对群共享工作区）；绝对路径与 .. 会被拒绝"
+          },
+          "owner": {
+            "type": "string",
+            "description": "可选：负责人（仅协调者）"
+          }
+        },
+        "required": [
+          "title"
+        ]
+      }
+    }
+  },
   "team_task_list": {
     "type": "function",
     "function": {

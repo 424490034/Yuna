@@ -6,7 +6,9 @@ export type TeamMachineError =
   | 'TEAM_TASK_STALE_REVISION'
   | 'TEAM_TASK_FORBIDDEN'
   | 'TEAM_TASK_BLOCKED'
-  | 'TEAM_TASK_LIMIT';
+  | 'TEAM_TASK_LIMIT'
+  | 'TEAM_STATE_CORRUPT'
+  | 'TEAM_TASK_PERSISTENCE_UNCONFIRMED';
 
 /** 任务板错误：带稳定错误码，便于桥两端识别 */
 export class TeamError extends Error {

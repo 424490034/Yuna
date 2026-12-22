@@ -83,6 +83,7 @@ function emptyRoster(): TeamRoster {
 /** 新建空团队快照 */
 export function createEmptySnapshot(teamId: string): TeamSnapshot {
   return {
+    schemaVersion: 1,
     teamId,
     enabled: false,
     workspace: '',
@@ -96,13 +97,20 @@ export function createEmptySnapshot(teamId: string): TeamSnapshot {
 
 /** 读取磁盘快照（不存在返回 undefined） */
 async function readFromDisk(teamId: string): Promise<TeamSnapshot | undefined> {
+  let raw: string;
   try {
-    const raw = await fsp.readFile(filePathOf(teamId), 'utf8');
-    return normalizeSnapshot(JSON.parse(raw) as Partial<TeamSnapshot>, teamId);
+    raw = await fsp.readFile(filePathOf(teamId), 'utf8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw e;
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    throw new TeamError('TEAM_STATE_CORRUPT', `团队任务板文件已损坏，无法解析：${filePathOf(teamId)}（${e instanceof Error ? e.message : String(e)}）`);
+  }
+  return normalizeSnapshot(parsed as Partial<TeamSnapshot>, teamId);
 }
 
 /** 把任何读到的对象补全成合法快照（容忍老版本/缺字段） */
@@ -128,6 +136,7 @@ export function normalizeSnapshot(raw: Partial<TeamSnapshot> | undefined, teamId
   const nextSeq = Number.isFinite(Number(raw.nextSeq)) ? Number(raw.nextSeq) : tasks.reduce((m, t) => Math.max(m, parseInt(t.id.replace(/^task-/, ''), 10) || 0), 0);
   const roster = normalizeRoster(raw.roster);
   return {
+    schemaVersion: Number(raw.schemaVersion) || 1,
     teamId: String(raw.teamId || teamId),
     enabled: Boolean(raw.enabled),
     workspace: String(raw.workspace ?? ''),
@@ -240,8 +249,13 @@ export async function ensureTeam(input: {
     if (input.roster !== undefined) {
       const normalized = normalizeRoster(input.roster);
       if (normalized.members.length || normalized.leadId) {
+        const before = JSON.stringify(cur.roster);
         cur.roster = normalized;
         changed = true;
+        // 成员退出后：不再是成员的 owner 的未完成任务自动释放回 pending，避免永远无法完成
+        if (before !== JSON.stringify(normalized) && releaseOrphanedTasks(cur, normalized, now)) {
+          changed = true;
+        }
       }
     }
     if (changed || !cache.has(input.teamId)) {
@@ -253,6 +267,27 @@ export async function ensureTeam(input: {
   });
 }
 
+/**
+ * 成员退出/换名单后释放孤儿任务：owner 不在新名单里的未完成任务 → 清空 owner，
+ * in_progress 退回 pending，revision +1（CAS 语义保持一致）。已完成任务保留历史 owner。
+ * 返回是否有任务被改。
+ */
+function releaseOrphanedTasks(snapshot: TeamSnapshot, roster: TeamRoster, now: number): boolean {
+  const ids = new Set(roster.members.map((m) => m.id));
+  let changed = false;
+  for (const task of snapshot.tasks) {
+    if (task.deleted || task.status === 'completed') continue;
+    if (task.ownerId && !ids.has(task.ownerId)) {
+      task.ownerId = '';
+      task.ownerName = '';
+      if (task.status === 'in_progress') task.status = 'pending';
+      task.updatedAt = now;
+      task.revision += 1;
+      changed = true;
+    }
+  }
+  return changed;
+}
 /** 房间新建：创建空团队（已存在则重置为新快照） */
 export async function resetTeam(teamId: string): Promise<TeamSnapshot> {
   return enqueue(teamId, async () => {

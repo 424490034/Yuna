@@ -126,6 +126,15 @@ describe('teamCoreBoard 任务板纯逻辑', () => {
     expect(queryTeamTasks(s, { offset: 1, limit: 1 }, teamErrorFactory).tasks.map((t) => t.id)).toEqual(['task-2']);
   });
 
+  it('writeScopes 绝对路径与 .. 必须被拒绝（不静默丢弃）', () => {
+    const s0 = makeSnapshot();
+    expect(() => run(s0, 'lead', { action: 'create', title: 'x', writeScopes: ['/abs'] })).toThrow(/INVALID/);
+    expect(() => run(s0, 'lead', { action: 'create', title: 'x', writeScopes: ['a/../b'] })).toThrow(/INVALID/);
+    expect(() => run(s0, 'lead', { action: 'create', title: 'x', writeScopes: ['C:/abs'] })).toThrow(/INVALID/);
+    // 合法相对前缀仍可用
+    const ok = run(s0, 'lead', { action: 'create', title: 'x', writeScopes: ['src/app/'] });
+    expect(ok.result.task.writeScopes).toEqual(['src/app']);
+  });
   it('writeScopes 规范化拒绝绝对路径与 ..，重叠只提示不阻止', () => {
     expect(normalizeScope('src/app/')).toBe('src/app');
     expect(normalizeScope('src\\app')).toBe('src/app');
