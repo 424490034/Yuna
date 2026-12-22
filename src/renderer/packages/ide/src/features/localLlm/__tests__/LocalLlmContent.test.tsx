@@ -52,6 +52,24 @@ jest.mock('../apis/localLlmApi', () => ({
       spendError: null,
     })),
     cloudCatalog: jest.fn(async () => ({ models: [], at: 1 })),
+    voiceStatus: jest.fn(async () => ({
+      whisperServer: null,
+      whisperModel: null,
+      ttsTool: null,
+      ttsModel: null,
+      ttsVocoder: null,
+      download: null,
+    })),
+    voiceSettingsGet: jest.fn(async () => ({
+      whisperServer: '',
+      whisperModel: '',
+      language: 'auto',
+      whisperGpu: false,
+      ttsModel: '',
+      ttsVocoder: '',
+      ttsGpuLayers: 99,
+      autoRead: false,
+    })),
   },
 }));
 
@@ -90,6 +108,9 @@ describe('LocalLlmPage 模式切换', () => {
 
     fireEvent.click(screen.getByText('OpenRouter'));
     await waitFor(() => expect(localLlmApi.cloudState).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByText('语音'));
+    await waitFor(() => expect(localLlmApi.voiceStatus).toHaveBeenCalled());
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());

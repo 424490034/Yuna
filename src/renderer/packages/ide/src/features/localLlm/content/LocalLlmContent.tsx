@@ -15,6 +15,7 @@ import { DatasetWorkspace } from '../components/dataset/DatasetWorkspace';
 import { WbenchWorkspace } from '../components/wbench/WbenchWorkspace';
 import { DeveloperWorkspace } from '../components/developer/DeveloperWorkspace';
 import { OpenRouterWorkspace } from '../components/cloud/OpenRouterWorkspace';
+import { VoiceWorkspace } from '../components/voice/VoiceWorkspace';
 import { ModuleGate } from '../components/ModuleGate';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
@@ -36,7 +37,8 @@ type WorkspaceMode =
   | 'dataset'
   | 'wbench'
   | 'developer'
-  | 'openrouter';
+  | 'openrouter'
+  | 'voice';
 
 // 模式切换栏
 const ModeBar = styled.div`
@@ -77,6 +79,7 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
             { label: '写作基准', value: 'wbench' },
             { label: '开发者', value: 'developer' },
             { label: 'OpenRouter', value: 'openrouter' },
+            { label: '语音', value: 'voice' },
           ]}
           onChange={(value) => setMode(value as WorkspaceMode)}
         />
@@ -97,6 +100,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
       ) : null}
       {mode === 'library' ? (
         <ModelLibrary controller={controller} snapshot={snapshot} />
+      ) : mode === 'voice' ? (
+        <VoiceWorkspace />
       ) : mode === 'openrouter' ? (
         <OpenRouterWorkspace />
       ) : mode === 'developer' ? (

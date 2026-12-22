@@ -1804,6 +1804,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：语音设置 UI 与录音 / 朗读按钮。
 
+## 181. 语音页签（VoiceWorkspace）
+
+- 新增 `components/voice/VoiceWorkspace.tsx`：
+  - 资源状态：whisper-server / 语音识别模型 / llama-tts / TTS 模型 / WavTokenizer 路径，刷新状态；
+  - 下载：whisper.cpp（CPU / CUDA）、语音识别模型（下拉选 WHISPER_MODELS）、朗读模型（OuteTTS + WavTokenizer）；
+  - 语音设置：whisper-server / 模型 / 语言 / whisper GPU / TTS 模型 / WavTokenizer / GPU 层数 / 自动朗读，保存设置；
+  - 朗读测试：输入文本 → `voiceSpeak` → 逐段 `Audio` 播放、停止。
+- `LocalLlmContent` 模式页签新增“语音”，渲染 `VoiceWorkspace`；`LocalLlmContent.test.tsx` 增加断言与 mock。
+- 验证：LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：麦克风录音 → `voiceTranscribe` 的输入按钮与自动朗读接入。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
