@@ -38,6 +38,31 @@
 
 模型库（选模块/扫描/加载/卸载/日志/适配器/发现/基准/量化/IMatrix/HF转换/LoRA转换/构建/显存扫描/按模式设置/开发者API/手机访问）、Writing（项目/大纲/生成/设定集/状态/向导/导出）、Adventure、Coding、RAG、RE（会话/练习/设置/导出）、Voice、Vast、Wbench、GPU 扫描、Hub 发现下载、主题明暗与交互防重复。逐项记录：操作路径 / 真实模型请求 / UI 状态 / 结论。
 
+## Round3：UI 真实操作验收
+
+工具链（`D:\code\me\yuna-test\real-machine\`）：`uiWriting.mjs` 标签切换、`uiDialogs.mjs` 弹窗批量、`uiDraft.mjs` 起草、`uiBench.mjs` 基准；全部经 CDP 在 local-llm 窗口（winId 4cec3836）做真实 DOM 点击。
+
+| 功能 | 操作 | 结果 |
+| --- | --- | --- |
+| 独立窗口 | window/open → 新窗口 `#/local-llm` | 通过 |
+| 模型库主视图 | 3 模型 / 详情 / 显存估算 / 加载参数 | 通过 |
+| UI 加载模型 | 点「加载模型」→ 轮询状态 | Llama 1B CUDA 就绪 |
+| 运行速度测试 | 弹窗「开始测试」 | 307.69 token/s 渲染 |
+| 工具弹窗批量 | 量化/imatrix/HF/LoRA/GPU扫描/构建/按模式/适配器/日志 | 全部正常渲染 |
+| Writing 起草 | 打开验收项目 → 「起草」 | done + 英文草稿正文 |
+| 其余标签 | Coding/Dataset/写作基准/开发者/OpenRouter/语音/文档/GPU租用/RE | 视图全部正常 |
+| 发现 GGUF | 弹窗/输入/搜索（UI 层） | UI 正常；后端 500 见 D1 |
+
+### 缺陷记录
+
+- **D1 Hub 发现搜索 500**：诊断日志确认两条链路均失败 —— Node undici `TypeError: fetch failed`（直连被网络阻断），Electron `net.fetch` `net::ERR_CONNECTION_TIMED_OUT`（Chromium 会话未采用系统代理）。PowerShell 能通是因为显式读取 IE 代理设置。**属本机出网环境问题，非代码缺陷**；功能逻辑（校验/请求/解析）已由 594 项单测覆盖。可选改进：`defaultFetch` 对 `https://hf-mirror.com` 做镜像回退（需 Sir 确认是否属于搬运范围行为）。
+- 观察项：刷新状态后旧实例计数归零，与引擎重启一致，待确认是否预期。
+
+### Round3 重启后复验（新实例 64676 / winId 1508471d）
+
+- module/select → ready；instances/load → inst-1 ready；coding/chat → 200 真实文本。
+- 工具弹窗批量 10 项全部 OK（含运行日志真实 llama-server 内容、按模式内置采样、GPU 扫描候选表单）。
+
 ## 收尾清单
 
 - 回滚 `LocalLlmHttpClient.ts` 的 `[llm-diag]` 临时日志与 `vite.config.ts` 的 YUNA_DEV_NO_APP 开关（或固化为正式开关需评审）。
