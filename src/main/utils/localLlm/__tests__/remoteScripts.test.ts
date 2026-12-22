@@ -4,6 +4,9 @@
  */
 import {
   installScript,
+  downloadScript,
+  listModelsScript,
+  parseModelFiles,
   parseServerStatus,
   RemoteOps,
   serverStartScript,
@@ -16,6 +19,15 @@ describe('remoteScripts', () => {
   it('构造脚本包含关键步骤并校验参数', () => {
     expect(installScript()).toContain('git clone');
     expect(installScript()).toContain('cmake');
+    const dl = downloadScript('ggml-org/models', 'ggml-org__models');
+    expect(dl).toContain('hf download');
+    expect(dl).toContain('$HOME/models/ggml-org__models');
+    expect(dl).toContain('--include');
+    expect(() => downloadScript('bad..repo', 'x')).toThrow(/repo id/);
+    expect(listModelsScript()).toContain('-name');
+    expect(parseModelFiles('/root/models/a/mistral.gguf\t123\tmistral.gguf\njunk')).toEqual([
+      { path: '/root/models/a/mistral.gguf', size: 123, name: 'mistral.gguf' },
+    ]);
     const start = serverStartScript({
       modelPath: '/data/models/m.gguf',
       name: 'srv5',

@@ -397,3 +397,6 @@ export const localLlmRemoteOpsStatusHandler = handlers.remoteOpsStatus;
 export const localLlmRemoteTunnelOpenHandler = handlers.remoteTunnelOpen;
 export const localLlmRemoteTunnelCloseHandler = handlers.remoteTunnelClose;
 export const localLlmRemoteTunnelListHandler = handlers.remoteTunnelList;
+
+// 实例模型文件
+export const localLlmRemoteModelFilesHandler = handlers.remoteModelFiles;

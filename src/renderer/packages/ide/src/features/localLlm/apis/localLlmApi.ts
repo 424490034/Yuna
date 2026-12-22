@@ -563,12 +563,14 @@ export interface LocalLlmApi {
   remoteForgetHostkey: (instanceId: number) => Promise<{ ok: true }>;
   // 启动租用实例后台操作
   remoteOpsStart: (input: {
-    kind: 'install' | 'start' | 'status' | 'stop';
+    kind: 'install' | 'start' | 'status' | 'stop' | 'download';
     instanceId: number;
     modelPath?: string;
     name?: string;
     port?: number;
     ctxSize?: number;
+    repo?: string;
+    folder?: string;
   }) => Promise<RemoteOpState>;
   // 查询后台操作状态
   remoteOpsStatus: () => Promise<RemoteOpState>;
@@ -576,6 +578,10 @@ export interface LocalLlmApi {
   remoteTunnelOpen: (instanceId: number, port?: number, name?: string) => Promise<RemoteTunnelInfo>;
   remoteTunnelClose: (key: string) => Promise<{ ok: boolean }>;
   remoteTunnelList: () => Promise<RemoteTunnelInfo[]>;
+  // 实例上的模型文件
+  remoteModelFiles: (
+    instanceId: number,
+  ) => Promise<{ files: { path: string; size: number; name: string }[] } | { error: string }>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -1981,6 +1987,11 @@ export const localLlmApi: LocalLlmApi = {
   },
   async remoteTunnelList() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteTunnelList.path, {})) as RemoteTunnelInfo[];
+  },
+  async remoteModelFiles(instanceId) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteModelFiles.path, {
+      instanceId,
+    })) as { files: { path: string; size: number; name: string }[] } | { error: string };
   },
   async writingRecordsInfo() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsInfo.path, {})) as {

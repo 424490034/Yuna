@@ -858,6 +858,7 @@ describe('导出常量冻结', () => {
       remoteTunnelOpen: { name: 'LocalLlmRemoteTunnelOpen', path: '/local-llm/remote/tunnel-open' },
       remoteTunnelClose: { name: 'LocalLlmRemoteTunnelClose', path: '/local-llm/remote/tunnel-close' },
       remoteTunnelList: { name: 'LocalLlmRemoteTunnelList', path: '/local-llm/remote/tunnel-list' },
+      remoteModelFiles: { name: 'LocalLlmRemoteModelFiles', path: '/local-llm/remote/model-files' },
       writingRecordsInfo: {
         name: 'LocalLlmWritingRecordsInfo',
         path: '/local-llm/writing/records-info',

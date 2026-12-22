@@ -1745,6 +1745,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   remoteTunnelOpen: { name: 'LocalLlmRemoteTunnelOpen', path: '/local-llm/remote/tunnel-open' },
   remoteTunnelClose: { name: 'LocalLlmRemoteTunnelClose', path: '/local-llm/remote/tunnel-close' },
   remoteTunnelList: { name: 'LocalLlmRemoteTunnelList', path: '/local-llm/remote/tunnel-list' },
+  // 实例模型文件列表
+  remoteModelFiles: { name: 'LocalLlmRemoteModelFiles', path: '/local-llm/remote/model-files' },
   // 写作训练记录
   writingRecordsInfo: { name: 'LocalLlmWritingRecordsInfo', path: '/local-llm/writing/records-info' },
   writingRecordsExport: {

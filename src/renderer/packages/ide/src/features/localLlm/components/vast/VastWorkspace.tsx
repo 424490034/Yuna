@@ -162,6 +162,43 @@ export function VastWorkspace(): ReactElement {
   const [tunnels, setTunnels] = useState<RemoteTunnelInfo[]>([]);
   // 隧道打开中
   const [tunnelBusy, setTunnelBusy] = useState(false);
+  // 模型仓库 id
+  const [repo, setRepo] = useState('');
+  // 实例上的模型文件
+  const [modelFiles, setModelFiles] = useState<{ path: string; size: number; name: string }[]>([]);
+  // 读取文件中
+  const [filesBusy, setFilesBusy] = useState(false);
+
+  // 列出实例上的模型文件
+  const loadModelFiles = useCallback(async () => {
+    if (opInstanceId === null || filesBusy) return;
+    setFilesBusy(true);
+    try {
+      const result = await localLlmApi.remoteModelFiles(opInstanceId);
+      if ('files' in result) setModelFiles(result.files);
+      else setMessage(result.error);
+    } catch {
+      setMessage('读取模型文件失败');
+    } finally {
+      setFilesBusy(false);
+    }
+  }, [filesBusy, opInstanceId]);
+
+  // 在实例上下载模型仓库
+  const downloadModel = useCallback(async () => {
+    if (opInstanceId === null || ops?.running || !repo.trim()) return;
+    try {
+      setOps(
+        await localLlmApi.remoteOpsStart({
+          kind: 'download',
+          instanceId: opInstanceId,
+          repo: repo.trim(),
+        }),
+      );
+    } catch {
+      setMessage('下载任务未能启动');
+    }
+  }, [opInstanceId, ops, repo]);
 
   // 读取隧道列表
   const loadTunnels = useCallback(async () => {
@@ -199,7 +236,7 @@ export function VastWorkspace(): ReactElement {
 
   // 启动一个后台操作
   const runOp = useCallback(
-    async (kind: 'install' | 'start' | 'status' | 'stop') => {
+    async (kind: 'install' | 'start' | 'status' | 'stop' | 'download') => {
       if (opInstanceId === null || ops?.running) return;
       try {
         setOps(
@@ -492,6 +529,27 @@ export function VastWorkspace(): ReactElement {
               暴露到本地
             </Button>
           </Row>
+          <Row>
+            <Input
+              placeholder="模型仓库 org/name（下载 GGUF 到实例）"
+              value={repo}
+              onChange={(event) => setRepo(event.target.value)}
+            />
+            <Button size="small" disabled={opInstanceId === null || !!ops?.running || !repo.trim()} onClick={() => void downloadModel()}>
+              下载模型
+            </Button>
+            <Button size="small" loading={filesBusy} disabled={opInstanceId === null || filesBusy} onClick={() => void loadModelFiles()}>
+              列出模型文件
+            </Button>
+          </Row>
+          {modelFiles.map((file) => (
+            <Row key={file.path}>
+              <Hint>{`${file.name} · ${Math.round(file.size / 1024 / 1024)}MB · ${file.path}`}</Hint>
+              <Button size="small" onClick={() => setModelPath(file.path)}>
+                用作启动路径
+              </Button>
+            </Row>
+          ))}
           {ops ? (
             <OpsOutput aria-label="远程操作输出">
               {ops.running ? `执行中（${ops.kind} · 实例 ${ops.instanceId}）\n` : ''}

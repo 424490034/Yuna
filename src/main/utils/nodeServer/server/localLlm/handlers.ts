@@ -222,6 +222,9 @@ import { SshError, SshRunner } from '../../../localLlm/remoteSsh';
 import { parseProbe, PROBE_SCRIPT } from '../../../localLlm/remoteProbe';
 import {
   installScript,
+  downloadScript,
+  listModelsScript,
+  parseModelFiles,
   RemoteOps,
   serverStartScript,
   serverStatusScript,
@@ -862,6 +865,8 @@ export interface LocalLlmRouteHandlers {
       name?: string;
       port?: number;
       ctxSize?: number;
+      repo?: string;
+      folder?: string;
     }>,
   ) => Promise<RemoteOpState>;
   // 查询后台操作状态
@@ -874,6 +879,10 @@ export interface LocalLlmRouteHandlers {
   remoteTunnelClose: (context?: LocalLlmHandlerContext<{ key: string }>) => Promise<{ ok: boolean }>;
   // 列出隧道
   remoteTunnelList: () => Promise<RemoteTunnel[]>;
+  // 实例上的模型文件
+  remoteModelFiles: (
+    context?: LocalLlmHandlerContext<{ instanceId: number }>,
+  ) => Promise<{ files: { path: string; size: number; name: string }[] } | { error: string }>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<WritingRecordsInfo>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -3901,7 +3910,13 @@ export function createLocalLlmHandlers(
       const body = context?.requestBody?.body;
       if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
       const kind = body.kind;
-      if (kind !== 'install' && kind !== 'start' && kind !== 'status' && kind !== 'stop') {
+      if (
+        kind !== 'install' &&
+        kind !== 'start' &&
+        kind !== 'status' &&
+        kind !== 'stop' &&
+        kind !== 'download'
+      ) {
         throw unavailable();
       }
       const info = await getVast(service).refreshRental(body.instanceId);
@@ -3924,6 +3939,14 @@ export function createLocalLlmHandlers(
           timeoutMs = 60_000;
         } else if (kind === 'status') {
           script = serverStatusScript(name, port);
+        } else if (kind === 'download') {
+          const repo = typeof body.repo === 'string' ? body.repo : '';
+          const folder =
+            typeof body.folder === 'string' && body.folder
+              ? body.folder
+              : repo.replace(/\//g, '__').toLowerCase();
+          script = downloadScript(repo, folder);
+          timeoutMs = 3_600_000;
         } else {
           script = serverStopScript(name);
         }
@@ -3960,6 +3983,21 @@ export function createLocalLlmHandlers(
     async remoteTunnelList() {
       const service = requireService(getService);
       return getRemoteTunnels(service).list();
+    },
+    async remoteModelFiles(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
+      try {
+        const info = await getVast(service).refreshRental(body.instanceId);
+        if (!info || !info.running) return { error: '实例未在运行。' };
+        const result = await getRemoteSsh(service).run(body.instanceId, listModelsScript(), {
+          timeoutMs: 30_000,
+        });
+        return { files: parseModelFiles(result.stdout) };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      }
     },
     async writingRecordsInfo() {
       const service = requireService(getService);

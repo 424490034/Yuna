@@ -1281,6 +1281,7 @@ export enum NodeIPCServerUrl {
   LocalLlmRemoteTunnelOpen = '/local-llm/remote/tunnel-open',
   LocalLlmRemoteTunnelClose = '/local-llm/remote/tunnel-close',
   LocalLlmRemoteTunnelList = '/local-llm/remote/tunnel-list',
+  LocalLlmRemoteModelFiles = '/local-llm/remote/model-files',
   LocalLlmWritingRecordsInfo = '/local-llm/writing/records-info',
   LocalLlmWritingRecordsExport = '/local-llm/writing/records-export',
   LocalLlmWritingRecordsClear = '/local-llm/writing/records-clear',

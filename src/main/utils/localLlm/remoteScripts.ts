@@ -2,7 +2,7 @@
  * 租用实例上的引擎脚本：安装 llama.cpp、启动 / 查询 / 停止 llama-server。
  * 所有插值都经过校验或单引号包裹，不拼接未净化的输入。
  */
-import { assertInstanceId, assertSlug, shq, SshError } from './remoteSsh';
+import { assertFileName, assertInstanceId, assertSlug, shq, SshError } from './remoteSsh';
 import type { ScriptRunner } from './remoteSsh';
 import type { RunResult } from '../../../shared/localLlm/remoteSshTypes';
 import type { RemoteOpKind, RemoteOpState } from '../../../shared/localLlm/remoteOps';
@@ -50,6 +50,46 @@ export function installScript(): string {
     'cmake --build build --config Release -j "$(nproc)"',
     'echo INSTALL_DONE',
   ].join('\n');
+}
+
+// 模型仓库 id（org/name）
+const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+// 在实例上下载一个 GGUF 仓库到 ~/models/<folder>（断点续传）
+export function downloadScript(repo: string, folder: string, fileName?: string): string {
+  if (!REPO_RE.test(repo)) throw new SshError('transport', `Not a model repo id: ${repo.slice(0, 96)}`);
+  const dir = assertSlug(folder);
+  const file = fileName ? assertFileName(fileName) : '';
+  return [
+    'set -e',
+    'command -v hf >/dev/null 2>&1 || pip install -q -U "huggingface_hub[cli]"',
+    `mkdir -p "$HOME/models/${dir}"`,
+    file
+      ? `hf download ${shq(repo)} ${shq(file)} --local-dir "$HOME/models/${dir}"`
+      : `hf download ${shq(repo)} --include '*.gguf' --local-dir "$HOME/models/${dir}"`,
+    'echo DOWNLOAD_DONE',
+  ].join('\n');
+}
+
+// 列出实例上的模型文件
+export function listModelsScript(): string {
+  return [
+    `mkdir -p "$HOME/models"`,
+    `find "$HOME/models" -maxdepth 3 -name '*.gguf' -printf '%p\\t%s\\t%f\\n' 2>/dev/null | head -n 300`,
+  ].join('\n');
+}
+
+// 解析 find 输出为 [路径, 字节, 文件名]
+export function parseModelFiles(stdout: string): { path: string; size: number; name: string }[] {
+  const out: { path: string; size: number; name: string }[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const parts = line.split('\t');
+    if (parts.length !== 3) continue;
+    const size = Number(parts[1]);
+    if (!Number.isFinite(size)) continue;
+    out.push({ path: parts[0], size, name: parts[2] });
+  }
+  return out;
 }
 
 // 启动脚本参数

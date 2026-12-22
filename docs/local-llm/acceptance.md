@@ -2057,6 +2057,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：settings 其余项 / 审查收尾，然后完成度审查。
 
+## 213. 租用实例模型下载与文件列表
+
+- `remoteScripts.ts` 新增 `downloadScript(repo, folder, fileName?)`（hf CLI 断点续传，仓库 id / 目录名 / 文件名全部走校验与 `shq`；缺省 `--include '*.gguf'`）、`listModelsScript` + `parseModelFiles`（find 制表符输出）。
+- `RemoteOpKind` 增 `download`；`remoteOpsStart` 支持 repo / folder（下载超时 1h）。
+- 新增路由 `/local-llm/remote/model-files` 与 `LocalLlmApi.remoteModelFiles`。
+- `VastWorkspace`：仓库 id 输入 + “下载模型”（走 RemoteOps 输出区跟踪进度）、“列出模型文件”与逐行“用作启动路径”回填。
+- 测试：downloadScript 内容与非法仓库名、listModelsScript / parseModelFiles 解析。
+- 验证：全量 localLlm 回归 117 suites / 583 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：完成度审查。
+
 ## 211. 租用实例远程操作（安装 / 启动 / 状态 / 停止）
 
 - 新增 `shared/localLlm/remoteOps.ts`：RemoteOpKind / RemoteOpState。

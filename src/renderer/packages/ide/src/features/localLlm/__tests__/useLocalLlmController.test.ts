@@ -214,6 +214,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     remoteTunnelOpen: jest.fn(),
     remoteTunnelClose: jest.fn(),
     remoteTunnelList: jest.fn(async () => []),
+    remoteModelFiles: jest.fn(async () => ({ files: [] })),
     remoteOpsStatus: jest.fn(async () => ({
       running: false,
       kind: null,
