@@ -112,6 +112,7 @@ import type {
 import type {
   RagFolder,
   RagHit,
+  RagChatSource,
   RagSettings,
 } from '../../../../../../../shared/localLlm/rag';
 import type {
@@ -522,7 +523,8 @@ export interface LocalLlmApi {
   codingChat: (input: {
     modelId: string | null;
     messages: { role: 'user' | 'assistant'; content: string }[];
-  }) => Promise<{ text: string }>;
+    folderIds?: string[];
+  }) => Promise<{ text: string; sources: RagChatSource[] }>;
   // Reverse engineering 模式对话
   reChat: (input: {
     modelId: string | null;
@@ -1794,6 +1796,7 @@ export const localLlmApi: LocalLlmApi = {
   async codingChat(input) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.codingChat.path, input)) as {
       text: string;
+      sources: RagChatSource[];
     };
   },
   async reChat(input) {

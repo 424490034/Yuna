@@ -18,11 +18,13 @@ import {
   type SavedPrompt,
 } from '../../../../../../../../shared/localLlm/prompts';
 import { PromptLibraryDialog } from '../prompts/PromptLibraryDialog';
+import type { RagChatSource } from '../../../../../../../../shared/localLlm/rag';
 
 // 一条消息
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  sources?: RagChatSource[];
 }
 
 // 容器
@@ -127,6 +129,14 @@ const ErrorText = styled.div`
   padding: 0 24px;
 `;
 
+// 引用来源
+const Sources = styled.div`
+  margin-top: 6px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  line-height: 1.6;
+`;
+
 // Coding 工作区
 export function CodingWorkspace(): ReactElement {
   // 对话消息
@@ -141,6 +151,10 @@ export function CodingWorkspace(): ReactElement {
   const [models, setModels] = useState<{ id: string; name: string; loaded: boolean }[]>([]);
   // 使用的模型；null 表示当前已加载的模型
   const [modelId, setModelId] = useState<string | null>(null);
+  // 文档文件夹
+  const [ragFolders, setRagFolders] = useState<{ id: string; name: string }[]>([]);
+  // 附加的文档文件夹
+  const [folderIds, setFolderIds] = useState<string[]>([]);
   // 底部锚点
   const bottomRef = useRef<HTMLDivElement | null>(null);
   // 提示词库
@@ -160,6 +174,14 @@ export function CodingWorkspace(): ReactElement {
   useEffect(() => {
     void refreshPrompts();
   }, [refreshPrompts]);
+
+  // 读取文档文件夹
+  useEffect(() => {
+    void localLlmApi
+      .ragList()
+      .then((folders) => setRagFolders(folders.map((folder) => ({ id: folder.id, name: folder.name }))))
+      .catch(() => undefined);
+  }, []);
 
   // “/” 命令匹配
   const matches = useMemo(() => {
@@ -205,14 +227,21 @@ export function CodingWorkspace(): ReactElement {
     setSending(true);
     setError(null);
     try {
-      const result = await localLlmApi.codingChat({ modelId, messages: nextMessages });
-      setMessages([...nextMessages, { role: 'assistant', content: result.text }]);
+      const result = await localLlmApi.codingChat({
+        modelId,
+        messages: nextMessages,
+        folderIds,
+      });
+      setMessages([
+        ...nextMessages,
+        { role: 'assistant', content: result.text, sources: result.sources },
+      ]);
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     } finally {
       setSending(false);
     }
-  }, [input, messages, modelId, sending]);
+  }, [folderIds, input, messages, modelId, sending]);
 
   // 清空对话
   const clear = useCallback(() => {
@@ -236,6 +265,17 @@ export function CodingWorkspace(): ReactElement {
           ]}
           onChange={(value: string) => setModelId(value || null)}
         />
+        {ragFolders.length > 0 ? (
+          <Select
+            mode="multiple"
+            size="small"
+            value={folderIds}
+            placeholder="引用文档"
+            maxTagCount="responsive"
+            options={ragFolders.map((folder) => ({ value: folder.id, label: folder.name }))}
+            onChange={(value: string[]) => setFolderIds(value)}
+          />
+        ) : null}
         <Button
           size="small"
           icon={<ClearOutlined />}
@@ -257,9 +297,20 @@ export function CodingWorkspace(): ReactElement {
             </Empty>
           ) : (
             messages.map((message, index) => (
-              <Bubble key={`${message.role}-${index}`} $user={message.role === 'user'}>
-                {message.content}
-              </Bubble>
+              <div key={`${message.role}-${index}`}>
+                <Bubble $user={message.role === 'user'}>{message.content}</Bubble>
+                {message.sources && message.sources.length > 0 ? (
+                  <Sources>
+                    参考：
+                    {message.sources
+                      .map(
+                        (source) =>
+                          `${source.folder}/${source.file}${source.page ? ` p.${source.page}` : source.lines ? ` L${source.lines[0]}-${source.lines[1]}` : ''}`,
+                      )
+                      .join('、')}
+                  </Sources>
+                ) : null}
+              </div>
             ))
           )}
           <div ref={bottomRef} />

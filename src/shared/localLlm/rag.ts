@@ -66,6 +66,15 @@ export interface RagHit extends RagSource {
   text: string;
 }
 
+// 返回给对话界面的来源（不含块文本）
+export interface RagChatSource {
+  folder: string;
+  file: string;
+  lines?: [number, number];
+  page?: number;
+  score: number;
+}
+
 // 按扩展名识别的文本文件
 export const RAG_TEXT_EXTENSIONS = new Set([
   'md', 'markdown', 'mdx', 'txt', 'text', 'rst', 'org', 'adoc', 'tex', 'csv', 'tsv', 'json', 'jsonl',

@@ -1879,6 +1879,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：把 RAG 检索块注入写作 / Coding 等对话消息（消息前 `ragBlock`）。
 
+## 188. Coding 对话接入文档检索（RAG 注入）
+
+- `shared/localLlm/rag.ts` 新增 `RagChatSource`（folder / file / lines? / page? / score）。
+- `codingChat` 路由：请求可带 `folderIds`；有值且存在用户消息时 `RagService.search` → `withinBudget` → `ragBlock` 前置到最后一条用户消息，返回 `{ text, sources }`；检索失败不阻断对话。
+- `CodingWorkspace`：顶栏出现“引用文档”多选（仅当有文档文件夹时）；发送时带 `folderIds`；助手气泡下显示“参考：文件夹/文件 行号或页码”。
+- `useLocalLlmController.test.ts` 的 codingChat mock 补 `sources: []`。
+- 验证：全量 localLlm 回归 97 suites / 531 tests 通过；ESLint exit 0；typecheck 保持既有 40 个无关错误基线，本改动文件无新错。
+
+下一步：Writing / Adventure / RE 的对话注入，或 pdf / phone / guided / re-clone。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

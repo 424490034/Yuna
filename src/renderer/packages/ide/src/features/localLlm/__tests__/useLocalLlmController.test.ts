@@ -209,7 +209,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     reSettingsSave: jest.fn(),
     rePracticeList: jest.fn(async () => ({ sets: [], tasks: [], error: null })),
     rePracticeGrade: jest.fn(),
-    codingChat: jest.fn(async () => ({ text: '' })),
+    codingChat: jest.fn(async () => ({ text: '', sources: [] })),
     reChat: jest.fn(async () => ({ text: '' })),
     getLoadedPreset: jest.fn(async () => null),
     ...overrides,

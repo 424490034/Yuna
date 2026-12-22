@@ -194,9 +194,11 @@ import { RagService } from '../../../localLlm/ragService';
 import { ServerEmbedder } from '../../../localLlm/ragEmbedder';
 import { resolveLlamaServer } from '../../../localLlm/LocalLlmBuildConfig';
 import { readRagSettings, writeRagSettings } from '../../../localLlm/ragSettingsStore';
+import { ragBlock, withinBudget } from '../../../../../shared/localLlm/rag';
 import type {
   RagFolder,
   RagHit,
+  RagChatSource,
   RagSettings,
 } from '../../../../../shared/localLlm/rag';
 import { OpenRouterService } from '../../../localLlm/openRouterService';
@@ -770,8 +772,9 @@ export interface LocalLlmRouteHandlers {
     context?: LocalLlmHandlerContext<{
       modelId?: string | null;
       messages: { role: 'user' | 'assistant'; content: string }[];
+      folderIds?: string[];
     }>,
-  ) => Promise<{ text: string }>;
+  ) => Promise<{ text: string; sources: RagChatSource[] }>;
   // Reverse engineering 模式对话
   reChat: (
     context?: LocalLlmHandlerContext<{
@@ -3545,15 +3548,44 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       const modelId = typeof body.modelId === 'string' && body.modelId ? body.modelId : null;
+      let messages = body.messages as { role: 'user' | 'assistant'; content: string }[];
+      let sources: RagChatSource[] = [];
+      // 附加文档文件夹：把检索到的块加在最后一条用户消息前
+      const folderIds = Array.isArray(body.folderIds)
+        ? body.folderIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (folderIds.length > 0) {
+        const last = [...messages].reverse().find((item) => item.role === 'user');
+        if (last) {
+          try {
+            const settings = await loadRagSettings(service);
+            const rag = getRag(service);
+            await rag.init();
+            const hits = await rag.search(folderIds, last.content, settings.topK);
+            const kept = withinBudget(hits, settings.budgetTokens);
+            if (kept.length > 0) {
+              sources = kept.map((hit) => ({
+                folder: hit.folder,
+                file: hit.file,
+                ...(hit.lines ? { lines: hit.lines } : {}),
+                ...(hit.page ? { page: hit.page } : {}),
+                score: hit.score,
+              }));
+              messages = messages.map((item) =>
+                item === last ? { ...item, content: ragBlock(kept) + item.content } : item,
+              );
+            }
+          } catch {
+            // 检索失败不阻断对话
+          }
+        }
+      }
       try {
-        return await runCodingChat(
-          service,
-          (id) => service.getModeDefaults()[id],
-          {
-            modelId,
-            messages: body.messages as { role: 'user' | 'assistant'; content: string }[],
-          },
-        );
+        const result = await runCodingChat(service, (id) => service.getModeDefaults()[id], {
+          modelId,
+          messages,
+        });
+        return { text: result.text, sources };
       } catch {
         throw unavailable();
       }
