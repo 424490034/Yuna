@@ -12,7 +12,7 @@
 | adventure | 980 | ✅ | `adventureStore.ts` / `adventureRuns.ts` / `shared/adventure*.ts` / Adventure 工作区 |
 | bench（wbench 写作基准） | 1064 | ✅ | `writingBench.ts` 纯逻辑 + `writingBenchService.ts`（运行 / 提示词存储、后台生成、自动配对）+ 8 条路由 / API + 写作基准页面（运行列表 / 新建 / 输出 / 投票 / Elo） |
 | chat | — | — | 排除（Chat 不搬） |
-| cloud（OpenRouter） | 2207 | ◐ | `cloud.ts` + `openRouterService.ts`（chat 网关与按 usage 的花费扣减 / 每日限额）+ 9 条路由 / API + OpenRouter 页面 + `openrouter/<slug>` 接入 Coding / Writing / Adventure / RE 已搬；缺流式与重试细节 |
+| cloud（OpenRouter） | 2207 | ◐ | `cloud.ts` + `openRouterService.ts`（chat 网关：花费扣减 / 每日限额 / 网络与 429、5xx 退避重试）+ 9 条路由 / API + OpenRouter 页面 + `openrouter/<slug>` 接入 Coding / Writing / Adventure / RE 已搬；缺流式与其他端点 |
 | compare（对话对比） | 81 | — | 属于 Chat，排除 |
 | dataset（数据集批量生成 / 评审） | 390 | ✅ | 纯逻辑 + 运行服务 + 路由 / API + Dataset 页面（列表 / 新建 / 运行详情 / 评审 / 重试 / 导出 / 文件导入 / 删除运行） |
 | discover（HF 发现 / 下载） | 1811 | ✅ | `LocalLlmHubDiscover.ts` / `LocalLlmModelDownloadManager.ts` / `DiscoverDialog` |
@@ -33,7 +33,7 @@
 | server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签（设置 / 启停 / 日志）已搬；缺更多 OpenAI 兼容端点与自动启动 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
-| voice（语音） | 428 | ◐ | `voice.ts` + `voiceSettingsStore.ts` + `voiceDownload.ts` + `voiceService.ts` + 8 条路由 / API + 语音页签（状态 / 下载 / 设置 / 朗读测试 / 麦克风录音转写）已搬；缺自动朗读接入各模式 |
+| voice（语音） | 428 | ✅ | `voice.ts` + `voiceSettingsStore.ts` + `voiceDownload.ts` + `voiceService.ts` + 8 条路由 / API + 语音页签（状态 / 下载 / 设置 / 朗读 / 麦克风录音转写）+ `useVoiceAutoRead` 接入 Coding / RE 自动朗读 |
 | wbench | 50 | ✅ | 共享逻辑 + 主进程服务 + 页面已搬（模式页签“写作基准”） |
 | web（网页抓取 / 搜索工具） | 295 | ✅ | `web.ts` + `webHtml.ts` + `webTools.ts` + `webSettingsStore.ts`；设置路由 / API；接入 RE 工具循环（RE 设置窗口可开关、选提供方、SearXNG 地址、允许本机） |
 | writing（写作任务） | 981 | ✅ | `writingRuns.ts` / `writingPrompts.ts` / `WritingEditor` |

@@ -1923,6 +1923,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：phone（手机访问）或 re clone / VastPage / server 其余端点。
 
+## 192. OpenRouter 重试与语音自动朗读接入
+
+- `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。
+- 新增 `hooks/useVoiceAutoRead.ts`：读取语音设置，`autoRead` 开启时把回复经 `voiceSpeak` 分段并顺序播放；组件卸载即停。
+- `CodingWorkspace` 发送成功与 `ReWorkspace` reTurn 成功后触发自动朗读。
+- `openRouterService.test.ts` 新增用例：网络错 → 503 → 成功，共 3 次请求与 [1000, 4000] 退避。
+- 验证：全量 localLlm 回归 101 suites / 547 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：phone（手机访问）或 re clone / VastPage / server 其余端点。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

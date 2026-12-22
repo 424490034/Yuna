@@ -18,6 +18,7 @@ import {
   type SavedPrompt,
 } from '../../../../../../../../shared/localLlm/prompts';
 import { PromptLibraryDialog } from '../prompts/PromptLibraryDialog';
+import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RagChatSource } from '../../../../../../../../shared/localLlm/rag';
 
 // 一条消息
@@ -161,6 +162,8 @@ export function CodingWorkspace(): ReactElement {
   const [prompts, setPrompts] = useState<SavedPrompt[]>([]);
   // 提示词库窗口
   const [promptOpen, setPromptOpen] = useState(false);
+  // 自动朗读
+  const autoSpeak = useVoiceAutoRead();
 
   // 读取提示词库
   const refreshPrompts = useCallback(async () => {
@@ -236,12 +239,13 @@ export function CodingWorkspace(): ReactElement {
         ...nextMessages,
         { role: 'assistant', content: result.text, sources: result.sources },
       ]);
+      autoSpeak(result.text);
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     } finally {
       setSending(false);
     }
-  }, [folderIds, input, messages, modelId, sending]);
+  }, [autoSpeak, folderIds, input, messages, modelId, sending]);
 
   // 清空对话
   const clear = useCallback(() => {

@@ -105,4 +105,40 @@ describe('OpenRouterService', () => {
       await fs.promises.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('网络错误与 429/5xx 按退避重试后成功', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openrouter-'));
+    try {
+      let attempt = 0;
+      const fetchImpl = jest.fn(async (url: string) => {
+        if (url.endsWith('/key')) return { ok: true, json: async () => ({ data: { label: 'k' } }) };
+        if (url.endsWith('/models')) {
+          return { ok: true, json: async () => ({ data: [{ id: 'a/b', context_length: 8000, pricing: {} }] }) };
+        }
+        attempt += 1;
+        if (attempt === 1) throw new Error('network down');
+        if (attempt === 2) return { ok: false, status: 503, headers: new Headers(), json: async () => ({}) } as unknown as Response;
+        return { ok: true, json: async () => ({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }) };
+      }) as unknown as typeof fetch;
+      const safeStorage = { isEncryptionAvailable: () => true, encryptString: (t: string) => Buffer.from(`enc:${t}`), decryptString: (b: Buffer) => b.toString().replace(/^enc:/, '') };
+      const sleeps: number[] = [];
+      const service = new OpenRouterService({
+        dir: root,
+        fetchImpl,
+        safeStorage,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      });
+      await service.setKey('sk');
+      await service.catalog(true);
+      await service.addModel('a/b');
+      const result = await service.chat({ model: 'a/b', messages: [] });
+      expect(result.ok).toBe(true);
+      expect(attempt).toBe(3);
+      expect(sleeps).toEqual([1000, 4000]);
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -38,6 +38,18 @@ export interface OpenRouterServiceDeps {
   fetchImpl?: typeof fetch;
   safeStorage?: SafeStorageLike;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+// 重试退避（首次失败后等 1s / 4s 再试）
+const RETRY_DELAYS_MS = [1000, 4000];
+// Retry-After 上限
+const RETRY_AFTER_CAP_MS = 30_000;
+
+// 解析 Retry-After 头（秒）
+function retryAfterMs(header: string | null): number | null {
+  const n = Number(header);
+  return header && Number.isFinite(n) && n > 0 ? Math.min(Math.round(n * 1000), RETRY_AFTER_CAP_MS) : null;
 }
 
 // 本地保存的数据
@@ -344,19 +356,36 @@ export class OpenRouterService {
       return { ok: false, error: '已达到每日限额。', kind: 'cloud_limit' };
     }
     const f = this.deps.fetchImpl ?? fetch;
-    let res: Response;
-    try {
-      res = await f(`${OPENROUTER_BASE}/chat/completions`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, model: slug }),
-      });
-    } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-        kind: 'cloud_error',
-      };
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    let res: Response | null = null;
+    // 网络错误 / 429 / 5xx 按退避重试，最多 3 次尝试
+    for (let attempt = 0; ; attempt += 1) {
+      const last = attempt >= RETRY_DELAYS_MS.length;
+      try {
+        res = await f(`${OPENROUTER_BASE}/chat/completions`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, model: slug }),
+        });
+      } catch (error) {
+        if (!last) {
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          kind: 'cloud_error',
+        };
+      }
+      if (res.status === 429 || res.status >= 500) {
+        if (!last) {
+          const wait = res.status === 429 ? retryAfterMs(res.headers.get('retry-after')) ?? RETRY_DELAYS_MS[attempt] : RETRY_DELAYS_MS[attempt];
+          await sleep(wait);
+          continue;
+        }
+      }
+      break;
     }
     if (!res.ok) {
       const kind: CloudErrorKind =

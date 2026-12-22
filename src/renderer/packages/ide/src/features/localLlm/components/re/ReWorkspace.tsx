@@ -21,6 +21,7 @@ import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
 import { RePracticeDialog } from './RePracticeDialog';
 import { ReSettingsDialog } from './ReSettingsDialog';
+import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RePracticeTask } from '../../../../../../../../shared/localLlm/rePractice';
 
 // 结果选项
@@ -298,6 +299,8 @@ export function ReWorkspace(): ReactElement {
   const [input, setInput] = useState('');
   // 发送中
   const [sending, setSending] = useState(false);
+  // 自动朗读
+  const autoSpeak = useVoiceAutoRead();
   // 错误
   const [error, setError] = useState<string | null>(null);
   // 新建会话窗口
@@ -437,13 +440,15 @@ export function ReWorkspace(): ReactElement {
     try {
       const result = await localLlmApi.reTurn(session.id, text);
       setSession(result.session);
+      const last = result.session.messages[result.session.messages.length - 1];
+      if (last && last.role === 'assistant') autoSpeak(last.content);
       await refresh();
     } catch {
       setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     } finally {
       setSending(false);
     }
-  }, [input, refresh, sending, session]);
+  }, [autoSpeak, input, refresh, sending, session]);
 
   if (!session) {
     return (
