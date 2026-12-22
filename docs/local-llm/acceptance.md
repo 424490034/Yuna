@@ -1743,6 +1743,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：remote（vast.ai）或 guided 增强。
 
+## 175. vast.ai 远程模型共享类型与纯函数
+
+- 新增 `shared/localLlm/remote.ts`：`REMOTE_MODEL_PREFIX`、`isRemoteModelId`、`REMOTE_SLUG`、`RemoteHost`、`DEFAULT_ENGINE_TAG`、`RemoteModelSource` / `RemoteModelDef` / `RemoteModelArch`、`OfferFilter` / `DEFAULT_OFFER_FILTER` / `OFFER_SORTS` / `RemoteOffer` / `OfferSearch`、`IgnoredMachine` / `FavoriteMachine` / `MachineLists` / `MarkMachineRequest`、`AutoStop` / `DEFAULT_AUTO_STOP` / `ATTACHED_AUTO_STOP`、`VastInstance`、`RentalStatus` / `SetupState`、`RemoteGpu` / `RentalModel` / `Rental`、`RentIntent`、`RemoteSettings` / `DEFAULT_REMOTE_SETTINGS`、`RemoteState`、`RentRequest`、`BatchHost` / `BatchTarget` / `DEFAULT_BATCH_TARGET`、`cleanBatchTarget`、`BILLING_CHANNELS`。
+- 新增 `remote.test.ts`（远程模型 id 判断、批处理目标缺省 / 去重 / 夹取 / 上下文下限 / 空 hosts 回退）。
+- 验证：remote 测试 2 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：vast.ai REST 客户端（优惠搜索 / 租用 / 实例管理）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

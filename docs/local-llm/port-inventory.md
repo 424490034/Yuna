@@ -29,7 +29,7 @@
 | python（Python 沙箱工具） | 124 | ✗ | 未搬运 |
 | rag（文档 RAG） | 661 | ✗ | 未搬运 |
 | re（逆向） | 3424 | ◐ | 会话 / REA 工具循环 / 练习 / 批量 / 轨迹导出 / 设置 + skills（资源、解析、加载器、load_skill 工具与系统提示技能段）已搬；缺 clone、pool、remote API |
-| remote（vast.ai 租用） | 6102 | ✗ | 未搬运 |
+| remote（vast.ai 租用） | 6102 | ◐ | `shared/localLlm/remote.ts` 类型与纯函数已搬（模型 / 优惠 / 租用 / 设置 / 状态 / 批处理目标 `cleanBatchTarget`）；缺 vast.ai API 客户端、SSH、租用服务与页面 |
 | server（本地 API 服务器） | 2672 | ◐ | `apiServer.ts` 类型 + `apiServerSettings.ts` + `localApiServer.ts`（/v1/models、/v1/chat/completions 含流式、鉴权、CORS、日志）+ 6 条路由 / API + 开发者页签（设置 / 启停 / 日志）已搬；缺更多 OpenAI 兼容端点与自动启动 |
 | settings | 500 | ◐ | 本地 LLM 相关设置已有；参考 App 的其他设置未搬 |
 | util | 122 | ✅ | 等价工具已内置于各模块 |
