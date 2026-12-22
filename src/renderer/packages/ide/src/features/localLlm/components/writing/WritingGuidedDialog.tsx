@@ -1,19 +1,15 @@
 /**
  * Writing guided 向导：故事设定 → 生成并采用章节规划 → 生成并采用场景规划 → 进入写作。
  */
-import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Modal } from 'antd';
 import type {
-  WritingChapterProposal,
-  WritingGuidedSettings,
   WritingGuidedState,
   WritingOutline,
   WritingProjectState,
-  WritingSceneProposal,
 } from '../../../../../../../../shared/localLlm/writing';
-import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { useGuidedFlow } from '../../hooks/useGuidedFlow';
 import { GuidedSettingsStep } from './GuidedSettingsStep';
 import { GuidedChaptersStep } from './GuidedChaptersStep';
 import { GuidedScenesStep, GuidedWriteStep, GuidedDoneStep } from './GuidedPlanSteps';
@@ -21,9 +17,9 @@ import { Steps, StepActive, Hint } from './writingGuidedDialogStyled';
 
 // 步骤标签
 const STEP_LABELS: Record<WritingGuidedState['step'], string> = {
-  settings: '故事设定',
-  chapters: '章节规划',
-  scenes: '场景规划',
+  settings: '设定',
+  chapters: '章节',
+  scenes: '场景',
   write: '写作',
   done: '完成',
 };
@@ -41,225 +37,35 @@ interface WritingGuidedDialogProps {
 
 // Writing guided 向导窗口
 export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactElement {
-  // 向导状态
-  const [guided, setGuided] = useState<WritingGuidedState>(props.state.guided);
-  // 章节提案
-  const [chapters, setChapters] = useState<WritingChapterProposal[] | null>(null);
-  // 幕提案
-  const [acts, setActs] = useState<{ title: string; intent: string }[]>([]);
-  // 场景提案
-  const [scenes, setScenes] = useState<WritingSceneProposal[] | null>(null);
-  // 忙碌
-  const [busy, setBusy] = useState(false);
-  // 提示
-  const [message, setMessage] = useState<string | null>(null);
-  // 可选规划模型（本地 + OpenRouter）
-  const [modelChoices, setModelChoices] = useState<{ id: string; name: string }[]>([]);
-
-  // 打开时读取模型列表
-  useEffect(() => {
-    if (!props.open) return;
-    void Promise.all([
-      localLlmApi.adventureModels().catch(() => []),
-      localLlmApi
-        .cloudState()
-        .then((state) =>
-          state.models.map((model) => ({
-            id: `openrouter/${model.slug}`,
-            name: `${model.info.name || model.slug}（OpenRouter）`,
-          })),
-        )
-        .catch(() => []),
-      localLlmApi
-        .remoteTunnelList()
-        .then((list) =>
-          list
-            .filter((tunnel) => tunnel.status === 'ready')
-            .map((tunnel) => ({
-              id: `vast/${tunnel.name}`,
-              name: `${tunnel.name}（租用实例）`,
-            })),
-        )
-        .catch(() => []),
-    ]).then(([local, cloud, remote]) =>
-      setModelChoices([
-        ...local.map((model) => ({ id: model.id, name: model.name })),
-        ...cloud,
-        ...remote,
-      ]),
-    );
-  }, [props.open]);
-
-  // 打开时复制向导状态
-  useEffect(() => {
-    if (props.open) {
-      setGuided(props.state.guided);
-      setChapters(null);
-      setActs(props.state.guided.acts ?? []);
-      setScenes(null);
-      setMessage(null);
-    }
-  }, [props.open, props.state.guided]);
-
-  // 保存向导状态
-  const saveGuided = useCallback(
-    async (next: WritingGuidedState) => {
-      if (busy) return guided;
-      setBusy(true);
-      try {
-        const saved = await localLlmApi.writingGuidedSave(props.projectId, next);
-        setGuided(saved);
-        return saved;
-      } catch {
-        setMessage('无法保存向导状态');
-        return guided;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [busy, guided, props.projectId],
-  );
-
-  // 更新设定字段
-  const patchSettings = useCallback((patch: Partial<WritingGuidedSettings>) => {
-    setGuided((previous) => ({
-      ...previous,
-      settings: { ...previous.settings, ...patch },
-    }));
-  }, []);
-
-  // 生成章节规划
-  const planChapters = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const saved = await saveGuided({ ...guided, step: 'chapters' });
-      setChapters(await localLlmApi.writingGuidedPlanChapters(props.projectId));
-      setGuided(saved);
-    } catch {
-      setMessage('无法生成章节规划');
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, guided, props.projectId, saveGuided]);
-
-  // 先生成幕规划并保存
-  const planActs = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const proposals = await localLlmApi.writingGuidedPlanActs(props.projectId);
-      setActs(proposals);
-      setChapters(null);
-      const saved = await saveGuided({ ...guided, acts: proposals });
-      setGuided(saved);
-      if (proposals.length === 0) setMessage('模型没有给出幕规划');
-    } catch {
-      setMessage('无法生成幕规划');
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, guided, props.projectId, saveGuided]);
-
-  // 清除幕规划
-  const clearActs = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      setActs([]);
-      const saved = await saveGuided({ ...guided, acts: [] });
-      setGuided(saved);
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, guided, saveGuided]);
-
-  // 采用章节规划
-  const adoptChapters = useCallback(async () => {
-    if (!chapters || chapters.length === 0 || busy) return;
-    setBusy(true);
-    try {
-      const outline: WritingOutline = {
-        format: 1,
-        chapters: chapters.map((chapter) => ({
-          id: globalThis.crypto.randomUUID(),
-          title: chapter.title,
-          act: '',
-          summary: chapter.summary,
-          scenes: [],
-        })),
-      };
-      await props.saveOutline(outline);
-      const first = outline.chapters[0]?.id ?? null;
-      const saved = await saveGuided({
-        ...guided,
-        step: 'scenes',
-        planningChapterId: first,
-      });
-      setGuided(saved);
-      setChapters(null);
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, chapters, guided, props, saveGuided]);
-
-  // 生成场景规划
-  const planScenes = useCallback(async () => {
-    if (busy || !guided.planningChapterId) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      setScenes(
-        await localLlmApi.writingGuidedPlanScenes(props.projectId, guided.planningChapterId),
-      );
-    } catch {
-      setMessage('无法生成场景规划');
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, guided.planningChapterId, props.projectId]);
-
-  // 采用场景规划
-  const adoptScenes = useCallback(async () => {
-    if (!scenes || scenes.length === 0 || busy || !guided.planningChapterId) return;
-    setBusy(true);
-    try {
-      const chapterId = guided.planningChapterId;
-      const outline: WritingOutline = {
-        ...props.state.outline,
-        chapters: props.state.outline.chapters.map((chapter) =>
-          chapter.id === chapterId
-            ? {
-                ...chapter,
-                scenes: scenes.map((scene) => ({
-                  id: globalThis.crypto.randomUUID(),
-                  title: scene.title,
-                  beats: scene.beats,
-                  summary: '',
-                  status: 'idea' as const,
-                  targetWords: null,
-                })),
-              }
-            : chapter,
-        ),
-      };
-      await props.saveOutline(outline);
-      const chapter = outline.chapters.find((item) => item.id === chapterId);
-      const firstScene = chapter?.scenes[0]?.id ?? null;
-      await saveGuided({ ...guided, step: 'write', writingSceneId: firstScene });
-      setScenes(null);
-      if (firstScene) props.selectScene(firstScene);
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, guided, props, saveGuided, scenes]);
+  // 向导流程状态与动作
+  const {
+    guided,
+    chapters,
+    acts,
+    scenes,
+    clearScenes,
+    busy,
+    message,
+    modelChoices,
+    patchSettings,
+    saveGuided,
+    planChapters,
+    planActs,
+    clearActs,
+    adoptChapters,
+    planScenes,
+    adoptScenes,
+  } = useGuidedFlow({
+    open: props.open,
+    projectId: props.projectId,
+    state: props.state,
+    saveOutline: props.saveOutline,
+    selectScene: props.selectScene,
+  });
 
   // 当前步骤下标
   const order: WritingGuidedState['step'][] = ['settings', 'chapters', 'scenes', 'write', 'done'];
   const stepIndex = order.indexOf(guided.step);
-
   return (
     <Modal
       open={props.open}
@@ -310,7 +116,7 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
           busy={busy}
           onSelectChapter={(value) => {
             void saveGuided({ ...guided, planningChapterId: value });
-            setScenes(null);
+            clearScenes();
           }}
           onPlan={() => void planScenes()}
           onAdopt={() => void adoptScenes()}

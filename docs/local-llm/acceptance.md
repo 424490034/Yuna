@@ -2503,3 +2503,10 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - WritingStateDialog（342 -> 273）：手动新增表单抽 `StateAddForm`（KIND_OPTIONS 随迁），建议区 / 事实列表上一批已抽。
 - ModeDefaultsDialog（327 -> 298）：加载设置区抽 `ModeLoadSection`，采样区抽 `ModeSamplingSection`。
 - 验证：全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40；顺手删除一个未被引用的错误草稿文件（无导入方）。
+
+## 228. 组件拆分第七批（Re / Vast / Guided 逻辑下沉 hook）
+
+- ReWorkspace（316 -> 155）：列表 / 打开 / 新建（含克隆草稿对象化）/ 删除 / 导出 / 练习起会话整体抽 `hooks/useReSessions.ts`，startTask 成功才关练习窗口的语义保持。
+- VastWorkspace（302 -> 161）：账户状态与动作（状态 / 密钥 / 实例 / 租用 / 附着 / 搜索 / 名单）抽 `hooks/useVastAccount.ts`（markMachine 参数对象原样保留）。
+- WritingGuidedDialog（321 -> 138）：向导状态读写、模型清单聚合（本地 + OpenRouter + 隧道）与规划生成 / 采用抽 `hooks/useGuidedFlow.ts`。
+- 验证：渲染层 12 suites / 54 tests 通过；ESLint exit 0。

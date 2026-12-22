@@ -1,0 +1,263 @@
+/**
+ * Writing guided 向导流程 hook：状态读写、规划生成与采用。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import type {
+  WritingChapterProposal,
+  WritingGuidedSettings,
+  WritingGuidedState,
+  WritingOutline,
+  WritingProjectState,
+  WritingSceneProposal,
+} from '../../../../../../../shared/localLlm/writing';
+import { localLlmApi } from '../apis/localLlmApi';
+
+// hook 依赖
+interface GuidedFlowDeps {
+  open: boolean;
+  projectId: string;
+  state: WritingProjectState;
+  saveOutline: (outline: WritingOutline) => Promise<void>;
+  selectScene: (sceneId: string) => void;
+}
+
+// 向导流程状态与动作
+export function useGuidedFlow(deps: GuidedFlowDeps) {
+  const { open, projectId, state } = deps;
+  // 向导状态
+  const [guided, setGuided] = useState<WritingGuidedState>(state.guided);
+  // 章节提案
+  const [chapters, setChapters] = useState<WritingChapterProposal[] | null>(null);
+  // 幕提案
+  const [acts, setActs] = useState<{ title: string; intent: string }[]>([]);
+  // 场景提案
+  const [scenes, setScenes] = useState<WritingSceneProposal[] | null>(null);
+  // 忙碌
+  const [busy, setBusy] = useState(false);
+  // 提示
+  const [message, setMessage] = useState<string | null>(null);
+  // 可选规划模型（本地 + OpenRouter + 租用隧道）
+  const [modelChoices, setModelChoices] = useState<{ id: string; name: string }[]>([]);
+
+  // 打开时读取模型列表
+  useEffect(() => {
+    if (!open) return;
+    void Promise.all([
+      localLlmApi.adventureModels().catch(() => []),
+      localLlmApi
+        .cloudState()
+        .then((cloud) =>
+          cloud.models.map((model) => ({
+            id: `openrouter/${model.slug}`,
+            name: `${model.info.name || model.slug}（OpenRouter）`,
+          })),
+        )
+        .catch(() => []),
+      localLlmApi
+        .remoteTunnelList()
+        .then((list) =>
+          list
+            .filter((tunnel) => tunnel.status === 'ready')
+            .map((tunnel) => ({
+              id: `vast/${tunnel.name}`,
+              name: `${tunnel.name}（租用实例）`,
+            })),
+        )
+        .catch(() => []),
+    ]).then(([local, cloud, remote]) =>
+      setModelChoices([
+        ...local.map((model) => ({ id: model.id, name: model.name })),
+        ...cloud,
+        ...remote,
+      ]),
+    );
+  }, [open]);
+
+  // 打开时复制向导状态
+  useEffect(() => {
+    if (open) {
+      setGuided(state.guided);
+      setChapters(null);
+      setActs(state.guided.acts ?? []);
+      setScenes(null);
+      setMessage(null);
+    }
+  }, [open, state.guided]);
+
+  // 保存向导状态
+  const saveGuided = useCallback(
+    async (next: WritingGuidedState) => {
+      if (busy) return guided;
+      setBusy(true);
+      try {
+        const saved = await localLlmApi.writingGuidedSave(projectId, next);
+        setGuided(saved);
+        return saved;
+      } catch {
+        setMessage('无法保存向导状态');
+        return guided;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, guided, projectId],
+  );
+
+  // 更新设定字段
+  const patchSettings = useCallback((patch: Partial<WritingGuidedSettings>) => {
+    setGuided((previous) => ({
+      ...previous,
+      settings: { ...previous.settings, ...patch },
+    }));
+  }, []);
+
+  // 生成章节规划
+  const planChapters = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const saved = await saveGuided({ ...guided, step: 'chapters' });
+      setChapters(await localLlmApi.writingGuidedPlanChapters(projectId));
+      setGuided(saved);
+    } catch {
+      setMessage('无法生成章节规划');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, guided, projectId, saveGuided]);
+
+  // 先生成幕规划并保存
+  const planActs = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const proposals = await localLlmApi.writingGuidedPlanActs(projectId);
+      setActs(proposals);
+      setChapters(null);
+      const saved = await saveGuided({ ...guided, acts: proposals });
+      setGuided(saved);
+      if (proposals.length === 0) setMessage('模型没有给出幕规划');
+    } catch {
+      setMessage('无法生成幕规划');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, guided, projectId, saveGuided]);
+
+  // 清除幕规划
+  const clearActs = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setActs([]);
+      const saved = await saveGuided({ ...guided, acts: [] });
+      setGuided(saved);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, guided, saveGuided]);
+
+  // 采用章节规划
+  const adoptChapters = useCallback(async () => {
+    if (!chapters || chapters.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const outline: WritingOutline = {
+        format: 1,
+        chapters: chapters.map((chapter) => ({
+          id: globalThis.crypto.randomUUID(),
+          title: chapter.title,
+          act: '',
+          summary: chapter.summary,
+          scenes: [],
+        })),
+      };
+      await deps.saveOutline(outline);
+      const first = outline.chapters[0]?.id ?? null;
+      const saved = await saveGuided({
+        ...guided,
+        step: 'scenes',
+        planningChapterId: first,
+      });
+      setGuided(saved);
+      setChapters(null);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, chapters, deps, guided, saveGuided]);
+
+  // 生成场景规划
+  const planScenes = useCallback(async () => {
+    if (busy || !guided.planningChapterId) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      setScenes(
+        await localLlmApi.writingGuidedPlanScenes(projectId, guided.planningChapterId),
+      );
+    } catch {
+      setMessage('无法生成场景规划');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, guided.planningChapterId, projectId]);
+
+  // 采用场景规划
+  const adoptScenes = useCallback(async () => {
+    if (!scenes || scenes.length === 0 || busy || !guided.planningChapterId) return;
+    setBusy(true);
+    try {
+      const chapterId = guided.planningChapterId;
+      const outline: WritingOutline = {
+        ...state.outline,
+        chapters: state.outline.chapters.map((chapter) =>
+          chapter.id === chapterId
+            ? {
+                ...chapter,
+                scenes: scenes.map((scene) => ({
+                  id: globalThis.crypto.randomUUID(),
+                  title: scene.title,
+                  beats: scene.beats,
+                  summary: '',
+                  status: 'idea' as const,
+                  targetWords: null,
+                })),
+              }
+            : chapter,
+        ),
+      };
+      await deps.saveOutline(outline);
+      const chapter = outline.chapters.find((item) => item.id === chapterId);
+      const firstScene = chapter?.scenes[0]?.id ?? null;
+      await saveGuided({ ...guided, step: 'write', writingSceneId: firstScene });
+      setScenes(null);
+      if (firstScene) deps.selectScene(firstScene);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, deps, guided, saveGuided, scenes, state.outline]);
+
+  // 清空场景提案
+  const clearScenes = useCallback(() => setScenes(null), []);
+
+  return {
+    guided,
+    chapters,
+    acts,
+    scenes,
+    clearScenes,
+    busy,
+    message,
+    modelChoices,
+    patchSettings,
+    saveGuided,
+    planChapters,
+    planActs,
+    clearActs,
+    adoptChapters,
+    planScenes,
+    adoptScenes,
+  };
+}
