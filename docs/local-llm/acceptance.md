@@ -2102,6 +2102,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：act 规划 / 连续性回写 / 远端入池，然后终评。
 
+## 218. 连续性台账一键回写 + 重复实现回退
+
+- 复核发现台账“从本场景提取状态变化建议 + 逐条应用”早前已搬（`writingStateUpdate` + `WritingStateDialog` 提案区）；本轮回退与之重复的 `writingStateSync` 路线与共享模块，避免孤儿/重复功能。
+- `WritingStateDialog` 新增“全部应用（N）”：顺序把全部建议回写台账（add → writingStateAdd，end → writingStateEnd），busy 防重，逐条从提案列表移除。
+- 审查 v6：修正逐项合计——范围 120 项，已搬 118，未搬 2（① act 规划、⑧ 远端入池）；**功能口径 98.3% ≥ 98%**；settings ⑪ 判定不适用写明理由。
+- 验证：全量 localLlm 回归 118 suites / 591 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：act 规划 / 远端入池，然后终评。
+
 ## 216. RE 批量池模型轮换
 
 - `ReSettings.poolModelIds?`（≤8，read/write 规范化）；`ReBatchResult.modelId?`。

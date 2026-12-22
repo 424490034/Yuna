@@ -235,6 +235,47 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
     [busy, props],
   );
 
+  // 一键应用全部建议（顺序回写台账）
+  const applyAll = useCallback(async () => {
+    const sceneId = props.currentSceneId;
+    if (busy || !sceneId || proposals.length === 0) return;
+    setBusy(true);
+    try {
+      for (const change of [...proposals]) {
+        if (change.op === 'add') {
+          const entry = props.bible.find(
+            (item) => item.name.toLowerCase() === change.entity.toLowerCase(),
+          );
+          const aboutEntry = change.about
+            ? props.bible.find(
+                (item) => item.name.toLowerCase() === (change.about ?? '').toLowerCase(),
+              )
+            : undefined;
+          const fact = await localLlmApi.writingStateAdd(props.projectId, {
+            entity: entry?.id ?? change.entity,
+            kind: change.kind,
+            value: change.value,
+            about: aboutEntry?.id ?? change.about,
+            from: sceneId,
+            until: null,
+          });
+          setFacts((previous) => [...previous, fact]);
+        } else {
+          await localLlmApi.writingStateEnd(props.projectId, change.factId, sceneId);
+          setFacts((previous) =>
+            previous.map((item) =>
+              item.id === change.factId ? { ...item, until: sceneId } : item,
+            ),
+          );
+        }
+        setProposals((previous) => previous.filter((item) => item !== change));
+      }
+      props.onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, proposals, props]);
+
   return (
     <Modal
       open={props.open}
@@ -258,6 +299,17 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
       </Row>
       {proposals.length > 0 ? (
         <List>
+          <Row>
+            <Button
+              size="small"
+              type="primary"
+              loading={busy}
+              disabled={busy}
+              onClick={() => void applyAll()}
+            >
+              全部应用（{proposals.length}）
+            </Button>
+          </Row>
           {proposals.map((change, index) => (
             <FactRow key={`${change.op}-${index}`}>
               <span>
