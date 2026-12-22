@@ -1,7 +1,7 @@
 /**
  * Writing guided 向导流程 hook：状态读写、规划生成与采用。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   WritingChapterProposal,
   WritingGuidedSettings,
@@ -73,15 +73,17 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
     );
   }, [open]);
 
-  // 打开时复制向导状态
+  // 打开瞬间复制一次向导状态；引用变化（活动推送）不得清空在途提案
+  const prevOpenRef = useRef(false);
   useEffect(() => {
-    if (open) {
+    if (open && !prevOpenRef.current) {
       setGuided(state.guided);
       setChapters(null);
       setActs(state.guided.acts ?? []);
       setScenes(null);
       setMessage(null);
     }
+    prevOpenRef.current = open;
   }, [open, state.guided]);
 
   // 保存向导状态

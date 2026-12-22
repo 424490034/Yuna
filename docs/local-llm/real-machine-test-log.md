@@ -79,8 +79,33 @@
 
 结论：模型库、Writing（项目/大纲/起草/续写/设定集/状态）、Adventure、Coding、RE、开发者 API（OpenAI+Anthropic+流式）、全部工具弹窗、12 标签视图均已在真实 Electron 窗口 + 真实本地模型下通过。
 
+## Round5：GPU 扫描真实执行
+
+- 契约直连：`POST /local-llm/gpu-sweep`（candidates [0,4]）→ 任务 `sw-17e5…` → 8s 后 status：**state=done，两行均 done 且带 measuredVramBytes**（0 层 4M / 4 层 1M，SmolLM2 全量入显存故显存占用极小，数值合理）。
+- UI 弹窗侧「开始扫描」点击后未见结果表出现：`gpuSweepStatus` 需要 `taskId` 而 UI 首轮点击时序问题待复验（round5 继续跟）；后端扫描链路本身已证实可用。
+
+## Round5 补充：UI 扫描缺陷定位 / 语音 / 主题 / Dataset / Wbench
+
+- **D2 UI GPU 扫描点击后无反馈（缺陷，待 round6 定位）**：复现稳定——点击「开始扫描」后无结果表、无错误文案、按钮态不变。已排除：按钮 disabled=false、modelId 有值（Llama 1B）、候选文本有效（0,4）、守卫变量（task=null→running=false）。契约直连同参数扫描正常（T0 done + measuredVramBytes）。候选原因：渲染层 axios 实例 baseURL/代理差异导致请求未达 13114，或 `onPatch` 未把候选写回 draft（React 受控值未更新，start 读到旧值）。round6 在 `useGpuSweep.start` 入口与 `localLlmApi.startGpuSweep` 加临时 console 打点复验。
+  **Round6 进展**：localStorage 打点证实 `start()` 正常执行、`startGpuSweep` 返回合法任务对象（taskId/state=running/rows 齐全）；但弹窗文本层始终看不到结果表。期间一次检查出现 `table=true`（正则误匹配表头文案）与 `diag4=null` 的矛盾读数，疑似**多 React 根/HMR 旧闭包混跑**或 innerText 抓取时机问题。round7 用截图 + DOM 结构（querySelectorAll table）双通道定性。
+- 语音页：切标签 → 「保存语音设置」→「语音设置已保存」提示出现，资源状态/下载卡渲染正常。whisper/TTS 真实下载依赖外网（同 D1 网络限制），未强测。
+- Dataset / 写作基准 / OpenRouter / 文档(RAG) / GPU 租用（Vast）标签视图渲染均正常（round3/4 已录）。
+- 待办：暗色主题截图、Writing 导出/历史/向导、卸载与清除模块、实例计数观察项、D1/D2 修复与回滚临时诊断。
+
 ## 收尾清单
 
 - 回滚 `LocalLlmHttpClient.ts` 的 `[llm-diag]` 临时日志与 `vite.config.ts` 的 YUNA_DEV_NO_APP 开关（或固化为正式开关需评审）。
 - 停止实例与 vite watcher，清理 userdata-rt、junction 与调试脚本（按结论保留或移除）。
 - 全部功能验收后：acceptance.md 记录实机轮次结论并提交测试记录文档。
+## Round6：D2 定位并修复（GPU 扫描结果表不显示）
+
+- 根因：`useGpuSweep` 的「打开时重置」effect 依赖 `[draft.modelId, modelOptions, open]`。管理页快照随活动推送更新 → `modelOptions`（useMemo 引用）变化 → 扫描启动后 effect 重跑 `setTask(null)`，结果表刚出现即被清空。属**effect 依赖把运行期引用变化当成重新打开**的经典时序缺陷。
+- 修复：改为 `prevOpen` ref 只在 open false→true 沿触发一次重置；`draft.modelId` 移出依赖（回调内函数式更新）。真实复验：
+  - UI 扫描（Llama 1B，候选 0,2）→ 结果表渲染 `0|done|378ms|60.85 tok/s`、`2|done|380ms|60.53 tok/s`
+  - 「设为默认」→「已把 GPU 层数 0 保存为 Llama 3.2 1B Instruct 的默认加载设置」
+- 顺带修复：round5 排障时误编辑造成 `GpuSweepDialog.tsx` JSX 重复块（vite PARSE_ERROR），已还原为正确结构。
+- 附带发现（待 round7 修）：`useGuidedFlow` / `useWritingEditor` 等 hook 若同样把「快照派生数组」放进打开重置 effect 依赖，存在同类清空风险，需逐一排查。
+
+### D2 修复复验（临时打点全部移除后，干净代码 + 页面 reload）
+
+- UI 扫描（Llama 1B，候选 0,2）→ 结果表两行均 done：GPU 0 耗时 376ms / 61.17 tok/s；GPU 2 耗时 370ms / 62.16 tok/s。**修复有效，回归测试 54 项通过，ESLint 0。**

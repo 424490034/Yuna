@@ -1,7 +1,7 @@
 /**
  * GPU 层数扫描的调度 hook：候选解析、启动、轮询与校准回写。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LOCAL_LLM_CPU_MOE_MODES,
   LOCAL_LLM_KV_CACHE_TYPES,
@@ -62,17 +62,20 @@ export function useGpuSweep(deps: GpuSweepDeps) {
     setDraft((previous) => ({ ...previous, ...patch }));
   }, []);
 
-  // 打开时重置并选择第一个模型
+  // 打开瞬间重置一次；快照推送导致引用变化时不得再清任务
+  const prevOpen = useRef(false);
   useEffect(() => {
-    if (!open) {
-      return;
+    if (open && !prevOpen.current) {
+      setTask(null);
+      setMessage(null);
+      setDraft((previous) =>
+        modelOptions.some((option) => option.value === previous.modelId)
+          ? previous
+          : { ...previous, modelId: modelOptions[0]?.value ?? '' },
+      );
     }
-    setTask(null);
-    setMessage(null);
-    if (!modelOptions.some((option) => option.value === draft.modelId)) {
-      setDraft((previous) => ({ ...previous, modelId: modelOptions[0]?.value ?? '' }));
-    }
-  }, [draft.modelId, modelOptions, open]);
+    prevOpen.current = open;
+  }, [modelOptions, open]);
 
   // 运行中轮询任务状态
   useEffect(() => {
@@ -155,18 +158,17 @@ export function useGpuSweep(deps: GpuSweepDeps) {
     setLoading(true);
     setMessage(null);
     try {
-      setTask(
-        await localLlmApi.startGpuSweep({
-          modelId: selectedModelId,
-          preset: buildLoadPreset(form, snapshot.capabilities),
-          candidates,
-          ...(kvCacheTypes.length > 0 ? { kvCacheTypes } : {}),
-          ...(batchSizes.length > 0 ? { batchSizes } : {}),
-          ...(cpuMoeModes.length > 0 ? { cpuMoeModes } : {}),
-          ...(draft.prompt.trim() ? { prompt: draft.prompt.trim() } : {}),
-          ...(draft.maxTokens !== null ? { maxTokens: draft.maxTokens } : {}),
-        }),
-      );
+      const resp = await localLlmApi.startGpuSweep({
+        modelId: selectedModelId,
+        preset: buildLoadPreset(form, snapshot.capabilities),
+        candidates,
+        ...(kvCacheTypes.length > 0 ? { kvCacheTypes } : {}),
+        ...(batchSizes.length > 0 ? { batchSizes } : {}),
+        ...(cpuMoeModes.length > 0 ? { cpuMoeModes } : {}),
+        ...(draft.prompt.trim() ? { prompt: draft.prompt.trim() } : {}),
+        ...(draft.maxTokens !== null ? { maxTokens: draft.maxTokens } : {}),
+      });
+      setTask(resp);
     } catch {
       setMessage(LOCAL_LLM_UNAVAILABLE_MESSAGE);
     } finally {
