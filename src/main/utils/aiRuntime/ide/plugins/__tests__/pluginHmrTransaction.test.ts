@@ -146,7 +146,7 @@ afterEach(() => {
 
 describe('成功重载', () => {
   it('受影响插件就地重载、提交模块事务并刷新缓存与广播', async () => {
-    const changedFile = path.join(pluginDir, 'lib', 'index.js');
+    const changedFile = path.join(pluginDir, 'cordis.patch.yml');
     const invalidateScan = jest.fn();
     await runPluginHmrBatchQueued([changedFile], { roots: [path.dirname(pluginDir)], invalidateScanCache: invalidateScan });
 
@@ -170,7 +170,7 @@ describe('成功重载', () => {
       dedupedEntryRowIds: [],
       unresolved: [],
     });
-    await runPluginHmrBatchQueued([path.join(pluginDir, 'lib', 'index.js')], { roots: [path.dirname(pluginDir)] });
+    await runPluginHmrBatchQueued([path.join(pluginDir, 'cordis.patch.yml')], { roots: [path.dirname(pluginDir)] });
     expect(mockPrepareReload).toHaveBeenCalledTimes(1);
     const [modulePaths, entryPaths] = mockPrepareReload.mock.calls[0] as unknown as [string[], string[]];
     expect(entryPaths).toContain(path.join(pluginDir, 'lib', 'index.js'));
@@ -184,6 +184,27 @@ describe('成功重载', () => {
     expect(mockReloadPluginInPlace).not.toHaveBeenCalled();
     expect(mockBumpDiscovery).not.toHaveBeenCalled();
     expect(mockNotifyChanged).not.toHaveBeenCalled();
+  });
+
+  it('插件目录内数据/日志文件变化不触发整插件重载', async () => {
+    await runPluginHmrBatchQueued(
+      [
+        path.join(pluginDir, 'runtime', 'state.json'),
+        path.join(pluginDir, 'runtime', 'debug.log'),
+        path.join(pluginDir, 'README.md'),
+      ],
+      { roots: [path.dirname(pluginDir)] },
+    );
+    expect(mockReloadPluginInPlace).not.toHaveBeenCalled();
+    expect(mockPrepareReload).not.toHaveBeenCalled();
+  });
+
+  it('插件源码文件变化不触发自动重载（模块 HMR 默认关闭）', async () => {
+    await runPluginHmrBatchQueued([path.join(pluginDir, 'lib', 'index.js')], {
+      roots: [path.dirname(pluginDir)],
+    });
+    expect(mockReloadPluginInPlace).not.toHaveBeenCalled();
+    expect(mockPrepareReload).not.toHaveBeenCalled();
   });
 
   it('插件目录删除时停用插件并刷新缓存', async () => {
@@ -222,7 +243,7 @@ describe('失败回滚', () => {
       unresolved: [],
     });
 
-    await runPluginHmrBatchQueued([path.join(pluginDir, 'lib', 'index.js')], { roots: [path.dirname(pluginDir)] });
+    await runPluginHmrBatchQueued([path.join(pluginDir, 'cordis.patch.yml')], { roots: [path.dirname(pluginDir)] });
 
     expect(mockTx.rollback).toHaveBeenCalledTimes(1);
     expect(mockTx.commit).not.toHaveBeenCalled();
@@ -255,7 +276,7 @@ describe('失败回滚', () => {
     mockInsertPlugin.mockRejectedValue(new Error('restore failed'));
 
     await expect(
-      runPluginHmrBatchQueued([path.join(pluginDir, 'lib', 'index.js')], { roots: [path.dirname(pluginDir)] }),
+      runPluginHmrBatchQueued([path.join(pluginDir, 'cordis.patch.yml')], { roots: [path.dirname(pluginDir)] }),
     ).resolves.toBeUndefined();
     expect(mockTx.rollback).toHaveBeenCalledTimes(1);
     expect(mockNotifyChanged).not.toHaveBeenCalled();

@@ -42,6 +42,7 @@ import { listCatalogServiceKeys } from '../cordisServiceCatalog';
 import { setCordisLlmRuntimeSource, attachCordisLlmModelsWatcher, resetCordisLlmRuntimeSource } from '../cordisLlmModelsRegistry';
 import { resetCordisLlmStreamSource, setCordisLlmStreamSource } from '../../../../core/cordisLlmBridgeTypes';
 import { mountCordisProfileBridge, resolveDataHome } from './cordisProfileBridge';
+import { mountHostRows } from '../cordisHostComposition';
 import { createDshSpeechService } from './dshSpeechService';
 import { sanitizePersistedConfig, unwrapVolatileConfig } from './cordisConfigAdapter';
 import { setCordisWebServerRoutes, resetCordisWebServerRoutes } from './cordisWebServerRoutes';
@@ -70,6 +71,8 @@ export interface MountDshHostServicesOptions {
    * 置 false 回落旧直挂路径（回滚口）。
    */
   bundleRows?: boolean;
+  /** root Include 配置文件绝对路径（生产入口传入；缺省回落旧直挂路径） */
+  includeConfigPath?: string;
 }
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
@@ -301,7 +304,7 @@ export async function mountDshHostServices(
   // info 官方宿主级服务 dshHomePath：行内 !!js 表达式依赖（求值在 Loader 侧）
   provideDshHomePath(ctx);
   if (options.bundleRows) {
-    await mountDshHostServicesFromBundleRows(ctx);
+    await mountDshHostServicesFromBundleRows(ctx, options.includeConfigPath);
     return;
   }
   const modules: DshHostServiceModules = await importer();
@@ -573,7 +576,10 @@ function attachCordisWebServerAuthorize(ctx: Context): void {
  *
  * @param ctx cordis 根 Context（须已挂 Loader；profileContext/dshHomePath 已由入口提供）
  */
-async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
+async function mountDshHostServicesFromBundleRows(
+  ctx: Context,
+  includeConfigPath?: string,
+): Promise<void> {
   const isWindows = process.platform === 'win32';
   // info 官方 jobs-local 行负责提供 ctx.jobs；不再在此抢占同一服务键
   reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
@@ -599,12 +605,8 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
       ? { id: 'shell-local', name: '@deepseek-ai/dsh-pwsh-local', config: { cwd: process.cwd(), pwshPath: 'powershell.exe' } }
       : { id: 'shell-local', name: '@deepseek-ai/dsh-bash-local', config: {} },
   ];
-  // info 预行 shell 依赖官方 subprocess 等核心服务，由随后组合行提供后自动激活，故不在此处报未激活误报
-  await mountBundleRows(ctx, preRows, { quietPending: true });
   // info 共享纹理宿主服务与帧转发接收器路径：必须早于官方组合行，供 frame-forwarding 行注入占用
   await mountSharedTextureHostServices(ctx);
-  // info 官方组合行：dsh-base patch 数据 + 宿主 overlay 差异集
-  const baseResult = await mountBundleRows(ctx, composeBundleRows());
   const postRows: CordisBundlePatchRow[] = [
     // info 插件 Web 服务器：官方 web bundle 层的行；host 127.0.0.1 / port 0 系统分配
     { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
@@ -628,7 +630,19 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
     // info 官方模型目录控制器（modelController）：catalog 消费 llm registry（IDE 内部模型）与 agentDefaultModel
     { id: 'model-controller', name: '@deepseek-ai/dsh-api-settings-controller', config: {} },
   ];
-  await mountBundleRows(ctx, postRows);
+  // info 宿主完整行：pre（shell 后端）+ 官方 base/overlay + post（web 层扩展）
+  const hostRows: CordisBundlePatchRow[] = [...preRows, ...composeBundleRows(), ...postRows];
+  let hostMode: 'include' | 'legacy' = 'legacy';
+  if (includeConfigPath) {
+    const mounted = await mountHostRows(ctx, hostRows, includeConfigPath);
+    hostMode = mounted.mode;
+  }
+  if (hostMode === 'legacy') {
+    // info 回滚口：官方 ESM 或配置文件不可用时保持旧直挂路径
+    await mountBundleRows(ctx, preRows, { quietPending: true });
+    await mountBundleRows(ctx, composeBundleRows());
+    await mountBundleRows(ctx, postRows);
+  }
   // info 官方 jobs 行已挂载，挂接宿主全局控制器供内置进程任务统一进入注册表
   attachDshHostJobController(ctx);
 
@@ -642,7 +656,14 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   // info 已在组合行挂载前统一提供（见函数入口），此处不再重复 provide
 
   // info 键级接线：官方行挂载完成后按服务键取实例（不再依赖包名硬编码）
-  if (baseResult.created.includes('llm')) {
+  const contextWithGet = ctx as unknown as {
+    get?: (name: string) => unknown;
+    llm?: unknown;
+  };
+  const llmService = typeof contextWithGet.get === 'function'
+    ? contextWithGet.get('llm')
+    : contextWithGet.llm;
+  if (llmService) {
     // info 模型目录实时权威读：注入读源 + 事件仅作聚合缓存失效信号（官方语义，无快照副本）
     setCordisLlmRuntimeSource(ctx);
     attachCordisLlmModelsWatcher(ctx);
@@ -679,7 +700,7 @@ async function mountDshHostServicesFromBundleRows(ctx: Context): Promise<void> {
   // info ui-theme 行初值同步：IDE 配色模式写入 settings 文档（dsh-orb watchAppearance 消费）
   await syncInitialUiThemeProjection();
   aiLogger.info(
-    `[cordis] host services mounted from bundle rows (${baseResult.created.length} base rows, ${baseResult.failed.length} failed)`,
+    `[cordis] host services mounted from bundle rows (mode=${hostMode}, rows=${hostRows.length})`,
   );
 }
 

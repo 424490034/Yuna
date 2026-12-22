@@ -248,11 +248,15 @@ export async function setPluginBundleRowConfig(
   }
   // info 配置改写同样抑制本次写回事件（调用方已走显式同步/热更路径）
   markPluginFsSelfWrite(patchPath);
-  // info 热更已挂载条目（行未挂载/运行时未启动时跳过：下次激活按新配置装配）
+  // info 官方组合模式：先重读插件 patch 层并重组合，保证新增/覆盖子行与配置一并生效
   try {
     const { getRootCtx } = await import('./cordis/cordisRuntime');
-    const { updateBundleRowConfig } = await import('./cordis/services/cordisBundleMount');
+    const { reloadComposedPluginLayer } = await import('./cordis/cordisPluginComposition');
     const ctx = getRootCtx();
+    if (ctx && (await reloadComposedPluginLayer(installDir))) {
+      return { ok: true, hotUpdated: true };
+    }
+    const { updateBundleRowConfig } = await import('./cordis/services/cordisBundleMount');
     const hotUpdated = ctx ? await updateBundleRowConfig(ctx, rowId, config) : false;
     return { ok: true, hotUpdated };
   } catch {

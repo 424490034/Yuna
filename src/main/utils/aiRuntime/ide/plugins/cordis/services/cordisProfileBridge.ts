@@ -185,12 +185,18 @@ export function mountCordisProfileBridge(ctx: unknown): void {
       const next = change(current, {});
       // info 与官方一致：写前先过插件 schema 校验，拒绝时保持原配置不动
       entry.fiber.resolveConfig(next);
-      await entry.update({ config: next });
       const installDir = resolveInstallDirOf(entry);
       if (installDir) {
+        // info 官方组合行：同步改写插件 patch 层，再由 Loader 更新主入口行
+        const { updateComposedPluginConfig } = await import('../cordisPluginComposition');
+        const composedUpdated = await updateComposedPluginConfig(installDir, next);
+        if (!composedUpdated) {
+          await entry.update({ config: next });
+        }
         // info 落盘只存普通值：活引用序列化后是 `{}`，会让下次激活丢掉全部配置
         persistPluginConfig(installDir, unwrapVolatileConfig(next) as Record<string, unknown>);
       } else {
+        await entry.update({ config: next });
         // info 宿主组合行（如 ui-cua）无插件安装目录：按 Loader 条目 id 落盘宿主行配置；
         //      运行态投影行（llm-pi-ai/agent-default-model）由 IDE 设置在下次启动重建，无需落盘
         const rowId = typeof entry.options?.id === 'string' ? entry.options.id : '';

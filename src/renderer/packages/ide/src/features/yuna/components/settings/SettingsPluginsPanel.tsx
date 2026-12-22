@@ -102,8 +102,20 @@ function IconStethoscope({ className }: { className?: string }) {
 	);
 }
 
-function Badge({ text, tone = 'default' }: { text: string; tone?: 'default' | 'success' | 'warn' | 'danger' }) {
-	return <span className={`ref-settings-plugins-badge ref-settings-plugins-badge--${tone}`}>{text}</span>;
+function Badge({
+	text,
+	tone = 'default',
+	title,
+}: {
+	text: string;
+	tone?: 'default' | 'success' | 'warn' | 'danger';
+	title?: string;
+}) {
+	return (
+		<span className={`ref-settings-plugins-badge ref-settings-plugins-badge--${tone}`} title={title}>
+			{text}
+		</span>
+	);
 }
 
 export function SettingsPluginsPanel({ shell }: Props) {
@@ -857,6 +869,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					) : null}
 					{installedPlugins.map((plugin) => {
 						const runtime = runtimeByInstallDir.get(plugin.installDir);
+						const activationFailed = Boolean(plugin.activationError);
 						return (
 						<div key={plugin.id} className="ref-settings-agent-card ref-settings-plugins-marketplace-card">
 							<div className="ref-settings-plugins-marketplace-top">
@@ -865,10 +878,17 @@ export function SettingsPluginsPanel({ shell }: Props) {
 										<strong className="ref-settings-agent-card-title">{plugin.displayName}</strong>
 										{plugin.version ? <Badge text={`v${plugin.version}`} /> : null}
 										<Badge
-											text={plugin.enabled ? t('settings.plugins.enabled') : t('settings.plugins.disabled')}
-											tone={plugin.enabled ? 'success' : 'warn'}
+											text={
+												activationFailed
+													? t('settings.plugins.activationFailed')
+													: plugin.enabled
+														? t('settings.plugins.enabled')
+														: t('settings.plugins.disabled')
+											}
+											tone={activationFailed ? 'danger' : plugin.enabled ? 'success' : 'warn'}
+											title={activationFailed ? plugin.activationError ?? undefined : undefined}
 										/>
-										{supportByInstallDir[plugin.installDir] ? (
+										{!activationFailed && supportByInstallDir[plugin.installDir] ? (
 											<Badge
 												text={t(`settings.plugins.supportLevel.${supportByInstallDir[plugin.installDir]}`)}
 												tone={
@@ -884,6 +904,11 @@ export function SettingsPluginsPanel({ shell }: Props) {
 									<p className="ref-settings-agent-card-desc">
 										{plugin.description || t('settings.plugins.noDescription')}
 									</p>
+									{activationFailed ? (
+										<p className="ref-settings-plugins-inline-error" role="alert">
+											{plugin.activationError}
+										</p>
+									) : null}
 									<div className="ref-settings-plugins-badge-row">
 										<Badge text={t(`settings.plugins.scopeShort.${plugin.scope}`)} />
 										{plugin.marketplaceName ? <Badge text={plugin.marketplaceName} /> : null}

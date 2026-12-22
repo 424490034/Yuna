@@ -51,6 +51,7 @@ function buildHostOverlay(): CordisBundleOverlay {
   const dataHome = resolveDataHome();
   return {
     // ── 1. 宿主自研等价实现：官方行禁用（重复 provide 服务键会冲突） ──
+    // info plugin-manager 由 PluginManagerService 承担；hmr 热重组合由 cordisHostComposition 承担
     'plugin-manager': { disabled: true },
     'hmr': { disabled: true },
     // info jobs 采用官方 LocalJobRegistry，后续绑定 tool-jobs 控制器

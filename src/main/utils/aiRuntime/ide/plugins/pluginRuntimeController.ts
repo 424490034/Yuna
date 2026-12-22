@@ -22,12 +22,17 @@ import {
 import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
 import { readPluginConfig } from './cordis/pluginConfigStore';
+import { getActivationRecord } from './cordis/cordisActivationRegistry';
 import { ensurePluginDependenciesMaterializedAsync } from './pluginDependencyMaterialize';
 import {
   mountPluginBundleRows,
   readEntryRowConfig,
 } from './pluginBundleRowsMount';
 import { getRootCtx } from './cordis/cordisRuntime';
+import {
+  awaitCordisLifecycleSettled,
+  enqueueCordisLifecycle,
+} from './cordis/cordisLifecycleQueue';
 import { unmountBundleRows } from './cordis/services/cordisBundleMount';
 import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
 import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync } from './pluginDirSnapshot';
@@ -185,41 +190,6 @@ function unregisterSettings(settingIds: readonly string[]): void {
   }
 }
 
-/** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献；跨 chunk 共享单例） */
-const cordisSyncState = getSharedPluginState('pluginRuntimeController.cordisSyncChain', () => ({
-  chain: Promise.resolve() as Promise<unknown>,
-}));
-/** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件接入 */
-const CORDIS_SYNC_TASK_TIMEOUT_MS = 60_000;
-
-/**
- * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
- *
- * @param name 任务名（诊断日志用）
- * @param task 待执行任务
- * @returns 带护栏的任务包装
- */
-function withCordisSyncTimeout<T>(name: string, task: () => Promise<T>): () => Promise<T> {
-  return async () => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        aiLogger.warn(
-          `[ide-plugin] cordis sync task "${name}" exceeded ${CORDIS_SYNC_TASK_TIMEOUT_MS}ms, releasing queue (original task may still be pending)`,
-        );
-        reject(new Error(`cordis sync task timeout: ${name}`));
-      }, CORDIS_SYNC_TASK_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([task(), timeout]);
-    } finally {
-      if (timer) {
-        clearTimeout(timer);
-      }
-    }
-  };
-}
-
 /**
  * 把 cordis 接入任务排入串行链（热重载事务与启停共用同一队列）
  *
@@ -228,15 +198,7 @@ function withCordisSyncTimeout<T>(name: string, task: () => Promise<T>): () => P
  * @returns 任务结果
  */
 export function enqueueCordisSync<T>(name: string, task: () => Promise<T>): Promise<T> {
-  const run = cordisSyncState.chain.then(
-    withCordisSyncTimeout(name, task),
-    withCordisSyncTimeout(name, task),
-  );
-  cordisSyncState.chain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+  return enqueueCordisLifecycle(name, task);
 }
 
 /**
@@ -324,6 +286,10 @@ async function activateCordisIfBundle(
   if (!result.active) {
     // info 未进入 ACTIVE（导入失败/等待服务）：返回非激活原因给事务性调用方判定
     return { ok: true, active: false, ...(result.reason ? { reason: result.reason } : {}) };
+  }
+  if (result.composed) {
+    // info 官方组合路径已在 root Include 中挂载插件全部 patch 行，不再重复挂载子行
+    return { ok: true, active: true };
   }
   // info 官方 profile 层栈语义：主入口挂载成功后，装配插件自带的 dsh.bundle.patch
   //      子行（多模块/带 config/disabled 的行零宿主代码接入；与主入口同模块的行去重）
@@ -435,7 +401,15 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     const activationToken = hostActivationState.hostActivationSeq;
     pendingHostActivations.set(key, activationToken);
     void enqueueCordisSync(`activate:${key}`, async () => {
-      await activateCordisIfBundle(key, target.scope);
+      const result = await activateCordisIfBundle(key, target.scope);
+      if (!result.ok || result.active === false) {
+        // info 组合激活失败：记录失败原因供面板/诊断展示，宿主继续可用
+        const error = result.reason ?? 'cordis-activation-failed';
+        failures.set(key, error);
+        aiLogger.warn(`[ide-plugin] 插件组合激活失败 ${key}: ${error}`);
+        return;
+      }
+      failures.delete(key);
     })
       .catch((error: unknown) => {
         aiLogger.warn(
@@ -732,10 +706,37 @@ export function getPluginActivation(installDir: string): PluginRuntimeActivation
  * 等待全部在途 cordis 接入任务收敛（诊断/验收用：激活为异步任务，验收需等其完成）
  */
 export async function awaitPluginRuntimeSettledAsync(): Promise<void> {
-  await cordisSyncState.chain.then(
-    () => undefined,
-    () => undefined,
-  );
+  await awaitCordisLifecycleSettled();
+}
+
+/**
+ * 覆盖安装前暂停活跃插件并等待运行时卸载完成
+ *
+ * @param installDir 插件安装目录
+ * @returns 是否存在并暂停了旧激活
+ */
+export async function pausePluginForReplacement(installDir: string): Promise<boolean> {
+  const key = activationKey(installDir);
+  if (!activations.has(key) && !getActivationRecord(key)) {
+    return false;
+  }
+  deactivatePlugin(key);
+  await awaitPluginRuntimeSettledAsync();
+  return true;
+}
+
+/**
+ * 覆盖安装失败时恢复旧插件
+ *
+ * @param installDir 插件安装目录
+ * @param scope 插件作用域
+ */
+export async function resumePluginAfterReplacement(
+  installDir: string,
+  scope: PluginRuntimeScope,
+): Promise<void> {
+  activatePlugin({ installDir, scope });
+  await awaitPluginRuntimeSettledAsync();
 }
 
 /** 列出全部激活记录 */
@@ -760,4 +761,3 @@ export function clearPluginRuntimeActivations(): void {
   pendingHostActivations.clear();
   hostActivationState.hostActivationSeq += 1;
 }
-

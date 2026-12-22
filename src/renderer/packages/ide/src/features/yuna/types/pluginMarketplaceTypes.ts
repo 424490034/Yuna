@@ -23,8 +23,10 @@ export type InstalledPluginView = {
 	installDir: string;
 	enabled: boolean;
 	version: string | null;
-	description: string | null;
-	sourceKind: 'marketplace' | 'local';
+  description: string | null;
+  sourceKind: 'marketplace' | 'local';
+  /** 组合激活失败原因（启用但未能进入运行时） */
+  activationError?: string | null;
 };
 
 export type MarketplacePluginInstallView = {

@@ -181,6 +181,95 @@ export function commitStagedDirectory(
   }
 }
 
+/** 可延迟提交/回滚的目录替换事务 */
+export interface RetainedDirectoryReplacement {
+  /** 是否存在被保留的旧目录备份 */
+  hadPrevious: boolean;
+  /** 提交事务：释放旧目录备份 */
+  commit: () => void;
+  /** 回滚事务：丢弃新目录并恢复旧目录 */
+  rollback: () => void;
+}
+
+/**
+ * 把 staging 目录切换到目标位并保留旧目录备份，支持后续延迟提交或回滚。
+ *
+ * 用于安装/升级场景：新目录落位后还需写元数据/校验，只有全部成功才释放旧备份。
+ *
+ * @param stagingPath 新副本临时目录
+ * @param targetPath 目标目录
+ * @param previousPath 旧目录备份路径
+ * @returns 延迟提交/回滚事务
+ */
+export function commitStagedDirectoryRetained(
+  stagingPath: string,
+  targetPath: string,
+  previousPath: string,
+): RetainedDirectoryReplacement {
+  let movedAside = false;
+  try {
+    replacePathAtomicallySync(targetPath, previousPath);
+    movedAside = true;
+  } catch (error) {
+    if (errorCodeOf(error) !== 'ENOENT') {
+      throw error;
+    }
+  }
+  try {
+    replacePathAtomicallySync(stagingPath, targetPath);
+  } catch (error) {
+    if (movedAside) {
+      try {
+        replacePathAtomicallySync(previousPath, targetPath);
+      } catch (rollbackError) {
+        throw new Error(
+          `Failed to replace ${targetPath} and restore the previous copy: ${String(rollbackError)}`,
+          { cause: error },
+        );
+      }
+    }
+    throw error;
+  }
+  let settled = false;
+  return {
+    hadPrevious: movedAside,
+    commit: () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (movedAside) {
+        safeRemove(previousPath);
+      }
+    },
+    rollback: () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (!movedAside) {
+        safeRemove(targetPath);
+        return;
+      }
+      let displaced = false;
+      try {
+        // info 先把新目录挪回临时位，再恢复旧目录；挪动失败时兜底删除新目录
+        replacePathAtomicallySync(targetPath, stagingPath);
+        displaced = true;
+      } catch {
+        safeRemove(targetPath);
+      }
+      try {
+        replacePathAtomicallySync(previousPath, targetPath);
+      } finally {
+        if (displaced) {
+          safeRemove(stagingPath);
+        }
+      }
+    },
+  };
+}
+
 /**
  * 把 staging 文件切换到目标位
  *

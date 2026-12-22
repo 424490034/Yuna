@@ -183,15 +183,18 @@ function resolveDshBundlePatchSync(pluginDir: string, pkg: Record<string, unknow
     return null;
   }
   const patch = (bundle as { patch?: unknown }).patch;
-  if (typeof patch !== 'string' || !patch.trim()) {
-    return null;
+  const declared = Array.isArray(patch) ? patch : [patch];
+  for (const item of declared) {
+    if (typeof item !== 'string' || !item.trim()) {
+      continue;
+    }
+    const patchPath = path.resolve(pluginDir, item.trim());
+    // info 补丁必须落在插件目录内且真实存在
+    if (isPathInsideRoot(patchPath, pluginDir) && fs.existsSync(patchPath)) {
+      return patchPath;
+    }
   }
-  const patchPath = path.resolve(pluginDir, patch.trim());
-  // info 补丁必须落在插件目录内且真实存在
-  if (!isPathInsideRoot(patchPath, pluginDir) || !fs.existsSync(patchPath)) {
-    return null;
-  }
-  return patchPath;
+  return null;
 }
 
 /**

@@ -14,10 +14,12 @@ import { safeRemove } from './pluginFs';
 import {
   cleanupReplacementResiduesForTarget,
   commitStagedDirectory,
+  commitStagedDirectoryRetained,
   commitStagedFile,
   replaceSuffix,
   trackResidue,
   untrackResidue,
+  type RetainedDirectoryReplacement,
 } from './marketplaceReplaceCore';
 
 export {
@@ -154,4 +156,72 @@ export async function copyPathReplacingWithAsyncValidation(
   } finally {
     untrackResidue(stagingPath);
   }
+}
+
+/**
+ * 复制目录、校验并切换目标位，同时保留旧目录备份直到调用方提交或回滚。
+ *
+ * 只支持目录替换（插件安装/升级场景）。
+ *
+ * @param sourcePath 源目录
+ * @param targetPath 目标目录
+ * @param validate 切换前对新副本的异步校验
+ * @returns 延迟提交/回滚事务
+ */
+export async function copyPathReplacingWithAsyncValidationRetained(
+  sourcePath: string,
+  targetPath: string,
+  validate: (stagingPath: string) => Promise<void>,
+): Promise<RetainedDirectoryReplacement> {
+  const stats = fs.statSync(sourcePath);
+  if (!stats.isDirectory()) {
+    throw new Error('retained replacement only supports directories');
+  }
+  cleanupReplacementResiduesForTarget(targetPath);
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const suffix = replaceSuffix();
+  const stagingPath = `${targetPath}.${suffix}.staging`;
+  const previousPath = `${targetPath}.${suffix}.previous`;
+  trackResidue(stagingPath);
+  trackResidue(previousPath);
+  safeRemove(stagingPath);
+  let coreTransaction: RetainedDirectoryReplacement;
+  try {
+    stageDirectory(sourcePath, stagingPath);
+    await validate(stagingPath);
+    coreTransaction = commitStagedDirectoryRetained(stagingPath, targetPath, previousPath);
+  } catch (error) {
+    safeRemove(stagingPath);
+    untrackResidue(stagingPath);
+    untrackResidue(previousPath);
+    throw error;
+  }
+  let settled = false;
+  return {
+    hadPrevious: coreTransaction.hadPrevious,
+    commit: () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      try {
+        coreTransaction.commit();
+      } finally {
+        untrackResidue(stagingPath);
+        untrackResidue(previousPath);
+      }
+    },
+    rollback: () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      try {
+        coreTransaction.rollback();
+      } finally {
+        untrackResidue(stagingPath);
+        untrackResidue(previousPath);
+      }
+    },
+  };
 }

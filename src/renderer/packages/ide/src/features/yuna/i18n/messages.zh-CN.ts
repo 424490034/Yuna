@@ -2969,6 +2969,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.installedInScope': '已安装',
   'settings.plugins.install': '安装',
   'settings.plugins.enabled': '已启用',
+  'settings.plugins.activationFailed': '激活失败',
  'settings.plugins.supportLevel.full': '完全支持',
  'settings.plugins.supportLevel.partial': '部分支持',
  'settings.plugins.supportLevel.unsupported': '暂不支持',

@@ -92,12 +92,14 @@ export function diagnosePluginDirectory(installDir: string): PluginDoctorReport 
   const failure = listPluginActivationFailures().find(
     (record) => path.resolve(record.installDir) === resolved,
   );
-  const activationState = {
-    active: Boolean(activation),
-    ...(activation
-      ? {}
-      : { error: failure?.error ?? '插件未启用或激活失败（可在插件列表启用后重试）' }),
-  };
+  const activationState = failure
+    ? { active: false, error: failure.error }
+    : {
+        active: Boolean(activation),
+        ...(activation
+          ? {}
+          : { error: '插件未启用或激活失败（可在插件列表启用后重试）' }),
+      };
 
   if (!activation && failure) {
     aiLogger.info(`[ide-plugin] 诊断记录到激活失败 ${resolved}: ${failure.error}`);

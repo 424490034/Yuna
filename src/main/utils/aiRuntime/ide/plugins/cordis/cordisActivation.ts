@@ -24,6 +24,10 @@ import {
 } from './cordisRuntime';
 import { cordisPluginIdFor } from './cordisPluginId';
 import {
+  activateComposedPlugin,
+  deactivateComposedPlugin,
+} from './cordisPluginComposition';
+import {
   registerCordisPluginRoot,
   unregisterCordisPluginRoot,
 } from './cordisResolveHook';
@@ -81,6 +85,8 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
   ok: boolean;
   active: boolean;
   reason?: string;
+  /** 是否已走官方 patch 层组合路径 */
+  composed?: boolean;
 }> {
   // info 纯资源插件（无代码入口）不进运行时，贡献由磁盘扫描直接产出
   if (!input.entryModulePath) {
@@ -103,7 +109,21 @@ export async function activateCordisPlugin(input: CordisActivationInput): Promis
   }
   // info entry id 保持一致官方口径（settings ns = entry id = 包名；project 域加后缀）
   const packageName = readCordisPackageMetaSync(input.installDir)?.name ?? undefined;
-  // info 已安装插件根登记：bundle 子行以裸包名自引用插件内模块时由模块加载器按此定位
+  // info 官方组合模式：插件 patch 层整体交给 root Include/recompose 管理
+  const composed = await activateComposedPlugin({
+    installDir: input.installDir,
+    entryModulePath: input.entryModulePath,
+    ...(input.scope !== undefined ? { scope: input.scope } : {}),
+  });
+  if (composed) {
+    return {
+      ok: composed.ok,
+      active: composed.active,
+      ...(composed.reason ? { reason: composed.reason } : {}),
+      composed: true,
+    };
+  }
+  // info 旧直挂路径：已安装插件根登记，bundle 子行以裸包名自引用插件内模块时按此定位
   if (packageName) {
     registerCordisPluginRoot(packageName, input.installDir);
   }
@@ -166,6 +186,13 @@ export function deactivateCordisPlugin(installDir: string): Promise<boolean> {
     return pending;
   }
   const task = (async (): Promise<boolean> => {
+    // info 官方组合模式：移除插件 patch 层并重组合即可回收全部行
+    const composed = await deactivateComposedPlugin(installDir);
+    if (composed) {
+      deleteActivationRecord(installDir);
+      registerPluginConfigSchema(installDir, undefined);
+      return true;
+    }
     const record = getActivationRecord(installDir);
     // info 注销插件根登记：停用后 bundle 子行的包名自引用不再指向该目录
     const packageName = readCordisPackageMetaSync(installDir)?.name;

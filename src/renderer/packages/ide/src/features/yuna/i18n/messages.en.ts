@@ -3013,6 +3013,7 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.installedInScope': 'Installed',
   'settings.plugins.install': 'Install',
   'settings.plugins.enabled': 'Enabled',
+  'settings.plugins.activationFailed': 'Activation failed',
  'settings.plugins.supportLevel.full': 'Fully supported',
  'settings.plugins.supportLevel.partial': 'Partially supported',
  'settings.plugins.supportLevel.unsupported': 'Not supported',

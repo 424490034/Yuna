@@ -7,7 +7,12 @@
  */
 import path from 'node:path';
 
-import { copyPathReplacing, copyPathReplacingWithAsyncValidation, copyPathReplacingWithValidation } from './marketplaceReplace';
+import {
+  copyPathReplacing,
+  copyPathReplacingWithAsyncValidationRetained,
+  copyPathReplacingWithValidation,
+} from './marketplaceReplace';
+import type { RetainedDirectoryReplacement } from './marketplaceReplaceCore';
 
 /** 本地直装落位计划 */
 export interface LocalPluginInstallPlan {
@@ -67,11 +72,11 @@ export async function materializeLocalPluginInstallAsync(
   sourceDir: string,
   targetDir: string,
   validate: (stagingPath: string) => Promise<void>,
-): Promise<void> {
+): Promise<RetainedDirectoryReplacement | undefined> {
   const plan = planLocalPluginInstall(sourceDir, targetDir);
   if (plan.shouldCopy) {
-    await copyPathReplacingWithAsyncValidation(sourceDir, plan.targetDir, validate);
-    return;
+    return copyPathReplacingWithAsyncValidationRetained(sourceDir, plan.targetDir, validate);
   }
   await validate(plan.targetDir);
+  return undefined;
 }

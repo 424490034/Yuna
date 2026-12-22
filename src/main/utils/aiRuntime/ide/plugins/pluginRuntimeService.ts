@@ -549,6 +549,11 @@ function buildCordisWorkspaceScopeFilter(
   plugins: readonly PluginContributionView[],
   projectRoot: string | null,
 ): CordisWorkspaceScopeFilter {
+  /** 安装目录 → 激活记录中的真实运行时行 id */
+  const activationIdByInstallDir = new Map<string, string>();
+  for (const entry of listActivationEntries()) {
+    activationIdByInstallDir.set(path.resolve(entry.installDir), entry.pluginId);
+  }
   /** 当前工作区全部插件对应的 cordis 运行时 id */
   const currentPluginIds = new Set<string>();
   for (const plugin of plugins) {
@@ -556,12 +561,13 @@ function buildCordisWorkspaceScopeFilter(
       continue;
     }
     const packageName = readCordisPackageMetaSync(plugin.installDir)?.name ?? undefined;
-    currentPluginIds.add(
-      cordisPluginIdFor(plugin.installDir, {
-        ...(packageName !== undefined ? { packageName } : {}),
-        scope: plugin.scope,
-      }),
-    );
+    const fallbackId = cordisPluginIdFor(plugin.installDir, {
+      ...(packageName !== undefined ? { packageName } : {}),
+      scope: plugin.scope,
+    });
+    const activationId = activationIdByInstallDir.get(path.resolve(plugin.installDir));
+    currentPluginIds.add(activationId ?? fallbackId);
+    currentPluginIds.add(fallbackId);
   }
   /** 激活记录归属其他工作区的 project 插件 id */
   const foreignActivationIds = new Set<string>();
@@ -730,6 +736,10 @@ function mergeCordisPluginViews(
   }
   // info 运行时插件 id 由安装目录派生：命中已扫描插件时把贡献并入该插件视图，
   // info 避免同一插件在面板出现「磁盘卡片 + cordis 卡片」两份
+  const activationIdByInstallDir = new Map<string, string>();
+  for (const entry of listActivationEntries()) {
+    activationIdByInstallDir.set(path.resolve(entry.installDir), entry.pluginId);
+  }
   const viewByInstallDirPluginId = new Map<string, PluginContributionView>();
   for (const plugin of basePlugins) {
     if (!plugin.installDir) {
@@ -737,13 +747,15 @@ function mergeCordisPluginViews(
     }
     // info 运行时 id 口径：包名优先 + project 域后缀（与激活编排 cordisPluginIdFor 保持一致）
     const packageName = readCordisPackageMetaSync(plugin.installDir)?.name ?? undefined;
-    viewByInstallDirPluginId.set(
-      cordisPluginIdFor(plugin.installDir, {
-        ...(packageName !== undefined ? { packageName } : {}),
-        scope: plugin.scope,
-      }),
-      plugin,
-    );
+    const fallbackId = cordisPluginIdFor(plugin.installDir, {
+      ...(packageName !== undefined ? { packageName } : {}),
+      scope: plugin.scope,
+    });
+    viewByInstallDirPluginId.set(fallbackId, plugin);
+    const activationId = activationIdByInstallDir.get(path.resolve(plugin.installDir));
+    if (activationId) {
+      viewByInstallDirPluginId.set(activationId, plugin);
+    }
   }
   const cordisViews: PluginContributionView[] = [];
   for (const [pluginId, view] of byPluginId) {

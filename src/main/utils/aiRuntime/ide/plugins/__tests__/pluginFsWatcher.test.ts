@@ -70,6 +70,7 @@ import {
   PLUGIN_WATCH_MAX_WAIT_MS,
   closeAllPluginFsWatchers,
   configurePluginFsWatcherProviders,
+  isPluginDevHmrEnabled,
   syncPluginFsWatcherRoots,
 } from '../pluginFsWatcher';
 import {
@@ -181,17 +182,15 @@ describe('去抖聚合与忽略过滤', () => {
     expect(mockRunHmrBatch).toHaveBeenCalledTimes(1);
   });
 
-  it('缺失文件名退化为全量兜底批次', () => {
+  it('缺失文件名只记录诊断，不触发 HMR 批次', () => {
     jest.useFakeTimers();
     syncPluginFsWatcherRoots([userRoot]);
     fakeWatchers[0].emit(null);
     jest.advanceTimersByTime(PLUGIN_WATCH_DEBOUNCE_MS);
-    expect(mockRunHmrBatch).toHaveBeenCalledTimes(1);
-    const [, options] = readBatchCalls()[0];
-    expect(options.overflow).toBe(true);
+    expect(mockRunHmrBatch).not.toHaveBeenCalled();
   });
 
-  it('路径超过聚合上限退化为全量兜底', () => {
+  it('路径超过聚合上限只丢弃本批，不触发全量重载', () => {
     jest.useFakeTimers();
     syncPluginFsWatcherRoots([userRoot]);
     const watcher = fakeWatchers[0];
@@ -199,9 +198,13 @@ describe('去抖聚合与忽略过滤', () => {
       watcher.emit(`demo/lib/f-${i}.js`);
     }
     jest.advanceTimersByTime(PLUGIN_WATCH_DEBOUNCE_MS);
-    const [files, options] = readBatchCalls()[0];
-    expect(files).toEqual([]);
-    expect(options.overflow).toBe(true);
+    expect(mockRunHmrBatch).not.toHaveBeenCalled();
+  });
+
+  it('开发态目录监听默认关闭，仅显式环境变量开启', () => {
+    expect(isPluginDevHmrEnabled({})).toBe(false);
+    expect(isPluginDevHmrEnabled({ YUNA_PLUGIN_DEV_HMR: '0' })).toBe(false);
+    expect(isPluginDevHmrEnabled({ YUNA_PLUGIN_DEV_HMR: '1' })).toBe(true);
   });
 });
 
@@ -223,25 +226,23 @@ describe('根同步与降级重建', () => {
     const enospc = Object.assign(new Error('too many open files'), { code: 'ENOSPC' });
     mockWatchFailures.push(enospc);
     syncPluginFsWatcherRoots([userRoot]);
-    // info 降级立即补一次全量兜底批次
-    expect(mockRunHmrBatch).toHaveBeenCalledTimes(1);
+    // info 监听失败不再补全量重载批次
+    expect(mockRunHmrBatch).not.toHaveBeenCalled();
     const watcher = fakeWatchers[0];
     expect(watcher).toBeUndefined();
-    // info 冷却到期重建成功并再补一次全量批次
+    // info 冷却到期重建成功，但不触发任何插件重载
     jest.advanceTimersByTime(15000);
     expect(fs.watch).toHaveBeenCalledTimes(2);
     expect(fakeWatchers).toHaveLength(1);
-    expect(mockRunHmrBatch).toHaveBeenCalledTimes(2);
+    expect(mockRunHmrBatch).not.toHaveBeenCalled();
   });
 
-  it('watcher 运行期错误关闭句柄并补全量批次', () => {
+  it('watcher 运行期错误关闭句柄但不触发重载', () => {
     jest.useFakeTimers();
     syncPluginFsWatcherRoots([userRoot]);
     const watcher = fakeWatchers[0];
     watcher.emitError(Object.assign(new Error('fail'), { code: 'EMFILE' }));
     expect(watcher.close).toHaveBeenCalledTimes(1);
-    expect(mockRunHmrBatch).toHaveBeenCalledTimes(1);
-    const [, options] = readBatchCalls()[0];
-    expect(options.overflow).toBe(true);
+    expect(mockRunHmrBatch).not.toHaveBeenCalled();
   });
 });

@@ -154,4 +154,49 @@ describe('SettingsPluginsPanel 定位目录', () => {
 			expect(button).toBeEnabled();
 		});
 	});
+
+	it('组合激活失败时展示激活失败徽标与错误原因', async () => {
+		const state = buildPluginState();
+		const plugin = {
+			id: 'user:/tmp/yuna-user-plugins/demo',
+			pluginName: 'demo',
+			displayName: 'demo',
+			version: '1.0.0',
+			description: 'demo',
+			enabled: true,
+			scope: 'user',
+			sourceKind: 'local',
+			installDir: '/tmp/yuna-user-plugins/demo',
+			activationError: 'plugin-patch-unavailable',
+		};
+		const shell = {
+			invoke: jest.fn((channel: string) => {
+				if (channel === 'plugins:getState') {
+					return Promise.resolve({ ...state, installed: [plugin] });
+				}
+				if (channel === 'plugins:getRuntimeState') {
+					return Promise.resolve({ ok: true, plugins: [], contributionConflicts: [] });
+				}
+				if (channel === 'plugins:doctor') {
+					return Promise.resolve({
+						ok: true,
+						report: {
+							checks: [
+								{ id: 'manifest', severity: 'ok' },
+								{ id: 'services', severity: 'ok' },
+								{ id: 'preflight', severity: 'ok' },
+								{ id: 'activation', severity: 'error' },
+							],
+						},
+					});
+				}
+				return Promise.resolve({ ok: true });
+			}),
+		};
+		renderPanel(shell);
+		expect(await screen.findByText('激活失败')).toBeInTheDocument();
+		expect(screen.getByRole('alert')).toHaveTextContent('plugin-patch-unavailable');
+		expect(screen.queryByText('已启用')).not.toBeInTheDocument();
+		expect(screen.queryByText('完全支持')).not.toBeInTheDocument();
+	});
 });

@@ -32,6 +32,14 @@ import {
   mountPluginBundleRows,
 } from './pluginBundleRowsMount';
 import {
+  getPluginPatchLayer,
+  isHostCompositionActive,
+  recomposeHostRows,
+  setPluginPatchLayer,
+  type PluginPatchLayer,
+} from './cordis/cordisHostComposition';
+import { reloadComposedPluginLayer } from './cordis/cordisPluginComposition';
+import {
   deactivatePluginInPlace,
   enqueueCordisSync,
   getPluginActivation,
@@ -75,6 +83,26 @@ function isSameOrInside(target: string, dir: string): boolean {
   const dirKey = pathKey(dir);
   const prefix = dirKey.endsWith(path.sep) ? dirKey : `${dirKey}${path.sep}`;
   return targetKey === dirKey || targetKey.startsWith(prefix);
+}
+
+/** 允许触发开发态热重载的文件名集合（清单与 patch 层） */
+const RELOAD_MANIFEST_NAMES: ReadonlySet<string> = new Set([
+  'package.json',
+  'cordis.patch.yml',
+  'cordis.patch.yaml',
+  'plugin.json',
+  'async.plugin.json',
+]);
+
+/**
+ * 判断变更文件是否属于插件清单/patch 层（源码、数据、日志、数据库均不触发自动重载）
+ *
+ * @param file 变更文件绝对路径
+ * @returns 是否为可重载候选文件
+ */
+function isReloadCandidateFile(file: string): boolean {
+  const base = path.basename(file).toLowerCase();
+  return RELOAD_MANIFEST_NAMES.has(base);
 }
 
 /** 汇总当前活跃插件目录（运行时激活表 + cordis 激活记录） */
@@ -129,11 +157,11 @@ function findAffectedDirs(
   overflow: boolean,
 ): ActivePluginDir[] {
   if (overflow) {
-    return [...active.values()];
+    return [];
   }
   const affected: ActivePluginDir[] = [];
   for (const entry of active.values()) {
-    if (files.some((file) => isSameOrInside(file, entry.installDir))) {
+    if (files.some((file) => isSameOrInside(file, entry.installDir) && isReloadCandidateFile(file))) {
       affected.push(entry);
     }
   }
@@ -164,9 +192,44 @@ async function rollbackPluginState(params: {
   previousCordis: CordisActivationRecord | undefined;
   previousConfig: Record<string, unknown>;
   error: string;
+  previousLayer?: PluginPatchLayer;
 }): Promise<void> {
-  const { installDir, previousRuntime, previousCordis, previousConfig, error } = params;
+  const { installDir, previousRuntime, previousCordis, previousConfig, error, previousLayer } = params;
   await deactivatePluginInPlace(installDir).catch(() => undefined);
+  if (previousLayer && isHostCompositionActive()) {
+    // info 官方组合路径：恢复旧 patch 层并重组合，不再走直挂 insertPlugin
+    setPluginPatchLayer(installDir, previousLayer);
+    const { getRootCtx } = await import('./cordis/cordisRuntime');
+    const ctx = getRootCtx();
+    if (ctx) {
+      await recomposeHostRows(ctx).catch((recomposeError: unknown) => {
+        aiLogger.warn(
+          `[ide-plugin] HMR 回滚组合失败 ${installDir}: ${
+            recomposeError instanceof Error ? recomposeError.message : String(recomposeError)
+          }`,
+        );
+      });
+    }
+    restorePluginActivationSnapshot(installDir, previousRuntime, error);
+    if (previousCordis) {
+      setActivationRecord(installDir, previousCordis);
+      const exported = readPluginExports(previousCordis.pluginId);
+      registerPluginConfigSchema(installDir, exported?.Config);
+    }
+    try {
+      const currentConfig = readPluginConfig(installDir);
+      if (JSON.stringify(currentConfig) !== JSON.stringify(previousConfig)) {
+        persistPluginConfig(installDir, previousConfig);
+      }
+    } catch (configError: unknown) {
+      aiLogger.warn(
+        `[ide-plugin] HMR 回滚配置恢复失败 ${installDir}: ${
+          configError instanceof Error ? configError.message : String(configError)
+        }`,
+      );
+    }
+    return;
+  }
   restorePluginActivationSnapshot(installDir, previousRuntime, error);
   if (previousCordis) {
     setActivationRecord(installDir, previousCordis);
@@ -246,13 +309,25 @@ async function reloadOneDir(
     }
     const previousRuntime = getPluginActivation(installDir);
     const previousCordis = getActivationRecord(installDir);
+    const previousLayer = getPluginPatchLayer(installDir);
+    if (isHostCompositionActive() && previousLayer) {
+      // info 官方组合模式：只重读插件 patch 层并重组合，不再拆掉主入口与子行整个重启
+      const reloaded = await reloadComposedPluginLayer(installDir, scope);
+      invalidatePluginDirSnapshot(installDir);
+      if (!reloaded) {
+        aiLogger.warn(`[ide-plugin] HMR patch 层重组合失败，已保留旧版本 ${installDir}`);
+      }
+      return reloaded;
+    }
     if (!previousRuntime && !previousCordis) {
       invalidatePluginDirSnapshot(installDir);
       return false;
     }
     const previousConfig = readPluginConfig(installDir);
     const entryPaths = collectEntryPaths(installDir);
-    const relevantFiles = files.filter((file) => isSameOrInside(file, installDir));
+    const relevantFiles = files.filter(
+      (file) => isSameOrInside(file, installDir) && isReloadCandidateFile(file),
+    );
     // info 入口自身一并纳入变更集：清单/patch 变更也能触发模块版本号升级
     const tx = prepareCordisModuleReload([...relevantFiles, ...entryPaths], entryPaths);
     const result = await reloadPluginInPlace({ installDir, scope });
@@ -268,6 +343,7 @@ async function reloadOneDir(
       previousCordis,
       previousConfig,
       error: result.error,
+      ...(previousLayer ? { previousLayer } : {}),
     });
     invalidatePluginDirSnapshot(installDir);
     aiLogger.warn(`[ide-plugin] HMR 重载失败已回滚 ${installDir}: ${result.error}`);

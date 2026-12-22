@@ -245,6 +245,8 @@ export interface CordisRuntimeOptions {
   filename: string;
   /** 模块解析基址（相对 specifier 的根） */
   baseDir: string;
+  /** root Include 配置文件绝对路径（缺省按用户数据目录推导） */
+  includeConfigPath?: string;
   /** 自定义模块加载器（缺省用运行时原生动态 import；测试环境必须注入） */
   moduleLoader?: CordisModuleLoader;
   /** 官方能力服务导入器（缺省用原生动态 import；jest 沙箱必须注入） */

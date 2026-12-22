@@ -33,6 +33,40 @@ interface BundleLoaderService {
   resolve?(id: string): unknown;
   /** 更新条目（配置热更；volatile-only 直写不重启） */
   update?(id: string, patch: { config?: unknown }): Promise<void>;
+  /** 枚举条目（官方 EntryTree.entries） */
+  entries?(): Iterable<{
+    options?: { id?: unknown; name?: unknown };
+    update?: (patch: { config?: unknown }) => Promise<void>;
+  }>;
+}
+
+/**
+ * 从 Loader 条目树同步组合行登记（root Include 子行用；替代逐行 create 登记）
+ *
+ * @param ctx 根 Context
+ */
+export function syncMountedBundleRowsFromLoader(ctx: Context): void {
+  const loader = getBundleLoader(ctx) as BundleLoaderService | undefined;
+  if (!loader || typeof loader.entries !== 'function') {
+    return;
+  }
+  const rows: MountedBundleRow[] = [];
+  for (const entry of loader.entries()) {
+    const id = entry.options?.id;
+    const name = entry.options?.name;
+    if (typeof id !== 'string' || typeof name !== 'string' || id === '' || name === '') {
+      continue;
+    }
+    if (id === 'include' || name === 'cordis:include') {
+      continue;
+    }
+    rows.push({ id, name });
+  }
+  mountedRows.clear();
+  for (const row of rows) {
+    mountedRows.set(row.id, row);
+  }
+  invalidateBundleRowCaches();
 }
 
 /**
@@ -167,14 +201,31 @@ export async function updateBundleRowConfig(
   config: unknown,
 ): Promise<boolean> {
   const loader = getBundleLoader(ctx);
-  if (!loader || typeof loader.update !== 'function' || !mountedRows.has(rowId)) {
+  if (!loader) {
+    return false;
+  }
+  let targetEntry: { update?: (patch: { config?: unknown }) => Promise<void> } | undefined;
+  try {
+    targetEntry = loader.entries
+      ? [...loader.entries()].find((entry) => entry.options?.id === rowId)
+      : undefined;
+  } catch {
+    targetEntry = undefined;
+  }
+  const updateEntry = targetEntry?.update ?? (mountedRows.has(rowId) && typeof loader.update === 'function'
+    ? (patch: { config?: unknown }) => loader.update?.(rowId, patch) as Promise<void>
+    : undefined);
+  if (!updateEntry) {
     return false;
   }
   try {
     await runInPluginScope(rowId, async () => {
-      await loader.update?.(rowId, { ...(config !== undefined ? { config } : {}) });
+      await updateEntry({ ...(config !== undefined ? { config } : {}) });
       await loader.await();
     });
+    // info 组合模式：登记行级配置覆盖，避免下一次 recompose 把运行时配置回退为初始层
+    const { setHostCompositionRowOverride } = await import('../cordisHostComposition');
+    setHostCompositionRowOverride(rowId, config);
     return true;
   } catch (error) {
     aiLogger.warn(

@@ -48,31 +48,48 @@ export interface PluginBundleRows {
  * @returns patch 清单绝对路径；未声明或文件缺失时 null
  */
 export function readDshBundlePatchPath(installDir: string): string | null {
+  return readDshBundlePatchPaths(installDir)[0] ?? null;
+}
+
+/**
+ * 读取插件声明的全部 dsh.bundle.patch 文件（官方支持字符串或数组）
+ *
+ * @param installDir 插件安装目录
+ * @returns 有效 patch 文件绝对路径列表
+ */
+export function readDshBundlePatchPaths(installDir: string): string[] {
   let pkg: Record<string, unknown>;
   try {
     pkg = JSON.parse(fs.readFileSync(path.join(installDir, 'package.json'), 'utf8').replace(/^\uFEFF/, ''));
   } catch {
-    return null;
+    return [];
   }
   const dsh = pkg?.dsh;
   if (!dsh || typeof dsh !== 'object') {
-    return null;
+    return [];
   }
   const bundle = (dsh as { bundle?: unknown }).bundle;
   if (!bundle || typeof bundle !== 'object') {
-    return null;
+    return [];
   }
   const patch = (bundle as { patch?: unknown }).patch;
-  if (typeof patch !== 'string' || !patch.trim()) {
-    return null;
+  const declared = Array.isArray(patch) ? patch : [patch];
+  const result: string[] = [];
+  for (const item of declared) {
+    if (typeof item !== 'string' || !item.trim()) {
+      continue;
+    }
+    const patchPath = path.resolve(installDir, item.trim());
+    // info 补丁必须落在插件目录内且真实存在（与 pluginFs 的 bundle 判据一致）
+    const relative = path.relative(installDir, patchPath);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      continue;
+    }
+    if (fs.existsSync(patchPath) && !result.includes(patchPath)) {
+      result.push(patchPath);
+    }
   }
-  const patchPath = path.resolve(installDir, patch.trim());
-  // info 补丁必须落在插件目录内且真实存在（与 pluginFs 的 bundle 判据一致）
-  const relative = path.relative(installDir, patchPath);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    return null;
-  }
-  return fs.existsSync(patchPath) ? patchPath : null;
+  return result;
 }
 
 /**

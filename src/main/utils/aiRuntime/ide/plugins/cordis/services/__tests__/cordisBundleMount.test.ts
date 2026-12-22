@@ -6,7 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 
-import { mountBundleRows, listMountedBundleRows, resetMountedBundleRows, unmountBundleRows } from '../cordisBundleMount';
+import { mountBundleRows, listMountedBundleRows, resetMountedBundleRows, syncMountedBundleRowsFromLoader, unmountBundleRows } from '../cordisBundleMount';
 
 /** 构造带 recorder Loader 的伪根 Context */
 function makeCtxWithLoader(recorder: {
@@ -149,5 +149,23 @@ describe('mountBundleRows', () => {
     await unmountBundleRows(ctx, ['cua-runtime']);
     expect(removed).toEqual(['cua-runtime']);
     expect(listMountedBundleRows()).toEqual([{ id: 'ui-cua', name: '@deepseek-ai/dsh-cua' }]);
+  });
+
+  it('从 root Include 条目树同步组合行并跳过根 Include 自身', () => {
+    resetMountedBundleRows();
+    const ctx = {
+      loader: {
+        entries: () => [
+          { options: { id: 'include', name: 'cordis:include' } },
+          { options: { id: 'ui-cua', name: '@deepseek-ai/dsh-cua' } },
+          { options: { id: 'plugin-row', name: 'file:///temp/plugin/lib/index.js' } },
+        ],
+      },
+    } as unknown as Context;
+    syncMountedBundleRowsFromLoader(ctx);
+    expect(listMountedBundleRows()).toEqual([
+      { id: 'ui-cua', name: '@deepseek-ai/dsh-cua' },
+      { id: 'plugin-row', name: 'file:///temp/plugin/lib/index.js' },
+    ]);
   });
 });

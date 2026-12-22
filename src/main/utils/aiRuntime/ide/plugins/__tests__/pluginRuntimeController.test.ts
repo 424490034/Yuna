@@ -44,7 +44,9 @@ import {
   getPluginActivation,
   isPluginHostActivationPending,
   listPluginActivationFailures,
+  pausePluginForReplacement,
   reloadPlugin,
+  resumePluginAfterReplacement,
   syncPluginActivations,
 } from '../pluginRuntimeController';
 import { clearSettingsForTests, lookupSetting } from '../../settings/settingsRegistryCore';
@@ -132,6 +134,40 @@ describe('activatePlugin / deactivatePlugin 贡献注册与注销', () => {
   });
 });
 
+describe('覆盖安装事务护栏', () => {
+  it('pause 停用活跃插件并等待卸载收敛，resume 恢复旧激活', async () => {
+    writeBundleManifest();
+    expect(activatePlugin({ installDir: pluginDir, scope: 'user' }).ok).toBe(true);
+    await awaitPluginRuntimeSettledAsync();
+    expect(getPluginActivation(pluginDir)).toBeDefined();
+
+    /** 放行在途卸载的信号 */
+    let releaseDeactivation: (() => void) | undefined;
+    mockDeactivateCordisPlugin.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { releaseDeactivation = resolve; }),
+    );
+    const pausing = pausePluginForReplacement(pluginDir);
+    for (let attempt = 0; attempt < 20 && releaseDeactivation === undefined; attempt += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    expect(getPluginActivation(pluginDir)).toBeUndefined();
+    expect(releaseDeactivation).toBeDefined();
+    releaseDeactivation?.();
+    await expect(pausing).resolves.toBe(true);
+    expect(mockDeactivateCordisPlugin).toHaveBeenCalledWith(pluginDir);
+
+    await resumePluginAfterReplacement(pluginDir, 'user');
+    expect(getPluginActivation(pluginDir)).toBeDefined();
+    expect(mockActivateCordisPlugin).toHaveBeenCalledTimes(2);
+  });
+
+  it('无激活记录时不暂停、不触发运行时卸载', async () => {
+    mockDeactivateCordisPlugin.mockClear();
+    await expect(pausePluginForReplacement(pluginDir)).resolves.toBe(false);
+    expect(mockDeactivateCordisPlugin).not.toHaveBeenCalled();
+  });
+});
+
 describe('宿主接入在途状态', () => {
   it('bundle 插件宿主接入期间标记在途，收敛后解除', async () => {
     writeBundleManifest();
@@ -181,6 +217,27 @@ describe('宿主接入在途状态', () => {
     releaseDeactivation(undefined);
     await awaitPluginRuntimeSettledAsync();
     expect(isPluginHostActivationPending(pluginDir)).toBe(false);
+  });
+
+  it('组合激活失败记录原因，成功重试后清除', async () => {
+    writeBundleManifest();
+    mockActivateCordisPlugin.mockResolvedValueOnce({
+      ok: false,
+      active: false,
+      reason: 'plugin-patch-unavailable',
+    });
+    expect(activatePlugin({ installDir: pluginDir, scope: 'user' }).ok).toBe(true);
+    await awaitPluginRuntimeSettledAsync();
+    expect(listPluginActivationFailures()).toEqual([
+      { installDir: pluginDir, error: 'plugin-patch-unavailable' },
+    ]);
+
+    mockActivateCordisPlugin.mockResolvedValueOnce({ ok: true, active: true });
+    expect(deactivatePlugin(pluginDir)).toBe(true);
+    await awaitPluginRuntimeSettledAsync();
+    expect(activatePlugin({ installDir: pluginDir, scope: 'user' }).ok).toBe(true);
+    await awaitPluginRuntimeSettledAsync();
+    expect(listPluginActivationFailures()).toEqual([]);
   });
 });
 

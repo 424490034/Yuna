@@ -33,6 +33,16 @@ export const PLUGIN_WATCH_REBUILD_MAX_MS = 30000;
 /** watcher 句柄超限冷却（毫秒） */
 export const PLUGIN_WATCH_ENOSPC_COOLDOWN_MS = 15000;
 
+/**
+ * 是否启用开发态插件目录自动监听（默认关闭，避免整插件意外重载）
+ *
+ * @param env 环境变量快照
+ * @returns 是否启用
+ */
+export function isPluginDevHmrEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.YUNA_PLUGIN_DEV_HMR === '1';
+}
+
 /** 忽略事件目录段（小写匹配；保留 .omp-plugin/.claude-plugin/.codex-plugin 等清单目录） */
 const IGNORED_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   'node_modules',
@@ -197,16 +207,19 @@ function ensureDeadline(ctx: RootWatchContext): void {
   }, PLUGIN_WATCH_MAX_WAIT_MS);
 }
 
-/** 整根全量兜底批次（受冷却约束，避免降级期间风暴） */
+/**
+ * 监听异常后的诊断记录（不再触发全量插件重载）
+ *
+ * @param ctx 单根监听上下文
+ * @param force 是否来自强制降级路径（仅用于日志区分）
+ */
 function signalFullRoot(ctx: RootWatchContext, force: boolean): void {
-  const now = Date.now();
-  if (!force && now - ctx.lastFullSignalAt < PLUGIN_WATCH_ENOSPC_COOLDOWN_MS) {
-    return;
-  }
-  ctx.lastFullSignalAt = now;
+  ctx.lastFullSignalAt = Date.now();
   ctx.pending.clear();
-  ctx.overflow = true;
-  flushContext(ctx);
+  ctx.overflow = false;
+  aiLogger.warn(
+    `[ide-plugin] 插件目录监听异常已隔离 ${ctx.root}（${force ? 'rebuild' : 'cooldown'}），不触发自动重载`,
+  );
 }
 
 /** 安排一次重建尝试（已有计划时不重复排队） */
@@ -289,11 +302,8 @@ function handleFsEvent(ctx: RootWatchContext, filename: string | null): void {
     return;
   }
   if (!filename) {
-    // info 缺失文件名的平台事件：无法定位子树，退化为全量批次
-    ctx.overflow = true;
-    ctx.pending.clear();
-    scheduleFlush(ctx);
-    ensureDeadline(ctx);
+    // info 缺失文件名的平台事件无法定位子树，记录诊断但不触发任何插件重载
+    aiLogger.warn(`[ide-plugin] 插件目录监听事件缺少文件名，已忽略 ${ctx.root}`);
     return;
   }
   if (isIgnoredEventPath(filename)) {
@@ -314,8 +324,11 @@ function handleFsEvent(ctx: RootWatchContext, filename: string | null): void {
   }
   ctx.pending.add(target);
   if (ctx.pending.size > MAX_PLUGIN_WATCH_PENDING_PATHS) {
-    ctx.overflow = true;
+    // info 单批路径超限只丢弃本批，不升级为全部活跃插件重载
+    aiLogger.warn(`[ide-plugin] 插件目录监听单批路径超限，已丢弃本批 ${ctx.root}`);
     ctx.pending.clear();
+    ctx.overflow = false;
+    return;
   }
   scheduleFlush(ctx);
   ensureDeadline(ctx);

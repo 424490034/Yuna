@@ -33,8 +33,14 @@ import { bindDshRootContext, prepareDshFacadeScopeAnchor } from './services/dshS
 import { syncIdeProvidersToCordis, resetProjectionSignature } from './services/cordisLlmPiAiBridge';
 import { resetFsObservations } from './cordisFsIntentBridge';
 import { startPluginClientModuleRegistry, stopPluginClientModuleRegistry } from './pluginClientModuleRegistry';
-import { clearActivationRecords } from './cordisActivationRegistry';
+import { clearActivationRecords, findInstallDirByPluginId } from './cordisActivationRegistry';
 import { resetMountedBundleRows } from './services/cordisBundleMount';
+import {
+  findComposedLoaderEntry,
+  resetHostCompositionState,
+  resolveHostCompositionConfigPath,
+} from './cordisHostComposition';
+import { enqueueCordisLifecycle } from './cordisLifecycleQueue';
 import { invalidateClientEntriesResponseCache } from '../pluginClientRuntimeCache';
 import { registerGuiToolsBuiltin, resetGuiToolsBuiltin } from './gui/guiToolsBuiltin';
 // info GuiToolsHost 类型引用（resolveGuiToolsHost 返回契约；type-only 无运行时回路）
@@ -62,8 +68,6 @@ const runtimeState = getSharedPluginState('cordisRuntime.state', () => ({
   loaderIdByPluginId: new Map<string, string>(),
   /** 插件错误订阅者 */
   errorSubscribers: new Set<(event: CordisPluginErrorEvent) => void>(),
-  /** 插件生命周期串行队列（插入/卸载/更新严格按序，避免竞态清空新贡献） */
-  lifecycleQueue: Promise.resolve() as Promise<unknown>,
   /** 进行中的 provider 投影刷新（in-flight 去重：设置/账号高频变更时合并为一次执行） */
   projectionRefreshTask: undefined as Promise<void> | undefined,
   /** 官方 tools 服务包装监听取消函数 */
@@ -75,37 +79,6 @@ const runtimeState = getSharedPluginState('cordisRuntime.state', () => ({
   /** 官方 subprocess 服务包装监听取消函数 */
   disposeOfficialSubprocessCompat: undefined as (() => void) | undefined,
 }));
-/** 串行链卡死时放行的兜底超时（ms）：单任务永不 settle 不能永久饿死后续插件激活 */
-const LIFECYCLE_TASK_TIMEOUT_MS = 60_000;
-
-/**
- * 给任务加超时护栏（超时不取消原任务，仅放行队列并告警）
- *
- * @param name 任务名（诊断日志用）
- * @param task 待执行任务
- * @returns 带护栏的任务包装
- */
-function withLifecycleTimeout<T>(name: string, task: () => Promise<T>): () => Promise<T> {
-  return async () => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        aiLogger.warn(
-          `[cordis] lifecycle task "${name}" exceeded ${LIFECYCLE_TASK_TIMEOUT_MS}ms, releasing queue (original task may still be pending)`,
-        );
-        reject(new Error(`lifecycle task timeout: ${name}`));
-      }, LIFECYCLE_TASK_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([task(), timeout]);
-    } finally {
-      if (timer) {
-        clearTimeout(timer);
-      }
-    }
-  };
-}
-
 /**
  * 把任务排入插件生命周期串行队列（前序失败/卡死不影响后续）
  *
@@ -114,16 +87,7 @@ function withLifecycleTimeout<T>(name: string, task: () => Promise<T>): () => Pr
  * @returns 任务结果
  */
 function enqueueLifecycle<T>(name: string, task: () => Promise<T>): Promise<T> {
-  const run = runtimeState.lifecycleQueue.then(
-    withLifecycleTimeout(name, task),
-    withLifecycleTimeout(name, task),
-  );
-  // info 队列自身吞掉结果与异常，仅用于排序（护栏保证队列 Promise 必然 settle）
-  runtimeState.lifecycleQueue = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+  return enqueueCordisLifecycle(name, task);
 }
 
 /**
@@ -533,7 +497,10 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     }
     // info 官方能力服务：bundle 行驱动挂载为缺省主路径（官方组合数据面，真机验证与直挂等价）；
     // info YUNA_CORDIS_BUNDLE_ROWS=0 可回落旧直挂路径（回滚口）
-    await mountDshHostServices(ctx, options.hostServiceImporter, { bundleRows });
+    await mountDshHostServices(ctx, options.hostServiceImporter, {
+      bundleRows,
+      includeConfigPath: options.includeConfigPath ?? resolveHostCompositionConfigPath(),
+    });
     // info IDE provider 账号投影进官方 llm-pi-ai 路由：dsh 插件对话（如 dsh-pet）与 IDE
     //      模型体系共用凭据与端点（失败不阻断启动，但 dispose 必须等待在途投影收束）
     const projectionTask = syncIdeProvidersToCordis(ctx)
@@ -668,6 +635,7 @@ export async function disposeCordisRuntime(): Promise<void> {
     stopPluginClientModuleRegistry();
     clearActivationRecords();
     resetMountedBundleRows();
+    resetHostCompositionState();
     resetCordisServiceHost();
     resetDshHostServices();
     resetFsObservations();
@@ -682,6 +650,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   // info 运行时回收后激活记录与已挂载行不再有效，统一清空避免残留真值
   clearActivationRecords();
   resetMountedBundleRows();
+  resetHostCompositionState();
   // info 先快照已插入插件，清空索引后再逐个回收宿主侧贡献
   const pluginIds = [...runtimeState.insertedPluginIds];
   runtimeState.insertedPluginIds.clear();
@@ -835,15 +804,24 @@ export function readPluginExports(id: string): Record<string, unknown> | undefin
     return undefined;
   }
   const loader = getLoader(runtimeState.rootCtx);
-  const loaderId = runtimeState.loaderIdByPluginId.get(id);
-  if (!loader || !loaderId || !runtimeState.insertedPluginIds.has(id)) {
+  if (!loader) {
     return undefined;
   }
+  const loaderId = runtimeState.loaderIdByPluginId.get(id);
   try {
-    const entry = loader.resolve(loaderId) as unknown as {
-      fiber?: { runtime?: { Config?: unknown } };
-      moduleNamespace?: unknown;
-    };
+    // info 官方组合行位于 root Include 子树，不在根 Loader.store；按条目树遍历查找
+    const entry = loaderId && runtimeState.insertedPluginIds.has(id)
+      ? (loader.resolve(loaderId) as unknown as {
+          fiber?: { runtime?: { Config?: unknown } };
+          moduleNamespace?: unknown;
+        })
+      : (findComposedLoaderEntry(runtimeState.rootCtx, id) as unknown as {
+          fiber?: { runtime?: { Config?: unknown } };
+          moduleNamespace?: unknown;
+        } | undefined);
+    if (!entry) {
+      return undefined;
+    }
     const namespaceExports = normalizePluginModuleNamespace(entry.moduleNamespace);
     const runtimeConfig = entry.fiber?.runtime?.Config;
     if (!namespaceExports && runtimeConfig === undefined) {
@@ -919,6 +897,14 @@ export async function updatePluginConfig(id: string, config: unknown): Promise<v
   return enqueueLifecycle(`update-config:${id}`, async () => {
     if (!runtimeState.rootCtx) {
       return;
+    }
+    // info 官方组合模式：主入口行由 root Include 管理，配置更新同步 patch 层并走 Loader 行更新
+    const installDir = findInstallDirByPluginId(id);
+    if (installDir) {
+      const { updateComposedPluginConfig } = await import('./cordisPluginComposition');
+      if (await updateComposedPluginConfig(installDir, config)) {
+        return;
+      }
     }
     const loader = getLoader(runtimeState.rootCtx);
     if (!loader || !runtimeState.insertedPluginIds.has(id)) {

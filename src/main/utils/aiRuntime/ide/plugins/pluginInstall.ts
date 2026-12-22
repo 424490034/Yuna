@@ -17,7 +17,10 @@ import {
   cloneRepo,
   readRepositoryHeadCommit,
 } from './marketplaceSources';
-import { copyPathReplacingWithAsyncValidation } from './marketplaceReplace';
+import {
+  copyPathReplacingWithAsyncValidationRetained,
+} from './marketplaceReplace';
+import type { RetainedDirectoryReplacement } from './marketplaceReplaceCore';
 import { loadTrustedPluginKeys } from '../../../downloadPlugins/external/signature';
 import {
   computePluginDigestSync,
@@ -56,12 +59,38 @@ import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
 import { resolveInstallCompatibilityError } from './pluginCompatibilityRuntime';
 import { runPluginBuildGate, type PluginBuildApprovalAsker } from './pluginBuildApprovalRuntime';
+import { aiLogger } from '../../../logger';
 import { buildPluginOriginMetadata } from './pluginBuildApprovalCore';
 import { materializeNpmPackageToTemp, parseNpmSpec, registrySpecError } from './pluginNpmSource';
 import { resolveDshInstallGateError } from './pluginDshGate';
 import { currentDshVersionExemptionKeys } from './pluginDshExemptionStore';
 import { installDeclaredDependencies } from './pluginDependencyInstall';
 import { assertSafePluginName } from './pluginInstallGuardCore';
+
+/**
+ * 覆盖安装前暂停活跃插件（动态加载运行时控制器，避免安装模块循环依赖）
+ *
+ * @param installDir 插件安装目录
+ * @returns 是否存在并暂停了旧激活
+ */
+async function pauseActivePluginForReplacement(installDir: string): Promise<boolean> {
+  const { pausePluginForReplacement } = await import('./pluginRuntimeController');
+  return pausePluginForReplacement(installDir);
+}
+
+/**
+ * 覆盖安装失败时恢复旧插件
+ *
+ * @param installDir 插件安装目录
+ * @param scope 插件作用域
+ */
+async function resumeActivePluginAfterReplacement(
+  installDir: string,
+  scope: 'user' | 'project',
+): Promise<void> {
+  const { resumePluginAfterReplacement } = await import('./pluginRuntimeController');
+  await resumePluginAfterReplacement(installDir, scope);
+}
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -349,6 +378,20 @@ export interface InstallMarketplacePluginParams {
   signal?: AbortSignal;
   /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
   askBuildApproval?: PluginBuildApprovalAsker;
+  /** 是否把目录替换事务交给调用方（用于激活成功后再释放旧备份） */
+  retainReplacement?: boolean;
+}
+
+/** 市场安装结果（retainReplacement 时附带延迟提交/回滚句柄） */
+export interface MarketplacePluginInstallResult {
+  /** 安装目录 */
+  installDir: string;
+  /** 是否停用状态 */
+  disabled: boolean;
+  /** 延迟提交/回滚的目录替换事务 */
+  replacement?: RetainedDirectoryReplacement;
+  /** 覆盖前是否存在活跃旧插件 */
+  previousActive?: boolean;
 }
 
 /** 市场插件源物化入参 */
@@ -730,7 +773,7 @@ function verifyPluginDirectoryForInstall(params: {
 }
 
 /** 安装市场插件（完整性校验 → 原子替换 → 合成元数据 → 写 meta → 递增发现版本） */
-export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string; disabled: boolean }> {
+export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<MarketplacePluginInstallResult> {
   reportStage(params, 'resolving');
   const context = await loadMarketplaceInstallContext(params);
   const targetDir = context.targetDir;
@@ -747,6 +790,8 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     marketplaceManifestPath: context.manifestPath,
     ...(params.signal ? { signal: params.signal } : {}),
   });
+  let pausedActive = false;
+  let replacement: RetainedDirectoryReplacement | undefined;
   try {
     // info 暂存目录内安装声明依赖：固定生产依赖且禁用生命周期脚本；
     // info 失败时只丢弃暂存副本，旧安装保持原样（回滚由 finally 清理保障）
@@ -811,10 +856,22 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       });
       verifiedResults.push(result);
     };
+    const validateBeforeCommit = async (dir: string): Promise<void> => {
+      await validateStaged(dir);
+      if (path.resolve(dir) === path.resolve(targetDir)) {
+        return;
+      }
+      // info 校验通过后、目录提交前暂停旧运行时，避免活跃插件在替换窗口被自动监听命中
+      pausedActive = await pauseActivePluginForReplacement(targetDir);
+    };
     if (path.resolve(staged.stageDir) !== path.resolve(targetDir)) {
       // info 落位提交前最后检查：已取消则丢弃新副本，旧安装保持不变
       reportStage(params, 'writing');
-      await copyPathReplacingWithAsyncValidation(staged.stageDir, targetDir, validateStaged);
+      replacement = await copyPathReplacingWithAsyncValidationRetained(
+        staged.stageDir,
+        targetDir,
+        validateBeforeCommit,
+      );
     } else {
       await validateStaged(targetDir);
     }
@@ -848,7 +905,34 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       ...(verified?.keyId ? { signatureKeyId: verified.keyId } : {}),
     });
     bumpPluginDiscoveryVersion();
+    if (params.retainReplacement === true) {
+      return {
+        installDir: targetDir,
+        disabled,
+        ...(replacement ? { replacement } : {}),
+        previousActive: pausedActive,
+      };
+    }
+    replacement?.commit();
+    replacement = undefined;
     return { installDir: targetDir, disabled };
+  } catch (error) {
+    if (replacement) {
+      try {
+        replacement.rollback();
+      } catch (rollbackError) {
+        aiLogger.warn(
+          `[ide-plugin] 市场安装回滚旧目录失败 ${targetDir}: ${
+            rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+          }`,
+        );
+      }
+      replacement = undefined;
+    }
+    if (pausedActive) {
+      await resumeActivePluginAfterReplacement(targetDir, params.scope);
+    }
+    throw error;
   } finally {
     staged.cleanup();
   }
