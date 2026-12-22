@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Modal, Select } from 'antd';
+import { Button, Input, InputNumber, Modal, Select, Switch } from 'antd';
 import styled from 'styled-components';
 import type {
   WritingChapterProposal,
@@ -15,6 +15,11 @@ import type {
 } from '../../../../../../../../shared/localLlm/writing';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
+import {
+  canonRulesFromText,
+  canonRulesText,
+  GUIDED_QUESTIONS_PER_ROUND,
+} from '../../../../../../../../shared/localLlm/writingGuided';
 import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
 
 // 步骤条
@@ -299,6 +304,114 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
               onChange={(event) => patchSettings({ style: event.target.value })}
             />
           </Field>
+          <Row>
+            <Field>
+              <span>长度</span>
+              <SelectWidth>
+                <Select
+                  value={guided.settings.length ?? 'novel'}
+                  options={[
+                    { value: 'short', label: '短篇' },
+                    { value: 'novella', label: '中篇' },
+                    { value: 'novel', label: '长篇' },
+                  ]}
+                  onChange={(value: 'short' | 'novella' | 'novel') => patchSettings({ length: value })}
+                />
+              </SelectWidth>
+            </Field>
+            <Field>
+              <span>规划方式</span>
+              <SelectWidth>
+                <Select
+                  value={guided.settings.planning ?? 'chapters'}
+                  options={[
+                    { value: 'chapters', label: '先章节，再逐章场景' },
+                    { value: 'full', label: '一次规划全部' },
+                  ]}
+                  onChange={(value: 'chapters' | 'full') => patchSettings({ planning: value })}
+                />
+              </SelectWidth>
+            </Field>
+          </Row>
+          <Row>
+            <Field>
+              <span>章节数（留空 = 长度默认）</span>
+              <InputNumber
+                min={1}
+                max={100}
+                value={guided.settings.chapters ?? undefined}
+                onChange={(value) =>
+                  patchSettings({ chapters: typeof value === 'number' ? value : null })
+                }
+              />
+            </Field>
+            <Field>
+              <span>每章场景数（1–12）</span>
+              <InputNumber
+                min={1}
+                max={12}
+                value={guided.settings.scenesPerChapter ?? undefined}
+                onChange={(value) =>
+                  patchSettings({ scenesPerChapter: typeof value === 'number' ? value : null })
+                }
+              />
+            </Field>
+            <Field>
+              <span>每场景字数（300–10000）</span>
+              <InputNumber
+                min={300}
+                max={10000}
+                step={100}
+                value={guided.settings.wordsPerScene ?? undefined}
+                onChange={(value) =>
+                  patchSettings({ wordsPerScene: typeof value === 'number' ? value : null })
+                }
+              />
+            </Field>
+          </Row>
+          <Field>
+            <span>既定设定规则（每行一条，最多 50 条）</span>
+            <Input.TextArea
+              rows={3}
+              value={canonRulesText(guided.settings.canonRules ?? [])}
+              onChange={(event) => patchSettings({ canonRules: canonRulesFromText(event.target.value) })}
+            />
+          </Field>
+          <Row>
+            <Field>
+              <span>书名作者（可空）</span>
+              <Input
+                value={guided.settings.bookAuthor ?? ''}
+                onChange={(event) => patchSettings({ bookAuthor: event.target.value || null })}
+              />
+            </Field>
+            <Field>
+              <span>语言标签</span>
+              <Input
+                value={guided.settings.bookLanguage ?? ''}
+                placeholder="en / zh / pt-BR"
+                onChange={(event) => patchSettings({ bookLanguage: event.target.value || null })}
+              />
+            </Field>
+            <Field>
+              <span>每轮提问数（{GUIDED_QUESTIONS_PER_ROUND.min}–{GUIDED_QUESTIONS_PER_ROUND.max}）</span>
+              <InputNumber
+                min={GUIDED_QUESTIONS_PER_ROUND.min}
+                max={GUIDED_QUESTIONS_PER_ROUND.max}
+                value={guided.settings.questionsPerRound ?? undefined}
+                onChange={(value) =>
+                  patchSettings({ questionsPerRound: typeof value === 'number' ? value : null })
+                }
+              />
+            </Field>
+          </Row>
+          <Row>
+            <span>跳过场景提问直接写作</span>
+            <Switch
+              checked={guided.settings.skipQuestions === true}
+              onChange={(checked) => patchSettings({ skipQuestions: checked })}
+            />
+          </Row>
           <Row>
             <Button
               type="primary"

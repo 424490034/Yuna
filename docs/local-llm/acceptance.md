@@ -1913,6 +1913,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：phone（手机访问）或 guided 增强 / re clone / VastPage。
 
+## 191. guided 设定增强（长度 / 规模 / canon 规则 / 书元信息）
+
+- `WritingGuidedSettings` 扩展可选字段：length / planning / chapters / scenesPerChapter / wordsPerScene / canonRules / skipQuestions / questionsPerRound / autoQuestions / draftMethod / bookAuthor / bookLanguage。
+- `writingGuided.ts` 新增纯函数与常量：`GUIDED_CANON_LIMITS`（50 / 500 / 10000）、`canonRulesFromText` / `canonRulesText` / `canonRulesProblem` / `canonRulesOf`、`GUIDED_QUESTIONS_PER_ROUND`、`GUIDED_LENGTH_DEFAULTS`（short 3/2/1800、novella 8/3/2250、novel 20/2/3750）、`GUIDED_SIZE_LIMITS` 与 `guidedSizeProblem`、`guidedStorySize`、`guidedLength` / `guidedPlanning` / `guidedDraftMethod` / `guidedAutoQuestions` / `guidedSkipQuestions` / `guidedBookAuthor` / `guidedBookLanguage`、`normalizeGuidedSettings`。
+- 规划提示词带上目标规模与 canon 规则块；`writingStore.readGuided` 改用 `normalizeGuidedSettings`（保留新字段，向后兼容旧 guided.json）。
+- `WritingGuidedDialog` 设定步新增：长度 / 规划方式、三个规模数字（留空用长度默认）、canon 规则（每行一条）、作者 / 语言 / 每轮提问数、跳过提问开关。
+- 验证：全量 localLlm 回归 101 suites / 546 tests 通过（含新 3 用例）；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：phone（手机访问）或 re clone / VastPage / server 其余端点。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

@@ -185,6 +185,30 @@ export interface WritingGuidedSettings {
   tone: string;
   pov: string;
   style: string;
+  // 故事长度（章节规模预设）
+  length?: 'short' | 'novella' | 'novel';
+  // 规划方式：先定章节再逐章场景 / 一次全定
+  planning?: 'chapters' | 'full';
+  // 章节数（1–100；null = 用长度默认值）
+  chapters?: number | null;
+  // 每章场景数（1–12；null = 用长度默认值）
+  scenesPerChapter?: number | null;
+  // 每场景字数（300–10000；null = 用长度默认值）
+  wordsPerScene?: number | null;
+  // 既定设定规则（每行一条，最多 50 条）
+  canonRules?: string[] | null;
+  // 跳过场景提问直接写作
+  skipQuestions?: boolean | null;
+  // 每轮提问数（1–8）
+  questionsPerRound?: number | null;
+  // 下一场景自动开始提问（默认开）
+  autoQuestions?: boolean | null;
+  // 起草方式：逐 beat / 一次成篇
+  draftMethod?: 'beats' | 'whole' | null;
+  // 书名作者
+  bookAuthor?: string | null;
+  // 书的语言标签
+  bookLanguage?: string | null;
 }
 
 // guided 向导状态

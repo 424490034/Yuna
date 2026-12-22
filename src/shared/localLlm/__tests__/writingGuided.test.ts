@@ -2,7 +2,13 @@
  * guided 向导提案解析测试。
  */
 import {
+  canonRulesFromText,
+  canonRulesOf,
+  canonRulesProblem,
   guidedChaptersPrompt,
+  guidedSizeProblem,
+  guidedStorySize,
+  normalizeGuidedSettings,
   parseChapterProposals,
   parseSceneProposals,
 } from '../writingGuided';
@@ -64,5 +70,58 @@ describe('writingGuided', () => {
     const prompt = guidedChaptersPrompt(state);
     expect(prompt).toContain('Fantasy');
     expect(prompt).toContain('A lighthouse keeper.');
+  });
+
+  it('按长度默认与显式数字解析规模', () => {
+    expect(guidedStorySize(state.guided.settings)).toEqual({ chapters: 20, scenesPerChapter: 2, wordsPerScene: 3750 });
+    expect(guidedStorySize({ ...state.guided.settings, length: 'short', chapters: null })).toEqual({
+      chapters: 3,
+      scenesPerChapter: 2,
+      wordsPerScene: 1800,
+    });
+    expect(guidedStorySize({ ...state.guided.settings, chapters: 42, wordsPerScene: 900 }).chapters).toBe(42);
+    expect(guidedSizeProblem('chapters', 200)).toContain('whole number');
+    expect(guidedSizeProblem('chapters', null)).toBeNull();
+  });
+
+  it('canon 规则解析与上限', () => {
+    expect(canonRulesFromText('a hero\n \nb hero')).toEqual(['a hero', 'b hero']);
+    expect(canonRulesProblem(['ok'])).toBeNull();
+    expect(canonRulesProblem(['x'.repeat(600)])).not.toBeNull();
+    expect(canonRulesProblem(Array.from({ length: 51 }, () => 'r'))).not.toBeNull();
+    expect(canonRulesOf({ canonRules: ['  spaced  '] })).toEqual(['spaced']);
+    expect(canonRulesOf({ canonRules: ['x'.repeat(501)] })).toEqual([]);
+    const prompt = guidedChaptersPrompt({
+      ...state,
+      guided: { ...state.guided, settings: { ...state.guided.settings, canonRules: ['The keeper never leaves'] } },
+    });
+    expect(prompt).toContain('Canon rules');
+    expect(prompt).toContain('The keeper never leaves');
+    expect(prompt).toContain('about 20 chapters');
+  });
+
+  it('设定规范化保留可选字段', () => {
+    const normalized = normalizeGuidedSettings({
+      genre: 'g',
+      length: 'novella',
+      planning: 'full',
+      chapters: 5,
+      scenesPerChapter: null,
+      canonRules: ['r1', 'r2'],
+      skipQuestions: true,
+      questionsPerRound: 3,
+      draftMethod: 'whole',
+      bookAuthor: 'Ada',
+      bookLanguage: 'zh',
+      bogus: 1,
+    });
+    expect(normalized.length).toBe('novella');
+    expect(normalized.planning).toBe('full');
+    expect(normalized.chapters).toBe(5);
+    expect(normalized.canonRules).toEqual(['r1', 'r2']);
+    expect(normalized.skipQuestions).toBe(true);
+    expect(normalized.draftMethod).toBe('whole');
+    expect(normalized.bookLanguage).toBe('zh');
+    expect((normalized as Record<string, unknown>).bogus).toBeUndefined();
   });
 });

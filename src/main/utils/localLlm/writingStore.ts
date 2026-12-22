@@ -32,6 +32,7 @@ import type { WritingTrashItem } from '../../../shared/localLlm/writing';
 import { exportWritingBook } from '../../../shared/localLlm/writingExport';
 import type { WritingExportFormat } from '../../../shared/localLlm/writingExport';
 import type { WritingGuidedState, WritingGuidedStep } from '../../../shared/localLlm/writing';
+import { normalizeGuidedSettings } from '../../../shared/localLlm/writingGuided';
 import {
   listSnapshots,
   readSnapshot,
@@ -241,18 +242,11 @@ export class WritingStore {
     const settings = (typeof g.settings === 'object' && g.settings !== null
       ? g.settings
       : {}) as Record<string, unknown>;
-    const text = (value: unknown): string => (typeof value === 'string' ? value : '');
     return {
       step: steps.includes(g.step as WritingGuidedStep)
         ? (g.step as WritingGuidedStep)
         : 'settings',
-      settings: {
-        genre: text(settings.genre),
-        premise: text(settings.premise),
-        tone: text(settings.tone),
-        pov: text(settings.pov),
-        style: text(settings.style),
-      },
+      settings: normalizeGuidedSettings(settings),
       planningChapterId: typeof g.planningChapterId === 'string' ? g.planningChapterId : null,
       writingSceneId: typeof g.writingSceneId === 'string' ? g.writingSceneId : null,
       updatedAt: typeof g.updatedAt === 'number' ? g.updatedAt : Date.now(),
