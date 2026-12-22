@@ -1796,6 +1796,14 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：语音路由 / API 与语音设置 UI（麦克风转写、朗读按钮）。
 
+## 180. 语音路由与 API
+
+- 新增 8 条路由：`/local-llm/voice/status|transcribe|speak|stop-speaking|get|cancel-get|settings-get|settings-save`；`LocalLlmApi` 新增对应方法（`voiceTranscribe(wavBase64)`、`voiceSpeak(id, text)` 返回 `parts` 的 base64 WAV）。
+- `handlers.ts`：延迟创建 `VoiceService`（dataDir `<配置目录>/voice`，settings 缓存由 `loadVoiceSettings` 刷新，`resolveEngineExe` 取 `YUNA_LOCAL_LLM_LLAMA_SERVER`），`voiceSpeak` 收集 `onAudio` 的 part 并在返回时转 base64；`voiceSettingsSave` 同步更新缓存。
+- 验证：contracts / handlers 共 112 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：语音设置 UI 与录音 / 朗读按钮。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：

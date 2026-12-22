@@ -1692,6 +1692,15 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   cloudRemoveModel: { name: 'LocalLlmCloudRemoveModel', path: '/local-llm/cloud/remove-model' },
   cloudSetOptions: { name: 'LocalLlmCloudSetOptions', path: '/local-llm/cloud/set-options' },
   cloudChat: { name: 'LocalLlmCloudChat', path: '/local-llm/cloud/chat' },
+  // 语音
+  voiceStatus: { name: 'LocalLlmVoiceStatus', path: '/local-llm/voice/status' },
+  voiceTranscribe: { name: 'LocalLlmVoiceTranscribe', path: '/local-llm/voice/transcribe' },
+  voiceSpeak: { name: 'LocalLlmVoiceSpeak', path: '/local-llm/voice/speak' },
+  voiceStopSpeaking: { name: 'LocalLlmVoiceStopSpeaking', path: '/local-llm/voice/stop-speaking' },
+  voiceGet: { name: 'LocalLlmVoiceGet', path: '/local-llm/voice/get' },
+  voiceCancelGet: { name: 'LocalLlmVoiceCancelGet', path: '/local-llm/voice/cancel-get' },
+  voiceSettingsGet: { name: 'LocalLlmVoiceSettingsGet', path: '/local-llm/voice/settings-get' },
+  voiceSettingsSave: { name: 'LocalLlmVoiceSettingsSave', path: '/local-llm/voice/settings-save' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

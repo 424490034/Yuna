@@ -321,3 +321,13 @@ export const localLlmCloudSetOptionsHandler = handlers.cloudSetOptions;
 
 // OpenRouter 云模型对话
 export const localLlmCloudChatHandler = handlers.cloudChat;
+
+// 语音
+export const localLlmVoiceStatusHandler = handlers.voiceStatus;
+export const localLlmVoiceTranscribeHandler = handlers.voiceTranscribe;
+export const localLlmVoiceSpeakHandler = handlers.voiceSpeak;
+export const localLlmVoiceStopSpeakingHandler = handlers.voiceStopSpeaking;
+export const localLlmVoiceGetHandler = handlers.voiceGet;
+export const localLlmVoiceCancelGetHandler = handlers.voiceCancelGet;
+export const localLlmVoiceSettingsGetHandler = handlers.voiceSettingsGet;
+export const localLlmVoiceSettingsSaveHandler = handlers.voiceSettingsSave;

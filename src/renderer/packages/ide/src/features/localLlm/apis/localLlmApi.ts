@@ -105,6 +105,11 @@ import type {
   CloudState,
 } from '../../../../../../../shared/localLlm/cloud';
 import type {
+  VoiceGet,
+  VoiceSettings,
+  VoiceStatus,
+} from '../../../../../../../shared/localLlm/voice';
+import type {
   DatasetCreate,
   DatasetItem,
   DatasetRun,
@@ -453,6 +458,20 @@ export interface LocalLlmApi {
   cloudChat: (
     request: Record<string, unknown>,
   ) => Promise<{ ok: true; value: unknown; cost: number } | { ok: false; error: string; kind: CloudErrorKind }>;
+  // 语音
+  voiceStatus: () => Promise<VoiceStatus>;
+  voiceTranscribe: (wavBase64: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+  voiceSpeak: (
+    id: string,
+    text: string,
+  ) => Promise<
+    { ok: true; parts: { part: number; wavBase64: string; last: boolean }[] } | { ok: false; error: string }
+  >;
+  voiceStopSpeaking: () => Promise<void>;
+  voiceGet: (what: VoiceGet) => Promise<{ ok: true } | { ok: false; error: string }>;
+  voiceCancelGet: () => Promise<void>;
+  voiceSettingsGet: () => Promise<VoiceSettings>;
+  voiceSettingsSave: (settings: VoiceSettings) => Promise<VoiceSettings>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1650,6 +1669,36 @@ export const localLlmApi: LocalLlmApi = {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudChat.path, { request })) as
       | { ok: true; value: unknown; cost: number }
       | { ok: false; error: string; kind: CloudErrorKind };
+  },
+  async voiceStatus() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceStatus.path, {})) as VoiceStatus;
+  },
+  async voiceTranscribe(wavBase64) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceTranscribe.path, { wavBase64 })) as
+      | { ok: true; text: string }
+      | { ok: false; error: string };
+  },
+  async voiceSpeak(id, text) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceSpeak.path, { id, text })) as
+      | { ok: true; parts: { part: number; wavBase64: string; last: boolean }[] }
+      | { ok: false; error: string };
+  },
+  async voiceStopSpeaking() {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceStopSpeaking.path, {});
+  },
+  async voiceGet(what) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceGet.path, { what })) as
+      | { ok: true }
+      | { ok: false; error: string };
+  },
+  async voiceCancelGet() {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceCancelGet.path, {});
+  },
+  async voiceSettingsGet() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceSettingsGet.path, {})) as VoiceSettings;
+  },
+  async voiceSettingsSave(settings) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceSettingsSave.path, { settings })) as VoiceSettings;
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

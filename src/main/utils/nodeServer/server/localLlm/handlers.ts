@@ -182,6 +182,14 @@ import { safeStorage } from 'electron';
 import { app } from 'electron';
 import { SkillLibrary, bundledSkillsDir } from '../../../localLlm/reSkills';
 import { SKILL_TOOL, skillsPromptSection, unknownSkillText } from '../../../../../shared/localLlm/skills';
+import { VoiceService } from '../../../localLlm/voiceService';
+import { readVoiceSettings, writeVoiceSettings } from '../../../localLlm/voiceSettingsStore';
+import {
+  DEFAULT_VOICE_SETTINGS,
+  type VoiceGet,
+  type VoiceSettings,
+  type VoiceStatus,
+} from '../../../../../shared/localLlm/voice';
 import { OpenRouterService } from '../../../localLlm/openRouterService';
 import type {
   CloudCatalog,
@@ -672,6 +680,26 @@ export interface LocalLlmRouteHandlers {
     | { ok: true; value: unknown; cost: number }
     | { ok: false; error: string; kind: import('../../../../../shared/localLlm/cloud').CloudErrorKind }
   >;
+  // 语音
+  voiceStatus: () => Promise<VoiceStatus>;
+  voiceTranscribe: (
+    context?: LocalLlmHandlerContext<{ wavBase64: string }>,
+  ) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+  voiceSpeak: (
+    context?: LocalLlmHandlerContext<{ id: string; text: string }>,
+  ) => Promise<
+    | { ok: true; parts: { part: number; wavBase64: string; last: boolean }[] }
+    | { ok: false; error: string }
+  >;
+  voiceStopSpeaking: () => Promise<{ ok: true }>;
+  voiceGet: (
+    context?: LocalLlmHandlerContext<{ what: VoiceGet }>,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  voiceCancelGet: () => Promise<{ ok: true }>;
+  voiceSettingsGet: () => Promise<VoiceSettings>;
+  voiceSettingsSave: (
+    context?: LocalLlmHandlerContext<{ settings: VoiceSettings }>,
+  ) => Promise<VoiceSettings>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -787,6 +815,33 @@ export function createLocalLlmHandlers(
   let wbenchService: WritingBenchService | null = null;
   let apiServer: LocalApiServer | null = null;
   let openRouterService: OpenRouterService | null = null;
+  let voiceService: VoiceService | null = null;
+  let voiceSettingsCache: VoiceSettings | null = null;
+  let voiceAudioSink: { part: number; wav: Uint8Array; last: boolean }[] | null = null;
+  // 延迟创建语音服务
+  const getVoice = (service: LocalLlmService): VoiceService => {
+    if (!voiceService) {
+      voiceService = new VoiceService({
+        dataDir: path.join(path.dirname(service.getConfigFilePath()), 'voice'),
+        settings: () => voiceSettingsCache ?? DEFAULT_VOICE_SETTINGS,
+        resolveEngineExe: async () => {
+          const custom = process.env.YUNA_LOCAL_LLM_LLAMA_SERVER;
+          if (custom) return custom;
+          throw new Error('llama-server path is unknown.');
+        },
+        onAudio: (event) => {
+          voiceAudioSink?.push({ part: event.part, wav: event.wav, last: event.last });
+        },
+        onDownload: () => undefined,
+      });
+    }
+    return voiceService;
+  };
+  // 读取并缓存语音设置
+  const loadVoiceSettings = async (service: LocalLlmService): Promise<VoiceSettings> => {
+    voiceSettingsCache = await readVoiceSettings(path.join(path.dirname(service.getConfigFilePath()), 'voice'));
+    return voiceSettingsCache;
+  };
   // 延迟创建 OpenRouter 服务
   const getOpenRouter = (service: LocalLlmService): OpenRouterService => {
     if (!openRouterService) {
@@ -2972,6 +3027,80 @@ export function createLocalLlmHandlers(
       if (!isRecord(body) || !isRecord(body.request)) throw unavailable();
       try {
         return await getOpenRouter(service).chat(body.request);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async voiceStatus() {
+      const service = requireService(getService);
+      await loadVoiceSettings(service);
+      return getVoice(service).status();
+    },
+    async voiceTranscribe(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.wavBase64 !== 'string') throw unavailable();
+      await loadVoiceSettings(service);
+      const wav = new Uint8Array(Buffer.from(body.wavBase64, 'base64'));
+      return getVoice(service).transcribe(wav);
+    },
+    async voiceSpeak(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string' || typeof body.text !== 'string') {
+        throw unavailable();
+      }
+      await loadVoiceSettings(service);
+      voiceAudioSink = [];
+      try {
+        const result = await getVoice(service).speak(body.id, body.text);
+        if (!result.ok) return { ok: false as const, error: result.error };
+        const parts = (voiceAudioSink ?? []).map((part) => ({
+          part: part.part,
+          wavBase64: Buffer.from(part.wav).toString('base64'),
+          last: part.last,
+        }));
+        return { ok: true as const, parts };
+      } finally {
+        voiceAudioSink = null;
+      }
+    },
+    async voiceStopSpeaking() {
+      const service = requireService(getService);
+      getVoice(service).stopSpeaking();
+      return { ok: true as const };
+    },
+    async voiceGet(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.what)) throw unavailable();
+      await loadVoiceSettings(service);
+      try {
+        return await getVoice(service).get(body.what as unknown as VoiceGet);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async voiceCancelGet() {
+      const service = requireService(getService);
+      getVoice(service).cancelGet();
+      return { ok: true as const };
+    },
+    async voiceSettingsGet() {
+      const service = requireService(getService);
+      return loadVoiceSettings(service);
+    },
+    async voiceSettingsSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
+      try {
+        const saved = await writeVoiceSettings(
+          path.join(path.dirname(service.getConfigFilePath()), 'voice'),
+          body.settings as unknown as VoiceSettings,
+        );
+        voiceSettingsCache = saved;
+        return saved;
       } catch {
         throw unavailable();
       }
