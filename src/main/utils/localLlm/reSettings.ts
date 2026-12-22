@@ -34,7 +34,17 @@ export async function readReSettings(dir: string): Promise<ReSettings> {
     cloneMaxToolRounds: normalizeRoundsMax(record.cloneMaxToolRounds, 400, 2000),
     skills: record.skills !== false,
     skillsDir: typeof record.skillsDir === 'string' ? record.skillsDir : '',
+    poolModelIds: normalizePool(record.poolModelIds),
   };
+}
+
+// 规范化池模型（最多 8 个）
+function normalizePool(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    .map((item) => item.trim())
+    .slice(0, 8);
 }
 
 // 保存 RE 设置
@@ -47,6 +57,7 @@ export async function writeReSettings(dir: string, settings: ReSettings): Promis
     cloneMaxToolRounds: normalizeRoundsMax(settings.cloneMaxToolRounds ?? 400, 400, 2000),
     skills: settings.skills !== false,
     skillsDir: settings.skillsDir.trim(),
+    poolModelIds: normalizePool(settings.poolModelIds),
   };
   await writeJsonAtomic(path.join(dir, 'settings.json'), next);
   return next;

@@ -1394,7 +1394,15 @@ export function createLocalLlmHandlers(
           const settings = await readReSettings(dir);
           return { kitDir: settings.kitDir, tasks: await readKitTasks(settings.kitDir) };
         },
-        runTask: async (task, kitDir) => {
+        // 池模型：设置里的 poolModelIds 按车道轮换
+        getModels: async () => {
+          const dir = path.join(path.dirname(service.getConfigFilePath()), 're');
+          const settings = await readReSettings(dir);
+          return settings.poolModelIds && settings.poolModelIds.length
+            ? settings.poolModelIds
+            : [];
+        },
+        runTask: async (task, kitDir, modelId) => {
           const exe = path.join(
             task.setDir ?? path.join(kitDir, 'build'),
             'bin',
@@ -1406,7 +1414,7 @@ export function createLocalLlmHandlers(
             title: task.id,
             createdAt: Date.now(),
             updatedAt: Date.now(),
-            modelId: null,
+            modelId: modelId || null,
             messages: [],
             target: exe,
             goal: task.prompt,

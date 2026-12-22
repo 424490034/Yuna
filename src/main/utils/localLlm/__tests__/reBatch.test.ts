@@ -91,4 +91,31 @@ describe('reBatch', () => {
     expect(status.done).toBeGreaterThanOrEqual(2);
     expect(status.done).toBeLessThanOrEqual(5);
   });
+
+  it('池模型按车道轮换并写进结果', async () => {
+    const used: Array<string | null> = [];
+    const manager = new ReBatchManager({
+      getTasks: async () => ({ kitDir: '/kit', tasks: [task('a'), task('b'), task('c'), task('d')] }),
+      getModels: async () => ['m1', 'm2'],
+      runTask: async (item, _kit, modelId) => {
+        used.push(modelId);
+        return {
+          taskId: item.id,
+          prompt: item.prompt,
+          answer: 'secret',
+          expected: 'secret',
+          passed: true,
+          error: null,
+        };
+      },
+    });
+    manager.start(undefined, 2);
+    for (let i = 0; i < 100 && manager.get().running; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const status = manager.get();
+    expect(status.results.every((r) => r.modelId === 'm1' || r.modelId === 'm2')).toBe(true);
+    expect(status.results.filter((r) => r.modelId === 'm1').length).toBe(2);
+    expect(status.results.filter((r) => r.modelId === 'm2').length).toBe(2);
+  });
 });

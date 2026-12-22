@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Modal } from 'antd';
+import { Button, Input, InputNumber, Modal, Select } from 'antd';
 import styled from 'styled-components';
 import type {
   RePracticeInfo,
@@ -32,6 +32,11 @@ const Row = styled.div`
   gap: 8px;
   flex-wrap: wrap;
   margin: 6px 0;
+`;
+
+// 固定宽度的池模型选择器容器
+const PoolWrap = styled.div`
+  width: 280px;
 `;
 
 // 任务卡片
@@ -75,7 +80,10 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
     modelId: '',
     skills: true,
     skillsDir: '',
+    poolModelIds: [],
   });
+  // 池模型选项
+  const [modelChoices, setModelChoices] = useState<{ id: string; name: string }[]>([]);
   // 练习信息
   const [info, setInfo] = useState<RePracticeInfo | null>(null);
   // 各任务的答案
@@ -96,12 +104,31 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
     setAnswers({});
     void localLlmApi
       .reSettingsGet()
-      .then(setSettings)
+      .then((loaded) => setSettings({ ...loaded, poolModelIds: loaded.poolModelIds ?? [] }))
       .catch(() => undefined);
     void localLlmApi
       .rePracticeList()
       .then(setInfo)
       .catch(() => setInfo({ sets: [], tasks: [], error: '无法读取练习列表' }));
+    void Promise.all([
+      localLlmApi.adventureModels().catch(() => []),
+      localLlmApi
+        .cloudState()
+        .then((state) =>
+          state.models.map((model) => ({
+            id: `openrouter/${model.slug}`,
+            name: `${model.info.name || model.slug}（OpenRouter）`,
+          })),
+        )
+        .catch(() => []),
+    ])
+      .then(([local, cloud]) =>
+        setModelChoices([
+          ...local.map((model) => ({ id: model.id, name: model.name })),
+          ...cloud,
+        ]),
+      )
+      .catch(() => undefined);
   }, [props.open]);
 
   // 打开时读取批量状态
@@ -225,6 +252,19 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
             >
               批量运行全部任务
             </Button>
+            <PoolWrap>
+              <Select
+                mode="multiple"
+                size="small"
+                allowClear
+                placeholder="池模型（留空=默认模型）"
+                value={settings.poolModelIds ?? []}
+                options={modelChoices.map((model) => ({ value: model.id, label: model.name }))}
+                onChange={(value: string[]) =>
+                  setSettings((previous) => ({ ...previous, poolModelIds: value.slice(0, 8) }))
+                }
+              />
+            </PoolWrap>
             {!batch?.running ? (
               <InputNumber
                 size="small"
@@ -254,6 +294,7 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
             <Hint key={result.taskId}>
               {result.taskId}：{result.passed ? '✓ 通过' : '✗ 未通过'}
               {result.answer ? ` · 答案 ${result.answer}` : ''}
+              {result.modelId ? ` · ${result.modelId}` : ''}
               {result.error ? ` · ${result.error}` : ''}
             </Hint>
           ))}

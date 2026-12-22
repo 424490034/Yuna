@@ -22,7 +22,9 @@ export interface ReBatchDeps {
   // 读取 kit 目录与任务
   getTasks: () => Promise<{ kitDir: string; tasks: RePracticeTask[] }>;
   // 运行一个任务并评分
-  runTask: (task: RePracticeTask, kitDir: string) => Promise<ReBatchResult>;
+  runTask: (task: RePracticeTask, kitDir: string, modelId: string | null) => Promise<ReBatchResult>;
+  // 池模型列表（每车道一个，按下标轮换）；空 = 全部用默认
+  getModels?: () => Promise<Array<string | null>>;
 }
 
 // RE 批量运行管理器
@@ -81,8 +83,10 @@ export class ReBatchManager {
       this.status.total = selected.length;
       let cursor = 0;
       const active = new Set<string>();
+      const models = this.deps.getModels ? await this.deps.getModels() : [];
       // 每条车道依次领取任务
-      const worker = async (): Promise<void> => {
+      const worker = async (lane: number): Promise<void> => {
+        const modelId = models.length ? models[lane % models.length] : null;
         for (;;) {
           if (this.status.stopping) return;
           const task = selected[cursor];
@@ -91,7 +95,8 @@ export class ReBatchManager {
           active.add(task.id);
           this.status.currentTaskIds = [...active];
           try {
-            this.status.results.push(await this.deps.runTask(task, kitDir));
+            const result = await this.deps.runTask(task, kitDir, modelId);
+            this.status.results.push({ ...result, modelId });
           } catch (error) {
             this.status.results.push({
               taskId: task.id,
@@ -100,6 +105,7 @@ export class ReBatchManager {
               expected: task.answer,
               passed: false,
               error: error instanceof Error ? error.message : String(error),
+              modelId,
             });
           } finally {
             active.delete(task.id);
@@ -110,7 +116,7 @@ export class ReBatchManager {
       };
       const workers = Math.min(this.status.lanes, selected.length);
       await Promise.all(
-        Array.from({ length: workers }, () => worker()),
+        Array.from({ length: workers }, (_unused, lane) => worker(lane)),
       );
     } catch (error) {
       this.status.error = error instanceof Error ? error.message : String(error);

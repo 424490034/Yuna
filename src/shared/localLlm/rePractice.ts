@@ -61,4 +61,6 @@ export interface ReSettings {
   skills: boolean;
   // 用户自己的技能目录；空 = 无
   skillsDir: string;
+  // 批量运行的池模型（按车道轮流分配）；空 = 单模型默认
+  poolModelIds?: string[];
 }

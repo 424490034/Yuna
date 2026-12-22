@@ -11,6 +11,8 @@ export interface ReBatchResult {
   expected: string;
   passed: boolean;
   error: string | null;
+  // 本次运行使用的池模型
+  modelId?: string | null;
 }
 
 // 批量运行状态

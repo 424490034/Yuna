@@ -2091,6 +2091,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：re 实例池 / guided 场景循环与 act 规划 / 连续性回写 / 远端入池，然后复评。
 
+## 216. RE 批量池模型轮换
+
+- `ReSettings.poolModelIds?`（≤8，read/write 规范化）；`ReBatchResult.modelId?`。
+- `ReBatchDeps`：`runTask(task, kitDir, modelId)` 与 `getModels()`；每车道绑定 `models[lane % n]`，结果写 modelId；空池 = 单模型默认行为不变。
+- handlers：`getModels` 读设置；`runTask` 把 modelId 写进批量会话。
+- `RePracticeDialog`：池模型多选（本地 + OpenRouter，保存随 reSettingsSave），结果行标注模型。
+- 测试：reBatch 池轮换用例 + reSettings poolModelIds 规范化。
+- 审查 v4：全口径 95.9%；排除 3 项不适用后 98.3%（⑬ 快恢复拟判不适用，re 行转 ✅）。
+- 验证：全量 localLlm 回归 118 suites / 590 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：guided 场景循环 / act 规划 / 连续性回写 / 远端入池。
+
 ## 211. 租用实例远程操作（安装 / 启动 / 状态 / 停止）
 
 - 新增 `shared/localLlm/remoteOps.ts`：RemoteOpKind / RemoteOpState。

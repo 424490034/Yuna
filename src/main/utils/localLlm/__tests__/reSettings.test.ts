@@ -18,6 +18,7 @@ describe('reSettings', () => {
         modelId: '  model-a ',
         skills: false,
         skillsDir: '  C:\\skills  ',
+        poolModelIds: [' m1 ', 'm2', 42 as unknown as string],
       });
       expect(saved).toEqual({
         kitDir: 'C:\\kit',
@@ -26,6 +27,7 @@ describe('reSettings', () => {
         cloneMaxToolRounds: 400,
         skills: false,
         skillsDir: 'C:\\skills',
+        poolModelIds: ['m1', 'm2'],
       });
       expect(await readReSettings(root)).toEqual(saved);
       const low = await writeReSettings(root, { kitDir: '', maxToolRounds: 0, modelId: '', skills: true, skillsDir: '' });
