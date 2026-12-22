@@ -2135,6 +2135,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 搬运与审查完成，进入结项。
 
+## 222. 组件拆分第一批（26 个超限文件收敛）
+
+- 统一迁移 26 个组件的 styled 定义到同目录 `<组件>Styled.ts`（脚本迁移 + 逐文件校验，未使用的样式直接丢弃；含外部依赖的 `styled(Chip/Tag/Input)` 三个文件手工补 import）。
+- WritingEditor（1247 → 242 行）：抽出 `useWritingEditor` / `useWritingOutlineActions` / `useModelOptions` 三个 hook 与 `WritingOutlinePanel / WritingResultPanel / WritingToolbar / WritingHeader / WritingSceneBar / WritingProseArea` 六个子组件，弹窗保持七个独立开关的原有语义。
+- ReWorkspace（543 → 481 行）：新建会话克隆表单抽成 `ReCreateDialog`，草稿字段合并为一个 `ReCreateDraft`，补创建进行中 `submitting` 防重。
+- 验证：全量 localLlm 回归 119 suites / 594 tests 通过；ESLint exit 0；typecheck 维持基线 40；提交 `5c9658860`。
+- 剩余观察：部分组件仍略超 250 行（最大 VastWorkspace 668 / DiscoverDialog 480），下一批继续按同一模式收敛。
+
+下一步：继续拆分剩余超限组件。
+
 ## 221. 前端 UI 审查与防重复修复
 
 - 机械化检查全部通过：无内联样式 / 无硬编码色值（含 rgba）/ Modal 均带 getYunaRootPopupContainer / 无 any / 渲染层无 SSE·WebSocket·EventSource 常驻连接 / check-localhost-banned、check-comment-sanitize、check-renderer-sse-banned 三脚本 PASS。
