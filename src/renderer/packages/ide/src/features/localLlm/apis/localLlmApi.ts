@@ -534,6 +534,13 @@ export interface LocalLlmApi {
   writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
   writingRecordsClear: () => Promise<void>;
+  // Office 文本读取
+  officeRead: (
+    path: string,
+  ) => Promise<
+    | { ok: true; text: { kind: 'docx' | 'pptx' | 'xlsx'; text: string; count?: number; cut?: boolean } }
+    | { ok: false; error: string }
+  >;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1865,6 +1872,11 @@ export const localLlmApi: LocalLlmApi = {
   },
   async writingRecordsClear() {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsClear.path, {});
+  },
+  async officeRead(path) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.officeRead.path, { path })) as
+      | { ok: true; text: { kind: 'docx' | 'pptx' | 'xlsx'; text: string; count?: number; cut?: boolean } }
+      | { ok: false; error: string };
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

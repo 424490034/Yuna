@@ -1993,6 +1993,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：cloud 流式 / settings 其余项，然后完成度审查。
 
+## 199. Office 文本抽取（docx / pptx / xlsx）
+
+- 新增 `main/utils/localLlm/zipLite.ts`：只读 zip 解析（EOCD → 中央目录 → 局部头），支持 stored / deflate（node:zlib inflateRaw），不依赖新包；`hasZipMagic` / `listZipEntries` / `readZipEntry`。
+- 新增 `main/utils/localLlm/officeText.ts`：`decodeEntities` / `scanXml`（注释 / PI / DOCTYPE / CDATA / 引号内 >）与 `readOffice`：docx（段落 + 表格行）、pptx（按关系顺序逐页）、xlsx（共享字符串 + 列对齐 + 布尔），带部分 / 总量与页数上限，超限截断标记 `cut`。
+- 新增路由 `/local-llm/office/read`（100MB 上限）与 `LocalLlmApi.officeRead`。
+- 新增 `officeText.test.ts`（stored zip 构造：zip 往返、docx 段落、xlsx 共享字符串与列、非 Office / 损坏报错）。
+- 验证：全量 localLlm 回归 109 suites / 560 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：cloud 流式 / settings 其余项，然后完成度审查。
+
 ## 192. OpenRouter 重试与语音自动朗读接入
 
 - `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。

@@ -370,3 +370,6 @@ export const localLlmVastUnmarkMachineHandler = handlers.vastUnmarkMachine;
 export const localLlmWritingRecordsInfoHandler = handlers.writingRecordsInfo;
 export const localLlmWritingRecordsExportHandler = handlers.writingRecordsExport;
 export const localLlmWritingRecordsClearHandler = handlers.writingRecordsClear;
+
+// Office 文本读取
+export const localLlmOfficeReadHandler = handlers.officeRead;

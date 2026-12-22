@@ -1273,6 +1273,7 @@ export enum NodeIPCServerUrl {
   LocalLlmWritingRecordsInfo = '/local-llm/writing/records-info',
   LocalLlmWritingRecordsExport = '/local-llm/writing/records-export',
   LocalLlmWritingRecordsClear = '/local-llm/writing/records-clear',
+  LocalLlmOfficeRead = '/local-llm/office/read',
   LocalLlmReTools = '/local-llm/re/tools',
   LocalLlmReSessions = '/local-llm/re/sessions',
   LocalLlmReSessionGet = '/local-llm/re/session-get',

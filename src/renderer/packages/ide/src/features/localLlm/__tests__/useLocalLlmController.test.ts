@@ -207,6 +207,7 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     writingRecordsInfo: jest.fn(),
     writingRecordsExport: jest.fn(),
     writingRecordsClear: jest.fn(async () => undefined),
+    officeRead: jest.fn(),
     reTools: jest.fn(async () => []),
     reSessions: jest.fn(async () => []),
     reSessionGet: jest.fn(async () => null),

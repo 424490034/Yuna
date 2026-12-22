@@ -856,6 +856,7 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmWritingRecordsClear',
         path: '/local-llm/writing/records-clear',
       },
+      officeRead: { name: 'LocalLlmOfficeRead', path: '/local-llm/office/read' },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },

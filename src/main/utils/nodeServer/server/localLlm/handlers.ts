@@ -183,6 +183,8 @@ import {
   readApiServerSettings,
   writeApiServerSettings,
 } from '../../../localLlm/apiServerSettings';
+import { readOffice, type OfficeText } from '../../../localLlm/officeText';
+import fsPromises from 'node:fs/promises';
 import type {
   ApiRequestLog,
   ApiServerSettings,
@@ -809,6 +811,10 @@ export interface LocalLlmRouteHandlers {
   writingRecordsInfo: () => Promise<WritingRecordsInfo>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
   writingRecordsClear: () => Promise<{ ok: true }>;
+  // Office 文本读取
+  officeRead: (
+    context?: LocalLlmHandlerContext<{ path: string }>,
+  ) => Promise<{ ok: true; text: OfficeText } | { ok: false; error: string }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -3647,6 +3653,25 @@ export function createLocalLlmHandlers(
         return { ok: true as const };
       } catch {
         throw unavailable();
+      }
+    },
+    async officeRead(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.path !== 'string' || !body.path.trim()) throw unavailable();
+      const target = body.path.trim();
+      try {
+        const stat = await fsPromises.stat(target);
+        if (!stat.isFile() || stat.size > 100 * 1024 * 1024) {
+          return { ok: false as const, error: 'That is not a readable Office file (or it is too large).' };
+        }
+        const bytes = await fsPromises.readFile(target);
+        const text = readOffice(new Uint8Array(bytes));
+        return { ok: true as const, text };
+      } catch (error) {
+        return {
+          ok: false as const,
+          error: error instanceof Error ? error.message : String(error),
+        };
       }
     },
     async pythonSettingsGet() {
