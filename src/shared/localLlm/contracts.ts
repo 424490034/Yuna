@@ -1730,6 +1730,13 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   vastMachines: { name: 'LocalLlmVastMachines', path: '/local-llm/vast/machines' },
   vastMarkMachine: { name: 'LocalLlmVastMarkMachine', path: '/local-llm/vast/mark-machine' },
   vastUnmarkMachine: { name: 'LocalLlmVastUnmarkMachine', path: '/local-llm/vast/unmark-machine' },
+  // 写作训练记录
+  writingRecordsInfo: { name: 'LocalLlmWritingRecordsInfo', path: '/local-llm/writing/records-info' },
+  writingRecordsExport: {
+    name: 'LocalLlmWritingRecordsExport',
+    path: '/local-llm/writing/records-export',
+  },
+  writingRecordsClear: { name: 'LocalLlmWritingRecordsClear', path: '/local-llm/writing/records-clear' },
   // 列出 REA MCP 工具
   reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
   // 列出 RE 会话

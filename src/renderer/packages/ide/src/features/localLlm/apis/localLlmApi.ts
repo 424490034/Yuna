@@ -530,6 +530,10 @@ export interface LocalLlmApi {
   vastMachines: () => Promise<MachineLists>;
   vastMarkMachine: (kind: 'ignore' | 'favorite', req: MarkMachineRequest) => Promise<MachineLists>;
   vastUnmarkMachine: (kind: 'ignore' | 'favorite', machineId: number) => Promise<MachineLists>;
+  // 写作训练记录
+  writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
+  writingRecordsExport: () => Promise<{ file: string; count: number }>;
+  writingRecordsClear: () => Promise<void>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -1844,6 +1848,23 @@ export const localLlmApi: LocalLlmApi = {
   },
   async vastUnmarkMachine(kind, machineId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.vastUnmarkMachine.path, { kind, machineId })) as MachineLists;
+  },
+  async writingRecordsInfo() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsInfo.path, {})) as {
+      count: number;
+      bytes: number;
+      lastAt: number | null;
+      file: string;
+    };
+  },
+  async writingRecordsExport() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsExport.path, {})) as {
+      file: string;
+      count: number;
+    };
+  },
+  async writingRecordsClear() {
+    await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsClear.path, {});
   },
   async reTools() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.reTools.path, {})) as ReToolInfo[];

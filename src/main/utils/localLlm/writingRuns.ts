@@ -25,6 +25,11 @@ export interface WritingRunsDeps {
   store: WritingStore;
   service: AdventureRunsService;
   emit?: (job: WritingJob) => void;
+  // 任务成功结束回调（带本次请求的提示词，用于训练记录）
+  onFinished?: (
+    job: WritingJob,
+    prompt: { system: string; user: string; modelId: string },
+  ) => void;
   modeDefaults?: (
     modelId: string,
   ) => Partial<Record<LocalLlmAppMode, LocalLlmModeDefaults>> | undefined;
@@ -303,6 +308,7 @@ export class WritingRuns {
       }
       if (!text.trim()) throw new Error('模型没有返回文本。');
       this.finish(rec, 'done', { text });
+      this.deps.onFinished?.(rec.job, { system, user, modelId: model.modelId });
     } finally {
       rec.controller = null;
     }

@@ -844,6 +844,18 @@ describe('导出常量冻结', () => {
         name: 'LocalLlmVastUnmarkMachine',
         path: '/local-llm/vast/unmark-machine',
       },
+      writingRecordsInfo: {
+        name: 'LocalLlmWritingRecordsInfo',
+        path: '/local-llm/writing/records-info',
+      },
+      writingRecordsExport: {
+        name: 'LocalLlmWritingRecordsExport',
+        path: '/local-llm/writing/records-export',
+      },
+      writingRecordsClear: {
+        name: 'LocalLlmWritingRecordsClear',
+        path: '/local-llm/writing/records-clear',
+      },
       reTools: { name: 'LocalLlmReTools', path: '/local-llm/re/tools' },
       reSessions: { name: 'LocalLlmReSessions', path: '/local-llm/re/sessions' },
       reSessionGet: { name: 'LocalLlmReSessionGet', path: '/local-llm/re/session-get' },

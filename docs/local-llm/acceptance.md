@@ -1971,6 +1971,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：cloud 流式 / settings 其余项 / novel records / 完成度审查。
 
+## 197. 写作训练记录与 API 服务器自动启动
+
+- `WritingRuns` 依赖新增 `onFinished(job, { system, user, modelId })`，成功写作任务结束时回调。
+- 新增 `main/utils/localLlm/writingRecords.ts`（`WritingRecords`）：JSON 行存储（条数上限 2000、单条文本截断 200k）、`append` / `info` / `all` / `clear` / `exportTo`（写 JSONL 并返回路径）。
+- handlers：`getWriting` 创建记录存储并把成功请求落盘；新增 3 条路由 `/local-llm/writing/records-info|records-export|records-clear` 与 API 方法。
+- API 服务器 `autoStart`：打开管理页首次读取状态 / 日志时按设置自动启动一次；保存 autoStart=true 后允许再次触发；`DeveloperWorkspace` 新增开关。
+- `DeveloperWorkspace` 新增“写作训练记录”卡片：条数 / 体积 / 最近时间、导出 JSONL（显示路径）、清空。
+- 新增 `writingRecords.test.ts`（追加 / 截断 / 概况 / 导出 / 清空）。
+- 验证：全量 localLlm 回归 108 suites / 557 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：phone 事件通道 / cloud 流式 / settings 其余项，然后完成度审查。
+
 ## 192. OpenRouter 重试与语音自动朗读接入
 
 - `OpenRouterService.chat`：网络错误 / HTTP 429（读 `Retry-After`，上限 30s）/ 5xx 按 [1s, 4s] 退避重试（最多 3 次尝试）；`deps.sleep` 可注入；成功路径与花费累计不变。

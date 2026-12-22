@@ -365,3 +365,8 @@ export const localLlmVastInstanceActionHandler = handlers.vastInstanceAction;
 export const localLlmVastMachinesHandler = handlers.vastMachines;
 export const localLlmVastMarkMachineHandler = handlers.vastMarkMachine;
 export const localLlmVastUnmarkMachineHandler = handlers.vastUnmarkMachine;
+
+// 写作训练记录
+export const localLlmWritingRecordsInfoHandler = handlers.writingRecordsInfo;
+export const localLlmWritingRecordsExportHandler = handlers.writingRecordsExport;
+export const localLlmWritingRecordsClearHandler = handlers.writingRecordsClear;

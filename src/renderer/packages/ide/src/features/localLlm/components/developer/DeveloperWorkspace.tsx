@@ -112,6 +112,37 @@ export function DeveloperWorkspace(): ReactElement {
   const [busy, setBusy] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 写作训练记录概况
+  const [records, setRecords] = useState<{
+    count: number;
+    bytes: number;
+    lastAt: number | null;
+    file: string;
+  } | null>(null);
+  // 导出结果
+  const [exported, setExported] = useState<string | null>(null);
+
+  // 导出训练记录
+  const exportRecords = useCallback(async () => {
+    try {
+      const result = await localLlmApi.writingRecordsExport();
+      setExported(`${result.file}（${result.count} 条）`);
+    } catch {
+      setMessage('导出失败');
+    }
+  }, []);
+
+  // 清空训练记录
+  const clearRecords = useCallback(async () => {
+    try {
+      await localLlmApi.writingRecordsClear();
+      setRecords(await localLlmApi.writingRecordsInfo());
+      setExported(null);
+      setMessage('已清空训练记录');
+    } catch {
+      setMessage('清空失败');
+    }
+  }, []);
 
   // 读取状态与日志
   const refresh = useCallback(async () => {
@@ -119,6 +150,7 @@ export function DeveloperWorkspace(): ReactElement {
       setStatus(await localLlmApi.apiServerStatus());
       setLogs(await localLlmApi.apiServerLogs());
       setPhone(await localLlmApi.phoneStatus());
+      setRecords(await localLlmApi.writingRecordsInfo());
     } catch {
       setMessage('无法读取服务器状态');
     }
@@ -300,6 +332,13 @@ export function DeveloperWorkspace(): ReactElement {
               }
             />
           </Field>
+          <Field>
+            <span>应用打开管理页时自动启动服务器</span>
+            <Switch
+              checked={settings.autoStart}
+              onChange={(checked) => setSettings((previous) => ({ ...previous, autoStart: checked }))}
+            />
+          </Field>
         </Card>
         <Card>
           <Hint>请求日志（最近 {logs.length} 条）</Hint>
@@ -358,6 +397,26 @@ export function DeveloperWorkspace(): ReactElement {
               </Button>
             </Row>
           ))}
+        </Card>
+        <Card>
+          <Row>
+            <strong>写作训练记录</strong>
+            <Hint>
+              {records
+                ? `${records.count} 条 · ${Math.round(records.bytes / 1024)} KB${
+                    records.lastAt ? ` · 最近 ${new Date(records.lastAt).toLocaleString()}` : ''
+                  }`
+                : '未读取'}
+            </Hint>
+            <Button size="small" onClick={() => void exportRecords()}>
+              导出 JSONL
+            </Button>
+            <Button size="small" onClick={() => void clearRecords()}>
+              清空
+            </Button>
+          </Row>
+          {exported ? <Hint>已导出：{exported}</Hint> : null}
+          <Hint>每次成功的写作请求（提示词与输出）都会记在这里，可用于整理训练数据。</Hint>
         </Card>
       </Column>
     </Wrap>

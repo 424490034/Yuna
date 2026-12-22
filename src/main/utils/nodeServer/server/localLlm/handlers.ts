@@ -115,6 +115,7 @@ import type {
 } from '../../../../../shared/localLlm/writing';
 import { WritingStore } from '../../../localLlm/writingStore';
 import { WritingRuns } from '../../../localLlm/writingRuns';
+import { WritingRecords, type WritingRecordsInfo } from '../../../localLlm/writingRecords';
 import { runCodingChat } from '../../../localLlm/codingChat';
 import { runReChat } from '../../../localLlm/reChat';
 import { runWritingCheck } from '../../../localLlm/writingCheck';
@@ -804,6 +805,10 @@ export interface LocalLlmRouteHandlers {
   vastUnmarkMachine: (
     context?: LocalLlmHandlerContext<{ kind: 'ignore' | 'favorite'; machineId: number }>,
   ) => Promise<MachineLists>;
+  // 写作训练记录
+  writingRecordsInfo: () => Promise<WritingRecordsInfo>;
+  writingRecordsExport: () => Promise<{ file: string; count: number }>;
+  writingRecordsClear: () => Promise<{ ok: true }>;
   // 列出 REA MCP 工具
   reTools: () => Promise<ReToolInfo[]>;
   // 列出 RE 会话
@@ -923,6 +928,20 @@ export function createLocalLlmHandlers(
   let judgeService: JudgeService | null = null;
   let wbenchService: WritingBenchService | null = null;
   let apiServer: LocalApiServer | null = null;
+  let apiAutoStarted = false;
+  // 按设置的 autoStart 自动启动一次
+  const maybeAutoStartApi = async (service: LocalLlmService): Promise<void> => {
+    if (apiAutoStarted) return;
+    apiAutoStarted = true;
+    try {
+      const settings = await readApiServerSettings(path.dirname(service.getConfigFilePath()));
+      if (!settings.autoStart) return;
+      const server = getApiServer(service);
+      if (!server.status().running) await server.start(settings);
+    } catch {
+      // 启动失败时状态查询会显示未运行
+    }
+  };
   let phoneServer: PhoneServer | null = null;
   let vastService: VastService | null = null;
   // 延迟创建 vast.ai 服务
@@ -1213,19 +1232,46 @@ export function createLocalLlmHandlers(
   };
   let writingStore: WritingStore | null = null;
   let writingRuns: WritingRuns | null = null;
+  let writingRecords: WritingRecords | null = null;
   // 延迟创建写作存储与任务管理
   const getWriting = (
     service: LocalLlmService,
   ): { store: WritingStore; runs: WritingRuns } => {
     if (!writingStore || !writingRuns) {
       writingStore = new WritingStore(path.join(path.dirname(service.getConfigFilePath()), 'writing'));
+      writingRecords = new WritingRecords(
+        path.join(path.dirname(service.getConfigFilePath()), 'writing', 'records.json'),
+      );
       writingRuns = new WritingRuns({
         store: writingStore,
         service,
         modeDefaults: (modelId) => service.getModeDefaults()[modelId],
+        // 成功写作请求记入训练记录
+        onFinished: (job, prompt) => {
+          const records = writingRecords;
+          if (!records) return;
+          void records
+            .append({
+              at: Date.now(),
+              projectId: job.projectId,
+              sceneId: job.sceneId,
+              kind: job.kind,
+              modelId: prompt.modelId,
+              system: prompt.system,
+              user: prompt.user,
+              text: job.text,
+              ms: job.endedAt !== null ? job.endedAt - job.startedAt : 0,
+            })
+            .catch(() => undefined);
+        },
       });
     }
     return { store: writingStore, runs: writingRuns };
+  };
+  // 取写作记录存储（随 getWriting 创建）
+  const getWritingRecords = (service: LocalLlmService): WritingRecords => {
+    getWriting(service);
+    return writingRecords as WritingRecords;
   };
   // 延迟创建构建更新器
   const getBuildUpdater = (service: LocalLlmService): LlamaBuildUpdater => {
@@ -3157,10 +3203,12 @@ export function createLocalLlmHandlers(
     },
     async apiServerStatus() {
       const service = requireService(getService);
+      await maybeAutoStartApi(service);
       return getApiServer(service).status();
     },
     async apiServerLogs() {
       const service = requireService(getService);
+      await maybeAutoStartApi(service);
       return getApiServer(service).getLogs();
     },
     async apiServerSettingsGet() {
@@ -3172,10 +3220,13 @@ export function createLocalLlmHandlers(
       const body = context?.requestBody?.body;
       if (!isRecord(body) || !isRecord(body.settings)) throw unavailable();
       try {
-        return await writeApiServerSettings(
+        const saved = await writeApiServerSettings(
           path.dirname(service.getConfigFilePath()),
           body.settings as unknown as ApiServerSettings,
         );
+        // 改了自动启动设置后允许再触发一次
+        if (saved.autoStart) apiAutoStarted = false;
+        return saved;
       } catch {
         throw unavailable();
       }
@@ -3565,6 +3616,29 @@ export function createLocalLlmHandlers(
       }
       try {
         return await getVast(service).unmarkMachine(body.kind, body.machineId);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingRecordsInfo() {
+      const service = requireService(getService);
+      return getWritingRecords(service).info();
+    },
+    async writingRecordsExport() {
+      const service = requireService(getService);
+      try {
+        return await getWritingRecords(service).exportTo(
+          path.join(path.dirname(service.getConfigFilePath()), 'writing', 'records-export'),
+        );
+      } catch {
+        throw unavailable();
+      }
+    },
+    async writingRecordsClear() {
+      const service = requireService(getService);
+      try {
+        await getWritingRecords(service).clear();
+        return { ok: true as const };
       } catch {
         throw unavailable();
       }
