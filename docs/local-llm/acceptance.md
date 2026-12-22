@@ -1826,6 +1826,15 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：自动朗读接入各模式回复，或 pdf / rag / phone / guided 等剩余模块。
 
+## 183. 文档 RAG 共享类型与切块
+
+- 新增 `shared/localLlm/rag.ts`：`RagSettings` / `DEFAULT_RAG_SETTINGS`、`RAG_TOPK_MAX` / `RAG_BUDGET_MIN` / `RAG_BUDGET_MAX`、`RagFolder` / `RagSource` / `RagHit`、`RAG_TEXT_EXTENSIONS` / `RAG_PDF_EXTENSIONS` / `RAG_SKIP_DIRS`、`ragExtension`、`isRagFile`、`sourceLabel`、`withinBudget`、`ragBlock`、`embedPrefixes`。
+- 新增 `main/utils/localLlm/ragChunk.ts`：`CHUNK_CHARS` / `CHUNK_MAX`、`TextChunk` / `PageChunk`、`blocksOf`（空行与 Markdown 标题、代码围栏）、`cutLine`、`chunkText`（标题路径、行号、200 字符重叠）、`chunkPages`（跳过空页与无文本占位）。
+- 新增 `rag.test.ts` 与 `ragChunk.test.ts`（扩展名、来源标签、预算与提示块、嵌入前缀；标题路径与行号、长行切分、页块过滤）。
+- 验证：rag / ragChunk 共 6 tests 通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RAG 嵌入服务（llama-server --embedding）、索引服务、路由与页面。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
