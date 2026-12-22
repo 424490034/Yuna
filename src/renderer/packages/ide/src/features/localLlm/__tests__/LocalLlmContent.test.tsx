@@ -70,6 +70,14 @@ jest.mock('../apis/localLlmApi', () => ({
       ttsGpuLayers: 99,
       autoRead: false,
     })),
+    ragList: jest.fn(async () => []),
+    ragSettingsGet: jest.fn(async () => ({
+      embeddingModelId: null,
+      gpuLayers: 0,
+      topK: 6,
+      budgetTokens: 3000,
+      allowCloud: false,
+    })),
   },
 }));
 
@@ -111,6 +119,9 @@ describe('LocalLlmPage 模式切换', () => {
 
     fireEvent.click(screen.getByText('语音'));
     await waitFor(() => expect(localLlmApi.voiceStatus).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByText('文档'));
+    await waitFor(() => expect(localLlmApi.ragList).toHaveBeenCalled());
 
     fireEvent.click(screen.getByText('Adventure'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());

@@ -1866,6 +1866,19 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RAG 页面 UI（文件夹列表 / 添加 / 重建 / 搜索测试 / 设置）。
 
+## 187. 文档（RAG）页签
+
+- 新增 `components/rag/RagWorkspace.tsx`：
+  - 文件夹列表：名称、文件 / 块 / 跳过数量、状态（索引中 done/total、错误、模型与时间）、更新索引 / 完全重建 / 移除；
+  - 添加文件夹：输入绝对路径 → `ragAdd`；
+  - 设置：嵌入模型（模型列表）、GPU 层数、topK、上下文预算、allowCloud → 保存；
+  - 搜索测试：输入问题 → `ragSearch` 显示命中（来源、页 / 行、分数、文本）；
+  - 有文件夹在索引时每 2s 刷新。
+- `LocalLlmContent` 模式页签新增“文档”，渲染 `RagWorkspace`；`LocalLlmContent.test.tsx` 增加断言与 mock。
+- 验证：LocalLlmContent 测试通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：把 RAG 检索块注入写作 / Coding 等对话消息（消息前 `ragBlock`）。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
