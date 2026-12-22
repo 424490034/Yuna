@@ -1741,6 +1741,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   // 租用实例后台操作
   remoteOpsStart: { name: 'LocalLlmRemoteOpsStart', path: '/local-llm/remote/ops-start' },
   remoteOpsStatus: { name: 'LocalLlmRemoteOpsStatus', path: '/local-llm/remote/ops-status' },
+  // 租用实例隧道
+  remoteTunnelOpen: { name: 'LocalLlmRemoteTunnelOpen', path: '/local-llm/remote/tunnel-open' },
+  remoteTunnelClose: { name: 'LocalLlmRemoteTunnelClose', path: '/local-llm/remote/tunnel-close' },
+  remoteTunnelList: { name: 'LocalLlmRemoteTunnelList', path: '/local-llm/remote/tunnel-list' },
   // 写作训练记录
   writingRecordsInfo: { name: 'LocalLlmWritingRecordsInfo', path: '/local-llm/writing/records-info' },
   writingRecordsExport: {

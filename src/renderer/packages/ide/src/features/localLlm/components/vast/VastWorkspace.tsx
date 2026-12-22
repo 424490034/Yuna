@@ -15,6 +15,7 @@ import type {
 } from '../../../../../../../../shared/localLlm/remote';
 import { DEFAULT_OFFER_FILTER, OFFER_SORTS } from '../../../../../../../../shared/localLlm/remote';
 import type { RemoteOpState } from '../../../../../../../../shared/localLlm/remoteOps';
+import type { RemoteTunnelInfo } from '../../../../../../../../shared/localLlm/remoteTunnels';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 
@@ -157,6 +158,44 @@ export function VastWorkspace(): ReactElement {
   const [opPort, setOpPort] = useState(8080);
   // 后台操作状态
   const [ops, setOps] = useState<RemoteOpState | null>(null);
+  // 隧道列表
+  const [tunnels, setTunnels] = useState<RemoteTunnelInfo[]>([]);
+  // 隧道打开中
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+
+  // 读取隧道列表
+  const loadTunnels = useCallback(async () => {
+    try {
+      setTunnels(await localLlmApi.remoteTunnelList());
+    } catch {
+      // 忽略
+    }
+  }, []);
+
+  // 打开一条隧道（暴露到本地端口）
+  const openTunnel = useCallback(async () => {
+    if (opInstanceId === null || tunnelBusy) return;
+    setTunnelBusy(true);
+    try {
+      const tunnel = await localLlmApi.remoteTunnelOpen(opInstanceId, opPort);
+      setTunnels((previous) => [...previous.filter((item) => item.key !== tunnel.key), tunnel]);
+      if (tunnel.status !== 'ready') setMessage('隧道未能探活，可稍后重试');
+    } catch {
+      setMessage('隧道打开失败（检查 ssh 可用性与实例状态）');
+    } finally {
+      setTunnelBusy(false);
+    }
+  }, [opInstanceId, opPort, tunnelBusy]);
+
+  // 关闭隧道
+  const closeTunnel = useCallback(async (key: string) => {
+    try {
+      await localLlmApi.remoteTunnelClose(key);
+      setTunnels((previous) => previous.filter((item) => item.key !== key));
+    } catch {
+      setMessage('关闭隧道失败');
+    }
+  }, []);
 
   // 启动一个后台操作
   const runOp = useCallback(
@@ -277,7 +316,8 @@ export function VastWorkspace(): ReactElement {
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    void loadTunnels();
+  }, [refresh, loadTunnels]);
 
   // 保存密钥
   const saveKey = useCallback(async () => {
@@ -443,6 +483,14 @@ export function VastWorkspace(): ReactElement {
             <Button size="small" danger disabled={opInstanceId === null || !!ops?.running} onClick={() => void runOp('stop')}>
               停止服务
             </Button>
+            <Button
+              size="small"
+              loading={tunnelBusy}
+              disabled={opInstanceId === null || tunnelBusy}
+              onClick={() => void openTunnel()}
+            >
+              暴露到本地
+            </Button>
           </Row>
           {ops ? (
             <OpsOutput aria-label="远程操作输出">
@@ -450,6 +498,20 @@ export function VastWorkspace(): ReactElement {
               {ops.error ? `错误：${ops.error}\n` : ''}
               {ops.lines.slice(-12).join('\n')}
             </OpsOutput>
+          ) : null}
+          {tunnels.length > 0 ? (
+            <Row>
+              {tunnels.map((tunnel) => (
+                <Hint key={tunnel.key}>
+                  {`vast/${tunnel.name} → 127.0.0.1:${tunnel.localPort}（${
+                    tunnel.status === 'ready' ? '就绪' : tunnel.status === 'opening' ? '连接中' : '已断开'
+                  }）`}
+                  <Button size="small" onClick={() => void closeTunnel(tunnel.key)}>
+                    关闭
+                  </Button>
+                </Hint>
+              ))}
+            </Row>
           ) : null}
           {instances.map((instance) => (
             <ItemRow key={instance.id}>

@@ -127,6 +127,7 @@ import type {
   VastStatus,
 } from '../../../../../../../shared/localLlm/remote';
 import type { RemoteOpState } from '../../../../../../../shared/localLlm/remoteOps';
+import type { RemoteTunnelInfo } from '../../../../../../../shared/localLlm/remoteTunnels';
 import type {
   DatasetCreate,
   DatasetItem,
@@ -571,6 +572,10 @@ export interface LocalLlmApi {
   }) => Promise<RemoteOpState>;
   // 查询后台操作状态
   remoteOpsStatus: () => Promise<RemoteOpState>;
+  // 租用实例隧道
+  remoteTunnelOpen: (instanceId: number, port?: number, name?: string) => Promise<RemoteTunnelInfo>;
+  remoteTunnelClose: (key: string) => Promise<{ ok: boolean }>;
+  remoteTunnelList: () => Promise<RemoteTunnelInfo[]>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<{ count: number; bytes: number; lastAt: number | null; file: string }>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -1961,6 +1966,21 @@ export const localLlmApi: LocalLlmApi = {
   },
   async remoteOpsStatus() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteOpsStatus.path, {})) as RemoteOpState;
+  },
+  async remoteTunnelOpen(instanceId, port, name) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteTunnelOpen.path, {
+      instanceId,
+      ...(port ? { port } : {}),
+      ...(name ? { name } : {}),
+    })) as RemoteTunnelInfo;
+  },
+  async remoteTunnelClose(key) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteTunnelClose.path, {
+      key,
+    })) as { ok: boolean };
+  },
+  async remoteTunnelList() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.remoteTunnelList.path, {})) as RemoteTunnelInfo[];
   },
   async writingRecordsInfo() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingRecordsInfo.path, {})) as {

@@ -2046,6 +2046,17 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：remote 引擎安装脚本，settings 其余项，然后完成度审查。
 
+## 212. ssh 隧道与 API 服务器租用模型直通
+
+- 新增 `shared/localLlm/remoteTunnels.ts`（RemoteTunnelInfo）与 `main/utils/localLlm/remoteTunnels.ts`：`RemoteTunnelRegistry`（freePort 取本地端口、runner.tunnel 开隧道、/health 探活循环、进程退出标 down、按实例:端口去重、close 移除、find(name)）。
+- `LocalApiServer` 新增 `LocalApiRemoteAdapter` 依赖：`/v1/models` 并入就绪隧道（owned_by=rental）；`/v1/chat/completions` 对 `vast/` 前缀直通隧道（非流 / SSE 流式），未配置适配返回 404。
+- handlers：`getRemoteTunnels` 单例；`getApiServer` 注入 remote 适配（fetch `http://127.0.0.1:<localPort>/v1/chat/completions`）；新增路由 `/local-llm/remote/tunnel-open|close|list`。
+- `VastWorkspace`：“暴露到本地”按钮（tunnelBusy 防重）、隧道列表行（就绪 / 连接中 / 已断开 + 关闭）、打开时读取隧道。
+- 测试：`remoteTunnels.test.ts`（探活 ready / 退出 down / 去重 / close / 非法名）；`localApiServer.test.ts` vast 用例。
+- 验证：全量 localLlm 回归 117 suites / 583 tests 通过；ESLint exit 0；typecheck 维持基线 40。
+
+下一步：settings 其余项 / 审查收尾，然后完成度审查。
+
 ## 211. 租用实例远程操作（安装 / 启动 / 状态 / 停止）
 
 - 新增 `shared/localLlm/remoteOps.ts`：RemoteOpKind / RemoteOpState。

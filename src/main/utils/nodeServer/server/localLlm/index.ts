@@ -392,3 +392,8 @@ export const localLlmRemoteForgetHostkeyHandler = handlers.remoteForgetHostkey;
 // 租用实例后台操作
 export const localLlmRemoteOpsStartHandler = handlers.remoteOpsStart;
 export const localLlmRemoteOpsStatusHandler = handlers.remoteOpsStatus;
+
+// 租用实例隧道
+export const localLlmRemoteTunnelOpenHandler = handlers.remoteTunnelOpen;
+export const localLlmRemoteTunnelCloseHandler = handlers.remoteTunnelClose;
+export const localLlmRemoteTunnelListHandler = handlers.remoteTunnelList;

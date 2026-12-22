@@ -228,6 +228,8 @@ import {
   serverStopScript,
 } from '../../../localLlm/remoteScripts';
 import type { RemoteOpKind, RemoteOpState } from '../../../../../shared/localLlm/remoteOps';
+import { RemoteTunnelRegistry } from '../../../localLlm/remoteTunnels';
+import type { RemoteTunnelInfo as RemoteTunnel } from '../../../../../shared/localLlm/remoteTunnels';
 import type { RemoteProbe } from '../../../../../shared/localLlm/remote';
 import type {
   MachineLists,
@@ -864,6 +866,14 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<RemoteOpState>;
   // 查询后台操作状态
   remoteOpsStatus: () => Promise<RemoteOpState>;
+  // 打开隧道
+  remoteTunnelOpen: (
+    context?: LocalLlmHandlerContext<{ instanceId: number; port?: number; name?: string }>,
+  ) => Promise<RemoteTunnel>;
+  // 关闭隧道
+  remoteTunnelClose: (context?: LocalLlmHandlerContext<{ key: string }>) => Promise<{ ok: boolean }>;
+  // 列出隧道
+  remoteTunnelList: () => Promise<RemoteTunnel[]>;
   // 写作训练记录
   writingRecordsInfo: () => Promise<WritingRecordsInfo>;
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
@@ -1057,6 +1067,12 @@ export function createLocalLlmHandlers(
   const getRemoteOps = (service: LocalLlmService): RemoteOps => {
     if (!remoteOps) remoteOps = new RemoteOps({ runner: getRemoteSsh(service) });
     return remoteOps;
+  };
+  // 延迟创建隧道登记表
+  let remoteTunnels: RemoteTunnelRegistry | null = null;
+  const getRemoteTunnels = (service: LocalLlmService): RemoteTunnelRegistry => {
+    if (!remoteTunnels) remoteTunnels = new RemoteTunnelRegistry({ runner: getRemoteSsh(service) });
+    return remoteTunnels;
   };
   let phoneState: PhoneStatus['state'] = 'off';
   let phoneError: string | null = null;
@@ -1265,6 +1281,50 @@ export function createLocalLlmHandlers(
           chatStream: async (body, onChunk) => {
             const result = await getOpenRouter(service).chatStream(body, onChunk);
             return result.ok ? { ok: true } : { ok: false, error: result.error };
+          },
+        },
+        // vast/ 模型经 ssh 隧道访问租用实例上的 llama-server
+        remote: {
+          listModels: async () =>
+            getRemoteTunnels(service)
+              .list()
+              .filter((tunnel) => tunnel.status === 'ready')
+              .map((tunnel) => ({ id: `vast/${tunnel.name}` })),
+          chat: async (name, body) => {
+            const tunnel = getRemoteTunnels(service).find(name);
+            if (!tunnel) return { ok: false, error: '该实例的隧道未就绪。' };
+            try {
+              const res = await fetch(`http://127.0.0.1:${tunnel.localPort}/v1/chat/completions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...body, model: name }),
+              });
+              if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+              return { ok: true, value: await res.json() };
+            } catch (error) {
+              return { ok: false, error: error instanceof Error ? error.message : String(error) };
+            }
+          },
+          chatStream: async (name, body, onChunk) => {
+            const tunnel = getRemoteTunnels(service).find(name);
+            if (!tunnel) return { ok: false, error: '该实例的隧道未就绪。' };
+            try {
+              const res = await fetch(`http://127.0.0.1:${tunnel.localPort}/v1/chat/completions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+                body: JSON.stringify({ ...body, model: name, stream: true }),
+              });
+              if (!res.ok || !res.body) return { ok: false, error: `HTTP ${res.status}` };
+              const reader = res.body.getReader();
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                onChunk(value);
+              }
+              return { ok: true };
+            } catch (error) {
+              return { ok: false, error: error instanceof Error ? error.message : String(error) };
+            }
           },
         },
       });
@@ -3875,6 +3935,31 @@ export function createLocalLlmHandlers(
     async remoteOpsStatus() {
       const service = requireService(getService);
       return getRemoteOps(service).get();
+    },
+    async remoteTunnelOpen(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.instanceId !== 'number') throw unavailable();
+      const info = await getVast(service).refreshRental(body.instanceId);
+      if (!info || !info.running) throw unavailable();
+      const port = typeof body.port === 'number' ? body.port : 8080;
+      const name =
+        typeof body.name === 'string' && body.name ? body.name : `inst${body.instanceId}`;
+      try {
+        return await getRemoteTunnels(service).open(body.instanceId, port, name);
+      } catch {
+        throw unavailable();
+      }
+    },
+    async remoteTunnelClose(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.key !== 'string') throw unavailable();
+      return { ok: getRemoteTunnels(service).close(body.key) };
+    },
+    async remoteTunnelList() {
+      const service = requireService(getService);
+      return getRemoteTunnels(service).list();
     },
     async writingRecordsInfo() {
       const service = requireService(getService);

@@ -18,6 +18,8 @@ export interface LocalApiServerDeps {
   service: CodingChatService;
   // 云模型适配（提供时 openrouter/ 前缀的请求走云端）
   cloud?: LocalApiCloudAdapter;
+  // 租用实例适配（提供时 vast/ 前缀的请求走隧道）
+  remote?: LocalApiRemoteAdapter;
   now?: () => number;
   newId?: () => string;
 }
@@ -27,6 +29,20 @@ export interface LocalApiCloudAdapter {
   listModels(): Promise<{ id: string }[]>;
   chat(body: Record<string, unknown>): Promise<{ ok: boolean; value?: unknown; error?: string }>;
   chatStream(
+    body: Record<string, unknown>,
+    onChunk: (chunk: Uint8Array) => void,
+  ): Promise<{ ok: boolean; error?: string }>;
+}
+
+// 租用实例适配接口（id 为去掉 vast/ 前缀的名字）
+export interface LocalApiRemoteAdapter {
+  listModels(): Promise<{ id: string }[]>;
+  chat(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<{ ok: boolean; value?: unknown; error?: string }>;
+  chatStream(
+    id: string,
     body: Record<string, unknown>,
     onChunk: (chunk: Uint8Array) => void,
   ): Promise<{ ok: boolean; error?: string }>;
@@ -123,13 +139,17 @@ export class LocalApiServer {
     if (req.method === 'GET' && (route === '/v1/models' || route === '/models' || route === '/api/v0/models')) {
       const snapshot = this.deps.service.getSnapshot();
       const cloud = this.deps.cloud ? await this.deps.cloud.listModels() : [];
+      const remote = this.deps.remote ? await this.deps.remote.listModels() : [];
       this.respond(res, 200, {
         object: 'list',
         data: snapshot.models.map((model) => ({
           id: model.id,
           object: 'model',
           owned_by: 'local-llm',
-        })).concat(cloud.map((model) => ({ id: model.id, object: 'model', owned_by: 'openrouter' }))),
+        })).concat(
+          cloud.map((model) => ({ id: model.id, object: 'model', owned_by: 'openrouter' })),
+          remote.map((model) => ({ id: model.id, object: 'model', owned_by: 'rental' })),
+        ),
       });
       return;
     }
@@ -211,6 +231,37 @@ export class LocalApiServer {
       }
       const requestedModel = typeof body.model === 'string' ? body.model : '';
       log.requestedModel = requestedModel || undefined;
+      // 租用实例模型：经 ssh 隧道访问实例上的 llama-server
+      if (requestedModel.startsWith('vast/') && this.deps.remote) {
+        const name = requestedModel.slice('vast/'.length);
+        log.model = requestedModel;
+        const stream = body.stream === true;
+        log.stream = stream;
+        const cloudBody: Record<string, unknown> = { ...body, model: name };
+        if (stream) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+          const result = await this.deps.remote.chatStream(name, cloudBody, (chunk) => res.write(Buffer.from(chunk)));
+          log.status = result.ok ? 200 : 502;
+          if (!result.ok) log.error = result.error ?? 'Rental request failed.';
+          res.end();
+          return;
+        }
+        const result = await this.deps.remote.chat(name, cloudBody);
+        if (!result.ok || result.value === undefined) {
+          log.status = 502;
+          log.error = result.error ?? 'Rental request failed.';
+          this.respond(res, 502, { error: { message: 'Rental request failed.' } });
+          return;
+        }
+        log.status = 200;
+        this.respond(res, 200, result.value);
+        return;
+      }
+      if (requestedModel.startsWith('vast/')) {
+        log.status = 404;
+        this.respond(res, 404, { error: { message: `The model ${requestedModel} is not available.` } });
+        return;
+      }
       // 云模型：经 OpenRouter 适配，不加载本地实例
       if (requestedModel.startsWith(CLOUD_ID_PREFIX)) {
         if (!this.deps.cloud) {

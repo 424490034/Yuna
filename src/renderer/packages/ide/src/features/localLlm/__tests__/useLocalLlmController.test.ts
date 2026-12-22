@@ -211,6 +211,9 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     remoteProbe: jest.fn(),
     remoteForgetHostkey: jest.fn(),
     remoteOpsStart: jest.fn(),
+    remoteTunnelOpen: jest.fn(),
+    remoteTunnelClose: jest.fn(),
+    remoteTunnelList: jest.fn(async () => []),
     remoteOpsStatus: jest.fn(async () => ({
       running: false,
       kind: null,

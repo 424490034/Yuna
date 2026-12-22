@@ -209,4 +209,45 @@ describe('LocalApiServer', () => {
       await server.stop();
     }
   });
+
+  it('vast/ 模型经租用适配转发', async () => {
+    const snapshot = { instances: [], models: [] } as unknown as LocalLlmSnapshot;
+    const service = {
+      getSnapshot: () => snapshot,
+      refreshInstances: async () => undefined,
+      loadInstance: async () => ({ fault: null }),
+      getSupervisor: () => ({ getHttpClient: () => null }),
+    };
+    const remote = {
+      listModels: async () => [{ id: 'vast/inst5' }],
+      chat: jest.fn(async () => ({ ok: true, value: { id: 'r', choices: [{ message: { content: 'rental' } }] } })),
+      chatStream: jest.fn(async (_id: string, _body: Record<string, unknown>, onChunk: (c: Uint8Array) => void) => {
+        onChunk(new TextEncoder().encode('data: go\n\n'));
+        return { ok: true };
+      }),
+    };
+    const server = new LocalApiServer({ service: service as never, remote: remote as never });
+    const status = await server.start({ ...DEFAULT_API_SERVER_SETTINGS, port: 0 });
+    try {
+      const base = `http://127.0.0.1:${status.port}`;
+      const models = await fetch(`${base}/v1/models`);
+      const list = (await models.json()) as { data: { id: string; owned_by: string }[] };
+      expect(list.data.some((m) => m.id === 'vast/inst5' && m.owned_by === 'rental')).toBe(true);
+      const chat = await fetch(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'vast/inst5', messages: [{ role: 'user', content: 'q' }] }),
+      });
+      const body = (await chat.json()) as { choices: { message: { content: string } }[] };
+      expect(body.choices[0].message.content).toBe('rental');
+      const stream = await fetch(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'vast/inst5', stream: true, messages: [] }),
+      });
+      expect(await stream.text()).toBe('data: go\n\n');
+    } finally {
+      await server.stop();
+    }
+  });
 });
