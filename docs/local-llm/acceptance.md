@@ -1835,6 +1835,16 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 
 下一步：RAG 嵌入服务（llama-server --embedding）、索引服务、路由与页面。
 
+## 184. RAG 嵌入服务（ServerEmbedder）
+
+- 新增 `main/utils/localLlm/ragEmbedder.ts`：
+  - `EMBED_BATCH = 16`、`Embedder` / `ServerEmbedderDeps`、`normalize`（单位向量）、`embedServerArgs`（`--embedding`、8192 上下文 / 批、`--parallel 1`）；
+  - `ServerEmbedder`：首次 embed 启动 llama-server（临时端口、gpuLayers 0 时隐藏 GPU、`/health` 轮询最多 3 分钟）、`/v1/embeddings` 分批请求并按 index 排序、长度校验、归一化；同配置复用运行中的服务，空闲 5 分钟 `dispose`；启动失败自动清理。
+- 新增 `ragEmbedder.test.ts`（归一化与参数、假子进程 + 假 fetch：启动 → 嵌入 → 复用 → dispose，CPU 环境变量）。
+- 验证：ragEmbedder 测试 2 个通过；ESLint exit 0；本改动文件无 TS 错误。
+
+下一步：RAG 索引服务（扫描文件夹、建索引持久化、检索）与路由 / 页面。
+
 ## 151. 阶段总结：对比参考项目的 UI 风格与功能补齐
 
 本轮目标（继续对比参考项目补齐功能，特别是 UI 整体风格）的提交（由旧到新）：
