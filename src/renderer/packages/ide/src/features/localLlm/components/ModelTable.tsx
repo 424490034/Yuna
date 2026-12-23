@@ -3,11 +3,7 @@
  */
 import type { ReactElement } from 'react';
 import { useCallback } from 'react';
-import {
-  AppstoreOutlined,
-  EyeOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons';
+import { DatabaseOutlined, EyeOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { LocalLlmModelSummary } from '../../../../../../../shared/localLlm/contracts';
 import {
   INSTANCE_STATE_LABELS,
@@ -24,7 +20,6 @@ import {
 import {
   Chip,
   HoverCard,
-  RowActions,
   RowIcon,
   RowMain,
   RowMetric,
@@ -99,7 +94,7 @@ export function ModelTable({
             onKeyDown={handleKey(model.id)}
           >
             <RowIcon>
-              {model.capabilities.vision ? <EyeOutlined /> : <AppstoreOutlined />}
+              {model.capabilities.vision ? <EyeOutlined /> : <DatabaseOutlined />}
             </RowIcon>
             <RowMain>
               <RowTitleLine>
@@ -120,7 +115,6 @@ export function ModelTable({
               <br />
               {formatBytes(model.sizeBytes)}
             </RowMetric>
-            <RowActions />
           </HoverCard>
         );
       })}

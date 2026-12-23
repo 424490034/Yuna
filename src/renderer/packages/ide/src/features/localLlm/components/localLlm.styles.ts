@@ -133,12 +133,20 @@ export const SummaryLine = styled.div`
   color: ${theme.textMuted};
 `;
 
-// 顶部右侧操作区
+// 顶部右侧操作区：图标按钮统一收进面板轨道，hover 有底
 export const TopBarActions = styled.div`
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
+  padding: 4px 6px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-lg);
+  background: ${theme.panel};
+
+  .anticon {
+    color: ${theme.textSecondary};
+  }
 `;
 
 // 小号状态或信息标签
@@ -550,4 +558,102 @@ export const KeyCap = styled.kbd`
   font-family: var(--void-code-font-family);
   font-size: var(--void-font-size-xs);
   line-height: 18px;
+`;
+
+/* ---------- 详情面板与表单分组 ---------- */
+
+// 详情区块：带分隔线的纵向分区
+export const DetailSection = styled.section`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid ${theme.borderSoft};
+
+  &:last-child {
+    border-bottom: 0;
+  }
+`;
+
+// 详情区块标题行
+export const DetailSectionHead = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-semibold);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+
+  .anticon,
+  svg {
+    font-size: 12px;
+  }
+`;
+
+// 键值信息网格
+export const InfoGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 14px;
+`;
+
+// 信息格：上标签下数值
+export const InfoCell = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+`;
+
+// 信息格标签
+export const InfoLabel = styled.span`
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textMuted};
+`;
+
+// 信息格数值
+export const InfoValue = styled.span`
+  font-variant-numeric: tabular-nums;
+  font-size: var(--void-font-size-sm);
+  color: ${theme.textPrimary};
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+// 能力标记行：一组小徽章
+export const CapabilityLine = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+`;
+
+// 表单分组：带小标题的字段簇
+export const FieldGroup = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-md);
+  background: ${theme.overlay};
+`;
+
+// 表单分组标题
+export const FieldGroupTitle = styled.h4`
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--void-font-size-sm);
+  font-weight: var(--void-font-weight-semibold);
+  color: ${theme.textSecondary};
+
+  .anticon,
+  svg {
+    font-size: 13px;
+    color: ${theme.accent};
+  }
 `;

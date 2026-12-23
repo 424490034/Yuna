@@ -46,13 +46,18 @@ export const SectionBlock = styled.section`
   gap: 10px;
 `;
 
-// 区块标题
+// 区块标题：小号大字距引导语
 export const SectionTitle = styled.h2`
   margin: 0;
-  font-size: var(--void-font-size-sm);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--void-font-size-xs);
   font-weight: var(--void-font-weight-semibold);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
   line-height: 1.5;
-  color: ${theme.textSecondary};
+  color: ${theme.textMuted};
 `;
 
 // 属性网格

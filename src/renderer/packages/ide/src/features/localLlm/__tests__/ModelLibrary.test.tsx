@@ -30,7 +30,10 @@ describe('ModelLibrary', () => {
     renderLibrary();
 
     expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
-    expect(screen.getByText(/1 个模型 · 1 个实例 · 1 个已加载/)).toBeInTheDocument();
+    // 摘要为统计块形态：数字与标签分列
+    expect(screen.getByText('模型')).toBeInTheDocument();
+    expect(screen.getByText('实例')).toBeInTheDocument();
+    expect(screen.getByText('已加载')).toBeInTheDocument();
     expect(screen.getByLabelText('搜索模型')).toBeInTheDocument();
     // 模型列表为行卡片形态：断言列表容器与行存在
     expect(screen.getByRole('button', { name: '查看 Qwen2.5 7B Instruct 的详情' })).toBeInTheDocument();

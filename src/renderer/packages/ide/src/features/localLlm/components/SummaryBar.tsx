@@ -30,6 +30,9 @@ import { ModulePicker } from './ModulePicker';
 import {
   Chip,
   PageTitle,
+  StatBlock,
+  StatLabel,
+  StatNumber,
   SummaryLine,
   TopBar,
   TopBarActions,
@@ -98,10 +101,18 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
       <TopBarMain>
         <PageTitle>本地模型</PageTitle>
         <SummaryLine>
-          <span>
-            {snapshot.models.length} 个模型 · {snapshot.instances.length} 个实例 ·{' '}
-            {loadedCount} 个已加载
-          </span>
+          <StatBlock>
+            <StatNumber>{snapshot.models.length}</StatNumber>
+            <StatLabel>模型</StatLabel>
+          </StatBlock>
+          <StatBlock>
+            <StatNumber>{snapshot.instances.length}</StatNumber>
+            <StatLabel>实例</StatLabel>
+          </StatBlock>
+          <StatBlock>
+            <StatNumber>{loadedCount}</StatNumber>
+            <StatLabel>已加载</StatLabel>
+          </StatBlock>
           {moduleVersion ? <Chip title="当前模块版本">模块 {moduleVersion}</Chip> : null}
           {hardware ? <TruncatedChip title={hardware}>{hardware}</TruncatedChip> : null}
           {activities.map((activity, index) => (
