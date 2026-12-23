@@ -51977,3 +51977,27 @@ button.ref-session-activity-row-body {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* 团队模式 v2：任务板条（Team Core 快照） */
+.ref-team-board-strip {
+  margin: 8px 16px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-1);
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+.ref-team-board-title { font-weight: 600; color: var(--void-fg-2); }
+.ref-team-board-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.ref-team-board-item {
+  padding: 2px 8px;
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+}
+.ref-team-board-item.is-in_progress { border: 1px solid var(--void-border-soft); }
+.ref-team-board-item.is-completed { opacity: 0.65; }

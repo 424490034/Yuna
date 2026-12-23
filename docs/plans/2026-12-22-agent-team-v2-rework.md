@@ -135,3 +135,8 @@
 ### 进度（继续推进 - 5）
 - interrupt_agent 增强：router 的模型流读取循环增加团队中断检查（每个 chunk 边界），被中断时丢弃半截工具调用、保留已流出文本并终止本轮。
 
+
+### 进度（继续推进 - 6）
+- IDE 团队 v2 任务板 UI：新增 chatRpc 	eam:board 读取本线程 Team Core 快照；新增 TeamBoardStrip（消息区顶部显示任务条：计数 + 每任务标题/owner/状态）与 --void 令牌样式；仅 team 模式且有任务时显示。
+- 未做页面实机核对。
+

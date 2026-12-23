@@ -11441,6 +11441,22 @@ async function executeChatRpcAction(
   yunaWinId: string,
 ): Promise<IdeChatRpcResp> {
   switch (action) {
+    // info 团队模式 v2：读取本线程的 Team Core 任务板快照（供渲染层展示）
+    case 'team:board': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-team-board-payload' };
+      }
+      try {
+        const { getTeamSnapshot } = await import('../../../aiRuntime/ide/team/teamCoreStore');
+        const snapshot = await getTeamSnapshot(`ide-thread:${threadId}`);
+        const result: Record<string, unknown> = { ok: true, snapshot: snapshot ?? null };
+        return result as IdeChatRpcResp;
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+    }
     // info 线程列表（轻量；焦点线程按窗口隔离；不扫 diff，摘要由 listDetails 异步补齐）
     // info 按当前工作区根过滤（threads:list 的 sender scope 语义）
     case 'threads:listLight': {

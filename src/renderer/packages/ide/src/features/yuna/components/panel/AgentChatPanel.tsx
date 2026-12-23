@@ -67,6 +67,7 @@ import { useDiscussionRemove } from '../../voice-discussion/hooks/useDiscussionR
 import type { DesignBrief } from '../../../../../../../../shared/ide/discussionSettings';
 // info 面板内 Composer 浮层（+/@/斜杠/URL）：仅在嵌入宿主开启时挂载，IDE 仍由 AppShellOverlays 承载
 import { ComposerOverlaysMount, type ComposerOverlaysApi } from './ComposerOverlaysMount';
+import { TeamBoardStrip } from './TeamBoardStrip';
 import type { ComposerOverlaysCapability } from './ComposerOverlays';
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
@@ -3825,6 +3826,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					/>
 				) : null}
 				{renderTurnContainers()}
+				{composerMode === 'team' && currentId ? (
+					<TeamBoardStrip threadId={currentId} refreshKey={displayMessages.length} />
+				) : null}
 				{/* info 官方 conversation.chat.flow 槽（第四轮 P1）：消息流容器尾部插件扩展面（hoc 语义层叠） */}
 				<PluginSlotOutlet slotId="conversation.chat.flow" context={chatSlotContext} />
 				{/* info 编码 CLI ACP 流式区（T22：内部订阅 acpStreamStore，无草稿时整块不渲染） */}
