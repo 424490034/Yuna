@@ -21,6 +21,11 @@ export function normalizeApiServerSettings(raw: unknown): ApiServerSettings {
     cors: r.cors !== false,
     defaultModelId: typeof r.defaultModelId === 'string' ? r.defaultModelId : '',
     unknownModelFallback: r.unknownModelFallback === true,
+    autoLoadOnRequest: r.autoLoadOnRequest !== false,
+    idleUnloadMinutes:
+      typeof r.idleUnloadMinutes === 'number' && Number.isFinite(r.idleUnloadMinutes)
+        ? Math.min(240, Math.max(0, Math.floor(r.idleUnloadMinutes)))
+        : 0,
   };
 }
 

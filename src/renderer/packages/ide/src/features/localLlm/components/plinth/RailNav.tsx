@@ -17,6 +17,7 @@ import {
   LineChartOutlined,
   SoundOutlined,
   SettingOutlined,
+  DashboardOutlined,
 } from '@ant-design/icons';
 import localLlmLogo from '../../../../assets/local-llm.png';
 import {
@@ -31,6 +32,7 @@ import {
 export type RailMode =
   | 'studio'
   | 'library'
+  | 'monitor'
   | 'writing'
   | 'adventure'
   | 'coding'
@@ -60,6 +62,7 @@ interface RailEntry {
 const ENTRIES: RailEntry[] = [
   { id: 'studio', icon: <HomeOutlined />, label: '工作台' },
   { id: 'library', icon: <HddOutlined />, label: '模型库' },
+  { id: 'monitor', icon: <DashboardOutlined />, label: '监控' },
   { id: 'writing', icon: <BookOutlined />, label: '写作' },
   { id: 'adventure', icon: <CompassOutlined />, label: '冒险' },
   { id: 'coding', icon: <CodeOutlined />, label: '编码' },

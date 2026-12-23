@@ -71,6 +71,24 @@ export function DeveloperSettingsCard(props: DeveloperSettingsCardProps): ReactE
           onChange={(checked) => props.onPatch({ autoStart: checked })}
         />
       </Field>
+      <Field>
+        <span>请求指定模型未加载时自动加载（关闭则返回 409；重启接口服务器后生效）</span>
+        <Switch
+          checked={settings.autoLoadOnRequest !== false}
+          onChange={(checked) => props.onPatch({ autoLoadOnRequest: checked })}
+        />
+      </Field>
+      <Field>
+        <span>空闲多少分钟自动卸载模型（0 = 不自动卸载；重启接口服务器后生效）</span>
+        <InputNumber
+          min={0}
+          max={240}
+          value={settings.idleUnloadMinutes ?? 0}
+          onChange={(value) =>
+            props.onPatch({ idleUnloadMinutes: typeof value === 'number' ? Math.max(0, value) : 0 })
+          }
+        />
+      </Field>
     </Card>
   );
 }

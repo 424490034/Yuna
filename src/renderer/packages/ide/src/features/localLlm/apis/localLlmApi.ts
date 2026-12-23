@@ -18,6 +18,8 @@ import {
   type LocalLlmNetworkOrderMode,
   type LocalLlmCleanupScan,
   type LocalLlmCleanupResult,
+  type LocalLlmImportResponse,
+  type LocalLlmMonitorSampleResponse,
   type LocalLlmModelUpdateResponse,
   type LocalLlmBenchmarkResult,
   type LocalLlmQuantizeRequest,
@@ -217,7 +219,16 @@ export interface LocalLlmApi {
     sha256?: string | null;
     sizeBytes?: number | null;
     replace?: boolean;
-    }) => Promise<LocalLlmModelDownloadStatus>;
+    source?: 'modelscope';
+  }) => Promise<LocalLlmModelDownloadStatus>;
+  // ModelScope 搜索 GGUF 仓库
+  modelscopeSearch: (input: { query: string; limit?: number }) => Promise<LocalLlmDiscoverModel[]>;
+  // ModelScope 仓库文件详情
+  modelscopeFiles: (id: string) => Promise<LocalLlmDiscoverFile[]>;
+  // 本地模型文件夹导入预览或执行
+  modelsImport: (input: { mode: 'preview' | 'apply'; dir?: string; strategy?: 'hardlink' | 'copy' }) => Promise<LocalLlmImportResponse>;
+  // 监控采样
+  monitorSample: () => Promise<LocalLlmMonitorSampleResponse>;
   // 网络源可达性与延迟体检
   networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
   // 读取或设置模型下载源优先顺序
@@ -1367,6 +1378,32 @@ export const localLlmApi: LocalLlmApi = {
         LOCAL_LLM_MANAGEMENT_ROUTES.cacheClean.path,
         { paths },
       )) as LocalLlmCleanupResult;
+    },
+    async modelscopeSearch(input) {
+      const raw = (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.modelscopeSearch.path,
+        input,
+      )) as { models?: LocalLlmDiscoverModel[] };
+      return Array.isArray(raw.models) ? raw.models : [];
+    },
+    async modelscopeFiles(id) {
+      const raw = (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.modelscopeFiles.path,
+        { id },
+      )) as { files?: LocalLlmDiscoverFile[] };
+      return Array.isArray(raw.files) ? raw.files : [];
+    },
+    async modelsImport(input) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.modelsImport.path,
+        input,
+      )) as LocalLlmImportResponse;
+    },
+    async monitorSample() {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.monitorSample.path,
+        {},
+      )) as LocalLlmMonitorSampleResponse;
     },
     async getDiscoverDownloadStatus(taskId) {
       const raw = await postManagementRaw(

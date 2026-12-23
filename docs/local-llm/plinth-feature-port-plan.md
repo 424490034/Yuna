@@ -29,6 +29,17 @@
 
 ## 三、值得后续搬运但需分期的功能（第二批建议）
 
+> **2026-12-23 更新：第二批 4 项已全部实现**（ModelScope 模型源、请求自动加载与空闲卸载、本地模型文件夹导入、实时监控面板），提交于 `feat/local-llm-local` 分支。详情见下方「第二批落地说明」。
+
+## 二批落地说明（提交 5c5dec85b 之后）
+
+| 项 | 实现位置 | 说明 |
+| --- | --- | --- |
+| ModelScope 第二模型源 | `modelScopeSource.ts` + `/local-llm/modelscope/search`、`/local-llm/modelscope/files` + 下载管理器 `source: 'modelscope'` | 找模型页新增「Hugging Face / ModelScope」来源胶囊切换；搜索走 ModelScope `PUT /api/v1/dolphin/models/`（过滤 GGUF 仓库），文件详情读取 `repo/files` 的 Path/Size/Sha256 并复用本机显存 fit 判定与「下载这个」推荐；下载落盘到同一模型目录布局并做 sha256 校验 |
+| 请求自动加载与空闲卸载 | `localApiServer.ts` + `ApiServerSettings.autoLoadOnRequest` / `idleUnloadMinutes` + 开发者设置卡 | 修复了原先「自动加载失败仍继续用已加载的别的模型回答」的隐患：现在串行门控加载后必须确认目标模型实例就绪，失败明确返回 503；关闭自动加载时返回 409；空闲超过设定分钟（0–240 分钟，0 关闭）且无在途请求时自动卸载实例 |
+| 本地模型文件夹导入 | `modelImporter.ts` + `/local-llm/models/import` + 设置 › 本地模型导入卡 | 支持系统文件夹选择框或手填路径；预览第一层 `.gguf` 文件、体积与是否同盘可硬链接；硬链接优先（跨盘自动退复制）或完整复制；原子临时文件改名避免半文件被扫入，完成后自动重扫模型目录 |
+| 实时监控面板 | `gpuMonitor.ts` + `/local-llm/metrics/sample` + 新增 rail「监控」页 `MonitorWorkspace` | 2 秒按需轮询 `nvidia-smi` 显存/利用率/温度/功耗（无常驻采样进程）+ 运行实例与活跃请求 + 最近 20 次请求输出速度柱状图；非 N 卡或无 nvidia-smi 时如实提示并保留实例/请求统计 |
+
 | 优先级 | 功能 | Plinth 来源 | 搬运难度与前置条件 | 建议实现方式 |
 | --- | --- | --- | --- | --- |
 | P1 | **ModelScope 第二模型源（搜索 + 下载回退）** | 0.1.7/0.1.8 `ModelScope` 全链路 | 中：需在主进程写 ModelScope 搜索与文件列表适配器（`modelscope.cn/api/v1`）并在下载失败链中增加第二源 | 做成 `ModelSourceAdapter`（HF / ModelScope 二选一或自动回退），SHA256/文件大小以 HF 元数据为准校验 |

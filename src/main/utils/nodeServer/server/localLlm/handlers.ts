@@ -18,6 +18,9 @@ import {
   type LocalLlmDiscoverResponse,
   type LocalLlmDiscoverFilesResponse,
   type LocalLlmModelDownloadStatus,
+  type LocalLlmDiscoverModel,
+  type LocalLlmMonitorSampleResponse,
+  type LocalLlmImportResponse,
   type LocalLlmNetworkProbeResult,
   type LocalLlmNetworkOrderMode,
   type LocalLlmCleanupScan,
@@ -65,6 +68,12 @@ import { checkLocalModelUpdates } from '../../../localLlm/LocalLlmModelUpdates';
 import { probeNetworkSources } from '../../../localLlm/networkProbe';
 import { cleanModelLeftovers, scanModelCleanup } from '../../../localLlm/storageCleanup';
 import { getHfManualOrder, setHfManualOrder } from '../../../localLlm/hfMirror';
+import {
+  getModelScopeGgufFiles,
+  searchModelScopeGgufModels,
+} from '../../../localLlm/modelScopeSource';
+import { importModelFolder, previewModelImport } from '../../../localLlm/modelImporter';
+import { sampleGpuMetrics } from '../../../localLlm/gpuMonitor';
 import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
 import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManager';
 import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager';
@@ -208,7 +217,7 @@ import type {
   ApiServerSettings,
   ApiServerStatus,
 } from '../../../../../shared/localLlm/apiServer';
-import { safeStorage } from 'electron';
+import { dialog, safeStorage } from 'electron';
 import { app } from 'electron';
 import { hostname } from 'node:os';
 import { newToken as newPhoneToken, PhoneServer } from '../../../localLlm/phoneServer';
@@ -349,8 +358,23 @@ export interface LocalLlmRouteHandlers {
       sha256?: string | null;
       sizeBytes?: number | null;
       replace?: boolean;
+      source?: 'modelscope';
     }>,
   ) => Promise<LocalLlmModelDownloadStatus>;
+  modelscopeSearch: (
+    context?: LocalLlmHandlerContext<{ query: string; limit?: number }>,
+  ) => Promise<{ models: LocalLlmDiscoverModel[] }>;
+  modelscopeFiles: (
+    context?: LocalLlmHandlerContext<{ id: string }>,
+  ) => Promise<LocalLlmDiscoverFilesResponse>;
+  modelsImport: (
+    context?: LocalLlmHandlerContext<{
+      mode?: 'preview' | 'apply';
+      dir?: string;
+      strategy?: 'hardlink' | 'copy';
+    }>,
+  ) => Promise<LocalLlmImportResponse>;
+  monitorSample: () => Promise<LocalLlmMonitorSampleResponse>;
   // 查询 Discover 下载任务状态
   downloadDiscoverStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
@@ -1788,6 +1812,109 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
     },
+    async modelsImport(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        body !== undefined &&
+        (!isRecord(body) ||
+          (body.mode !== undefined && body.mode !== 'preview' && body.mode !== 'apply') ||
+          (body.dir !== undefined && typeof body.dir !== 'string') ||
+          (body.strategy !== undefined && body.strategy !== 'hardlink' && body.strategy !== 'copy'))
+      ) {
+        throw unavailable();
+      }
+      let dir = body?.dir?.trim() ?? '';
+      if (!dir) {
+        try {
+          const picked = await dialog.showOpenDialog({
+            properties: ['openDirectory'],
+            title: '选择包含 GGUF 文件的模型文件夹',
+          });
+          if (picked.canceled || picked.filePaths.length === 0) {
+            return { canceled: true };
+          }
+          dir = picked.filePaths[0];
+        } catch {
+          throw unavailable();
+        }
+      }
+      const modelsDir = service.getModelsDirectory();
+      try {
+        if (body?.mode === 'apply') {
+          const result = await importModelFolder(dir, modelsDir, body.strategy ?? 'hardlink');
+          await service.scanModels({ force: true }).catch(() => undefined);
+          return { canceled: false, applied: result };
+        }
+        const preview = await previewModelImport(dir, modelsDir);
+        return { canceled: false, preview };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async monitorSample() {
+      const service = getService();
+      const gpu = await sampleGpuMetrics();
+      const snapshot = service?.getSnapshot() ?? null;
+      const logs = apiServer ? apiServer.getLogs().slice(0, 20) : [];
+      const instances = snapshot?.instances ?? [];
+      const running = instances.filter((i) => i.state !== 'unloaded');
+      return {
+        sampledAt: Date.now(),
+        gpu,
+        instances: running.map((i) => ({
+          id: i.id,
+          modelId: i.modelId,
+          state: i.state,
+          activeRequests: i.activeRequests ?? 0,
+        })),
+        recentRequests: logs.map((l) => ({
+          at: l.at,
+          model: l.model ?? l.requestedModel ?? '',
+          status: l.status ?? 0,
+          durationMs: l.durationMs ?? 0,
+          tokensPerSecond:
+            l.tokensPerSecond ??
+            (l.completionTokens && l.durationMs ? Math.round((l.completionTokens / Math.max(0.05, l.durationMs / 1000)) * 10) / 10 : null),
+        })),
+      };
+    },
+    async modelscopeSearch(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.query !== 'string' || !body.query.trim()) {
+        throw unavailable();
+      }
+      const limit = typeof body.limit === 'number' && Number.isInteger(body.limit) ? body.limit : 20;
+      if (limit < 1 || limit > 50) {
+        throw unavailable();
+      }
+      try {
+        return { models: await searchModelScopeGgufModels({ query: body.query, limit }) };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async modelscopeFiles(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.id !== 'string') {
+        throw unavailable();
+      }
+      try {
+        const files = await getModelScopeGgufFiles({ id: body.id });
+        const service = getService();
+        const capabilities = service?.getSnapshot().capabilities ?? null;
+        const modelsDir = service?.getModelsDirectory() ?? null;
+        return {
+          files: files.map((file) => ({
+            ...file,
+            fit: evaluateDiscoverFileFit(file.sizeBytes, capabilities),
+            downloaded: isDiscoverFileDownloaded(modelsDir, body.id, file.name),
+          })),
+        };
+      } catch {
+        throw unavailable();
+      }
+    },
     async downloadDiscoverFile(context) {
       const service = requireService(getService);
       const modelsDir = service.getModelsDirectory();
@@ -1796,7 +1923,8 @@ export function createLocalLlmHandlers(
         !modelsDir ||
         !isRecord(body) ||
         typeof body.repoId !== 'string' ||
-        typeof body.fileName !== 'string'
+        typeof body.fileName !== 'string' ||
+        (body.source !== undefined && body.source !== 'modelscope')
       ) {
         throw unavailable();
       }
@@ -1825,6 +1953,7 @@ export function createLocalLlmHandlers(
           sha256: body.sha256 ?? null,
           sizeBytes: body.sizeBytes ?? null,
           replaceExisting: body.replace === true,
+          ...(body.source === 'modelscope' ? { source: 'modelscope' as const } : {}),
         });
       } catch {
         throw unavailable();

@@ -20,6 +20,7 @@ import {
 } from './settingsStyled';
 import { NetworkStorageSettings } from './NetworkStorageSettings';
 import { GlossaryCard } from './GlossaryCard';
+import { ModelImportSettings } from './ModelImportSettings';
 
 // 设置小节
 type SectionKey = 'basic' | 'models' | 'network' | 'api' | 'appearance' | 'voice';
@@ -176,6 +177,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
         {section === 'network' ? <NetworkStorageSettings /> : null}
 
         {section === 'models' ? (
+          <>
           <SettingsCard>
             <CardTitle>本地模型</CardTitle>
             <FieldRow>
@@ -194,6 +196,8 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
               </FieldText>
             </FieldRow>
           </SettingsCard>
+          <ModelImportSettings />
+          </>
         ) : null}
 
         {section === 'api' ? (

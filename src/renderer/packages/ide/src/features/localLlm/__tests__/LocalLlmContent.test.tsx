@@ -35,6 +35,12 @@ jest.mock('../apis/localLlmApi', () => ({
     promptsList: jest.fn(async () => []),
     wbenchList: jest.fn(async () => []),
     apiServerStatus: jest.fn(async () => ({ running: false, port: null, address: null })),
+    monitorSample: jest.fn(async () => ({
+      sampledAt: 1,
+      gpu: { available: false, error: null, gpus: [] },
+      instances: [],
+      recentRequests: [],
+    })),
     apiServerLogs: jest.fn(async () => []),
     apiServerSettingsGet: jest.fn(async () => ({
       autoStart: false,
@@ -116,6 +122,10 @@ describe('LocalLlmPage 模式切换', () => {
 
     fireEvent.click(within(nav).getByText('模型库'));
     expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByText('监控'));
+    expect(screen.getByRole('heading', { name: '监控' })).toBeInTheDocument();
+    await waitFor(() => expect(localLlmApi.monitorSample).toHaveBeenCalled());
 
     fireEvent.click(within(nav).getByText('写作'));
     await waitFor(() => expect(screen.getByText('你的写作项目')).toBeInTheDocument());

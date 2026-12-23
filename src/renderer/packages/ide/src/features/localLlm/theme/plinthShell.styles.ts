@@ -85,8 +85,8 @@ export const RailItem = styled.button<{ $active: boolean }>`
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 52px;
-  padding: 6px 4px;
+  min-height: 48px;
+  padding: 5px 4px;
   border: 1.5px solid transparent;
   border-radius: ${r.row};
   background: ${({ $active }) => ($active ? c.pebble : 'transparent')};

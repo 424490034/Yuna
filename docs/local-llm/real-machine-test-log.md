@@ -237,6 +237,13 @@
 - 排障：vite 长时间增量监听出现单文件解析缓存失效（500 Failed to resolve import），重启 vite watcher 后恢复 200。
 - 门禁（干净树）：ESLint 0、localLlm **123 suites / 619 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`pnpm run rules:check` 全项 PASS。
 
+## Round17：第二批 4 项搬运完成（按 Sir 要求停止热更新后离线开发验证）
+
+- 编码中途 Sir 要求停止测试服务避免持续热更新：已停 Electron 测试实例（9323）与 vite watcher（3120），确认 0 进程残留。后续全部在离线环境完成编码与门禁。
+- 新增功能与单测：ModelScope 搜索/文件/下载源（modelScopeSource.test.ts 3 项）、自动加载门控与空闲卸载（localApiServerAutoLoad.test.ts 4 项真实 HTTP 验证）、本地模型导入（modelImporter.test.ts 2 项）、GPU 监控采样（gpuMonitor.test.ts 2 项）。
+- 外部接口真实核对（不经本应用服务）：ModelScope `PUT /api/v1/dolphin/models/` 搜索返回真实 GGUF 仓库、`repo/files?Revision=master` 返回真实大小与 Sha256、下载地址 HEAD 200；本机 `nvidia-smi` 输出 `0, NVIDIA GeForce RTX 4070, 2656, 12282, 21, 31, 35.78` 与解析列完全对应。
+- 门禁（离线）：ESLint 0、干净树 localLlm **127 suites / 630 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`pnpm run rules:check` 全项 PASS。尚未在本批代码上做启动后的端到端实机调用（测试服务保持停止状态）。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

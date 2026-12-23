@@ -58,6 +58,14 @@ export class LocalApiServer {
   private logs: ApiRequestLog[] = [];
   private readonly now: () => number;
   private readonly newId: () => string;
+  // 模型加载串行门（避免并发请求重复触发加载）
+  private loadGate: Promise<unknown> = Promise.resolve();
+  // 最近一次请求活动时间戳
+  private lastRequestAt = 0;
+  // 当前在途请求数
+  private activeRequests = 0;
+  // 空闲卸载定时器
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly deps: LocalApiServerDeps) {
     this.now = deps.now ?? Date.now;
@@ -82,12 +90,18 @@ export class LocalApiServer {
   async start(settings: ApiServerSettings): Promise<ApiServerStatus> {
     await this.stop();
     this.settings = settings;
+    this.lastRequestAt = this.now();
     const server = http.createServer((req, res) => {
       void this.handle(req, res).catch((error) => {
         this.respond(res, 500, { error: { message: String(error) } });
       });
     });
     this.server = server;
+    // 空闲检查每 15 秒一次，unref 防止阻止进程退出
+    this.idleTimer = setInterval(() => {
+      void this.maybeIdleUnload();
+    }, 15000);
+    this.idleTimer.unref?.();
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(settings.port, settings.bind === 'lan' ? '0.0.0.0' : '127.0.0.1', () => {
@@ -102,6 +116,10 @@ export class LocalApiServer {
   async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = null;
+    }
     if (!server) return;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -192,6 +210,71 @@ export class LocalApiServer {
     this.respond(res, 404, { error: { message: `Unknown path ${url.pathname}` } });
   }
 
+  // 判断某模型当前是否已有可服务实例
+  private isModelReady(modelId: string): boolean {
+    const snap = this.deps.service.getSnapshot();
+    return snap.instances.some(
+      (i) => i.modelId === modelId && (i.state === 'ready' || i.state === 'busy' || i.state === 'idle'),
+    );
+  }
+
+  // 确保指定模型已就绪：未就绪时按设置串行加载并校验最终状态，失败返回明确错误而不误用其它模型
+  private async ensureModelLoaded(
+    modelId: string,
+    log: ApiRequestLog,
+    res: http.ServerResponse,
+  ): Promise<boolean> {
+    if (this.isModelReady(modelId)) {
+      return true;
+    }
+    const settings = this.settings;
+    if (settings && settings.autoLoadOnRequest === false) {
+      log.status = 409;
+      log.error = 'Model is not loaded and auto-load is disabled.';
+      this.respond(res, 409, { error: { message: 'Model is not loaded and auto-load is disabled.' } });
+      return false;
+    }
+    const loadJob = this.loadGate.then(async () => {
+      if (this.isModelReady(modelId)) {
+        return;
+      }
+      const preset = resolveModeLoad({}, undefined, 'coding');
+      await this.deps.service.loadInstance({ modelId, preset });
+    });
+    this.loadGate = loadJob.catch(() => undefined);
+    await loadJob.catch(() => undefined);
+    if (!this.isModelReady(modelId)) {
+      log.status = 503;
+      log.error = 'Requested model is not ready after load.';
+      this.respond(res, 503, { error: { message: 'Requested model failed to become ready.' } });
+      return false;
+    }
+    return true;
+  }
+
+  // 空闲自动卸载检查
+  private async maybeIdleUnload(): Promise<void> {
+    const settings = this.settings;
+    const minutes = settings?.idleUnloadMinutes ?? 0;
+    if (!minutes || minutes <= 0 || this.activeRequests > 0) {
+      return;
+    }
+    if (this.now() - this.lastRequestAt < minutes * 60_000) {
+      return;
+    }
+    const instances = this.deps.service
+      .getSnapshot()
+      .instances.filter((i) => (i.state === 'ready' || i.state === 'idle') && i.canUnload !== false);
+    this.lastRequestAt = this.now();
+    for (const instance of instances) {
+      try {
+        await this.deps.service.unloadInstance?.({ instanceId: instance.id, force: false });
+      } catch {
+        // 单个实例卸载失败不影响其余
+      }
+    }
+  }
+
   // 读取请求体
   private readBody(req: http.IncomingMessage): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -223,6 +306,8 @@ export class LocalApiServer {
       path: '/v1/chat/completions',
     };
     this.logs.push(log);
+    this.activeRequests += 1;
+    this.lastRequestAt = this.now();
     if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
     try {
       let body: Record<string, unknown>;
@@ -333,13 +418,9 @@ export class LocalApiServer {
         this.respond(res, 400, { error: { message: 'messages is required.' } });
         return;
       }
-      // 模型未加载则加载
-      const ready = snapshot.instances.some(
-        (i) => i.modelId === modelId && (i.state === 'ready' || i.state === 'busy' || i.state === 'idle'),
-      );
-      if (!ready) {
-        const preset = resolveModeLoad({}, undefined, 'coding');
-        await this.deps.service.loadInstance({ modelId, preset }).catch(() => undefined);
+      // 模型未加载则按设置加载，加载失败则中止而不是误用其它模型
+      if (!(await this.ensureModelLoaded(modelId, log, res))) {
+        return;
       }
       const client = this.deps.service.getSupervisor().getHttpClient();
       if (!client) throw new Error('Local model engine is not ready.');
@@ -381,6 +462,13 @@ export class LocalApiServer {
         this.respond(res, 502, { error: { message: 'Model request failed.' } });
         return;
       }
+      // 记录输入/输出 token 与实际速度供监控使用
+      const usage = (result.value as { usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } | null)?.usage;
+      if (usage && typeof usage.prompt_tokens === 'number') log.promptTokens = usage.prompt_tokens;
+      if (usage && typeof usage.completion_tokens === 'number') log.completionTokens = usage.completion_tokens;
+      if (log.completionTokens && log.durationMs !== undefined) {
+        log.tokensPerSecond = Math.round((log.completionTokens / Math.max(0.05, log.durationMs / 1000)) * 10) / 10;
+      }
       log.status = 200;
       this.respond(res, 200, result.value);
     } catch (error) {
@@ -389,6 +477,8 @@ export class LocalApiServer {
       this.respond(res, 500, { error: { message: log.error } });
     } finally {
       log.durationMs = this.now() - started;
+      this.activeRequests = Math.max(0, this.activeRequests - 1);
+      this.lastRequestAt = this.now();
     }
   }
 
@@ -427,12 +517,8 @@ export class LocalApiServer {
       return '';
     }
     log.model = modelId;
-    const ready = snapshot.instances.some(
-      (i) => i.modelId === modelId && (i.state === 'ready' || i.state === 'busy' || i.state === 'idle'),
-    );
-    if (!ready) {
-      const preset = resolveModeLoad({}, undefined, 'coding');
-      await this.deps.service.loadInstance({ modelId, preset }).catch(() => undefined);
+    if (!(await this.ensureModelLoaded(modelId, log, res))) {
+      return '';
     }
     return modelId;
   }
@@ -456,6 +542,8 @@ export class LocalApiServer {
     const started = this.now();
     const log: ApiRequestLog = { id: this.newId(), at: started, method: 'POST', path: '/v1/tokenize' };
     this.logs.push(log);
+    this.activeRequests += 1;
+    this.lastRequestAt = this.now();
     if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
     try {
       let body: Record<string, unknown>;
@@ -510,6 +598,8 @@ export class LocalApiServer {
       this.respond(res, 500, { error: { message: log.error } });
     } finally {
       log.durationMs = this.now() - started;
+      this.activeRequests = Math.max(0, this.activeRequests - 1);
+      this.lastRequestAt = this.now();
     }
   }
 
@@ -518,6 +608,8 @@ export class LocalApiServer {
     const started = this.now();
     const log: ApiRequestLog = { id: this.newId(), at: started, method: 'POST', path: '/v1/completions' };
     this.logs.push(log);
+    this.activeRequests += 1;
+    this.lastRequestAt = this.now();
     if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
     try {
       let body: Record<string, unknown>;
@@ -650,6 +742,8 @@ export class LocalApiServer {
       this.respond(res, 500, { error: { message: log.error } });
     } finally {
       log.durationMs = this.now() - started;
+      this.activeRequests = Math.max(0, this.activeRequests - 1);
+      this.lastRequestAt = this.now();
     }
   }
 
@@ -666,6 +760,8 @@ export class LocalApiServer {
       path: '/v1/messages',
     };
     this.logs.push(log);
+    this.activeRequests += 1;
+    this.lastRequestAt = this.now();
     if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
     try {
       let body: Record<string, unknown>;
@@ -843,6 +939,8 @@ export class LocalApiServer {
       this.respond(res, 500, { type: 'error', error: { type: 'api_error', message: log.error } });
     } finally {
       log.durationMs = this.now() - started;
+      this.activeRequests = Math.max(0, this.activeRequests - 1);
+      this.lastRequestAt = this.now();
     }
   }
 

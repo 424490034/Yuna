@@ -9,6 +9,7 @@ import { ensureDownloadCenterReady } from '../aiRuntime/downloadCenter/aria2Task
 import { createDownloadGroup, withDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup';
 import { recordModelOrigin, type LocalLlmModelOrigin } from './LocalLlmModelOrigins';
 import { HF_ORIGIN, isHfMirrorFirst, toHfMirrorUrl } from './hfMirror';
+import { modelScopeDownloadUrl } from './modelScopeSource';
 
 // 下载状态
 export type LocalLlmModelDownloadState =
@@ -68,6 +69,8 @@ interface DownloadTask extends LocalLlmModelDownloadSnapshot {
   modelsDir: string;
   // 取消控制器
   controller: AbortController;
+  // 下载来源
+  source: 'huggingface' | 'modelscope';
 }
 
 // 计算文件 sha256
@@ -123,6 +126,8 @@ export class LocalLlmModelDownloadManager {
     sizeBytes?: number | null;
     // 更新已存在的同名模型文件
     replaceExisting?: boolean;
+    // 下载来源（默认 huggingface）
+    source?: 'modelscope';
   }): LocalLlmModelDownloadSnapshot {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repoId)) {
       throw new Error('invalid_download_target');
@@ -140,6 +145,7 @@ export class LocalLlmModelDownloadManager {
       throw new Error('invalid_download_target');
     }
     const replaceExisting = input.replaceExisting === true;
+    const source = input.source === 'modelscope' ? 'modelscope' : 'huggingface';
     const dest = replaceExisting ? `${finalDest}.update` : finalDest;
     for (const task of this.tasks.values()) {
       if (
@@ -166,6 +172,7 @@ export class LocalLlmModelDownloadManager {
       expectedSha256: input.sha256 ?? null,
       modelsDir: root,
       controller: new AbortController(),
+      source,
     };
     this.tasks.set(task.taskId, task);
     void this.run(task);
@@ -218,10 +225,6 @@ export class LocalLlmModelDownloadManager {
         throw new Error('download_cancelled');
       }
       task.state = 'downloading';
-      const url = `${HF_ORIGIN}/${task.repoId}/resolve/main/${task.fileName
-        .split('/')
-        .map((part) => encodeURIComponent(part))
-        .join('/')}`;
       const pull = (target: string): Promise<void> =>
         this.deps.download({
           url: target,
@@ -234,22 +237,28 @@ export class LocalLlmModelDownloadManager {
             }
           },
         });
-      // 根据当前源优先设置决定先请求主站还是镜像，失败时回退另一端
-      const mirrorFirst = isHfMirrorFirst();
-      const primaryUrl = mirrorFirst ? toHfMirrorUrl(url) : url;
-      const fallbackUrl = mirrorFirst ? url : toHfMirrorUrl(url);
-      try {
-        await pull(primaryUrl);
-      } catch (error) {
-        // 取消不重试；首选源失败时回退备用源重试一次
-        if (task.controller.signal.aborted || fallbackUrl === primaryUrl) {
-          throw error;
+      // ModelScope 源走其固定下载地址；HuggingFace 源按优先级先主后回退
+      if (task.source === 'modelscope') {
+        await pull(modelScopeDownloadUrl(task.repoId, task.fileName));
+      } else {
+        const url = `${HF_ORIGIN}/${task.repoId}/resolve/main/${task.fileName
+          .split('/')
+          .map((part) => encodeURIComponent(part))
+          .join('/')}`;
+        const mirrorFirst = isHfMirrorFirst();
+        const primaryUrl = mirrorFirst ? toHfMirrorUrl(url) : url;
+        const fallbackUrl = mirrorFirst ? url : toHfMirrorUrl(url);
+        try {
+          await pull(primaryUrl);
+        } catch (error) {
+          if (task.controller.signal.aborted || fallbackUrl === primaryUrl) {
+            throw error;
+          }
+          await fs.promises.rm(task.dest, { force: true }).catch(() => undefined);
+          await fs.promises.rm(`${task.dest}.aria2`, { force: true }).catch(() => undefined);
+          await pull(fallbackUrl);
         }
-        await fs.promises.rm(task.dest, { force: true }).catch(() => undefined);
-        await fs.promises.rm(`${task.dest}.aria2`, { force: true }).catch(() => undefined);
-        await pull(fallbackUrl);
-      }
-      task.state = 'verifying';
+      }      task.state = 'verifying';
       if (task.expectedSha256) {
         const actual = await this.deps.hashFile(task.dest);
         if (actual !== task.expectedSha256) {

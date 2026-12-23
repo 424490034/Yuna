@@ -16,6 +16,10 @@ export interface ApiServerSettings {
   defaultModelId: string;
   // 请求的模型不在模型库时，用已加载 / 默认模型代替而不是 404
   unknownModelFallback: boolean;
+  // 请求指定模型未加载时自动加载（关闭时未加载直接返回 409）
+  autoLoadOnRequest?: boolean;
+  // 空闲多少分钟自动卸载实例（0 = 不自动卸载）
+  idleUnloadMinutes?: number;
 }
 
 // 默认设置
@@ -27,6 +31,8 @@ export const DEFAULT_API_SERVER_SETTINGS: ApiServerSettings = {
   cors: true,
   defaultModelId: '',
   unknownModelFallback: false,
+  autoLoadOnRequest: true,
+  idleUnloadMinutes: 0,
 };
 
 // 请求日志

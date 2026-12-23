@@ -46,6 +46,9 @@ import {
 // 排序模式
 type SortMode = 'recommend' | 'trend' | 'downloads';
 
+// 模型源
+type ModelSource = 'huggingface' | 'modelscope';
+
 // 自动探测文件详情的仓库数
 const PROBE_COUNT = 9;
 
@@ -72,6 +75,8 @@ export function FindModelsView(): ReactElement {
   // 当前下载任务
   const [task, setTask] = useState<LocalLlmModelDownloadStatus | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
+  // 当前选择的模型源
+  const [source, setSource] = useState<ModelSource>('huggingface');
 
   // 初始化本机显存档位
   useEffect(() => {
@@ -115,14 +120,20 @@ export function FindModelsView(): ReactElement {
       setLoading(true);
       setFailed(false);
       try {
-        const found = await localLlmApi.discoverModels(q, 24);
+        const found =
+          source === 'modelscope'
+            ? await localLlmApi.modelscopeSearch({ query: q, limit: 24 })
+            : await localLlmApi.discoverModels(q, 24);
         setModels(found);
         setProbeMap({});
         setOpenId(null);
         const results = await Promise.allSettled(
           found.slice(0, PROBE_COUNT).map(async (m) => ({
             id: m.id,
-            files: await localLlmApi.discoverModelFiles(m.id),
+            files:
+              source === 'modelscope'
+                ? await localLlmApi.modelscopeFiles(m.id)
+                : await localLlmApi.discoverModelFiles(m.id),
           })),
         );
         const next: Record<string, LocalLlmDiscoverFile[]> = {};
@@ -139,7 +150,7 @@ export function FindModelsView(): ReactElement {
         setLoading(false);
       }
     },
-    [loading],
+    [loading, source],
   );
 
   // 下载指定文件
@@ -153,13 +164,14 @@ export function FindModelsView(): ReactElement {
             fileName: file.name,
             sha256: file.sha256,
             sizeBytes: file.sizeBytes,
+            ...(source === 'modelscope' ? { source: 'modelscope' as const } : {}),
           }),
         );
       } catch {
         setFailed(true);
       }
     },
-    [task?.state],
+    [source, task?.state],
   );
 
   // 按排序模式整理展示
@@ -186,6 +198,14 @@ export function FindModelsView(): ReactElement {
 
   return (
     <FindWrap>
+      <SortRow>
+        <TabPill type="button" $active={source === 'huggingface'} onClick={() => { setSource('huggingface'); setModels(null); setProbeMap({}); }}>
+          Hugging Face
+        </TabPill>
+        <TabPill type="button" $active={source === 'modelscope'} onClick={() => { setSource('modelscope'); setModels(null); setProbeMap({}); }}>
+          ModelScope
+        </TabPill>
+      </SortRow>
       <SearchRow>
         <Input
           value={query}

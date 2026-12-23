@@ -44,6 +44,14 @@ export const localLlmNetworkOrderHandler = handlers.networkOrder;
 export const localLlmCacheScanHandler = handlers.cacheScan;
 // 模型目录残留清理
 export const localLlmCacheCleanHandler = handlers.cacheClean;
+// ModelScope 搜索
+export const localLlmModelScopeSearchHandler = handlers.modelscopeSearch;
+// ModelScope 文件详情
+export const localLlmModelScopeFilesHandler = handlers.modelscopeFiles;
+// 本地模型文件夹导入
+export const localLlmModelsImportHandler = handlers.modelsImport;
+// 监控采样
+export const localLlmMonitorSampleHandler = handlers.monitorSample;
 // 查询 Discover 下载任务状态
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务

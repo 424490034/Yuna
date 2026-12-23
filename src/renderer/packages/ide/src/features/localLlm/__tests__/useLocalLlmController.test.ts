@@ -29,6 +29,10 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     networkOrder: jest.fn(async () => ({ order: 'auto' as const })),
     cacheScan: jest.fn(async () => ({ modelsDir: null, items: [], totalBytes: 0 })),
     cacheClean: jest.fn(async () => ({ removed: [], freedBytes: 0, failed: [] })),
+    modelscopeSearch: jest.fn(async () => []),
+    modelscopeFiles: jest.fn(async () => []),
+    modelsImport: jest.fn(async () => ({ canceled: true })),
+    monitorSample: jest.fn(async () => ({ sampledAt: 0, gpu: { available: false, error: null, gpus: [] }, instances: [], recentRequests: [] })),
     estimateMemory: jest.fn(async () => ({
       backend: 'cuda' as const,
       totalBytes: 1024,

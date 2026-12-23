@@ -40,6 +40,7 @@ import { StudioWorkspace } from '../components/studio/StudioWorkspace';
 import type { StudioTarget } from '../components/studio/StudioWorkspace';
 import { FindModelsView } from '../components/studio/FindModelsView';
 import { SettingsWorkspace } from '../components/studio/SettingsWorkspace';
+import { MonitorWorkspace } from '../components/studio/MonitorWorkspace';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
@@ -152,6 +153,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
                 <FindModelsView />
               )}
             </LibraryHubWrap>
+          ) : mode === 'monitor' ? (
+            <MonitorWorkspace />
           ) : mode === 'settings' ? (
             <SettingsWorkspace
               snapshot={snapshot}

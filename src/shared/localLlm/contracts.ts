@@ -1400,6 +1400,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   discoverModels: { name: 'LocalLlmDiscoverModels', path: '/local-llm/discover/search' },
   // 读取 Hugging Face 仓库的 GGUF 文件详情
   discoverFiles: { name: 'LocalLlmDiscoverFiles', path: '/local-llm/discover/files' },
+  modelscopeSearch: { name: 'LocalLlmModelScopeSearch', path: '/local-llm/modelscope/search' },
+  modelscopeFiles: { name: 'LocalLlmModelScopeFiles', path: '/local-llm/modelscope/files' },
+  modelsImport: { name: 'LocalLlmModelsImport', path: '/local-llm/models/import' },
+  monitorSample: { name: 'LocalLlmMonitorSample', path: '/local-llm/metrics/sample' },
   // 开始下载 Hugging Face 仓库中的 GGUF 文件
   downloadDiscoverFile: { name: 'LocalLlmDiscoverDownload', path: '/local-llm/discover/download' },
   // 网络源可达性与延迟体检
@@ -2381,4 +2385,58 @@ export interface LocalLlmCleanupResult {
   removed: string[];
   freedBytes: number;
   failed: Array<{ path: string; error: string }>;
+}
+
+// 本地模型导入预览
+export interface LocalLlmImportPreviewInfo {
+  sourceDir: string;
+  targetDir: string;
+  files: Array<{ name: string; sizeBytes: number }>;
+  totalBytes: number;
+  canHardlink: boolean;
+}
+
+// 本地模型导入执行结果
+export interface LocalLlmImportAppliedInfo {
+  imported: string[];
+  skipped: string[];
+  failed: Array<{ name: string; error: string }>;
+  targetDir: string;
+  bytesWritten: number;
+}
+
+// 导入接口响应
+export interface LocalLlmImportResponse {
+  canceled: boolean;
+  preview?: LocalLlmImportPreviewInfo;
+  applied?: LocalLlmImportAppliedInfo;
+}
+
+// 监控显卡采样行
+export interface LocalLlmMonitorGpuRow {
+  index: number;
+  name: string;
+  usedMiB: number | null;
+  totalMiB: number | null;
+  utilPercent: number | null;
+  tempC: number | null;
+  powerW: number | null;
+}
+
+// 监控采样响应
+export interface LocalLlmMonitorSampleResponse {
+  sampledAt: number;
+  gpu: {
+    available: boolean;
+    error: string | null;
+    gpus: LocalLlmMonitorGpuRow[];
+  };
+  instances: Array<{ id: string; modelId: string; state: string; activeRequests: number }>;
+  recentRequests: Array<{
+    at: number;
+    model: string;
+    status: number;
+    durationMs: number;
+    tokensPerSecond: number | null;
+  }>;
 }
