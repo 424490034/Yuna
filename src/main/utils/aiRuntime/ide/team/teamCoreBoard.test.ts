@@ -165,4 +165,13 @@ describe('teamCoreBoard 任务板纯逻辑', () => {
       runTeamCommand({ snapshot: s, actorId: 'lead', now: 100, command: { action: 'create', title: 'A' }, err: teamErrorFactory }),
     ).toThrow(/TEAM_DISABLED/);
   });
-});
+
+  it('子代理 actor 可以认领并完成自己的子任务', () => {
+    const top = run(makeSnapshot(), 'lead', { action: 'create', title: '父', owner: 'member-2' });
+    const child = run(top.snapshot, 'member-2', { action: 'create', title: '子', parentTaskId: 'task-1', owner: 'sub:member-2/sub-1' });
+    expect(child.result.task.ownerId).toBe('sub:member-2/sub-1');
+    const claim = run(child.snapshot, 'sub:member-2/sub-1', { action: 'claim', taskId: 'task-2' }, 1);
+    expect(claim.result.task.status).toBe('in_progress');
+    const done = run(claim.snapshot, 'sub:member-2/sub-1', { action: 'complete', taskId: 'task-2' }, 2);
+    expect(done.result.task.status).toBe('completed');
+  });});
