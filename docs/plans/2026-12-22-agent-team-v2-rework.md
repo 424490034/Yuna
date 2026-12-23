@@ -145,3 +145,7 @@
 - chatRpc 旧团队派发入口已删；剩余旧引用集中在：ideTeamOrchestrator.ts 本体、useTeamSession/useStreamingChat/AppMainWorkspace 的旧 Team UI 恢复/事件处理、旧 teamTurns 历史、Team 专家设置。
 - 这些是下一步清理目标（旧 Team UI 下线尚未完成）。
 
+
+### 进度（IDE 越权清理 - 5）
+- 旧 Team UI 数据面下线：useTeamSession.getTeamSession 总是 null、getTeamTurns 总是空（旧 Team 时间线/交换面板不再显示）。
+

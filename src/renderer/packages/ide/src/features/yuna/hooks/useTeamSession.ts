@@ -1115,26 +1115,18 @@ export function useTeamSession() {
 		});
 	}, []);
 
-	const getTeamSession = useCallback(
-		(threadId: string | null): TeamSessionState | null => {
-			if (!threadId) {
-				return null;
-			}
-			return sessionsByThread[threadId] ?? null;
-		},
-		[sessionsByThread]
-	);
+	// LEGACY-v2：old Team UI 下线，不再对外暴露旧团队会话状态（v2 走单代理 Lead + TeamBoardStrip）
+	const getTeamSession = useCallback((threadId: string | null): TeamSessionState | null => {
+		void threadId;
+		return null;
+	}, []);
 
 	/** 读取线程全部团队轮次快照（无记录返回稳定空数组） */
-	const getTeamTurns = useCallback(
-		(threadId: string | null): TeamSessionSnapshot[] => {
-			if (!threadId) {
-				return EMPTY_TEAM_TURNS;
-			}
-			return teamTurnsByThread[threadId] ?? EMPTY_TEAM_TURNS;
-		},
-		[teamTurnsByThread]
-	);
+	// LEGACY-v2：旧团队轮次历史不再对 UI 暴露
+	const getTeamTurns = useCallback((threadId: string | null): TeamSessionSnapshot[] => {
+		void threadId;
+		return EMPTY_TEAM_TURNS;
+	}, []);
 
 	const restoreTeamSession = useCallback(
 		(threadId: string, snapshot: TeamSessionSnapshot) => {
