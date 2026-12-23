@@ -40,7 +40,7 @@ export const LOCAL_LLM_THEME_VARIABLES: Record<LocalLlmThemeRole, string> = {
   textMuted: '--void-fg-2',
   hover: '--void-bg-3',
   selected: '--void-accent-soft',
-  accent: '--void-accent-cool',
+  accent: '--void-ring',
   accentSoft: '--void-accent-soft',
   success: '--void-status-success',
   successSoft: '--void-status-success-soft',

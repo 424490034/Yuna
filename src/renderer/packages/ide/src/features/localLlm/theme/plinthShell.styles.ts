@@ -5,20 +5,11 @@ import styled, { createGlobalStyle } from 'styled-components';
 import { localLlmTheme as theme } from './localLlmTheme';
 import { PT_COLORS as c, PT_MOTION as m, PT_RADIUS as r, PT_SPACE as s, PT_TYPE as t } from './plinthTokens';
 
-// 石板局部令牌：按主题方向取「深色端」做石面、「浅色端」做文字，明暗下均为恒深石板
+// 石板局部令牌：全部取自当前 IDE 主题表面与强调色，随主题切换一致变化
 export const SlabSkin = createGlobalStyle`
-  :root[data-color-scheme='light'] {
-    --llm-slab-from: color-mix(in srgb, var(--void-fg-0) 92%, transparent);
-    --llm-slab-to: color-mix(in srgb, var(--void-fg-0) 76%, var(--void-bg-1));
-    --llm-slab-hair: color-mix(in srgb, var(--void-fg-0) 60%, var(--void-bg-1));
-    --llm-slab-ink: var(--void-bg-0);
-    --llm-slab-meta: color-mix(in srgb, var(--void-bg-0) 66%, transparent);
-  }
-
-  :root[data-color-scheme='dark'],
-  :root:not([data-color-scheme]) {
-    --llm-slab-from: color-mix(in srgb, var(--void-bg-0) 70%, black);
-    --llm-slab-to: var(--void-bg-0);
+  :root {
+    --llm-slab-from: color-mix(in srgb, var(--void-accent) 5%, var(--void-bg-1));
+    --llm-slab-to: var(--void-bg-1);
     --llm-slab-hair: var(--void-border);
     --llm-slab-ink: var(--void-fg-0);
     --llm-slab-meta: var(--void-fg-2);

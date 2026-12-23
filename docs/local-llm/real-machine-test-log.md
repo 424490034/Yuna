@@ -214,6 +214,17 @@
 - 验收：当前模型无读图能力，采用 DOM 几何与计算样式精确核对——工作台深石板渐变 + 标题 `rgb(232,237,245)` 浅字、无横向溢出；找模型 12 张卡三列同行对齐（列宽 440px）；对话主卡与右列无重叠；设置左导航+右卡正常。截图留档 `D:/code/me/yuna-test/real-machine/round15/{1-studio,3-find-models,4-coding,5-settings}.png`。
 - 门禁：渲染层 13 suites / 64 tests 全绿；ESLint exit 0；typecheck 回基线 40（localLlm 相关 0）。
 
+## Round15-2：本地模型主题与 IDE 选择主题严格同步
+
+- 根因：①建窗 URL 的 `initialWindowTheme` 快照固定于创建时刻，窗口重载/再次聚焦后仍用旧快照（实测本地模型窗 dark、主 IDE light）；②`localLlmTheme.accent` 用了固定的 `--void-accent-cool` 且石板面板恒深色，与 IDE 当前主题色板/主按钮色源不一致；③设置页有本地覆盖 `data-color-scheme` 的预览开关。
+- 修复（全部在 localLlm 内部，不改共享主题模块）：
+  - 新增 `hooks/useIdeThemeSync.ts`：挂载 / 窗口 focus / 系统深浅色变化 / `yuna-shell:themeMode` 广播 / `yuna-shell:settingsChanged` 广播时，拉取 `/ide/settings/rpc` 的 `settings.ui`（或即时套广播载荷）调用 `applyAppearanceSettingsToDom` 写入根 `--void-*` 与 `data-color-scheme`；带请求序号防乱序覆盖与完整退订。
+  - `localLlmTheme.accent` 改为 `--void-ring`（与 IDE antd 主按钮 `readYunaAntdPalette.accent` 同一令牌），选中态/软色走 `--void-accent-soft`。
+  - 石板面板令牌 `--llm-slab-*` 改为 `--void-bg-1` 表面 + `--void-accent` 淡色混合与主题前景色，亮/暗主题下均跟随 IDE 色板。
+  - 移除设置页本地明暗覆盖按钮，改为只读显示当前跟随状态与强调色。
+- 实机验证（通过 settings/rpc 切 dark→light→恢复原 system）：两窗口 `scheme`、`bg0`（#11171c/#e8edf5）、`bg1`（#151c22/#f5f7fb）、`fg0`（#f3f7f8/#18202e）、`accent`（#8b93ff/#0a84ff）逐项完全一致；截图 `round15/theme-light-studio.png` / `theme-dark-studio.png`。
+- 门禁：ESLint 0、渲染层 14 suites / 67 tests 全绿、typecheck 基线 40（localLlm 0 错）、`pnpm run rules:check` 全项 PASS。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

@@ -56,11 +56,19 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
   const [apiBusy, setApiBusy] = useState(false);
   const [apiPortDraft, setApiPortDraft] = useState('');
   const [scheme, setScheme] = useState<'light' | 'dark'>('light');
+  const [accentColor, setAccentColor] = useState('');
   const [voiceReady, setVoiceReady] = useState('读取中');
 
-  // 读取外观当前配色与接口状态
+  // 读取接口状态，并监听根属性以实时展示当前 IDE 配色（只读，本地不覆盖主题）
   useEffect(() => {
-    setScheme(document.documentElement.getAttribute('data-color-scheme') === 'dark' ? 'dark' : 'light');
+    const readScheme = (): void => {
+      const next = document.documentElement.getAttribute('data-color-scheme') === 'dark' ? 'dark' : 'light';
+      setScheme(next);
+      setAccentColor(getComputedStyle(document.documentElement).getPropertyValue('--void-accent').trim());
+    };
+    readScheme();
+    const observer = new MutationObserver(readScheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-scheme', 'style'] });
     void localLlmApi
       .apiServerStatus()
       .then((s) => {
@@ -69,6 +77,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
         setApiPortDraft(s.port ? String(s.port) : '');
       })
       .catch(() => undefined);
+    return () => observer.disconnect();
   }, []);
 
   // 读取语音资源就绪摘要
@@ -79,12 +88,6 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
         setVoiceReady(`语音识别服务：${s.whisperServer ? '已就绪' : '未下载'} · 朗读工具：${s.ttsTool ? '已就绪' : '未下载'}`);
       })
       .catch(() => setVoiceReady('语音状态读取失败'));
-  }, []);
-
-  // 切换外观配色（本窗口预览）
-  const applyScheme = useCallback((next: 'light' | 'dark') => {
-    document.documentElement.setAttribute('data-color-scheme', next);
-    setScheme(next);
   }, []);
 
   // 启停接口服务器
@@ -230,16 +233,15 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
             <FieldRow>
               <FieldText>
                 <strong>配色模式</strong>
-                <span>本地模型窗口预览主题；正式主题跟随 IDE 外观设置</span>
+                <span>本地模型窗口颜色与当前 IDE 所选主题保持一致，修改 IDE 主题后自动同步</span>
               </FieldText>
-              <div>
-                <TabPill type="button" $active={scheme === 'light'} onClick={() => applyScheme('light')}>
-                  亮色
-                </TabPill>{' '}
-                <TabPill type="button" $active={scheme === 'dark'} onClick={() => applyScheme('dark')}>
-                  深色
-                </TabPill>
-              </div>
+              <ChipPill $tone="accent">{scheme === 'dark' ? '深色（跟随 IDE）' : '亮色（跟随 IDE）'}</ChipPill>
+            </FieldRow>
+            <FieldRow>
+              <FieldText>
+                <strong>主题强调色</strong>
+                <span>{accentColor || '随主题变量解析'}</span>
+              </FieldText>
             </FieldRow>
             {apiPortDraft !== '' ? <span>上次记录的接口端口：{apiPortDraft}</span> : null}
           </SettingsCard>

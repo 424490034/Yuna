@@ -43,6 +43,7 @@ import { SettingsWorkspace } from '../components/studio/SettingsWorkspace';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
+import { useIdeThemeSync } from '../hooks/useIdeThemeSync';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 
 // 模型页列容器（含顶部页签）
@@ -193,6 +194,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
 export function LocalLlmContent(): ReactElement {
   // 读取根页面提供的控制器
   const controller = useLocalLlmControllerContext();
+  // 本地模型窗口主题始终跟随 IDE 外观设置
+  useIdeThemeSync();
   return (
     <PageRoot>
       <LocalLlmModalSkin />
