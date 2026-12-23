@@ -17,7 +17,7 @@ export const PT_RADIUS = {
 
 // 字号规格
 export const PT_TYPE = {
-  viewTitle: '30px',
+  viewTitle: '38px',
   slabHead: '26px',
   section: '19px',
   cardTitle: '17px',
@@ -70,8 +70,10 @@ export const PT_COLORS = {
   warningSoft: theme.warningSoft,
   danger: theme.danger,
   dangerSoft: theme.dangerSoft,
-  // 石板面板：主题深色渐变（明暗主题下均为最深层背景）
-  slabTop: theme.overlay,
-  slabBottom: theme.hover,
-  slabHair: theme.border,
+  // 石板面板：恒深色的倒置石面（局部令牌由 SlabSkin 按主题注入）
+  slabTop: 'var(--llm-slab-from)',
+  slabBottom: 'var(--llm-slab-to)',
+  slabHair: 'var(--llm-slab-hair)',
+  slabInk: 'var(--llm-slab-ink)',
+  slabMeta: 'var(--llm-slab-meta)',
 } as const;

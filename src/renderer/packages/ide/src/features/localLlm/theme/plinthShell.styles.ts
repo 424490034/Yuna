@@ -1,9 +1,29 @@
 /**
  * Plinth 形态外壳样式：应用骨架、左导航栏、顶栏状态胶囊、页头与通用组件皮肤。
  */
-import styled from 'styled-components';
+import styled, { createGlobalStyle } from 'styled-components';
 import { localLlmTheme as theme } from './localLlmTheme';
 import { PT_COLORS as c, PT_MOTION as m, PT_RADIUS as r, PT_SPACE as s, PT_TYPE as t } from './plinthTokens';
+
+// 石板局部令牌：按主题方向取「深色端」做石面、「浅色端」做文字，明暗下均为恒深石板
+export const SlabSkin = createGlobalStyle`
+  :root[data-color-scheme='light'] {
+    --llm-slab-from: color-mix(in srgb, var(--void-fg-0) 92%, transparent);
+    --llm-slab-to: color-mix(in srgb, var(--void-fg-0) 76%, var(--void-bg-1));
+    --llm-slab-hair: color-mix(in srgb, var(--void-fg-0) 60%, var(--void-bg-1));
+    --llm-slab-ink: var(--void-bg-0);
+    --llm-slab-meta: color-mix(in srgb, var(--void-bg-0) 66%, transparent);
+  }
+
+  :root[data-color-scheme='dark'],
+  :root:not([data-color-scheme]) {
+    --llm-slab-from: color-mix(in srgb, var(--void-bg-0) 70%, black);
+    --llm-slab-to: var(--void-bg-0);
+    --llm-slab-hair: var(--void-border);
+    --llm-slab-ink: var(--void-fg-0);
+    --llm-slab-meta: var(--void-fg-2);
+  }
+`;
 
 // 应用骨架：左 rail + 右主列
 export const AppShell = styled.div`
@@ -327,7 +347,7 @@ export const SlabEyebrow = styled.p`
   font-weight: 600;
   letter-spacing: 3.2px;
   text-transform: uppercase;
-  color: ${c.secondary};
+  color: ${c.slabMeta};
 `;
 
 // 石板大标题
@@ -337,14 +357,14 @@ export const SlabTitle = styled.h2`
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.4px;
-  color: ${c.ink};
+  color: ${c.slabInk};
 `;
 
 // 石板副题
 export const SlabSub = styled.p`
   margin: 0;
   font-size: ${t.meta};
-  color: ${c.secondary};
+  color: ${c.slabMeta};
 `;
 
 // 石板内实时指标胶囊
@@ -357,24 +377,31 @@ export const SlabLive = styled.div`
   padding: 7px 16px;
   border: 1px solid ${c.slabHair};
   border-radius: ${r.full};
-  background: ${c.pebble};
-  color: ${c.text};
+  background: color-mix(in srgb, ${c.slabInk} 8%, transparent);
+  color: ${c.slabMeta};
   font-size: ${t.meta};
 
   b {
-    color: ${c.ink};
+    color: ${c.slabInk};
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 `;
 
-// 石板操作行
+// 石板操作行：按钮统一胶囊形
 export const SlabActions = styled.div`
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   justify-content: center;
+
+  .ant-btn {
+    border-radius: ${r.full};
+    min-height: 40px;
+    padding: 0 22px;
+    font-weight: 600;
+  }
 `;
 
 // 面板卡（pebble 大圆角）

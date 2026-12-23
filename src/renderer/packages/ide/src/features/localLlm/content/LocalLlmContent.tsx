@@ -33,6 +33,7 @@ import {
   MainCol,
   TopBar,
   TopActions,
+  SlabSkin,
 } from '../theme/plinthShell.styles';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
@@ -126,6 +127,7 @@ export function LocalLlmContent(): ReactElement {
   return (
     <PageRoot>
       <LocalLlmModalSkin />
+      <SlabSkin />
       <ModuleGate controller={controller}>
         <ReadyWorkspace controller={controller} />
       </ModuleGate>

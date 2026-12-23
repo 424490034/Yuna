@@ -31,6 +31,26 @@ export const LocalLlmModalSkin = createGlobalStyle`
   .local-llm-modal .ant-modal-body {
     font-size: var(--void-font-size-md);
   }
+
+  /* 弹窗内分段器：下沉轨道 + 白色活动胶囊（Plinth segmented 形态） */
+  .local-llm-modal .ant-segmented {
+    background: var(--void-bg-2);
+    border: 1px solid var(--void-border-soft);
+    border-radius: var(--void-pill);
+    padding: 3px;
+  }
+
+  .local-llm-modal .ant-segmented .ant-segmented-item {
+    border-radius: var(--void-pill);
+    color: var(--void-fg-1);
+  }
+
+  .local-llm-modal .ant-segmented .ant-segmented-item-selected {
+    background: var(--void-bg-0);
+    color: var(--void-fg-0);
+    font-weight: 600;
+    box-shadow: var(--void-shadow-card);
+  }
 `;
 
 // 页面根容器：铺满窗口并允许子区域独立滚动

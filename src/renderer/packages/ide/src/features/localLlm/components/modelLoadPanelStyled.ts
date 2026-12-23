@@ -24,7 +24,7 @@ export const ToggleRow = styled.div`
   gap: 8px;
 `;
 
-// 底部操作区：卡片内上分隔线
+// 底部操作区：卡片内上分隔线，按钮胶囊化
 export const Footer = styled.div`
   display: flex;
   align-items: center;
@@ -33,6 +33,12 @@ export const Footer = styled.div`
   margin-top: 2px;
   padding-top: 12px;
   border-top: 1px solid ${theme.borderSoft};
+
+  .ant-btn {
+    border-radius: 9999px;
+    min-height: 38px;
+    font-weight: 600;
+  }
 `;
 
 // 操作提示
