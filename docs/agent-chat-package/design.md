@@ -144,7 +144,7 @@ useAgentChatRuntime({ workspace, surface, adapter, variant })
 
 | surface | variant 默认 | openFile 默认 | runCommand 默认 | threadScope 默认（featureType） |
 |---|---|---|---|---|
-| `sidebar` | full | 主窗口文件查看器 | terminal:execLine | `app` |
+| `sidebar` | full | notify 降级提示（宿主可覆写为主窗口内建查看/打开方式） | terminal:execLine | `app` |
 | `ide` | compact | IDE 编辑器 tab | terminal:execLine | 缺省（走主进程回落 `app`，IDE agent 域现状不变） |
 | `terminal` | compact | notify 降级提示 | terminal:execLine | `terminal` + featureContext（cwd / terminalTitle / sessionKey / mode） |
 | `browser` | compact | notify 降级提示 | notify 降级提示 | `browser` + featureContext（url / title） |
@@ -165,9 +165,9 @@ useAgentChatRuntime({ workspace, surface, adapter, variant })
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | **A 建包** | `packages/agent-chat` 落地：ui/theme/i18n/ipc 复制 + runtime 收编（对话状态从 AppMainWorkspace 抽进 useAgentChatRuntime）+ surface 默认能力 + 门面导出 | 新包自身 jest 全绿；worktree 实例独立可运行 |
-| **B IDE 切换** | AppMainWorkspace / 编辑器 rail / 侧边对话 / AgentLeftSidebar·CenterColumn 切 import 新包；删除 IDE 内旧 panel 组件树与对话数据 hooks（双轨并行期旧文件保留，切换验证后删除） | IDE 既有 207 套件迁移后全绿；agent 三栏 + editor 布局 + 侧边对话实机回归 |
+| **B IDE 切换** | AppMainWorkspace / 编辑器 rail / 侧边对话 / AgentLeftSidebar·CenterColumn 切 import 新包；`panelEntry.ts` 同步收缩为纯 re-export 门面（兼容未知引用）；删除 IDE 内旧 panel 组件树与对话数据 hooks（双轨并行期旧文件保留，切换验证后删除） | IDE 既有 207 套件迁移后全绿；agent 三栏 + editor 布局 + 侧边对话实机回归 |
 | **C 主窗口 4 入口切换** | TerminalAiDrawer / WallpaperAiDrawer / Edge AiSidebar / OperatingFloor 改为 `AgentChatWidget + adapter + slots` 注入；删除各自 envelope/embedded hooks 适配层（yunaPanel / AiSidebar 内 100+ 文件收敛） | 4 入口实机验收：发送/流式/审批/模型选择/快捷指令/上下文绑定/跨 surface 会话同步 |
-| **D 收尾** | `panelEntry.ts` 收缩为纯 re-export 门面或删除；全量门禁 | rules:check / lint / typecheck / check:fast 通过 |
+| **D 收尾** | `panelEntry.ts` 在 B 阶段已收缩为纯 re-export 门面（兼容未知引用）；D 阶段用 grep 确认主应用侧引用归零后删除门面并摘除深链检查中的对应登记 | rules:check / lint / typecheck / check:fast 通过 |
 
 每阶段独立 commit（`feat(agent-chat): ...` 中文提交信息）；阶段间可回退（B/C 切换 commit 独立于复制 commit）。
 
