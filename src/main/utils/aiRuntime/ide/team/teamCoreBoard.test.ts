@@ -174,4 +174,14 @@ describe('teamCoreBoard 任务板纯逻辑', () => {
     expect(claim.result.task.status).toBe('in_progress');
     const done = run(claim.snapshot, 'sub:member-2/sub-1', { action: 'complete', taskId: 'task-2' }, 2);
     expect(done.result.task.status).toBe('completed');
+  });
+  it('子任务最多 3 层，嵌套子代理可以继续下派', () => {
+    let s = makeSnapshot();
+    s = run(s, 'lead', { action: 'create', title: 'L1', owner: 'member-2' }).snapshot;
+    s = run(s, 'member-2', { action: 'create', title: 'L2', parentTaskId: 'task-1', owner: 'sub:member-2/sub-1' }).snapshot;
+    s = run(s, 'sub:member-2/sub-1', { action: 'create', title: 'L3', parentTaskId: 'task-2', owner: 'sub:member-2/sub-1/sub-2' }).snapshot;
+    expect(s.tasks.some((x) => x.id === 'task-3' && x.parentTaskId === 'task-2')).toBe(true);
+    expect(() =>
+      run(s, 'sub:member-2/sub-1/sub-2', { action: 'create', title: 'L4', parentTaskId: 'task-3', owner: 'sub:member-2/sub-1/sub-2/sub-3' }),
+    ).toThrow(/INVALID/);
   });});
