@@ -64,8 +64,15 @@ export function isReadOnlyBrowserAction(params: unknown): boolean {
     return false;
   }
   const action = (params as { action?: unknown }).action;
-  // info 状态、页面快照和截图只观察当前页面
-  return action === 'status' || action === 'snapshot' || action === 'screenshot';
+  // info 简化协议的状态/快照/截图与完整协议的标签列表/控制台/错误读取均只观察
+  return (
+    action === 'status' ||
+    action === 'snapshot' ||
+    action === 'screenshot' ||
+    action === 'tabs' ||
+    action === 'console' ||
+    action === 'errors'
+  );
 }
 
 /** 能力结果转模型可见内容（文本 + 图片） */

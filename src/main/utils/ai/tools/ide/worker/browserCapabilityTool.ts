@@ -17,6 +17,8 @@ import { ensureYunaBrowserRelay, probeYunaBrowserRelay } from './browserRelayHos
 import { probeRelayTargets } from './browserRelayTargetProbe';
 import { reapOrphanBrowsers } from './orphanBrowserReaper';
 import { settleWithin } from './settleWithin';
+import { appendIdeCdpHint } from './ideCdpEndpoint';
+import { normalizeCapabilityChainArgs } from './capabilityChainArgs';
 import {
   routeBrowserCapability,
   type BrowserCapabilityAdapter,
@@ -61,6 +63,138 @@ function toRecord(value: unknown): Record<string, unknown> | undefined {
     return value as Record<string, unknown>;
   }
   return undefined;
+}
+
+/** 需要按登录态策略分流的完整协议动作 */
+const BROWSER_ROUTE_ACTIONS = new Set(['open', 'targets']);
+
+/** 旧固定 relay 端点（动态端口不可用时的回退端口；与 capabilitySession 历史注入一致） */
+const LEGACY_RELAY_ENDPOINT = 'http://127.0.0.1:9224';
+
+/** 仅简化协议动作：由内置浏览器 / 电脑控制处理，外置完整协议不处理 */
+const SIMPLIFIED_ONLY_BROWSER_ACTIONS = new Set(['status', 'snapshot', 'act', 'screenshot']);
+
+/** 内置浏览器与电脑控制支持的简化动作 */
+const HOST_BROWSER_ACTIONS = new Set(['status', 'open', 'snapshot', 'act', 'screenshot', 'close']);
+
+/** 读取模型显式传入的 app（仅字符串形态有效，去掉首尾空白后返回） */
+function readBrowserApp(params: Record<string, unknown>): string | undefined {
+  const app = params.app;
+  if (typeof app !== 'string') {
+    return undefined;
+  }
+  const trimmed = app.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/** 判定 app 是否指向 relay（关键字、探活命中的端点或旧固定端点） */
+function isRelayBrowserApp(app: string, relayEndpointUrl: string | undefined): boolean {
+  const normalized = app.replace(/\/+$/, '');
+  if (normalized === 'relay' || normalized === LEGACY_RELAY_ENDPOINT) {
+    return true;
+  }
+  return !!relayEndpointUrl && normalized === relayEndpointUrl.replace(/\/+$/, '');
+}
+
+/** open 的 insecure 是否会命中 relay（relay 未转发 CDP Security 域，无法忽略证书） */
+function openInsecureHitsRelay(
+  params: Record<string, unknown>,
+  explicit: string | undefined,
+  mode: 'auto' | 'dedicated',
+  relayConnected: boolean,
+  relayEndpointUrl: string | undefined,
+): boolean {
+  if (params.insecure !== true) {
+    return false;
+  }
+  if (mode === 'dedicated') {
+    // info dedicated 连显式 relay 都会改写为 auto（走自有浏览器），insecure 可用
+    return false;
+  }
+  if (explicit !== undefined) {
+    return relayConnected && isRelayBrowserApp(explicit, relayEndpointUrl);
+  }
+  return relayConnected;
+}
+
+/**
+ * 按登录态策略补全本次完整协议动作的 app（显式 app 优先；dedicated 不使用 relay；auto 连接 relay 时保留默认）
+ */
+function applyBrowserMode(
+  params: unknown,
+  mode: 'auto' | 'dedicated',
+  relayConnected: boolean,
+  relayEndpointUrl: string | undefined,
+): unknown {
+  const record = toRecord(params);
+  if (!record) {
+    return params;
+  }
+  const action = record.action;
+  if (typeof action !== 'string' || !BROWSER_ROUTE_ACTIONS.has(action)) {
+    return params;
+  }
+  const explicit = readBrowserApp(record);
+  const withExplicit = explicit === record.app ? params : { ...record, app: explicit };
+  if (mode === 'dedicated') {
+    if (explicit !== undefined && !isRelayBrowserApp(explicit, relayEndpointUrl)) {
+      return withExplicit;
+    }
+    return { ...record, app: 'auto' };
+  }
+  if (explicit !== undefined) {
+    return withExplicit;
+  }
+  if (relayConnected) {
+    return params;
+  }
+  return { ...record, app: 'auto' };
+}
+
+/** 一等捕获动作：console/errors 直接读页面的环形捕获缓冲 */
+type BrowserCaptureAction = 'console' | 'errors';
+
+/** 判定是否为一等捕获动作 */
+function isCaptureAction(action: string): action is BrowserCaptureAction {
+  return action === 'console' || action === 'errors';
+}
+
+/** 构建捕获选项：仅保留显式传入的字段，避免把 undefined 透传给上游 */
+function buildCaptureOptions(params: Record<string, unknown>): Record<string, unknown> | null {
+  const options: Record<string, unknown> = {};
+  if (typeof params.level === 'string') {
+    options.level = params.level;
+  }
+  if (typeof params.since === 'number') {
+    options.since = params.since;
+  }
+  if (typeof params.limit === 'number') {
+    options.limit = params.limit;
+  }
+  if (typeof params.clear === 'boolean') {
+    options.clear = params.clear;
+  }
+  return Object.keys(options).length > 0 ? options : null;
+}
+
+/** 把 console/errors 一等动作翻译为上游 call 链（上游动作集合不直接暴露二者） */
+function toCaptureCallParams(
+  params: Record<string, unknown>,
+  action: BrowserCaptureAction,
+): Record<string, unknown> {
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'level' || key === 'since' || key === 'limit' || key === 'clear' || key === 'action') {
+      continue;
+    }
+    rest[key] = value;
+  }
+  const options = buildCaptureOptions(params);
+  return {
+    ...rest,
+    action: 'call',
+    chain: [{ method: action, args: options ? [options] : [] }],
+  };
 }
 
 /** 构造能力不可用结果 */
@@ -227,18 +361,73 @@ export function createBrowserCapabilityTool(
   /** 创建外置适配器：上游 isError 即业务错误，探活未连接即能力不可用 */
   const createExternalAdapter = (): BrowserCapabilityAdapter => {
     return async (request) => {
-      const unavailableReason = await resolveExternalAvailability(
-        session,
-        lastPreferences,
-        options,
-        lastBridge,
-      );
-      if (unavailableReason) {
-        return { kind: 'unavailable', reason: unavailableReason };
+      const record = toRecord(request);
+      const action = typeof record?.action === 'string' ? record.action : '';
+      const simplifiedOnly = SIMPLIFIED_ONLY_BROWSER_ACTIONS.has(action);
+      // info 简化动作沿用当前探活/恢复链，之后交给内置或 CUA；完整 open/targets 也需先探活 relay
+      if (simplifiedOnly || BROWSER_ROUTE_ACTIONS.has(action)) {
+        const unavailableReason = await resolveExternalAvailability(
+          session,
+          lastPreferences,
+          options,
+          lastBridge,
+        );
+        if (unavailableReason) {
+          return { kind: 'unavailable', reason: unavailableReason };
+        }
       }
+      if (simplifiedOnly) {
+        return {
+          kind: 'unavailable',
+          reason: '外部浏览器仅支持完整协议动作，简化动作交由内置浏览器或电脑控制',
+        };
+      }
+      const mode = session.getExternalBrowserMode?.() ?? 'auto';
+      let relayConnected = false;
+      let relayEndpointUrl: string | undefined;
+      if (mode === 'auto' && BROWSER_ROUTE_ACTIONS.has(action)) {
+        try {
+          await ensureYunaBrowserRelay();
+          const snapshot = await probeYunaBrowserRelay();
+          relayConnected = snapshot.connected;
+          relayEndpointUrl = snapshot.endpointUrl;
+          if (relayEndpointUrl) {
+            session.setRelayEndpointUrl?.(relayEndpointUrl);
+          }
+        } catch {
+          relayConnected = false;
+          relayEndpointUrl = undefined;
+        }
+      }
+      if (
+        record &&
+        action === 'open' &&
+        openInsecureHitsRelay(record, readBrowserApp(record), mode, relayConnected, relayEndpointUrl)
+      ) {
+        return {
+          kind: 'business-error',
+          error: {
+            content: [
+              {
+                type: 'text',
+                text: 'insecure is not supported through the relay: the relay does not forward the CDP Security domain (Security.setIgnoreCertificateErrors). Use app: "chromium" when certificates must be ignored.',
+              },
+            ],
+            isError: true,
+          },
+        };
+      }
+      const normalizedParams = normalizeCapabilityChainArgs(
+        applyBrowserMode(request, mode, relayConnected, relayEndpointUrl),
+      );
+      const normalizedRecord = toRecord(normalizedParams);
+      const upstreamParams =
+        normalizedRecord && isCaptureAction(action)
+          ? toCaptureCallParams(normalizedRecord, action)
+          : normalizedParams;
       try {
         const prelude = await ensurePrelude();
-        const raw = await prelude.invoke(request, { session, toolCallId: 'browser', signal: lastSignal });
+        const raw = await prelude.invoke(upstreamParams, { session, toolCallId: 'browser', signal: lastSignal });
         const translated = toCapabilityToolResult(raw);
         if (translated.isError) {
           return { kind: 'business-error', error: raw };
@@ -252,12 +441,25 @@ export function createBrowserCapabilityTool(
 
   /** 创建主机桥适配器：内置与 CUA 均由主进程执行 */
   const createHostAdapter = (target: 'builtin' | 'cua'): BrowserCapabilityAdapter => {
-    return async (request) => invokeHostBridge(lastBridge, target, request);
+    return async (request) => {
+      const action = toRecord(request)?.action;
+      if (typeof action !== 'string' || !HOST_BROWSER_ACTIONS.has(action)) {
+        const label = typeof action === 'string' && action ? action : '(missing)';
+        return {
+          kind: 'unavailable',
+          reason:
+            target === 'builtin'
+              ? `内置浏览器不支持动作 ${label}`
+              : `CUA 不支持动作 ${label}`,
+        };
+      }
+      return invokeHostBridge(lastBridge, target, request);
+    };
   };
 
   return {
     name: 'browser',
-    description: BROWSER_CAPABILITY_DESCRIPTION,
+    description: appendIdeCdpHint(BROWSER_CAPABILITY_DESCRIPTION),
     parameters: BROWSER_CAPABILITY_PARAMETERS,
     invoke: async (params, signal, preferences, bridge): Promise<CapabilityToolResult> => {
       lastPreferences = preferences;

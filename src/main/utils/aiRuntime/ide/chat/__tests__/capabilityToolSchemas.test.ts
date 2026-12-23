@@ -29,13 +29,12 @@ describe('统一浏览器能力 schema 一致性', () => {
     expect(zodOperation.enum).toEqual(wire?.enum);
   });
 
-  it('顶层参数集合两侧一致且没有后端浏览器选择入口', () => {
+  it('顶层参数集合两侧一致且包含完整外置协议与简化协议参数', () => {
     const wire = Object.keys(BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, unknown>)
       .sort();
     const zodKeys = Object.keys(readProperties(browserCapabilityInputSchema)).sort();
     expect(zodKeys).toEqual(wire);
-    expect(zodKeys).not.toContain('app');
-    expect(zodKeys).not.toContain('argv');
+    expect(zodKeys).toEqual(expect.arrayContaining(['app', 'argv', 'chain', 'allowed_domains', 'operation', 'full_page']));
   });
 
   it('两侧顶层必填字段均为 action', () => {
@@ -44,8 +43,19 @@ describe('统一浏览器能力 schema 一致性', () => {
     expect(browserCapabilityInputSchema.safeParse({ action: 'status' }).success).toBe(true);
   });
 
+  it('完整协议动作与简化协议动作均被主进程入参校验接受', () => {
+    expect(
+      browserCapabilityInputSchema.safeParse({
+        action: 'call',
+        chain: [{ method: 'ariaSnapshot', args: [] }],
+      }).success,
+    ).toBe(true);
+    expect(browserCapabilityInputSchema.safeParse({ action: 'tabs' }).success).toBe(true);
+    expect(browserCapabilityInputSchema.safeParse({ action: 'console', limit: 20 }).success).toBe(true);
+    expect(browserCapabilityInputSchema.safeParse({ action: 'snapshot' }).success).toBe(true);
+  });
+
   it('非法动作被主进程入参校验拒绝', () => {
-    expect(browserCapabilityInputSchema.safeParse({ action: 'targets' }).success).toBe(false);
-    expect(browserCapabilityInputSchema.safeParse({ action: 'console' }).success).toBe(false);
+    expect(browserCapabilityInputSchema.safeParse({ action: 'mystery' }).success).toBe(false);
   });
 });

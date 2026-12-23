@@ -252,9 +252,96 @@ describe('browserCapabilityTool', () => {
 
   it('参数 schema 声明统一动作枚举', () => {
     const actions = BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>;
-    expect(actions.action.enum).toEqual(['status', 'open', 'snapshot', 'act', 'screenshot', 'close']);
+    expect(actions.action.enum).toEqual([
+      'status',
+      'open',
+      'snapshot',
+      'act',
+      'screenshot',
+      'close',
+      'run',
+      'call',
+      'tabs',
+      'targets',
+      'console',
+      'errors',
+    ]);
     expect(BROWSER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
     expect(BROWSER_CAPABILITY_PARAMETERS.additionalProperties).toBe(false);
+  });
+
+  it('完整协议动作直接交给外置浏览器，不因 relay 不可用被拦截', async () => {
+    mockRelayState.connected = false;
+    const calls: unknown[] = [];
+    const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory(calls));
+    const result = await tool.invoke({ action: 'tabs' });
+    expect(result.outcome).toBe('success');
+    expect(calls).toEqual([{ action: 'tabs' }]);
+  });
+
+  it('完整协议的 console/errors 捕获参数翻译为上游 call 链', async () => {
+    const calls: unknown[] = [];
+    const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory(calls));
+    const result = await tool.invoke({
+      action: 'console',
+      level: 'warn',
+      since: 3,
+      limit: 5,
+      clear: true,
+    });
+    expect(result.outcome).toBe('success');
+    expect(calls[0]).toEqual({
+      action: 'call',
+      chain: [{ method: 'console', args: [{ level: 'warn', since: 3, limit: 5, clear: true }] }],
+    });
+  });
+
+  it('简化动作在外置可用时仍交给内置浏览器执行', async () => {
+    const calls: unknown[] = [];
+    const { bridge, requests } = makeBridge({
+      builtin: async () => ({ content: [{ type: 'text', text: 'snapshot-ok' }] }),
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory(calls));
+    const result = await tool.invoke({ action: 'snapshot' }, undefined, undefined, bridge);
+    expect(calls).toEqual([]);
+    expect(result.outcome).toBe('success');
+    expect(result.details).toMatchObject({ source: 'builtin' });
+    expect(requests.map((item) => item.target)).toEqual(['builtin']);
+  });
+
+  it('内置/CUA 不支持完整协议动作时明确返回能力不可用且不调用主机桥', async () => {
+    const { bridge, requests } = makeBridge({});
+    const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory([]), {
+      forceBuiltinBrowser: true,
+    });
+    const result = await tool.invoke(
+      { action: 'run', code: '1 + 1' },
+      undefined,
+      undefined,
+      bridge,
+    );
+    expect(result.outcome).toBe('unavailable');
+    expect(result.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('内置浏览器不支持动作 run'),
+    });
+    expect(requests).toEqual([]);
+  });
+
+  it('relay 连接下 open insecure 明确拒绝而非被忽略', async () => {
+    const calls: unknown[] = [];
+    const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory(calls));
+    const result = await tool.invoke({
+      action: 'open',
+      url: 'https://example.com',
+      insecure: true,
+    });
+    expect(result.outcome).toBe('business-error');
+    expect(result.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('insecure is not supported through the relay'),
+    });
+    expect(calls).toEqual([]);
   });
 
   it('宿主动作结果经转译后产出内容块与结构化明细', async () => {
