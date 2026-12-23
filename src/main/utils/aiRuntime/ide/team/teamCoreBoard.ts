@@ -346,6 +346,13 @@ export function applyTeamCommand(input: {
       const parent = board.find((x) => x.id === command.parentTaskId && !x.deleted);
       if (!parent) throw err(INVALID, `父任务不存在：${command.parentTaskId}`);
       if (parent.ownerId !== actor.id) throw err(DENIED, '只能在自己负责的任务下创建子任务');
+      let depth = 0;
+      let cursor: TeamTask | undefined = parent;
+      while (cursor && depth <= 3) {
+        depth += 1;
+        cursor = cursor.parentTaskId ? board.find((x) => x.id === cursor.parentTaskId && !x.deleted) : undefined;
+      }
+      if (depth >= 3) throw err(INVALID, '子任务层级超过上限（3 层）');
     }
     const deps = cleanDeps(command.dependsOn, draftId, board, err);
     let ownerId = '';
@@ -353,7 +360,9 @@ export function applyTeamCommand(input: {
       if (command.parentTaskId) {
         // 子任务只能派给当前负责人自己的子代理（sub:<owner>/sub-N），或留给自己
         const raw = String(command.owner).trim();
-        if (!(raw === actor.id || raw.startsWith(`sub:${actor.id}/`))) {
+        // 成员：sub:<actor>/sub-N；子代理：沿用自身路径再追加 /sub-N（递归）
+        const childPrefix = actor.id.startsWith('sub:') ? `${actor.id}/sub-` : `sub:${actor.id}/sub-`;
+        if (!(raw === actor.id || raw.startsWith(childPrefix))) {
           throw err(DENIED, '子任务只能派给自己或自己派生的子代理');
         }
         ownerId = raw;
