@@ -61,7 +61,8 @@
 - [x] 包内运行时新增 capabilities 支持：`runtime/capabilities.ts` 归一化（permissionMode → 自动审批，其余字段上报）、共享会话 `handleSend` 第 4 参 capabilities + 自动审批；`actions.send` / `actions.appendComposerText`；adapter 新增 `registerSender` / `onStateChange` / `onActions`；
 - [x] 删除 Edge 旧适配层：`EdgePanelView.tsx`、`hooks/useEdgeYuna{Chat,Session,Approval}.ts`、`utils/edgeCapabilities.ts` 及对应旧测试（12 项旧 sleep 用例）；Edge 面板集成测试 12 例改写为 mock `agent-chat/src/runtime/useYunaEmbeddedChat` 后全绿；
 - [x] 新增 `capabilities.test.ts` 9 例全绿。
-- [ ] 删除 `features/ai/yunaPanel` 旧运行时：现仅剩 `useYunaFeatureWorkspace` / `useContextProject` / `modelBridgeRpc`（WhalePet）与少量 types 被引用；对应旧测试（useWallpaperEmbeddedChat 等）需迁移或删除。
+- [x] 删除 `features/ai/yunaPanel` 旧运行时 27 个文件（旧嵌入会话/面板 props/运行时桥/模型桥等副本）与 17 个旧测试、壁纸 `useWallpaperEmbeddedChat.test.tsx`（测已删除的旧 hook）；保留宿主级工具：`useYunaFeatureWorkspace` / `useContextProject` / `modelBridgeRpc`（WhalePet） / `types` 与 3 个测试桩（modelBridgeTestUtils 改指包内 modelBridgeCore/Refresh）；Edge `types.ts` 移除废弃 `EdgeYunaChatResult`/`EdgeYunaSessionApi`，测试夹具改用包内 `YunaEmbeddedChatResult`；
+- [x] 依赖变更后的相关测试：19 套件 / 110 用例全绿（yunaPanel 剩余、Edge、终端、壁纸、WhalePet、agent-chat 包）；tsgo renderer 0 错误。
 - [x] 主窗口侧边栏接入：Edge 侧栏即 `surface="browser"` 的 compact 形态；`surface="sidebar"`（full 形态，内置会话列表）示例见 README。
 
 ### Task D：门禁与收尾（进行中）

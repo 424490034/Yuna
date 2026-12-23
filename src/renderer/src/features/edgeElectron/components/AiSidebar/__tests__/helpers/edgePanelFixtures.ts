@@ -3,7 +3,8 @@ import type {
   YunaPanelChatSource,
   YunaPanelNativeRuntime,
 } from '../../../../../ai/yunaPanel/types';
-import type { EdgeTabInfo, EdgeYunaChatResult } from '../../types';
+import type { YunaEmbeddedChatResult } from '../../../../../../../packages/agent-chat/src/runtime/useYunaEmbeddedChat';
+import type { EdgeTabInfo } from '../../types';
 
 // info 对话 Tab 栏线程行（仅统计有用户消息的线程）
 export const THREAD = {
@@ -62,8 +63,8 @@ export function createNative(
 
 // info 构造嵌入会话（线程 Tab 栏与面板共用同一份数据）
 export function createEmbeddedChat(
-  overrides: Partial<EdgeYunaChatResult> = {},
-): EdgeYunaChatResult {
+  overrides: Partial<YunaEmbeddedChatResult> = {},
+): YunaEmbeddedChatResult {
   // info 线程域桩：列表/当前线程/刷新入口
   const threadsApi = {
     threads: {
@@ -79,16 +80,16 @@ export function createEmbeddedChat(
     selectThread: jest.fn(async () => undefined),
     currentThreadModelId: '',
     setCurrentThreadModelId: jest.fn(async () => undefined),
-  } as unknown as EdgeYunaChatResult['threadsApi'];
+  } as unknown as YunaEmbeddedChatResult['threadsApi'];
 
   return {
     source: createSource(),
     native: createNative(),
     threadsApi,
     shell: undefined,
-    sendWithCapabilities: jest.fn(async () => undefined),
     autoApproveActive: false,
     unsupportedCapabilities: [],
     ...overrides,
   };
 }
+

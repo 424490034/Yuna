@@ -3,7 +3,7 @@ import type {
   YunaPanelChatSource,
   YunaPanelNativeRuntime,
 } from '../../../../../ai/yunaPanel/types';
-import type { YunaEmbeddedThreadsApi } from '../../../../../ai/yunaPanel/useYunaEmbeddedThreads';
+import type { YunaEmbeddedThreadsApi } from '../../../../../../../packages/agent-chat/src/runtime/useYunaEmbeddedThreads';
 import type { ThreadInfo } from '../../../../../../../packages/agent-chat/src/panelEntry';
 
 // info 线程桩：抽屉只展示有用户消息且归属今日的线程
@@ -94,3 +94,4 @@ export function resetEmbeddedState(): void {
   mockEmbeddedState.native = createNative();
   mockEmbeddedState.threadsApi = createThreadsApiStub();
 }
+

@@ -6,7 +6,8 @@ import {
   useUserThemeContext,
 } from '../../../../../providers/userThemeConfig';
 import type { YunaPanelProps } from '../../../../ai/yunaPanel/types';
-import type { EdgeTabInfo, EdgeYunaChatResult } from '../types';
+import type { YunaEmbeddedChatResult } from '../../../../../../packages/agent-chat/src/runtime/useYunaEmbeddedChat';
+import type { EdgeTabInfo } from '../types';
 import {
   resetYunaModelBridgeForTests,
 } from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
@@ -31,7 +32,7 @@ jest.mock('../../../../../../packages/agent-chat/src/panelEntry', () => {
 });
 
 // info 嵌入会话桩：容器内部创建，测试通过该桩注入数据源与翻译
-let mockEmbedded: EdgeYunaChatResult;
+let mockEmbedded: YunaEmbeddedChatResult;
 
 // info hook 入参捕获
 const mockHookState: {
