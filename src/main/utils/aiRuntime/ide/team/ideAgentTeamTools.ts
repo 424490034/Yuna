@@ -143,7 +143,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
 
   /** 新建任务（独立工具：等价 team_task_update action=create） */
   const team_task_create = aiTool({
-    description: '在团队任务板上新建一个任务：标题、可选详情/依赖（depends_on 任务编号）/写入范围（write_scopes 相对工作区）/负责人 owner。',
+    description: '在团队任务板上新建一个任务：标题、可选详情/依赖（depends_on 任务编号）/写入范围（write_scopes 相对工作区）/负责人 owner；parent_task_id 用于在自有任务下建子任务（顶层任务仅协调者能建，子任务只能派给自己派生的子代理）。',
     inputSchema: z.object({
       title: z.string().min(1),
       detail: z.string().optional(),
