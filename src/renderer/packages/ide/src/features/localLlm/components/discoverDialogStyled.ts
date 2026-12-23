@@ -118,3 +118,40 @@ export const UpdateRow = styled.div`
   justify-content: space-between;
   gap: 8px;
 `;
+
+// 显存档位切换行
+export const TierRow = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textMuted};
+`;
+
+// 档位行前缀文案
+export const TierLabel = styled.span`
+  margin-right: 2px;
+`;
+
+// 推荐文件行
+export const RecommendRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-lg);
+  background: ${theme.overlay};
+`;
+
+// 推荐文件文案
+export const RecommendText = styled.span`
+  min-width: 0;
+  font-size: var(--void-font-size-xs);
+  line-height: 1.5;
+  color: ${theme.textSecondary};
+`;

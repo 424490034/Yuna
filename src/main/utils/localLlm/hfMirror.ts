@@ -24,31 +24,68 @@ function isAborted(signal?: AbortSignal | null): boolean {
   return signal?.aborted === true;
 }
 
-// 先请求主域；异常或非 2xx 时用镜像域重试一次，返回最后一次的响应
+// 主域网络层失败的熔断截止时间戳：期内请求直接优先镜像，避免每次先等主域超时
+let mirrorPreferredUntil = 0;
+
+// 熔断时长：5 分钟
+const MIRROR_PREFER_MS = 5 * 60 * 1000;
+
+// 记录主域网络层失败，开启或延长熔断
+function preferMirrorForAWhile(): void {
+  mirrorPreferredUntil = Date.now() + MIRROR_PREFER_MS;
+}
+
+// 重置镜像熔断（测试与手动恢复使用）
+export function resetHfMirrorPreference(): void {
+  mirrorPreferredUntil = 0;
+}
+
+// 主域与镜像按序尝试：熔断期镜像优先，否则主域优先；主域异常或非 2xx 时回退另一个
 export async function fetchWithHfFallback(
   fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
   url: string,
   init?: RequestInit,
 ): Promise<Response> {
-  let firstError: unknown = null;
-  let first: Response | null = null;
-  try {
-    first = await fetchImpl(url, init);
-  } catch (error) {
-    if (isAborted(init?.signal)) {
-      throw error;
-    }
-    firstError = error;
-  }
-  if (first !== null && (first.ok || isAborted(init?.signal))) {
-    return first;
-  }
   const mirror = toHfMirrorUrl(url);
   if (mirror === url) {
-    if (first !== null) {
-      return first;
-    }
-    throw firstError;
+    return fetchImpl(url, init);
   }
-  return fetchImpl(mirror, init);
+  const preferMirror = Date.now() < mirrorPreferredUntil;
+  const order = preferMirror ? [mirror, url] : [url, mirror];
+  let lastError: unknown = null;
+  let lastResponse: Response | null = null;
+  for (const [index, target] of order.entries()) {
+    try {
+      const response = await fetchImpl(target, init);
+      if (response.ok) {
+        // 主域恢复成功则解除熔断
+        if (target === url) {
+          mirrorPreferredUntil = 0;
+        }
+        return response;
+      }
+      // 非 2xx：非末位候选时继续尝试下一个
+      lastResponse = response;
+      if (index < order.length - 1) {
+        continue;
+      }
+      return response;
+    } catch (error) {
+      if (isAborted(init?.signal)) {
+        throw error;
+      }
+      // 主域网络层失败：开启熔断
+      if (target === url) {
+        preferMirrorForAWhile();
+      }
+      lastError = error;
+      if (index === order.length - 1 && lastResponse === null) {
+        throw error;
+      }
+    }
+  }
+  if (lastResponse) {
+    return lastResponse;
+  }
+  throw lastError;
 }

@@ -14,7 +14,15 @@ import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
 import { DiscoverUpdates } from './DiscoverUpdates';
 import { DiscoverResults } from './DiscoverResults';
-import { isActiveDownload } from './discoverHelpers';
+import {
+  defaultTierGb,
+  isActiveDownload,
+  pickRecommendedFile,
+  repoFitBadge,
+} from './discoverHelpers';
+
+// 自动探测详情的前 N 个仓库
+const PROBE_TOP_N = 6;
 
 // 发现窗口属性
 interface DiscoverDialogProps {
@@ -54,6 +62,34 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
   const [updatesLoading, setUpdatesLoading] = useState(false);
   // 更新检查失败
   const [updatesFailed, setUpdatesFailed] = useState(false);
+  // 自动探测到的仓库文件详情（repoId -> files）
+  const [probeMap, setProbeMap] = useState<Record<string, LocalLlmDiscoverFile[]>>({});
+  // 探测进行中
+  const [probing, setProbing] = useState(false);
+  // 显存档位（GB）
+  const [tierGb, setTierGb] = useState<number>(12);
+
+  // 打开窗口时读取本机最大显存，初始化默认档位
+  useEffect(() => {
+    if (!props.open) {
+      return;
+    }
+    let active = true;
+    void localLlmApi
+      .readSnapshot()
+      .then((snapshot) => {
+        if (!active) {
+          return;
+        }
+        const gpus = snapshot.capabilities?.hardware?.gpus ?? [];
+        const maxGpu = gpus.reduce((max, gpu) => Math.max(max, gpu.memoryBytes), 0);
+        setTierGb(defaultTierGb(maxGpu));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [props.open]);
 
   // 触发搜索；搜索中忽略重复触发
   const handleSearch = useCallback(
@@ -65,7 +101,30 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
       setLoading(true);
       setFailed(false);
       try {
-        setModels(await localLlmApi.discoverModels(keyword, 20));
+        const found = await localLlmApi.discoverModels(keyword, 20);
+        setModels(found);
+        setProbeMap({});
+        // 自动探测前几个仓库的文件大小，用于本机可运行判断与推荐
+        const targets = found.slice(0, PROBE_TOP_N);
+        if (targets.length > 0) {
+          setProbing(true);
+          void Promise.allSettled(
+            targets.map(async (model) => ({
+              id: model.id,
+              files: await localLlmApi.discoverModelFiles(model.id),
+            })),
+          )
+            .then((results) => {
+              const next: Record<string, LocalLlmDiscoverFile[]> = {};
+              for (const item of results) {
+                if (item.status === 'fulfilled') {
+                  next[item.value.id] = item.value.files;
+                }
+              }
+              setProbeMap(next);
+            })
+            .finally(() => setProbing(false));
+        }
       } catch {
         setFailed(true);
         setModels(null);
@@ -272,6 +331,12 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
         loading={loading}
         failed={failed}
         models={models}
+        probeMap={probeMap}
+        probing={probing}
+        tierGb={tierGb}
+        onTier={setTierGb}
+        recommendedOf={(model) => pickRecommendedFile(probeMap[model.id] ?? [], tierGb * 1024 * 1024 * 1024)}
+        badgeOf={(model) => repoFitBadge(probeMap[model.id] ?? [], tierGb * 1024 * 1024 * 1024)}
         filesLoadingId={filesLoadingId}
         detailId={detailId}
         detailFiles={detailFiles}

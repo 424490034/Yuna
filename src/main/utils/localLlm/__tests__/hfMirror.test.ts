@@ -1,7 +1,13 @@
 /**
  * hf-mirror 回退的单元测试。
  */
-import { HF_MIRROR_ORIGIN, HF_ORIGIN, fetchWithHfFallback, toHfMirrorUrl } from '../hfMirror';
+import {
+  HF_MIRROR_ORIGIN,
+  HF_ORIGIN,
+  fetchWithHfFallback,
+  resetHfMirrorPreference,
+  toHfMirrorUrl,
+} from '../hfMirror';
 
 // 构造 JSON 响应桩
 function jsonResponse(ok: boolean, status = 200): Response {
@@ -21,6 +27,11 @@ describe('toHfMirrorUrl', () => {
 });
 
 describe('fetchWithHfFallback', () => {
+  // 每个用例前重置熔断状态，避免模块级状态互相干扰
+  beforeEach(() => {
+    resetHfMirrorPreference();
+  });
+
   it('主域成功时不请求镜像', async () => {
     const calls: string[] = [];
     const fetchImpl = async (url: string): Promise<Response> => {
@@ -83,5 +94,55 @@ describe('fetchWithHfFallback', () => {
     const res = await fetchWithHfFallback(fetchImpl, 'https://example.com/x');
     expect(res.ok).toBe(false);
     expect(calls.length).toBe(1);
+  });
+
+  it('主域网络失败开启熔断：后续请求镜像优先', async () => {
+    const calls: string[] = [];
+    const flaky = async (url: string): Promise<Response> => {
+      calls.push(url);
+      if (url.startsWith(HF_ORIGIN)) {
+        throw new Error('connection refused');
+      }
+      return jsonResponse(true);
+    };
+    // 第一次：主域失败 → 镜像成功
+    await fetchWithHfFallback(flaky, `${HF_ORIGIN}/api/models`);
+    // 第二次：熔断生效，镜像优先且只请求镜像
+    const before = calls.length;
+    const res = await fetchWithHfFallback(flaky, `${HF_ORIGIN}/api/models?search=b`);
+    expect(res.ok).toBe(true);
+    expect(calls.slice(before)).toEqual([`${HF_MIRROR_ORIGIN}/api/models?search=b`]);
+  });
+
+  it('主域恢复后解除熔断', async () => {
+    let failPrimary = true;
+    const calls: string[] = [];
+    const fetchImpl = async (url: string): Promise<Response> => {
+      calls.push(url);
+      if (url.startsWith(HF_ORIGIN)) {
+        if (failPrimary) {
+          throw new Error('refused');
+        }
+        return jsonResponse(true);
+      }
+      return jsonResponse(true);
+    };
+    await fetchWithHfFallback(fetchImpl, `${HF_ORIGIN}/a`);
+    failPrimary = false;
+    // 熔断期内走镜像
+    await fetchWithHfFallback(fetchImpl, `${HF_ORIGIN}/b`);
+    // 主域被显式请求过一次（镜像优先时不会请求主域），再请求主域成功场景需要新调用直接主域
+    // 通过镜像失败来触发主域请求并解除熔断
+    calls.length = 0;
+    const broken = async (url: string): Promise<Response> => {
+      calls.push(url);
+      if (!url.startsWith(HF_ORIGIN)) {
+        throw new Error('mirror down');
+      }
+      return jsonResponse(true);
+    };
+    const res = await fetchWithHfFallback(broken, `${HF_ORIGIN}/c`);
+    expect(res.ok).toBe(true);
+    expect(calls).toEqual([`${HF_MIRROR_ORIGIN}/c`, `${HF_ORIGIN}/c`]);
   });
 });

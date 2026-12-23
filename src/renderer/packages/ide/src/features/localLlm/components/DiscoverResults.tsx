@@ -2,6 +2,7 @@
  * 模型发现窗口的结果列表：仓库卡片与下载操作。
  */
 import type { ReactElement } from 'react';
+import { useMemo } from 'react';
 import { Button, Spin } from 'antd';
 import {
   CheckCircleOutlined,
@@ -16,7 +17,8 @@ import {
   type LocalLlmModelDownloadStatus,
 } from '../../../../../../../shared/localLlm/contracts';
 import { formatBytes } from '../utils/modelFormat';
-import { fitLabel, formatCount } from './discoverHelpers';
+import { fitLabel, formatCount, VRAM_TIERS_GB } from './discoverHelpers';
+import { ChipPill, TabPill } from '../theme/plinthShell.styles';
 import {
   ResultList,
   ResultItem,
@@ -29,6 +31,10 @@ import {
   FileInfo,
   DownloadMeta,
   Notice,
+  TierRow,
+  TierLabel,
+  RecommendRow,
+  RecommendText,
 } from './discoverDialogStyled';
 
 // 是否运行中的下载
@@ -44,6 +50,20 @@ interface DiscoverResultsProps {
   loading: boolean;
   failed: boolean;
   models: LocalLlmDiscoverModel[] | null;
+  // 自动探测到的仓库文件详情
+  probeMap: Record<string, LocalLlmDiscoverFile[]>;
+  // 探测进行中
+  probing: boolean;
+  // 当前显存档位（GB）
+  tierGb: number;
+  // 切换档位
+  onTier: (gb: number) => void;
+  // 计算仓库推荐文件
+  recommendedOf: (model: LocalLlmDiscoverModel) => LocalLlmDiscoverFile | null;
+  // 计算仓库整体适配徽章
+  badgeOf: (
+    model: LocalLlmDiscoverModel,
+  ) => { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' } | null;
   filesLoadingId: string | null;
   detailId: string | null;
   detailFiles: LocalLlmDiscoverFile[];
@@ -58,7 +78,21 @@ interface DiscoverResultsProps {
 
 // 搜索结果列表
 export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
-  const { downloadTask } = props;
+  const { downloadTask, models, recommendedOf } = props;
+  // 按本机可运行判断排序：有推荐 fits 文件的仓库优先
+  const ordered = useMemo(() => {
+    if (!models) {
+      return [];
+    }
+    return [...models].sort((a, b) => {
+      const aOk = recommendedOf(a)?.fit === 'fits' ? 1 : 0;
+      const bOk = recommendedOf(b)?.fit === 'fits' ? 1 : 0;
+      if (aOk !== bOk) {
+        return bOk - aOk;
+      }
+      return b.downloads - a.downloads;
+    });
+  }, [models, recommendedOf]);
   if (props.loading) {
     return (
       <Notice>
@@ -76,13 +110,31 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
     return <Notice>没有找到匹配的 GGUF 仓库。</Notice>;
   }
   return (
-    <ResultList aria-label="Hugging Face GGUF 搜索结果">
-      {props.models.map((model) => (
+    <>
+      <TierRow>
+        <TierLabel>换个显存档位看看：</TierLabel>
+        {VRAM_TIERS_GB.map((tier) => (
+          <TabPill key={tier} type="button" $active={tier === props.tierGb} onClick={() => props.onTier(tier)}>
+            {tier >= 24 ? '24 GB 以上' : `${tier} GB`}
+          </TabPill>
+        ))}
+        {props.probing ? (
+          <span>
+            <Spin size="small" /> 正在判断本机可运行性…
+          </span>
+        ) : null}
+      </TierRow>
+      <ResultList aria-label="Hugging Face GGUF 搜索结果">
+      {ordered.map((model) => {
+        const badge = props.badgeOf(model);
+        const recommended = props.recommendedOf(model);
+        return (
         <ResultItem key={model.id}>
           <RepoHeader>
             <RepoMain>
               <RepoId>{model.id}</RepoId>
             </RepoMain>
+            {badge ? <ChipPill $tone={badge.tone}>{badge.label}</ChipPill> : null}
             <Button
               type="text"
               size="small"
@@ -101,6 +153,30 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
           {model.ggufFiles.length > 0 ? (
             <RepoMeta>{model.ggufFiles.slice(0, 4).join('、')}</RepoMeta>
           ) : null}
+          {recommended ? (
+            <RecommendRow>
+              <RecommendText>
+                推荐文件：{recommended.quantization ?? recommended.name}（约{' '}
+                {recommended.sizeBytes === null ? '未知' : formatBytes(recommended.sizeBytes)}
+                ），这台电脑可以跑起来
+              </RecommendText>
+              <Button
+                type="primary"
+                shape="round"
+                size="small"
+                icon={<DownloadOutlined />}
+                loading={
+                  downloadTask?.repoId === model.id &&
+                  downloadTask.fileName === recommended.name &&
+                  isActive(downloadTask)
+                }
+                disabled={recommended.downloaded || isActive(downloadTask)}
+                onClick={() => props.onDownload(model.id, recommended)}
+              >
+                下载这个
+              </Button>
+            </RecommendRow>
+          ) : null}
           {props.detailId === model.id ? (
             <FileList aria-label={`${model.id} 的 GGUF 文件`}>
               {props.detailFailed
@@ -112,9 +188,23 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
                         <FileInfo>
                           {file.name} ·{' '}
                           {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
-                          {file.quantization ?? '未知量化'} · {fitLabel(file.fit)}
+                          {file.quantization ?? '未知量化'}
                           {file.downloaded ? ' · 已下载' : ''}
                         </FileInfo>
+                        <ChipPill
+                          $tone={
+                            file.fit === 'fits'
+                              ? 'success'
+                              : file.fit === 'partial'
+                                ? 'warning'
+                                : file.fit === 'too_large'
+                                  ? 'danger'
+                                  : 'neutral'
+                          }
+                          title={fitLabel(file.fit)}
+                        >
+                          {fitLabel(file.fit)}
+                        </ChipPill>
                         <Button
                           type="text"
                           size="small"
@@ -187,7 +277,9 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
             </FileList>
           ) : null}
         </ResultItem>
-      ))}
-    </ResultList>
+        );
+      })}
+      </ResultList>
+    </>
   );
 }
