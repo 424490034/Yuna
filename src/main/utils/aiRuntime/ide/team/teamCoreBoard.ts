@@ -27,6 +27,10 @@ export interface TeamTask {
   ownerId: string;
   /** 负责人展示名（lead / member-2…）；无主为空串 */
   ownerName: string;
+  /** 父任务编号（顶层任务为空） */
+  parentTaskId?: string;
+  /** 创建者身份（lead / member-N / sub:...） */
+  createdBy?: string;
   /** 依赖的任务编号列表 */
   dependsOn: string[];
   /** 预期修改的路径前缀（相对团队工作区）；只作重叠提示 */
@@ -131,6 +135,8 @@ export interface TeamScopeOverlap {
 
 /** 创建 / 编辑任务的公共入参 */
 export interface TeamTaskDraft {
+  /** 父任务编号（创建子任务时传；仅 owner 可建） */
+  parentTaskId?: string;
   /** 标题 */
   title?: string;
   /** 详情 */
@@ -323,16 +329,33 @@ export function applyTeamCommand(input: {
 
   // 创建新任务
   if (action === 'create') {
+    // 顶层任务只能由调度员（lead）创建；成员只能在自有任务下建子任务
+    if (!command.parentTaskId && !actor.isLead) throw err(DENIED, '只有协调者能创建顶层任务');
     const title = String(command.title ?? '').trim();
     if (!title) throw err(INVALID, '新任务必须写标题');
     const draftId = `task-${snapshot.nextSeq + 1}`;
+    // 子任务只能建在自己负责的任务下
+    if (command.parentTaskId) {
+      const parent = board.find((x) => x.id === command.parentTaskId && !x.deleted);
+      if (!parent) throw err(INVALID, `父任务不存在：${command.parentTaskId}`);
+      if (parent.ownerId !== actor.id) throw err(DENIED, '只能在自己负责的任务下创建子任务');
+    }
     const deps = cleanDeps(command.dependsOn, draftId, board, err);
     let ownerId = '';
     if (command.owner) {
-      const target = resolveMember(roster, command.owner);
-      if (!target) throw err(INVALID, `成员不存在：${command.owner}`);
-      if (target.id !== actor.id && !actor.isLead) throw err(DENIED, '只有协调者能把任务分给别人');
-      ownerId = target.id;
+      if (command.parentTaskId) {
+        // 子任务只能派给当前负责人自己的子代理（sub:<owner>/sub-N），或留给自己
+        const raw = String(command.owner).trim();
+        if (!(raw === actor.id || raw.startsWith(`sub:${actor.id}/`))) {
+          throw err(DENIED, '子任务只能派给自己或自己派生的子代理');
+        }
+        ownerId = raw;
+      } else {
+        const target = resolveMember(roster, command.owner);
+        if (!target) throw err(INVALID, `成员不存在：${command.owner}`);
+        if (target.id !== actor.id && !actor.isLead) throw err(DENIED, '只有协调者能把任务分给别人');
+        ownerId = target.id;
+      }
     }
     const task: TeamTask = {
       id: draftId,
@@ -341,6 +364,8 @@ export function applyTeamCommand(input: {
       status: 'pending',
       ownerId,
       ownerName: ownerNameOf(roster, ownerId),
+      ...(command.parentTaskId ? { parentTaskId: command.parentTaskId } : {}),
+      createdBy: actorId,
       dependsOn: deps,
       writeScopes: cleanScopes(command.writeScopes, err),
       createdAt: now,

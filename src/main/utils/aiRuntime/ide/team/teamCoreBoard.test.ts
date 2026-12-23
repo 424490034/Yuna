@@ -52,11 +52,16 @@ describe('teamCoreBoard 任务板纯逻辑', () => {
     expect(r2.snapshot.nextSeq).toBe(2);
   });
 
-  it('普通成员不能把任务分给别人，但能给自己建任务', () => {
+  it('普通成员不能建顶层任务，但能在自己负责的任务下建子任务并派给子代理', () => {
     const s0 = makeSnapshot();
-    expect(() => run(s0, 'member-2', { action: 'create', title: 'x', owner: 'member-3' })).toThrow(/FORBIDDEN/);
-    const ok = run(s0, 'member-2', { action: 'create', title: 'x', owner: 'member-2' });
-    expect(ok.result.task.ownerId).toBe('member-2');
+    expect(() => run(s0, 'member-2', { action: 'create', title: 'x', owner: 'member-2' })).toThrow(/FORBIDDEN/);
+    const top = run(s0, 'lead', { action: 'create', title: '父任务', owner: 'member-2' });
+    expect(top.result.task.ownerId).toBe('member-2');
+    const child = run(top.snapshot, 'member-2', { action: 'create', title: '子任务', parentTaskId: 'task-1', owner: 'sub:member-2/sub-1' });
+    expect(child.result.task.parentTaskId).toBe('task-1');
+    expect(child.result.task.ownerId).toBe('sub:member-2/sub-1');
+    expect(child.result.task.createdBy).toBe('member-2');
+    expect(() => run(top.snapshot, 'member-3', { action: 'create', title: '越权', parentTaskId: 'task-1' })).toThrow(/FORBIDDEN/);
   });
 
   it('claim 需要 pending + 依赖全部完成 + revision 正确', () => {

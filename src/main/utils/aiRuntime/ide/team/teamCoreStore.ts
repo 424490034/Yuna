@@ -125,6 +125,8 @@ export function normalizeSnapshot(raw: Partial<TeamSnapshot> | undefined, teamId
         status: t.status === 'in_progress' || t.status === 'completed' ? t.status : 'pending',
         ownerId: String(t.ownerId ?? ''),
         ownerName: String(t.ownerName ?? ''),
+        ...(t.parentTaskId ? { parentTaskId: String(t.parentTaskId) } : {}),
+        ...(t.createdBy ? { createdBy: String(t.createdBy) } : {}),
         dependsOn: Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [],
         writeScopes: Array.isArray(t.writeScopes) ? t.writeScopes.map(String) : [],
         createdAt: Number(t.createdAt) || 0,
