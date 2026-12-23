@@ -8,6 +8,7 @@ import { aria2DownloadToFile } from '../aiRuntime/downloadCenter/aria2Download';
 import { ensureDownloadCenterReady } from '../aiRuntime/downloadCenter/aria2Task';
 import { createDownloadGroup, withDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup';
 import { recordModelOrigin, type LocalLlmModelOrigin } from './LocalLlmModelOrigins';
+import { HF_ORIGIN, toHfMirrorUrl } from './hfMirror';
 
 // 下载状态
 export type LocalLlmModelDownloadState =
@@ -217,21 +218,34 @@ export class LocalLlmModelDownloadManager {
         throw new Error('download_cancelled');
       }
       task.state = 'downloading';
-      const url = `https://huggingface.co/${task.repoId}/resolve/main/${task.fileName
+      const url = `${HF_ORIGIN}/${task.repoId}/resolve/main/${task.fileName
         .split('/')
         .map((part) => encodeURIComponent(part))
         .join('/')}`;
-      await this.deps.download({
-        url,
-        dest: task.dest,
-        signal: task.controller.signal,
-        onProgress: (loaded, total) => {
-          task.loadedBytes = loaded;
-          if (total !== undefined) {
-            task.totalBytes = total;
-          }
-        },
-      });
+      const pull = (target: string): Promise<void> =>
+        this.deps.download({
+          url: target,
+          dest: task.dest,
+          signal: task.controller.signal,
+          onProgress: (loaded, total) => {
+            task.loadedBytes = loaded;
+            if (total !== undefined) {
+              task.totalBytes = total;
+            }
+          },
+        });
+      try {
+        await pull(url);
+      } catch (error) {
+        // 取消不重试；主域下载失败时回退镜像域重试一次
+        const mirror = toHfMirrorUrl(url);
+        if (task.controller.signal.aborted || mirror === url) {
+          throw error;
+        }
+        await fs.promises.rm(task.dest, { force: true }).catch(() => undefined);
+        await fs.promises.rm(`${task.dest}.aria2`, { force: true }).catch(() => undefined);
+        await pull(mirror);
+      }
       task.state = 'verifying';
       if (task.expectedSha256) {
         const actual = await this.deps.hashFile(task.dest);

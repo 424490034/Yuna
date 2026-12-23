@@ -9,6 +9,7 @@ import type {
   LocalLlmDiscoverFit,
   LocalLlmDiscoverModel,
 } from '../../../shared/localLlm/contracts';
+import { HF_ORIGIN, fetchWithHfFallback } from './hfMirror';
 
 // 搜索参数
 export interface LocalLlmHubSearchOptions {
@@ -79,7 +80,8 @@ export async function searchHuggingFaceGgufModels(
   const fetchImpl = options.fetchImpl ?? defaultFetch;
   let response: Response;
   try {
-    response = await fetchImpl(url.toString(), {
+    // 主域不可达或非 2xx 时自动回退镜像域
+    response = await fetchWithHfFallback(fetchImpl, url.toString(), {
       method: 'GET',
       headers: { accept: 'application/json' },
       signal: options.signal,
@@ -142,7 +144,8 @@ export async function getHuggingFaceGgufModelFiles(
   const fetchImpl = options.fetchImpl ?? defaultFetch;
   let response: Response;
   try {
-    response = await fetchImpl(`https://huggingface.co/api/models/${id}?blobs=true`, {
+    // 主域不可达或非 2xx 时自动回退镜像域
+    response = await fetchWithHfFallback(fetchImpl, `${HF_ORIGIN}/api/models/${id}?blobs=true`, {
       method: 'GET',
       headers: { accept: 'application/json' },
       signal: options.signal,

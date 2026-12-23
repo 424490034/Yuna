@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createWriteStream, promises as fs } from 'node:fs';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { HF_ORIGIN, toHfMirrorUrl } from './hfMirror';
 
 // 下载选项
 export interface DownloadOptions {
@@ -78,13 +79,42 @@ export async function hfFileInfo(
   f: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<{ url: string; sha256: string | null; size: number | null }> {
-  const url = `https://huggingface.co/${repo}/resolve/main/${file.split('/').map(encodeURIComponent).join('/')}`;
-  const res = await f(url, {
-    method: 'HEAD',
-    redirect: 'manual',
-    signal,
-    headers: { 'User-Agent': 'local-llm' },
-  });
+  const pathPart = file.split('/').map(encodeURIComponent).join('/');
+  const url = `${HF_ORIGIN}/${repo}/resolve/main/${pathPart}`;
+  const probe = (target: string): Promise<Response> =>
+    f(target, {
+      method: 'HEAD',
+      redirect: 'manual',
+      signal,
+      headers: { 'User-Agent': 'local-llm' },
+    });
+  let res: Response;
+  try {
+    res = await probe(url);
+    // 主域拿不到元信息时回退镜像域
+    if (!res.headers.get('x-linked-etag') && !res.headers.get('x-linked-size') && !res.ok) {
+      const mirror = toHfMirrorUrl(url);
+      if (mirror !== url) {
+        res = await probe(mirror);
+        return buildInfo(mirror, res);
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
+    const mirror = toHfMirrorUrl(url);
+    if (mirror === url) {
+      throw error;
+    }
+    res = await probe(mirror);
+    return buildInfo(mirror, res);
+  }
+  return buildInfo(url, res);
+}
+
+// 从响应头提取文件元信息
+function buildInfo(url: string, res: Response): { url: string; sha256: string | null; size: number | null } {
   const etag = (res.headers.get('x-linked-etag') ?? '').replace(/"/g, '');
   const size = Number(res.headers.get('x-linked-size')) || null;
   return { url, sha256: /^[0-9a-f]{64}$/i.test(etag) ? etag.toLowerCase() : null, size };
