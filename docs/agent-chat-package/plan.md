@@ -48,7 +48,8 @@
 - [x] 旧副本删除（见上）；剩余 IDE yuna 文件为未迁走部分（编辑器/调试/设置等），继续留在 IDE。
 - [x] 测试：yuna + 新包共 893 套件 / 6342 用例，失败 4 套件 14 用例，与基线失败清单完全一致（基线：同 4 套件 14 用例，均为既有失败）；
 - [x] 测试路径修正：`remap-test-mocks.mjs`（mock/import 指向 vendor 副本）、`remap-test-paths.mjs`（静态路径前缀）、3 个静态守卫测试手工按「包+IDE 双目录」调整；
-- [ ] 实机回归 agent 三栏 + editor 布局 + 侧边对话（待启动 worktree dev 实例）。
+- [x] 实机（worktree 独立实例）IDE 引导、打开工作区、新建对话通过；`?worker` 闭包缺失问题已修（见下「实机验证记录」）；
+- [ ] 实机补测：editor/agent 布局切换、侧边对话、配置模型后的流式对话。
 
 ### Task C1：主窗口 3 入口切换（进行中：终端/壁纸已完成，Edge 待做）
 
@@ -60,11 +61,13 @@
 - [ ] 删除各入口的 envelope/embedded hooks 适配层与 `features/ai/yunaPanel` 旧实现（被新包 runtime 取代）；Edge 仍引用 yunaPanel 的 `useYunaEmbeddedThreads`/types 等，待 Edge 切换后一并清理。
 - [ ] 主窗口侧边栏接入示例：`<AgentChatWidget workspace={ws} surface="sidebar" />`（full 形态）。
 
-### Task D：门禁与收尾（待做）
+### Task D：门禁与收尾（进行中）
 
-- [ ] lint / typecheck / jest / rules:check 串行通过。
-- [ ] 删除 `scripts/agent-chat/copy-closure.mjs` 与旧 yuna 被迁移代码；IDE 的 `panelEntry.ts` 收缩或删除。
-- [ ] 更新设计文档（包结构以实际目录为准；OperatingFloor 不在当前分支，存量入口为 terminal / wallpaper / edge 三个）。
+- [x] `tsgo --noEmit -p tsconfig.renderer.json` 0 错误；`tsgo --noEmit -p tsconfig.main.json` 0 错误；`pnpm run rules:check` 通过；yuna + agent-chat jest 893 套件基线对照无新增失败；终端/壁纸/新包 61 用例全绿；新增文件 eslint 通过。
+- [ ] 全量 lint（`lint:changed` 范围较大，待最终收尾执行）。
+- [x] 删除一次性迁移脚本 `scripts/agent-chat/*`（已入库历史可回溯）；
+- [ ] IDE 的 `panelEntry.ts` 遗留门面清理（先确认无引用）。
+- [x] 更新设计文档（包结构、存量入口数与迁移实况）。
 
 ## 已知偏差与决策记录
 

@@ -53,4 +53,3 @@ src/
 ## 说明
 
 - 包位于 `src/renderer/packages/agent-chat`，随 renderer 的 tsconfig / vite 一同编译，无独立构建步骤。
-- `scripts/agent-chat/copy-closure.mjs` 是阶段 A 的闭包复制脚本（IDE 切换完成后不再需要）。
