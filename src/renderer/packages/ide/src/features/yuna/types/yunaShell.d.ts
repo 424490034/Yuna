@@ -119,6 +119,8 @@ export interface YunaShellAPI {
   subscribeGitCommand?(callback: (payload: GitCommandEventPayload) => void): () => void;
   /** 插件运行时状态变更通知 */
   subscribePluginsChanged?(callback: () => void): () => void;
+  /** 插件运行态失效广播（LLM 适配器/模型目录变化时由主进程推送，仅作刷新信号） */
+  subscribePluginRuntimeChanged?(callback: () => void): () => void;
   /** 扩展列表/状态变更推送（安装、卸载、启停后刷新面板） */
   subscribeExtensionsChanged?(callback: (payload: unknown) => void): () => void;
   /** 扩展安装进度推送（下载字节数，驱动行内进度条） */

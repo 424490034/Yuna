@@ -9,9 +9,6 @@ import { parsePluginModelRoute } from '../extensions/pluginSlotRenderUtils';
 /** 插件模型分组标识（选择器按此插入分组标题行） */
 export const PLUGIN_MODEL_GROUP = 'plugin';
 
-/** 插件运行态刷新请求事件（模型选择器打开时派发，useSettings 订阅后拉取最新插件模型目录） */
-export const PLUGIN_RUNTIME_REFRESH_EVENT = 'yuna:plugin-runtime-refresh';
-
 // info 模型选择器索引（保持模型条目原始顺序，Map 提供按 id 的常数查找）
 export type ModelSelectorIndex = {
   // info 模型条目原始数组（保持选择器顺序与重复项语义）

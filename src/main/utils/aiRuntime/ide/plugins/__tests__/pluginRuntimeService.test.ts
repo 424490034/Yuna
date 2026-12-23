@@ -13,6 +13,7 @@ import {
   mergeAgentWithPluginRuntime,
   pluginMcpOverridesCacheKey,
 } from '../pluginRuntimeService';
+import { broadcastToYunaWindows } from '../../../../routerWin/ide/yunaAppWindow';
 import { collectAgentItemsFromPaths, collectCommandItems, collectMcpServers, collectSkillItemsFromDir, mergeSkillsBySlug, resolveAgentPaths, resolveContributionPaths } from '../pluginContribution';
 import { firstMarkdownHeading, readTextFileSafe, resolvePathWithinRoot, stripSimpleFrontmatter } from '../pluginMarkdown';
 import { writeJsonAtomic } from '../pluginFs';
@@ -20,7 +21,11 @@ import { disposeCordisContributions, registerCordisSkill } from '../cordis/cordi
 import { runInPluginScope } from '../cordis/services/cordisServiceHost';
 import { activateWorkflow, resetWorkflowActivations } from '../workflow/workflowActivationRegistry';
 
-import { setCordisLlmRuntimeSource, resetCordisLlmRuntimeSource } from '../cordis/cordisLlmModelsRegistry';
+import {
+  invalidateCordisLlmModels,
+  setCordisLlmRuntimeSource,
+  resetCordisLlmRuntimeSource,
+} from '../cordis/cordisLlmModelsRegistry';
 
 // info 仅模拟 IDE 投影来源判定：本文件验证运行态模型聚合过滤内部投影模型
 jest.mock('../cordis/services/cordisLlmPiAiBridge', () => ({
@@ -35,6 +40,11 @@ jest.mock('electron', () => ({
   },
 }));
 
+// info 插件运行态广播目标桩：验证 LLM 目录失效时通知 IDE 窗口后台刷新
+jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
+  broadcastToYunaWindows: jest.fn(),
+}));
+
 // info 临时目录（每用例独立，规避运行态缓存键冲突）
 let tmpRoot: string;
 let pluginRoot: string;
@@ -45,6 +55,15 @@ beforeEach(() => {
   userPluginsRoot = path.join(tmpRoot, 'plugins');
   pluginRoot = path.join(userPluginsRoot, 'demo');
   fs.mkdirSync(pluginRoot, { recursive: true });
+});
+
+describe('插件运行态事件广播', () => {
+  test('LLM 适配器/模型目录失效时通知 IDE 窗口后台刷新', async () => {
+    (broadcastToYunaWindows as jest.Mock).mockClear();
+    invalidateCordisLlmModels();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(broadcastToYunaWindows).toHaveBeenCalledWith('yuna-shell:pluginRuntimeChanged');
+  });
 });
 
 afterEach(() => {

@@ -932,9 +932,25 @@ export function invalidatePluginRuntimeCache(): void {
   runtimeServiceState.runtimeInflight.clear();
 }
 
+/** 插件运行态失效广播通道（渲染层 subscribePluginRuntimeChanged 消费） */
+const PLUGIN_RUNTIME_CHANGED_CHANNEL = 'yuna-shell:pluginRuntimeChanged';
+
+/** 通知 IDE 窗口插件运行态已失效，由渲染层在后台重新读取（不阻塞当前失效流程） */
+function notifyPluginRuntimeChanged(): void {
+  void import('../../../routerWin/ide/yunaAppWindow')
+    .then((mod) => mod.broadcastToYunaWindows(PLUGIN_RUNTIME_CHANGED_CHANNEL))
+    .catch(() => undefined);
+}
+
+/** LLM 适配器/模型拓扑失效：清聚合缓存并通知 IDE 窗口后台刷新 */
+function handleCordisLlmModelsInvalidated(): void {
+  invalidatePluginRuntimeCache();
+  notifyPluginRuntimeChanged();
+}
+
 // info llm 拓扑事件（适配器/模型目录变化）触发聚合缓存失效：模型目录为实时权威读，
-// 事件只负责让缓存的下一次读取重新拉取（官方语义：无副本，读取即真值）
-setCordisLlmModelsInvalidator(invalidatePluginRuntimeCache);
+// 事件只负责让缓存的下一次读取重新拉取（官方语义：无副本，读取即真值），并推送渲染层后台刷新
+setCordisLlmModelsInvalidator(handleCordisLlmModelsInvalidated);
 
 /**
  * 将插件运行态合并进宿主轮次定制（skills 按 slug 合并：宿主项覆盖插件项；commands 追加在宿主命令之后）

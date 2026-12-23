@@ -20,7 +20,6 @@ import {
 	buildModelPickerItems,
 	buildModelSelectorIndex,
 	isModelVisionEnabledByIndex,
-	PLUGIN_RUNTIME_REFRESH_EVENT,
 	resolveModelPillLabel,
 } from '../utils/modelSelectorIndex';
 import {
@@ -81,11 +80,8 @@ import {
 	normalizeSubagentWorkerSettings,
 } from '../utils/agentRuntimeSettings';
 import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
-import {
-	EMPTY_PLUGIN_RUNTIME_STATE,
-	type PluginModelEntryView,
-	type PluginRuntimeState,
-} from '../types/pluginRuntimeTypes';
+import { usePluginRuntimeState } from './usePluginRuntimeState';
+import { scheduleIdleWorkspaceLoad } from '../utils/idleWorkspaceLoad';
 import {
 	normalizeChatAutoScrollEnabled,
 	normalizeStartupWindowPreference,
@@ -240,68 +236,6 @@ function sanitizeCompactionModelThresholds(raw: unknown): AgentCompactionModelTh
 	return { enabled: section.enabled === true, entries };
 }
 
-/**
- * 插件模型条目宽进窄出（字段类型校验，非法条目丢弃；description 仅合法字符串保留）
- */
-function coercePluginModelEntry(raw: unknown): PluginModelEntryView | null {
-	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-		return null;
-	}
-	const r = raw as Partial<PluginModelEntryView>;
-	if (typeof r.id !== 'string' || r.id.length === 0) {
-		return null;
-	}
-	if (typeof r.provider !== 'string' || typeof r.providerName !== 'string' || typeof r.modelName !== 'string') {
-		return null;
-	}
-	return {
-		id: r.id,
-		provider: r.provider,
-		providerName: r.providerName,
-		modelName: r.modelName,
-		...(typeof r.description === 'string' ? { description: r.description } : {}),
-	};
-}
-
-/**
- * 归一化插件运行态 RPC 响应：错误对象（{ok:false,error}）或缺字段的降级响应
- * 一律回落空态，防止下游 mergeSkillsBySlug 对非数组迭代抛错导致整树崩溃
- */
-function coercePluginRuntimeState(next: unknown): PluginRuntimeState {
-	if (!next || typeof next !== 'object') {
-		return EMPTY_PLUGIN_RUNTIME_STATE;
-	}
-	const r = next as Partial<PluginRuntimeState> & { ok?: unknown };
-	if (r.ok === false) {
-		return EMPTY_PLUGIN_RUNTIME_STATE;
-	}
-	return {
-		plugins: Array.isArray(r.plugins) ? r.plugins : [],
-		skills: Array.isArray(r.skills) ? r.skills : [],
-		commands: Array.isArray(r.commands) ? r.commands : [],
-		mcpServers: Array.isArray(r.mcpServers) ? r.mcpServers : [],
-		// info 插件模型逐条目宽进窄出（非法条目丢弃），数组缺省 []
-		models: Array.isArray(r.models)
-			? r.models
-					.map(coercePluginModelEntry)
-					.filter((entry): entry is PluginModelEntryView => entry !== null)
-			: [],
-	};
-}
-
-function scheduleIdleWorkspaceLoad(fn: () => void): () => void {
-	if (typeof window === 'undefined') {
-		fn();
-		return () => {};
-	}
-	if (typeof window.requestIdleCallback === 'function') {
-		const id = window.requestIdleCallback(() => fn(), { timeout: 1500 });
-		return () => window.cancelIdleCallback?.(id);
-	}
-	const id = window.setTimeout(fn, 120);
-	return () => window.clearTimeout(id);
-}
-
 export type LoadedSettingsSnapshot = {
 	providerIdentity?: ProviderIdentitySettings;
 	/** 全局网络代理设置（快照顶层 proxySettings 键） */
@@ -392,8 +326,7 @@ export function useSettings(
 	const [diskSkillsRefreshTicker, setDiskSkillsRefreshTicker] = useState(0);
 	/** 上次加载磁盘技能时的工作区（仅工作区变化时清空防串项目） */
 	const prevDiskSkillsWorkspaceRef = useRef<string | null | undefined>(undefined);
-	const [pluginRuntimeState, setPluginRuntimeState] = useState<PluginRuntimeState>(EMPTY_PLUGIN_RUNTIME_STATE);
-	const [pluginRuntimeRefreshTicker, setPluginRuntimeRefreshTicker] = useState(0);
+	const { pluginRuntimeState, refreshPluginRuntime } = usePluginRuntimeState(shell, workspace);
 
 	// ── Editor / MCP ──
 	const [editorSettings, setEditorSettings] = useState<EditorSettings>(() => defaultEditorSettings());
@@ -1005,10 +938,6 @@ export function useSettings(
 		setGlobalSkillsRefreshTicker((ticker) => ticker + 1);
 	}, []);
 
-	const refreshPluginRuntime = useCallback(() => {
-		setPluginRuntimeRefreshTicker((ticker) => ticker + 1);
-	}, []);
-
 	const applyLoadedSettings = useCallback((st: LoadedSettingsSnapshot | undefined) => {
 		const rawProviders = Array.isArray(st?.models?.providers) ? st.models.providers : [];
 		setModelProviders(rawProviders);
@@ -1268,57 +1197,6 @@ export function useSettings(
 			cancelIdle();
 		};
 	}, [shell, workspace]);
-
-	useEffect(() => {
-		if (!shell) {
-			setPluginRuntimeState(EMPTY_PLUGIN_RUNTIME_STATE);
-			return;
-		}
-		// info 项目级插件贡献（skills/commands/models/MCP）按窗口工作区解析：
-		//      切项目先清空旧项目贡献（模型选择器立即回落），空闲期再拉新项目运行态，
-		//      防止上个项目的插件模型列表跨项目残留
-		setPluginRuntimeState(EMPTY_PLUGIN_RUNTIME_STATE);
-		let cancelled = false;
-		const cancelIdle = scheduleIdleWorkspaceLoad(() => {
-			void (async () => {
-				try {
-					const next = (await shell.invoke('plugins:getRuntimeState')) as PluginRuntimeState;
-					if (cancelled) {
-						return;
-					}
-					startTransition(() => {
-						setPluginRuntimeState(coercePluginRuntimeState(next));
-					});
-				} catch {
-					if (!cancelled) {
-						setPluginRuntimeState(EMPTY_PLUGIN_RUNTIME_STATE);
-					}
-				}
-			})();
-		});
-		return () => {
-			cancelled = true;
-			cancelIdle();
-		};
-	}, [shell, workspace, pluginRuntimeRefreshTicker]);
-
-	useEffect(() => {
-		if (!shell?.subscribePluginsChanged) {
-			return;
-		}
-		return shell.subscribePluginsChanged(() => {
-			refreshPluginRuntime();
-		});
-	}, [shell, refreshPluginRuntime]);
-
-	useEffect(() => {
-		// info 模型选择器打开时请求刷新插件运行态：llm 目录变化不经过插件启停事件
-		const listener = () => refreshPluginRuntime();
-		window.addEventListener(PLUGIN_RUNTIME_REFRESH_EVENT, listener);
-		return () => {
-			window.removeEventListener(PLUGIN_RUNTIME_REFRESH_EVENT, listener);
-		};
-	}, [refreshPluginRuntime]);
 
 	useEffect(() => {
 		// info 空闲期拉取宿主平台全局启用的 Skills（洋葱圈内圈只读引用，失败静默保持空态）

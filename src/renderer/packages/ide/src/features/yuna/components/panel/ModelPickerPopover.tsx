@@ -10,7 +10,6 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
-import { PLUGIN_RUNTIME_REFRESH_EVENT } from '../../utils/modelSelectorIndex';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import { ModelPickerList } from './ModelPickerList';
@@ -89,10 +88,7 @@ export function ModelPickerPopover({
 	useEffect(() => {
 		if (!open) {
 			setEditingId(null);
-			return;
 		}
-		// info 打开时请求刷新插件运行态：llm 目录变化不经过插件启停事件，按需拉取最新插件模型
-		window.dispatchEvent(new Event(PLUGIN_RUNTIME_REFRESH_EVENT));
 	}, [open]);
 
 	// info 点击浮层与锚点之外或按 Esc 关闭

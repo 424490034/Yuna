@@ -3432,6 +3432,9 @@ export const createYunaShellMock = () => ({
   // info 主进程 pluginRpc 变更广播（跨窗口插件/技能刷新）
   subscribePluginsChanged: (callback: () => void) =>
     subscribePlatformChannel('yuna-shell:pluginsChanged', () => callback()),
+  // info 主进程插件运行态失效广播（LLM 模型目录变化；通道名与主进程 pluginRuntimeService 的常量一致）
+  subscribePluginRuntimeChanged: (callback: () => void) =>
+    subscribePlatformChannel('yuna-shell:pluginRuntimeChanged', () => callback()),
   // info 扩展列表/状态变更广播（通道名与主进程 extensionsRpc.ts 的 EXTENSIONS_CHANGED_CHANNEL 一致，改动须同步）
   subscribeExtensionsChanged: (callback: (payload: unknown) => void) =>
     subscribePlatformChannel('yuna-shell:extensions:changed', (payload) => callback(payload)),

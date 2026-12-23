@@ -3,7 +3,7 @@ import { Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { computeClampedPopoverLayout, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
-import { PLUGIN_MODEL_GROUP, PLUGIN_RUNTIME_REFRESH_EVENT } from '../../utils/modelSelectorIndex';
+import { PLUGIN_MODEL_GROUP } from '../../utils/modelSelectorIndex';
 import {
 	normalizePluginNode as normalizePluginLabel,
 	parsePluginModelRoute,
@@ -162,14 +162,6 @@ export function ModelPickerDropdown({
 		const id = window.setTimeout(() => setRendered(false), 120);
 		return () => window.clearTimeout(id);
 	}, [open, rendered]);
-
-	// info 打开时请求刷新插件运行态：llm 目录变化不经过插件启停事件，按需拉取最新插件模型
-	useEffect(() => {
-		if (!open) {
-			return;
-		}
-		window.dispatchEvent(new Event(PLUGIN_RUNTIME_REFRESH_EVENT));
-	}, [open]);
 
 	useEffect(() => {
 		if (open || rendered) {
