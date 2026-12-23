@@ -39,13 +39,12 @@ export type ModelToolContent = {
 
 /** 依据能力设置解析工具注册计划 */
 export function resolveCapabilityToolPlan(
-  _settings: CapabilitySettings,
+  settings: CapabilitySettings,
   options?: { forceBuiltinBrowser?: boolean },
 ): CapabilityToolPlan {
   return {
-    // info 模型始终看到同一工具面，运行时再根据能力可用性选择执行路径
-    browserTool: true,
-    // info 强制内置入口仅限制路由，不移除模型可见工具
+    // info 引擎互斥：仅外置浏览器注册 browser 工具；内置引擎直接使用内置浏览器工具，Edge 内嵌窗口强制内置
+    browserTool: settings.browserEngine === 'external' && options?.forceBuiltinBrowser !== true,
     forceBuiltinBrowser: options?.forceBuiltinBrowser === true,
   };
 }
@@ -64,15 +63,8 @@ export function isReadOnlyBrowserAction(params: unknown): boolean {
     return false;
   }
   const action = (params as { action?: unknown }).action;
-  // info 简化协议的状态/快照/截图与完整协议的标签列表/控制台/错误读取均只观察
-  return (
-    action === 'status' ||
-    action === 'snapshot' ||
-    action === 'screenshot' ||
-    action === 'tabs' ||
-    action === 'console' ||
-    action === 'errors'
-  );
+  // info 完整外置协议的标签列表/控制台/错误读取只观察，其余动作按执行类
+  return action === 'tabs' || action === 'console' || action === 'errors';
 }
 
 /** 能力结果转模型可见内容（文本 + 图片） */

@@ -134,16 +134,16 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
   });
 
-  it('统一浏览器恒注册：内置三工具不再暴露', async () => {
+  it('内置引擎：保留内置三工具且不注册外置浏览器', async () => {
     const set = await buildSet(workspaceRoot);
-    expect(set['browser']).toBeDefined();
-    expect(set['browser_control']).toBeUndefined();
-    expect(set['browserCapture']).toBeUndefined();
-    expect(set['playwright']).toBeUndefined();
+    expect(set['browser_control']).toBeDefined();
+    expect(set['browserCapture']).toBeDefined();
+    expect(set['playwright']).toBeDefined();
+    expect(set['browser']).toBeUndefined();
     expect(set['computer']).toBeUndefined();
   });
 
-  it('外置引擎设置不再切换工具面：统一浏览器恒注册', async () => {
+  it('外置引擎：移除内置三工具并注册外置浏览器', async () => {
     mockCapabilitySettings.browserEngine = 'external';
     const set = await buildSet(workspaceRoot);
     expect(set['browser_control']).toBeUndefined();
@@ -166,7 +166,7 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     const tool = set['browser'] as {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
-    const output = await tool.execute({ action: 'status' });
+    const output = await tool.execute({ action: 'tabs' });
     expect(output.type).toBe('content');
     expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
     expect(mockWorkerCalls).toHaveLength(1);
@@ -240,7 +240,7 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
     const tool = set['browser'] as {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
-    await tool.execute({ action: 'status' });
+    await tool.execute({ action: 'tabs' });
     expect((mockWorkerCalls[0] as { timeoutMs?: number }).timeoutMs).toBe(130_000);
   });
 
@@ -253,7 +253,7 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
     const tool = set['browser'] as {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
-    const output = await tool.execute({ action: 'status' });
+    const output = await tool.execute({ action: 'tabs' });
     expect(output.value).toEqual([{ type: 'text', text: 'error: 浏览器执行失败' }]);
   });
 
@@ -265,7 +265,7 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
     const tool = set['browser'] as {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
-    await expect(tool.execute({ action: 'status' })).rejects.toThrow('IDE 请求超时');
+    await expect(tool.execute({ action: 'tabs' })).rejects.toThrow('IDE 请求超时');
   });
 });
 
@@ -331,7 +331,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     setThreadSurfaceOrigin('thread-capability', null);
   });
 
-  it('Edge 独立浏览器宿主：统一 browser 恒注册且走强制内置', async () => {
+  it('Edge 独立浏览器宿主：移除 playwright 工具且保留内置 browser_control', async () => {
     mockWindowKindById.set('win-test', 'edgeBrowser');
     const set = (await buildIdeToolSet(
       workspaceRoot,
@@ -339,11 +339,10 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
       makeInteraction('none'),
     )) as Record<string, unknown>;
     expect(set['playwright']).toBeUndefined();
-    expect(set['browser']).toBeDefined();
-    expect(set['browser_control']).toBeUndefined();
+    expect(set['browser_control']).toBeDefined();
   });
 
-  it('Edge 窗口 + 全局外置引擎：统一 browser 恒注册且走强制内置', async () => {
+  it('Edge 窗口 + 全局外置引擎：仍强制内置 browser_control，不注册外置 browser', async () => {
     mockCapabilitySettings.browserEngine = 'external';
     mockWindowKindById.set('win-test', 'edgeBrowser');
     const set = (await buildIdeToolSet(
@@ -351,13 +350,13 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
       'thread-capability',
       makeInteraction('none'),
     )) as Record<string, unknown>;
-    expect(set['browser_control']).toBeUndefined();
-    expect(set['browserCapture']).toBeUndefined();
+    expect(set['browser_control']).toBeDefined();
+    expect(set['browserCapture']).toBeDefined();
     expect(set['playwright']).toBeUndefined();
-    expect(set['browser']).toBeDefined();
+    expect(set['browser']).toBeUndefined();
   });
 
-  it('Edge 窗口已关闭：线程来源登记保留 Edge 强制内置标记', async () => {
+  it('Edge 窗口已关闭：线程来源登记仍走 Edge 分流并诚实报错（不回落内置浏览器）', async () => {
     // info 模拟会话由 Edge 窗口建立（窗口登记在），随后窗口关闭（登记移除）
     mockWindowKindById.set('win-test', 'edgeBrowser');
     const before = (await buildIdeToolSet(
@@ -365,7 +364,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
       'thread-capability',
       makeInteraction('none'),
     )) as Record<string, unknown>;
-      expect(before['playwright']).toBeUndefined();
+    expect(before['playwright']).toBeUndefined();
     setThreadSurfaceOrigin('thread-capability', 'edgeBrowser');
     mockWindowKindById.clear();
     const after = (await buildIdeToolSet(
@@ -373,10 +372,14 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
       'thread-capability',
       makeInteraction('none'),
     )) as Record<string, unknown>;
-      // info playwright 依旧按 Edge 宿主移除，统一 browser 恒注册
+    // info playwright 依旧按 Edge 宿主移除
     expect(after['playwright']).toBeUndefined();
-      expect(after['browser']).toBeDefined();
-      expect(after['browser_control']).toBeUndefined();
+    // info browser_control 动作诚实失败，且不触发内置浏览器链路
+    const tool = after['browser_control'] as {
+      execute: (input: unknown) => Promise<string>;
+    };
+    const result = await tool.execute({ action: 'getState' });
+    expect(result).toContain('edge-browser-window-closed');
   });
 
   it('执行类动作进入审批门：轮次已中止时按拒绝结算且不落到 worker', async () => {
@@ -485,7 +488,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     expect(mockWorkerCalls).toHaveLength(1);
   });
 
-  it('浏览器状态快照为只读动作：不挂审批门直接放行', async () => {
+  it('浏览器标签列表为只读动作：不挂审批门直接放行', async () => {
     mockCapabilitySettings.browserEngine = 'external';
     const set = (await buildIdeToolSet(
       workspaceRoot,
@@ -495,7 +498,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     const tool = set['browser'] as {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
-    const output = await tool.execute({ action: 'status' });
+    const output = await tool.execute({ action: 'tabs' });
     expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
     expect((mockWorkerCalls[0] as { tool: string }).tool).toBe('browser');
   });

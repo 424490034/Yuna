@@ -253,11 +253,7 @@ describe('browserCapabilityTool', () => {
   it('参数 schema 声明统一动作枚举', () => {
     const actions = BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>;
     expect(actions.action.enum).toEqual([
-      'status',
       'open',
-      'snapshot',
-      'act',
-      'screenshot',
       'close',
       'run',
       'call',

@@ -7,17 +7,17 @@ import {
 } from '../capabilityToolsCore';
 
 describe('capabilityToolsCore', () => {
-  it('统一浏览器工具始终注册到模型工具面', () => {
+  it('内置引擎不注册外置浏览器工具', () => {
     const plan = resolveCapabilityToolPlan({
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
       useDedicatedProfile: false,
     });
-    expect(plan.browserTool).toBe(true);
+    expect(plan.browserTool).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(plan, 'computerTool')).toBe(false);
   });
 
-  it('外置引擎同样注册统一浏览器工具', () => {
+  it('外置引擎注册外置浏览器工具', () => {
     const plan = resolveCapabilityToolPlan({
       browserEngine: 'external',
       externalBrowserMode: 'auto',
@@ -27,13 +27,12 @@ describe('capabilityToolsCore', () => {
     expect(Object.prototype.hasOwnProperty.call(plan, 'computerTool')).toBe(false);
   });
 
-  it('强制内置只限制路由，不移除模型可见工具', () => {
+  it('Edge 窗口强制内置引擎，即使全局为外置', () => {
     const plan = resolveCapabilityToolPlan(
       { browserEngine: 'external', externalBrowserMode: 'auto', useDedicatedProfile: false },
       { forceBuiltinBrowser: true }
     );
-    expect(plan.browserTool).toBe(true);
-    expect(plan.forceBuiltinBrowser).toBe(true);
+    expect(plan.browserTool).toBe(false);
   });
 
   it('已下线的电脑操作工具不再参与只读判定（一律视为执行类）', () => {
@@ -46,27 +45,23 @@ describe('capabilityToolsCore', () => {
     ).toBe(false);
   });
 
-  it('统一浏览器状态与页面快照为只读', () => {
-    expect(isReadOnlyCapabilityCall('browser', { action: 'status' })).toBe(true);
-    expect(isReadOnlyCapabilityCall('browser', { action: 'snapshot' })).toBe(true);
-    expect(isReadOnlyCapabilityCall('browser', { action: 'screenshot' })).toBe(true);
+  it('外置浏览器调用按执行类处理', () => {
+    expect(isReadOnlyCapabilityCall('browser', { action: 'open', url: 'https://x' })).toBe(false);
   });
 
-  it('完整协议的标签列表、控制台与错误读取为只读', () => {
+  it('外置浏览器标签列举为只读', () => {
     expect(isReadOnlyCapabilityCall('browser', { action: 'tabs' })).toBe(true);
+  });
+
+  it('外置浏览器控制台与错误读取为只读', () => {
     expect(isReadOnlyCapabilityCall('browser', { action: 'console' })).toBe(true);
     expect(isReadOnlyCapabilityCall('browser', { action: 'errors' })).toBe(true);
-    expect(isReadOnlyCapabilityCall('browser', { action: 'call' })).toBe(false);
   });
 
-  it('统一浏览器打开、交互与关闭均为执行类', () => {
-    for (const action of ['open', 'act', 'close']) {
+  it('外置浏览器其余动作均为执行类', () => {
+    for (const action of ['open', 'close', 'run', 'call']) {
       expect(isReadOnlyCapabilityCall('browser', { action })).toBe(false);
     }
-  });
-
-  it('统一浏览器打开指定地址按执行类处理', () => {
-    expect(isReadOnlyCapabilityCall('browser', { action: 'open', url: 'https://x' })).toBe(false);
   });
 
   it('外置浏览器非法入参按执行类处理', () => {
