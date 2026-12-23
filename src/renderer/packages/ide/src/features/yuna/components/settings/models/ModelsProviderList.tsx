@@ -61,6 +61,8 @@ interface ModelsProviderListProps {
 	onPatchEntry: (id: string, patch: Partial<UserModelEntry>) => void;
 	onRemoveEntry: (id: string) => void;
 	onPickDefaultModel: (id: string) => void;
+	/** 复制单个提供商 */
+	onCopyProvider: (provider: UserLlmProvider) => void;
 	onPatchProviderIdentityOverride: (providerId: string, patch: Partial<ProviderIdentitySettings>) => void;
 	onPatchProviderProxyOverride: (providerId: string, patch: Partial<ProviderProxyOverride>) => void;
 	providerIdentityOverridePreset: (provider: UserLlmProvider) => ProviderIdentityPreset;
@@ -156,6 +158,7 @@ export function ModelsProviderList(props: ModelsProviderListProps) {
 							onPatchEntry={props.onPatchEntry}
 							onRemoveEntry={props.onRemoveEntry}
 							onPickDefaultModel={props.onPickDefaultModel}
+							onCopyProvider={props.onCopyProvider}
 							onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
 							onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
 							providerIdentityOverridePreset={props.providerIdentityOverridePreset}

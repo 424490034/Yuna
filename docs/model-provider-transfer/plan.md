@@ -25,7 +25,7 @@
 | `.../utils/modelProviderBackupApply.ts` | 具体条目归一化、导入预览、动作应用、复制草稿 |
 | `.../utils/__tests__/modelProviderBackupFormat.test.ts` | 格式与校验测试 |
 | `.../utils/__tests__/modelProviderBackupApply.test.ts` | 预览、应用、复制测试 |
-| `.../generated/modelScoreCatalog.json` | 构建期评分快照 |
+| `.../data/modelScoreCatalog.json` | 构建期评分快照 |
 | `scripts/generate-model-score-catalog.mjs` | 从指定目录文件生成精简评分快照 |
 | `.../utils/modelScoreCatalog.ts` | 归一化、稳定聚合、O(1) 查询 |
 | `.../utils/__tests__/modelScoreCatalog.test.ts` | 匹配、歧义、汇总测试 |
@@ -165,7 +165,7 @@ it('平台来源复制转为无凭据本地草稿，本地来源复制保留凭�
 
 ## Task 3：评分快照与解析器
 
-**文件：** 创建 `scripts/generate-model-score-catalog.mjs`、`.../generated/modelScoreCatalog.json`、`.../utils/modelScoreCatalog.ts`、`.../utils/__tests__/modelScoreCatalog.test.ts`。
+**文件：** 创建 `scripts/generate-model-score-catalog.ts`、`.../data/modelScoreCatalog.json`、`.../utils/modelScoreCatalog.ts`、`.../utils/__tests__/modelScoreCatalog.test.ts`。
 
 **快照形状：**
 

@@ -1,0 +1,668 @@
+{
+ "version": 1,
+ "generatedAt": "2026-12-23",
+ "entries": [
+  {
+   "model": "claude-fable-5-1",
+   "aliases": [
+    "eu-anthropic-claude-fable-5-1",
+    "global-anthropic-claude-fable-5-1",
+    "us-anthropic-claude-fable-5-1",
+    "us-gov-anthropic-claude-fable-5-1"
+   ],
+   "intelligence": 49.3,
+   "speed": 83.3
+  },
+  {
+   "model": "claude-fable-5-1-high",
+   "intelligence": 49.3,
+   "speed": 83.3
+  },
+  {
+   "model": "claude-fable-5-1-low",
+   "intelligence": 49.3,
+   "speed": 83.3
+  },
+  {
+   "model": "claude-fable-5-1-max",
+   "intelligence": 49.3,
+   "speed": 83.3
+  },
+  {
+   "model": "claude-fable-5-1-medium",
+   "intelligence": 49.3,
+   "speed": 83.3
+  },
+  {
+   "model": "claude-fable-5-1-xhigh",
+   "intelligence": 49.3,
+   "speed": 83.3
+  },
+  {
+   "model": "claude-fable-5-1@default",
+   "intelligence": 49.3,
+   "speed": 83.3
+  },
+  {
+   "model": "claude-fable-5-2",
+   "aliases": [
+    "eu-anthropic-claude-fable-5-2",
+    "global-anthropic-claude-fable-5-2",
+    "us-anthropic-claude-fable-5-2",
+    "us-gov-anthropic-claude-fable-5-2"
+   ],
+   "intelligence": 64.8,
+   "speed": 109
+  },
+  {
+   "model": "claude-fable-5-2@default",
+   "intelligence": 64.8,
+   "speed": 109
+  },
+  {
+   "model": "claude-haiku-5-5",
+   "aliases": [
+    "anthropic-claude-haiku-5-5",
+    "au-anthropic-claude-haiku-5-5",
+    "ca-anthropic-claude-haiku-5-5",
+    "eu-anthropic-claude-haiku-5-5",
+    "global-anthropic-claude-haiku-5-5",
+    "jp-anthropic-claude-haiku-5-5",
+    "us-anthropic-claude-haiku-5-5",
+    "us-gov-anthropic-claude-haiku-5-5"
+   ],
+   "intelligence": 36.5,
+   "speed": 257
+  },
+  {
+   "model": "claude-haiku-5-5@default",
+   "intelligence": 36.5,
+   "speed": 257
+  },
+  {
+   "model": "claude-opus-5",
+   "aliases": [
+    "anthropic-claude-opus-5",
+    "au-anthropic-claude-opus-5",
+    "eu-anthropic-claude-opus-5",
+    "global-anthropic-claude-opus-5",
+    "in-anthropic-claude-opus-5",
+    "us-anthropic-claude-opus-5",
+    "us-gov-anthropic-claude-opus-5"
+   ],
+   "intelligence": 44.2,
+   "speed": 73.6
+  },
+  {
+   "model": "claude-opus-5-5",
+   "aliases": [
+    "anthropic-claude-opus-5-5",
+    "au-anthropic-claude-opus-5-5",
+    "eu-anthropic-claude-opus-5-5",
+    "global-anthropic-claude-opus-5-5",
+    "jp-anthropic-claude-opus-5-5",
+    "us-anthropic-claude-opus-5-5",
+    "us-gov-anthropic-claude-opus-5-5"
+   ],
+   "intelligence": 59.1,
+   "speed": 116.9
+  },
+  {
+   "model": "claude-opus-5-5@default",
+   "intelligence": 59.1,
+   "speed": 116.9
+  },
+  {
+   "model": "claude-opus-5-high",
+   "intelligence": 44.2,
+   "speed": 73.6
+  },
+  {
+   "model": "claude-opus-5-low",
+   "intelligence": 44.2,
+   "speed": 73.6
+  },
+  {
+   "model": "claude-opus-5-medium",
+   "intelligence": 44.2,
+   "speed": 73.6
+  },
+  {
+   "model": "claude-opus-5-thinking-max",
+   "intelligence": 44.2,
+   "speed": 73.6
+  },
+  {
+   "model": "claude-opus-5-thinking-xhigh",
+   "intelligence": 44.2,
+   "speed": 73.6
+  },
+  {
+   "model": "claude-opus-5@default",
+   "intelligence": 44.2,
+   "speed": 73.6
+  },
+  {
+   "model": "claude-sonnet-5-5",
+   "aliases": [
+    "anthropic-claude-sonnet-5-5",
+    "au-anthropic-claude-sonnet-5-5",
+    "ca-anthropic-claude-sonnet-5-5",
+    "eu-anthropic-claude-sonnet-5-5",
+    "global-anthropic-claude-sonnet-5-5",
+    "jp-anthropic-claude-sonnet-5-5",
+    "us-anthropic-claude-sonnet-5-5",
+    "us-gov-anthropic-claude-sonnet-5-5"
+   ],
+   "intelligence": 54.7,
+   "speed": 146.5
+  },
+  {
+   "model": "claude-sonnet-5-5@default",
+   "intelligence": 54.7,
+   "speed": 146.5
+  },
+  {
+   "model": "command-a-plus",
+   "intelligence": 6.2,
+   "speed": 156.4
+  },
+  {
+   "model": "command-a-plus-05-2026",
+   "intelligence": 6.2,
+   "speed": 156.6
+  },
+  {
+   "model": "command-a-plus-05-2026-bf16",
+   "intelligence": 6.2,
+   "speed": 156.6
+  },
+  {
+   "model": "deepseek-4-1-flash-1017",
+   "intelligence": 32.4,
+   "speed": 209.5
+  },
+  {
+   "model": "deepseek-flash",
+   "intelligence": 32.4,
+   "speed": 209.5
+  },
+  {
+   "model": "deepseek-v4-1-flash",
+   "intelligence": 32.4,
+   "speed": 233.7
+  },
+  {
+   "model": "deepseek-v4-1-flash-1017",
+   "intelligence": 32.4,
+   "speed": 209.5
+  },
+  {
+   "model": "deepseek-v4-1-flash-free",
+   "intelligence": 32.4,
+   "speed": 230.1
+  },
+  {
+   "model": "deepseek-v4-flash",
+   "intelligence": 32.4,
+   "speed": 157
+  },
+  {
+   "model": "deepseek-v4-flash-vision-exp",
+   "intelligence": 32.4,
+   "speed": 209.5
+  },
+  {
+   "model": "deepseek-v4-pro",
+   "intelligence": 23.1,
+   "speed": 83.8
+  },
+  {
+   "model": "deepseek-v4-pro-0813",
+   "intelligence": 23.1,
+   "speed": 83.8
+  },
+  {
+   "model": "deepseek-v4-pro-20260423",
+   "intelligence": 23.1,
+   "speed": 83.8
+  },
+  {
+   "model": "deepseek-v4-pro-free",
+   "intelligence": 23.1,
+   "speed": 83.8
+  },
+  {
+   "model": "gemini-3-1-flash-lite-preview",
+   "intelligence": 6.2,
+   "speed": 315.7
+  },
+  {
+   "model": "gemini-3-5-flash-lite",
+   "intelligence": 11.7,
+   "speed": 327.1
+  },
+  {
+   "model": "gemini-3-8-flash",
+   "intelligence": 30.7,
+   "speed": 111.1
+  },
+  {
+   "model": "gemini-4-argon",
+   "intelligence": 50.5,
+   "speed": 59
+  },
+  {
+   "model": "gemini-4-argon-contributor",
+   "intelligence": 50.5,
+   "speed": 59
+  },
+  {
+   "model": "gemini-4-carbon",
+   "intelligence": 60.1,
+   "speed": 80.3
+  },
+  {
+   "model": "gemini-4-hydrogen",
+   "intelligence": 54.1,
+   "speed": 185
+  },
+  {
+   "model": "gemini-4-neon",
+   "intelligence": 61.5,
+   "speed": 106.9
+  },
+  {
+   "model": "glm-5-3",
+   "intelligence": 31.6,
+   "speed": 84.3
+  },
+  {
+   "model": "glm-5-3-flash",
+   "intelligence": 27.7,
+   "speed": 57.1
+  },
+  {
+   "model": "glm-5-3-flash-free",
+   "intelligence": 27.7,
+   "speed": 57.5
+  },
+  {
+   "model": "glm-5-3-free",
+   "intelligence": 31.6,
+   "speed": 84.3
+  },
+  {
+   "model": "glm-5-4",
+   "intelligence": 41.7,
+   "speed": 90.8
+  },
+  {
+   "model": "gpt-5-6-luna",
+   "aliases": [
+    "global-openai-gpt-5-6-luna",
+    "in-openai-gpt-5-6-luna",
+    "openai-gpt-5-6-luna",
+    "us-openai-gpt-5-6-luna"
+   ],
+   "intelligence": 23.8,
+   "speed": 105.5
+  },
+  {
+   "model": "gpt-5-6-terra",
+   "aliases": [
+    "global-openai-gpt-5-6-terra",
+    "in-openai-gpt-5-6-terra",
+    "openai-gpt-5-6-terra",
+    "us-openai-gpt-5-6-terra"
+   ],
+   "intelligence": 32.2,
+   "speed": 93.8
+  },
+  {
+   "model": "gpt-6-1-sol",
+   "aliases": [
+    "global-openai-gpt-6-1-sol",
+    "openai-gpt-6-1-sol",
+    "us-openai-gpt-6-1-sol"
+   ],
+   "intelligence": 54.7,
+   "speed": 44.7
+  },
+  {
+   "model": "gpt-6-1-terra",
+   "aliases": [
+    "global-openai-gpt-6-1-terra",
+    "openai-gpt-6-1-terra",
+    "us-openai-gpt-6-1-terra"
+   ],
+   "intelligence": 51.4,
+   "speed": 59.3
+  },
+  {
+   "model": "gpt-6-2-astra",
+   "aliases": [
+    "global-openai-gpt-6-2-astra",
+    "openai-gpt-6-2-astra",
+    "us-openai-gpt-6-2-astra"
+   ],
+   "intelligence": 62.2,
+   "speed": 38.2
+  },
+  {
+   "model": "gpt-6-2-sol",
+   "aliases": [
+    "global-openai-gpt-6-2-sol",
+    "openai-gpt-6-2-sol",
+    "us-openai-gpt-6-2-sol"
+   ],
+   "intelligence": 57.3,
+   "speed": 53.3
+  },
+  {
+   "model": "gpt-6-3-astra",
+   "intelligence": 64,
+   "speed": 58.4
+  },
+  {
+   "model": "gpt-6-astra",
+   "aliases": [
+    "global-openai-gpt-6-astra",
+    "openai-gpt-6-astra",
+    "us-openai-gpt-6-astra"
+   ],
+   "intelligence": 56.9,
+   "speed": 45.6
+  },
+  {
+   "model": "gpt-6-luna",
+   "aliases": [
+    "global-openai-gpt-6-luna",
+    "openai-gpt-6-luna",
+    "us-openai-gpt-6-luna"
+   ],
+   "intelligence": 27.9,
+   "speed": 149.7
+  },
+  {
+   "model": "gpt-6-sol",
+   "aliases": [
+    "global-openai-gpt-6-sol",
+    "openai-gpt-6-sol",
+    "us-openai-gpt-6-sol"
+   ],
+   "intelligence": 44.1,
+   "speed": 117.9
+  },
+  {
+   "model": "gpt-oss-120b",
+   "aliases": [
+    "openai-gpt-oss-120b"
+   ],
+   "intelligence": 3.8,
+   "speed": 204.2
+  },
+  {
+   "model": "gpt-oss-120b-medium",
+   "intelligence": 3.8,
+   "speed": 204.2
+  },
+  {
+   "model": "grok-4-6",
+   "aliases": [
+    "global-xai-grok-4-6",
+    "us-xai-grok-4-6",
+    "xai-grok-4-6"
+   ],
+   "intelligence": 31,
+   "speed": 88
+  },
+  {
+   "model": "grok-4-7",
+   "aliases": [
+    "global-xai-grok-4-7",
+    "us-xai-grok-4-7"
+   ],
+   "intelligence": 35.4,
+   "speed": 93.9
+  },
+  {
+   "model": "inkling",
+   "intelligence": 12.5,
+   "speed": 71.3
+  },
+  {
+   "model": "inkling-2-mini",
+   "intelligence": 20.1,
+   "speed": 148.2
+  },
+  {
+   "model": "inkling-2-small",
+   "intelligence": 30.7,
+   "speed": 121.4
+  },
+  {
+   "model": "inkling-small",
+   "intelligence": 12.9,
+   "speed": 140.9
+  },
+  {
+   "model": "k3-1-pro",
+   "intelligence": 46.6,
+   "speed": 32.2
+  },
+  {
+   "model": "kimi-k3",
+   "intelligence": 17.4,
+   "speed": 45.1
+  },
+  {
+   "model": "kimi-k3-1-pro",
+   "intelligence": 46.6,
+   "speed": 32.2
+  },
+  {
+   "model": "kimi-k3-free",
+   "intelligence": 17.4,
+   "speed": 45.1
+  },
+  {
+   "model": "kimi-k3-high",
+   "intelligence": 17.4,
+   "speed": 45.1
+  },
+  {
+   "model": "kimi-k3-low",
+   "intelligence": 17.4,
+   "speed": 45.1
+  },
+  {
+   "model": "kimi-k3-max",
+   "intelligence": 17.4,
+   "speed": 45.1
+  },
+  {
+   "model": "lfm3-1-7b",
+   "intelligence": 6,
+   "speed": 267.1
+  },
+  {
+   "model": "ling-3-2-flash",
+   "intelligence": 32.7,
+   "speed": 111.2
+  },
+  {
+   "model": "mimo-v2-6-flash",
+   "intelligence": 26.8,
+   "speed": 33.7
+  },
+  {
+   "model": "mimo-v2-6-flash-free",
+   "intelligence": 26.8,
+   "speed": 33.8
+  },
+  {
+   "model": "mimo-v2-6-pro",
+   "intelligence": 29.9,
+   "speed": 47.7
+  },
+  {
+   "model": "minimax-m3",
+   "intelligence": 19,
+   "speed": 96.6
+  },
+  {
+   "model": "minimax-m3-1-flash",
+   "intelligence": 29.1,
+   "speed": 122.5
+  },
+  {
+   "model": "minimax-m3-1-flash-free",
+   "intelligence": 29.1,
+   "speed": 121.3
+  },
+  {
+   "model": "minimax-m3-free",
+   "intelligence": 19,
+   "speed": 104.3
+  },
+  {
+   "model": "minimax-m4",
+   "intelligence": 46.7,
+   "speed": 84.5
+  },
+  {
+   "model": "mistral-large-4",
+   "intelligence": 26.1,
+   "speed": 82.2
+  },
+  {
+   "model": "mistral-medium-3-5",
+   "intelligence": 4.6,
+   "speed": 141.4
+  },
+  {
+   "model": "muse-ember",
+   "intelligence": 36.1,
+   "speed": 261.8
+  },
+  {
+   "model": "muse-ember-1-1",
+   "intelligence": 40.8,
+   "speed": 275.9
+  },
+  {
+   "model": "muse-ember-1-1-free",
+   "intelligence": 40.8,
+   "speed": 270.2
+  },
+  {
+   "model": "muse-spark-1-3",
+   "intelligence": 36.6,
+   "speed": 111.5
+  },
+  {
+   "model": "muse-spark-1-3-contributor",
+   "intelligence": 36.6,
+   "speed": 111.5
+  },
+  {
+   "model": "muse-spark-1-3-contributor-free",
+   "intelligence": 36.6,
+   "speed": 114.2
+  },
+  {
+   "model": "muse-spark-open",
+   "intelligence": 24.9,
+   "speed": 207.9
+  },
+  {
+   "model": "muse-wonder",
+   "intelligence": 43.7,
+   "speed": 95.4
+  },
+  {
+   "model": "nemotron-3-5-lightning",
+   "intelligence": 5.5,
+   "speed": 306.5
+  },
+  {
+   "model": "nemotron-3-5-super-vl",
+   "intelligence": 13.6,
+   "speed": 339.6
+  },
+  {
+   "model": "nvidia-nemotron-3-ultra-550b-a55b",
+   "intelligence": 11.8,
+   "speed": 163.7
+  },
+  {
+   "model": "qwen3-8-27b",
+   "intelligence": 20.1,
+   "speed": 66
+  },
+  {
+   "model": "qwen3-8-flash-next",
+   "intelligence": 28.5,
+   "speed": 90.4
+  },
+  {
+   "model": "qwen3-8-flash-next-fp8",
+   "intelligence": 28.5,
+   "speed": 90.1
+  },
+  {
+   "model": "qwen3-8-max",
+   "intelligence": 33.7,
+   "speed": 64
+  },
+  {
+   "model": "qwen3-8-max-0902",
+   "intelligence": 33.7,
+   "speed": 64
+  },
+  {
+   "model": "qwen4-35b-a3b",
+   "intelligence": 24.7,
+   "speed": 125.5
+  },
+  {
+   "model": "qwen4-max",
+   "intelligence": 42.8,
+   "speed": 89.1
+  },
+  {
+   "model": "qwen4-max-free",
+   "intelligence": 42.8,
+   "speed": 89.5
+  },
+  {
+   "model": "solar-mini-4-5",
+   "intelligence": 24.5,
+   "speed": 275.5
+  },
+  {
+   "model": "solar-pro4",
+   "intelligence": 14.2,
+   "speed": 158.4
+  },
+  {
+   "model": "step-5",
+   "intelligence": 40.4,
+   "speed": 125.2
+  },
+  {
+   "model": "step-5-preview",
+   "intelligence": 28.5,
+   "speed": 87.6
+  },
+  {
+   "model": "step-5-preview-free",
+   "intelligence": 28.5,
+   "speed": 87.6
+  }
+ ],
+ "ambiguous": [
+  "deepseek-v4-pro"
+ ]
+}

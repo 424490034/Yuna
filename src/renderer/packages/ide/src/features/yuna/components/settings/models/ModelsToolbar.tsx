@@ -14,7 +14,7 @@ import { useI18n } from '../../../i18n';
 import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import { OpenClawProviderForm } from '../OpenClawProviderForm';
 import { OAUTH_LOGIN_PROVIDERS, type ProviderOAuthLoginState } from './useProviderDiscover';
-import { OAuthProviderMark, IconSearch } from './modelsPanel.icons';
+import { OAuthProviderMark, IconSearch, IconImport, IconExport } from './modelsPanel.icons';
 import type { useOpenClawBridge } from './useOpenClawBridge';
 
 /** 平台账户表单状态与动作（取自 useOpenClawBridge 的子集） */
@@ -52,6 +52,14 @@ interface ModelsToolbarProps {
 	onOpenPlatformProviderForm: () => void;
 	/** 平台账户桥状态与动作 */
 	openclawBridge: OpenClawBridge;
+	/** 打开导入文件选择 */
+	onImport: () => void;
+	/** 打开导出选项 */
+	onExport: () => void;
+	/** 导入文件选择进行中 */
+	importDisabled?: boolean;
+	/** 导出进行中 */
+	exportDisabled?: boolean;
 }
 
 /**
@@ -70,6 +78,10 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 		onChangeProviderPolicies,
 		onOpenPlatformProviderForm,
 		openclawBridge,
+		onImport,
+		onExport,
+		importDisabled,
+		exportDisabled,
 	} = props;
 	const { t } = useI18n();
 
@@ -115,6 +127,28 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 					<button type="button" className="ref-settings-add-model ref-settings-model-action-btn" onClick={onOpenPlatformProviderForm}>
 						{t('settings.openclawFormAddProvider')}
 					</button>
+					<div className="ref-settings-models-transfer-actions">
+						<button
+							type="button"
+							className="ref-settings-models-icon-btn"
+							onClick={onImport}
+							disabled={importDisabled}
+							title={t('settings.providerTransfer.import')}
+							aria-label={t('settings.providerTransfer.import')}
+						>
+							<IconImport />
+						</button>
+						<button
+							type="button"
+							className="ref-settings-models-icon-btn"
+							onClick={onExport}
+							disabled={exportDisabled}
+							title={t('settings.providerTransfer.export')}
+							aria-label={t('settings.providerTransfer.export')}
+						>
+							<IconExport />
+						</button>
+					</div>
 				</div>
 				<div className="ref-settings-models-actions">
 					{OAUTH_LOGIN_PROVIDERS.map((provider) => {

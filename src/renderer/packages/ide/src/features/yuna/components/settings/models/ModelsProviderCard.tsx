@@ -73,6 +73,8 @@ export interface ModelsProviderCardProps {
 	onRemoveEntry: (id: string) => void;
 	/** 设为默认模型 */
 	onPickDefaultModel: (id: string) => void;
+	/** 复制当前提供商 */
+	onCopyProvider: (provider: UserLlmProvider) => void;
 	/** 身份覆盖写入 */
 	onPatchProviderIdentityOverride: (providerId: string, patch: Partial<ProviderIdentitySettings>) => void;
 	/** 代理覆盖写入 */
@@ -168,6 +170,7 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 					isPlatformManaged={isPlatformManaged}
 					openclawAccountTypes={openclawAccountTypes}
 					onToggleExpanded={onToggleExpanded}
+					onCopyProvider={props.onCopyProvider}
 				/>
 				<div id={providerBodyId} className="ref-settings-provider-collapse" aria-hidden={!expanded}>
 					<div className="ref-settings-provider-collapse-inner">

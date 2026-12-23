@@ -1,8 +1,8 @@
 /**
- * 模型与供应商面板内容：组合编辑动作、发现/OAuth 流程与平台账户桥。
+ * 模型与供应商面板内容：组合编辑动作、发现/OAuth 流程、导入导出与平台账户桥。
  */
 
-import { useDeferredValue, useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
@@ -16,6 +16,9 @@ import { SettingsModelsFrontierPanel } from '../SettingsModelsFrontierPanel';
 import { useProviderEditActions } from './useProviderEditActions';
 import { useProviderDiscover } from './useProviderDiscover';
 import { useOpenClawBridge } from './useOpenClawBridge';
+import { useModelsPanelCatalog } from './useModelsPanelCatalog';
+import { useModelProviderTransfer } from './useModelProviderTransfer';
+import { ModelsProviderTransferDialogs } from './ModelsProviderTransferDialogs';
 
 /** 模型面板内容入参（自聚合面板透传） */
 export interface ModelsPanelContentProps {
@@ -77,7 +80,6 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 	} = props;
 	const { t } = useI18n();
 	const [search, setSearch] = useState('');
-	const deferredSearch = useDeferredValue(search);
 	const [expandedProviderIds, setExpandedProviderIds] = useState<Record<string, boolean>>({});
 
 	// info 提供商与模型条目编辑动作
@@ -87,11 +89,13 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 		defaultModel,
 		providerIdentityOverrides,
 		providerProxyOverrides,
+		providerPolicies,
 		onChangeModelProviders,
 		onChangeModelEntries,
 		onPickDefaultModel,
 		onChangeProviderIdentityOverride,
 		onChangeProviderProxyOverride,
+		onChangeProviderPolicies,
 	});
 	// info 模型发现与 OAuth 登录流程
 	const discover = useProviderDiscover({
@@ -114,67 +118,53 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 		onPickDefaultModel,
 		t,
 	});
+	// info 目录合并、搜索过滤与账户类型映射
+	const catalog = useModelsPanelCatalog({
+		search,
+		modelProviders,
+		modelEntries,
+		openclawBridge: openclawBridge.openclawBridge,
+		openclawAccountsList: openclawBridge.openclawAccountsList,
+		providerIdentityOverrides,
+		t,
+	});
+	// info 全局身份设置解析一次，供提供商列表与复制抽屉复用
+	const resolvedGlobalProviderIdentity = useMemo(
+		() => resolveProviderIdentitySettings(providerIdentity),
+		[providerIdentity],
+	);
+	// info 导入导出与复制草稿编排
+	const transfer = useModelProviderTransfer({
+		localProviders: modelProviders,
+		localModels: modelEntries,
+		platformProviders: openclawBridge.openclawBridge?.providers ?? [],
+		platformModels: openclawBridge.openclawBridge?.entries ?? [],
+		platformIdentityOverrides: providerIdentityOverrides,
+		platformProxyOverrides: providerProxyOverrides,
+		providerPolicies,
+		defaultModel,
+		applyImportResult: editActions.applyProviderImportResult,
+		saveProviderCopy: editActions.saveProviderCopy,
+		showTransientToast,
+		t,
+	});
 
 	/** 展开/收起提供商卡片 */
-	const toggleProviderExpanded = (providerId: string) => {
+	const toggleProviderExpanded = useCallback((providerId: string) => {
 		setExpandedProviderIds((prev) => ({ ...prev, [providerId]: prev[providerId] !== true }));
-	};
+	}, []);
 
-	// info 全量提供商视图 = 本地可编辑提供商 + 平台只读提供商（身份覆盖层注入）
-	const allProviders = useMemo(() => {
-		const remote = openclawBridge.openclawBridge?.providers ?? [];
-		const known = new Set(modelProviders.map((p) => p.id));
-		const remoteMerged = remote.map((p) => {
-			const override = providerIdentityOverrides?.[p.id];
-			return override ? { ...p, providerIdentity: override } : p;
-		});
-		return [...modelProviders, ...remoteMerged.filter((p) => !known.has(p.id))];
-	}, [modelProviders, openclawBridge.openclawBridge, providerIdentityOverrides]);
-
-	// info 全量模型条目：本地持久化条目优先（平台条目落库后同 id 去重）
-	const allModelEntries = useMemo(() => {
-		const known = new Set(modelEntries.map((m) => m.id));
-		return [...modelEntries, ...(openclawBridge.openclawBridge?.entries ?? []).filter((m) => !known.has(m.id))];
-	}, [modelEntries, openclawBridge.openclawBridge]);
-
-	/** 范式 id → 展示文案 */
-	const translateParadigm = useCallback((paradigm: string) => t(`settings.paradigm.${paradigm}`), [t]);
-
-	// info 搜索过滤后的可见提供商
-	const visibleProviders = useMemo(() => {
-		const q = deferredSearch.trim().toLowerCase();
-		if (!q) {
-			return allProviders;
-		}
-		return allProviders.filter((p) => {
-			if (p.displayName.toLowerCase().includes(q) || translateParadigm(p.paradigm).toLowerCase().includes(q)) {
-				return true;
-			}
-			return allModelEntries.some((m) => {
-				if (m.providerId !== p.id) {
-					return false;
-				}
-				return m.displayName.toLowerCase().includes(q) || m.requestName.toLowerCase().includes(q);
-			});
-		});
-	}, [deferredSearch, allProviders, allModelEntries, translateParadigm]);
-
-	// info 平台账户 id → 厂商类型映射（图标解析用；type 缺省回退账户 id）
-	const openclawAccountTypes = useMemo(() => {
-		const map = new Map<string, string>();
-		for (const account of openclawBridge.openclawAccountsList) {
-			if (account.id) {
-				map.set(account.id, account.type ?? account.id);
-			}
-		}
-		return map;
-	}, [openclawBridge.openclawAccountsList]);
+	/** 导入文件选择动作（稳定引用，避免依赖整个 transfer 对象） */
+	const pickImportFile = transfer.pickImportFile;
+	/** 打开导入文件选择 */
+	const handleImport = useCallback(() => {
+		void pickImportFile();
+	}, [pickImportFile]);
 
 	return (
 		<div className="ref-settings-panel ref-settings-panel--models">
 			<p className="ref-settings-models-hint">{t('settings.modelsHint')}</p>
 			<p className="ref-settings-models-provider-lead">{t('settings.modelsProviderLead')}</p>
-
 			<ModelsToolbar
 				search={search}
 				onChangeSearch={setSearch}
@@ -187,27 +177,30 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 				onChangeProviderPolicies={onChangeProviderPolicies}
 				onOpenPlatformProviderForm={openclawBridge.openPlatformProviderForm}
 				openclawBridge={openclawBridge}
+				onImport={handleImport}
+				onExport={transfer.openExport}
+				importDisabled={transfer.importBusy || transfer.importApplying}
+				exportDisabled={transfer.exporting}
 			/>
-
 			<ModelsProviderList
-				visibleProviders={visibleProviders}
-				allProviders={allProviders}
-				allModelEntries={allModelEntries}
-				deferredSearch={deferredSearch}
+				visibleProviders={catalog.visibleProviders}
+				allProviders={catalog.allProviders}
+				allModelEntries={catalog.allModelEntries}
+				deferredSearch={catalog.deferredSearch}
 				expandedProviderIds={expandedProviderIds}
 				onToggleExpanded={toggleProviderExpanded}
 				defaultModel={defaultModel}
-				globalProviderIdentity={resolveProviderIdentitySettings(providerIdentity)}
+				globalProviderIdentity={resolvedGlobalProviderIdentity}
 				providerIdentityOverrides={providerIdentityOverrides}
 				providerPolicies={providerPolicies}
 				onChangeProviderPolicies={onChangeProviderPolicies}
 				openclawDefaultAccountId={openclawBridge.openclawDefaultAccountId ?? ''}
-				openclawAccountTypes={openclawAccountTypes}
+				openclawAccountTypes={catalog.openclawAccountTypes}
 				openclawAccounts={openclawBridge.openclawAccountsList}
 				providerDiscoverStateById={discover.providerDiscoverStateById}
 				shell={shell}
 				locale={locale}
-				translateParadigm={translateParadigm}
+				translateParadigm={catalog.translateParadigm}
 				onDiscover={(provider) => void discover.discoverModelsForProvider(provider)}
 				onEditPlatformProvider={openclawBridge.handleEditPlatformProvider}
 				onSetPlatformDefault={openclawBridge.handleSetPlatformDefault}
@@ -218,19 +211,18 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 				onPatchEntry={editActions.patchEntry}
 				onRemoveEntry={editActions.removeEntry}
 				onPickDefaultModel={onPickDefaultModel}
+				onCopyProvider={transfer.startCopy}
 				onPatchProviderIdentityOverride={editActions.patchProviderIdentityOverride}
 				onPatchProviderProxyOverride={editActions.patchProviderProxyOverride}
 				providerIdentityOverridePreset={editActions.providerIdentityOverridePreset}
 				providerProxyOverrideMode={editActions.providerProxyOverrideMode}
 				providerProxyOverrideUrl={editActions.providerProxyOverrideUrl}
 			/>
-
 			<SettingsModelsFrontierPanel
-				modelEntries={allModelEntries}
-				modelProviders={allProviders}
+				modelEntries={catalog.allModelEntries}
+				modelProviders={catalog.allProviders}
 				t={t}
 			/>
-
 			{discover.providerDiscoverModal ? (
 				<ModelsDiscoverModal
 					modal={discover.providerDiscoverModal}
@@ -238,6 +230,12 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 					onImport={discover.applyProviderDiscoverImport}
 				/>
 			) : null}
+			<ModelsProviderTransferDialogs
+				transfer={transfer}
+				providerCount={catalog.allProviders.length}
+				globalProviderIdentity={resolvedGlobalProviderIdentity}
+				onPickFile={handleImport}
+			/>
 		</div>
 	);
 }

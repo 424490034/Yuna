@@ -10,6 +10,8 @@ import {
 	type ProviderIdentitySettings,
 } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
+import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
+import type { ModelProviderCopyDraft, ModelProviderImportResult } from '../../../utils/modelProviderBackupApply';
 import { OPENCLAW_PROVIDER_ID_PREFIX } from './modelsPanel.helpers';
 
 /** hook 入参（提供商场数据与写回回调） */
@@ -24,6 +26,8 @@ export interface UseProviderEditActionsProps {
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	/** 平台提供商代理覆盖层 */
 	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
+	/** provider 级策略 */
+	providerPolicies?: ProviderPoliciesSettings;
 	/** 提供商列表写回 */
 	onChangeModelProviders: (providers: UserLlmProvider[]) => void;
 	/** 模型条目写回 */
@@ -34,6 +38,8 @@ export interface UseProviderEditActionsProps {
 	onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
 	/** 平台提供商代理覆盖写入 */
 	onChangeProviderProxyOverride?: (providerId: string, next: ProviderProxyOverride | undefined) => void;
+	/** provider 级策略变更 */
+	onChangeProviderPolicies?: (next: ProviderPoliciesSettings) => void;
 }
 
 /** hook 返回：提供商与模型条目的全部编辑动作 */
@@ -58,6 +64,10 @@ export interface UseProviderEditActionsResult {
 	patchProviderIdentityOverride: (providerId: string, patch: Partial<ProviderIdentitySettings>) => void;
 	/** 写入每提供商代理覆盖 */
 	patchProviderProxyOverride: (providerId: string, patch: Partial<ProviderProxyOverride>) => void;
+	/** 保存复制草稿 */
+	saveProviderCopy: (draft: ModelProviderCopyDraft) => void;
+	/** 写回导入结果 */
+	applyProviderImportResult: (result: ModelProviderImportResult) => void;
 }
 
 /**
@@ -70,11 +80,13 @@ export function useProviderEditActions(props: UseProviderEditActionsProps): UseP
 		defaultModel,
 		providerIdentityOverrides,
 		providerProxyOverrides,
+		providerPolicies,
 		onChangeModelProviders,
 		onChangeModelEntries,
 		onPickDefaultModel,
 		onChangeProviderIdentityOverride,
 		onChangeProviderProxyOverride,
+		onChangeProviderPolicies,
 	} = props;
 
 	/** 补丁单个提供商（平台提供商只读，不响应本地补丁） */
@@ -226,6 +238,50 @@ export function useProviderEditActions(props: UseProviderEditActionsProps): UseP
 		[modelProviders, patchProvider, providerProxyOverrides, onChangeProviderProxyOverride],
 	);
 
+	/** 保存复制草稿：追加提供商与模型，并写入新 id 对应的策略 */
+	const saveProviderCopy = useCallback(
+		(draft: ModelProviderCopyDraft) => {
+			onChangeModelProviders([...modelProviders, draft.provider]);
+			onChangeModelEntries([...modelEntries, ...draft.models]);
+			if (draft.policy && onChangeProviderPolicies) {
+				onChangeProviderPolicies({ ...(providerPolicies ?? {}), [draft.provider.id]: draft.policy });
+			}
+		},
+		[
+			modelProviders,
+			modelEntries,
+			providerPolicies,
+			onChangeModelProviders,
+			onChangeModelEntries,
+			onChangeProviderPolicies,
+		],
+	);
+
+	/** 写回导入结果：仅在确有新增或覆盖时更新，并同步默认模型与策略 */
+	const applyProviderImportResult = useCallback(
+		(result: ModelProviderImportResult) => {
+			if (!result.hasChanges) {
+				return;
+			}
+			onChangeModelProviders(result.providers);
+			onChangeModelEntries(result.entries);
+			if (result.defaultModel !== defaultModel) {
+				onPickDefaultModel(result.defaultModel);
+			}
+			if (onChangeProviderPolicies && providerPolicies !== result.policies) {
+				onChangeProviderPolicies(result.policies);
+			}
+		},
+		[
+			defaultModel,
+			providerPolicies,
+			onChangeModelProviders,
+			onChangeModelEntries,
+			onChangeProviderPolicies,
+			onPickDefaultModel,
+		],
+	);
+
 	return {
 		patchProvider,
 		removeProvider,
@@ -237,5 +293,7 @@ export function useProviderEditActions(props: UseProviderEditActionsProps): UseP
 		providerProxyOverrideUrl,
 		patchProviderIdentityOverride,
 		patchProviderProxyOverride,
+		saveProviderCopy,
+		applyProviderImportResult,
 	};
 }

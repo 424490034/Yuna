@@ -92,3 +92,35 @@ export function IconSearch({ className }: { className?: string }) {
 		</svg>
 	);
 }
+
+/** 导入图标 */
+export function IconImport({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M12 3v12" strokeLinecap="round" />
+			<path d="M7 11l5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M4 20h16" strokeLinecap="round" />
+		</svg>
+	);
+}
+
+/** 导出图标 */
+export function IconExport({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M12 15V3" strokeLinecap="round" />
+			<path d="M7 8l5-5 5 5" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M4 20h16" strokeLinecap="round" />
+		</svg>
+	);
+}
+
+/** 复制图标 */
+export function IconCopy({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<rect x="8" y="8" width="12" height="12" rx="2" />
+			<path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2" strokeLinecap="round" />
+		</svg>
+	);
+}

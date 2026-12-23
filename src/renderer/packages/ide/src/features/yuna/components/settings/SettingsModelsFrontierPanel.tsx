@@ -1,8 +1,7 @@
 /**
  * SettingsModelsFrontierPanel — 模型中心前沿只读视图。
  *
- * 具备 intelligence / speed 双评分时可作为散点数据源；当前评分缺失时显式
- * 降级为列表，只展示真实模型与供应商，不伪造散点或评分。
+ * 有双评分时绘制散点；未匹配评分的模型保留在列表里，不伪造分数。
  */
 
 import { useMemo } from 'react';
@@ -10,6 +9,8 @@ import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 import type { TFunction } from '../../i18n';
 import { buildModelFrontier, type FrontierModelInput } from '../../utils/modelFrontier';
+import { MODEL_SCORE_SNAPSHOT, resolveModelScore } from '../../utils/modelScoreCatalog';
+import { ModelsFrontierScatter } from './ModelsFrontierScatter';
 
 /** 组件入参 */
 export interface SettingsModelsFrontierPanelProps {
@@ -23,51 +24,59 @@ export interface SettingsModelsFrontierPanelProps {
 
 /** 模型中心前沿只读面板 */
 export function SettingsModelsFrontierPanel({ modelEntries, modelProviders, t }: SettingsModelsFrontierPanelProps) {
-	// info 当前无 intelligence / speed 评分来源，仅带入真实模型与供应商用于列表降级
+	// info 从内置评分快照取分；每次条目变化时才重新计算，渲染路径不扫描目录
 	const inputs = useMemo<FrontierModelInput[]>(
 		() =>
-			modelEntries.map((entry) => ({
-				id: entry.id,
-				label: entry.displayName?.trim() || entry.requestName?.trim() || entry.id,
-				providerLabel: providerDisplayLabel(entry.providerId, [...modelProviders]) || entry.providerId,
-			})),
-		[modelEntries, modelProviders]
+			modelEntries.map((entry) => {
+				const score = resolveModelScore({ requestName: entry.requestName, displayName: entry.displayName });
+				return {
+					id: entry.id,
+					label: entry.displayName?.trim() || entry.requestName?.trim() || entry.id,
+					providerLabel: providerDisplayLabel(entry.providerId, [...modelProviders]) || entry.providerId,
+					...(score ? { intelligence: score.intelligence, speed: score.speed } : {}),
+				};
+			}),
+		[modelEntries, modelProviders],
 	);
 	const view = useMemo(() => buildModelFrontier(inputs), [inputs]);
 
 	return (
-		<section className="ref-settings-agent-card" aria-label={t('settings.frontier.title')}>
+		<section className="ref-settings-agent-card ref-settings-models-frontier" aria-label={t('settings.frontier.title')}>
 			<div className="ref-settings-agent-card-title">{t('settings.frontier.title')}</div>
 			<p className="ref-settings-agent-card-desc">{t('settings.frontier.subtitle')}</p>
-			{view.chartable ? null : (
-				<p className="ref-settings-frontier-notice" role="status">
-					{t('settings.frontier.degraded')}
-				</p>
-			)}
-			{view.models.length === 0 ? (
-				<p className="ref-settings-agent-card-desc ref-settings-plan-meta">{t('settings.frontier.empty')}</p>
-			) : (
-				<table className="ref-settings-usage-table ref-settings-plan-table">
-					<thead>
-						<tr>
-							<th>{t('settings.frontier.model')}</th>
-							<th>{t('settings.frontier.provider')}</th>
-							<th>{t('settings.frontier.intelligence')}</th>
-							<th>{t('settings.frontier.speed')}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{view.models.map((model) => (
-							<tr key={model.id}>
-								<td title={model.id}>{model.label}</td>
-								<td>{model.providerLabel}</td>
-								<td>{model.intelligence === undefined ? t('settings.frontier.pendingValue') : model.intelligence}</td>
-								<td>{model.speed === undefined ? t('settings.frontier.pendingValue') : model.speed}</td>
+			<p className="ref-settings-frontier-source-note">
+				{t('settings.frontier.sourceNote', { date: MODEL_SCORE_SNAPSHOT.generatedAt })}
+			</p>
+			{view.points.length > 0 ? <ModelsFrontierScatter view={view} t={t} /> : null}
+			{view.unscored.length > 0 ? (
+				<div className="ref-settings-frontier-unscored">
+					<div className="ref-settings-frontier-section-title">{t('settings.frontier.unscoredTitle')}</div>
+					<p className="ref-settings-frontier-unscored-hint">{t('settings.frontier.unscoredHint')}</p>
+					<table className="ref-settings-usage-table ref-settings-plan-table">
+						<thead>
+							<tr>
+								<th>{t('settings.frontier.model')}</th>
+								<th>{t('settings.frontier.provider')}</th>
+								<th>{t('settings.frontier.intelligence')}</th>
+								<th>{t('settings.frontier.speed')}</th>
 							</tr>
-						))}
-					</tbody>
-				</table>
-			)}
+						</thead>
+						<tbody>
+							{view.unscored.map((model) => (
+								<tr key={model.id}>
+									<td title={model.id}>{model.label}</td>
+									<td>{model.providerLabel}</td>
+									<td>{t('settings.frontier.pendingValue')}</td>
+									<td>{t('settings.frontier.pendingValue')}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			) : null}
+			{view.points.length === 0 && view.unscored.length === 0 ? (
+				<p className="ref-settings-agent-card-desc ref-settings-plan-meta">{t('settings.frontier.empty')}</p>
+			) : null}
 		</section>
 	);
 }
