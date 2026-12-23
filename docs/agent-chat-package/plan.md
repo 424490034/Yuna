@@ -109,3 +109,16 @@
 - `useAgentChatRuntime`：state 增 `autoApproveActive` / `unsupportedCapabilities`；actions 增 `send`（带 capabilities 发送）、`appendComposerText`；adapter 增 `registerSender` / `onStateChange` / `onActions`。
 - `EdgePanel` 切换 + 旧 Edge 专属适配层与测试删除；被测旧用例 12 项改写到新链路后全绿；Edge + 新包 8 套件 48 用例 + capabilities 9 用例通过；tsgo renderer 0 错误。
 - 备注：原 `useEdgeYunaApproval.test.tsx` 的自动审批细粒度单测随旧 hook 删除，现仅由共享会话逻辑承载（后续可补 runtime 级测试）。
+
+## 清理后复验（2026-12-23，第 7 轮）
+
+- 重启 worktree 调试实例（PORT=5198 / CDP=9424 / Inspector=9431 / 独立 userData）；`start-debug` 流程仍未自动拉起 Electron（electronmon 未启动），沿用清除 `ELECTRON_RUN_AS_NODE` 后手动 `electron.exe . --no-sandbox --remote-debugging-port=9424 --inspect=9431` 启动。
+- 清理 yunaPanel、Edge 切换后 IDE 正常引导：标题 `coding agent`，欢迎页正常渲染，控制台仅 antd 弃用警告等既有噪声；无应用级错误。
+- 调试实例已停止（5198/9424 端口已释放），临时日志、userData、build junction 已清理。
+
+## 最终状态
+
+- 独立组件：`AgentChatWidget`（full/compact）、`useAgentChatRuntime`、surface 预设、adapter（openFile/runCommand/notify/threadScope/onThreadChange/registerSender/onStateChange/onActions）、capabilities 自动审批、作用域主题、自持 i18n。
+- 四个使用端：IDE（agent/editor/侧边对话均经新包）、终端抽屉、壁纸抽屉、Edge 侧栏；旧 yuna 对话实现与 yunaPanel 旧运行时已删除。
+- 验证：tsgo renderer/main 0 错误；rules:check 通过；相关 jest 全绿（19 套件 110 用例 + 复验 43 用例）；IDE 实机引导/工作区/新建对话通过。
+- 未完成项（建议后续迭代）：配置模型后的真实流式对话验收、editor/agent 布局切换与侧边对话实机点击、终端/壁纸抽屉实机点击；`lint:changed` 相对分支基线的全量 eslint 尚未跑完（仅对手改核心文件执行并全绿）。
