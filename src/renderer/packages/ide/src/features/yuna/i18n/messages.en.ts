@@ -1673,7 +1673,7 @@ export const messagesEn: Record<string, string> = {
   'composer.followup.default': 'Build, / for commands, @ for context',
   'composer.mode.agent': 'Agent',
   'composer.mode.plan': 'Plan',
-  'composer.mode.team': 'Team',
+  'composer.mode.team': 'Agent Team',
   'composer.mode.debug': 'Debug',
   'composer.mode.ask': 'Ask',
   'composer.modeUnavailableEmbedded': 'This mode is not supported in the embedded panel yet',

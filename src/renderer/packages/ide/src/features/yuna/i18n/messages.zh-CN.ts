@@ -1643,7 +1643,7 @@ export const messagesZhCN: Record<string, string> = {
   'composer.followup.default': '智能体，/ 命令，@ 上下文',
   'composer.mode.agent': '智能体',
   'composer.mode.plan': '计划',
-  'composer.mode.team': '专家团',
+  'composer.mode.team': '智能体团队',
   'composer.mode.debug': '调试',
   'composer.mode.ask': '问答',
   'composer.modeUnavailableEmbedded': '嵌入面板暂不支持该模式',
