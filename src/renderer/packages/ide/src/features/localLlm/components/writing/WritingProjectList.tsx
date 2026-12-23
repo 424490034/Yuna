@@ -7,6 +7,7 @@ import { Button, Input, Popconfirm } from 'antd';
 import { BookOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
 import { WritingTrashDialog } from './WritingTrashDialog';
 
@@ -25,14 +26,6 @@ const Column = styled.div`
   display: flex;
   flex-direction: column;
   gap: 20px;
-`;
-
-// 标题
-const Title = styled.h1`
-  margin: 0;
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
-  color: ${theme.textPrimary};
 `;
 
 // 说明
@@ -166,7 +159,8 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
     <Wrap>
       <Column>
         <div>
-          <Title>Writing</Title>
+          <Eyebrow>小说工坊 · Markdown 项目</Eyebrow>
+          <ViewTitle>写作</ViewTitle>
           <Intro>
             用本地模型写小说。一个项目就是一个纯 Markdown 文件夹：正文、设定集与大纲；可以让模型起草、续写、改写与检查。
           </Intro>

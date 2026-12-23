@@ -11,7 +11,8 @@ import type {
 } from '../../../../../../../../shared/localLlm/rag';
 import { DEFAULT_RAG_SETTINGS } from '../../../../../../../../shared/localLlm/rag';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Title, Card, Row, Field, Hint, FolderRow, HitText } from './ragWorkspaceStyled';
+import { Wrap, Column, Card, Row, Field, Hint, FolderRow, HitText } from './ragWorkspaceStyled';
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 
 // 文档页
 export function RagWorkspace(): ReactElement {
@@ -150,7 +151,8 @@ export function RagWorkspace(): ReactElement {
   return (
     <Wrap>
       <Column>
-        <Title>文档</Title>
+          <Eyebrow>本地检索 · 嵌入索引</Eyebrow>
+          <ViewTitle>文档</ViewTitle>
         <Hint>把笔记、PDF、代码所在文件夹加入索引；需要先在下面选择嵌入模型（专用嵌入 GGUF）。</Hint>
         {message ? <Hint>{message}</Hint> : null}
         <Card>

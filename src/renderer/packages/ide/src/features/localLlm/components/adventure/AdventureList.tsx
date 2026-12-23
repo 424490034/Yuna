@@ -7,6 +7,7 @@ import { Button, Popconfirm } from 'antd';
 import { CompassOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
 import { NewAdventureDialog } from './NewAdventureDialog';
 
@@ -25,14 +26,6 @@ const Column = styled.div`
   display: flex;
   flex-direction: column;
   gap: 20px;
-`;
-
-// 标题
-const Title = styled.h1`
-  margin: 0;
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
-  color: ${theme.textPrimary};
 `;
 
 // 说明
@@ -141,7 +134,8 @@ export function AdventureList(props: AdventureListProps): ReactElement {
     <Wrap>
       <Column>
         <div>
-          <Title>Adventure</Title>
+          <Eyebrow>互动小说 · 分支保留</Eyebrow>
+          <ViewTitle>冒险</ViewTitle>
           <Intro>
             用本地模型玩选择你自己的冒险。模型写一段故事并给出选项，你也可以输入自己的行动。每条分支都会保留，可以随时回头尝试另一种选择。
           </Intro>

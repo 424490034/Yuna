@@ -10,7 +10,8 @@ import type {
 } from '../../../../../../../../shared/localLlm/cloud';
 import { formatPerMillion, formatUsd } from '../../../../../../../../shared/localLlm/cloud';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Title, Card, Row, Hint, ModelRow, ModelName } from './openRouterWorkspaceStyled';
+import { Wrap, Column, Card, Row, Hint, ModelRow, ModelName } from './openRouterWorkspaceStyled';
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 
 // OpenRouter 页面
 export function OpenRouterWorkspace(): ReactElement {
@@ -132,7 +133,8 @@ export function OpenRouterWorkspace(): ReactElement {
   return (
     <Wrap>
       <Column>
-        <Title>OpenRouter</Title>
+          <Eyebrow>云端模型 · 按量付费</Eyebrow>
+          <ViewTitle>OpenRouter</ViewTitle>
         <Hint>
           使用在 OpenRouter 运行的模型（按量付费，标记 Free 的免费）。每日限额限制花费；本机模型不受影响。
         </Hint>

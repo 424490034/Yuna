@@ -6,7 +6,8 @@ import type { ReactElement } from 'react';
 import { Button, Input } from 'antd';
 import { useVastAccount } from '../../hooks/useVastAccount';
 import { useVastRemoteOps } from '../../hooks/useVastRemoteOps';
-import { Wrap, Column, Title, Card, Row, Hint } from './vastWorkspaceStyled';
+import { Wrap, Column, Card, Row, Hint } from './vastWorkspaceStyled';
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { VastInstancesCard } from './VastInstancesCard';
 import { VastOffersCard } from './VastOffersCard';
 
@@ -81,7 +82,8 @@ export function VastWorkspace(): ReactElement {
   return (
     <Wrap>
       <Column>
-        <Title>vast.ai</Title>
+          <Eyebrow>云端算力 · vast.ai 实例管理</Eyebrow>
+          <ViewTitle>GPU 租用</ViewTitle>
         <Hint>管理 vast.ai 账户的实例与机器列表。租用的实例需自行配置运行环境。</Hint>
         {message ? <Hint>{message}</Hint> : null}
         <Card>

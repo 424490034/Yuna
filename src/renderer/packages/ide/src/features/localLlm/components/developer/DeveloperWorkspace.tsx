@@ -15,7 +15,8 @@ import type {
   PhoneStatus,
 } from '../../../../../../../../shared/localLlm/phone';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Title, Row, Hint, Card } from './developerWorkspaceStyled';
+import { Wrap, Column, Row, Hint, Card } from './developerWorkspaceStyled';
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { DeveloperLogCard } from './DeveloperLogCard';
 import { DeveloperPhoneCard } from './DeveloperPhoneCard';
 import { DeveloperSettingsCard } from './DeveloperSettingsCard';
@@ -193,7 +194,8 @@ export function DeveloperWorkspace(): ReactElement {
   return (
     <Wrap>
       <Column>
-        <Title>开发者</Title>
+          <Eyebrow>本机接口 · OpenAI 与 Anthropic 兼容</Eyebrow>
+          <ViewTitle>开发者</ViewTitle>
         <Card>
           <Row>
             <strong>本地 API 服务器</strong>

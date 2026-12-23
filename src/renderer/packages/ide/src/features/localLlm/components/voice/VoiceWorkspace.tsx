@@ -12,7 +12,8 @@ import {
   type VoiceStatus,
 } from '../../../../../../../../shared/localLlm/voice';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Title, Card, Row, Hint } from './voiceWorkspaceStyled';
+import { Wrap, Column, Card, Row, Hint } from './voiceWorkspaceStyled';
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { VoiceDownloadCard } from './VoiceDownloadCard';
 import { VoiceSettingsCard } from './VoiceSettingsCard';
 
@@ -208,7 +209,8 @@ export function VoiceWorkspace(): ReactElement {
   return (
     <Wrap>
       <Column>
-        <Title>语音</Title>
+          <Eyebrow>本机转写与朗读 · whisper.cpp + OuteTTS</Eyebrow>
+          <ViewTitle>语音</ViewTitle>
         <Hint>语音转写（whisper.cpp）与朗读（llama-tts + OuteTTS）都在本机运行，需要先下载模型或指定已有的文件。</Hint>
         {message ? <Hint>{message}</Hint> : null}
         <Card>
