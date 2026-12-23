@@ -16,7 +16,8 @@ export const Wrap = styled.div`
 export const Side = styled.aside`
   width: 240px;
   flex-shrink: 0;
-  border-right: 1px solid ${theme.borderSoft};
+  border-right: 1px solid ${theme.border};
+  background: ${theme.background};
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -28,7 +29,7 @@ export const SideHead = styled.div`
   align-items: center;
   gap: 6px;
   padding: 10px 12px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  border-bottom: 1px solid ${theme.border};
 `;
 
 // 侧栏标题

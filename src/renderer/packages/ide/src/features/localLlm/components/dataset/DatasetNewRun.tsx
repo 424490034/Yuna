@@ -19,13 +19,18 @@ import {
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 
-// 字段
+// 字段：分组面板化（Plinth field 形态）
 const Field = styled.label`
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  color: ${theme.textMuted};
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-lg);
+  background: ${theme.panel};
+  color: ${theme.textSecondary};
   font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-medium);
 `;
 
 // 行
