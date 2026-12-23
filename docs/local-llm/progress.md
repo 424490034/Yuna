@@ -11,9 +11,9 @@
 | 3 | hf-mirror 回退 | 5% | 100% | ✅ 完成 | `68b9856b9`；实机经镜像完整下载 88MB |
 | 4 | UI 复刻 Plinth 形态 | 25% | 100% | ✅ 完成 | 见下表 4.x；24 张截图矩阵通过 |
 | 5 | 文档与验收记录 | 5% | 100% | ✅ 完成 | acceptance.md §230/§231；台账 round1-13 |
-| 6 | 测试环境清理 | 5% | 0% | ⏳ 待办 | 实例 / vite job / 临时目录，交付前执行 |
+| 6 | 测试环境清理 | 5% | 100% | ✅ 完成 | electron 实例与 vite job 已停、端口全释放；userdata 删除；models junction 解除；hf-mini 临时目录删除；`trusted-keys.json` 恢复仅发布公钥 |
 
-**总体完成度 ≈ 30 + 30 + 5 + 25 + 5 + 0 = 95%**（清理完成后 100%）
+**总体完成度 = 100%**（最终门禁：120 suites / 601 tests 全绿、typecheck 基线 40、ESLint exit 0，均于干净树验证）
 
 ## 二、UI 复刻明细（工作项 4）
 
@@ -37,14 +37,11 @@
 - typecheck：**基线 40**（无 localLlm 相关错误）
 - ESLint：exit 0
 
-## 四、待办清单（按序）
+## 四、收尾记录
 
-1. Dataset/Wbench 表单分组化（FieldGroup 基元已备好）
-2. `acceptance.md` 追加实机验收 + UI 复刻章节
-3. 暗色主题最终抽查（改动后回归截图）
-4. 全量门禁复跑（lint → test → typecheck 串行）
-5. 清理：测试 electron 实例、vite watcher job、`local-llm-ui-userdata-rt`、`real-machine` 临时目录、worktree 内 rm-module/models junction 评估
-6. 工作区遗留项交 Sir 决定：`vite.config.ts` 调试开关、`trusted-keys.json` dev 公钥、`offscreen.js`（并行会话）
+1. Dataset/Wbench 表单分组化 ✅；2. acceptance.md §230/§231 ✅；3. 暗色抽查（Dataset 表单）✅；4. 全量门禁串行复跑 ✅；5. 环境清理 ✅（实例/vite job/userdata/junction/hf-mini）。
+
+保留项（交 Sir 决定）：`vite.config.ts` 的 `YUNA_DEV_NO_APP` 调试开关（工作区未提交）、`offscreen.js`（并行会话文件）、`D:\code\me\yuna-test\` 下的测试模块与截图证据目录。
 
 ## 五、风险与说明
 
