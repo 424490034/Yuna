@@ -158,3 +158,21 @@
 ## Round8 待办（新需求）
 
 - UI 对齐参考项目：调研参考项目前端形态 → 制定改造方案（yuna --void-* 主题体系内实现）→ 分模块实施 → 实机截图对比。
+
+## Round8-9：UI 铺开 + 补测
+
+### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
+
+- SummaryBar：模型/实例/已加载 → 大数字统计块；13 个图标按钮收进带边框操作轨道；详情面板区块标题改大字距引导语。
+- Writing/Coding/Adventure/RE 顶栏面板底色 + 实线分隔；Writing 左栏分层。
+- 新增基元：`SectionCard` 家族、`DetailSection/InfoGrid/InfoCell`、`FieldGroup`、`KeyCap`。
+- Writing 项目卡：图标底座 + 大标题 + tabular-nums 计数 + hover 上浮 accent 边框。
+- Adventure 行卡同款升级；RE 会话行 hover 背景。
+- 明暗双主题截图核对：模型库/Writing 列表均无空白区块、对比正常。
+
+### 补测结论
+
+- **imatrix 真实执行成功**（400 行校准语料 → done，输出 `SmolLM2-135M-Instruct-Q4_K_M.imatrix.gguf` 落模型目录）；round5 失败确认为语料过短，非缺陷。
+- quantize+imatrix 组合需 f16 源模型（llama-quantize 约束），本机无 f16 源 → 环境受限，纯量化路径 round5 已通。
+- HF→GGUF：runtime 未随包 `convert_hf_to_gguf.py` 时正确报失败（错误路径 ✓）；真实转换需 llama.cpp 源码脚本 + python，环境受限。
+- whisper.cpp 下载：`api.github.com` 返回 403 rate limit（本机网络下 GitHub API 配额耗尽）→ 错误路径正确；下载链路代码与 Hub 同构（aria2 + hf-mirror 回退适用于 HF 资产）。
