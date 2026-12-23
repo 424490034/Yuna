@@ -3,7 +3,7 @@
  */
 import type { ReactElement } from 'react';
 import { useCallback } from 'react';
-import { DatabaseOutlined, EyeOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { DatabaseOutlined, EyeOutlined } from '@ant-design/icons';
 import type { LocalLlmModelSummary } from '../../../../../../../shared/localLlm/contracts';
 import {
   INSTANCE_STATE_LABELS,
@@ -18,16 +18,15 @@ import {
   formatParameters,
 } from '../utils/modelFormat';
 import {
-  Chip,
-  HoverCard,
-  RowIcon,
-  RowMain,
-  RowMetric,
-  RowSub,
-  RowTitle,
-  RowTitleLine,
-  StatusPill,
-} from './localLlm.styles';
+  ChipPill,
+  RowBody,
+  RowCard,
+  RowMeta,
+  RowName,
+  RowTail,
+  RowThumb,
+} from '../theme/plinthShell.styles';
+import { MetricValue } from './localLlm.styles';
 import { EmptyState, EmptyTitle } from './localLlmDetail.styles';
 import { ListShell } from './ModelTable.styles';
 
@@ -82,9 +81,8 @@ export function ModelTable({
         const label = model.instanceState
           ? INSTANCE_STATE_LABELS[model.instanceState]
           : MODEL_STATUS_LABELS[classifyModel(model)];
-        const loaded = Boolean(model.instanceState);
         return (
-          <HoverCard
+          <RowCard
             key={model.id}
             role="button"
             tabIndex={0}
@@ -93,29 +91,25 @@ export function ModelTable({
             onClick={() => onSelect(model.id)}
             onKeyDown={handleKey(model.id)}
           >
-            <RowIcon>
+            <RowThumb>
               {model.capabilities.vision ? <EyeOutlined /> : <DatabaseOutlined />}
-            </RowIcon>
-            <RowMain>
-              <RowTitleLine>
-                <RowTitle title={model.displayName}>{model.displayName}</RowTitle>
-                {model.quantization ? <Chip>{model.quantization}</Chip> : null}
-                <StatusPill $tone={tone} $dot={loaded}>
-                  {loaded ? null : <ThunderboltOutlined />}
-                  {label}
-                </StatusPill>
-              </RowTitleLine>
-              <RowSub title={model.id}>
+            </RowThumb>
+            <RowBody>
+              <RowName title={model.displayName}>{model.displayName}</RowName>
+              <RowMeta title={model.id}>
                 {model.family ?? '未知系列'} · {formatParameters(model.parameterCount)} ·{' '}
-                {formatContextLength(model.contextLength)} 上下文
-              </RowSub>
-            </RowMain>
-            <RowMetric>
-              显存约 {formatBytes(model.estimatedMemoryBytes)}
-              <br />
-              {formatBytes(model.sizeBytes)}
-            </RowMetric>
-          </HoverCard>
+                {formatContextLength(model.contextLength)} 上下文 ·{' '}
+                {formatBytes(model.sizeBytes)}
+              </RowMeta>
+            </RowBody>
+            <RowTail>
+              {model.quantization ? (
+                <ChipPill $tone="neutral">{model.quantization}</ChipPill>
+              ) : null}
+              <ChipPill $tone={tone}>{label}</ChipPill>
+              <MetricValue>显存约 {formatBytes(model.estimatedMemoryBytes)}</MetricValue>
+            </RowTail>
+          </RowCard>
         );
       })}
     </ListShell>

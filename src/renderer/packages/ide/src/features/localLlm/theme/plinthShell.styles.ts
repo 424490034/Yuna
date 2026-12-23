@@ -306,6 +306,8 @@ export const TabPill = styled.button<{ $active: boolean }>`
 
 // 石板主面板
 export const Slab = styled.section`
+  flex-shrink: 0;
+  margin: 4px 24px 8px;
   border: 1px solid ${c.slabHair};
   border-radius: ${r.slab};
   background: linear-gradient(205deg, ${c.slabTop}, ${c.slabBottom} 70%);

@@ -85,7 +85,11 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
             </FailureBanner>
           ) : null}
           {mode === 'library' ? (
-            <ModelLibrary controller={controller} snapshot={snapshot} />
+            <ModelLibrary
+              controller={controller}
+              snapshot={snapshot}
+              onGoChat={() => setMode('coding')}
+            />
           ) : mode === 'vast' ? (
             <VastWorkspace />
           ) : mode === 'rag' ? (

@@ -26,6 +26,7 @@ import { ModelDetailPanel } from './ModelDetailPanel';
 import { ModelTable } from './ModelTable';
 import { SummaryBar } from './SummaryBar';
 import { ModelToolDialogs } from './ModelToolDialogs';
+import { RunningSlab } from './plinth/RunningSlab';
 import { LibraryColumn, MainLayout } from './localLlm.styles';
 
 // 模型库属性
@@ -34,6 +35,8 @@ interface ModelLibraryProps {
   controller: LocalLlmController;
   // 当前就绪快照
   snapshot: LocalLlmSnapshot;
+  // 前往对话页
+  onGoChat?: () => void;
 }
 
 // 初始筛选条件
@@ -51,7 +54,7 @@ const INITIAL_SORT: ModelLibrarySort = {
 };
 
 // 模型库
-export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): ReactElement {
+export function ModelLibrary({ controller, snapshot, onGoChat }: ModelLibraryProps): ReactElement {
   // 页面首次打开时读取的持久化偏好
   const [initialPreferences] = useState(() => readModelLibraryPreferences());
   // 搜索与筛选条件
@@ -230,6 +233,7 @@ export function ModelLibrary({ controller, snapshot }: ModelLibraryProps): React
         onOpenLoraConvert={handleOpenLoraConvert}
         onOpenModeDefaults={handleOpenModeDefaults}
       />
+      <RunningSlab snapshot={snapshot} onUnload={handleUnload} onGoChat={onGoChat} />
       <MainLayout>
         <LibraryColumn>
           <LibraryToolbar

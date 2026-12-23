@@ -37,7 +37,8 @@ describe('ModelLibrary', () => {
     expect(screen.getByLabelText('搜索模型')).toBeInTheDocument();
     // 模型列表为行卡片形态：断言列表容器与行存在
     expect(screen.getByRole('button', { name: '查看 Qwen2.5 7B Instruct 的详情' })).toBeInTheDocument();
-    expect(screen.getByText('Qwen2.5 7B Instruct')).toBeInTheDocument();
+    // 名称同时出现在行卡与运行石板中
+    expect(screen.getAllByText('Qwen2.5 7B Instruct').length).toBeGreaterThan(0);
     // 未选中模型时详情栏只给出选择提示
     expect(screen.getByText('选择一个模型')).toBeInTheDocument();
 
@@ -75,10 +76,10 @@ describe('ModelLibrary', () => {
 
     fireEvent.change(search, { target: { value: '不存在的模型' } });
     expect(screen.getByText('没有可展示的模型')).toBeInTheDocument();
-    expect(screen.queryByText('Qwen2.5 7B Instruct')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('查看 Qwen2.5 7B Instruct 的详情')).toBeNull();
 
     fireEvent.change(search, { target: { value: 'qwen' } });
-    expect(screen.getByText('Qwen2.5 7B Instruct')).toBeInTheDocument();
+    expect(screen.getAllByText('Qwen2.5 7B Instruct').length).toBeGreaterThan(0);
   });
 
   it('可编辑模型自定义标签并同步到表格与详情', () => {
@@ -88,6 +89,6 @@ describe('ModelLibrary', () => {
       target: { value: '我的 Qwen' },
     });
     expect(screen.getAllByText('我的 Qwen').length).toBeGreaterThan(0);
-    expect(screen.queryByText('Qwen2.5 7B Instruct')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('查看 Qwen2.5 7B Instruct 的详情')).toBeNull();
   });
 });
