@@ -700,13 +700,11 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         );
         const { clearIdeUsageStore } = await import('../../../aiRuntime/ide/chat/ideChatService');
         const { clearIdePluginStore } = await import('../../../aiRuntime/ide/plugins/PluginManagerService');
-        const { clearIdeTeamStore } = await import('../../../aiRuntime/ide/team/ideTeamOrchestrator');
         clearIdeChatStore();
         clearIdeWorkspaceStore();
         clearIdeAgentSnapshotStore();
         clearIdeUsageStore();
         clearIdePluginStore();
-        clearIdeTeamStore();
         return { ok: true, backupPath };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

@@ -155,3 +155,9 @@
 - 待做：删除这些旧 RPC（旧方案审批/旧 teamTurns 快照/清空旧 store）与类型依赖，再删 ideTeamOrchestrator 本体。
 - 明色主题验收未做（需用 CDP Emulation.setEmulatedMedia light 或主题切换 UI）。
 
+
+### 清理进度（旧 orchestrator 运行时引用归零）
+- chatRpc 中所有 isTeamSessionRunning / abortTeamSessionIfRunning / removeIdeTeamSessionRecord / getIdeTeamSessionSnapshot / getIdeTeamTurnSnapshots / respondTeamPlanApproval 的运行时调用已移除；	eam:planApprovalRespond 返回 removed 错误。
+- settingsActionsRpc 不再 import clearIdeTeamStore。
+- 仅剩 IdeTeamExpert 类型引用（chatRpc / teamPeerCore）与 orchestrator 本体。
+

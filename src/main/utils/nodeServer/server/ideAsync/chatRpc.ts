@@ -591,12 +591,6 @@ import {
   type AgentSendInputParams,
 } from '../../../aiRuntime/ide/chat/agentActionsCore';
 import {
-  getIdeTeamSessionSnapshot,
-  getIdeTeamTurnSnapshots,
-  respondTeamPlanApproval,
-  abortTeamSessionIfRunning,
-  isTeamSessionRunning,
-  removeIdeTeamSessionRecord,
   type IdeTeamExpert,
 } from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
 import {
@@ -3177,7 +3171,7 @@ async function resumeThreadFromSummary(
   threadId: string,
   dividerEntryId?: string,
 ): Promise<RewindResult> {
-  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+  if (isIdeChatRunning(threadId)) {
     return { ok: false, error: 'chat-in-flight' };
   }
   const ctx = sessionStoreContext(threadId);
@@ -4694,7 +4688,7 @@ registerIdeChatNotifyClickHandler(focusIdeThreadForWindow);
  */
 function isAgentThreadActive(threadId: string): boolean {
   // info 对话轮 / 团队会话运行中
-  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+  if (isIdeChatRunning(threadId)) {
     return true;
   }
   // info 活跃子 Agent 任务（TaskCreate 后台收尾等）
@@ -6136,7 +6130,7 @@ function hasActiveSubAgentTaskForThread(threadId: string): boolean {
 
 /** 判定线程是否有进行中的写回合（ide 轮 / 团队 / 终端 ACP；并发写 thread/JSONL 的统一守卫） */
 function isThreadBusyIncludingAcp(threadId: string): boolean {
-  return isIdeChatRunning(threadId) || isTeamSessionRunning(threadId) || isTerminalAcpTurnActive(threadId);
+  return isIdeChatRunning(threadId) || isTerminalAcpTurnActive(threadId);
 }
 
 /** 等待线程当前写回合收敛（手动 /compact 中止后使用；超时返回 false） */
@@ -9664,7 +9658,7 @@ async function runCompactionForThread(
         };
       }
       // info 团队/终端 ACP 没有可恢复的中止链：运行中直接拒绝，避免中止后无法续跑
-      if (isTeamSessionRunning(threadId) || isTerminalAcpTurnActive(threadId)) {
+      if (isTerminalAcpTurnActive(threadId)) {
         return {
           compacted: false,
           blockedReason: '当前会话正在团队或终端任务中运行，请结束后重试 /compact',
@@ -11866,9 +11860,7 @@ async function executeChatRpcAction(
       cancelBtwQuestion(threadId);
       clearBtwHistory(threadId);
       // info 团队会话联动取消（与 chat:abort 相同语义；无团队会话时 no-op）
-      abortTeamSessionIfRunning(threadId);
       // info 联动删除团队持久化记录（避免恢复链路读到孤儿团队快照）
-      removeIdeTeamSessionRecord(threadId);
       // info 终端域 ACP 会话联动关闭（无渲染层 binding 时同样需要；解除进程级路由标记）
       closeTerminalAcpSession(threadId);
       // info 调试域会话联动清理（含未启动会话的 pending 断点，防线程删除后残留）
@@ -12020,9 +12012,9 @@ async function executeChatRpcAction(
       const codeCliAcpBinding = snapshot.codeCliAcpBindings[threadId] ?? null;
       // info 附带团队会话快照（渲染层 extra.teamSession 恢复钩子消费；无记录时字段缺省）
       // info 直接复用顶部对 ideTeamOrchestrator 的静态导入（该模块已被本文件静态依赖，不会引入新环）
-      const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
+      const teamSession = null;
       // info 该线程全部团队轮次快照（历史时间线混排数据源）
-      const teamTurns = threadId ? getIdeTeamTurnSnapshots(threadId) : [];
+      const teamTurns: unknown[] = [];
       // info 进行中轮次实时内容（窗口重进/切回会话时渲染层无本地缓冲，靠它恢复正文/思考/工具卡片）
       // info 起点取运行态权威时刻，避免按首个事件时刻计时导致耗时偏短
       const runningStartedAt = threadId
@@ -12586,7 +12578,7 @@ async function executeChatRpcAction(
       }
       const snapshot = readSnapshot();
       const queue = snapshot.pendingQueues[threadId] ?? [];
-      const running = isIdeChatRunning(threadId) || isTeamSessionRunning(threadId);
+      const running = isIdeChatRunning(threadId);
       const result = applyIdeChatQueueAction(
         queue,
         itemId,
@@ -12776,10 +12768,9 @@ async function executeChatRpcAction(
       // info （取消该线程后台任务、停子 Agent、解锁挂起门、丢弃待投递结果），把线程收敛到齐活后再出队。
       // info 这正是「回合已结束、只剩常驻后台任务在跑」时点击无反应的出口（此前只 scheduleQueueDrain，
       // info 被 isThreadFullyIdle 的「运行中后台任务」判据永久挡住 → 静默早退）。
-      if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+      if (isIdeChatRunning(threadId)) {
         queueAbortPolicyByThread.set(threadId, 'keep-head');
         abortIdeChat(threadId);
-        abortTeamSessionIfRunning(threadId);
       } else if (isTerminalAcpTurnActive(threadId)) {
         // info 终端 ACP 回合：停止后由队列调度/看门狗续发队首（ACP 无 onSettled 钩子可承载 keep-head）
         stopTerminalAcpChat(threadId);
@@ -12974,7 +12965,6 @@ async function executeChatRpcAction(
       runAbortStep('resetGenericContinuation', () => resetGenericContinuation(threadId));
       runAbortStep('resetThreadLoopGuard', () => resetThreadLoopGuard(threadId));
       // info 团队会话联动取消（无团队会话时 no-op）
-      runAbortStep('abortTeamSession', () => abortTeamSessionIfRunning(threadId));
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       runAbortStep('stopTerminalAcpChat', () => stopTerminalAcpChat(threadId));
       // info 用户中止即「停下并把待发消息还给我」：立即回填队列，不等 onSettled。
@@ -13065,19 +13055,9 @@ async function executeChatRpcAction(
       });
       return { ok: true, queued: true };
     }
-    // info 团队计划审批响应（resolve 编排器挂起）
+    // info 旧团队计划审批已随旧 8 阶段编排器下线（v2 团队不再有方案审批阶段）
     case 'team:planApprovalRespond': {
-      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
-      const proposalId = asString(payload.proposalId);
-      if (!proposalId) {
-        return { ok: false, error: 'invalid-proposal-id' };
-      }
-      const resolved = respondTeamPlanApproval(
-        proposalId,
-        payload.approved === true,
-        typeof payload.feedbackText === 'string' ? payload.feedbackText : undefined,
-      );
-      return { ok: resolved, ...(resolved ? {} : { error: 'proposal-not-pending' }) };
+      return { ok: false, error: 'team-plan-approval-removed' };
     }
     // info 挂起交互门查询（跨线程切换/窗口重载恢复审批卡的数据源；resolve/中止后自动移除）
     // info SP-1：合并活 waiter 与快照恢复态门（interrupted 标注），渲染层据此区分可操作门与恢复门
