@@ -674,4 +674,36 @@ mod tests {
         assert_eq!(r2.0, m2);
         assert!(resolve_member(&g, "lead").unwrap().2);
     }
+
+    #[tokio::test]
+    async fn wait_agent_returns_immediately_with_unread_inbox() {
+        setup();
+        let lead = make_bot("协调员F");
+        let m2 = make_bot("成员二F");
+        let g = bots::create_group(&json!([lead, m2]), "开发小组F", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        set_team(gid, true, None).unwrap();
+        inbox_add(gid, lead, m2, "有新任务");
+        let started = std::time::Instant::now();
+        let out = tool_wait_agent(&g, m2, &json!({"timeout_ms": 5000})).await;
+        let registry::Out::Text(text) = out else { panic!("unexpected out") };
+        assert!(text.contains("收到 1 条新留言"), "text={text}");
+        assert!(started.elapsed().as_millis() < 1000, "should return quickly");
+        assert_eq!(inbox_unread_count(gid, m2), 0);
+    }
+
+    #[tokio::test]
+    async fn wait_agent_times_out_when_inbox_empty() {
+        setup();
+        let lead = make_bot("协调员G");
+        let m2 = make_bot("成员二G");
+        let g = bots::create_group(&json!([lead, m2]), "开发小组G", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        set_team(gid, true, None).unwrap();
+        let started = std::time::Instant::now();
+        let out = tool_wait_agent(&g, m2, &json!({"timeout_ms": 1000})).await;
+        let registry::Out::Text(text) = out else { panic!("unexpected out") };
+        assert!(text.contains("等待超时"), "text={text}");
+        assert!(started.elapsed().as_millis() >= 900);
+    }
 }
