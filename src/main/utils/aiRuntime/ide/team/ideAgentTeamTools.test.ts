@@ -30,15 +30,26 @@ async function run(tool: unknown, input: unknown): Promise<string> {
 }
 
 describe('ideAgentTeamTools', () => {
-  it('给 Lead 装配 team_task_* + team_snapshot 五个工具', () => {
+  it('给 Lead 装配 team_task_* + team_snapshot + list_agents 六个工具', () => {
     const tools = buildIdeTeamTools({ threadId: 'thread-1', workspaceRoot: 'D:\\repo' });
     expect(Object.keys(tools).sort()).toEqual(
-      ['team_snapshot', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update'].sort(),
+      ['list_agents', 'team_snapshot', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update'].sort(),
     );
     expect(IDE_TEAM_POLICY_PROMPT).toContain('Team Lead');
     expect(IDE_TEAM_POLICY_PROMPT).toContain('子代理');
   });
 
+  it('list_agents 返回 lead 与已被登记的子代理队友', async () => {
+    const tools = buildIdeTeamTools({ threadId: 'thread-agents' });
+    await run(tools.team_task_create, { title: '唤起子代理登记' });
+    const sub = buildIdeTeamTools({ threadId: 'thread-agents', actorId: 'ta-7' });
+    await run(sub.list_agents, {});
+    const listed = JSON.parse(await run(tools.list_agents, {})) as { ok: boolean; agents: Array<{ id: string }> };
+    expect(listed.ok).toBe(true);
+    const ids = listed.agents.map((a) => a.id);
+    expect(ids).toContain('lead');
+    expect(ids).toContain('ta-7');
+  });
   it('create → list → get → claim → complete 闭环，revision CAS 生效', async () => {
     const tools = buildIdeTeamTools({ threadId: 'thread-2', workspaceRoot: 'D:\\repo' });
     const created = JSON.parse(await run(tools.team_task_create, { title: '实现接口' })) as { ok: boolean; task: { id: string; revision: number } };

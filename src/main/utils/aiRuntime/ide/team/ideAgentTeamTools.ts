@@ -15,7 +15,7 @@ export const IDE_TEAM_POLICY_PROMPT = [
   '你正在「团队模式」下工作，是这个团队的 Team Lead。',
   '本线程有一块共享任务板（由 Team Core 持久化）：用 team_task_create 拆解任务、team_task_list / team_task_get 查看、team_task_update 更新（认领 claim、完成 complete 等，写前需带 expected_revision）。',
   '需要人手时用 IDE 的子代理能力（TaskCreate 等）派生队友，把任务说清楚；队友会在自己的子代理会话里完成工作。',
-  '任务板变化不会自动唤醒谁；需要谁行动就直接给它下发任务。',
+  '任务板变化不会自动唤醒谁；需要谁行动就直接给它下发任务。list_agents 可查看团队成员（lead 与已派生的子代理）。',
   '任务拆解要具体可执行；依赖未完成的任务不能认领；写入范围（write_scopes）只是提示不是锁。',
 ].join('\n');
 
@@ -251,7 +251,26 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
     },
   });
 
-  return { team_task_create, team_task_list, team_task_get, team_task_update, team_snapshot };
+  /** 团队成员花名册（Lead + 已登记的子代理队友） */
+  const list_agents = aiTool({
+    description: '列出当前团队的全部成员（lead 与 Lead 派生的 subagent 队友，含各自团队名与是否协调者）。',
+    inputSchema: z.object({}),
+    execute: async (): Promise<string> => {
+      try {
+        await ensure();
+        const snap = await getTeamSnapshot(teamId);
+        return toText({
+          ok: true,
+          teamId,
+          agents: snap?.roster?.members ?? [leadMember],
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  });
+
+  return { team_task_create, team_task_list, team_task_get, team_task_update, team_snapshot, list_agents };
 }
 
 /** 工具返回给模型的紧凑任务视图（给测试/调用方用） */
