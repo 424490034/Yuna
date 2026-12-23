@@ -1,11 +1,10 @@
 /**
- * 本地 LLM 管理页内容组件：读取控制器并组合门控、统一提示与模型库。
+ * 本地 LLM 管理页内容组件：左导航 + 顶栏状态胶囊 + 各功能工作区。
  */
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Button, Segmented } from 'antd';
-import { CloseOutlined } from '@ant-design/icons';
-import styled from 'styled-components';
+import { Button } from 'antd';
+import { CloseOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ModelLibrary } from '../components/ModelLibrary';
 import { AdventureWorkspace } from '../components/adventure/AdventureWorkspace';
 import { WritingWorkspace } from '../components/writing/WritingWorkspace';
@@ -19,7 +18,9 @@ import { VoiceWorkspace } from '../components/voice/VoiceWorkspace';
 import { RagWorkspace } from '../components/rag/RagWorkspace';
 import { VastWorkspace } from '../components/vast/VastWorkspace';
 import { ModuleGate } from '../components/ModuleGate';
-import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { RailNav } from '../components/plinth/RailNav';
+import type { RailMode } from '../components/plinth/RailNav';
+import { TopStatusPill } from '../components/plinth/TopStatusPill';
 import {
   FailureBanner,
   FailureText,
@@ -27,32 +28,14 @@ import {
   PageRoot,
   WorkspaceRoot,
 } from '../components/localLlm.styles';
+import {
+  AppShell,
+  MainCol,
+  TopBar,
+  TopActions,
+} from '../theme/plinthShell.styles';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
-
-// 工作区模式
-type WorkspaceMode =
-  | 'library'
-  | 'adventure'
-  | 'writing'
-  | 'coding'
-  | 're'
-  | 'dataset'
-  | 'wbench'
-  | 'developer'
-  | 'openrouter'
-  | 'voice'
-  | 'rag'
-  | 'vast';
-
-// 模式切换栏
-const ModeBar = styled.div`
-  display: flex;
-  align-items: center;
-  padding: 8px 24px;
-  border-bottom: 1px solid ${theme.borderSoft};
-  background: ${theme.background};
-`;
 
 // 就绪后的工作区属性
 interface ReadyWorkspaceProps {
@@ -60,77 +43,75 @@ interface ReadyWorkspaceProps {
   controller: LocalLlmController;
 }
 
-// 就绪后的工作区：统一失败提示 + 模型库
+// 就绪后的工作区：左导航骨架 + 统一失败提示 + 当前功能页
 function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | null {
   // 当前工作区模式
-  const [mode, setMode] = useState<WorkspaceMode>('library');
+  const [mode, setMode] = useState<RailMode>('library');
   // 读取当前快照
   const snapshot = controller.snapshot;
   if (!snapshot) {
     return null;
   }
   return (
-    <WorkspaceRoot>
-      <ModeBar>
-        <Segmented
-          value={mode}
-          options={[
-            { label: '模型库', value: 'library' },
-            { label: 'Adventure', value: 'adventure' },
-            { label: 'Writing', value: 'writing' },
-            { label: 'Coding', value: 'coding' },
-            { label: 'Reverse engineering', value: 're' },
-            { label: 'Dataset', value: 'dataset' },
-            { label: '写作基准', value: 'wbench' },
-            { label: '开发者', value: 'developer' },
-            { label: 'OpenRouter', value: 'openrouter' },
-            { label: '语音', value: 'voice' },
-            { label: '文档', value: 'rag' },
-            { label: 'GPU 租用', value: 'vast' },
-          ]}
-          onChange={(value) => setMode(value as WorkspaceMode)}
-        />
-      </ModeBar>
-      {controller.failureMessage ? (
-        <FailureBanner role="alert">
-          <FailureText>{controller.failureMessage}</FailureText>
-          <Button
-            type="text"
-            shape="circle"
-            size="small"
-            icon={<CloseOutlined />}
-            title="关闭提示"
-            aria-label="关闭提示"
-            onClick={controller.dismissFailure}
-          />
-        </FailureBanner>
-      ) : null}
-      {mode === 'library' ? (
-        <ModelLibrary controller={controller} snapshot={snapshot} />
-      ) : mode === 'vast' ? (
-        <VastWorkspace />
-      ) : mode === 'rag' ? (
-        <RagWorkspace />
-      ) : mode === 'voice' ? (
-        <VoiceWorkspace />
-      ) : mode === 'openrouter' ? (
-        <OpenRouterWorkspace />
-      ) : mode === 'developer' ? (
-        <DeveloperWorkspace />
-      ) : mode === 'wbench' ? (
-        <WbenchWorkspace />
-      ) : mode === 'dataset' ? (
-        <DatasetWorkspace />
-      ) : mode === 'coding' ? (
-        <CodingWorkspace />
-      ) : mode === 're' ? (
-        <ReWorkspace />
-      ) : mode === 'writing' ? (
-        <WritingWorkspace />
-      ) : (
-        <AdventureWorkspace />
-      )}
-    </WorkspaceRoot>
+    <AppShell>
+      <RailNav mode={mode} onMode={setMode} />
+      <MainCol>
+        <TopBar>
+          <TopStatusPill snapshot={snapshot} />
+          <TopActions>
+            <Button
+              type="text"
+              shape="circle"
+              icon={<ReloadOutlined />}
+              title="刷新状态"
+              aria-label="刷新状态"
+              onClick={() => void controller.refresh()}
+            />
+          </TopActions>
+        </TopBar>
+        <WorkspaceRoot>
+          {controller.failureMessage ? (
+            <FailureBanner role="alert">
+              <FailureText>{controller.failureMessage}</FailureText>
+              <Button
+                type="text"
+                shape="circle"
+                size="small"
+                icon={<CloseOutlined />}
+                title="关闭提示"
+                aria-label="关闭提示"
+                onClick={controller.dismissFailure}
+              />
+            </FailureBanner>
+          ) : null}
+          {mode === 'library' ? (
+            <ModelLibrary controller={controller} snapshot={snapshot} />
+          ) : mode === 'vast' ? (
+            <VastWorkspace />
+          ) : mode === 'rag' ? (
+            <RagWorkspace />
+          ) : mode === 'voice' ? (
+            <VoiceWorkspace />
+          ) : mode === 'openrouter' ? (
+            <OpenRouterWorkspace />
+          ) : mode === 'developer' ? (
+            <DeveloperWorkspace />
+          ) : mode === 'wbench' ? (
+            <WbenchWorkspace />
+          ) : mode === 'dataset' ? (
+            <DatasetWorkspace />
+          ) : mode === 'coding' ? (
+            <CodingWorkspace />
+          ) : mode === 're' ? (
+            <ReWorkspace />
+          ) : mode === 'writing' ? (
+            <WritingWorkspace />
+          ) : (
+            <AdventureWorkspace />
+          )}
+        </WorkspaceRoot>
+      </MainCol>
+    </AppShell>
   );
 }
 

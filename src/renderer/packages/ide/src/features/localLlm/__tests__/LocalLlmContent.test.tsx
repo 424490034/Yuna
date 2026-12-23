@@ -107,23 +107,23 @@ describe('LocalLlmPage 模式切换', () => {
     render(<LocalLlmPage />);
     expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Writing'));
+    fireEvent.click(screen.getByText('写作'));
     await waitFor(() => expect(screen.getByText('你的写作项目')).toBeInTheDocument());
     expect(localLlmApi.writingList).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('Coding'));
+    fireEvent.click(screen.getByText('编码'));
     expect(screen.getByLabelText('Coding 对话')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Reverse engineering'));
+    fireEvent.click(screen.getByText('逆向'));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /新建会话/ })).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByText('Dataset'));
+    fireEvent.click(screen.getByText('数据集'));
     await waitFor(() => expect(screen.getByText('Datasets')).toBeInTheDocument());
     expect(localLlmApi.datasetList).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('写作基准'));
+    fireEvent.click(screen.getByText('基准'));
     await waitFor(() => expect(localLlmApi.wbenchList).toHaveBeenCalled());
     expect(screen.getAllByText('写作基准').length).toBeGreaterThan(0);
 
@@ -131,7 +131,7 @@ describe('LocalLlmPage 模式切换', () => {
     await waitFor(() => expect(screen.getByText('本地 API 服务器')).toBeInTheDocument());
     expect(localLlmApi.apiServerStatus).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('OpenRouter'));
+    fireEvent.click(screen.getByText('云端'));
     await waitFor(() => expect(localLlmApi.cloudState).toHaveBeenCalled());
 
     fireEvent.click(screen.getByText('语音'));
@@ -140,10 +140,10 @@ describe('LocalLlmPage 模式切换', () => {
     fireEvent.click(screen.getByText('文档'));
     await waitFor(() => expect(localLlmApi.ragList).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('GPU 租用'));
+    fireEvent.click(screen.getByText('租卡'));
     await waitFor(() => expect(localLlmApi.vastStatus).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('Adventure'));
+    fireEvent.click(screen.getByText('冒险'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());
 
     fireEvent.click(screen.getByText('模型库'));
