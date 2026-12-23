@@ -33,6 +33,10 @@ export type UseTreeStateRestoreParams = {
 	ensureDirLoadedStatus: (rootKey: string, rel: string) => Promise<TreeRestoreLoadStatus>;
 	/** 移除陈旧展开键（加载返回 not-found 时调用） */
 	onPruneKey: (key: string) => void;
+	/** 恢复窗口进入（开启 bump 去抖；可选，缺省不去抖保持旧行为） */
+	beginRestoreWindow?: () => void;
+	/** 恢复窗口结束（冲刷去抖的 bump；与 beginRestoreWindow 成对） */
+	endRestoreWindow?: () => void;
 };
 
 /**
@@ -115,6 +119,8 @@ export function useTreeStateRestore(p: UseTreeStateRestoreParams): void {
 			}
 		}
 		void (async () => {
+			// info 恢复窗口开启：恢复期内逐目录 bump 由加载器去抖合并（首开风暴削峰）
+			paramsRef.current.beginRestoreWindow?.();
 			/** 由浅到深的层序 */
 			const depths = [...buckets.keys()].sort((a, b) => a - b);
 			for (const depth of depths) {
@@ -147,10 +153,16 @@ export function useTreeStateRestore(p: UseTreeStateRestoreParams): void {
 						inFlight.delete(item.key);
 					}
 				});
+				// info 每层结束让出一次事件循环：给去抖 bump 留出调度机会，保证树逐层可见
+				await new Promise<void>((resolve) => setTimeout(resolve, 0));
 			}
+			// info 恢复完成：关闭窗口并冲刷最终 bump
+			paramsRef.current.endRestoreWindow?.();
 		})();
 		return () => {
 			cancelled = true;
+			// info 取消路径同样关闭窗口，防止计数泄漏导致后续 bump 永久去抖
+			paramsRef.current.endRestoreWindow?.();
 		};
 	}, [p.workspaceKey, p.restoreEpoch]);
 }

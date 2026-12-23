@@ -16,7 +16,43 @@ import type { OpenClawSkill } from '../core/types';
 // info 获取 Skills 管理器列表（分区 + 偏好叠加）
 // info 全集 = 文件系统扫描 ∪ ClawHub 已装列表（并集去重）
 // info 文件系统保证预装/自装技能不丢；ClawHub 补充仅存在 lock 中的市场技能
-export async function getSkillManagerList(): Promise<SkillManagerListResponse> {
+/** 列表结果进程级缓存（页面启动即调用；文件系统扫描 + ClawHub 合计可达秒级） */
+let listCache: { at: number; response: SkillManagerListResponse } | null = null;
+/** 进行中的列表调用（并发请求合流，避免同时 spawn ClawHub/重复扫描） */
+let listInFlight: Promise<SkillManagerListResponse> | null = null;
+/** 列表缓存时长（毫秒）：短 TTL 只削启动期重复调用，不影响设置页读写新鲜度 */
+const LIST_CACHE_TTL_MS = 60_000;
+
+/** 清空列表缓存（安装/卸载/启停写入后调用，保证下次读取新鲜） */
+export function invalidateSkillManagerListCache(): void {
+  listCache = null;
+  listInFlight = null;
+}
+
+/**
+ * 获取 Skills 管理器列表（缓存 + 并发合流包装）：
+ * 首次调用执行全量收集，TTL 窗口内的重复调用直接复用结果。
+ */
+export function getSkillManagerList(): Promise<SkillManagerListResponse> {
+  if (listCache && Date.now() - listCache.at < LIST_CACHE_TTL_MS) {
+    return Promise.resolve(listCache.response);
+  }
+  if (listInFlight) {
+    return listInFlight;
+  }
+  listInFlight = getSkillManagerListUncached()
+    .then((response) => {
+      listCache = { at: Date.now(), response };
+      return response;
+    })
+    .finally(() => {
+      listInFlight = null;
+    });
+  return listInFlight;
+}
+
+/** 全量列表收集（文件系统扫描 ∪ ClawHub 已装列表，并集去重） */
+async function getSkillManagerListUncached(): Promise<SkillManagerListResponse> {
   // info 从文件系统加载已安装技能（含 SKILL.md 详情）
   const rawSkills = await loadInstalledSkills();
   const rawMap = new Map(rawSkills.map((s) => [s.slug, s]));
@@ -98,6 +134,8 @@ export async function getSkillInheritOpenclaw(): Promise<boolean> {
 // info 设置继承开关
 export async function setSkillInheritOpenclaw(inherit: boolean): Promise<void> {
   await SkillManagerStore.setInherit(inherit);
+  // info 偏好写入后失效列表缓存（下次列表读取拿到最新启停）
+  invalidateSkillManagerListCache();
   // info 同步内置 skills 到 SkillStore（影响模型查询）
   await SkillService.syncBundledSkills(inherit);
 }
@@ -108,6 +146,8 @@ export async function setSkillLocalEnabled(
   enabled: boolean,
 ): Promise<void> {
   await SkillManagerStore.setPreference(slug, enabled);
+  // info 偏好写入后失效列表缓存（下次列表读取拿到最新启停）
+  invalidateSkillManagerListCache();
 }
 
 // info 获取单个 Skill 的本地偏好

@@ -56,21 +56,32 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 	const bumpVersion = useCallback(() => setVersion((v) => v + 1), []);
 
 	/** 目录加载与错误上报 */
-	const { rootErrorKeys, missingRootKeys, fetchDir, ensureDirLoadedStatus, ensureDirLoaded, refresh } =
-		useExplorerDirLoader({
-			modelRef,
-			paramsRef,
-			bumpVersion,
-			roots: p.roots ?? [],
-			folderMissing: p.folderMissing,
-			rootKey: p.rootKey,
-		});
+	const {
+		rootErrorKeys,
+		missingRootKeys,
+		fetchDir,
+		ensureDirLoadedStatus,
+		ensureDirLoaded,
+		refresh,
+		beginRestoreWindow,
+		endRestoreWindow,
+	} = useExplorerDirLoader({
+		modelRef,
+		paramsRef,
+		bumpVersion,
+		roots: p.roots ?? [],
+		folderMissing: p.folderMissing,
+		rootKey: p.rootKey,
+	});
 
 	/** 展开集合状态与持久化恢复 */
 	const { expanded, expandedRef, applyExpanded, bumpRestoreEpoch } = useExplorerExpandedState({
 		treeWorkspaceKey,
 		rootKeys,
 		ensureDirLoadedStatus,
+		// info 恢复窗口控制：恢复期内 bump 去抖合并（首开风暴削峰，详见 useExplorerDirLoader）
+		beginRestoreWindow,
+		endRestoreWindow,
 	});
 
 	/** 根清单同步与 fsEpoch 重拉 */

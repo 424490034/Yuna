@@ -3,7 +3,7 @@
  * fs:listDir 拉取、模型 diff 合入、根目录错误标记、确保已加载与手动刷新。
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useMemo, useRef, useState } from 'react';
 import type { ExplorerModel } from '../explorerModel';
 import type { DirListData } from '../types';
 import type { TreeRestoreLoadStatus } from '../useTreeStateRestore';
@@ -55,6 +55,10 @@ export type UseExplorerDirLoaderResult = {
 	ensureDirLoaded: (rootKey: string, rel: string) => Promise<void>;
 	/** 手动刷新：重拉全部已加载目录 */
 	refresh: () => void;
+	/** 恢复窗口进入：开启 bump 去抖（恢复器接线用） */
+	beginRestoreWindow: () => void;
+	/** 恢复窗口结束：关闭去抖并冲刷未决 bump */
+	endRestoreWindow: () => void;
 };
 
 /**
@@ -67,6 +71,49 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 	const [failedRootKeys, setFailedRootKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
 	/** 进行中的目录请求（key = rootKey + rel；并发同目录请求合并为一次） */
 	const inflightRef = useRef<Map<string, Promise<TreeRestoreLoadStatus>>>(new Map());
+	/**
+	 * 树版本去抖窗口（首开恢复风暴削峰）：
+	 * 恢复器标记进行中后，逐目录 bumpVersion 合并为单个 120ms 去抖任务，
+	 * 避免 N 个目录加载触发 N 次整树重扁平化 + git 装饰全量重聚合 + 全页 reconcile。
+	 */
+	const versionDebounceRef = useRef<{ timer: ReturnType<typeof setTimeout> | null }>({ timer: null });
+	/** 进行中的恢复会话计数（恢复器进入时递增，结束递减；0 = 无恢复窗口） */
+	const restoreWindowRef = useRef(0);
+
+	/** 恢复器进入：标记恢复窗口开启（此后 bump 走去抖） */
+	const beginRestoreWindow = useCallback((): void => {
+		restoreWindowRef.current += 1;
+	}, []);
+
+	/** 恢复器结束：清窗口并冲刷未决 bump（仅有去抖待执行时才补一次，避免空窗口空转） */
+	const endRestoreWindow = useCallback((): void => {
+		restoreWindowRef.current = Math.max(0, restoreWindowRef.current - 1);
+		if (restoreWindowRef.current === 0) {
+			const state = versionDebounceRef.current;
+			if (state.timer !== null) {
+				clearTimeout(state.timer);
+				state.timer = null;
+				startTransition(() => bumpVersion());
+			}
+		}
+	}, [bumpVersion]);
+
+	/** 调度树版本 bump：恢复窗口内去抖合并，窗口外立即执行（保持懒加载即时反馈） */
+	const scheduleBump = useCallback((): void => {
+		if (restoreWindowRef.current === 0) {
+			bumpVersion();
+			return;
+		}
+		const state = versionDebounceRef.current;
+		if (state.timer !== null) {
+			return;
+		}
+		state.timer = setTimeout(() => {
+			state.timer = null;
+			startTransition(() => bumpVersion());
+		}, 120);
+		(state.timer as unknown as { unref?: () => void }).unref?.();
+	}, [bumpVersion]);
 
 	/** 根状态表（唯一真源：exists=false/folderMissing 记为失联，加载失败记为 failed） */
 	const rootStatus = useMemo(() => {
@@ -178,7 +225,7 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 						if (rel === '') {
 							setRootError(rootKey, false);
 						}
-						bumpVersion();
+						scheduleBump();
 						return 'loaded';
 					}
 					// 协议返回 ok:false（目录已不存在/越界/不可读）：按 not-found 处理，便于清理陈旧展开键
@@ -203,7 +250,7 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 			});
 			return task;
 		},
-		[bumpVersion, modelRef, paramsRef, reportLoadFailure, setRootError],
+		[modelRef, paramsRef, reportLoadFailure, scheduleBump, setRootError],
 	);
 
 	/** 确保目录已加载并返回结果（节点缺失/非目录/已加载返回 skipped） */
@@ -260,5 +307,15 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 		})();
 	}, [fetchDir, modelRef]);
 
-	return { rootErrorKeys, missingRootKeys, fetchDir, ensureDirLoadedStatus, ensureDirLoaded, refresh };
+	return {
+		rootErrorKeys,
+		missingRootKeys,
+		fetchDir,
+		ensureDirLoadedStatus,
+		ensureDirLoaded,
+		refresh,
+		/** 恢复窗口控制：恢复器进入/结束（窗口内 bump 去抖合并，结束冲刷） */
+		beginRestoreWindow,
+		endRestoreWindow,
+	};
 }

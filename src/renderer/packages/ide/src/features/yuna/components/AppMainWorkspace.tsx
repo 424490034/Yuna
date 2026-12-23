@@ -119,20 +119,20 @@ import { MessagesScrollSync, UpdateReadyToast } from './AppMainWorkspace.parts';
 import { CodiconFontGlobal } from '../styles/codiconFont';
 
 const EditorMainPanel = lazy(async () => {
-  // info Monaco 初始化必须晚于扩展服务编排：加载编辑器分包前先等引导完成（失败也会放行降级）
-  await startExtHostBootstrap();
+  // info 编辑器分包与扩展宿主引导并行下载：面板挂载由 editorInfrastructureReady 门禁把守
+  // info（引导有 20s 超时降级），分包本身不等引导——避免冷启动时编辑区长时间空 div
   const m = await import('./editor/EditorMainPanel');
   return { default: m.EditorMainPanel };
 });
 
 // info 编辑器面板/合并编辑器含 Monaco：懒加载，让壳体在 Monaco 分包下载前先渲染
 const EditorPane = lazy(async () => {
-  await startExtHostBootstrap();
+  // info 同上：分包并行下载，挂载门禁在面板层（editorInfrastructureReady）
   const m = await import('./editor/EditorPane');
   return { default: m.EditorPane };
 });
 const ScmMergeEditor = lazy(async () => {
-  await startExtHostBootstrap();
+  // info 同上：分包并行下载，挂载门禁在面板层（editorInfrastructureReady）
   const m = await import('./editor/ScmMergeEditor');
   return { default: m.ScmMergeEditor };
 });
@@ -406,9 +406,11 @@ import { useBlameGutter } from '../hooks/useBlameGutter';
 import { useLayoutWindows } from '../hooks/useLayoutWindows';
 import {
   getExtHostBootStatus,
+  EXT_HOST_BOOT_TIMEOUT_MS,
   startExtHostBootstrap,
   subscribeExtHostBootStatus,
 } from '../extensions/extHostBoot';
+import { EditorPaneBoot } from './editor/EditorPaneBoot';
 import { dockExtWorkbench, undockExtWorkbench } from '../extensions/extWorkbenchDockRuntime';
 import { useWizardSends } from '../hooks/useWizardSends';
 import { useMessagesScroll } from '../hooks/useMessagesScroll';
@@ -10363,11 +10365,9 @@ function AppMainWorkspaceInner() {
           const mediaPreviewActive = isMediaPreviewActive(tab);
           // info 扩展服务 initialize 完成前不挂 Monaco 面板；媒体预览不依赖扩展，可直接显示
           if (!mediaPreviewActive && !editorInfrastructureReady) {
-            return (
-              <div className="ref-editor-pane-boot" aria-busy="true">
-                <span className="ref-media-preview-spinner" aria-hidden="true" />
-              </div>
-            );
+            // info 引导骨架屏：阶段进度文案 + 已等待时长（替换历史无信息空 div，
+            // 消除冷启动数秒等待被感知为「页面卡死」的问题）
+            return <EditorPaneBoot timeoutMs={EXT_HOST_BOOT_TIMEOUT_MS} />;
           }
           // info 面板模型标识与共享模型登记键同口径（modelUriForTab）：主项目按工作区拼接、
           // info 参考项目按其归属根、外部文件按其绝对路径，避免拼出指向不存在路径的 uri

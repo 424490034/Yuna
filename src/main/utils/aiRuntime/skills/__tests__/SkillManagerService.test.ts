@@ -52,6 +52,7 @@ jest.mock('../SkillService', () => ({
 
 import {
   getSkillManagerList,
+  invalidateSkillManagerListCache,
   getSkillInheritOpenclaw,
   setSkillInheritOpenclaw,
   setSkillLocalEnabled,
@@ -79,6 +80,8 @@ function mockSkill(overrides: Partial<OpenClawSkill> & { slug: string }): OpenCl
 describe('SkillManagerService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // info 列表缓存跨用例会遮蔽 mock 变更：每个用例前失效，保证底层收集重新执行
+    invalidateSkillManagerListCache();
   });
 
   describe('getSkillManagerList', () => {

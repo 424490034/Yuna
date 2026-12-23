@@ -18,6 +18,10 @@ export type UseExplorerExpandedStateParams = {
 	rootKeys: readonly string[];
 	/** 确保目录已加载并返回结果状态（恢复加载器用） */
 	ensureDirLoadedStatus: (rootKey: string, rel: string) => Promise<TreeRestoreLoadStatus>;
+	/** 恢复窗口进入（开启 bump 去抖；可选，缺省不去抖保持旧行为） */
+	beginRestoreWindow?: () => void;
+	/** 恢复窗口结束（冲刷去抖的 bump；与 beginRestoreWindow 成对） */
+	endRestoreWindow?: () => void;
 };
 
 /** hook 产出 */
@@ -159,6 +163,8 @@ export function useExplorerExpandedState(p: UseExplorerExpandedStateParams): Use
 		rootKeys,
 		ensureDirLoadedStatus,
 		onPruneKey: pruneExpandedKey,
+		beginRestoreWindow: p.beginRestoreWindow,
+		endRestoreWindow: p.endRestoreWindow,
 	});
 
 	return { expanded, expandedRef, applyExpanded, bumpRestoreEpoch };

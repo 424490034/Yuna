@@ -10,6 +10,17 @@ export type ExtHostBootStatus = 'idle' | 'loading' | 'ready' | 'failed';
 /** 引导超时上限（毫秒）：超时按失败降级，后续可再次触发重试 */
 export const EXT_HOST_BOOT_TIMEOUT_MS = 20_000;
 
+/** 引导阶段明细（进度文案数据源；loading 态下持续更新） */
+export interface ExtHostBootProgress {
+	/** 当前阶段标识 */
+	phase: 'idle' | 'host-spawn' | 'host-initialize' | 'extensions-ready' | 'ready' | 'failed';
+	/** 阶段起始时刻（epoch ms；驱动已等待时长显示） */
+	since: number;
+}
+
+/** 当前引导阶段（模块单例；骨架屏进度文案数据源） */
+let progress: ExtHostBootProgress = { phase: 'idle', since: 0 };
+
 /** 当前引导状态（模块单例） */
 let status: ExtHostBootStatus = 'idle';
 
@@ -28,6 +39,18 @@ export function resetExtHostBootStateForTest(): void {
   bootPromise = null;
   attemptSeq = 0;
   listeners.clear();
+  progress = { phase: 'idle', since: 0 };
+}
+
+/** 写入引导阶段并广播 */
+function setProgress(phase: ExtHostBootProgress['phase']): void {
+  progress = { phase, since: Date.now() };
+  notify();
+}
+
+/** 读取当前引导阶段（骨架屏进度文案数据源） */
+export function getExtHostBootProgress(): ExtHostBootProgress {
+  return progress;
 }
 
 /** 通知状态变化 */
@@ -67,6 +90,7 @@ export function startExtHostBootstrap(options?: { timeoutMs?: number }): Promise
   const currentAttempt = attemptSeq + 1;
   attemptSeq = currentAttempt;
   status = 'loading';
+  setProgress('host-spawn');
   notify();
   const attempt = import('./extHostRuntime')
     // info 内层超时略早于外层兜底：让底层 initializePromise 能按时复位，超时后下一次调用可重试
@@ -76,6 +100,7 @@ export function startExtHostBootstrap(options?: { timeoutMs?: number }): Promise
       }),
     )
     .then((available) => {
+      setProgress(available ? 'ready' : 'failed');
       if (currentAttempt !== attemptSeq) {
         // info 旧尝试迟到成功：底层已就绪，状态从失败翻回 ready；迟到的失败结果不覆盖新尝试
         if (available && status !== 'ready') {
@@ -92,6 +117,7 @@ export function startExtHostBootstrap(options?: { timeoutMs?: number }): Promise
       if (currentAttempt !== attemptSeq) {
         return false;
       }
+      setProgress('failed');
       status = 'failed';
       notify();
       console.warn('[ext-host] 扩展宿主服务编排失败，编辑器降级为无扩展模式:', error);

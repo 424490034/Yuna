@@ -78,6 +78,11 @@ const CLAWHUB_MARKETPLACE_API_BASE_URL = 'https://clawhub.ai';
 const CLAWHUB_MARKETPLACE_TIMEOUT_MS = 5_000;
 
 export class ClawHubService {
+    /** listInstalled CLI 回退结果的进程级 TTL 缓存（页面启动即调用，避免重复冷启动 Node CLI） */
+    private static installedCache: { at: number; results: ClawHubInstalledSkillResult[] } | null = null;
+    /** CLI 回退结果缓存时长（毫秒） */
+    private static readonly INSTALLED_CACHE_TTL_MS = 60_000;
+
     private workDir: string;
     private cliPath: string;
     private cliEntryPath: string;
@@ -647,11 +652,38 @@ export class ClawHubService {
 
     /**
      * List installed skills
+     * 优先直读 lock.json（避免每次 spawn ClawHub CLI 冷启动导致列表接口秒级延迟）；
+     * lock 缺失/损坏时回退 CLI，并以进程级 TTL 缓存 CLI 结果减少重复冷启动。
      */
     async listInstalled(): Promise<ClawHubInstalledSkillResult[]> {
+        // info 直读 lock.json：安装/卸载均写此文件，与 CLI list 输出同数据源
+        const lockFile = path.join(this.workDir, '.clawhub', 'lock.json');
+        if (fs.existsSync(lockFile)) {
+            try {
+                const lockData = JSON.parse(fs.readFileSync(lockFile, 'utf8')) as {
+                    skills?: Record<string, { version?: string }>;
+                };
+                if (lockData.skills && typeof lockData.skills === 'object') {
+                    return Object.entries(lockData.skills).map(([slug, meta]) => ({
+                        slug,
+                        version: typeof meta?.version === 'string' ? meta.version : '0.0.0',
+                        source: 'openclaw-managed' as const,
+                        baseDir: path.join(this.workDir, 'skills', slug),
+                    }));
+                }
+            } catch (err) {
+                console.error('Failed to read ClawHub lock file, falling back to CLI:', err);
+            }
+        }
+        // info lock 缺失/损坏：回退 CLI（带进程级 TTL 缓存，避免每次页面启动都冷启动 Node CLI）
+        const cached = ClawHubService.installedCache;
+        if (cached && Date.now() - cached.at < ClawHubService.INSTALLED_CACHE_TTL_MS) {
+            return cached.results;
+        }
         try {
             const output = await this.runCommand(['list']);
             if (!output || output.includes('No installed skills')) {
+                ClawHubService.installedCache = { at: Date.now(), results: [] };
                 return [];
             }
 
@@ -670,6 +702,7 @@ export class ClawHubService {
                     });
                 }
             }
+            ClawHubService.installedCache = { at: Date.now(), results };
             return results;
         } catch (error) {
             console.error('ClawHub list error:', error);

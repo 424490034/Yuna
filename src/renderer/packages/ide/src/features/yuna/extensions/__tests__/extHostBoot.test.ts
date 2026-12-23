@@ -28,7 +28,9 @@ describe('extHostBoot 引导编排', () => {
 		await expect(startExtHostBootstrap({ timeoutMs: 5000 })).resolves.toBe(true);
 		expect(mockEnsure).toHaveBeenCalledWith({ timeoutMs: 4500 });
 		expect(getExtHostBootStatus()).toBe('ready');
-		expect(states).toEqual(['loading', 'ready']);
+		// info 进度广播（setProgress）与状态广播共用监听器：首尾状态不变，允许中间插入
+		expect(states[0]).toBe('loading');
+		expect(states[states.length - 1]).toBe('ready');
 		unsubscribe();
 	});
 
