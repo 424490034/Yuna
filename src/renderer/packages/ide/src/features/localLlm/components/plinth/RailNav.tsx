@@ -16,6 +16,7 @@ import {
   LineChartOutlined,
   SoundOutlined,
 } from '@ant-design/icons';
+import localLlmLogo from '../../../../assets/local-llm.png';
 import {
   Emblem,
   Rail,
@@ -82,7 +83,9 @@ export function RailNav({ mode, onMode }: RailNavProps): ReactElement {
   return (
     <Rail aria-label="本地模型功能导航">
       <RailBrand>
-        <Emblem aria-hidden="true">L</Emblem>
+        <Emblem>
+          <img src={localLlmLogo} alt="" width={34} height={34} draggable={false} />
+        </Emblem>
       </RailBrand>
       {head.map((entry) => (
         <RailItem

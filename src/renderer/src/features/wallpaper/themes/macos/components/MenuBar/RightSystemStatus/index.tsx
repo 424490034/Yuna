@@ -9,6 +9,7 @@ import { Battery } from './Battery';
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { RecordingPopup } from './RecordingPopup';
 import { OpenClawStatus } from './OpenClawStatus';
+import { LocalLlmQuick } from './LocalLlmQuick';
 import {
   MenuBarPosition,
   isMenuBarVerticalPosition,
@@ -30,6 +31,7 @@ export const RightSystemStatus: React.FC<RightSystemStatusProps> = ({
 
       <Group $vertical={isVertical}>
         <OpenClawStatus />
+        <LocalLlmQuick />
         <Battery />
         <RecordingPopup />
       </Group>

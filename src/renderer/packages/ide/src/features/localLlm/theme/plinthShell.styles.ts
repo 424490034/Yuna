@@ -60,18 +60,22 @@ export const RailBrand = styled.div`
   flex: none;
 `;
 
-// 品牌徽标方块
+// 品牌徽标：本地模型 logo 图
 export const Emblem = styled.span`
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
-  background: linear-gradient(160deg, ${c.slabTop}, ${theme.textPrimary} 130%);
-  color: ${c.paper};
-  font-size: 20px;
-  font-weight: 700;
+  border-radius: 12px;
+  overflow: hidden;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
 `;
 
 // rail 底部固定组
