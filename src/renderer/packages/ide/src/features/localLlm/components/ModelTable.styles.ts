@@ -4,17 +4,23 @@
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
-// 表格容器，覆盖 antd 默认外观为共享主题令牌
+// 模型列表容器：纵向滚动卡片列表
+export const ListShell = styled.div`
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  scrollbar-width: thin;
+`;
+
+// 表格容器（保留给历史引用，覆盖 antd 默认外观为共享主题令牌）
 export const TableShell = styled.div`
   flex: 1;
   min-height: 0;
   overflow: hidden;
-
-  && .ant-table-wrapper,
-  && .ant-spin-nested-loading,
-  && .ant-spin-container {
-    height: 100%;
-  }
 
   && .ant-table {
     background: transparent;

@@ -233,3 +233,321 @@ export const DistributionLabel = styled.span`
   color: ${theme.textSecondary};
   font-size: var(--void-font-size-sm);
 `;
+
+/* ---------- 设计基元：对齐参考项目的分区、状态徽章、进度与数值排印 ---------- */
+
+// 分区卡片：图标页眉 + 标题 + 提示 + 操作区 + 内容
+export const SectionCard = styled.section`
+  border: 1px solid ${theme.border};
+  border-radius: var(--void-radius-lg);
+  background: ${theme.panel};
+  overflow: hidden;
+`;
+
+// 分区页眉行
+export const SectionHead = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+`;
+
+// 分区图标底座
+export const SectionIcon = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--void-radius-md);
+  background: ${theme.accentSoft};
+  color: ${theme.accent};
+
+  .anticon,
+  svg {
+    font-size: 15px;
+  }
+`;
+
+// 分区标题文字块
+export const SectionTitles = styled.div`
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+`;
+
+// 分区主标题
+export const SectionTitle = styled.h2`
+  margin: 0;
+  font-size: var(--void-font-size-md);
+  font-weight: var(--void-font-weight-semibold);
+  line-height: 1.4;
+  color: ${theme.textPrimary};
+`;
+
+// 分区副题提示
+export const SectionHint = styled.p`
+  margin: 0;
+  font-size: var(--void-font-size-xs);
+  line-height: 1.5;
+  color: ${theme.textMuted};
+`;
+
+// 分区右侧操作区
+export const SectionActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+`;
+
+// 状态徽章：图标 + 文案，tone 控制语义色；$dot 显示呼吸圆点
+export const StatusPill = styled.span<{
+  $tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
+  $dot?: boolean;
+}>`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--void-pill);
+  border: 1px solid
+    ${({ $tone }) =>
+      $tone === 'accent'
+        ? theme.accent
+        : $tone === 'success'
+          ? theme.success
+          : $tone === 'warning'
+            ? theme.warning
+            : $tone === 'danger'
+              ? theme.danger
+              : theme.borderSoft};
+  background: ${({ $tone }) =>
+    $tone === 'accent'
+      ? theme.accentSoft
+      : $tone === 'success'
+        ? theme.successSoft
+        : $tone === 'warning'
+          ? theme.warningSoft
+          : $tone === 'danger'
+            ? theme.dangerSoft
+            : theme.overlay};
+  color: ${({ $tone }) =>
+    $tone === 'accent'
+      ? theme.accent
+      : $tone === 'success'
+        ? theme.success
+        : $tone === 'warning'
+          ? theme.warning
+          : $tone === 'danger'
+            ? theme.danger
+            : theme.textSecondary};
+  font-size: var(--void-font-size-xs);
+  font-weight: var(--void-font-weight-medium);
+  white-space: nowrap;
+
+  .anticon,
+  svg {
+    font-size: 12px;
+  }
+`;
+
+// 状态徽章内的呼吸圆点
+export const PulseDot = styled.span`
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: local-llm-pulse 1.6s ease-in-out infinite;
+
+  @keyframes local-llm-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+`;
+
+// 细进度条：value 为 null 时显示行进条纹（不确定态）
+export const ProgressBarTrack = styled.div`
+  height: 6px;
+  width: 100%;
+  border-radius: var(--void-pill);
+  background: ${theme.overlay};
+  overflow: hidden;
+`;
+
+// 进度条实心段
+export const ProgressBarFill = styled.div<{ $percent: number }>`
+  height: 100%;
+  width: ${({ $percent }) => Math.max(2, Math.min(100, $percent * 100))}%;
+  border-radius: var(--void-pill);
+  background: ${theme.accent};
+  transition: width 0.2s ease;
+`;
+
+// 进度条条纹段（不确定态）
+export const ProgressBarStripes = styled.div`
+  height: 100%;
+  width: 100%;
+  border-radius: var(--void-pill);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    ${({ theme: t }) => t.accent} 0 8px,
+    transparent 8px 16px
+  );
+  background-size: 22.6px 22.6px;
+  animation: local-llm-stripes 0.8s linear infinite;
+
+  @keyframes local-llm-stripes {
+    to {
+      background-position: 22.6px 0;
+    }
+  }
+`;
+
+// 等宽数字：表格与统计值右对齐用
+export const MetricValue = styled.span`
+  font-variant-numeric: tabular-nums;
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-font-size-sm);
+  color: ${theme.textSecondary};
+`;
+
+// 大数字统计块
+export const StatBlock = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 76px;
+`;
+
+// 统计块数值
+export const StatNumber = styled.strong`
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: var(--void-font-weight-semibold);
+  line-height: 1.2;
+  color: ${theme.textPrimary};
+`;
+
+// 统计块标签
+export const StatLabel = styled.span`
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textMuted};
+`;
+
+// 可悬停行卡片：边框高亮 + 轻微上浮
+export const HoverCard = styled.div<{ $active?: boolean }>`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid
+    ${({ $active }) => ($active ? theme.accent : theme.border)};
+  border-radius: var(--void-radius-md);
+  background: ${({ $active }) => ($active ? theme.selected : theme.panel)};
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s ease;
+
+  &:hover {
+    border-color: ${theme.accent};
+    background: ${theme.overlay};
+    transform: translateY(-1px);
+  }
+`;
+
+// 行卡片左侧图标底座
+export const RowIcon = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--void-radius-md);
+  border: 1px solid ${theme.borderSoft};
+  background: ${theme.overlay};
+  color: ${theme.accent};
+  font-size: 16px;
+`;
+
+// 行卡片中部文字块
+export const RowMain = styled.div`
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+`;
+
+// 行卡片标题行（名称 + 徽章）
+export const RowTitleLine = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+`;
+
+// 行卡片标题
+export const RowTitle = styled.h3`
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--void-font-size-md);
+  font-weight: var(--void-font-weight-semibold);
+  color: ${theme.textPrimary};
+`;
+
+// 行卡片副题
+export const RowSub = styled.span`
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textMuted};
+`;
+
+// 行卡片右侧数值区
+export const RowMetric = styled.span`
+  flex-shrink: 0;
+  min-width: 96px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textMuted};
+`;
+
+// 行卡片操作区
+export const RowActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+`;
+
+// 键帽样式（快捷键提示）
+export const KeyCap = styled.kbd`
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid ${theme.border};
+  border-radius: 4px;
+  background: ${theme.overlay};
+  color: ${theme.textMuted};
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-font-size-xs);
+  line-height: 18px;
+`;

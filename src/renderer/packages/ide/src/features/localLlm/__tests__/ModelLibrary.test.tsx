@@ -32,7 +32,8 @@ describe('ModelLibrary', () => {
     expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
     expect(screen.getByText(/1 个模型 · 1 个实例 · 1 个已加载/)).toBeInTheDocument();
     expect(screen.getByLabelText('搜索模型')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: '名称' })).toBeInTheDocument();
+    // 模型列表为行卡片形态：断言列表容器与行存在
+    expect(screen.getByRole('button', { name: '查看 Qwen2.5 7B Instruct 的详情' })).toBeInTheDocument();
     expect(screen.getByText('Qwen2.5 7B Instruct')).toBeInTheDocument();
     // 未选中模型时详情栏只给出选择提示
     expect(screen.getByText('选择一个模型')).toBeInTheDocument();
