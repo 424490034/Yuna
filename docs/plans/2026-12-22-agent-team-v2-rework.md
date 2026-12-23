@@ -166,3 +166,8 @@
 - IdeTeamExpert 拆到 teamExpertTypes.ts；chatRpc / teamPeerCore 改为从新模块导入。src 非测试代码对 ideTeamOrchestrator 的 import 归零（仅剩注释）。
 - ideTeamOrchestrator.ts 本体仍被旧测试引用。
 
+
+### 清理完成：旧编排器本体与旧测试已删
+- 删除 ideTeamOrchestrator.ts、ideTeamSessionSnapshot.test、teamCostGateWiring.test、ideToolTierExternalizeWiring.test、subagentUsageDedupeWiring.test、featureEnvelopeBypass.test；chatRpc 测试 helpers 的 jest.mock 旧编排器块全部移除。
+- typecheck:changed 通过；chatRpcEditResendBranch 2 例通过。
+

@@ -57,15 +57,6 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   clearThreadWorkspaceContextCache: jest.fn(),
   registerTeamGateObserver: jest.fn(),
 }));
-jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
-  getIdeTeamSessionSnapshot: jest.fn(() => null),
-  getIdeTeamTurnSnapshots: jest.fn(() => []),
-  startTeamTurn: jest.fn(),
-  respondTeamPlanApproval: jest.fn(),
-  abortTeamSessionIfRunning: jest.fn(),
-  isTeamSessionRunning: jest.fn(() => false),
-  removeIdeTeamSessionRecord: jest.fn(),
-}));
 jest.mock('../../../../aiRuntime/ide/chat/agentSnapshotService', () => ({
   acceptFileHunkInWorkspace: jest.fn(),
   applyChunkToWorkspace: jest.fn(),
