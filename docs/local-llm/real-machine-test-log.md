@@ -184,6 +184,12 @@
 - 明暗双主题：模型库（slab 运行态 + 行卡 + 状态胶囊联动）、写作页头均核对通过，无空白区块/文字粘连。
 - 门禁：localLlm 全量 **120 suites / 601 tests 全绿**（干净树，dev 公钥 stash 后跑）、ESLint exit 0、typecheck 基线 40。
 
+## Round13：终验截图矩阵（12 页 × 明暗 = 24 图）
+
+- 全部 24 张截图成功（rail 按钮切页），抽查模型库（明/暗）、编码、数据集、写作、语音：无空白区块、无文字粘连、无组件破损；rail 选中态、状态胶囊、eyebrow 页头、RowCard、slab 在双主题下均正常。
+- 矩阵目录：`D:/code/me/yuna-test/real-machine/round13/matrix/`。
+- 结论：Plinth 复刻（外壳 + 页头 + 核心组件形态 + 弹窗皮肤）验收通过；hf-mirror 回退、补测项、UI 复刻三项需求全部闭环。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
