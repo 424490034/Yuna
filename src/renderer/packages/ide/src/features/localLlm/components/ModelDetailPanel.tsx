@@ -2,7 +2,7 @@
  * 模型详情侧栏：展示模型元信息、能力、配对资源与加载面板。
  */
 import type { ReactElement } from 'react';
-import { Fragment, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Button, Input } from 'antd';
 import { CloseOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
@@ -33,6 +33,7 @@ import {
   EmptyState,
   EmptyTitle,
   InfoGrid,
+  InfoCell,
   InfoLabel,
   InfoValue,
   SectionBlock,
@@ -190,10 +191,10 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
           <SectionTitle>模型信息</SectionTitle>
           <InfoGrid>
             {rows.map((row) => (
-              <Fragment key={row.label}>
+              <InfoCell key={row.label}>
                 <InfoLabel>{row.label}</InfoLabel>
                 <InfoValue>{row.value}</InfoValue>
-              </Fragment>
+              </InfoCell>
             ))}
           </InfoGrid>
         </SectionBlock>

@@ -60,25 +60,35 @@ export const SectionTitle = styled.h2`
   color: ${theme.textMuted};
 `;
 
-// 属性网格
+// 属性网格：双列信息格（每格上标签下数值）
 export const InfoGrid = styled.dl`
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  gap: 6px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px 14px;
   margin: 0;
   font-size: var(--void-font-size-sm);
   line-height: 1.5;
 `;
 
+// 信息格：dt/dd 成对容器
+export const InfoCell = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+`;
+
 // 属性名
 export const InfoLabel = styled.dt`
   color: ${theme.textMuted};
+  font-size: var(--void-font-size-xs);
 `;
 
 // 属性值
 export const InfoValue = styled.dd`
   margin: 0;
   color: ${theme.textPrimary};
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 `;
 
