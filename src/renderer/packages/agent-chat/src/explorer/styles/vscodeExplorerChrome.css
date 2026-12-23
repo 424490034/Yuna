@@ -1,0 +1,169 @@
+/*
+ * vscodeExplorerChrome.css — 资源管理器外框（标题栏 / 分节栏 / 操作工具栏）逐字搬运 VS Code 观感。
+ *
+ * 来源（VS Code 1.138.0）：
+ *   - src/vs/base/browser/ui/splitview/paneview.css          分节栏 .pane-header 规格
+ *   - src/vs/workbench/browser/parts/views/media/paneviewlet.css  分节栏补充
+ *   - src/vs/base/browser/ui/actionbar/actionbar.css         .monaco-action-bar
+ *   - src/vs/base/browser/ui/toolbar/toolbar.css             .monaco-toolbar
+ *
+ * 作用域：全部选择器前缀 .yuna-explorer-chrome（仅作用于资源管理器分节，不波及 search/git/扩展分节）。
+ * 主题：颜色走 --vscode-* 变量映射到 IDE 主题令牌（--void-*），随主题预设适配。
+ */
+
+/* ===== 布局根 ===== */
+.yuna-explorer-chrome {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	color: var(--void-fg-0);
+
+	--vscode-toolbar-hoverBackground: var(--surface-tint-soft, rgba(127, 127, 127, 0.12));
+	--vscode-disabledForeground: var(--void-fg-3);
+	--vscode-sideBarSectionHeader-foreground: var(--void-fg-0);
+	--vscode-sideBarSectionHeader-border: var(--void-border, transparent);
+	--vscode-cornerRadius-medium: 6px;
+}
+
+/* ===== 视图标题行 ===== */
+.yuna-explorer-chrome .ref-editor-pane-header {
+	min-height: 22px;
+	padding: 0 8px;
+	gap: 4px;
+}
+
+.yuna-explorer-chrome .ref-editor-pane-header-title {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0;
+	color: var(--void-fg-0);
+}
+
+.yuna-explorer-chrome .ref-editor-pane-header-more {
+	width: 22px;
+	height: 22px;
+	border-radius: var(--vscode-cornerRadius-medium);
+	color: var(--void-fg-0);
+}
+
+.yuna-explorer-chrome .ref-editor-pane-header-more:hover {
+	color: var(--void-fg-0);
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+/* ===== 分节栏（pane-header） ===== */
+.yuna-explorer-chrome .ref-editor-sidebar-section-bar {
+	min-height: 22px;
+	padding: 0 8px 0 0;
+	gap: 0;
+	border-bottom: none;
+	background: transparent;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-section-toggle {
+	min-height: 22px;
+	gap: 2px;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-section-title {
+	gap: 2px;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-section-chevron {
+	width: 16px;
+	height: 16px;
+	color: var(--void-fg-0);
+	opacity: 1;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-section-name {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0;
+	text-transform: uppercase;
+	color: var(--void-fg-0);
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-section-name--project {
+	text-transform: none;
+	letter-spacing: normal;
+}
+
+/* ===== 操作工具栏（monaco-action-bar 规格） ===== */
+.yuna-explorer-chrome .ref-editor-sidebar-section-actions {
+	display: flex;
+	align-items: center;
+	margin-left: auto;
+	margin-right: 0;
+	gap: 0;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 3px;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-medium);
+	background: transparent;
+	color: var(--void-fg-0);
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-action:hover:not(:disabled) {
+	color: var(--void-fg-0);
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-action:disabled {
+	color: var(--vscode-disabledForeground);
+	cursor: default;
+}
+
+/* ===== 参考项目分节栏 / 添加 / 移除 ===== */
+.yuna-explorer-chrome .ref-reference-section-bar {
+	min-height: 22px;
+	padding: 0 8px 0 0;
+	gap: 0;
+}
+
+.yuna-explorer-chrome .ref-reference-add-btn,
+.yuna-explorer-chrome .ref-reference-remove {
+	color: var(--void-fg-0);
+}
+
+/* ===== 空态文案 ===== */
+.yuna-explorer-chrome .ref-editor-sidebar-empty-copy {
+	color: var(--void-fg-2);
+}
+
+/* ===== 滚动条（资源管理滚动容器，VS Code overlay 观感近似） ===== */
+.yuna-explorer-chrome .ref-editor-sidebar-scroll--explorer::-webkit-scrollbar {
+	width: 14px;
+	height: 14px;
+	background: transparent;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-scroll--explorer::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-scroll--explorer::-webkit-scrollbar-thumb {
+	background-color: var(--void-scrollbar-thumb);
+	background-clip: padding-box;
+	border: 3px solid transparent;
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-scroll--explorer::-webkit-scrollbar-thumb:hover {
+	background-color: var(--void-scrollbar-thumb-hover);
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-scroll--explorer::-webkit-scrollbar-thumb:active {
+	background-color: var(--void-scrollbar-thumb-active);
+}
+
+.yuna-explorer-chrome .ref-editor-sidebar-scroll--explorer::-webkit-scrollbar-corner {
+	background: transparent;
+}

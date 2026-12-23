@@ -1,0 +1,8 @@
+{
+  "name": "@yuan-platform/agent-chat",
+  "private": true,
+  "version": "0.1.0",
+  "description": "独立 AI 对话组件：自持运行时、主题与 i18n",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}

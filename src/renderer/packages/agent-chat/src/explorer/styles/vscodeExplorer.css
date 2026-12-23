@@ -1,0 +1,412 @@
+/*
+ * vscodeExplorer.css — 资源管理器树样式（monaco 列表/树结构规格）。
+ *
+ * 来源（VS Code 1.138.0）：
+ *   - src/vs/base/browser/ui/list/list.css              列表/行结构
+ *   - src/vs/base/browser/ui/list/listWidget.ts         DefaultStyleController 生成的行状态规则
+ *   - src/vs/base/browser/ui/tree/media/tree.css        树结构（twistie/indent/contents）
+ *   - src/vs/base/browser/ui/tree/abstractTree.ts       style() 生成的缩进引导线规则
+ *   - src/vs/base/browser/ui/iconLabel/iconlabel.css    图标标签结构
+ *   - src/vs/workbench/contrib/files/browser/media/explorerviewlet.css  explorer-item
+ *
+ * 作用域：全部选择器前缀 .yuna-explorer，避免 monaco-editor 本体复用同名类（monaco-list 等）被污染。
+ * 主题：颜色一律走 --vscode-* 变量，变量值在本文件顶部映射到 IDE 主题令牌（唯一允许的差异）。
+ */
+
+/* ===== 1. 主题变量映射（--vscode-* → IDE 主题令牌 --void-*，交互色随主题预设适配） ===== */
+.yuna-explorer {
+	--vscode-list-hoverBackground: var(--surface-tint-soft, rgba(127, 127, 127, 0.1));
+	--vscode-list-activeSelectionBackground: var(--void-accent-soft, rgba(64, 140, 255, 0.16));
+	--vscode-list-activeSelectionForeground: var(--void-fg-0);
+	--vscode-list-activeSelectionIconForeground: var(--void-fg-0);
+	--vscode-list-inactiveSelectionBackground: var(--surface-tint-strong, rgba(127, 127, 127, 0.16));
+	--vscode-list-inactiveSelectionForeground: var(--void-fg-0);
+	--vscode-list-inactiveSelectionIconForeground: var(--void-fg-1);
+	--vscode-list-focusOutline: var(--void-ring, #007fd4);
+	--vscode-list-focusAndSelectionOutline: var(--void-ring, #007fd4);
+	--vscode-list-deemphasizedForeground: var(--void-fg-3);
+	--vscode-list-dropBackground: var(--void-accent-soft, rgba(64, 140, 255, 0.16));
+	--vscode-tree-indentGuidesStroke: var(--void-border, #585858);
+	--vscode-tree-inactiveIndentGuidesStroke: var(--void-border-soft, rgba(169, 169, 169, 0.4));
+	--vscode-focusBorder: var(--void-ring, #007fd4);
+	--vscode-inputValidation-errorBorder: var(--void-status-error, #f87171);
+	--vscode-sideBar-background: var(--void-sidebar-fill, transparent);
+	--vscode-widget-border: var(--void-border, transparent);
+	--vscode-disabledForeground: var(--void-fg-3);
+	--vscode-badge-background: var(--void-bg-3);
+	--vscode-badge-foreground: var(--void-fg-0);
+	--vscode-input-background: var(--void-bg-1);
+	--vscode-input-foreground: var(--void-fg-0);
+	--vscode-input-border: var(--void-border, transparent);
+	--vscode-icon-foreground: var(--void-fg-1);
+}
+
+/* ===== 2. 盒模型复位：VS Code 树样式按 content-box 度量（全局 border-box 会压缩 twistie/图标单元） ===== */
+.yuna-explorer,
+.yuna-explorer * {
+	box-sizing: content-box;
+}
+
+/* ===== 3. 列表结构（list.css .monaco-list / .monaco-list-rows / .monaco-list-row） ===== */
+.yuna-explorer {
+	position: relative;
+	height: 100%;
+	width: 100%;
+	white-space: nowrap;
+	outline: none;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.yuna-explorer .monaco-list-rows {
+	position: relative;
+	width: 100%;
+}
+
+.yuna-explorer .monaco-list-row {
+	position: absolute;
+	box-sizing: border-box;
+	overflow: hidden;
+	width: 100%;
+	cursor: pointer;
+	touch-action: none;
+}
+
+/* ===== 3. 行状态规则（listWidget.ts DefaultStyleController 逐条搬运） ===== */
+
+/* hover（未选中且无焦点时高亮） */
+.yuna-explorer:not(.drop-target):not(.dragging) .monaco-list-row:hover:not(.selected):not(.focused) {
+	background-color: var(--vscode-list-hoverBackground);
+}
+
+/* 失焦选中底色 */
+.yuna-explorer .monaco-list-row.selected {
+	background-color: var(--vscode-list-inactiveSelectionBackground);
+}
+.yuna-explorer .monaco-list-row.selected:hover {
+	background-color: var(--vscode-list-inactiveSelectionBackground);
+}
+
+/* 聚焦激活选中底色/前景 */
+.yuna-explorer:focus .monaco-list-row.selected {
+	background-color: var(--vscode-list-activeSelectionBackground);
+}
+.yuna-explorer:focus .monaco-list-row.selected:hover {
+	background-color: var(--vscode-list-activeSelectionBackground);
+}
+.yuna-explorer:focus .monaco-list-row.selected {
+	color: var(--vscode-list-activeSelectionForeground);
+}
+.yuna-explorer:focus .monaco-list-row.selected .codicon {
+	color: var(--vscode-list-activeSelectionIconForeground);
+}
+
+/* 焦点描边（聚焦时焦点行实线描边；选中+焦点用 focusAndSelection 描边） */
+.yuna-explorer:focus .monaco-list-row.focused.selected {
+	outline: 1px solid var(--vscode-list-focusAndSelectionOutline);
+	outline-offset: -1px;
+}
+.yuna-explorer:focus .monaco-list-row.focused {
+	outline: 1px solid var(--vscode-list-focusOutline);
+	outline-offset: -1px;
+}
+
+/* ===== 4. 树结构（tree.css + abstractTree.ts 生成规则） ===== */
+.yuna-explorer .monaco-tl-row {
+	display: flex;
+	height: 100%;
+	align-items: center;
+	position: relative;
+}
+
+.yuna-explorer .monaco-tl-row.disabled {
+	cursor: default;
+}
+
+.yuna-explorer .monaco-tl-indent {
+	height: 100%;
+	position: absolute;
+	top: 0;
+	left: 16px;
+	pointer-events: none;
+}
+
+.yuna-explorer .monaco-tl-indent > .indent-guide {
+	display: inline-block;
+	box-sizing: border-box;
+	height: 100%;
+	border-left: 1px solid transparent;
+	opacity: 0;
+}
+
+.yuna-explorer .monaco-tl-twistie,
+.yuna-explorer .monaco-tl-contents {
+	height: 100%;
+}
+
+.yuna-explorer .monaco-tl-twistie {
+	font-size: 10px;
+	text-align: right;
+	padding-right: 6px;
+	flex-shrink: 0;
+	width: 16px;
+	display: flex !important;
+	align-items: center;
+	justify-content: center;
+	transform: translateX(3px);
+}
+
+.yuna-explorer .monaco-tl-contents {
+	flex: 1;
+	overflow: hidden;
+}
+
+/* twistie 字形（codicon tree-item-expanded = chevron-down；折叠态 -90° 旋转；仅可折叠目录行显示） */
+.yuna-explorer .monaco-tl-twistie.collapsible::before {
+	border-radius: 20px;
+	font-family: 'yuna-codicon';
+	font-style: normal;
+	font-weight: normal;
+	font-size: 16px;
+	line-height: 1;
+	content: '\eab4';
+	display: block;
+	transition: transform 0.1s linear;
+}
+
+.yuna-explorer .monaco-tl-twistie.collapsed::before {
+	transform: rotate(-90deg);
+}
+
+/* 缩进引导线显隐（abstractTree.style 生成：列表 hover 或 .always 时显示非激活线） */
+.yuna-explorer:hover .monaco-tl-indent > .indent-guide,
+.yuna-explorer.always .monaco-tl-indent > .indent-guide {
+	opacity: 1;
+	border-color: var(--vscode-tree-inactiveIndentGuidesStroke);
+}
+
+.yuna-explorer .monaco-tl-indent > .indent-guide.active {
+	opacity: 1;
+	border-color: var(--vscode-tree-indentGuidesStroke);
+}
+
+/* ===== 5. 图标标签结构（iconlabel.css） ===== */
+.yuna-explorer .monaco-icon-label {
+	display: flex;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	align-items: center;
+}
+
+.yuna-explorer .monaco-icon-label > .monaco-icon-label-container {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	flex: 1;
+}
+
+.yuna-explorer .monaco-icon-label > .monaco-icon-label-container > .monaco-icon-name-container > .label-name {
+	color: inherit;
+	white-space: pre;
+}
+
+.yuna-explorer .monaco-icon-label > .monaco-icon-label-container > .monaco-icon-name-container > .label-name > .label-separator {
+	margin: 0 2px;
+	opacity: 0.5;
+}
+
+/* 选中时标签继承选中前景色 */
+.yuna-explorer:focus .monaco-list-row.selected .monaco-icon-label {
+	color: inherit;
+}
+
+/* ===== 6. explorer-item（explorerviewlet.css） ===== */
+.yuna-explorer .explorer-item {
+	display: flex;
+	flex-wrap: nowrap;
+	height: 22px;
+	line-height: 22px;
+	flex: 1;
+}
+
+.yuna-explorer .explorer-item > a {
+	text-overflow: ellipsis;
+	overflow: hidden;
+}
+
+.yuna-explorer .explorer-item.cut {
+	opacity: 0.5;
+}
+
+.yuna-explorer .explorer-item.explorer-item-edited .label-name {
+	flex: 0;
+}
+
+/* 压缩链前段弱化（deemphasizedForeground） */
+.yuna-explorer .explorer-item .monaco-icon-name-container > .label-name > .monaco-highlighted-label > .label-separator,
+.yuna-explorer .explorer-item .label-name.compressed {
+	color: var(--vscode-list-deemphasizedForeground);
+}
+
+/* ===== 7. 文件图标（.monaco-icon-label::before 度量） ===== */
+.yuna-explorer .explorer-file-icon {
+	flex-shrink: 0;
+	width: 16px;
+	padding-right: 6px;
+	height: 22px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+/* 失联根行：名称与后缀灰态（VS Code 失联 folder 降级呈现） */
+.yuna-explorer .label-name.yuna-missing-root,
+.yuna-explorer .label-name.yuna-missing-root > span {
+	color: var(--void-fg-3);
+}
+
+.yuna-explorer .label-name .yuna-missing-suffix {
+	color: var(--void-fg-3);
+}
+
+/* ===== 8. 拖放目标高亮（listWidget.ts listDropOverBackground） ===== */
+.yuna-explorer .monaco-list-row.drop-target {
+	background-color: var(--vscode-list-dropBackground) !important;
+	color: inherit !important;
+}
+
+/* 根重排插入线（before/after 位置提示） */
+.yuna-explorer .monaco-list-row.drop-before::before,
+.yuna-explorer .monaco-list-row.drop-after::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 1px;
+	background: var(--vscode-focusBorder);
+	pointer-events: none;
+}
+
+.yuna-explorer .monaco-list-row.drop-before::before {
+	top: 0;
+}
+
+.yuna-explorer .monaco-list-row.drop-after::after {
+	bottom: 0;
+}
+
+/* ===== 9. 滚动条（原生隐藏；overlay 滚动条由 ExplorerScrollbar 组件渲染） ===== */
+.yuna-explorer {
+	scrollbar-width: none; /* Firefox */
+}
+
+.yuna-explorer::-webkit-scrollbar {
+	width: 0;
+	height: 0;
+}
+
+/* ===== 10. 内联输入框（inputBox.css + explorerviewlet.css 规格） ===== */
+.yuna-explorer .monaco-inputbox {
+	position: relative;
+	display: block;
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	box-sizing: border-box;
+	border-radius: 4px;
+	font-size: 13px;
+	background-color: var(--vscode-input-background);
+	border: 1px solid var(--vscode-input-border);
+}
+
+.yuna-explorer .monaco-inputbox.focused {
+	border-color: var(--vscode-focusBorder);
+}
+
+.yuna-explorer .monaco-inputbox > .ibwrapper {
+	position: relative;
+	width: 100%;
+}
+
+.yuna-explorer .monaco-inputbox > .ibwrapper > .input {
+	display: inline-block;
+	box-sizing: border-box;
+	width: 100%;
+	height: 20px;
+	line-height: inherit;
+	border: none;
+	padding: 0;
+	font-family: inherit;
+	font-size: inherit;
+	resize: none;
+	color: var(--vscode-input-foreground);
+	background: transparent;
+	outline: none;
+	text-overflow: ellipsis;
+}
+
+/* 输入行图标与普通行一致；编辑行标签隐藏（explorer-item-edited） */
+.yuna-explorer .explorer-item.explorer-item-edited .monaco-inputbox {
+	margin-left: 0;
+}
+
+/* 校验错误提示（输入框右侧） */
+.yuna-explorer .monaco-inputbox-message {
+	margin-left: 6px;
+	font-size: 12px;
+	color: var(--vscode-inputValidation-errorBorder);
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+/* ===== 11. 过滤输入框（树区顶部；explorerviewlet filter 规格近似） ===== */
+.yuna-explorer-filter-input {
+	box-sizing: border-box;
+	width: 100%;
+	height: 24px;
+	line-height: 24px;
+	padding: 0 6px;
+	border: 1px solid var(--void-border, transparent);
+	border-radius: 4px;
+	background: var(--void-bg-1);
+	color: var(--void-fg-0);
+	font-family: inherit;
+	font-size: 12px;
+	outline: none;
+}
+
+.yuna-explorer-filter-input::placeholder {
+	color: var(--void-fg-3);
+}
+
+.yuna-explorer-filter-input:focus {
+	border-color: var(--void-ring, #007fd4);
+}
+
+/* ===== 12. 编辑态淡化（inline 编辑进行中：其他行与 twistie 弱化，编辑行高亮） ===== */
+.yuna-explorer.yuna-explorer-editing .monaco-list-row,
+.yuna-explorer.yuna-explorer-editing .monaco-tl-twistie {
+	opacity: 0.3;
+}
+
+.yuna-explorer.yuna-explorer-editing .yuna-row-edited,
+.yuna-explorer.yuna-explorer-editing .yuna-row-edited .monaco-tl-twistie {
+	opacity: 1;
+}
+
+.yuna-explorer .yuna-row-edited {
+	background-color: var(--vscode-list-activeSelectionBackground);
+}
+
+/* ===== 13. 删除确认弹窗（回收站恢复说明 / 不再询问复选框） ===== */
+.yuna-explorer-delete-detail {
+	margin: 0 0 8px;
+	color: var(--void-fg-3);
+	font-size: 12px;
+}
+
+.yuna-explorer-delete-check {
+	margin-top: 4px;
+}

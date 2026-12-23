@@ -11,7 +11,7 @@
 | 问题 | 现状 |
 |---|---|
 | 组件与数据层耦合 | `AgentChatPanel.tsx`（4194 行，120+ props）的全部状态由 `AppMainWorkspace.tsx`（11262 行）组装，数据 hooks（`useStreamingChat` / `useThreads` / `sideConversationChat`）留在 IDE 包内 |
-| 主窗口重复适配 | 主窗口 4 个入口（终端抽屉 / 壁纸抽屉 / Edge 侧栏 / 操作台）虽经 `panelEntry.ts` 直连 IDE 包组件，但各自维护 envelope 包装 + embedded chat hooks 适配层（`features/ai/yunaPanel` 53 文件 + `edgeElectron/AiSidebar` 29 文件等），每接一个入口重复开发一遍 |
+| 主窗口重复适配 | 主窗口 3 个入口（终端抽屉 / 壁纸抽屉 / Edge 侧栏，当前分支无 OperatingFloor）虽经 `panelEntry.ts` 直连 IDE 包组件，但各自维护 envelope 包装 + embedded chat hooks 适配层（`features/ai/yunaPanel` 53 文件 + `edgeElectron/AiSidebar` 29 文件等），每接一个入口重复开发一遍 |
 | 会话能力缺口 | 主窗口侧边栏等新接入方要获得「会话列表 + 对话流」完整体验，需自行组装线程管理 |
 
 ## 2. 目标
@@ -41,7 +41,7 @@
 | 6 | 迁移策略 | 复制 → IDE 切换 → 删旧；切换前双轨并行，可回退 |
 | 7 | 组件范围 | 双形态：`full`（内置会话列表，sidebar 默认）/ `compact`（仅对话流，其余默认） |
 | 8 | 主题 | 组件自持独立主题：`--void-*` token 明暗两套常量 + styled-components ThemeProvider，与两环境主题体系均解耦 |
-| 9 | 存量入口 | 主窗口 4 入口（终端抽屉/壁纸抽屉/Edge 侧栏/操作台）同步切换到新包，删除各自适配层 |
+| 9 | 存量入口 | 主窗口 3 个存量入口（终端抽屉/壁纸抽屉/Edge 侧栏）同步切换到新包，删除各自适配层；主窗口侧边栏作为新接入方用 `README` 示例接入 |
 | 10 | Runtime 模式 | headless hook（`useAgentChatRuntime`）内聚全部状态，内部组装 panelProps；与现有 streamingStore/composerStore 外部 store 模式一致 |
 | 11 | 开发环境 | 独立 git worktree 中开发调试（Sir 指定；仓库规范：dev 实例与源码编辑物理隔离） |
 
@@ -100,26 +100,27 @@ export type { AgentChatPanelProps, ChatMessage, ThreadInfo, ... };
 
 ```
 packages/agent-chat/
-├── package.json / tsconfig.json     # 独立编译单元；依赖仅 react/styled-components/antd/i18next 等三方件
+├── package.json / README.md         # 包元信息与用法说明（随 renderer 的 tsconfig/vite 编译）
 ├── src/
 │   ├── index.ts                     # 唯一门面（上述 API）
-│   ├── types/                       # Surface / HostAdapter / Slots / RuntimeState
+│   ├── types/surface.ts             # Surface / HostAdapter / Slots / Widget Props（对外）
 │   ├── runtime/
-│   │   ├── stores/                  # streamingStore / composerStore / threadsStore
-│   │   │                            #   模块级单例 + threadId 分流 + 订阅幂等：
-│   │   │                            #   同窗口多面板实例共享同一份流数据，互不重复订阅
-│   │   ├── useAgentChatRuntime.ts   # 整合 useThreads / useStreamingChat 三件套 /
-│   │   │                            #   审批·planQuestion·userInput·wizard 状态 / panelProps 组装
-│   │   └── surfaces.ts              # 4 类 surface 默认能力与差异矩阵
-│   ├── ui/                          # AgentChatPanel + 消息流 + ChatComposer + ~40 工具卡
-│   │                                #   （自 IDE features/yuna/components/panel 复制，目录内自洽，外部不经此目录 import）
-│   ├── theme/                       # 自持主题：--void-* token 常量（明/暗两套，取值对齐 yuna styles）
-│   │                                #   styled-components ThemeProvider；禁硬编码色值
-│   ├── i18n/                        # 自持 i18n Provider + zh/en 资源（chat 相关 ns），
-│   │                                #   不依赖 IDE __yunaI18nContext 全局单例
-│   └── ipc/                         # yunaShell invoke/subscribe 封装（经 adapter 可拦截；缺 window.yunaShell 时安全降级）
-└── __tests__/
+│   │   ├── useAgentChatRuntime.ts   # 对外 headless：整合线程/流式/审批/模型/输入区，产出 panelProps
+│   │   ├── surfaces.ts              # 4 类 surface 默认能力与差异矩阵
+│   │   ├── envelopeShell.ts         # adapter.threadScope → featureType/featureContext 信封注入
+│   │   ├── useYunaEmbeddedChat.ts / useYunaEmbeddedSession.ts / useYunaEmbeddedThreads.ts
+│   │   │                            # 自 features/ai/yunaPanel 迁入的嵌入运行时
+│   │   └── useYunaPanelProps.ts / useYunaComposerProps.ts / modelBridge*.ts / …
+│   ├── widget/                      # AgentChatWidget（主题+i18n+运行时）+ full 布局
+│   ├── components/                  # 面板 UI：AgentChatPanel + 消息流 + ChatComposer + ~40 工具卡
+│   ├── hooks/ utils/ types/ i18n/ styles/ …
+│   │                                # 随 yuna 面板 import 闭包迁入的内部实现（相对路径保持原样）
+│   ├── theme/                       # AgentChatScope：.yuna-scope 根、data-ui-style、data-color-scheme
+│   └── vendor/                      # 闭包内 IDE 共享常量/请求工具等镜像副本
+└── __tests__/（各子目录下）         # 新模块 jest 测试
 ```
+
+> 实施时以实际目录为准：原 `ui/` 对应 `components/`；`theme/` 为作用域主题；`runtime/` 含迁入的嵌入运行时 hooks；i18n 仍在 `i18n/` 且 Provider 自持。
 
 ## 6. Runtime 架构
 
@@ -166,7 +167,7 @@ useAgentChatRuntime({ workspace, surface, adapter, variant })
 |---|---|---|
 | **A 建包** | `packages/agent-chat` 落地：ui/theme/i18n/ipc 复制 + runtime 收编（对话状态从 AppMainWorkspace 抽进 useAgentChatRuntime）+ surface 默认能力 + 门面导出 | 新包自身 jest 全绿；worktree 实例独立可运行 |
 | **B IDE 切换** | AppMainWorkspace / 编辑器 rail / 侧边对话 / AgentLeftSidebar·CenterColumn 切 import 新包；`panelEntry.ts` 同步收缩为纯 re-export 门面（兼容未知引用）；删除 IDE 内旧 panel 组件树与对话数据 hooks（双轨并行期旧文件保留，切换验证后删除） | IDE 既有 207 套件迁移后全绿；agent 三栏 + editor 布局 + 侧边对话实机回归 |
-| **C 主窗口 4 入口切换** | TerminalAiDrawer / WallpaperAiDrawer / Edge AiSidebar / OperatingFloor 改为 `AgentChatWidget + adapter + slots` 注入；删除各自 envelope/embedded hooks 适配层（yunaPanel / AiSidebar 内 100+ 文件收敛） | 4 入口实机验收：发送/流式/审批/模型选择/快捷指令/上下文绑定/跨 surface 会话同步 |
+| **C 主窗口入口切换** | TerminalAiDrawer / WallpaperAiDrawer / Edge AiSidebar（当前分支无 OperatingFloor）改为 `AgentChatWidget + adapter + slots` 注入；删除各自 envelope/embedded hooks 适配层（yunaPanel / AiSidebar 内 100+ 文件收敛） | 3 入口实机验收：发送/流式/审批/模型选择/快捷指令/上下文绑定/跨 surface 会话同步 |
 | **D 收尾** | `panelEntry.ts` 在 B 阶段已收缩为纯 re-export 门面（兼容未知引用）；D 阶段用 grep 确认主应用侧引用归零后删除门面并摘除深链检查中的对应登记 | rules:check / lint / typecheck / check:fast 通过 |
 
 每阶段独立 commit（`feat(agent-chat): ...` 中文提交信息）；阶段间可回退（B/C 切换 commit 独立于复制 commit）。

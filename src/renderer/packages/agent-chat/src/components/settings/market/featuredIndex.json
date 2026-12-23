@@ -1,0 +1,35 @@
+{
+  "skills": [
+    {
+      "id": "anthropic-skills",
+      "name": "Anthropic Skills",
+      "description": "官方 Agent Skills 示例与规范合集，适合作为自定义技能的结构参考。",
+      "badges": ["精选", "官方"],
+      "url": "https://github.com/anthropics/skills"
+    },
+    {
+      "id": "clawhub",
+      "name": "ClawHub",
+      "description": "社区技能市场，可在市场页直接搜索并安装技能。",
+      "badges": ["精选", "社区"],
+      "url": "https://clawhub.ai"
+    }
+  ],
+  "mcp": [
+    {
+      "id": "mcp-filesystem",
+      "name": "Filesystem MCP",
+      "description": "官方文件系统 MCP server，提供受限目录内的读写与检索能力。",
+      "badges": ["精选", "官方"],
+      "url": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem"
+    },
+    {
+      "id": "mcp-github",
+      "name": "GitHub MCP",
+      "description": "官方 GitHub MCP server，用于仓库、Issue 与 PR 操作。",
+      "badges": ["精选", "官方"],
+      "url": "https://github.com/modelcontextprotocol/servers/tree/main/src/github"
+    }
+  ],
+  "plugins": []
+}
