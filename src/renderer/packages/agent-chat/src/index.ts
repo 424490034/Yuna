@@ -31,6 +31,10 @@ export type {
   AgentChatHostAdapter,
   AgentChatSlots,
   AgentChatWidgetProps,
+  AgentChatSendFn,
+  AgentChatRuntimeSnapshot,
+  AgentChatRuntimeHandle,
 } from './types/surface';
 // 纯 UI 组件、hooks、工具类型与库组件（宿主深度定制或嵌入场景继续复用）
 export * from './panelEntry';
+

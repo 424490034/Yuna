@@ -1,24 +1,28 @@
-// info EdgePanel — Edge AI 侧栏容器：作用域 + I18n + 嵌入会话数据源
-// info 嵌入会话在 I18n Provider 内创建，保证失败/无模型等提示使用 yuna 本地化文案
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+// info Edge AI 侧栏容器：独立对话组件薄壳 + 浏览器域适配（信封 / 统一发送槽 / 探针 / 元素选择）
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { useI18n } from '../../../../../../packages/agent-chat/src/panelEntry';
+import {
+  AgentChatWidget,
+  useI18n,
+} from '../../../../../../packages/agent-chat/src';
+import type {
+  AgentChatHostAdapter,
+  AgentChatRuntimeHandle,
+  AgentChatSlots,
+} from '../../../../../../packages/agent-chat/src';
 import { resolveAiShellPalette, useAiDrawerTheme } from '../../../../../styles/aiShellTheme';
-import type { Theme } from '../../../../../consts/theme';
-import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
-import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
+import { Theme } from '../../../../../consts/theme';
 import {
   registerUnifiedStreamSender,
   unregisterUnifiedStreamSender,
 } from '../../../../../components/ai/base/transport/unifiedStreamSender';
-
 import { useYunaFeatureWorkspace } from '../../../../ai/yunaPanel/useYunaFeatureWorkspace';
-import { useEdgeYunaChat } from '../hooks/useEdgeYunaChat';
+import { EmbeddedEmptyLogo } from '../../../../ai/components/EmbeddedEmptyLogo';
+import { buildBrowserFeatureEnvelope } from '../utils/browserFeatureEnvelope';
 import { clearEdgeYunaProbe, setEdgeYunaProbe } from '../utils/edgeYunaProbe';
 import type { CapturedElement, EdgeTabInfo } from '../types';
 import type { ElementSelectionControls } from '../../../layout';
 import type { EdgeWebViewRef } from '../../EdgeWebView';
-import { EdgePanelView } from './EdgePanelView';
 
 // info 面板根容器：撑满侧栏并纵向排列，底色跟随主应用主题
 const PanelFrame = styled.div<{ $background: string }>`
@@ -36,7 +40,7 @@ const PanelFrame = styled.div<{ $background: string }>`
   }
 `;
 
-// info 组件 Props（当前标签页上下文 + 壳层外观）
+// info Edge 面板属性
 export interface EdgePanelProps {
   // info 当前标签页上下文（URL/标题来自 useTabContext）
   tabInfo: EdgeTabInfo | null;
@@ -58,69 +62,118 @@ export interface EdgePanelProps {
   onClose?: () => void;
 }
 
-// info 容器宿主 Props（主题由外层注入）
-type EdgePanelHostProps = EdgePanelProps & {
-  // info 主应用当前主题
-  theme: Theme;
+// info 生成输入区片段 id
+function createSegmentId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+// info 把捕获元素整理成可读上下文文本（写入输入区，随消息发送）
+function buildElementContextText(element: CapturedElement): string {
+  const semantic = element.semantic;
+  const lines = [
+    '【页面元素上下文】',
+    element.pageContext?.title ? `页面：${element.pageContext.title}` : '',
+    element.pageContext?.url ? `地址：${element.pageContext.url}` : '',
+    `元素：<${element.tagName}>`,
+    semantic?.role ? `角色：${semantic.role}` : '',
+    semantic?.accessibleName ? `名称：${semantic.accessibleName}` : '',
+    element.elementIntent?.label ? `意图：${element.elementIntent.label}` : '',
+    semantic?.domSummary ? `摘要：${semantic.domSummary}` : '',
+    element.innerText ? `文本：${element.innerText.slice(0, 500)}` : '',
+    `选择器：${element.selector}`,
+  ];
+  return lines.filter((line) => line.length > 0).join('\n');
+}
+
+// info 元素选择 footer（插槽内渲染，可读 yuna i18n）
+interface EdgeElementFooterProps {
+  // info 元素选择控制器
+  elementSelection: ElementSelectionControls;
+  // info 当前是否处于选择态
+  elementSelecting: boolean;
+  // info 切换选择态
+  onToggle: () => void;
+}
+
+// info 元素选择入口按钮
+const EdgeElementFooter: React.FC<EdgeElementFooterProps> = ({
+  elementSelection,
+  elementSelecting,
+  onToggle,
+}) => {
+  const { t } = useI18n();
+  if (!elementSelection.isElementSelectionSupported) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      className={`edge-element-select-btn${elementSelecting ? ' is-active' : ''}`}
+      aria-pressed={elementSelecting}
+      onClick={onToggle}
+    >
+      {elementSelecting ? t('app.elementSelectCancel') : t('app.elementSelect')}
+    </button>
+  );
 };
 
-// info 容器宿主：在 yuna I18n 内创建嵌入会话并注册统一流发送槽
-const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
-  tabInfo,
-  elementSelection,
-  capturedElement,
-  onElementConsumed,
-  onClose,
-  theme,
-}) => {
-  // info yuna 翻译函数（失败/无模型/会话占用等提示使用本地化文案）
-  const { t } = useI18n();
-  // info 抽屉固定工作区（线程/文件/知识库按此隔离，不可切换）
+// info Edge 面板：独立对话组件 + 浏览器域适配
+export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
+  const { tabInfo, elementSelection, capturedElement, onElementConsumed, onClose } = props;
+  // info 主应用当前主题
+  const theme = useAiDrawerTheme();
+  // info 抽屉固定工作区（线程/文件/知识库按此隔离）
   const featureWorkspace = useYunaFeatureWorkspace('edge');
-  // info 本轮联网搜索开关（Composer + 菜单切换，发送时随载荷透传）
-  const [webSearch, setWebSearch] = useState(false);
-  // info 嵌入会话（yuna threads + chat:send + browser 信封）
-  const embedded = useEdgeYunaChat({
-    tabInfo,
-    cwd: featureWorkspace,
-    webSearch: webSearch ? true : undefined,
-    t,
-  });
-  const { sendWithCapabilities } = embedded;
+  // info 元素选择进行中
+  const [elementSelecting, setElementSelecting] = useState(false);
+  // info 运行时命令集（元素上下文注入）
+  const actionsRef = useRef<AgentChatRuntimeHandle | null>(null);
   // info 探针属主：防旧面板卸载时误清空新面板快照
   const probeOwnerRef = useRef<object>({});
+  // info 当前标签页上下文 ref：切标签不重建适配器，发送时读取最新值
+  const tabRef = useRef<{ url: string; title: string } | null>(null);
+  tabRef.current = tabInfo ? { url: tabInfo.url, title: tabInfo.title } : null;
 
-  // info 注册统一流发送槽（外部引导发送器/E2E 经此触达当前会话，capabilities 原样透传）
-  useEffect(() => {
-    const sender = (
-      text: string,
-      modelId?: string,
-      capabilities?: Record<string, unknown>,
-    ): void => {
-      void sendWithCapabilities(text, modelId, capabilities);
-    };
-    registerUnifiedStreamSender(sender);
-    return () => unregisterUnifiedStreamSender(sender);
-  }, [sendWithCapabilities]);
+  // info 壳层配色：侧栏底色随主题切换
+  const shellPalette = useMemo(() => resolveAiShellPalette(theme), [theme]);
 
-  // info 同步 yuna 线程/流式状态到 E2E 诊断探针（会话标识取当前线程 id）
-  const { currentId, awaitingReply, persistedMessages } = embedded.native;
-  useEffect(() => {
-    setEdgeYunaProbe(probeOwnerRef.current, {
-      sessionId: currentId ?? '',
-      yunaThreadId: currentId ?? '',
-      isStreaming: awaitingReply,
-      messageCount: persistedMessages.length,
-      autoApprove: embedded.autoApproveActive,
-      unsupportedCapabilities: embedded.unsupportedCapabilities,
-    });
-  }, [
-    awaitingReply,
-    currentId,
-    embedded.autoApproveActive,
-    embedded.unsupportedCapabilities,
-    persistedMessages.length,
-  ]);
+  // info 浏览器域适配器：信封 / 统一发送槽 / 探针 / 命令集
+  const adapter = useMemo<AgentChatHostAdapter>(
+    () => ({
+      threadScope: () => {
+        const envelope = buildBrowserFeatureEnvelope({ browserTab: tabRef.current });
+        return {
+          featureType: envelope.featureType,
+          featureContext: envelope.featureContext ? { ...envelope.featureContext } : undefined,
+        };
+      },
+      registerSender: (send) => {
+        const sender = (
+          text: string,
+          modelId?: string,
+          capabilities?: Record<string, unknown>,
+        ): void => {
+          void send(text, { modelId, capabilities });
+        };
+        registerUnifiedStreamSender(sender);
+        return () => unregisterUnifiedStreamSender(sender);
+      },
+      onStateChange: (snapshot) => {
+        setEdgeYunaProbe(probeOwnerRef.current, {
+          sessionId: snapshot.threadId ?? '',
+          yunaThreadId: snapshot.threadId ?? '',
+          isStreaming: snapshot.awaitingReply,
+          messageCount: snapshot.messageCount,
+          autoApprove: snapshot.autoApproveActive,
+          unsupportedCapabilities: snapshot.unsupportedCapabilities,
+        });
+      },
+      onActions: (actions) => {
+        actionsRef.current = actions;
+      },
+    }),
+    [],
+  );
 
   // info 卸载时仅清空本面板写入的探针
   useEffect(() => {
@@ -128,27 +181,48 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
     return () => clearEdgeYunaProbe(owner);
   }, []);
 
-  return (
-    <EdgePanelView
-      embedded={embedded}
-      workspacePath={featureWorkspace}
-      webSearch={webSearch}
-      onWebSearchChange={setWebSearch}
-      elementSelection={elementSelection}
-      capturedElement={capturedElement}
-      onElementConsumed={onElementConsumed}
-      onClose={onClose}
-      theme={theme}
-    />
+  // info 捕获元素消费：整理为文本片段写入输入区，结束选择态
+  useEffect(() => {
+    if (!capturedElement) {
+      return;
+    }
+    const text = buildElementContextText(capturedElement);
+    if (text) {
+      actionsRef.current?.appendComposerText(text);
+    }
+    setElementSelecting(false);
+    onElementConsumed?.();
+  }, [capturedElement, onElementConsumed]);
+
+  // info 切换元素选择（不支持时不渲染入口）
+  const toggleElementSelection = useCallback(() => {
+    if (!elementSelection) {
+      return;
+    }
+    if (elementSelecting) {
+      elementSelection.disableElementSelection();
+      setElementSelecting(false);
+      return;
+    }
+    if (elementSelection.enableElementSelection()) {
+      setElementSelecting(true);
+    }
+  }, [elementSelection, elementSelecting]);
+
+  // info 插槽：空态 logo + 元素选择 footer
+  const slots = useMemo<AgentChatSlots>(
+    () => ({
+      emptyState: <EmbeddedEmptyLogo />,
+      footer: elementSelection?.isElementSelectionSupported ? (
+        <EdgeElementFooter
+          elementSelection={elementSelection}
+          elementSelecting={elementSelecting}
+          onToggle={toggleElementSelection}
+        />
+      ) : undefined,
+    }),
+    [elementSelection, elementSelecting, toggleElementSelection],
   );
-};
-
-// info Edge 面板：作用域 + I18n + 嵌入会话宿主 + 主体
-export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
-  const theme = useAiDrawerTheme();
-
-  // info 壳层配色：侧栏底色随主题切换，浅色面板不再透出暗色壳
-  const shellPalette = useMemo(() => resolveAiShellPalette(theme), [theme]);
 
   return (
     <PanelFrame
@@ -156,19 +230,16 @@ export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
       data-shell-theme={theme}
       $background={shellPalette.background}
     >
-      <YunaScope theme={theme}>
-        <YunaI18nProvider>
-          <EdgePanelHost
-            tabInfo={props.tabInfo}
-            workspacePath={props.workspacePath}
-            elementSelection={props.elementSelection}
-            capturedElement={props.capturedElement}
-            onElementConsumed={props.onElementConsumed}
-            onClose={props.onClose}
-            theme={theme}
-          />
-        </YunaI18nProvider>
-      </YunaScope>
+      <AgentChatWidget
+        workspace={featureWorkspace ?? null}
+        surface="browser"
+        variant="compact"
+        colorScheme={theme === Theme.Dark ? 'dark' : 'light'}
+        adapter={adapter}
+        slots={slots}
+        onClose={onClose}
+      />
     </PanelFrame>
   );
 };
+

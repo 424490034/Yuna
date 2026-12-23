@@ -4,11 +4,13 @@ import { message } from 'antd';
 import type {
   AgentChatColorScheme,
   AgentChatHostAdapter,
+  AgentChatSendFn,
+  AgentChatRuntimeSnapshot,
   AgentChatSurface,
   AgentChatThreadScope,
   AgentChatVariant,
 } from '../types/surface';
-import { useI18n } from '../panelEntry';
+import { composerSegmentsStore, useI18n } from '../panelEntry';
 import { Theme } from '../vendor/renderer/src/consts/theme';
 import { useYunaEmbeddedChat } from './useYunaEmbeddedChat';
 import { useEmbeddedChatRail } from './useEmbeddedChatRail';
@@ -60,6 +62,10 @@ export interface AgentChatRuntimeState {
   messageCount: number;
   // 当前作用域会话列表
   threads: ThreadInfo[];
+  // 自动审批是否生效
+  autoApproveActive: boolean;
+  // 当前发送未支持的 capabilities 字段
+  unsupportedCapabilities: readonly string[];
 }
 
 // 运行时命令
@@ -70,6 +76,10 @@ export interface AgentChatRuntimeActions {
   selectThread(threadId: string): Promise<void>;
   // 刷新会话列表
   refreshThreads(): Promise<void>;
+  // 带 capabilities 的发送入口（无会话自动建会）
+  send: AgentChatSendFn;
+  // 向输入区追加一段文本（元素上下文等注入）
+  appendComposerText(text: string): void;
 }
 
 // 运行时输出：面板属性可直接喂 AgentChatPanel
@@ -230,8 +240,12 @@ export function useAgentChatRuntime(params: AgentChatRuntimeParams): AgentChatRu
       awaitingReply: embedded.native.awaitingReply,
       messageCount: embedded.native.persistedMessages.length,
       threads: embedded.threadsApi.threads.threads,
+      autoApproveActive: embedded.autoApproveActive,
+      unsupportedCapabilities: embedded.unsupportedCapabilities,
     }),
     [
+      embedded.autoApproveActive,
+      embedded.unsupportedCapabilities,
       colorScheme,
       embedded.native.awaitingReply,
       embedded.native.persistedMessages.length,
@@ -243,6 +257,30 @@ export function useAgentChatRuntime(params: AgentChatRuntimeParams): AgentChatRu
     ],
   );
 
+  // 带 capabilities 的发送：转发到会话层（permissionMode 等策略由会话层归一化）
+  const send = useCallback<AgentChatSendFn>(
+    async (text, options) => {
+      await embedded.source.sendMessage(text, options?.modelId, undefined, options?.capabilities);
+    },
+    [embedded.source],
+  );
+
+  // 向输入区追加文本片段（Edge 元素上下文等宿主注入）
+  const appendComposerText = useCallback(
+    (text: string): void => {
+      const scoped = composerSegmentsStore.forScope(panelProps.composerScope);
+      scoped.setMain((prev) => [
+        ...prev,
+        {
+          id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          kind: 'text',
+          text,
+        },
+      ]);
+    },
+    [panelProps.composerScope],
+  );
+
   // 命令集合
   const actions = useMemo<AgentChatRuntimeActions>(
     () => ({
@@ -251,9 +289,57 @@ export function useAgentChatRuntime(params: AgentChatRuntimeParams): AgentChatRu
       refreshThreads: async () => {
         await embedded.threadsApi.threads.refreshThreads();
       },
+      send,
+      appendComposerText,
     }),
-    [embedded.threadsApi.createThread, embedded.threadsApi.selectThread, embedded.threadsApi.threads],
+    [
+      appendComposerText,
+      embedded.threadsApi.createThread,
+      embedded.threadsApi.selectThread,
+      embedded.threadsApi.threads,
+      send,
+    ],
   );
+
+  // 诊断快照：供宿主探针读取
+  const snapshot = useMemo<AgentChatRuntimeSnapshot>(
+    () => ({
+      threadId: state.threadId,
+      awaitingReply: state.awaitingReply,
+      messageCount: state.messageCount,
+      autoApproveActive: state.autoApproveActive,
+      unsupportedCapabilities: state.unsupportedCapabilities,
+    }),
+    [
+      state.autoApproveActive,
+      state.awaitingReply,
+      state.messageCount,
+      state.threadId,
+      state.unsupportedCapabilities,
+    ],
+  );
+  useEffect(() => {
+    adapterRef.current?.onStateChange?.(snapshot);
+  }, [snapshot]);
+
+  // 对外发送入口注册（宿主可将带 capabilities 的发送挂到自有通道）
+  useEffect(() => {
+    const register = adapterRef.current?.registerSender;
+    if (!register) {
+      return undefined;
+    }
+    const cleanup = register(send);
+    return () => {
+      if (typeof cleanup === 'function') {
+        cleanup();
+      }
+    };
+  }, [send]);
+
+  // 命令集通知：宿主命令式入口（元素上下文注入等）读取最新 actions
+  useEffect(() => {
+    adapterRef.current?.onActions?.(actions);
+  }, [actions]);
 
   return { panelProps, rail, shellProviders, state, actions };
 }

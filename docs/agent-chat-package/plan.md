@@ -51,15 +51,18 @@
 - [x] 实机（worktree 独立实例）IDE 引导、打开工作区、新建对话通过；`?worker` 闭包缺失问题已修（见下「实机验证记录」）；
 - [ ] 实机补测：editor/agent 布局切换、侧边对话、配置模型后的流式对话。
 
-### Task C1：主窗口 3 入口切换（进行中：终端/壁纸已完成，Edge 待做）
+### Task C1：主窗口 3 入口切换（已完成：终端/壁纸/Edge）
 
 - [x] `terminal/.../TerminalAiDrawer/adapters/TerminalPanel.tsx`：改为 `AgentChatWidget surface="terminal" variant="compact"` 薄壳（约 120 行），adapter.threadScope 用 `buildTerminalFeatureEnvelope` 逐轮构造终端上下文，slots.emptyState 挂 logo；
 - [x] `videoDesktop/.../WallpaperAiDrawer/adapters/WallpaperPanel.tsx`：同样改为 `AgentChatWidget surface="sidebar" variant="compact" panelLabel="壁纸面板"`，adapter.threadScope 用 `buildWallpaperFeatureEnvelope`；
 - [x] `AgentChatWidgetProps` 增 `panelLabel?`；`AgentChatSlots` 增 `emptyState?`（空态占位，有消息/生成中自动隐藏）；
 - [x] 测试：终端面板 7 例（基线即失败，本轮补齐 `terminalPanelEntryMock` 缺失导出后转绿）、壁纸面板 8 例全绿；两目录 + 新包 11 套件 61 用例全绿；
-- [ ] `edgeElectron/components/AiSidebar` 切换（依赖 capabilities 发送 / 元素选择 / 探针，需额外适配能力，待下一轮）。
-- [ ] 删除各入口的 envelope/embedded hooks 适配层与 `features/ai/yunaPanel` 旧实现（被新包 runtime 取代）；Edge 仍引用 yunaPanel 的 `useYunaEmbeddedThreads`/types 等，待 Edge 切换后一并清理。
-- [ ] 主窗口侧边栏接入示例：`<AgentChatWidget workspace={ws} surface="sidebar" />`（full 形态）。
+- [x] `edgeElectron/components/AiSidebar/adapters/EdgePanel.tsx` 改为 `AgentChatWidget surface="browser" variant="compact"` 薄壳：browser 信封走 adapter.threadScope、统一发送槽走 adapter.registerSender、探针走 adapter.onStateChange、元素上下文注入走 adapter.onActions → actions.appendComposerText、元素选择 footer 走 slots.footer（内层组件读 i18n）；
+- [x] 包内运行时新增 capabilities 支持：`runtime/capabilities.ts` 归一化（permissionMode → 自动审批，其余字段上报）、共享会话 `handleSend` 第 4 参 capabilities + 自动审批；`actions.send` / `actions.appendComposerText`；adapter 新增 `registerSender` / `onStateChange` / `onActions`；
+- [x] 删除 Edge 旧适配层：`EdgePanelView.tsx`、`hooks/useEdgeYuna{Chat,Session,Approval}.ts`、`utils/edgeCapabilities.ts` 及对应旧测试（12 项旧 sleep 用例）；Edge 面板集成测试 12 例改写为 mock `agent-chat/src/runtime/useYunaEmbeddedChat` 后全绿；
+- [x] 新增 `capabilities.test.ts` 9 例全绿。
+- [ ] 删除 `features/ai/yunaPanel` 旧运行时：现仅剩 `useYunaFeatureWorkspace` / `useContextProject` / `modelBridgeRpc`（WhalePet）与少量 types 被引用；对应旧测试（useWallpaperEmbeddedChat 等）需迁移或删除。
+- [x] 主窗口侧边栏接入：Edge 侧栏即 `surface="browser"` 的 compact 形态；`surface="sidebar"`（full 形态，内置会话列表）示例见 README。
 
 ### Task D：门禁与收尾（进行中）
 
@@ -97,3 +100,11 @@
 - 复测：CDP `Page.reload` 后 IDE 正常引导（标题「coding agent」）；带 `projectPath` 导航进入工作区，左侧显示「新建对话 / 暂无对话 / 智能体 / 选择模型 / 总是执行」；点击「新建对话」出现「新会话」。控制台无应用级报错（仅 antd 弃用警告与已存在的调试提示）。
 - 未覆盖：配置模型后的真实流式对话验收（本轮环境未配置模型）；editor/agent 三栏布局切换、侧边对话、终端/壁纸抽屉实机点击（jest 已覆盖面板渲染）。
 - 调试实例已停止（vite 5199 / Electron CDP 9423 已释放），临时文件、userData、手工复用的 build junction 已清理。
+
+## 阶段 C（Edge）实施记录（2026-12-23）
+
+- 包内新增 `runtime/capabilities.ts`：`normalizeAgentChatCapabilities` / `isAgentChatAutoApproveMode`。
+- `useYunaEmbeddedSession`：`handleSend(text, modelId?, segments?, capabilities?)`；`capabilities.permissionMode=auto` 启用当前线程自动审批（失败恢复审批卡并标记错误）；返回 `autoApproveActive` / `unsupportedCapabilities`。
+- `useAgentChatRuntime`：state 增 `autoApproveActive` / `unsupportedCapabilities`；actions 增 `send`（带 capabilities 发送）、`appendComposerText`；adapter 增 `registerSender` / `onStateChange` / `onActions`。
+- `EdgePanel` 切换 + 旧 Edge 专属适配层与测试删除；被测旧用例 12 项改写到新链路后全绿；Edge + 新包 8 套件 48 用例 + capabilities 9 用例通过；tsgo renderer 0 错误。
+- 备注：原 `useEdgeYunaApproval.test.tsx` 的自动审批细粒度单测随旧 hook 删除，现仅由共享会话逻辑承载（后续可补 runtime 级测试）。

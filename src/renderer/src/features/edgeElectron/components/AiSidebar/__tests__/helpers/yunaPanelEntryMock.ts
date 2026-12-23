@@ -184,5 +184,14 @@ export function createYunaPanelEntryMock(
       scrollMessagesToBottom: () => undefined,
       scheduleMessagesScrollToBottom: () => undefined,
     }),
+    // info 自动滚动偏好桩（嵌入式运行时经窗口共享状态读取）
+    useChatAutoScrollEnabled: () => false,
+    // info 会话渲染键桩
+    buildConversationRenderKey: (threadId: string | null, mode: string) =>
+      `${threadId ?? ''}:${mode}`,
+    // info 模型桥接取数桩（无壳时安全空值）
+    fetchOpenClawModelBridge: async () => null,
+    // info 思考档位常量
+    THINKING_EFFORT_IDS: {},
   };
 }

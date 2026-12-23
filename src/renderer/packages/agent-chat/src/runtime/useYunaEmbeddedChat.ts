@@ -50,6 +50,10 @@ export interface YunaEmbeddedChatResult {
   threadsApi: YunaEmbeddedThreadsApi;
   // info 平台壳（宿主渲染对话 Tab 栏时执行重命名/删除/全文检索）
   shell: YunaShell | undefined;
+  // info 自动审批是否生效（诊断用）
+  autoApproveActive: boolean;
+  // info 当前发送未支持的 capabilities 字段
+  unsupportedCapabilities: readonly string[];
 }
 
 // info 组装嵌入会话（threads + 流式事件 + 审批 + feature 信封）
@@ -218,5 +222,12 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     ],
   );
 
-  return { source, native, threadsApi, shell };
+  return {
+    source,
+    native,
+    threadsApi,
+    shell,
+    autoApproveActive: session.autoApproveActive,
+    unsupportedCapabilities: session.unsupportedCapabilities,
+  };
 }

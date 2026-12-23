@@ -15,6 +15,7 @@ import { useYunaInteractionGates, type YunaInteractionGatePanelProps } from './u
 import { buildYunaSendRequest } from './yunaSendAdapter';
 import { resolveCurrentThreadModelId } from './threadModel';
 import type { YunaPanelProps, YunaPanelSendSegments } from './types';
+import { isAgentChatAutoApproveMode, normalizeAgentChatCapabilities } from './capabilities';
 // info 平台 yuna 壳类型
 type YunaShell = NonNullable<Window['yunaShell']>;
 // info yuna 流式运行态
@@ -54,7 +55,12 @@ export interface YunaEmbeddedSessionApi extends YunaInteractionGatePanelProps {
   // info 最后一轮 Token 用量
   lastTurnUsage: YunaPanelProps['lastTurnUsage'];
   // info 发送（带所选模型与结构化片段，无会话自动建会）
-  handleSend: (text: string, modelId?: string, segments?: YunaPanelSendSegments) => void;
+  handleSend: (
+    text: string,
+    modelId?: string,
+    segments?: YunaPanelSendSegments,
+    capabilities?: Record<string, unknown>,
+  ) => Promise<void>;
   // info 编辑重发（从可见用户消息锚点替换后重发）
   handleEditResend: (
     visibleIndex: number,
@@ -70,6 +76,10 @@ export interface YunaEmbeddedSessionApi extends YunaInteractionGatePanelProps {
   composerMode: YunaPanelProps['composerMode'];
   // info 切换输入模式
   setComposerMode: (mode: YunaPanelProps['composerMode']) => void;
+  // info 自动审批是否生效（诊断用）
+  autoApproveActive: boolean;
+  // info 当前发送未支持的 capabilities 字段
+  unsupportedCapabilities: readonly string[];
 }
 // info 原生用户消息的可重发文案：纯附件消息用附件名占位，避免重试静默 no-op
 function resolveNativeRetryText(message: ChatMessage): string | null {
@@ -109,8 +119,64 @@ export function useYunaEmbeddedSession(
   const currentThreadModelIdRef = useRef(currentThreadModelId);
   currentThreadModelIdRef.current = currentThreadModelId;
   // info 审批卡（tool_approval_request 事件驱动）
-  const [toolApprovalRequest, setToolApprovalRequest] =
+  const [toolApprovalRequest, setToolApprovalRequestState] =
     useState<YunaPanelProps['toolApprovalRequest']>(null);
+  // info 审批卡状态镜像（同步读取与函数式更新）
+  const approvalRef = useRef<YunaPanelProps['toolApprovalRequest']>(null);
+  // info 自动审批线程 id（空表示人工审批）
+  const autoApproveThreadIdRef = useRef<string | null>(null);
+  // info 自动审批线程状态（触发重渲染，日志/诊断读取用）
+  const [autoApproveThreadId, setAutoApproveThreadId] = useState<string | null>(null);
+  // info 当前发送未支持的 capabilities 字段
+  const [unsupportedCapabilities, setUnsupportedCapabilities] = useState<readonly string[]>([]);
+  // info 自动审批是否对当前线程生效（切换会话后不会陈旧为 true）
+  const autoApproveActive =
+    autoApproveThreadId !== null && autoApproveThreadId === threads.currentId;
+  // info 审批写入：自动模式下直接回写主进程，不渲染审批卡；其余保持人工审批
+  const setToolApprovalRequest = useCallback(
+    (action: SetStateAction<YunaPanelProps['toolApprovalRequest']>): void => {
+      const next = typeof action === 'function' ? action(approvalRef.current) : action;
+      const autoThreadId = autoApproveThreadIdRef.current;
+      if (next && autoThreadId && autoThreadId === threadsRef.current.currentId) {
+        approvalRef.current = null;
+        setToolApprovalRequestState(null);
+        // info 自动放行失败时恢复审批卡并标记错误，避免静默吞掉
+        const restoreWithError = (): void => {
+          const failed = { ...next, submitError: t('agent.toolApproval.respondFailed') };
+          approvalRef.current = failed;
+          setToolApprovalRequestState(failed);
+        };
+        void shell
+          ?.invoke('agent:toolApprovalRespond', {
+            approvalId: next.approvalId,
+            approved: true,
+            scope: 'session',
+          })
+          .then((result) => {
+            if ((result as { ok?: boolean } | null | undefined)?.ok === false) {
+              restoreWithError();
+            }
+          })
+          .catch(restoreWithError);
+        return;
+      }
+      approvalRef.current = next;
+      setToolApprovalRequestState(next);
+    },
+    [shell, t],
+  );
+  // info 归一化发送 capabilities 并记录未支持字段
+  const applyCapabilities = useCallback((capabilities?: Record<string, unknown>) => {
+    const normalized = normalizeAgentChatCapabilities(capabilities);
+    setUnsupportedCapabilities(normalized.unsupportedKeys);
+    return normalized;
+  }, []);
+  // info 绑定/清除自动审批线程
+  const activateAutoApprove = useCallback((threadId: string, enabled: boolean): void => {
+    const nextThreadId = enabled ? threadId : null;
+    autoApproveThreadIdRef.current = nextThreadId;
+    setAutoApproveThreadId(nextThreadId);
+  }, []);
   // info 最后一轮 Token 用量
   const [lastTurnUsage, setLastTurnUsage] = useState<YunaPanelProps['lastTurnUsage']>(null);
   // info 输入模式（默认智能体；切换后随发送作为 modeOverride 透传）
@@ -152,8 +218,6 @@ export function useYunaEmbeddedSession(
   }, []);
 
   // info 审批回写：主进程受理后按 approvalId 精确清卡
-  const approvalRef = useRef(toolApprovalRequest);
-  approvalRef.current = toolApprovalRequest;
   const respondToolApproval = useCallback(
     async (approved: boolean, scope?: 'session'): Promise<void> => {
       const request = approvalRef.current;
@@ -185,7 +249,7 @@ export function useYunaEmbeddedSession(
         markFailed();
       }
     },
-    [shell, t],
+    [setToolApprovalRequest, shell, t],
   );
 
   // info 交互门真实接线：cfg 审批/用户输入/错误上限/首包预警由面板承载
@@ -248,11 +312,18 @@ export function useYunaEmbeddedSession(
 
   // info 发送：无会话先自动建会，失败给出可见错误，片段随行透传
   const handleSend = useCallback(
-    async (text: string, modelId?: string, segments?: YunaPanelSendSegments): Promise<void> => {
+    async (
+      text: string,
+      modelId?: string,
+      segments?: YunaPanelSendSegments,
+      capabilities?: Record<string, unknown>,
+    ): Promise<void> => {
       const request = buildYunaSendRequest(text, segments);
       if (!request) {
         return;
       }
+      // info capabilities 归一化（未支持字段显式上报）
+      const policy = applyCapabilities(capabilities);
       let threadId = threadsRef.current.currentId;
       if (!threadId) {
         try {
@@ -265,6 +336,8 @@ export function useYunaEmbeddedSession(
           return;
         }
       }
+      // info 仅对显式 permissionMode=auto 的线程启用自动审批
+      activateAutoApprove(threadId, isAgentChatAutoApproveMode(policy.permissionMode));
       resetInteractionGates();
       await sendMessage(request.text, {
         threadId,
@@ -276,7 +349,16 @@ export function useYunaEmbeddedSession(
         ...(skipModelCheck ? { skipModelCheck: true } : {}),
       });
     },
-    [ensureThread, flashComposerAttachErr, resetInteractionGates, sendMessage, skipModelCheck, t],
+    [
+      activateAutoApprove,
+      applyCapabilities,
+      ensureThread,
+      flashComposerAttachErr,
+      resetInteractionGates,
+      sendMessage,
+      skipModelCheck,
+      t,
+    ],
   );
 
   // info 编辑重发：写入锚点后复用发送控制器的 chat:editResend 分支
@@ -358,6 +440,8 @@ export function useYunaEmbeddedSession(
     onRetryFailedAssistant,
     composerMode,
     setComposerMode,
+    autoApproveActive,
+    unsupportedCapabilities,
     // info 四个交互门：载荷与回写由面板真实承载
     cfgApprovalRequest: gates.cfgApprovalRequest,
     respondCfgApproval: gates.respondCfgApproval,

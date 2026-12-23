@@ -37,6 +37,38 @@ export interface AgentChatNotifyPayload {
   text: string;
 }
 
+// 带 capabilities 的发送入口（宿主可注册到自有通道，如统一发送槽）
+export type AgentChatSendFn = (
+  text: string,
+  options?: { modelId?: string; capabilities?: Record<string, unknown> },
+) => Promise<void>;
+
+// 运行时状态快照（诊断/探针用）
+export interface AgentChatRuntimeSnapshot {
+  // 当前线程 id
+  threadId: string | null;
+  // 是否等待回复中
+  awaitingReply: boolean;
+  // 当前线程消息条数
+  messageCount: number;
+  // 自动审批是否生效
+  autoApproveActive: boolean;
+  // 当前发送未支持的 capabilities 字段
+  unsupportedCapabilities: readonly string[];
+}
+
+// 运行时命令集（宿主命令式入口可见的最小面）
+export interface AgentChatRuntimeHandle {
+  // 带 capabilities 的发送入口
+  send: AgentChatSendFn;
+  // 向输入区追加一段文本
+  appendComposerText(text: string): void;
+  // 新建会话
+  newThread(): Promise<void>;
+  // 切换会话
+  selectThread(threadId: string): Promise<void>;
+}
+
 // 宿主适配器：能力均可缺省，组件按 surface 提供默认实现，使用方逐项覆写
 export interface AgentChatHostAdapter {
   // 打开工作区文件（缺省按 surface 走降级提示）
@@ -49,6 +81,12 @@ export interface AgentChatHostAdapter {
   threadScope?(): AgentChatThreadScope | undefined;
   // 会话切换回调（宿主联动用）
   onThreadChange?(threadId: string | null): void;
+  // 注册带 capabilities 的发送入口（返回清理函数）
+  registerSender?(send: AgentChatSendFn): (() => void) | void;
+  // 运行时状态快照变更通知（诊断/探针用）
+  onStateChange?(snapshot: AgentChatRuntimeSnapshot): void;
+  // 运行时命令集可用通知（宿主可保存 actions 供命令式入口使用）
+  onActions?(actions: AgentChatRuntimeHandle): void;
 }
 
 // 面板插槽：沿用既有 4 插槽契约

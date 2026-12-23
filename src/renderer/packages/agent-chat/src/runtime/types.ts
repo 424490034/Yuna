@@ -80,6 +80,7 @@ export interface YunaPanelChatSource {
     text: string,
     modelId?: string,
     segments?: YunaPanelSendSegments,
+    capabilities?: Record<string, unknown>,
   ) => void | Promise<void>;
   // info 从指定可见用户消息锚点编辑重发（宿主未提供时面板回落普通发送）
   editResend?: YunaChatEditResend;
