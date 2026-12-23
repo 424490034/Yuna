@@ -581,8 +581,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onSelectTeamExpert,
 	agentSession,
 	onSelectAgentSession,
-	onTeamPlanApprove,
-	onTeamPlanReject,
 	onChatPanelDropFiles,
 }: AgentChatPanelProps) {
 	// info live 助手是否可见：仅返回布尔，delta 期间保持不变，父级不随 chunk 重渲染
@@ -1678,16 +1676,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			})
 			.filter((row): row is MeasuredTurnFocusRow => row != null);
 	}, [messagesTrackRef, messagesViewportRef]);
-	const notifyTeamCardLayoutChange = useCallback(() => {
-		setLayoutMeasureVersion((version) => version + 1);
-		scheduleMessagesScrollToBottom();
-		window.requestAnimationFrame(() => {
-			scheduleMessagesScrollToBottom();
-			window.requestAnimationFrame(() => {
-				scheduleMessagesScrollToBottom();
-			});
-		});
-	}, [scheduleMessagesScrollToBottom]);
 	const notifyPreflightLayoutChange = useCallback(() => {
 		setLayoutMeasureVersion((version) => version + 1);
 		if (!pinnedToBottomRef.current) {
