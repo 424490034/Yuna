@@ -1,3 +1,4 @@
+/** LEGACY-v2: 旧 8 阶段团队编排器（不再被 chatRpc 派发）。仅剩旧 Team UI / 旧 RPC 引用，待随旧 UI 一起下线，勿再新增调用。 */
 /**
  * ideTeamOrchestrator — IDE 团队多专家编排（完整 8 阶段状态机）
  *
