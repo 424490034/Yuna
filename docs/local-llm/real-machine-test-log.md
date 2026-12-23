@@ -145,3 +145,16 @@
 - 已回滚全部临时诊断代码：`LocalLlmHttpClient.ts` / `LocalLlmHubDiscover.ts` / `useGpuSweep` 打点、`resources/local-llm/trusted-keys.json` 的 dev 公钥（回归测试 `LocalLlmTrustedKeys.test.ts` 断言仓库资源不得含 dev key，已恢复原文件；实机模块改用 release 签名副本验证）。仅 `vite.config.ts` 的 `YUNA_DEV_NO_APP` 调试隔离开关留在工作区（未提交，待 Sir 决定去留）。
 - 回滚后全量门禁：localLlm 回归 **119 suites / 594 tests 全绿**；typecheck 维持基线 40；ESLint exit 0。
 - 实机结论：除依赖外网账户的下载/租用类（Hub 搜索、whisper/TTS 下载、vast 实租）受本机网络边界限制止步于错误路径验证外，**全部本地功能均通过真实 UI + 真实模型验收**，并发现修复 D2/D3 两个真实缺陷。
+
+## Round7：hf-mirror 回退落地（D1 修复）
+
+- 新增 `src/main/utils/localLlm/hfMirror.ts`：`toHfMirrorUrl` + `fetchWithHfFallback`（主域异常或非 2xx → 镜像域重试一次；用户取消不回退），附 7 项单测。
+- 接入点：Hub 搜索、仓库文件详情（`LocalLlmHubDiscover`）、模型下载 aria2 失败回退重试（`LocalLlmModelDownloadManager`）、语音模型 HEAD 探测（`voiceDownload`）。
+- 实机验证（重启实例加载新主进程）：`discover/search` 200 真实仓库、`discover/files` 200 文件元数据、**`discover/download` 经镜像完整下载 88MB IQ3_XS gguf（done）**。D1 关闭。
+- 提交 `68b9856b9`；`trusted-keys.json` 的 dev 公钥属本机调试资源不入库（回归测试断言仓库资源仅含发布公钥）。
+- 经验：受信公钥在服务创建时快照，改文件必须重启实例；模块重签必须用 `sign-module.mjs`（手改 sig keyId 会造成 signature_mismatch）。
+- 门禁：localLlm 回归 **120 suites / 601 tests 全绿**，ESLint exit 0。
+
+## Round8 待办（新需求）
+
+- UI 对齐参考项目：调研参考项目前端形态 → 制定改造方案（yuna --void-* 主题体系内实现）→ 分模块实施 → 实机截图对比。
