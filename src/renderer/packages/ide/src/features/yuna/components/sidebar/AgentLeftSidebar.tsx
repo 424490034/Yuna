@@ -319,7 +319,11 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 						<div className="ref-agent-sidebar-section-head">
 							<span className="ref-agent-sidebar-section-title">{t('app.sidebarProjects')}</span>
 							<div className="ref-agent-sidebar-section-actions">
-								<SessionArchiveFilterMenu t={t} triggerClassName="ref-agent-sidebar-icon-btn" />
+								<SessionArchiveFilterMenu
+									t={t}
+									triggerClassName="ref-agent-sidebar-icon-btn"
+									align="start"
+								/>
 								<button
 									type="button"
 									className="ref-agent-sidebar-icon-btn"

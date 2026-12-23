@@ -196,4 +196,10 @@ describe('useSessionArchiveActions', () => {
     expect(result.current.notice).toMatchObject({ kind: 'failed' });
     expect(result.current.confirmRequest).toBeNull();
   });
+
+  it('归档行不可打开时显示中性说明提示', () => {
+    const { result } = renderHook(() => useSessionArchiveActions(makeProps()));
+    act(() => result.current.notifyArchivedNotOpenable());
+    expect(result.current.notice).toMatchObject({ kind: 'archivedNotOpenable' });
+  });
 });

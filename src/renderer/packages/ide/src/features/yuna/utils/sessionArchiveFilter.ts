@@ -1,5 +1,5 @@
 /**
- * 会话归档筛选：三态解析、过滤与窗口级持久化。
+ * 会话归档筛选：三态解析与过滤。
  */
 
 import type { ThreadInfo } from '../types/threadTypes';
@@ -7,7 +7,7 @@ import type { ThreadInfo } from '../types/threadTypes';
 /** 归档会话的三态显隐。 */
 export type SessionArchiveFilter = 'default' | 'show' | 'only';
 
-/** 当前窗口保存归档筛选的存储键。 */
+/** IDE 偏好存储中的归档筛选键。 */
 export const SESSION_ARCHIVE_FILTER_STORAGE_KEY = 'yuna.sessionArchiveFilter.v1';
 
 /**
@@ -35,38 +35,4 @@ export function filterThreadRowsByArchive<T extends Pick<ThreadInfo, 'id'>>(
     return [...rows];
   }
   return rows.filter((row) => (filter === 'only' ? archivedIds.has(row.id) : !archivedIds.has(row.id)));
-}
-
-/** 可注入的本地存储读取接口。 */
-export type SessionArchiveFilterStorage = Pick<Storage, 'getItem'>;
-
-/**
- * 读取当前窗口保存的归档筛选；存储不可用或值非法时回落默认值。
- * @param storage 可选的存储实现
- * @returns 解析后的筛选状态
- */
-export function readSessionArchiveFilter(
-  storage: SessionArchiveFilterStorage | undefined = typeof window === 'undefined' ? undefined : window.localStorage,
-): SessionArchiveFilter {
-  try {
-    return parseSessionArchiveFilter(storage?.getItem(SESSION_ARCHIVE_FILTER_STORAGE_KEY));
-  } catch {
-    return 'default';
-  }
-}
-
-/**
- * 写入归档筛选；存储异常时静默保留内存态。
- * @param filter 待保存的筛选状态
- * @param storage 可选的存储实现
- */
-export function writeSessionArchiveFilter(
-  filter: SessionArchiveFilter,
-  storage: Pick<Storage, 'setItem'> | undefined = typeof window === 'undefined' ? undefined : window.localStorage,
-): void {
-  try {
-    storage?.setItem(SESSION_ARCHIVE_FILTER_STORAGE_KEY, filter);
-  } catch {
-    // 本地存储不可用时只保留当前窗口内存状态。
-  }
 }

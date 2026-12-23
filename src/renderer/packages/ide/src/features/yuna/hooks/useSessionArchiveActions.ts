@@ -60,6 +60,8 @@ export interface SessionArchiveActions {
   undoArchive(notice: SessionArchiveNoticeState): Promise<void>;
   /** 从提示切到显示归档筛选并关闭提示。 */
   showArchivedFromNotice(): void;
+  /** 提示归档行暂不可打开，需先取消归档。 */
+  notifyArchivedNotOpenable(): void;
 }
 
 /**
@@ -342,6 +344,11 @@ export function useSessionArchiveActions({
     setNotice(null);
   }, [onFilterShowArchived]);
 
+  /** 归档行点击时显示中性说明提示。 */
+  const notifyArchivedNotOpenable = useCallback(() => {
+    pushNotice({ kind: 'archivedNotOpenable' });
+  }, [pushNotice]);
+
   return useMemo(
     () => ({
       busyIds,
@@ -358,6 +365,7 @@ export function useSessionArchiveActions({
       dismissNotice,
       undoArchive,
       showArchivedFromNotice,
+      notifyArchivedNotOpenable,
     }),
     [
       archive,
@@ -371,6 +379,7 @@ export function useSessionArchiveActions({
       confirmRequest,
       dismissNotice,
       notice,
+      notifyArchivedNotOpenable,
       showArchivedFromNotice,
       undoArchive,
       unarchive,
