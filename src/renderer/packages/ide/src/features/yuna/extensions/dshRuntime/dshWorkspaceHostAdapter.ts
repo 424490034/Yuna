@@ -155,7 +155,8 @@ function errorResult(value: unknown): DshRemoteError | undefined {
     return undefined;
   }
   const code = stringValue(value.error) ?? 'gateway/internal';
-  return new DshRemoteError(code, code);
+  const message = stringValue(value.message) ?? code;
+  return new DshRemoteError(code, message, value.details);
 }
 
 async function invokeWorkspaceRpc(channel: string, ...args: unknown[]): Promise<RpcRecord> {

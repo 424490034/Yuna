@@ -230,6 +230,25 @@ export function listSubAgentJobViews(threadId: string): readonly IdeSubAgentJobV
 }
 
 /**
+ * 列出线程当前运行中的后台任务（归档活动检查的标签数据源）。
+ * @param threadId 线程 id
+ * @returns 任务 id 与标签；宿主未装配时为空
+ */
+export function listRunningAsyncJobViewsForThread(threadId: string): readonly {
+  readonly id: string;
+  readonly label: string;
+}[] {
+  /** 运行中的任务管理器；未装配时不产生活动 */
+  const activeManager = getIdeAsyncJobManager();
+  return activeManager
+    ? activeManager.listRunningJobsForThread(threadId).map((job) => ({
+        id: job.id,
+        label: job.label || job.id,
+      }))
+    : [];
+}
+
+/**
  * 标记/解除外部宿主线程（ACP、无 UI 渠道等）
  * 标记后无在途客户端 prompt 时后台结果只暂存，等待下一条 prompt 合并。
  * @param threadId 线程 id

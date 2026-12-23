@@ -105,6 +105,24 @@ import type {
 import { ShellWorkspaceGrid } from './shell/ShellWorkspaceGrid';
 import { ThreadItem } from './shell/ThreadItem';
 import { AgentSidebarThreadItem } from './shell/AgentSidebarThreadItem';
+import { useDshArchivedSessionIds } from '../hooks/useSessionArchiveState';
+import { useSessionArchiveActions } from '../hooks/useSessionArchiveActions';
+import {
+  SessionArchiveUiProvider,
+  type SessionArchiveUiContextValue,
+} from '../contexts/SessionArchiveUiContext';
+import { SessionArchiveConfirmModal } from './sessionArchive/SessionArchiveConfirmModal';
+import { SessionArchiveNotice } from './sessionArchive/SessionArchiveNotice';
+import {
+  filterThreadRowsByArchive,
+  readSessionArchiveFilter,
+  writeSessionArchiveFilter,
+  type SessionArchiveFilter,
+} from '../utils/sessionArchiveFilter';
+import {
+  isEditableSessionArchiveTarget,
+  isSessionArchiveShortcut,
+} from '../utils/sessionArchiveShortcut';
 import {
   isAgentWorkspaceCollapsed,
   selectAgentSidebarThreadPaths,
@@ -2633,6 +2651,64 @@ function AppMainWorkspaceInner() {
     [threads],
   );
 
+  /** DSH 工作区归档集合的只读投影。 */
+  const archivedIds = useDshArchivedSessionIds();
+
+  /** 当前窗口的归档三态筛选，初次从本地存储恢复。 */
+  const [archiveFilter, setArchiveFilterState] = useState<SessionArchiveFilter>(
+    () => readSessionArchiveFilter(),
+  );
+
+  /** 修改归档筛选并写入窗口存储。 */
+  const setArchiveFilter = useCallback((filter: SessionArchiveFilter) => {
+    setArchiveFilterState(filter);
+    writeSessionArchiveFilter(filter);
+  }, []);
+
+  /** 主列表按当前归档筛选后的会话序列，搜索与日期分组都以它为输入。 */
+  const archiveScopedThreads = useMemo(
+    () => filterThreadRowsByArchive(visibleThreads, archivedIds, archiveFilter),
+    [archivedIds, archiveFilter, visibleThreads],
+  );
+
+  /** 不含归档、可用于标签栏与前后切换的会话序列。 */
+  const selectableThreads = useMemo(
+    () => visibleThreads.filter((thread) => !archivedIds.has(thread.id)),
+    [archivedIds, visibleThreads],
+  );
+
+  /** DSH 水位线关注集合：当前、运行中、后台工作与未读完成提醒。 */
+  const attentionIds = useMemo(() => {
+    /** 需要自动露出的会话 id */
+    const ids = new Set<string>();
+    if (currentId) {
+      ids.add(currentId);
+    }
+    if (streamingThreadId) {
+      ids.add(streamingThreadId);
+    }
+    for (const id of unreadAgentThreadIds) {
+      ids.add(id);
+    }
+    for (const [id, awaiting] of Object.entries(awaitingAsyncWorkByThread)) {
+      if (awaiting) {
+        ids.add(id);
+      }
+    }
+    for (const thread of visibleThreads) {
+      if (thread.isAwaitingReply) {
+        ids.add(thread.id);
+      }
+    }
+    return ids;
+  }, [
+    awaitingAsyncWorkByThread,
+    currentId,
+    streamingThreadId,
+    unreadAgentThreadIds,
+    visibleThreads,
+  ]);
+
   /** 历史全文搜索命中（后端 threads:searchHistory 返回，按 threadId 关联线程条目） */
   const [historyHits, setHistoryHits] = useState<
     Array<{ threadId: string; snippet: string }>
@@ -2684,16 +2760,16 @@ function AppMainWorkspaceInner() {
     };
   }, [threadSearch, shell]);
 
-  /** 按搜索关键字拆分的今日会话与归档会话（本地标题过滤在前，后端正文命中补充在后） */
-  const { todayThreads, archivedThreads } = useMemo(() => {
+  /** 按搜索关键字拆分的今日会话与更早会话（本地标题过滤在前，后端正文命中补充在后） */
+  const { todayThreads, earlierThreads } = useMemo(() => {
     const q = threadSearch.trim().toLowerCase();
     const list = q
-      ? visibleThreads.filter(
+      ? archiveScopedThreads.filter(
           (t) =>
             t.title.toLowerCase().includes(q) ||
             (t.subtitleFallback ?? '').toLowerCase().includes(q),
         )
-      : visibleThreads;
+      : archiveScopedThreads;
     /** 后端正文命中补充列表（仅本地过滤未覆盖的线程，去重后按列表顺序追加） */
     const extras: ThreadInfo[] = [];
     if (q && historyHits.length > 0) {
@@ -2707,7 +2783,7 @@ function AppMainWorkspaceInner() {
         }
       }
       // info 命中片段挂到派生条目的 searchSnippet 展示（不污染全局 threads 状态，保留原副标题作回退）
-      for (const t of visibleThreads) {
+      for (const t of archiveScopedThreads) {
         const snippet = snippetById.get(t.id);
         if (snippet) {
           extras.push({
@@ -2718,27 +2794,27 @@ function AppMainWorkspaceInner() {
       }
     }
     const today: ThreadInfo[] = [];
-    const archived: ThreadInfo[] = [];
+    const earlier: ThreadInfo[] = [];
     for (const t of [...list, ...extras]) {
       if (t.isToday) {
         today.push(t);
       } else {
-        archived.push(t);
+        earlier.push(t);
       }
     }
-    return { todayThreads: today, archivedThreads: archived };
-  }, [visibleThreads, threadSearch, historyHits]);
+    return { todayThreads: today, earlierThreads: earlier };
+  }, [archiveScopedThreads, threadSearch, historyHits]);
 
-  /** 会话按更新时间倒序（用于前后切换导航） */
+  /** 未归档会话按更新时间倒序（用于前后切换导航与顶部会话标签栏） */
   const threadsChrono = useMemo(
     () =>
-      [...visibleThreads].sort(
+      [...selectableThreads].sort(
         (a, b) =>
           b.updatedAt - a.updatedAt ||
           (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
           a.title.localeCompare(b.title),
       ),
-    [visibleThreads],
+    [selectableThreads],
   );
 
   /** Agent 侧栏工作区候选列表（最近目录 + 当前工作区去重） */
@@ -2852,7 +2928,11 @@ function AppMainWorkspaceInner() {
         currentRows && currentRows.some((thread) => thread.hasUserMessages)
           ? currentRows
           : sidebarRows;
-      const visible = rowsSource.filter((thread) => thread.hasUserMessages);
+      const visible = filterThreadRowsByArchive(
+        rowsSource.filter((thread) => thread.hasUserMessages),
+        archivedIds,
+        archiveFilter,
+      );
       const list = q
         ? visible.filter(
             (t) =>
@@ -2861,12 +2941,12 @@ function AppMainWorkspaceInner() {
           )
         : visible;
       const today: ThreadInfo[] = [];
-      const archived: ThreadInfo[] = [];
+      const earlier: ThreadInfo[] = [];
       for (const t of list) {
         if (t.isToday) {
           today.push(t);
         } else {
-          archived.push(t);
+          earlier.push(t);
         }
       }
       // info 当前行判定（参考树数据源选择：当前行走 folders 实时数据）
@@ -2907,9 +2987,12 @@ function AppMainWorkspaceInner() {
             })),
         threadCount: list.length,
         todayThreads: today,
-        archivedThreads: archived,
+        earlierThreads: earlier,
       };
-    });
+    }).filter(
+      (group) => archiveFilter !== 'only'
+        || group.todayThreads.length + group.earlierThreads.length > 0,
+    );
   }, [
     agentSidebarThreadPaths,
     workspace,
@@ -2921,7 +3004,48 @@ function AppMainWorkspaceInner() {
     collapsedAgentWorkspacePaths,
     refsByPath,
     folders,
+    archivedIds,
+    archiveFilter,
   ]);
+
+  /** 每个项目路径是否仍有未归档会话，用于禁用“归档所有会话”。 */
+  const archivableWorkspaceKeys = useMemo(() => {
+    /** 归一化项目路径键到可归档状态的映射 */
+    const map = new Map<string, boolean>();
+    for (const path of agentSidebarThreadPaths) {
+      /** 归一化后的项目路径键 */
+      const pathKey = normWorkspaceRootKey(path);
+      /** 当前工作区使用内存焦点列表，其余工作区读侧栏列表或缓存 */
+      const sidebarRows = sidebarThreadsByPathKey[pathKey]
+        ?? getCachedThreadsForWorkspace(path)
+        ?? [];
+      const currentRows = workspace && pathKey === normWorkspaceRootKey(workspace)
+        ? threads
+        : null;
+      /** 与侧栏数据源一致的会话来源 */
+      const rowsSource = currentRows && currentRows.some((thread) => thread.hasUserMessages)
+        ? currentRows
+        : sidebarRows;
+      map.set(
+        pathKey,
+        rowsSource.some((thread) => thread.hasUserMessages && !archivedIds.has(thread.id)),
+      );
+    }
+    return map;
+  }, [
+    agentSidebarThreadPaths,
+    archivedIds,
+    getCachedThreadsForWorkspace,
+    sidebarThreadsByPathKey,
+    threads,
+    workspace,
+  ]);
+
+  /** 查询指定项目是否仍有未归档会话。 */
+  const hasArchivableSessions = useCallback(
+    (workspacePath: string) => archivableWorkspaceKeys.get(normWorkspaceRootKey(workspacePath)) === true,
+    [archivableWorkspaceKeys],
+  );
 
   /** 是否已有会话内容（消息或等待回复） */
   const hasConversation = messages.length > 0 || awaitingReply;
@@ -4639,7 +4763,6 @@ function AppMainWorkspaceInner() {
     commitThreadTitleEdit,
     cancelThreadTitleEdit,
     beginThreadTitleEdit,
-    onDeleteThread,
     onToggleThreadPin,
   } = useThreadActions({
     shell,
@@ -8250,7 +8373,7 @@ function AppMainWorkspaceInner() {
       map.set(row.id, row.title);
     }
     for (const ws of agentSidebarWorkspaces) {
-      for (const row of [...ws.todayThreads, ...ws.archivedThreads]) {
+      for (const row of [...ws.todayThreads, ...ws.earlierThreads]) {
         if (!map.has(row.id)) {
           map.set(row.id, row.title);
         }
@@ -8258,6 +8381,69 @@ function AppMainWorkspaceInner() {
     }
     return map;
   }, [threads, agentSidebarWorkspaces]);
+
+  /** 归档或取消归档后刷新当前工作区与侧栏会话。 */
+  const refreshThreadListsForArchive = useCallback(async () => {
+    await Promise.all([
+      refreshThreads(),
+      refreshAgentSidebarThreads(agentSidebarThreadFetchPaths),
+    ]);
+  }, [refreshThreads, refreshAgentSidebarThreads, agentSidebarThreadFetchPaths]);
+
+  /** 按会话 id 读取归档提示与确认框所需的标题。 */
+  const archiveTitleOf = useCallback((id: string): string => {
+    const title = threadTitleById.get(id)?.trim();
+    return title || id;
+  }, [threadTitleById]);
+
+  /** 当前会话被归档后创建新的空白会话，停留在新会话页。 */
+  const handleArchivedCurrent = useCallback(async () => {
+    await onNewThread();
+  }, [onNewThread]);
+
+  /** 把共享归档筛选切到显示归档。 */
+  const showArchivedSessions = useCallback(() => {
+    setArchiveFilter('show');
+  }, [setArchiveFilter]);
+
+  /** 两个入口共用的会话归档动作控制器。 */
+  const sessionArchive = useSessionArchiveActions({
+    currentId,
+    titleOf: archiveTitleOf,
+    refresh: refreshThreadListsForArchive,
+    onArchivedCurrent: handleArchivedCurrent,
+    onFilterShowArchived: showArchivedSessions,
+  });
+
+  /**
+   * 行内归档/取消归档入口：阻止行点击冒泡，恢复操作与归档共用同一串行控制器。
+   * @param event 点击事件
+   * @param thread 目标会话
+   */
+  const handleToggleArchiveThread = useCallback(async (
+    event: React.MouseEvent,
+    thread: ThreadInfo,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (archivedIds.has(thread.id)) {
+      await sessionArchive.unarchive(thread.id);
+    } else {
+      await sessionArchive.archive(thread);
+    }
+  }, [archivedIds, sessionArchive]);
+
+  /** 归档行点击不打开会话，只提示恢复路径。 */
+  const guardThreadSelection = useCallback(async (
+    id: string,
+    threadWorkspaceRoot?: string | null,
+  ) => {
+    if (archivedIds.has(id)) {
+      showTransientToast(true, t('sessionArchive.archivedNotOpenable'));
+      return;
+    }
+    await onSelectThread(id, threadWorkspaceRoot);
+  }, [archivedIds, onSelectThread, showTransientToast, t]);
 
   /** 解析会话 Fork 父标题（非 fork 或父标题缺失时返回 undefined） */
   const resolveForkParentTitle = useCallback(
@@ -8288,9 +8474,10 @@ function AppMainWorkspaceInner() {
         commitThreadTitleEdit={commitThreadTitleEdit}
         cancelThreadTitleEdit={cancelThreadTitleEdit}
         beginThreadTitleEdit={beginThreadTitleEdit}
-        onSelectThread={onSelectThread}
-        confirmDeleteId={confirmDeleteId}
-        onDeleteThread={onDeleteThread}
+        onSelectThread={guardThreadSelection}
+        archived={archivedIds.has(th.id)}
+        archiveBusy={sessionArchive.busyIds.has(th.id)}
+        onToggleArchiveThread={handleToggleArchiveThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
         forkParentTitle={resolveForkParentTitle(th)}
@@ -8308,9 +8495,10 @@ function AppMainWorkspaceInner() {
       commitThreadTitleEdit,
       cancelThreadTitleEdit,
       beginThreadTitleEdit,
-      onSelectThread,
-      confirmDeleteId,
-      onDeleteThread,
+      guardThreadSelection,
+      archivedIds,
+      sessionArchive.busyIds,
+      handleToggleArchiveThread,
       onToggleThreadPin,
       workspace,
       resolveForkParentTitle,
@@ -8339,11 +8527,14 @@ function AppMainWorkspaceInner() {
         cancelThreadTitleEdit={cancelThreadTitleEdit}
         beginThreadTitleEdit={beginThreadTitleEdit}
         onSelectThread={async (id, root) => {
-          clearAgentThreadUnread(id);
-          await onSelectThread(id, root);
+          if (!archivedIds.has(id)) {
+            clearAgentThreadUnread(id);
+          }
+          await guardThreadSelection(id, root);
         }}
-        confirmDeleteId={confirmDeleteId}
-        onDeleteThread={onDeleteThread}
+        archived={archivedIds.has(th.id)}
+        archiveBusy={sessionArchive.busyIds.has(th.id)}
+        onToggleArchiveThread={handleToggleArchiveThread}
         onToggleThreadPin={onToggleThreadPin}
         t={t}
         forkParentTitle={resolveForkParentTitle(th)}
@@ -8365,9 +8556,10 @@ function AppMainWorkspaceInner() {
       cancelThreadTitleEdit,
       beginThreadTitleEdit,
       clearAgentThreadUnread,
-      onSelectThread,
-      confirmDeleteId,
-      onDeleteThread,
+      archivedIds,
+      guardThreadSelection,
+      sessionArchive.busyIds,
+      handleToggleArchiveThread,
       onToggleThreadPin,
       workspace,
       resolveForkParentTitle,
@@ -10905,8 +11097,6 @@ function AppMainWorkspaceInner() {
       threadsChrono,
       currentId,
       onSelectThread,
-      confirmDeleteId,
-      onDeleteThread,
       editorThreadHistoryOpen,
       setEditorThreadHistoryOpen,
       editorChatMoreOpen,
@@ -10916,7 +11106,7 @@ function AppMainWorkspaceInner() {
       threadSearch,
       setThreadSearch,
       todayThreads,
-      archivedThreads,
+      earlierThreads,
       renderThreadItem,
       setComposerModePersist,
       onNewThread,
@@ -10939,8 +11129,6 @@ function AppMainWorkspaceInner() {
       threadsChrono,
       currentId,
       onSelectThread,
-      confirmDeleteId,
-      onDeleteThread,
       editorThreadHistoryOpen,
       setEditorThreadHistoryOpen,
       editorChatMoreOpen,
@@ -10950,7 +11138,7 @@ function AppMainWorkspaceInner() {
       threadSearch,
       setThreadSearch,
       todayThreads,
-      archivedThreads,
+      earlierThreads,
       renderThreadItem,
       setComposerModePersist,
       onNewThread,
@@ -11269,9 +11457,98 @@ function AppMainWorkspaceInner() {
     [atMention, composerKnowledgeBases],
   );
 
+  /** 归档后的空白新会话创建器；经 ref 读取避免 effect 依赖回调函数。 */
+  const newThreadAfterArchiveRef = useRef(onNewThread);
+  newThreadAfterArchiveRef.current = onNewThread;
+  /** 当前正在处理的已归档会话 id，防止同一会话重复触发退场。 */
+  const archivedCurrentRecoveryRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      !currentId
+      || !archivedIds.has(currentId)
+      || sessionArchive.busyIds.has(currentId)
+      || sessionArchive.archiveAllBusy
+    ) {
+      return;
+    }
+    if (archivedCurrentRecoveryRef.current === currentId) {
+      return;
+    }
+    archivedCurrentRecoveryRef.current = currentId;
+    const archivedId = currentId;
+    void newThreadAfterArchiveRef.current().catch((error: unknown) => {
+      console.warn('[session-archive] 当前会话被其他窗口归档后退场失败', error);
+    }).finally(() => {
+      if (archivedCurrentRecoveryRef.current === archivedId) {
+        archivedCurrentRecoveryRef.current = null;
+      }
+    });
+  }, [archivedIds, currentId, sessionArchive.archiveAllBusy, sessionArchive.busyIds]);
+
+  /** 归档快捷键当前需要的值；事件监听只在挂载时注册一次。 */
+  const archiveShortcutStateRef = useRef({
+    currentId,
+    threads,
+    archivedIds,
+    confirmOpen: sessionArchive.confirmRequest !== null,
+    archive: sessionArchive.archive,
+  });
+  archiveShortcutStateRef.current = {
+    currentId,
+    threads,
+    archivedIds,
+    confirmOpen: sessionArchive.confirmRequest !== null,
+    archive: sessionArchive.archive,
+  };
+
+  useEffect(() => {
+    const handleArchiveShortcut = (event: KeyboardEvent) => {
+      if (!isSessionArchiveShortcut(event) || isEditableSessionArchiveTarget(event.target)) {
+        return;
+      }
+      /** 当前可执行的归档上下文 */
+      const current = archiveShortcutStateRef.current;
+      if (current.confirmOpen || !current.currentId) {
+        return;
+      }
+      /** 当前会话行 */
+      const thread = current.threads.find((item) => item.id === current.currentId);
+      if (!thread || current.archivedIds.has(thread.id)) {
+        return;
+      }
+      event.preventDefault();
+      void current.archive(thread);
+    };
+    window.addEventListener('keydown', handleArchiveShortcut, true);
+    return () => window.removeEventListener('keydown', handleArchiveShortcut, true);
+  }, []);
+
+  /** 提供给两个会话入口的归档上下文值。 */
+  const sessionArchiveUiValue = useMemo<SessionArchiveUiContextValue>(() => ({
+    ...sessionArchive,
+    currentId,
+    archivedIds,
+    attentionIds,
+    archiveFilter,
+    setArchiveFilter,
+    searchActive: threadSearch.trim().length > 0,
+    hasArchivableSessions,
+  }), [
+    archiveFilter,
+    archivedIds,
+    attentionIds,
+    currentId,
+    hasArchivableSessions,
+    sessionArchive,
+    setArchiveFilter,
+    threadSearch,
+  ]);
+
   return (
     <AppProvider shell={shell} workspace={workspace} t={t}>
       <ComposerActionsProvider value={composerActions}>
+        <SessionArchiveUiProvider value={sessionArchiveUiValue}>
         <div
           className={`ref-shell ${layoutMode === 'agent' ? 'ref-shell--agent-layout' : ''}`}
         >
@@ -11497,6 +11774,7 @@ function AppMainWorkspaceInner() {
             workspaceMenuRef={workspaceMenuRef}
             activeWorkspaceMenuItem={activeWorkspaceMenuItem}
             workspaceMenuPosition={workspaceMenuPosition}
+            closeWorkspaceMenu={closeWorkspaceMenu}
             revealWorkspaceInOs={revealWorkspaceInOs}
             beginWorkspaceAliasEdit={beginWorkspaceAliasEdit}
             removeWorkspaceFromSidebar={removeWorkspaceFromSidebar}
@@ -11687,6 +11965,23 @@ function AppMainWorkspaceInner() {
             />
           ) : null}
         </div>
+        <SessionArchiveConfirmModal
+          request={sessionArchive.confirmRequest}
+          busy={sessionArchive.confirmBusy}
+          error={sessionArchive.confirmError}
+          onConfirm={sessionArchive.confirmArchive}
+          onCancel={sessionArchive.cancelConfirm}
+        />
+        <SessionArchiveNotice
+          notice={sessionArchive.notice}
+          busy={sessionArchive.notice?.sessionId
+            ? sessionArchive.busyIds.has(sessionArchive.notice.sessionId)
+            : false}
+          onUndo={(notice) => { void sessionArchive.undoArchive(notice); }}
+          onShowArchived={sessionArchive.showArchivedFromNotice}
+          onDismiss={sessionArchive.dismissNotice}
+        />
+        </SessionArchiveUiProvider>
       </ComposerActionsProvider>
     </AppProvider>
   );

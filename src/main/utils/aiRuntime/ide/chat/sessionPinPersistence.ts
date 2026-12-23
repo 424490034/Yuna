@@ -99,6 +99,29 @@ export function loadPinnedSessionIds(): string[] {
   return getSessionPinPersistence().load();
 }
 
+/**
+ * 严格清除一批会话的置顶标记。
+ *
+ * 与普通置顶写入不同，这里把存储读写错误交给调用方，供归档等需要补偿回滚的流程使用。
+ * @param sessionIds 要从置顶列表移除的会话 id
+ */
+export function clearSessionPinsStrict(sessionIds: readonly string[]): void {
+  /** 归一后的待移除会话集合 */
+  const targets = new Set(sessionIds.map((id) => id.trim()).filter(Boolean));
+  if (targets.size === 0) {
+    return;
+  }
+  /** 置顶存储的直接入口：读写失败必须抛出，不能被静默吞掉 */
+  const storage = getIdeSessionPinStore();
+  /** 当前置顶列表 */
+  const current = normalizePinnedSessionIds(storage.get(StoreStorageKey.IdeYunaSessionPins));
+  /** 移除目标后的置顶列表 */
+  const next = current.filter((id) => !targets.has(id));
+  if (next.length !== current.length) {
+    storage.set(StoreStorageKey.IdeYunaSessionPins, next);
+  }
+}
+
 /** 设置单个会话置顶状态 */
 export function setSessionPinned(sessionId: string, pinned: boolean): boolean {
   return getSessionPinPersistence().setPinned(sessionId, pinned);

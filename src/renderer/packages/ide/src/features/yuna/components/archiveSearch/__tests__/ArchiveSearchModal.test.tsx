@@ -1,4 +1,4 @@
-/** 归档会话检索弹窗：加载、空态、错误、命中片段与跳转 */
+/** 历史会话备份检索弹窗：加载、空态、错误、命中片段与跳转 */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -55,7 +55,7 @@ describe('ArchiveSearchModal', () => {
 
   it('初始展示引导文案且搜索按钮在空词时禁用', () => {
     renderModal();
-    expect(screen.getByText('输入关键词后按回车或点击搜索，检索全部归档会话。')).toBeInTheDocument();
+    expect(screen.getByText('输入关键词后按回车或点击搜索，检索历史会话备份。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '搜索' })).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('输入关键词后按回车或点击搜索');
   });
@@ -104,7 +104,7 @@ describe('ArchiveSearchModal', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
 
-    expect(await screen.findByRole('list', { name: '归档检索结果' })).toBeInTheDocument();
+    expect(await screen.findByRole('list', { name: '历史会话备份检索结果' })).toBeInTheDocument();
     expect(screen.getByText(longSnippet)).toHaveAttribute('title', longSnippet);
   });
 
@@ -116,7 +116,7 @@ describe('ArchiveSearchModal', () => {
       </I18nProvider>,
     );
 
-    expect(await screen.findByText('Search Archived Sessions')).toBeInTheDocument();
+    expect(await screen.findByText('Search Session Backups')).toBeInTheDocument();
     expect(screen.getByLabelText('Enter a title or message keyword')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
   });
@@ -171,12 +171,12 @@ describe('ArchiveSearchModal', () => {
       target: { value: 'pending' },
     });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
-    expect(await screen.findByText('正在检索归档会话…')).toBeInTheDocument();
+    expect(await screen.findByText('正在检索历史会话备份…')).toBeInTheDocument();
     /* 检索进行中禁用输入，避免并发请求 */
     expect(screen.getByLabelText('输入标题或消息关键词')).toBeDisabled();
     resolveRun({ records: [], text: '', caughtUp: true });
     await waitFor(() =>
-      expect(screen.queryByText('正在检索归档会话…')).not.toBeInTheDocument(),
+      expect(screen.queryByText('正在检索历史会话备份…')).not.toBeInTheDocument(),
     );
   });
 
@@ -187,8 +187,8 @@ describe('ArchiveSearchModal', () => {
       target: { value: 'missing' },
     });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
-    expect(await screen.findByText('没有匹配的归档会话。')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('没有匹配的归档会话。');
+    expect(await screen.findByText('没有匹配的历史会话备份。')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('没有匹配的历史会话备份。');
   });
 
   it('检索失败展示错误', async () => {

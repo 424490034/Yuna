@@ -35,7 +35,7 @@ describe('capabilityPhase7Settings', () => {
     expect(defaults.spotlight.enabled).toBe(false);
     expect(defaults.ovnfs.enabled).toBe(false);
     expect(defaults.ovnfs.backend).toBe('worktree');
-    expect(DEFAULT_CAPABILITY_SETTINGS.browserEngine).toBe('external');
+    expect(DEFAULT_CAPABILITY_SETTINGS.browserEngine).toBe('builtin');
     expect(DEFAULT_CAPABILITY_SETTINGS.externalBrowserMode).toBe('auto');
   });
 

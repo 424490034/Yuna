@@ -7,9 +7,6 @@ import type {
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { YunaPanelProps } from './types';
 
-// info 删除二次确认窗口（毫秒，与 IDE 侧一致）
-const DELETE_CONFIRM_MS = 2500;
-
 // info 平台壳类型
 type YunaShell = NonNullable<Window['yunaShell']>;
 
@@ -86,13 +83,6 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
   const threadTitleDraftRef = useRef('');
   // info 标题输入框引用
   const threadTitleInputRef = useRef<HTMLInputElement | null>(null);
-  // info 删除二次确认中的线程 id
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  // info 删除确认同步真相
-  const confirmDeleteRef = useRef<string | null>(null);
-  // info 删除确认计时器
-  const confirmDeleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   // info 仅展示有用户消息的线程（与 IDE 侧栏口径一致）
   const visibleThreads = useMemo(
     () => threads.filter((thread) => thread.hasUserMessages),
@@ -256,66 +246,6 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
     }
   }, [cancelThreadTitleEdit, editingThreadId, refreshThreads, shell, threads, workspaceRoot]);
 
-  // info 清理删除确认窗口
-  const clearConfirmDelete = useCallback(() => {
-    if (confirmDeleteTimerRef.current) {
-      clearTimeout(confirmDeleteTimerRef.current);
-      confirmDeleteTimerRef.current = null;
-    }
-    confirmDeleteRef.current = null;
-    setConfirmDeleteId(null);
-  }, []);
-
-  // info 卸载时清理计时器
-  useEffect(() => () => {
-    if (confirmDeleteTimerRef.current) {
-      clearTimeout(confirmDeleteTimerRef.current);
-      confirmDeleteTimerRef.current = null;
-    }
-  }, []);
-
-  // info 删除线程：首次点击进入确认，二次点击真正删除
-  const handleDeleteThread = useCallback(
-    async (event: React.MouseEvent, threadId: string) => {
-      event.stopPropagation();
-      if (!shell || !threadId) {
-        return;
-      }
-      if (confirmDeleteRef.current !== threadId) {
-        clearConfirmDelete();
-        confirmDeleteRef.current = threadId;
-        setConfirmDeleteId(threadId);
-        confirmDeleteTimerRef.current = setTimeout(() => {
-          confirmDeleteTimerRef.current = null;
-          if (confirmDeleteRef.current === threadId) {
-            confirmDeleteRef.current = null;
-            setConfirmDeleteId(null);
-          }
-        }, DELETE_CONFIRM_MS);
-        return;
-      }
-      clearConfirmDelete();
-      const scope = normalizeRoot(workspaceRoot);
-      try {
-        const result = await shell.invoke('threads:delete', threadId, ...(scope ? [scope] : []));
-        if (isFailedResult(result)) {
-          return;
-        }
-        await refreshThreads();
-        // info 删除的是当前线程：切换到刷新后的首个线程，保持面板有内容
-        if (threadId === currentId) {
-          const next = visibleThreads.find((thread) => thread.id !== threadId);
-          if (next) {
-            await selectThread(next.id);
-          }
-        }
-      } catch {
-        await refreshThreads().catch(() => undefined);
-      }
-    },
-    [clearConfirmDelete, currentId, refreshThreads, selectThread, shell, visibleThreads, workspaceRoot],
-  );
-
   // info 切换会话置顶：成功刷新后按置顶优先重排历史下拉
   const handleToggleThreadPin = useCallback(
     async (event: React.MouseEvent, thread: ThreadInfo) => {
@@ -374,8 +304,6 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
         cancelThreadTitleEdit={cancelThreadTitleEdit}
         beginThreadTitleEdit={beginThreadTitleEdit}
         onSelectThread={handleSelectThread}
-        confirmDeleteId={confirmDeleteId}
-        onDeleteThread={handleDeleteThread}
         onToggleThreadPin={handleToggleThreadPin}
         t={t}
         searchQuery={threadSearch}
@@ -386,11 +314,9 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
       beginThreadTitleEdit,
       cancelThreadTitleEdit,
       commitThreadTitleEdit,
-      confirmDeleteId,
       currentId,
       editingThreadId,
       editingThreadTitleDraft,
-      handleDeleteThread,
       handleSelectThread,
       handleToggleThreadPin,
       t,
@@ -420,9 +346,7 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
     t,
     threadsChrono,
     currentId,
-    confirmDeleteId,
     onSelectThread: handleSelectThread,
-    onDeleteThread: handleDeleteThread,
     onNewThread: handleNewThread,
     historyOpen,
     setHistoryOpen,
@@ -433,7 +357,7 @@ export function useEmbeddedChatRail(params: UseEmbeddedChatRailParams): EditorCh
     threadSearch,
     onThreadSearchChange: setThreadSearch,
     todayThreads,
-    archivedThreads,
+    earlierThreads: archivedThreads,
     renderThreadItem,
     moreMenuItems: [],
     extraActions,

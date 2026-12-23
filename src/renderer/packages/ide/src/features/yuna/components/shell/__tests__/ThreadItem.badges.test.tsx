@@ -37,8 +37,6 @@ function renderItem(thread: ThreadInfo, props: { currentId?: string | null; fork
 				cancelThreadTitleEdit={() => {}}
 				beginThreadTitleEdit={() => {}}
 				onSelectThread={noopAsync}
-				confirmDeleteId={null}
-				onDeleteThread={noopAsync}
 				onToggleThreadPin={noopAsync}
 				t={defaultT}
 				forkParentTitle={props.forkParentTitle}

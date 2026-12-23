@@ -27,4 +27,28 @@ describe('dshWorkspaceHostAdapter', () => {
     expect(service.list.getSnapshot().items[0]?.title).toBe('New');
     expect(invoke).toHaveBeenCalledWith('workspace:dshSnapshot');
   });
+
+  it('归档拒绝时保留主进程返回的结构化活动详情', async () => {
+    const activity = [
+      { kind: 'turn' },
+      { kind: 'job', items: [{ id: 'job-1', label: '构建项目' }] },
+    ];
+    const snapshot = { ok: true, items: [], archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null };
+    const invoke = jest.fn(async (channel: string) => channel === 'workspace:dshSnapshot'
+      ? snapshot
+      : { ok: false, error: 'workspace/session-active', details: { activity } });
+    (window as unknown as { yunaShell?: unknown }).yunaShell = {
+      invoke,
+      subscribeChat: () => () => undefined,
+      subscribeThreadsChanged: () => () => undefined,
+    };
+    const { getDshWorkspacesHostService } = await import('../dshWorkspaceHostAdapter');
+    const service = getDshWorkspacesHostService();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    await expect(service.archiveSession('s1')).rejects.toMatchObject({
+      rpcError: { code: 'workspace/session-active', details: { activity } },
+    });
+    expect(service.list.getSnapshot().archivedSessionIds).toEqual([]);
+  });
 });

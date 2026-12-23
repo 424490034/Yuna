@@ -3,6 +3,7 @@
  */
 import { StoreStorageKey } from '../../../../../consts';
 import {
+  clearSessionPinsStrict,
   createSessionPinPersistence,
   loadPinnedSessionIds,
   resetSessionPinPersistenceForTest,
@@ -72,6 +73,21 @@ describe('sessionPinPersistence', () => {
     setSessionPinned('thread-1', true);
     expect(loadPinnedSessionIds()).toEqual(['thread-1']);
     const container = globalThis as Record<string, unknown>;
+    delete container[IDE_SESSION_PINS_GLOBAL_KEY];
+  });
+
+  it('严格清除置顶会写回剩余列表，写入失败则向调用方抛出', () => {
+    const container = globalThis as Record<string, unknown>;
+    const get = jest.fn(() => ['t1', 't2', 't3']);
+    const set = jest.fn();
+    container[IDE_SESSION_PINS_GLOBAL_KEY] = { get, set };
+    clearSessionPinsStrict(['t1', 't3']);
+    expect(set).toHaveBeenCalledWith(StoreStorageKey.IdeYunaSessionPins, ['t2']);
+
+    set.mockImplementationOnce(() => {
+      throw new Error('write failed');
+    });
+    expect(() => clearSessionPinsStrict(['t2'])).toThrow('write failed');
     delete container[IDE_SESSION_PINS_GLOBAL_KEY];
   });
 });

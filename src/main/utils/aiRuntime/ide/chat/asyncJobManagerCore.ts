@@ -1061,6 +1061,22 @@ export class IdeAsyncJobManagerCore {
   }
 
   /**
+   * 列出某线程当前运行中的后台任务快照（归档活动检查只读取 id 与标签）。
+   * @param threadId 所属线程 id
+   * @returns 任务行浅拷贝
+   */
+  listRunningJobsForThread(threadId: string): IdeAsyncJob[] {
+    /** 该线程仍在运行的任务 */
+    const rows: IdeAsyncJob[] = [];
+    for (const job of this.jobs.values()) {
+      if (job.threadId === threadId && job.status === 'running') {
+        rows.push({ ...job });
+      }
+    }
+    return rows;
+  }
+
+  /**
    * 标记任务结果已被消费（模型经 job_status 显式读到完整结果）：
    * 挂起的自动投递一并移除，防模型二次收到相同输出后重跑已完成的命令
    */

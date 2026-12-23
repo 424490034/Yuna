@@ -19,13 +19,18 @@ import {
   renameDshWorkspace,
   unarchiveDshSession,
   unpinDshSession,
+  type DshWorkspaceArchiveDetails,
 } from './dshWorkspaceRegistry';
 import { argAt, asRecord, asString, type IdeWorkspaceRpcResp, type WorkspaceHandlerMap } from './workspaceRpcShared';
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 
 const MAX_DIRECTORY_ENTRIES = 5000;
 
-function errorResponse(error: unknown): { ok: false; error: string } {
+function errorResponse(error: unknown): {
+  ok: false;
+  error: string;
+  details?: DshWorkspaceArchiveDetails;
+} {
   if (error instanceof DshWorkspaceRegistryError) {
     const publicCode =
       error.code === 'workspace/session-not-found'
@@ -37,7 +42,11 @@ function errorResponse(error: unknown): { ok: false; error: string } {
             : error.code === 'workspace/stop-unsupported'
               ? 'gateway/internal'
               : error.code;
-    return { ok: false, error: publicCode };
+    return {
+      ok: false,
+      error: publicCode,
+      ...(error.details === undefined ? {} : { details: error.details }),
+    };
   }
   return {
     ok: false,

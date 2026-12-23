@@ -23,6 +23,7 @@ describe('capabilitySettingsCore', () => {
     expect(readCapabilitySettings()).toEqual({
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
+      useDedicatedProfile: false,
       relayBrowser: 'auto',
       phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
@@ -46,6 +47,7 @@ describe('capabilitySettingsCore', () => {
     expect(readCapabilitySettings()).toEqual({
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
+      useDedicatedProfile: false,
       relayBrowser: 'auto',
       phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
@@ -56,6 +58,7 @@ describe('capabilitySettingsCore', () => {
     expect(readCapabilitySettings()).toEqual({
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
+      useDedicatedProfile: false,
       relayBrowser: 'auto',
       phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });

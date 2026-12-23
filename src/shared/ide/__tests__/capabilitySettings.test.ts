@@ -9,12 +9,12 @@ import {
 import { DEFAULT_PHASE7_CAPABILITY_SETTINGS } from '../capabilityPhase7Settings';
 
 describe('capabilitySettings', () => {
-  it('缺省输入回落外置优先与常用资料目录', () => {
+  it('缺省输入回落内置引擎与常用资料目录', () => {
     expect(normalizeCapabilitySettings(undefined)).toEqual(DEFAULT_CAPABILITY_SETTINGS);
     expect(normalizeCapabilitySettings(null)).toEqual(DEFAULT_CAPABILITY_SETTINGS);
     expect(normalizeCapabilitySettings([])).toEqual(DEFAULT_CAPABILITY_SETTINGS);
     expect(normalizeCapabilitySettings('x')).toEqual(DEFAULT_CAPABILITY_SETTINGS);
-    expect(DEFAULT_CAPABILITY_SETTINGS.browserEngine).toBe('external');
+    expect(DEFAULT_CAPABILITY_SETTINGS.browserEngine).toBe('builtin');
     expect(DEFAULT_CAPABILITY_SETTINGS.useDedicatedProfile).toBe(false);
   });
 
@@ -37,7 +37,7 @@ describe('capabilitySettings', () => {
     expect(normalizeExternalBrowserMode(undefined)).toBe('auto');
   });
 
-  it('旧双入口设置迁移到外置优先和专用目录开关', () => {
+  it('设置迁移保留用户选择的浏览器引擎并迁移专用目录开关', () => {
     const result = normalizeCapabilitySettings({
       browserEngine: 'builtin',
       externalBrowserMode: 'dedicated',
@@ -45,12 +45,21 @@ describe('capabilitySettings', () => {
       computerEnabled: true,
     });
     expect(result).toEqual({
-      browserEngine: 'external',
+      browserEngine: 'builtin',
       externalBrowserMode: 'dedicated',
       relayBrowser: 'edge',
       useDedicatedProfile: true,
       phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
+  });
+
+  it('显式选择外置浏览器时归一化后保持外置引擎', () => {
+    expect(
+      normalizeCapabilitySettings({ browserEngine: 'external' }).browserEngine,
+    ).toBe('external');
+    expect(
+      normalizeCapabilitySettings({ browserEngine: 'builtin' }).browserEngine,
+    ).toBe('builtin');
   });
 
   it('新的专用目录开关优先于旧登录态字段', () => {

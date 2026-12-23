@@ -20,7 +20,7 @@ const WORKSPACE: AgentSidebarWorkspace = {
 	refs: [],
 	threadCount: 0,
 	todayThreads: [],
-	archivedThreads: [],
+	earlierThreads: [],
 };
 
 /** 构造最小侧栏入参 */

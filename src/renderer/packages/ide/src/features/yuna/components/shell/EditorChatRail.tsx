@@ -1,8 +1,11 @@
 import { memo, type ReactNode, type RefObject } from 'react';
-import { IconCloseSmall, IconDotsHorizontal, IconHistory, IconPlus, IconSearch } from '../common/icons';
+import { IconArchive, IconDotsHorizontal, IconHistory, IconPlus } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
+import { useSessionArchiveUi } from '../../contexts/SessionArchiveUiContext';
+import { SessionArchiveFilterMenu } from '../sessionArchive/SessionArchiveFilterMenu';
 import { threadRowTitle } from './threadRowUi';
+import { EditorChatHistoryBody } from './EditorChatHistoryBody';
 
 /** 更多菜单项（计划/快速终端/设置等，由宿主提供文案与动作） */
 export type EditorChatRailMenuItem = {
@@ -22,12 +25,8 @@ export type EditorChatRailProps = {
 	threadsChrono: ThreadInfo[];
 	/** 当前线程 id */
 	currentId: string | null;
-	/** 删除二次确认中的线程 id */
-	confirmDeleteId: string | null;
 	/** 切换线程 */
 	onSelectThread: (id: string, threadListWorkspace?: string | null) => void | Promise<void>;
-	/** 删除线程（二次确认由宿主维护） */
-	onDeleteThread: (e: React.MouseEvent, id: string, threadListWorkspace?: string | null) => void | Promise<void>;
 	/** 新建线程 */
 	onNewThread: () => void | Promise<void>;
 	/** 历史下拉开合 */
@@ -49,7 +48,7 @@ export type EditorChatRailProps = {
 	/** 今日线程 */
 	todayThreads: ThreadInfo[];
 	/** 归档线程 */
-	archivedThreads: ThreadInfo[];
+	earlierThreads: ThreadInfo[];
 	/** 历史下拉中的线程行渲染 */
 	renderThreadItem: (th: ThreadInfo) => ReactNode;
 	/** 更多菜单项 */
@@ -63,9 +62,7 @@ export const EditorChatRail = memo(function EditorChatRail({
 	t,
 	threadsChrono,
 	currentId,
-	confirmDeleteId,
 	onSelectThread,
-	onDeleteThread,
 	onNewThread,
 	historyOpen,
 	setHistoryOpen,
@@ -76,11 +73,13 @@ export const EditorChatRail = memo(function EditorChatRail({
 	threadSearch,
 	onThreadSearchChange,
 	todayThreads,
-	archivedThreads,
+	earlierThreads,
 	renderThreadItem,
 	moreMenuItems,
 	extraActions,
 }: EditorChatRailProps) {
+	/** 当前归档上下文；独立呈现时隐藏归档按钮。 */
+	const archiveUi = useSessionArchiveUi();
 	/** 切换线程：先收起两个下拉，再执行切换 */
 	const selectThread = (id: string) => {
 		setHistoryOpen(() => false);
@@ -122,23 +121,26 @@ export const EditorChatRail = memo(function EditorChatRail({
 							>
 								<span className="ref-editor-chat-tab-label">{threadRowTitle(t, th)}</span>
 							</button>
-							<button
-								type="button"
-								className={`ref-editor-chat-tab-close ${
-									confirmDeleteId === th.id ? 'ref-editor-chat-tab-close--confirm' : ''
-								}`}
-								title={confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.deleteThread')}
-								aria-label={
-									confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.deleteThread')
-								}
-								onClick={(e) => void onDeleteThread(e, th.id)}
-							>
-								{confirmDeleteId === th.id ? (
-									<span className="ref-editor-chat-tab-close-confirm-label">{t('common.confirm')}</span>
-								) : (
-									<IconCloseSmall className="ref-editor-chat-tab-close-svg" />
-								)}
-							</button>
+							{archiveUi ? (
+								<button
+									type="button"
+									className="ref-editor-chat-tab-close"
+									title={t('sessionArchive.actions.archive')}
+									aria-label={t('sessionArchive.actions.archive')}
+									disabled={archiveUi.busyIds.has(th.id)}
+									aria-busy={archiveUi.busyIds.has(th.id)}
+									onClick={(event) => {
+										event.stopPropagation();
+										void archiveUi.archive(th);
+									}}
+								>
+									{archiveUi.busyIds.has(th.id) ? (
+										<span className="ref-session-archive-spinner" aria-hidden />
+									) : (
+										<IconArchive className="ref-editor-chat-tab-close-svg" />
+									)}
+								</button>
+							) : null}
 						</div>
 					);
 				})}
@@ -167,32 +169,18 @@ export const EditorChatRail = memo(function EditorChatRail({
 					</button>
 					{historyOpen ? (
 						<div className="ref-editor-chat-dropdown ref-editor-chat-dropdown--history" role="dialog">
-							<label className="ref-editor-chat-history-search">
-								<IconSearch className="ref-editor-chat-history-search-ico" aria-hidden />
-								<input
-									type="search"
-									className="ref-editor-chat-history-input"
-									placeholder={t('app.editorChatSearchThreads')}
-									value={threadSearch}
-									onChange={(e) => onThreadSearchChange(e.target.value)}
-									aria-label={t('app.editorChatSearchThreads')}
-								/>
-							</label>
-							<div className="ref-editor-chat-history-section-label">{t('app.today')}</div>
-							<div className="ref-editor-chat-history-list">{todayThreads.map((th) => renderThreadItem(th))}</div>
-							{archivedThreads.length > 0 ? (
-								<>
-									<div className="ref-editor-chat-history-section-label ref-editor-chat-history-section-label--arch">
-										{t('app.archived')}
-									</div>
-									<div className="ref-editor-chat-history-list">
-										{archivedThreads.map((th) => renderThreadItem(th))}
-									</div>
-								</>
-							) : null}
+							<EditorChatHistoryBody
+								t={t}
+								threadSearch={threadSearch}
+								onThreadSearchChange={onThreadSearchChange}
+								todayThreads={todayThreads}
+								earlierThreads={earlierThreads}
+								renderThreadItem={renderThreadItem}
+							/>
 						</div>
 					) : null}
 				</div>
+				<SessionArchiveFilterMenu t={t} triggerClassName="ref-editor-chat-icon-btn" />
 				<div className="ref-editor-chat-menu-wrap" ref={moreMenuRef}>
 					<button
 						type="button"

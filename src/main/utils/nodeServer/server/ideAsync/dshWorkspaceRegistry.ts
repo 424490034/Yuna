@@ -14,7 +14,10 @@ import {
   workspaceStore,
 } from './workspaceSnapshotStore';
 import { applySessionPin } from '../../../aiRuntime/ide/chat/sessionPinCore';
-import { loadPinnedSessionIds } from '../../../aiRuntime/ide/chat/sessionPinPersistence';
+import {
+  clearSessionPinsStrict,
+  loadPinnedSessionIds,
+} from '../../../aiRuntime/ide/chat/sessionPinPersistence';
 
 const REGISTRY_VERSION = 1;
 const MAX_ARCHIVED_SESSIONS = 10000;
@@ -47,9 +50,28 @@ export interface DshWorkspaceSessionView {
   updatedAt: number;
 }
 
+/** 一条可阻止归档的未结束工作。 */
+export interface DshWorkspaceActivity {
+  readonly kind: string;
+  readonly items?: readonly {
+    readonly id: string;
+    readonly label?: string;
+  }[];
+}
+
+/** 归档拒绝结果携带的活动明细。 */
+export interface DshWorkspaceArchiveDetails {
+  readonly activity?: readonly DshWorkspaceActivity[];
+  readonly sessions?: readonly {
+    readonly sessionId: string;
+    readonly activity: readonly DshWorkspaceActivity[];
+  }[];
+}
+
 /** 工作区层订阅的会话权威；chatRpc 在模块装载时注册。 */
 export interface DshWorkspaceSessionProvider {
   list(): readonly DshWorkspaceSessionView[];
+  listActivity(sessionId: string): Promise<readonly DshWorkspaceActivity[]>;
   stopActivity(sessionId: string): Promise<void>;
 }
 
@@ -79,6 +101,7 @@ export class DshWorkspaceRegistryError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly details?: DshWorkspaceArchiveDetails,
   ) {
     super(message);
     this.name = 'DshWorkspaceRegistryError';
@@ -86,10 +109,27 @@ export class DshWorkspaceRegistryError extends Error {
 }
 
 let sessionProvider: DshWorkspaceSessionProvider | null = null;
+/** 归档写入串行链：活动检查存在异步等待，写入阶段必须按调用顺序提交。 */
+let archiveMutationTail: Promise<void> = Promise.resolve();
 
 /** 注入 IDE 会话权威；只允许一个宿主提供方，重载时由新模块替换。 */
 export function registerDshWorkspaceSessionProvider(provider: DshWorkspaceSessionProvider): void {
   sessionProvider = provider;
+}
+
+/**
+ * 串行执行会经历异步活动检查的归档写入。
+ * @param task 待执行的归档变更
+ * @returns 本次变更结果
+ */
+function enqueueArchiveMutation<T>(task: () => Promise<T>): Promise<T> {
+  /** 本次在队尾之后执行的任务 */
+  const run = archiveMutationTail.then(task, task);
+  archiveMutationTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
 
 function emptyState(): PersistedRegistryState {
@@ -423,75 +463,159 @@ export function insertDshWorkspaceBefore(workspaceId: string, beforeWorkspaceId?
   writeState(state);
 }
 
-/** 归档会话；默认拒绝仍在运行的会话，stopActivity 在归档写入前发起停止且不等待它结束。 */
+/** 归档会话；默认拒绝仍有活动的会话，stopActivity 先持久化归档并清置顶，再发出停止请求且不等待其收敛。 */
 export async function archiveDshSession(
   sessionId: string,
   options: { stopActivity?: boolean } = {},
 ): Promise<void> {
-  const target = sessionId.trim();
-  const session = sessions().find((item) => item.sessionId === target);
-  if (!session) {
-    throw new DshWorkspaceRegistryError('workspace/session-not-found', `unknown session: ${target}`);
-  }
-  if (session.running && !options.stopActivity) {
-    throw new DshWorkspaceRegistryError('workspace/session-active', 'session has running work');
-  }
-  if (session.running && options.stopActivity) {
-    if (!sessionProvider) {
-      throw new DshWorkspaceRegistryError('workspace/stop-unsupported', 'session stop is unavailable');
+  await enqueueArchiveMutation(async () => {
+    /** 清理后的会话 id */
+    const target = sessionId.trim();
+    /** 进入归档前的持久状态，用于清置顶失败回滚 */
+    const before = readState();
+    if (before.archivedSessionIds.includes(target)) {
+      return;
     }
-    let stopping: Promise<void>;
+    if (!sessions().some((item) => item.sessionId === target)) {
+      throw new DshWorkspaceRegistryError('workspace/session-not-found', `unknown session: ${target}`);
+    }
+    if (!options.stopActivity) {
+      /** 当前未结束的工作；任一活动都会拒绝普通归档 */
+      const activity = (await sessionProvider?.listActivity(target)) ?? [];
+      if (activity.length > 0) {
+        throw new DshWorkspaceRegistryError(
+          'workspace/session-active',
+          'session has running work',
+          { activity },
+        );
+      }
+    }
+    /** 活动检查期间可能已有并发归档，落盘前重新读取状态 */
+    const state = readState();
+    if (state.archivedSessionIds.includes(target)) {
+      return;
+    }
+    /** 追加归档后的持久状态 */
+    const next: PersistedRegistryState = {
+      ...state,
+      archivedSessionIds: [...state.archivedSessionIds, target].slice(-MAX_ARCHIVED_SESSIONS),
+    };
     try {
-      stopping = sessionProvider.stopActivity(target);
+      writeState(next);
     } catch (error) {
       throw new DshWorkspaceRegistryError(
-        'workspace/stop-unsupported',
+        'workspace/archive-failed',
         error instanceof Error ? error.message : String(error),
       );
     }
-    // 官方契约要求停止请求在归档写入前发起，但不在归档响应前等待它完成。
-    // 显式观察异步失败，避免调用方没有处理后台拒绝时触发 unhandledRejection。
-    void Promise.resolve(stopping).catch(() => undefined);
-  }
-  const state = readState();
-  state.archivedSessionIds = [target, ...state.archivedSessionIds.filter((id) => id !== target)].slice(
-    0,
-    MAX_ARCHIVED_SESSIONS,
-  );
-  writeState(state);
-  applySessionPin(loadPinnedSessionIds(), target, false);
+    try {
+      clearSessionPinsStrict([target]);
+    } catch (error) {
+      try {
+        writeState(state);
+      } catch {
+        // 回滚失败时保留原始错误，调用方仍会收到归档失败。
+      }
+      throw new DshWorkspaceRegistryError(
+        'workspace/archive-failed',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    if (options.stopActivity && sessionProvider) {
+      try {
+        await sessionProvider.stopActivity(target);
+      } catch (error) {
+        console.warn(
+          `[dsh-workspace] 停止已归档会话的活动失败: ${target}`,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+  });
 }
 
-/** 从归档集合移除会话，成员顺序仍由原工作区记录恢复。 */
+/** 从归档集合移除会话，成员顺序仍由原工作区记录恢复；未归档时不写盘。 */
 export function unarchiveDshSession(sessionId: string): void {
   const target = sessionId.trim();
   const state = readState();
+  if (!state.archivedSessionIds.includes(target)) {
+    return;
+  }
   state.archivedSessionIds = state.archivedSessionIds.filter((id) => id !== target);
   writeState(state);
 }
 
 /** 归档工作区中全部未归档成员；任一成员运行时整体失败，保持原子性。 */
 export async function archiveAllDshWorkspaceSessions(workspaceId: string): Promise<string[]> {
-  const state = readState();
-  const record = findRecord(state, workspaceId);
-  const activeArchived = new Set(state.archivedSessionIds);
-  const members = orderedMembers(record, sessions())
-    .map((item) => item.sessionId)
-    .filter((id) => !activeArchived.has(id));
-  const authority = new Map(sessions().map((item) => [item.sessionId, item]));
-  const running = members.filter((id) => authority.get(id)?.running);
-  if (running.length > 0) {
-    throw new DshWorkspaceRegistryError(
-      'workspace/sessions-active',
-      `workspace sessions have running work: ${running.join(', ')}`,
-    );
-  }
-  state.archivedSessionIds = [...members, ...state.archivedSessionIds].slice(0, MAX_ARCHIVED_SESSIONS);
-  writeState(state);
-  for (const id of members) {
-    applySessionPin(loadPinnedSessionIds(), id, false);
-  }
-  return members;
+  return await enqueueArchiveMutation(async () => {
+    /** 批量归档进入时的持久状态，用于清置顶失败回滚 */
+    const before = readState();
+    /** 当前项目登记记录 */
+    const record = findRecord(before, workspaceId);
+    /** 已归档集合 */
+    const archived = new Set(before.archivedSessionIds);
+    /** 需要检查与归档的成员 id，按工作区记录顺序 */
+    const candidates = orderedMembers(record, sessions())
+      .map((item) => item.sessionId)
+      .filter((id) => !archived.has(id));
+    if (candidates.length === 0) {
+      return [];
+    }
+    /** 存在未结束工作的成员 */
+    const active: Array<{ sessionId: string; activity: readonly DshWorkspaceActivity[] }> = [];
+    for (const candidate of candidates) {
+      /** 单个候选会话的未结束工作 */
+      const activity = (await sessionProvider?.listActivity(candidate)) ?? [];
+      if (activity.length > 0) {
+        active.push({ sessionId: candidate, activity });
+      }
+    }
+    if (active.length > 0) {
+      throw new DshWorkspaceRegistryError(
+        'workspace/sessions-active',
+        'workspace sessions have running work',
+        { sessions: active },
+      );
+    }
+    /** 活动检查期间可能已有其他写入，落盘前重读并剔除已归档项 */
+    const state = readState();
+    /** 这个时点仍未归档且属于当前工作区的成员 */
+    const currentArchived = new Set(state.archivedSessionIds);
+    /** 实际本次要归档的成员 */
+    const newly = orderedMembers(findRecord(state, workspaceId), sessions())
+      .map((item) => item.sessionId)
+      .filter((id) => !currentArchived.has(id));
+    if (newly.length === 0) {
+      return [];
+    }
+    /** 追加归档集合后的持久状态 */
+    const next: PersistedRegistryState = {
+      ...state,
+      archivedSessionIds: [...state.archivedSessionIds, ...newly].slice(-MAX_ARCHIVED_SESSIONS),
+    };
+    try {
+      writeState(next);
+    } catch (error) {
+      throw new DshWorkspaceRegistryError(
+        'workspace/archive-failed',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    try {
+      clearSessionPinsStrict(newly);
+    } catch (error) {
+      try {
+        writeState(state);
+      } catch {
+        // 回滚失败时保留原始错误，调用方仍会收到归档失败。
+      }
+      throw new DshWorkspaceRegistryError(
+        'workspace/archive-failed',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    return newly;
+  });
 }
 
 /** 置顶；sessionPinPersistence 已将最近 pin 放在最前。 */

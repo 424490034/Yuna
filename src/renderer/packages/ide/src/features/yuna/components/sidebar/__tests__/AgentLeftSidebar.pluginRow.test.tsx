@@ -24,7 +24,7 @@ const WORKSPACE: AgentSidebarWorkspace = {
 	refs: [],
 	threadCount: 0,
 	todayThreads: [],
-	archivedThreads: [],
+	earlierThreads: [],
 };
 
 /**

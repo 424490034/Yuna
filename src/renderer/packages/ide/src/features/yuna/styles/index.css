@@ -34919,6 +34919,257 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   }
 }
 
+/* ── 会话水位线与归档体验 ─────────────────────────────────────────── */
+.ref-session-overflow-btn {
+  display: block;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 33px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 28px;
+  text-align: left;
+}
+
+.ref-session-overflow-btn:hover {
+  background: transparent;
+  color: var(--void-fg-1);
+}
+
+.ref-session-overflow-btn:focus-visible {
+  outline: 1px solid var(--void-accent);
+  outline-offset: -2px;
+}
+
+.ref-editor-chat-history-overflow {
+  padding-left: 12px;
+}
+
+.ref-editor-chat-history-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 16px 24px;
+  color: var(--void-fg-3);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.ref-editor-chat-history-empty-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--void-accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.ref-session-archive-filter-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.ref-session-archive-filter-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 10000;
+  display: flex;
+  min-width: 220px;
+  max-width: min(280px, 86vw);
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px;
+  border: 1px solid var(--void-border);
+  border-radius: 10px;
+  background: var(--void-bg-1);
+  box-shadow: var(--void-shadow-card);
+}
+
+.ref-session-archive-filter-heading {
+  padding: 5px 10px 4px;
+  color: var(--void-fg-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ref-session-archive-filter-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.ref-session-archive-filter-item:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-session-archive-filter-item.is-selected {
+  color: var(--void-accent);
+}
+
+.ref-session-archive-filter-check {
+  display: inline-flex;
+  width: 14px;
+  flex: 0 0 14px;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.ref-session-archive-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ref-session-archive-spin 0.8s linear infinite;
+}
+
+@keyframes ref-session-archive-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ref-agent-thread-item.is-archived,
+.ref-thread-item.is-archived {
+  opacity: 0.62;
+}
+
+.ref-agent-thread-item.is-archived:hover,
+.ref-thread-item.is-archived:hover {
+  opacity: 0.78;
+}
+
+.ref-session-archive-confirm-desc {
+  margin: 0 0 12px;
+  color: var(--void-fg-2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.ref-session-archive-confirm-activity {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.ref-session-archive-confirm-status {
+  margin-top: 10px;
+  color: var(--void-fg-3);
+  font-size: 12px;
+}
+
+.ref-session-archive-confirm-error {
+  margin-top: 10px;
+  color: var(--void-status-danger-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ref-session-archive-notice {
+  position: fixed;
+  bottom: 132px;
+  left: 50%;
+  z-index: 10020;
+  display: flex;
+  max-width: min(680px, calc(100vw - 32px));
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+  transform: translateX(-50%);
+  border: 1px solid var(--void-border-soft);
+  border-radius: 10px;
+  background: var(--void-bg-1);
+  box-shadow: var(--void-shadow-card);
+  color: var(--void-fg-1);
+  font-size: 13px;
+  line-height: 1.5;
+  animation: ref-toast-in 0.22s ease;
+}
+
+.ref-session-archive-notice.is-bulkArchived {
+  border-color: color-mix(in srgb, var(--void-status-success) 35%, transparent);
+}
+
+.ref-session-archive-notice.is-failed,
+.ref-session-archive-notice.is-bulkActive {
+  border-color: color-mix(in srgb, var(--void-status-danger) 35%, transparent);
+  color: var(--void-status-danger-text);
+}
+
+.ref-session-archive-notice-text {
+  min-width: 0;
+}
+
+.ref-session-archive-notice-action {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--void-accent);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ref-session-archive-notice-separator {
+  flex: 0 0 auto;
+  color: var(--void-fg-3);
+}
+
+.ref-session-archive-notice-close {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.ref-session-archive-notice-close:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-agent-workspace-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .ref-sub-agent-bg-toast {
   position: fixed;
   bottom: 88px;
