@@ -8,7 +8,8 @@ import type {
 } from '../../../../../../../shared/localLlm/contracts';
 
 // 校准存储键
-const STORAGE_KEY = 'yuna.local-llm.vram-calibration.v1';
+// 不带 yuna 前缀，避免宿主启动时的旧 localStorage 迁移逻辑清除校准数据
+const STORAGE_KEY = 'local-llm-vram-calibration-v1';
 
 // 校准维度
 export interface LocalLlmCalibrationDimensions {

@@ -11,14 +11,14 @@ import type {
   ModelStatusFilter,
 } from './modelLibrary';
 
-// 模型库偏好存储键
-const MODEL_LIBRARY_PREFERENCES_KEY = 'yuna.local-llm.model-library.v1';
+// 键名统一使用 local-llm 前缀：不带 yuna 前缀可避免宿主启动时的历史 localStorage 迁移逻辑将其清除
+const MODEL_LIBRARY_PREFERENCES_KEY = 'local-llm-model-library-v1';
 
 // 每模型加载表单存储键前缀
-const LOAD_FORM_PREFERENCES_PREFIX = 'yuna.local-llm.load-form.v1.';
+const LOAD_FORM_PREFERENCES_PREFIX = 'local-llm-load-form-v1.';
 
 // 模型自定义标签存储键
-const MODEL_LABELS_KEY = 'yuna.local-llm.model-labels.v1';
+const MODEL_LABELS_KEY = 'local-llm-model-labels-v1';
 
 // 模型库持久化偏好
 export interface StoredModelLibraryPreferences {

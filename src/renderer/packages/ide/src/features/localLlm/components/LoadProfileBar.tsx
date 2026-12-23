@@ -98,7 +98,7 @@ export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps):
             { value: '', label: '选择启动档位…' },
             ...profiles.map((item) => ({ value: item.id, label: item.name })),
           ]}
-          onChange={handleSelect}
+          onSelect={(value: string) => handleSelect(value)}
         />
         <Popconfirm
           title="删除这个参数档位？"

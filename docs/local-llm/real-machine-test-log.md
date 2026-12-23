@@ -298,6 +298,19 @@
 - 截图：`D:/code/me/yuna-test/real-machine/batch2/{dl-history-curves,dl-modal-downloading,dl-modal-paused,dl-modal-done}.png`。
 - 门禁（干净树）：ESLint 0、131 suites / 644 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。测试进程与下载测试文件均已清理。
 
+## Round21：打包后（electron-builder app.asar + 裸启 yuna.exe）UI 与加载配置实机验收
+
+- 打包方式：官方 electron-builder `--win --dir`（跳过 OpenClaw 网络打包钩子与 NSIS 压缩），直接裸启产出的 `win-unpacked/yuna.exe`（`app.isPackaged=true`、无 NODE_ENV/PORT 覆盖、无 vite 或外部静态服务器——渲染层由应用自带 nodeServer 14522 托管 asar 内 `dist-electron/renderer`）。
+- 打包环境排障：因本 worktree 的 `node_modules` 是指向主仓目录的 junction，electron-builder 的 `traversal` 收集器漏掉了 `json5`/`dotenv` 两个外部化依赖（首次启动报 `Cannot find module 'json5'`）；后续打包用 `files` 的 `{from,to: node_modules/...}` FileSet 补齐并经 `asar.listPackage` 核验，启动完全正常。UI 芯片 logo `/assets/logo-*.png` 返回 200 且 `naturalWidth>0`，选模块签名验证 200（包内 `trusted-keys.json` 含测试公钥），扫描出 6 个模型。
+- **打包测试发现并修复 2 个真实 UI 缺陷**（离线单测环境从未暴露）：
+  1. **参数档位重选同项不恢复**：`LoadProfileBar` 另存后自动 `selectedId` 为新档位，用户改参数后再次点选同一档位时 antd `Select` 因 `value` 未变不触发 `onChange` 导致恢复失败。改用 `onSelect`（每次点选均触发），补 `LoadProfileBar.test.tsx` 组件回归测试；打包内实机验证 4096 → 重选同档位恢复 **3072**。
+  2. **加载表单等 localStorage 键在真实窗口重开被清除**：`localLlmPreferences`（加载表单、模型库偏好、标签）与 `localLlmCalibration`（显存校准）的键均以 `'yuna'` 开头，而宿主 `yuna/utils/localStoreMigration.ts` 在启动时会把所有 `yuna` 前缀的 localStorage 键当作历史遗留键迁移并从 localStorage 删除——导致真实窗口里表单记忆永远读回默认 8192（单测不跑迁移所以未暴露；不带 yuna 前缀的档位键 `'local-llm-load-profiles-v1'` 幸存，形成完美对照）。4 个键全部改为 `local-llm-*` 前缀，并新增与真实 `readLegacyPreferenceValues` 联动的防复发单测。打包内实测：重开窗口前/后 4 个 `local-llm-*` 键 100% 保留，`readSavedLoadForm` 恢复的上下文从 8192 变为保存的 **3072**。
+- 加载链路实测：UI 自定义上下文 3072 → 点「加载模型」→ 实例 ready，后端 `loaded-preset` 返回 `{"contextSize":3072}`；卸载模型按钮可用，实例清空。
+- 档位删除与 Popconfirm 确认在打包 UI 内点击验证可用，测试档位已清理。
+- 主题同步：打包态默认浅色 `bg=#e8edf5, fg=#18202e`，通过设置接口切 `ui.colorMode=dark` 后主题钩子应用 `bg=#11171c, fg=#f3f7f8`，恢复 `system` 后回到浅色，文字对比清晰。
+- 截图：`D:/code/me/yuna-test/real-machine/packaged-loadconfig-{light,dark,3072}.png`。
+- 门禁（干净树）：ESLint 0、132 suites / 646 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。测试打包目录与用户数据目录已全部清理删除。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
