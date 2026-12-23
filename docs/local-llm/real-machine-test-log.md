@@ -196,6 +196,15 @@
 - 实机明暗双主题截图核对通过（round14/detail-v3、v4、detail-dark），无空白区块与文字粘连。
 - 环境恢复注意：清理后重跑需 ①trusted-keys 工作区补 dev 公钥并重启实例；②重建 `local-llm-rm-module\models` junction 指向模型目录后 `models/scan`。
 
+## Round14-2：本机配置推荐 + 品牌 logo + 壁纸快捷入口
+
+- **发现弹窗本机推荐**（`777484052`，参考 Plinth「本机可运行判断」）：搜索成功后自动探测前 6 仓库文件头 → 显存档位 chips（4/8/12/16/24GB+，默认本机最大显存档位）→ 仓库卡「能流畅运行/可能偏紧/显存不够」徽章 + 「推荐文件：XXX（约 X GB），这台电脑可以跑起来」+「下载这个」胶囊按钮；结果按可运行优先排序；文件行 fit 文本改胶囊。`discoverHelpers` 新增 10 项单测。
+- **镜像熔断**：主域网络层失败后 5 分钟内请求镜像优先（避免每次先等主域 30s 超时拖垮前端），主域恢复自动解除；`hfMirror.test.ts` 扩至 9 项。
+- **品牌 logo**（`f20de1ead`）：Sir 提供的 LLM 芯片图（128px，13KB）接入 rail 徽标（替代字母 L）与壁纸菜单栏入口。
+- **壁纸快捷入口**：macOS 主题菜单栏「编码 agent（OpenClaw）」右侧新增本地模型 logo 按钮（`LocalLlmQuick`），点击经 `/api/yuna/window/open` openLocalLlm 创建/聚焦管理窗口；进行中防重复点击。
+- 实机验证：壁纸窗口 logo 渲染（16px @ x=1663,y=7）→ 点击后 local-llm 窗口聚焦成功；发现弹窗档位/徽章/推荐行全部呈现（round14/discover-reco.png、rail-logo.png、wallpaper-bar.png）。
+- 门禁：localLlm 13 suites / 64 tests 全绿、ESLint exit 0。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
