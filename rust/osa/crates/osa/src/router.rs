@@ -436,7 +436,13 @@ impl Router {
             let mut usage: Option<Value> = None;
             let mut first: Option<Instant> = None;
             let mut finish: Option<String> = None;
+            let mut team_interrupted = false;
             loop {
+                // 团队中断：协调者 interrupt_agent 后，正在流的这一轮在下个 chunk 边界立即收尾
+                if take_interrupt(cid.unwrap_or(0), self.bot_id) {
+                    team_interrupted = true;
+                    break;
+                }
                 let chunk = match stream.next().await {
                     None => break,
                     Some(Ok(c)) => c,
@@ -489,6 +495,13 @@ impl Router {
             // 去掉图片后整段回复都收完了，才算这个模型不收图片。400 也可能是别的原因，而记下来以后不会自己恢复，要重新点“测试”
             if let Some((p, m)) = blind {
                 media::remember_test(&p, &m, "no");
+            }
+            if team_interrupted {
+                // 丢弃半截工具调用，只保留已经流出的文本，终止本轮模型循环
+                calls.clear();
+                let outcome = stream_guard::clean_reply(&attempt_raw, dialect);
+                content.push_str(&outcome.clean);
+                break;
             }
             memory::record_usage(
                 "router",
