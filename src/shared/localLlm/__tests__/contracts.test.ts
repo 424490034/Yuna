@@ -897,6 +897,10 @@ describe('导出常量冻结', () => {
       codingChat: { name: 'LocalLlmCodingChat', path: '/local-llm/coding/chat' },
       reChat: { name: 'LocalLlmReChat', path: '/local-llm/re/chat' },
       loadedPreset: { name: 'LocalLlmLoadedPreset', path: '/local-llm/loaded-preset' },
+      networkProbe: { name: 'LocalLlmNetworkProbe', path: '/local-llm/network/probe' },
+      networkOrder: { name: 'LocalLlmNetworkOrder', path: '/local-llm/network/order' },
+      cacheScan: { name: 'LocalLlmCacheScan', path: '/local-llm/cache/scan' },
+      cacheClean: { name: 'LocalLlmCacheClean', path: '/local-llm/cache/clean' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

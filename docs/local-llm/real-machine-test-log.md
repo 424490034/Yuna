@@ -225,6 +225,18 @@
 - 实机验证（通过 settings/rpc 切 dark→light→恢复原 system）：两窗口 `scheme`、`bg0`（#11171c/#e8edf5）、`bg1`（#151c22/#f5f7fb）、`fg0`（#f3f7f8/#18202e）、`accent`（#8b93ff/#0a84ff）逐项完全一致；截图 `round15/theme-light-studio.png` / `theme-dark-studio.png`。
 - 门禁：ESLint 0、渲染层 14 suites / 67 tests 全绿、typecheck 基线 40（localLlm 0 错）、`pnpm run rules:check` 全项 PASS。
 
+## Round16：Plinth 功能盘点与第一批直接搬运（5 项）
+
+- 盘点产出 `docs/local-llm/plinth-feature-port-plan.md`：对照 CLI 实测子命令与 roadmap（0.1.0–0.2.0）与本地 212+ 路由，区分「已具备/更强」「已搬运」「建议后续分期」「不建议搬」。
+- 第一批已搬运并验证：
+  1. 网络源体检 + 下载源优先级切换（`networkProbe.ts` + `network/probe`、`network/order` 路由 + `hfMirror` 手动优先顺序接入 API 与 aria2 下载；实机体检：主站超时、镜像 584ms 可用，建议镜像优先；UI 点击实测 200）
+  2. 模型目录残留扫描清理（`storageCleanup.ts` 严格白名单 `.aria2/.part/.backup/.tmp`，禁软链接与越界路径、绝不碰 `.gguf`；`cache/scan`、`cache/clean` 路由 + UI 扫描/勾选/确认删除；实机返回真实目录结果）
+  3. 启动参数多配置档（`loadProfileStore.ts` + `LoadProfileBar`；UI 实测另存「极速测试档」提示成功）
+  4. 测速历史本地持久化（`benchmarkHistoryStore.ts`，弹窗展示最近 8 次历史与清空）
+  5. 术语「这是什么？」词条解释（`termGlossary.ts` 14 词条 + `TermHint` 问号气泡 + 设置 › 基础术语速查卡）
+- 排障：vite 长时间增量监听出现单文件解析缓存失效（500 Failed to resolve import），重启 vite watcher 后恢复 200。
+- 门禁（干净树）：ESLint 0、localLlm **123 suites / 619 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`pnpm run rules:check` 全项 PASS。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

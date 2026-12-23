@@ -35,7 +35,9 @@ import { InstanceStatusList } from './InstanceStatusList';
 import { LoadPresetFields } from './LoadPresetFields';
 import { MemoryEstimate } from './MemoryEstimate';
 import { SectionBlock, SectionTitle } from './localLlmDetail.styles';
-import { PanelWrap, ToggleRow, Footer, ActionHint } from './modelLoadPanelStyled';
+import { TermHint } from './TermHint';
+import { PanelWrap, ToggleRow, Footer, ActionHint, TitleGroup } from './modelLoadPanelStyled';
+import { LoadProfileBar } from './LoadProfileBar';
 
 // 模型加载面板属性
 interface ModelLoadPanelProps {
@@ -223,7 +225,10 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
       />
       <SectionBlock>
         <ToggleRow>
-          <SectionTitle>加载参数</SectionTitle>
+          <TitleGroup>
+            <SectionTitle>加载参数</SectionTitle>
+            <TermHint termId="kv-cache" />
+          </TitleGroup>
           <Button
             type="text"
             size="small"
@@ -234,6 +239,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
             {advancedOpen ? '收起高级参数' : '高级参数'}
           </Button>
         </ToggleRow>
+        <LoadProfileBar modelId={model.id} form={form} onApply={patchForm} />
         <LoadPresetFields
           form={form}
           capabilities={capabilities}

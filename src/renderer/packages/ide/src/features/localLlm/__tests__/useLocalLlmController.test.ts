@@ -25,6 +25,10 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     unloadInstance: jest.fn(async () => READY_SNAPSHOT),
     listInstallableModules: jest.fn(async () => []),
     installModule: jest.fn(async () => READY_SNAPSHOT),
+    networkProbe: jest.fn(async () => ({ sources: [], suggestedModelOrder: ['huggingface', 'hf-mirror'] as Array<'huggingface' | 'hf-mirror'>, checkedAt: '' })),
+    networkOrder: jest.fn(async () => ({ order: 'auto' as const })),
+    cacheScan: jest.fn(async () => ({ modelsDir: null, items: [], totalBytes: 0 })),
+    cacheClean: jest.fn(async () => ({ removed: [], freedBytes: 0, failed: [] })),
     estimateMemory: jest.fn(async () => ({
       backend: 'cuda' as const,
       totalBytes: 1024,

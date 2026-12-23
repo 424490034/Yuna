@@ -36,6 +36,14 @@ export const localLlmDiscoverModelsHandler = handlers.discoverModels;
 export const localLlmDiscoverFilesHandler = handlers.discoverFiles;
 // 开始下载 Discover 中的 GGUF 文件
 export const localLlmDiscoverDownloadHandler = handlers.downloadDiscoverFile;
+// 网络源体检
+export const localLlmNetworkProbeHandler = handlers.networkProbe;
+// 模型下载源优先顺序
+export const localLlmNetworkOrderHandler = handlers.networkOrder;
+// 模型目录残留扫描
+export const localLlmCacheScanHandler = handlers.cacheScan;
+// 模型目录残留清理
+export const localLlmCacheCleanHandler = handlers.cacheClean;
 // 查询 Discover 下载任务状态
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务

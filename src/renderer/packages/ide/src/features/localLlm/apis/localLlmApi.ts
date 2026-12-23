@@ -14,6 +14,10 @@ import {
   type LocalLlmDiscoverModel,
   type LocalLlmDiscoverFile,
   type LocalLlmModelDownloadStatus,
+  type LocalLlmNetworkProbeResult,
+  type LocalLlmNetworkOrderMode,
+  type LocalLlmCleanupScan,
+  type LocalLlmCleanupResult,
   type LocalLlmModelUpdateResponse,
   type LocalLlmBenchmarkResult,
   type LocalLlmQuantizeRequest,
@@ -213,7 +217,15 @@ export interface LocalLlmApi {
     sha256?: string | null;
     sizeBytes?: number | null;
     replace?: boolean;
-  }) => Promise<LocalLlmModelDownloadStatus>;
+    }) => Promise<LocalLlmModelDownloadStatus>;
+  // 网络源可达性与延迟体检
+  networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
+  // 读取或设置模型下载源优先顺序
+  networkOrder: (order?: LocalLlmNetworkOrderMode) => Promise<{ order: LocalLlmNetworkOrderMode }>;
+  // 扫描模型目录残留
+  cacheScan: () => Promise<LocalLlmCleanupScan>;
+  // 清理残留文件
+  cacheClean: (paths: string[]) => Promise<LocalLlmCleanupResult>;
   // 查询 Discover 下载任务状态
   getDiscoverDownloadStatus: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
   // 取消 Discover 下载任务
@@ -1332,8 +1344,32 @@ export const localLlmApi: LocalLlmApi = {
     );
     return parseModelDownloadStatus(raw);
   },
-  async getDiscoverDownloadStatus(taskId) {
-    const raw = await postManagementRaw(
+    async networkProbe() {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.networkProbe.path,
+        {},
+      )) as LocalLlmNetworkProbeResult;
+    },
+    async networkOrder(order) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.networkOrder.path,
+        order ? { order } : {},
+      )) as { order: LocalLlmNetworkOrderMode };
+    },
+    async cacheScan() {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.cacheScan.path,
+        {},
+      )) as LocalLlmCleanupScan;
+    },
+    async cacheClean(paths) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.cacheClean.path,
+        { paths },
+      )) as LocalLlmCleanupResult;
+    },
+    async getDiscoverDownloadStatus(taskId) {
+      const raw = await postManagementRaw(
       LOCAL_LLM_MANAGEMENT_ROUTES.downloadDiscoverStatus.path,
       { taskId },
     );

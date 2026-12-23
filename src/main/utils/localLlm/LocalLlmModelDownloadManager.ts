@@ -8,7 +8,7 @@ import { aria2DownloadToFile } from '../aiRuntime/downloadCenter/aria2Download';
 import { ensureDownloadCenterReady } from '../aiRuntime/downloadCenter/aria2Task';
 import { createDownloadGroup, withDownloadGroup } from '../aiRuntime/downloadCenter/downloadGroup';
 import { recordModelOrigin, type LocalLlmModelOrigin } from './LocalLlmModelOrigins';
-import { HF_ORIGIN, toHfMirrorUrl } from './hfMirror';
+import { HF_ORIGIN, isHfMirrorFirst, toHfMirrorUrl } from './hfMirror';
 
 // 下载状态
 export type LocalLlmModelDownloadState =
@@ -234,17 +234,20 @@ export class LocalLlmModelDownloadManager {
             }
           },
         });
+      // 根据当前源优先设置决定先请求主站还是镜像，失败时回退另一端
+      const mirrorFirst = isHfMirrorFirst();
+      const primaryUrl = mirrorFirst ? toHfMirrorUrl(url) : url;
+      const fallbackUrl = mirrorFirst ? url : toHfMirrorUrl(url);
       try {
-        await pull(url);
+        await pull(primaryUrl);
       } catch (error) {
-        // 取消不重试；主域下载失败时回退镜像域重试一次
-        const mirror = toHfMirrorUrl(url);
-        if (task.controller.signal.aborted || mirror === url) {
+        // 取消不重试；首选源失败时回退备用源重试一次
+        if (task.controller.signal.aborted || fallbackUrl === primaryUrl) {
           throw error;
         }
         await fs.promises.rm(task.dest, { force: true }).catch(() => undefined);
         await fs.promises.rm(`${task.dest}.aria2`, { force: true }).catch(() => undefined);
-        await pull(mirror);
+        await pull(fallbackUrl);
       }
       task.state = 'verifying';
       if (task.expectedSha256) {

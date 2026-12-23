@@ -1402,6 +1402,14 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   discoverFiles: { name: 'LocalLlmDiscoverFiles', path: '/local-llm/discover/files' },
   // 开始下载 Hugging Face 仓库中的 GGUF 文件
   downloadDiscoverFile: { name: 'LocalLlmDiscoverDownload', path: '/local-llm/discover/download' },
+  // 网络源可达性与延迟体检
+  networkProbe: { name: 'LocalLlmNetworkProbe', path: '/local-llm/network/probe' },
+  // 读取或设置模型下载源优先顺序（order 缺省只读取）
+  networkOrder: { name: 'LocalLlmNetworkOrder', path: '/local-llm/network/order' },
+  // 扫描模型目录中的下载残留与备份文件
+  cacheScan: { name: 'LocalLlmCacheScan', path: '/local-llm/cache/scan' },
+  // 清理确认后的残留文件
+  cacheClean: { name: 'LocalLlmCacheClean', path: '/local-llm/cache/clean' },
   // 查询 Discover 下载任务状态
   downloadDiscoverStatus: {
     name: 'LocalLlmDiscoverDownloadStatus',
@@ -2329,4 +2337,48 @@ export function localLlmUserMessageForFault(faultCode: LocalLlmFaultCode): Local
     default:
       return LOCAL_LLM_UNAVAILABLE_MESSAGE;
   }
+}
+
+// 网络源检测条目
+export interface LocalLlmNetworkSource {
+  id: string;
+  label: string;
+  url: string;
+  ok: boolean;
+  status: number | null;
+  latencyMs: number;
+  error: string | null;
+}
+
+// 网络体检结果
+export interface LocalLlmNetworkProbeResult {
+  sources: LocalLlmNetworkSource[];
+  suggestedModelOrder: Array<'huggingface' | 'hf-mirror'>;
+  checkedAt: string;
+}
+
+// 下载源优先顺序模式
+export type LocalLlmNetworkOrderMode = 'hf-first' | 'mirror-first' | 'auto';
+
+// 残留清理条目
+export interface LocalLlmCleanupItem {
+  fullPath: string;
+  relativePath: string;
+  name: string;
+  sizeBytes: number;
+  kind: 'aria2-control' | 'partial-download' | 'backup' | 'temp';
+}
+
+// 残留扫描结果
+export interface LocalLlmCleanupScan {
+  modelsDir: string | null;
+  items: LocalLlmCleanupItem[];
+  totalBytes: number;
+}
+
+// 残留清理结果
+export interface LocalLlmCleanupResult {
+  removed: string[];
+  freedBytes: number;
+  failed: Array<{ path: string; error: string }>;
 }

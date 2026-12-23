@@ -13,6 +13,13 @@ import {
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import {
+  appendBenchmarkHistory,
+  clearBenchmarkHistory,
+  readBenchmarkHistory,
+  type BenchmarkHistoryItem,
+} from '../utils/benchmarkHistoryStore';
+import { TermHint } from './TermHint';
 
 // 表单行
 const FieldRow = styled.div`
@@ -36,6 +43,26 @@ const Notice = styled.div`
   margin-top: 16px;
   color: ${theme.textMuted};
   font-size: var(--void-font-size-sm);
+`;
+
+// 历史区容器
+const HistoryBox = styled.div`
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`;
+
+// 历史单行
+const HistoryLine = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--void-font-size-xs);
+  color: ${theme.textSecondary};
+  padding: 4px 8px;
+  border-radius: var(--void-radius-sm);
+  background: ${theme.overlay};
 `;
 
 // 速度测试窗口属性
@@ -78,6 +105,8 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
   const [loading, setLoading] = useState(false);
   // 运行失败
   const [failed, setFailed] = useState(false);
+  // 历史记录
+  const [history, setHistory] = useState<BenchmarkHistoryItem[]>(() => readBenchmarkHistory());
 
   // 当前模型 ID
   const selectedModelId = modelId || loadedOptions[0]?.value || '';
@@ -102,14 +131,14 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
     setLoading(true);
     setFailed(false);
     try {
-      setResult(
-        await localLlmApi.benchmarkModel({
+      const next = await localLlmApi.benchmarkModel({
           modelId: selectedModelId,
           ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
           ...(maxTokens !== null ? { maxTokens } : {}),
           ...(runs !== null ? { runs } : {}),
-        }),
-      );
+      });
+      setResult(next);
+      setHistory(appendBenchmarkHistory(selectedModelId, next));
     } catch {
       setFailed(true);
       setResult(null);
@@ -122,7 +151,11 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="运行速度测试"
+      title={
+        <span>
+          运行速度测试 <TermHint termId="context" />
+        </span>
+      }
       footer={null}
       width={680}
       destroyOnHidden
@@ -189,6 +222,36 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
               {result.medianTokensPerSecond ?? '未知'} token/s · 输入{' '}
               {result.promptTokens ?? '未知'} tokens
             </ResultText>
+          ) : null}
+          {history.length > 0 ? (
+            <HistoryBox>
+              <div>
+                <strong>历史测速（最近 {history.length} 次）</strong>{' '}
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => {
+                    clearBenchmarkHistory();
+                    setHistory([]);
+                  }}
+                >
+                  清空
+                </Button>
+              </div>
+              {history.slice(0, 8).map((item) => {
+                const label =
+                  props.snapshot.models.find((m) => m.id === item.modelId)?.displayName ?? item.modelId;
+                return (
+                  <HistoryLine key={item.id}>
+                    <span>{label}</span>
+                    <span>
+                      {item.medianTokensPerSecond ?? '—'} token/s · {item.medianElapsedMs} ms ·{' '}
+                      {new Date(item.at).toLocaleTimeString('zh-CN', { hour12: false })}
+                    </span>
+                  </HistoryLine>
+                );
+              })}
+            </HistoryBox>
           ) : null}
         </>
       )}

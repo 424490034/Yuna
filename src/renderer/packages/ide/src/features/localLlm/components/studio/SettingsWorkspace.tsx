@@ -18,14 +18,17 @@ import {
   SubNav,
   SubNavItem,
 } from './settingsStyled';
+import { NetworkStorageSettings } from './NetworkStorageSettings';
+import { GlossaryCard } from './GlossaryCard';
 
 // 设置小节
-type SectionKey = 'basic' | 'models' | 'api' | 'appearance' | 'voice';
+type SectionKey = 'basic' | 'models' | 'network' | 'api' | 'appearance' | 'voice';
 
 // 小节清单
 const SECTIONS: Array<{ key: SectionKey; label: string }> = [
   { key: 'basic', label: '基础' },
   { key: 'models', label: '本地模型' },
+  { key: 'network', label: '网络与存储' },
   { key: 'api', label: '接口' },
   { key: 'appearance', label: '外观' },
   { key: 'voice', label: '语音与播报' },
@@ -134,6 +137,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
 
       <SettingsBody>
         {section === 'basic' ? (
+          <>
           <SettingsCard>
             <CardTitle>基础</CardTitle>
             <FieldRow>
@@ -165,7 +169,11 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
               </FieldRow>
             ) : null}
           </SettingsCard>
+          <GlossaryCard />
+          </>
         ) : null}
+
+        {section === 'network' ? <NetworkStorageSettings /> : null}
 
         {section === 'models' ? (
           <SettingsCard>

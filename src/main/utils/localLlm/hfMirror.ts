@@ -40,6 +40,27 @@ export function resetHfMirrorPreference(): void {
   mirrorPreferredUntil = 0;
 }
 
+// 手动设置的模型源优先顺序；null 表示自动（主域优先 + 熔断回退）
+let manualOrder: 'hf-first' | 'mirror-first' | null = null;
+
+// 设置手动源顺序（网络体检后由用户确认生效）
+export function setHfManualOrder(order: 'hf-first' | 'mirror-first' | null): void {
+  manualOrder = order;
+}
+
+// 读取当前手动源顺序模式
+export function getHfManualOrder(): 'hf-first' | 'mirror-first' | 'auto' {
+  return manualOrder ?? 'auto';
+}
+
+// 当前是否镜像优先（供文件下载器决定主/备地址顺序）
+export function isHfMirrorFirst(): boolean {
+  if (manualOrder) {
+    return manualOrder === 'mirror-first';
+  }
+  return Date.now() < mirrorPreferredUntil;
+}
+
 // 主域与镜像按序尝试：熔断期镜像优先，否则主域优先；主域异常或非 2xx 时回退另一个
 export async function fetchWithHfFallback(
   fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
@@ -50,7 +71,7 @@ export async function fetchWithHfFallback(
   if (mirror === url) {
     return fetchImpl(url, init);
   }
-  const preferMirror = Date.now() < mirrorPreferredUntil;
+  const preferMirror = isHfMirrorFirst();
   const order = preferMirror ? [mirror, url] : [url, mirror];
   let lastError: unknown = null;
   let lastResponse: Response | null = null;

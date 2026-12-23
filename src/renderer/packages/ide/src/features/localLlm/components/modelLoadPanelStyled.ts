@@ -49,3 +49,10 @@ export const ActionHint = styled.span`
   line-height: 1.4;
   color: ${theme.textMuted};
 `;
+
+// 标题与术语提示按钮的并排容器
+export const TitleGroup = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 2px;
+`;

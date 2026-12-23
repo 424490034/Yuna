@@ -18,6 +18,10 @@ import {
   type LocalLlmDiscoverResponse,
   type LocalLlmDiscoverFilesResponse,
   type LocalLlmModelDownloadStatus,
+  type LocalLlmNetworkProbeResult,
+  type LocalLlmNetworkOrderMode,
+  type LocalLlmCleanupScan,
+  type LocalLlmCleanupResult,
   type LocalLlmModelUpdateResponse,
   type LocalLlmBenchmarkResult,
   type LocalLlmQuantizeStatus,
@@ -58,6 +62,9 @@ import {
 } from '../../../localLlm/LocalLlmHubDiscover';
 import { LocalLlmModelDownloadManager } from '../../../localLlm/LocalLlmModelDownloadManager';
 import { checkLocalModelUpdates } from '../../../localLlm/LocalLlmModelUpdates';
+import { probeNetworkSources } from '../../../localLlm/networkProbe';
+import { cleanModelLeftovers, scanModelCleanup } from '../../../localLlm/storageCleanup';
+import { getHfManualOrder, setHfManualOrder } from '../../../localLlm/hfMirror';
 import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
 import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManager';
 import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager';
@@ -348,6 +355,18 @@ export interface LocalLlmRouteHandlers {
   downloadDiscoverStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmModelDownloadStatus>;
+  // 网络源体检
+  networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
+  // 读取或设置模型源优先顺序
+  networkOrder: (
+    context?: LocalLlmHandlerContext<{ order?: LocalLlmNetworkOrderMode }>,
+  ) => Promise<{ order: LocalLlmNetworkOrderMode }>;
+  // 扫描模型目录残留
+  cacheScan: () => Promise<LocalLlmCleanupScan>;
+  // 清理确认的残留文件
+  cacheClean: (
+    context?: LocalLlmHandlerContext<{ paths: string[] }>,
+  ) => Promise<LocalLlmCleanupResult>;
   // 取消 Discover 下载任务
   cancelDiscoverDownload: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
@@ -1810,6 +1829,41 @@ export function createLocalLlmHandlers(
       } catch {
         throw unavailable();
       }
+    },
+    async networkProbe() {
+      return probeNetworkSources();
+    },
+    async networkOrder(context) {
+      const body = context?.requestBody?.body;
+      if (body !== undefined && !isRecord(body)) {
+        throw unavailable();
+      }
+      const order = body?.order;
+      if (order !== undefined && order !== 'hf-first' && order !== 'mirror-first' && order !== 'auto') {
+        throw unavailable();
+      }
+      if (order) {
+        setHfManualOrder(order === 'auto' ? null : order);
+      }
+      return { order: getHfManualOrder() };
+    },
+    async cacheScan() {
+      const service = requireService(getService);
+      return scanModelCleanup(service.getModelsDirectory());
+    },
+    async cacheClean(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      const modelsDir = service.getModelsDirectory();
+      if (
+        !modelsDir ||
+        !isRecord(body) ||
+        !Array.isArray(body.paths) ||
+        body.paths.some((item) => typeof item !== 'string')
+      ) {
+        throw unavailable();
+      }
+      return cleanModelLeftovers(modelsDir, body.paths as string[]);
     },
     async downloadDiscoverStatus(context) {
       const body = context?.requestBody?.body;
