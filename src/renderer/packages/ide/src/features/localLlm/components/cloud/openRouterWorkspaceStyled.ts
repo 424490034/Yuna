@@ -32,13 +32,18 @@ export const Title = styled.h1`
 
 // 卡片
 export const Card = styled.section`
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
+  border: 1px solid ${theme.border};
+  border-radius: var(--void-radius-lg);
   background: ${theme.panel};
-  padding: 12px 14px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+
+  > strong {
+    font-size: var(--void-font-size-md);
+    color: ${theme.textPrimary};
+  }
 `;
 
 // 行

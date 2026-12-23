@@ -63,6 +63,11 @@ export const ListItem = styled.button<{ $active: boolean }>`
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transition: background 0.15s ease;
+
+  &:hover {
+    background: ${(p) => (p.$active ? theme.selected : theme.hover)};
+  }
 `;
 
 // 列表项次要文字
