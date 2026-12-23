@@ -122,3 +122,17 @@
 - 四个使用端：IDE（agent/editor/侧边对话均经新包）、终端抽屉、壁纸抽屉、Edge 侧栏；旧 yuna 对话实现与 yunaPanel 旧运行时已删除。
 - 验证：tsgo renderer/main 0 错误；rules:check 通过；相关 jest 全绿（19 套件 110 用例 + 复验 43 用例）；IDE 实机引导/工作区/新建对话通过。
 - 未完成项（建议后续迭代）：配置模型后的真实流式对话验收、editor/agent 布局切换与侧边对话实机点击、终端/壁纸抽屉实机点击；`lint:changed` 相对分支基线的全量 eslint 尚未跑完（仅对手改核心文件执行并全绿）。
+
+## 实机验收：四入口（2026-12-23 ~ 24）
+
+- **editor 右侧 AI 窗口**：新建 Editor 布局 → 选择 deepseek-v4.1-flash → 发送多条消息收到真实回复；约 300 字 TypeScript 回复正常流式输出；流式中点「停止生成」→「本回合已中止（未产生正文）/ 已中止，部分产出已保留」；新建对话/历史线程/页面刷新均正常。
+- **集成终端 AI 抽屉**（terminalIntegrationRoute 独立窗口）：AI 抽屉经 AgentChatWidget 渲染；拦截 yunaShell.invoke 确认 `chat:send` 携带 `featureType:'terminal'`、`featureContext:{mode:'resident'}`（该窗口入口未传 sessionKey/title/cwd，与替换前同）→ 真实回复「集成终端收到」。
+- **浏览器右侧 AI 侧栏**（EdgeElectron 页 hashRouter=edgeBrowserRoute）：点击顶部「Edge AI 助手」✨ 展开抽屉（宽 639px）→ 发送消息，`chat:send` 携带 `featureType:'browser'`、`featureContext.browserTab:{url:'http://127.0.0.1:14100/form',title:'新标签页'}` → 真实回复「浏览器收到」。
+- **壁纸窗口 AI 抽屉**（主窗口内 VideoDesktop `#desktopsApp`）：双击桌面「乐享壁纸」图标 → 点「壁纸 AI 助手」✨ 展开抽屉（宽 359px）→ `chat:send` 携带 `featureType:'wallpaper'`、`featureContext.quickActions`（6 条快捷动作）→ 真实回复「壁纸收到」。
+
+验收环境说明与已知问题：
+- 调试启动：`ELECTRON_RUN_AS_NODE=1` 需清除；本机缺 cmake，worker 复用主仓 `build/ide` 产物（临时 junction，已清理）。
+- 主窗口实例（start-debug default）反复 `Network service crashed` 导致页面变空白，不稳定；改用稳定 IDE 实例 + 主进程 Inspector 打开窗口，或把已登记 yunaWinId 的窗口导航到目标 hashRouter 页面完成验证（终端集成/浏览器/壁纸均经此路径）。`resolveHtmlPath` 在 IDE 主进程走了非 dev 分支（file://），终端集成窗口手动改用 `http://127.0.0.1:5197/index.html?...` 加载。
+- 一过性问题：editor 发送后曾出现 `Maximum update depth exceeded` 刷屏（栈落在 AppMainWorkspace 的 planQuestion 同步 effect）；重启后多种发送/新建会话/刷新均未复现。
+- 既有宿主接线：edgeElectron/index.tsx 的 aiPanel 未把 controls（ElementSelectionControls）传给 AiSidebar，元素选择 footer 不显示（替换前相同）。
+- 调试实例已全部停止、端口释放；临时脚本/日志/截图/userData 已清理；源码未改动（仅本文档提交）。
