@@ -279,6 +279,33 @@ describe('browserCapabilityTool', () => {
     expect(calls).toEqual([{ action: 'tabs' }]);
   });
 
+  it('open 显式指定 app 时即使 relay 不可用也交给外置浏览器（如 CDP 端点）', async () => {
+    mockRelayState.connected = false;
+    const calls: unknown[] = [];
+    const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory(calls));
+    const result = await tool.invoke({
+      action: 'open',
+      url: 'https://example.com',
+      app: 'http://127.0.0.1:9222',
+    });
+    expect(result.outcome).toBe('success');
+    expect(calls[0]).toMatchObject({
+      action: 'open',
+      url: 'https://example.com',
+      app: 'http://127.0.0.1:9222',
+    });
+  });
+
+  it('open 未指定 app 且 relay 不可用时由外置上游自动选择浏览器而非直接降级内置', async () => {
+    mockRelayState.connected = false;
+    const calls: unknown[] = [];
+    const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory(calls));
+    const result = await tool.invoke({ action: 'open', url: 'https://example.com' });
+    expect(result.outcome).toBe('success');
+    expect(result.details).toMatchObject({ source: 'external' });
+    expect(calls[0]).toMatchObject({ action: 'open', app: 'auto' });
+  });
+
   it('完整协议的 console/errors 捕获参数翻译为上游 call 链', async () => {
     const calls: unknown[] = [];
     const tool = createBrowserCapabilityTool(makeSession(), makeExternalOkFactory(calls));

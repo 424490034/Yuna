@@ -364,15 +364,18 @@ export function createBrowserCapabilityTool(
       const record = toRecord(request);
       const action = typeof record?.action === 'string' ? record.action : '';
       const simplifiedOnly = SIMPLIFIED_ONLY_BROWSER_ACTIONS.has(action);
-      // info 简化动作沿用当前探活/恢复链，之后交给内置或 CUA；完整 open/targets 也需先探活 relay
-      if (simplifiedOnly || BROWSER_ROUTE_ACTIONS.has(action)) {
+      const explicitApp = record ? readBrowserApp(record) : undefined;
+      // info 简化动作沿用当前探活/恢复链，之后交给内置或 CUA；
+      // 完整 open/targets 仅在未显式指定 app 时探活 relay 作为恢复/策略提示，探活失败仍交由上游自动选择浏览器
+      const shouldProbeRelay = simplifiedOnly || (BROWSER_ROUTE_ACTIONS.has(action) && explicitApp === undefined);
+      if (shouldProbeRelay) {
         const unavailableReason = await resolveExternalAvailability(
           session,
           lastPreferences,
           options,
           lastBridge,
         );
-        if (unavailableReason) {
+        if (simplifiedOnly && unavailableReason) {
           return { kind: 'unavailable', reason: unavailableReason };
         }
       }
