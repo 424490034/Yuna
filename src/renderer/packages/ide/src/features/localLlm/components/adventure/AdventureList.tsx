@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Popconfirm } from 'antd';
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { CompassOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
@@ -43,22 +43,42 @@ const Intro = styled.p`
   line-height: 1.6;
 `;
 
-// 冒险行
+// 冒险行：hover 高亮上浮的行卡
 const Row = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
   border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
+  border-radius: var(--void-radius-lg);
   background: ${theme.panel};
   cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s ease;
 
   &:hover,
   &:focus-visible {
-    border-color: ${theme.border};
+    border-color: ${theme.accent};
     background: ${theme.hover};
+    transform: translateY(-1px);
   }
+`;
+
+// 冒险图标底座
+const RowIcon = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-md);
+  background: ${theme.overlay};
+  color: ${theme.accent};
+  font-size: 17px;
 `;
 
 // 冒险信息
@@ -70,7 +90,7 @@ const Info = styled.div`
 // 冒险标题
 const RowTitle = styled.div`
   color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
+  font-size: var(--void-font-size-md);
   font-weight: var(--void-font-weight-semibold);
   overflow-wrap: anywhere;
 `;
@@ -158,6 +178,9 @@ export function AdventureList(props: AdventureListProps): ReactElement {
                     }
                   }}
                 >
+                  <RowIcon>
+                    <CompassOutlined />
+                  </RowIcon>
                   <Info>
                     <RowTitle>
                       {item.title}

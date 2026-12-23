@@ -247,6 +247,11 @@ export const SessionRow = styled.div`
   gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid ${theme.borderSoft};
+  transition: background 0.15s ease;
+
+  &:hover {
+    background: ${theme.hover};
+  }
 
   &:last-child {
     border-bottom: none;
