@@ -62,11 +62,6 @@ export interface EdgePanelProps {
   onClose?: () => void;
 }
 
-// info 生成输入区片段 id
-function createSegmentId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
 // info 把捕获元素整理成可读上下文文本（写入输入区，随消息发送）
 function buildElementContextText(element: CapturedElement): string {
   const semantic = element.semantic;

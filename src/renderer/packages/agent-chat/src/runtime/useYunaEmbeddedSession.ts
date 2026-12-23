@@ -423,9 +423,13 @@ export function useYunaEmbeddedSession(
     [handleSend],
   );
 
+  // info 审批 setter 最新引用（会话切换清理不依赖 useCallback 函数）
+  const setToolApprovalRequestRef = useRef(setToolApprovalRequest);
+  setToolApprovalRequestRef.current = setToolApprovalRequest;
+
   // info 会话切换：清理上一会话的临时失败/审批态，避免错误卡跨会话残留
   useEffect(() => {
-    setToolApprovalRequest(null);
+    setToolApprovalRequestRef.current(null);
     setLastTurnUsage(null);
     resetInteractionGatesRef.current();
   }, [threads.currentId]);
