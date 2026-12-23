@@ -23,8 +23,13 @@ export const LocalLlmModalSkin = createGlobalStyle`
   }
 
   .local-llm-modal .ant-modal-title {
-    font-weight: var(--void-font-weight-semibold);
-    letter-spacing: 0.2px;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+
+  .local-llm-modal .ant-modal-body {
+    font-size: var(--void-font-size-md);
   }
 `;
 
