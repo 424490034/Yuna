@@ -140,3 +140,8 @@
 - IDE 团队 v2 任务板 UI：新增 chatRpc 	eam:board 读取本线程 Team Core 快照；新增 TeamBoardStrip（消息区顶部显示任务条：计数 + 每任务标题/owner/状态）与 --void 令牌样式；仅 team 模式且有任务时显示。
 - 未做页面实机核对。
 
+
+### IDE 侧清理盘点（第 3 轮）
+- chatRpc 旧团队派发入口已删；剩余旧引用集中在：ideTeamOrchestrator.ts 本体、useTeamSession/useStreamingChat/AppMainWorkspace 的旧 Team UI 恢复/事件处理、旧 teamTurns 历史、Team 专家设置。
+- 这些是下一步清理目标（旧 Team UI 下线尚未完成）。
+
