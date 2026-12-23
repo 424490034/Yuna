@@ -159,6 +159,31 @@
 
 - UI 对齐参考项目：调研参考项目前端形态 → 制定改造方案（yuna --void-* 主题体系内实现）→ 分模块实施 → 实机截图对比。
 
+## Round11-12：Plinth UI 复刻（Sir 指定 https://github.com/Scorp1o117/plinth）
+
+### 执行口径（已与 Sir 确认）
+
+- 布局完全复刻 Plinth：左侧 92px 图标导航栏（模型库/写作/冒险/编码/逆向/数据集/基准/文档/语音 + 底部开发者/云端/租卡）+ 顶栏状态胶囊。
+- 颜色跟随 IDE 当前主题：全部经 `plinthTokens` 映射 `--void-*`，零硬编码色；明暗双主题实机核对通过。
+- 字体用系统字体近似；按现有 12 个功能复刻排版，不引入 Plinth 独有功能。
+
+### 已落地提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `2ccaa0f46` | 外壳骨架：RailNav（徽标+选中态）+ TopStatusPill（呼吸点）+ 令牌层 plinthTokens/plinthShell.styles |
+| 页头提交 | 模型库页头：eyebrow「本地推理 · 模块 x」+ 30px 大标题 + 硬件胶囊 |
+| `a1890e162` | 运行态石板面板（CUDA·实例 eyebrow / 运行大标题 / live 胶囊 / 停止+去对话）+ 模型行 RowCard（圆形 thumb、量化/状态胶囊、tabular-nums 显存） |
+| 七页页头 | 写作/冒险/语音/GPU 租用/开发者/文档/OpenRouter eyebrow+ViewTitle |
+| 编码页头 | eyebrow 双层结构 + 面板底色 |
+| `28ff91e93` | 弹窗标题 19px/700 + 正文层级 |
+| 类型修复 | TopStatusPill 字段对齐契约、RunningSlab percent 判空、ProgressBarStripes 主题引用（typecheck 回基线 40） |
+
+### 实机截图验收
+
+- 明暗双主题：模型库（slab 运行态 + 行卡 + 状态胶囊联动）、写作页头均核对通过，无空白区块/文字粘连。
+- 门禁：localLlm 全量 **120 suites / 601 tests 全绿**（干净树，dev 公钥 stash 后跑）、ESLint exit 0、typecheck 基线 40。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
