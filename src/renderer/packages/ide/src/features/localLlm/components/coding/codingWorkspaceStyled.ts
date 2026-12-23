@@ -21,6 +21,7 @@ export const Header = styled.header`
   height: 48px;
   padding: 0 20px;
   border-bottom: 1px solid ${theme.borderSoft};
+  background: ${theme.panel};
 `;
 
 // 标题

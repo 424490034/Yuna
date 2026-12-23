@@ -14,13 +14,14 @@ export const Wrap = styled.div`
   flex-direction: column;
 `;
 
-// 顶栏
+// 顶栏：面板底色与正文区分层
 export const Header = styled.header`
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 10px 16px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  border-bottom: 1px solid ${theme.border};
+  background: ${theme.panel};
 `;
 
 // 主体
@@ -30,16 +31,18 @@ export const Body = styled.div`
   display: flex;
 `;
 
-// 左栏
+// 左栏：大纲列表区
 export const Side = styled.aside`
   width: 260px;
   flex-shrink: 0;
   overflow-y: auto;
-  border-right: 1px solid ${theme.borderSoft};
+  border-right: 1px solid ${theme.border};
+  background: ${theme.background};
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  scrollbar-width: thin;
 `;
 
 // 中间编辑区
