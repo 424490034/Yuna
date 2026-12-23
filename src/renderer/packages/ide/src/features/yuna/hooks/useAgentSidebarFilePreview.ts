@@ -12,7 +12,7 @@ import type {
 	AgentFilePreviewState,
 	AgentFilePreviewUnsupportedReason,
 } from '../hooks/useAgentFileReview';
-import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
+import type { AgentRightSidebarView } from '../hooks/agentRightSidebarView';
 
 type DiffPreview = {
 	diff: string;

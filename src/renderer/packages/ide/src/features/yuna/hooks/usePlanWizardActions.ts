@@ -14,7 +14,7 @@ import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type { AgentUserInputRequest, AgentUserInputSubmission } from '../types/agentSessionTypes';
 import type { TeamSessionState } from '../hooks/teamSessionTypes';
-import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
+import type { AgentRightSidebarView } from '../hooks/agentRightSidebarView';
 
 /** 与 App.tsx 内 onSendRef 的局部 OnSendOptions 等价（保持既有行为一致） */
 type OnSendOptions = {

@@ -29,7 +29,7 @@ import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftS
 import { AgentAiChangesPanel } from './AgentAiChangesPanel';
 import { DSH_FORGE_OPEN_CHANGES_EVENT } from '../../extensions/dshRuntime/dshForgeCompatibility';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
-import type { AgentRightSidebarView } from '../../hooks/useTeamSessionActions';
+import type { AgentRightSidebarView } from '../../hooks/agentRightSidebarView';
 // info 插件槽位：右侧栏插件 tab 面板（sidebar.right.tab 槽位的标题与贡献渲染）
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';

@@ -1,7 +1,7 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { TFunction } from '../i18n';
 import type { ChatMessage } from '../types/threadTypes';
-import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
+import type { AgentRightSidebarView } from '../hooks/agentRightSidebarView';
 import type { AgentSessionState } from '../hooks/useAgentSession';
 import type {
 	AgentSessionSnapshot,
