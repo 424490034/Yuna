@@ -271,6 +271,8 @@ export interface SessionSnapshotPersistOptions<T> {
   legacyPersist: (value: T) => void;
   // info 落盘异常回调（仅留痕，不抛出）
   onError?: (error: unknown) => void;
+  // info 落盘载荷投影钩子（可选）：写盘前对快照做投影（如剥离大字段），内存权威不受影响
+  serialize?: (value: T) => unknown;
   // info 定时器创建注入（测试用）
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   // info 定时器清除注入（测试用）
@@ -322,7 +324,7 @@ export function createSessionSnapshotPersist<T>(
       return;
     }
     try {
-      writeJsonFileAtomicSync(file, buildEnvelope(value));
+      writeJsonFileAtomicSync(file, buildEnvelope(options.serialize ? (options.serialize(value) as T) : value));
     } catch (error) {
       options.onError?.(error);
     }
@@ -341,7 +343,7 @@ export function createSessionSnapshotPersist<T>(
     }
     const run = writeChain.then(async () => {
       try {
-        await writeJsonFileAtomicAsync(file, buildEnvelope(value));
+        await writeJsonFileAtomicAsync(file, buildEnvelope(options.serialize ? (options.serialize(value) as T) : value));
       } catch (error) {
         options.onError?.(error);
       }

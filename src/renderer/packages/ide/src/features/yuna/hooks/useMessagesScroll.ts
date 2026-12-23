@@ -10,6 +10,10 @@ import {
 import type { ChatMessage } from '../types/threadTypes';
 
 export const MESSAGES_FOLLOW_BOTTOM_BUFFER_PX = 120;
+/** 触发向上分页的顶部接近阈值（px） */
+const MESSAGES_NEAR_TOP_THRESHOLD_PX = 80;
+/** 向上分页触发冷却（毫秒，防滚动风暴） */
+const MESSAGES_NEAR_TOP_COOLDOWN_MS = 800;
 const MESSAGES_MIN_SCROLLABLE_OVERFLOW_PX = 120;
 export const MESSAGES_SCROLL_TO_BOTTOM_BUTTON_DISTANCE_PX = 180;
 const MESSAGES_THREAD_OPEN_SETTLE_DELAY_MS = 420;
@@ -104,6 +108,8 @@ export type UseMessagesScrollParams = {
 	awaitingReply: boolean;
 	/** 会话自动滚动开关（关闭后停止贴底跟随等一切自动滚动，用户手动跳底仍可用） */
 	autoScrollEnabled?: boolean;
+	/** 滚动接近顶部回调（分页翻页入口；缺省不启用）。触发后有冷却，避免风暴 */
+	onNearTop?: () => void;
 	/** 消息 track 的渲染键：composerMode 等导致 track 重挂载时用于重绑观察者 */
 	trackKey?: string;
 };
@@ -358,10 +364,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		messages,
 		messagesThreadId,
 		messagesThreadIdRef,
-		awaitingReply,
-		autoScrollEnabled = true,
-		trackKey,
-	} = params;
+	awaitingReply,
+	autoScrollEnabled = true,
+	trackKey,
+	onNearTop,
+} = params;
 
 	const messagesViewportRef = useRef<HTMLDivElement>(null);
 	const messagesTrackRef = useRef<HTMLDivElement>(null);
@@ -406,6 +413,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	/** 会话自动滚动开关（ref 供事件回调读取最新值，避免闭包过期） */
 	const autoScrollEnabledRef = useRef(autoScrollEnabled);
 	autoScrollEnabledRef.current = autoScrollEnabled;
+	/** 顶部翻页回调（ref 镜像：滚动处理器读最新值，不随入参重建） */
+	const onNearTopRef = useRef(onNearTop);
+	onNearTopRef.current = onNearTop;
+	/** 上次顶部翻页触发时刻（冷却窗口基准） */
+	const lastNearTopFiredAtRef = useRef(0);
 
 	const clearScrollToBottomButtonSuppression = useCallback(() => {
 		suppressScrollToBottomButtonRef.current = false;
@@ -709,6 +721,17 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 
 	const onMessagesScroll = useCallback(() => {
 		syncMessagesScrollState('user');
+		// info 接近顶部触发分页翻页（有冷却窗口，防风暴）；仅用户滚动来源触发
+		if (onNearTopRef.current) {
+			const viewport = messagesViewportRef.current;
+			if (viewport && viewport.scrollTop <= MESSAGES_NEAR_TOP_THRESHOLD_PX) {
+				const now = Date.now();
+				if (now - lastNearTopFiredAtRef.current >= MESSAGES_NEAR_TOP_COOLDOWN_MS) {
+					lastNearTopFiredAtRef.current = now;
+					onNearTopRef.current();
+				}
+			}
+		}
 		// info 用户滚动后若保持贴底意图：立即踢统一循环追向内容底（循环按距离判定，贴稳不写）
 		if (pinMessagesToBottomRef.current) {
 			scheduleFollow();

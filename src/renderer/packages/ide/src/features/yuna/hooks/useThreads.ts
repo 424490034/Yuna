@@ -218,6 +218,10 @@ export function useThreads(
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const confirmDeleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+	/** 线程历史分页态（每线程：是否还有更早消息 + 向前翻页游标 + 服务端总数） */
+	const [threadPagingState, setThreadPagingState] = useState<
+		ReadonlyMap<string, { hasMore: boolean; cursor: string | null; total: number }>
+	>(new Map());
 	const [msgState, setMsgState] = useState<{ messages: ChatMessage[]; threadId: string | null }>({
 		messages: [],
 		threadId: null,
@@ -621,9 +625,17 @@ export function useThreads(
 					const dev = isDevEnv;
 					const tIpcStart = dev && typeof performance !== 'undefined' ? performance.now() : 0;
 					try {
-						const r = (await shell.invoke('threads:messages', id)) as {
+						// info 首屏按尾部窗口拉取（默认 60 条）：长会话不再全量传输/上屏，
+						// info 更早历史经 loadMoreMessages 沿游标增量翻页
+						const r = (await shell.invoke('threads:messages', id, {
+							mode: 'tail',
+							limit: 60,
+						})) as {
 							ok: boolean;
 							messages?: ChatMessage[];
+							threadHasMore?: boolean;
+							threadNextCursor?: string | null;
+							threadTotal?: number;
 							teamSession?: unknown;
 							teamTurns?: unknown;
 							agentSession?: unknown;
@@ -662,6 +674,16 @@ export function useThreads(
 							startTransition(() => {
 								const incoming = r.messages!;
 								setMessageLoadState({ threadId: id, phase: 'ready' });
+								// info 记录尾部窗口分页态（all 路径无游标字段 = 无更早历史）
+								setThreadPagingState((prev) => {
+									const next = new Map(prev);
+									next.set(id, {
+										hasMore: r.threadHasMore === true,
+										cursor: r.threadNextCursor ?? null,
+										total: r.threadTotal ?? incoming.length,
+									});
+									return next;
+								});
 								setMsgState((prev) => {
 									if (prev.threadId === id && chatMessagesListEqual(prev.messages, incoming)) {
 										return prev;
@@ -800,6 +822,69 @@ export function useThreads(
 		loadMessagesInflightByIdRef.current.clear();
 	}, [cancelPendingThreadOrder, resetThreadListVersions]);
 
+	/** 向前翻页进行中标记（并发去重：同一游标只发一次请求） */
+	const loadMoreInflightRef = useRef<Set<string>>(new Set());
+
+	/**
+	 * 向前翻页：沿游标拉取当前线程更早的一页消息并 prepend 上屏。
+	 * @param id 线程 id
+	 * @returns 是否仍有更早历史（供调用方决定是否继续显示加载入口）
+	 */
+	const loadMoreMessages = useCallback(
+		async (id: string): Promise<boolean> => {
+			if (!shell) return false;
+			const paging = threadPagingState.get(id);
+			if (!paging || !paging.hasMore || !paging.cursor) return false;
+			if (loadMoreInflightRef.current.has(id)) return false;
+			loadMoreInflightRef.current.add(id);
+			try {
+				// info head 模式沿游标向后取一页（服务端游标 = 上页窗口首条 id，语义为「取该条之后」）
+				const r = (await shell.invoke('threads:messages', id, {
+					mode: 'head',
+					cursor: paging.cursor,
+					limit: 60,
+				})) as {
+					ok: boolean;
+					messages?: ChatMessage[];
+					nextCursor?: string | null;
+					hasMore?: boolean;
+				};
+				if (!r.ok || !r.messages || r.messages.length === 0) {
+					// info 无更早数据：收敛分页态防止重复请求
+					setThreadPagingState((prev) => {
+						const next = new Map(prev);
+						next.set(id, { ...paging, hasMore: false, cursor: null });
+						return next;
+					});
+					return false;
+				}
+				const older = r.messages;
+				setThreadPagingState((prev) => {
+					const next = new Map(prev);
+					next.set(id, {
+						hasMore: r.hasMore === true,
+						cursor: r.nextCursor ?? null,
+						total: paging.total,
+					});
+					return next;
+				});
+				startTransition(() => {
+					setMsgState((prevMsg) => {
+						if (prevMsg.threadId !== id) return prevMsg;
+						const seen = new Set(prevMsg.messages.map((m) => m.id));
+						const fresh = older.filter((m) => !m.id || !seen.has(m.id));
+						if (fresh.length === 0) return prevMsg;
+						return { messages: [...fresh, ...prevMsg.messages], threadId: id };
+					});
+				});
+				return r.hasMore === true;
+			} finally {
+				loadMoreInflightRef.current.delete(id);
+			}
+		},
+		[shell, threadPagingState]
+	);
+
 	return {
 		threads,
 		setThreads,
@@ -848,6 +933,8 @@ export function useThreads(
 		refreshAgentSidebarThreads,
 		sidebarThreadsByPathKey,
 		loadMessages,
+		loadMoreMessages,
+		threadPaging: threadPagingState,
 		cacheThreadStateForWorkspace,
 		restoreThreadStateForWorkspace,
 		getCachedThreadsForWorkspace,

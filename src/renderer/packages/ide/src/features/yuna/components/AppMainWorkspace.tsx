@@ -964,6 +964,7 @@ function AppMainWorkspaceInner() {
     refreshAgentSidebarThreads,
     sidebarThreadsByPathKey,
     loadMessages,
+    loadMoreMessages,
     cacheThreadStateForWorkspace,
     restoreThreadStateForWorkspace,
     getCachedThreadsForWorkspace,
@@ -7583,6 +7584,12 @@ function AppMainWorkspaceInner() {
     awaitingReply,
     autoScrollEnabled: chatAutoScrollEnabled,
     trackKey: buildConversationRenderKey(messagesThreadId, composerMode),
+    // info 滚近顶部触发历史翻页：长会话首屏只有尾部窗口，更早历史沿游标增量加载
+    onNearTop: loadMoreMessages ? () => {
+      if (currentIdRef.current) {
+        void loadMoreMessages(currentIdRef.current);
+      }
+    } : undefined,
   });
 
   /**

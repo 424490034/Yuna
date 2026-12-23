@@ -1282,6 +1282,11 @@ const chatStore = new Store<Record<string, unknown>>({
 // info 防抖落盘窗口（毫秒，值为 100）
 const CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS = 100;
 
+// info 主快照落盘时每线程保留的消息尾部窗口（条数）：
+// info 完整历史权威在每线程 JSONL 文件；该窗口只为 hydrate 前读路径与无会话文件的线程兜底，
+// info 截断后主快照不再随对话轮数线性膨胀（实测 29MB 级 → KB 级）
+const CHAT_SNAPSHOT_PERSISTED_TAIL = 200;
+
 /** 快照原子镜像文件名（userData/yuna-sessions 下，供崩溃恢复） */
 const CHAT_SNAPSHOT_MIRROR_FILE = 'ide-chat-snapshot.json';
 
@@ -1313,6 +1318,18 @@ const chatSnapshotPersist = createSessionSnapshotPersist<IdeChatSnapshot>({
   resolveFile: chatSnapshotMirrorFile,
   debounceMs: CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS,
   legacyPersist: persistChatSnapshotLegacy,
+  // info 落盘投影：消息表按线程截断为尾部窗口——
+  // info 29MB 级快照的全量 stringify/写盘是主进程周期性阻塞与切换卡顿的主因；
+  // info 完整历史权威在 JSONL（hydrate 按视图合并，快照窗口消息按 id 去重不重复），
+  // info 尾部窗口为无会话文件的线程兜底与 hydrate 前窗口提供近期消息；内存权威不受影响
+  serialize: (snapshot) => {
+    const messages: Record<string, IdeChatMessage[]> = {};
+    for (const [threadId, list] of Object.entries(snapshot.messages)) {
+      messages[threadId] =
+        list.length > CHAT_SNAPSHOT_PERSISTED_TAIL ? list.slice(-CHAT_SNAPSHOT_PERSISTED_TAIL) : list;
+    }
+    return { ...snapshot, messages };
+  },
   onError: (error) => {
     aiLogger.error(`[ideChat] snapshot atomic persist failed: ${String(error)}`);
   },
@@ -3335,6 +3352,10 @@ interface ThreadMessagePageRequest {
   cursor?: string;
   // info 本页最大条数
   limit?: number;
+  // info 取数方向：head=自游标向后（旧行为）；tail=尾部窗口（首屏），向前翻页游标即上一页窗口首条 id
+  mode?: 'head' | 'tail';
+  // info tail 模式下要求返回全量（rewind/编辑等内部链路显式声明）
+  all?: boolean;
 }
 
 /**
@@ -3346,15 +3367,19 @@ function parseThreadMessagePageRequest(value: unknown): ThreadMessagePageRequest
   if (typeof value !== 'object' || value === null) {
     return null;
   }
-  const candidate = value as { cursor?: unknown; limit?: unknown };
+  const candidate = value as { cursor?: unknown; limit?: unknown; mode?: unknown; all?: unknown };
   const hasCursor = typeof candidate.cursor === 'string' && candidate.cursor.length > 0;
   const hasLimit = typeof candidate.limit === 'number' && Number.isFinite(candidate.limit);
-  if (!hasCursor && !hasLimit) {
+  const hasMode = candidate.mode === 'head' || candidate.mode === 'tail';
+  const hasAll = candidate.all === true;
+  if (!hasCursor && !hasLimit && !hasMode && !hasAll) {
     return null;
   }
   return {
     ...(hasCursor ? { cursor: candidate.cursor as string } : {}),
     ...(hasLimit ? { limit: candidate.limit as number } : {}),
+    ...(hasMode ? { mode: candidate.mode as 'head' | 'tail' } : {}),
+    ...(hasAll ? { all: true } : {}),
   };
 }
 
@@ -12275,6 +12300,58 @@ async function executeChatRpcAction(
       // info 分页请求：只返回本页消息与下一页游标（新增字段可选，旧字段形状不变）
       if (pageRequest && threadId) {
         try {
+          // info tail 模式 + all：内部链路显式要全量（rewind/编辑等），保持旧全量形状
+          if (pageRequest.all) {
+            const transcriptAll = await loadThreadTranscriptMessages(
+              threadId,
+              snapshot.messages[threadId] ?? [],
+            );
+            return {
+              ok: true,
+              messages: finalizeMessages(transcriptAll),
+              agentSession: sessionEntry
+                ? attachSubAgentLiveOutput(buildAgentSessionSnapshot(threadId, sessionEntry))
+                : null,
+              codeCliAcpBinding,
+              ...(teamSession ? { teamSession } : {}),
+              ...(teamTurns.length > 0 ? { teamTurns } : {}),
+              ...(liveTurn ? { liveTurn } : {}),
+            };
+          }
+          // info tail 首屏：取尾部窗口（最多 limit 条），游标指向窗口首条之前（向前翻页起点）
+          if (pageRequest.mode === 'tail') {
+            const tailLimit = Math.min(
+              MAX_SNAPSHOT_MESSAGE_PAGE,
+              Math.max(1, Math.floor(pageRequest.limit ?? DEFAULT_SESSION_MESSAGE_PAGE_LIMIT)),
+            );
+            const sourceTail = await loadThreadTranscriptMessages(
+              threadId,
+              snapshot.messages[threadId] ?? [],
+            );
+            const startTail = Math.max(0, sourceTail.length - tailLimit);
+            const window = sourceTail.slice(startTail);
+            const hasMoreTail = startTail > 0;
+            const first = window[0];
+            // info 向前翻页游标：窗口首条 id；head 模式从「该 id 之后」继续取数
+            const prevCursor =
+              hasMoreTail && first
+                ? encodeSessionMessageCursor({ id: first.id, index: startTail })
+                : null;
+            return {
+              ok: true,
+              messages: finalizeMessages(window),
+              threadHasMore: hasMoreTail,
+              threadNextCursor: prevCursor,
+              threadTotal: sourceTail.length,
+              agentSession: sessionEntry
+                ? attachSubAgentLiveOutput(buildAgentSessionSnapshot(threadId, sessionEntry))
+                : null,
+              codeCliAcpBinding,
+              ...(teamSession ? { teamSession } : {}),
+              ...(teamTurns.length > 0 ? { teamTurns } : {}),
+              ...(liveTurn ? { liveTurn } : {}),
+            };
+          }
           const page = await loadThreadMessagePage(
             threadId,
             snapshot.messages[threadId] ?? [],
@@ -12666,7 +12743,9 @@ async function executeChatRpcAction(
       const snapshot = readSnapshot();
       const previousThreadId = readCurrentId(snapshot, yunaWinId);
       writeCurrentId(snapshot, yunaWinId, threadId || null);
-      writeSnapshot(snapshot);
+      // info 焦点游标仅是窗口级 UI 状态：走轻量落盘通道（内存权威 + 防抖原子写），
+      // 不触发 JSONL 镜像与保留治理——长会话快照全量序列化是切换卡顿的主因，游标写不必付全量成本
+      persistSnapshotFieldsSoon(snapshot);
       // info 切换会话即作废旧会话的空闲维护（串行应用，并发切换最终状态确定）；
       // info 同一线程重复选中不算切换，保留其已排程维护
       if (previousThreadId !== (threadId || null)) {
