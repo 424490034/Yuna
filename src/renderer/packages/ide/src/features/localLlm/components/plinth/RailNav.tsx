@@ -12,9 +12,11 @@ import {
   DatabaseOutlined,
   ExperimentOutlined,
   FileSearchOutlined,
+  HomeOutlined,
   HddOutlined,
   LineChartOutlined,
   SoundOutlined,
+  SettingOutlined,
 } from '@ant-design/icons';
 import localLlmLogo from '../../../../assets/local-llm.png';
 import {
@@ -27,6 +29,7 @@ import {
 
 // 导航模式
 export type RailMode =
+  | 'studio'
   | 'library'
   | 'writing'
   | 'adventure'
@@ -38,7 +41,8 @@ export type RailMode =
   | 'voice'
   | 'developer'
   | 'openrouter'
-  | 'vast';
+  | 'vast'
+  | 'settings';
 
 // 导航项定义
 interface RailEntry {
@@ -54,6 +58,7 @@ interface RailEntry {
 
 // 导航清单
 const ENTRIES: RailEntry[] = [
+  { id: 'studio', icon: <HomeOutlined />, label: '工作台' },
   { id: 'library', icon: <HddOutlined />, label: '模型库' },
   { id: 'writing', icon: <BookOutlined />, label: '写作' },
   { id: 'adventure', icon: <CompassOutlined />, label: '冒险' },
@@ -66,6 +71,7 @@ const ENTRIES: RailEntry[] = [
   { id: 'developer', icon: <ApiOutlined />, label: '开发者', foot: true },
   { id: 'openrouter', icon: <LineChartOutlined />, label: '云端', foot: true },
   { id: 'vast', icon: <CloudServerOutlined />, label: '租卡', foot: true },
+  { id: 'settings', icon: <SettingOutlined />, label: '设置', foot: true },
 ];
 
 // 导航栏属性

@@ -1,7 +1,7 @@
 /**
  * 本地模型页模式切换冒烟测试：模型库 / Adventure / Writing / Coding / Reverse engineering。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { LocalLlmPage } from '../index';
 import { localLlmApi } from '../apis/localLlmApi';
@@ -17,6 +17,10 @@ jest.mock('../hooks/useLocalLlmController', () => ({
 
 jest.mock('../apis/localLlmApi', () => ({
   localLlmApi: {
+    readSnapshot: jest.fn(async () => {
+      const { READY_SNAPSHOT } = jest.requireActual('./helpers/localLlmTestUtils');
+      return READY_SNAPSHOT;
+    }),
     adventureList: jest.fn(async () => []),
     adventureStarters: jest.fn(async () => []),
     adventureModels: jest.fn(async () => []),
@@ -105,48 +109,57 @@ describe('LocalLlmPage 模式切换', () => {
 
   it('可在模型库与四个模式之间切换', async () => {
     render(<LocalLlmPage />);
+    // 默认落在工作台：包含「下一步」引导列与统一 API 条
+    expect(screen.getByText('下一步')).toBeInTheDocument();
+    expect(screen.getByText('统一 API 地址')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: '本地模型功能导航' });
+
+    fireEvent.click(within(nav).getByText('模型库'));
     expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('写作'));
+    fireEvent.click(within(nav).getByText('写作'));
     await waitFor(() => expect(screen.getByText('你的写作项目')).toBeInTheDocument());
     expect(localLlmApi.writingList).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('编码'));
+    fireEvent.click(within(nav).getByText('编码'));
     expect(screen.getByLabelText('Coding 对话')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('逆向'));
+    fireEvent.click(within(nav).getByText('逆向'));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /新建会话/ })).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByText('数据集'));
+    fireEvent.click(within(nav).getByText('数据集'));
     await waitFor(() => expect(screen.getByText('Datasets')).toBeInTheDocument());
     expect(localLlmApi.datasetList).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('基准'));
+    fireEvent.click(within(nav).getByText('基准'));
     await waitFor(() => expect(localLlmApi.wbenchList).toHaveBeenCalled());
     expect(screen.getAllByText('写作基准').length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByText('开发者'));
+    fireEvent.click(within(nav).getByText('开发者'));
     await waitFor(() => expect(screen.getByText('本地 API 服务器')).toBeInTheDocument());
     expect(localLlmApi.apiServerStatus).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText('云端'));
+    fireEvent.click(within(nav).getByText('云端'));
     await waitFor(() => expect(localLlmApi.cloudState).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('语音'));
+    fireEvent.click(within(nav).getByText('语音'));
     await waitFor(() => expect(localLlmApi.voiceStatus).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('文档'));
+    fireEvent.click(within(nav).getByText('文档'));
     await waitFor(() => expect(localLlmApi.ragList).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('租卡'));
+    fireEvent.click(within(nav).getByText('租卡'));
     await waitFor(() => expect(localLlmApi.vastStatus).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('冒险'));
+    fireEvent.click(within(nav).getByText('冒险'));
     await waitFor(() => expect(screen.getByRole('button', { name: /新建冒险/ })).toBeInTheDocument());
 
-    fireEvent.click(screen.getByText('模型库'));
+    fireEvent.click(within(nav).getByText('设置'));
+    expect(screen.getByRole('heading', { name: '基础' })).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByText('模型库'));
     expect(screen.getByRole('heading', { name: '本地模型' })).toBeInTheDocument();
   });
 });

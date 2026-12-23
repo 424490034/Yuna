@@ -34,9 +34,33 @@ import {
   TopBar,
   TopActions,
   SlabSkin,
+  TabPill,
 } from '../theme/plinthShell.styles';
+import { StudioWorkspace } from '../components/studio/StudioWorkspace';
+import type { StudioTarget } from '../components/studio/StudioWorkspace';
+import { FindModelsView } from '../components/studio/FindModelsView';
+import { SettingsWorkspace } from '../components/studio/SettingsWorkspace';
+import styled from 'styled-components';
+import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
+
+// 模型页列容器（含顶部页签）
+const LibraryHubWrap = styled.div`
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: ${theme.background};
+`;
+
+// 模型页「我的模型 / 找模型」胶囊页签行
+const HubTabs = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px 0;
+`;
 
 // 就绪后的工作区属性
 interface ReadyWorkspaceProps {
@@ -47,12 +71,28 @@ interface ReadyWorkspaceProps {
 // 就绪后的工作区：左导航骨架 + 统一失败提示 + 当前功能页
 function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | null {
   // 当前工作区模式
-  const [mode, setMode] = useState<RailMode>('library');
+  const [mode, setMode] = useState<RailMode>('studio');
+  // 模型页内的页签：我的模型 / 找模型
+  const [hubTab, setHubTab] = useState<'mine' | 'find'>('mine');
   // 读取当前快照
   const snapshot = controller.snapshot;
   if (!snapshot) {
     return null;
   }
+  // 工作台快捷跳转
+  const handleStudioNavigate = (target: StudioTarget): void => {
+    if (target === 'find') {
+      setHubTab('find');
+      setMode('library');
+      return;
+    }
+    if (target === 'library') {
+      setHubTab('mine');
+      setMode('library');
+      return;
+    }
+    setMode(target);
+  };
   return (
     <AppShell>
       <RailNav mode={mode} onMode={setMode} />
@@ -85,11 +125,40 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
               />
             </FailureBanner>
           ) : null}
-          {mode === 'library' ? (
-            <ModelLibrary
+          {mode === 'studio' ? (
+            <StudioWorkspace
               controller={controller}
               snapshot={snapshot}
-              onGoChat={() => setMode('coding')}
+              onNavigate={handleStudioNavigate}
+            />
+          ) : mode === 'library' ? (
+            <LibraryHubWrap>
+              <HubTabs>
+                <TabPill type="button" $active={hubTab === 'mine'} onClick={() => setHubTab('mine')}>
+                  我的模型
+                </TabPill>
+                <TabPill type="button" $active={hubTab === 'find'} onClick={() => setHubTab('find')}>
+                  找模型
+                </TabPill>
+              </HubTabs>
+              {hubTab === 'mine' ? (
+                <ModelLibrary
+                  controller={controller}
+                  snapshot={snapshot}
+                  onGoChat={() => setMode('coding')}
+                />
+              ) : (
+                <FindModelsView />
+              )}
+            </LibraryHubWrap>
+          ) : mode === 'settings' ? (
+            <SettingsWorkspace
+              snapshot={snapshot}
+              onRefresh={() => void controller.refresh()}
+              onScan={() => void controller.scanModels()}
+              scanning={controller.pending.has('scanModels')}
+              onGoDeveloper={() => setMode('developer')}
+              onGoVoice={() => setMode('voice')}
             />
           ) : mode === 'vast' ? (
             <VastWorkspace />

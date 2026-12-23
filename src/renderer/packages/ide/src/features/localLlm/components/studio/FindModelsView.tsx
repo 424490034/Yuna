@@ -1,0 +1,323 @@
+/**
+ * 找模型整页视图：搜索 + 显存档位 + 本机可运行判断 + 三列模型卡墙（Plinth 原型）。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Button, Input, Spin } from 'antd';
+import {
+  CheckCircleOutlined,
+  DownloadOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import {
+  type LocalLlmDiscoverFile,
+  type LocalLlmDiscoverModel,
+  type LocalLlmModelDownloadStatus,
+} from '../../../../../../../../shared/localLlm/contracts';
+import { localLlmApi } from '../../apis/localLlmApi';
+import { formatBytes } from '../../utils/modelFormat';
+import { ChipPill, TabPill } from '../../theme/plinthShell.styles';
+import {
+  VRAM_TIERS_GB,
+  defaultTierGb,
+  fitLabel,
+  formatCount,
+  isActiveDownload,
+  pickRecommendedFile,
+  repoFitBadge,
+} from '../discoverHelpers';
+import {
+  CardActions,
+  CardEyebrow,
+  CardGrid,
+  CardTitle,
+  FileBox,
+  FileLine,
+  FileName,
+  FindWrap,
+  HintBox,
+  HardwareLine,
+  KvGrid,
+  RepoCard,
+  SearchRow,
+  SortRow,
+} from './findModelsStyled';
+
+// 排序模式
+type SortMode = 'recommend' | 'trend' | 'downloads';
+
+// 自动探测文件详情的仓库数
+const PROBE_COUNT = 9;
+
+// 找模型整页视图
+export function FindModelsView(): ReactElement {
+  // 搜索关键词
+  const [query, setQuery] = useState('');
+  // 搜索结果
+  const [models, setModels] = useState<LocalLlmDiscoverModel[] | null>(null);
+  // 搜索中
+  const [loading, setLoading] = useState(false);
+  // 失败态
+  const [failed, setFailed] = useState(false);
+  // 探测的文件详情
+  const [probeMap, setProbeMap] = useState<Record<string, LocalLlmDiscoverFile[]>>({});
+  // 展开详情的仓库
+  const [openId, setOpenId] = useState<string | null>(null);
+  // 显存档位 GB
+  const [tierGb, setTierGb] = useState(12);
+  // 显卡描述
+  const [gpuLabel, setGpuLabel] = useState('本机');
+  // 排序模式
+  const [sortMode, setSortMode] = useState<SortMode>('recommend');
+  // 当前下载任务
+  const [task, setTask] = useState<LocalLlmModelDownloadStatus | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
+
+  // 初始化本机显存档位
+  useEffect(() => {
+    let active = true;
+    void localLlmApi
+      .readSnapshot()
+      .then((snap) => {
+        if (!active) return;
+        const gpus = snap.capabilities?.hardware?.gpus ?? [];
+        const top = [...gpus].sort((a, b) => b.memoryBytes - a.memoryBytes)[0] ?? null;
+        if (top) {
+          setGpuLabel(`${top.name} · ${Math.round(top.memoryBytes / 1024 ** 3)} GB 显存`);
+          setTierGb(defaultTierGb(top.memoryBytes));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 下载任务轮询
+  useEffect(() => {
+    if (!task || !isActiveDownload(task.state)) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void localLlmApi
+        .getDiscoverDownloadStatus(task.taskId)
+        .then(setTask)
+        .catch(() => undefined);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [task]);
+
+  // 搜索仓库并自动探测文件大小
+  const runSearch = useCallback(
+    async (keyword: string) => {
+      const q = keyword.trim();
+      if (!q || loading) return;
+      setLoading(true);
+      setFailed(false);
+      try {
+        const found = await localLlmApi.discoverModels(q, 24);
+        setModels(found);
+        setProbeMap({});
+        setOpenId(null);
+        const results = await Promise.allSettled(
+          found.slice(0, PROBE_COUNT).map(async (m) => ({
+            id: m.id,
+            files: await localLlmApi.discoverModelFiles(m.id),
+          })),
+        );
+        const next: Record<string, LocalLlmDiscoverFile[]> = {};
+        for (const item of results) {
+          if (item.status === 'fulfilled') {
+            next[item.value.id] = item.value.files;
+          }
+        }
+        setProbeMap(next);
+      } catch {
+        setFailed(true);
+        setModels(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [loading],
+  );
+
+  // 下载指定文件
+  const startDownload = useCallback(
+    async (repoId: string, file: LocalLlmDiscoverFile) => {
+      if (isActiveDownload(task?.state)) return;
+      try {
+        setTask(
+          await localLlmApi.startDiscoverDownload({
+            repoId,
+            fileName: file.name,
+            sha256: file.sha256,
+            sizeBytes: file.sizeBytes,
+          }),
+        );
+      } catch {
+        setFailed(true);
+      }
+    },
+    [task?.state],
+  );
+
+  // 按排序模式整理展示
+  const ordered = useMemo(() => {
+    if (!models) return [];
+    const tierBytes = tierGb * 1024 ** 3;
+    const list = [...models];
+    if (sortMode === 'downloads') {
+      return list.sort((a, b) => b.downloads - a.downloads);
+    }
+    if (sortMode === 'trend') {
+      return list.sort((a, b) => b.likes - a.likes || b.downloads - a.downloads);
+    }
+    const rank = (m: LocalLlmDiscoverModel): number => {
+      const rec = pickRecommendedFile(probeMap[m.id] ?? [], tierBytes);
+      return rec ? (rec.fit === 'fits' ? 2 : 1) : 0;
+    };
+    return list.sort((a, b) => rank(b) - rank(a) || b.downloads - a.downloads);
+  }, [models, probeMap, sortMode, tierGb]);
+
+  // 下载完成后列表高亮
+  const downloadedOf = (repoId: string, fileName: string): boolean =>
+    task?.repoId === repoId && task.fileName === fileName && task.state === 'done';
+
+  return (
+    <FindWrap>
+      <SearchRow>
+        <Input
+          value={query}
+          placeholder="搜索任何 Hugging Face 模型，或粘贴链接"
+          prefix={<SearchOutlined />}
+          allowClear
+          onChange={(event) => setQuery(event.target.value)}
+          onPressEnter={() => void runSearch(query)}
+        />
+        <Button type="primary" loading={loading} disabled={loading || !query.trim()} onClick={() => void runSearch(query)}>
+          搜索
+        </Button>
+      </SearchRow>
+
+      <SortRow>
+        <TabPill type="button" $active={sortMode === 'recommend'} onClick={() => setSortMode('recommend')}>
+          为这台电脑推荐
+        </TabPill>
+        <TabPill type="button" $active={sortMode === 'trend'} onClick={() => setSortMode('trend')}>
+          热门趋势
+        </TabPill>
+        <TabPill type="button" $active={sortMode === 'downloads'} onClick={() => setSortMode('downloads')}>
+          下载最多
+        </TabPill>
+      </SortRow>
+
+      <HardwareLine>
+        <span>这台电脑：{gpuLabel} ?</span>
+        <span>换个显存档位看看：</span>
+        {VRAM_TIERS_GB.map((gb) => (
+          <TabPill key={gb} type="button" $active={gb === tierGb} onClick={() => setTierGb(gb)}>
+            {gb >= 24 ? '24 GB 以上' : `${gb} GB`}
+          </TabPill>
+        ))}
+        <ChipPill>已选 {tierGb} GB 档位</ChipPill>
+      </HardwareLine>
+
+      {task ? (
+        <HardwareLine>
+          <span>
+            {task.fileName}：{task.state === 'done' ? '下载完成（模型库已可加载）' : task.state === 'failed' ? `下载失败 ${task.error ?? ''}` : `下载中 ${task.totalBytes ? Math.round((task.loadedBytes / task.totalBytes) * 100) : 0}%`}
+          </span>
+          {isActiveDownload(task.state) ? (
+            <Button size="small" shape="round" loading={cancelBusy} disabled={cancelBusy} onClick={() => { setCancelBusy(true); void localLlmApi.cancelDiscoverDownload(task.taskId).then(setTask).finally(() => setCancelBusy(false)); }}>
+              取消下载
+            </Button>
+          ) : null}
+        </HardwareLine>
+      ) : null}
+
+      {loading ? (
+        <HintBox>
+          <Spin size="small" /> 正在搜索仓库并判断本机适配…
+        </HintBox>
+      ) : failed ? (
+        <HintBox>搜索失败：主源与镜像暂时都无法访问，稍后重试。</HintBox>
+      ) : models === null ? (
+        <HintBox>输入关键词搜索 Hugging Face GGUF 模型；也可以试试 qwen2.5、smollm2、llama-3.2。</HintBox>
+      ) : ordered.length === 0 ? (
+        <HintBox>没有找到匹配的 GGUF 仓库。</HintBox>
+      ) : (
+        <CardGrid>
+          {ordered.slice(0, 12).map((model) => {
+            const tierBytes = tierGb * 1024 ** 3;
+            const files = probeMap[model.id] ?? [];
+            const rec = pickRecommendedFile(files, tierBytes);
+            const badge = repoFitBadge(files, tierBytes);
+            const quants = [...new Set(files.map((f) => f.quantization).filter(Boolean))].slice(0, 3).join(' / ');
+            const isDone = rec ? downloadedOf(model.id, rec.name) : false;
+            return (
+              <RepoCard key={model.id}>
+                <CardEyebrow>GGUF · {model.ggufFiles.length} 个文件{quants ? ` · ${quants}` : ''}</CardEyebrow>
+                <CardTitle>{model.id}</CardTitle>
+                <div>
+                  {badge ? <ChipPill $tone={badge.tone}>{badge.label}</ChipPill> : <ChipPill>适配判断中</ChipPill>}
+                </div>
+                <KvGrid>
+                  <dt>推荐权重</dt>
+                  <dd>{rec ? `${rec.quantization ?? ''} · ${formatBytes(rec.sizeBytes)}` : '查看详情挑选'}</dd>
+                  <dt>下载次数</dt>
+                  <dd>{formatCount(model.downloads)}</dd>
+                  <dt>点赞</dt>
+                  <dd>{formatCount(model.likes)} · {model.gated ? '需授权' : '公开'}</dd>
+                </KvGrid>
+                <CardActions>
+                  <Button size="small" onClick={() => setOpenId(openId === model.id ? null : model.id)}>
+                    {openId === model.id ? '收起详情' : '详情和文件'}
+                  </Button>
+                  {isDone ? (
+                    <Button type="primary" size="small" icon={<CheckCircleOutlined />}>
+                      已下载
+                    </Button>
+                  ) : (
+                    <Button
+                      type="primary"
+                      size="small"
+                      icon={<DownloadOutlined />}
+                      disabled={!rec || rec.downloaded || isActiveDownload(task?.state)}
+                      loading={task?.repoId === model.id && rec ? task.fileName === rec.name && isActiveDownload(task.state) : false}
+                      onClick={() => rec && void startDownload(model.id, rec)}
+                    >
+                      {rec?.downloaded || isDone ? '已在模型库' : '下载这个'}
+                    </Button>
+                  )}
+                </CardActions>
+                {openId === model.id ? (
+                  <FileBox>
+                    {files.length === 0 ? (
+                      <FileLine>未读取到文件列表，或仓库暂无 GGUF</FileLine>
+                    ) : (
+                      files.slice(0, 8).map((f) => (
+                        <FileLine key={f.name} title={fitLabel(f.fit)}>
+                          <FileName>{f.name}</FileName>
+                          <span>{f.sizeBytes ? formatBytes(f.sizeBytes) : '?'}</span>
+                          <Button
+                            size="small"
+                            type="text"
+                            icon={<DownloadOutlined />}
+                            aria-label={`下载 ${f.name}`}
+                            disabled={f.downloaded || isActiveDownload(task?.state)}
+                            onClick={() => void startDownload(model.id, f)}
+                          />
+                        </FileLine>
+                      ))
+                    )}
+                  </FileBox>
+                ) : null}
+              </RepoCard>
+            );
+          })}
+        </CardGrid>
+      )}
+    </FindWrap>
+  );
+}

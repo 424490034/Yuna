@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Select } from 'antd';
-import { ClearOutlined, SendOutlined } from '@ant-design/icons';
+import { ClearOutlined, CodeOutlined, CommentOutlined, SearchOutlined, SendOutlined } from '@ant-design/icons';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import { ModeReloadBar } from '../ModeReloadBar';
 import { localLlmApi } from '../../apis/localLlmApi';
@@ -18,8 +18,9 @@ import {
 import { PromptLibraryDialog } from '../prompts/PromptLibraryDialog';
 import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RagChatSource } from '../../../../../../../../shared/localLlm/rag';
-import { Wrap, Header, HeadBlock, Title, Messages, MessageColumn, Bubble, Empty, Composer, ComposerColumn, PromptMatches, ErrorText, Sources } from './codingWorkspaceStyled';
-import { Eyebrow } from '../../theme/plinthShell.styles';
+import { Wrap, Header, HeadBlock, Title, BodySplit, ChatCard, SelectBox, Messages, MessageColumn, Bubble, Empty, EmptySteps, Composer, ComposerColumn, PromptMatches, ErrorText, Sources } from './codingWorkspaceStyled';
+import { ChipPill, Eyebrow } from '../../theme/plinthShell.styles';
+import { CodingSideColumn } from './CodingSideColumn';
 
 // 一条消息
 interface ChatMessage {
@@ -159,21 +160,28 @@ void Promise.all([
     <Wrap>
       <Header>
         <HeadBlock>
-          <Eyebrow>本机对话 · 编码助手</Eyebrow>
-          <Title>Coding</Title>
+          <Eyebrow>对话 · 本机模型</Eyebrow>
+          <Title>对话</Title>
         </HeadBlock>
-        <Select
-          size="small"
-          value={modelId ?? ''}
-          options={[
-            { value: '', label: '使用当前已加载的模型' },
-            ...models.map((item) => ({
-              value: item.id,
-              label: `${item.name}${item.loaded ? '（已加载）' : ''}`,
-            })),
-          ]}
-          onChange={(value: string) => setModelId(value || null)}
-        />
+        {modelId ? (
+          <ChipPill $tone="accent">{models.find((m) => m.id === modelId)?.name ?? modelId}</ChipPill>
+        ) : (
+          <ChipPill>当前已加载模型</ChipPill>
+        )}
+        <SelectBox>
+          <Select
+            size="small"
+            value={modelId ?? ''}
+            options={[
+              { value: '', label: '使用当前已加载的模型' },
+              ...models.map((item) => ({
+                value: item.id,
+                label: `${item.name}${item.loaded ? '（已加载）' : ''}`,
+              })),
+            ]}
+            onChange={(value: string) => setModelId(value || null)}
+          />
+        </SelectBox>
         {ragFolders.length > 0 ? (
           <Select
             mode="multiple"
@@ -198,71 +206,98 @@ void Promise.all([
         </Button>
       </Header>
       <ModeReloadBar mode="coding" modelId={modelId} />
-      <Messages aria-label="Coding 对话">
-        <MessageColumn>
-          {messages.length === 0 ? (
-            <Empty>
-              向本地模型提问代码问题。对话使用“按模式设置”中 Coding 模式的加载、采样与附加提示词设置。
-            </Empty>
-          ) : (
-            messages.map((message, index) => (
-              <div key={`${message.role}-${index}`}>
-                <Bubble $user={message.role === 'user'}>{message.content}</Bubble>
-                {message.sources && message.sources.length > 0 ? (
-                  <Sources>
-                    参考：
-                    {message.sources
-                      .map(
-                        (source) =>
-                          `${source.folder}/${source.file}${source.page ? ` p.${source.page}` : source.lines ? ` L${source.lines[0]}-${source.lines[1]}` : ''}`,
-                      )
-                      .join('、')}
-                  </Sources>
-                ) : null}
-              </div>
-            ))
-          )}
-          <div ref={bottomRef} />
-        </MessageColumn>
-      </Messages>
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      <Composer>
-        {matches.length > 0 ? (
-          <PromptMatches role="listbox" aria-label="提示词匹配">
-            {matches.map((prompt) => (
-              <Button key={prompt.id} size="small" onClick={() => pickPrompt(prompt)}>
-                {prompt.title}
+      <BodySplit>
+        <ChatCard>
+          <Messages aria-label="Coding 对话">
+            <MessageColumn>
+              {messages.length === 0 ? (
+                <Empty>
+                  <div>
+                    <strong>和模型开始对话</strong>
+                    <div>发送后自动带上对话历史；点右侧示例可以直接填入</div>
+                  </div>
+                  <EmptySteps>
+                    <div onClick={() => setInput('你好，请简单介绍一下你自己。')}>
+                      <CommentOutlined />
+                      <span>选个模型，直接聊</span>
+                    </div>
+                    <div onClick={() => setInput('帮我写一个 Python 快排函数')}>
+                      <SearchOutlined />
+                      <span>挑一句提示试试</span>
+                    </div>
+                    <div onClick={() => setInput('解释一下闭包是什么')}>
+                      <CodeOutlined />
+                      <span>内置提示词示例</span>
+                    </div>
+                  </EmptySteps>
+                </Empty>
+              ) : (
+                messages.map((message, index) => (
+                  <div key={`${message.role}-${index}`}>
+                    <Bubble $user={message.role === 'user'}>{message.content}</Bubble>
+                    {message.sources && message.sources.length > 0 ? (
+                      <Sources>
+                        参考：
+                        {message.sources
+                          .map(
+                            (source) =>
+                              `${source.folder}/${source.file}${source.page ? ` p.${source.page}` : source.lines ? ` L${source.lines[0]}-${source.lines[1]}` : ''}`,
+                          )
+                          .join('、')}
+                      </Sources>
+                    ) : null}
+                  </div>
+                ))
+              )}
+              <div ref={bottomRef} />
+            </MessageColumn>
+          </Messages>
+          {error ? <ErrorText>{error}</ErrorText> : null}
+          <Composer>
+            {matches.length > 0 ? (
+              <PromptMatches role="listbox" aria-label="提示词匹配">
+                {matches.map((prompt) => (
+                  <Button key={prompt.id} size="small" onClick={() => pickPrompt(prompt)}>
+                    {prompt.title}
+                  </Button>
+                ))}
+              </PromptMatches>
+            ) : null}
+            <ComposerColumn>
+              <Input.TextArea
+                rows={3}
+                value={input}
+                placeholder="问点什么…（Ctrl+Enter 发送）"
+                disabled={sending}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+              <Button
+                type="primary"
+                icon={<SendOutlined />}
+                loading={sending}
+                disabled={sending || !input.trim()}
+                onClick={() => {
+                  void send();
+                }}
+              >
+                发送
               </Button>
-            ))}
-          </PromptMatches>
-        ) : null}
-        <ComposerColumn>
-          <Input.TextArea
-            rows={3}
-            value={input}
-            placeholder="输入代码问题…（Ctrl+Enter 发送）"
-            disabled={sending}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <Button
-            type="primary"
-            icon={<SendOutlined />}
-            loading={sending}
-            disabled={sending || !input.trim()}
-            onClick={() => {
-              void send();
-            }}
-          >
-            发送
-          </Button>
-        </ComposerColumn>
-      </Composer>
+            </ComposerColumn>
+          </Composer>
+        </ChatCard>
+        <CodingSideColumn
+          modelId={modelId}
+          models={models}
+          onSelectModel={setModelId}
+          onPickExample={(text) => setInput(text)}
+        />
+      </BodySplit>
       {promptOpen ? (
         <PromptLibraryDialog
           open={promptOpen}
