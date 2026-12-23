@@ -31,7 +31,6 @@ jest.mock('../ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
 jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
 jest.mock('../TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
 jest.mock('../TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
 jest.mock('../../common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',

@@ -26,7 +26,6 @@ jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
 // 团队卡片依赖 import.meta.glob 资源清单，与插槽契约无关
 jest.mock('../TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
 jest.mock('../TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
 // 文件图标依赖 react-dom/server（当前测试环境缺 MessageChannel），与插槽契约无关
 jest.mock('../../common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,

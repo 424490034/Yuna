@@ -89,7 +89,6 @@ import { SubAgentTaskTally } from './SubAgentTaskTally';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
-import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
 import { UserMessageBubble } from '../conversation-shared/UserMessageBubble';
 import { TurnTimeline, TURN_TIMELINE_MIN_TURNS, type TurnTimelineTurn } from './TurnTimeline';
@@ -159,7 +158,7 @@ import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, isSystemNoticeMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
-import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/teamSessionTypes';
+import type { TeamRoleType, TeamSessionSnapshot, TeamSessionState } from '../../hooks/teamSessionTypes';
 import type {
 	AgentLifecycleStatus,
 	AgentUserInputRequest,
@@ -3361,7 +3360,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		turnOwnerUserIndex: number | null,
 		item: {
 			id: string;
-			roleType: Parameters<typeof TeamRoleAvatar>[0]['roleType'];
+			roleType: TeamRoleType;
 			expertAssignmentKey?: string;
 			expertId?: string;
 			roleKind: 'specialist' | 'reviewer';
@@ -3390,10 +3389,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						className={`ref-team-timeline-item ${activeTaskId === item.id ? 'is-active' : ''}`}
 						onClick={() => onSelectTeamExpert(item.id)}
 					>
-						<TeamRoleAvatar
-							roleType={item.roleType}
-							assignmentKey={item.expertAssignmentKey ?? item.expertId}
-						/>
+						null
 						<span className="ref-team-timeline-item-copy">
 							<span className="ref-team-timeline-item-meta">{t(`team.timeline.role.${item.roleKind}`)}</span>
 							<span className="ref-team-timeline-item-title">{item.expertName}</span>

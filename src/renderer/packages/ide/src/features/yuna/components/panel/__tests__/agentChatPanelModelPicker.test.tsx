@@ -28,7 +28,6 @@ jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
 // info 团队/文件图标依赖资源清单或 react-dom/server，与模型浮层无关
 jest.mock('../TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
 jest.mock('../TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
 jest.mock('../../common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
@@ -307,4 +306,3 @@ describe('AgentChatPanel 模型选择浮层', () => {
 		expect(screen.queryByTestId('model-picker-popover')).toBeNull();
 	});
 });
-
