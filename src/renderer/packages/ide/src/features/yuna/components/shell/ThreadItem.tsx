@@ -1,5 +1,5 @@
 import { memo, type RefObject } from 'react';
-import { IconCheckCircle, IconPencil, IconPin, IconTrash } from '../common/icons';
+import { IconArchive, IconArchiveRestore, IconCheckCircle, IconPencil, IconPin } from '../common/icons';
 import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
@@ -23,10 +23,14 @@ export type ThreadItemProps = {
 	cancelThreadTitleEdit: () => void;
 	beginThreadTitleEdit: (t: ThreadInfo, threadListWorkspace?: string | null) => void;
 	onSelectThread: (id: string, threadListWorkspace?: string | null) => Promise<void>;
-	confirmDeleteId: string | null;
-	onDeleteThread: (
+	/** 会话是否已归档：归档行置灰、隐藏置顶入口，但保留重命名与恢复。 */
+	archived?: boolean;
+	/** 当前会话的归档操作是否进行中。 */
+	archiveBusy?: boolean;
+	/** 归档或取消归档会话，由宿主统一管理进行中与活动确认。 */
+	onToggleArchiveThread?: (
 		e: React.MouseEvent,
-		id: string,
+		thread: ThreadInfo,
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
 	onToggleThreadPin: (
@@ -45,7 +49,7 @@ export type ThreadItemProps = {
  * 单条线程行：
  *  - 不在编辑标题时显示带 lead 图标 + 标题 + 副标题 + 文件/Token 统计的按钮；
  *  - 编辑标题时切换为受控 input（Enter 提交、Esc 取消、blur 提交）；
- *  - 右侧 actions：重命名 + 删除（删除采用二段式 confirm）。
+ *  - 右侧 actions：置顶 + 重命名 + 归档/取消归档（归档进行中禁用并显示转圈）。
  *
  * 行为与原 App.tsx 内的 `renderThreadItem` 完全一致；提为独立组件后调用方
  * 在 `useAgentLeftSidebarProps` 入口处通过箭头函数桥接。
@@ -65,8 +69,9 @@ function ThreadItemImpl(props: ThreadItemProps) {
 		cancelThreadTitleEdit,
 		beginThreadTitleEdit,
 		onSelectThread,
-		confirmDeleteId,
-		onDeleteThread,
+		archived = false,
+		archiveBusy = false,
+		onToggleArchiveThread,
 		onToggleThreadPin,
 		t,
 		forkParentTitle,
@@ -86,7 +91,7 @@ function ThreadItemImpl(props: ThreadItemProps) {
 		<div
 			className={`ref-thread-item ${isActive ? 'is-active' : ''} ${
 				editingThreadId === th.id ? 'is-editing-title' : ''
-			}`}
+			} ${archived ? 'is-archived' : ''}`}
 		>
 			{editingThreadId === th.id ? (
 				<input
@@ -205,16 +210,18 @@ function ThreadItemImpl(props: ThreadItemProps) {
 				</button>
 			)}
 			<div className="ref-thread-row-actions">
-				<button
-					type="button"
-					className={`ref-thread-action ${th.pinned ? 'is-pinned' : ''}`}
-					title={th.pinned ? t('common.unpin') : t('common.pin')}
-					aria-label={th.pinned ? t('common.unpinThread') : t('common.pinThread')}
-					onMouseDown={(e) => e.preventDefault()}
-					onClick={(e) => void onToggleThreadPin(e, th, threadListWorkspace)}
-				>
-					<IconPin className="ref-thread-action-svg" />
-				</button>
+				{!archived ? (
+					<button
+						type="button"
+						className={`ref-thread-action ${th.pinned ? 'is-pinned' : ''}`}
+						title={th.pinned ? t('common.unpin') : t('common.pin')}
+						aria-label={th.pinned ? t('common.unpinThread') : t('common.pinThread')}
+						onMouseDown={(e) => e.preventDefault()}
+						onClick={(e) => void onToggleThreadPin(e, th, threadListWorkspace)}
+					>
+						<IconPin className="ref-thread-action-svg" />
+					</button>
+				) : null}
 				<button
 					type="button"
 					className="ref-thread-action"
@@ -228,22 +235,28 @@ function ThreadItemImpl(props: ThreadItemProps) {
 				>
 					<IconPencil className="ref-thread-action-svg" />
 				</button>
-				<button
-					type="button"
-					className={`ref-thread-action ${
-						confirmDeleteId === th.id ? 'ref-thread-action--confirm' : ''
-					}`}
-					title={confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.delete')}
-					aria-label={confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.deleteThread')}
-					onMouseDown={(e) => e.preventDefault()}
-					onClick={(e) => void onDeleteThread(e, th.id, threadListWorkspace)}
-				>
-					{confirmDeleteId === th.id ? (
-						<span className="ref-thread-action-confirm-label">{t('common.confirm')}</span>
-					) : (
-						<IconTrash className="ref-thread-action-svg" />
-					)}
-				</button>
+				{onToggleArchiveThread ? (
+					<button
+						type="button"
+						className="ref-thread-action"
+						title={archived ? t('sessionArchive.actions.unarchive') : t('sessionArchive.actions.archive')}
+						aria-label={
+							archived ? t('sessionArchive.actions.unarchive') : t('sessionArchive.actions.archive')
+						}
+						disabled={archiveBusy}
+						aria-busy={archiveBusy}
+						onMouseDown={(e) => e.preventDefault()}
+						onClick={(e) => void onToggleArchiveThread(e, th, threadListWorkspace)}
+					>
+						{archiveBusy ? (
+							<span className="ref-session-archive-spinner" aria-hidden />
+						) : archived ? (
+							<IconArchiveRestore className="ref-thread-action-svg" />
+						) : (
+							<IconArchive className="ref-thread-action-svg" />
+						)}
+					</button>
+				) : null}
 			</div>
 		</div>
 	);

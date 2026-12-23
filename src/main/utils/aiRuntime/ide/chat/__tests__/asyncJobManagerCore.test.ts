@@ -56,6 +56,28 @@ describe('IdeAsyncJobManagerCore', () => {
     void mgr.dispose();
   });
 
+  it('listRunningJobsForThread 只返回该线程仍在运行的任务快照', async () => {
+    const mgr = createManager();
+    const first = mgr.register({
+      threadId: 't1',
+      label: 'first',
+      run: (signal) => new Promise<string>((resolve) => {
+        signal.addEventListener('abort', () => resolve(''));
+      }),
+    });
+    mgr.register({
+      threadId: 't2',
+      label: 'other',
+      run: (signal) => new Promise<string>((resolve) => {
+        signal.addEventListener('abort', () => resolve(''));
+      }),
+    });
+    expect(first).not.toBeNull();
+    expect(mgr.listRunningJobsForThread('t1').map((job) => job.label)).toEqual(['first']);
+    expect(mgr.listRunningJobsForThread('t1')[0]).not.toBe(first);
+    await mgr.dispose();
+  });
+
   it('工作体抛错时收敛 failed 并携带错误文本', async () => {
     const mgr = createManager();
     const job = mgr.register({

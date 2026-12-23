@@ -24,7 +24,10 @@ import {
   parseDshSessionEventPageRequest,
 } from '../../../../../shared/ide/dshSessionEventProtocol';
 import { createDshSessionEventPage } from '../../../../../shared/ide/dshSessionEventWindow';
-import { registerDshWorkspaceSessionProvider } from './dshWorkspaceRegistry';
+import {
+  registerDshWorkspaceSessionProvider,
+  type DshWorkspaceActivity,
+} from './dshWorkspaceRegistry';
 import {
   deleteDshSessionSnapshotThread,
   normalizeDshSessionSnapshotFields,
@@ -802,13 +805,92 @@ registerDshWorkspaceSessionProvider({
         updatedAt: thread.updatedAt,
       }));
   },
+  async listActivity(sessionId) {
+    return listDshSessionActivities(sessionId);
+  },
   async stopActivity(sessionId) {
-    const result = await runChatRpcAction('chat:abort', [{ threadId: sessionId }], '');
-    if (!result.ok) {
-      throw new Error(result.error || 'chat aborted failed');
+    try {
+      const result = await runChatRpcAction('chat:abort', [{ threadId: sessionId }], '');
+      if (!result.ok) {
+        console.warn(`[dsh-workspace] 归档停止回合失败: ${sessionId} ${result.error || ''}`);
+      }
+    } catch (error) {
+      console.warn(`[dsh-workspace] 归档停止回合异常: ${sessionId}`, error);
+    }
+    try {
+      stopSubAgentTasksForThread(sessionId, '会话已归档');
+    } catch (error) {
+      console.warn(`[dsh-workspace] 归档停止子智能体失败: ${sessionId}`, error);
+    }
+    try {
+      getIdeAsyncJobManager()?.cancelAllForThread(sessionId, '会话已归档');
+    } catch (error) {
+      console.warn(`[dsh-workspace] 归档停止后台任务失败: ${sessionId}`, error);
+    }
+    try {
+      const { ideSchedulerService } = await import('../scheduler/IdeSchedulerService');
+      const tasks = await ideSchedulerService.listTasks();
+      for (const task of tasks) {
+        if (task.enabled && task.threadId === sessionId) {
+          await ideSchedulerService.setEnabled(task.id, false);
+        }
+      }
+    } catch (error) {
+      console.warn(`[dsh-workspace] 归档停止定时提醒失败: ${sessionId}`, error);
     }
   },
 });
+
+/**
+ * 汇总某会话尚未结束的工作，供 DSH 归档准入与确认框展示。
+ * @param sessionId 会话 id
+ * @returns 按活动族分组的未结束工作
+ */
+async function listDshSessionActivities(sessionId: string): Promise<readonly DshWorkspaceActivity[]> {
+  /** 当前会话的活动族 */
+  const activities: DshWorkspaceActivity[] = [];
+  if (
+    getIdeRunningTurnSummaries().some((item) => item.threadId === sessionId)
+    || isTeamSessionRunning(sessionId)
+    || isTerminalAcpTurnActive(sessionId)
+  ) {
+    activities.push({ kind: 'turn' });
+  }
+  /** 仍在运行或等待输入的未驻留子智能体 */
+  const subagents = listSubAgentSnapshotViews(sessionId).filter(
+    (view) => (view.status === 'running' || view.status === 'waiting_input') && view.parked !== true,
+  );
+  if (subagents.length > 0) {
+    activities.push({
+      kind: 'subagent',
+      items: subagents.map((view) => ({ id: view.id, label: view.title || view.id })),
+    });
+  }
+  /** 当前线程运行中的后台任务 */
+  const jobs = listRunningAsyncJobViewsForThread(sessionId);
+  if (jobs.length > 0) {
+    activities.push({
+      kind: 'job',
+      items: jobs.map((job) => ({ id: job.id, label: job.label || job.id })),
+    });
+  }
+  try {
+    /** 绑定到当前会话且已启用的定时提醒 */
+    const { schedulerTaskStore } = await import('../scheduler/schedulerStore');
+    const scheduled = (await schedulerTaskStore.list()).filter(
+      (task) => task.enabled && task.threadId === sessionId,
+    );
+    if (scheduled.length > 0) {
+      activities.push({
+        kind: 'schedule',
+        items: scheduled.map((task) => ({ id: task.id, label: task.name || task.id })),
+      });
+    }
+  } catch (error) {
+    console.warn(`[dsh-workspace] 读取归档定时提醒活动失败: ${sessionId}`, error);
+  }
+  return activities;
+}
 
 /**
  * 参考项目根清单（多根工作区）：agent 读白名单/glob-grep 候选/工具提示数据源。
@@ -879,6 +961,7 @@ import {
   sendSubAgentTaskInput,
   setAbortReconcileSink,
   setPendingGateSink,
+  stopSubAgentTasksForThread,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 import type { AgentWaitStatus } from '../../../aiRuntime/ide/chat/agentActionsCore';
 // info 编码 CLI ACP 绑定类型（T20 会话锁定；与渲染层/服务层共享同一类型源）
@@ -952,6 +1035,7 @@ import {
   hasPendingFollowUps,
   hasRunningAsyncJobsForThread,
   initIdeAsyncJobs,
+  listRunningAsyncJobViewsForThread,
   requestAsyncResultIdleFlush,
   resetAsyncDeliveryForThread,
   type BuiltAsyncNotifyMessage,

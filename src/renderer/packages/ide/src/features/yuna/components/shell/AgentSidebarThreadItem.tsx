@@ -1,5 +1,5 @@
 import { memo, type RefObject } from 'react';
-import { IconPencil, IconPin, IconTrash } from '../common/icons';
+import { IconArchive, IconArchiveRestore, IconPencil, IconPin } from '../common/icons';
 import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
@@ -44,10 +44,14 @@ export type AgentSidebarThreadItemProps = {
 	cancelThreadTitleEdit: () => void;
 	beginThreadTitleEdit: (t: ThreadInfo, threadListWorkspace?: string | null) => void;
 	onSelectThread: (id: string, threadListWorkspace?: string | null) => Promise<void>;
-	confirmDeleteId: string | null;
-	onDeleteThread: (
+	/** 会话是否已归档：归档行置灰、隐藏置顶入口，但保留重命名与恢复。 */
+	archived?: boolean;
+	/** 当前会话的归档操作是否进行中。 */
+	archiveBusy?: boolean;
+	/** 归档或取消归档会话，由宿主统一管理进行中与活动确认。 */
+	onToggleArchiveThread?: (
 		e: React.MouseEvent,
-		id: string,
+		thread: ThreadInfo,
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
 	onToggleThreadPin: (
@@ -80,8 +84,9 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 		cancelThreadTitleEdit,
 		beginThreadTitleEdit,
 		onSelectThread,
-		confirmDeleteId,
-		onDeleteThread,
+		archived = false,
+		archiveBusy = false,
+		onToggleArchiveThread,
 		onToggleThreadPin,
 		t,
 		forkParentTitle,
@@ -90,6 +95,7 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 
 	const owningWs = threadListWorkspace ?? workspace;
 	const isActive =
+		!archived &&
 		th.id === currentId &&
 		(!workspace || !owningWs || normWorkspaceRootKey(owningWs) === normWorkspaceRootKey(workspace));
 	// info 当前搜索词（空串表示未搜索，保持原有单行渲染）
@@ -126,7 +132,7 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 				isWorking ? 'is-awaiting-reply' : ''
 			} ${showUnread ? 'has-unread-reply' : ''} ${
 				editingThreadId === th.id ? 'is-editing-title' : ''
-			}`}
+			} ${archived ? 'is-archived' : ''}`}
 		>
 			{editingThreadId === th.id ? (
 				<input
@@ -190,16 +196,18 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 				</button>
 			)}
 			<div className="ref-agent-thread-row-actions">
-				<button
-					type="button"
-					className={`ref-agent-thread-action ${th.pinned ? 'is-pinned' : ''}`}
-					title={th.pinned ? t('common.unpin') : t('common.pin')}
-					aria-label={th.pinned ? t('common.unpinThread') : t('common.pinThread')}
-					onMouseDown={(e) => e.preventDefault()}
-					onClick={(e) => void onToggleThreadPin(e, th, threadListWorkspace)}
-				>
-					<IconPin className="ref-agent-thread-action-svg" />
-				</button>
+				{!archived ? (
+					<button
+						type="button"
+						className={`ref-agent-thread-action ${th.pinned ? 'is-pinned' : ''}`}
+						title={th.pinned ? t('common.unpin') : t('common.pin')}
+						aria-label={th.pinned ? t('common.unpinThread') : t('common.pinThread')}
+						onMouseDown={(e) => e.preventDefault()}
+						onClick={(e) => void onToggleThreadPin(e, th, threadListWorkspace)}
+					>
+						<IconPin className="ref-agent-thread-action-svg" />
+					</button>
+				) : null}
 				<button
 					type="button"
 					className="ref-agent-thread-action"
@@ -213,22 +221,28 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 				>
 					<IconPencil className="ref-agent-thread-action-svg" />
 				</button>
-				<button
-					type="button"
-					className={`ref-agent-thread-action ${
-						confirmDeleteId === th.id ? 'ref-agent-thread-action--confirm' : ''
-					}`}
-					title={confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.delete')}
-					aria-label={confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.deleteThread')}
-					onMouseDown={(e) => e.preventDefault()}
-					onClick={(e) => void onDeleteThread(e, th.id, threadListWorkspace)}
-				>
-					{confirmDeleteId === th.id ? (
-						<span className="ref-agent-thread-action-confirm-label">{t('common.confirm')}</span>
-					) : (
-						<IconTrash className="ref-agent-thread-action-svg" />
-					)}
-				</button>
+				{onToggleArchiveThread ? (
+					<button
+						type="button"
+						className="ref-agent-thread-action"
+						title={archived ? t('sessionArchive.actions.unarchive') : t('sessionArchive.actions.archive')}
+						aria-label={
+							archived ? t('sessionArchive.actions.unarchive') : t('sessionArchive.actions.archive')
+						}
+						disabled={archiveBusy}
+						aria-busy={archiveBusy}
+						onMouseDown={(e) => e.preventDefault()}
+						onClick={(e) => void onToggleArchiveThread(e, th, threadListWorkspace)}
+					>
+						{archiveBusy ? (
+							<span className="ref-session-archive-spinner" aria-hidden />
+						) : archived ? (
+							<IconArchiveRestore className="ref-agent-thread-action-svg" />
+						) : (
+							<IconArchive className="ref-agent-thread-action-svg" />
+						)}
+					</button>
+				) : null}
 			</div>
 		</div>
 	);

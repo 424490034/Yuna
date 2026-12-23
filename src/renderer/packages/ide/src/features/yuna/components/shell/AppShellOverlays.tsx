@@ -45,8 +45,9 @@ import type { ModelSpeedId } from '../../../../../../../../shared/ai/modelSpeedC
 import type { StreamingToast } from '../../hooks/useStreamingChat';
 // info 编码 CLI ACP 选择器菜单项类型（T20 入口接线）
 import type { CodeCliMenuItem } from '../../hooks/useAcpCliMenu';
-import { IconArrowUpRight, IconFolderPlus, IconPencil, IconTrash } from '../common/icons';
+import { IconArchive, IconArrowUpRight, IconFolderPlus, IconPencil, IconTrash } from '../common/icons';
 import type { AgentSidebarWorkspace } from '../sidebar/AgentLeftSidebar';
+import { useSessionArchiveUi } from '../../contexts/SessionArchiveUiContext';
 import type { ShellLayoutMode } from './shellLayoutStorage';
 import { useAppShellGitActions, useAppShellGitMeta } from './appShellContexts';
 import { DshContextMenuOverlay } from './DshContextMenuOverlay';
@@ -113,6 +114,8 @@ export type AppShellOverlaysProps = {
 	workspaceMenuRef: RefObject<HTMLDivElement | null>;
 	activeWorkspaceMenuItem: AgentSidebarWorkspace | null;
 	workspaceMenuPosition: { top: number; left: number } | null;
+	/** 关闭工作区浮动菜单 */
+	closeWorkspaceMenu: () => void;
 	revealWorkspaceInOs: (path: string) => void | Promise<void>;
 	beginWorkspaceAliasEdit: (path: string) => void;
 	removeWorkspaceFromSidebar: (path: string) => void;
@@ -275,6 +278,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	workspaceMenuRef,
 	activeWorkspaceMenuItem,
 	workspaceMenuPosition,
+	closeWorkspaceMenu,
 	revealWorkspaceInOs,
 	beginWorkspaceAliasEdit,
 	removeWorkspaceFromSidebar,
@@ -401,6 +405,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	multimodalByModelIdRef.current = multimodalByModelId;
 	/** 联网搜索入口可用性（已开启且存在已填 Key 的搜索源；不可用时不展示入口） */
 	const { available: webSearchAvailable } = useWebSearchAvailability();
+	/** 当前工作区的归档动作与归档状态。 */
+	const archiveUi = useSessionArchiveUi();
 	/** 执行扩展命令：命令未注册或处理器抛错时如实提示（不静默吞掉） */
 	const handleRunExtensionCommand = useCallback(
 		(id: string) => {
@@ -438,6 +444,30 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 							<span className="ref-agent-workspace-menu-item-label">{t('app.workspaceMenuOpenInExplorer')}</span>
 						</span>
 					</button>
+					{archiveUi ? (
+						<button
+							type="button"
+							className="ref-agent-workspace-menu-item"
+							role="menuitem"
+							disabled={
+								archiveUi.archiveAllBusy
+								|| !archiveUi.hasArchivableSessions(activeWorkspaceMenuItem.path)
+							}
+							onClick={() => {
+								closeWorkspaceMenu();
+								void archiveUi.archiveAll(activeWorkspaceMenuItem.path);
+							}}
+						>
+							<span className="ref-agent-workspace-menu-item-icon" aria-hidden>
+								<IconArchive />
+							</span>
+							<span className="ref-agent-workspace-menu-item-copy">
+								<span className="ref-agent-workspace-menu-item-label">
+									{t('sessionArchive.actions.archiveAll')}
+								</span>
+							</span>
+						</button>
+					) : null}
 					<button
 						type="button"
 						className="ref-agent-workspace-menu-item"

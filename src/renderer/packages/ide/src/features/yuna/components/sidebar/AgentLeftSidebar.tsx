@@ -11,7 +11,12 @@ import {
 	type PluginSlotRegistration,
 } from '../../extensions/pluginSlotsCore';
 import { getDshSidebarRightService } from '../../extensions/dshRuntime/dshSidebarRightService';
+import { useSessionArchiveUi } from '../../contexts/SessionArchiveUiContext';
+import { useSessionListWatermarks } from '../../hooks/useSessionListWatermarks';
+import { SessionOverflowButton } from '../sessionArchive/SessionOverflowButton';
+import { SessionArchiveFilterMenu } from '../sessionArchive/SessionArchiveFilterMenu';
 import {
+	IconArchive,
 	IconChevron,
 	IconDotsHorizontal,
 	IconExplorer,
@@ -25,6 +30,9 @@ import {
 	IconTerminal,
 	IconNewItem,
 } from '../common/icons';
+
+/** 无关注状态时用的空集合，避免每次渲染新建引用。 */
+const EMPTY_ATTENTION_IDS: ReadonlySet<string> = new Set();
 
 /**
  * 读取 panellist 条目对应的 main 面板 key
@@ -84,7 +92,7 @@ export type AgentSidebarWorkspace = {
 	refs: AgentSidebarRefRow[];
 	threadCount: number;
 	todayThreads: ThreadInfo[];
-	archivedThreads: ThreadInfo[];
+	earlierThreads: ThreadInfo[];
 };
 
 export type AgentLeftSidebarProps = {
@@ -155,6 +163,24 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	openSkillsSettings,
 	openUniversalTerminal,
 }: AgentLeftSidebarProps) {
+	/** 归档与关注状态上下文；独立呈现时使用空上下文降级。 */
+	const archiveUi = useSessionArchiveUi();
+	/** 每个项目的完整会话序列，用于水位线计数。 */
+	const watermarkGroups = useMemo(
+		() => agentSidebarWorkspaces.map((ws) => ({
+			key: ws.path,
+			sessions: [...ws.todayThreads, ...ws.earlierThreads],
+			collapsed: ws.isCollapsed,
+		})),
+		[agentSidebarWorkspaces],
+	);
+	/** 当前侧栏的水位线状态。 */
+	const watermarks = useSessionListWatermarks({
+		groups: watermarkGroups,
+		currentId: archiveUi?.currentId ?? null,
+		attentionIds: archiveUi?.attentionIds ?? EMPTY_ATTENTION_IDS,
+		disabled: archiveUi?.searchActive === true,
+	});
 	/** 刷新请求进行中（按钮禁用 + 图标旋转） */
 	const [refreshBusy, setRefreshBusy] = useState(false);
 	/** 刷新项目数据：请求期间锁定按钮，完成后复位 */
@@ -293,6 +319,7 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 						<div className="ref-agent-sidebar-section-head">
 							<span className="ref-agent-sidebar-section-title">{t('app.sidebarProjects')}</span>
 							<div className="ref-agent-sidebar-section-actions">
+								<SessionArchiveFilterMenu t={t} triggerClassName="ref-agent-sidebar-icon-btn" />
 								<button
 									type="button"
 									className="ref-agent-sidebar-icon-btn"
@@ -337,27 +364,48 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 
 						<div className="ref-agent-workspace-stack">
 							{agentSidebarWorkspaces.length === 0 ? (
-								<div className="ref-agent-empty-workspace" role="status">
-									<span className="ref-agent-empty-workspace-icon" aria-hidden>
-										<IconExplorer />
-									</span>
-									<div className="ref-agent-empty-workspace-copy">
-										<span className="ref-agent-empty-workspace-title">{t('app.openWorkspace')}</span>
-										<p className="ref-agent-empty-workspace-body">{t('app.explorerPlaceholder')}</p>
+								archiveUi?.archiveFilter === 'only' ? (
+									<div className="ref-agent-empty-workspace" role="status">
+										<span className="ref-agent-empty-workspace-icon" aria-hidden>
+											<IconArchive />
+										</span>
+										<div className="ref-agent-empty-workspace-copy">
+											<span className="ref-agent-empty-workspace-title">
+												{t('sessionArchive.empty.noneArchived')}
+											</span>
+										</div>
+										<button
+											type="button"
+											className="ref-agent-empty-workspace-btn"
+											onClick={() => archiveUi.setArchiveFilter('default')}
+										>
+											<span>{t('sessionArchive.empty.viewOthers')}</span>
+										</button>
 									</div>
-									<button
-										type="button"
-										className="ref-agent-empty-workspace-btn"
-										onClick={openWorkspacePicker}
-									>
-										<IconExplorer />
-										<span>{t('app.openWorkspace')}</span>
-									</button>
-								</div>
+								) : (
+									<div className="ref-agent-empty-workspace" role="status">
+										<span className="ref-agent-empty-workspace-icon" aria-hidden>
+											<IconExplorer />
+										</span>
+										<div className="ref-agent-empty-workspace-copy">
+											<span className="ref-agent-empty-workspace-title">{t('app.openWorkspace')}</span>
+											<p className="ref-agent-empty-workspace-body">{t('app.explorerPlaceholder')}</p>
+										</div>
+										<button
+											type="button"
+											className="ref-agent-empty-workspace-btn"
+											onClick={openWorkspacePicker}
+										>
+											<IconExplorer />
+											<span>{t('app.openWorkspace')}</span>
+										</button>
+									</div>
+								)
 							) : (
 								agentSidebarWorkspaces.map((ws) => {
-									const allThreads = [...ws.todayThreads, ...ws.archivedThreads];
-									const hasThreads = allThreads.length > 0;
+									const visibleThreads = watermarks.visibleFor(ws.path);
+									const hiddenCount = watermarks.hiddenCountFor(ws.path);
+									const hasThreads = visibleThreads.length > 0;
 									const showThreads = !ws.isCollapsed;
 									const isEditingWorkspace = editingWorkspacePath === ws.path;
 									return (
@@ -553,7 +601,15 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 												<div className="ref-collapse-inner">
 													{hasThreads ? (
 														<div className="ref-agent-thread-list" aria-hidden={!showThreads}>
-															{allThreads.map((th) => renderThreadItem(th, ws.path))}
+															{visibleThreads.map((th) => renderThreadItem(th, ws.path))}
+															{watermarks.canToggle(ws.path) ? (
+																<SessionOverflowButton
+																	t={t}
+																	hiddenCount={hiddenCount}
+																	expanded={watermarks.expandedFor(ws.path)}
+																	onToggle={() => watermarks.toggle(ws.path)}
+																/>
+															) : null}
 														</div>
 													) : (
 														<div className="ref-agent-workspace-empty" aria-hidden={!showThreads}>

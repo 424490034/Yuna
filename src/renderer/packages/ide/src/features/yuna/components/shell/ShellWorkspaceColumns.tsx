@@ -85,8 +85,6 @@ export type ShellCenterRightGroupProps = {
 	threadsChrono: ThreadInfo[];
 	currentId: string | null;
 	onSelectThread: (id: string, threadListWorkspace?: string | null) => void | Promise<void>;
-	confirmDeleteId: string | null;
-	onDeleteThread: (e: React.MouseEvent, id: string, threadListWorkspace?: string | null) => void | Promise<void>;
 	editorThreadHistoryOpen: boolean;
 	setEditorThreadHistoryOpen: Dispatch<SetStateAction<boolean>>;
 	editorChatMoreOpen: boolean;
@@ -96,7 +94,7 @@ export type ShellCenterRightGroupProps = {
 	threadSearch: string;
 	setThreadSearch: Dispatch<SetStateAction<string>>;
 	todayThreads: ThreadInfo[];
-	archivedThreads: ThreadInfo[];
+	earlierThreads: ThreadInfo[];
 	renderThreadItem: (th: ThreadInfo, threadListWorkspace?: string | null) => ReactNode;
 	setComposerModePersist: (mode: ComposerMode) => void;
 	onNewThread: () => void | Promise<void>;
@@ -126,8 +124,6 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 	threadsChrono,
 	currentId,
 	onSelectThread,
-	confirmDeleteId,
-	onDeleteThread,
 	editorThreadHistoryOpen,
 	setEditorThreadHistoryOpen,
 	editorChatMoreOpen,
@@ -137,7 +133,7 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 	threadSearch,
 	setThreadSearch,
 	todayThreads,
-	archivedThreads,
+	earlierThreads,
 	renderThreadItem,
 	setComposerModePersist,
 	onNewThread,
@@ -181,12 +177,10 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 							t={t}
 							threadsChrono={threadsChrono}
 							currentId={currentId}
-							confirmDeleteId={confirmDeleteId}
 							onSelectThread={(id) => {
 								setEditorThreadHistoryOpen(false);
 								void onSelectThread(id);
 							}}
-							onDeleteThread={onDeleteThread}
 							onNewThread={onNewThread}
 							historyOpen={editorThreadHistoryOpen}
 							setHistoryOpen={(updater) => setEditorThreadHistoryOpen(updater)}
@@ -197,7 +191,7 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 							threadSearch={threadSearch}
 							onThreadSearchChange={setThreadSearch}
 							todayThreads={todayThreads}
-							archivedThreads={archivedThreads}
+							earlierThreads={earlierThreads}
 							renderThreadItem={renderThreadItem}
 							moreMenuItems={[
 								{
