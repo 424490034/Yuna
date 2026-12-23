@@ -58,7 +58,7 @@ export interface SearchSettings {
 	isRegex: boolean;
 	/** 搜索面板快捷开关：遵循忽略文件（与 useIgnoreFiles 主开关取交集） */
 	respectGitIgnore: boolean;
-	/** AI 检索是否继承 IDE 搜索配置（关闭时使用 oh-my-pi 默认检索范围） */
+	/** AI 检索是否继承 IDE 搜索配置（关闭时使用默认检索范围） */
 	aiUseIdeSearchSettings: boolean;
 }
 
@@ -160,3 +160,4 @@ export function toMaxFileSizeBytes(maxFileSizeMb: number): number | undefined {
 	}
 	return Math.floor(maxFileSizeMb * 1024 * 1024);
 }
+

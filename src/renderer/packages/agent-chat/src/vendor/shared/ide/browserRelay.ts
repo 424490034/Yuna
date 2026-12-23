@@ -1,6 +1,6 @@
 // info Yuna Browser Relay 共享契约：主进程与渲染层共用的端点、扩展目录名与状态形状
 
-/** Yuna relay 默认端点（与 OMP relay 默认端口一致） */
+/** Yuna relay 默认端点（沿用默认中继端口） */
 export const DEFAULT_BROWSER_RELAY_URL = 'http://127.0.0.1:9224';
 
 /** Yuna 扩展目录名（位于 app userData 下） */
@@ -194,3 +194,4 @@ export interface BrowserRelayRpcResponse {
   /** 失败原因 */
   error?: string;
 }
+

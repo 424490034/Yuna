@@ -41,12 +41,14 @@
 - [x] `index.ts` 门面导出；`README.md`、`package.json`。
 - [x] 测试：`__tests__/surfaces.test.ts`、`__tests__/envelopeShell.test.ts`、`theme/__tests__/AgentChatScope.test.tsx` —— 3 套件 22 用例全绿。
 
-### Task B1：IDE 切换（待做）
+### Task B1：IDE 切换（已完成，待实机回归）
 
-- [ ] `components/AppMainWorkspace.tsx`：`AgentChatPanel` / `EditorChatRail` / `AgentLeftSidebar` / `AgentCenterColumn` 等 import 从 `./...` 改为指向 `packages/agent-chat/src`（本地 yuna 文件改为门面）。
-- [ ] 处理 AppMainWorkspace 内与对话相关的状态：先保持现状调用链（面板 props 仍由 `useAgentChatPanelProps` 组装），后续逐步把对话状态收编进 `useAgentChatRuntime`；`useAgentChatRuntime` 的 IDE 分支需支持 IDE 专属能力（导演/plan/团队/审批等），这些能力在嵌入运行时被置空，IDE 侧继续用自己的装配。
-- [ ] 删除新版包内的旧副本：`features/yuna` 被迁走的文件（与 `git mv` 等价，避免双份维护）。
-- [ ] IDE 既有测试（207 套件）迁移后全绿；实机回归 agent 三栏 + editor 布局 + 侧边对话。
+- [x] 用 `scripts/agent-chat/rewrite-ide-imports.mjs` 把 IDE 与主窗口全部 import（含 jest.mock）对已迁走文件的引用改指到 `packages/agent-chat/src`（2200 文件 / 7568 处），并 `git rm` 删除 IDE 内 1495 个已迁走旧文件。
+- [x] IDE 侧暂保持原 `useAgentChatPanelProps` 装配链路（改为从新包 import 同源实现）；`useAgentChatRuntime` 的 IDE 专属能力分支（导演/plan/团队/审批）留作后续任务。
+- [x] 旧副本删除（见上）；剩余 IDE yuna 文件为未迁走部分（编辑器/调试/设置等），继续留在 IDE。
+- [x] 测试：yuna + 新包共 893 套件 / 6342 用例，失败 4 套件 14 用例，与基线失败清单完全一致（基线：同 4 套件 14 用例，均为既有失败）；
+- [x] 测试路径修正：`remap-test-mocks.mjs`（mock/import 指向 vendor 副本）、`remap-test-paths.mjs`（静态路径前缀）、3 个静态守卫测试手工按「包+IDE 双目录」调整；
+- [ ] 实机回归 agent 三栏 + editor 布局 + 侧边对话（待启动 worktree dev 实例）。
 
 ### Task C1：主窗口 3 入口切换（待做）
 
@@ -66,3 +68,9 @@
 2. `i18n/I18nContext.tsx` 的 `globalThis.__yunaI18nContext` 是 HMR 安全单例（非宿主依赖），保留。
 3. 主窗口 `features/ai/yunaPanel` 运行时 hooks 无法直接当 IDE 运行时用（IDE 有 plan/team/导演/审批等专属能力）；IDE 切换时保留 `useAgentChatPanelProps` 链路，后续在 `useAgentChatRuntime` 加 `surface='ide'` 专属分支，再让 IDE 接入。
 4. 当前分支无 `OperatingFloor`（已不在主窗口代码），设计中的 4 入口实际为 3 个存量入口 + 新接入的主窗口侧边栏。
+
+## 阶段 B 实施记录（2026-12-23）
+
+- `tsgo --noEmit -p tsconfig.renderer.json`：通过（0 错误）。
+- `pnpm jest src/renderer/packages/ide/src/features/yuna src/renderer/packages/agent-chat/src`：893 套件 / 6342 用例，889 通过、4 失败（14 用例），与主仓基线失败一致，无新增失败。
+- 失败基线：`useThreads.scoped.test.tsx`、`useComposerMcpMenu.test.tsx`、`composerRichDomStaticTag.test.ts`、`composerSegmentsWhitespace.test.ts`。
