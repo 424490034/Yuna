@@ -2517,3 +2517,18 @@ Typecheck 备注同 §49：全量 typecheck 的 12 个错误仍全部来自工�
 - AdventurePlayView（276 -> 247）：jobStatusText / stepText 迁 `adventurePlayHelpers.ts`。
 - AdvancedPresetFields（296 -> 195）：选项常量迁 `presetFieldOptions.ts`，显存与并行字段组抽 `MemoryPresetFields.tsx`（草稿组上一批已抽 DraftPresetFields）。
 - 验证：渲染层 12 suites / 54 tests 通过；ESLint exit 0。
+
+## 230. 实机测试（真实 Electron 实例 + 真实本地模型，round1-13）
+
+- 环境：worktree 直启 Electron（CDP 9323 驱动真实 DOM），dev 签名引擎模块 `dev.yuna.local-llm-rm@0.2.0`，模型 SmolLM2-135M / Qwen2.5-0.5B / Llama-3.2-1B（RTX 4070 CUDA）。
+- 覆盖并通过：模型库全流程（选模块/扫描/加载/卸载/清除/重选）、10 个工具弹窗（速度测试 307.69 tok/s、量化真实产出 Q4_K_S 740MB、imatrix 真实产出 `.imatrix.gguf`、GPU 扫描真实结果）、Writing（项目/起草/续写/设定集/状态/历史/风格/访谈/向导/导出落盘）、Adventure、Coding、RE、Dataset（运行/保留/导出）、写作基准（run done + Elo）、开发者 API 服务器（OpenAI/Anthropic/流式外部验证）、OpenRouter（487 目录）、语音/租用/RAG 设置与错误路径、明暗主题。
+- 缺陷处置：D2 扫描结果被 effect 误清空（`7a02ce848`）、D3 数据集计数不刷新（`69be49af1`）均修复并复验；D1 Hub 搜索 huggingface.co 单域不可达 → hf-mirror 回退（`68b9856b9`）实机经镜像完整下载 88MB 验证闭环。
+- 明细台账：`docs/local-llm/real-machine-test-log.md`。
+- 门禁：localLlm 全量 120 suites / 601 tests 全绿；typecheck 基线 40；ESLint exit 0。
+
+## 231. UI 复刻 Plinth 形态（左 rail + 状态胶囊 + 石板 + 行卡）
+
+- 令牌层 `theme/plinthTokens.ts`：圆角/字号/间距/动效规格 + 颜色角色全部映射 `--void-*`，零硬编码色，明暗主题即时切换。
+- 外壳（`2ccaa0f46`）：92px 左导航栏（9 主项 + 3 底部项，选中态描边）+ 顶栏状态胶囊（呼吸点，运行模型实时联动）。
+- 核心形态（`a1890e162` 等）：运行态 slab 石板面板（eyebrow / 大标题 / live 指标胶囊 / 停止·去对话）、模型 RowCard（圆形 thumb、量化/状态胶囊、tabular-nums 显存、hover 上浮）、9 页 eyebrow+大标题页头、弹窗统一皮肤（`28ff91e93`）、详情信息格双列化、Dataset/Wbench 表单分组面板化。
+- 验收：12 页 × 明暗 24 张截图矩阵全部通过（无空白区块、无文字粘连、无组件破损），记录于 `real-machine-test-log.md` Round13。
