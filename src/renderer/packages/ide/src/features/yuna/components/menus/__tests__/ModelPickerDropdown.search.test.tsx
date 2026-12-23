@@ -98,4 +98,16 @@ describe('ModelPickerDropdown 快捷搜索框', () => {
 		expect(screen.getByText('Alpha Model')).toBeTruthy();
 		expect(screen.getByText('deepseek-v4.1-flash')).toBeTruthy();
 	});
+
+	it('快捷搜索框位于列表滚动区之外并固定为列表列最底部', () => {
+		render(<ModelPickerDropdown {...buildProps()} />);
+		const column = document.body.querySelector('.ref-model-dd-col--list');
+		const inner = column?.querySelector('.ref-model-dd-inner');
+		const input = screen.getByPlaceholderText('modelPicker.searchPlaceholder');
+		const searchBox = input.closest('.ref-model-dd-search');
+		expect(column).toBeTruthy();
+		expect(inner?.contains(input)).toBe(false);
+		expect(searchBox).toBeTruthy();
+		expect(column?.lastElementChild).toBe(searchBox);
+	});
 });

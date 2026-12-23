@@ -428,7 +428,11 @@ export function ModelPickerDropdown({
 						) : null}
 						{renderRows()}
 					</div>
-					{/* 底部快捷搜索框：输入即时过滤模型列表，Enter 选中首个可见项 */}
+					<div className="ref-model-dd-sep" role="separator" />
+					<button type="button" className="ref-model-dd-add" onClick={() => { onAddModels(); onClose(); }}>
+						{t('modelPicker.addModels')}
+					</button>
+					{/* 底部快捷搜索框：固定在列表滚动区之外的最底部，输入即时过滤，Enter 选中首个可见项 */}
 					<div className="ref-model-dd-search">
 						<input
 							type="text"
@@ -450,10 +454,6 @@ export function ModelPickerDropdown({
 							}}
 						/>
 					</div>
-					<div className="ref-model-dd-sep" role="separator" />
-					<button type="button" className="ref-model-dd-add" onClick={() => { onAddModels(); onClose(); }}>
-						{t('modelPicker.addModels')}
-					</button>
 				</div>
 
 				{optsOpen ? (
