@@ -3826,8 +3826,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					/>
 				) : null}
 				{renderTurnContainers()}
-				{composerMode === 'team' && currentId ? (
-					<TeamBoardStrip threadId={currentId} refreshKey={displayMessages.length} />
+				{composerMode === 'team' && messagesThreadId ? (
+					<TeamBoardStrip threadId={messagesThreadId} refreshKey={displayMessages.length} />
 				) : null}
 				{/* info 官方 conversation.chat.flow 槽（第四轮 P1）：消息流容器尾部插件扩展面（hoc 语义层叠） */}
 				<PluginSlotOutlet slotId="conversation.chat.flow" context={chatSlotContext} />
