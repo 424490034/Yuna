@@ -18,7 +18,6 @@ jest.mock('../../panel/ChatMarkdown', () => ({
 jest.mock('../AgentFilePreviewPanel', () => ({ AgentFilePreviewPanel: () => null }));
 jest.mock('../AgentAiChangesPanel', () => ({ AgentAiChangesPanel: () => null }));
 jest.mock('../../panel/AgentSessionPanel', () => ({ AgentSessionPanel: () => null }));
-jest.mock('../../panel/TeamRoleWorkflowPanel', () => ({ TeamRoleWorkflowPanel: () => null }));
 jest.mock('../../asyncJobs/AsyncJobsPanel', () => ({ AsyncJobsPanel: () => null }));
 jest.mock('../EditorLeftSidebar', () => ({ EditorLeftSidebarGitPane: () => null }));
 jest.mock('../../common/VoidSelect', () => ({ VoidSelect: () => null }));

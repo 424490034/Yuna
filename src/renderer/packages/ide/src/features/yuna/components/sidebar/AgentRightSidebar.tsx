@@ -19,7 +19,6 @@ import type { AgentFilePreviewState } from '../../hooks/useAgentFileReview';
 import { useAgentFileRangePreview } from '../../hooks/useAgentFileRangePreview';
 import { useAppShellChromeCore, useAppShellSettings } from '../shell/appShellContexts';
 import type { TeamSessionState } from '../../hooks/teamSessionTypes';
-import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
 import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
 import { AgentSessionPanel } from '../panel/AgentSessionPanel';
 import { AsyncJobsPanel } from '../asyncJobs/AsyncJobsPanel';
@@ -807,19 +806,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				</button>
 				{workflowItems.length ? (
 					<div className="ref-team-right-sidebar-layout">
-						<TeamRoleWorkflowPanel
-							t={t}
-							session={teamSession}
-							selectedTaskId={teamSession?.selectedTaskId ?? null}
-							onSelectTask={onSelectTeamExpert}
-							layout="agent-sidebar"
-							isVisible={open && view === 'team'}
-							workspaceRoot={workspaceRoot}
-							onOpenAgentFile={onOpenTeamAgentFile}
-							revertedPaths={revertedPaths}
-							revertedChangeKeys={revertedChangeKeys}
-							allowAgentFileActions
-						/>
+						null
 					</div>
 				) : (
 					<div className="ref-team-sidebar-empty">

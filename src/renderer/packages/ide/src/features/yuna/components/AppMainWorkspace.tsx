@@ -37,7 +37,6 @@ import { useLoopRunStatus } from '../hooks/loopRunStore';
 import { useAutoRetryStatus } from '../hooks/autoRetryStore';
 import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
-import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
 import { useComposerSlashExtras } from './panel/useComposerSlashExtras';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
 import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
@@ -8881,19 +8880,7 @@ function AppMainWorkspaceInner() {
     if (showEditorTeamWorkflowInCenter) {
       return (
         <div className="ref-editor-canvas ref-editor-canvas--team-workflow">
-          <TeamRoleWorkflowPanel
-            t={t}
-            session={teamSession}
-            selectedTaskId={teamSession?.selectedTaskId ?? null}
-            onSelectTask={onSelectTeamTask}
-            onClose={handleCloseTeamWorkflowPanel}
-            layout="editor-center"
-            workspaceRoot={workspace}
-            onOpenAgentFile={onAgentConversationOpenFile}
-            revertedPaths={revertedFiles}
-            revertedChangeKeys={revertedChangeKeys}
-            allowAgentFileActions
-          />
+          null
         </div>
       );
     }
@@ -11614,19 +11601,7 @@ function AppMainWorkspaceInner() {
               ) : buildTeamWorkflowItems(teamSession).length ? (
                 <div className="ref-team-sidebar-shell">
                   <div className="ref-team-right-sidebar-layout">
-                    <TeamRoleWorkflowPanel
-                      t={t}
-                      session={teamSession}
-                      selectedTaskId={teamSession?.selectedTaskId ?? null}
-                      onSelectTask={onSelectTeamTask}
-                      layout="agent-sidebar"
-                      isVisible
-                      workspaceRoot={workspace}
-                      onOpenAgentFile={onAgentConversationOpenFile}
-                      revertedPaths={revertedFiles}
-                      revertedChangeKeys={revertedChangeKeys}
-                      allowAgentFileActions
-                    />
+                    null
                   </div>
                 </div>
               ) : (
