@@ -175,3 +175,7 @@
 ### Team UI 剥离进度
 - teamSession 类型拆到 teamSessionTypes.ts，21 个文件的 type-only import 已切换；useTeamSession 仍 re-export 类型并供 AppMainWorkspace 运行时使用。
 
+
+### Team UI 剥离完成
+- AppMainWorkspace 不再调用 useTeamSession，改为空操作占位；useTeamSession.ts 与两个旧 hook 测试已删；类型继续由 teamSessionTypes.ts 提供。
+

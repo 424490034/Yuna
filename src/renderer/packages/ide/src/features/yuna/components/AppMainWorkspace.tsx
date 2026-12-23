@@ -440,11 +440,11 @@ import { useEditorDropExplorerWiring } from '../hooks/useEditorDropExplorerWirin
 import { useEditorSidebarProps } from '../hooks/useEditorSidebarProps';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
 import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
+import type { TeamSessionSnapshot, TeamSessionState } from '../hooks/teamSessionTypes';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
 import { useEditorCenterDerived } from '../hooks/useEditorCenterDerived';
 import { usePlanWizardActions } from '../hooks/usePlanWizardActions';
 import { useAgentSidebarFilePreview } from '../hooks/useAgentSidebarFilePreview';
-import { useTeamSession } from '../hooks/useTeamSession';
 import { useAgentSession } from '../hooks/useAgentSession';
 import { normalizeLocale } from '../i18n';
 import {
@@ -1281,23 +1281,22 @@ function AppMainWorkspaceInner() {
     window.addEventListener(WORKSPACE_BINDING_BLOCKED_EVENT, onBlocked);
     return () => window.removeEventListener(WORKSPACE_BINDING_BLOCKED_EVENT, onBlocked);
   }, [showTransientToast, t]);
-  const {
-    applyTeamPayload,
-    getTeamSession,
-    setSelectedTask,
-    clearTeamSession,
-    clearPendingQuestion: clearTeamPendingQuestion,
-    clearPendingUserInput: clearTeamPendingUserInput,
-    abortTeamSession,
-    startTeamSession,
-    dismissTeamTaskPanel,
-    getTeamTurns,
-    restoreTeamSession,
-    restoreTeamTurns,
-    restoreTeamLiveTurn,
-    syncTeamSessionIfDrifted,
-    markTeamPlanProposalDecided,
-  } = useTeamSession();
+  // LEGACY-v2：旧 Team UI 已下线，这里保留同名空操作占位以满足旧 props 类型（不再做任何团队状态操作）
+  const applyTeamPayload = (..._args: unknown[]): void => undefined;
+  const getTeamSession = (..._args: unknown[]): TeamSessionState | null => null;
+  const setSelectedTask = (..._args: unknown[]): void => undefined;
+  const clearTeamSession = (..._args: unknown[]): void => undefined;
+  const clearTeamPendingQuestion = (..._args: unknown[]): void => undefined;
+  const clearTeamPendingUserInput = (..._args: unknown[]): void => undefined;
+  const abortTeamSession = (..._args: unknown[]): void => undefined;
+  const startTeamSession = (..._args: unknown[]): void => undefined;
+  const dismissTeamTaskPanel = (..._args: unknown[]): void => undefined;
+  const getTeamTurns = (..._args: unknown[]): TeamSessionSnapshot[] => [];
+  const restoreTeamSession = (..._args: unknown[]): void => undefined;
+  const restoreTeamTurns = (..._args: unknown[]): void => undefined;
+  const restoreTeamLiveTurn = (..._args: unknown[]): void => undefined;
+  const syncTeamSessionIfDrifted = (..._args: unknown[]): boolean => false;
+  const markTeamPlanProposalDecided = (..._args: unknown[]): void => undefined;
 
   const {
     agentReviewPendingByThread,
@@ -3600,14 +3599,14 @@ function AppMainWorkspaceInner() {
       if (extra?.teamSession && typeof extra.teamSession === 'object') {
         restoreTeamSession(
           threadId,
-          extra.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot,
+          extra.teamSession as import('../hooks/teamSessionTypes').TeamSessionSnapshot,
         );
       }
       // info 全部团队轮次快照：历史时间线按轮次锚定混排（跨 composerMode 保留）
       if (Array.isArray(extra?.teamTurns)) {
         restoreTeamTurns(
           threadId,
-          extra.teamTurns as import('../hooks/useTeamSession').TeamSessionSnapshot[],
+          extra.teamTurns as import('../hooks/teamSessionTypes').TeamSessionSnapshot[],
         );
       }
       if (extra?.agentSession && typeof extra.agentSession === 'object') {
@@ -7695,7 +7694,7 @@ function AppMainWorkspaceInner() {
     async (threadId: string) => {
       if (!shell) return;
       const msgs = (await shell.invoke('threads:messages', threadId)) as {
-        teamSession?: import('../hooks/useTeamSession').TeamSessionSnapshot;
+        teamSession?: import('../hooks/teamSessionTypes').TeamSessionSnapshot;
       };
       if (msgs?.teamSession) {
         syncTeamSessionIfDrifted(threadId, msgs.teamSession);
