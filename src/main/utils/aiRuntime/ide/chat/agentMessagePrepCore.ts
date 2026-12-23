@@ -440,6 +440,13 @@ const SLASH_COMMAND_ANY_RE = /(^|[\s\n])\/([\w-]+)(?=\s|$)/g;
 /** 任意 token 边界的技能 ./slug 扫描 */
 const SKILL_TOKEN_ANY_RE = /(^|[\s\n])\.\/([\w-]+)(?=\s|$)/g;
 
+/**
+ * 任意 token 边界的裸 /name 技能手势扫描（公开技能名语法）：
+ * 一段空白或行首定界 + 裸名或碰撞命名空间 <ns>/<name>（恰一段 /）。
+ * 第二个 / 或任何非边界字符中断匹配，使文件路径（/usr/bin）与分数（5/8）不误报。
+ */
+const SKILL_GESTURE_ANY_RE = /(^|\s)\/([a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?)(?=\s|$)/g;
+
 /** 剥离命中 token 并合并前后正文（空白折叠） */
 function joinAroundToken(text: string, start: number, end: number): string {
   return `${text.slice(0, start)} ${text.slice(end)}`.replace(/\s+/g, ' ').trim();
@@ -503,6 +510,41 @@ export function matchSkillPrefix(
     const start = match.index + match[1]!.length;
     const end = start + 2 + match[2]!.length;
     return { skill, rest: joinAroundToken(text, start, end) };
+  }
+  return null;
+}
+
+/**
+ * 匹配裸 /name 技能手势（公开技能语法第三级触发；/skill: 与 ./slug 未命中时兜底）：
+ * 消息中任意 token 边界的 /name 与技能 slug/name 命中即触发。
+ * 命中后**不剥离** token（手势是调用声明而非待执行正文，保留原语义供 slash 分支互斥判定），
+ * 前后正文合并为参数区。
+ */
+export function matchSkillGesture(
+  text: string,
+  skills: AgentPrepSkill[],
+): { skill: AgentPrepSkill; gestureName: string; rest: string } | null {
+  if (!text.includes('/')) {
+    return null;
+  }
+  SKILL_GESTURE_ANY_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SKILL_GESTURE_ANY_RE.exec(text)) !== null) {
+    const gestureName = match[2]!;
+    // info 手势名命中优先整名（slug/展示名）；命名空间 <ns>/<name> 再按最后一段命中——
+    // 插件技能的公开手势即 /插件ns/技能名，清单条目只携带去命名空间的 slug/展示名
+    const lastSegment = gestureName.includes('/') ? gestureName.split('/').pop()! : gestureName;
+    const skill =
+      skills.find((s) => s.slug === gestureName) ??
+      skills.find((s) => s.name === gestureName) ??
+      skills.find((s) => s.slug === lastSegment) ??
+      skills.find((s) => s.name === lastSegment);
+    if (!skill) {
+      continue;
+    }
+    const start = match.index + match[1]!.length;
+    const end = start + 1 + gestureName.length;
+    return { skill, gestureName, rest: joinAroundToken(text, start, end) };
   }
   return null;
 }
@@ -1078,6 +1120,17 @@ export function prepareAgentUserTurn(args: {
     // info 正文不再全文进 system，改为触发指引 + 描述以节省 system 预算，并经内部 URL 传输层按需读取）
     skillHit = matchSkillPrefix(userText, skills);
   }
+  if (!skillHit) {
+    // info 裸 /name 手势触发（公开技能语法第三级；/skill: 与 ./slug 均未命中时兜底）：
+    // info 用户直接以 /技能名 声明调用，命中清单技能即注入全文正文（见下方 skillHit 分支），
+    // info 不依赖模型主动 read skill://——这是「指定了技能但模型直接推进任务」缺陷的修复点
+    // info slash 命令互斥：本地 slash 命令命中时手势让位（既有优先级保持，防回归）——
+    // info 仅当同一 token 不是已注册 slash 命令时才作为技能手势消费
+    const gestureHit = matchSkillGesture(userText, skills);
+    if (gestureHit && !matchSlashCommand(userText, commands)) {
+      skillHit = gestureHit;
+    }
+  }
   // info 命中技能寻址信息（服务层使用统计 / usedSkillSlug / 会话正文去重的统一数据源）
   const skillHitInfo: AgentPrepSkillHit | null = skillHit
     ? {
@@ -1102,7 +1155,10 @@ export function prepareAgentUserTurn(args: {
     // system——system 每轮请求恒定重复计费且无法被上下文压缩老化，user 消息随历史自然裁剪
     const skillName = skillHit.skill.name || skillHit.skill.slug;
     const skillHeader = `#### Skill: ${skillName}`;
-    if (skillHit.skill.inlineBody && skillHit.skill.content) {
+    // info 手势触发与 inline_body 同通道：全文随 user 消息注入（不依赖模型主动 read skill://），
+    // info 手势是用户显式点名技能，正文缺失会导致「指定了技能但模型直接推进任务」
+    const gestureFullBody = skillHit.skill.inlineBody || skillHit.skill.content.trim().length > 0;
+    if (gestureFullBody && skillHit.skill.content) {
       // info system 侧仅留触发头 + 资源读取指引（极小），全文经 user 消息通道注入
       skillSystemBlock = [
         skillHeader,

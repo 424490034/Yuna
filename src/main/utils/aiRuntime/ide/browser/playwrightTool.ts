@@ -1084,17 +1084,43 @@ export async function executePlaywrightTool(
             if (signal.aborted) {
               throw new BrowserReadTimeoutError("browser screenshot aborted");
             }
-            // info 截图自身超时取共享剩余预算，并与对话框 pending 竞争；页面挂起时快速让出
-            return await raceActionWithDialog(
-              page,
-              page.screenshot({
-                fullPage,
-                type: "png",
-                // info CSS 像素尺寸：图像位置即页面视口位置，高分辨率缩放不改变坐标
-                scale: "css",
-                timeout: remainingBrowserReadMs(),
-              }),
-            );
+            try {
+              // info 截图自身超时取共享剩余预算，并与对话框 pending 竞争；页面挂起时快速让出
+              return await raceActionWithDialog(
+                page,
+                page.screenshot({
+                  fullPage,
+                  type: "png",
+                  // info CSS 像素尺寸：图像位置即页面视口位置，高分辨率缩放不改变坐标
+                  scale: "css",
+                  timeout: remainingBrowserReadMs(),
+                }),
+              );
+            } catch (error) {
+              // info 远程应用页面（iframe + canvas 渲染）对 CDP Page.captureScreenshot
+              // info 存在「Chrome sent no answer」类无响应行为：超时/协议错误时降级为
+              // info 页面内 <canvas>.toDataURL('image/png') 帧兜底（fullPage 语义不支持，按视口帧）
+              const degrade =
+                !fullPage &&
+                !isDialogPendingInfo(error) &&
+                (error instanceof BrowserReadTimeoutError ||
+                  (error instanceof Error &&
+                    /no answer|timeout|timed out|session closed|target closed/i.test(error.message)));
+              if (!degrade) {
+                throw error;
+              }
+              const dataUrl = await page.evaluate(
+                `(() => {
+                  const canvas = document.querySelector('canvas');
+                  if (!canvas) return '';
+                  try { return canvas.toDataURL('image/png'); } catch { return ''; }
+                })()`,
+              );
+              if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png;base64,')) {
+                return Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64');
+              }
+              throw error;
+            }
           },
           probe: () => page.evaluate(() => true),
         });

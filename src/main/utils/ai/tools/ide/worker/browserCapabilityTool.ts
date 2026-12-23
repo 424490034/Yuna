@@ -14,6 +14,7 @@ import {
   type CapabilityToolSession,
 } from './capabilityToolTypes';
 import { ensureYunaBrowserRelay, probeYunaBrowserRelay } from './browserRelayHost';
+import { probeRelayTargets } from './browserRelayTargetProbe';
 import { reapOrphanBrowsers } from './orphanBrowserReaper';
 import { settleWithin } from './settleWithin';
 import {
@@ -108,12 +109,30 @@ async function resolveExternalAvailability(
   options: BrowserCapabilityToolOptions | undefined,
   bridge: CapabilityHostBridge | undefined,
 ): Promise<string | undefined> {
+  /** 校验端点存在可驱动 target：HTTP 200 不代表扩展已连接（无 target 时 snapshot 等动作挂起/返回空） */
+  const verifyTargets = async (endpointUrl: string): Promise<string | undefined> => {
+    const targets = await probeRelayTargets(endpointUrl);
+    if (targets.drivable) {
+      // info 上游 Playwright 引擎只认 page 类型 target（tab/iframe 会被其断言拒绝并挂起）：
+      // 有 target 但无 page 时不能交给外置引擎，须整体判不可用走内置/CDP 降级
+      if (!targets.hasPageTarget) {
+        return '外部浏览器 target 均非 page 类型（上游引擎无法采纳），建议改用 CDP 端点接入';
+      }
+      return undefined;
+    }
+    return `外部浏览器已连接但无可用页面 target（${targets.reason ?? 'unknown'}）`;
+  };
   try {
     await ensureYunaBrowserRelay();
     const snapshot = await probeYunaBrowserRelay();
     if (snapshot.connected) {
       if (snapshot.endpointUrl) {
         session.setRelayEndpointUrl?.(snapshot.endpointUrl);
+        // info 探活 200 但无可用 target（扩展断开/无页面）视为不可用，走降级而非返回不稳定结果
+        const targetFailure = await verifyTargets(snapshot.endpointUrl);
+        if (targetFailure) {
+          return targetFailure;
+        }
       }
       return undefined;
     }
@@ -132,6 +151,10 @@ async function resolveExternalAvailability(
     const snapshot = await probeYunaBrowserRelay();
     if (snapshot.connected && snapshot.endpointUrl) {
       session.setRelayEndpointUrl?.(snapshot.endpointUrl);
+      const targetFailure = await verifyTargets(snapshot.endpointUrl);
+      if (targetFailure) {
+        return targetFailure;
+      }
       return undefined;
     }
   } catch {

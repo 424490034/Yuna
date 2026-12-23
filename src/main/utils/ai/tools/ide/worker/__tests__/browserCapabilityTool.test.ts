@@ -6,6 +6,18 @@ const mockRelayState = {
   endpointUrl: 'http://127.0.0.1:42521',
 };
 
+// info relay target 探测替身：默认有 page target（外置可用）；用例可置 noPageTarget 模拟 tab-only 场景
+const mockTargetState = { hasPageTarget: true, drivable: true };
+
+jest.mock('../browserRelayTargetProbe', () => ({
+  probeRelayTargets: jest.fn(async () => ({
+    drivable: mockTargetState.drivable,
+    hasPageTarget: mockTargetState.hasPageTarget,
+    count: mockTargetState.drivable ? 1 : 0,
+    ...(mockTargetState.drivable ? {} : { reason: 'no-target' }),
+    targets: [],
+  })),
+}));
 jest.mock('../browserRelayHost', () => ({
   ensureYunaBrowserRelay: jest.fn(async () => ({
     running: true,
@@ -80,6 +92,8 @@ describe('browserCapabilityTool', () => {
   beforeEach(() => {
     mockRelayState.connected = true;
     mockRelayState.endpointUrl = 'http://127.0.0.1:42521';
+    mockTargetState.drivable = true;
+    mockTargetState.hasPageTarget = true;
   });
 
   it('工具名与描述可被模型读取', () => {

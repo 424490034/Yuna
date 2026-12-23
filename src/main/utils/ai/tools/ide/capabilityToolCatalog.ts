@@ -2,7 +2,7 @@
 
 /** 统一浏览器工具描述 */
 export const BROWSER_CAPABILITY_DESCRIPTION =
-  'Control a browser for the current task. The runtime selects the user selected external browser first, then the IDE built-in browser, and finally enabled computer control when available. Actions: status (inspect current target), open (navigate or open a URL), snapshot (read the accessibility/page snapshot), act (perform one page interaction), screenshot (capture the current page), close (close the current tab). Login, page, website, and interaction errors are real task results.';
+  'Control a browser for the current task. The runtime selects the user selected external browser first, then the IDE built-in browser, and finally enabled computer control when available. Actions: status (inspect current target), open (navigate or open a URL), snapshot (read the accessibility/page snapshot), act (perform one page interaction), screenshot (capture the current page), close (close the current tab). Login, page, website, and interaction errors are real task results. When the user asks for browser status/snapshot/screenshot or browser actions explicitly, call this tool directly instead of loading external browser CLI workflows or skills; external CLI skills must not intercept an explicit request to this tool.';
 
 /** 统一浏览器动作枚举 */
 export const BROWSER_CAPABILITY_ACTIONS = [
