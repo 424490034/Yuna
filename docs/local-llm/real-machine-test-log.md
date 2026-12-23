@@ -190,6 +190,12 @@
 - 矩阵目录：`D:/code/me/yuna-test/real-machine/round13/matrix/`。
 - 结论：Plinth 复刻（外壳 + 页头 + 核心组件形态 + 弹窗皮肤）验收通过；hf-mirror 回退、补测项、UI 复刻三项需求全部闭环。
 
+## Round14：右侧模型详情面板 Plinth 重构
+
+- Sir 追加要求：右侧展示按 Plinth 重构。`DetailColumn` 改纸面底色，内容重构为 pebble 大圆角（24px）卡片列：头部卡（圆形 thumb + 19px/700 名称 + mono id + 标签编辑 + 关闭）、模型信息（双列信息格）、模型能力（胶囊徽章）、显存估算（大数字 + 进度）、加载参数（含高级参数折叠）、实例状态、底部操作区（分隔线 + 卸载/加载）；空态改居中引导卡。提交 `475e05646`。
+- 实机明暗双主题截图核对通过（round14/detail-v3、v4、detail-dark），无空白区块与文字粘连。
+- 环境恢复注意：清理后重跑需 ①trusted-keys 工作区补 dev 公钥并重启实例；②重建 `local-llm-rm-module\models` junction 指向模型目录后 `models/scan`。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
