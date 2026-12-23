@@ -108,8 +108,8 @@ function AgentSidebarThreadItemImpl(props: AgentSidebarThreadItemProps) {
 	const isStreamingThisThread = streamingThreadId === th.id;
 	const serverAwaiting = Boolean(th.isAwaitingReply);
 	const staleServerAwaiting = isActive && !awaitingReply;
-	const isWorking = isStreamingThisThread || (serverAwaiting && !staleServerAwaiting);
-	const showUnread = hasUnreadAgentReply && !isActive && !isWorking;
+	const isWorking = !archived && (isStreamingThisThread || (serverAwaiting && !staleServerAwaiting));
+	const showUnread = !archived && hasUnreadAgentReply && !isActive && !isWorking;
 
 	// info 标题行：标题 + 徽标 + 待处理标记；搜索态嵌入纵向容器，非搜索态保持原横向布局
 	const titleLine = (

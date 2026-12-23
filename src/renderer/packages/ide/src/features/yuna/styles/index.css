@@ -34972,15 +34972,15 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-session-archive-filter-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
+  position: fixed;
   z-index: 10000;
   display: flex;
-  min-width: 220px;
+  box-sizing: border-box;
   max-width: min(280px, 86vw);
+  max-height: min(360px, calc(100vh - 16px));
   flex-direction: column;
   gap: 1px;
+  overflow-y: auto;
   padding: 6px;
   border: 1px solid var(--void-border);
   border-radius: 10px;
@@ -35087,7 +35087,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 .ref-session-archive-notice {
   position: fixed;
-  bottom: 132px;
+  bottom: 176px;
   left: 50%;
   z-index: 10020;
   display: flex;

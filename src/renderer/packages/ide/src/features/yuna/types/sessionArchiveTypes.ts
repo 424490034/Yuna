@@ -32,6 +32,7 @@ export type SessionArchiveNoticeKind =
   | 'stoppedArchived'
   | 'bulkArchived'
   | 'bulkActive'
+  | 'archivedNotOpenable'
   | 'failed';
 
 /** 当前显示的归档反馈状态。 */

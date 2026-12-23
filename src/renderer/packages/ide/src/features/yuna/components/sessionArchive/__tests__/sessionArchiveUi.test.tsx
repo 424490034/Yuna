@@ -38,6 +38,7 @@ function makeArchiveUi(overrides: Partial<SessionArchiveUiContextValue> = {}): S
     dismissNotice: jest.fn(),
     undoArchive: jest.fn(async () => undefined),
     showArchivedFromNotice: jest.fn(),
+    notifyArchivedNotOpenable: jest.fn(),
     ...overrides,
   };
 }

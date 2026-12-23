@@ -115,10 +115,8 @@ import { SessionArchiveConfirmModal } from './sessionArchive/SessionArchiveConfi
 import { SessionArchiveNotice } from './sessionArchive/SessionArchiveNotice';
 import {
   filterThreadRowsByArchive,
-  readSessionArchiveFilter,
-  writeSessionArchiveFilter,
-  type SessionArchiveFilter,
 } from '../utils/sessionArchiveFilter';
+import { useSessionArchiveFilter } from '../hooks/useSessionArchiveFilter';
 import {
   isEditableSessionArchiveTarget,
   isSessionArchiveShortcut,
@@ -2654,16 +2652,8 @@ function AppMainWorkspaceInner() {
   /** DSH 工作区归档集合的只读投影。 */
   const archivedIds = useDshArchivedSessionIds();
 
-  /** 当前窗口的归档三态筛选，初次从本地存储恢复。 */
-  const [archiveFilter, setArchiveFilterState] = useState<SessionArchiveFilter>(
-    () => readSessionArchiveFilter(),
-  );
-
-  /** 修改归档筛选并写入窗口存储。 */
-  const setArchiveFilter = useCallback((filter: SessionArchiveFilter) => {
-    setArchiveFilterState(filter);
-    writeSessionArchiveFilter(filter);
-  }, []);
+  /** 归档三态筛选；偏好存储持久化并跨窗口同步。 */
+  const [archiveFilter, setArchiveFilter] = useSessionArchiveFilter();
 
   /** 主列表按当前归档筛选后的会话序列，搜索与日期分组都以它为输入。 */
   const archiveScopedThreads = useMemo(
@@ -2700,8 +2690,12 @@ function AppMainWorkspaceInner() {
         ids.add(thread.id);
       }
     }
+    for (const id of archivedIds) {
+      ids.delete(id);
+    }
     return ids;
   }, [
+    archivedIds,
     awaitingAsyncWorkByThread,
     currentId,
     streamingThreadId,
@@ -8439,11 +8433,11 @@ function AppMainWorkspaceInner() {
     threadWorkspaceRoot?: string | null,
   ) => {
     if (archivedIds.has(id)) {
-      showTransientToast(true, t('sessionArchive.archivedNotOpenable'));
+      sessionArchive.notifyArchivedNotOpenable();
       return;
     }
     await onSelectThread(id, threadWorkspaceRoot);
-  }, [archivedIds, onSelectThread, showTransientToast, t]);
+  }, [archivedIds, onSelectThread, sessionArchive]);
 
   /** 解析会话 Fork 父标题（非 fork 或父标题缺失时返回 undefined） */
   const resolveForkParentTitle = useCallback(

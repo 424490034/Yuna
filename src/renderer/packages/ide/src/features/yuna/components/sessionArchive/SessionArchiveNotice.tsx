@@ -63,6 +63,8 @@ export function SessionArchiveNotice({
         return t('sessionArchive.notice.bulkArchived', { count: notice.count ?? 0 });
       case 'bulkActive':
         return t('sessionArchive.notice.bulkActive', { count: notice.count ?? 0 });
+      case 'archivedNotOpenable':
+        return t('sessionArchive.archivedNotOpenable');
       default:
         return t('sessionArchive.notice.failed');
     }
