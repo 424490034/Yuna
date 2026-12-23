@@ -107,3 +107,13 @@
 5. 右侧栏只读任务板（Team Core 快照读取 + UI）。
 6. 调度员巡检定时器。
 7. 真实开发任务验收（H5 + 登录接口）+ 明暗主题 + 回归。
+
+## 实施进度
+- [x] Team Core: parentTaskId/createdBy；顶层仅 lead；子任务仅 owner；子任务 owner 仅自己/自己的子代理（含嵌套）。
+- [x] Team Core: sub:* actor 认领/完成；深度上限 3；删除级联墓碑后代；roster 变更时子代理 owner 随根成员保留/释放。
+- [x] bridge / SA schema: parent_task_id 透传；team_task_create 描述更新。
+- [ ] SA 成员独立智能体循环 + @调度员转派 + subagent 下放。
+- [ ] 右侧栏只读任务板。
+- [ ] 调度员巡检定时器。
+- [ ] 996day 真实 H5 + 登录接口开发任务验收。
+
