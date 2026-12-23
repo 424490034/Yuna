@@ -28,8 +28,6 @@ import { formatPercent } from '../utils/modelFormat';
 import { describeHardware, resolveActivityTarget } from '../utils/summaryHelpers';
 import { ModulePicker } from './ModulePicker';
 import {
-  Chip,
-  PageTitle,
   StatBlock,
   StatLabel,
   StatNumber,
@@ -38,7 +36,8 @@ import {
   TopBarActions,
   TopBarMain,
 } from './localLlm.styles';
-import { TruncatedChip } from './summaryBarStyled';
+import { ChipPill, Eyebrow, ViewTitle } from '../theme/plinthShell.styles';
+import { HardwareChip } from './summaryBarStyled';
 
 // 摘要栏属性
 interface SummaryBarProps {
@@ -99,7 +98,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
   return (
     <TopBar>
       <TopBarMain>
-        <PageTitle>本地模型</PageTitle>
+        <Eyebrow>本地推理 · 模块 {moduleVersion ?? '未配置'}</Eyebrow>
+        <ViewTitle>本地模型</ViewTitle>
         <SummaryLine>
           <StatBlock>
             <StatNumber>{snapshot.models.length}</StatNumber>
@@ -113,10 +113,9 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
             <StatNumber>{loadedCount}</StatNumber>
             <StatLabel>已加载</StatLabel>
           </StatBlock>
-          {moduleVersion ? <Chip title="当前模块版本">模块 {moduleVersion}</Chip> : null}
-          {hardware ? <TruncatedChip title={hardware}>{hardware}</TruncatedChip> : null}
+          {hardware ? <HardwareChip title={hardware}>{hardware}</HardwareChip> : null}
           {activities.map((activity, index) => (
-            <Chip
+            <ChipPill
               key={`${activity.kind}-${activity.targetId ?? 'global'}-${index}`}
               $tone="accent"
               title={`${ACTIVITY_LABELS[activity.kind]}${activity.percent !== null ? ` ${formatPercent(activity.percent)}` : ''}`}
@@ -126,7 +125,7 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
                 ? ` · ${resolveActivityTarget(activity, snapshot.models, snapshot)}`
                 : ''}
               {activity.percent !== null ? ` · ${formatPercent(activity.percent)}` : ''}
-            </Chip>
+            </ChipPill>
           ))}
         </SummaryLine>
       </TopBarMain>
