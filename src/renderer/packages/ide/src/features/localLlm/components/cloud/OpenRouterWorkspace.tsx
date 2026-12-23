@@ -1,3 +1,5 @@
+import { PageCanvas, PageHeader, HeadTitleBox, MetaLine, HeadActions, CardGrid, SideStack, NoticeBar } from '../plinth/plinthPage.styles';
+import { ChipPill } from '../../theme/plinthShell.styles';
 /**
  * OpenRouter 页面：密钥与额度、每日限额、模型目录（添加）与已添加模型。
  */
@@ -10,7 +12,7 @@ import type {
 } from '../../../../../../../../shared/localLlm/cloud';
 import { formatPerMillion, formatUsd } from '../../../../../../../../shared/localLlm/cloud';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Card, Row, Hint, ModelRow, ModelName } from './openRouterWorkspaceStyled';
+import { Card, Row, Hint, ModelRow, ModelName } from './openRouterWorkspaceStyled';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 
 // OpenRouter 页面
@@ -131,112 +133,76 @@ export function OpenRouterWorkspace(): ReactElement {
   const addedSlugs = new Set((state?.models ?? []).map((model) => model.slug));
 
   return (
-    <Wrap>
-      <Column>
+    <PageCanvas>
+      <PageHeader>
+        <HeadTitleBox>
           <Eyebrow>云端模型 · 按量付费</Eyebrow>
           <ViewTitle>OpenRouter</ViewTitle>
-        <Hint>
-          使用在 OpenRouter 运行的模型（按量付费，标记 Free 的免费）。每日限额限制花费；本机模型不受影响。
-        </Hint>
-        {message ? <Hint>{message}</Hint> : null}
-        <Card>
-          <Row>
-            <strong>密钥</strong>
-            <Hint>{state?.keySaved ? '已保存' : '未保存'}</Hint>
-            <Button
-              size="small"
-              title="重新校验密钥与额度"
-              aria-label="重新检查密钥"
-              loading={busy}
-              disabled={busy}
-              onClick={() => void checkKey()}
-            >
-              重新检查
-            </Button>
-          </Row>
-          <Hint>
-            {state?.key
-              ? `${state.key.label || 'OpenRouter'} · 今日已用 ${formatUsd(Math.round(state.key.usageToday * 1_000_000))}${
-                  state.key.limitRemaining !== null ? ` · 额度剩余 $${state.key.limitRemaining}` : ''
-                }${state.key.freeTier ? ' · 免费层' : ''}`
-              : '尚未检查密钥信息'}
-          </Hint>
-          {state?.error ? <Hint>{state.error}</Hint> : null}
-          <Row>
-            <Input.Password
-              value={keyInput}
-              placeholder="sk-or-..."
-              onChange={(event) => setKeyInput(event.target.value)}
-            />
-            <Button type="primary" size="small" loading={busy} disabled={busy || !keyInput.trim()} onClick={() => void saveKey()}>
-              保存密钥
-            </Button>
-          </Row>
-        </Card>
-        <Card>
-          <Row>
-            <strong>每日限额（美元）</strong>
-            <InputNumber
-              min={0}
-              step={0.5}
-              value={state?.options.dailyLimitUsd ?? undefined}
-              onChange={(value) =>
-                void setOptions({ dailyLimitUsd: typeof value === 'number' ? value : null })
-              }
-            />
-            <Hint>今日已花 {formatUsd(state?.spend.spent ?? 0)}</Hint>
-          </Row>
-          <Row>
-            <span>允许路由到会保留 / 训练提示的提供方</span>
-            <Switch
-              checked={state?.options.allowTraining ?? false}
-              onChange={(checked) => void setOptions({ allowTraining: checked })}
-            />
-          </Row>
-        </Card>
-        <Card>
-          <strong>已添加的模型（{state?.models.length ?? 0}）</strong>
-          {(state?.models ?? []).map((model) => (
-            <ModelRow key={model.slug}>
-              <ModelName>{model.info.name || model.slug}</ModelName>
-              <Hint>
-                {formatPerMillion(model.info.prices.prompt)} / {formatPerMillion(model.info.prices.completion)} 每百万
-              </Hint>
-              {model.info.supportedParameters?.length ? (
-                <Hint>支持：{model.info.supportedParameters.slice(0, 4).join('、')}</Hint>
-              ) : null}
-              <Switch
-                size="small"
-                checked={model.allowApps}
-                onChange={(checked) => void toggleApps(model.slug, checked)}
-              />
-              <Hint>其他程序</Hint>
-              <Button size="small" danger loading={busy} disabled={busy} onClick={() => void removeModel(model.slug)}>
-                移除
-              </Button>
-            </ModelRow>
-          ))}
-        </Card>
-        <Card>
-          <strong>模型目录（{catalog?.models.length ?? 0}）</strong>
-          <Input
-            value={query}
-            placeholder="搜索模型"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {filtered.map((model) => (
-            <ModelRow key={model.slug}>
-              <ModelName>{model.name || model.slug}</ModelName>
-              <Hint>
-                {model.free ? 'Free' : `${formatPerMillion(model.prices.prompt)} / ${formatPerMillion(model.prices.completion)}`}
-              </Hint>
-              <Button size="small" disabled={addedSlugs.has(model.slug)} onClick={() => void addModel(model.slug)}>
-                {addedSlugs.has(model.slug) ? '已添加' : '添加'}
-              </Button>
-            </ModelRow>
-          ))}
-        </Card>
-      </Column>
-    </Wrap>
+          <MetaLine>接入在 OpenRouter 运行的模型（标记 Free 的免费）。每日限额只约束云端花费，本机模型不受影响。</MetaLine>
+        </HeadTitleBox>
+        <HeadActions>
+          <ChipPill $tone={state?.keySaved ? 'success' : 'neutral'}>{state?.keySaved ? '密钥已保存' : '未保存密钥'}</ChipPill>
+        </HeadActions>
+      </PageHeader>
+      {message ? <NoticeBar>{message}</NoticeBar> : null}
+      <CardGrid $template="minmax(0, 1.05fr) minmax(0, 1.3fr)">
+        <SideStack>
+          <Card>
+            <Row>
+              <strong>密钥</strong>
+              <Hint>{state?.keySaved ? '已保存' : '未保存'}</Hint>
+              <Button size="small" title="重新校验密钥与额度" aria-label="重新检查密钥" loading={busy} disabled={busy} onClick={() => void checkKey()}>重新检查</Button>
+            </Row>
+            <Hint>
+              {state?.key
+                ? `${state.key.label || 'OpenRouter'} · 今日已用 ${formatUsd(Math.round(state.key.usageToday * 1_000_000))}${state.key.limitRemaining !== null ? ` · 额度剩余 $${state.key.limitRemaining}` : ''}${state.key.freeTier ? ' · 免费层' : ''}`
+                : '尚未检查密钥信息'}
+            </Hint>
+            {state?.error ? <Hint>{state.error}</Hint> : null}
+            <Row>
+              <Input.Password value={keyInput} placeholder="sk-or-..." onChange={(event) => setKeyInput(event.target.value)} />
+              <Button type="primary" size="small" loading={busy} disabled={busy || !keyInput.trim()} onClick={() => void saveKey()}>保存密钥</Button>
+            </Row>
+          </Card>
+          <Card>
+            <strong>用量与隐私控制</strong>
+            <Row>
+              <span>每日限额（美元）</span>
+              <InputNumber min={0} step={0.5} value={state?.options.dailyLimitUsd ?? undefined} onChange={(value) => void setOptions({ dailyLimitUsd: typeof value === 'number' ? value : null })} />
+              <Hint>今日已花 {formatUsd(state?.spend.spent ?? 0)}</Hint>
+            </Row>
+            <Row>
+              <span>允许路由到会保留 / 训练提示的提供方</span>
+              <Switch checked={state?.options.allowTraining ?? false} onChange={(checked) => void setOptions({ allowTraining: checked })} />
+            </Row>
+          </Card>
+          <Card>
+            <strong>已添加的模型（{state?.models.length ?? 0}）</strong>
+            {(state?.models ?? []).map((model) => (
+              <ModelRow key={model.slug}>
+                <ModelName>{model.info.name || model.slug}</ModelName>
+                <Hint>{formatPerMillion(model.info.prices.prompt)} / {formatPerMillion(model.info.prices.completion)} 每百万</Hint>
+                <Switch size="small" checked={model.allowApps} onChange={(checked) => void toggleApps(model.slug, checked)} />
+                <Hint>其他程序</Hint>
+                <Button size="small" danger loading={busy} disabled={busy} onClick={() => void removeModel(model.slug)}>移除</Button>
+              </ModelRow>
+            ))}
+          </Card>
+        </SideStack>
+        <SideStack>
+          <Card>
+            <strong>模型目录（{catalog?.models.length ?? 0}）</strong>
+            <Input value={query} placeholder="搜索模型" onChange={(event) => setQuery(event.target.value)} />
+            {filtered.map((model) => (
+              <ModelRow key={model.slug}>
+                <ModelName>{model.name || model.slug}</ModelName>
+                <Hint>{model.free ? 'Free' : `${formatPerMillion(model.prices.prompt)} / ${formatPerMillion(model.prices.completion)}`}</Hint>
+                <Button size="small" disabled={addedSlugs.has(model.slug)} onClick={() => void addModel(model.slug)}>{addedSlugs.has(model.slug) ? '已添加' : '添加'}</Button>
+              </ModelRow>
+            ))}
+          </Card>
+        </SideStack>
+      </CardGrid>
+    </PageCanvas>
   );
 }

@@ -15,8 +15,7 @@ export const Wrap = styled.div`
 
 // 居中列
 export const Column = styled.div`
-  max-width: 760px;
-  margin: 0 auto;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -58,9 +57,9 @@ export const Hint = styled.div`
 // 卡片
 export const Card = styled.section`
   border: 1px solid ${theme.border};
-  border-radius: var(--void-radius-lg);
+  border-radius: 24px;
   background: ${theme.panel};
-  padding: 14px 16px;
+  padding: 18px 20px;
 
   > strong {
     font-size: var(--void-font-size-md);

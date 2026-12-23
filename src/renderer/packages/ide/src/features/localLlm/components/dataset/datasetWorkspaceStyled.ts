@@ -56,8 +56,9 @@ export const ListItem = styled.button<{ $active: boolean }>`
   border: none;
   text-align: left;
   cursor: pointer;
-  padding: 6px 8px;
-  border-radius: var(--void-radius-sm);
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 14px;
   background: ${(p) => (p.$active ? theme.selected : 'transparent')};
   color: ${(p) => (p.$active ? theme.accent : theme.textPrimary)};
   font-size: var(--void-font-size-xs);

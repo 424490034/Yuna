@@ -31,15 +31,32 @@ export const Wrap = styled.div`
   min-height: 0;
   display: flex;
   flex-direction: column;
+  background: ${theme.background};
+`;
+
+// 会话视图主对话圆角外框
+export const ChatCardFrame = styled.div`
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0 22px;
+  border: 1px solid ${theme.border};
+  border-radius: 24px;
+  background: ${theme.panel};
+  overflow: hidden;
 `;
 
 // 顶栏
 export const Header = styled.header`
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  margin: 12px 22px 12px;
+  padding: 12px 16px;
+  border: 1px solid ${theme.border};
+  border-radius: 20px;
   background: ${theme.panel};
 `;
 
@@ -115,8 +132,18 @@ export const Empty = styled.div`
 
 // 输入区
 export const Composer = styled.div`
-  padding: 12px 24px;
-  border-top: 1px solid ${theme.borderSoft};
+  margin: 12px 22px 16px;
+  padding: 10px 12px;
+  border: 1px solid ${theme.border};
+  border-radius: 20px;
+  background: ${theme.panel};
+`;
+
+// 输入行内嵌样式
+export const ComposerInputWrap = styled.div`
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
 `;
 
 // 输入居中列
@@ -161,9 +188,10 @@ export const Scroll = styled.div`
 
 // 居中列
 export const Column = styled.div`
-  max-width: 960px;
+  max-width: 1120px;
+  width: 100%;
   margin: 0 auto;
-  padding: 20px 24px 28px;
+  padding: 16px 24px 28px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -180,14 +208,15 @@ export const PageHead = styled.div`
 export const PageTitle = styled.h1`
   margin: 0;
   color: ${theme.textPrimary};
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
 `;
 
 // 页说明
 export const PageDesc = styled.div`
   color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
+  font-size: 13px;
   line-height: 1.6;
 `;
 
@@ -211,10 +240,10 @@ export const Dot = styled.span<{ $ok: boolean }>`
 
 // 卡片
 export const Card = styled.section`
-  border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
+  border: 1px solid ${theme.border};
+  border-radius: 24px;
   background: ${theme.panel};
-  overflow: hidden;
+  padding-bottom: 10px;
 `;
 
 // 卡片头
@@ -222,15 +251,14 @@ export const CardHead = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  padding: 16px 18px 8px;
 `;
 
 // 卡片标题
 export const CardTitle = styled.div`
-  color: ${theme.textMuted};
-  font-size: var(--void-font-size-xs);
-  font-weight: var(--void-font-weight-semibold);
+  color: ${theme.textPrimary};
+  font-size: 16px;
+  font-weight: 600;
   letter-spacing: 0.04em;
 `;
 
@@ -244,17 +272,16 @@ export const CardMeta = styled.div`
 export const SessionRow = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  gap: 10px;
+  margin: 0 12px 8px;
+  padding: 12px 16px;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: 16px;
+  background: ${theme.background};
   transition: background 0.15s ease;
 
   &:hover {
     background: ${theme.hover};
-  }
-
-  &:last-child {
-    border-bottom: none;
   }
 `;
 

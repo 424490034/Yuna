@@ -311,6 +311,23 @@
 - 截图：`D:/code/me/yuna-test/real-machine/packaged-loadconfig-{light,dark,3072}.png`。
 - 门禁（干净树）：ESLint 0、132 suites / 646 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。测试打包目录与用户数据目录已全部清理删除。
 
+## Round22：写作 / 冒险等二级页面按参考 UI 全面重写布局与巡检
+
+- 起因：Sir 指出写作、冒险等页面还停留在旧的通铺分割线 / 窄单列堆叠外观，没有按参考 UI 重写。
+- 参考取证：在本机独立目录运行只读参考应用（0.2.0，CDP 9400）提取 `chat`、`tuning`、`assets`、`audio`、`engines`、`instances` 页面的真实 DOM 骨架与网格列宽比例；发现旧二级页普遍是 `max-width: 680–820px` 居中窄单列或小圆角通铺侧栏，与参考的 `page-head`（Eyebrow + 26px 大标题 + 副标题）+ 24px 圆角独立浮起卡 + 双栏/网格布局不符。
+- 新增共享基元 `components/plinth/plinthPage.styles.ts`（`PageCanvas`、`PageHeader`、`PlinthCard` 24px 圆角、`CardGrid`、`SideStack`、`SplitMainSide`、`NoticeBar`、`StatGrid`），全部使用主题令牌，无硬编码颜色与内联样式。
+- 重写范围（hooks、状态、业务回调与后端接口完全保留，只改页面壳与布局样式）：
+  - 语音：改为参考 `audio` 的转写/朗读对称双栏工作台 + 顶部资源状态 StatGrid 卡
+  - 开发者：顶部统一 API 服务器卡 + 下方双栏（设置与写作记录 | 手机连接与日志）
+  - 云端（OpenRouter）、租卡（Vast）：窄单列改为不对称双栏与实例/机器双栏
+  - 文档（RAG）：双栏（文件夹 | 嵌入设置）+ 全宽检索测试卡
+  - 数据集、基准：去通铺侧栏，改为 `page-head`（含「新建运行」主按钮）+ 310px 圆角列表导航卡 + 右侧主区
+  - 逆向：页头 26px 大标题、会话卡 24px 圆角、会话行改独立 16px 圆角行卡；会话视图改为浮起工具卡 + 圆角主对话卡 + 悬浮圆角 composer
+  - 写作：项目列表由 680px 窄列改为「新建故事」面板 + 24px 大卡内 2 列项目网格；编辑器改为大纲/正文悬浮圆角卡 + 圆角工具条
+  - 冒险：列表改页头右侧「新建冒险」主按钮 + 2 列圆角卡片网格；游玩视图改为浮起工具卡 + 24px 圆角故事主卡
+- 实机巡检（纯静态产物服务 + 生产构建实例，无热更新）：10 个页面全部实测 DOM 几何，卡片圆角均 ≥20px、双栏卡片宽度实测 517/522px、列表导航卡 310px，无窄单列残留；截图保存于 `D:/code/me/yuna-test/real-machine/ui-rewrite/<页面名>.png` 及 `report.json`。参考应用与本测试实例均已关闭，3000/9326/9400 端口释放。
+- 门禁：ESLint 0、干净树 132 suites / 646 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

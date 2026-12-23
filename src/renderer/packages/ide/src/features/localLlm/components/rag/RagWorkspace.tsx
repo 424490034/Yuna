@@ -11,7 +11,9 @@ import type {
 } from '../../../../../../../../shared/localLlm/rag';
 import { DEFAULT_RAG_SETTINGS } from '../../../../../../../../shared/localLlm/rag';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Card, Row, Field, Hint, FolderRow, HitText } from './ragWorkspaceStyled';
+import { Card, Row, Field, Hint, FolderRow, HitText } from './ragWorkspaceStyled';
+import { PageCanvas, PageHeader, HeadTitleBox, MetaLine, HeadActions, CardGrid, SideStack, NoticeBar } from '../plinth/plinthPage.styles';
+import { ChipPill } from '../../theme/plinthShell.styles';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 
 // 文档页
@@ -149,12 +151,20 @@ export function RagWorkspace(): ReactElement {
   }, [busy, folders, query]);
 
   return (
-    <Wrap>
-      <Column>
+    <PageCanvas>
+      <PageHeader>
+        <HeadTitleBox>
           <Eyebrow>本地检索 · 嵌入索引</Eyebrow>
           <ViewTitle>文档</ViewTitle>
-        <Hint>把笔记、PDF、代码所在文件夹加入索引；需要先在下面选择嵌入模型（专用嵌入 GGUF）。</Hint>
-        {message ? <Hint>{message}</Hint> : null}
+          <MetaLine>把笔记、PDF、代码所在文件夹加入嵌入索引；先在右侧选择嵌入模型，再在对话中引用文档块。</MetaLine>
+        </HeadTitleBox>
+        <HeadActions>
+          <ChipPill $tone={folders.length > 0 ? 'success' : 'neutral'}>已索引 {folders.length} 个文件夹</ChipPill>
+        </HeadActions>
+      </PageHeader>
+      {message ? <NoticeBar>{message}</NoticeBar> : null}
+      <CardGrid>
+        <SideStack>
         <Card>
           <strong>文档文件夹（{folders.length}）</strong>
           <Row>
@@ -192,8 +202,10 @@ export function RagWorkspace(): ReactElement {
             </FolderRow>
           ))}
         </Card>
+        </SideStack>
+        <SideStack>
         <Card>
-          <strong>设置</strong>
+          <strong>嵌入与检索设置</strong>
           <Field>
             <span>嵌入模型</span>
             <Select
@@ -244,8 +256,10 @@ export function RagWorkspace(): ReactElement {
             </Button>
           </Row>
         </Card>
-        <Card>
-          <strong>搜索测试</strong>
+        </SideStack>
+      </CardGrid>
+      <Card>
+          <strong>检索测试（看看能搜到哪几段）</strong>
           <Row>
             <Input
               value={query}
@@ -266,7 +280,6 @@ export function RagWorkspace(): ReactElement {
             </div>
           ))}
         </Card>
-      </Column>
-    </Wrap>
+    </PageCanvas>
   );
 }

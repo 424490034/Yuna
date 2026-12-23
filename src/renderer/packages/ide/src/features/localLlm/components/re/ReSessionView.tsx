@@ -8,7 +8,7 @@ import { SendOutlined } from '@ant-design/icons';
 import type { ReSession } from '../../../../../../../../shared/localLlm/re';
 import { ReMessages } from './ReMessages';
 import { ReSessionHeader } from './ReSessionHeader';
-import { Wrap, Composer, ComposerColumn, ErrorText } from './reWorkspaceStyled';
+import { Wrap, Composer, ComposerColumn, ErrorText, ChatCardFrame } from './reWorkspaceStyled';
 
 // 会话视图属性
 interface ReSessionViewProps {
@@ -47,7 +47,9 @@ export function ReSessionView(props: ReSessionViewProps): ReactElement {
         onGoalCommit={props.onGoalCommit}
         onOutcome={props.onOutcome}
       />
-      <ReMessages messages={props.session.messages} bottomRef={props.bottomRef} />
+      <ChatCardFrame>
+        <ReMessages messages={props.session.messages} bottomRef={props.bottomRef} />
+      </ChatCardFrame>
       {props.error ? <ErrorText>{props.error}</ErrorText> : null}
       <Composer>
         <ComposerColumn>

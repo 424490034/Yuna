@@ -8,6 +8,7 @@ import { BookOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
+import { PlinthCard } from '../plinth/plinthPage.styles';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
 import { WritingTrashDialog } from './WritingTrashDialog';
 
@@ -21,7 +22,8 @@ const Wrap = styled.div`
 
 // 内容列
 const Column = styled.div`
-  max-width: 680px;
+  max-width: 1180px;
+  width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -45,9 +47,14 @@ const CreateRow = styled.div`
 
 // 列表
 const List = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 14px;
+`;
+
+// 新建项目圆角面板
+const NewPanel = styled(PlinthCard)`
+  gap: 12px;
 `;
 
 // 分节标题
@@ -66,8 +73,8 @@ const ProjectCard = styled.div`
   gap: 12px;
   padding: 12px 16px;
   border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-lg);
-  background: ${theme.panel};
+  border-radius: 22px;
+  background: ${theme.background};
   cursor: pointer;
   transition:
     border-color 0.15s ease,
@@ -165,6 +172,8 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
             用本地模型写小说。一个项目就是一个纯 Markdown 文件夹：正文、设定集与大纲；可以让模型起草、续写、改写与检查。
           </Intro>
         </div>
+        <NewPanel>
+          <strong>开一个新故事</strong>
         <CreateRow>
           <Input
             value={title}
@@ -196,7 +205,8 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
             回收站
           </Button>
         </CreateRow>
-        <section>
+        </NewPanel>
+        <PlinthCard>
           <SectionTitle>你的写作项目</SectionTitle>
           {!state.loaded ? (
             <Meta>正在读取…</Meta>
@@ -255,7 +265,7 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
               ))}
             </List>
           )}
-        </section>
+        </PlinthCard>
         {trashOpen ? (
           <WritingTrashDialog
             open={trashOpen}

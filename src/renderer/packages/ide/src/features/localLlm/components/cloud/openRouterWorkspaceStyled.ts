@@ -33,9 +33,9 @@ export const Title = styled.h1`
 // 卡片
 export const Card = styled.section`
   border: 1px solid ${theme.border};
-  border-radius: var(--void-radius-lg);
+  border-radius: 24px;
   background: ${theme.panel};
-  padding: 14px 16px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 8px;

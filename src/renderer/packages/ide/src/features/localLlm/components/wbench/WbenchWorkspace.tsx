@@ -1,3 +1,5 @@
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
+import { PageCanvas, PageHeader, HeadTitleBox, MetaLine, HeadActions, CardGrid, PlinthCard } from '../plinth/plinthPage.styles';
 /**
  * 写作基准工作区：左侧运行列表，右侧新建运行或运行详情（投票 / Elo / 输出）。
  */
@@ -17,7 +19,7 @@ import { localLlmApi } from '../../apis/localLlmApi';
 import { WbenchNewRun } from './WbenchNewRun';
 import { WbenchRunView } from './WbenchRunView';
 import { useWbenchJudge } from '../../hooks/useWbenchJudge';
-import { Wrap, Side, SideHead, SideTitle, List, ListItem, ListMeta, Main, Hint } from './wbenchWorkspaceStyled';
+import { SideHead, SideTitle, List, ListItem, ListMeta, Main, Hint } from './wbenchWorkspaceStyled';
 
 // 写作基准工作区
 export function WbenchWorkspace(): ReactElement {
@@ -165,21 +167,26 @@ export function WbenchWorkspace(): ReactElement {
 
 
   return (
-    <Wrap>
-      <Side>
-        <SideHead>
-          <SideTitle>写作基准</SideTitle>
-          <Button
-            size="small"
-            type="text"
-            shape="circle"
-            icon={<PlusOutlined />}
-            title="新建运行"
-            aria-label="新建运行"
-            onClick={() => setRun(null)}
-          />
-        </SideHead>
-        <List>
+    <PageCanvas>
+      <PageHeader>
+        <HeadTitleBox>
+          <Eyebrow>基准对比 · 盲测投票</Eyebrow>
+          <ViewTitle>写作基准</ViewTitle>
+          <MetaLine>横向比较不同模型或参数写作输出，支持盲测投票与裁判模型评审。</MetaLine>
+        </HeadTitleBox>
+        <HeadActions>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+            setRun(null);
+          }}>新建运行</Button>
+        </HeadActions>
+      </PageHeader>
+      <CardGrid $template="310px minmax(0, 1fr)">
+        <PlinthCard>
+          <SideHead>
+            <SideTitle>写作基准</SideTitle>
+          </SideHead>
+          <List>
+
           {list.length === 0 ? <Hint>还没有运行。</Hint> : null}
           {list.map((entry) =>
             entry.ok ? (
@@ -201,9 +208,10 @@ export function WbenchWorkspace(): ReactElement {
               </ListItem>
             ),
           )}
-        </List>
-      </Side>
-      <Main>
+          </List>
+        </PlinthCard>
+        <Main>
+
         {error ? <Hint>{error}</Hint> : null}
         {run ? (
           <WbenchRunView
@@ -225,7 +233,8 @@ export function WbenchWorkspace(): ReactElement {
         ) : (
           <WbenchNewRun models={models} busy={busy} onCreate={(input) => void create(input)} />
         )}
-      </Main>
-    </Wrap>
+        </Main>
+      </CardGrid>
+    </PageCanvas>
   );
 }

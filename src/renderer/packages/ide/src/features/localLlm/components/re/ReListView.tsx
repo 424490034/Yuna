@@ -59,7 +59,7 @@ export function ReListView(props: ReListViewProps): ReactElement {
       <Scroll>
         <Column>
           <PageHead>
-            <PageTitle>Reverse Engineering</PageTitle>
+            <PageTitle>逆向</PageTitle>
             <PageDesc>
               用本地模型和 REA 工具分析程序。会话会被记录；完成后可评定结果，并导出轨迹作为训练数据。
             </PageDesc>

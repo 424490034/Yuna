@@ -1,3 +1,5 @@
+import { PageCanvas, PageHeader, HeadTitleBox, MetaLine, HeadActions, CardGrid, SideStack, NoticeBar, StatGrid } from '../plinth/plinthPage.styles';
+import { ChipPill } from '../../theme/plinthShell.styles';
 /**
  * 语音页：语音输入 / 朗读设置、资源状态与下载、朗读测试。
  */
@@ -12,7 +14,7 @@ import {
   type VoiceStatus,
 } from '../../../../../../../../shared/localLlm/voice';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { Wrap, Column, Card, Row, Hint } from './voiceWorkspaceStyled';
+import { Card, Row, Hint } from './voiceWorkspaceStyled';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { VoiceDownloadCard } from './VoiceDownloadCard';
 import { VoiceSettingsCard } from './VoiceSettingsCard';
@@ -207,75 +209,64 @@ export function VoiceWorkspace(): ReactElement {
   }, []);
 
   return (
-    <Wrap>
-      <Column>
+    <PageCanvas>
+      <PageHeader>
+        <HeadTitleBox>
           <Eyebrow>本机转写与朗读 · whisper.cpp + OuteTTS</Eyebrow>
           <ViewTitle>语音</ViewTitle>
-        <Hint>语音转写（whisper.cpp）与朗读（llama-tts + OuteTTS）都在本机运行，需要先下载模型或指定已有的文件。</Hint>
-        {message ? <Hint>{message}</Hint> : null}
-        <Card>
-          <strong>资源状态</strong>
-          <Hint>whisper-server：{status?.whisperServer ?? '未安装'}</Hint>
-          <Hint>语音识别模型：{status?.whisperModel ?? '未安装'}</Hint>
-          <Hint>llama-tts：{status?.ttsTool ?? '未找到（需与 llama-server 同目录）'}</Hint>
-          <Hint>TTS 模型：{status?.ttsModel ?? '未安装'}</Hint>
-          <Hint>WavTokenizer：{status?.ttsVocoder ?? '未安装'}</Hint>
-          <Row>
-            <Button size="small" loading={busy} disabled={busy} onClick={() => void refresh()}>
-              刷新状态
-            </Button>
-          </Row>
-        </Card>
-        <VoiceDownloadCard
-          busy={busy}
-          whisperFile={whisperFile}
-          onWhisperFile={(value) => setWhisperFile(value)}
-          onDownload={(what, label) => void download(what, label)}
-        />
-        <VoiceSettingsCard
-          settings={settings}
-          busy={busy}
-          onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))}
-          onSave={() => void save()}
-        />
-        <Card>
-          <strong>朗读测试</strong>
-          <Input.TextArea rows={2} value={speakText} onChange={(event) => setSpeakText(event.target.value)} placeholder="输入要朗读的文本" />
-          <Row>
-            <Button size="small" type="primary" loading={busy} disabled={busy || !speakText.trim()} onClick={() => void speak()}>
-              朗读
-            </Button>
-              <Button size="small" loading={stoppingSpeak} disabled={stoppingSpeak} onClick={() => void stopSpeaking()}>
-              停止
-            </Button>
-          </Row>
-        </Card>
-        <Card>
-          <strong>语音识别测试</strong>
-          <Hint>用麦克风录一段话，松开后由 whisper-server 转写。</Hint>
-          <Row>
-            {recording ? (
-              <Button size="small" danger disabled={transcribing} onClick={stopRecording}>
-                停止并识别
-              </Button>
-            ) : (
-              <Button size="small" type="primary" loading={starting} disabled={starting} onClick={() => void startRecording()}>
-                开始录音
-              </Button>
-            )}
-          </Row>
-          {transcript ? (
-            <>
-              <Hint>识别结果：{transcript}</Hint>
-              <Row>
-                <Button size="small" onClick={() => setSpeakText(transcript)}>
-                  填入朗读文本
-                </Button>
-              </Row>
-            </>
-          ) : null}
-        </Card>
-      </Column>
-    </Wrap>
+          <MetaLine>语音转写（whisper.cpp）与朗读（llama-tts + OuteTTS）都在本机运行，左侧试转写、右侧试朗读。</MetaLine>
+        </HeadTitleBox>
+        <HeadActions>
+          <ChipPill $tone={recording ? 'danger' : transcribing || busy ? 'warning' : 'neutral'}>
+            {recording ? '正在录音' : transcribing ? '正在识别' : '就绪'}
+          </ChipPill>
+          <Button loading={busy} disabled={busy} onClick={() => void refresh()}>刷新状态</Button>
+        </HeadActions>
+      </PageHeader>
+      {message ? <NoticeBar>{message}</NoticeBar> : null}
+      <Card>
+        <strong>资源状态</strong>
+        <StatGrid>
+          <div><dt>whisper-server</dt><dd>{status?.whisperServer ?? '未安装'}</dd></div>
+          <div><dt>语音识别模型</dt><dd>{status?.whisperModel ?? '未安装'}</dd></div>
+          <div><dt>llama-tts</dt><dd>{status?.ttsTool ?? '未找到'}</dd></div>
+          <div><dt>TTS 模型</dt><dd>{status?.ttsModel ?? '未安装'}</dd></div>
+          <div><dt>WavTokenizer</dt><dd>{status?.ttsVocoder ?? '未安装'}</dd></div>
+        </StatGrid>
+      </Card>
+      <CardGrid>
+        <SideStack>
+          <Card>
+            <strong>语音识别测试（转写）</strong>
+            <Hint>用麦克风录一段话，停止后由本机 whisper-server 转写为文字。</Hint>
+            <Row>
+              {recording ? (
+                <Button danger disabled={transcribing} onClick={stopRecording}>停止并识别</Button>
+              ) : (
+                <Button type="primary" loading={starting} disabled={starting} onClick={() => void startRecording()}>开始录音</Button>
+              )}
+            </Row>
+            {transcript ? (
+              <NoticeBar>
+                识别结果：{transcript}
+                <Button size="small" onClick={() => setSpeakText(transcript)}>填入朗读文本</Button>
+              </NoticeBar>
+            ) : null}
+          </Card>
+          <VoiceDownloadCard busy={busy} whisperFile={whisperFile} onWhisperFile={(value) => setWhisperFile(value)} onDownload={(what, label) => void download(what, label)} />
+        </SideStack>
+        <SideStack>
+          <Card>
+            <strong>朗读测试（TTS）</strong>
+            <Input.TextArea rows={3} value={speakText} onChange={(event) => setSpeakText(event.target.value)} placeholder="输入要朗读的文本" />
+            <Row>
+              <Button type="primary" loading={busy} disabled={busy || !speakText.trim()} onClick={() => void speak()}>朗读</Button>
+              <Button loading={stoppingSpeak} disabled={stoppingSpeak} onClick={() => void stopSpeaking()}>停止</Button>
+            </Row>
+          </Card>
+          <VoiceSettingsCard settings={settings} busy={busy} onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))} onSave={() => void save()} />
+        </SideStack>
+      </CardGrid>
+    </PageCanvas>
   );
 }

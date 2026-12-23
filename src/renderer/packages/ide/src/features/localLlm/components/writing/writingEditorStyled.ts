@@ -12,6 +12,9 @@ export const Wrap = styled.div`
   min-height: 0;
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  padding: 10px 16px 14px;
+  background: ${theme.background};
 `;
 
 // 顶栏：面板底色与正文区分层
@@ -19,8 +22,9 @@ export const Header = styled.header`
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid ${theme.border};
+  padding: 10px 14px;
+  border: 1px solid ${theme.border};
+  border-radius: 20px;
   background: ${theme.panel};
 `;
 
@@ -29,6 +33,7 @@ export const Body = styled.div`
   flex: 1;
   min-height: 0;
   display: flex;
+  gap: 12px;
 `;
 
 // 左栏：大纲列表区
@@ -36,8 +41,9 @@ export const Side = styled.aside`
   width: 260px;
   flex-shrink: 0;
   overflow-y: auto;
-  border-right: 1px solid ${theme.border};
-  background: ${theme.background};
+  border: 1px solid ${theme.border};
+  border-radius: 22px;
+  background: ${theme.panel};
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -52,6 +58,9 @@ export const Main = styled.div`
   min-height: 0;
   display: flex;
   flex-direction: column;
+  border: 1px solid ${theme.border};
+  border-radius: 22px;
+  background: ${theme.panel};
 `;
 
 // 顶栏标题输入

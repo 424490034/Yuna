@@ -8,6 +8,7 @@ import { CompassOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
+import { PlinthCard, PageHeader, HeadActions } from '../plinth/plinthPage.styles';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
 import { NewAdventureDialog } from './NewAdventureDialog';
 
@@ -21,7 +22,8 @@ const Wrap = styled.div`
 
 // 内容列
 const Column = styled.div`
-  max-width: 680px;
+  max-width: 1120px;
+  width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -43,8 +45,8 @@ const Row = styled.div`
   gap: 12px;
   padding: 12px 16px;
   border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-lg);
-  background: ${theme.panel};
+  border-radius: 22px;
+  background: ${theme.background};
   cursor: pointer;
   transition:
     border-color 0.15s ease,
@@ -106,16 +108,17 @@ const Empty = styled.div`
 
 // 冒险行堆叠
 const ListStack = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 14px;
 `;
 
 // 区块标签
 const SectionLabel = styled(Meta)`
-  margin-bottom: 8px;
-  font-weight: var(--void-font-weight-semibold);
-  letter-spacing: 0.04em;
+  margin-bottom: 12px;
+  font-size: 15px;
+  color: ${theme.textPrimary};
+  font-weight: 600;
 `;
 
 // 冒险列表属性
@@ -133,23 +136,21 @@ export function AdventureList(props: AdventureListProps): ReactElement {
   return (
     <Wrap>
       <Column>
-        <div>
-          <Eyebrow>互动小说 · 分支保留</Eyebrow>
-          <ViewTitle>冒险</ViewTitle>
-          <Intro>
-            用本地模型玩选择你自己的冒险。模型写一段故事并给出选项，你也可以输入自己的行动。每条分支都会保留，可以随时回头尝试另一种选择。
-          </Intro>
-        </div>
-        <div>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setCreating(true)}
-          >
-            新建冒险
-          </Button>
-        </div>
-        <section>
+        <PageHeader>
+          <div>
+            <Eyebrow>互动小说 · 分支保留</Eyebrow>
+            <ViewTitle>冒险</ViewTitle>
+            <Intro>
+              用本地模型玩选择你自己的冒险。模型写一段故事并给出选项，你也可以输入自己的行动。每条分支都会保留，可以随时回头尝试另一种选择。
+            </Intro>
+          </div>
+          <HeadActions>
+            <Button type="primary" shape="round" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+              新建冒险
+            </Button>
+          </HeadActions>
+        </PageHeader>
+        <PlinthCard>
           <SectionLabel>你的冒险</SectionLabel>
           {!state.loaded ? (
             <Meta>正在读取…</Meta>
@@ -209,7 +210,7 @@ export function AdventureList(props: AdventureListProps): ReactElement {
               ))}
             </ListStack>
           )}
-        </section>
+        </PlinthCard>
       </Column>
       <NewAdventureDialog
         open={creating}

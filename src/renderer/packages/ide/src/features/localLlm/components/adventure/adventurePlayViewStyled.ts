@@ -12,6 +12,9 @@ export const Wrap = styled.div`
   min-height: 0;
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 12px 22px 18px;
+  background: ${theme.background};
 `;
 
 // 顶栏
@@ -19,8 +22,9 @@ export const Header = styled.header`
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  padding: 12px 16px;
+  border: 1px solid ${theme.border};
+  border-radius: 20px;
   background: ${theme.panel};
 `;
 
@@ -46,12 +50,16 @@ export const Body = styled.div`
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 24px 28px;
+  border: 1px solid ${theme.border};
+  border-radius: 24px;
+  background: ${theme.panel};
+  scrollbar-width: thin;
 `;
 
 // 内容列
 export const Column = styled.div`
-  max-width: 820px;
+  max-width: 880px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -110,9 +118,9 @@ export const ErrorNotice = styled(Notice)`
 // 状态面板
 export const StatePanel = styled.section`
   border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
-  padding: 10px 14px;
-  background: ${theme.panel};
+  border-radius: 18px;
+  padding: 12px 16px;
+  background: ${theme.overlay};
   color: ${theme.textMuted};
   font-size: var(--void-font-size-xs);
   line-height: 1.6;

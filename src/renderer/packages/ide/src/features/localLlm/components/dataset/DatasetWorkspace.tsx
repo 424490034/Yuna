@@ -1,3 +1,5 @@
+import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
+import { PageCanvas, PageHeader, HeadTitleBox, MetaLine, HeadActions, CardGrid, PlinthCard } from '../plinth/plinthPage.styles';
 /**
  * Dataset 工作区：左侧运行列表，右侧新建运行表单或运行详情。
  */
@@ -14,7 +16,7 @@ import type {
 import { localLlmApi } from '../../apis/localLlmApi';
 import { DatasetNewRun, type DatasetModelOption } from './DatasetNewRun';
 import { DatasetRunView } from './DatasetRunView';
-import { Wrap, Side, SideHead, SideTitle, List, ListItem, ListMeta, Main, Hint } from './datasetWorkspaceStyled';
+import { SideHead, SideTitle, List, ListItem, ListMeta, Main, Hint } from './datasetWorkspaceStyled';
 
 // Dataset 工作区
 export function DatasetWorkspace(): ReactElement {
@@ -185,24 +187,27 @@ export function DatasetWorkspace(): ReactElement {
   }, [refreshList, run]);
 
   return (
-    <Wrap>
-      <Side>
-        <SideHead>
-          <SideTitle>Datasets</SideTitle>
-          <Button
-            size="small"
-            type="text"
-            shape="circle"
-            icon={<PlusOutlined />}
-            title="新建运行"
-            aria-label="新建运行"
-            onClick={() => {
-              setRun(null);
-              setExportResult(null);
-            }}
-          />
-        </SideHead>
-        <List>
+    <PageCanvas>
+      <PageHeader>
+        <HeadTitleBox>
+          <Eyebrow>数据工坊 · 样本生成与评审</Eyebrow>
+          <ViewTitle>数据集</ViewTitle>
+          <MetaLine>生成候选问答与偏好样本，评审保留或拒绝后导出训练数据。</MetaLine>
+        </HeadTitleBox>
+        <HeadActions>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+            setRun(null);
+            setExportResult(null);
+          }}>新建运行</Button>
+        </HeadActions>
+      </PageHeader>
+      <CardGrid $template="310px minmax(0, 1fr)">
+        <PlinthCard>
+          <SideHead>
+            <SideTitle>Datasets</SideTitle>
+          </SideHead>
+          <List>
+
           {list.length === 0 ? <Hint>还没有运行。</Hint> : null}
           {list.map((item) => (
             <ListItem
@@ -217,9 +222,10 @@ export function DatasetWorkspace(): ReactElement {
               </ListMeta>
             </ListItem>
           ))}
-        </List>
-      </Side>
-      <Main>
+          </List>
+        </PlinthCard>
+        <Main>
+
         {error ? <Hint>{error}</Hint> : null}
         {run ? (
           <DatasetRunView
@@ -241,7 +247,8 @@ export function DatasetWorkspace(): ReactElement {
             onCreate={(req) => void createRun(req)}
           />
         )}
-      </Main>
-    </Wrap>
+        </Main>
+      </CardGrid>
+    </PageCanvas>
   );
 }
