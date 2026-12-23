@@ -20,6 +20,7 @@ import {
 	type ModelProviderBackupProvider,
 	type ModelProviderBackupSource,
 } from './modelProviderBackupFormat';
+import { isPlatformProviderId, providerPolicyKeyOf } from './providerPolicyKey';
 
 /** 导入动作 */
 export type ModelProviderImportAction = 'copy' | 'overwrite' | 'skip';
@@ -79,9 +80,6 @@ export interface ModelProviderCopyDraft {
 	credentialsMissing: boolean;
 }
 
-/** 平台 provider id 前缀 */
-const PLATFORM_PROVIDER_ID_PREFIX = 'ocp-';
-
 /** 生成随机 id */
 function defaultRandomId(): string {
 	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -116,13 +114,6 @@ function hasBackupCredentials(provider: ModelProviderBackupProvider): boolean {
 			provider.codexAuth !== undefined ||
 			provider.oauthAuth !== undefined,
 	);
-}
-
-/** 解析平台提供商对应的策略账户 id */
-export function platformAccountKeyOf(providerId: string): string {
-	return providerId.startsWith(PLATFORM_PROVIDER_ID_PREFIX)
-		? providerId.slice(PLATFORM_PROVIDER_ID_PREFIX.length)
-		: providerId;
 }
 
 /** 复制来源配置为本地草稿提供商 */
@@ -211,7 +202,7 @@ function previewForEntry(entry: ModelProviderBackupEntry, context: ModelProvider
 		hasCredentials,
 		requiresCredentials: entry.source === 'platform' || !hasCredentials,
 		conflict,
-		canOverwrite: conflict && !entry.sourceId.startsWith(PLATFORM_PROVIDER_ID_PREFIX),
+		canOverwrite: conflict && !isPlatformProviderId(entry.sourceId),
 		removedModelCount: existingModels.length,
 		clearsDefaultModel: conflict && existingModels.some((model) => model.id === context.defaultModel),
 		defaultAction: conflict ? 'skip' : 'copy',
@@ -290,8 +281,13 @@ export function applyModelProviderImport(
 			if (removedModels.some((model) => model.id === nextDefaultModel)) {
 				nextDefaultModel = '';
 			}
-			const oldPolicyKey = platformAccountKeyOf(targetId);
-			if (entry.policy === undefined) {
+			// info 覆盖同时清理提供商旧 id 与迁移账户 id 下的策略，避免残留约束
+			const oldPolicyKeys = new Set<string>([targetId]);
+			const previousProvider = nextProviders.find((provider) => provider.id === targetId);
+			if (previousProvider) {
+				oldPolicyKeys.add(providerPolicyKeyOf(previousProvider));
+			}
+			for (const oldPolicyKey of oldPolicyKeys) {
 				delete nextPolicies[oldPolicyKey];
 			}
 			nextProviders = nextProviders.map((provider) =>

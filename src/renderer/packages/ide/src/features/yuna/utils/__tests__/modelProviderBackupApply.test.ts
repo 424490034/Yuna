@@ -202,6 +202,18 @@ describe('applyModelProviderImport', () => {
 		expect(result.policies).toEqual({ p1: { loginWarning: '新策略' } });
 	});
 
+	it('覆盖迁移本地提供商时清理迁移账户下的旧策略', () => {
+		const ctx = importContext({
+			localProviders: [{ ...localProvider, id: 'legacy-1', migratedToAccountId: 'acct-legacy' }],
+			localEntries: [{ ...localModel, providerId: 'legacy-1' }],
+			policies: { 'acct-legacy': { disabledReason: '旧迁移策略' } },
+		});
+		const result = applyModelProviderImport(backup([entry({ sourceId: 'legacy-1' })]), { 'legacy-1': 'overwrite' }, ctx);
+		expect(result.policies['acct-legacy']).toBeUndefined();
+		expect(result.providers[0].migratedToAccountId).toBeUndefined();
+		expect(result.defaultModel).toBe('');
+	});
+
 	it('全部跳过时结果与输入一致且 hasChanges=false', () => {
 		const ctx = importContext();
 		const input = backup([entry({ sourceId: 'p1' })]);

@@ -10,10 +10,10 @@ import type { ProviderProxyOverride } from '../../../../../../../../../shared/id
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import {
 	createModelProviderCopyDraft,
-	platformAccountKeyOf,
 	type ModelProviderCopyDraft,
 	type ModelProviderCopySource,
 } from '../../../utils/modelProviderBackupApply';
+import { isPlatformProviderId, providerPolicyKeyOf } from '../../../utils/providerPolicyKey';
 
 /** 复制 hook 入参 */
 export interface UseProviderCopyOptions {
@@ -52,7 +52,7 @@ export function useProviderCopy(options: UseProviderCopyOptions): UseProviderCop
 	/** 生成复制草稿并补上“副本”名称后缀 */
 	const startCopy = useCallback(
 		(provider: UserLlmProvider) => {
-			const isPlatform = provider.id.startsWith('ocp-');
+			const isPlatform = isPlatformProviderId(provider.id);
 			const sourceProvider: UserLlmProvider = isPlatform
 				? {
 						...provider,
@@ -68,7 +68,7 @@ export function useProviderCopy(options: UseProviderCopyOptions): UseProviderCop
 				source: isPlatform ? 'platform' : 'local',
 				provider: sourceProvider,
 				models: (isPlatform ? platformModels : localModels).filter((model) => model.providerId === provider.id),
-				policy: providerPolicies[isPlatform ? platformAccountKeyOf(provider.id) : provider.id],
+				policy: providerPolicies[providerPolicyKeyOf(provider)],
 			};
 			const draft = createModelProviderCopyDraft(source);
 			const baseName = (draft.provider.displayName ?? '').trim() || t('settings.providerUntitled');

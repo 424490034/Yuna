@@ -156,6 +156,34 @@ describe('createModelProviderBackup', () => {
 		]);
 		expect(parseModelProviderBackup(JSON.parse(createModelProviderBackupJson(backup))).ok).toBe(true);
 	});
+
+	it('本地存储的 ocp 平台镜像仍按平台来源导出并始终省略凭据', () => {
+		const ctx = context();
+		ctx.localProviders = [
+			{ ...localProvider, id: 'ocp-local-mirror', apiKey: 'must-not-export-mirror-key' },
+		];
+		const backup = createModelProviderBackup(ctx, {
+			includesCredentials: true,
+			exportedAt: '2026-12-23T00:00:00.000Z',
+		});
+		expect(backup.providers[0]).toMatchObject({ source: 'platform', sourceId: 'ocp-local-mirror' });
+		expect(backup.providers[0].provider.apiKey).toBeUndefined();
+		expect(JSON.stringify(backup)).not.toContain('must-not-export-mirror-key');
+	});
+
+	it('迁移本地提供商的策略按迁移账户键导出', () => {
+		const ctx = context();
+		ctx.localProviders = [
+			{ ...localProvider, id: 'legacy-1', migratedToAccountId: 'acct-legacy' },
+		];
+		ctx.localModels = [];
+		ctx.localPolicies = { 'acct-legacy': { disabledReason: '迁移策略' } };
+		const backup = createModelProviderBackup(ctx, {
+			includesCredentials: false,
+			exportedAt: '2026-12-23T00:00:00.000Z',
+		});
+		expect(backup.providers[0].policy).toEqual({ disabledReason: '迁移策略' });
+	});
 });
 
 describe('parseModelProviderBackup', () => {
@@ -236,5 +264,66 @@ describe('parseModelProviderBackup', () => {
 			sourceId: `p-${index}`,
 		}));
 		expect(parseModelProviderBackup(tooMany).ok).toBe(false);
+	});
+
+	it('忽略非配置的 OAuth 用量缓存，避免畸形日期进入界面', () => {
+		const ctx = context();
+		ctx.localProviders = [
+			{
+				...localProvider,
+				oauthAuth: {
+					provider: 'antigravity',
+					accessToken: 'access',
+					refreshToken: 'refresh',
+					lastRefreshAt: 1,
+				},
+			},
+		];
+		const raw = JSON.parse(
+			createModelProviderBackupJson(
+				createModelProviderBackup(ctx, {
+					includesCredentials: true,
+					exportedAt: '2026-12-23T00:00:00.000Z',
+				}),
+			),
+		) as {
+			providers: Array<{ provider: { oauthAuth?: Record<string, unknown> } }>;
+		};
+		raw.providers[0].provider.oauthAuth = {
+			...(raw.providers[0].provider.oauthAuth ?? {}),
+			usage: { provider: 'antigravity', updatedAt: 'bad-date', known: true },
+		};
+		const parsed = parseModelProviderBackup(raw);
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok) {
+			expect(parsed.backup.providers[0].provider.oauthAuth?.usage).toBeUndefined();
+			expect(parsed.backup.providers[0].provider.oauthAuth?.accessToken).toBe('access');
+		}
+	});
+
+	it('拒绝空请求名与越界温度，并归一化名称首尾空白', () => {
+		const raw = JSON.parse(exportedJson()) as {
+			providers: Array<{ models: Array<Record<string, unknown>> }>;
+		};
+		const emptyName = JSON.parse(JSON.stringify(raw)) as typeof raw;
+		emptyName.providers[0].models[0].requestName = '   ';
+		expect(parseModelProviderBackup(emptyName).ok).toBe(false);
+
+		const hot = JSON.parse(JSON.stringify(raw)) as typeof raw;
+		hot.providers[0].models[0].temperatureMode = 'custom';
+		hot.providers[0].models[0].temperature = 3;
+		expect(parseModelProviderBackup(hot).ok).toBe(false);
+
+		const padded = JSON.parse(JSON.stringify(raw)) as typeof raw;
+		padded.providers[0].models[0].displayName = '   ';
+		padded.providers[0].models[0].requestName = '  normalized-model  ';
+		const parsed = parseModelProviderBackup(padded);
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok) {
+			expect(parsed.backup.providers[0].models[0]).toMatchObject({
+				displayName: 'normalized-model',
+				requestName: 'normalized-model',
+			});
+		}
 	});
 });

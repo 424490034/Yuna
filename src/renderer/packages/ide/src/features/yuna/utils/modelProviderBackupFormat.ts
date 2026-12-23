@@ -17,6 +17,7 @@ import type {
 	ProviderIdentitySettings,
 } from './providerIdentitySettings';
 import type { ProviderProxyOverride, ProviderProxyOverrideMode } from '../../../../../../../shared/ide/proxySettings';
+import { isPlatformProviderId, providerPolicyKeyOf } from './providerPolicyKey';
 
 /** 备份格式标识 */
 export const MODEL_PROVIDER_BACKUP_FORMAT = 'yuna.model-providers' as const;
@@ -82,8 +83,6 @@ export type ModelProviderBackupParseResult =
 	| { ok: true; backup: ModelProviderBackupFileV1 }
 	| { ok: false; error: string };
 
-/** 平台 provider id 前缀 */
-const PLATFORM_PROVIDER_ID_PREFIX = 'ocp-';
 /** 合法请求范式 */
 const PARADIGMS: readonly ModelRequestParadigm[] = ['openai-compatible', 'anthropic', 'gemini'];
 /** 合法身份预设 */
@@ -327,12 +326,7 @@ function readOauthAuth(raw: unknown, path: string): ProviderOAuthAuthRecord | un
 	if (expiresAt !== undefined) {
 		out.expiresAt = expiresAt;
 	}
-	if (raw.usage !== undefined) {
-		if (!isRecord(raw.usage)) {
-			fail(`${path}.usage`, '必须是对象');
-		}
-		out.usage = cloneJsonValue(raw.usage) as ProviderOAuthAuthRecord['usage'];
-	}
+	// info OAuth 用量是短期缓存，不属于凭据配置，不随备份恢复
 	return out;
 }
 
@@ -341,11 +335,16 @@ function readModel(raw: unknown, path: string): ModelProviderBackupModel {
 	if (!isRecord(raw)) {
 		fail(path, '必须是对象');
 	}
-	const displayName = readString(raw.displayName, `${path}.displayName`, { max: LIMITS.name });
-	const requestName = readString(raw.requestName, `${path}.requestName`, { max: LIMITS.name });
-	if (displayName === undefined || requestName === undefined) {
+	const rawDisplayName = readString(raw.displayName, `${path}.displayName`, { max: LIMITS.name });
+	const rawRequestName = readString(raw.requestName, `${path}.requestName`, { max: LIMITS.name });
+	if (rawDisplayName === undefined || rawRequestName === undefined) {
 		fail(path, '缺少名称字段');
 	}
+	const requestName = rawRequestName.trim();
+	if (!requestName) {
+		fail(`${path}.requestName`, '不能为空');
+	}
+	const displayName = rawDisplayName.trim() || requestName;
 	const out: ModelProviderBackupModel = { displayName, requestName };
 	const maxOutputTokens = readOptionalNumber(raw.maxOutputTokens, `${path}.maxOutputTokens`, { integer: true, positive: true });
 	if (maxOutputTokens !== undefined) {
@@ -366,6 +365,9 @@ function readModel(raw: unknown, path: string): ModelProviderBackupModel {
 	}
 	const temperature = readOptionalNumber(raw.temperature, `${path}.temperature`);
 	if (temperature !== undefined) {
+		if (temperature < 0 || temperature > 2) {
+			fail(`${path}.temperature`, '必须在 0 到 2 之间');
+		}
 		out.temperature = temperature;
 	}
 	const supportsVision = readOptionalBoolean(raw.supportsVision, `${path}.supportsVision`);
@@ -462,6 +464,13 @@ function readProviderEntry(raw: unknown, path: string, seenSourceIds: Set<string
 	return { source, sourceId, provider, models, ...(policy ? { policy } : {}) };
 }
 
+/** 复制 OAuth 凭据并丢弃短期用量缓存 */
+function cloneOAuthAuthForBackup(auth: ProviderOAuthAuthRecord): ProviderOAuthAuthRecord {
+	const cloned = cloneJsonValue(auth) as ProviderOAuthAuthRecord;
+	delete cloned.usage;
+	return cloned;
+}
+
 /**
  * 构造可导出的全部提供商备份。
  * 本地与平台来源按顺序拼接；平台覆盖层合并进 provider 字段，平台凭据永不导出。
@@ -491,21 +500,34 @@ export function createModelProviderBackup(
 				...(model.supportsVision !== undefined ? { supportsVision: model.supportsVision } : {}),
 			}));
 	for (const provider of context.localProviders) {
+		// info 平台镜像可能也落在本地持久化列表中，来源仍按 ocp 前缀判定
+		const platformManaged = isPlatformProviderId(provider.id);
 		const entry: ModelProviderBackupProvider = {
 			displayName: provider.displayName,
 			paradigm: provider.paradigm,
 		};
 		if (provider.baseURL !== undefined) entry.baseURL = provider.baseURL;
-		if (provider.providerIdentity !== undefined) entry.providerIdentity = cloneJsonValue(provider.providerIdentity) as ProviderIdentitySettings;
-		if (provider.proxy !== undefined) entry.proxy = cloneJsonValue(provider.proxy) as ProviderProxyOverride;
-		if (options.includesCredentials === true) {
+		const identity = platformManaged
+			? context.platformIdentityOverrides?.[provider.id] ?? provider.providerIdentity
+			: provider.providerIdentity;
+		if (identity !== undefined) entry.providerIdentity = cloneJsonValue(identity) as ProviderIdentitySettings;
+		const proxy = platformManaged
+			? context.platformProxyOverrides?.[provider.id] ?? provider.proxy
+			: provider.proxy;
+		if (proxy !== undefined) entry.proxy = cloneJsonValue(proxy) as ProviderProxyOverride;
+		if (!platformManaged && options.includesCredentials === true) {
 			if (provider.apiKey !== undefined) entry.apiKey = provider.apiKey;
 			if (provider.codexAuth !== undefined) entry.codexAuth = cloneJsonValue(provider.codexAuth) as CodexAuthRecord;
-			if (provider.oauthAuth !== undefined) entry.oauthAuth = cloneJsonValue(provider.oauthAuth) as ProviderOAuthAuthRecord;
+			if (provider.oauthAuth !== undefined) {
+				entry.oauthAuth = cloneOAuthAuthForBackup(provider.oauthAuth);
+			}
 		}
-		const policy = context.localPolicies?.[provider.id];
+		const policyKey = providerPolicyKeyOf(provider);
+		const policy = platformManaged
+			? context.platformPolicies?.[policyKey] ?? context.localPolicies?.[policyKey]
+			: context.localPolicies?.[policyKey] ?? context.platformPolicies?.[policyKey];
 		providers.push({
-			source: 'local',
+			source: platformManaged ? 'platform' : 'local',
 			sourceId: provider.id,
 			provider: entry,
 			models: modelsByProvider(allModels, provider.id),
@@ -525,10 +547,8 @@ export function createModelProviderBackup(
 		if (identity !== undefined) entry.providerIdentity = cloneJsonValue(identity) as ProviderIdentitySettings;
 		const proxy = context.platformProxyOverrides?.[provider.id] ?? provider.proxy;
 		if (proxy !== undefined) entry.proxy = cloneJsonValue(proxy) as ProviderProxyOverride;
-		const accountId = provider.id.startsWith(PLATFORM_PROVIDER_ID_PREFIX)
-			? provider.id.slice(PLATFORM_PROVIDER_ID_PREFIX.length)
-			: provider.id;
-		const policy = context.platformPolicies?.[accountId];
+		const policyKey = providerPolicyKeyOf(provider);
+		const policy = context.platformPolicies?.[policyKey] ?? context.localPolicies?.[policyKey];
 		providers.push({
 			source: 'platform',
 			sourceId: provider.id,
