@@ -57,9 +57,9 @@ export function RunningSlab(props: RunningSlabProps): ReactElement | null {
   const stateText =
     running.state === 'ready'
       ? '运行中，接口已就绪'
-      : running.state === 'loading' || running.state === 'queued'
-        ? `加载中 ${running.progress ? Math.round(running.progress.percent * 100) : 0}%`
-        : running.state === 'faulted'
+        : running.state === 'loading' || running.state === 'queued'
+          ? `加载中 ${running.progress ? Math.round((running.progress.percent ?? 0) * 100) : 0}%`
+          : running.state === 'faulted'
           ? '实例异常'
           : '处理请求中';
   return (

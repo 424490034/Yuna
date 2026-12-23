@@ -436,7 +436,7 @@ export const ProgressBarStripes = styled.div`
   border-radius: var(--void-pill);
   background-image: repeating-linear-gradient(
     -45deg,
-    ${({ theme: t }) => t.accent} 0 8px,
+    ${theme.accent} 0 8px,
     transparent 8px 16px
   );
   background-size: 22.6px 22.6px;

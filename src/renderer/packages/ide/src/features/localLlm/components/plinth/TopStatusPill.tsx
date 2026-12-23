@@ -28,13 +28,13 @@ export function TopStatusPill({ snapshot }: TopStatusPillProps): ReactElement {
   if (snapshot.managerState === 'ready' && ready) {
     tone = ready.state === 'ready' ? 'success' : 'warning';
     const model = snapshot.models.find((item) => item.id === ready.modelId);
-    text = `运行中 · ${model?.displayName ?? ready.modelId}${ready.port ? ` · :${ready.port}` : ''}`;
+    text = `运行中 · ${model?.displayName ?? ready.modelId}`;
   } else if (snapshot.managerState === 'ready') {
     tone = 'success';
     text = `服务已连接 · ${snapshot.models.length} 个模型`;
-  } else if (snapshot.managerState === 'degraded') {
+  } else if (snapshot.managerState === 'unavailable') {
     tone = 'warning';
-    text = '模块异常';
+    text = '模块不可用';
   } else if (snapshot.managerState === 'unconfigured') {
     text = '未选择模块';
   }
