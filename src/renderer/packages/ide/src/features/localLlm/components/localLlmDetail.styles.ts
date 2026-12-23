@@ -4,60 +4,82 @@
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
-// 右侧固定详情列
+// 右侧固定详情列：纸面底色，内容以石板卡片呈现
 export const DetailColumn = styled.aside`
-  width: 400px;
+  width: 420px;
   flex-shrink: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   border-left: 1px solid ${theme.border};
-  background: ${theme.panel};
+  background: ${theme.background};
+  overflow-y: auto;
+  scrollbar-width: thin;
 
   @media (max-width: 1080px) {
-    width: 340px;
+    width: 360px;
   }
 `;
 
-// 详情栏头部
+// 详情栏头部：pebble 大圆角卡（圆形图标 + 名称 + 关闭）
 export const DetailHeader = styled.div`
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 16px 20px 12px;
-  border-bottom: 1px solid ${theme.border};
+  align-items: center;
+  gap: 12px;
+  margin: 14px 16px 0;
+  padding: 14px 16px;
+  border: 1px solid ${theme.border};
+  border-radius: 24px;
+  background: ${theme.panel};
 `;
 
-// 详情栏可滚动主体
+// 详情头部圆形图标底座
+export const DetailThumb = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: 50%;
+  background: ${theme.overlay};
+  color: ${theme.accent};
+  font-size: 19px;
+`;
+
+// 详情栏主体：卡片纵列
 export const DetailBody = styled.div`
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px 20px 20px;
+  gap: 14px;
+  padding: 14px 16px 18px;
 `;
 
-// 局部区块
+// 局部区块：pebble 大圆角面板卡
 export const SectionBlock = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid ${theme.border};
+  border-radius: 24px;
+  background: ${theme.panel};
 `;
 
-// 区块标题：小号大字距引导语
+// 区块标题：卡片大标题
 export const SectionTitle = styled.h2`
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--void-font-size-xs);
-  font-weight: var(--void-font-weight-semibold);
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  line-height: 1.5;
-  color: ${theme.textMuted};
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  line-height: 1.2;
+  color: ${theme.textPrimary};
 `;
 
 // 属性网格：双列信息格（每格上标签下数值）
@@ -127,8 +149,8 @@ export const MeterFill = styled.div<{
   transition: width 160ms ease;
 `;
 
-// 空状态容器
-export const EmptyState = styled.div`
+// 空状态容器；$card 时呈 pebble 居中卡片
+export const EmptyState = styled.div<{ $card?: boolean }>`
   flex: 1;
   min-height: 0;
   display: flex;
@@ -140,6 +162,16 @@ export const EmptyState = styled.div`
   text-align: center;
   color: ${theme.textMuted};
   font-size: var(--void-font-size-sm);
+
+  ${({ $card }) =>
+    $card
+      ? `margin: 14px 16px;
+         border: 1px solid ${theme.border};
+         border-radius: 24px;
+         background: ${theme.panel};
+         flex: none;
+         min-height: 260px;`
+      : ''}
 `;
 
 // 空状态标题

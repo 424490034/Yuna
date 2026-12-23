@@ -4,7 +4,12 @@
 import type { ReactElement } from 'react';
 import { useMemo } from 'react';
 import { Button, Input } from 'antd';
-import { CloseOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import {
+  CloseOutlined,
+  DatabaseOutlined,
+  EyeOutlined,
+  InfoCircleOutlined,
+} from '@ant-design/icons';
 import styled from 'styled-components';
 import type {
   LocalLlmActivity,
@@ -30,6 +35,7 @@ import {
   DetailBody,
   DetailColumn,
   DetailHeader,
+  DetailThumb,
   EmptyState,
   EmptyTitle,
   InfoGrid,
@@ -49,11 +55,12 @@ const DetailHeaderMain = styled.div`
   gap: 2px;
 `;
 
-// 详情标题
+// 详情标题：卡片大标题
 const DetailTitle = styled.div`
-  font-size: var(--void-font-size-lg);
-  font-weight: var(--void-font-weight-semibold);
-  line-height: 1.4;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  line-height: 1.25;
   color: ${theme.textPrimary};
   overflow-wrap: anywhere;
 `;
@@ -144,11 +151,11 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
     [model],
   );
 
-  // 未选择模型时只展示占位说明
+  // 未选择模型时展示居中引导卡
   if (!model) {
     return (
       <DetailColumn aria-label="模型详情">
-        <EmptyState>
+        <EmptyState $card>
           <InfoCircleOutlined />
           <EmptyTitle>选择一个模型</EmptyTitle>
           <span>在左侧选择模型后，这里会显示详情与加载参数。</span>
@@ -160,6 +167,9 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
   return (
     <DetailColumn aria-label="模型详情">
       <DetailHeader>
+        <DetailThumb>
+          {model.capabilities.vision ? <EyeOutlined /> : <DatabaseOutlined />}
+        </DetailThumb>
         <DetailHeaderMain>
           <DetailTitle>{model.displayName}</DetailTitle>
           <DetailId>{model.id}</DetailId>

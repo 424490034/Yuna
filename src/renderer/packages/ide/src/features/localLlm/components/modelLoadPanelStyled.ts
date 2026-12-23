@@ -5,11 +5,15 @@
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
-// 加载面板根容器
+// 加载面板根容器：pebble 大圆角卡
 export const PanelWrap = styled.section`
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid ${theme.border};
+  border-radius: 24px;
+  background: ${theme.panel};
 `;
 
 // 参数折叠行
@@ -20,18 +24,15 @@ export const ToggleRow = styled.div`
   gap: 8px;
 `;
 
-// 底部操作区
+// 底部操作区：卡片内上分隔线
 export const Footer = styled.div`
-  position: sticky;
-  bottom: -20px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin: 4px -20px -20px;
-  padding: 12px 20px;
-  border-top: 1px solid ${theme.border};
-  background: ${theme.panel};
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid ${theme.borderSoft};
 `;
 
 // 操作提示
