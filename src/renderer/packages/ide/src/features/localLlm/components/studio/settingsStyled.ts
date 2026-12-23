@@ -1,5 +1,5 @@
 /**
- * 设置页样式：左二级小节导航 + 右大圆角分组卡（Plinth 0.1.8 设置原型）。
+ * 设置页样式：左二级小节导航 + 右大圆角分组卡。
  */
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';

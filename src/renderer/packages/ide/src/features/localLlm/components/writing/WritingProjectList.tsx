@@ -59,7 +59,7 @@ const SectionTitle = styled.div`
   letter-spacing: 0.04em;
 `;
 
-// 项目卡片：hover 高亮上浮，对齐参考项目行卡形态
+// 项目卡片：悬停时高亮边框并轻微上浮
 const ProjectCard = styled.div`
   display: flex;
   align-items: center;

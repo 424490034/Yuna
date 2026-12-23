@@ -1,5 +1,5 @@
 /**
- * 找模型页样式：搜索行、档位行与三列模型卡片墙（Plinth 0.1.8 找模型原型）。
+ * 找模型页样式：搜索行、档位行与三列模型卡片墙。
  */
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';

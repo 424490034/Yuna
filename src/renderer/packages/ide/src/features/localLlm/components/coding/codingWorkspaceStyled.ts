@@ -1,5 +1,5 @@
 /**
- * CodingWorkspace 的样式组件：主对话卡 + 右侧控制卡列（Plinth 对话原型）。
+ * CodingWorkspace 的样式组件：主对话卡 + 右侧控制卡列。
  */
 
 import styled from 'styled-components';

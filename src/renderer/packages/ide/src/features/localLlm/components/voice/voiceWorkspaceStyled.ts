@@ -30,7 +30,7 @@ export const Title = styled.h1`
   color: ${theme.textPrimary};
 `;
 
-// 卡片：分区面板，对齐参考项目 Section 层级
+// 卡片：分区面板容器
 export const Card = styled.section`
   border: 1px solid ${theme.border};
   border-radius: var(--void-radius-lg);

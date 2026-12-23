@@ -289,7 +289,7 @@ export const DistributionLabel = styled.span`
   font-size: var(--void-font-size-sm);
 `;
 
-/* ---------- 设计基元：对齐参考项目的分区、状态徽章、进度与数值排印 ---------- */
+/* ---------- 设计基元：分区、状态徽章、进度与数值排印 ---------- */
 
 // 分区卡片：图标页眉 + 标题 + 提示 + 操作区 + 内容
 export const SectionCard = styled.section`
@@ -469,7 +469,7 @@ export const ProgressBarStripes = styled.div`
   }
 `;
 
-// 等宽数字：表格与统计值右对齐用
+// 等宽数字：表格与统计值数值列
 export const MetricValue = styled.span`
   font-variant-numeric: tabular-nums;
   font-family: var(--void-code-font-family);

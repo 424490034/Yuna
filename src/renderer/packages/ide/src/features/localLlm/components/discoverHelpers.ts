@@ -30,7 +30,7 @@ export function fitLabel(fit: LocalLlmDiscoverFile['fit']): string {
 export const isActiveDownload = (state: string | undefined): boolean =>
   state === 'queued' || state === 'downloading' || state === 'verifying';
 
-// 显存档位（GB），对齐参考形态的档位切换
+// 显存档位（GB），供推荐筛选切换
 export const VRAM_TIERS_GB = [4, 8, 12, 16, 24] as const;
 
 // 本机最大单卡显存对应的默认档位（GB）；无显卡信息取 12

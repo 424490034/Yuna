@@ -1,5 +1,5 @@
 /**
- * 找模型整页视图：搜索 + 显存档位 + 本机可运行判断 + 三列模型卡墙（Plinth 原型）。
+ * 找模型整页视图：搜索 + 显存档位 + 本机可运行判断 + 三列模型卡墙。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';

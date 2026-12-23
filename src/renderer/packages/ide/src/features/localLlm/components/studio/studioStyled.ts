@@ -1,5 +1,5 @@
 /**
- * 工作台样式：左右主区、下一步卡列、统一 API 条与底部三卡（Plinth 0.1.8 原型布局）。
+ * 工作台样式：左右主区、下一步卡列、统一 API 条与底部三卡（左石板主面板与右侧步骤引导列布局）。
  */
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';

@@ -1,5 +1,5 @@
 /**
- * 工作台：对齐 Plinth 0.1.8 原型布局——左 hero 石板 + 统一 API 条 + 三卡，右「下一步」引导列。
+ * 工作台：左侧石板主面板、统一 API 条与概览卡片，右侧操作步骤引导列。
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
