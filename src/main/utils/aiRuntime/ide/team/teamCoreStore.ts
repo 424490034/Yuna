@@ -279,7 +279,10 @@ function releaseOrphanedTasks(snapshot: TeamSnapshot, roster: TeamRoster, now: n
   let changed = false;
   for (const task of snapshot.tasks) {
     if (task.deleted || task.status === 'completed') continue;
-    if (task.ownerId && !ids.has(task.ownerId)) {
+    // 子代理 owner 的所属根成员仍在花名册 → 保留；根成员离群 → 子代理子任务一并释放
+    const subRoot = task.ownerId.startsWith('sub:') ? task.ownerId.slice(4).split('/')[0] : '';
+    const ownerAlive = ids.has(task.ownerId) || (!!subRoot && ids.has(subRoot));
+    if (task.ownerId && !ownerAlive) {
       task.ownerId = '';
       task.ownerName = '';
       if (task.status === 'in_progress') task.status = 'pending';
