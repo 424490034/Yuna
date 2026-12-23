@@ -161,3 +161,8 @@
 - settingsActionsRpc 不再 import clearIdeTeamStore。
 - 仅剩 IdeTeamExpert 类型引用（chatRpc / teamPeerCore）与 orchestrator 本体。
 
+
+### 清理进度（第 2 轮）
+- IdeTeamExpert 拆到 teamExpertTypes.ts；chatRpc / teamPeerCore 改为从新模块导入。src 非测试代码对 ideTeamOrchestrator 的 import 归零（仅剩注释）。
+- ideTeamOrchestrator.ts 本体仍被旧测试引用。
+

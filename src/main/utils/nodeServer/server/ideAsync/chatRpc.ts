@@ -590,9 +590,7 @@ import {
   deriveWaitStatuses,
   type AgentSendInputParams,
 } from '../../../aiRuntime/ide/chat/agentActionsCore';
-import {
-  type IdeTeamExpert,
-} from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
+import type { IdeTeamExpert } from '../../../aiRuntime/ide/team/teamExpertTypes';
 import {
   getBuiltinCatalogPayload,
   scanBuiltinTeamCatalogSync,
