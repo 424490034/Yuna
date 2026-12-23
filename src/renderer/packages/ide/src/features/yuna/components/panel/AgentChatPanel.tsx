@@ -89,8 +89,6 @@ import { SubAgentTaskTally } from './SubAgentTaskTally';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
-import { TeamPlanReviewPanel } from './TeamPlanReviewPanel';
-import { TeamPlanRevisionCard } from './TeamPlanRevisionCard';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
 import { UserMessageBubble } from '../conversation-shared/UserMessageBubble';
@@ -3153,10 +3151,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					dataContentBottom: true,
 					content: (
 						<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-plan">
-							<TeamPlanRevisionCard
-								revision={entry.revision}
-								onHeightMayChange={notifyTeamCardLayoutChange}
-							/>
+							null
 						</div>
 					),
 				});
@@ -3446,13 +3441,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						dataContentBottom: true,
 						content: (
 							<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-plan">
-								<TeamPlanReviewPanel
-									proposal={entry.proposal}
-									hideSummary={entry.hideSummary}
-									onApprove={(fb) => onTeamPlanApprove(entry.proposal.proposalId, fb)}
-									onReject={(fb) => onTeamPlanReject(entry.proposal.proposalId, fb)}
-									onHeightMayChange={notifyTeamCardLayoutChange}
-								/>
+								null
 							</div>
 						),
 					}
@@ -3472,10 +3461,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						dataContentBottom: true,
 						content: (
 							<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-plan">
-								<TeamPlanRevisionCard
-									revision={entry.revision}
-									onHeightMayChange={notifyTeamCardLayoutChange}
-								/>
+								null
 							</div>
 						),
 					}
