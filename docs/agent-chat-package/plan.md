@@ -84,3 +84,13 @@
 - `AgentChatWidget` 增 `panelLabel` 透传与 `slots.emptyState` 空态槽；i18n 统一经 `panelEntry` 入口（生产同源；测试桩可拦截）。
 - 终端/壁纸面板测试：11 套件 61 用例全绿；`tsgo --noEmit -p tsconfig.renderer.json` 0 错误。
 - 备注：`TerminalPanel.test.tsx` 在主仓基线即 7 例失败（panelEntry 测试桩缺 `useChatAutoScrollEnabled` 等导出），本轮一并补齐桩导出后转绿。
+
+## 实机验证记录（2026-12-23，worktree 独立实例）
+
+- 启动命令：`PORT=5199 YUNA_DEBUG_CDP_PORT=9423 YUNA_DEBUG_INSPECT_PORT=9430 node scripts/start-debug.mjs ide`（独立 userData）；复用主仓已构建 `build/ide` worker 产物（本机缺 cmake，Rust 原生重构建不可用）。
+- 环境注意：DSH 会话继承 `ELECTRON_RUN_AS_NODE=1`，Electron 需在清除该变量后启动（否则以 Node 方式执行主进程而崩溃）。
+- 首次启动失败：`agentRenderWorkerClient.ts` 500，报 `Failed to resolve import "./agentRenderWorker?worker"` —— `?worker` 带查询串的导入未被闭包扫描跟踪，`agentRenderWorker.ts` / `agentRenderWorkerCore.ts` 未随包迁走。
+- 修复：两文件 `git mv` 至 `agent-chat/src/utils/`，导入改为 `./` 相对路径；`agentRenderWorkerCore.test.ts` 引用改到包路径。`agentRenderWorkerCore.test.ts` + `agentRenderWorkerClientFallback.test.ts` 9 用例通过。
+- 复测：CDP `Page.reload` 后 IDE 正常引导（标题「coding agent」）；带 `projectPath` 导航进入工作区，左侧显示「新建对话 / 暂无对话 / 智能体 / 选择模型 / 总是执行」；点击「新建对话」出现「新会话」。控制台无应用级报错（仅 antd 弃用警告与已存在的调试提示）。
+- 未覆盖：配置模型后的真实流式对话验收（本轮环境未配置模型）；editor/agent 三栏布局切换、侧边对话、终端/壁纸抽屉实机点击（jest 已覆盖面板渲染）。
+- 调试实例已停止（vite 5199 / Electron CDP 9423 已释放），临时文件、userData、手工复用的 build junction 已清理。

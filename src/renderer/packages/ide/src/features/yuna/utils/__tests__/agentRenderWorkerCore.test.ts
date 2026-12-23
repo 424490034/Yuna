@@ -2,7 +2,7 @@
  * 渲染 worker 纯逻辑测试：diff 解析结果与同步实现一致，超大/超行输入降级不触发语法高亮。
  */
 import { classifyUnifiedDiffLines } from '../../../../../../agent-chat/src/utils/unifiedDiffLines';
-import { runAgentRenderTask } from '../agentRenderWorkerCore';
+import { runAgentRenderTask } from '../../../../../../agent-chat/src/utils/agentRenderWorkerCore';
 import {
 	AGENT_RENDER_MAX_HIGHLIGHT_CHARS,
 	AGENT_RENDER_MAX_HIGHLIGHT_LINES,
@@ -69,3 +69,4 @@ describe('runAgentRenderTask highlight 降级', () => {
 		expect(result.html).toBe('');
 	});
 });
+
