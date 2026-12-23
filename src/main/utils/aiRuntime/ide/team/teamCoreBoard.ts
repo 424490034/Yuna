@@ -409,6 +409,25 @@ export function applyTeamCommand(input: {
     current.deleted = true;
     current.updatedAt = now;
     current.revision += 1;
+    // 级联回收：被删任务的所有后代子任务一并做墓碑（防止孤儿任务继续执行）
+    const removed = new Set<string>([current.id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const t of board) {
+        if (!t.deleted && t.parentTaskId && removed.has(t.parentTaskId) && !removed.has(t.id)) {
+          removed.add(t.id);
+          grew = true;
+        }
+      }
+    }
+    for (const t of board) {
+      if (t.id !== current.id && removed.has(t.id) && !t.deleted) {
+        t.deleted = true;
+        t.updatedAt = now;
+        t.revision += 1;
+      }
+    }
     const next: TeamSnapshot = { ...snapshot, tasks: board, updatedAt: now };
     return {
       snapshot: next,

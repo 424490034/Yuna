@@ -184,4 +184,12 @@ describe('teamCoreBoard 任务板纯逻辑', () => {
     expect(() =>
       run(s, 'sub:member-2/sub-1/sub-2', { action: 'create', title: 'L4', parentTaskId: 'task-3', owner: 'sub:member-2/sub-1/sub-2/sub-3' }),
     ).toThrow(/INVALID/);
+  });
+  it('删除顶层任务会级联墓碑其所有后代子任务', () => {
+    let s = makeSnapshot();
+    s = run(s, 'lead', { action: 'create', title: 'L1', owner: 'member-2' }).snapshot;
+    s = run(s, 'member-2', { action: 'create', title: 'L2', parentTaskId: 'task-1', owner: 'sub:member-2/sub-1' }).snapshot;
+    s = run(s, 'sub:member-2/sub-1', { action: 'create', title: 'L3', parentTaskId: 'task-2', owner: 'sub:member-2/sub-1/sub-2' }).snapshot;
+    const del = run(s, 'lead', { action: 'delete', taskId: 'task-1' }, 1);
+    expect(del.snapshot.tasks.filter((x) => x.id === 'task-1' || x.id === 'task-2' || x.id === 'task-3').every((x) => x.deleted)).toBe(true);
   });});
