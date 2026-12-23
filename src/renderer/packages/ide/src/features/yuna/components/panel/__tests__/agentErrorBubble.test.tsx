@@ -8,8 +8,8 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { AgentErrorBubble } from '../AgentErrorBubble';
-import { ERROR_BUBBLE_MAX_LINES, splitErrorBubbleLines } from '../errorBubbleLines';
+import { AgentErrorBubble } from '../../../../../../../agent-chat/src/components/panel/AgentErrorBubble';
+import { ERROR_BUBBLE_MAX_LINES, splitErrorBubbleLines } from '../../../../../../../agent-chat/src/components/panel/errorBubbleLines';
 
 /** 生成指定行数的错误文本 */
 function lines(count: number): string {

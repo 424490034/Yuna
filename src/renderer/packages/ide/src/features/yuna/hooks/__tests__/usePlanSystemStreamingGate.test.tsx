@@ -4,7 +4,7 @@
  */
 import { renderHook, act } from '@testing-library/react';
 import { planRelevantStreamGate, usePlanStreaming } from '../usePlanSystem';
-import { streamingStore } from '../../utils/streamingStore';
+import { streamingStore } from '../../../../../../agent-chat/src/utils/streamingStore';
 
 /** 结构化 assistant 流示例：JSON 文档内嵌 plan_submit_draft 工具 part */
 const structuredPlanStream = `{"_asyncAssistant":1,"parts":[{"type":"text","text":"正在生成计划"},{"type":"tool","name":"plan_submit_draft","args":{"title":"Plan: demo"},"success":true}]}`;

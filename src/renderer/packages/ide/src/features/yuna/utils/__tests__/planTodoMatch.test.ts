@@ -6,7 +6,7 @@ import {
 	normalizePlanTodoText,
 	type PlanTodoMatchPlanItem,
 	type PlanTodoMatchTodoItem,
-} from '../planTodoMatch';
+} from '../../../../../../agent-chat/src/utils/planTodoMatch';
 
 /** 构造计划项 */
 const plan = (content: string, id = content): PlanTodoMatchPlanItem => ({ id, content });

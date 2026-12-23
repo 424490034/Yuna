@@ -6,12 +6,12 @@ import {
 	deriveContentFromParts,
 	partsToSegments,
 	segmentsToParts,
-} from '../messageParts';
+} from '../../../../../../agent-chat/src/utils/messageParts';
 import {
 	segmentsContentKey,
 	segmentsToWireText,
 	type ComposerSegment,
-} from '../composerSegments';
+} from '../../../../../../agent-chat/src/utils/composerSegments';
 
 describe('知识库引用 segments ↔ parts', () => {
 	it('整库段转换为 knowledge_base_ref part', () => {

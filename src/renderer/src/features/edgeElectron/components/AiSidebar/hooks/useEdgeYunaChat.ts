@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import {
   installPlatformYunaShell,
   useStreamingChat,
-} from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../../../packages/agent-chat/src/panelEntry';
 import { useYunaEmbeddedThreads } from '../../../../ai/yunaPanel/useYunaEmbeddedThreads';
 import type {
   YunaPanelChatSource,

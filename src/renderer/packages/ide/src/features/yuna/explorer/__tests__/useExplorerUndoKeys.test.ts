@@ -3,10 +3,10 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { peekExplorerUndoEntry, redoExplorerAction, undoExplorerAction } from '../explorerUndoJournal';
-import { useExplorerUndoKeys } from '../useExplorerUndoKeys';
+import { peekExplorerUndoEntry, redoExplorerAction, undoExplorerAction } from '../../../../../../agent-chat/src/explorer/explorerUndoJournal';
+import { useExplorerUndoKeys } from '../../../../../../agent-chat/src/explorer/useExplorerUndoKeys';
 
-jest.mock('../explorerUndoJournal', () => ({
+jest.mock('../../../../../../agent-chat/src/explorer/explorerUndoJournal', () => ({
 	undoExplorerAction: jest.fn(),
 	redoExplorerAction: jest.fn(),
 	peekExplorerUndoEntry: jest.fn(() => null),

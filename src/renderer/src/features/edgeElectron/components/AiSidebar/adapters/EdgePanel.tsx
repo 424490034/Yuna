@@ -2,7 +2,7 @@
 // info 嵌入会话在 I18n Provider 内创建，保证失败/无模型等提示使用 yuna 本地化文案
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { useI18n } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import { useI18n } from '../../../../../../packages/agent-chat/src/panelEntry';
 import { resolveAiShellPalette, useAiDrawerTheme } from '../../../../../styles/aiShellTheme';
 import type { Theme } from '../../../../../consts/theme';
 import { YunaScope } from '../../../../ai/yunaScope/YunaScope';

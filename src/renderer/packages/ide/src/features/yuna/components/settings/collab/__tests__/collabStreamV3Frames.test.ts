@@ -1,8 +1,8 @@
 /**
  * 渲染层 collab 流模型对 v3 写令牌/追问帧的处理：不忽略、不泄露令牌、追问按序去重。
  */
-import type { CollabFollowUpFrame, CollabHostFrame } from '../../../../types/collabTypes';
-import { applyCollabFrame, createCollabStreamState } from '../collabStreamModel';
+import type { CollabFollowUpFrame, CollabHostFrame } from '../../../../../../../../agent-chat/src/types/collabTypes';
+import { applyCollabFrame, createCollabStreamState } from '../../../../../../../../agent-chat/src/components/settings/collab/collabStreamModel';
 
 /** 构造 v3 写令牌帧 */
 function writeTokenFrame(token: string): CollabHostFrame {

@@ -1,11 +1,11 @@
 /** 工具卡执行结果 footer 纯格式化测试。 */
 
-import { defaultT } from '../../i18n';
+import { defaultT } from '../../../../../../agent-chat/src/i18n';
 import {
 	buildToolCardFooter,
 	formatToolDurationMs,
 	isShellCommandTool,
-} from '../toolCardFooter';
+} from '../../../../../../agent-chat/src/utils/toolCardFooter';
 
 describe('formatToolDurationMs', () => {
 	it('按量级输出人类可读时长', () => {

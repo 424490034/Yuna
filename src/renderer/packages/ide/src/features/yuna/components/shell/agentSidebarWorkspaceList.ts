@@ -1,4 +1,4 @@
-import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
+import { normWorkspaceRootKey } from '../../../../../../agent-chat/src/utils/workspaceRootKey';
 
 function uniqueByWorkspaceKey(paths: string[]): string[] {
 	const seen = new Set<string>();

@@ -12,7 +12,7 @@ import {
 	removeOpenClawModel,
 	resolveOpenClawParadigm,
 	toggleOpenClawModel,
-} from '../openClawModelPickerCore';
+} from '../../../../../../agent-chat/src/utils/openClawModelPickerCore';
 
 /** 验证模型列表规范化保留顺序并去重去空白 */
 describe('normalizeOpenClawModels', () => {

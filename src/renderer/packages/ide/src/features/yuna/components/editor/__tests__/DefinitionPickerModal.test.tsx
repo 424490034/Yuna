@@ -4,9 +4,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-import { I18nProvider } from '../../../i18n';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import { DefinitionPickerModal } from '../DefinitionPickerModal';
-import type { DefinitionChoice } from '../lspDefinitionNavigation';
+import type { DefinitionChoice } from '../../../../../../../agent-chat/src/components/editor/lspDefinitionNavigation';
 
 /** 测试候选 */
 const ITEMS: DefinitionChoice[] = [

@@ -9,7 +9,7 @@
  * - 分组顺序：最近使用 → 用户自定义 → 内置/检测
  */
 
-import { readLocal, writeLocal, removeLocal } from '../../../utils/localStore';
+import { readLocal, writeLocal, removeLocal } from '../../../../../../../agent-chat/src/utils/localStore';
 const STORAGE_KEY = 'void-shell:terminal:recent-profile-ids-v1';
 const MAX_RECENT = 12;
 

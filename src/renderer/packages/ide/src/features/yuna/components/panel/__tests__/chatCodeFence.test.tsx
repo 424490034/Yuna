@@ -2,8 +2,8 @@
  * 围栏代码块头部：语言标签、一键复制与防重复点击。
  */
 import { fireEvent, render, waitFor } from '@testing-library/react';
-import { ChatCodeFence } from '../ChatCodeFence';
-import { I18nProvider } from '../../../i18n';
+import { ChatCodeFence } from '../../../../../../../agent-chat/src/components/panel/ChatCodeFence';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 
 // info 每个用例重置剪贴板桩，便于分别断言成功与失败分支
 const writeTextMock = jest.fn();

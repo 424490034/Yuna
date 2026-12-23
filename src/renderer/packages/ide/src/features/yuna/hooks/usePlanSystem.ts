@@ -6,24 +6,24 @@ import {
 	generatePlanFilename,
 	type PlanQuestion,
 	type ParsedPlan,
-} from '../utils/planParser';
+} from '../../../../../agent-chat/src/utils/planParser';
 import {
 	extractLatestPlanDraftFromAssistantContent,
 	extractLatestPlanDraftFromMessages,
 	planDraftToMarkdown,
 	planDraftToParsedPlan,
 	planDraftToThreadPlan,
-} from '../utils/planDraft';
+} from '../../../../../agent-chat/src/utils/planDraft';
 import {
 	flattenAssistantTextPartsForSearch,
 	isStructuredAssistantMessage,
-} from '../utils/agentStructuredMessage';
-import { hashAgentAssistantContent } from '../utils/agentFileChangesPersist';
+} from '../../../../../agent-chat/src/utils/agentStructuredMessage';
+import { hashAgentAssistantContent } from '../../../../../agent-chat/src/utils/agentFileChangesPersist';
 import { planExecutedKey } from '../utils/planExecutedKey';
-import { extractLastTodosFromContent } from '../utils/agentChatSegments';
-import { overlayPlanTodoStatuses, type ExecutionTodoItem } from '../utils/planTodoOverlay';
-import { useLiveAssistantTodos, subscribeStreaming } from '../utils/streamingStore';
-import * as streamingStoreModule from '../utils/streamingStore';
+import { extractLastTodosFromContent } from '../../../../../agent-chat/src/utils/agentChatSegments';
+import { overlayPlanTodoStatuses, type ExecutionTodoItem } from '../../../../../agent-chat/src/utils/planTodoOverlay';
+import { useLiveAssistantTodos, subscribeStreaming } from '../../../../../agent-chat/src/utils/streamingStore';
+import * as streamingStoreModule from '../../../../../agent-chat/src/utils/streamingStore';
 
 type Message = { role: string; content: string };
 

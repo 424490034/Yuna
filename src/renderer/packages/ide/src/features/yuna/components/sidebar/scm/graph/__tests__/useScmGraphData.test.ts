@@ -3,9 +3,9 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useScmGraphData } from '../useScmGraphData';
-import type { GraphCommit } from '../../../../../types/scmGraph';
-import type { UseScmGraphDataOptions } from '../types';
+import { useScmGraphData } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/useScmGraphData';
+import type { GraphCommit } from '../../../../../../../../../agent-chat/src/types/scmGraph';
+import type { UseScmGraphDataOptions } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
 
 /** 提交桩 */
 function makeCommit(hash: string, overrides: Partial<GraphCommit> = {}): GraphCommit {

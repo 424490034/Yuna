@@ -1,17 +1,17 @@
 /** useEditorSidebarProps — 编辑器左侧栏 props 组装（explorer/search/git/extensions/problems 视图共用） */
 
 import { useCallback, useMemo, type RefObject } from 'react';
-import type { EditorGitPaneProps } from '../components/sidebar/EditorLeftSidebar';
+import type { EditorGitPaneProps } from '../../../../../agent-chat/src/components/sidebar/EditorLeftSidebar';
 import type { ShellLeftRailGroupProps } from '../components/shell/ShellWorkspaceColumns';
-import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
-import type { EditorTab } from '../components/editor/EditorTabBar';
-import type { SettingsNavId } from '../types/settingsNav';
-import type { ExplorerClipboardState, ExplorerFindScope, WorkspaceExplorerActions, WorkspaceExplorerHandle } from '../explorer/types';
-import type { ExplorerRevealTarget } from '../explorer/explorerRevealTarget';
-import type { OpenEditorsExternalDropPayload } from '../explorer/openEditorsDrag';
-import type { OpenEditorsGroup } from '../explorer/openEditorsCore';
-import type { YunaFolder } from '../utils/workspaceFolders';
-import type { WorkspaceExplorerActionDeps } from './useWorkspaceExplorerActions';
+import type { EditorSettings } from '../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
+import type { SettingsNavId } from '../../../../../agent-chat/src/types/settingsNav';
+import type { ExplorerClipboardState, ExplorerFindScope, WorkspaceExplorerActions, WorkspaceExplorerHandle } from '../../../../../agent-chat/src/explorer/types';
+import type { ExplorerRevealTarget } from '../../../../../agent-chat/src/explorer/explorerRevealTarget';
+import type { OpenEditorsExternalDropPayload } from '../../../../../agent-chat/src/explorer/openEditorsDrag';
+import type { OpenEditorsGroup } from '../../../../../agent-chat/src/explorer/openEditorsCore';
+import type { YunaFolder } from '../../../../../agent-chat/src/utils/workspaceFolders';
+import type { WorkspaceExplorerActionDeps } from '../../../../../agent-chat/src/hooks/useWorkspaceExplorerActions';
 
 /** 编辑器左侧栏 props 类型 */
 type EditorSidebarProps = ShellLeftRailGroupProps['editorLeftSidebarProps'];

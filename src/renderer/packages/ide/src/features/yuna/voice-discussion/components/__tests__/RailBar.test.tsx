@@ -5,9 +5,9 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import type { DiscussionRail } from '../../../../../../../../../shared/ide/discussionSettings';
-import { I18nProvider } from '../../../i18n';
-import { RailBar } from '../RailBar';
+import type { DiscussionRail } from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { RailBar } from '../../../../../../../agent-chat/src/voice-discussion/components/RailBar';
 
 /** 构造 Rail 数据 */
 function makeRail(persisted: boolean): DiscussionRail {

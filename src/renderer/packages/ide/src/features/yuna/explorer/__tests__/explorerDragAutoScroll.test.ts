@@ -7,7 +7,7 @@ import {
 	DRAG_SCROLL_EDGE,
 	DRAG_SCROLL_MAX_STEP,
 	resolveDragScroll,
-} from '../explorerDragAutoScroll';
+} from '../../../../../../agent-chat/src/explorer/explorerDragAutoScroll';
 
 describe('computeDragScrollStep', () => {
 	it('贴边步长最大且不超过上限', () => {

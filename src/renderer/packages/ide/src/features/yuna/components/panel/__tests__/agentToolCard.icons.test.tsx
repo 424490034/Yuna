@@ -3,9 +3,9 @@
  * 覆盖：类别图标文案、未知类别回退、状态点三态、aria/title、不渲染重复图标。
  */
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ToolCallSegment } from '../../../utils/agentChatSegments';
-import { AgentToolCard } from '../AgentToolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ToolCallSegment } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentToolCard } from '../../../../../../../agent-chat/src/components/panel/AgentToolCard';
 
 /** 构造工具调用段（默认 Bash） */
 function makeSegment(overrides: Partial<ToolCallSegment> = {}): ToolCallSegment {

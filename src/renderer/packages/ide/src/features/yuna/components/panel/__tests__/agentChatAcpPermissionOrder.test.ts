@@ -6,10 +6,10 @@
 jest.mock('antd', () => ({
 	App: { useApp: () => ({ message: { error: jest.fn() } }) },
 }));
-jest.mock('../../../apis/codeCliAcp', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/codeCliAcp', () => ({
 	useCodeCliAcpPermissionConfirm: () => [{}, jest.fn()],
 }));
-jest.mock('../../../utils/acpStreamStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/acpStreamStore', () => ({
 	getAcpVisibleThreadId: () => null,
 	useAcpVisibleDraft: () => null,
 }));
@@ -17,7 +17,7 @@ jest.mock('../../../utils/acpStreamStore', () => ({
 import {
 	orderAcpPermissionOptions,
 	resolveAcpPermissionScope,
-} from '../AgentChatAcpPermissionCard';
+} from '../../../../../../../agent-chat/src/components/panel/AgentChatAcpPermissionCard';
 
 /** 构造权限选项基线 */
 function option(optionId: string, kind: string): { optionId: string; name: string; kind: string } {

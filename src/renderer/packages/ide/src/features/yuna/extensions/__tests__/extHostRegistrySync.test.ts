@@ -1,4 +1,4 @@
-import { resolveDesiredHostIds, resolveUnregisterIds } from '../extHostRegistrySync';
+import { resolveDesiredHostIds, resolveUnregisterIds } from '../../../../../../agent-chat/src/extensions/extHostRegistrySync';
 
 describe('扩展宿主集合对齐', () => {
 	it('总开关关闭时目标集合为空', () => {

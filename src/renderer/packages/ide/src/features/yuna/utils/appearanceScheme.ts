@@ -5,7 +5,7 @@ import {
 	replaceBuiltinChromeColorsForScheme,
 	shouldMigrateChromeWhenLeavingScheme,
 	type AppAppearanceSettings,
-} from './appearanceSettings';
+} from '../../../../../agent-chat/src/utils/appearanceSettings';
 
 /** 返回与目标方案相反的一方（用于判定自定义配色是否属于离开该方案时应迁移的自动色） */
 function oppositeScheme(scheme: 'light' | 'dark'): 'light' | 'dark' {

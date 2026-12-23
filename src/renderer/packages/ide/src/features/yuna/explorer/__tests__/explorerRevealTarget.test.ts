@@ -4,8 +4,8 @@
  * 未命中根（ext 外部文件 / git-error 虚拟文档）、失联根不下发、rootKey 缺省回落主根。
  */
 
-import { resolveExplorerRevealTarget } from '../explorerRevealTarget';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import { resolveExplorerRevealTarget } from '../../../../../../agent-chat/src/explorer/explorerRevealTarget';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 主根 folder 构造（默认可达） */
 function mainFolder(exists: boolean = true): YunaFolder {

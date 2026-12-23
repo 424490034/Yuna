@@ -4,7 +4,7 @@
  */
 
 import { renderHook, act } from '@testing-library/react';
-import { readLocal, writeLocal } from '../../utils/localStore';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 import {
 	OPEN_EDITORS_SORT_ORDER_LS_KEY,
 	OPEN_EDITORS_SORT_LABEL_KEYS,
@@ -13,11 +13,11 @@ import {
 	writeOpenEditorsSortOrder,
 	nextOpenEditorsSortOrder,
 	useOpenEditorsSortPrefs,
-} from '../openEditorsPrefs';
-import { messagesEn } from '../../i18n/messages.en';
-import { messagesZhCN } from '../../i18n/messages.zh-CN';
+} from '../../../../../../agent-chat/src/explorer/openEditorsPrefs';
+import { messagesEn } from '../../../../../../agent-chat/src/i18n/messages.en';
+import { messagesZhCN } from '../../../../../../agent-chat/src/i18n/messages.zh-CN';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(),
 	writeLocal: jest.fn(),
 }));

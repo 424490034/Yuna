@@ -3,11 +3,11 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import { I18nProvider } from '../../../../i18n';
-import { VoiceSynthesisSection } from '../VoiceSynthesisSection';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { VoiceSynthesisSection } from '../../../../../../../../agent-chat/src/components/settings/general/VoiceSynthesisSection';
 
 // info 引擎字段组依赖本地模型下载接口，此处只验证区块结构
-jest.mock('../GeneralVoiceTtsEngineFields', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/general/GeneralVoiceTtsEngineFields', () => ({
   GeneralVoiceTtsEngineFields: () => <div data-testid="tts-engine-fields" />,
 }));
 

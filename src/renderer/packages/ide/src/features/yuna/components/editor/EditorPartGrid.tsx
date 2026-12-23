@@ -1,12 +1,12 @@
 import { memo, type ReactNode } from 'react';
 import { GridView } from './grid/GridView';
-import type { UseGridLayoutApi } from './grid/useGridLayout';
+import type { UseGridLayoutApi } from '../../../../../../agent-chat/src/components/editor/grid/useGridLayout';
 import { EditorGroupView } from './groups/EditorGroupView';
 import type { EditorTabInteractionProps } from './groups/EditorTabsControl';
 import type { EditorTabContextAction } from './groups/EditorTabContextMenu';
-import type { EditorGroupsCoreApi } from '../../hooks/useEditorGroups';
-import type { EditorTab } from './EditorTabBar';
-import type { TFunction } from '../../i18n';
+import type { EditorGroupsCoreApi } from '../../../../../../agent-chat/src/hooks/useEditorGroups';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 /** 编辑器区 zone 根：装配 GridView（组网格）+ 组视图 + 各组常驻编辑器面板 */
 export type EditorPartGridProps = {

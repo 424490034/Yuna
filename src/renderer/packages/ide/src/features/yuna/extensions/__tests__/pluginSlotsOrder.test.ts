@@ -8,7 +8,7 @@ import {
   createPluginSlotRegistry,
   type PluginSlotRegistration,
   type RenderablePluginSlotRegistration,
-} from '../pluginSlotsCore';
+} from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 /** 建注册项（省略公共字段） */
 function reg(

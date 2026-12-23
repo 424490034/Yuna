@@ -4,8 +4,8 @@
 
 import { fireEvent, render } from '@testing-library/react';
 import type { RefObject } from 'react';
-import { ExplorerInlineInput } from '../components/ExplorerInlineInput';
-import type { useExplorerInlineEdit } from '../useExplorerInlineEdit';
+import { ExplorerInlineInput } from '../../../../../../agent-chat/src/explorer/components/ExplorerInlineInput';
+import type { useExplorerInlineEdit } from '../../../../../../agent-chat/src/explorer/useExplorerInlineEdit';
 
 /** 构造 inline 编辑状态桩 */
 function makeState(over: Partial<ReturnType<typeof useExplorerInlineEdit>> = {}): ReturnType<typeof useExplorerInlineEdit> {

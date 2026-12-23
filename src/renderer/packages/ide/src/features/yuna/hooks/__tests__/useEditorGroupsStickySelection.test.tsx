@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { useGridLayout } from '../../components/editor/grid/useGridLayout';
+import { useGridLayout } from '../../../../../../agent-chat/src/components/editor/grid/useGridLayout';
 import {
 	computeStickyMoveAdjust,
 	computeToggleSelection,
@@ -9,7 +9,7 @@ import {
 	normalizeStickyTabIds,
 	computeStickyCloseCleanup,
 	useEditorGroupsCore,
-} from '../useEditorGroups';
+} from '../../../../../../agent-chat/src/hooks/useEditorGroups';
 
 /** 组装 grid + groups */
 function setup() {

@@ -4,8 +4,8 @@
  */
 import { act, renderHook } from '@testing-library/react';
 
-import { useDiscussionAudio } from '../useDiscussionAudio';
-import { DISCUSSION_FRAME_SAMPLES } from '../../utils/audioResampler';
+import { useDiscussionAudio } from '../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionAudio';
+import { DISCUSSION_FRAME_SAMPLES } from '../../../../../../../agent-chat/src/voice-discussion/utils/audioResampler';
 
 /** 当前 AudioContext 时间（测试可控） */
 let ctxTime = 100;

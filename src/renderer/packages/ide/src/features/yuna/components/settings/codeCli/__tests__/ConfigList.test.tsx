@@ -4,12 +4,12 @@
  */
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { I18nProvider } from '../../../../i18n';
-import type { ProviderAccount } from '../../../../types/codeCli';
-import { ConfigList } from '../ConfigList';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { ProviderAccount } from '../../../../../../../../agent-chat/src/types/codeCli';
+import { ConfigList } from '../../../../../../../../agent-chat/src/components/settings/codeCli/ConfigList';
 
 // info 供应商图标走打包资源（import.meta.glob），jest 环境以固定 stub 替换
-jest.mock('../../../../utils/providerIcons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/utils/providerIcons', () => ({
 	getProviderIconUrl: () => 'mock://provider-icon',
 }));
 

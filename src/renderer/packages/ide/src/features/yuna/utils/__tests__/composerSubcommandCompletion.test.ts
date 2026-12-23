@@ -2,12 +2,12 @@
  * 斜杠命令子命令补全与输入法保护单测
  */
 
-import type { SlashMenuEntry } from '../composerSlashCommands';
+import type { SlashMenuEntry } from '../../../../../../agent-chat/src/utils/composerSlashCommands';
 import {
   buildSubcommandCommandLine,
   filterSubcommandEntries,
   resolveSubcommandCompletion,
-} from '../composerSubcommandCompletion';
+} from '../../../../../../agent-chat/src/utils/composerSubcommandCompletion';
 
 /** 构造带子命令的菜单项 */
 function loopEntry(): SlashMenuEntry {

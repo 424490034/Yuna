@@ -7,7 +7,7 @@ import {
   useI18n,
   useSettings,
   useWorkspaceManager,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import { Theme } from '../../../consts/theme';
 import { createYunaSettingsShell, useYunaSettingsBootstrap } from './modelBridge';
 import type {

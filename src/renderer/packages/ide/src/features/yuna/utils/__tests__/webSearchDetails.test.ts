@@ -1,7 +1,7 @@
 /**
  * webSearchDetails 解析与格式化纯函数测试：真实字段读取、缺字段隐藏、空来源与工具名判定。
  */
-import { isWebSearchToolName, parseWebSearchToolResult } from '../webSearchDetails';
+import { isWebSearchToolName, parseWebSearchToolResult } from '../../../../../../agent-chat/src/utils/webSearchDetails';
 import {
 	formatProviderLabel,
 	formatSourceAge,
@@ -9,7 +9,7 @@ import {
 	formatSourceMeta,
 	formatSourceTitle,
 	usageFields,
-} from '../webSearchFormat';
+} from '../../../../../../agent-chat/src/utils/webSearchFormat';
 
 describe('parseWebSearchToolResult', () => {
 	/** details 信封：读取 provider/model/sources/usage */

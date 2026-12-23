@@ -7,11 +7,11 @@
  * - 主进程返回 error 信封时展示错误，不 loadMessages。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useStreamingChatControls } from '../useStreamingChat';
+import { useStreamingChatControls } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 
 // info mock axios 实例（nodeServer POST 通道）
 const postMock = jest.fn();
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
   axiosInstance: { post: (...args: unknown[]) => postMock(...args) },
 }));
 

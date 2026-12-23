@@ -1,5 +1,5 @@
-import { createExtActivationEngine, EMPTY_ACTIVATION_INDEX } from '../extActivation';
-import type { ExtActivationIndex } from '../extActivation';
+import { createExtActivationEngine, EMPTY_ACTIVATION_INDEX } from '../../../../../../agent-chat/src/extensions/extActivation';
+import type { ExtActivationIndex } from '../../../../../../agent-chat/src/extensions/extActivation';
 
 /** 索引样例：语言 / 命令 / 启动三类各一条 */
 function sampleIndex(overrides: Partial<ExtActivationIndex> = {}): ExtActivationIndex {

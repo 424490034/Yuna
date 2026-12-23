@@ -3,7 +3,7 @@
  * hunk 内以 `---`/`+++` 开头的内容行必须计入增删（此前会被误判成文件头而漏计），
  * 真正的文件头与裸 `--`/`++` 行为保持既有语义。
  */
-import { countDiffAddDel } from '../agentChatSegments';
+import { countDiffAddDel } from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 describe('countDiffAddDel', () => {
 	it('标准 diff 统计增删行数', () => {

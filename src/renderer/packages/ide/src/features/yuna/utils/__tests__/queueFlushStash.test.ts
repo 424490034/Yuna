@@ -1,6 +1,6 @@
 // info 离屏会话待回填条目暂存表单测：暂存/取出清空/按会话隔离/空值防御
-import type { IdeChatQueueItem } from '../../types/queueTypes';
-import { stashFlushedQueueItems, takeFlushedQueueItems } from '../queueFlushStash';
+import type { IdeChatQueueItem } from '../../../../../../agent-chat/src/types/queueTypes';
+import { stashFlushedQueueItems, takeFlushedQueueItems } from '../../../../../../agent-chat/src/utils/queueFlushStash';
 
 /** 构造队列条目 */
 function item(id: string): IdeChatQueueItem {

@@ -4,7 +4,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { useState } from 'react';
-import { SettingsTabBody } from '../settingsTabGroup';
+import { SettingsTabBody } from '../../../../../../../agent-chat/src/components/settings/settingsTabGroup';
 
 /** 测试宿主：两个 tab + 一个受控输入（模拟设置值提升到父层） */
 function Harness() {

@@ -6,8 +6,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import { I18nProvider } from '../../../../i18n';
-import { ToolsSettingsPanel } from '../ToolsSettingsPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { ToolsSettingsPanel } from '../../../../../../../../agent-chat/src/components/settings/tools/ToolsSettingsPanel';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 组件需要）
 if (typeof globalThis.MessageChannel === 'undefined') {
@@ -15,12 +15,12 @@ if (typeof globalThis.MessageChannel === 'undefined') {
 }
 
 // info 各 tab 面板替身：以文本标记是否被挂载
-jest.mock('../BuiltinToolsPanel', () => ({ BuiltinToolsPanel: () => <div>builtin-panel</div> }));
-jest.mock('../../codeCli/SettingsCodeCliPanel', () => ({ SettingsCodeCliPanel: () => <div>codecli-panel</div> }));
-jest.mock('../../SettingsLanguageServersPanel', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/tools/BuiltinToolsPanel', () => ({ BuiltinToolsPanel: () => <div>builtin-panel</div> }));
+jest.mock('../../../../../../../../agent-chat/src/components/settings/codeCli/SettingsCodeCliPanel', () => ({ SettingsCodeCliPanel: () => <div>codecli-panel</div> }));
+jest.mock('../../../../../../../../agent-chat/src/components/settings/SettingsLanguageServersPanel', () => ({
   SettingsLanguageServersPanel: () => <div>lsp-panel</div>,
 }));
-jest.mock('../SettingsDebugAdaptersPanel', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/tools/SettingsDebugAdaptersPanel', () => ({
   SettingsDebugAdaptersPanel: () => <div>debug-panel</div>,
 }));
 

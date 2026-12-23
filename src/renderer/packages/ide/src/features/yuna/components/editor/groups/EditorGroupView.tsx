@@ -8,7 +8,7 @@ import { createGroupDropEventHandlers } from './groupDropEvents';
 import { useEditorGroupDrag } from '../../../hooks/useEditorGroupDrag';
 import { useGroupSelectionCapture } from './useGroupSelectionCapture';
 import type { DropZone } from '../useEditorDropTarget';
-import type { EditorTab } from '../EditorTabBar';
+import type { EditorTab } from '../../../../../../../agent-chat/src/components/editor/EditorTabBar';
 
 /** 空组交互动作（拆分方向/关闭组；双击新建由上层 glue 落命令） */
 export type EditorGroupViewProps = {

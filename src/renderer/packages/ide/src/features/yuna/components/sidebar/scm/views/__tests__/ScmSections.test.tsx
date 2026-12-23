@@ -3,18 +3,18 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import type { GraphShell } from '../../graph/types';
-import { ScmGraphSection } from '../ScmGraphSection';
-import { ScmRepositoriesSection } from '../ScmRepositoriesSection';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import type { GraphShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
+import { ScmGraphSection } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/views/ScmGraphSection';
+import { ScmRepositoriesSection } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/views/ScmRepositoriesSection';
 
 // 提交历史视图桩：仅保留挂载标记，避免真实数据请求
-jest.mock('../../graph/ScmGraphView', () => ({
+jest.mock('../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/ScmGraphView', () => ({
 	ScmGraphView: () => <div data-testid="graph-view" />,
 }));
 
 // 存储库视图桩：仅保留挂载标记，避免真实工件渲染
-jest.mock('../../repositories/ScmRepositoriesView', () => ({
+jest.mock('../../../../../../../../../agent-chat/src/components/sidebar/scm/repositories/ScmRepositoriesView', () => ({
 	ScmRepositoriesView: () => <div data-testid="repos-view" />,
 }));
 

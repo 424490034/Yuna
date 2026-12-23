@@ -5,13 +5,13 @@
  */
 import type { ComponentProps } from 'react';
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ChangeReviewBar } from '../ChangeReviewBar';
-import type { AgentPendingPatch } from '../../../types/ipcTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ChangeReviewBar } from '../../../../../../../agent-chat/src/components/panel/ChangeReviewBar';
+import type { AgentPendingPatch } from '../../../../../../../agent-chat/src/types/ipcTypes';
 
 // info 文件图标模块依赖 react-dom/server（当前测试环境缺 MessageChannel），与折叠条契约无关，故替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({ FileTypeIcon: () => null }));
-jest.mock('../AgentDiffCard', () => ({ AgentDiffCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({ FileTypeIcon: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentDiffCard', () => ({ AgentDiffCard: () => null }));
 
 /** 构造两条待审补丁 */
 function makePatches(): AgentPendingPatch[] {

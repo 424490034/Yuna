@@ -7,17 +7,17 @@ import {
 	type RefObject,
 	type SetStateAction,
 } from 'react';
-import { AgentLeftSidebar, type AgentLeftSidebarProps } from '../sidebar/AgentLeftSidebar';
-import { AgentRightSidebar } from '../sidebar/AgentRightSidebar';
-import { AgentChatPanel, type AgentChatPanelProps } from '../panel/AgentChatPanel';
-import { DevProfiler } from '../common/devProfiler';
-import { EditorLeftSidebar } from '../sidebar/EditorLeftSidebar';
-import type { TFunction } from '../../i18n';
-import type { ThreadInfo } from '../../types/threadTypes';
-import type { ComposerMode } from '../menus/ComposerPlusMenu';
-import { EditorChatRail } from './EditorChatRail';
+import { AgentLeftSidebar, type AgentLeftSidebarProps } from '../../../../../../agent-chat/src/components/sidebar/AgentLeftSidebar';
+import { AgentRightSidebar } from '../../../../../../agent-chat/src/components/sidebar/AgentRightSidebar';
+import { AgentChatPanel, type AgentChatPanelProps } from '../../../../../../agent-chat/src/components/panel/AgentChatPanel';
+import { DevProfiler } from '../../../../../../agent-chat/src/components/common/devProfiler';
+import { EditorLeftSidebar } from '../../../../../../agent-chat/src/components/sidebar/EditorLeftSidebar';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
+import type { ComposerMode } from '../../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
+import { EditorChatRail } from '../../../../../../agent-chat/src/components/shell/EditorChatRail';
 import { DshOnScreenSessionBridge } from '../../extensions/dshRuntime/DshOnScreenSessionBridge';
-import type { ShellLayoutMode } from './shellLayoutStorage';
+import type { ShellLayoutMode } from '../../../../../../agent-chat/src/components/shell/shellLayoutStorage';
 
 export type ShellLeftRailGroupProps = {
 	layoutMode: ShellLayoutMode;

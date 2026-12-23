@@ -2,12 +2,12 @@
  * 回退编排 hook 单测：面板定位、回退落库、草稿恢复、撤销幂等与并发锁。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useRewindSession } from '../useRewindSession';
-import { showStatusToast } from '../../utils/statusToastStore';
-import type { ChatMessage } from '../../types/threadTypes';
-import type { ComposerSegment } from '../../utils/composerSegments';
+import { useRewindSession } from '../../../../../../agent-chat/src/hooks/useRewindSession';
+import { showStatusToast } from '../../../../../../agent-chat/src/utils/statusToastStore';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
+import type { ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
 
-jest.mock('../../utils/statusToastStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/statusToastStore', () => ({
   showStatusToast: jest.fn(),
 }));
 

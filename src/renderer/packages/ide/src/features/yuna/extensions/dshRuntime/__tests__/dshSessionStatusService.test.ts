@@ -8,7 +8,7 @@
 import { createDshPluginContext } from '../dshContextShim';
 import { dshSessionStatusService } from '../dshSessionStatusService';
 import { dshUiSessionPendingInteractions, syncIdePendingInteractions } from '../dshUiSessionPendingService';
-import { dshRetainedSessionService } from '../sessions/dshRetainedSessionService';
+import { dshRetainedSessionService } from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshRetainedSessionService';
 
 interface PendingInteraction {
   readonly key: string;

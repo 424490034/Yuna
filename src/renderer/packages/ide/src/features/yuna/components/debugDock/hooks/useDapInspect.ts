@@ -2,9 +2,9 @@
 // info 会话/帧变化时自动重拉；全部请求失败静默收敛为空集合，不阻断面板
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useDapScopes, useDapStack, useDapVariables } from '../../../apis/dap';
-import type { DapScope, DapStackFrame, DapVariableNode, DapVariableTree } from '../../../apis/dap';
-import type { IdeDapSessionSnapshot } from '../../../types/ipcTypes';
+import { useDapScopes, useDapStack, useDapVariables } from '../../../../../../../agent-chat/src/apis/dap';
+import type { DapScope, DapStackFrame, DapVariableNode, DapVariableTree } from '../../../../../../../agent-chat/src/apis/dap';
+import type { IdeDapSessionSnapshot } from '../../../../../../../agent-chat/src/types/ipcTypes';
 
 /** 检查控制器返回值 */
 export interface DapInspectController {

@@ -2,14 +2,14 @@
  * 能力源面板渲染测试：来源卡片折叠展开、四态提示、整源启停与刷新。
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { defaultAgentCustomization } from '../../../types/agentSettingsTypes';
-import { SettingsCapabilitySourcesPanel } from '../SettingsCapabilitySourcesPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { defaultAgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { SettingsCapabilitySourcesPanel } from '../../../../../../../agent-chat/src/components/settings/SettingsCapabilitySourcesPanel';
 
 /** 能力源 RPC 调用器（跨渲染稳定，便于断言重拉次数） */
 const mockCall = jest.fn().mockResolvedValue({ ok: true });
 
-jest.mock('../../../apis/ecosystem', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/ecosystem', () => ({
 	useEcosystemRpc: () => ({
 		data: {
 			capabilitySources: {

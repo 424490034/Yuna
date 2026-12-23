@@ -5,7 +5,7 @@ import type {
   LoadedSettingsSnapshot,
   ModelPickerItem,
   ModelPickerOptionsCapability,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import {
   canUseYunaSettingsTransport,
   ensureYunaSettingsLoaded,

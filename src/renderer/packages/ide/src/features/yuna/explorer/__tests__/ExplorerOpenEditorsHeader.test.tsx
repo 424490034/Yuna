@@ -4,11 +4,11 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
 import {
 	ExplorerOpenEditorsHeader,
 	type ExplorerOpenEditorsHeaderProps,
-} from '../components/ExplorerOpenEditorsHeader';
+} from '../../../../../../agent-chat/src/explorer/components/ExplorerOpenEditorsHeader';
 
 /** 渲染分节头（useI18n 需要 Provider 包裹） */
 function renderHeader(overrides: Partial<ExplorerOpenEditorsHeaderProps> = {}): void {

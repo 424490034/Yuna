@@ -6,9 +6,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import { I18nProvider } from '../../../../i18n';
-import type { WebSearchStoreConfig } from '../../../../apis/builtinTools';
-import { BuiltinToolsPanel } from '../BuiltinToolsPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { WebSearchStoreConfig } from '../../../../../../../../agent-chat/src/apis/builtinTools';
+import { BuiltinToolsPanel } from '../../../../../../../../agent-chat/src/components/settings/tools/BuiltinToolsPanel';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
 if (typeof globalThis.MessageChannel === 'undefined') {
@@ -29,7 +29,7 @@ const mockRefetchWebSearch = jest.fn(() => Promise.resolve({} as never));
 const mockRefetchSettings = jest.fn(() => Promise.resolve({} as never));
 
 // info mock API hooks（仅提供面板渲染所需最小数据）
-jest.mock('../../../../apis/builtinTools', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/builtinTools', () => ({
   useBuiltinMcpSettings: () => [{ data: { data: {} } }, mockRefetchSettings],
   useUpdateBuiltinMcpSettings: () => [{}, jest.fn(() => Promise.resolve({} as never))],
   useWebSearchConfigQuery: () => [{ data: { data: mockWebSearchConfig } }, mockRefetchWebSearch],

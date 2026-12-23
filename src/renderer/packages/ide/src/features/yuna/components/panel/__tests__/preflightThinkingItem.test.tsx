@@ -4,8 +4,8 @@
  */
 import type { ComponentProps, ReactNode } from 'react';
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { PreflightThinkingItem } from '../PreflightThinkingItem';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { PreflightThinkingItem } from '../../../../../../../agent-chat/src/components/panel/PreflightThinkingItem';
 
 // info Jest（CJS）下不解析 ESM 包，替换 markdown 渲染器为纯文本容器保留文案断言
 jest.mock('react-markdown', () => ({

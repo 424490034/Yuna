@@ -4,8 +4,8 @@ import {
 	resolveGrammar,
 	toMonacoLanguageId,
 	toVscodeLanguageId,
-} from '../extTextmateRegistry';
-import type { ExtGrammarEntry } from '../extTextmateRegistry';
+} from '../../../../../../agent-chat/src/extensions/extTextmateRegistry';
+import type { ExtGrammarEntry } from '../../../../../../agent-chat/src/extensions/extTextmateRegistry';
 
 /** 构造语法项 */
 function entryOf(overrides: Partial<ExtGrammarEntry> = {}): ExtGrammarEntry {

@@ -2,8 +2,8 @@
  * 围栏代码块行号：折行后按逻辑行实测高度匹配。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { ChatCodeFence } from '../ChatCodeFence';
-import { I18nProvider } from '../../../i18n';
+import { ChatCodeFence } from '../../../../../../../agent-chat/src/components/panel/ChatCodeFence';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 
 /** 逻辑行文本到视觉行矩形的映射 */
 type LineRectsByText = Record<string, Array<{ top: number; height: number }>>;

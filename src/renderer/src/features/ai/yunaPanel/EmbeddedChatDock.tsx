@@ -4,8 +4,8 @@ import styled from 'styled-components';
 import {
   AgentChatPanel,
   EditorChatRail,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
-import type { EditorChatRailProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
+import type { EditorChatRailProps } from '../../../../packages/agent-chat/src/panelEntry';
 import type { YunaPanelProps } from './types';
 
 // info 容器：复用编辑器右栏样式类，撑满抽屉并保持纵向排列

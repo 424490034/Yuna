@@ -1,7 +1,7 @@
 // info 审批空闲超时 hook 测试：倒计时、超时单次回调、重置重新布防、未启用不触发
 
 import { act, renderHook } from '@testing-library/react';
-import { useToolApprovalIdleTimeout } from '../useToolApprovalIdleTimeout';
+import { useToolApprovalIdleTimeout } from '../../../../../../agent-chat/src/hooks/useToolApprovalIdleTimeout';
 
 describe('useToolApprovalIdleTimeout', () => {
 	beforeEach(() => {

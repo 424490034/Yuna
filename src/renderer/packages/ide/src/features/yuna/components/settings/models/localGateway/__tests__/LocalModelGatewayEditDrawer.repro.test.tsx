@@ -8,9 +8,9 @@ import { describe, expect, it } from '@jest/globals';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { LocalModelGatewayEditDrawer } from '../LocalModelGatewayEditDrawer';
-import type { ProviderAccount } from '../../../../../types/codeCli';
-import type { LocalModelGatewayView } from '../../../../../../../../../../../shared/ide/localModelGateway';
+import { LocalModelGatewayEditDrawer } from '../../../../../../../../../agent-chat/src/components/settings/models/localGateway/LocalModelGatewayEditDrawer';
+import type { ProviderAccount } from '../../../../../../../../../agent-chat/src/types/codeCli';
+import type { LocalModelGatewayView } from '../../../../../../../../../agent-chat/src/vendor/shared/ide/localModelGateway';
 
 // info 测试账户（与实机 SA·Custom-customb2 场景同构；夹具仅含本用例消费字段）
 const accounts = [
@@ -46,7 +46,7 @@ const gateway: LocalModelGatewayView = {
 } as unknown as LocalModelGatewayView;
 
 // info i18n 替换为直接回显 key（只断言行为不断言文案）
-jest.mock('../../../../../i18n', () => ({
+jest.mock('../../../../../../../../../agent-chat/src/i18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
 }));
 

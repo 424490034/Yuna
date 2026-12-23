@@ -3,9 +3,9 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import { ScmTimelineView } from '../ScmTimelineView';
-import type { TimelineCommit, TimelineShell } from '../types';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { ScmTimelineView } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/timeline/ScmTimelineView';
+import type { TimelineCommit, TimelineShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/timeline/types';
 
 /** 构造提交桩 */
 function makeCommit(hash: string, overrides: Partial<TimelineCommit> = {}): TimelineCommit {

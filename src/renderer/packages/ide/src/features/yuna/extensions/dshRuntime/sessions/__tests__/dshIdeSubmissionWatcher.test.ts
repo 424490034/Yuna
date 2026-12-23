@@ -2,7 +2,7 @@
 import { DshIdeSubmissionWatcher, type DshIdeSubmissionObservationHost } from '../dshIdeSubmissionWatcher';
 import type {
   DshPendingSubmissionPlacement, DshSessionGenerationOwner, DshSubmissionObserver,
-} from '../dshSessionScopeTypes';
+} from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 构造可主动触发消息广播的 IDE 通道。 */
 function createHost(queue: unknown[] = [], messages: unknown[] = []): {

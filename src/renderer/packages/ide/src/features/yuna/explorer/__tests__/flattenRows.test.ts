@@ -2,9 +2,9 @@
  * flattenRows 单测 — 可见行扁平化：压缩目录链/深度/截断标记行。
  */
 
-import { createExplorerModel, type ExplorerModel } from '../explorerModel';
-import { flattenRows, type ExplorerRow } from '../flattenRows';
-import type { DirListData } from '../types';
+import { createExplorerModel, type ExplorerModel } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import { flattenRows, type ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import type { DirListData } from '../../../../../../agent-chat/src/explorer/types';
 
 /** expanded 键格式（与 flattenRows 约定一致：rootKey:rel） */
 function expKey(rootKey: string, rel: string): string {

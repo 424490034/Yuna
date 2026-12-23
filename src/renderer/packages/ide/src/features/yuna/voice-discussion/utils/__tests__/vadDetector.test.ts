@@ -2,7 +2,7 @@
  * vadDetector 测试：能量开段、静音断句、短语音弃段、预置环回填、滚段、打断模式、flush、输出拷贝。
  */
 
-import { createVadDetector } from '../vadDetector';
+import { createVadDetector } from '../../../../../../../agent-chat/src/voice-discussion/utils/vadDetector';
 
 /** 测试采样率（16k） */
 const SR = 16000;

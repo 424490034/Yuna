@@ -2,8 +2,8 @@
  * explorerUndoMutations 单测 — 写操作成功后记录逆动作；部分失败不记录；删除类不记录。
  */
 
-import { createExplorerMutations, type CreateExplorerMutationsParams } from '../../hooks/useExplorerMutations';
-import { clearExplorerUndoJournal, peekExplorerUndoEntry, redoExplorerAction, undoExplorerAction } from '../explorerUndoJournal';
+import { createExplorerMutations, type CreateExplorerMutationsParams } from '../../../../../../agent-chat/src/hooks/useExplorerMutations';
+import { clearExplorerUndoJournal, peekExplorerUndoEntry, redoExplorerAction, undoExplorerAction } from '../../../../../../agent-chat/src/explorer/explorerUndoJournal';
 
 /** 通道桩实现 */
 type InvokeImpl = (channel: string, ...args: unknown[]) => Promise<unknown>;

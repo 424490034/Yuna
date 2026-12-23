@@ -5,8 +5,8 @@
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { EditorSettingsPanel, defaultEditorSettings } from '../EditorSettingsPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { EditorSettingsPanel, defaultEditorSettings } from '../../../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
 
 /** 渲染完整面板（包 I18nProvider 提供可见文案） */
 function renderPanel(): void {

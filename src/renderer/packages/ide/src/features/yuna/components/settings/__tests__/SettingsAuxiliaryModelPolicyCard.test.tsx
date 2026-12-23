@@ -5,8 +5,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { message } from 'antd';
-import { I18nProvider } from '../../../i18n';
-import { SettingsAuxiliaryModelPolicyCard } from '../SettingsAuxiliaryModelPolicyCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsAuxiliaryModelPolicyCard } from '../../../../../../../agent-chat/src/components/settings/SettingsAuxiliaryModelPolicyCard';
 
 /** 屏蔽全局提示的异步浮层更新，避免落在测试 act 之外 */
 beforeEach(() => {

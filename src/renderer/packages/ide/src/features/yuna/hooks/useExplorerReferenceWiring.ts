@@ -1,8 +1,8 @@
 /** useExplorerReferenceWiring — 参考项目增删/绑定接线（toast 统一反馈 + 只读徽标刷新） */
 
 import { useCallback, useMemo } from 'react';
-import { useAppShellGitActions, useAppShellWorkspace } from '../components/shell/appShellContexts';
-import type { TFunction } from '../i18n';
+import { useAppShellGitActions, useAppShellWorkspace } from '../../../../../agent-chat/src/components/shell/appShellContexts';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
 
 /** 桌面壳 API 类型 */
 type Shell = NonNullable<Window['yunaShell']>;

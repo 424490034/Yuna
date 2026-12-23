@@ -1,6 +1,6 @@
 /** SCM 共享小工具（徽标类名映射；与文件树 git 徽标色板一致） */
-import type { TFunction } from '../../i18n';
-import type { GitSyncSummary } from '../../hooks/useGitIntegration';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { GitSyncSummary } from '../../../../../../agent-chat/src/hooks/useGitIntegration';
 
 /** 分区头行内操作项（图标按钮：暂存全部 / 取消暂存全部 / 丢弃全部） */
 export type SectionAction = {

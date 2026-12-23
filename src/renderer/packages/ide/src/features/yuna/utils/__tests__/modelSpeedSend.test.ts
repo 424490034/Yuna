@@ -1,6 +1,6 @@
 // info 发送模型 id 速度后缀拼接测试（per-model 速度表 → chat:send modelId）
-import type { ModelSpeedId } from '../../../../../../../../shared/ai/modelSpeedCapability';
-import { resolveSendModelIdWithSpeed, peekModelSpeedSuffix } from '../modelSpeedSend';
+import type { ModelSpeedId } from '../../../../../../agent-chat/src/vendor/shared/ai/modelSpeedCapability';
+import { resolveSendModelIdWithSpeed, peekModelSpeedSuffix } from '../../../../../../agent-chat/src/utils/modelSpeedSend';
 
 describe('peekModelSpeedSuffix', () => {
 	it('精确识别合法速度尾段', () => {

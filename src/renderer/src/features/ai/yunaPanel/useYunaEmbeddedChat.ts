@@ -3,7 +3,7 @@ import { useMemo, useRef } from 'react';
 import {
   installPlatformYunaShell,
   useStreamingChat,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import { useYunaEmbeddedSession } from './useYunaEmbeddedSession';
 import { useYunaEmbeddedThreads } from './useYunaEmbeddedThreads';
 import type { YunaEmbeddedThreadsApi } from './useYunaEmbeddedThreads';

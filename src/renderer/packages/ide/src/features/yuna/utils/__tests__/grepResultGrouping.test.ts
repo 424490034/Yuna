@@ -1,14 +1,14 @@
 /**
  * grep 结果分组纯函数测试：文件分组顺序、匹配计数、上下文/跨度、折叠阈值与单文件/空结果。
  */
-import type { ActivityResultLine } from '../agentChatSegments';
+import type { ActivityResultLine } from '../../../../../../agent-chat/src/utils/agentChatSegments';
 import {
 	GREP_FILE_COLLAPSE_LIMIT,
 	GREP_LINE_COLLAPSE_LIMIT,
 	groupGrepResultLines,
 	selectVisibleGrepGroups,
 	selectVisibleGrepLines,
-} from '../grepResultGrouping';
+} from '../../../../../../agent-chat/src/utils/grepResultGrouping';
 
 /** 把原始文本行转为结果行 */
 function makeLines(values: readonly string[]): ActivityResultLine[] {

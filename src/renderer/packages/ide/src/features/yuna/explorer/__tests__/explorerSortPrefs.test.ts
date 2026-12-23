@@ -4,7 +4,7 @@
  */
 
 import { renderHook, act } from '@testing-library/react';
-import { readLocal, writeLocal } from '../../utils/localStore';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 import {
   EXPLORER_SORT_ORDER_LS_KEY,
   EXPLORER_SORT_LEXICOGRAPHIC_LS_KEY,
@@ -16,9 +16,9 @@ import {
   writeExplorerSortLexicographic,
   useExplorerSortPrefs,
   useExplorerSortLexicographic,
-} from '../explorerSortPrefs';
+} from '../../../../../../agent-chat/src/explorer/explorerSortPrefs';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
   readLocal: jest.fn(),
   writeLocal: jest.fn(),
 }));

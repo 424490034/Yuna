@@ -6,50 +6,50 @@
  */
 import { createRef } from 'react';
 import { render, waitFor } from '@testing-library/react';
-import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
-import { I18nProvider } from '../../../i18n';
-import type { ChatMessage } from '../../../types/threadTypes';
+import { AgentChatPanel, type AgentChatPanelProps } from '../../../../../../../agent-chat/src/components/panel/AgentChatPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { ChatMessage } from '../../../../../../../agent-chat/src/types/threadTypes';
 
 // 富输入依赖 react-dom/server，与本用例无关，替换为空壳
-jest.mock('../ComposerRichInput', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerRichInput', () => ({
 	ComposerRichInput: () => <div data-testid="composer-rich-input" />,
 }));
 // DEV 日志判定/日志器：Jest（CJS）不可解析 import.meta，直接置为关闭
-jest.mock('../devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../../utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
 // pretext 依赖 ESM 文本测量包，jsdom 下不需要真实排版
-jest.mock('../../../utils/pretextLayout', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/pretextLayout', () => ({
 	estimateAtMenuContentHeightPx: () => 100,
 	countAgentDiffLinesForPreviewPx: () => 1,
 	sliceAgentEditPreviewLines: () => [],
 }));
 // 消息正文只暴露文本，便于断言挂载窗口与正文绘制状态
-jest.mock('../ChatMarkdown', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({
 	ChatMarkdown: ({ content }: { content: string }) => <span>{content}</span>,
 }));
-jest.mock('../ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
-jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
-jest.mock('../TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
-jest.mock('../TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,
 }));
-jest.mock('../AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
-jest.mock('../AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
-jest.mock('../AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
-jest.mock('../AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
-jest.mock('../AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
-jest.mock('../AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
-jest.mock('../AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
-jest.mock('../../services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
-jest.mock('../ComposerGitBranchRow', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerGitBranchRow', () => ({
 	ComposerGitBranchRow: () => <div data-testid="composer-git-branch-row" />,
 }));
-jest.mock('../../shell/appShellContexts', () => ({
-	...jest.requireActual('../../shell/appShellContexts'),
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
+	...jest.requireActual('../../../../../../../agent-chat/src/components/shell/appShellContexts'),
 	useAppShellChromeCore: () => ({
 		shell: undefined,
 		t: (key: string) => key,
@@ -60,7 +60,7 @@ jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellGitFiles: () => ({ gitChangedPaths: [], diffPreviews: {} }),
 	useAppShellSettings: () => ({ agentCustomization: {} }),
 }));
-jest.mock('../../../utils/streamingStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/streamingStore', () => ({
 	useStreaming: () => '',
 	useStreamingThinking: () => '',
 	useStreamingToolPreview: () => null,

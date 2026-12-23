@@ -1,14 +1,14 @@
 import { useCallback, useMemo, type Dispatch, type SetStateAction } from 'react';
-import { isMarkdownEditorPath, markdownViewForTab } from '../utils/editorMarkdownView';
+import { isMarkdownEditorPath, markdownViewForTab } from '../../../../../agent-chat/src/utils/editorMarkdownView';
 import { isPlanMdPath, planExecutedKey } from '../utils/planExecutedKey';
-import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
-import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
-import type { EditorTab, MarkdownTabView } from '../components/editor/EditorTabBar';
-import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { TFunction } from '../i18n';
-import type { EditorInlineDiffState } from '../hooks/useEditorTabs';
-import type { ModelPickerItem } from '../components/menus/ModelPickerDropdown';
+import { workspaceRelativeFileUrl } from '../../../../../agent-chat/src/utils/workspaceUri';
+import { normalizeWorkspaceRelPath } from '../../../../../agent-chat/src/utils/agentFileChangesFromGit';
+import type { EditorTab, MarkdownTabView } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
+import type { ComposerMode } from '../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { EditorInlineDiffState } from '../../../../../agent-chat/src/hooks/useEditorTabs';
+import type { ModelPickerItem } from '../../../../../agent-chat/src/components/menus/ModelPickerDropdown';
 
 export type UseEditorCenterDerivedParams = {
 	filePath: string;

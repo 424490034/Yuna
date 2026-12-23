@@ -5,7 +5,7 @@ import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../types';
 import { useYunaPanelProps } from '../useYunaPanelProps';
 import { message } from 'antd';
 import { STRUCTURED_SEND_SEGMENTS } from './helpers/sendSegmentsFixture';
-import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { composerSegmentsStore } from '../../../../../packages/agent-chat/src/panelEntry';
 
 // info 轻量 antd 桩：只验证失败提示，不渲染真实 message 容器
 jest.mock('antd', () => ({ message: { error: jest.fn() } }));
@@ -53,28 +53,28 @@ jest.mock('../modelBridge', () => ({
 }));
 
 // info panelEntry 闭包依赖 import.meta.env，测试以最小契约替代
-jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../packages/agent-chat/src/panelEntry', () => {
   // info 真实 wire 文本序列化器（纯函数，不依赖 import.meta）
   const composerSegments = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerSegments')
-  >('../../../../../packages/ide/src/features/yuna/utils/composerSegments');
+    typeof import('../../../../../packages/agent-chat/src/utils/composerSegments')
+  >('../../../../../packages/agent-chat/src/utils/composerSegments');
   // info 真实附件落盘/拖拽 hook（宿主接线验证走真实实现）
   const attachments = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments')
-  >('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments');
+    typeof import('../../../../../packages/agent-chat/src/hooks/useComposerAttachments')
+  >('../../../../../packages/agent-chat/src/hooks/useComposerAttachments');
   // info 真实消息 parts 还原器（内联编辑重发走真实片段转换）
   const messageParts = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/utils/messageParts')
-  >('../../../../../packages/ide/src/features/yuna/utils/messageParts');
+    typeof import('../../../../../packages/agent-chat/src/utils/messageParts')
+  >('../../../../../packages/agent-chat/src/utils/messageParts');
   // info I18n 上下文桩
   const I18nContext = jest.requireActual<typeof import('react')>('react').createContext(null);
   // info 输入片段 store（真实实现）
   const composerStore = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerStore')
-  >('../../../../../packages/ide/src/features/yuna/utils/composerStore');
+    typeof import('../../../../../packages/agent-chat/src/utils/composerStore')
+  >('../../../../../packages/agent-chat/src/utils/composerStore');
   const agentTurnFocus = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/utils/agentTurnFocus')
-  >('../../../../../packages/ide/src/features/yuna/utils/agentTurnFocus');
+    typeof import('../../../../../packages/agent-chat/src/utils/agentTurnFocus')
+  >('../../../../../packages/agent-chat/src/utils/agentTurnFocus');
   return {
     composerSegmentsStore: composerStore.composerSegmentsStore,
     useI18n: () => ({

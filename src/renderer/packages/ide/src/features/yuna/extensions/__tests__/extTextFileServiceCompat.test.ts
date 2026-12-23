@@ -52,8 +52,8 @@ import {
 	IdeUntitledCollection,
 	primeIdeUntitledModelService,
 	resetIdeUntitledModelServiceForTest,
-} from '../extTextFileServiceCompat';
-import { TextFileModelCollection } from '../extTextFileModelCollection';
+} from '../../../../../../agent-chat/src/extensions/extTextFileServiceCompat';
+import { TextFileModelCollection } from '../../../../../../agent-chat/src/extensions/extTextFileModelCollection';
 import type { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 
 /** 构造测试资源 */

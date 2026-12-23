@@ -5,7 +5,7 @@ import {
   pickCloseToTheRightTargets,
   pickCloseUnmodifiedTargets,
 } from '../editorBatchCloseTargets';
-import type { EditorGroupModel } from '../../hooks/useEditorGroups';
+import type { EditorGroupModel } from '../../../../../../agent-chat/src/hooks/useEditorGroups';
 
 /** 构造编辑组模型 */
 function mkGroup(tabIds: string[], pinnedTabIds: string[] = []): EditorGroupModel {

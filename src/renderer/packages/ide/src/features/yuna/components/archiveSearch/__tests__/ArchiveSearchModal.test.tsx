@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import { I18nProvider, useI18n } from '../../../i18n';
+import { I18nProvider, useI18n } from '../../../../../../../agent-chat/src/i18n';
 import { ArchiveSearchModal } from '../ArchiveSearchModal';
 
 /** 检索请求替身 */

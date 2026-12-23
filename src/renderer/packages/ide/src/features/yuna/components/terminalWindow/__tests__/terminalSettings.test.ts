@@ -19,7 +19,7 @@ import {
 	resolveTerminalProfile,
 	sortTerminalProfilesByOrder,
 	type TerminalProfile,
-} from '../terminalSettings';
+} from '../../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 
 describe('terminalSettings', () => {
 	it('normalizes profile selector list settings', () => {

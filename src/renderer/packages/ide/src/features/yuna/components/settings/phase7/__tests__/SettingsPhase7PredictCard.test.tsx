@@ -10,14 +10,14 @@ import '@testing-library/jest-dom';
 import {
   DEFAULT_PHASE7_CAPABILITY_SETTINGS,
   type Phase7CapabilitySettings,
-} from '../../../../../../../../../../shared/ide/capabilityPhase7Settings';
-import type { UsePhase7RuntimeState } from '../../../../hooks/usePhase7Runtime';
-import { SettingsPhase7PredictCard } from '../SettingsPhase7PredictCard';
+} from '../../../../../../../../agent-chat/src/vendor/shared/ide/capabilityPhase7Settings';
+import type { UsePhase7RuntimeState } from '../../../../../../../../agent-chat/src/hooks/usePhase7Runtime';
+import { SettingsPhase7PredictCard } from '../../../../../../../../agent-chat/src/components/settings/phase7/SettingsPhase7PredictCard';
 
 /** Hook 替身 */
 const mockUsePhase7Runtime = jest.fn();
 
-jest.mock('../../../../hooks/usePhase7Runtime', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/usePhase7Runtime', () => ({
   usePhase7Runtime: (options: unknown) => mockUsePhase7Runtime(options),
 }));
 

@@ -2,13 +2,13 @@
 import {
   fetchOpenClawModelBridge,
   mergeEnabledIdsWithAllModels,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import type {
   LoadedSettingsSnapshot,
   OpenClawModelBridgeData,
   UserLlmProvider,
   UserModelEntry,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 
 // info 平台提供商稳定 id 前缀（与设置页桥接一致）
 const PLATFORM_PROVIDER_ID_PREFIX = 'ocp-';

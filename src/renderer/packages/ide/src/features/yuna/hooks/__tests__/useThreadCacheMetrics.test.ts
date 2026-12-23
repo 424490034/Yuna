@@ -1,9 +1,9 @@
 import { renderHook, waitFor } from '@testing-library/react';
-import { axiosInstance } from '../../../../config/setupAxios';
-import { useThreadCacheMetrics } from '../useThreadCacheMetrics';
+import { axiosInstance } from '../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios';
+import { useThreadCacheMetrics } from '../../../../../../agent-chat/src/hooks/useThreadCacheMetrics';
 
 // info axios 桩：只断言 RPC 载荷与返回值映射
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
 	axiosInstance: { post: jest.fn() },
 }));
 

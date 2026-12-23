@@ -6,9 +6,9 @@
  */
 
 import { memo, useCallback, useMemo, useState } from 'react';
-import { useWorkspaceProblems } from '../../../hooks/useWorkspaceProblems';
-import type { WorkspaceProblem } from '../../../hooks/useWorkspaceProblems';
-import type { YunaFolder } from '../../../utils/workspaceFolders';
+import { useWorkspaceProblems } from '../../../../../../../agent-chat/src/hooks/useWorkspaceProblems';
+import type { WorkspaceProblem } from '../../../../../../../agent-chat/src/hooks/useWorkspaceProblems';
+import type { YunaFolder } from '../../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 问题面板入参 */
 export interface ProblemsPanelProps {

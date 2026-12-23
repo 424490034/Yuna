@@ -13,14 +13,14 @@ import styled from 'styled-components';
 
 import { DshIconCheckOutlineRegular } from './dshPrimitivesIconsArtwork';
 import { useOngoingLoaderClock } from '@deepseek-ai/dsh-client-ui-primitives/src/client/useOngoingLoaderClock.ts';
-import { useDomColorScheme } from '../../utils/useDomColorScheme';
+import { useDomColorScheme } from '../../../../../../agent-chat/src/utils/useDomColorScheme';
 import {
   advanceMarkdownBlocks,
   createMarkdownBlocksState,
   getMarkdownBlocks,
   resolveMarkdownFrame,
   type MarkdownBlocksState,
-} from '../../utils/markdownBlockCache';
+} from '../../../../../../agent-chat/src/utils/markdownBlockCache';
 
 /** 复选框外层 label（可访问名与布局） */
 const CheckboxLabel = styled.label`

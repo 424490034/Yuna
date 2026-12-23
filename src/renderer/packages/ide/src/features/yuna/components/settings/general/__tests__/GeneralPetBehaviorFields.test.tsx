@@ -1,12 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import type { PetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
-import { makeTestPetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { PetSettings } from '../../../../../../../../agent-chat/src/vendor/main/utils/petDesktop/petSettings';
+import { makeTestPetSettings } from '../../../../../../../../agent-chat/src/vendor/main/utils/petDesktop/petSettings';
 import {
   GeneralPetBehaviorFields,
   type GeneralPetBehaviorFieldsProps,
-} from '../GeneralPetBehaviorFields';
+} from '../../../../../../../../agent-chat/src/components/settings/general/GeneralPetBehaviorFields';
 
 /** 设置快照（保留原 mock 差异字段：播报关/音源 cue/峰谷关/无高峰时段） */
 const makeSettings = (): PetSettings =>

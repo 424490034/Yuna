@@ -5,8 +5,8 @@ import {
   normalizeAccountPoolsSettings,
   normalizePrewalkImplementationSettings,
   normalizeSubagentWorkerSettings,
-} from '../agentRuntimeSettings';
-import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
+} from '../../../../../../agent-chat/src/utils/agentRuntimeSettings';
+import { defaultAgentCustomization } from '../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 describe('defaultAgentCustomization 运行时设置默认值', () => {
   it('图像外链托管默认关闭且匿名图床不进入缺省优先级', () => {

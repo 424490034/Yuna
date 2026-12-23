@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { useTypewriter } from '../useTypewriter';
+import { useTypewriter } from '../../../../../../agent-chat/src/hooks/useTypewriter';
 
 describe('useTypewriter', () => {
 	let frames: FrameRequestCallback[];

@@ -1,9 +1,9 @@
 // info 底栏面板视图显隐上报单测：活动 tab 切换与面板关闭时向视图宿主桥同步显隐
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import * as ideViewHostBridge from '../../../../utils/ideViewHostBridge';
+import * as ideViewHostBridge from '../../../../../../../../agent-chat/src/utils/ideViewHostBridge';
 import { EditorBottomPanel } from '../EditorBottomPanel';
-import { pluginSlotRegistry } from '../../../../extensions/pluginSlotsCore';
+import { pluginSlotRegistry } from '../../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 /** 国际化桩：直接返回键名便于按文案定位 tab */
 const t = (key: string) => key;
@@ -16,7 +16,7 @@ jest.mock('../../../menus/NewTerminalMenu', () => ({
   NewTerminalMenu: () => null,
 }));
 
-jest.mock('../../../common/icons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/icons', () => ({
   IconCloseSmall: () => null,
   IconPlus: () => null,
 }));
@@ -33,17 +33,17 @@ jest.mock('../../panels/OutputPanel', () => ({
   OutputPanel: () => null,
 }));
 
-jest.mock('../../../../utils/acpStreamStore', () => ({
+jest.mock('../../../../../../../../agent-chat/src/utils/acpStreamStore', () => ({
   getAcpVisibleThreadId: () => null,
   subscribeAcpStream: () => () => undefined,
 }));
 
-jest.mock('../../../../utils/localStore', () => ({
+jest.mock('../../../../../../../../agent-chat/src/utils/localStore', () => ({
   readLocal: () => undefined,
   writeLocal: () => undefined,
 }));
 
-jest.mock('../../../../hooks/useEditorTabs', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useEditorTabs', () => ({
   EDITOR_TERMINAL_H_MIN: 120,
   EDITOR_TERMINAL_H_MAX_RATIO: 0.5,
 }));

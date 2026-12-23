@@ -12,10 +12,10 @@ import {
 	findNearestAssistantIndex,
 	isSubAgentReplyRestatement,
 	parseChatMessageTimestamp,
-} from './subAgentChatProjection';
-import type { ChatMessage } from '../types/threadTypes';
-import type { AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
-import { extractAssistantTextForDisplay } from './agentStructuredMessage';
+} from '../../../../../agent-chat/src/utils/subAgentChatProjection';
+import type { ChatMessage } from '../../../../../agent-chat/src/types/threadTypes';
+import type { AgentSessionSnapshotAgent } from '../../../../../agent-chat/src/types/agentSessionTypes';
+import { extractAssistantTextForDisplay } from '../../../../../agent-chat/src/utils/agentStructuredMessage';
 
 /** 构造消息（测试基线，默认 assistant 角色） */
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {

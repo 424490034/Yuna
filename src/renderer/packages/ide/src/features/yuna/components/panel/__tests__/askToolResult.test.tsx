@@ -3,11 +3,11 @@
  */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import { parseAskForm } from '../../../../../../../../../shared/ide/askForm/parse';
-import { buildAskQuestionText } from '../../../hooks/useAskQuestionSpeech';
-import type { AgentUserInputRequest } from '../../../types/agentSessionTypes';
-import { AskToolResult, parseAskToolResult } from '../AskToolResult';
+import { buildAskQuestionText } from '../../../../../../../agent-chat/src/hooks/useAskQuestionSpeech';
+import type { AgentUserInputRequest } from '../../../../../../../agent-chat/src/types/agentSessionTypes';
+import { AskToolResult, parseAskToolResult } from '../../../../../../../agent-chat/src/components/panel/AskToolResult';
 
 /** 构造 ask 请求 */
 function makeRequest(html: string): AgentUserInputRequest {

@@ -3,17 +3,17 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { useScmViewPrefs, type ScmViewPrefsState } from '../../../hooks/useScmViewPrefs';
-import { ScmSettingsSection } from '../ScmSettingsSection';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { useScmViewPrefs, type ScmViewPrefsState } from '../../../../../../../agent-chat/src/hooks/useScmViewPrefs';
+import { ScmSettingsSection } from '../../../../../../../agent-chat/src/components/settings/ScmSettingsSection';
 
-jest.mock('../../../hooks/useScmViewPrefs', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useScmViewPrefs', () => ({
 	useScmViewPrefs: jest.fn(),
 }));
 
 // info 恢复默认走统一确认框：mock 为直接执行 onOk，保持原「点击即重置」断言
-jest.mock('../SettingsOverlayShells', () => {
-	const actual = jest.requireActual('../SettingsOverlayShells');
+jest.mock('../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells', () => {
+	const actual = jest.requireActual('../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells');
 	return {
 		...actual,
 		settingsOverlayConfirm: jest.fn((options: { onOk?: () => void | Promise<void> }) => {

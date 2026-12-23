@@ -3,13 +3,13 @@ import {
   coerceDefaultModel,
   mergeEnabledIdsWithAllModels,
   paradigmForModelEntry,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import type {
   LoadedSettingsSnapshot,
   ModelPickerItem,
   UserLlmProvider,
   UserModelEntry,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import type { YunaPanelProps } from './types';
 
 // info 面板翻译函数类型（与 yuna 面板 props 同口径）

@@ -6,10 +6,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import { I18nProvider } from '../../../../i18n';
-import type { ToolViewModel } from '../../../../hooks/codeCli/panel/toolViewModel.types';
-import type { CliToolOption, VersionStatus } from '../../../../hooks/codeCli/types';
-import { SettingsCodeCliPanel } from '../SettingsCodeCliPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { ToolViewModel } from '../../../../../../../../agent-chat/src/hooks/codeCli/panel/toolViewModel.types';
+import type { CliToolOption, VersionStatus } from '../../../../../../../../agent-chat/src/hooks/codeCli/types';
+import { SettingsCodeCliPanel } from '../../../../../../../../agent-chat/src/components/settings/codeCli/SettingsCodeCliPanel';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
 if (typeof globalThis.MessageChannel === 'undefined') {
@@ -31,7 +31,7 @@ const MOCK_TOOLS: CliToolOption[] = [
 ];
 
 // info mock 核心层 Provider：展开信号 > 0 时触发强刷（与真实实现语义一致）
-jest.mock('../../../../hooks/codeCli/store/CodeCliCoreProvider', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/codeCli/store/CodeCliCoreProvider', () => ({
   CodeCliCoreProvider: ({
     expandSignal,
     children,
@@ -50,7 +50,7 @@ jest.mock('../../../../hooks/codeCli/store/CodeCliCoreProvider', () => ({
 }));
 
 // info mock store 切片选择器（外壳/折叠项消费面）
-jest.mock('../../../../hooks/codeCli/store/codeCliStoreHooks', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/codeCli/store/codeCliStoreHooks', () => ({
   useCodeCliActions: () => ({ onCustomToolsChanged: jest.fn() }),
   useCodeCliSidebarTools: () => MOCK_TOOLS,
   useCodeCliProviderSummaries: () => mockSummaries,
@@ -59,7 +59,7 @@ jest.mock('../../../../hooks/codeCli/store/codeCliStoreHooks', () => ({
 }));
 
 // info mock 每工具视图模型（返回最小视图模型，仅展开体挂载验证所需）
-jest.mock('../../../../hooks/codeCli/useToolPanelViewModel', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/codeCli/useToolPanelViewModel', () => ({
   useToolPanelViewModel: (toolId: string) =>
     ({
       activeMeta: { id: toolId, label: toolId, icon: null },
@@ -67,19 +67,19 @@ jest.mock('../../../../hooks/codeCli/useToolPanelViewModel', () => ({
 }));
 
 // info mock 展开体组件（外壳测试不展开真实内部树）
-jest.mock('../CodeCliToolPanelBody', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/codeCli/CodeCliToolPanelBody', () => ({
   CodeCliToolPanelBody: ({ vm }: { vm: ToolViewModel }) => (
     <div data-testid={`panel-body-${vm.activeMeta.id}`} />
   ),
 }));
 
 // info mock 自定义工具管理组件
-jest.mock('../CustomToolManager', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/codeCli/CustomToolManager', () => ({
   CustomToolManager: () => <div data-testid="custom-tool-manager" />,
 }));
 
 // info mock 下载源设置对话框
-jest.mock('../dialogs/InstallSettingsDialog', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/codeCli/dialogs/InstallSettingsDialog', () => ({
   InstallSettingsDialog: ({ open }: { open: boolean }) => (
     <div data-testid="install-settings-dialog" data-open={String(open)} />
   ),

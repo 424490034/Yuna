@@ -7,8 +7,8 @@ import {
 	hasRestorableLiveTurn,
 	replayLiveTurnFragments,
 	shouldApplyReplayedText,
-} from '../liveTurnReplay';
-import type { LiveTurnSnapshot } from '../../../../../../../../shared/ide/liveTurn';
+} from '../../../../../../agent-chat/src/utils/liveTurnReplay';
+import type { LiveTurnSnapshot } from '../../../../../../agent-chat/src/vendor/shared/ide/liveTurn';
 
 /** 构造快照（默认空内容，按需覆盖字段） */
 function makeSnapshot(overrides: Partial<LiveTurnSnapshot> = {}): LiveTurnSnapshot {

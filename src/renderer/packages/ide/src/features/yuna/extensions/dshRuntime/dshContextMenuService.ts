@@ -5,7 +5,7 @@ import type {
   SyntheticEvent,
 } from 'react';
 
-import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from './dshClientStoreBridge';
+import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 import { resolveConfigByPackage } from './syncedConfig';
 
 /** 插件可扩展的上下文菜单值。 */

@@ -7,9 +7,9 @@ import {
   buildTeamSessionFromSnapshot,
   buildTeamTurnAnchors,
   createEmptyTeamTurnAnchors,
-} from './teamTurnHistory';
-import type { TeamSessionSnapshot } from '../hooks/useTeamSession';
-import type { ChatMessage } from '../types/threadTypes';
+} from '../../../../../agent-chat/src/utils/teamTurnHistory';
+import type { TeamSessionSnapshot } from '../../../../../agent-chat/src/hooks/useTeamSession';
+import type { ChatMessage } from '../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造最小团队轮次快照 */
 function buildTurn(overrides: Partial<TeamSessionSnapshot>): TeamSessionSnapshot {

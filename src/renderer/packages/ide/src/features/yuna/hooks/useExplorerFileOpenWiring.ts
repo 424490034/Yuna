@@ -1,10 +1,10 @@
 /** useExplorerFileOpenWiring — 资源管理器文件打开接线（布局分流 + 参考根前缀解析 + 展示名映射） */
 
 import { useCallback, useMemo } from 'react';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { AgentConversationFileOpenOptions } from './useFileOperations';
-import type { ComposerLineRange } from '../utils/composerSegments';
-import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import type { AgentConversationFileOpenOptions } from '../../../../../agent-chat/src/hooks/useFileOperations';
+import type { ComposerLineRange } from '../../../../../agent-chat/src/utils/composerSegments';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../../../../../agent-chat/src/utils/workspaceFolders';
 import type { OpenFileInTab } from './explorerWiringCore';
 
 /** 打开文件接线入参 */

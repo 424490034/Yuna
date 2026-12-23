@@ -1,4 +1,4 @@
-import type { TFunction } from '../../../i18n';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
 
 /** 合并编辑器工具栏入参 */
 interface MergeToolbarProps {

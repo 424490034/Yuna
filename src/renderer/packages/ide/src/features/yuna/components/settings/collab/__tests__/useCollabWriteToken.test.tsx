@@ -2,8 +2,8 @@
  * guest 写令牌 hook：提交调用、loading 节流、成功后清空与安全错误文案。
  */
 import { act, renderHook } from '@testing-library/react';
-import type { CollabRpcBody, CollabRpcResponse } from '../../../../types/collabTypes';
-import { useCollabWriteToken, type CollabWriteTokenMessages } from '../useCollabWriteToken';
+import type { CollabRpcBody, CollabRpcResponse } from '../../../../../../../../agent-chat/src/types/collabTypes';
+import { useCollabWriteToken, type CollabWriteTokenMessages } from '../../../../../../../../agent-chat/src/components/settings/collab/useCollabWriteToken';
 
 /** 测试安全文案 */
 const messages: CollabWriteTokenMessages = {

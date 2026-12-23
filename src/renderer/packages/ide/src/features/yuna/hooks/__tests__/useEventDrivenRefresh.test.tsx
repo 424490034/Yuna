@@ -1,7 +1,7 @@
 // info 事件驱动刷新 hook 契约测试：事件合帧、兜底轮询、卸载清理、禁用短路
 
 import { act, renderHook } from '@testing-library/react';
-import { useEventDrivenRefresh } from '../useEventDrivenRefresh';
+import { useEventDrivenRefresh } from '../../../../../../agent-chat/src/hooks/useEventDrivenRefresh';
 
 describe('useEventDrivenRefresh', () => {
 	beforeEach(() => {

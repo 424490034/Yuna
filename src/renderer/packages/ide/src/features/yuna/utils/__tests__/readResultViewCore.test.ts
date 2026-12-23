@@ -1,8 +1,8 @@
 /**
  * read 结果分流核心测试：Markdown、图片尺寸、编号代码与缺字段回退。
  */
-import { parseNumberedReadLines } from '../readResultParseCore';
-import { isReadToolName, resolveReadResultView } from '../readResultViewCore';
+import { parseNumberedReadLines } from '../../../../../../agent-chat/src/utils/readResultParseCore';
+import { isReadToolName, resolveReadResultView } from '../../../../../../agent-chat/src/utils/readResultViewCore';
 
 describe('parseNumberedReadLines', () => {
 	it('解析编号行并保留空行', () => {

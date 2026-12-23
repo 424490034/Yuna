@@ -7,33 +7,33 @@
  */
 import { act, renderHook } from '@testing-library/react';
 
-import { NodeIPCServerUrl } from '../../../../../consts/request';
+import { NodeIPCServerUrl } from '../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/consts/request';
 import type {
   DesignBrief,
   DiscussionSnapshot,
-} from '../../../../../../../../../shared/ide/discussionSettings';
-import { useDiscussionClient } from '../useDiscussionClient';
-import { useDiscussionAudio } from '../useDiscussionAudio';
-import { useDiscussionRecorder } from '../useDiscussionRecorder';
-import { useRequest } from '../../../../../hooks/useRequest';
+} from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
+import { useDiscussionClient } from '../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionClient';
+import { useDiscussionAudio } from '../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionAudio';
+import { useDiscussionRecorder } from '../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionRecorder';
+import { useRequest } from '../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest';
 
 // info 端口探测桩：固定测试端口
-jest.mock('../../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
   getServePort: () => 14520,
 }));
 
 // info useRequest 桩：按 url 分流到 sessionFetch / audioFetch
-jest.mock('../../../../../hooks/useRequest', () => ({
+jest.mock('../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest', () => ({
   useRequest: jest.fn(),
 }));
 
 // info 采音 hook 桩：只保留状态接口，回调经 mock 实参捕获
-jest.mock('../useDiscussionRecorder', () => ({
+jest.mock('../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionRecorder', () => ({
   useDiscussionRecorder: jest.fn(),
 }));
 
 // info 播放 hook 桩：pushFrame/setEpoch/stopAll 可观测
-jest.mock('../useDiscussionAudio', () => ({
+jest.mock('../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionAudio', () => ({
   useDiscussionAudio: jest.fn(),
 }));
 

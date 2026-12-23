@@ -1,9 +1,9 @@
 // info 消耗统计面板渲染单测：汇总/表格可见，统计关闭时整块隐藏
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import type { CostDashboardData } from '../../../../types/costDashboard';
-import { CostDashboardPanel } from '../CostDashboardPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { CostDashboardData } from '../../../../../../../../agent-chat/src/types/costDashboard';
+import { CostDashboardPanel } from '../../../../../../../../agent-chat/src/components/settings/cost/CostDashboardPanel';
 
 /** 面板数据夹具 */
 const data: CostDashboardData = {
@@ -138,7 +138,7 @@ const data: CostDashboardData = {
 const mockDashboard = { current: data as CostDashboardData | null };
 const mockRefresh = jest.fn();
 
-jest.mock('../../../../hooks/useCostDashboard', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useCostDashboard', () => ({
 	useCostDashboard: () => ({ data: mockDashboard.current, loading: false, refresh: mockRefresh }),
 }));
 

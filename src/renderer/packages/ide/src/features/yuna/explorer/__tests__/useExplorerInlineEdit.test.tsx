@@ -3,7 +3,7 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { useExplorerInlineEdit } from '../useExplorerInlineEdit';
+import { useExplorerInlineEdit } from '../../../../../../agent-chat/src/explorer/useExplorerInlineEdit';
 
 describe('useExplorerInlineEdit 状态机', () => {
 	/** 提交回调桩 */

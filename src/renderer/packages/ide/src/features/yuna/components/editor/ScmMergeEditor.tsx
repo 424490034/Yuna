@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import { mergeBoth } from './mergeEditor/conflictHunks';
 import { countMergeMarkers, languageForPath, makeMergeUri } from './mergeEditor/editorHelpers';
 import { operationLabel } from './mergeEditor/mergeLabels';

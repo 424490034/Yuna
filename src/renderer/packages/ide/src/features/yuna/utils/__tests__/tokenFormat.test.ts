@@ -3,7 +3,7 @@
  * 覆盖 0 / 千位与百万位边界 / 大数缩写 / 隐藏整数零 / 区域设置 / 负值 / NaN
  */
 import { describe, expect, it } from '@jest/globals';
-import { formatTokenCount, formatTokenCountShort } from '../tokenFormat';
+import { formatTokenCount, formatTokenCountShort } from '../../../../../../agent-chat/src/utils/tokenFormat';
 
 describe('formatTokenCount', () => {
   it('零、负值与非有限值统一返回 0', () => {

@@ -1,10 +1,10 @@
 import { memo, type MouseEvent as ReactMouseEvent } from 'react';
-import { FileTypeIcon } from '../common/fileTypeIcons';
+import { FileTypeIcon } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
 import { ScmChangeRow, type ScmRowActions, type ScmRowSelection } from './ScmChangeRow';
 import { ScmTreeIndent } from './ScmTreeIndent';
-import { useI18n } from '../../i18n';
-import type { GitPathStatusMap } from '../../explorer/types';
-import type { ScmTreeNode } from '../../utils/scmResourceTree';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { GitPathStatusMap } from '../../../../../../agent-chat/src/explorer/types';
+import type { ScmTreeNode } from '../../../../../../agent-chat/src/utils/scmResourceTree';
 
 /** SCM 分区类型（含新增的未跟踪分区） */
 export type ScmSection = 'staged' | 'unstaged' | 'conflict' | 'untracked';

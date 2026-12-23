@@ -1,4 +1,4 @@
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 
 export type MenubarWindowMenuProps = {
 	onClose: () => void;

@@ -2,10 +2,10 @@
  * SCM 视图偏好测试：默认值、持久化数据归一化与数值夹取、写入持久化。
  */
 import { act, renderHook } from '@testing-library/react';
-import { normalizeScmViewPrefs, useScmViewPrefs } from '../useScmViewPrefs';
-import { readLocal, writeLocal } from '../../utils/localStore';
+import { normalizeScmViewPrefs, useScmViewPrefs } from '../../../../../../agent-chat/src/hooks/useScmViewPrefs';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(),
 	writeLocal: jest.fn(),
 }));

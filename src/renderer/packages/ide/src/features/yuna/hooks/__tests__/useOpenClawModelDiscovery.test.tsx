@@ -1,7 +1,7 @@
 /**
  * useOpenClawModelDiscovery.test — 平台提供商模型拉取 hook 测试
  */
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
 	axiosInstance: { post: jest.fn() },
 }));
 
@@ -9,7 +9,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import {
 	useOpenClawModelDiscovery,
 	type UseOpenClawModelDiscoveryParams,
-} from '../useOpenClawModelDiscovery';
+} from '../../../../../../agent-chat/src/hooks/useOpenClawModelDiscovery';
 
 /** 可控制的延迟 Promise */
 function createDeferred<T>() {

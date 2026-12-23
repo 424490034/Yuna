@@ -6,8 +6,8 @@ import {
 	applyTerminalOptions,
 	applyTerminalTheme,
 	type TerminalRenderTheme,
-} from '../../terminalShared/terminalXtermFactory';
-import type { TerminalAppSettings } from '../terminalShared/terminalSettings';
+} from '../../../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory';
+import type { TerminalAppSettings } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 
 // 视图同步 hook 依赖：终端 / fit / 缩放引用与设置、主题、激活状态
 export type PtyTerminalViewSyncDeps = {

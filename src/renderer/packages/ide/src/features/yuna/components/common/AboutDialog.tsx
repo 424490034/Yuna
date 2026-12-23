@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BrandLogo } from './BrandLogo';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 // info 仓库地址暂未开放，置空以禁用跳转，正式仓库上线后补充
 const REPO_URL = '';

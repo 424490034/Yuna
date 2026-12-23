@@ -2,8 +2,8 @@
  * 结构化历史回放：begin_outcome 应还原为不可见 outcome_marker，
  * 不得渲染成可见工具卡（否则回合结束后过程区出现多余调用卡且丢失切分点）。
  */
-import { segmentAssistantContentUnified } from '../agentChatSegments';
-import { defaultT } from '../../i18n';
+import { segmentAssistantContentUnified } from '../../../../../../agent-chat/src/utils/agentChatSegments';
+import { defaultT } from '../../../../../../agent-chat/src/i18n';
 
 describe('segmentAssistantContentUnified begin_outcome', () => {
 	it('结构化 begin_outcome 产出 outcome_marker 而非 tool_call', () => {

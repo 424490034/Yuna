@@ -9,8 +9,8 @@ import {
 	partsToSegments,
 	segmentsToParts,
 	type FileRefPart,
-} from '../messageParts';
-import type { ComposerSegment } from '../composerSegments';
+} from '../../../../../../agent-chat/src/utils/messageParts';
+import type { ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
 
 describe('messageParts rootKey 透传', () => {
 	it('segmentsToParts 将参考项目 rootKey 写入 file_ref', () => {

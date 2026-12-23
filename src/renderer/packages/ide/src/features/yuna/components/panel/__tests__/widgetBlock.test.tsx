@@ -2,19 +2,19 @@
  * WidgetBlock 渲染测试：沙箱属性、加载遮罩、高度自适应消息与空内容防御。
  */
 import { act, fireEvent, render } from '@testing-library/react';
-import { WidgetBlock } from '../WidgetBlock';
-import type { WidgetResizeMessage } from '../widgetBlockUtils';
+import { WidgetBlock } from '../../../../../../../agent-chat/src/components/panel/WidgetBlock';
+import type { WidgetResizeMessage } from '../../../../../../../agent-chat/src/components/panel/widgetBlockUtils';
 
 /** 临时文件创建桩：默认成功返回固定路径 */
 const mockCreateTempFile = jest.fn();
 /** 系统打开文件桩 */
 const mockOpenDesktopFile = jest.fn();
 
-jest.mock('../../../utils/statusToastStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/statusToastStore', () => ({
 	showStatusToast: jest.fn(),
 }));
 
-jest.mock('../../../apis/dynamicUiPreview', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/dynamicUiPreview', () => ({
 	useCreateTempFile: () => [undefined, mockCreateTempFile],
 	useOpenDesktopFile: () => [undefined, mockOpenDesktopFile],
 }));

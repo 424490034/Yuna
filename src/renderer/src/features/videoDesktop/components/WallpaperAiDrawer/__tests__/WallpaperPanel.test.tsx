@@ -16,7 +16,7 @@ jest.mock('../../../../ai/yunaPanel/useYunaEmbeddedChat', () => ({
 }));
 
 // info panelEntry 桩：闭包依赖 import.meta.env/worker，测试以等价最小契约替代
-jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../../packages/agent-chat/src/panelEntry', () => {
   // info 复用既有最小契约
   const base = jest.requireActual<{ terminalPanelEntryMock: Record<string, unknown> }>(
     '../../../../ai/yunaPanel/__tests__/helpers/terminalPanelEntryMock',

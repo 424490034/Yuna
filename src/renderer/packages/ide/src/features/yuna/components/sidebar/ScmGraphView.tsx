@@ -1,16 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Input } from 'antd';
-import { useI18n } from '../../i18n';
-import { layoutGraph, EMPTY_GRAPH_STATE, type GraphLayoutState, type GraphRowModel } from '../../utils/scmGraphLayout';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
-import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { layoutGraph, EMPTY_GRAPH_STATE, type GraphLayoutState, type GraphRowModel } from '../../../../../../agent-chat/src/utils/scmGraphLayout';
+import { EditorThemeModal } from '../../../../../../agent-chat/src/components/common/editorThemeModal.styles';
+import { ScmContextMenu, type ScmMenuItem } from '../../../../../../agent-chat/src/components/sidebar/ScmContextMenu';
 import { ScmCommitContentView, type CommitFileEntry } from './ScmCommitContentView';
 import { ScmGraphHover } from './ScmGraphHover';
 import { ScmGraphRow } from './ScmGraphRow';
-import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
-import type { GitSyncSummary } from '../../hooks/useGitIntegration';
-import type { GraphCommit, GraphCommitRef } from '../../types/scmGraph';
+import type { ScmViewMode } from '../../../../../../agent-chat/src/hooks/useScmViewPrefs';
+import type { GitSyncSummary } from '../../../../../../agent-chat/src/hooks/useGitIntegration';
+import type { GraphCommit, GraphCommitRef } from '../../../../../../agent-chat/src/types/scmGraph';
 
 type Shell = NonNullable<Window['yunaShell']>;
 

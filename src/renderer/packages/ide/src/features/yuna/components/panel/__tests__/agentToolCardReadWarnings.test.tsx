@@ -1,9 +1,9 @@
 /** AgentToolCard read 警告接线：真实 details 渲染、无警告不占位、失败态保持原样。 */
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ToolCallSegment } from '../../../utils/agentChatSegments';
-import { AgentToolCard } from '../AgentToolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ToolCallSegment } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentToolCard } from '../../../../../../../agent-chat/src/components/panel/AgentToolCard';
 
 /** 渲染 read 工具卡 */
 function renderReadCard(overrides: Partial<ToolCallSegment> = {}) {

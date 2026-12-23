@@ -5,8 +5,8 @@ import { message } from 'antd';
 import {
   composerSegmentsStore,
   segmentsToWireText,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
-import type { ComposerSegment } from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
+import type { ComposerSegment } from '../../../../packages/agent-chat/src/panelEntry';
 import { buildYunaSendRequest, dispatchYunaSend } from './yunaSendAdapter';
 import { useYunaComposerAttachments } from './useYunaComposerAttachments';
 import type { YunaPanelProps } from './types';

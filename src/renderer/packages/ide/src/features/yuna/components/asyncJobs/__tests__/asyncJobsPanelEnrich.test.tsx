@@ -1,14 +1,14 @@
 /** 后台任务面板增强测试：日志来源、文件变更与父代理占位。 */
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { AsyncJobSnapshot } from '../../../types/asyncJobTypes';
-import { AsyncJobsPanel } from '../AsyncJobsPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { AsyncJobSnapshot } from '../../../../../../../agent-chat/src/types/asyncJobTypes';
+import { AsyncJobsPanel } from '../../../../../../../agent-chat/src/components/asyncJobs/AsyncJobsPanel';
 
 /** 可变任务返回值 */
 const mockUseAsyncJobs = jest.fn();
 
-jest.mock('../../../hooks/useAsyncJobs', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useAsyncJobs', () => ({
   useAsyncJobs: () => mockUseAsyncJobs(),
 }));
 

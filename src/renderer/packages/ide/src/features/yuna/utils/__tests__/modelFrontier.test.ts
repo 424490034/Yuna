@@ -2,7 +2,7 @@
  * modelFrontier 单测：双评分齐全才可散点，缺失显式降级列表。
  */
 
-import { buildModelFrontier, type FrontierModelInput } from '../modelFrontier';
+import { buildModelFrontier, type FrontierModelInput } from '../../../../../../agent-chat/src/utils/modelFrontier';
 
 /** 构造前沿行 */
 function model(input: Partial<FrontierModelInput> & { id: string }): FrontierModelInput {

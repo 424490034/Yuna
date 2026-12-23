@@ -15,11 +15,11 @@ import {
 } from '../../utils/breadcrumbSymbols';
 import type { BreadcrumbSymbol, BreadcrumbSegment } from '../../utils/breadcrumbSymbols';
 import { projectBreadcrumbElements } from '../../utils/breadcrumbReveal';
-import { useBreadcrumbSettings } from '../../hooks/useBreadcrumbSettings';
+import { useBreadcrumbSettings } from '../../../../../../agent-chat/src/hooks/useBreadcrumbSettings';
 import { BreadcrumbSymbolIcon } from './BreadcrumbSymbolIcon';
 import { BreadcrumbFileIcon } from './BreadcrumbFileIcon';
-import { MAIN_ROOT_KEY } from '../../utils/workspaceFolders';
-import type { TFunction } from '../../i18n';
+import { MAIN_ROOT_KEY } from '../../../../../../agent-chat/src/utils/workspaceFolders';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 /** 面包屑 props（workspaceRoot/symbols 可选：缺省退化纯展示） */
 interface EditorFileBreadcrumbProps {

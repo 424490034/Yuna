@@ -2,7 +2,7 @@
  * 分支快速选择分组模型测试：本地/远程标题、过滤与键盘可选索引。
  */
 
-import { buildScmBranchPickModel } from '../branchQuickPickModel';
+import { buildScmBranchPickModel } from '../../../../../../../../agent-chat/src/components/sidebar/scm/branchQuickPickModel';
 
 /** 构造模型输入 */
 function build(local: string[], remote: string[], query = '') {

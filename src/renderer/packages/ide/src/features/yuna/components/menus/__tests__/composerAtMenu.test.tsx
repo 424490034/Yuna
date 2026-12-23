@@ -4,18 +4,18 @@
  */
 import { fireEvent, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import type { AtMenuItem } from '../../../utils/composerAtMention';
-import type { CaretRectSnapshot } from '../../../utils/caretRectSnapshot';
-import { ComposerAtMenu } from '../ComposerAtMenu';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { AtMenuItem } from '../../../../../../../agent-chat/src/utils/composerAtMention';
+import type { CaretRectSnapshot } from '../../../../../../../agent-chat/src/utils/caretRectSnapshot';
+import { ComposerAtMenu } from '../../../../../../../agent-chat/src/components/menus/ComposerAtMenu';
 
 // info 菜单高度测算是 ESM 排版依赖（jsdom 不可用），分组渲染测试以固定估算值替身
-jest.mock('../../../utils/pretextLayout', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/pretextLayout', () => ({
 	estimateAtMenuContentHeightPx: () => 200,
 }));
 
 // info 文件图标模块依赖 react-dom/server（jsdom 下产生悬挂句柄），与分组渲染契约无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 }));
 

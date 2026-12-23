@@ -3,10 +3,10 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { createTranslate } from '../../../../../../i18n';
-import type { ScmMenuItem } from '../../../../ScmContextMenu';
-import type { ScmTitleShell } from '../../titleMenuData';
-import { useScmTitleMenuActions } from '../../useScmTitleMenuActions';
+import { createTranslate } from '../../../../../../../../../../agent-chat/src/i18n';
+import type { ScmMenuItem } from '../../../../../../../../../../agent-chat/src/components/sidebar/ScmContextMenu';
+import type { ScmTitleShell } from '../../../../../../../../../../agent-chat/src/components/sidebar/scm/titleMenu/titleMenuData';
+import { useScmTitleMenuActions } from '../../../../../../../../../../agent-chat/src/components/sidebar/scm/titleMenu/useScmTitleMenuActions';
 
 const t = createTranslate('zh-CN');
 

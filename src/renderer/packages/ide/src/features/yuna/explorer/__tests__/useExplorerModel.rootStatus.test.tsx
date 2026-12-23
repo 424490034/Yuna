@@ -3,7 +3,7 @@
  */
 
 import { renderHook, waitFor } from '@testing-library/react';
-import { useExplorerModel } from '../useExplorerModel';
+import { useExplorerModel } from '../../../../../../agent-chat/src/explorer/useExplorerModel';
 
 /** 构造根目录加载失败的 shell（保留 jest.Mock 供断言） */
 function createFailingShell(): { invoke: jest.Mock } & NonNullable<Window['yunaShell']> {

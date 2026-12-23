@@ -10,7 +10,7 @@ import {
   readLocal,
   resetLocalStoreForTests,
   writeLocal,
-} from '../../../../utils/localStore';
+} from '../../../../../../../../agent-chat/src/utils/localStore';
 import { serializePaneTree, type TerminalPaneTree } from '../../../terminalShared/terminalSplitLayout';
 
 /** 构造单叶 pane 树 */

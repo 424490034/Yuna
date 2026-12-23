@@ -12,7 +12,7 @@ import {
   offsetAt,
   resetWorkspaceEditFsBridge,
   type WorkspaceEditFsDeps,
-} from '../extWorkspaceEditBridge';
+} from '../../../../../../agent-chat/src/extensions/extWorkspaceEditBridge';
 
 /** 官方 ESM 边界 mock：URI 直通（fsPath 即路径串） */
 jest.mock('@codingame/monaco-vscode-api/vscode/vs/base/common/uri', () => ({

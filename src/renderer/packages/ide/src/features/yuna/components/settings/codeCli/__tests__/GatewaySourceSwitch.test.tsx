@@ -2,8 +2,8 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { GatewaySourceSwitch } from '../GatewaySourceSwitch';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { GatewaySourceSwitch } from '../../../../../../../../agent-chat/src/components/settings/codeCli/GatewaySourceSwitch';
 
 describe('GatewaySourceSwitch', () => {
   it('marks the active source and emits the next source on click', () => {

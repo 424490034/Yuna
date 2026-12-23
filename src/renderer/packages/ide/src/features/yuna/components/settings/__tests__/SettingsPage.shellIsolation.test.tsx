@@ -11,7 +11,7 @@ const mockShell = {
 	threadId: undefined as string | null | undefined,
 };
 
-jest.mock('../SettingsPageContent', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/SettingsPageContent', () => ({
 	SettingsPageContent: (props: { threadId?: string | null }) => {
 		mockShell.renders += 1;
 		mockShell.threadId = props.threadId;
@@ -19,7 +19,7 @@ jest.mock('../SettingsPageContent', () => ({
 	},
 }));
 
-import { SettingsPage } from '../SettingsPage';
+import { SettingsPage } from '../../../../../../../agent-chat/src/components/settings/SettingsPage';
 import { createSettingsPageProps } from './helpers/settingsPagePropsFixture';
 
 describe('SettingsPage 壳层隔离', () => {

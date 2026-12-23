@@ -2,15 +2,15 @@
  * useWorkspaceManager 搜索结果完整性标记测试：approximate 透传、多根聚合与字段缺省兼容。
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useWorkspaceManager, type WorkspaceFileSearchResult } from '../useWorkspaceManager';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import { useWorkspaceManager, type WorkspaceFileSearchResult } from '../../../../../../agent-chat/src/hooks/useWorkspaceManager';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(() => undefined),
 	writeLocal: jest.fn(),
 }));
 
-jest.mock('../../extensions/extHostRuntime', () => ({
+jest.mock('../../../../../../agent-chat/src/extensions/extHostRuntime', () => ({
 	syncWorkspaceBridgeFromRpc: jest.fn(async () => undefined),
 }));
 

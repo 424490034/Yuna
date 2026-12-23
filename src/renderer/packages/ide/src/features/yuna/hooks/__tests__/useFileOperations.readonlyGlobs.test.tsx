@@ -4,8 +4,8 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import type { EditorTab } from '../../components/editor/EditorTabBar';
-import { useFileOperations, type UseFileOperationsParams } from '../useFileOperations';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
+import { useFileOperations, type UseFileOperationsParams } from '../../../../../../agent-chat/src/hooks/useFileOperations';
 
 /** 只读 glob 配置（include 非空即启用门禁） */
 const READONLY_GLOBS = { include: ['readonly/**'], exclude: ['readonly/keep.ts'] };

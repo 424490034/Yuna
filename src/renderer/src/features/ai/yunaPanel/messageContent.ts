@@ -1,5 +1,5 @@
 // info 旧内核消息内容编码：思考字段 / 工具协议 / 附件 / Token 用量
-import type { AgentChatPanelProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { AgentChatPanelProps } from '../../../../packages/agent-chat/src/panelEntry';
 import type { YuanMessagePart } from '../../../components/ai/base/types/parts';
 import type { YunaPanelChatMessage, YunaPanelTokenUsage } from './types';
 

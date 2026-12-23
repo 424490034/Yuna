@@ -4,9 +4,9 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { SettingsPreferencesSection } from '../SettingsPreferencesSection';
-import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../utils/preferencesSettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsPreferencesSection } from '../../../../../../../agent-chat/src/components/settings/SettingsPreferencesSection';
+import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../../../../../agent-chat/src/utils/preferencesSettings';
 
 /** 渲染受控偏好区块 */
 function renderSection(value: 'system' | 'agent' | 'editor', onChange: jest.Mock) {

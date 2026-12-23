@@ -3,10 +3,10 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import type { EditorTab } from '../../components/editor/EditorTabBar';
-import { useFileOperations, type UseFileOperationsParams } from '../useFileOperations';
-import { clearAllEditorDiskBaselines, setEditorDiskBaseline } from '../../utils/editorDiskBaseline';
-import { clearAllEditorDiskMetas, getEditorDiskMeta, setEditorDiskMeta } from '../../utils/editorDiskMeta';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
+import { useFileOperations, type UseFileOperationsParams } from '../../../../../../agent-chat/src/hooks/useFileOperations';
+import { clearAllEditorDiskBaselines, setEditorDiskBaseline } from '../../../../../../agent-chat/src/utils/editorDiskBaseline';
+import { clearAllEditorDiskMetas, getEditorDiskMeta, setEditorDiskMeta } from '../../../../../../agent-chat/src/utils/editorDiskMeta';
 
 /** 活动 tab（主项目） */
 const TAB: EditorTab = { id: 'tab:a.ts', filePath: 'a.ts', dirty: true };

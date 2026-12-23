@@ -2,8 +2,8 @@
 
 import { Button, Input } from 'antd';
 import { useCallback, useState } from 'react';
-import { useI18n } from '../../i18n';
-import type { IdeDapSessionSnapshot } from '../../types/ipcTypes';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { IdeDapSessionSnapshot } from '../../../../../../agent-chat/src/types/ipcTypes';
 import { EvaluateField, InlineForm, Toolbar, ToolbarDivider, ToolbarGroup } from './debugDock.styles';
 
 /** 工具栏 props */

@@ -1,6 +1,6 @@
 // info 帧合并器契约测试：窗口内合并、到帧执行、立即执行、销毁清理
 
-import { createFrameCoalescer } from '../frameCoalescer';
+import { createFrameCoalescer } from '../../../../../../agent-chat/src/utils/frameCoalescer';
 
 describe('createFrameCoalescer', () => {
 	beforeEach(() => {

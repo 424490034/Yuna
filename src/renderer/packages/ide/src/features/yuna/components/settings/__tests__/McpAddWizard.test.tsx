@@ -6,9 +6,9 @@
 import { useCallback, useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { McpServerEditForm } from '../SettingsMcpPanel';
-import type { McpServerConfig } from '../../../types/mcpTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { McpServerEditForm } from '../../../../../../../agent-chat/src/components/settings/SettingsMcpPanel';
+import type { McpServerConfig } from '../../../../../../../agent-chat/src/types/mcpTypes';
 
 /** 构造测试用 MCP 配置 */
 function makeConfig(overrides: Partial<McpServerConfig> = {}): McpServerConfig {

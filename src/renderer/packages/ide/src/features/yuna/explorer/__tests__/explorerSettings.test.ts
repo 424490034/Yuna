@@ -7,7 +7,7 @@ import {
 	DEFAULT_EXPLORER_VIEW_SETTINGS,
 	normalizeExplorerViewSettings,
 	explorerViewSettingsFromEditorSettings,
-} from '../explorerSettings';
+} from '../../../../../../agent-chat/src/explorer/explorerSettings';
 
 describe('normalizeExplorerViewSettings 装饰开关', () => {
 	test('缺省时装饰开关取默认值（全开）', () => {

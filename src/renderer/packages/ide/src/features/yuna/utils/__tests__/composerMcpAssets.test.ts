@@ -5,8 +5,8 @@ import {
   mcpResourceContentToText,
   parseMcpPromptTokens,
   type McpAssetSource,
-} from '../composerMcpAssets';
-import { filterSlashMenuEntries } from '../composerSlashCommands';
+} from '../../../../../../agent-chat/src/utils/composerMcpAssets';
+import { filterSlashMenuEntries } from '../../../../../../agent-chat/src/utils/composerSlashCommands';
 
 /** 构造 server 资源替身 */
 function source(overrides: Partial<McpAssetSource> = {}): McpAssetSource {

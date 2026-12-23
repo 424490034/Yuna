@@ -1,9 +1,9 @@
-import { readLocal, writeLocal } from '../utils/localStore';
+import { readLocal, writeLocal } from '../../../../../agent-chat/src/utils/localStore';
 import { useCallback, useLayoutEffect, useMemo, useState, useRef } from 'react';
-import { type ComposerMode } from '../components/menus/ComposerPlusMenu';
-import { segmentsContentKey, type ComposerSegment } from '../utils/composerSegments';
-import { streamingStore } from '../utils/streamingStore';
-import { composerSegmentsActions } from '../utils/composerStore';
+import { type ComposerMode } from '../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
+import { segmentsContentKey, type ComposerSegment } from '../../../../../agent-chat/src/utils/composerSegments';
+import { streamingStore } from '../../../../../agent-chat/src/utils/streamingStore';
+import { composerSegmentsActions } from '../../../../../agent-chat/src/utils/composerStore';
 
 const COMPOSER_MODE_KEY_PREFIX = 'yuna:composer-mode-v1:';
 

@@ -1,7 +1,7 @@
 /**
  * searchMatchColumns 单测：rg 字节偏移 → Monaco 列（1-based UTF-16）的换算语义。
  */
-import { byteOffsetToColumn } from '../searchMatchColumns';
+import { byteOffsetToColumn } from '../../../../../../agent-chat/src/utils/searchMatchColumns';
 
 describe('byteOffsetToColumn', () => {
 	it('ASCII 行：字节偏移 + 1 即列', () => {

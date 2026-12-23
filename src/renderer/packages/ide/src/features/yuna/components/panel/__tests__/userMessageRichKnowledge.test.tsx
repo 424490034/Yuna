@@ -3,11 +3,11 @@
  * 历史消息的 parts 里带知识库（整库/文档）引用时，气泡必须回显只读引用 chip，而不是被丢弃只留文本。
  */
 import { render } from '@testing-library/react';
-import { UserMessageRich } from '../UserMessageRich';
-import { partsToSegments, type UserMessagePart } from '../../../utils/messageParts';
+import { UserMessageRich } from '../../../../../../../agent-chat/src/components/panel/UserMessageRich';
+import { partsToSegments, type UserMessagePart } from '../../../../../../../agent-chat/src/utils/messageParts';
 
 // info 文件图标模块依赖 react-dom/server（当前测试环境缺 MessageChannel），与回显契约无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	isRasterImageRelPath: () => false,
 	fileTypeIconHtmlForRelPath: () => '',

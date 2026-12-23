@@ -5,9 +5,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../../i18n';
-import { GeneralDownloadProxySection } from '../GeneralDownloadProxySection';
-import { GeneralProxySection } from '../GeneralProxySection';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { GeneralDownloadProxySection } from '../../../../../../../../agent-chat/src/components/settings/general/GeneralDownloadProxySection';
+import { GeneralProxySection } from '../../../../../../../../agent-chat/src/components/settings/general/GeneralProxySection';
 
 /** 渲染被测区块（包 I18nProvider 提供可见文案） */
 function renderSection(value: { enabled: boolean; url: string; noProxy: string }): jest.Mock {

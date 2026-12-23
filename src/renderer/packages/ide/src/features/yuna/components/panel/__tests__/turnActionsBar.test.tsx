@@ -2,8 +2,8 @@
  * 轮次动作工具条组件测：动作清单渲染、禁用态透传与点击回调。
  */
 import { fireEvent, render, screen } from '@testing-library/react';
-import { TurnActionsBar } from '../TurnActionsBar';
-import type { TurnActionMenuItem } from '../../../utils/turnActionsCore';
+import { TurnActionsBar } from '../../../../../../../agent-chat/src/components/panel/TurnActionsBar';
+import type { TurnActionMenuItem } from '../../../../../../../agent-chat/src/utils/turnActionsCore';
 
 /** 构造动作项 */
 function item(id: TurnActionMenuItem['id'], enabled: boolean, label: string): TurnActionMenuItem {

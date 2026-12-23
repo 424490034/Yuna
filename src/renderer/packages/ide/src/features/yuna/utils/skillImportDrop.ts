@@ -1,4 +1,4 @@
-import { createPlatformYunaShell } from '../shell/platformYunaShell';
+import { createPlatformYunaShell } from '../../../../../agent-chat/src/shell/platformYunaShell';
 type YunaShellWithGetPath = ReturnType<typeof createPlatformYunaShell> & {
   getPathForFile?: (file: File) => string | null;
 };

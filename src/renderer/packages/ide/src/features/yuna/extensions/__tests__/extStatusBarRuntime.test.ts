@@ -1,4 +1,4 @@
-import { ensureStatusBarPartElement, mountExtensionStatusBar } from '../extStatusBarRuntime';
+import { ensureStatusBarPartElement, mountExtensionStatusBar } from '../../../../../../agent-chat/src/extensions/extStatusBarRuntime';
 import { getService } from '@codingame/monaco-vscode-api';
 
 jest.mock('@codingame/monaco-vscode-api', () => ({ getService: jest.fn() }));

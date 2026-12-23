@@ -7,7 +7,7 @@ import {
 	createCleanseSnapshot,
 	failCleanseSnapshot,
 	reduceCleanseProgress,
-} from '../cleanseProgressCore';
+} from '../../../../../../agent-chat/src/utils/cleanseProgressCore';
 
 describe('cleanseProgressCore', () => {
 	it('归约轮次与批次事件得到状态卡快照', () => {

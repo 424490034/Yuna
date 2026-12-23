@@ -3,7 +3,7 @@
  * 代码块内的 http(s) URL 切成可链接片段；尾部标点与不配对闭合括号不入链接，
  * 换行断开后各视觉片段由渲染层归入同一锚点实现互链。
  */
-import { splitCodeTextByUrlParts } from '../codeBlockLinks';
+import { splitCodeTextByUrlParts } from '../../../../../../agent-chat/src/utils/codeBlockLinks';
 
 describe('splitCodeTextByUrlParts', () => {
 	it('无 URL 时返回 null', () => {

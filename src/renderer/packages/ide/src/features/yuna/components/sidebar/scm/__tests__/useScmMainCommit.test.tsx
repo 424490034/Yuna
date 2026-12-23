@@ -4,10 +4,10 @@
 
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import { useScmViewPrefs } from '../../../../hooks/useScmViewPrefs';
-import type { ScmWriteActions } from '../../../../hooks/useScmWriteActions';
-import { useScmMainCommit, type ScmMainCommitParams } from '../useScmMainCommit';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { useScmViewPrefs } from '../../../../../../../../agent-chat/src/hooks/useScmViewPrefs';
+import type { ScmWriteActions } from '../../../../../../../../agent-chat/src/hooks/useScmWriteActions';
+import { useScmMainCommit, type ScmMainCommitParams } from '../../../../../../../../agent-chat/src/components/sidebar/scm/useScmMainCommit';
 
 /** 包裹国际化 Provider */
 function wrapper({ children }: { children: ReactNode }) {

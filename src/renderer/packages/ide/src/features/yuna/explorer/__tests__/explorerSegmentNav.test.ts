@@ -2,7 +2,7 @@
  * resolveSegmentNav 单测 — 压缩链分段键盘分派（←/→ 段间移动、Home/End 首末段、边界退化）。
  */
 
-import { resolveSegmentNav } from '../behaviorTable';
+import { resolveSegmentNav } from '../../../../../../agent-chat/src/explorer/behaviorTable';
 
 describe('resolveSegmentNav 压缩链分段导航', () => {
 	it('非压缩行（trailLength<=1）恒退化', () => {

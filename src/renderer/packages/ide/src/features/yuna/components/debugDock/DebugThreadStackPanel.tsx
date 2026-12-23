@@ -1,9 +1,9 @@
 // info Dock 线程/栈帧/作用域视图：线程行 → 栈帧列表（点击选中）→ 作用域列表
 
 import { useMemo } from 'react';
-import type { DapScope, DapStackFrame } from '../../apis/dap';
-import { useI18n } from '../../i18n';
-import type { IdeDapSessionSnapshot } from '../../types/ipcTypes';
+import type { DapScope, DapStackFrame } from '../../../../../../agent-chat/src/apis/dap';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { IdeDapSessionSnapshot } from '../../../../../../agent-chat/src/types/ipcTypes';
 import { EmptyHint, List, ListRow, MutedText, RowText, SectionHeader, SectionTitle, StaticRow } from './debugDock.styles';
 import { formatFrameLocation } from './debugDockUtils';
 

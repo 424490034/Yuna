@@ -4,9 +4,9 @@
  * 窄面板（行宽 < 420px 断点）徽标降级为短文案并将 token 详情移入 title 提示。
  */
 import { act, fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { CompactionDividerCard } from '../CompactionDividerCard';
-import { isCompactionDividerMeta } from '../compactionDividerView';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { CompactionDividerCard } from '../../../../../../../agent-chat/src/components/panel/CompactionDividerCard';
+import { isCompactionDividerMeta } from '../../../../../../../agent-chat/src/components/panel/compactionDividerView';
 
 /** 构造分隔线消息 meta（与主进程落库形态一致：meta.compactionDivider 承载数据） */
 function makeDivider(overrides: Record<string, unknown> = {}): Record<string, unknown> {

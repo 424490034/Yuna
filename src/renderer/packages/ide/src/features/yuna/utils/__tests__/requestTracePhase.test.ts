@@ -1,6 +1,6 @@
 /** 请求诊断相位与静默提示的纯计算测试 */
-import type { AutoRetryStatusSnapshot } from '../../hooks/autoRetryStore';
-import type { RequestTraceSnapshot } from '../../types/ipcTypes';
+import type { AutoRetryStatusSnapshot } from '../../../../../../agent-chat/src/hooks/autoRetryStore';
+import type { RequestTraceSnapshot } from '../../../../../../agent-chat/src/types/ipcTypes';
 import {
 	REQUEST_LINE_DELAY_MS,
 	REQUEST_SILENCE_RECORD_MS,
@@ -9,7 +9,7 @@ import {
 	hasRequestNote,
 	requestNoteParts,
 	shouldShowLiveLine,
-} from '../requestTracePhase';
+} from '../../../../../../agent-chat/src/utils/requestTracePhase';
 
 /** 构造最小请求诊断快照 */
 function makeTrace(overrides: Partial<RequestTraceSnapshot> = {}): RequestTraceSnapshot {

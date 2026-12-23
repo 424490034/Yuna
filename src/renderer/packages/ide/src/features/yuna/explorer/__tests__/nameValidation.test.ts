@@ -2,7 +2,7 @@
  * nameValidation 单测 — 条目名校验（文案与文件树内联输入共用同一套规则）与重命名选段。
  */
 
-import { renameSelectRange, validateEntryName } from '../nameValidation';
+import { renameSelectRange, validateEntryName } from '../../../../../../agent-chat/src/explorer/nameValidation';
 
 describe('validateEntryName 名称校验（B5.5/B5.6）', () => {
 	/** 既有名集合 */

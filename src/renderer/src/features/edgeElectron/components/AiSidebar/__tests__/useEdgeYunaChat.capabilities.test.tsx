@@ -5,7 +5,7 @@ import type { EdgeTabInfo } from '../types';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以契约桩替代
 jest.mock(
-  '../../../../../../packages/ide/src/features/yuna/panelEntry',
+  '../../../../../../packages/agent-chat/src/panelEntry',
   () => jest.requireActual('../../../../ai/yunaPanel/__tests__/helpers/embeddedChatPanelEntry'),
 );
 

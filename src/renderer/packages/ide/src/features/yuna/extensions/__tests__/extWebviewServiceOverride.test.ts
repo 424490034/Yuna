@@ -4,8 +4,8 @@
  */
 
 import type { WebviewInitInfo } from '@codingame/monaco-vscode-api/vscode/vs/workbench/contrib/webview/browser/webview';
-import { createIdeWebviewElement } from '../../components/webview/webviewElement';
-import type { IdeWebviewElement } from '../../components/webview/webviewElement';
+import { createIdeWebviewElement } from '../../../../../../agent-chat/src/components/webview/webviewElement';
+import type { IdeWebviewElement } from '../../../../../../agent-chat/src/components/webview/webviewElement';
 import {
   createExtWebviewServiceOverride,
   disposeIdeWebviewPanel,
@@ -15,14 +15,14 @@ import {
   installIdeWebviewPanelOpener,
   registerIdeWebviewViewHost,
   resetExtWebviewServiceForTest,
-} from '../extWebviewServiceOverride';
+} from '../../../../../../agent-chat/src/extensions/extWebviewServiceOverride';
 import {
   notifyIdeViewVisibility,
   registerIdeViewHostHandlers,
   unregisterIdeViewHostHandlers,
-} from '../../utils/ideViewHostBridge';
+} from '../../../../../../agent-chat/src/utils/ideViewHostBridge';
 
-jest.mock('../../components/webview/webviewElement', () => ({
+jest.mock('../../../../../../agent-chat/src/components/webview/webviewElement', () => ({
   createIdeWebviewElement: jest.fn(),
   installIdeWebviewResourceResolver: jest.fn(),
   resetIdeWebviewResourceResolver: jest.fn(),

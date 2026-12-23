@@ -10,7 +10,7 @@ import {
 	isInternalUrlToolCall,
 	segmentAssistantContentUnified,
 	segmentsFromClosedToolRound,
-} from '../agentChatSegments';
+} from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 /** 最小 TFunction 替身（键缺失原样返回，与实现回退一致） */
 const t = (key: string, vars?: Record<string, unknown>) => {

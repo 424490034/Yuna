@@ -6,8 +6,8 @@
  */
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import { useCompactionDividerResume } from '../useCompactionDividerResume';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { useCompactionDividerResume } from '../../../../../../agent-chat/src/hooks/useCompactionDividerResume';
 
 /** 注入 i18n 上下文（hook 内产出失败提示文案） */
 function wrapper({ children }: { children: ReactNode }) {

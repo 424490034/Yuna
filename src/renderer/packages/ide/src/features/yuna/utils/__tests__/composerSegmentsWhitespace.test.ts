@@ -6,10 +6,10 @@
  * 文本段。已发送气泡按 1 行 clamp（`-webkit-line-clamp`），首行只有换行时，
  * chip 与正文被整体挤到第二行并裁掉，历史气泡最终只剩一个省略号。
  */
-import { normalizeComposerSegments, type ComposerSegment } from '../composerSegments';
-import { deriveContentFromParts, partsToSegments, segmentsToParts } from '../messageParts';
-import { readSegmentsFromRoot } from '../composerRichDom';
-import type { UserMessagePart } from '../messageParts';
+import { normalizeComposerSegments, type ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
+import { deriveContentFromParts, partsToSegments, segmentsToParts } from '../../../../../../agent-chat/src/utils/messageParts';
+import { readSegmentsFromRoot } from '../../../../../../agent-chat/src/utils/composerRichDom';
+import type { UserMessagePart } from '../../../../../../agent-chat/src/utils/messageParts';
 
 describe('composerSegments 空白归一化', () => {
 	it('存在 chip 时丢弃纯空白文本段', () => {

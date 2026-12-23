@@ -2,17 +2,17 @@
  * 设置页测试夹具：构造满足 SettingsPageProps 的最小属性，供域隔离相关测试复用。
  */
 
-import type { SettingsPageProps } from '../../../../types/settingsNav';
+import type { SettingsPageProps } from '../../../../../../../../agent-chat/src/types/settingsNav';
 import { DEFAULT_CAPABILITY_SETTINGS } from '../../../../../../../../../../shared/ide/capabilitySettings';
 import {
 	DEFAULT_DOWNLOAD_PROXY_SETTINGS,
 	DEFAULT_GLOBAL_PROXY_SETTINGS,
 } from '../../../../../../../../../../shared/ide/proxySettings';
-import { defaultAgentCustomization } from '../../../../types/agentSettingsTypes';
-import { defaultEditorSettings } from '../../../editor/EditorSettingsPanel';
-import { defaultProviderIdentitySettings } from '../../../../utils/providerIdentitySettings';
-import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../../utils/preferencesSettings';
-import { defaultAppearanceSettings } from '../../../../utils/appearanceSettings';
+import { defaultAgentCustomization } from '../../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { defaultEditorSettings } from '../../../../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import { defaultProviderIdentitySettings } from '../../../../../../../../agent-chat/src/utils/providerIdentitySettings';
+import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../../../../../../agent-chat/src/utils/preferencesSettings';
+import { defaultAppearanceSettings } from '../../../../../../../../agent-chat/src/utils/appearanceSettings';
 
 /** 构造设置页最小属性（可按需覆盖字段） */
 export function createSettingsPageProps(overrides: Partial<SettingsPageProps> = {}): SettingsPageProps {

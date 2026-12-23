@@ -1,7 +1,7 @@
 /** ide 独立页面 — 主题上下文 Provider */
 import React, { useContext, useState, useEffect, ReactNode, useCallback } from 'react';
 import { Theme, ThemeClassNameHandout } from '../consts/theme';
-import { subscribeColorSchemeChange } from '../features/yuna/utils/themeChangeBus';
+import { subscribeColorSchemeChange } from '../../../agent-chat/src/utils/themeChangeBus';
 
 /** Provider 属性 */
 type UserThemeProviderProps = {

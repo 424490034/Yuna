@@ -4,11 +4,11 @@
  */
 
 import { useEffect } from 'react';
-import type { GroupDirection } from './gridModel';
-import { getNeighborViews } from './gridModel';
-import type { EditorPartLayout } from './applyLayout';
-import type { UseGridLayoutApi } from './useGridLayout';
-import type { EditorGroupsCoreApi } from '../../../hooks/useEditorGroups';
+import type { GroupDirection } from '../../../../../../../agent-chat/src/components/editor/grid/gridModel';
+import { getNeighborViews } from '../../../../../../../agent-chat/src/components/editor/grid/gridModel';
+import type { EditorPartLayout } from '../../../../../../../agent-chat/src/components/editor/grid/applyLayout';
+import type { UseGridLayoutApi } from '../../../../../../../agent-chat/src/components/editor/grid/useGridLayout';
+import type { EditorGroupsCoreApi } from '../../../../../../../agent-chat/src/hooks/useEditorGroups';
 import { canonicalKeyId } from '../../../utils/keybindingConflictCore';
 
 /** 命令 API 依赖（由装配层注入） */

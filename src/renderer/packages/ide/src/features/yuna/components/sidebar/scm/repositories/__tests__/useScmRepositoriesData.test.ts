@@ -3,7 +3,7 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { useScmRepositoriesData, type ScmRepositoriesShellInvoker } from '../useScmRepositoriesData';
+import { useScmRepositoriesData, type ScmRepositoriesShellInvoker } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/repositories/useScmRepositoriesData';
 
 /** 默认通道响应 */
 const DEFAULT_RESPONSES: Record<string, unknown> = {

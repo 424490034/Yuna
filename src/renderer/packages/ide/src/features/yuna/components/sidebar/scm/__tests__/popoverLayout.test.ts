@@ -1,7 +1,7 @@
 import {
 	computePopoverLayout,
 	computeSubmenuLayout,
-} from '../popoverLayout';
+} from '../../../../../../../../agent-chat/src/components/sidebar/scm/popoverLayout';
 
 describe('SCM 浮动卡片视口布局', () => {
 	it('主菜单贴近视口底部时上移并限制可用高度', () => {

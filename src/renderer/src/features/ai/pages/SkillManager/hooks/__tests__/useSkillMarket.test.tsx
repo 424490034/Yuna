@@ -11,7 +11,7 @@ jest.mock('antd', () => ({
 
 // info 隔离 yuna 面板入口，避免引入 mock 全量实现
 jest.mock(
-  '../../../../../../../packages/ide/src/features/yuna/panelEntry',
+  '../../../../../../../packages/agent-chat/src/panelEntry',
   () => ({
     installPlatformYunaShell: jest.fn(),
   }),

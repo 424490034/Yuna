@@ -4,14 +4,14 @@
  * 2. 越界下标夹取，脏 parts 不抛错；
  * 3. 外部 focus 仅在线程真实切换时重置内联态。
  */
-import type { ChatMessage } from '../../types/threadTypes';
-import type { UserMessagePart } from '../messageParts';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
+import type { UserMessagePart } from '../../../../../../agent-chat/src/utils/messageParts';
 import {
 	buildRetryResendSegments,
 	clampResendIndex,
 	resolveRetryUserMessage,
 	shouldResetInlineResendOnThreadChange,
-} from '../retryResend';
+} from '../../../../../../agent-chat/src/utils/retryResend';
 
 /** 构造消息 */
 function msg(role: ChatMessage['role'], content: string, extra: Partial<ChatMessage> = {}): ChatMessage {

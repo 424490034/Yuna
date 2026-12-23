@@ -4,24 +4,24 @@ import { render, screen } from '@testing-library/react';
 import {
   AgentAgentCenterColumn,
   type AgentAgentCenterColumnProps,
-} from '../AgentAgentCenterColumn';
+} from '../../../../../../../agent-chat/src/components/shell/AgentAgentCenterColumn';
 
 // info 对话面板较重且与本组件开关无关，替换为空节点
-jest.mock('../../panel/AgentChatPanel', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatPanel', () => ({
   AgentChatPanel: () => <div data-testid="chat-panel" />,
 }));
 // info 工作区启动器带下拉与存储副作用，仅保留可断言的占位节点
-jest.mock('../AgentWorkspaceLauncher', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/AgentWorkspaceLauncher', () => ({
   AgentWorkspaceLauncher: () => <div data-testid="workspace-launcher" />,
 }));
 // info ACP 徽标内部订阅 store，与本组件开关无关
-jest.mock('../../panel/AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
 // info DEV 探针依赖 import.meta，Jest CJS 下替换为直通
-jest.mock('../../common/devProfiler', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/devProfiler', () => ({
   DevProfiler: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
 // info DEV 标记同样依赖 import.meta，测试中固定为非 DEV
-jest.mock('../../panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
 
 // info 固定翻译函数：直接回显 key
 const t = (key: string): string => key;

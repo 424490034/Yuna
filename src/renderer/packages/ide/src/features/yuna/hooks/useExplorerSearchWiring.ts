@@ -2,8 +2,8 @@
 
 import { useCallback, useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import type { EditorTab } from '../components/editor/EditorTabBar';
-import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
+import { MAIN_ROOT_KEY } from '../../../../../agent-chat/src/utils/workspaceFolders';
 import type { OpenFileInTab } from './explorerWiringCore';
 
 /** 搜索接线入参 */

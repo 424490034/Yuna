@@ -4,9 +4,9 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { EditorLeftSidebarProblemsPane } from '../EditorLeftSidebarProblemsPane';
-import type { WorkspaceProblem } from '../../../hooks/useWorkspaceProblems';
-import type { ProblemCounts } from '../../../utils/problemsCore';
+import { EditorLeftSidebarProblemsPane } from '../../../../../../../agent-chat/src/components/sidebar/EditorLeftSidebarProblemsPane';
+import type { WorkspaceProblem } from '../../../../../../../agent-chat/src/hooks/useWorkspaceProblems';
+import type { ProblemCounts } from '../../../../../../../agent-chat/src/utils/problemsCore';
 
 /** i18n 桩：直接回退 key（测试只断言结构与交互，不断言文案） */
 const t = ((key: string) => key) as never as (key: string) => string;

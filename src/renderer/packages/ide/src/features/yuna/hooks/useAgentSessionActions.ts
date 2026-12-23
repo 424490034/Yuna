@@ -1,12 +1,12 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import type { TFunction } from '../i18n';
-import type { ChatMessage } from '../types/threadTypes';
-import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
-import type { AgentSessionState } from '../hooks/useAgentSession';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { ChatMessage } from '../../../../../agent-chat/src/types/threadTypes';
+import type { AgentRightSidebarView } from '../../../../../agent-chat/src/hooks/useTeamSessionActions';
+import type { AgentSessionState } from '../../../../../agent-chat/src/hooks/useAgentSession';
 import type {
 	AgentSessionSnapshot,
 	AgentUserInputSubmission,
-} from '../types/agentSessionTypes';
+} from '../../../../../agent-chat/src/types/agentSessionTypes';
 
 export type UseAgentSessionActionsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;

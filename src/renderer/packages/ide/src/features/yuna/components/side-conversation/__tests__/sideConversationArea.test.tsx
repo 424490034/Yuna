@@ -8,20 +8,20 @@ import {
 	type SideConversationAreaProps,
 } from '../SideConversationArea';
 import type { SideConversationChatDeps } from '../../../hooks/sideConversationChat/useSideConversationChat';
-import type { SideConversationTab } from '../../../types/threadTypes';
+import type { SideConversationTab } from '../../../../../../../agent-chat/src/types/threadTypes';
 
 // info 会话状态 hook 打桩：由用例注入 tabs/activeId/回调
-jest.mock('../../../hooks/useSideConversations', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useSideConversations', () => ({
 	useSideConversations: jest.fn(),
 }));
 
 // info 删除 API 打桩：断言删除调用与失败路径
-jest.mock('../../../apis/sideConversationApi', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/sideConversationApi', () => ({
 	deleteSideConversation: jest.fn(() => Promise.resolve()),
 }));
 
 // info 关闭确认跳过标记打桩：控制确认流/直删两条路径
-jest.mock('../../../utils/sideConversationStorage', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/sideConversationStorage', () => ({
 	shouldSkipDeleteConfirm: jest.fn(() => false),
 	setSkipDeleteConfirm: jest.fn(),
 	loadSidePanelWidth: jest.fn(() => 420),
@@ -30,7 +30,7 @@ jest.mock('../../../utils/sideConversationStorage', () => ({
 }));
 
 // info i18n 打桩：直接回显键名
-jest.mock('../../../i18n', () => ({
+jest.mock('../../../../../../../agent-chat/src/i18n', () => ({
 	useI18n: jest.fn(() => ({ t: (key: string) => key })),
 }));
 
@@ -114,9 +114,9 @@ jest.mock('../SideConversationCloseConfirm', () => ({
 	),
 }));
 
-import { useSideConversations } from '../../../hooks/useSideConversations';
-import { deleteSideConversation } from '../../../apis/sideConversationApi';
-import { shouldSkipDeleteConfirm } from '../../../utils/sideConversationStorage';
+import { useSideConversations } from '../../../../../../../agent-chat/src/hooks/useSideConversations';
+import { deleteSideConversation } from '../../../../../../../agent-chat/src/apis/sideConversationApi';
+import { shouldSkipDeleteConfirm } from '../../../../../../../agent-chat/src/utils/sideConversationStorage';
 
 const useSideMock = useSideConversations as unknown as jest.Mock;
 const deleteMock = deleteSideConversation as unknown as jest.Mock;

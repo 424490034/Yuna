@@ -1,6 +1,6 @@
 // info 开机动画启动闸门测试：仅主进程放行的首个 IDE 窗口播放，同窗口刷新不重播
 
-import { shouldPlayBootAnimationOnLaunch } from '../bootAnimRunner';
+import { shouldPlayBootAnimationOnLaunch } from '../../../../../../agent-chat/src/utils/bootAnimRunner';
 
 /** 模拟窗口 URL 查询串 */
 const setSearch = (search: string): void => {

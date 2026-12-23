@@ -1,10 +1,10 @@
-import { createTranslate, loadMessagesEn } from '../../i18n/createTranslate';
+import { createTranslate, loadMessagesEn } from '../../../../../../agent-chat/src/i18n/createTranslate';
 import {
   classifyGitUnavailableReason,
   gitBranchTriggerTitle,
   gitUnavailableCopy,
-} from '../gitAvailability';
-import type { TFunction } from '../../i18n/types';
+} from '../../../../../../agent-chat/src/utils/gitAvailability';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n/types';
 
 describe('gitAvailability', () => {
   let t: TFunction = createTranslate('zh-CN');

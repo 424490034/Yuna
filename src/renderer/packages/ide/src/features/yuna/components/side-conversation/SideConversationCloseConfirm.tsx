@@ -2,9 +2,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
-import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
-import { setSkipDeleteConfirm } from '../../utils/sideConversationStorage';
-import { useI18n } from '../../i18n';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { setSkipDeleteConfirm } from '../../../../../../agent-chat/src/utils/sideConversationStorage';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 
 /** 主题化确认弹窗：暗色卡片外观 + 令牌化按钮配色，与 yuna 其他对话框一致 */
 const SideConfirmModal = styled(Modal).attrs({ destroyOnHidden: true })`

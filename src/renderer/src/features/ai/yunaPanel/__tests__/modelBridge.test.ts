@@ -1,7 +1,7 @@
 // info modelBridge 单测：设置快照加载、模型派生、模型选择写回与 settings 注入
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { axiosInstance } from '../../../../../setupAxios';
-import { fetchOpenClawModelBridge } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { fetchOpenClawModelBridge } from '../../../../../packages/agent-chat/src/panelEntry';
 import {
   buildModelPickerItems,
   ensureYunaSettingsLoaded,
@@ -14,10 +14,10 @@ import {
 } from '../modelBridge';
 import { resetYunaModelBridgeForTests } from './helpers/modelBridgeTestUtils';
 import type { Translate } from '../modelBridgeCatalog';
-import type { LoadedSettingsSnapshot } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import type { LoadedSettingsSnapshot } from '../../../../../packages/agent-chat/src/panelEntry';
 
 // info panelEntry 闭包在测试环境依赖 import.meta.env，这里桩出模型目录纯函数
-jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => ({
+jest.mock('../../../../../packages/agent-chat/src/panelEntry', () => ({
   fetchOpenClawModelBridge: jest.fn(),
   mergeEnabledIdsWithAllModels: (
     entries: Array<{ id: string }>,

@@ -3,14 +3,14 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-jest.mock('../../../apis/voice', () => ({
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+jest.mock('../../../../../../../agent-chat/src/apis/voice', () => ({
 	useSpeakVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
 	useStopVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
 }));
 import { parseAskForm } from '../../../../../../../../../shared/ide/askForm/parse';
-import type { AgentUserInputRequest } from '../../../types/agentSessionTypes';
-import { AskFormDialog } from '../AskFormDialog';
+import type { AgentUserInputRequest } from '../../../../../../../agent-chat/src/types/agentSessionTypes';
+import { AskFormDialog } from '../../../../../../../agent-chat/src/components/panel/AskFormDialog';
 
 /** 构造 ask 请求 */
 function makeRequest(html: string): AgentUserInputRequest {

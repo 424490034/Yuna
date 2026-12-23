@@ -1,4 +1,4 @@
-import { createGrid, addView } from '../gridModel';
+import { createGrid, addView } from '../../../../../../../../agent-chat/src/components/editor/grid/gridModel';
 import { deserializeGrid, serializeGrid, type ISerializedGrid } from '../gridSerialization';
 
 describe('gridSerialization', () => {

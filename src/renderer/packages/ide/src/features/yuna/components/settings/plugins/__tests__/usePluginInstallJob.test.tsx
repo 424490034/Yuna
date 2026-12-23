@@ -3,7 +3,7 @@
  * 验证同一 tick 内连续发起安装只触发一次 plugins:startInstall。
  */
 import { act, renderHook } from '@testing-library/react';
-import { usePluginInstallJob } from '../usePluginInstallJob';
+import { usePluginInstallJob } from '../../../../../../../../agent-chat/src/components/settings/plugins/usePluginInstallJob';
 
 /** 平台 shell 替身 */
 type ShellLike = NonNullable<Window['yunaShell']>;

@@ -3,7 +3,7 @@
  * 根目录文件、Windows 反斜杠归一、空输入。
  */
 
-import { buildScmTree, sortScmPaths, type ScmTreeNode } from '../scmResourceTree';
+import { buildScmTree, sortScmPaths, type ScmTreeNode } from '../../../../../../agent-chat/src/utils/scmResourceTree';
 
 /** 断言节点结构（递归比较 rel/name/isDirectory + 子节点数量） */
 function expectNode(node: ScmTreeNode | undefined, rel: string, name: string, isDirectory: boolean): void {

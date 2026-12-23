@@ -1,11 +1,11 @@
 /** yunaShellMock 指标通道契约测试：线程缓存与轮次延迟必须转发 chatRpc，不得落 null 兜底。 */
-import { createYunaShellMock } from '../yunaShellMock';
+import { createYunaShellMock } from '../../../../../../agent-chat/src/mock/yunaShellMock';
 
 /** axiosInstance mock：post 行为由用例定制 */
 const mockPost = jest.fn();
 
 // info mock axiosInstance，仅验证指标通道转发 URL 与 action/args 载荷
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
   axiosInstance: { post: (...args: unknown[]) => mockPost(...args) },
 }));
 

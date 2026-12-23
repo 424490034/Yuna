@@ -3,8 +3,8 @@ import {
 	syncDesktopShellLayoutMode,
 	writeStoredShellLayoutMode,
 	type ShellLayoutMode,
-} from '../components/shell/shellLayoutStorage';
-import { startExtHostBootstrap } from '../extensions/extHostBoot';
+} from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import { startExtHostBootstrap } from '../../../../../agent-chat/src/extensions/extHostBoot';
 
 export type UseLayoutWindowsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;

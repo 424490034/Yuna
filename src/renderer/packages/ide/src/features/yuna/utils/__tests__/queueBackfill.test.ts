@@ -5,10 +5,10 @@ import {
 	mergeQueueItemsWithDraft,
 	mergeQueuedPartsWithDraft,
 	queueItemToParts,
-} from '../queueBackfill';
-import type { ComposerSegment } from '../composerSegments';
-import type { UserMessagePart } from '../messageParts';
-import type { IdeChatQueueItem } from '../../types/queueTypes';
+} from '../../../../../../agent-chat/src/utils/queueBackfill';
+import type { ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
+import type { UserMessagePart } from '../../../../../../agent-chat/src/utils/messageParts';
+import type { IdeChatQueueItem } from '../../../../../../agent-chat/src/types/queueTypes';
 
 /** 构造纯文本片段 */
 function textPart(text: string): UserMessagePart {

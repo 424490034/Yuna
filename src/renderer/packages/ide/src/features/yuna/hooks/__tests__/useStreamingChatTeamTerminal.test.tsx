@@ -7,7 +7,7 @@
  * 终态不刷新会导致 messages 缺失终答、计量条停留在发送前估值。
  */
 import { renderHook } from '@testing-library/react';
-import { useStreamingChatSubscription } from '../useStreamingChat';
+import { useStreamingChatSubscription } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 
 type SubscriptionRuntime = Parameters<typeof useStreamingChatSubscription>[0];
 

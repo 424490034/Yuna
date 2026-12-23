@@ -7,7 +7,7 @@ import {
 	resolveInstallStages,
 	resolveMarketEmptyReason,
 	sanitizeInstallErrorMessage,
-} from '../mcpMarketInstallStages';
+} from '../../../../../../../../agent-chat/src/components/settings/market/mcpMarketInstallStages';
 
 /** 基础空态入参（默认已就绪、有关键词、有结果） */
 const EMPTY_BASE = {

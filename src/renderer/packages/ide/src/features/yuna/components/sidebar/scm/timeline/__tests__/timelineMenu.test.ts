@@ -2,9 +2,9 @@
  * timelineMenu 测试：菜单项顺序与回调转发。
  */
 
-import { createTranslate } from '../../../../../i18n';
-import { buildTimelineMenuItems } from '../timelineMenu';
-import type { TimelineCommit } from '../types';
+import { createTranslate } from '../../../../../../../../../agent-chat/src/i18n';
+import { buildTimelineMenuItems } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/timeline/timelineMenu';
+import type { TimelineCommit } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/timeline/types';
 
 const t = createTranslate('zh-CN');
 

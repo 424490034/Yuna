@@ -15,7 +15,7 @@ import {
   configurePluginClientSourceFetcher,
   type PluginClientModule,
 } from '../pluginClientLoader';
-import { pluginSlotRegistry } from '../pluginSlotsCore';
+import { pluginSlotRegistry } from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import {
   configureDshRealmScriptInjector,
   disposeAllDshScriptRealmsForTest,

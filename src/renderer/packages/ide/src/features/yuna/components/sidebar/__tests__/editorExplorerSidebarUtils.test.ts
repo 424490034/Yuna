@@ -7,8 +7,8 @@ import {
 	folderAbsPathOf,
 	isSidebarTreeDropTarget,
 	shouldPreventSidebarDragOver,
-} from '../editorExplorerSidebarUtils';
-import { EXPLORER_DRAG_MIME } from '../../../utils/explorerDropImport';
+} from '../../../../../../../agent-chat/src/components/sidebar/editorExplorerSidebarUtils';
+import { EXPLORER_DRAG_MIME } from '../../../../../../../agent-chat/src/utils/explorerDropImport';
 
 /** 固定解析器：按输入返回 `path:${值}` */
 const resolver = (file: unknown): string | null => (typeof file === 'string' ? `path:${file}` : null);

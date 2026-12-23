@@ -3,8 +3,8 @@
  * 覆盖：cleanse_started/progress/report/failed 事件写入外部 store，状态卡/完成卡数据源成立。
  */
 import { renderHook } from '@testing-library/react';
-import { useStreamingChatSubscription } from '../useStreamingChat';
-import { clearCleanseRunState, readCleanseRunState } from '../cleanseRunStore';
+import { useStreamingChatSubscription } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
+import { clearCleanseRunState, readCleanseRunState } from '../../../../../../agent-chat/src/hooks/cleanseRunStore';
 
 type SubscriptionRuntime = Parameters<typeof useStreamingChatSubscription>[0];
 

@@ -6,7 +6,7 @@
  * 永久互相激活，最终抛 `Maximum update depth exceeded`。
  */
 import { renderHook } from '@testing-library/react';
-import { useStreamingChatSubscription } from '../useStreamingChat';
+import { useStreamingChatSubscription } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 
 type SubscriptionRuntime = Parameters<typeof useStreamingChatSubscription>[0];
 

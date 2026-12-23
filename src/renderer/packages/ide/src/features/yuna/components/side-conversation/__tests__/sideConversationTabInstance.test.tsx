@@ -1,8 +1,8 @@
 /** Tab 实例：保活/激活渲染、模型覆盖态、回调透传 */
 import { cleanup, render, screen, act } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import { SideConversationTabInstance } from '../SideConversationTabInstance';
-import type { SideConversationTab } from '../../../types/threadTypes';
+import type { SideConversationTab } from '../../../../../../../agent-chat/src/types/threadTypes';
 import type { SideConversationChatDeps } from '../../../hooks/sideConversationChat/useSideConversationChat';
 
 // info 会话 hook 打桩：断言参数透传，不验证流式内部

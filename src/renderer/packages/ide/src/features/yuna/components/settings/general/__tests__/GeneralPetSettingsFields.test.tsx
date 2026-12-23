@@ -6,12 +6,12 @@
  */
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { makeTestPetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
-import { GeneralPetPhysicsFields } from '../GeneralPetPhysicsFields';
-import { GeneralPetAiFields, buildModelOptions, toModelValue } from '../GeneralPetAiFields';
-import { GeneralPetRhythmFields } from '../GeneralPetRhythmFields';
-import { GeneralPetInstancesFields } from '../GeneralPetInstancesFields';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { makeTestPetSettings } from '../../../../../../../../agent-chat/src/vendor/main/utils/petDesktop/petSettings';
+import { GeneralPetPhysicsFields } from '../../../../../../../../agent-chat/src/components/settings/general/GeneralPetPhysicsFields';
+import { GeneralPetAiFields, buildModelOptions, toModelValue } from '../../../../../../../../agent-chat/src/components/settings/general/GeneralPetAiFields';
+import { GeneralPetRhythmFields } from '../../../../../../../../agent-chat/src/components/settings/general/GeneralPetRhythmFields';
+import { GeneralPetInstancesFields } from '../../../../../../../../agent-chat/src/components/settings/general/GeneralPetInstancesFields';
 
 /** 渲染包装（提供 i18n 上下文） */
 const renderWithI18n = (node: React.ReactElement) => render(<I18nProvider>{node}</I18nProvider>);

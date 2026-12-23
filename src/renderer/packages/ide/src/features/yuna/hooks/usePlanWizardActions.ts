@@ -3,18 +3,18 @@ import {
 	CREATE_SKILL_SLUG,
 	newSegmentId,
 	type ComposerSegment,
-} from '../utils/composerSegments';
-import { stripLeadingYamlFrontmatter } from '../utils/editorMarkdownView';
+} from '../../../../../agent-chat/src/utils/composerSegments';
+import { stripLeadingYamlFrontmatter } from '../../../../../agent-chat/src/utils/editorMarkdownView';
 import { isPlanMdPath, planExecutedKey } from '../utils/planExecutedKey';
-import { parsePlanDocument, toPlanMd, type ParsedPlan, type PlanQuestion } from '../utils/planParser';
-import type { TFunction } from '../i18n';
-import type { TurnTokenUsage } from '../types/ipcTypes';
-import type { ChatPlanExecutePayload } from '../types/ipcTypes';
-import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { AgentUserInputRequest, AgentUserInputSubmission } from '../types/agentSessionTypes';
-import type { TeamSessionState } from '../hooks/useTeamSession';
-import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
+import { parsePlanDocument, toPlanMd, type ParsedPlan, type PlanQuestion } from '../../../../../agent-chat/src/utils/planParser';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { TurnTokenUsage } from '../../../../../agent-chat/src/types/ipcTypes';
+import type { ChatPlanExecutePayload } from '../../../../../agent-chat/src/types/ipcTypes';
+import type { ComposerMode } from '../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import type { AgentUserInputRequest, AgentUserInputSubmission } from '../../../../../agent-chat/src/types/agentSessionTypes';
+import type { TeamSessionState } from '../../../../../agent-chat/src/hooks/useTeamSession';
+import type { AgentRightSidebarView } from '../../../../../agent-chat/src/hooks/useTeamSessionActions';
 
 /** 与 App.tsx 内 onSendRef 的局部 OnSendOptions 等价（保持既有行为一致） */
 type OnSendOptions = {

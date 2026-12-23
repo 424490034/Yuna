@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** yuna 样式目录 */
-const STYLE_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
+const STYLE_DIR = 'src/renderer/packages/agent-chat/src/styles';
 
 /** 读取样式表文本 */
 function readStyle(file: string): string {

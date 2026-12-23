@@ -3,12 +3,12 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { defaultAgentCustomization } from '../../../types/agentSettingsTypes';
-import { SettingsAgentSubagentExecutionCard } from '../SettingsAgentSubagentExecutionCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { defaultAgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { SettingsAgentSubagentExecutionCard } from '../../../../../../../agent-chat/src/components/settings/SettingsAgentSubagentExecutionCard';
 
 /** 统计请求挂起（避免异步状态更新落在 act 之外） */
-jest.mock('../../../apis/agentRuntime', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/agentRuntime', () => ({
   useAgentWorkerStatsRpc: () => [{}, () => new Promise<never>(() => undefined)],
 }));
 

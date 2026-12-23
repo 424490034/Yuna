@@ -1,7 +1,7 @@
 /**
  * localStore 测试：启动水合、历史 localStorage 迁移、写入回写主进程。
  */
-jest.mock('../preferencesClient', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/preferencesClient', () => ({
 	hasPreferencesBackend: jest.fn(() => true),
 	fetchPreferencesSnapshot: jest.fn(),
 	pushPreferences: jest.fn(),
@@ -12,14 +12,14 @@ import {
 	fetchPreferencesSnapshot,
 	hasPreferencesBackend,
 	pushPreferences,
-} from '../preferencesClient';
+} from '../../../../../../agent-chat/src/utils/preferencesClient';
 import {
 	flushLocalStore,
 	hydrateLocalStore,
 	readLocal,
 	resetLocalStoreForTests,
 	writeLocal,
-} from '../localStore';
+} from '../../../../../../agent-chat/src/utils/localStore';
 
 const mockHasBackend = jest.mocked(hasPreferencesBackend);
 const mockSnapshot = jest.mocked(fetchPreferencesSnapshot);

@@ -11,7 +11,7 @@
  */
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
-import { getExtActivationRuntime } from './extActivationRuntime';
+import { getExtActivationRuntime } from '../../../../../agent-chat/src/extensions/extActivationRuntime';
 
 /** 命令面板条目 */
 export interface ExtPaletteCommand {

@@ -3,7 +3,7 @@ import {
   applySettingsChangePatch,
   mergeSettingsDomains,
   readSettingsChangeDomains,
-} from '../settingsChangePatch';
+} from '../../../../../../agent-chat/src/hooks/settingsChangePatch';
 
 describe('readSettingsChangeDomains', () => {
   it('优先域集合，旧版 path 回退到首段域', () => {

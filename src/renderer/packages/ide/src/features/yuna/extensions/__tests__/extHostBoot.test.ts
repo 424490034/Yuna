@@ -6,12 +6,12 @@ import {
 	resetExtHostBootStateForTest,
 	startExtHostBootstrap,
 	subscribeExtHostBootStatus,
-} from '../extHostBoot';
+} from '../../../../../../agent-chat/src/extensions/extHostBoot';
 
 /** 宿主初始化替身 */
 const mockEnsure = jest.fn();
 
-jest.mock('../extHostRuntime', () => ({
+jest.mock('../../../../../../agent-chat/src/extensions/extHostRuntime', () => ({
 	ensureExtHostInitializedFromRpc: (...args: unknown[]) => mockEnsure(...args),
 }));
 

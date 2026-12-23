@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ThemeConfig } from 'antd';
 import { buildAntdThemeConfig, readYunaAntdPalette } from './antdTheme';
-import { subscribeThemeSurfaceChange } from './themeChangeBus';
+import { subscribeThemeSurfaceChange } from '../../../../../agent-chat/src/utils/themeChangeBus';
 
 /** antd 主题更新节流窗口（毫秒）：合并主题切换期间连续写入的 CSS 变量 */
 export const ANTD_THEME_THROTTLE_MS = 80;

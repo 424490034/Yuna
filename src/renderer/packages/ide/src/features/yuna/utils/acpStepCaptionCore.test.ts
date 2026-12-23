@@ -1,7 +1,7 @@
 /** 工具步摘要输入派生用例：取最近已完成工具步、跳过进行中、无工具返回空。 */
 
-import { buildStepCaptionInput, buildStepCaptionInputs, toolContentText } from './acpStepCaptionCore';
-import type { AcpLiveBlock } from './acpStreamAdapter';
+import { buildStepCaptionInput, buildStepCaptionInputs, toolContentText } from '../../../../../agent-chat/src/utils/acpStepCaptionCore';
+import type { AcpLiveBlock } from '../../../../../agent-chat/src/utils/acpStreamAdapter';
 
 /** 构造工具块 */
 function toolBlock(

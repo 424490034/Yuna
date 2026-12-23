@@ -3,7 +3,7 @@
  * 读取仅取当前窗口条目，避免其他窗口或应用重启后恢复出别处终端布局。
  */
 
-import { readLocal, writeLocal } from '../../../utils/localStore';
+import { readLocal, writeLocal } from '../../../../../../../agent-chat/src/utils/localStore';
 import {
   parseWindowScopedEnvelope,
   readWindowScopedEntry,

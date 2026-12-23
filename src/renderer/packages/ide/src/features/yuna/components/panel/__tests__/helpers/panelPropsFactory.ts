@@ -1,7 +1,7 @@
 // info AgentChatPanel 必填 props 工厂：面板单测共享（不含 jest mock）
 import { createRef } from 'react';
-import { createTranslate } from '../../../../i18n';
-import type { AgentChatPanelProps } from '../../AgentChatPanel';
+import { createTranslate } from '../../../../../../../../agent-chat/src/i18n';
+import type { AgentChatPanelProps } from '../../../../../../../../agent-chat/src/components/panel/AgentChatPanel';
 
 /** 构造面板必填 props：业务回调统一空实现 */
 export function buildPanelProps(): AgentChatPanelProps {

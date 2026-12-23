@@ -1,5 +1,5 @@
-import { buildGraphLaneGeometry, SWIMLANE_WIDTH, SWIMLANE_HEIGHT, CIRCLE_RADIUS } from '../scmGraphRender';
-import { layoutGraph } from '../scmGraphLayout';
+import { buildGraphLaneGeometry, SWIMLANE_WIDTH, SWIMLANE_HEIGHT, CIRCLE_RADIUS } from '../../../../../../agent-chat/src/utils/scmGraphRender';
+import { layoutGraph } from '../../../../../../agent-chat/src/utils/scmGraphLayout';
 
 describe('buildGraphLaneGeometry', () => {
 	it('普通提交：单个节点圆 + 贯穿竖线', () => {

@@ -1,10 +1,10 @@
-import { operationOfCommand, applyGitCommandEvent, mergeGitLogLines, getGitLogLines, resetGitCommandLog, hasVisibleProgress, useGitLogPanelExpanded, expandGitLogPanel, collapseGitLogPanel } from '../useGitCommandLog';
-import { validateCommitInput, COMMIT_LINE_MAX_LENGTH, COMMIT_LARGE_REPO_FILES } from '../useCommitInputDiagnostics';
-import { resolveActions, resolveErrorText, errorTextKeyFor, notifyScmError, registerScmErrorToastHost, runScmErrorOpenCommandOutput } from '../useScmErrorToast';
-import { buildGitErrorDocContent, isGitErrorDocId, gitErrorDocKeyOf } from '../useGitErrorDocs';
-import { gitErrorDocIdFor } from '../../utils/workspaceFolders';
-import { readAutofetchConfig, resolveAutofetchRoots, DEFAULT_AUTOFETCH } from '../useGitAutofetch';
-import { removeLocal, writeLocal } from '../../utils/localStore';
+import { operationOfCommand, applyGitCommandEvent, mergeGitLogLines, getGitLogLines, resetGitCommandLog, hasVisibleProgress, useGitLogPanelExpanded, expandGitLogPanel, collapseGitLogPanel } from '../../../../../../agent-chat/src/hooks/useGitCommandLog';
+import { validateCommitInput, COMMIT_LINE_MAX_LENGTH, COMMIT_LARGE_REPO_FILES } from '../../../../../../agent-chat/src/hooks/useCommitInputDiagnostics';
+import { resolveActions, resolveErrorText, errorTextKeyFor, notifyScmError, registerScmErrorToastHost, runScmErrorOpenCommandOutput } from '../../../../../../agent-chat/src/hooks/useScmErrorToast';
+import { buildGitErrorDocContent, isGitErrorDocId, gitErrorDocKeyOf } from '../../../../../../agent-chat/src/hooks/useGitErrorDocs';
+import { gitErrorDocIdFor } from '../../../../../../agent-chat/src/utils/workspaceFolders';
+import { readAutofetchConfig, resolveAutofetchRoots, DEFAULT_AUTOFETCH } from '../../../../../../agent-chat/src/hooks/useGitAutofetch';
+import { removeLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
 /** 伪 i18n：直接回显 key，便于断言文案来源键 */
 const t = ((key: string, params?: Record<string, unknown>) =>

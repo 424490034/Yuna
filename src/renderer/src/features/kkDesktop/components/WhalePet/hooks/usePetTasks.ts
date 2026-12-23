@@ -10,7 +10,7 @@ import type {
   PetTaskThreadRow,
   PetTaskWorkspaceGroup,
 } from '../../../../../apis/ai/petDesktop';
-import type { ChatMessage } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ChatMessage } from '../../../../../../packages/agent-chat/src/panelEntry';
 
 /** 列表轮询间隔（毫秒；运行态变化由轮询感知） */
 const LIST_POLL_MS = 5000;

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useI18nOptional } from '../../../i18n/I18nContext';
+import { useI18nOptional } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 
 /** 空组右键菜单动作（拆分方向四项 + 关闭组；语义见 delta spec 空组菜单） */
 export type EmptyGroupContextAction = 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup';

@@ -6,8 +6,8 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ServiceListPanel } from '../ServiceListPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ServiceListPanel } from '../../../../../../../agent-chat/src/components/services/ServiceListPanel';
 
 /** RPC 调用记录 */
 const calls: { action: string; args?: unknown[] }[] = [];
@@ -33,7 +33,7 @@ const DEFAULT_SERVICES = [
 	{ name: 'web-worker', state: 'running', mode: 'session', pid: 4243, startedAt: Date.now() - 2000, ready: true },
 ];
 
-jest.mock('../../../apis/service', () => {
+jest.mock('../../../../../../../agent-chat/src/apis/service', () => {
 	/** 模拟一次 RPC 调用：命中在途门时挂起，等待测试释放 */
 	const request = async (config: { data: { action: string; args?: unknown[] } }) => {
 		calls.push({ action: config.data.action, args: config.data.args });

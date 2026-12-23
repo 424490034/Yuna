@@ -3,9 +3,9 @@
 
 import { Form, Input, InputNumber, Select } from 'antd';
 import { useCallback, useEffect, useMemo } from 'react';
-import type { DapAdapterItem } from '../../apis/dap';
-import { useI18n } from '../../i18n';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import type { DapAdapterItem } from '../../../../../../agent-chat/src/apis/dap';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { EditorThemeModal } from '../../../../../../agent-chat/src/components/common/editorThemeModal.styles';
 import { ModalBody } from './debugDock.styles';
 import type { DapLaunchFormValues, DapLaunchMode } from './types';
 

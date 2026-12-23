@@ -2,11 +2,11 @@
  * AgentToolCard web_search 接线测试：可解析结果走来源专用卡，无详情回退通用结果区。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ToolCallSegment } from '../../../utils/agentChatSegments';
-import { AgentToolCard } from '../AgentToolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ToolCallSegment } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentToolCard } from '../../../../../../../agent-chat/src/components/panel/AgentToolCard';
 
-jest.mock('../AgentResultCard', () => ({ AgentResultCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentResultCard', () => ({ AgentResultCard: () => null }));
 
 /** 渲染工具卡并返回容器 */
 function renderCard(segment: ToolCallSegment) {

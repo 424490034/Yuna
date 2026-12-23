@@ -4,9 +4,9 @@
 
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { createTranslate } from '../../../../i18n';
-import { useScmRowMenu, type ScmRowMenuHandlers } from '../useScmRowMenu';
-import type { ScmResource, ScmResourceState } from '../types';
+import { createTranslate } from '../../../../../../../../agent-chat/src/i18n';
+import { useScmRowMenu, type ScmRowMenuHandlers } from '../../../../../../../../agent-chat/src/components/sidebar/scm/useScmRowMenu';
+import type { ScmResource, ScmResourceState } from '../../../../../../../../agent-chat/src/components/sidebar/scm/types';
 
 const t = createTranslate('zh-CN');
 

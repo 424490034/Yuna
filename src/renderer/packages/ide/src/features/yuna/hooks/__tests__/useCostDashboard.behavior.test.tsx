@@ -4,13 +4,13 @@
 // info 消耗统计 hook 行为：乱序响应不覆盖新数据、失败保留上一份数据、卸载停止构建
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { CostDashboardResponse } from '../../types/costDashboard';
-import { useCostDashboard } from '../useCostDashboard';
+import type { CostDashboardResponse } from '../../../../../../agent-chat/src/types/costDashboard';
+import { useCostDashboard } from '../../../../../../agent-chat/src/hooks/useCostDashboard';
 
 /** axios post 桩（jest.mock 工厂引用变量需 mock 前缀） */
 const mockPost = jest.fn();
 
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
 	axiosInstance: {
 		// info 始终返回 Promise：停止构建调用在用例清理时也会触发，不能返回 undefined
 		post: (...args: unknown[]) => Promise.resolve(mockPost(...args)),

@@ -1,7 +1,7 @@
 // info useAgentSession 导航作用域单测：归一、关闭清理、线程隔离与恢复重置
 import { act, renderHook } from '@testing-library/react';
-import { useAgentSession } from '../useAgentSession';
-import type { AgentSessionSnapshotAgent } from '../../types/agentSessionTypes';
+import { useAgentSession } from '../../../../../../agent-chat/src/hooks/useAgentSession';
+import type { AgentSessionSnapshotAgent } from '../../../../../../agent-chat/src/types/agentSessionTypes';
 
 /** 构造最小可用子会话快照条目 */
 function makeAgent(id: string): AgentSessionSnapshotAgent {

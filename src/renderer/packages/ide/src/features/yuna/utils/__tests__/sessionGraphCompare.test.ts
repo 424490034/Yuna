@@ -1,9 +1,9 @@
 /**
  * 会话分支并排比较测试：共同祖先定位与分叉后左右尾部。
  */
-import type { SessionGraphNode, SessionGraphPayload } from '../../types/sessionGraphTypes';
-import { layoutSessionGraph } from '../sessionGraphLayout';
-import { buildBranchComparison } from '../sessionGraphCompare';
+import type { SessionGraphNode, SessionGraphPayload } from '../../../../../../agent-chat/src/types/sessionGraphTypes';
+import { layoutSessionGraph } from '../../../../../../agent-chat/src/utils/sessionGraphLayout';
+import { buildBranchComparison } from '../../../../../../agent-chat/src/utils/sessionGraphCompare';
 
 /** 构造节点 */
 function node(partial: Partial<SessionGraphNode> & Pick<SessionGraphNode, 'id' | 'parentId'>): SessionGraphNode {

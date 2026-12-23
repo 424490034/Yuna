@@ -4,8 +4,8 @@
  * 2. editResend 拒绝/异常均不抛错，并回读消息。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useStreamingChatControls } from '../useStreamingChat';
-import type { ChatMessage } from '../../types/threadTypes';
+import { useStreamingChatControls } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
 
 type ControlsRuntime = Parameters<typeof useStreamingChatControls>[0];
 

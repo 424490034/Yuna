@@ -5,13 +5,13 @@
  * 宿主 ctx 服务面用例：CUA / app-cast 消费的 7 个服务与 ctx.inject / ctx.plugin 子作用域语义。
  */
 import { createDshPluginContext, resetProvidedServicesForTest, resetSessionPanelActivitiesForTest, setDshOnScreenSession } from '../dshContextShim';
-import { createSnapshotStore } from '../dshClientStoreBridge';
-import { PLUGIN_SETTINGS_OPEN_EVENT } from '../../pluginSlotsCore';
-import { publishDshWorkspaceNavigationSnapshot } from '../dshWorkspaceNavigationBridge';
+import { createSnapshotStore } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import { PLUGIN_SETTINGS_OPEN_EVENT } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { publishDshWorkspaceNavigationSnapshot } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceNavigationBridge';
 import {
   sessionPanelActivityHub,
   type DshSessionPanelActivityItem,
-} from '../dshSessionPanelActivityHub';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSessionPanelActivityHub';
 
 beforeEach(() => {
   resetProvidedServicesForTest();

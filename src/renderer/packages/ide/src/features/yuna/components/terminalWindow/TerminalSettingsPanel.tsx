@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import {
 	DndContext,
 	PointerSensor,
@@ -44,11 +44,11 @@ import {
 	type TerminalProfileKind,
 	type TerminalRightClickAction,
 	type TerminalSshAuthMode,
-} from './terminalSettings';
+} from '../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 import { TerminalHotkeysSettingsStage } from './TerminalHotkeysSettingsStage';
-import { IconProfilesConnections, IconRefresh } from '../common/icons';
+import { IconProfilesConnections, IconRefresh } from '../../../../../../agent-chat/src/components/common/icons';
 import { getCodeCliProfileIconComponent } from './codeCliProfileIcon';
-import { VoidSelect, type VoidSelectOption } from '../common/VoidSelect';
+import { VoidSelect, type VoidSelectOption } from '../../../../../../agent-chat/src/components/common/VoidSelect';
 
 type SettingsNav = 'profilesConnections' | 'appearance' | 'terminal' | 'hotkeys';
 type ProfilesSubtab = 'profiles' | 'advanced';

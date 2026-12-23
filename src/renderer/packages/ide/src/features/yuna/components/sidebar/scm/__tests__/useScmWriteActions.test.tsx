@@ -3,8 +3,8 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { createTranslate } from '../../../../i18n';
-import { useScmWriteActions } from '../../../../hooks/useScmWriteActions';
+import { createTranslate } from '../../../../../../../../agent-chat/src/i18n';
+import { useScmWriteActions } from '../../../../../../../../agent-chat/src/hooks/useScmWriteActions';
 
 const t = createTranslate('zh-CN');
 

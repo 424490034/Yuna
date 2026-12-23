@@ -1,18 +1,18 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 
 // jsdom 下 react-dom/server 不可用：mock 文件图标（本测试只关注标签结构与交互）
-jest.mock('../../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => <span data-testid="file-icon" />,
 }));
 
 // mock shell 上下文（git 着色数据不在本测试范围）
-jest.mock('../../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
 	useAppShellGitFiles: () => ({ gitPathStatus: {} }),
 }));
 
 import { EditorGroupView } from '../EditorGroupView';
 import { EditorTabsControl } from '../EditorTabsControl';
-import type { EditorTab } from '../../EditorTabBar';
+import type { EditorTab } from '../../../../../../../../agent-chat/src/components/editor/EditorTabBar';
 
 /** 构造测试 tab */
 const mkTab = (id: string): EditorTab => ({

@@ -2,7 +2,7 @@
 import {
 	computeModelPickerPanelLayout,
 	type PopoverBounds,
-} from '../modelPickerPopoverLayout';
+} from '../../../../../../../agent-chat/src/components/panel/modelPickerPopoverLayout';
 
 // info 构造仅提供矩形测量的锚点桩
 function createAnchor(rect: { top: number; bottom: number; left: number; right: number }): HTMLElement {

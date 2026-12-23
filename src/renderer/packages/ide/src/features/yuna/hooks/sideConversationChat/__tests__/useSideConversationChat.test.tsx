@@ -6,14 +6,14 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-jest.mock('../../../utils/streamingStore', () => {
-	const actual = jest.requireActual('../../../utils/streamingStore');
+jest.mock('../../../../../../../agent-chat/src/utils/streamingStore', () => {
+	const actual = jest.requireActual('../../../../../../../agent-chat/src/utils/streamingStore');
 	return { ...actual, streamingStore: { ...actual.streamingStore } };
 });
 
-import { streamingStore } from '../../../utils/streamingStore';
+import { streamingStore } from '../../../../../../../agent-chat/src/utils/streamingStore';
 import { useSideConversationChat } from '../useSideConversationChat';
-import type { ChatMessage } from '../../../types/threadTypes';
+import type { ChatMessage } from '../../../../../../../agent-chat/src/types/threadTypes';
 
 /** 收集 subscribeChat 回调（测试派发流式事件用） */
 const chatListeners = new Set<(raw: unknown) => void>();

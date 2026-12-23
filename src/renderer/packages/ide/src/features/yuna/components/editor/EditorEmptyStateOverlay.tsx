@@ -1,7 +1,7 @@
 /** 编辑器空态引导（打开工作区）覆盖层；独立文件避免壳体静态依赖 Monaco。 */
 
 import { BrandLogo } from '../common/BrandLogo';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 /** 空态引导覆盖层 */
 export function EditorEmptyStateOverlay({

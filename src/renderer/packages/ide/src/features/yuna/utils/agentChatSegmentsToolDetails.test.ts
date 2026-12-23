@@ -1,12 +1,12 @@
 /** edit notice/checkoutNotice 与 bash access/changes 渲染测试。 */
 
-import { defaultT } from '../i18n';
-import { withToolRenderDetails } from '../../../../../../../shared/ide/toolRenderDetails';
+import { defaultT } from '../../../../../agent-chat/src/i18n';
+import { withToolRenderDetails } from '../../../../../agent-chat/src/vendor/shared/ide/toolRenderDetails';
 import {
 	segmentAssistantContentUnified,
 	segmentsFromClosedToolRound,
 	type AssistantSegment,
-} from './agentChatSegments';
+} from '../../../../../agent-chat/src/utils/agentChatSegments';
 
 /** 提取活动行文本 */
 function activityTexts(segments: AssistantSegment[]): string[] {

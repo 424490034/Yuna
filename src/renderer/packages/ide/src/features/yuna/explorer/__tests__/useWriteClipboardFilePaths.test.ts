@@ -4,10 +4,10 @@
  */
 
 import { renderHook } from '@testing-library/react';
-import { useRequest } from '../../../../hooks/useRequest';
-import { useWriteClipboardFilePaths } from '../useWriteClipboardFilePaths';
+import { useRequest } from '../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest';
+import { useWriteClipboardFilePaths } from '../../../../../../agent-chat/src/explorer/useWriteClipboardFilePaths';
 
-jest.mock('../../../../hooks/useRequest', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest', () => ({
 	useRequest: jest.fn(),
 }));
 

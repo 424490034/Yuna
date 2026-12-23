@@ -2,7 +2,7 @@
  * extractAssistantTextForDisplay 契约测试：侧边对话引用块纯文本提取的三个关键场景
  * 背景：消息工具栏入口曾把结构化 wire JSON 当纯文本引用，引用块呈现 JSON 文本墙
  */
-import { extractAssistantTextForDisplay } from './agentStructuredMessage';
+import { extractAssistantTextForDisplay } from '../../../../../agent-chat/src/utils/agentStructuredMessage';
 
 /** 结构化 wire JSON 组装辅助 */
 const wire = (parts: unknown[]) =>

@@ -1,7 +1,7 @@
 /**
  * 终端工具卡片摘要测试：命令正文可能位于 command（run/exec）或 data（write），必须显示在单行摘要中。
  */
-import { summarizeTerminalArgs } from '../terminalToolSummary';
+import { summarizeTerminalArgs } from '../../../../../../agent-chat/src/utils/terminalToolSummary';
 
 describe('summarizeTerminalArgs', () => {
 	it('write 动作从 data 提取命令正文并带会话前缀', () => {

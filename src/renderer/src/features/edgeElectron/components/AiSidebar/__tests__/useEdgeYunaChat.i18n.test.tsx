@@ -4,15 +4,15 @@ import { act, renderHook, screen } from '@testing-library/react';
 /*
  * 发送/流式/订阅取真实实现；线程 hook 因 import.meta.env 使用同契约状态桩。
  */
-jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../../packages/agent-chat/src/panelEntry', () => {
   // info 真实流式 hook
   const streaming = jest.requireActual<
-    typeof import('../../../../../../packages/ide/src/features/yuna/hooks/useStreamingChat')
-  >('../../../../../../packages/ide/src/features/yuna/hooks/useStreamingChat');
+    typeof import('../../../../../../packages/agent-chat/src/hooks/useStreamingChat')
+  >('../../../../../../packages/agent-chat/src/hooks/useStreamingChat');
   // info 真实流式仓库
   const store = jest.requireActual<
-    typeof import('../../../../../../packages/ide/src/features/yuna/utils/streamingStore')
-  >('../../../../../../packages/ide/src/features/yuna/utils/streamingStore');
+    typeof import('../../../../../../packages/agent-chat/src/utils/streamingStore')
+  >('../../../../../../packages/agent-chat/src/utils/streamingStore');
   // info 线程状态桩（import.meta 依赖）
   const threadsStub = jest.requireActual<
     typeof import('../../../../ai/yunaPanel/__tests__/helpers/embeddedChatHooks')

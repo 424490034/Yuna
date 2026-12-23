@@ -1,10 +1,10 @@
 // info 模型计价页组装测试：全局币种栏、价目卡与消耗统计区块可见
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import type { PetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
-import { makeTestPetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
-import { ModelPricingContent } from '../ModelPricingContent';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { PetSettings } from '../../../../../../../../agent-chat/src/vendor/main/utils/petDesktop/petSettings';
+import { makeTestPetSettings } from '../../../../../../../../agent-chat/src/vendor/main/utils/petDesktop/petSettings';
+import { ModelPricingContent } from '../../../../../../../../agent-chat/src/components/settings/models/ModelPricingContent';
 
 /** 设置快照（保留原 mock 差异字段：播报关/音源 cue/无高峰时段/示例价目） */
 const mockSettings: PetSettings = makeTestPetSettings({
@@ -30,7 +30,7 @@ const mockSettings: PetSettings = makeTestPetSettings({
 
 const mockGetSettings = jest.fn();
 
-jest.mock('../../../../apis/petSettings', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/petSettings', () => ({
 	useGetPetSettings: () => [
 		{},
 		() => Promise.resolve({ data: { ok: true, settings: { settings: mockSettings } } }),
@@ -38,7 +38,7 @@ jest.mock('../../../../apis/petSettings', () => ({
 	useUpdatePetSettings: () => [{ loading: false }, jest.fn()],
 }));
 
-jest.mock('../../../../hooks/useCostDashboard', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useCostDashboard', () => ({
 	useCostDashboard: () => ({
 		data: {
 			ok: true,

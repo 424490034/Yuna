@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { EditorTabItem } from './EditorTabItem';
 import { EditorTabContextMenu } from './EditorTabContextMenu';
 import type { EditorTabContextAction } from './EditorTabContextMenu';
-import type { EditorTab } from '../EditorTabBar';
+import type { EditorTab } from '../../../../../../../agent-chat/src/components/editor/EditorTabBar';
 import { computeInsertEdgeOf, isTabsBarBlankArea, wheelDirection, type DragOverState } from '../tabs/tabBarState';
 import type { TabMarkerLike } from '../tabs/tabDecorations';
 import { EditorTabsOverflowButton } from '../tabs/EditorTabsOverflowButton';

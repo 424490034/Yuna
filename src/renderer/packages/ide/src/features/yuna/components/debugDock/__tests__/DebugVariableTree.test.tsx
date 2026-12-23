@@ -1,9 +1,9 @@
 // info DebugVariableTree 单测：递归渲染、预加载展开、惰性展开触发
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { messagesZhCN } from '../../../i18n/messages.zh-CN';
-import type { DapVariableNode } from '../../../apis/dap';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { messagesZhCN } from '../../../../../../../agent-chat/src/i18n/messages.zh-CN';
+import type { DapVariableNode } from '../../../../../../../agent-chat/src/apis/dap';
 import { DebugVariableTree } from '../DebugVariableTree';
 
 /** 渲染变量树 */

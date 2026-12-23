@@ -5,7 +5,7 @@ import {
 	buildThreadSearchPreview,
 	buildThreadSearchSegments,
 	tokenizeThreadSearchQuery,
-} from '../threadSearchPreview';
+} from '../../../../../../agent-chat/src/utils/threadSearchPreview';
 
 describe('tokenizeThreadSearchQuery', () => {
 	it('按空白分词并忽略空项', () => {

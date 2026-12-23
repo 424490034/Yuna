@@ -6,8 +6,8 @@
  */
 
 import { memo, useCallback, useRef } from 'react';
-import { useAuxBarContainers } from '../../hooks/useAuxBarContainers';
-import type { TFunction } from '../../i18n';
+import { useAuxBarContainers } from '../../../../../../agent-chat/src/hooks/useAuxBarContainers';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 /** AuxBarHost 入参 */
 export interface AuxBarHostProps {

@@ -7,7 +7,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { CLI_TOOLS } from '../settings/codeCli/cliTools';
+import { CLI_TOOLS } from '../../../../../../agent-chat/src/components/settings/codeCli/cliTools';
 
 // info 动态 profile id 前缀（与主进程 terminalCodeCliProfiles 的拼接约定一致）
 const CODECLI_PROFILE_ID_PREFIX = 'builtin:codecli-';

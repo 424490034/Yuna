@@ -4,12 +4,12 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-jest.mock('../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
 	useAppShellChromeCore: () => ({ t: (key: string) => key, shell: undefined }),
 	useAppShellSettings: () => ({ modelPickerItems: [] }),
 }));
 
-jest.mock('../../../extensions/usePluginSlotRegistrations', () => ({
+jest.mock('../../../../../../../agent-chat/src/extensions/usePluginSlotRegistrations', () => ({
 	usePluginSlotRegistrations: () => [
 		{
 			slotId: 'sidebar.right.tab',
@@ -20,27 +20,27 @@ jest.mock('../../../extensions/usePluginSlotRegistrations', () => ({
 	],
 }));
 
-jest.mock('../../../extensions/PluginSlotOutlet', () => ({
+jest.mock('../../../../../../../agent-chat/src/extensions/PluginSlotOutlet', () => ({
 	PluginSlotOutlet: ({ pluginId }: { pluginId?: string }) => (
 		<div data-testid="plugin-slot-outlet" data-plugin-id={pluginId} />
 	),
 }));
 
 // info 侧栏模块静态引入 markdown 渲染链，测试仅覆盖插件 tab 分支，桩替代避免无关 ESM 依赖加载
-jest.mock('../../panel/ChatMarkdown', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({
 	ChatMarkdown: () => null,
 }));
 
 // info 桩替代非当前分支子面板，避免其重依赖（import.meta / 图标资源）进入测试模块图
-jest.mock('../AgentFilePreviewPanel', () => ({ AgentFilePreviewPanel: () => null }));
-jest.mock('../AgentAiChangesPanel', () => ({ AgentAiChangesPanel: () => null }));
-jest.mock('../../panel/AgentSessionPanel', () => ({ AgentSessionPanel: () => null }));
-jest.mock('../../panel/TeamRoleWorkflowPanel', () => ({ TeamRoleWorkflowPanel: () => null }));
-jest.mock('../../asyncJobs/AsyncJobsPanel', () => ({ AsyncJobsPanel: () => null }));
-jest.mock('../EditorLeftSidebar', () => ({ EditorLeftSidebarGitPane: () => null }));
-jest.mock('../../common/VoidSelect', () => ({ VoidSelect: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/AgentFilePreviewPanel', () => ({ AgentFilePreviewPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/AgentAiChangesPanel', () => ({ AgentAiChangesPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentSessionPanel', () => ({ AgentSessionPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/TeamRoleWorkflowPanel', () => ({ TeamRoleWorkflowPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/asyncJobs/AsyncJobsPanel', () => ({ AsyncJobsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/EditorLeftSidebar', () => ({ EditorLeftSidebarGitPane: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/VoidSelect', () => ({ VoidSelect: () => null }));
 
-import { AgentRightSidebar, type AgentRightSidebarProps } from '../AgentRightSidebar';
+import { AgentRightSidebar, type AgentRightSidebarProps } from '../../../../../../../agent-chat/src/components/sidebar/AgentRightSidebar';
 
 /** 最小必填 props（仅 plugin-tab 分支消费的字段生效） */
 function buildProps(overrides: Partial<AgentRightSidebarProps> = {}): AgentRightSidebarProps {

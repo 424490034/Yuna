@@ -1,9 +1,9 @@
 // info DebugDockPanel 组装单测：会话列表渲染与无会话空态（子控制器全部 mock）
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { messagesZhCN } from '../../../i18n/messages.zh-CN';
-import type { IdeDapSessionSnapshot } from '../../../types/ipcTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { messagesZhCN } from '../../../../../../../agent-chat/src/i18n/messages.zh-CN';
+import type { IdeDapSessionSnapshot } from '../../../../../../../agent-chat/src/types/ipcTypes';
 import { DebugDockPanel } from '../DebugDockPanel';
 
 // info 可变会话快照（mock 工厂延迟读取，渲染前赋值）
@@ -54,7 +54,7 @@ jest.mock('../hooks/useDapBreakpointsSync', () => ({
 	useDapBreakpointsSync: () => ({ breakpoints: [], loading: false, refresh: jest.fn() }),
 }));
 
-jest.mock('../../../utils/debugStateStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/debugStateStore', () => ({
 	useLastDebugResult: () => null,
 }));
 

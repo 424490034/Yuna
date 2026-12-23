@@ -2,7 +2,7 @@
  * wavEncoder 测试：16k mono 16bit PCM WAV 头字段与样本编码。
  */
 
-import { encodePcmToWavBase64 } from '../wavEncoder';
+import { encodePcmToWavBase64 } from '../../../../../../../agent-chat/src/voice-discussion/utils/wavEncoder';
 
 /** base64 → 字节（测试解码用） */
 function decodeBase64(base64: string): Uint8Array {

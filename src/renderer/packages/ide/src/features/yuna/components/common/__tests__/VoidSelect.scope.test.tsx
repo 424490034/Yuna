@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { VoidSelect } from '../VoidSelect';
+import { VoidSelect } from '../../../../../../../agent-chat/src/components/common/VoidSelect';
 
 // 下拉选项，供作用域挂载断言使用
 const OPTIONS = [

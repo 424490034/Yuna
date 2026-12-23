@@ -2,13 +2,13 @@
  * explorerFileNesting 单测：默认规则嵌套、目录不参与、先匹配者优先。
  */
 
-import { nestSiblings } from '../explorerFileNesting';
+import { nestSiblings } from '../../../../../../agent-chat/src/explorer/explorerFileNesting';
 import {
 	DEFAULT_FILE_NESTING_PATTERNS,
 	formatFileNestingPatterns,
 	parseFileNestingPatterns,
-} from '../explorerSettings';
-import type { ExplorerNode } from '../explorerModel';
+} from '../../../../../../agent-chat/src/explorer/explorerSettings';
+import type { ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
 
 /** 构造文件节点 */
 function file(rel: string): ExplorerNode {

@@ -15,8 +15,8 @@ import {
 	resolveAtMenuArrowNav,
 	type AtMenuItem,
 	type ModelAtMenuSource,
-} from '../composerAtMention';
-import type { YunaFolder } from '../workspaceFolders';
+} from '../../../../../../agent-chat/src/utils/composerAtMention';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 知识库库行夹具（id 前缀 kb:，带下钻箭头） */
 const kbRow: AtMenuItem = {

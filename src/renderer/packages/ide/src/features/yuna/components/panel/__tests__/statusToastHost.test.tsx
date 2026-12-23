@@ -2,8 +2,8 @@
  * 状态提示宿主组件测：语气渲染、同 key 合并、动作单次触发与关闭。
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { StatusToastHost } from '../StatusToastHost';
-import { dismissAllStatusToasts, showStatusToast } from '../../../utils/statusToastStore';
+import { StatusToastHost } from '../../../../../../../agent-chat/src/components/panel/StatusToastHost';
+import { dismissAllStatusToasts, showStatusToast } from '../../../../../../../agent-chat/src/utils/statusToastStore';
 
 /** 推进合并窗口，让缓冲提示落盘 */
 function flushToastWindow(): void {

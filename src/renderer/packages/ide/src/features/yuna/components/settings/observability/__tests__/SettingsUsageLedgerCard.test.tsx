@@ -5,19 +5,19 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { aggregateUsageJournal } from '../../../../../../../../../../main/utils/aiRuntime/ide/stats/usageJournalAggregate';
-import { I18nProvider, useI18n } from '../../../../i18n';
-import type { UseObservabilityRpcState } from '../../../../hooks/useObservabilityRpc';
-import type { UsageJournalRangeData } from '../../../../utils/observabilityService';
+import { aggregateUsageJournal } from '../../../../../../../../agent-chat/src/vendor/main/utils/aiRuntime/ide/stats/usageJournalAggregate';
+import { I18nProvider, useI18n } from '../../../../../../../../agent-chat/src/i18n';
+import type { UseObservabilityRpcState } from '../../../../../../../../agent-chat/src/hooks/useObservabilityRpc';
+import type { UsageJournalRangeData } from '../../../../../../../../agent-chat/src/utils/observabilityService';
 
 /** Hook 替身 */
 const mockUseObservabilityRpc = jest.fn();
 
-jest.mock('../../../../hooks/useObservabilityRpc', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useObservabilityRpc', () => ({
   useObservabilityRpc: (options: unknown) => mockUseObservabilityRpc(options),
 }));
 
-import { SettingsUsageLedgerCard } from '../SettingsUsageLedgerCard';
+import { SettingsUsageLedgerCard } from '../../../../../../../../agent-chat/src/components/settings/observability/SettingsUsageLedgerCard';
 
 /** 构造聚合结果 */
 function createData(): UsageJournalRangeData {

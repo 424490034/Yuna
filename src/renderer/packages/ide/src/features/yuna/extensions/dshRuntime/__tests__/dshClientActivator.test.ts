@@ -14,7 +14,7 @@ import {
   configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
-import { pluginSlotRegistry } from '../../pluginSlotsCore';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { listDshPluginModuleIds, resetDshModulesForTest } from '../dshModuleRegistry';
 import {
   peekSyncedConfigEntry,

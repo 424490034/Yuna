@@ -1,11 +1,11 @@
-import { readLocal, writeLocal } from '../utils/localStore';
-import { debugLog } from '../utils/debugLog';
+import { readLocal, writeLocal } from '../../../../../agent-chat/src/utils/localStore';
+import { debugLog } from '../../../../../agent-chat/src/utils/debugLog';
 import { buildBrowserFingerprintStealthScript } from '../utils/browserFingerprintStealth';
 import { getBrowserHookScript } from '../utils/browserHookScript';
 import {
   fingerprintSettingsToInjectPatch,
   type FingerprintInjectPatch,
-} from '../utils/browserFingerprintNormalize';
+} from '../../../../../agent-chat/src/utils/browserFingerprintNormalize';
 import {
   resolveSecChUaPlatform,
   resolveUserAgentBrands,
@@ -48,10 +48,10 @@ import {
   IconWindowMaximize,
   IconWindowMinimize,
   IconWindowRestore,
-} from './common/icons';
-import type { TFunction } from '../i18n';
-import type { YunaShellWebviewElement } from '../types/yunaShell';
-import { useAppShellChromeCore } from './shell/appShellContexts';
+} from '../../../../../agent-chat/src/components/common/icons';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { YunaShellWebviewElement } from '../../../../../agent-chat/src/types/yunaShell';
+import { useAppShellChromeCore } from '../../../../../agent-chat/src/components/shell/appShellContexts';
 import { AnchoredPopover } from './common/AnchoredPopover';
 import { hideBootSplash } from '../utils/bootSplash';
 import {
@@ -60,7 +60,7 @@ import {
   DEFAULT_BROWSER_SIDEBAR_CONFIG,
   normalizeBrowserSidebarConfig,
   type BrowserSidebarSettingsConfig,
-} from '../utils/browserSidebarConfig';
+} from '../../../../../agent-chat/src/utils/browserSidebarConfig';
 
 type AgentRightSidebarView =
   'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents';

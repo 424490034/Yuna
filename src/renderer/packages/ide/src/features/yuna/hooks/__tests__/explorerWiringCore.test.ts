@@ -1,6 +1,6 @@
 /** explorerWiringCore 单测 — 分组映射 / 导入只读门禁 / 命令清单门控 */
 
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import type { ExplorerCommandGateInput } from '../../components/common/explorerQuickCommands';
 import {
 	buildExplorerQuickCommands,

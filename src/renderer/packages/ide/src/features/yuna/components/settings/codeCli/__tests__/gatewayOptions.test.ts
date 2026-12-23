@@ -1,11 +1,11 @@
 // info 编码 CLI 已配置网关选项纯函数单测
 
-import type { LocalModelGatewayView } from '../../../../../../../../../../shared/ide/localModelGateway';
-import { CodeCli } from '../../../../../../../../../../shared/types/codeCli';
+import type { LocalModelGatewayView } from '../../../../../../../../agent-chat/src/vendor/shared/ide/localModelGateway';
+import { CodeCli } from '../../../../../../../../agent-chat/src/vendor/shared/types/codeCli';
 import {
   collectGatewayModelOptions,
   filterRunningGatewaysForTool,
-} from '../gatewayOptions';
+} from '../../../../../../../../agent-chat/src/components/settings/codeCli/gatewayOptions';
 
 // info 构造网关视图（仅填用例所需字段）
 function makeGateway(

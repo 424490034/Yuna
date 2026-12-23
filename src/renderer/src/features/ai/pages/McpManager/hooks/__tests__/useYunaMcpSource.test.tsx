@@ -4,7 +4,7 @@ import type { McpOperationResult } from '../useYunaMcpSource';
 
 // info 避免加载完整 yuna 面板入口
 jest.mock(
-  '../../../../../../../packages/ide/src/features/yuna/panelEntry',
+  '../../../../../../../packages/agent-chat/src/panelEntry',
   () => ({
     installPlatformYunaShell: jest.fn(),
   }),

@@ -2,25 +2,25 @@
  * desktopShellInitStartupPref.test.ts — 二次布局决策同口径优先并自愈缓存缺失
  */
 import { runDesktopShellInit } from '../desktopShellInit';
-import * as shellLayoutStorage from '../shellLayoutStorage';
-import * as preferencesSettings from '../../../utils/preferencesSettings';
+import * as shellLayoutStorage from '../../../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import * as preferencesSettings from '../../../../../../../agent-chat/src/utils/preferencesSettings';
 
-jest.mock('../../../utils/localStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/localStore', () => ({
 	hydrateLocalStore: jest.fn(async () => undefined),
 	writeLocal: jest.fn(),
 	readLocal: jest.fn(() => null),
 }));
-jest.mock('../../../utils/debugLog', () => ({ debugLog: jest.fn() }));
+jest.mock('../../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: jest.fn() }));
 jest.mock('../../../utils/bootSplash', () => ({ hideBootSplash: jest.fn() }));
-jest.mock('../../../utils/appearanceSettings', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/appearanceSettings', () => ({
 	normalizeAppearanceSettings: jest.fn(() => ({})),
 	appearanceToUiPatch: jest.fn(() => ({})),
 }));
-jest.mock('../../../utils/initialWindowTheme', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/initialWindowTheme', () => ({
 	readInitialWindowThemeSnapshot: jest.fn(() => null),
 	readWindowThemeSearchString: jest.fn(() => ''),
 }));
-jest.mock('../../../utils/bootAnimRunner', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/bootAnimRunner', () => ({
 	readBootAnimPreference: jest.fn(() => ({
 		disabled: false,
 		animId: '',
@@ -30,21 +30,21 @@ jest.mock('../../../utils/bootAnimRunner', () => ({
 	})),
 	writeBootAnimPreference: jest.fn(),
 }));
-jest.mock('../../../utils/colorMode', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/colorMode', () => ({
 	readPrefersDark: jest.fn(() => false),
 	readStoredColorMode: jest.fn(() => 'system'),
 	resolveEffectiveScheme: jest.fn(() => 'light'),
 	writeStoredColorMode: jest.fn(),
 }));
-jest.mock('../../../i18n', () => ({
+jest.mock('../../../../../../../agent-chat/src/i18n', () => ({
 	normalizeLocale: jest.fn(() => 'en'),
 }));
 // info 保留归一化真实实现，仅替换首帧本地读取（per-test 指定 LS 偏好）
-jest.mock('../../../utils/preferencesSettings', () => {
-	const actual = jest.requireActual('../../../utils/preferencesSettings');
+jest.mock('../../../../../../../agent-chat/src/utils/preferencesSettings', () => {
+	const actual = jest.requireActual('../../../../../../../agent-chat/src/utils/preferencesSettings');
 	return { ...actual, readStartupWindowPreference: jest.fn(() => 'system') };
 });
-jest.mock('../shellLayoutStorage', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/shellLayoutStorage', () => ({
 	clampSidebarLayout: (left: number, right: number) => ({ left, right }),
 	readSidebarLayout: () => ({ left: 300, right: 300 }),
 	readStoredShellLayoutModeFromKey: jest.fn(() => 'editor'),

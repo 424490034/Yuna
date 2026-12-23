@@ -1,7 +1,7 @@
 /** 模型计价抽屉表单：目录映射、provider 归一化、加价与单模型峰谷转换 */
-import type { PetModelPrice } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
-import type { UserLlmProvider, UserModelEntry } from '../../../../utils/modelCatalog';
-import { buildFormValues, buildPriceFromForm } from '../modelPricingForm';
+import type { PetModelPrice } from '../../../../../../../../agent-chat/src/vendor/main/utils/petDesktop/petSettings';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../../../agent-chat/src/utils/modelCatalog';
+import { buildFormValues, buildPriceFromForm } from '../../../../../../../../agent-chat/src/components/settings/models/modelPricingForm';
 
 /** 提供商夹具（平台目录 id 带 ocp- 前缀） */
 const providers: UserLlmProvider[] = [

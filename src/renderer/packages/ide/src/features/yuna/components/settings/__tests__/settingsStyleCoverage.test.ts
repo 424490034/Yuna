@@ -11,7 +11,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
 /** yuna 功能目录 */
-const FEATURE_ROOT = 'src/renderer/packages/ide/src/features/yuna';
+const FEATURE_ROOT = 'src/renderer/packages/agent-chat/src';
 /** 样式表目录 */
 const STYLE_DIR = join(FEATURE_ROOT, 'styles');
 /** 需要覆盖的组件目录 */

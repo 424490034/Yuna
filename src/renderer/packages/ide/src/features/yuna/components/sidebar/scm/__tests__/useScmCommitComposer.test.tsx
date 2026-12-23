@@ -4,14 +4,14 @@
 
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import { useScmViewPrefs } from '../../../../hooks/useScmViewPrefs';
-import { notifyScmError } from '../../../../hooks/useScmErrorToast';
-import { useScmCommitComposer, type ScmCommitComposerParams } from '../useScmCommitComposer';
-import type { ScmCommitOnceAction } from '../types';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { useScmViewPrefs } from '../../../../../../../../agent-chat/src/hooks/useScmViewPrefs';
+import { notifyScmError } from '../../../../../../../../agent-chat/src/hooks/useScmErrorToast';
+import { useScmCommitComposer, type ScmCommitComposerParams } from '../../../../../../../../agent-chat/src/components/sidebar/scm/useScmCommitComposer';
+import type { ScmCommitOnceAction } from '../../../../../../../../agent-chat/src/components/sidebar/scm/types';
 
 // 错误提示桩：断言空消息拦截时的通知载荷
-jest.mock('../../../../hooks/useScmErrorToast', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useScmErrorToast', () => ({
 	notifyScmError: jest.fn(),
 }));
 

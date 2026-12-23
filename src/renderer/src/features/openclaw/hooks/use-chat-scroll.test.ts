@@ -3,7 +3,7 @@ import { useChatScroll, AT_BOTTOM_THRESHOLD_PX } from './use-chat-scroll';
 
 // 模拟 IDE 偏好 hook：测试按用例切换「会话自动滚动」开关
 const mockAutoScrollEnabledRef = { current: true };
-jest.mock('../../../../packages/ide/src/features/yuna/hooks/useChatAutoScrollEnabled', () => ({
+jest.mock('../../../../packages/agent-chat/src/hooks/useChatAutoScrollEnabled', () => ({
   useChatAutoScrollEnabled: () => mockAutoScrollEnabledRef.current,
 }));
 

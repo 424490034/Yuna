@@ -3,8 +3,8 @@
  */
 
 import { saveTabs } from '../utils/saveTabs';
-import { getEditorDiskBaseline, setEditorDiskBaseline } from '../../utils/editorDiskBaseline';
-import type { EditorTab } from '../../components/editor/EditorTabBar';
+import { getEditorDiskBaseline, setEditorDiskBaseline } from '../../../../../../agent-chat/src/utils/editorDiskBaseline';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
 
 /** 构造待保存 tab（可覆写字段） */
 function makeTab(id: string, overrides: Partial<EditorTab> = {}): EditorTab {

@@ -4,8 +4,8 @@
  * 状态随 props 刷新；round 推进更新文案。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ComposerLoopStatusBar } from '../ComposerLoopStatusBar';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ComposerLoopStatusBar } from '../../../../../../../agent-chat/src/components/panel/ComposerLoopStatusBar';
 
 /** 基线 props（运行中第 2 轮 / 上限 10） */
 function makeProps(overrides: Partial<Parameters<typeof ComposerLoopStatusBar>[0]> = {}) {

@@ -2,9 +2,9 @@
  * AgentWebSearchCard 渲染测试：提供方/模型/来源/用量、外开安全、缺字段隐藏、空来源与折叠。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { WebSearchDetails, WebSearchSource } from '../../../utils/webSearchDetails';
-import { AgentWebSearchCard } from '../AgentWebSearchCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { WebSearchDetails, WebSearchSource } from '../../../../../../../agent-chat/src/utils/webSearchDetails';
+import { AgentWebSearchCard } from '../../../../../../../agent-chat/src/components/panel/AgentWebSearchCard';
 
 /** 构造来源列表 */
 function makeSources(count: number): WebSearchSource[] {

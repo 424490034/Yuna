@@ -5,16 +5,16 @@
  * @jest-environment jsdom
  */
 import { render, screen, fireEvent } from '@testing-library/react';
-import { VoiceProfileCard } from '../VoiceProfileCard';
-import type { VoiceProfile } from '../../../../../../../../../../shared/ide/voiceTtsSettings';
+import { VoiceProfileCard } from '../../../../../../../../agent-chat/src/components/settings/general/VoiceProfileCard';
+import type { VoiceProfile } from '../../../../../../../../agent-chat/src/vendor/shared/ide/voiceTtsSettings';
 
 // info i18n 真实字典（组件断言中文文案）
-jest.mock('../../../../i18n', () => ({
+jest.mock('../../../../../../../../agent-chat/src/i18n', () => ({
   useI18n: () => ({ t: (key: string) => zhTexts[key] ?? key }),
 }));
 
 // info gptsovits 动作请求打桩（voices-list 返回空，避免网络）
-jest.mock('../../../../apis/gptsovits', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/gptsovits', () => ({
   useGptSovitsAction: () => [null, jest.fn(async () => ({ data: { ok: true, data: { voices: [] } } }))],
 }));
 

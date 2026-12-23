@@ -4,18 +4,18 @@
  * 无 interruptedReason 时按钮保持可用。
  */
 import { act, fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-jest.mock('../../../apis/voice', () => ({
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+jest.mock('../../../../../../../agent-chat/src/apis/voice', () => ({
 	useSpeakVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
 	useStopVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
 }));
-import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../ToolApprovalCard';
-import { AgentMistakeLimitDialog, type MistakeLimitPayload } from '../AgentMistakeLimitDialog';
-import { PlanQuestionDialog } from '../PlanQuestionDialog';
-import { AskFormDialog } from '../AskFormDialog';
+import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../../../../../../../agent-chat/src/components/panel/ToolApprovalCard';
+import { AgentMistakeLimitDialog, type MistakeLimitPayload } from '../../../../../../../agent-chat/src/components/panel/AgentMistakeLimitDialog';
+import { PlanQuestionDialog } from '../../../../../../../agent-chat/src/components/panel/PlanQuestionDialog';
+import { AskFormDialog } from '../../../../../../../agent-chat/src/components/panel/AskFormDialog';
 import { parseAskForm } from '../../../../../../../../../shared/ide/askForm/parse';
-import type { PlanQuestion } from '../../../utils/planParser';
-import type { AgentUserInputRequest } from '../../../types/agentSessionTypes';
+import type { PlanQuestion } from '../../../../../../../agent-chat/src/utils/planParser';
+import type { AgentUserInputRequest } from '../../../../../../../agent-chat/src/types/agentSessionTypes';
 
 // info jsdom 未实现 scrollIntoView，审批卡挂载 effect 需要 stub
 Element.prototype.scrollIntoView = () => {};

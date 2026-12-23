@@ -1,6 +1,6 @@
 // info acpWarmup 测试：pending/触发中转圈；dormant/failed 可点；ready 只读
 
-import { resolveWarmupPillState } from '../acpWarmup';
+import { resolveWarmupPillState } from '../../../../../../agent-chat/src/utils/acpWarmup';
 
 describe('resolveWarmupPillState', () => {
   it('pending 或触发中转圈且不可点', () => {

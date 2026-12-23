@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 // 多行粘贴驻留确认卡：替代阻塞式 window.confirm，纯展示，决策由 onResolve 回传
 type PtyTerminalPasteConfirmProps = {

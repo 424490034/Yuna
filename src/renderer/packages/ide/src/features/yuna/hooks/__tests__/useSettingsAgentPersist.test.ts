@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // info 即时保存链路埋在大型 hook 内，直接挂载成本过高，按源码锚点校验落盘字段
-const settingsSource = readFileSync(join(__dirname, '..', 'useSettings.ts'), 'utf8');
+const settingsSource = readFileSync(join(__dirname, '../../../../../../agent-chat/src/hooks', 'useSettings.ts'), 'utf8');
 // info 全量保存链路同样按源码锚点校验 agent 白名单
 const persistSource = readFileSync(join(__dirname, '..', 'useSettingsPersistence.ts'), 'utf8');
 
@@ -64,3 +64,5 @@ describe('设置全量持久化（agent）', () => {
 		expect(persistSource).toContain('providerMaxConcurrency: sanitizedAgent.providerMaxConcurrency,');
 	});
 });
+
+

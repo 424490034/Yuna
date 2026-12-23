@@ -5,8 +5,8 @@ import {
 	planThreadDetailHints,
 	replaceThreadVersions,
 	versionRecordsEqual,
-} from '../threadListVersionState';
-import type { ThreadInfo } from '../../types/threadTypes';
+} from '../../../../../../agent-chat/src/hooks/threadListVersionState';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造侧栏线程行 */
 function row(id: string, updatedAt: number, extra: Partial<ThreadInfo> = {}): ThreadInfo {

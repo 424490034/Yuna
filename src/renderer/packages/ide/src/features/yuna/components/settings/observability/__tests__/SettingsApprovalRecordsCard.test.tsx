@@ -5,19 +5,19 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider, useI18n } from '../../../../i18n';
-import type { UseObservabilityRpcState } from '../../../../hooks/useObservabilityRpc';
-import type { ApprovalReplayData } from '../../../../utils/observabilityService';
+import { I18nProvider, useI18n } from '../../../../../../../../agent-chat/src/i18n';
+import type { UseObservabilityRpcState } from '../../../../../../../../agent-chat/src/hooks/useObservabilityRpc';
+import type { ApprovalReplayData } from '../../../../../../../../agent-chat/src/utils/observabilityService';
 import type { ToolApprovalReplayEntry } from '../../../../../../../../../../main/utils/aiRuntime/ide/session/toolApprovalRecordsCore';
 
 /** Hook 替身 */
 const mockUseObservabilityRpc = jest.fn();
 
-jest.mock('../../../../hooks/useObservabilityRpc', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useObservabilityRpc', () => ({
   useObservabilityRpc: (options: unknown) => mockUseObservabilityRpc(options),
 }));
 
-import { SettingsApprovalRecordsCard } from '../SettingsApprovalRecordsCard';
+import { SettingsApprovalRecordsCard } from '../../../../../../../../agent-chat/src/components/settings/observability/SettingsApprovalRecordsCard';
 
 /** 回放条目测试数据 */
 function entry(overrides: Partial<ToolApprovalReplayEntry> = {}): ToolApprovalReplayEntry {

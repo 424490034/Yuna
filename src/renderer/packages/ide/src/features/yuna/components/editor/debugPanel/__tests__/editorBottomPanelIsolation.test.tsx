@@ -13,8 +13,8 @@ import {
   readLocal,
   resetLocalStoreForTests,
   writeLocal,
-} from '../../../../utils/localStore';
-import type { EditorPtySession } from '../../../../hooks/useEditorTabs';
+} from '../../../../../../../../agent-chat/src/utils/localStore';
+import type { EditorPtySession } from '../../../../../../../../agent-chat/src/hooks/useEditorTabs';
 import type { TerminalPaneTree } from '../../../terminalShared/terminalSplitLayout';
 
 /** 国际化桩：直接返回键名 */
@@ -34,7 +34,7 @@ jest.mock('../../../menus/NewTerminalMenu', () => ({
   NewTerminalMenu: () => null,
 }));
 
-jest.mock('../../../common/icons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/icons', () => ({
   IconCloseSmall: () => null,
   IconPlus: () => null,
 }));
@@ -51,12 +51,12 @@ jest.mock('../../panels/OutputPanel', () => ({
   OutputPanel: () => null,
 }));
 
-jest.mock('../../../../utils/acpStreamStore', () => ({
+jest.mock('../../../../../../../../agent-chat/src/utils/acpStreamStore', () => ({
   getAcpVisibleThreadId: () => null,
   subscribeAcpStream: () => () => undefined,
 }));
 
-jest.mock('../../../../hooks/useEditorTabs', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useEditorTabs', () => ({
   EDITOR_TERMINAL_H_MIN: 120,
   EDITOR_TERMINAL_H_MAX_RATIO: 0.5,
 }));

@@ -3,9 +3,9 @@
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
-import { I18nProvider } from '../../../i18n';
-import type { UseOpenClawModelDiscoveryResult } from '../../../hooks/useOpenClawModelDiscovery';
-import { OpenClawModelPickerField } from '../OpenClawModelPickerField';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { UseOpenClawModelDiscoveryResult } from '../../../../../../../agent-chat/src/hooks/useOpenClawModelDiscovery';
+import { OpenClawModelPickerField } from '../../../../../../../agent-chat/src/components/settings/OpenClawModelPickerField';
 
 /** 构造模型发现桩（默认包含两个候选模型） */
 function makeDiscovery(

@@ -1,12 +1,12 @@
 /**
  * 渲染 worker 纯逻辑测试：diff 解析结果与同步实现一致，超大/超行输入降级不触发语法高亮。
  */
-import { classifyUnifiedDiffLines } from '../unifiedDiffLines';
+import { classifyUnifiedDiffLines } from '../../../../../../agent-chat/src/utils/unifiedDiffLines';
 import { runAgentRenderTask } from '../agentRenderWorkerCore';
 import {
 	AGENT_RENDER_MAX_HIGHLIGHT_CHARS,
 	AGENT_RENDER_MAX_HIGHLIGHT_LINES,
-} from '../agentRenderWorkerProtocol';
+} from '../../../../../../agent-chat/src/utils/agentRenderWorkerProtocol';
 
 describe('runAgentRenderTask diff', () => {
 	it('拆分与分类结果和主线程实现一致', async () => {

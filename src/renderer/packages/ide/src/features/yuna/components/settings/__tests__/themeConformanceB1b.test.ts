@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
 /** yuna 功能目录 */
-const FEATURE_ROOT = 'src/renderer/packages/ide/src/features/yuna';
+const FEATURE_ROOT = 'src/renderer/packages/agent-chat/src';
 /** 设置页组件目录 */
 const SETTINGS_DIR = join(FEATURE_ROOT, 'components/settings');
 /** yuna 样式目录 */

@@ -1,19 +1,19 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { changeBadgeLabel, changeBadgeVariant } from './gitBadge';
-import { FileTypeIcon } from './fileTypeIcons';
-import type { TFunction } from '../../i18n';
-import { IconChevron, IconEye } from './icons';
-import type { GitPathStatusMap } from '../../explorer/types';
+import { changeBadgeLabel, changeBadgeVariant } from '../../../../../../agent-chat/src/components/common/gitBadge';
+import { FileTypeIcon } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { IconChevron, IconEye } from '../../../../../../agent-chat/src/components/common/icons';
+import type { GitPathStatusMap } from '../../../../../../agent-chat/src/explorer/types';
 import {
 	agentFilePreviewPathToLang,
 	buildGitSidebarDiffLineRender,
 	ensureAgentFilePreviewLang,
 	getAgentFilePreviewHighlighter,
 	type GitSidebarDiffLineRender,
-} from '../../utils/agentFilePreviewShiki';
-import { useDomColorScheme } from '../../utils/useDomColorScheme';
-import { classifyUnifiedDiffLines, type UnifiedDiffLineKind } from '../../utils/unifiedDiffLines';
+} from '../../../../../../agent-chat/src/utils/agentFilePreviewShiki';
+import { useDomColorScheme } from '../../../../../../agent-chat/src/utils/useDomColorScheme';
+import { classifyUnifiedDiffLines, type UnifiedDiffLineKind } from '../../../../../../agent-chat/src/utils/unifiedDiffLines';
 
 /** 达到条数后 Agent 侧栏 Git 卡片使用虚拟列表（卡片含 diff，高度由 measureElement 测量） */
 export const AGENT_GIT_SCM_VIRTUAL_THRESHOLD = 8;

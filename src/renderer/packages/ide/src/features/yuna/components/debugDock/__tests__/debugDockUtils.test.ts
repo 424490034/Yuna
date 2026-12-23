@@ -1,6 +1,6 @@
 // info debugDock 纯工具单测：断点分组、栈帧定位、launch/attach 参数、变量树合并
 
-import type { DapStackFrame } from '../../../apis/dap';
+import type { DapStackFrame } from '../../../../../../../agent-chat/src/apis/dap';
 import {
 	buildAttachParams,
 	buildLaunchParams,

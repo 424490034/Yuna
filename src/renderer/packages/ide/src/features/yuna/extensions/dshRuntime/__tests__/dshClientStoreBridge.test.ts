@@ -8,8 +8,8 @@ import {
   notifySubscribers,
   shallowEqual,
   type ActionsDecl,
-} from '../dshClientStoreBridge';
-import { Storage } from '../../../../../utils/storage';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import { Storage } from '../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/utils/storage';
 
 describe('dshClientStoreBridge', () => {
   it('shallowEqual 按对象自有键、Map/Set 内容与数组位置比较', () => {

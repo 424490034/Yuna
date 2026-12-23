@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
-import type { TFunction } from '../../../i18n';
-import { MediaAttachmentView } from '../media/MediaAttachmentView';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
+import { MediaAttachmentView } from '../../../../../../../agent-chat/src/components/panel/media/MediaAttachmentView';
 
 const t = ((key: string) => key) as unknown as TFunction;
 

@@ -2,12 +2,12 @@
  * mcpImportParser 单测：市场 MCP JSON 多格式解析、transport 归一与导入冲突检测
  */
 
-import type { McpServerConfig } from '../../../../types/mcpTypes';
+import type { McpServerConfig } from '../../../../../../../../agent-chat/src/types/mcpTypes';
 import {
   findImportConflicts,
   parseMcpImportJson,
   slugifyServerId,
-} from '../mcpImportParser';
+} from '../../../../../../../../agent-chat/src/components/settings/market/mcpImportParser';
 
 /** 构造既有 server（冲突判定用，仅 name 参与比较） */
 function existingServer(name: string): McpServerConfig {

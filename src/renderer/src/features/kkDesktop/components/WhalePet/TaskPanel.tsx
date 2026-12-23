@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { I18nProvider } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { I18nProvider } from '../../../../../packages/agent-chat/src/panelEntry';
 import { usePetDesktopFocusThread } from '../../../../apis/ai/petDesktop';
 import { Theme } from '../../../../consts/theme';
 import { FontSize } from '../../../../styles/FontSize';

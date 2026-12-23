@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { useGridLayout } from '../../components/editor/grid/useGridLayout';
-import { resolveOpenTargetGroupId, useEditorGroupsCore } from '../useEditorGroups';
-import type { EditorGroupModel } from '../useEditorGroups';
+import { useGridLayout } from '../../../../../../agent-chat/src/components/editor/grid/useGridLayout';
+import { resolveOpenTargetGroupId, useEditorGroupsCore } from '../../../../../../agent-chat/src/hooks/useEditorGroups';
+import type { EditorGroupModel } from '../../../../../../agent-chat/src/hooks/useEditorGroups';
 
 /** 组装 grid + groups；G 为最新服务 API 引用 */
 function setup() {

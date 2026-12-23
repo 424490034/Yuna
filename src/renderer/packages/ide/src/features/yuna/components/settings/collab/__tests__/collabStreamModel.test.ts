@@ -1,13 +1,13 @@
 /**
  * 共享会话流模型：重同步窗口内的增量保留与旧缓冲裁剪。
  */
-import type { CollabHostFrame, CollabMessageEntry } from '../../../../types/collabTypes';
-import { sha256Hex } from '../digestCore';
+import type { CollabHostFrame, CollabMessageEntry } from '../../../../../../../../agent-chat/src/types/collabTypes';
+import { sha256Hex } from '../../../../../../../../agent-chat/src/components/settings/collab/digestCore';
 import {
 	applyCollabFrame,
 	createCollabStreamState,
 	toMessageViews,
-} from '../collabStreamModel';
+} from '../../../../../../../../agent-chat/src/components/settings/collab/collabStreamModel';
 
 /** 构造消息条目 */
 function makeEntry(id: string, content: string): CollabMessageEntry {

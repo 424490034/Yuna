@@ -1,11 +1,11 @@
 /** 组合器附件 Hook：重复提交同名 File 对象只发起一次流式上传。 */
 // @jest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import type { TFunction } from '../../i18n';
-import { useComposerAttachments } from '../useComposerAttachments';
-import { uploadComposerAttachmentFile } from '../../utils/dshComposerFileUpload';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { useComposerAttachments } from '../../../../../../agent-chat/src/hooks/useComposerAttachments';
+import { uploadComposerAttachmentFile } from '../../../../../../agent-chat/src/utils/dshComposerFileUpload';
 
-jest.mock('../../utils/dshComposerFileUpload', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/dshComposerFileUpload', () => ({
 	uploadComposerAttachmentFile: jest.fn(),
 }));
 

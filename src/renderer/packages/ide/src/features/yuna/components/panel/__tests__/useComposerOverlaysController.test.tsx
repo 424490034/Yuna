@@ -2,33 +2,33 @@
 import { createRef } from 'react';
 import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { I18nProvider } from '../../../i18n';
-import { useComposerAtMention } from '../../../hooks/useComposerAtMention';
-import { useComposerKnowledgeBases } from '../../../hooks/useComposerKnowledgeBases';
-import { useComposerSlashCommand } from '../../../hooks/useComposerSlashCommand';
-import { useComposerUrlCompletion } from '../../../hooks/useComposerUrlCompletion';
-import { useUrlCompletionSchemes } from '../../../apis/urlCompletion';
-import { useAppShellSettings, useAppShellSettingsOptional, useAppShellWorkspace } from '../../shell/appShellContexts';
-import { useComposerMcpMenu } from '../useComposerMcpMenu';
-import { useComposerOverlaysController } from '../useComposerOverlaysController';
-import type { UseComposerOverlaysControllerParams } from '../composerOverlaysTypes';
-import type { ComposerPlusMcpItem } from '../../menus/ComposerPlusMenu';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { useComposerAtMention } from '../../../../../../../agent-chat/src/hooks/useComposerAtMention';
+import { useComposerKnowledgeBases } from '../../../../../../../agent-chat/src/hooks/useComposerKnowledgeBases';
+import { useComposerSlashCommand } from '../../../../../../../agent-chat/src/hooks/useComposerSlashCommand';
+import { useComposerUrlCompletion } from '../../../../../../../agent-chat/src/hooks/useComposerUrlCompletion';
+import { useUrlCompletionSchemes } from '../../../../../../../agent-chat/src/apis/urlCompletion';
+import { useAppShellSettings, useAppShellSettingsOptional, useAppShellWorkspace } from '../../../../../../../agent-chat/src/components/shell/appShellContexts';
+import { useComposerMcpMenu } from '../../../../../../../agent-chat/src/components/panel/useComposerMcpMenu';
+import { useComposerOverlaysController } from '../../../../../../../agent-chat/src/components/panel/useComposerOverlaysController';
+import type { UseComposerOverlaysControllerParams } from '../../../../../../../agent-chat/src/components/panel/composerOverlaysTypes';
+import type { ComposerPlusMcpItem } from '../../../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
 
-jest.mock('../useComposerMcpMenu', () => ({ useComposerMcpMenu: jest.fn() }));
-jest.mock('../../../hooks/useComposerAtMention', () => ({ useComposerAtMention: jest.fn() }));
-jest.mock('../../../hooks/useComposerKnowledgeBases', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/useComposerMcpMenu', () => ({ useComposerMcpMenu: jest.fn() }));
+jest.mock('../../../../../../../agent-chat/src/hooks/useComposerAtMention', () => ({ useComposerAtMention: jest.fn() }));
+jest.mock('../../../../../../../agent-chat/src/hooks/useComposerKnowledgeBases', () => ({
 	useComposerKnowledgeBases: jest.fn(),
 }));
-jest.mock('../../../hooks/useComposerSlashCommand', () => ({ useComposerSlashCommand: jest.fn() }));
-jest.mock('../../../hooks/useComposerUrlCompletion', () => ({ useComposerUrlCompletion: jest.fn() }));
-jest.mock('../../../apis/urlCompletion', () => ({ useUrlCompletionSchemes: jest.fn() }));
+jest.mock('../../../../../../../agent-chat/src/hooks/useComposerSlashCommand', () => ({ useComposerSlashCommand: jest.fn() }));
+jest.mock('../../../../../../../agent-chat/src/hooks/useComposerUrlCompletion', () => ({ useComposerUrlCompletion: jest.fn() }));
+jest.mock('../../../../../../../agent-chat/src/apis/urlCompletion', () => ({ useUrlCompletionSchemes: jest.fn() }));
 // info 联网搜索入口可用性由独立 hook 提供，装配测试直接给定判定
 let mockWebSearchAvailable = true;
-jest.mock('../../../hooks/useWebSearchAvailability', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useWebSearchAvailability', () => ({
 	useWebSearchAvailability: () => ({ available: mockWebSearchAvailable, loaded: true }),
 	notifyWebSearchConfigChanged: jest.fn(),
 }));
-jest.mock('../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
 	useAppShellSettings: jest.fn(),
 	// info 可选读取与必选读取共享同一 mock 值，保证两条读取路径看到相同设置
 	useAppShellSettingsOptional: jest.fn(),
@@ -37,7 +37,7 @@ jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellChromeCore: () => ({ shell: null }),
 }));
 // info 文件图标模块依赖 react-dom/server（常驻 MessagePort），与控制器装配无关
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,

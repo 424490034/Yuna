@@ -8,7 +8,7 @@ import {
 	MAIN_ROOT_KEY,
 	resolveFileTarget,
 	type YunaFolder,
-} from '../utils/workspaceFolders';
+} from '../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 断点行最小合法行号（1-based） */
 const MIN_LINE_NUMBER = 1;

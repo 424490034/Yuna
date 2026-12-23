@@ -10,12 +10,12 @@ import {
   createTerminalInstance,
   type TerminalInstance,
   type TerminalRenderTheme,
-} from '../../../terminalShared/terminalXtermFactory';
+} from '../../../../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory';
 import { createTerminalImageAddon } from '../../../terminalShared/terminalImageAddon';
-import type { TerminalAppSettings } from '../../../terminalWindow/terminalSettings';
+import type { TerminalAppSettings } from '../../../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 import { useTerminalXtermInstance } from '../useTerminalXtermInstance';
 
-jest.mock('../../../terminalShared/terminalXtermFactory', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory', () => ({
   createTerminalInstance: jest.fn(),
 }));
 

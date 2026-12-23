@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../useCommitMessageHistory';
+import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../../../../../agent-chat/src/hooks/useCommitMessageHistory';
 
 type Shell = NonNullable<Window['yunaShell']>;
 

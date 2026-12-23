@@ -6,9 +6,9 @@ import '@testing-library/jest-dom';
 import React from 'react';
 import { Modal } from 'antd';
 
-import type { DesignBrief } from '../../../../../../../../../shared/ide/discussionSettings';
-import { I18nProvider } from '../../../i18n';
-import { BriefCard } from '../BriefCard';
+import type { DesignBrief } from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { BriefCard } from '../../../../../../../agent-chat/src/voice-discussion/components/BriefCard';
 
 /** 构造 Brief */
 function makeBrief(): DesignBrief {

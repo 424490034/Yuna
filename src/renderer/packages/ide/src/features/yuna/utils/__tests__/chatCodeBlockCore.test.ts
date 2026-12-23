@@ -7,7 +7,7 @@ import {
 	normalizeCodeLanguage,
 	reduceCodeCopyState,
 	resolveCodeCopyLabelKey,
-} from '../chatCodeBlockCore';
+} from '../../../../../../agent-chat/src/utils/chatCodeBlockCore';
 
 describe('buildCodeLines', () => {
 	it('空代码返回空数组，不产生行号', () => {

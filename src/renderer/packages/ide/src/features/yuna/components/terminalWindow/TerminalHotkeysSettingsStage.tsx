@@ -1,10 +1,10 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import type { TFunction } from '../../i18n';
-import { TERMINAL_HOTKEY_IDS, defaultPlatformHotkeysTable, type TerminalHotkeyId } from './terminalHotkeyDefaults';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { TERMINAL_HOTKEY_IDS, defaultPlatformHotkeysTable, type TerminalHotkeyId } from '../../../../../../agent-chat/src/components/terminalWindow/terminalHotkeyDefaults';
 import { readHotkeyPlatform } from './terminalHotkeyPlatform';
 import { getHotkeysConfigRecursiveStatic } from './terminalHotkeyMatcher';
-import type { TerminalAppSettings, TerminalHotkeysUserMap } from './terminalSettings';
-import { mergeResolvedTerminalHotkeysMap } from './terminalSettings';
+import type { TerminalAppSettings, TerminalHotkeysUserMap } from '../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
+import { mergeResolvedTerminalHotkeysMap } from '../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 import { TerminalHotkeyInputModal } from './TerminalHotkeyInputModal';
 
 type Props = {

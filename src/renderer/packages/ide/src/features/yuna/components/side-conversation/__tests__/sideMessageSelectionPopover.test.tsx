@@ -1,6 +1,6 @@
 /** 选区浮层：两项回调 / 点击外部关闭 / Esc 关闭 / 空文本不渲染 */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { SideMessageSelectionPopover } from '../SideMessageSelectionPopover';
+import { SideMessageSelectionPopover } from '../../../../../../../agent-chat/src/components/side-conversation/SideMessageSelectionPopover';
 
 /** 既有窗口根容器桩（portal 目标） */
 const container = document.createElement('div');

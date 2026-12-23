@@ -1,10 +1,10 @@
 // info useThreads 显式工作区作用域：抽屉列表/焦点与窗口根隔离
 // info devEnv 依赖 import.meta，Jest（CJS）不可解析，直接置为关闭
-jest.mock('../../components/panel/devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
 
 import { renderHook, act } from '@testing-library/react';
-import { useThreads } from '../useThreads';
+import { useThreads } from '../../../../../../agent-chat/src/hooks/useThreads';
 
 // info 构造最小平台壳：记录调用通道与参数
 function createShell(

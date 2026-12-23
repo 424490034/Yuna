@@ -6,7 +6,7 @@
  */
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import { ScmGraphView } from '../ScmGraphView';
 
 type Shell = NonNullable<Window['yunaShell']>;

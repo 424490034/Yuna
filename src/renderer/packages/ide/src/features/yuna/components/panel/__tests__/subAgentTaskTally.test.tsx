@@ -2,12 +2,12 @@
  * 子代理卡片组完成度摘要组件测试：验证空组不渲染、完成比例文案与失败/运行中计数。
  */
 import { render } from '@testing-library/react';
-import { defaultT } from '../../../i18n';
+import { defaultT } from '../../../../../../../agent-chat/src/i18n';
 import type {
 	AgentLifecycleStatus,
 	AgentSessionSnapshotAgent,
-} from '../../../types/agentSessionTypes';
-import { SubAgentTaskTally } from '../SubAgentTaskTally';
+} from '../../../../../../../agent-chat/src/types/agentSessionTypes';
+import { SubAgentTaskTally } from '../../../../../../../agent-chat/src/components/panel/SubAgentTaskTally';
 
 /** 构造仅关注状态的子代理快照条目 */
 function makeAgent(

@@ -4,10 +4,10 @@ import { AboutDialog } from '../common/AboutDialog';
 import { MenubarFileMenu } from '../menus/MenubarFileMenu';
 import { MenubarWindowMenu } from '../menus/MenubarWindowMenu';
 import { quickOpenPrimaryShortcutLabel, saveShortcutLabel } from '../common/quickOpenPalette';
-import { IconChevron, IconSearch, IconSettings } from '../common/icons';
-import type { TFunction } from '../../i18n';
+import { IconChevron, IconSearch, IconSettings } from '../../../../../../agent-chat/src/components/common/icons';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import type { MenubarMenuId } from '../../hooks/useMenubarMenuReducer';
-import type { ShellLayoutMode } from './shellLayoutStorage';
+import type { ShellLayoutMode } from '../../../../../../agent-chat/src/components/shell/shellLayoutStorage';
 
 export type AppShellMenubarProps = {
 	layoutMode: ShellLayoutMode;

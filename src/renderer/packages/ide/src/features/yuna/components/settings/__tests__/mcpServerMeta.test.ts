@@ -1,7 +1,7 @@
 /**
  * mcpServerMeta 用例：来源/范围判定与跨分区同名冲突聚合。
  */
-import type { McpServerConfig, McpToolCallMetrics } from '../../../types/mcpTypes';
+import type { McpServerConfig, McpToolCallMetrics } from '../../../../../../../agent-chat/src/types/mcpTypes';
 import {
 	collectMcpConflicts,
 	formatMcpLatencyMs,
@@ -11,7 +11,7 @@ import {
 	resolveMcpScopeKind,
 	resolveMcpSourceKey,
 	resolveMcpSourceKind,
-} from '../mcpServerMeta';
+} from '../../../../../../../agent-chat/src/components/settings/mcpServerMeta';
 
 /** 构造最小 server 配置 */
 function makeConfig(overrides: Partial<McpServerConfig> & { id: string; name: string }): McpServerConfig {

@@ -3,8 +3,8 @@
  */
 import { render } from '@testing-library/react';
 import React from 'react';
-import { createTranslate } from '../../../i18n';
-import { AgentBottomTodoPanel, type AgentTodoItem } from '../AgentBottomTodoPanel';
+import { createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import { AgentBottomTodoPanel, type AgentTodoItem } from '../../../../../../../agent-chat/src/components/panel/AgentBottomTodoPanel';
 
 /** 中文本地化翻译函数 */
 const t = createTranslate('zh-CN');

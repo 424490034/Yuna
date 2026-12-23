@@ -11,7 +11,7 @@ import {
 	isKnownSettingsNavRequest,
 	parseSettingsNavParam,
 	resolveSettingsNavRequest,
-} from '../settingsNav';
+} from '../../../../../../agent-chat/src/types/settingsNav';
 
 describe('resolveSettingsNavRequest 旧导航重定向', () => {
 	it('旧导航 id 全部映射到新导航 + 对应 tab', () => {

@@ -2,7 +2,7 @@
 import type {
   DshFileAttachmentRef, DshImageAttachmentRef, DshPendingSubmissionPlacement,
   DshSessionGenerationOwner, DshSubmissionObserver, DshSubmissionWatchTarget,
-} from './dshSessionScopeTypes';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 提交收据观察所需的 IDE 通道。 */
 export interface DshIdeSubmissionObservationHost {

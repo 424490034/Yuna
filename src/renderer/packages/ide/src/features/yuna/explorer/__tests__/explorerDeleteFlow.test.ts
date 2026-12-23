@@ -4,11 +4,11 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { ExplorerNode } from '../explorerModel';
-import type { ExplorerRow } from '../flattenRows';
-import type { ExplorerSelectionState } from '../behaviorTable';
-import { useExplorerDeleteFlow, type UseExplorerDeleteFlowParams } from '../hooks/useExplorerDeleteFlow';
-import type { WorkspaceExplorerActions } from '../types';
+import type { ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import type { ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import type { ExplorerSelectionState } from '../../../../../../agent-chat/src/explorer/behaviorTable';
+import { useExplorerDeleteFlow, type UseExplorerDeleteFlowParams } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerDeleteFlow';
+import type { WorkspaceExplorerActions } from '../../../../../../agent-chat/src/explorer/types';
 
 /** 构造树节点 */
 function makeNode(rel: string, kind: 'file' | 'dir'): ExplorerNode {

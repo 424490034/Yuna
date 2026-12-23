@@ -8,10 +8,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import type { DesignBrief, DiscussionMessage, DiscussionSnapshot, PendingFrameChange } from '../../../../../../../../../shared/ide/discussionSettings';
-import { I18nProvider } from '../../../i18n';
-import type { DiscussionClientApi } from '../../types/discussionClient';
-import { VoiceDiscussionModal } from '../VoiceDiscussionModal';
+import type { DesignBrief, DiscussionMessage, DiscussionSnapshot, PendingFrameChange } from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { DiscussionClientApi } from '../../../../../../../agent-chat/src/voice-discussion/types/discussionClient';
+import { VoiceDiscussionModal } from '../../../../../../../agent-chat/src/voice-discussion/components/VoiceDiscussionModal';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
 if (typeof globalThis.MessageChannel === 'undefined') {
@@ -22,11 +22,11 @@ if (typeof globalThis.MessageChannel === 'undefined') {
 jest.setTimeout(60000);
 
 // info 会话客户端 hook 替身：模态全量消费其状态与指令
-jest.mock('../../hooks/useDiscussionClient', () => ({
+jest.mock('../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionClient', () => ({
   useDiscussionClient: jest.fn(),
 }));
 
-import { useDiscussionClient } from '../../hooks/useDiscussionClient';
+import { useDiscussionClient } from '../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionClient';
 
 /** 客户端 hook mock 引用 */
 const useDiscussionClientMock = useDiscussionClient as jest.Mock;

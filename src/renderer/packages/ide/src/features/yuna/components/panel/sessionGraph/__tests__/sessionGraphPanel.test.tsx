@@ -2,10 +2,10 @@
  * 会话分支树浮层交互测试：子项展开、按项回退、并排比较与概览定位。
  */
 import { fireEvent, render } from '@testing-library/react';
-import type { TFunction } from '../../../../i18n';
-import type { SessionGraphNode, SessionGraphPayload } from '../../../../types/sessionGraphTypes';
-import { layoutSessionGraph } from '../../../../utils/sessionGraphLayout';
-import { SessionGraphPanel } from '../SessionGraphPanel';
+import type { TFunction } from '../../../../../../../../agent-chat/src/i18n';
+import type { SessionGraphNode, SessionGraphPayload } from '../../../../../../../../agent-chat/src/types/sessionGraphTypes';
+import { layoutSessionGraph } from '../../../../../../../../agent-chat/src/utils/sessionGraphLayout';
+import { SessionGraphPanel } from '../../../../../../../../agent-chat/src/components/panel/sessionGraph/SessionGraphPanel';
 
 /** 翻译函数桩（直接返回 key） */
 const t: TFunction = (key) => key;

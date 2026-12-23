@@ -1,5 +1,5 @@
 import { fireEvent, render } from '@testing-library/react';
-import { ComposerCostPill } from '../ComposerCostPill';
+import { ComposerCostPill } from '../../../../../../../agent-chat/src/components/panel/ComposerCostPill';
 
 /** 翻译桩：直接返回 key，便于断言行标签 */
 const t = (key: string): string => key;

@@ -1,6 +1,6 @@
 // info 模型编辑设置：思考档位与模型布尔开关的读写（失败回滚由设置服务保证）
-import type { ThinkingLevel } from '../../../../packages/ide/src/features/yuna/panelEntry';
-import { THINKING_EFFORT_IDS } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ThinkingLevel } from '../../../../packages/agent-chat/src/panelEntry';
+import { THINKING_EFFORT_IDS } from '../../../../packages/agent-chat/src/panelEntry';
 import { getBridgeState, refreshYunaSettings } from './modelBridgeCore';
 import { postSettingsRpc } from './modelBridgeRpc';
 

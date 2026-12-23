@@ -7,8 +7,8 @@ import {
   useStreamingChatControls,
   useStreamingChatSubscription,
   useThreads,
-} from '../../../../../../packages/ide/src/features/yuna/panelEntry';
-import type { ChatMessage } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../../../packages/agent-chat/src/panelEntry';
+import type { ChatMessage } from '../../../../../../packages/agent-chat/src/panelEntry';
 import { readSelectedModelId } from '../../../../ai/yunaPanel/modelBridge';
 import { buildYunaEmbeddedRuntime } from '../../../../ai/yunaPanel/yunaEmbeddedRuntime';
 import { useYunaInteractionGates } from '../../../../ai/yunaPanel/useYunaInteractionGates';

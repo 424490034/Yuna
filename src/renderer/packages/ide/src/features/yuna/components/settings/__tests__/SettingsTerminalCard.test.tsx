@@ -1,8 +1,8 @@
 /** 终端设置卡：读取当前档位展示，切换档位即写回主进程（0 = 关闭空闲回收） */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { SettingsTerminalCard } from '../SettingsTerminalCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsTerminalCard } from '../../../../../../../agent-chat/src/components/settings/SettingsTerminalCard';
 
 /** 终端设置桩：读取返回 30 分钟，写入回显归一后的值 */
 function makeShell() {

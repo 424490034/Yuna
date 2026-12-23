@@ -5,9 +5,9 @@
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
-import { I18nProvider, defaultT } from '../../../i18n';
-import { resolveSettingsFieldAux } from '../../../utils/settingsFieldAux';
-import { SettingsFieldAux, SettingsFieldAuxFromProvenance } from '../SettingsFieldAux';
+import { I18nProvider, defaultT } from '../../../../../../../agent-chat/src/i18n';
+import { resolveSettingsFieldAux } from '../../../../../../../agent-chat/src/utils/settingsFieldAux';
+import { SettingsFieldAux, SettingsFieldAuxFromProvenance } from '../../../../../../../agent-chat/src/components/settings/SettingsFieldAux';
 
 /** 在 i18n 上下文中渲染辅助信息 */
 function renderAux(node: ReactNode) {

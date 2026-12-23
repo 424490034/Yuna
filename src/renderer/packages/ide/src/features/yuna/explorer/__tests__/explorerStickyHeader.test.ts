@@ -2,9 +2,9 @@
  * resolveStickyHeader 单测 — 按滚动偏移与行深度链推导粘性祖先行。
  */
 
-import { resolveStickyHeader } from '../explorerStickyHeader';
-import type { ExplorerRow } from '../flattenRows';
-import type { ExplorerNode } from '../explorerModel';
+import { resolveStickyHeader } from '../../../../../../agent-chat/src/explorer/explorerStickyHeader';
+import type { ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import type { ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
 
 /** 构造节点 */
 function node(rel: string, name: string): ExplorerNode {

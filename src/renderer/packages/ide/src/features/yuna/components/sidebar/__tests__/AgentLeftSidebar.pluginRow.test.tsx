@@ -9,9 +9,9 @@ import {
 	AgentLeftSidebar,
 	type AgentLeftSidebarProps,
 	type AgentSidebarWorkspace,
-} from '../AgentLeftSidebar';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
-import { getDshSidebarRightService } from '../../../extensions/dshRuntime/dshSidebarRightService';
+} from '../../../../../../../agent-chat/src/components/sidebar/AgentLeftSidebar';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { getDshSidebarRightService } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSidebarRightService';
 
 /** 单项目测试数据 */
 const WORKSPACE: AgentSidebarWorkspace = {

@@ -1,8 +1,8 @@
 /** 人设页：主 Tab 内部预设页渲染行为档位卡，并展示各开源库 Tab */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { PersonaSettingsPanel } from '../PersonaSettingsPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PersonaSettingsPanel } from '../../../../../../../../agent-chat/src/components/settings/persona/PersonaSettingsPanel';
 
 /** 行为设置读取桩：返回完整默认档位 */
 function makeShell() {

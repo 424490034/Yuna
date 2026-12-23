@@ -6,17 +6,17 @@
  * - 草稿显式暂存（rememberDraft）：仅内存、连续重复不入栈、容量上限、发送不清草稿。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useComposerInputHistory } from '../useComposerInputHistory';
-import { partsToSegments, type UserMessagePart } from '../../utils/messageParts';
+import { useComposerInputHistory } from '../../../../../../agent-chat/src/hooks/useComposerInputHistory';
+import { partsToSegments, type UserMessagePart } from '../../../../../../agent-chat/src/utils/messageParts';
 import {
 	readSegmentsFromRoot,
 	writeSegmentsToRoot,
-} from '../../utils/composerRichDom';
-import { segmentsToWireText } from '../../utils/composerSegments';
-import { readLocal, resetLocalStoreForTests } from '../../utils/localStore';
+} from '../../../../../../agent-chat/src/utils/composerRichDom';
+import { segmentsToWireText } from '../../../../../../agent-chat/src/utils/composerSegments';
+import { readLocal, resetLocalStoreForTests } from '../../../../../../agent-chat/src/utils/localStore';
 
 // info fileTypeIcon 模块依赖 react-dom/server（当前测试环境缺 MessageChannel），与键派生保真契约无关，替换为占位
-jest.mock('../../components/common/fileTypeIcons', () => ({
+jest.mock('../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,

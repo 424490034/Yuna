@@ -9,7 +9,7 @@ import {
 	sortExtensionItems,
 	splitExtensionId,
 	type SortableExtensionItem,
-} from '../extensionsListCore';
+} from '../../../../../../../agent-chat/src/components/extensions/extensionsListCore';
 
 describe('splitExtensionId 拆分', () => {
 	it('publisher.name 拆为两段', () => {

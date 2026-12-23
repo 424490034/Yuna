@@ -2,9 +2,9 @@
  * scmActionMenu 测试：头部动作顺序、分组子菜单顺序与可选分组裁剪。
  */
 
-import { createTranslate } from '../../../../../i18n';
-import type { ScmMenuItem } from '../../../ScmContextMenu';
-import { buildScmActionMenuItems, type ScmActionMenuHandlers } from '../scmActionMenu';
+import { createTranslate } from '../../../../../../../../../agent-chat/src/i18n';
+import type { ScmMenuItem } from '../../../../../../../../../agent-chat/src/components/sidebar/ScmContextMenu';
+import { buildScmActionMenuItems, type ScmActionMenuHandlers } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/titleMenu/scmActionMenu';
 
 const t = createTranslate('zh-CN');
 

@@ -5,9 +5,9 @@
  * 取消只关闭弹窗，不触发任何跳转。
  */
 import { useCallback } from 'react';
-import { useI18n } from '../../i18n';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
-import type { DefinitionChoice } from './lspDefinitionNavigation';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { EditorThemeModal } from '../../../../../../agent-chat/src/components/common/editorThemeModal.styles';
+import type { DefinitionChoice } from '../../../../../../agent-chat/src/components/editor/lspDefinitionNavigation';
 
 /** 候选选择弹窗参数 */
 interface DefinitionPickerModalProps {

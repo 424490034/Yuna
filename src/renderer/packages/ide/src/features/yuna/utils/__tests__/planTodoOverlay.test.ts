@@ -1,8 +1,8 @@
 /**
  * planTodoOverlay 单测：执行态 TodoWrite 状态叠加到计划态 todos 的匹配与回落规则。
  */
-import { overlayPlanTodoStatuses } from '../planTodoOverlay';
-import type { PlanTodoItem } from '../planParser';
+import { overlayPlanTodoStatuses } from '../../../../../../agent-chat/src/utils/planTodoOverlay';
+import type { PlanTodoItem } from '../../../../../../agent-chat/src/utils/planParser';
 
 /** 构造计划 todo */
 const plan = (id: string, content: string, status: 'pending' | 'completed' = 'pending'): PlanTodoItem => ({

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 语音设置相关源码目录 */
-const VOICE_DIR = 'src/renderer/packages/ide/src/features/yuna/components/settings/general';
+const VOICE_DIR = 'src/renderer/packages/agent-chat/src/components/settings/general';
 
 /** 本次语音设置涉及的源码文件 */
 const TARGET_FILES = [

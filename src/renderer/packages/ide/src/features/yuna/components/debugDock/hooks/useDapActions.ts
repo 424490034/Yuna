@@ -3,9 +3,9 @@
 
 import { App } from 'antd';
 import { useCallback, useState } from 'react';
-import { buildDapActionBody, useDapAction } from '../../../apis/dap';
-import { useI18n } from '../../../i18n';
-import type { IdeDapSessionSnapshot } from '../../../types/ipcTypes';
+import { buildDapActionBody, useDapAction } from '../../../../../../../agent-chat/src/apis/dap';
+import { useI18n } from '../../../../../../../agent-chat/src/i18n';
+import type { IdeDapSessionSnapshot } from '../../../../../../../agent-chat/src/types/ipcTypes';
 import { buildAttachParams, buildLaunchParams } from '../debugDockUtils';
 import type { DapLaunchFormValues } from '../types';
 

@@ -3,11 +3,11 @@
  * 挂载在工作区覆盖层（随窗口定位，不被其他窗口遮挡），文案与动作由 useScmErrorToast 统一裁决。
  */
 import { useEffect } from 'react';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import {
 	registerScmErrorToastHost,
 	useScmErrorToast,
-} from '../../hooks/useScmErrorToast';
+} from '../../../../../../agent-chat/src/hooks/useScmErrorToast';
 
 /** 宿主入参 */
 export interface ScmErrorToastHostProps {

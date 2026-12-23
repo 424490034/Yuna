@@ -4,7 +4,7 @@ import {
   translateDshActionCardBody,
   type DshActionCardRegisteredBody,
   type DshActionCardRegistryLike,
-} from '../dshActionCardRegistry';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshActionCardRegistry';
 
 it('官方 actionCards registry 经宿主包装后按贡献插件 namespace 翻译 Body', () => {
   let body: DshActionCardRegisteredBody | undefined;

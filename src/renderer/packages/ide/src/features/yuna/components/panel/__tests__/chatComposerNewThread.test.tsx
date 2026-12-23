@@ -1,9 +1,9 @@
 // info 输入区新建会话 pending 测试：Shift+Tab 防重入与 aria-busy 标记
 import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n';
-import { ChatComposer } from '../ChatComposer';
-import { composerSegmentsActions } from '../../../utils/composerStore';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { ChatComposer } from '../../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { composerSegmentsActions } from '../../../../../../../agent-chat/src/utils/composerStore';
 
 // info 片段 store 为模块级单例：每个用例前清空，避免跨用例串文本
 beforeEach(() => {
@@ -11,14 +11,14 @@ beforeEach(() => {
 });
 
 // info 文件图标模块依赖 react-dom/server，与新建会话契约无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
   FileTypeIcon: () => null,
   fileTypeIconHtmlForRelPath: () => '',
   isRasterImageRelPath: () => false,
 }));
 
 // info 输入区内的 Git 分支行依赖壳上下文：本组用例只验证输入区行为，给定最小桩
-jest.mock('../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
   useAppShellChromeCore: () => ({ shell: undefined, t: (key: string) => key }),
   useAppShellGitMeta: () => ({
     gitBranch: '',

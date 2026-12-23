@@ -1,7 +1,7 @@
 /** asyncJobTree 测试：按父代理嵌套、父结束占位与展示顺序。 */
 
-import type { AsyncJobSnapshot } from '../../../types/asyncJobTypes';
-import { asyncJobTreeGuide, buildAsyncJobTree } from '../../../utils/asyncJobTree';
+import type { AsyncJobSnapshot } from '../../../../../../../agent-chat/src/types/asyncJobTypes';
+import { asyncJobTreeGuide, buildAsyncJobTree } from '../../../../../../../agent-chat/src/utils/asyncJobTree';
 
 /** 构造任务快照 */
 function job(patch: Partial<AsyncJobSnapshot> & { id: string; startTime: number }): AsyncJobSnapshot {

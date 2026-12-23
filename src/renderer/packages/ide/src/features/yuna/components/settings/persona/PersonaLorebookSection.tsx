@@ -6,7 +6,7 @@ import type {
   PersonaLorebookMatchSummary,
   PersonaLorebookSummary,
 } from '../../../../../../../../../shared/ide/personaSettings';
-import { useI18n } from '../../../i18n';
+import { useI18n } from '../../../../../../../agent-chat/src/i18n';
 
 interface Props {
   /** yunaShell */

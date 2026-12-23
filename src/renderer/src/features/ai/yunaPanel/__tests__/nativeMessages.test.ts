@@ -1,5 +1,5 @@
 // info 原生消息投影单测：尾部空白 assistant 裁剪、有效内容保留、非尾部空白不裁剪
-import type { ChatMessage } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ChatMessage } from '../../../../../packages/agent-chat/src/panelEntry';
 import { projectNativeMessages } from '../nativeMessages';
 
 // info 构造用户消息

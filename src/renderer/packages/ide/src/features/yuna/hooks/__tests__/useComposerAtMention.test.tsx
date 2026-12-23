@@ -5,18 +5,18 @@
  */
 import type { ReactNode } from 'react';
 import { act, fireEvent, renderHook } from '@testing-library/react';
-import { I18nProvider, useI18n } from '../../i18n/I18nContext';
-import { useComposerAtMention, type AtComposerSlot } from '../useComposerAtMention';
-import type { WorkspaceFileSearchResult } from '../useWorkspaceManager';
+import { I18nProvider, useI18n } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { useComposerAtMention, type AtComposerSlot } from '../../../../../../agent-chat/src/hooks/useComposerAtMention';
+import type { WorkspaceFileSearchResult } from '../../../../../../agent-chat/src/hooks/useWorkspaceManager';
 
 /** mock 知识库 API（hook 内 useRequest，测试不真发请求） */
-jest.mock('../../apis/knowledgeBase', () => ({
+jest.mock('../../../../../../agent-chat/src/apis/knowledgeBase', () => ({
 	useKnowledgeBaseList: jest.fn(),
 	useKnowledgeItemSearch: jest.fn(),
 }));
 
 /** 切断重编译链（react-dom/server 在 ts-jest 下不可达）；文本探针返回含 @ 片段模拟输入框 */
-jest.mock('../../utils/composerRichDom', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/composerRichDom', () => ({
 	applyFileChipFromAtMention: jest.fn(),
 	applyFolderChipFromAtMention: jest.fn(),
 	applyKnowledgeBaseChipFromAtMention: jest.fn(),
@@ -29,14 +29,14 @@ jest.mock('../../utils/composerRichDom', () => ({
 	textBeforeCaretForAt: jest.fn(() => 'hello @'),
 }));
 
-import { useKnowledgeBaseList, useKnowledgeItemSearch } from '../../apis/knowledgeBase';
+import { useKnowledgeBaseList, useKnowledgeItemSearch } from '../../../../../../agent-chat/src/apis/knowledgeBase';
 import {
 	applyFileChipFromAtMention,
 	applyFolderChipFromAtMention,
 	textBeforeCaretForAt,
-} from '../../utils/composerRichDom';
-import type { AtMenuItem } from '../../utils/composerAtMention';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+} from '../../../../../../agent-chat/src/utils/composerRichDom';
+import type { AtMenuItem } from '../../../../../../agent-chat/src/utils/composerAtMention';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 注入的知识库数据源（一个库 + 一条文档，覆盖 bases/items 两视图拉取） */
 const fetchKbBases = jest.fn(async () => ({

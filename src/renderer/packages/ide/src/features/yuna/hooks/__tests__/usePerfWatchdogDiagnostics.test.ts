@@ -1,11 +1,11 @@
 /** 性能看门狗快照 hook 测试：成功 / 明确错误 / 请求异常解析。 */
 
 import { renderHook, waitFor } from '@testing-library/react';
-import { usePerfWatchdogSnapshot } from '../../apis/perfWatchdog';
-import type { PerfWatchdogSnapshotView } from '../../types/perfWatchdogTypes';
-import { usePerfWatchdogDiagnostics } from '../usePerfWatchdogDiagnostics';
+import { usePerfWatchdogSnapshot } from '../../../../../../agent-chat/src/apis/perfWatchdog';
+import type { PerfWatchdogSnapshotView } from '../../../../../../agent-chat/src/types/perfWatchdogTypes';
+import { usePerfWatchdogDiagnostics } from '../../../../../../agent-chat/src/hooks/usePerfWatchdogDiagnostics';
 
-jest.mock('../../apis/perfWatchdog', () => ({
+jest.mock('../../../../../../agent-chat/src/apis/perfWatchdog', () => ({
 	usePerfWatchdogSnapshot: jest.fn(),
 }));
 

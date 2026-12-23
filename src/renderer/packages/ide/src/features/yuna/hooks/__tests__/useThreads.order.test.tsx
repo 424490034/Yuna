@@ -1,13 +1,13 @@
 /**
  * useThreads.order.test — 线程列表稳定排序延迟提交与侧栏行顺序收敛。
  */
-jest.mock('../../components/panel/devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
 
 import { act, renderHook } from '@testing-library/react';
-import { useThreads } from '../useThreads';
-import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
-import type { ThreadInfo } from '../../types/threadTypes';
+import { useThreads } from '../../../../../../agent-chat/src/hooks/useThreads';
+import { normWorkspaceRootKey } from '../../../../../../agent-chat/src/utils/workspaceRootKey';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造线程行 */
 function row(id: string, updatedAt: number, extra: Partial<ThreadInfo> = {}): ThreadInfo {

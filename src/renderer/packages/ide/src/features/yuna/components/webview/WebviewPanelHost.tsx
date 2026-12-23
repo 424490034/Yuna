@@ -5,7 +5,7 @@
 
 import { memo, useMemo } from 'react';
 import { WebviewHost } from './WebviewHost';
-import type { IdeWebviewElement } from './webviewElement';
+import type { IdeWebviewElement } from '../../../../../../agent-chat/src/components/webview/webviewElement';
 
 /** WebviewPanelHost 入参 */
 export interface WebviewPanelHostProps {

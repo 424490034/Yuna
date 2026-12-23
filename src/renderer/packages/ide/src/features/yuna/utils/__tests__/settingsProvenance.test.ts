@@ -2,7 +2,7 @@
 import {
   formatSettingsProvenanceLabel,
   normalizeSettingsProvenance,
-} from '../settingsProvenance';
+} from '../../../../../../agent-chat/src/utils/settingsProvenance';
 
 describe('normalizeSettingsProvenance', () => {
   it('丢弃非法条目并将未知来源回落 default', () => {

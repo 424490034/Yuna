@@ -6,10 +6,10 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useI18n } from '../../i18n';
-import type { TFunction } from '../../i18n/types';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n/types';
 import { graphColorVar } from './ScmGraphLane';
-import type { GraphCommit } from '../../types/scmGraph';
+import type { GraphCommit } from '../../../../../../agent-chat/src/types/scmGraph';
 
 /** 面板与锚点间距（px） */
 const OFFSET = 8;

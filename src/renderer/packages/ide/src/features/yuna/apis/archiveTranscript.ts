@@ -9,7 +9,7 @@ import type {
   ArchiveTranscriptView,
   SessionPackRpcBody,
   SessionPackRpcResult,
-} from '../types/sessionPackRpcTypes';
+} from '../../../../../agent-chat/src/types/sessionPackRpcTypes';
 
 /** 转录查看入参 */
 export interface ArchiveTranscriptInput {

@@ -1,10 +1,10 @@
 /** 后台任务面板测试：关闭按钮与刷新同排，并触发关闭回调。 */
 
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { AsyncJobsPanel } from '../AsyncJobsPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { AsyncJobsPanel } from '../../../../../../../agent-chat/src/components/asyncJobs/AsyncJobsPanel';
 
-jest.mock('../../../hooks/useAsyncJobs', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useAsyncJobs', () => ({
   useAsyncJobs: () => ({
     jobs: [],
     loading: false,

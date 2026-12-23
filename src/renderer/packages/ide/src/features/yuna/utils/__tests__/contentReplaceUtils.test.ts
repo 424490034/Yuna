@@ -1,4 +1,4 @@
-import { buildTextReplacer, validateRegex } from '../contentReplaceUtils';
+import { buildTextReplacer, validateRegex } from '../../../../../../agent-chat/src/utils/contentReplaceUtils';
 
 describe('buildTextReplacer', () => {
 	it('文本模式：区分大小写全量替换并计数', () => {

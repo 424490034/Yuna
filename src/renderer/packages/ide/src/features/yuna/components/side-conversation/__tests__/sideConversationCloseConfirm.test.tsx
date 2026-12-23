@@ -1,8 +1,8 @@
 /** 关闭确认弹窗：skip 勾选写入持久标记；未勾选时仅确认不写标记 */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import { SideConversationCloseConfirm } from '../SideConversationCloseConfirm';
-import * as storage from '../../../utils/sideConversationStorage';
+import * as storage from '../../../../../../../agent-chat/src/utils/sideConversationStorage';
 
 /** 写 skip 标记 spy */
 const setSkipDeleteConfirmSpy = jest.spyOn(storage, 'setSkipDeleteConfirm');

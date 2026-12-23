@@ -3,10 +3,10 @@
  * onopen 重置退避、disconnect 清定时器、connect 幂等。
  * EventSource 用全局替身注入，定时器走 fake timers。
  */
-import { createDiscussionSseClient } from '../sseClient';
+import { createDiscussionSseClient } from '../../../../../../../agent-chat/src/voice-discussion/utils/sseClient';
 
 // info 端口探测桩：固定返回测试端口，避免触碰 electron-store
-jest.mock('../../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
   getServePort: () => 14520,
 }));
 

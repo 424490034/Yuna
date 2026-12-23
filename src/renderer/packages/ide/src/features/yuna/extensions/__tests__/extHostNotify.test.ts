@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { emitExtRegisterProgress, isExtHostSurface, subscribeExtRegisterProgress } from '../extHostNotify';
+import { emitExtRegisterProgress, isExtHostSurface, subscribeExtRegisterProgress } from '../../../../../../agent-chat/src/extensions/extHostNotify';
 
 describe('isExtHostSurface', () => {
 	it('编辑器布局窗口（surface=editor）判定为宿主窗口', () => {

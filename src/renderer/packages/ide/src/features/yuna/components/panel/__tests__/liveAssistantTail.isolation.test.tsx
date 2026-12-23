@@ -8,19 +8,19 @@ import { memo, createRef } from 'react';
 import {
 	LiveAssistantTail,
 	type LiveAssistantTailProps,
-} from '../LiveAssistantTail';
-import { streamingStore } from '../../../utils/streamingStore';
-import { createEmptyLiveAgentBlocks } from '../../../utils/liveAgentBlocks';
+} from '../../../../../../../agent-chat/src/components/panel/LiveAssistantTail';
+import { streamingStore } from '../../../../../../../agent-chat/src/utils/streamingStore';
+import { createEmptyLiveAgentBlocks } from '../../../../../../../agent-chat/src/utils/liveAgentBlocks';
 
 // info ChatMarkdown 替换为轻量渲染器：只暴露正文，便于断言流式内容落地
 const mockChatMarkdown = jest.fn(({ content }: { content: string }) => (
 	<span data-testid="live-content">{content}</span>
 ));
-jest.mock('../ChatMarkdown', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({
 	ChatMarkdown: (props: { content: string }) => mockChatMarkdown(props),
 }));
 // info 协议判定不参与本用例：纯文本一律按普通 markdown 渲染
-jest.mock('../../../utils/agentChatSegments', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/agentChatSegments', () => ({
 	assistantMessageUsesAgentToolProtocol: () => false,
 }));
 

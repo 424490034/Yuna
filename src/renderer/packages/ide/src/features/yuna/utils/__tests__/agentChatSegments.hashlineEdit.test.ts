@@ -14,7 +14,7 @@ import {
 	EDIT_RESULT_DIFF_FENCE_OPEN,
 	type AssistantSegment,
 	type FileEditSegment,
-} from '../agentChatSegments';
+} from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 describe('agentChatSegments hashline edit 预览提取', () => {
 	// 最小 TFunction 替身：键缺失时返回键名，与实现回退一致

@@ -6,9 +6,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import type { YunaShellAPI } from '../../../../types/yunaShell';
-import { I18nProvider } from '../../../../i18n';
-import { DiscussionVoiceSection } from '../DiscussionVoiceSection';
+import type { YunaShellAPI } from '../../../../../../../../agent-chat/src/types/yunaShell';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { DiscussionVoiceSection } from '../../../../../../../../agent-chat/src/components/settings/external/DiscussionVoiceSection';
 
 /** useRequest 替身返回的 fetch 函数 */
 const mockedFetch = jest.fn();
@@ -17,11 +17,11 @@ const mockedFetch = jest.fn();
 let stubLoading = false;
 
 /** 拦截 useRequest：返回可动态控制的 loading 元组 */
-jest.mock('../../../../../../hooks/useRequest', () => ({
+jest.mock('../../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest', () => ({
   useRequest: jest.fn(() => [{ loading: stubLoading }, mockedFetch, jest.fn()]),
 }));
 
-import { useRequest } from '../../../../../../hooks/useRequest';
+import { useRequest } from '../../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest';
 
 /** useRequest 替身（jest.mocked 包装） */
 const mockedUseRequest = jest.mocked(useRequest);

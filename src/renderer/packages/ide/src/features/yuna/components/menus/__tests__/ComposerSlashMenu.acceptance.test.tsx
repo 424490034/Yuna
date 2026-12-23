@@ -1,10 +1,10 @@
 // info P10 斜杠菜单验收：子命令可见可选，中文输入法组合期间按键不被菜单消费
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ComposerCommandMenuRow, SubcommandMenuRow } from '../../../utils/composerSlashCommands';
-import type { CaretRectSnapshot } from '../../../utils/caretRectSnapshot';
-import { ComposerSlashMenu } from '../ComposerSlashMenu';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ComposerCommandMenuRow, SubcommandMenuRow } from '../../../../../../../agent-chat/src/utils/composerSlashCommands';
+import type { CaretRectSnapshot } from '../../../../../../../agent-chat/src/utils/caretRectSnapshot';
+import { ComposerSlashMenu } from '../../../../../../../agent-chat/src/components/menus/ComposerSlashMenu';
 
 // info jsdom 未内置 DOMRect，补最小实现供弹层布局计算使用
 if (typeof globalThis.DOMRect === 'undefined') {

@@ -6,8 +6,8 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { useComposer } from '../useComposer';
-import { newSegmentId, type ComposerSegment } from '../../utils/composerSegments';
-import { composerSegmentsActions } from '../../utils/composerStore';
+import { newSegmentId, type ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
+import { composerSegmentsActions } from '../../../../../../agent-chat/src/utils/composerStore';
 
 // info 片段 store 为模块级单例：每个用例前清空，避免跨用例串草稿
 beforeEach(() => {

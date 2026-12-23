@@ -3,7 +3,7 @@
  *
  * 负责快照开场、按序活尾追加、分页 prepend、断线修复与物理代际替换；游标代数由 domain 选项提供。
  */
-import { DshRemoteError } from './dshRemoteError';
+import { DshRemoteError } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshRemoteError';
 import { DshRemoteStreamCarrierError } from './dshGatewayClient';
 
 /** 宿主侧流协议违规（gateway/internal） */

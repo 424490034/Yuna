@@ -6,9 +6,9 @@
  */
 import { createDshPluginContext } from '../dshContextShim';
 import { dshConversationRuntime } from '../dshConversationRuntime';
-import { pluginSlotRegistry, resolvePluginSlotTitle, PLUGIN_SETTINGS_OPEN_EVENT } from '../../pluginSlotsCore';
-import { setDshHostLocale } from '../dshLocaleBridge';
-import { resetDshSettingsShellForTest } from '../dshSettingsShellStore';
+import { pluginSlotRegistry, resolvePluginSlotTitle, PLUGIN_SETTINGS_OPEN_EVENT } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { setDshHostLocale } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshLocaleBridge';
+import { resetDshSettingsShellForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSettingsShellStore';
 import { resetDshShortcutsServiceForTest } from '../dshShortcutsService';
 import {
   getOrCreateSyncedConfigEntry,

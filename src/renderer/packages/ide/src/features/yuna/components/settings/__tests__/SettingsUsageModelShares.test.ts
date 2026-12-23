@@ -1,7 +1,7 @@
 /** 各模型份额聚合用例：token 求和、占比与降序、空数据。 */
 
-import { computeModelShares } from '../SettingsUsageModelShares';
-import type { UsageStatsTokenEvent } from '../../../types/ipcTypes';
+import { computeModelShares } from '../../../../../../../agent-chat/src/components/settings/SettingsUsageModelShares';
+import type { UsageStatsTokenEvent } from '../../../../../../../agent-chat/src/types/ipcTypes';
 
 /** 构造用量事件 */
 function event(modelId: string, input: number, output: number): UsageStatsTokenEvent {

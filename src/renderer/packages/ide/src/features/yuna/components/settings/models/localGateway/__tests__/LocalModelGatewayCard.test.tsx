@@ -3,9 +3,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
-import type { LocalModelGatewayView } from '../../../../../../../../../../../shared/ide/localModelGateway';
-import { I18nProvider } from '../../../../../i18n';
-import { LocalModelGatewayCard } from '../LocalModelGatewayCard';
+import type { LocalModelGatewayView } from '../../../../../../../../../agent-chat/src/vendor/shared/ide/localModelGateway';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { LocalModelGatewayCard } from '../../../../../../../../../agent-chat/src/components/settings/models/localGateway/LocalModelGatewayCard';
 
 // info 完整 API Key（用于断言明文/脱敏切换）
 const FULL_KEY = 'sk-yuna-lgw-4a1ad5bbbc1b459795863e7cbd522339';

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 设置卡组件目录 */
-const SETTINGS_DIR = 'src/renderer/packages/ide/src/features/yuna/components/settings';
+const SETTINGS_DIR = 'src/renderer/packages/agent-chat/src/components/settings';
 
 /** 四期新增设置卡的 styles 文件（存在才扫描，为后续新卡预留扩展位） */
 const PHASE4_STYLES_FILES = [

@@ -6,7 +6,7 @@ import {
 	isSystemNoticeMessage,
 	type ChatMessage,
 	type ChatCompactionMeta,
-} from '../threadTypes';
+} from '../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造消息（测试基线） */
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {

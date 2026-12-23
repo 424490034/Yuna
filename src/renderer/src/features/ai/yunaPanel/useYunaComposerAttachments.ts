@@ -2,8 +2,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { message } from 'antd';
-import { useComposerAttachments } from '../../../../packages/ide/src/features/yuna/panelEntry';
-import type { ComposerSegment } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { useComposerAttachments } from '../../../../packages/agent-chat/src/panelEntry';
+import type { ComposerSegment } from '../../../../packages/agent-chat/src/panelEntry';
 import type { YunaPanelProps } from './types';
 
 // info 附件 hook 入参类型（从真实契约反推，避免深链 yuna 内部模块）

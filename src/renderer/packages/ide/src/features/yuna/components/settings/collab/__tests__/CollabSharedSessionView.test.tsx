@@ -2,16 +2,16 @@
  * 共享会话只读视图：空状态、快照渲染、增量去重与重同步重建。
  */
 import { render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import type { CollabHostFrame, CollabMessageEntry } from '../../../../types/collabTypes';
-import { CollabSharedSessionView } from '../CollabSharedSessionView';
-import { sha256Hex } from '../digestCore';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { CollabHostFrame, CollabMessageEntry } from '../../../../../../../../agent-chat/src/types/collabTypes';
+import { CollabSharedSessionView } from '../../../../../../../../agent-chat/src/components/settings/collab/CollabSharedSessionView';
+import { sha256Hex } from '../../../../../../../../agent-chat/src/components/settings/collab/digestCore';
 import {
 	applyCollabFrame,
 	applyCollabFrames,
 	createCollabStreamState,
 	toMessageViews,
-} from '../collabStreamModel';
+} from '../../../../../../../../agent-chat/src/components/settings/collab/collabStreamModel';
 
 /** 构造欢迎帧 */
 function welcomeFrame(roomId = 'room_1', seq = 0, entries: CollabMessageEntry[] = []): CollabHostFrame {

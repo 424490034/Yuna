@@ -1,4 +1,4 @@
-import type { FingerprintInjectPatch } from './browserFingerprintNormalize';
+import type { FingerprintInjectPatch } from '../../../../../agent-chat/src/utils/browserFingerprintNormalize';
 
 function embedJsonInScriptLiteral(obj: unknown): string {
 	const raw = JSON.stringify(obj);

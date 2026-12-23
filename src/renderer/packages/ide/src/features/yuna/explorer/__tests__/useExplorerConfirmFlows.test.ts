@@ -4,7 +4,7 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { useExplorerConfirmFlows } from '../hooks/useExplorerConfirmFlows';
+import { useExplorerConfirmFlows } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerConfirmFlows';
 
 /** 构造 hook 参数（刷新与重排执行者桩） */
 function makeParams() {

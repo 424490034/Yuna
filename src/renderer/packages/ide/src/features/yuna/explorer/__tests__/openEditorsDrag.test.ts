@@ -12,13 +12,13 @@ import {
 	isOpenEditorsDragOutDrag,
 	isExternalOpenEditorsDrop,
 	buildOpenEditorsDragOutUriList,
-} from '../openEditorsDrag';
+} from '../../../../../../agent-chat/src/explorer/openEditorsDrag';
 import {
 	buildFileUriList,
 	EXPLORER_DRAG_MIME,
 	EXPLORER_DRAGOUT_MIME,
 	URI_LIST_MIME,
-} from '../../utils/explorerDropImport';
+} from '../../../../../../agent-chat/src/utils/explorerDropImport';
 
 /** 构造最小 DataTransfer 形状（types 只读列表 + setData/getData 存储） */
 function makeDataTransfer(types: string[]): DataTransfer {

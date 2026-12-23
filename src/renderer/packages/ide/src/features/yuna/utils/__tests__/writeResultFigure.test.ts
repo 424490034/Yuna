@@ -7,7 +7,7 @@ import {
 	detectFigureFence,
 	isBinaryWriteContent,
 	isExecutableWriteResult,
-} from '../writeResultFigure';
+} from '../../../../../../agent-chat/src/utils/writeResultFigure';
 
 describe('writeResultFigure', () => {
 	/** 按扩展名识别图元围栏 */

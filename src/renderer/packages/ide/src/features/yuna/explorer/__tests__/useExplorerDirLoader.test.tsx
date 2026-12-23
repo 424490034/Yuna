@@ -2,9 +2,9 @@
  * useExplorerDirLoader 用例：失败不写空态可重试、同目录并发合并、手动刷新限流。
  */
 import { act, renderHook } from '@testing-library/react';
-import type { ExplorerModel } from '../explorerModel';
-import type { UseExplorerModelParams } from '../hooks/useExplorerModelTypes';
-import { useExplorerDirLoader } from '../hooks/useExplorerDirLoader';
+import type { ExplorerModel } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import type { UseExplorerModelParams } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerModelTypes';
+import { useExplorerDirLoader } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerDirLoader';
 
 /** 构造目录加载 hook 测试环境 */
 function setup(invoke: jest.Mock, loadedDirs: Array<{ rootKey: string; rel: string }> = []) {

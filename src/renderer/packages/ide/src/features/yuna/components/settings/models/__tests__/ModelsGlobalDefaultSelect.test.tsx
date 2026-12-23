@@ -4,9 +4,9 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { I18nProvider } from '../../../../i18n';
-import { ModelsGlobalDefaultSelect } from '../ModelsGlobalDefaultSelect';
-import type { UserLlmProvider, UserModelEntry } from '../../../../utils/modelCatalog';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { ModelsGlobalDefaultSelect } from '../../../../../../../../agent-chat/src/components/settings/models/ModelsGlobalDefaultSelect';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../../../agent-chat/src/utils/modelCatalog';
 
 /** 提供 i18n 上下文的渲染包装 */
 function renderWithI18n(ui: React.ReactElement): ReturnType<typeof render> {

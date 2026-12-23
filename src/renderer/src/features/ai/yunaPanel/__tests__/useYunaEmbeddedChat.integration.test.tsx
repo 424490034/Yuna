@@ -1,20 +1,20 @@
 // info 真实 yuna hook 集成测试：自动建会、真实 chat:send 载荷（agent 模式 + 信封）、流式订阅落库
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { streamingStore } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { streamingStore } from '../../../../../packages/agent-chat/src/panelEntry';
 
 /*
  * 核心发送/流式/订阅取真实实现；线程 hook 仅替换为同契约状态桩
  * （真实 useThreads 含 import.meta.env，ts-jest CJS 无法解析）。
  */
-jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../packages/agent-chat/src/panelEntry', () => {
   // info 真实流式 hook
   const streaming = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/hooks/useStreamingChat')
-  >('../../../../../packages/ide/src/features/yuna/hooks/useStreamingChat');
+    typeof import('../../../../../packages/agent-chat/src/hooks/useStreamingChat')
+  >('../../../../../packages/agent-chat/src/hooks/useStreamingChat');
   // info 真实流式仓库
   const store = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/utils/streamingStore')
-  >('../../../../../packages/ide/src/features/yuna/utils/streamingStore');
+    typeof import('../../../../../packages/agent-chat/src/utils/streamingStore')
+  >('../../../../../packages/agent-chat/src/utils/streamingStore');
   // info 线程状态桩（import.meta 阻塞，仅替换此 hook）
   const threadsStub = jest.requireActual<
     typeof import('./helpers/embeddedChatHooks')

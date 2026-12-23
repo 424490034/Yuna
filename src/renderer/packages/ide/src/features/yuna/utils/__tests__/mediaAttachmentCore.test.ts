@@ -9,7 +9,7 @@ import {
   mediaAttachmentKind,
   mediaAttachmentLabel,
   readMediaAttachmentSource,
-} from '../mediaAttachmentCore';
+} from '../../../../../../agent-chat/src/utils/mediaAttachmentCore';
 
 describe('readMediaAttachmentSource', () => {
   it('读取 mediaPath 与 displayTargets', () => {

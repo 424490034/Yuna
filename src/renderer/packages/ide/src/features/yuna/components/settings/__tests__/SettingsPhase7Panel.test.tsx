@@ -7,27 +7,27 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import type { UsePhase7SettingsState } from '../../../hooks/usePhase7Settings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { UsePhase7SettingsState } from '../../../../../../../agent-chat/src/hooks/usePhase7Settings';
 import {
 	PHASE7_SETTINGS_DEFAULT_VALUES,
 	PHASE7_SETTINGS_FIELDS,
 	PHASE7_SETTINGS_SECTIONS,
 	buildPhase7SettingsFromForm,
-} from '../../../../../../../../src/services/phase7SettingsModel';
+} from '../../../../../../../agent-chat/src/vendor/renderer/src/services/phase7SettingsModel';
 
 /** Hook 替身 */
 const mockUsePhase7Settings = jest.fn();
 
-jest.mock('../../../hooks/usePhase7Settings', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/usePhase7Settings', () => ({
 	usePhase7Settings: (options?: { auto?: boolean }) => mockUsePhase7Settings(options),
 }));
 
-jest.mock('../../../utils/phase7RuntimeService', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/phase7RuntimeService', () => ({
 	phase7RuntimeRequest: jest.fn(() => new Promise(() => undefined)),
 }));
 
-jest.mock('../../../hooks/usePhase7Runtime', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/usePhase7Runtime', () => ({
 	usePhase7Runtime: () => ({
 		data: null,
 		error: null,
@@ -37,7 +37,7 @@ jest.mock('../../../hooks/usePhase7Runtime', () => ({
 	}),
 }));
 
-import { SettingsPhase7Panel } from '../SettingsPhase7Panel';
+import { SettingsPhase7Panel } from '../../../../../../../agent-chat/src/components/settings/SettingsPhase7Panel';
 
 /** 构造 Hook 返回值 */
 function createState(

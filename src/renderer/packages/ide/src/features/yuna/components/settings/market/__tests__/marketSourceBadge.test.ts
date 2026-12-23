@@ -1,8 +1,8 @@
 /**
  * marketSourceBadge 用例：显式/推断来源、未知来源隐藏、徽标文案与无障碍文本。
  */
-import type { TFunction } from '../../../../i18n';
-import { createMarketSourceBadge, resolveMarketSourceKind } from '../marketSourceBadgeCore';
+import type { TFunction } from '../../../../../../../../agent-chat/src/i18n';
+import { createMarketSourceBadge, resolveMarketSourceKind } from '../../../../../../../../agent-chat/src/components/settings/market/marketSourceBadgeCore';
 
 /** 测试用文案表 */
 const LABELS: Record<string, string> = {

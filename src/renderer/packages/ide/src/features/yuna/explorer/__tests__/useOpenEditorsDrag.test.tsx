@@ -5,9 +5,9 @@
 
 import { act, renderHook } from '@testing-library/react';
 import type { DragEvent } from 'react';
-import { URI_LIST_MIME, EXPLORER_DRAG_MIME } from '../../utils/explorerDropImport';
-import { OPEN_EDITORS_DRAG_MIME, OPEN_EDITORS_DRAGOUT_MIME } from '../openEditorsDrag';
-import { useOpenEditorsDrag, type UseOpenEditorsDragParams } from '../useOpenEditorsDrag';
+import { URI_LIST_MIME, EXPLORER_DRAG_MIME } from '../../../../../../agent-chat/src/utils/explorerDropImport';
+import { OPEN_EDITORS_DRAG_MIME, OPEN_EDITORS_DRAGOUT_MIME } from '../../../../../../agent-chat/src/explorer/openEditorsDrag';
+import { useOpenEditorsDrag, type UseOpenEditorsDragParams } from '../../../../../../agent-chat/src/explorer/useOpenEditorsDrag';
 
 /** 构造合成 DataTransfer（setData 同步登记类型，模拟真实行为） */
 function makeDataTransfer(types: string[], files: File[] = []): DataTransfer {

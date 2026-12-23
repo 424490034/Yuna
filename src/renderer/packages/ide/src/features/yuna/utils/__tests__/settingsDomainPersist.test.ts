@@ -1,7 +1,7 @@
 /**
  * settingsDomainPersist.test — 设置域延迟落盘合并、立即 flush 与卸载兜底。
  */
-import { createSettingsDomainPersistScheduler } from '../settingsDomainPersist';
+import { createSettingsDomainPersistScheduler } from '../../../../../../agent-chat/src/utils/settingsDomainPersist';
 
 describe('settingsDomainPersist 调度器', () => {
 	beforeEach(() => {

@@ -4,9 +4,9 @@
  */
 import type { ReactNode } from 'react';
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import { SkillDetailDrawer, splitReadmeSegments } from '../SkillDetailDrawer';
-import type { MarketSkillItem } from '../../SkillMarketView';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { SkillDetailDrawer, splitReadmeSegments } from '../../../../../../../../agent-chat/src/components/settings/market/SkillDetailDrawer';
+import type { MarketSkillItem } from '../../../../../../../../agent-chat/src/components/settings/SkillMarketView';
 
 /** markdown mock 的组件映射形状 */
 type MarkdownMockComponents = {
@@ -60,7 +60,7 @@ function mockFetcherFor(url: string) {
 }
 
 // info 用固定 fetch 替换 useRequest，按 url 路由两类响应
-jest.mock('../../../../../../hooks/useRequest', () => ({
+jest.mock('../../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest', () => ({
 	useRequest: (config: { url: string }) => [
 		{ data: undefined, loading: false },
 		mockFetcherFor(config.url),

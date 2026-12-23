@@ -10,10 +10,10 @@ import {
 	recordFindHistory,
 	FIND_HISTORY_MAX,
 	FIND_HISTORY_LS_KEY,
-} from '../explorerFindHistory';
-import { readLocal, writeLocal } from '../../utils/localStore';
+} from '../../../../../../agent-chat/src/explorer/explorerFindHistory';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(),
 	writeLocal: jest.fn(),
 }));

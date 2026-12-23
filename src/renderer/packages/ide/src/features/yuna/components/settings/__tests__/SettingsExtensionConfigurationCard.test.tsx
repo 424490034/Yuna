@@ -8,12 +8,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import { I18nProvider } from '../../../i18n';
-import { SettingsExtensionConfigurationCard } from '../SettingsExtensionConfigurationCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsExtensionConfigurationCard } from '../../../../../../../agent-chat/src/components/settings/SettingsExtensionConfigurationCard';
 import type {
 	ExtConfigurationContribution,
 	ExtConfigurationValues,
-} from '../../../extensions/extensionsClient';
+} from '../../../../../../../agent-chat/src/extensions/extensionsClient';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
 if (typeof globalThis.MessageChannel === 'undefined') {
@@ -29,7 +29,7 @@ const mockSetValue = jest.fn<
 >();
 const mockApplyToHost = jest.fn<Promise<void>, [ExtConfigurationValues]>();
 
-jest.mock('../../../extensions/extensionsClient', () => ({
+jest.mock('../../../../../../../agent-chat/src/extensions/extensionsClient', () => ({
 	listConfigurationContributions: () => mockListContributions(),
 	getExtensionConfiguration: () => mockGetValues(),
 	setExtensionConfigurationValue: (
@@ -39,12 +39,12 @@ jest.mock('../../../extensions/extensionsClient', () => ({
 	) => mockSetValue(extensionId, key, value),
 }));
 
-jest.mock('../../../extensions/extConfigurationRuntime', () => ({
+jest.mock('../../../../../../../agent-chat/src/extensions/extConfigurationRuntime', () => ({
 	applyExtensionConfigurationToHost: (values: ExtConfigurationValues) => mockApplyToHost(values),
 }));
 
 // info getServePort mock（logo URL 构造；jsdom 无真实后端，img 加载失败走 onError 回落）
-jest.mock('../../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
 	getServePort: () => 34567,
 }));
 

@@ -1,10 +1,10 @@
 // info 嵌入抽屉的对话 Tab 栏：把 yuna 线程数据装配成 EditorChatRail 所需属性（与 IDE editor 右抽屉同一套 UI）
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AgentSidebarThreadItem } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { AgentSidebarThreadItem } from '../../../../packages/agent-chat/src/panelEntry';
 import type {
   EditorChatRailProps,
   ThreadInfo,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import type { YunaPanelProps } from './types';
 
 // info 删除二次确认窗口（毫秒，与 IDE 侧一致）

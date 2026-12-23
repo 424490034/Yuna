@@ -3,16 +3,16 @@
  * 过滤模式（保留自身/后代命中）+ 高亮模式（全树保留 + 命中区间）+ 目录角标计数 + 上限截断。
  */
 
-import { createExplorerModel, type ExplorerModel } from '../explorerModel';
-import { flattenRows, type ExplorerRow } from '../flattenRows';
-import type { DirListData } from '../types';
+import { createExplorerModel, type ExplorerModel } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import { flattenRows, type ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import type { DirListData } from '../../../../../../agent-chat/src/explorer/types';
 import {
   FILTER_RESULT_LIMIT,
   filterTreeRows,
   fuzzyMatchRanges,
   isRowMatched,
   matchRangesInSegment,
-} from '../explorerFilterCore';
+} from '../../../../../../agent-chat/src/explorer/explorerFilterCore';
 
 /** expanded 键格式（与 flattenRows 约定一致：rootKey:rel） */
 function expKey(rootKey: string, rel: string): string {

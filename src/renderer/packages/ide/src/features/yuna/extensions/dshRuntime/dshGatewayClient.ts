@@ -5,7 +5,7 @@
  * isRemoteStreamCarrierFailure、isRemoteFailure、carrierFailure、cancelledFailure。
  * 流帧与宿主 ctx.remote.$stream 输出同形（{ generation, value, signal, accept }）。
  */
-import { DshRemoteError, isDshRemoteError } from './dshRemoteError';
+import { DshRemoteError, isDshRemoteError } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshRemoteError';
 import { DshRemoteJournalStream } from './dshGatewayJournalStream';
 
 /** 携带物理代际的流帧（与宿主 $stream 输出同形） */

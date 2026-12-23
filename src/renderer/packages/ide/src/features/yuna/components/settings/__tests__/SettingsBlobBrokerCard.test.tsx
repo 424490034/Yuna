@@ -5,12 +5,12 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import {
 	defaultAgentCustomization,
 	type AgentCustomization,
-} from '../../../types/agentSettingsTypes';
-import { SettingsBlobBrokerCard } from '../SettingsBlobBrokerCard';
+} from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { SettingsBlobBrokerCard } from '../../../../../../../agent-chat/src/components/settings/SettingsBlobBrokerCard';
 
 /** 统计 RPC mock：返回空统计 */
 const mockFetchRpc = jest.fn(async () => ({
@@ -32,7 +32,7 @@ const mockFetchRpc = jest.fn(async () => ({
 	},
 }));
 
-jest.mock('../../../apis/blobBroker', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/blobBroker', () => ({
 	useBlobBrokerRpc: () => [{}, mockFetchRpc],
 }));
 

@@ -1,13 +1,13 @@
 /**
  * streamInflightSnapshot 测试 — 覆盖切走线程时正文/思考/工具块与计时的快照语义。
  */
-import { streamingStore } from '../streamingStore';
+import { streamingStore } from '../../../../../../agent-chat/src/utils/streamingStore';
 import {
 	ensureDraftHasLiveBlocks,
 	snapshotInflightStoreIntoDraft,
 	type OffThreadStreamDraft,
-} from '../streamInflightSnapshot';
-import { createEmptyLiveAgentBlocks } from '../liveAgentBlocks';
+} from '../../../../../../agent-chat/src/utils/streamInflightSnapshot';
+import { createEmptyLiveAgentBlocks } from '../../../../../../agent-chat/src/utils/liveAgentBlocks';
 
 /** 重置全局流式 store，避免用例间互相污染 */
 function resetStreamingStore(): void {

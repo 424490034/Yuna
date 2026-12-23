@@ -1,15 +1,15 @@
 /**
  * 会话分支树布局测试：分支展开顺序、连接符、活动路径、初始定位与 lane 窗口。
  */
-import { layoutSessionGraph } from '../sessionGraphLayout';
+import { layoutSessionGraph } from '../../../../../../agent-chat/src/utils/sessionGraphLayout';
 import {
   moveSelectableRow,
   moveUserTurnRow,
   resolveInitialRowIndex,
-} from '../sessionGraphNavigation';
-import { linearGraphFromMessages } from '../sessionGraphFallback';
-import { windowLaneRange } from '../sessionGraphWindow';
-import type { SessionGraphNode, SessionGraphPayload } from '../../types/sessionGraphTypes';
+} from '../../../../../../agent-chat/src/utils/sessionGraphNavigation';
+import { linearGraphFromMessages } from '../../../../../../agent-chat/src/utils/sessionGraphFallback';
+import { windowLaneRange } from '../../../../../../agent-chat/src/utils/sessionGraphWindow';
+import type { SessionGraphNode, SessionGraphPayload } from '../../../../../../agent-chat/src/types/sessionGraphTypes';
 
 /** 构造节点 */
 function node(partial: Partial<SessionGraphNode> & Pick<SessionGraphNode, 'id' | 'parentId'>): SessionGraphNode {

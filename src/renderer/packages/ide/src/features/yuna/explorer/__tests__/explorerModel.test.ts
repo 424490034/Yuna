@@ -2,8 +2,8 @@
  * explorerModel 单测 — 多根模型/懒加载缓存/watch 重拉清单/截断标记/同级排序/watch diff 合并。
  */
 
-import { createExplorerModel, mergeLoadedDir, sortSiblings, type ExplorerNode } from '../explorerModel';
-import type { DirListData } from '../types';
+import { createExplorerModel, mergeLoadedDir, sortSiblings, type ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import type { DirListData } from '../../../../../../agent-chat/src/explorer/types';
 
 /** 构造 DirListData 的便捷工厂 */
 function dirData(entries: { name: string; isDirectory: boolean; rel: string }[], truncated = false): DirListData {

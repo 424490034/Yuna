@@ -7,16 +7,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { ComposerSegment } from '../../utils/composerSegments';
-import { userMessageToSegments } from '../../utils/composerSegments';
-import { segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
+import type { ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
+import { userMessageToSegments } from '../../../../../../agent-chat/src/utils/composerSegments';
+import { segmentsToParts, type UserMessagePart } from '../../../../../../agent-chat/src/utils/messageParts';
 import {
 	applyLiveAgentChatPayload,
 	type LiveAgentChatPayload,
-} from '../../utils/liveAgentBlocks';
-import type { TFunction } from '../../i18n';
-import type { UserModelEntry } from '../../utils/modelCatalog';
-import type { ChatMessage } from '../../types/threadTypes';
+} from '../../../../../../agent-chat/src/utils/liveAgentBlocks';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { UserModelEntry } from '../../../../../../agent-chat/src/utils/modelCatalog';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
 import { useSideLiveStore, type SideLiveState } from './sideLiveStreamStore';
 
 /** 依赖注入（宿主从 context 取值后传入，保证 jest 可测） */

@@ -13,7 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import type { DshMenuActionView } from '../../extensions/dshRuntime/dshContextMenuService';
-import { computePopoverLayout, computeSubmenuLayout, type PopoverLayout } from '../sidebar/scm/popoverLayout';
+import { computePopoverLayout, computeSubmenuLayout, type PopoverLayout } from '../../../../../../agent-chat/src/components/sidebar/scm/popoverLayout';
 
 /** 菜单动作的宿主展示投影。 */
 export interface DshContextMenuItem {

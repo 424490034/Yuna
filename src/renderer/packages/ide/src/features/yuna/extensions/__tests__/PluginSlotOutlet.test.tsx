@@ -5,8 +5,8 @@ import { render, screen, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { createElement } from 'react';
 
-import { PluginSlotOutlet } from '../PluginSlotOutlet';
-import { createPluginSlotRegistry, pluginSlotRegistry, type PluginSlotContext } from '../pluginSlotsCore';
+import { PluginSlotOutlet } from '../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
+import { createPluginSlotRegistry, pluginSlotRegistry, type PluginSlotContext } from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 /** 标准上下文（测试用） */
 const context: PluginSlotContext = {

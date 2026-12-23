@@ -1,4 +1,4 @@
-import { getTeamPresetDefaults, getTeamSourceDefaults, inferTeamSource } from './teamPresetCatalog';
+import { getTeamPresetDefaults, getTeamSourceDefaults, inferTeamSource } from '../../../../../agent-chat/src/utils/teamPresetCatalog';
 
 describe('getTeamPresetDefaults', () => {
 	it('engineering 模板默认关闭评审预检', () => {

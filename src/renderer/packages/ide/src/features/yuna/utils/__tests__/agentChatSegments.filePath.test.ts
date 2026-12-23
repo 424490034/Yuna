@@ -11,7 +11,7 @@ import {
 	segmentsFromClosedToolRound,
 	type AssistantSegment,
 	type FileEditSegment,
-} from '../agentChatSegments';
+} from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 describe('agentChatSegments 文件工具路径提取', () => {
 	// 最小 TFunction 替身：只展开本测试涉及的文案键（键缺失时返回键名，与实现回退一致）

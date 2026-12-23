@@ -3,7 +3,7 @@
  *
  * 背景：参考项目引用需按 rootKey 区分身份，同时 wire 文本必须保持不变。
  */
-import { segmentsContentKey, segmentsToWireText, type ComposerSegment } from '../composerSegments';
+import { segmentsContentKey, segmentsToWireText, type ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
 
 describe('composerSegments rootKey 语义', () => {
 	it('segmentsContentKey 相同路径不同 rootKey 不相等', () => {

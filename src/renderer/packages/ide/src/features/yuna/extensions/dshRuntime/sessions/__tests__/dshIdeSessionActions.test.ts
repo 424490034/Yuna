@@ -1,6 +1,6 @@
 /** DSH 公开 Session 动作对主进程能力的严格适配回归。 */
 import { DshIdeSessionActions } from '../dshIdeSessionActions';
-import type { DshSessionGenerationOwner } from '../dshSessionScopeTypes';
+import type { DshSessionGenerationOwner } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 构造指定代际状态的会话所有权令牌。 */
 function owner(isLive: () => boolean = () => true): DshSessionGenerationOwner {

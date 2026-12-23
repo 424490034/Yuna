@@ -2,8 +2,8 @@
  * scmTitleMenu 测试：标题溢出菜单的动作分组与可选动作裁剪。
  */
 
-import { createTranslate } from '../../../../i18n';
-import { buildScmTitleMenuItems } from '../scmTitleMenu';
+import { createTranslate } from '../../../../../../../../agent-chat/src/i18n';
+import { buildScmTitleMenuItems } from '../../../../../../../../agent-chat/src/components/sidebar/scm/scmTitleMenu';
 
 const t = createTranslate('zh-CN');
 

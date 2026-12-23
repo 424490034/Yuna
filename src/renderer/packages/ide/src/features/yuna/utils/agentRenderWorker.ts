@@ -2,7 +2,7 @@
  * 渲染 worker 入口：接收可序列化请求，执行 diff 解析 / Shiki 高亮后回传结果。
  * 通过 Vite `?worker` 实例化，构建产物由 vite.config.ts 的 worker.format='es' 保证动态 import 可用。
  */
-import { isAgentRenderWorkerRequest } from './agentRenderWorkerProtocol';
+import { isAgentRenderWorkerRequest } from '../../../../../agent-chat/src/utils/agentRenderWorkerProtocol';
 import { runAgentRenderTask } from './agentRenderWorkerCore';
 
 /** worker 作用域所需的最小接口，避免依赖 webworker lib */

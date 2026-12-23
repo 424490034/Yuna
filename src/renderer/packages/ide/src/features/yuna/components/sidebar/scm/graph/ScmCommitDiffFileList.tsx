@@ -2,10 +2,10 @@
  * ScmCommitDiffFileList — 提交级多文件差异的左侧变更文件列表（状态徽标 + 选中态）。
  */
 
-import { useI18n } from '../../../../i18n';
-import { FileTypeIcon } from '../../../common/fileTypeIcons';
+import { useI18n } from '../../../../../../../../agent-chat/src/i18n';
+import { FileTypeIcon } from '../../../../../../../../agent-chat/src/components/common/fileTypeIcons';
 import { commitStatusBadgeClass } from '../../scmShared';
-import type { GraphFileChange } from './types';
+import type { GraphFileChange } from '../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
 
 /** 文件列表属性 */
 export interface ScmCommitDiffFileListProps {

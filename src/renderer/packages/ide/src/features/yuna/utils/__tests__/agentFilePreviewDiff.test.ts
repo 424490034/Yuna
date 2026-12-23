@@ -1,7 +1,7 @@
 /**
  * 文件预览 diff 行号：旧/新两列必须各自按变更累积，删除与新增数量不等时后续行号仍准确。
  */
-import { buildAgentFilePreviewRows } from '../agentFilePreviewDiff';
+import { buildAgentFilePreviewRows } from '../../../../../../agent-chat/src/utils/agentFilePreviewDiff';
 
 /** 构造 8 行新文件内容 */
 function buildContent(): string {

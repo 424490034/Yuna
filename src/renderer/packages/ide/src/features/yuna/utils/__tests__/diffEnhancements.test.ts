@@ -7,8 +7,8 @@ import {
 	countDiffStatsFromKinds,
 	foldDiffContext,
 	type DiffWordSegment,
-} from '../diffEnhancements';
-import type { UnifiedDiffLineKind } from '../unifiedDiffLines';
+} from '../../../../../../agent-chat/src/utils/diffEnhancements';
+import type { UnifiedDiffLineKind } from '../../../../../../agent-chat/src/utils/unifiedDiffLines';
 
 /**
  * 按片段种类还原某一侧文本。

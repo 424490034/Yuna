@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScmChangeRow, type ScmRowActions, type ScmRowSelection } from './ScmChangeRow';
-import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+import { ScmContextMenu, type ScmMenuItem } from '../../../../../../agent-chat/src/components/sidebar/ScmContextMenu';
 import { ScmTreeNodes, FALLBACK_XY, type ScmSection } from './ScmTreeNodes';
-import { useI18n } from '../../i18n';
-import type { GitPathStatusMap } from '../../explorer/types';
-import { buildScmTree, sortScmPaths, type ScmPathSortKey } from '../../utils/scmResourceTree';
-import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { GitPathStatusMap } from '../../../../../../agent-chat/src/explorer/types';
+import { buildScmTree, sortScmPaths, type ScmPathSortKey } from '../../../../../../agent-chat/src/utils/scmResourceTree';
+import type { ScmViewMode } from '../../../../../../agent-chat/src/hooks/useScmViewPrefs';
 
 /** 分区类型（含未跟踪）由 ScmTreeNodes 定义，此处透传导出以兼容既有引用 */
 export type { ScmSection } from './ScmTreeNodes';

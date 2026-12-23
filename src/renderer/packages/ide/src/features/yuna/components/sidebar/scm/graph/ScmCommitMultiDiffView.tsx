@@ -6,10 +6,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useI18n } from '../../../../i18n';
+import { useI18n } from '../../../../../../../../agent-chat/src/i18n';
 import { MultiDiffFileDiff } from '../../../editor/ScmMultiDiffFileDiff';
 import { ScmCommitDiffFileList } from './ScmCommitDiffFileList';
-import type { GraphFileChange, GraphShell } from './types';
+import type { GraphFileChange, GraphShell } from '../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
 import './scmCommitDiff.css';
 
 /** git:showCommit 响应（仅取本视图所需字段） */

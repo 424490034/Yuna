@@ -4,11 +4,14 @@
  * 约束：A 组组件源码不得出现硬编码颜色（#hex / rgb / rgba），
  * 不得承载静态内联视觉；仅允许动态品牌强调色通过 --bot-accent 内联注入。
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
-/** 设置页目录 */
-const SETTINGS_DIR = 'src/renderer/packages/ide/src/features/yuna/components/settings';
+/** 设置页目录（A 组部分组件已迁入 agent-chat 包，两处都要扫描） */
+const SETTINGS_DIRS = [
+	'src/renderer/packages/agent-chat/src/components/settings',
+	'src/renderer/packages/ide/src/features/yuna/components/settings',
+];
 
 /** 需要递归扫描的子目录 */
 const SCAN_DIRS = ['general', 'models'];
@@ -49,8 +52,14 @@ function collectScripts(dir: string): string[] {
 
 /** A 组待扫描文件（相对仓库根） */
 const TARGET_FILES = [
-	...SCAN_DIRS.flatMap((name) => collectScripts(join(SETTINGS_DIR, name))),
-	...SCAN_FILES.map((name) => join(SETTINGS_DIR, name)),
+	...SETTINGS_DIRS.flatMap((dir) =>
+		SCAN_DIRS.map((name) => join(dir, name))
+			.filter((path) => existsSync(path))
+			.flatMap((path) => collectScripts(path)),
+	),
+	...SETTINGS_DIRS.flatMap((dir) =>
+		SCAN_FILES.map((name) => join(dir, name)).filter((path) => existsSync(path)),
+	),
 ];
 
 /** 判断文件是否允许出现内联样式 */

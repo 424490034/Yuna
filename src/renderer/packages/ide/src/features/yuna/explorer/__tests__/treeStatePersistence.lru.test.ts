@@ -2,7 +2,7 @@
  * treeStatePersistence 增强单测 — 版本清理、旧格式兼容与「最久未活动」淘汰。
  */
 
-import { readLocal, removeLocal, writeLocal } from '../../utils/localStore';
+import { readLocal, removeLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 import {
 	MAX_TREE_STATE_KEYS,
 	TREE_STATE_LS_KEY_PREFIX,
@@ -10,9 +10,9 @@ import {
 	TREE_STATE_VERSION_PREVIOUS,
 	readPersistedTreeState,
 	writePersistedTreeState,
-} from '../treeStatePersistence';
+} from '../../../../../../agent-chat/src/explorer/treeStatePersistence';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(),
 	writeLocal: jest.fn(),
 	removeLocal: jest.fn(),

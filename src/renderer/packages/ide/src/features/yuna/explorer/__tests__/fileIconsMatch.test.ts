@@ -2,7 +2,7 @@
  * fileIconsMatch — Seti 图标匹配纯函数测试。
  */
 
-import { matchFileIconDef, setiCharCode } from '../fileIconsMatch';
+import { matchFileIconDef, setiCharCode } from '../../../../../../agent-chat/src/explorer/fileIconsMatch';
 
 describe('setiCharCode', () => {
 	test('码位串转码点', () => {

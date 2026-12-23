@@ -12,7 +12,7 @@ import {
 	createTerminalInstance,
 	type TerminalRenderSettings,
 	type TerminalRenderTheme,
-} from '../terminalXtermFactory';
+} from '../../../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory';
 
 // 模拟 xterm 与 addon 模块，规避真实 WebGL/渲染依赖
 jest.mock('@xterm/xterm', () => ({

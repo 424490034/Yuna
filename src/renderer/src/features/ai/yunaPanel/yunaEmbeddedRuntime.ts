@@ -5,7 +5,7 @@ import {
   streamingStore,
   useStreamingChatControls,
   useStreamingChatSubscription,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 
 // info 流式 hook 运行时完整契约
 export type YunaEmbeddedRuntime = Parameters<typeof useStreamingChatControls>[0] &

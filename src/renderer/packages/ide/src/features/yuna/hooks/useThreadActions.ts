@@ -7,17 +7,17 @@ import {
 	type RefObject,
 	type SetStateAction,
 } from 'react';
-import { clearPersistedAgentFileChanges } from '../utils/agentFileChangesPersist';
-import { debugLog } from '../utils/debugLog';
-import { voidShellDebugLog } from '../utils/tabCloseDebug';
-import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
-import { snapshotInflightStoreIntoDraft, type OffThreadStreamDraft } from '../utils/streamInflightSnapshot';
+import { clearPersistedAgentFileChanges } from '../../../../../agent-chat/src/utils/agentFileChangesPersist';
+import { debugLog } from '../../../../../agent-chat/src/utils/debugLog';
+import { voidShellDebugLog } from '../../../../../agent-chat/src/utils/tabCloseDebug';
+import { normWorkspaceRootKey } from '../../../../../agent-chat/src/utils/workspaceRootKey';
+import { snapshotInflightStoreIntoDraft, type OffThreadStreamDraft } from '../../../../../agent-chat/src/utils/streamInflightSnapshot';
 import { shouldSkipReloadForSameThread } from '../utils/threadReloadSkip';
-import type { ChatMessage, ThreadInfo } from '../types/threadTypes';
-import type { ComposerSegment } from '../utils/composerSegments';
-import type { AgentFilePreviewState } from '../hooks/useAgentFileReview';
-import type { TurnTokenUsage } from '../types/ipcTypes';
-import type { ParsedPlan } from '../utils/planParser';
+import type { ChatMessage, ThreadInfo } from '../../../../../agent-chat/src/types/threadTypes';
+import type { ComposerSegment } from '../../../../../agent-chat/src/utils/composerSegments';
+import type { AgentFilePreviewState } from '../../../../../agent-chat/src/hooks/useAgentFileReview';
+import type { TurnTokenUsage } from '../../../../../agent-chat/src/types/ipcTypes';
+import type { ParsedPlan } from '../../../../../agent-chat/src/utils/planParser';
 
 export type ThreadNavigationState = {
 	history: string[];

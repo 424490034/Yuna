@@ -12,7 +12,7 @@ import {
 	MIN_LEAF_SIZE_PX,
 	type GridBranch,
 	type GridLeaf,
-} from '../gridModel';
+} from '../../../../../../../../agent-chat/src/components/editor/grid/gridModel';
 
 /** 递归收集叶 id（测试辅助，保持前序遍历顺序） */
 function leafIds(node: GridBranch): string[] {

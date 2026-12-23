@@ -3,24 +3,24 @@
  */
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { I18nProvider } from '../../../i18n';
-import type { ActivityGroupSegment, ActivityResultLine } from '../../../utils/agentChatSegments';
-import { AgentActivityGroup } from '../AgentActivityGroup';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { ActivityGroupSegment, ActivityResultLine } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentActivityGroup } from '../../../../../../../agent-chat/src/components/panel/AgentActivityGroup';
 
 /** 结果卡替换为轻量桩，避免测试加载 Monaco 依赖 */
-jest.mock('../AgentResultCard', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentResultCard', () => ({
 	AgentResultCard: ({ lines }: { lines: ActivityResultLine[] }) => (
 		<div data-testid="activity-result-card" data-line-count={lines.length} />
 	),
 }));
 
 /** 媒体附件与本用例无关，直接置空 */
-jest.mock('../media/AgentMediaAttachments', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/media/AgentMediaAttachments', () => ({
 	AgentMediaAttachments: () => null,
 }));
 
 /** 高度动画在 jsdom 中无布局意义，简化为按 open 渲染 */
-jest.mock('../../common/AnimatedHeightReveal', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/AnimatedHeightReveal', () => ({
 	AnimatedHeightReveal: ({ open, children }: { open: boolean; children: ReactNode }) =>
 		open ? <div>{children}</div> : null,
 }));

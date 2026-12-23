@@ -1,4 +1,4 @@
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
 
 /**
  * 打开入口是否按 editor 语义分流：

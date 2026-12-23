@@ -1,8 +1,8 @@
 // info Dock 会话选择器：按线程过滤会话，展示 adapter/program/state 徽标；无会话时展示空态
 
 import { useMemo } from 'react';
-import { useI18n } from '../../i18n';
-import type { IdeDapSessionSnapshot } from '../../types/ipcTypes';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { IdeDapSessionSnapshot } from '../../../../../../agent-chat/src/types/ipcTypes';
 import { Badge, EmptyHint, List, ListRow, MutedText, RowText, SectionHeader, SectionTitle } from './debugDock.styles';
 
 /** 会话选择器 props */

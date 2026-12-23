@@ -5,7 +5,7 @@
  * - diff 任务：拆分 unified diff 并逐行分类，超上限按行截断；
  * - 高亮任务：Shiki 整段代码高亮，超字符/行/单行上限时降级为纯文本。
  */
-import { classifyUnifiedDiffLines } from './unifiedDiffLines';
+import { classifyUnifiedDiffLines } from '../../../../../agent-chat/src/utils/unifiedDiffLines';
 import {
 	AGENT_RENDER_MAX_DIFF_CHARS,
 	AGENT_RENDER_MAX_HIGHLIGHT_CHARS,
@@ -15,13 +15,13 @@ import {
 	type AgentRenderHighlightResult,
 	type AgentRenderTask,
 	type AgentRenderResult,
-} from './agentRenderWorkerProtocol';
+} from '../../../../../agent-chat/src/utils/agentRenderWorkerProtocol';
 import {
 	ensureAgentFilePreviewLang,
 	getAgentFilePreviewHighlighter,
 	shikiTextToInlineHtml,
-} from './agentFilePreviewShiki';
-import type { EffectiveColorScheme } from './colorMode';
+} from '../../../../../agent-chat/src/utils/agentFilePreviewShiki';
+import type { EffectiveColorScheme } from '../../../../../agent-chat/src/utils/colorMode';
 
 /** diff 任务：拆分 + 分类，超过字符上限时截断并标记 */
 function runDiffTask(diff: string): AgentRenderDiffResult {

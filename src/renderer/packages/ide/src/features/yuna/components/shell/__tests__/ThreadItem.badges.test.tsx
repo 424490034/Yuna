@@ -3,9 +3,9 @@
  * 当前会话行渲染 Current；fork 会话行渲染 Fork 并透传父标题提示；普通行两者皆无。
  */
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { defaultT } from '../../../i18n';
-import type { ThreadInfo } from '../../../types/threadTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { defaultT } from '../../../../../../../agent-chat/src/i18n';
+import type { ThreadInfo } from '../../../../../../../agent-chat/src/types/threadTypes';
 import { ThreadItem } from '../ThreadItem';
 
 /** 构造最小线程行 */

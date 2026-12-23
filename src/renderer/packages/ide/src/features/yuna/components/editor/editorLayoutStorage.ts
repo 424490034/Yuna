@@ -3,7 +3,7 @@
  * 恢复失败 / 版本不符 → 返回 null，调用方回落单组（不得让编辑器区不可用）。
  */
 
-import { readLocal, writeLocal } from '../../utils/localStore';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 import {
 	parseWindowScopedEnvelope,
 	readLatestWindowScopedEntry,

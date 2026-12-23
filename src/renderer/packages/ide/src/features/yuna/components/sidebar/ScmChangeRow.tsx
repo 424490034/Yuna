@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { statusBadgeClass } from './scmShared';
-import { FileTypeIcon } from '../common/fileTypeIcons';
-import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
+import { FileTypeIcon } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
+import { ScmContextMenu, type ScmMenuItem } from '../../../../../../agent-chat/src/components/sidebar/ScmContextMenu';
 import { ScmTreeIndent } from './ScmTreeIndent';
-import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
-import { getDshCurrentSessionSource } from '../../extensions/dshRuntime/dshUiWorkspaceService';
+import { PluginSlotOutlet } from '../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
+import { getDshCurrentSessionSource } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshUiWorkspaceService';
 
 /** 变更行操作集合（由组组件按 rootKey 装配；discardFolder 供树目录行使用，缺省时不提供目录批量丢弃） */
 export type ScmRowActions = {

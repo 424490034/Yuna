@@ -1,6 +1,6 @@
 // info 嵌入会话线程管理：复用 yuna threads 新建/切换/加载，供终端入口共享 IDE 会话
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useThreads } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { useThreads } from '../../../../packages/agent-chat/src/panelEntry';
 import { resolveCurrentThreadModelId, writeCurrentThreadModelId } from './threadModel';
 
 // info 平台 yuna 壳类型

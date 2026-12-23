@@ -7,7 +7,7 @@
  * 口径（块3）：官方 dsh SlotMap 词汇表中的槽位名是插件的权威写法，
  * 宿主表面按语义保持一致官方名（映射表随官方词汇演进，不随单个插件改动）。
  */
-import { HOST_SLOT_IDS } from '../pluginSlotsCore';
+import { HOST_SLOT_IDS } from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { mapPluginSlotId, listUnmappedOfficialSlotIds } from '../pluginSlotAliasMap';
 
 describe('mapPluginSlotId', () => {

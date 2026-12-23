@@ -2,12 +2,12 @@
  * grep 结果卡渲染测试：空结果文案、单文件不分组、文件级 2 个折叠与行级 12 行折叠。
  */
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ActivityResultLine } from '../../../utils/agentChatSegments';
-import { AgentGrepResultCard } from '../AgentGrepResultCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ActivityResultLine } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentGrepResultCard } from '../../../../../../../agent-chat/src/components/panel/AgentGrepResultCard';
 
 // info 测试环境不加载 Monaco，着色直接返回无高亮
-jest.mock('../../../utils/agentResultMonaco', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/agentResultMonaco', () => ({
 	colorizeSearchMatchLines: async (targets: readonly unknown[]) => targets.map(() => null),
 }));
 

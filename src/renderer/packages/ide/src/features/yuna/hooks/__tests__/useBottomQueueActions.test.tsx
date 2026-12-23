@@ -5,9 +5,9 @@
  */
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import type { IdeChatQueueItem } from '../../types/queueTypes';
-import { useBottomQueueActions } from '../useBottomQueueActions';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import type { IdeChatQueueItem } from '../../../../../../agent-chat/src/types/queueTypes';
+import { useBottomQueueActions } from '../../../../../../agent-chat/src/hooks/useBottomQueueActions';
 
 /** 注入 i18n 上下文（hook 内使用 useI18n 产出提示文案） */
 function wrapper({ children }: { children: ReactNode }) {

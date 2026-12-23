@@ -1,7 +1,7 @@
 /**
  * 会话代码块行号匹配：视觉行矩形聚类与单元格字号/行高写入。
  */
-import { applyGutterMetrics, countVisualLineRects } from '../chatCodeGutter';
+import { applyGutterMetrics, countVisualLineRects } from '../../../../../../agent-chat/src/utils/chatCodeGutter';
 
 describe('countVisualLineRects', () => {
 	it('空矩形集合返回零视觉行', () => {

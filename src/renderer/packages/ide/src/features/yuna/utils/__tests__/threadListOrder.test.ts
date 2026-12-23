@@ -1,13 +1,13 @@
 /**
  * threadListOrder.test — 线程列表排序稳定性与空闲提交调度。
  */
-import type { ThreadInfo } from '../../types/threadTypes';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
 import {
 	compareThreadRows,
 	scheduleThreadOrderCommit,
 	sortThreadRows,
 	threadOrderEqual,
-} from '../threadListOrder';
+} from '../../../../../../agent-chat/src/utils/threadListOrder';
 
 /** 构造最小线程行 */
 function row(overrides: Partial<ThreadInfo> & Pick<ThreadInfo, 'id'>): ThreadInfo {

@@ -1,9 +1,9 @@
 // info AgentDebugCard 渲染 smoke 测试：各分组最小块断言关键内容出现 + 失败态徽标
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n/I18nContext';
-import { AgentDebugCard } from '../AgentDebugCard';
-import type { DebugViewBlock } from '../types';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n/I18nContext';
+import { AgentDebugCard } from '../../../../../../../../agent-chat/src/components/panel/debugCard/AgentDebugCard';
+import type { DebugViewBlock } from '../../../../../../../../agent-chat/src/components/panel/debugCard/types';
 
 /** 构造最小块 */
 function makeBlock(overrides: Partial<DebugViewBlock>): DebugViewBlock {

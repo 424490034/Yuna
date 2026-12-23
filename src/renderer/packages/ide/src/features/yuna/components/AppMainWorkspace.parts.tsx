@@ -3,9 +3,9 @@
  * 从主工作区壳拆出的独立展示组件，仅依赖传入 props 与流式订阅。
  */
 import { memo, useLayoutEffect, type RefObject } from 'react';
-import { useStreaming } from '../utils/streamingStore';
-import type { AutoUpdateStatus } from '../types/ipcTypes';
-import type { TFunction } from '../i18n';
+import { useStreaming } from '../../../../../agent-chat/src/utils/streamingStore';
+import type { AutoUpdateStatus } from '../../../../../agent-chat/src/types/ipcTypes';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
 
 /** 自动更新"已下载就绪"状态（从 AutoUpdateStatus 收窄） */
 type UpdateReadyStatus = Extract<AutoUpdateStatus, { state: 'downloaded' }>;

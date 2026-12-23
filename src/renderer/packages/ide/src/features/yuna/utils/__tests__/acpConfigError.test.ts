@@ -1,6 +1,6 @@
 // info acpConfigError 测试：消息优先分类 + code 分类 + unknown
 
-import { classifyConfigSetError } from '../acpConfigError';
+import { classifyConfigSetError } from '../../../../../../agent-chat/src/utils/acpConfigError';
 
 describe('classifyConfigSetError', () => {
   it('按消息识别 command_ack / config_update_in_progress / config_not_observed', () => {

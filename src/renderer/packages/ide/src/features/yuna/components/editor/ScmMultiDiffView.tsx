@@ -5,10 +5,10 @@
  * 行级操作（按块暂存/暂存所选行/整文件取消暂存/还原），复用 sidebar diff 的 Shiki 逐行着色 helper。
  */
 import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useI18n } from '../../i18n';
-import { FileTypeIcon } from '../common/fileTypeIcons';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { FileTypeIcon } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
 import { commitStatusBadgeClass } from '../sidebar/scmShared';
-import type { GitPathStatusMap } from '../../explorer/types';
+import type { GitPathStatusMap } from '../../../../../../agent-chat/src/explorer/types';
 import { MultiDiffFileDiff } from './ScmMultiDiffFileDiff';
 import { useScmLineStage } from './scmMultiDiff/useScmLineStage';
 import { ScmLineStageDiff } from './scmMultiDiff/ScmLineStageDiff';

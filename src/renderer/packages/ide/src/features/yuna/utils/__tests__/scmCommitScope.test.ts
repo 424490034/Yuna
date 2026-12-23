@@ -1,4 +1,4 @@
-import { resolveCommitScope } from '../scmCommitScope';
+import { resolveCommitScope } from '../../../../../../agent-chat/src/utils/scmCommitScope';
 
 /** 快捷构造：默认无冲突、非修补，仅需覆盖暂存/未暂存/未跟踪三态 */
 function scopeOf(input: { staged?: string[]; unstaged?: string[]; untracked?: string[]; conflicts?: string[]; amend?: boolean }) {

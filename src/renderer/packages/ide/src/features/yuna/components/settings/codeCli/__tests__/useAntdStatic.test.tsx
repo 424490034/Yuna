@@ -5,7 +5,7 @@
 import { renderHook } from '@testing-library/react';
 import { App } from 'antd';
 import React from 'react';
-import { useAntdStatic } from '../useAntdStatic';
+import { useAntdStatic } from '../../../../../../../../agent-chat/src/components/settings/codeCli/useAntdStatic';
 
 /** 验证 hook 在 AntdApp 上下文内能拿到静态句柄 */
 describe('useAntdStatic', () => {

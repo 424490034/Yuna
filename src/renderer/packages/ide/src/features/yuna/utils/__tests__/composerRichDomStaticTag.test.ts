@@ -11,11 +11,11 @@ import {
 	writeSegmentsToRoot,
 	STATIC_TAG_CLASS,
 	type FileChipDomHandlers,
-} from '../composerRichDom';
-import { segmentsToWireText } from '../composerSegments';
+} from '../../../../../../agent-chat/src/utils/composerRichDom';
+import { segmentsToWireText } from '../../../../../../agent-chat/src/utils/composerSegments';
 
 // info 文件图标模块依赖 react-dom/server，与本契约无关，替换为占位
-jest.mock('../../components/common/fileTypeIcons', () => ({
+jest.mock('../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,

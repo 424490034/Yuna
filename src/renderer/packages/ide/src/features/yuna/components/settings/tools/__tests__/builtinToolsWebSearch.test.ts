@@ -1,7 +1,7 @@
 /**
  * 网页搜索配置字段测试 — 检索超时保留与夹取
  */
-import { buildWebSearchDrawerValues, mergeWebSearchStoreConfig } from '../builtinToolsWebSearch';
+import { buildWebSearchDrawerValues, mergeWebSearchStoreConfig } from '../../../../../../../../agent-chat/src/components/settings/tools/builtinToolsWebSearch';
 
 describe('builtinToolsWebSearch 检索超时', () => {
   it('抽屉初始值保留已配置超时', () => {

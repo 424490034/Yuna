@@ -6,9 +6,9 @@
  */
 
 import type { ReactNode } from 'react';
-import { registerAuxViewContainer, type AuxViewProps } from './auxViewContainerRegistry';
-import { EditorProblemsSidebarSection } from '../sidebar/EditorProblemsSidebarSection';
-import type { EditorProblemsSidebarSectionProps } from '../sidebar/EditorProblemsSidebarSection';
+import { registerAuxViewContainer, type AuxViewProps } from '../../../../../../agent-chat/src/components/auxbar/auxViewContainerRegistry';
+import { EditorProblemsSidebarSection } from '../../../../../../agent-chat/src/components/sidebar/EditorProblemsSidebarSection';
+import type { EditorProblemsSidebarSectionProps } from '../../../../../../agent-chat/src/components/sidebar/EditorProblemsSidebarSection';
 
 /** Problems 容器宿主持有的 props 注入器（宿主在挂载时安装） */
 let problemsPropsProvider: (() => EditorProblemsSidebarSectionProps) | null = null;

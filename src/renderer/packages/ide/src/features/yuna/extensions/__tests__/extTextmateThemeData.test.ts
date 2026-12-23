@@ -7,9 +7,9 @@ import {
 	normalizeTokenColor,
 	resolveTextmateScopes,
 	rgbaToHex,
-} from '../extTextmateThemeData';
-import type { RgbaLike, StandaloneTokenRule } from '../extTextmateThemeData';
-import { buildVoidThemeData } from '../../utils/editorThemeData';
+} from '../../../../../../agent-chat/src/extensions/extTextmateThemeData';
+import type { RgbaLike, StandaloneTokenRule } from '../../../../../../agent-chat/src/extensions/extTextmateThemeData';
+import { buildVoidThemeData } from '../../../../../../agent-chat/src/utils/editorThemeData';
 
 /** 解析 6 位 hex 为 RGBA 分量（测试侧构造主题颜色映射用） */
 function rgbaOf(hex: string | undefined): RgbaLike | undefined {

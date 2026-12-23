@@ -1,14 +1,14 @@
 /**
  * settingsSectionOrder.test — 设置页分区/tab 顺序常量与排序工具契约。
  */
-import { ALL_SETTINGS_NAV_IDS } from '../../../types/settingsNav';
+import { ALL_SETTINGS_NAV_IDS } from '../../../../../../../agent-chat/src/types/settingsNav';
 import {
 	SETTINGS_NAV_ORDER,
 	SETTINGS_NAV_SECTIONS,
 	SETTINGS_TAB_ORDER,
 	orderSettingsItems,
 	orderSettingsNavIds,
-} from '../settingsSectionOrder';
+} from '../../../../../../../agent-chat/src/components/settings/settingsSectionOrder';
 
 describe('设置分区顺序常量', () => {
 	it('nav 顺序覆盖全部一级导航且无重复、无缺失', () => {

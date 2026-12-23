@@ -4,10 +4,10 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { I18nProvider } from '../../../../../i18n';
-import type { GraphCommit } from '../../../../../types/scmGraph';
-import type { GraphShell } from '../../graph/types';
-import { useScmGraphActions, type UseScmGraphActionsOptions } from '../useScmGraphActions';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import type { GraphCommit } from '../../../../../../../../../agent-chat/src/types/scmGraph';
+import type { GraphShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
+import { useScmGraphActions, type UseScmGraphActionsOptions } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/views/useScmGraphActions';
 
 /** 测试提交 */
 const COMMIT: GraphCommit = {

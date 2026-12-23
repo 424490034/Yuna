@@ -3,7 +3,7 @@
  * 兼容正反斜杠、空段与 dotfile，保证各调用方判定一致。
  */
 
-import { baseNameOf, dirNameOf, extNameOf, normalizeRel, parentRelOf } from '../pathUtils';
+import { baseNameOf, dirNameOf, extNameOf, normalizeRel, parentRelOf } from '../../../../../../agent-chat/src/explorer/pathUtils';
 
 describe('normalizeRel', () => {
 	it('反斜杠归一为正斜杠且保留首尾结构', () => {

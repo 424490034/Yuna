@@ -6,8 +6,8 @@
  *  - 发送前守卫走 flashBanner 纯提示通道（缺省回落 flashComposerAttachErr），避免孤儿失败气泡。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useStreamingChatControls } from '../useStreamingChat';
-import type { ChatMessage } from '../../types/threadTypes';
+import { useStreamingChatControls } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
 
 type ControlsRuntime = Parameters<typeof useStreamingChatControls>[0];
 

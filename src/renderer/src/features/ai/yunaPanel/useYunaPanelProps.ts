@@ -11,7 +11,7 @@ import {
   useChatAutoScrollEnabled,
   buildConversationRenderKey,
   userMessageToSegments,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import { useYunaComposerProps } from './useYunaComposerProps';
 import { useYunaModelOptions } from './modelBridge';
 import { useYunaPanelModelSend } from './useYunaPanelModelSend';

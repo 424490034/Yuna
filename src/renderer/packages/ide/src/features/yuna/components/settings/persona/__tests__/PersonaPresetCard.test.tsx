@@ -1,8 +1,8 @@
 /** 预设编辑卡：注入方式展示与改名后通知外层刷新 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { PersonaPresetCard } from '../PersonaPresetCard';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PersonaPresetCard } from '../../../../../../../../agent-chat/src/components/settings/persona/PersonaPresetCard';
 
 /** 构造 shell 桩：返回带替换注入方式的人设配置 */
 function makeShell() {

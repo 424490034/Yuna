@@ -3,8 +3,8 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import { ScmNameModal } from '../ScmNameModal';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { ScmNameModal } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/views/ScmNameModal';
 
 /** 窗口根容器（弹窗挂载目标） */
 let root: HTMLDivElement;

@@ -2,8 +2,8 @@
 import {
   retainDshCommandSuffix,
   serializeDshComposerSegments,
-} from '../dshComposerSubmission';
-import type { ComposerSegment } from '../../../../utils/composerSegments';
+} from '../../../../../../../../agent-chat/src/extensions/dshRuntime/inputTriggers/dshComposerSubmission';
+import type { ComposerSegment } from '../../../../../../../../agent-chat/src/utils/composerSegments';
 
 /** 构造文本片段，测试只关心内容和类型。 */
 function text(id: string, value: string): ComposerSegment {

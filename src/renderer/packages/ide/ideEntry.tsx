@@ -8,12 +8,12 @@ import { createRoot } from 'react-dom/client';
 import { setupIdeAxios } from './src/config/setupAxios';
 import { initMonacoNls } from './src/config/monacoNls';
 import { applyPlatformAttribute, bootstrapWindowTheme } from './src/features/yuna/utils/themeBootstrap';
-import { mountBootAnimation, shouldPlayBootAnimationOnLaunch } from './src/features/yuna/utils/bootAnimRunner';
+import { mountBootAnimation, shouldPlayBootAnimationOnLaunch } from '../agent-chat/src/utils/bootAnimRunner';
 import {
   DEFAULT_SHELL_LAYOUT_MODE_KEY,
   readStoredShellLayoutModeFromKey,
-} from './src/features/yuna/components/shell/shellLayoutStorage';
-import { startExtHostBootstrap } from './src/features/yuna/extensions/extHostBoot';
+} from '../agent-chat/src/components/shell/shellLayoutStorage';
+import { startExtHostBootstrap } from '../agent-chat/src/extensions/extHostBoot';
 import { hideBootSplash } from './src/features/yuna/utils/bootSplash';
 import { AppErrorBoundary } from './src/features/yuna/components/shell/AppErrorBoundary';
 import { installIdeJumpIntent } from './src/features/yuna/utils/ideJumpIntent';

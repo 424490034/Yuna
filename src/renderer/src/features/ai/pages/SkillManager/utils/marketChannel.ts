@@ -1,5 +1,5 @@
 // info Skills 市场 yuna 通道封装
-import { installPlatformYunaShell } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import { installPlatformYunaShell } from '../../../../../../packages/agent-chat/src/panelEntry';
 import { normalizeClawhub, readResults } from './marketSkill';
 import type { ClawhubResult } from './marketSkill';
 import type { MarketSkill } from '../../../../../apis/aiRuntime/skillManager';

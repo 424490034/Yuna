@@ -2,7 +2,7 @@ import {
 	configurationFieldOf,
 	readConfigurationDefault,
 	readConfigurationTitle,
-} from '../extConfigurationFields';
+} from '../../../../../../agent-chat/src/extensions/extConfigurationFields';
 
 describe('configurationFieldOf', () => {
 	it('按标量类型映射控件种类', () => {

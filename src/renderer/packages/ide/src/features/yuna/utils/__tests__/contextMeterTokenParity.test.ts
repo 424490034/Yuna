@@ -4,13 +4,13 @@
  * 消除「渲染层 chars/4 vs 主进程 CJK 加权」最多 4 倍分叉。
  */
 import { describe, expect, it } from '@jest/globals';
-import { estimateTextTokens } from '../../../../../../../../shared/ai/tokenCore';
+import { estimateTextTokens } from '../../../../../../agent-chat/src/vendor/shared/ai/tokenCore';
 import {
 	computeComposerContextUsedEstimate,
 	computeComposerDraftEstimate,
 	computeMessageContextUsedEstimate,
 	mergeContextEstimates,
-} from '../contextMeterFormat';
+} from '../../../../../../agent-chat/src/utils/contextMeterFormat';
 
 /** 渲染层对单条用户消息的文本估算（无图片、无草稿） */
 function rendererEstimate(content: string): number {

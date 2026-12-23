@@ -6,7 +6,7 @@
  *   term:sessionWrite / term:sessionResize / term:sessionRename / term:sessionKill / term:sessionList
  * 以及 shell.subscribeTerminalSessionData / subscribeTerminalSessionExit 事件面。
  */
-import { createSnapshotStore, type SnapshotStore } from './dshClientStoreBridge';
+import { createSnapshotStore, type SnapshotStore } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 
 /** IDE 终端 RPC 所需的最小 shell 面 */
 interface DshTerminalShellApi {

@@ -11,12 +11,12 @@ import {
 	getMarkdownBlocks,
 	MARKDOWN_BLOCK_CACHE_LIMIT,
 	resolveMarkdownFrame,
-} from '../../../utils/markdownBlockCache';
+} from '../../../../../../../agent-chat/src/utils/markdownBlockCache';
 import {
 	isSameLiveTailFrame,
 	quantizeThoughtElapsed,
 	type LiveTailFrameData,
-} from '../../../utils/liveTailFrameGate';
+} from '../../../../../../../agent-chat/src/utils/liveTailFrameGate';
 
 /** 空状态拆分一次 */
 function split(source: string) {

@@ -6,9 +6,9 @@
  */
 import { memo, useCallback, type MouseEvent as ReactMouseEvent } from 'react';
 import { ScmGraphLane, graphColorVar } from './ScmGraphLane';
-import { useI18n } from '../../i18n';
-import type { GraphRowModel } from '../../utils/scmGraphLayout';
-import type { GraphCommit } from '../../types/scmGraph';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { GraphRowModel } from '../../../../../../agent-chat/src/utils/scmGraphLayout';
+import type { GraphCommit } from '../../../../../../agent-chat/src/types/scmGraph';
 
 /** 同步徽标：incoming=待拉取（远端独有行）/ outgoing=待推送（本地领先提交行） */
 export type GraphSyncBadge = 'incoming' | 'outgoing';

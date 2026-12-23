@@ -4,25 +4,25 @@
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { memo } from 'react';
-import type { SettingsPageProps } from '../../../types/settingsNav';
-import { I18nProvider } from '../../../i18n';
-import { DEFAULT_CAPABILITY_SETTINGS } from '../../../../../../../../../shared/ide/capabilitySettings';
+import type { SettingsPageProps } from '../../../../../../../agent-chat/src/types/settingsNav';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { DEFAULT_CAPABILITY_SETTINGS } from '../../../../../../../agent-chat/src/vendor/shared/ide/capabilitySettings';
 import {
 	DEFAULT_DOWNLOAD_PROXY_SETTINGS,
 	DEFAULT_GLOBAL_PROXY_SETTINGS,
-} from '../../../../../../../../../shared/ide/proxySettings';
-import { defaultAgentCustomization } from '../../../types/agentSettingsTypes';
-import { defaultEditorSettings } from '../../editor/EditorSettingsPanel';
-import { defaultProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
-import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../utils/preferencesSettings';
-import { defaultAppearanceSettings } from '../../../utils/appearanceSettings';
+} from '../../../../../../../agent-chat/src/vendor/shared/ide/proxySettings';
+import { defaultAgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { defaultEditorSettings } from '../../../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import { defaultProviderIdentitySettings } from '../../../../../../../agent-chat/src/utils/providerIdentitySettings';
+import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../../../../../agent-chat/src/utils/preferencesSettings';
+import { defaultAppearanceSettings } from '../../../../../../../agent-chat/src/utils/appearanceSettings';
 import {
 	SettingsDomainsProvider,
 	useGeneralSettingsDomain,
 	useModelsSettingsDomain,
 	type GeneralSettingsDomain,
 	type ModelsSettingsDomain,
-} from '../settingsDomains';
+} from '../../../../../../../agent-chat/src/components/settings/settingsDomains';
 
 /** 面板渲染观测状态 */
 const mockPanels = {
@@ -33,7 +33,7 @@ const mockPanels = {
 };
 
 /** 通用面板桩：记录渲染次数与启动窗口偏好 */
-jest.mock('../general/GeneralSettingsPanel', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/general/GeneralSettingsPanel', () => ({
 	GeneralSettingsPanel: (props: { startupWindowPreference: string }) => {
 		mockPanels.generalRenders += 1;
 		mockPanels.generalStartup = props.startupWindowPreference;
@@ -42,7 +42,7 @@ jest.mock('../general/GeneralSettingsPanel', () => ({
 }));
 
 /** 模型面板桩：记录渲染次数与默认模型 */
-jest.mock('../models/ModelsSettingsPanel', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/models/ModelsSettingsPanel', () => ({
 	ModelsSettingsPanel: (props: { defaultModel: string }) => {
 		mockPanels.modelsRenders += 1;
 		mockPanels.modelsDefault = props.defaultModel;
@@ -50,14 +50,14 @@ jest.mock('../models/ModelsSettingsPanel', () => ({
 	},
 }));
 
-jest.mock('../agents/AgentsSettingsPanel', () => ({ AgentsSettingsPanel: () => null }));
-jest.mock('../search/SearchSettingsPanel', () => ({ SearchSettingsPanel: () => null }));
-jest.mock('../tools/ToolsSettingsPanel', () => ({ ToolsSettingsPanel: () => null }));
-jest.mock('../pet/PetSettingsPanel', () => ({ PetSettingsPanel: () => null }));
-jest.mock('../persona/PersonaSettingsPanel', () => ({ PersonaSettingsPanel: () => null }));
-jest.mock('../external/SettingsExternalCallsPanel', () => ({ SettingsExternalCallsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/agents/AgentsSettingsPanel', () => ({ AgentsSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/search/SearchSettingsPanel', () => ({ SearchSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/tools/ToolsSettingsPanel', () => ({ ToolsSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/pet/PetSettingsPanel', () => ({ PetSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/persona/PersonaSettingsPanel', () => ({ PersonaSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/external/SettingsExternalCallsPanel', () => ({ SettingsExternalCallsPanel: () => null }));
 
-import { SettingsPage } from '../SettingsPage';
+import { SettingsPage } from '../../../../../../../agent-chat/src/components/settings/SettingsPage';
 
 /** 构造设置页最小属性 */
 function createProps(overrides: Partial<SettingsPageProps> = {}): SettingsPageProps {

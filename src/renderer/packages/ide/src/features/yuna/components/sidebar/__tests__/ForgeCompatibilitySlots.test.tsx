@@ -1,14 +1,14 @@
 /** Forge 剩余槽位的 IDE 宿主出口回归。 */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { ForgeDiffExtensionPanel, ForgeReviewExtensionCard } from '../forge/ForgeCompatibilitySlots';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
+import { ForgeDiffExtensionPanel, ForgeReviewExtensionCard } from '../../../../../../../agent-chat/src/components/sidebar/forge/ForgeCompatibilitySlots';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import {
   dshForgeChangesAddress,
   getDshForgeChangesCompatibilityService,
   parseDshForgeChangesAddress,
-} from '../../../extensions/dshRuntime/dshForgeCompatibility';
-import { publishDshWorkspaceNavigationSnapshot } from '../../../extensions/dshRuntime/dshWorkspaceNavigationBridge';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshForgeCompatibility';
+import { publishDshWorkspaceNavigationSnapshot } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceNavigationBridge';
 
 const t = ((key: string) => key) as never;
 

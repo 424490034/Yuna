@@ -7,8 +7,8 @@ import {
   togglePinnedTool,
   toolBodyDomId,
   writePinnedTools,
-} from '../pinnedTools';
-import { readLocal, resetLocalStoreForTests } from '../../../../utils/localStore';
+} from '../../../../../../../../agent-chat/src/components/settings/codeCli/pinnedTools';
+import { readLocal, resetLocalStoreForTests } from '../../../../../../../../agent-chat/src/utils/localStore';
 
 // info 重建 window.location（只覆盖用例关心的字段）
 function setLocation(search: string, hash: string): void {

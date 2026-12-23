@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { useGridLayout } from '../../components/editor/grid/useGridLayout';
-import { useEditorGroupsCore } from '../useEditorGroups';
-import type { EditorTab } from '../../components/editor/EditorTabBar';
+import { useGridLayout } from '../../../../../../agent-chat/src/components/editor/grid/useGridLayout';
+import { useEditorGroupsCore } from '../../../../../../agent-chat/src/hooks/useEditorGroups';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
 
 /** 构造测试 tab */
 const mkTab = (id: string): EditorTab => ({ id, filePath: id.replace('tab:', ''), dirty: false });

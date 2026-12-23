@@ -3,9 +3,9 @@
  */
 
 import { renderHook } from '@testing-library/react';
-import { createExplorerModel, type ExplorerModel } from '../explorerModel';
-import { useExplorerRows, type UseExplorerRowsParams } from '../hooks/useExplorerRows';
-import type { DirListData } from '../types';
+import { createExplorerModel, type ExplorerModel } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import { useExplorerRows, type UseExplorerRowsParams } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerRows';
+import type { DirListData } from '../../../../../../agent-chat/src/explorer/types';
 
 /** 嵌套规则（`*.ts` 收纳同名 `.js`） */
 const NESTING_PATTERNS = { '*.ts': '${capture}.js' };

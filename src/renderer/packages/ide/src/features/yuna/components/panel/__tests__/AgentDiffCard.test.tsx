@@ -4,17 +4,17 @@
  * 不能被误判成文件头元信息行。
  */
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 
 // info 文件图标模块依赖 react-dom/server（当前测试环境缺 MessageChannel），与卡片契约无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({ FileTypeIcon: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({ FileTypeIcon: () => null }));
 
 // info 折叠预算依赖 pretext 排版测量，测试中直接返回全量行数（不折叠）
-jest.mock('../../../utils/pretextLayout', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/pretextLayout', () => ({
 	countAgentDiffLinesForPreviewPx: jest.fn(() => 999),
 }));
 
-import { AgentDiffCard } from '../AgentDiffCard';
+import { AgentDiffCard } from '../../../../../../../agent-chat/src/components/panel/AgentDiffCard';
 
 /** 含 hunk 内 `---`/`+++` 内容行的 unified diff */
 const DIFF_WITH_INNER_HEADER_LIKE_LINES = [

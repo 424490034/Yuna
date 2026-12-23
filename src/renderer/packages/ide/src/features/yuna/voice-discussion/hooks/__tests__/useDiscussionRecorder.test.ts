@@ -4,12 +4,12 @@
  */
 import { act, renderHook } from '@testing-library/react';
 
-import { useDiscussionRecorder } from '../useDiscussionRecorder';
+import { useDiscussionRecorder } from '../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionRecorder';
 
 /** 采音帧回调（start 时由替身捕获） */
 let captureOnFrame: ((pcm: Float32Array) => void) | null = null;
 
-jest.mock('../../utils/audioResampler', () => ({
+jest.mock('../../../../../../../agent-chat/src/voice-discussion/utils/audioResampler', () => ({
   DISCUSSION_SAMPLE_RATE: 16000,
   createDiscussionCapture: () => ({
     sampleRate: 16000,

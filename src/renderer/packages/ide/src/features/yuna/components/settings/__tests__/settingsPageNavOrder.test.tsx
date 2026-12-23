@@ -3,15 +3,15 @@
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import type { SettingsPageProps } from '../../../types/settingsNav';
-import { I18nProvider } from '../../../i18n';
-import { SETTINGS_NAV_ORDER } from '../settingsSectionOrder';
-import { SettingsPageContent } from '../SettingsPageContent';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
-import { getDshSettingsShellStore, resetDshSettingsShellForTest } from '../../../extensions/dshRuntime/dshSettingsShellStore';
+import type { SettingsPageProps } from '../../../../../../../agent-chat/src/types/settingsNav';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SETTINGS_NAV_ORDER } from '../../../../../../../agent-chat/src/components/settings/settingsSectionOrder';
+import { SettingsPageContent } from '../../../../../../../agent-chat/src/components/settings/SettingsPageContent';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { getDshSettingsShellStore, resetDshSettingsShellForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSettingsShellStore';
 
 // 面板宿主桩：仅验证壳层导航，不加载真实业务面板
-jest.mock('../settingsPanelHosts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/settingsPanelHosts', () => ({
 	AgentsPanelHost: () => null,
 	ExternalCallsPanelHost: () => null,
 	GeneralPanelHost: () => null,
@@ -20,13 +20,13 @@ jest.mock('../settingsPanelHosts', () => ({
 	ToolsPanelHost: () => null,
 }));
 
-jest.mock('../settingsAggregateHosts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/settingsAggregateHosts', () => ({
 	EcosystemPanelHost: () => null,
 	MarketPanelHost: () => null,
 }));
 
 // 全局搜索桩：点击后向壳层派发一个按 id 的跳转目标
-jest.mock('../SettingsGlobalSearch', () => {
+jest.mock('../../../../../../../agent-chat/src/components/settings/SettingsGlobalSearch', () => {
 	const React = jest.requireActual<typeof import('react')>('react');
 	return {
 		SettingsGlobalSearch: (props: {

@@ -22,7 +22,7 @@ import {
 } from '../utils/edgeYunaProbe';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以最小契约替代
-jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../../packages/agent-chat/src/panelEntry', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   const { createYunaPanelEntryMock } = jest.requireActual<
     typeof import('./helpers/yunaPanelEntryMock')

@@ -7,7 +7,7 @@ import {
 	installExtLanguageSelectorBridge,
 	isExtLanguageSelectorBridgeInstalled,
 	resetExtLanguageSelectorBridgeForTest,
-} from '../extLanguageSelectorBridge';
+} from '../../../../../../agent-chat/src/extensions/extLanguageSelectorBridge';
 
 /**
  * 官方注册表替身类（消费方视角：只看 register 收到的选择器）。

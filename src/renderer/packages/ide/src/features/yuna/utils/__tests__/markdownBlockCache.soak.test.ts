@@ -12,7 +12,7 @@ import {
   getMarkdownBlockCacheSize,
   getMarkdownBlocks,
   resolveMarkdownFrame,
-} from '../markdownBlockCache';
+} from '../../../../../../agent-chat/src/utils/markdownBlockCache';
 import { RenderSoakStageTracker, readSoakRounds } from './helpers/soakEnv';
 
 describe('markdownBlockCache 长时 soak', () => {

@@ -1,8 +1,8 @@
 /** DSH 官方 prompt 内容向 IDE 持久消息片段的转换。 */
-import type { ImageRefPart, UserMessagePart } from '../../../utils/messageParts';
-import { deriveContentFromParts } from '../../../utils/messageParts';
-import type { DshFileAttachmentRef, DshImageAttachmentRef } from './dshSessionScopeTypes';
-import { readDshUploadedAttachment } from '../inputTriggers/dshUploadedAttachmentRegistry';
+import type { ImageRefPart, UserMessagePart } from '../../../../../../../agent-chat/src/utils/messageParts';
+import { deriveContentFromParts } from '../../../../../../../agent-chat/src/utils/messageParts';
+import type { DshFileAttachmentRef, DshImageAttachmentRef } from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
+import { readDshUploadedAttachment } from '../../../../../../../agent-chat/src/extensions/dshRuntime/inputTriggers/dshUploadedAttachmentRegistry';
 
 export type DshImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
 

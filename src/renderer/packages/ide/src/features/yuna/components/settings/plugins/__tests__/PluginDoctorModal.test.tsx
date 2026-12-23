@@ -3,8 +3,8 @@
  */
 import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { PluginDoctorModal, type PluginDoctorReportView } from '../PluginDoctorModal';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PluginDoctorModal, type PluginDoctorReportView } from '../../../../../../../../agent-chat/src/components/settings/plugins/PluginDoctorModal';
 
 /** 构造诊断报告 */
 function makeReport(overrides: Partial<PluginDoctorReportView> = {}): PluginDoctorReportView {

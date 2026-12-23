@@ -3,8 +3,8 @@ import {
 	isActiveAgent,
 	normalizeSelectedAgentId,
 	pickSelectedAgentId,
-} from '../agentSessionSelection';
-import type { AgentSessionSnapshotAgent } from '../../types/agentSessionTypes';
+} from '../../../../../../agent-chat/src/utils/agentSessionSelection';
+import type { AgentSessionSnapshotAgent } from '../../../../../../agent-chat/src/types/agentSessionTypes';
 
 function agent(
 	id: string,

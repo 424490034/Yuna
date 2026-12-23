@@ -1,9 +1,9 @@
 // info ChatComposer 加载态：模型保存期间胶囊禁用、停止生成请求期间按钮 loading 且防重复触发
 import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider, createTranslate } from '../../../i18n';
-import { ChatComposer } from '../ChatComposer';
-import { composerSegmentsActions } from '../../../utils/composerStore';
+import { I18nProvider, createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import { ChatComposer } from '../../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { composerSegmentsActions } from '../../../../../../../agent-chat/src/utils/composerStore';
 
 // info 片段 store 为模块级单例：每个用例注入非空文本保证「可发送」
 beforeEach(() => {
@@ -14,14 +14,14 @@ afterEach(() => {
 });
 
 // info 文件图标依赖 react-dom/server，与本测试无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
   FileTypeIcon: () => null,
   fileTypeIconHtmlForRelPath: () => '',
   isRasterImageRelPath: () => false,
 }));
 
 // info 输入区内的 Git 分支行依赖壳上下文：本组用例只验证输入区行为，给定最小桩
-jest.mock('../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
   useAppShellChromeCore: () => ({ shell: undefined, t: (key: string) => key }),
   useAppShellGitMeta: () => ({
     gitBranch: '',

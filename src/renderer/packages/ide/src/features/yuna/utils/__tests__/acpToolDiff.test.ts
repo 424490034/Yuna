@@ -1,6 +1,6 @@
 // info acpToolDiff 测试：diff 侧收集 / 纯 diff 判定 / 显示名
 
-import { collectAcpDiffSides, isOnlyDiffContent, buildDiffDisplayName, buildUnifiedDiff } from '../acpToolDiff';
+import { collectAcpDiffSides, isOnlyDiffContent, buildDiffDisplayName, buildUnifiedDiff } from '../../../../../../agent-chat/src/utils/acpToolDiff';
 
 describe('collectAcpDiffSides', () => {
   it('仅收集 diff 项且路径非空', () => {

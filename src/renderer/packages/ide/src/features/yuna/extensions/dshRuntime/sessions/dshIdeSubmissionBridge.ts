@@ -1,10 +1,10 @@
 /** 后台提交桥：把 DSH prompt 直接送入 IDE 现有队列或 steer 通道。 */
-import type { UserMessagePart } from '../../../utils/messageParts';
+import type { UserMessagePart } from '../../../../../../../agent-chat/src/utils/messageParts';
 import { DshPromptContentError, mapDshPromptContent, normalizeDshPromptContent } from './dshPromptContent';
 import { DshIdeSubmissionWatcher, type DshIdeSubmissionObservationHost } from './dshIdeSubmissionWatcher';
 import type {
   DshPendingSubmissionPlacement, DshRemoteResult, DshSessionDriver, DshSessionPromptDriverRequest,
-} from './dshSessionScopeTypes';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 interface DshIdeSubmissionBridgeOptions {
   readonly sessionId: string;

@@ -5,16 +5,16 @@ import * as modelCatalogMock from '../../../../../ai/yunaPanel/__tests__/helpers
 // info 真实消息片段转换（面板内联编辑重发入口复用）
 const composerSegmentsUtils = jest.requireActual<{
   userMessageToSegments: (content: string) => Array<{ id: string; kind: string; text?: string }>;
-}>('../../../../../../../packages/ide/src/features/yuna/utils/composerSegments');
+}>('../../../../../../../packages/agent-chat/src/utils/composerSegments');
 // info 真实 parts 还原器（保留文件/图片片段）
 const messagePartsUtils = jest.requireActual<{
   partsToSegments: (parts: ReadonlyArray<{ kind: string }>) => Array<{ id: string; kind: string }>;
-}>('../../../../../../../packages/ide/src/features/yuna/utils/messageParts');
+}>('../../../../../../../packages/agent-chat/src/utils/messageParts');
 
 // info 真实输入片段 store（嵌入面板根组件改由外部 store 持有片段）
 const composerStore = jest.requireActual<
-  typeof import('../../../../../../../packages/ide/src/features/yuna/utils/composerStore')
->('../../../../../../../packages/ide/src/features/yuna/utils/composerStore');
+  typeof import('../../../../../../../packages/agent-chat/src/utils/composerStore')
+>('../../../../../../../packages/agent-chat/src/utils/composerStore');
 
 // info 生成 panelEntry 模块桩
 export function createYunaPanelEntryMock(

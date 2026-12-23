@@ -2,7 +2,7 @@
  * treeStatePersistence 单测 — 展开态持久化纯逻辑：键规范化、载荷校验、容量截断与读写。
  */
 
-import { readLocal, writeLocal } from '../../utils/localStore';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 import {
 	MAX_TREE_STATE_KEYS,
 	TREE_STATE_LS_KEY_PREFIX,
@@ -17,9 +17,9 @@ import {
 	treeStateStorageKey,
 	truncateExpandedKeys,
 	writePersistedTreeState,
-} from '../treeStatePersistence';
+} from '../../../../../../agent-chat/src/explorer/treeStatePersistence';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(),
 	writeLocal: jest.fn(),
 }));

@@ -15,11 +15,11 @@ import {
   configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
-import { pluginSlotRegistry } from '../../pluginSlotsCore';
-import { PluginSlotOutlet } from '../../PluginSlotOutlet';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { PluginSlotOutlet } from '../../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
 import { collectDshModuleStylesheets, resetDshModulesForTest } from '../dshModuleRegistry';
-import { bindDshConfigFormsShell, resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
-import { sessionPanelActivityHub } from '../dshSessionPanelActivityHub';
+import { bindDshConfigFormsShell, resetDshConfigFormsForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
+import { sessionPanelActivityHub } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSessionPanelActivityHub';
 import { createDshPluginContext } from '../dshContextShim';
 import { dshPrimitivesModule } from '../dshPrimitives';
 
@@ -225,7 +225,7 @@ describe('CUA 客户端 bundle 激活', () => {
       .join('\n');
     expect(cssText).toContain('--dsw-alias-label-primary');
     const hostCss = fs.readFileSync(
-      path.join(process.cwd(), 'src/renderer/packages/ide/src/features/yuna/styles/index.css'),
+      path.join(process.cwd(), 'src/renderer/packages/agent-chat/src/styles/index.css'),
       'utf8',
     );
     const usedDswVars = new Set<string>();

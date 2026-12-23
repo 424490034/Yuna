@@ -5,7 +5,7 @@ import {
 	type ShellLeftRailGroupProps,
 	type ShellCenterRightGroupProps,
 } from './ShellWorkspaceColumns';
-import { AGENT_RESIZE_HANDLE_PX, RESIZE_HANDLE_PX, type ShellLayoutMode } from './shellLayoutStorage';
+import { AGENT_RESIZE_HANDLE_PX, RESIZE_HANDLE_PX, type ShellLayoutMode } from '../../../../../../agent-chat/src/components/shell/shellLayoutStorage';
 
 /**
  * 扩展宿主状态栏右侧让位量的 CSS 变量名。

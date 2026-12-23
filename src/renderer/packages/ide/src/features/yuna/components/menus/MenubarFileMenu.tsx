@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 
 function IconChevronSub({ className }: { className?: string }) {
 	return (

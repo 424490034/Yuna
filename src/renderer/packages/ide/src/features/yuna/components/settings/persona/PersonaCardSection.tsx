@@ -3,8 +3,8 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { PersonaCardSummary } from '../../../../../../../../../shared/ide/personaSettings';
-import { useI18n } from '../../../i18n';
-import { settingsOverlayConfirm } from '../SettingsOverlayShells';
+import { useI18n } from '../../../../../../../agent-chat/src/i18n';
+import { settingsOverlayConfirm } from '../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells';
 
 interface Props {
 	/** yunaShell */

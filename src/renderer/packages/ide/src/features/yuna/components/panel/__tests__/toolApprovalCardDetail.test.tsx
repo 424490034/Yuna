@@ -5,8 +5,8 @@
  */
 import { render } from '@testing-library/react';
 import React from 'react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../ToolApprovalCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../../../../../../../agent-chat/src/components/panel/ToolApprovalCard';
 
 // info jsdom 未实现 scrollIntoView，审批卡挂载 effect 需 stub
 Element.prototype.scrollIntoView = () => {};

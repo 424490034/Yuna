@@ -2,8 +2,8 @@
  * usageAccountTotals 单测：token 总量、请求数、模型数与活跃天数聚合。
  */
 
-import { computeUsageAccountTotals } from '../usageAccountTotals';
-import type { UsageStatsTokenEvent } from '../../types/ipcTypes';
+import { computeUsageAccountTotals } from '../../../../../../agent-chat/src/utils/usageAccountTotals';
+import type { UsageStatsTokenEvent } from '../../../../../../agent-chat/src/types/ipcTypes';
 
 /** 构造用量事件 */
 function event(patch: Partial<UsageStatsTokenEvent> & { at: number }): UsageStatsTokenEvent {

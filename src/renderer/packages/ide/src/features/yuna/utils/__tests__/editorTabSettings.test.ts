@@ -5,8 +5,8 @@ import {
 	normalizeTabInteractionSettings,
 	saveTabInteractionSettings,
 	type TabInteractionSettings,
-} from '../editorTabSettings';
-import { readLocal, resetLocalStoreForTests, writeLocal } from '../localStore';
+} from '../../../../../../agent-chat/src/utils/editorTabSettings';
+import { readLocal, resetLocalStoreForTests, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
 describe('editorTabSettings', () => {
 	beforeEach(() => {

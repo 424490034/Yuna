@@ -12,7 +12,7 @@ import {
 	isModelMentionInsertText,
 	resolveModelMentionSuffixQuery,
 	type ModelAtMenuSource,
-} from '../composerAtMention';
+} from '../../../../../../agent-chat/src/utils/composerAtMention';
 
 /** 模型条目 + 角色清单基线 */
 function makeSource(overrides: Partial<ModelAtMenuSource> = {}): ModelAtMenuSource {

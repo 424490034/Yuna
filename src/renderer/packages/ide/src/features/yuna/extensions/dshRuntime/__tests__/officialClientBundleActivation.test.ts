@@ -13,10 +13,10 @@ import {
   configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
-import { pluginSlotRegistry } from '../../pluginSlotsCore';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { registerDshPlaceholderModules, resetDshModulesForTest } from '../dshModuleRegistry';
-import { bindDshConfigFormsShell, resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
-import { sessionPanelActivityHub } from '../dshSessionPanelActivityHub';
+import { bindDshConfigFormsShell, resetDshConfigFormsForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
+import { sessionPanelActivityHub } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSessionPanelActivityHub';
 
 /** 待验证的官方客户端包清单 */
 const OFFICIAL_CLIENT_PACKAGES: readonly string[] = [

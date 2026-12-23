@@ -1,11 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Select } from 'antd';
-import { getYunaPopupContainer } from '../../../utils/yunaPopupContainer';
-import { YunaScopedPortal } from '../../../utils/YunaScopedPortal';
-import { createTranslate, I18nProvider } from '../../../i18n';
-import { AgentCommandPermissionDropdown } from '../AgentCommandPermissionDropdown';
-import { AgentFirstChunkGateDialog } from '../AgentFirstChunkGateDialog';
+import { getYunaPopupContainer } from '../../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { YunaScopedPortal } from '../../../../../../../agent-chat/src/utils/YunaScopedPortal';
+import { createTranslate, I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { AgentCommandPermissionDropdown } from '../../../../../../../agent-chat/src/components/panel/AgentCommandPermissionDropdown';
+import { AgentFirstChunkGateDialog } from '../../../../../../../agent-chat/src/components/panel/AgentFirstChunkGateDialog';
 
 // 作用域包裹器：模拟主应用 YunaScope 的类名容器
 function ScopeHarness({ children }: { children: ReactNode }) {

@@ -4,8 +4,8 @@
  * 断言只覆盖窗口条目与 total/completed/hidden 计数这类可观测结果，
  * 不依赖组件渲染，也不假设具体样式。
  */
-import { selectTodoStageWindow } from '../todoStageWindowCore';
-import type { TodoStageWindowStatusItem } from '../todoStageWindowCore';
+import { selectTodoStageWindow } from '../../../../../../agent-chat/src/utils/todoStageWindowCore';
+import type { TodoStageWindowStatusItem } from '../../../../../../agent-chat/src/utils/todoStageWindowCore';
 
 /** 测试条目：带 id 便于断言顺序 */
 type Item = TodoStageWindowStatusItem & { id: string };

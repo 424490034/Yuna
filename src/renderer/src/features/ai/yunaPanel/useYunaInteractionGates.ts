@@ -7,7 +7,7 @@ import type {
   CfgApprovalPayload,
   FirstChunkGatePayload,
   MistakeLimitPayload,
-} from '../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../packages/agent-chat/src/panelEntry';
 import type { YunaPanelProps } from './types';
 
 // info 平台壳类型

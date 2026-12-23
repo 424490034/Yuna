@@ -1,8 +1,8 @@
 /** I18nProvider 切换到英文时异步加载语言包的行为测试 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { I18nProvider, useI18n } from '../I18nContext';
-import { createTranslate } from '../createTranslate';
+import { I18nProvider, useI18n } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { createTranslate } from '../../../../../../agent-chat/src/i18n/createTranslate';
 
 /** 有中英文差异的探针文案键 */
 const PROBE_KEY = 'settings.language';

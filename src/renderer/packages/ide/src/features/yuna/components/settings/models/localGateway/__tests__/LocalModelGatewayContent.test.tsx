@@ -6,9 +6,9 @@ import React from 'react';
 import type {
   LocalModelGatewayReadonlyView,
   LocalModelGatewayView,
-} from '../../../../../../../../../../../shared/ide/localModelGateway';
-import { I18nProvider } from '../../../../../i18n';
-import { LocalModelGatewayContent } from '../LocalModelGatewayContent';
+} from '../../../../../../../../../agent-chat/src/vendor/shared/ide/localModelGateway';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { LocalModelGatewayContent } from '../../../../../../../../../agent-chat/src/components/settings/models/localGateway/LocalModelGatewayContent';
 
 // info 可编辑网关视图
 const GATEWAY: LocalModelGatewayView = {
@@ -74,11 +74,11 @@ const mockHookValue = {
   resetProvider: jest.fn(),
 };
 
-jest.mock('../useLocalModelGateways', () => ({
+jest.mock('../../../../../../../../../agent-chat/src/components/settings/models/localGateway/useLocalModelGateways', () => ({
   useLocalModelGateways: () => mockHookValue,
 }));
 
-jest.mock('../../../../../hooks/codeCli/useOpenClawProviderAccounts', () => ({
+jest.mock('../../../../../../../../../agent-chat/src/hooks/codeCli/useOpenClawProviderAccounts', () => ({
   useOpenClawProviderAccounts: () => ({ accounts: [] }),
 }));
 

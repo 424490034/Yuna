@@ -2,22 +2,22 @@
 import { act, renderHook } from '@testing-library/react';
 import { useYunaComposerProps } from '../useYunaComposerProps';
 import type { UseYunaComposerPropsParams } from '../useYunaComposerProps';
-import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { composerSegmentsStore } from '../../../../../packages/agent-chat/src/panelEntry';
 
 // info panelEntry 闭包依赖 import.meta.env，测试以真实附件 hook 与纯函数替代
-jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../packages/agent-chat/src/panelEntry', () => {
   // info 真实 wire 文本序列化器（纯函数）
   const composerSegments = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerSegments')
-  >('../../../../../packages/ide/src/features/yuna/utils/composerSegments');
+    typeof import('../../../../../packages/agent-chat/src/utils/composerSegments')
+  >('../../../../../packages/agent-chat/src/utils/composerSegments');
   // info 真实附件落盘/拖拽 hook
   const attachments = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments')
-  >('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments');
+    typeof import('../../../../../packages/agent-chat/src/hooks/useComposerAttachments')
+  >('../../../../../packages/agent-chat/src/hooks/useComposerAttachments');
   // info 输入片段 store（真实实现）
   const composerStore = jest.requireActual<
-    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerStore')
-  >('../../../../../packages/ide/src/features/yuna/utils/composerStore');
+    typeof import('../../../../../packages/agent-chat/src/utils/composerStore')
+  >('../../../../../packages/agent-chat/src/utils/composerStore');
   return {
     segmentsToWireText: composerSegments.segmentsToWireText,
     useComposerAttachments: attachments.useComposerAttachments,

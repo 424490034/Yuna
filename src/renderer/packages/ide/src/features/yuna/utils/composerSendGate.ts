@@ -1,4 +1,4 @@
-import { segmentsTrimmedEmpty, type ComposerSegment } from './composerSegments';
+import { segmentsTrimmedEmpty, type ComposerSegment } from '../../../../../agent-chat/src/utils/composerSegments';
 
 /** 输入区发送门控参数 */
 export interface ComposerSendGateParams {

@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 样式表目录 */
-const STYLE_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
+const STYLE_DIR = 'src/renderer/packages/agent-chat/src/styles';
 
 /** 面板必须定义的 class 清单 */
 const REQUIRED_CLASSES = [

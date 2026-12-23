@@ -3,8 +3,8 @@
  * 以及持续输入时按最长等待上限强制刷新。
  */
 import type * as Monaco from 'monaco-editor';
-import type { YunaShellAPI } from '../../../types/yunaShell';
-import type { YunaFolder } from '../../../utils/workspaceFolders';
+import type { YunaShellAPI } from '../../../../../../../agent-chat/src/types/yunaShell';
+import type { YunaFolder } from '../../../../../../../agent-chat/src/utils/workspaceFolders';
 import { attachDocumentSync, detachDocumentSync } from '../lspDocumentSync';
 
 /** 测试工作区 folder（主根） */

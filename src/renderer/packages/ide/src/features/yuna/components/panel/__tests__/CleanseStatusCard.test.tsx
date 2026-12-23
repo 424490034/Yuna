@@ -4,10 +4,10 @@
  */
 import type { ReactElement } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import { CleanseStatusCard } from '../CleanseStatusCard';
-import { createCleanseSnapshot } from '../../../utils/cleanseProgressCore';
-import type { CleanseRunSnapshot } from '../../../types/cleanseTypes';
+import { createCleanseSnapshot } from '../../../../../../../agent-chat/src/utils/cleanseProgressCore';
+import type { CleanseRunSnapshot } from '../../../../../../../agent-chat/src/types/cleanseTypes';
 
 /** 构造运行态快照 */
 function makeSnapshot(partial: Partial<CleanseRunSnapshot>): CleanseRunSnapshot {

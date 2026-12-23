@@ -3,7 +3,7 @@ import {
   isMediaPreviewPath,
   isSvgPreviewPath,
   mediaPreviewKindFromPath,
-} from '../mediaPreview';
+} from '../../../../../../agent-chat/src/utils/mediaPreview';
 
 describe('renderer mediaPreview', () => {
   it('识别媒体路径与类别', () => {

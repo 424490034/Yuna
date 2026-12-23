@@ -1,12 +1,12 @@
 // src/renderer/packages/ide/src/features/yuna/mock/__tests__/yunaShellGitRpc.test.ts
 // info yunaShellMock Git RPC 契约测试：提交等长耗时命令不设固定超时，与主进程 git 等待语义一致
-import { createYunaShellMock } from '../yunaShellMock';
+import { createYunaShellMock } from '../../../../../../agent-chat/src/mock/yunaShellMock';
 
 /** axiosInstance mock：post 行为由用例定制 */
 const mockPost = jest.fn();
 
 // info mock axiosInstance（postNodeServer 依赖，测试中仅验证转发 URL/超时配置与降级语义）
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
 	axiosInstance: { post: (...args: unknown[]) => mockPost(...args) },
 }));
 

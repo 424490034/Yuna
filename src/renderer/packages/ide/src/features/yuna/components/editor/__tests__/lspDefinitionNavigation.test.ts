@@ -5,7 +5,7 @@ import {
 	normalizeDefinitionChoices,
 	planDefinitionNavigation,
 	type DefinitionChoice,
-} from '../lspDefinitionNavigation';
+} from '../../../../../../../agent-chat/src/components/editor/lspDefinitionNavigation';
 
 describe('planDefinitionNavigation', () => {
 	it('无命中返回 none（不产生动作）', () => {

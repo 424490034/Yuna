@@ -3,8 +3,8 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { AGENT_FILE_PREVIEW_RANGE_CHUNK_BYTES, useAgentFileRangePreview } from '../useAgentFileRangePreview';
-import type { AgentFilePreviewState } from '../useAgentFileReview';
+import { AGENT_FILE_PREVIEW_RANGE_CHUNK_BYTES, useAgentFileRangePreview } from '../../../../../../agent-chat/src/hooks/useAgentFileRangePreview';
+import type { AgentFilePreviewState } from '../../../../../../agent-chat/src/hooks/useAgentFileReview';
 
 /** 构造首窗口已截断的预览状态 */
 function makePreview(overrides: Partial<AgentFilePreviewState> = {}): AgentFilePreviewState {

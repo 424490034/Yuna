@@ -6,7 +6,7 @@ import {
   scoreUrlCompletions,
   subsequenceMatch,
   subsequenceScore,
-} from './composerUrlToken';
+} from '../../../../../agent-chat/src/utils/composerUrlToken';
 
 describe('extractInternalUrlContext', () => {
   it('提取光标前的 scheme:// 令牌', () => {

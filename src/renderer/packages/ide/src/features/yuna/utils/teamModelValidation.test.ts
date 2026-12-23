@@ -1,4 +1,4 @@
-import { findTeamRolesMissingModels } from './teamModelValidation';
+import { findTeamRolesMissingModels } from '../../../../../agent-chat/src/utils/teamModelValidation';
 
 describe('findTeamRolesMissingModels', () => {
 	it('内置团队角色允许继承当前会话所选模型', () => {

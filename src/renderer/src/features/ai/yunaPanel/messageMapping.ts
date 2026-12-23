@@ -1,5 +1,5 @@
 // info 旧内核消息/事件到 yuna 面板的统一映射（三入口共用，禁止各写一份）
-import type { AgentChatPanelProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { AgentChatPanelProps } from '../../../../packages/agent-chat/src/panelEntry';
 import {
   extractErrorPartText,
   isMappableToolPart,

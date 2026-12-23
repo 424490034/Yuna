@@ -2,13 +2,13 @@
  * scmGroupActions 测试：丢弃与暂存冲突的确认文案映射。
  */
 
-import { createTranslate } from '../../../../i18n';
+import { createTranslate } from '../../../../../../../../agent-chat/src/i18n';
 import {
 	buildScmDiscardAllCopy,
 	buildScmDiscardFileCopy,
 	buildScmRowMenuItems,
 	buildScmStageConflictsCopy,
-} from '../scmGroupActions';
+} from '../../../../../../../../agent-chat/src/components/sidebar/scm/scmGroupActions';
 
 const t = createTranslate('zh-CN');
 

@@ -2,11 +2,11 @@
  * marketLocalCore 单测：规则/命令合并、类型筛选与关键词过滤。
  */
 
-import { buildLocalItems, filterLocalItems } from '../marketLocalCore';
+import { buildLocalItems, filterLocalItems } from '../../../../../../../../agent-chat/src/components/settings/market/marketLocalCore';
 import type {
   AgentCommand,
   AgentRule,
-} from '../../../../types/agentSettingsTypes';
+} from '../../../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 /** 构造规则 */
 function makeRule(patch: Partial<AgentRule> = {}): AgentRule {

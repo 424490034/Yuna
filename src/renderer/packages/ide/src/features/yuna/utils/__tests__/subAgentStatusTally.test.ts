@@ -4,7 +4,7 @@
 import {
 	summarizeSubAgentStatuses,
 	type SubAgentStatusLike,
-} from '../subAgentStatusTally';
+} from '../../../../../../agent-chat/src/utils/subAgentStatusTally';
 
 /** 构造仅含状态字段的汇总输入条目 */
 function makeAgent(status: string): SubAgentStatusLike {

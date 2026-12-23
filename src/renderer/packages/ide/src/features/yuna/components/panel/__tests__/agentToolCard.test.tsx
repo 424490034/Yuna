@@ -2,9 +2,9 @@
  * 工具卡失败展开测试：失败结果默认展开并显示错误预览，成功结果保持默认折叠。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ToolCallSegment } from '../../../utils/agentChatSegments';
-import { AgentToolCard } from '../AgentToolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ToolCallSegment } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentToolCard } from '../../../../../../../agent-chat/src/components/panel/AgentToolCard';
 
 /** 构造工具调用段（默认 Bash） */
 function makeSegment(overrides: Partial<ToolCallSegment> = {}): ToolCallSegment {

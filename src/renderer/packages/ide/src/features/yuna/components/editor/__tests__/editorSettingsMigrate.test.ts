@@ -3,7 +3,7 @@ import {
 	defaultEditorSettings,
 	editorSettingsToMonacoOptions,
 	migrateEditorSettingsOnLoad,
-} from '../EditorSettingsPanel';
+} from '../../../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
 
 describe('migrateEditorSettingsOnLoad', () => {
 	it('无历史数据时返回默认设置并携带当前修订号', () => {

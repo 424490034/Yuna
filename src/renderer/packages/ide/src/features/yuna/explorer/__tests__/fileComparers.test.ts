@@ -2,7 +2,7 @@
  * fileComparers 单测 — 四态字典序：default 自然数字/大小写混排、upper/lower 首字符分组、unicode 码元序。
  */
 
-import { compareFileExtensions, compareFileNames } from '../fileComparers';
+import { compareFileExtensions, compareFileNames } from '../../../../../../agent-chat/src/explorer/fileComparers';
 
 /** 按比较器对名称数组排序 */
 function sortNames(names: string[], mode: Parameters<typeof compareFileNames>[2]): string[] {

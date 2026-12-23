@@ -1,8 +1,8 @@
 // info Dock 适配器控制：挂载时拉取内置适配器可用性清单（不可用时展示安装提示）
 
 import { useEffect, useRef, useState } from 'react';
-import { useDapAdapters } from '../../../apis/dap';
-import type { DapAdapterItem } from '../../../apis/dap';
+import { useDapAdapters } from '../../../../../../../agent-chat/src/apis/dap';
+import type { DapAdapterItem } from '../../../../../../../agent-chat/src/apis/dap';
 
 /** 适配器控制器返回值 */
 export interface DapAdaptersController {

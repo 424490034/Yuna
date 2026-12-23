@@ -6,19 +6,19 @@ import { join } from 'node:path';
 
 /** 需要检查的源码文件 */
 const TASK_FILES = [
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsConfigSection.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsEngineCard.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsOptionalConfig.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsQuickCard.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsTrainCard.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsTrainProgress.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsVoiceListCard.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsVoiceSetupCard.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/useGptSovits.ts',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/useGptSovitsTraining.ts',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/useGptSovitsRecording.ts',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/general/PetVoiceAnnounceSwitches.tsx',
-  'src/renderer/packages/ide/src/features/yuna/components/settings/general/GeneralVoiceTtsEngineFields.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsConfigSection.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsEngineCard.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsOptionalConfig.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsQuickCard.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsTrainCard.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsTrainProgress.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsVoiceListCard.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/GptSovitsVoiceSetupCard.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/useGptSovits.ts',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/useGptSovitsTraining.ts',
+  'src/renderer/packages/agent-chat/src/components/settings/tools/gptsovits/useGptSovitsRecording.ts',
+  'src/renderer/packages/agent-chat/src/components/settings/general/PetVoiceAnnounceSwitches.tsx',
+  'src/renderer/packages/agent-chat/src/components/settings/general/GeneralVoiceTtsEngineFields.tsx',
 ];
 
 /** 硬编码颜色匹配 */
@@ -46,7 +46,7 @@ describe('GPT-SoVITS 设置区主题守卫', () => {
     const css = readFileSync(
       join(
         process.cwd(),
-        'src/renderer/packages/ide/src/features/yuna/styles/index.css',
+        'src/renderer/packages/agent-chat/src/styles/index.css',
       ),
       'utf8',
     );

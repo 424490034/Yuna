@@ -2,9 +2,9 @@
  * 回退面板组件测：定位高亮、点击切换、Enter 确认与 Esc 取消。
  */
 import { fireEvent, render, screen } from '@testing-library/react';
-import { RewindPanel } from '../RewindPanel';
-import type { ChatMessage } from '../../../types/threadTypes';
-import type { SessionGraphPayload } from '../../../types/sessionGraphTypes';
+import { RewindPanel } from '../../../../../../../agent-chat/src/components/panel/RewindPanel';
+import type { ChatMessage } from '../../../../../../../agent-chat/src/types/threadTypes';
+import type { SessionGraphPayload } from '../../../../../../../agent-chat/src/types/sessionGraphTypes';
 
 /** 构造消息 */
 function message(partial: Partial<ChatMessage> & Pick<ChatMessage, 'role'>): ChatMessage {

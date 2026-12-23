@@ -3,14 +3,14 @@
  */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import type { PluginContributionConflict } from '../../../types/pluginRuntimeTypes';
-import { PluginFeatureBadges } from '../plugins/PluginFeatureBadges';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { PluginContributionConflict } from '../../../../../../../agent-chat/src/types/pluginRuntimeTypes';
+import { PluginFeatureBadges } from '../../../../../../../agent-chat/src/components/settings/plugins/PluginFeatureBadges';
 import {
 	countPluginContributions,
 	summarizePluginFeatures,
 	type PluginFeatureContributionInput,
-} from '../plugins/pluginFeatureSummary';
+} from '../../../../../../../agent-chat/src/components/settings/plugins/pluginFeatureSummary';
 
 /** 构造最小插件贡献视图 */
 function makePlugin(overrides: Partial<PluginFeatureContributionInput> = {}): PluginFeatureContributionInput {

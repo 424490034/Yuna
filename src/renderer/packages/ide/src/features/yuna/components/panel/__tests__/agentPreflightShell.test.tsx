@@ -6,8 +6,8 @@
  */
 import type { ComponentProps } from 'react';
 import { act, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { AgentPreflightShell } from '../AgentPreflightShell';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { AgentPreflightShell } from '../../../../../../../agent-chat/src/components/panel/AgentPreflightShell';
 
 /** 渲染壳并注入 i18n 上下文（children 由本函数固定注入） */
 function renderShell(props: Omit<ComponentProps<typeof AgentPreflightShell>, 'children'>) {

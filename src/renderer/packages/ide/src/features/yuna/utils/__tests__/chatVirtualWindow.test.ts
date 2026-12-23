@@ -7,7 +7,7 @@ import {
 	CHAT_WINDOW_MAX_MOUNTED_ROWS,
 	resolveChatWindowMaxContentPx,
 	resolveTrimmedWindowStart,
-} from '../chatVirtualWindow';
+} from '../../../../../../agent-chat/src/utils/chatVirtualWindow';
 
 /** 构造固定行高的行高读取器 */
 function constantHeights(height: number): (index: number) => number {

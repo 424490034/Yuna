@@ -6,7 +6,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import {
   subscribeColorSchemeChange,
   subscribeThemeSurfaceChange,
-} from '../themeChangeBus';
+} from '../../../../../../agent-chat/src/utils/themeChangeBus';
 import { RenderSoakStageTracker, readSoakRounds } from './helpers/soakEnv';
 
 /** 等待 MutationObserver 异步回调 */

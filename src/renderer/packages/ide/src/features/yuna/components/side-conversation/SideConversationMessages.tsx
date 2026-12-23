@@ -1,15 +1,15 @@
 // 侧边对话消息列表：历史列表与流式尾部拆分渲染；user 气泡与 assistant 正文外壳复用 conversation-shared 同口径组件；
 // 滚动合帧且仅接近底部时跟随，避免逐帧强制布局
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { ChatMarkdown } from '../panel/ChatMarkdown';
-import { TurnActionsBar } from '../panel/TurnActionsBar';
-import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
-import { UserMessageBubble } from '../conversation-shared/UserMessageBubble';
-import type { ComposerLineRange } from '../../utils/composerSegments';
-import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
+import { ChatMarkdown } from '../../../../../../agent-chat/src/components/panel/ChatMarkdown';
+import { TurnActionsBar } from '../../../../../../agent-chat/src/components/panel/TurnActionsBar';
+import { AssistantMessageBody } from '../../../../../../agent-chat/src/components/conversation-shared/AssistantMessageBody';
+import { UserMessageBubble } from '../../../../../../agent-chat/src/components/conversation-shared/UserMessageBubble';
+import type { ComposerLineRange } from '../../../../../../agent-chat/src/utils/composerSegments';
+import { isAsideChatMessage, type ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
 import type { SideLiveState } from '../../hooks/sideConversationChat/sideLiveStreamStore';
-import type { TurnActionId, TurnActionMenuItem } from '../../utils/turnActionsCore';
-import type { TFunction } from '../../i18n';
+import type { TurnActionId, TurnActionMenuItem } from '../../../../../../agent-chat/src/utils/turnActionsCore';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 /** onFileClick 未注入时的占位回调（保持 UserMessageBubble 契约必填） */
 const noopFileClick = () => undefined;

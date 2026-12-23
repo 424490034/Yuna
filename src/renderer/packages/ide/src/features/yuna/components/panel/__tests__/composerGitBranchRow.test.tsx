@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react';
-import { ComposerGitBranchRow } from '../ComposerGitBranchRow';
+import { ComposerGitBranchRow } from '../../../../../../../agent-chat/src/components/panel/ComposerGitBranchRow';
 
 type GitMetaState = {
 	gitBranch: string;
@@ -12,16 +12,16 @@ type ShellContextMock = {
 	__state: GitMetaState;
 };
 
-jest.mock('../AgentCommandPermissionDropdown', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentCommandPermissionDropdown', () => ({
 	AgentCommandPermissionDropdown: () => <div data-testid="command-permission" />,
 }));
-jest.mock('../ComposerContextMeter', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerContextMeter', () => ({
 	ComposerContextMeter: () => <div data-testid="context-meter" />,
 }));
-jest.mock('../ComposerCostPill', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerCostPill', () => ({
 	ComposerCostPill: () => <div data-testid="cost-pill" />,
 }));
-jest.mock('../../shell/appShellContexts', () => {
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => {
 	const state: GitMetaState = {
 		gitBranch: 'main',
 		gitLines: [],
@@ -37,7 +37,7 @@ jest.mock('../../shell/appShellContexts', () => {
 	};
 });
 
-const shellContextMock = jest.requireMock<ShellContextMock>('../../shell/appShellContexts');
+const shellContextMock = jest.requireMock<ShellContextMock>('../../../../../../../agent-chat/src/components/shell/appShellContexts');
 
 const contextMeter = {
 	maxTokens: 100,

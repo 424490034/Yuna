@@ -1,7 +1,7 @@
 /**
  * unified diff 反解测试：ai-changes 面板把 git diff 拆成 original/modified 对供 Monaco DiffEditor 渲染。
  */
-import { splitUnifiedDiffToSides } from '../agentDiffSides';
+import { splitUnifiedDiffToSides } from '../../../../../../agent-chat/src/utils/agentDiffSides';
 
 describe('splitUnifiedDiffToSides', () => {
 	it('标准 git diff：上下文/删除/新增行正确归侧', () => {

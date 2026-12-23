@@ -6,7 +6,7 @@
  * 无条件清卡导致子任务审批卡闪没、审批等待器挂起到 30 分钟硬超时全灭。
  */
 import { renderHook } from '@testing-library/react';
-import { useStreamingChatSubscription } from '../useStreamingChat';
+import { useStreamingChatSubscription } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 
 type SubscriptionRuntime = Parameters<typeof useStreamingChatSubscription>[0];
 

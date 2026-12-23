@@ -8,8 +8,8 @@ import {
 	reorderSidebarViews,
 	toggleSidebarHidden,
 	writeSidebarOrder,
-} from '../editorLeftSidebarOrder';
-import type { SidebarViewId } from '../editorLeftSidebarOrder';
+} from '../../../../../../../agent-chat/src/components/sidebar/editorLeftSidebarOrder';
+import type { SidebarViewId } from '../../../../../../../agent-chat/src/components/sidebar/editorLeftSidebarOrder';
 
 describe('normalizeSidebarOrder 顺序归一', () => {
 	it('空存储返回默认顺序', () => {

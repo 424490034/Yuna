@@ -3,8 +3,8 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { SettingsGlobalSearch } from '../SettingsGlobalSearch';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsGlobalSearch } from '../../../../../../../agent-chat/src/components/settings/SettingsGlobalSearch';
 
 /** 渲染搜索框并返回输入框与跳转监听 */
 function renderSearch() {

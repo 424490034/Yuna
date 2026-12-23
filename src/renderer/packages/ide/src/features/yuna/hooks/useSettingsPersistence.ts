@@ -3,29 +3,29 @@ import {
 	type AppColorMode,
 	type ThemeTransitionOrigin,
 	writeStoredColorMode,
-} from '../utils/colorMode';
-import type { AppLocale } from '../i18n';
-import type { AppAppearanceSettings } from '../utils/appearanceSettings';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
+} from '../../../../../agent-chat/src/utils/colorMode';
+import type { AppLocale } from '../../../../../agent-chat/src/i18n';
+import type { AppAppearanceSettings } from '../../../../../agent-chat/src/utils/appearanceSettings';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
 import type {
 	AgentCustomization,
 	RoleModelSettings,
 	TeamSettings,
-} from '../types/agentSettingsTypes';
-import type { BotIntegrationConfig } from '../types/botSettingsTypes';
-import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
-import type { McpServerConfig } from '../types/mcpTypes';
+} from '../../../../../agent-chat/src/types/agentSettingsTypes';
+import type { BotIntegrationConfig } from '../../../../../agent-chat/src/types/botSettingsTypes';
+import type { EditorSettings } from '../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import type { McpServerConfig } from '../../../../../agent-chat/src/types/mcpTypes';
 import type {
 	UserLlmProvider,
 	UserModelEntry,
-} from '../utils/modelCatalog';
-import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
-import type { ThinkingLevel } from '../types/ipcTypes';
+} from '../../../../../agent-chat/src/utils/modelCatalog';
+import type { ProviderIdentitySettings } from '../../../../../agent-chat/src/utils/providerIdentitySettings';
+import type { ThinkingLevel } from '../../../../../agent-chat/src/types/ipcTypes';
 import type { ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
-import type { StartupWindowPreference } from '../utils/preferencesSettings';
-import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
-import { sanitizeAgentNumericFields } from '../utils/agentNumericFieldValidation';
-import { getDshSettingsShellStore } from '../extensions/dshRuntime/dshSettingsShellStore';
+import type { StartupWindowPreference } from '../../../../../agent-chat/src/utils/preferencesSettings';
+import { dedupeToolPermissionRules } from '../../../../../agent-chat/src/utils/toolPermissionRules';
+import { sanitizeAgentNumericFields } from '../../../../../agent-chat/src/utils/agentNumericFieldValidation';
+import { getDshSettingsShellStore } from '../../../../../agent-chat/src/extensions/dshRuntime/dshSettingsShellStore';
 
 export type LayoutWindowAvailability = Record<ShellLayoutMode, boolean>;
 

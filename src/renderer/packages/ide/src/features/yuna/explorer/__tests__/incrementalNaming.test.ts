@@ -7,7 +7,7 @@ import {
 	incrementalEntryName,
 	resolveIncrementalName,
 	type IncrementalNamingMode,
-} from '../../../../../../../../shared/ide/incrementalNaming';
+} from '../../../../../../agent-chat/src/vendor/shared/ide/incrementalNaming';
 
 /** 便捷断言：按序数取智能候选 */
 function smart(name: string, ordinal: number): string {

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { TFunction } from '../../../i18n';
-import { SessionInfoPanel, type SessionInfoData } from '../SessionInfoPanel';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
+import { SessionInfoPanel, type SessionInfoData } from '../../../../../../../agent-chat/src/components/panel/SessionInfoPanel';
 
 /** 翻译桩：直接返回 key，便于断言各区块与标签 */
 const t: TFunction = (key) => key;

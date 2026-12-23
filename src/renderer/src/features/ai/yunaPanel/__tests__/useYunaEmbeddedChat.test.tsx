@@ -12,7 +12,7 @@ import {
  * 以契约同形的最小实现替代：线程/流式/订阅/发送均走真实调用路径语义。
  */
 jest.mock(
-  '../../../../../packages/ide/src/features/yuna/panelEntry',
+  '../../../../../packages/agent-chat/src/panelEntry',
   () => jest.requireActual('./helpers/embeddedChatPanelEntry'),
 );
 

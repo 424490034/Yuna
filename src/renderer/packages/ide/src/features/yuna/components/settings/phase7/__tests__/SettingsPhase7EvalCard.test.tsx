@@ -8,17 +8,17 @@ import '@testing-library/jest-dom';
 import {
 	DEFAULT_PHASE7_CAPABILITY_SETTINGS,
 	type Phase7CapabilitySettings,
-} from '../../../../../../../../../../shared/ide/capabilityPhase7Settings';
-import type { UsePhase7RuntimeState } from '../../../../hooks/usePhase7Runtime';
+} from '../../../../../../../../agent-chat/src/vendor/shared/ide/capabilityPhase7Settings';
+import type { UsePhase7RuntimeState } from '../../../../../../../../agent-chat/src/hooks/usePhase7Runtime';
 
 /** Hook 替身 */
 const mockUsePhase7Runtime = jest.fn();
 
-jest.mock('../../../../hooks/usePhase7Runtime', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/usePhase7Runtime', () => ({
 	usePhase7Runtime: (options: { domain: string }) => mockUsePhase7Runtime(options),
 }));
 
-import { SettingsPhase7EvalCard } from '../SettingsPhase7EvalCard';
+import { SettingsPhase7EvalCard } from '../../../../../../../../agent-chat/src/components/settings/phase7/SettingsPhase7EvalCard';
 
 /** 构造 Hook 返回值 */
 function createState(

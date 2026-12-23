@@ -1,5 +1,5 @@
 // info yuna 模型桥核心：nodeServer 设置读写、平台目录合并与共享状态（无 React 依赖）
-import type { LoadedSettingsSnapshot } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { LoadedSettingsSnapshot } from '../../../../packages/agent-chat/src/panelEntry';
 import {
   canUseYunaSettingsTransport,
   isRecord,

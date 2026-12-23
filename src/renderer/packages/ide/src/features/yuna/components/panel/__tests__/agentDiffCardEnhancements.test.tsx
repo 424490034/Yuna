@@ -2,17 +2,17 @@
  * AgentDiffCard 增强测试：逐词高亮与未变更上下文折叠。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 
 // info 文件图标模块依赖 react-dom/server，与卡片契约无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({ FileTypeIcon: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({ FileTypeIcon: () => null }));
 
 // info 折叠预算依赖 pretext 排版测量，测试中返回全量行数（不触发预览截断）
-jest.mock('../../../utils/pretextLayout', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/pretextLayout', () => ({
 	countAgentDiffLinesForPreviewPx: jest.fn(() => 999999),
 }));
 
-import { AgentDiffCard } from '../AgentDiffCard';
+import { AgentDiffCard } from '../../../../../../../agent-chat/src/components/panel/AgentDiffCard';
 
 /** 含成对删除/新增行的最小 diff */
 const WORD_DIFF = [

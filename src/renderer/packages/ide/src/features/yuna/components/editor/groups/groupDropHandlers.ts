@@ -13,8 +13,8 @@ import {
 	isExternalFilesDrag,
 	parseFileUriList,
 	URI_LIST_MIME,
-} from '../../../utils/explorerDropImport';
-import { isOpenEditorsDragOutDrag } from '../../../explorer/openEditorsDrag';
+} from '../../../../../../../agent-chat/src/utils/explorerDropImport';
+import { isOpenEditorsDragOutDrag } from '../../../../../../../agent-chat/src/explorer/openEditorsDrag';
 
 /** 拖拽来源枚举 */
 export type GroupDragSource =

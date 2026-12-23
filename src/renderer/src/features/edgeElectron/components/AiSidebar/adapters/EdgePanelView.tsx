@@ -5,7 +5,7 @@ import {
   AppShellProviders,
   composerSegmentsStore,
   useI18n,
-} from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../../../packages/agent-chat/src/panelEntry';
 import { useEmbeddedChatRail } from '../../../../ai/yunaPanel/useEmbeddedChatRail';
 import { EmbeddedChatDock } from '../../../../ai/yunaPanel/EmbeddedChatDock';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';

@@ -5,7 +5,7 @@
 
 import { memo, useMemo, useSyncExternalStore } from 'react';
 import { WebviewHost } from './WebviewHost';
-import type { IdeWebviewViewDescriptor } from './webviewViewService';
+import type { IdeWebviewViewDescriptor } from '../../../../../../agent-chat/src/components/webview/webviewViewService';
 
 /** WebviewViewHost 入参 */
 export interface WebviewViewHostProps {

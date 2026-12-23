@@ -19,7 +19,7 @@ import {
 	WIDGET_HEIGHT_MAX,
 	WIDGET_HEIGHT_MIN,
 	WIDGET_PROMPT_MAX_CHARS,
-} from '../widgetBlockUtils';
+} from '../../../../../../../agent-chat/src/components/panel/widgetBlockUtils';
 
 /** 判定：命中 language-dynamic-ui */
 it('isDynamicUiFenceLanguage 命中 dynamic-ui 语言标识', () => {

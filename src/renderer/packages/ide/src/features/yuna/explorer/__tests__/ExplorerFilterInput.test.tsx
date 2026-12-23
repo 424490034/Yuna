@@ -4,10 +4,10 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import { ExplorerFilterInput } from '../components/ExplorerFilterInput';
-import { FIND_HISTORY_LS_KEY, readFindHistory } from '../explorerFindHistory';
-import { readLocal, resetLocalStoreForTests, writeLocal } from '../../utils/localStore';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { ExplorerFilterInput } from '../../../../../../agent-chat/src/explorer/components/ExplorerFilterInput';
+import { FIND_HISTORY_LS_KEY, readFindHistory } from '../../../../../../agent-chat/src/explorer/explorerFindHistory';
+import { readLocal, resetLocalStoreForTests, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
 /** 注入历史并渲染输入框 */
 function renderInput(over: { value?: string; onChange?: jest.Mock; onEscape?: jest.Mock } = {}) {

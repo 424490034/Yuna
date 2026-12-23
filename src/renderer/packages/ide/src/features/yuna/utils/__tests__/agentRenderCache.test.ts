@@ -1,7 +1,7 @@
 /**
  * 渲染缓存与并发队列测试：LRU 淘汰、稳定哈希与串行并发上限。
  */
-import { BoundedLruCache, createSerialQueue, hashRenderKey } from '../agentRenderCache';
+import { BoundedLruCache, createSerialQueue, hashRenderKey } from '../../../../../../agent-chat/src/utils/agentRenderCache';
 
 describe('BoundedLruCache', () => {
 	it('命中刷新最近使用顺序，超容量淘汰最旧条目', () => {

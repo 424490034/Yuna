@@ -5,7 +5,7 @@ import styled from 'styled-components';
 import {
   AppShellProviders,
   useI18n,
-} from '../../../../../../../packages/ide/src/features/yuna/panelEntry';
+} from '../../../../../../../packages/agent-chat/src/panelEntry';
 import { YunaScope } from '../../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../../ai/yunaScope/YunaI18nProvider';
 import { EmbeddedChatDock } from '../../../../../ai/yunaPanel/EmbeddedChatDock';

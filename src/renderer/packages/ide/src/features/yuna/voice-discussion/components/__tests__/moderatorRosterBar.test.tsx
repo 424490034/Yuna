@@ -4,9 +4,9 @@
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import type { ModeratorParticipant } from '../../../../../../../../../shared/ide/discussionSettings';
-import { I18nProvider } from '../../../i18n';
-import { ModeratorRosterBar } from '../ModeratorRosterBar';
+import type { ModeratorParticipant } from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { ModeratorRosterBar } from '../../../../../../../agent-chat/src/voice-discussion/components/ModeratorRosterBar';
 
 /** 渲染状态条并包 I18nProvider */
 function renderBar(participants: ModeratorParticipant[]) {

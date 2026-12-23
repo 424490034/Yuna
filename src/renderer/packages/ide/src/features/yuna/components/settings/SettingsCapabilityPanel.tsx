@@ -9,8 +9,8 @@ import type {
 	CapabilitySettings,
 } from '../../../../../../../../shared/ide/capabilitySettings';
 import { BROWSER_ENGINE_MODES } from '../../../../../../../../shared/ide/capabilitySettings';
-import { useI18n } from '../../i18n/I18nContext';
-import { CapabilityRadioCard } from './CapabilityOptionCard';
+import { useI18n } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { CapabilityRadioCard } from '../../../../../../agent-chat/src/components/settings/CapabilityOptionCard';
 
 /** 方向键到步进方向的映射（单选组模式：←/↑ 上一档，→/↓ 下一档） */
 const ARROW_STEPS: Record<string, number> = {

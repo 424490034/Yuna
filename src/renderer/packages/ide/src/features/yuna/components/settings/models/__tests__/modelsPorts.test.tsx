@@ -3,10 +3,10 @@
  * 覆盖：平台提供商身份覆盖层独立读取（防回显弹回）、删除平台账户清空指向其模型的默认选中
  */
 import { act, renderHook } from '@testing-library/react';
-import { useProviderEditActions } from '../useProviderEditActions';
-import { useOpenClawBridge } from '../useOpenClawBridge';
-import { resolveProviderIdentitySettings, type ProviderIdentitySettings } from '../../../../utils/providerIdentitySettings';
-import type { UserLlmProvider } from '../../../../utils/modelCatalog';
+import { useProviderEditActions } from '../../../../../../../../agent-chat/src/components/settings/models/useProviderEditActions';
+import { useOpenClawBridge } from '../../../../../../../../agent-chat/src/components/settings/models/useOpenClawBridge';
+import { resolveProviderIdentitySettings, type ProviderIdentitySettings } from '../../../../../../../../agent-chat/src/utils/providerIdentitySettings';
+import type { UserLlmProvider } from '../../../../../../../../agent-chat/src/utils/modelCatalog';
 
 /** 平台账户桥 hook 的桩（隔离账户存储与网络） */
 const accountsStub = {
@@ -20,11 +20,11 @@ const accountsStub = {
 	setDefaultAccount: jest.fn(),
 };
 
-jest.mock('../../../../hooks/useOpenClawAccounts', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/useOpenClawAccounts', () => ({
 	useOpenClawAccounts: () => accountsStub,
 }));
 
-jest.mock('../../openclawModelBridge', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/openclawModelBridge', () => ({
 	fetchOpenClawModelBridge: jest.fn(() => Promise.resolve(null)),
 }));
 

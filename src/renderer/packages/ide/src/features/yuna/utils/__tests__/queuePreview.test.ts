@@ -1,8 +1,8 @@
 /**
  * 队列条目预览派生测试：按片段类型计数 + 文本摘要截断。
  */
-import { buildQueueItemPreview, coerceQueueParts, truncateQueueText } from '../queuePreview';
-import type { IdeChatQueueItem } from '../../types/queueTypes';
+import { buildQueueItemPreview, coerceQueueParts, truncateQueueText } from '../../../../../../agent-chat/src/utils/queuePreview';
+import type { IdeChatQueueItem } from '../../../../../../agent-chat/src/types/queueTypes';
 
 describe('buildQueueItemPreview', () => {
 	it('按片段类型计数并派生文本摘要', () => {

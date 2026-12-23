@@ -4,7 +4,7 @@
 /**
  * dshGatewayClient 用例：载体失败/远端失败分类与 RemoteSnapshotStream 基线+增量消费语义。
  */
-import { DshRemoteError } from '../dshRemoteError';
+import { DshRemoteError } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshRemoteError';
 import {
   DshRemoteSnapshotStream,
   DshRemoteStream,

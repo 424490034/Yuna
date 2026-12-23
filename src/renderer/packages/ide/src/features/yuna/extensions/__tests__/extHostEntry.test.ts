@@ -10,9 +10,9 @@ import {
 	setNodeProcessHostForTest,
 	unregisterExtensionFromHost,
 	withBrowserEntryPoint,
-} from '../extHostEntry';
-import type { ExtHostBootstrapDeps } from '../extHostEntry';
-import { resetHostKindPickerPatchForTest } from '../extHostKindPicker';
+} from '../../../../../../agent-chat/src/extensions/extHostEntry';
+import type { ExtHostBootstrapDeps } from '../../../../../../agent-chat/src/extensions/extHostEntry';
+import { resetHostKindPickerPatchForTest } from '../../../../../../agent-chat/src/extensions/extHostKindPicker';
 
 /** initialize 调用记录 */
 const initializeCalls: unknown[] = [];
@@ -158,9 +158,9 @@ jest.mock('@codingame/monaco-vscode-view-status-bar-service-override', () => () 
 jest.mock('@codingame/monaco-vscode-storage-service-override', () => () => ({ storage: 1 }));
 jest.mock('@codingame/monaco-vscode-user-data-profile-service-override', () => () => ({ profile: 1 }));
 // info 状态栏部件挂载依赖官方工作台服务，此处只断言引导编排本身
-jest.mock('../extStatusBarRuntime', () => ({ mountExtensionStatusBar: async () => true }));
+jest.mock('../../../../../../agent-chat/src/extensions/extStatusBarRuntime', () => ({ mountExtensionStatusBar: async () => true }));
 // info 主题服务适配层直接引用官方 standalone 主题服务（ESM），此处 mock 掉以断言引导编排本身
-jest.mock('../extThemeRuntime', () => ({ getExtThemeServiceOverride: () => ({ themeService: 1 }) }));
+jest.mock('../../../../../../agent-chat/src/extensions/extThemeRuntime', () => ({ getExtThemeServiceOverride: () => ({ themeService: 1 }) }));
 // info 官方默认扩展（TS/JS/JSON/CSS/HTML）：mock 掉 whenReady，断言引导编排本身
 jest.mock('@codingame/monaco-vscode-json-default-extension', () => ({ whenReady: async () => undefined }));
 jest.mock('@codingame/monaco-vscode-css-default-extension', () => ({ whenReady: async () => undefined }));
@@ -169,7 +169,7 @@ jest.mock('@codingame/monaco-vscode-javascript-default-extension', () => ({ when
 jest.mock('@codingame/monaco-vscode-typescript-basics-default-extension', () => ({ whenReady: async () => undefined }));
 // info 扩展文件按需 provider 依赖官方文件服务（ESM 无法在 jest 加载），此处 mock 掉以断言引导编排本身；
 // info 磁盘注册扩展的安装目录登记与 file 方案回落能力同口径，一并打桩
-jest.mock('../extHostFileProvider', () => ({
+jest.mock('../../../../../../agent-chat/src/extensions/extHostFileProvider', () => ({
 	registerExtFileProvider: () => undefined,
 	registerExtDiskFileProvider: () => undefined,
 	registerDiskExtensionDir: () => undefined,
@@ -177,18 +177,18 @@ jest.mock('../extHostFileProvider', () => ({
 }));
 // info Node 进程宿主为默认宿主，其注入依赖 preload 通道（jest 环境不存在）；此处 mock 掉，
 // info 使「引导编排」的断言不受宿主注入方式影响（宿主自身的协议与握手由 CDP 实跑覆盖）
-jest.mock('../extNodeProcessHost', () => ({ installNodeProcessExtHost: () => undefined }));
+jest.mock('../../../../../../agent-chat/src/extensions/extNodeProcessHost', () => ({ installNodeProcessExtHost: () => undefined }));
 // info 主题重放经 monacoSetup 的重放函数（其内部依赖 monaco 包，jest 无法解析 monaco-editor 故在边界 mock）：
 // info 记录调用次数——重放编排归属引导流程，主题注册与切换本身由 monacoSetup 的出厂语义保证
 const replayEditorThemeCalls: number[] = [];
-jest.mock('../../utils/monacoSetup', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/monacoSetup', () => ({
 	replayEditorTheme: () => {
 		replayEditorThemeCalls.push(1);
 	},
 }));
 // info extHostEntry 顶层副作用导入 worker 环境（生产供 Worker 宿主启动时分发脚本）；
 // info 其内部含 ?worker 构造导入，jest 无法解析，此处 mock 为空模块（worker 分发由运行态 CDP 覆盖）
-jest.mock('../../utils/monacoEnvironment', () => ({}));
+jest.mock('../../../../../../agent-chat/src/utils/monacoEnvironment', () => ({}));
 
 /** 构造可控依赖 */
 function createDeps(overrides: Partial<ExtHostBootstrapDeps> = {}): { deps: ExtHostBootstrapDeps } {
@@ -268,7 +268,7 @@ describe('ensureExtHostInitialized', () => {
 				throw new Error('boom');
 			},
 		}));
-		const mod = await import('../extHostEntry');
+		const mod = await import('../../../../../../agent-chat/src/extensions/extHostEntry');
 		mod.resetExtHostStateForTest();
 		await expect(mod.ensureExtHostInitialized()).resolves.toBe(false);
 		jest.dontMock('@codingame/monaco-vscode-api');
@@ -670,17 +670,17 @@ describe('主题重放（扩展状态栏部件的配色来源）', () => {
 		// info 宿主包与重放函数都在边界 mock（真实 ESM 无法在 jest 加载）；
 		// info doMock 不提升，须在 resetModules 后重新 import 前注册
 		jest.doMock('@codingame/monaco-vscode-api', () => ({ initialize: async () => undefined }));
-		jest.doMock('../../utils/monacoSetup', () => ({
+		jest.doMock('../../../../../../agent-chat/src/utils/monacoSetup', () => ({
 			replayEditorTheme: () => {
 				throw new Error('boom');
 			},
 		}));
 		jest.resetModules();
-		const mod = await import('../extHostEntry');
+		const mod = await import('../../../../../../agent-chat/src/extensions/extHostEntry');
 		mod.resetExtHostStateForTest();
 		await expect(mod.ensureExtHostInitialized()).resolves.toBe(true);
 		jest.dontMock('@codingame/monaco-vscode-api');
-		jest.dontMock('../../utils/monacoSetup');
+		jest.dontMock('../../../../../../agent-chat/src/utils/monacoSetup');
 	});
 });
 

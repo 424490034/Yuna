@@ -16,8 +16,8 @@ import React, { useEffect, useState } from 'react';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import { IdeLayout } from './features/ide';
 import { useAntdThemeConfig } from './features/yuna/utils/useAntdThemeConfig';
-import { antdLocaleOf, ANTD_LOCALE_EVENT } from './features/yuna/utils/antdLocale';
-import { normalizeLocale } from './features/yuna/i18n/createTranslate';
+import { antdLocaleOf, ANTD_LOCALE_EVENT } from '../../agent-chat/src/utils/antdLocale';
+import { normalizeLocale } from '../../agent-chat/src/i18n/createTranslate';
 import { axiosInstance } from './config/setupAxios';
 
 /** IDE 根组件 */

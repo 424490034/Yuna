@@ -1,5 +1,5 @@
-import { readLocal, writeLocal, removeLocal } from '../utils/localStore';
-import { subscribeColorSchemeChange } from '../utils/themeChangeBus';
+import { readLocal, writeLocal, removeLocal } from '../../../../../agent-chat/src/utils/localStore';
+import { subscribeColorSchemeChange } from '../../../../../agent-chat/src/utils/themeChangeBus';
 import { subscribeWindowTheme } from '../utils/themeBootstrap';
 import {
   loadTerminalTabsSnapshot,
@@ -8,7 +8,7 @@ import {
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import type * as React from 'react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { TFunction } from '../i18n';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
 import { Input, Modal } from 'antd';
 import type { InputRef } from 'antd';
 import { Terminal as XTerm } from '@xterm/xterm';
@@ -19,7 +19,7 @@ import {
   applyTerminalOptions,
   applyTerminalTheme,
   type TerminalRenderTheme,
-} from './terminalShared/terminalXtermFactory';
+} from '../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory';
 import { createTerminalWriteBatcher } from './terminalShared/terminalWriteBatcher';
 import { useTerminalXtermInstance } from './terminalWindow/hooks/useTerminalXtermInstance';
 import {
@@ -32,7 +32,7 @@ import {
   IconRefresh,
   IconSettings,
   IconTerminal,
-} from './common/icons';
+} from '../../../../../agent-chat/src/components/common/icons';
 import { TerminalAuthPromptModal } from './terminalWindow/TerminalAuthPromptModal';
 import { NewTerminalMenu } from './menus/NewTerminalMenu';
 import { TerminalProfileSelectorModal } from './terminalWindow/TerminalProfileSelectorModal';
@@ -62,7 +62,7 @@ import {
   type TerminalAppSettings,
   type TerminalInputBackspaceMode,
   type TerminalProfile,
-} from './terminalWindow/terminalSettings';
+} from '../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 import { dispatchTerminalHotkey } from './terminalWindow/terminalHotkeyDispatch';
 import { installXtermHotkeyRouting } from './terminalWindow/terminalHotkeyXtermInstall';
 import { showTerminalCopiedNotice } from './terminalWindow/terminalNoticeToast';

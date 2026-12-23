@@ -31,7 +31,7 @@ import locale from 'antd/lib/locale/zh_CN';
 import store from './src/reducers';
 import { Provider } from 'react-redux';
 import './setupAxios';
-import { hydrateLocalStore } from './packages/ide/src/features/yuna/utils/localStore';
+import { hydrateLocalStore } from './packages/agent-chat/src/utils/localStore';
 import { UserLayoutConfigProvider } from './src/providers/Layout/userLayoutConfig';
 import 'animate.css';
 import 'dayjs/locale/zh-cn';

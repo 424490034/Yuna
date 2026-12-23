@@ -2,8 +2,8 @@
  * yuna 发送选项回归：按轮联网开关透传，知识库持久选择与内联 chip 合并去重且跨轮保持。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useStreamingChatControls } from '../useStreamingChat';
-import type { ComposerSegment } from '../../utils/composerSegments';
+import { useStreamingChatControls } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
+import type { ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
 
 type ControlsRuntime = Parameters<typeof useStreamingChatControls>[0];
 

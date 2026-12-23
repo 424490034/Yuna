@@ -5,13 +5,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { SettingsCompactionThresholdsCard } from '../SettingsCompactionThresholdsCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsCompactionThresholdsCard } from '../../../../../../../agent-chat/src/components/settings/SettingsCompactionThresholdsCard';
 import {
 	defaultAgentCustomization,
 	type AgentCompactionModelThresholdsSettings,
 	type AgentCustomization,
-} from '../../../types/agentSettingsTypes';
+} from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 /** 受控宿主：托管 AgentCustomization state */
 function ControlledHost({ initial }: { initial: AgentCustomization }) {

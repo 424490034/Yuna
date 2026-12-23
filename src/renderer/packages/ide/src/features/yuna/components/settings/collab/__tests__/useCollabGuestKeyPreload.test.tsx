@@ -2,8 +2,8 @@
  * guest 密钥预载 hook 测试：成功、失败降级、去重与重试。
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { CollabRpcBody, CollabRpcResponse } from '../../../../types/collabTypes';
-import { useCollabGuestKeyPreload } from '../useCollabGuestKeyPreload';
+import type { CollabRpcBody, CollabRpcResponse } from '../../../../../../../../agent-chat/src/types/collabTypes';
+import { useCollabGuestKeyPreload } from '../../../../../../../../agent-chat/src/components/settings/collab/useCollabGuestKeyPreload';
 
 /** 可控响应 */
 interface DeferredResponse {

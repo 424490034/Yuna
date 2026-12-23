@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { GridView } from '../GridView';
-import { createGrid, addView } from '../gridModel';
+import { createGrid, addView } from '../../../../../../../../agent-chat/src/components/editor/grid/gridModel';
 
 describe('GridView', () => {
 	it('渲染单叶（renderLeaf 回调被调用）', () => {

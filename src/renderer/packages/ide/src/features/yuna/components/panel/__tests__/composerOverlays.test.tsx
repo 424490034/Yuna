@@ -5,9 +5,9 @@
  */
 import { createRef, type RefObject } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider, createTranslate } from '../../../i18n';
-import { ComposerOverlays, type ComposerOverlaysConfig } from '../ComposerOverlays';
-import type { CaretRectSnapshot } from '../../../utils/caretRectSnapshot';
+import { I18nProvider, createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import { ComposerOverlays, type ComposerOverlaysConfig } from '../../../../../../../agent-chat/src/components/panel/ComposerOverlays';
+import type { CaretRectSnapshot } from '../../../../../../../agent-chat/src/utils/caretRectSnapshot';
 
 // info jsdom 环境未内置 DOMRect：补最小实现供菜单定位使用
 if (typeof globalThis.DOMRect === 'undefined') {
@@ -38,11 +38,11 @@ if (typeof globalThis.DOMRect === 'undefined') {
 }
 
 // info pretext 依赖 ESM 文本测量包，jsdom 下不需要真实排版
-jest.mock('../../../utils/pretextLayout', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/pretextLayout', () => ({
 	estimateAtMenuContentHeightPx: () => 100,
 }));
 // info 文件类型图标依赖 react-dom/server（MessagePort 常驻句柄），与浮层契约无关
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,

@@ -1,5 +1,5 @@
 /** ide 独立页面 — 偏好存储封装（主进程持久化 + 内存缓存） */
-import { readLocal, removeLocal, writeLocal } from '../features/yuna/utils/localStore';
+import { readLocal, removeLocal, writeLocal } from '../../../agent-chat/src/utils/localStore';
 import { StorageKey } from '../consts/storage';
 
 /** 合法存储值类型 */

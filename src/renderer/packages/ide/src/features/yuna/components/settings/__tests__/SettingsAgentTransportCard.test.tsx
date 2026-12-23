@@ -3,9 +3,9 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { defaultAgentCustomization, type AgentCustomization } from '../../../types/agentSettingsTypes';
-import { SettingsAgentTransportCard } from '../SettingsAgentTransportCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { defaultAgentCustomization, type AgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { SettingsAgentTransportCard } from '../../../../../../../agent-chat/src/components/settings/SettingsAgentTransportCard';
 
 /** 渲染卡片 */
 function renderCard(value: AgentCustomization) {

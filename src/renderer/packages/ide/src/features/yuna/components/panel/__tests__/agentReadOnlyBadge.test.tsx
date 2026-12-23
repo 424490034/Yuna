@@ -3,7 +3,7 @@
  */
 import { render } from '@testing-library/react';
 import React from 'react';
-import { AgentReadOnlyBadge } from '../AgentReadOnlyBadge';
+import { AgentReadOnlyBadge } from '../../../../../../../agent-chat/src/components/panel/AgentReadOnlyBadge';
 
 describe('AgentReadOnlyBadge', () => {
 	it('渲染传入的徽标文案', () => {

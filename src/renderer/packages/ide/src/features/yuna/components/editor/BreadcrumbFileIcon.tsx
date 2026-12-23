@@ -2,7 +2,7 @@
  * BreadcrumbFileIcon — 面包屑文件/目录图标：复用资源管理器 Seti/codicon 字模链路。
  */
 
-import { ExplorerFileIcon } from '../../explorer/fileIcons';
+import { ExplorerFileIcon } from '../../../../../../agent-chat/src/explorer/fileIcons';
 
 /** 组件 props */
 interface BreadcrumbFileIconProps {

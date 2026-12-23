@@ -5,7 +5,7 @@ import {
 	BUILTIN_COLOR_SCHEME_APPEARANCE,
 	defaultAppearanceSettingsForScheme,
 	type AppAppearanceSettings,
-} from '../appearanceSettings';
+} from '../../../../../../agent-chat/src/utils/appearanceSettings';
 import { resolveAppearanceForScheme } from '../appearanceScheme';
 
 /** 读取根节点内联变量 */

@@ -9,9 +9,9 @@ import {
 	createEmptyLiveAgentBlocks,
 	extractTodosFromLiveBlocks,
 	liveBlocksToAssistantSegments,
-} from '../liveAgentBlocks';
-import type { AssistantSegment } from '../agentChatSegments';
-import { defaultT } from '../../i18n';
+} from '../../../../../../agent-chat/src/utils/liveAgentBlocks';
+import type { AssistantSegment } from '../../../../../../agent-chat/src/utils/agentChatSegments';
+import { defaultT } from '../../../../../../agent-chat/src/i18n';
 
 describe('liveAgentBlocks', () => {
 	afterEach(() => {

@@ -8,7 +8,7 @@ import {
 	type SavedEditorLayout,
 	type SavedEditorLayoutV1,
 } from '../editorLayoutStorage';
-import { resetLocalStoreForTests, writeLocal } from '../../../utils/localStore';
+import { resetLocalStoreForTests, writeLocal } from '../../../../../../../agent-chat/src/utils/localStore';
 
 /** v1 组快照构造（迁移测试输入形态） */
 const v1Group = (

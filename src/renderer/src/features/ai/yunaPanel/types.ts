@@ -1,8 +1,8 @@
 // info yuna 面板适配层类型：四入口共用的 props 组装输入与输出契约
 import type { ComponentProps } from 'react';
-import type { AgentChatPanel } from '../../../../packages/ide/src/features/yuna/panelEntry';
-import type { AgentChatPanelProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
-import type { ComposerSegment } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { AgentChatPanel } from '../../../../packages/agent-chat/src/panelEntry';
+import type { AgentChatPanelProps } from '../../../../packages/agent-chat/src/panelEntry';
+import type { ComposerSegment } from '../../../../packages/agent-chat/src/panelEntry';
 import type { YuanMessagePart } from '../../../components/ai/base/types/parts';
 import type { FileUIPart } from '../../../components/ai/base/types/file';
 import type { Theme } from '../../../consts/theme';
@@ -199,7 +199,7 @@ export type YunaPanelSendSegments = YunaPanelSendSegment[];
 
 // info 壳上下文 Provider 的完整参数（由真实 yuna hooks 组装，children 由宿主渲染时注入）
 export type YunaShellProviderProps = Omit<
-  ComponentProps<typeof import('../../../../packages/ide/src/features/yuna/panelEntry').AppShellProviders>,
+  ComponentProps<typeof import('../../../../packages/agent-chat/src/panelEntry').AppShellProviders>,
   'children'
 >;
 

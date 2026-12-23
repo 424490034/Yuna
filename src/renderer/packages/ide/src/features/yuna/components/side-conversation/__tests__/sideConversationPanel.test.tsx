@@ -1,21 +1,21 @@
 /** 侧边对话面板：消息渲染 / 摘要回传 / composer 发送接线 */
 import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import { SideConversationPanel } from '../SideConversationPanel';
-import { composerSegmentsStore } from '../../../utils/composerStore';
-import type { ComposerSegment } from '../../../utils/composerSegments';
-import type { ComposerActionsValue } from '../../shell/ComposerActionsContext';
-import type { ChatMessage, SideConversationTab } from '../../../types/threadTypes';
+import { composerSegmentsStore } from '../../../../../../../agent-chat/src/utils/composerStore';
+import type { ComposerSegment } from '../../../../../../../agent-chat/src/utils/composerSegments';
+import type { ComposerActionsValue } from '../../../../../../../agent-chat/src/components/shell/ComposerActionsContext';
+import type { ChatMessage, SideConversationTab } from '../../../../../../../agent-chat/src/types/threadTypes';
 import type { SideConversationChatApi } from '../../../hooks/sideConversationChat/useSideConversationChat';
-import type { UserModelEntry } from '../../../utils/modelCatalog';
+import type { UserModelEntry } from '../../../../../../../agent-chat/src/utils/modelCatalog';
 
 /** Context 探针暂存位（模块工厂内写入，测试断言读取） */
 const actionsHolder = globalThis as { __sideComposerActions?: ComposerActionsValue };
 
 // info 沉重子树打桩：ChatComposer 桩渲染 topSlot（摘要按钮）并经真实 Context 捕获动作集
-jest.mock('../../panel/ChatComposer', () => {
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatComposer', () => {
 	const React = jest.requireActual('react');
-	const { ComposerActionsContext } = jest.requireActual('../../shell/ComposerActionsContext');
+	const { ComposerActionsContext } = jest.requireActual('../../../../../../../agent-chat/src/components/shell/ComposerActionsContext');
 	return {
 		ChatComposer: jest.fn((props: { topSlot?: React.ReactNode }) => {
 			const actions = React.useContext(ComposerActionsContext);
@@ -24,15 +24,15 @@ jest.mock('../../panel/ChatComposer', () => {
 		}),
 	};
 });
-jest.mock('../../panel/ChatMarkdown', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({
 	ChatMarkdown: jest.fn(({ content, thinking }) => (
 		<div data-testid="chat-markdown" data-content={content} data-thinking={thinking ?? ''} />
 	)),
 }));
-jest.mock('../../panel/ComposerOverlaysMount', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerOverlaysMount', () => ({
 	ComposerOverlaysMount: jest.fn(() => null),
 }));
-jest.mock('../../panel/ModelPickerPopover', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ModelPickerPopover', () => ({
 	ModelPickerPopover: jest.fn(({ open, selectedId, onSelectModel }) =>
 		open ? (
 			<div data-testid="model-picker" data-selected={selectedId}>
@@ -41,11 +41,11 @@ jest.mock('../../panel/ModelPickerPopover', () => ({
 		) : null
 	),
 }));
-jest.mock('../../../apis/sideConversationApi', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/sideConversationApi', () => ({
 	generateSideSummary: jest.fn(),
 }));
-import { generateSideSummary } from '../../../apis/sideConversationApi';
-import { ChatComposer } from '../../panel/ChatComposer';
+import { generateSideSummary } from '../../../../../../../agent-chat/src/apis/sideConversationApi';
+import { ChatComposer } from '../../../../../../../agent-chat/src/components/panel/ChatComposer';
 
 const ComposerMock = ChatComposer as unknown as jest.Mock;
 const generateSideSummaryMock = generateSideSummary as jest.Mock;

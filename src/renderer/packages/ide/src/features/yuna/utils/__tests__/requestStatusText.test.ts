@@ -4,12 +4,12 @@
  * 背景：请求状态并入过程区壳头「正在思考（…）」后，文案由纯函数统一生成，
  * 避免壳头与连接线各写一套导致同一状态出现两种说法。
  */
-import { createTranslate } from '../../i18n';
+import { createTranslate } from '../../../../../../agent-chat/src/i18n';
 import {
 	formatRequestNoteText,
 	formatRequestPhaseText,
 	wholeRequestSeconds,
-} from '../requestStatusText';
+} from '../../../../../../agent-chat/src/utils/requestStatusText';
 
 const t = createTranslate('zh-CN');
 

@@ -7,8 +7,8 @@ import {
 	recordSlashCommandUse,
 	sortSlashMenuEntriesByFrecency,
 	type SlashCommandUsage,
-} from '../composerCommandFrecency';
-import type { SlashMenuEntry } from '../composerSlashCommands';
+} from '../../../../../../agent-chat/src/utils/composerCommandFrecency';
+import type { SlashMenuEntry } from '../../../../../../agent-chat/src/utils/composerSlashCommands';
 
 /** 构造菜单项 */
 function entry(name: string): SlashMenuEntry {

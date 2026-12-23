@@ -3,8 +3,8 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import { ScmGroupModals, type ScmConfirmModalState } from '../ScmGroupModals';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { ScmGroupModals, type ScmConfirmModalState } from '../../../../../../../../agent-chat/src/components/sidebar/scm/ScmGroupModals';
 
 /** 构造确认弹窗状态 */
 function makeState(overrides: Partial<ScmConfirmModalState> = {}): ScmConfirmModalState {

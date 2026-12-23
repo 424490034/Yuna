@@ -2,8 +2,8 @@
  * cfg:// 设置写审批卡组件测试：三键（允许一次/本会话允许/拒绝）回调与请求期 loading。
  */
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { CfgApprovalCard, type CfgApprovalPayload } from '../CfgApprovalCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { CfgApprovalCard, type CfgApprovalPayload } from '../../../../../../../agent-chat/src/components/panel/CfgApprovalCard';
 
 /** 构造审批 payload 基线 */
 function makePayload(overrides: Partial<CfgApprovalPayload> = {}): CfgApprovalPayload {

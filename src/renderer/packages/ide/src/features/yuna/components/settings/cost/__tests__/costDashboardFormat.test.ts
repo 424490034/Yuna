@@ -1,5 +1,5 @@
 // info 消耗统计格式化单测：金额/token 缩写、日序列补零与 CSV
-import type { CostDashboardData } from '../../../../types/costDashboard';
+import type { CostDashboardData } from '../../../../../../../../agent-chat/src/types/costDashboard';
 import {
 	buildCostCsv,
 	fillCostBuckets,
@@ -7,7 +7,7 @@ import {
 	formatCostMoney,
 	formatCostTokens,
 	formatUnitPrice,
-} from '../costDashboardFormat';
+} from '../../../../../../../../agent-chat/src/components/settings/cost/costDashboardFormat';
 
 /** 空 token 桶 */
 const tokens = (total: number) => ({

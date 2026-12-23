@@ -1,6 +1,6 @@
-import { useI18n } from '../../i18n';
-import type { YunaFolder } from '../../utils/workspaceFolders';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
+import { EditorThemeModal } from '../../../../../../agent-chat/src/components/common/editorThemeModal.styles';
 
 type Props = {
 	/** 弹窗可见 */

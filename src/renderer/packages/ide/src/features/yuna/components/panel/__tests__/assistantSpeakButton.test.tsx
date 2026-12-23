@@ -1,15 +1,15 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { useSpeechPlayback } from '../../../hooks/useSpeechPlayback';
-import { AssistantSpeakButton } from '../AssistantSpeakButton';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { useSpeechPlayback } from '../../../../../../../agent-chat/src/hooks/useSpeechPlayback';
+import { AssistantSpeakButton } from '../../../../../../../agent-chat/src/components/panel/AssistantSpeakButton';
 
 /** 朗读请求替身 */
 const mockSpeak = jest.fn();
 /** 停止请求替身 */
 const mockStop = jest.fn();
 
-jest.mock('../../../apis/voice', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/voice', () => ({
   useSpeakVoice: () => [{}, mockSpeak],
   useStopVoice: () => [{}, mockStop],
 }));

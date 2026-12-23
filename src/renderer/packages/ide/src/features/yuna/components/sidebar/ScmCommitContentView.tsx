@@ -1,9 +1,9 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import { FileTypeIcon } from '../common/fileTypeIcons';
-import { buildScmTree, sortScmPaths, type ScmTreeNode } from '../../utils/scmResourceTree';
+import { FileTypeIcon } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
+import { buildScmTree, sortScmPaths, type ScmTreeNode } from '../../../../../../agent-chat/src/utils/scmResourceTree';
 import { ScmTreeIndent } from './ScmTreeIndent';
 import { commitStatusBadgeClass } from './scmShared';
-import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
+import type { ScmViewMode } from '../../../../../../agent-chat/src/hooks/useScmViewPrefs';
 
 /** 提交变更文件条目（git:showCommit 返回形状） */
 export interface CommitFileEntry {

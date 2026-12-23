@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { useGridLayout } from '../useGridLayout';
+import { useGridLayout } from '../../../../../../../../agent-chat/src/components/editor/grid/useGridLayout';
 
 describe('useGridLayout', () => {
 	it('初始为单叶根', () => {

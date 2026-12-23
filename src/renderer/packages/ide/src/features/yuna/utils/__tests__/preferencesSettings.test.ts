@@ -16,10 +16,10 @@ import {
 	writeChatAutoScrollEnabled,
 	writeStartupWindowPreference,
 	writeStepSummariesEnabled,
-} from '../preferencesSettings';
-import { readLocal, writeLocal } from '../localStore';
+} from '../../../../../../agent-chat/src/utils/preferencesSettings';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
-jest.mock('../localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(),
 	writeLocal: jest.fn(),
 }));
