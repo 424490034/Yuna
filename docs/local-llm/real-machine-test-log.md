@@ -282,6 +282,22 @@
 - 门禁（干净树）：ESLint 0、128 suites / 638 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
 - 收尾：测试 Electron 与静态文件服务已全部关闭，端口释放。
 
+## Round20：断点续传 + 下载进度面板 + 常驻 NVML 采样曲线（无热更新一次性构建直启）
+
+- **下载断点续传与进度管理**：
+  - `LocalLlmModelDownloadManager` 改为直接驱动 aria2 任务（原生 `pause`/`resume` RPC），新增 `'paused'` 状态、实时速度 `bytesPerSecond` 与剩余时间 `etaSeconds`、`list()` 列表；新增 3 个接口 `downloads/list`、`downloads/pause`、`downloads/resume`。
+  - 修复真实断点缺陷：原先镜像切换重试和取消后重下会删掉 `.aria2` 控制文件或触发 `target_exists` 拒绝已有半成品——现在主备源回退与手动继续都保留断点文件续传，只有 sha256 不符才删损坏文件；完整文件新下载仍受 `target_exists` 保护。
+  - 顶栏新增常驻「下载胶囊」（`DownloadBadge`）+「下载管理」弹窗（`DownloadManagerDialog`）：实时进度条、速度、剩余时间、图标按钮（暂停 / 继续 / 取消，带 loading 防重复），弹窗按需挂载（`open` 时才创建，带 `rootClassName="local-llm-modal"` 与窗口根容器挂载）。
+  - 实机结果（ModelScope 下载 270.9 MB 的 `ggml-org/SmolLM2-135M-GGUF` BF16 模型）：
+    - 下载至 6.1 MB 调暂停 → 状态变为 `paused`，`.aria2` 断点控制文件落盘 → 取消后磁盘断点保留 → 调 `resume` 从 **36.2 MB 断点字节处**继续增长直至 `done`（270,885,440 字节精确一致、sha256 通过）。
+    - UI 实点：顶栏下载胶囊 → 弹窗显示任务与速度 → 点击弹窗内「暂停下载」图标按钮 → 显示「已暂停」与继续按钮 → 点击「继续下载」→ 完成显示「已完成」。
+- **低开销常驻 NVML 历史曲线**：
+  - `GpuHistorySampler`：单个常驻 `nvidia-smi -lms 1000` 流式子进程按秒输出（绝不每秒起新进程），逐行解析跨 chunk 半行缓存并环形保留 120 点；超过 45 秒无人查询自动关闭子进程（零后台进程占用），下次打开监控自动唤醒。
+  - 监控页新增 4 张 SVG 历史曲线（显存占用 GB / GPU 利用率 % / 核心温度 °C / 显卡功耗 W），带面积填充与当前值/峰值/点数汇总。
+  - 实机结果：后端轮询 `gpuHistory` 长度随时间增长（1 → 3 → 4 → 5 点）；UI 4 条 `<polyline>` 各渲染 52 个真实采样点。
+- 截图：`D:/code/me/yuna-test/real-machine/batch2/{dl-history-curves,dl-modal-downloading,dl-modal-paused,dl-modal-done}.png`。
+- 门禁（干净树）：ESLint 0、131 suites / 644 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。测试进程与下载测试文件均已清理。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

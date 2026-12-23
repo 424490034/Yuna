@@ -60,6 +60,12 @@ export const localLlmDiscoverResolveHandler = handlers.discoverResolve;
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务
 export const localLlmDiscoverDownloadCancelHandler = handlers.cancelDiscoverDownload;
+// 下载任务列表
+export const localLlmDownloadsListHandler = handlers.downloadsList;
+// 暂停下载
+export const localLlmDownloadsPauseHandler = handlers.downloadsPause;
+// 继续下载
+export const localLlmDownloadsResumeHandler = handlers.downloadsResume;
 // 检查已下载模型是否有远端更新
 export const localLlmDiscoverModelUpdatesHandler = handlers.checkModelUpdates;
 // 对已加载本地模型跑一次简短速度测试

@@ -120,6 +120,18 @@ export const MeterFill = styled.div<{ $percent: number }>`
 `;
 
 // 柱状图容器
+// 曲线网格容器
+export const CurveGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+
+  @media (max-width: 980px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+// 柱状图容器
 export const BarChart = styled.div`
   display: flex;
   align-items: flex-end;

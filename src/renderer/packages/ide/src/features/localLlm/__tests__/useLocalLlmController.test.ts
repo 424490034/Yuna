@@ -32,9 +32,12 @@ function createApi(overrides: Partial<LocalLlmApi> = {}): LocalLlmApi {
     modelscopeSearch: jest.fn(async () => []),
     modelscopeFiles: jest.fn(async () => []),
     modelsImport: jest.fn(async () => ({ canceled: true })),
-    monitorSample: jest.fn(async () => ({ sampledAt: 0, contextBudgetTokens: null, ttftStats: { avgMs: 0, samples: 0 }, gpu: { available: false, error: null, gpus: [] }, instances: [], recentRequests: [] })),
+    monitorSample: jest.fn(async () => ({ sampledAt: 0, contextBudgetTokens: null, ttftStats: { avgMs: 0, samples: 0 }, gpuHistory: [], gpu: { available: false, error: null, gpus: [] }, instances: [], recentRequests: [] })),
     diagnoseLastFault: jest.fn(async () => ({ hasFault: false, faultCode: null, diagnosis: null })),
     discoverResolve: jest.fn(async () => ({ resolved: false })),
+    listDownloads: jest.fn(async () => []),
+    pauseDownload: jest.fn(),
+    resumeDownload: jest.fn(),
     estimateMemory: jest.fn(async () => ({
       backend: 'cuda' as const,
       totalBytes: 1024,

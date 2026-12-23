@@ -76,6 +76,7 @@ import {
 } from '../../../localLlm/modelScopeSource';
 import { importModelFolder, previewModelImport } from '../../../localLlm/modelImporter';
 import { sampleGpuMetrics } from '../../../localLlm/gpuMonitor';
+import { getGpuHistorySampler } from '../../../localLlm/gpuHistorySampler';
 import { diagnoseEngineFailure } from '../../../localLlm/engineDiagnostics';
 import { parseRepoTargetInput } from '../../../localLlm/repoInputParser';
 import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
@@ -401,6 +402,13 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<LocalLlmCleanupResult>;
   // 取消 Discover 下载任务
   cancelDiscoverDownload: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmModelDownloadStatus>;
+  downloadsList: () => Promise<{ tasks: LocalLlmModelDownloadStatus[] }>;
+  downloadsPause: (
+    context?: LocalLlmHandlerContext<{ taskId: string }>,
+  ) => Promise<LocalLlmModelDownloadStatus>;
+  downloadsResume: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
   ) => Promise<LocalLlmModelDownloadStatus>;
   // 检查已下载模型是否有远端更新
@@ -1873,9 +1881,32 @@ export function createLocalLlmHandlers(
         ? await Promise.resolve(service?.getLoadedPreset(firstModel)).catch(() => null)
         : null;
       const ttftValues = logs.map((l) => l.ttftMs).filter((v): v is number => typeof v === 'number' && v > 0);
+      // 历史采样器：首次冷启动写入当前采样点，后续点由常驻流式进程每秒补齐
+      const sampler = getGpuHistorySampler();
+      if (gpu.available && gpu.gpus[0] && sampler.getHistory(0, 1).length === 0) {
+        const g0 = gpu.gpus[0];
+        sampler.pushPoint({
+          at: Date.now(),
+          index: 0,
+          usedMiB: g0.usedMiB,
+          totalMiB: g0.totalMiB,
+          utilPercent: g0.utilPercent,
+          tempC: g0.tempC,
+          powerW: g0.powerW,
+        });
+      }
+      const gpuHistory = sampler.getHistory(0, 60).map(({ at, usedMiB, totalMiB, utilPercent, tempC, powerW }) => ({
+        at,
+        usedMiB,
+        totalMiB,
+        utilPercent,
+        tempC,
+        powerW,
+      }));
       return {
         sampledAt: Date.now(),
         contextBudgetTokens: preset?.contextSize ?? null,
+        gpuHistory,
         ttftStats: {
           avgMs: ttftValues.length ? Math.round(ttftValues.reduce((a, b) => a + b, 0) / ttftValues.length) : 0,
           samples: ttftValues.length,
@@ -1897,6 +1928,31 @@ export function createLocalLlmHandlers(
             (l.completionTokens && l.durationMs ? Math.round((l.completionTokens / Math.max(0.05, l.durationMs / 1000)) * 10) / 10 : null),
         })),
       };
+    },
+    async downloadsList() {
+      return { tasks: modelDownloads.list() };
+    },
+    async downloadsPause(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = modelDownloads.pause(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
+    },
+    async downloadsResume(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.taskId !== 'string') {
+        throw unavailable();
+      }
+      const status = modelDownloads.resume(body.taskId);
+      if (!status) {
+        throw unavailable();
+      }
+      return status;
     },
     async diagnoseLastFault() {
       const service = getService();

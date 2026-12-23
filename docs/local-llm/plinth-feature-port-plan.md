@@ -49,6 +49,13 @@
 | 链接直达模型仓库 | `repoInputParser.ts` + `/local-llm/discover/resolve` + 找模型搜索框 | 粘贴 HF / hf-mirror / ModelScope 链接或 `owner/repo` 直接拉取文件列表推荐下载，无需先搜关键词；实机 ModelScope 链接解析 14 个文件验证通过 |
 | 一键快速跑通（quickstart） | 工作台 `QuickstartCard` | 自动选模型（无则 ModelScope 下载）→ 加载 → 真实测速 → 去对话；实机跑出 **153.85 token/s** |
 
+## 第四批落地说明（断点续传 + 历史曲线，已全部实机验收通过）
+
+| 项 | 实现位置 | 说明与验收 |
+| --- | --- | --- |
+| 断点续传与常驻下载管理 | `LocalLlmModelDownloadManager`（原生 aria2 pause/resume + 保留断点文件重试）+ `downloads/list|pause|resume` 接口 + 顶栏 `DownloadBadge` 与 `DownloadManagerDialog` | 支持暂停/继续/取消/失败重试、实时速度与 ETA；修复半成品文件触发 `target_exists` 及镜像回退误删断点的问题；270MB 模型实机暂停-取消-断点续传直至 sha256 通过 |
+| 低开销 NVML 采样历史曲线 | `gpuHistorySampler.ts`（常驻单 `nvidia-smi -lms 1000` 流进程 + 闲置 45s 自动休眠 + 120 点环形缓冲）+ 监控页 `HistoryCurve` 4 条曲线 | 显存、利用率、温度、功耗 4 张 SVG 面积折线图；实机各渲染 52 个连续采样点 |
+
 | 优先级 | 功能 | Plinth 来源 | 搬运难度与前置条件 | 建议实现方式 |
 | --- | --- | --- | --- | --- |
 | P1 | **ModelScope 第二模型源（搜索 + 下载回退）** | 0.1.7/0.1.8 `ModelScope` 全链路 | 中：需在主进程写 ModelScope 搜索与文件列表适配器（`modelscope.cn/api/v1`）并在下载失败链中增加第二源 | 做成 `ModelSourceAdapter`（HF / ModelScope 二选一或自动回退），SHA256/文件大小以 HF 元数据为准校验 |

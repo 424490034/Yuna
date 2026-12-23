@@ -8,11 +8,13 @@ import { ReloadOutlined } from '@ant-design/icons';
 import type { LocalLlmMonitorSampleResponse } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { ChipPill, Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
+import { HistoryCurve } from './HistoryCurve';
 import {
   BarChart,
   BarColumn,
   CardHint,
   CardTitleRow,
+  CurveGrid,
   GpuBlock,
   HeaderActions,
   MeterFill,
@@ -120,6 +122,37 @@ export function MonitorWorkspace(): ReactElement {
           </CardHint>
         </PanelCard>
       </StatGrid>
+
+      <CurveGrid>
+        <HistoryCurve
+          title="显存占用历史"
+          unit="GB"
+          maxScale={12}
+          values={(sample?.gpuHistory ?? []).map((p) => (p.usedMiB ?? 0) / 1024)}
+          formatValue={(v) => v.toFixed(2)}
+        />
+        <HistoryCurve
+          title="GPU 利用率历史"
+          unit="%"
+          maxScale={100}
+          values={(sample?.gpuHistory ?? []).map((p) => p.utilPercent ?? 0)}
+          formatValue={(v) => v.toFixed(0)}
+        />
+        <HistoryCurve
+          title="核心温度历史"
+          unit="°C"
+          maxScale={100}
+          values={(sample?.gpuHistory ?? []).map((p) => p.tempC ?? 0)}
+          formatValue={(v) => v.toFixed(0)}
+        />
+        <HistoryCurve
+          title="显卡功耗历史"
+          unit="W"
+          maxScale={250}
+          values={(sample?.gpuHistory ?? []).map((p) => p.powerW ?? 0)}
+          formatValue={(v) => v.toFixed(1)}
+        />
+      </CurveGrid>
 
       <PanelCard>
         <CardTitleRow>

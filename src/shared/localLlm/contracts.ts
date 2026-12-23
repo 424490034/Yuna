@@ -1426,6 +1426,9 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
     name: 'LocalLlmDiscoverDownloadCancel',
     path: '/local-llm/discover/download/cancel',
   },
+  listModelDownloads: { name: 'LocalLlmDownloadsList', path: '/local-llm/downloads/list' },
+  pauseModelDownload: { name: 'LocalLlmDownloadsPause', path: '/local-llm/downloads/pause' },
+  resumeModelDownload: { name: 'LocalLlmDownloadsResume', path: '/local-llm/downloads/resume' },
   // 检查已下载 Hugging Face 模型的更新
   checkModelUpdates: {
     name: 'LocalLlmDiscoverModelUpdates',
@@ -1936,14 +1939,20 @@ export interface LocalLlmModelDownloadStatus {
   repoId: string;
   // 仓库内文件名
   fileName: string;
-  // queued / downloading / verifying / done / failed
-  state: 'queued' | 'downloading' | 'verifying' | 'done' | 'failed' | 'cancelled';
+  // queued / downloading / paused / verifying / done / failed
+  state: 'queued' | 'downloading' | 'paused' | 'verifying' | 'done' | 'failed' | 'cancelled';
   // 已下载字节
   loadedBytes: number;
   // 总字节（未知时为 null）
   totalBytes: number | null;
   // 失败原因代码
   error: string | null;
+  // 实时下载速度（字节/秒）
+  bytesPerSecond?: number;
+  // 预计剩余秒数
+  etaSeconds?: number | null;
+  // 创建时间
+  createdAt?: number;
 }
 
 // 已下载模型的更新检查结果
@@ -2451,6 +2460,15 @@ export interface LocalLlmMonitorSampleResponse {
   contextBudgetTokens: number | null;
   // 首包延迟统计（毫秒）
   ttftStats: { avgMs: number; samples: number };
+  // 显卡历史采样序列（时间升序，最多 60 点）
+  gpuHistory: Array<{
+    at: number;
+    usedMiB: number | null;
+    totalMiB: number | null;
+    utilPercent: number | null;
+    tempC: number | null;
+    powerW: number | null;
+  }>;
   gpu: {
     available: boolean;
     error: string | null;

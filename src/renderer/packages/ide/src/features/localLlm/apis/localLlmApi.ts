@@ -245,6 +245,12 @@ export interface LocalLlmApi {
   cacheClean: (paths: string[]) => Promise<LocalLlmCleanupResult>;
   // 查询 Discover 下载任务状态
   getDiscoverDownloadStatus: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
+  // 查询全部模型下载任务列表
+  listDownloads: () => Promise<LocalLlmModelDownloadStatus[]>;
+  // 暂停指定下载任务（保留断点）
+  pauseDownload: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
+  // 继续/重试指定下载任务（断点续传）
+  resumeDownload: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
   // 取消 Discover 下载任务
   cancelDiscoverDownload: (taskId: string) => Promise<LocalLlmModelDownloadStatus>;
   // 检查已下载模型是否有远端更新
@@ -949,7 +955,7 @@ function parseDiscoverFiles(input: unknown): LocalLlmDiscoverFile[] {
 // 校验 Discover 下载任务状态
 function parseModelDownloadStatus(input: unknown): LocalLlmModelDownloadStatus {
   const record = input as Record<string, unknown> | null;
-  const states = ['queued', 'downloading', 'verifying', 'done', 'failed', 'cancelled'];
+  const states = ['queued', 'downloading', 'paused', 'verifying', 'done', 'failed', 'cancelled'];
   if (
     !record ||
     typeof record.taskId !== 'string' ||
@@ -971,6 +977,11 @@ function parseModelDownloadStatus(input: unknown): LocalLlmModelDownloadStatus {
     loadedBytes: record.loadedBytes,
     totalBytes: record.totalBytes,
     error: record.error,
+    ...(typeof record.bytesPerSecond === 'number' ? { bytesPerSecond: record.bytesPerSecond } : {}),
+    ...(typeof record.etaSeconds === 'number' || record.etaSeconds === null
+      ? { etaSeconds: record.etaSeconds as number | null }
+      : {}),
+    ...(typeof record.createdAt === 'number' ? { createdAt: record.createdAt } : {}),
   };
 }
 
@@ -1425,11 +1436,32 @@ export const localLlmApi: LocalLlmApi = {
     },
     async getDiscoverDownloadStatus(taskId) {
       const raw = await postManagementRaw(
-      LOCAL_LLM_MANAGEMENT_ROUTES.downloadDiscoverStatus.path,
-      { taskId },
-    );
-    return parseModelDownloadStatus(raw);
-  },
+        LOCAL_LLM_MANAGEMENT_ROUTES.downloadDiscoverStatus.path,
+        { taskId },
+      );
+      return parseModelDownloadStatus(raw);
+    },
+    async listDownloads() {
+      const raw = (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.listModelDownloads.path,
+        {},
+      )) as { tasks?: unknown[] };
+      return Array.isArray(raw.tasks) ? raw.tasks.map(parseModelDownloadStatus) : [];
+    },
+    async pauseDownload(taskId) {
+      const raw = await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.pauseModelDownload.path,
+        { taskId },
+      );
+      return parseModelDownloadStatus(raw);
+    },
+    async resumeDownload(taskId) {
+      const raw = await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.resumeModelDownload.path,
+        { taskId },
+      );
+      return parseModelDownloadStatus(raw);
+    },
   async cancelDiscoverDownload(taskId) {
     const raw = await postManagementRaw(
       LOCAL_LLM_MANAGEMENT_ROUTES.cancelDiscoverDownload.path,

@@ -41,6 +41,7 @@ import type { StudioTarget } from '../components/studio/StudioWorkspace';
 import { FindModelsView } from '../components/studio/FindModelsView';
 import { SettingsWorkspace } from '../components/studio/SettingsWorkspace';
 import { MonitorWorkspace } from '../components/studio/MonitorWorkspace';
+import { DownloadBadge } from '../components/download/DownloadBadge';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
@@ -102,6 +103,7 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
         <TopBar>
           <TopStatusPill snapshot={snapshot} />
           <TopActions>
+            <DownloadBadge />
             <Button
               type="text"
               shape="circle"
