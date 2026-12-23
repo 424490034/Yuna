@@ -176,3 +176,11 @@
 - quantize+imatrix 组合需 f16 源模型（llama-quantize 约束），本机无 f16 源 → 环境受限，纯量化路径 round5 已通。
 - HF→GGUF：runtime 未随包 `convert_hf_to_gguf.py` 时正确报失败（错误路径 ✓）；真实转换需 llama.cpp 源码脚本 + python，环境受限。
 - whisper.cpp 下载：`api.github.com` 返回 403 rate limit（本机网络下 GitHub API 配额耗尽）→ 错误路径正确；下载链路代码与 Hub 同构（aria2 + hf-mirror 回退适用于 HF 资产）。
+
+## Round10：剩余页面分区化 + 弹窗皮肤
+
+- 语音 / GPU 租用 / 开发者 / 文档(RAG) / OpenRouter 五页 `Card` 升级为参考 Section 形态（实线边框 + radius-lg + 内距 14/16 + 卡内标题 md 字号）。
+- Dataset / 写作基准侧栏 `ListItem` 增加 hover 反馈与过渡。
+- **弹窗统一皮肤**（`a8d3d4ad5`）：24 个 Modal 注入 `rootClassName="local-llm-modal"`，`LocalLlmModalSkin` createGlobalStyle 在 localLlm 根挂载——圆角 lg、描边、标题分隔线、semibold 标题；作用域由 rootClassName 收敛，不影响其他模块弹窗。
+- 实机截图核对：发现弹窗皮肤生效（遮罩 + 圆角 + 标题分隔），模型列表 6 项含 imatrix 产物（正确标红「不可加载」）。
+- 注意：`resources/local-llm/trusted-keys.json` 的 dev 公钥是**本机实机测试前置条件**（rm-module 用 dev 私钥签名），工作区保留、严禁提交（回归测试断言仓库仅含发布公钥）。
