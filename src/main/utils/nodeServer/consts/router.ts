@@ -1118,6 +1118,8 @@ export enum NodeIPCServerUrl {
   LocalLlmModelScopeFiles = '/local-llm/modelscope/files',
   LocalLlmModelsImport = '/local-llm/models/import',
   LocalLlmMonitorSample = '/local-llm/metrics/sample',
+  LocalLlmDiagnoseLastFault = '/local-llm/diagnose/last-fault',
+  LocalLlmDiscoverResolve = '/local-llm/discover/resolve',
   LocalLlmDiscoverDownloadStatus = '/local-llm/discover/download/status',
   LocalLlmDiscoverDownloadCancel = '/local-llm/discover/download/cancel',
   LocalLlmDiscoverModelUpdates = '/local-llm/discover/updates',

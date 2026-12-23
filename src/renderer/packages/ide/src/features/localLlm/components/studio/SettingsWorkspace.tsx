@@ -21,6 +21,7 @@ import {
 import { NetworkStorageSettings } from './NetworkStorageSettings';
 import { GlossaryCard } from './GlossaryCard';
 import { ModelImportSettings } from './ModelImportSettings';
+import { EngineDiagnosticsCard } from '../EngineDiagnosticsCard';
 
 // 设置小节
 type SectionKey = 'basic' | 'models' | 'network' | 'api' | 'appearance' | 'voice';
@@ -169,6 +170,13 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
                 </FieldText>
               </FieldRow>
             ) : null}
+          </SettingsCard>
+          <SettingsCard>
+            <CardTitle>引擎故障诊断</CardTitle>
+            <FieldText>
+              <span>识别 Windows 安全策略拦截（如 os error 4551）、显存不足、端口冲突与缺运行库等常见问题并给出步骤。</span>
+            </FieldText>
+            <EngineDiagnosticsCard />
           </SettingsCard>
           <GlossaryCard />
           </>

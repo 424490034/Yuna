@@ -40,6 +40,15 @@
 | 本地模型文件夹导入 | `modelImporter.ts` + `/local-llm/models/import` + 设置 › 本地模型导入卡 | 支持系统文件夹选择框或手填路径；预览第一层 `.gguf` 文件、体积与是否同盘可硬链接；硬链接优先（跨盘自动退复制）或完整复制；原子临时文件改名避免半文件被扫入，完成后自动重扫模型目录 |
 | 实时监控面板 | `gpuMonitor.ts` + `/local-llm/metrics/sample` + 新增 rail「监控」页 `MonitorWorkspace` | 2 秒按需轮询 `nvidia-smi` 显存/利用率/温度/功耗（无常驻采样进程）+ 运行实例与活跃请求 + 最近 20 次请求输出速度柱状图；非 N 卡或无 nvidia-smi 时如实提示并保留实例/请求统计 |
 
+## 第三批落地说明（已全部实机验收通过）
+
+| 项 | 实现位置 | 说明与验收 |
+| --- | --- | --- |
+| 监控增强：TTFT / 上下文预算 / 流式速度 | `localApiServer.ts`（`ttftMs` 与流式速度估算）+ `monitorSample` 扩展 + 监控页新卡 | 流式精确记录首数据块到达时间与输出速度，非流式记录首响应时间；上下文预算读取当前加载预设。实测 TTFT 均值 44ms、上下文 2048、速度 200+ tok/s |
+| 引擎启动失败智能诊断 | `engineDiagnostics.ts` + `/local-llm/diagnose/last-fault` + `EngineDiagnosticsCard` | 8 类典型故障中文步骤（模型未找到、Smart App Control os error 4551、显存不足、端口冲突、超时、缺 DLL、模型损坏、通用），读取真实 `getLastFault()`；实机 `model_not_found` 验证通过 |
+| 链接直达模型仓库 | `repoInputParser.ts` + `/local-llm/discover/resolve` + 找模型搜索框 | 粘贴 HF / hf-mirror / ModelScope 链接或 `owner/repo` 直接拉取文件列表推荐下载，无需先搜关键词；实机 ModelScope 链接解析 14 个文件验证通过 |
+| 一键快速跑通（quickstart） | 工作台 `QuickstartCard` | 自动选模型（无则 ModelScope 下载）→ 加载 → 真实测速 → 去对话；实机跑出 **153.85 token/s** |
+
 | 优先级 | 功能 | Plinth 来源 | 搬运难度与前置条件 | 建议实现方式 |
 | --- | --- | --- | --- | --- |
 | P1 | **ModelScope 第二模型源（搜索 + 下载回退）** | 0.1.7/0.1.8 `ModelScope` 全链路 | 中：需在主进程写 ModelScope 搜索与文件列表适配器（`modelscope.cn/api/v1`）并在下载失败链中增加第二源 | 做成 `ModelSourceAdapter`（HF / ModelScope 二选一或自动回退），SHA256/文件大小以 HF 元数据为准校验 |

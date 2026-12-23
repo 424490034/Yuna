@@ -462,14 +462,27 @@ export class LocalApiServer {
         log.status = 200;
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
         const reader = result.value.stream.getReader();
+        let firstChunkAt = 0;
+        let contentEvents = 0;
         try {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
+            if (!firstChunkAt) {
+              firstChunkAt = this.now();
+              log.ttftMs = firstChunkAt - started;
+            }
+            // 统计非空增量事件估算流式输出速度
+            const textPart = new TextDecoder().decode(value);
+            contentEvents += (textPart.match(/"content"\s*:\s*"[^"]+"/g) || []).length;
             res.write(Buffer.from(value));
           }
         } finally {
           res.end();
+        }
+        if (firstChunkAt && contentEvents > 0) {
+          const decodeSec = Math.max(0.05, (this.now() - firstChunkAt) / 1000);
+          log.tokensPerSecond = Math.round((contentEvents / decodeSec) * 10) / 10;
         }
         return;
       }
@@ -487,6 +500,7 @@ export class LocalApiServer {
       if (log.completionTokens && log.durationMs !== undefined) {
         log.tokensPerSecond = Math.round((log.completionTokens / Math.max(0.05, log.durationMs / 1000)) * 10) / 10;
       }
+      log.ttftMs = Math.max(1, this.now() - started);
       log.status = 200;
       this.respond(res, 200, result.value);
     } catch (error) {

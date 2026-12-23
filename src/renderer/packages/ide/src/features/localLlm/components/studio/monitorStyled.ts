@@ -75,12 +75,8 @@ export const CardTitleRow = styled.div`
 // 三卡统计网格
 export const StatGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px;
-
-  @media (max-width: 1080px) {
-    grid-template-columns: 1fr;
-  }
 `;
 
 // 大数字

@@ -49,6 +49,8 @@ export interface ApiRequestLog {
   promptTokens?: number;
   completionTokens?: number;
   tokensPerSecond?: number;
+  // 首包延迟（毫秒；流式为首数据块到达时间）
+  ttftMs?: number;
   error?: string;
 }
 

@@ -266,6 +266,22 @@
 - 最终门禁（干净树）：ESLint 0、127 suites / 630 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
 - 收尾：测试结束后关闭测试 Electron 实例与静态文件服务，不留常驻进程。
 
+## Round19：第三批 4 项实现与实机验收（无热更新一次性构建直启）
+
+- 第三批选型（排除已有能力：引擎构建更新/回滚在 LlamaBuildUpdateSection 已有，目录导入第二批已做）：
+  1. **监控增强**：`ApiRequestLog.ttftMs`（流式首数据块 / 非流式首响应时间）与流式增量事件测速；`monitorSample` 返回 `ttftStats`、`contextBudgetTokens`（读当前加载预设上下文）；监控页新增「平均首包延迟（TTFT）」与「上下文预算」卡。
+  2. **引擎启动失败智能诊断**：`engineDiagnostics.ts` 识别模型未找到（`model_not_found`）、Windows Smart App Control / `os error 4551`、显存不足、端口冲突、启动超时、缺运行时 DLL、模型文件损坏共 8 类并给出具体步骤；路由 `diagnose/last-fault` 读取 supervisor 真实 `getLastFault()`；挂于模型详情加载面板、设置 › 基础故障诊断卡。
+  3. **粘贴链接直达仓库**：`repoInputParser.ts` 支持 HF / hf-mirror / ModelScope URL、`modelscope:` 前缀与裸 `owner/repo`；路由 `discover/resolve` 直接拉取该仓库 GGUF 文件与 fit；找模型搜索框粘贴链接即直接置顶展示并自动展开文件列表。
+  4. **一键快速跑通（quickstart）**：工作台右侧 `QuickstartCard`——自动选本地最小可加载模型（无模型则去 ModelScope 下载推荐小模型）→ 加载等待就绪 → 真实 benchmark 测速 → 显示速度并提供「去对话」按钮。
+- 实机结果（生产构建静态产物）：
+  - 链接解析后端：ModelScope 链接返回 14 个文件（fit=fits）、HF 镜像链接返回 23 个文件；UI 粘贴 ModelScope 链接直接出现「已直接定位仓库：QuantFactory/SmolLM2-135M-GGUF」与卡片。
+  - 监控增强：API 非流式 + 流式各一次后，`ttftStats: { avgMs: 44, samples: 2 }`、`contextBudgetTokens: 2048`（来自实际加载预设）、解码速度记录 298.5 / 202.5 tok/s；UI 两张新卡均渲染非空数值。
+  - 故障诊断：无故障时返回 `hasFault:false`；真实触发 `model_not_found` 后返回 `hasFault:true`，UI 展示「请求的模型不在当前模型库中」与步骤。
+  - 一键快速跑通：工作台点击「一键跑通」→ 真实加载 + 真实 benchmark → UI 显示 **「已就绪！实测速度 153.85 token/s（中位耗时 208 ms）」**，一键快速跑通 PASSED。
+- 截图：`D:/code/me/yuna-test/real-machine/batch2/b3-{monitor,direct-link,diagnostics,quickstart}.png`。
+- 门禁（干净树）：ESLint 0、128 suites / 638 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
+- 收尾：测试 Electron 与静态文件服务已全部关闭，端口释放。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

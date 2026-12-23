@@ -20,6 +20,8 @@ import {
   type LocalLlmCleanupResult,
   type LocalLlmImportResponse,
   type LocalLlmMonitorSampleResponse,
+  type LocalLlmDiagnoseFaultResponse,
+  type LocalLlmDiscoverResolveResponse,
   type LocalLlmModelUpdateResponse,
   type LocalLlmBenchmarkResult,
   type LocalLlmQuantizeRequest,
@@ -229,6 +231,10 @@ export interface LocalLlmApi {
   modelsImport: (input: { mode: 'preview' | 'apply'; dir?: string; strategy?: 'hardlink' | 'copy' }) => Promise<LocalLlmImportResponse>;
   // 监控采样
   monitorSample: () => Promise<LocalLlmMonitorSampleResponse>;
+  // 最近引擎启动故障智能诊断
+  diagnoseLastFault: () => Promise<LocalLlmDiagnoseFaultResponse>;
+  // 通过链接或 owner/repo 直接解析仓库文件
+  discoverResolve: (input: string) => Promise<LocalLlmDiscoverResolveResponse>;
   // 网络源可达性与延迟体检
   networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
   // 读取或设置模型下载源优先顺序
@@ -1404,6 +1410,18 @@ export const localLlmApi: LocalLlmApi = {
         LOCAL_LLM_MANAGEMENT_ROUTES.monitorSample.path,
         {},
       )) as LocalLlmMonitorSampleResponse;
+    },
+    async diagnoseLastFault() {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.diagnoseLastFault.path,
+        {},
+      )) as LocalLlmDiagnoseFaultResponse;
+    },
+    async discoverResolve(input) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.discoverResolve.path,
+        { input },
+      )) as LocalLlmDiscoverResolveResponse;
     },
     async getDiscoverDownloadStatus(taskId) {
       const raw = await postManagementRaw(

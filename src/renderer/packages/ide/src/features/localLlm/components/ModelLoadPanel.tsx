@@ -38,6 +38,7 @@ import { SectionBlock, SectionTitle } from './localLlmDetail.styles';
 import { TermHint } from './TermHint';
 import { PanelWrap, ToggleRow, Footer, ActionHint, TitleGroup } from './modelLoadPanelStyled';
 import { LoadProfileBar } from './LoadProfileBar';
+import { EngineDiagnosticsCard } from './EngineDiagnosticsCard';
 
 // 模型加载面板属性
 interface ModelLoadPanelProps {
@@ -254,6 +255,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
         />
       </SectionBlock>
       <InstanceStatusList model={model} instances={instances} activities={activities} />
+      <EngineDiagnosticsCard />
       <Footer>
         <ActionHint>{primary && !primary.canUnload ? '存在活跃请求，暂不可卸载' : ''}</ActionHint>
         <Button

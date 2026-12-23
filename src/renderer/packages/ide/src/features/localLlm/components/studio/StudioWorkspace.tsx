@@ -26,6 +26,7 @@ import {
   buildRecentRows,
   describePreset,
 } from './studioHelpers';
+import { QuickstartCard } from './QuickstartCard';
 import {
   ApiBar,
   ApiMono,
@@ -284,6 +285,7 @@ export function StudioWorkspace({ controller, snapshot, onNavigate }: StudioWork
       </StudioLeft>
 
       <NextColumn>
+        <QuickstartCard controller={controller} onGoChat={() => onNavigate('coding')} />
         <div>
           <NextEyebrow>下一步</NextEyebrow>
           <PebbleCard>

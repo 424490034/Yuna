@@ -106,11 +106,18 @@ export function MonitorWorkspace(): ReactElement {
           <CardHint>基于最近 {validSpeeds.length} 次接口请求统计</CardHint>
         </PanelCard>
         <PanelCard>
-          <strong>采样时间</strong>
+          <strong>平均首包延迟（TTFT）</strong>
+          <StatValue>{sample && sample.ttftStats.samples > 0 ? `${sample.ttftStats.avgMs} ms` : '—'}</StatValue>
+          <CardHint>基于最近 {sample?.ttftStats.samples ?? 0} 次请求的首包响应统计</CardHint>
+        </PanelCard>
+        <PanelCard>
+          <strong>上下文预算</strong>
           <StatValue>
-            {sample ? new Date(sample.sampledAt).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}
+            {sample?.contextBudgetTokens ? `${Math.round(sample.contextBudgetTokens / 1024)}K` : '—'}
           </StatValue>
-          <CardHint>每次读取实时数据，无后台常驻采样进程</CardHint>
+          <CardHint>
+            {sample?.contextBudgetTokens ? `${sample.contextBudgetTokens} tokens（当前加载预设）` : '加载模型后显示当前上下文窗口大小'}
+          </CardHint>
         </PanelCard>
       </StatGrid>
 

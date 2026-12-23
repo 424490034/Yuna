@@ -21,6 +21,8 @@ import {
   type LocalLlmDiscoverModel,
   type LocalLlmMonitorSampleResponse,
   type LocalLlmImportResponse,
+  type LocalLlmDiagnoseFaultResponse,
+  type LocalLlmDiscoverResolveResponse,
   type LocalLlmNetworkProbeResult,
   type LocalLlmNetworkOrderMode,
   type LocalLlmCleanupScan,
@@ -74,6 +76,8 @@ import {
 } from '../../../localLlm/modelScopeSource';
 import { importModelFolder, previewModelImport } from '../../../localLlm/modelImporter';
 import { sampleGpuMetrics } from '../../../localLlm/gpuMonitor';
+import { diagnoseEngineFailure } from '../../../localLlm/engineDiagnostics';
+import { parseRepoTargetInput } from '../../../localLlm/repoInputParser';
 import { runLocalLlmBenchmark } from '../../../localLlm/LocalLlmBenchmark';
 import { LocalLlmQuantizeManager } from '../../../localLlm/LocalLlmQuantizeManager';
 import { LocalLlmImatrixManager } from '../../../localLlm/LocalLlmImatrixManager';
@@ -375,6 +379,10 @@ export interface LocalLlmRouteHandlers {
     }>,
   ) => Promise<LocalLlmImportResponse>;
   monitorSample: () => Promise<LocalLlmMonitorSampleResponse>;
+  diagnoseLastFault: () => Promise<LocalLlmDiagnoseFaultResponse>;
+  discoverResolve: (
+    context?: LocalLlmHandlerContext<{ input: string }>,
+  ) => Promise<LocalLlmDiscoverResolveResponse>;
   // 查询 Discover 下载任务状态
   downloadDiscoverStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
@@ -1859,8 +1867,19 @@ export function createLocalLlmHandlers(
       const logs = apiServer ? apiServer.getLogs().slice(0, 20) : [];
       const instances = snapshot?.instances ?? [];
       const running = instances.filter((i) => i.state !== 'unloaded');
+      // 上下文预算取运行模型的加载预设
+      const firstModel = running[0]?.modelId ?? null;
+      const preset = firstModel
+        ? await Promise.resolve(service?.getLoadedPreset(firstModel)).catch(() => null)
+        : null;
+      const ttftValues = logs.map((l) => l.ttftMs).filter((v): v is number => typeof v === 'number' && v > 0);
       return {
         sampledAt: Date.now(),
+        contextBudgetTokens: preset?.contextSize ?? null,
+        ttftStats: {
+          avgMs: ttftValues.length ? Math.round(ttftValues.reduce((a, b) => a + b, 0) / ttftValues.length) : 0,
+          samples: ttftValues.length,
+        },
         gpu,
         instances: running.map((i) => ({
           id: i.id,
@@ -1878,6 +1897,49 @@ export function createLocalLlmHandlers(
             (l.completionTokens && l.durationMs ? Math.round((l.completionTokens / Math.max(0.05, l.durationMs / 1000)) * 10) / 10 : null),
         })),
       };
+    },
+    async diagnoseLastFault() {
+      const service = getService();
+      const supervisor = service?.getSupervisor() as
+        | { getLastFault?: () => { code: string; detail?: unknown } | null }
+        | undefined;
+      const fault = supervisor && typeof supervisor.getLastFault === 'function' ? supervisor.getLastFault() : null;
+      return {
+        hasFault: Boolean(fault),
+        faultCode: fault?.code ?? null,
+        diagnosis: fault ? diagnoseEngineFailure(fault) : null,
+      };
+    },
+    async discoverResolve(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.input !== 'string' || !body.input.trim()) {
+        throw unavailable();
+      }
+      const target = parseRepoTargetInput(body.input);
+      if (!target) {
+        throw unavailable();
+      }
+      const service = getService();
+      const capabilities = service?.getSnapshot().capabilities ?? null;
+      const modelsDir = service?.getModelsDirectory() ?? null;
+      try {
+        const rawFiles =
+          target.source === 'modelscope'
+            ? await getModelScopeGgufFiles({ id: target.repoId })
+            : await getHuggingFaceGgufModelFiles({ id: target.repoId });
+        return {
+          resolved: true,
+          source: target.source,
+          repoId: target.repoId,
+          files: rawFiles.map((file) => ({
+            ...file,
+            fit: evaluateDiscoverFileFit(file.sizeBytes, capabilities),
+            downloaded: isDiscoverFileDownloaded(modelsDir, target.repoId, file.name),
+          })),
+        };
+      } catch {
+        return { resolved: false };
+      }
     },
     async modelscopeSearch(context) {
       const body = context?.requestBody?.body;

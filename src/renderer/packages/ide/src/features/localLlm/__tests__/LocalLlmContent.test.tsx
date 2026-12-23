@@ -37,6 +37,8 @@ jest.mock('../apis/localLlmApi', () => ({
     apiServerStatus: jest.fn(async () => ({ running: false, port: null, address: null })),
     monitorSample: jest.fn(async () => ({
       sampledAt: 1,
+      contextBudgetTokens: null,
+      ttftStats: { avgMs: 0, samples: 0 },
       gpu: { available: false, error: null, gpus: [] },
       instances: [],
       recentRequests: [],

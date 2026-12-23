@@ -905,6 +905,8 @@ describe('导出常量冻结', () => {
       modelscopeFiles: { name: 'LocalLlmModelScopeFiles', path: '/local-llm/modelscope/files' },
       modelsImport: { name: 'LocalLlmModelsImport', path: '/local-llm/models/import' },
       monitorSample: { name: 'LocalLlmMonitorSample', path: '/local-llm/metrics/sample' },
+      diagnoseLastFault: { name: 'LocalLlmDiagnoseLastFault', path: '/local-llm/diagnose/last-fault' },
+      discoverResolve: { name: 'LocalLlmDiscoverResolve', path: '/local-llm/discover/resolve' },
     });
     const routes = Object.values(LOCAL_LLM_MANAGEMENT_ROUTES);
     expect(new Set(routes.map((route) => route.name)).size).toBe(routes.length);

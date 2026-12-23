@@ -1404,6 +1404,8 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   modelscopeFiles: { name: 'LocalLlmModelScopeFiles', path: '/local-llm/modelscope/files' },
   modelsImport: { name: 'LocalLlmModelsImport', path: '/local-llm/models/import' },
   monitorSample: { name: 'LocalLlmMonitorSample', path: '/local-llm/metrics/sample' },
+  diagnoseLastFault: { name: 'LocalLlmDiagnoseLastFault', path: '/local-llm/diagnose/last-fault' },
+  discoverResolve: { name: 'LocalLlmDiscoverResolve', path: '/local-llm/discover/resolve' },
   // 开始下载 Hugging Face 仓库中的 GGUF 文件
   downloadDiscoverFile: { name: 'LocalLlmDiscoverDownload', path: '/local-llm/discover/download' },
   // 网络源可达性与延迟体检
@@ -2413,6 +2415,25 @@ export interface LocalLlmImportResponse {
 }
 
 // 监控显卡采样行
+// 引擎故障诊断响应
+export interface LocalLlmDiagnoseFaultResponse {
+  hasFault: boolean;
+  faultCode: string | null;
+  diagnosis: {
+    kind: string;
+    title: string;
+    steps: string[];
+  } | null;
+}
+
+// 链接直达仓库解析响应
+export interface LocalLlmDiscoverResolveResponse {
+  resolved: boolean;
+  source?: 'huggingface' | 'modelscope';
+  repoId?: string;
+  files?: LocalLlmDiscoverFile[];
+}
+
 export interface LocalLlmMonitorGpuRow {
   index: number;
   name: string;
@@ -2426,6 +2447,10 @@ export interface LocalLlmMonitorGpuRow {
 // 监控采样响应
 export interface LocalLlmMonitorSampleResponse {
   sampledAt: number;
+  // 运行模型上下文预算（token），无加载模型为 null
+  contextBudgetTokens: number | null;
+  // 首包延迟统计（毫秒）
+  ttftStats: { avgMs: number; samples: number };
   gpu: {
     available: boolean;
     error: string | null;

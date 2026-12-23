@@ -52,6 +52,10 @@ export const localLlmModelScopeFilesHandler = handlers.modelscopeFiles;
 export const localLlmModelsImportHandler = handlers.modelsImport;
 // 监控采样
 export const localLlmMonitorSampleHandler = handlers.monitorSample;
+// 最近引擎启动故障诊断
+export const localLlmDiagnoseLastFaultHandler = handlers.diagnoseLastFault;
+// 链接直达仓库解析
+export const localLlmDiscoverResolveHandler = handlers.discoverResolve;
 // 查询 Discover 下载任务状态
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务

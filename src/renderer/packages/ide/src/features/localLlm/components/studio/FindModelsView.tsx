@@ -77,6 +77,8 @@ export function FindModelsView(): ReactElement {
   const [cancelBusy, setCancelBusy] = useState(false);
   // 当前选择的模型源
   const [source, setSource] = useState<ModelSource>('huggingface');
+  // 链接直达解析提示
+  const [directHint, setDirectHint] = useState<string | null>(null);
 
   // 初始化本机显存档位
   useEffect(() => {
@@ -117,6 +119,38 @@ export function FindModelsView(): ReactElement {
     async (keyword: string) => {
       const q = keyword.trim();
       if (!q || loading) return;
+      // 先判断是否属于直达链接 / modelscope: / owner/repo 格式，命中则直接解析文件无需搜索
+      const looksLikeRepo = /^https?:\/\//i.test(q) || /^modelscope:/i.test(q) || /^[^\s/]+\/[^\s/]+$/.test(q);
+      if (looksLikeRepo) {
+        setLoading(true);
+        setDirectHint(null);
+        try {
+          const res = await localLlmApi.discoverResolve(q);
+          if (res.resolved && res.repoId && res.files) {
+            const repoId = res.repoId;
+            setSource(res.source ?? 'huggingface');
+            setProbeMap({ [repoId]: res.files });
+            setModels([
+              {
+                id: repoId,
+                downloads: 0,
+                likes: 0,
+                gated: false,
+                lastModified: null,
+                ggufFiles: res.files.map((f) => f.name),
+              },
+            ]);
+            setOpenId(repoId);
+            setDirectHint(`已直接定位仓库：${repoId}（来源：${res.source === 'modelscope' ? 'ModelScope' : 'Hugging Face'}），可直接挑选下载。`);
+            return;
+          }
+          setDirectHint('该链接暂时无法读取文件列表，已按关键词尝试搜索。');
+        } catch {
+          // 解析失败回落普通关键词搜索
+        } finally {
+          setLoading(false);
+        }
+      }
       setLoading(true);
       setFailed(false);
       try {
@@ -209,7 +243,7 @@ export function FindModelsView(): ReactElement {
       <SearchRow>
         <Input
           value={query}
-          placeholder="搜索任何 Hugging Face 模型，或粘贴链接"
+          placeholder="输入关键词搜索，或直接粘贴 HF / ModelScope 链接、owner/repo"
           prefix={<SearchOutlined />}
           allowClear
           onChange={(event) => setQuery(event.target.value)}
@@ -231,6 +265,7 @@ export function FindModelsView(): ReactElement {
           下载最多
         </TabPill>
       </SortRow>
+      {directHint ? <HardwareLine>{directHint}</HardwareLine> : null}
 
       <HardwareLine>
         <span>这台电脑：{gpuLabel} ?</span>
