@@ -66,9 +66,10 @@ describe('LocalApiServer 自动加载与空闲卸载', () => {
 
   it('自动加载未真正就绪时返回 503，不继续转发', async () => {
     const snap = snapshotWithInstances([{ id: 'ia', modelId: 'm-a', state: 'ready' }]);
-    const loadInstance = jest.fn(async () => ({ fault: null }));
+    const loadInstance = jest.fn(async () => ({ fault: { code: 'engine_error' } }));
     const chatCompletions = jest.fn();
     const server = new LocalApiServer({
+      loadTimeoutMs: 50,
       service: {
         getSnapshot: () => snap,
         refreshInstances: jest.fn(),

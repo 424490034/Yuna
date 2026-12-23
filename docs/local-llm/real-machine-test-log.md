@@ -244,6 +244,28 @@
 - 外部接口真实核对（不经本应用服务）：ModelScope `PUT /api/v1/dolphin/models/` 搜索返回真实 GGUF 仓库、`repo/files?Revision=master` 返回真实大小与 Sha256、下载地址 HEAD 200；本机 `nvidia-smi` 输出 `0, NVIDIA GeForce RTX 4070, 2656, 12282, 21, 31, 35.78` 与解析列完全对应。
 - 门禁（离线）：ESLint 0、干净树 localLlm **127 suites / 630 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`pnpm run rules:check` 全项 PASS。尚未在本批代码上做启动后的端到端实机调用（测试服务保持停止状态）。
 
+## Round18：第二批一次性构建直启实机验收（无热更新 watcher）
+
+- 方式：`pnpm run build` 一次性全量构建（exit 0），本地静态文件服务（只读 `dist-electron/renderer` 产物，无 HMR）供渲染层，生产实例直启（独立 userData，aria2 RPC 16801 避开其它工作树占用的 16800）。
+- **后端真实结果**：
+  - ModelScope 搜索 `smollm2 gguf` → 200 返回 10 个真实 GGUF 仓库（`bartowski/SmolLM2-1.7B-Instruct-GGUF` 等）；文件详情返回真实大小与 sha256 → **真实下载 `QuantFactory/SmolLM2-135M-GGUF` 的 `SmolLM2-135M.Q2_K.gguf`（88,201,184 字节，sha256 校验通过 done，约 9 秒）**。
+  - 本地模型导入：preview 200 → apply 200 → **硬链接真实创建（nlink=2），原文件未动，`bytesWritten=0` 零额外磁盘**；测试完已清理 dummy 文件。
+  - 监控接口 200：实时返回 RTX 4070 显存占用、温度、功耗。
+  - 网络源顺序 set/reset 200。
+  - **发现并修复真实缺陷**：自动加载原先在 `loadInstance` 返回后只看未刷新缓存快照导致误报 503 → 改为 `loadTimeoutMs`（默认 120s）内轮询 `refreshInstances()` 直至目标模型就绪，并支持 `loadInstance` fault 快速失败。修复后实测：
+    - 冷启动请求未加载模型 → 自动加载并返回真实回复 `200`（`"I'm thrilled to make your acquaintance!"`）
+    - `autoLoadOnRequest=false` → 未加载模型返回 `409`，已加载模型仍 `200`
+    - 监控接口记录到真实请求 tok/s（160 / 7.2 tps）
+- **UI 真实点击结果**（生产构建静态页）：
+  - rail「监控」→ 显卡实时监控显示 `nvidia-smi 在线` + RTX 4070 数据 + 速度柱状图 ✓
+  - 模型库 › 找模型 → 切 ModelScope → 搜索 → 12 张仓库卡 + 适配徽章 +「下载这个」✓
+  - 设置 › 本地模型 → 导入本地模型文件夹与硬链接选项卡 ✓
+  - 设置 › 网络与存储 → 开始体检 → 源结果列表 ✓
+  - 开发者页 → 自动加载开关与空闲卸载分钟输入框 ✓
+- 截图：`D:/code/me/yuna-test/real-machine/batch2/ui-{monitor,find-modelscope,network-probe}.png`。
+- 最终门禁（干净树）：ESLint 0、127 suites / 630 tests 全绿、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
+- 收尾：测试结束后关闭测试 Electron 实例与静态文件服务，不留常驻进程。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

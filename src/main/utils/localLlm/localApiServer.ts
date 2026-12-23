@@ -20,6 +20,8 @@ export interface LocalApiServerDeps {
   cloud?: LocalApiCloudAdapter;
   // 租用实例适配（提供时 vast/ 前缀的请求走隧道）
   remote?: LocalApiRemoteAdapter;
+  // 自动加载后等待实例就绪的最长毫秒数（默认 120 秒）
+  loadTimeoutMs?: number;
   now?: () => number;
   newId?: () => string;
 }
@@ -58,6 +60,8 @@ export class LocalApiServer {
   private logs: ApiRequestLog[] = [];
   private readonly now: () => number;
   private readonly newId: () => string;
+  // 加载就绪超时上限（毫秒）
+  private readonly loadTimeoutMs: number;
   // 模型加载串行门（避免并发请求重复触发加载）
   private loadGate: Promise<unknown> = Promise.resolve();
   // 最近一次请求活动时间戳
@@ -70,6 +74,7 @@ export class LocalApiServer {
   constructor(private readonly deps: LocalApiServerDeps) {
     this.now = deps.now ?? Date.now;
     this.newId = deps.newId ?? randomUUID;
+    this.loadTimeoutMs = deps.loadTimeoutMs ?? 120_000;
   }
 
   // 当前状态
@@ -239,10 +244,23 @@ export class LocalApiServer {
         return;
       }
       const preset = resolveModeLoad({}, undefined, 'coding');
-      await this.deps.service.loadInstance({ modelId, preset });
+      const result = await this.deps.service.loadInstance({ modelId, preset });
+      if (result && typeof result === 'object' && 'fault' in result && (result as { fault?: unknown }).fault) {
+        throw new Error('load_failed');
+      }
     });
     this.loadGate = loadJob.catch(() => undefined);
     await loadJob.catch(() => undefined);
+    // loadInstance 返回后实例可能仍处于加载态：轮询刷新快照直至就绪或超时
+    const deadline = Date.now() + this.loadTimeoutMs;
+    while (!this.isModelReady(modelId) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      try {
+        await this.deps.service.refreshInstances();
+      } catch {
+        // 刷新失败继续重试直到超时
+      }
+    }
     if (!this.isModelReady(modelId)) {
       log.status = 503;
       log.error = 'Requested model is not ready after load.';
