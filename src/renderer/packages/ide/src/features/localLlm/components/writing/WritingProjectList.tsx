@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Popconfirm } from 'antd';
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { BookOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
@@ -66,22 +66,42 @@ const SectionTitle = styled.div`
   letter-spacing: 0.04em;
 `;
 
-// 项目卡片
+// 项目卡片：hover 高亮上浮，对齐参考项目行卡形态
 const ProjectCard = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
   border: 1px solid ${theme.borderSoft};
-  border-radius: var(--void-radius-md);
+  border-radius: var(--void-radius-lg);
   background: ${theme.panel};
   cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s ease;
 
   &:hover,
   &:focus-visible {
-    border-color: ${theme.border};
+    border-color: ${theme.accent};
     background: ${theme.hover};
+    transform: translateY(-1px);
   }
+`;
+
+// 项目图标底座
+const ProjectIcon = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid ${theme.borderSoft};
+  border-radius: var(--void-radius-md);
+  background: ${theme.overlay};
+  color: ${theme.accent};
+  font-size: 17px;
 `;
 
 // 右侧计数
@@ -99,7 +119,7 @@ const Info = styled.div`
 // 项目标题
 const RowTitle = styled.div`
   color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
+  font-size: var(--void-font-size-md);
   font-weight: var(--void-font-weight-semibold);
   overflow-wrap: anywhere;
 `;
@@ -108,6 +128,14 @@ const RowTitle = styled.div`
 const Meta = styled.div`
   color: ${theme.textMuted};
   font-size: var(--void-font-size-xs);
+`;
+
+// 右侧计数：等宽数字
+const CountNumber = styled.div`
+  color: ${theme.textPrimary};
+  font-variant-numeric: tabular-nums;
+  font-size: var(--void-font-size-sm);
+  font-weight: var(--void-font-weight-semibold);
 `;
 
 // 空列表
@@ -197,6 +225,9 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
                     }
                   }}
                 >
+                  <ProjectIcon>
+                    <BookOutlined />
+                  </ProjectIcon>
                   <Info>
                     <RowTitle>{item.title}</RowTitle>
                     <Meta>
@@ -204,7 +235,7 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
                     </Meta>
                   </Info>
                   <Count>
-                    <RowTitle>{item.wordCount.toLocaleString('en-US')} 字</RowTitle>
+                    <CountNumber>{item.wordCount.toLocaleString('en-US')} 字</CountNumber>
                     <Meta>{formatDate(item.updatedAt)}</Meta>
                   </Count>
                   <Popconfirm
