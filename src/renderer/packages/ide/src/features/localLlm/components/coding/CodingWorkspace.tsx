@@ -18,7 +18,8 @@ import {
 import { PromptLibraryDialog } from '../prompts/PromptLibraryDialog';
 import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
 import type { RagChatSource } from '../../../../../../../../shared/localLlm/rag';
-import { Wrap, Header, Title, Messages, MessageColumn, Bubble, Empty, Composer, ComposerColumn, PromptMatches, ErrorText, Sources } from './codingWorkspaceStyled';
+import { Wrap, Header, HeadBlock, Title, Messages, MessageColumn, Bubble, Empty, Composer, ComposerColumn, PromptMatches, ErrorText, Sources } from './codingWorkspaceStyled';
+import { Eyebrow } from '../../theme/plinthShell.styles';
 
 // 一条消息
 interface ChatMessage {
@@ -157,7 +158,10 @@ void Promise.all([
   return (
     <Wrap>
       <Header>
-        <Title>Coding</Title>
+        <HeadBlock>
+          <Eyebrow>本机对话 · 编码助手</Eyebrow>
+          <Title>Coding</Title>
+        </HeadBlock>
         <Select
           size="small"
           value={modelId ?? ''}

@@ -18,9 +18,9 @@ export const Header = styled.header`
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 48px;
-  padding: 0 20px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  padding: 10px 20px;
+  border-bottom: 1px solid ${theme.border};
+  background: ${theme.panel};
   background: ${theme.panel};
 `;
 
@@ -28,8 +28,17 @@ export const Header = styled.header`
 export const Title = styled.div`
   flex: 1;
   color: ${theme.textPrimary};
-  font-size: var(--void-font-size-sm);
+  font-size: var(--void-font-size-lg);
   font-weight: var(--void-font-weight-semibold);
+`;
+
+// 页头文字块：eyebrow + 标题两行
+export const HeadBlock = styled.div`
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 `;
 
 // 消息区
