@@ -1,6 +1,6 @@
 // 独立 AI 对话组件入口：作用域主题 + 自持 i18n + 运行时主体
 import React from 'react';
-import { I18nProvider } from '../i18n/I18nContext';
+import { I18nProvider } from '../panelEntry';
 import { AgentChatScope, useAgentChatColorScheme } from '../theme/AgentChatScope';
 import type { AgentChatWidgetProps } from '../types/surface';
 import { AgentChatWidgetBody } from './AgentChatWidgetBody';
@@ -18,3 +18,4 @@ export const AgentChatWidget: React.FC<AgentChatWidgetProps> = (props) => {
     </AgentChatScope>
   );
 };
+

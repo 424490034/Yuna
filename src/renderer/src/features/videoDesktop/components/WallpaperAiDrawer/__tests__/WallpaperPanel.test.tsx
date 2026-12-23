@@ -11,7 +11,7 @@ import { mockEmbeddedState, resetEmbeddedState } from './helpers/wallpaperPanelS
 // info 嵌入会话 hook 桩：记录输入参数并返回可替换状态
 const mockUseYunaEmbeddedChat = jest.fn();
 
-jest.mock('../../../../ai/yunaPanel/useYunaEmbeddedChat', () => ({
+jest.mock('../../../../../../packages/agent-chat/src/runtime/useYunaEmbeddedChat', () => ({
   useYunaEmbeddedChat: (params: unknown) => mockUseYunaEmbeddedChat(params),
 }));
 
@@ -224,3 +224,4 @@ describe('WallpaperAiDrawer', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+

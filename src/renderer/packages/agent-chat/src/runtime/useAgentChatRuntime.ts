@@ -8,7 +8,7 @@ import type {
   AgentChatThreadScope,
   AgentChatVariant,
 } from '../types/surface';
-import { useI18n } from '../i18n/I18nContext';
+import { useI18n } from '../panelEntry';
 import { Theme } from '../vendor/renderer/src/consts/theme';
 import { useYunaEmbeddedChat } from './useYunaEmbeddedChat';
 import { useEmbeddedChatRail } from './useEmbeddedChatRail';
@@ -36,6 +36,8 @@ export interface AgentChatRuntimeParams {
   colorScheme?: AgentChatColorScheme;
   // 初始会话 id（缺省取 workspace 最近会话）
   initialThreadId?: string;
+  // 面板名称（交互门降级文案用；缺省使用组件内置文案）
+  panelLabel?: string;
   // 关闭回调（存在时在顶栏展示关闭按钮）
   onClose?: () => void;
 }
@@ -91,7 +93,7 @@ function toTheme(colorScheme: AgentChatColorScheme): Theme {
 
 // 组装独立对话运行时；必须在 I18nProvider 内调用
 export function useAgentChatRuntime(params: AgentChatRuntimeParams): AgentChatRuntimeResult {
-  const { workspace, surface, adapter, colorScheme: explicitColorScheme, initialThreadId, onClose } = params;
+  const { workspace, surface, adapter, colorScheme: explicitColorScheme, initialThreadId, panelLabel, onClose } = params;
   // 实际生效的 surface 预设（含显式 variant 覆盖）
   const preset = useMemo(() => resolveSurfacePreset(surface, params.variant), [surface, params.variant]);
   // 实际生效的明暗方案
@@ -140,6 +142,7 @@ export function useAgentChatRuntime(params: AgentChatRuntimeParams): AgentChatRu
     t,
     threadWorkspaceRoot: workspace ?? undefined,
     cwd: workspace ?? undefined,
+    panelLabel,
     webSearch,
     createEnvelopeShell,
   });

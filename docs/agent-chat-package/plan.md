@@ -50,10 +50,14 @@
 - [x] 测试路径修正：`remap-test-mocks.mjs`（mock/import 指向 vendor 副本）、`remap-test-paths.mjs`（静态路径前缀）、3 个静态守卫测试手工按「包+IDE 双目录」调整；
 - [ ] 实机回归 agent 三栏 + editor 布局 + 侧边对话（待启动 worktree dev 实例）。
 
-### Task C1：主窗口 3 入口切换（待做）
+### Task C1：主窗口 3 入口切换（进行中：终端/壁纸已完成，Edge 待做）
 
-- [ ] `edgeElectron/components/AiSidebar`、`terminal/.../TerminalAiDrawer`、`videoDesktop/.../WallpaperAiDrawer`：适配器改为 `AgentChatWidget` + `adapter/slots`（envelope → `adapter.threadScope`，模型桥/附件/输入模式由 runtime 内置）。
-- [ ] 删除各入口的 envelope/embedded hooks 适配层与 `features/ai/yunaPanel` 旧实现（被新包 runtime 取代）。
+- [x] `terminal/.../TerminalAiDrawer/adapters/TerminalPanel.tsx`：改为 `AgentChatWidget surface="terminal" variant="compact"` 薄壳（约 120 行），adapter.threadScope 用 `buildTerminalFeatureEnvelope` 逐轮构造终端上下文，slots.emptyState 挂 logo；
+- [x] `videoDesktop/.../WallpaperAiDrawer/adapters/WallpaperPanel.tsx`：同样改为 `AgentChatWidget surface="sidebar" variant="compact" panelLabel="壁纸面板"`，adapter.threadScope 用 `buildWallpaperFeatureEnvelope`；
+- [x] `AgentChatWidgetProps` 增 `panelLabel?`；`AgentChatSlots` 增 `emptyState?`（空态占位，有消息/生成中自动隐藏）；
+- [x] 测试：终端面板 7 例（基线即失败，本轮补齐 `terminalPanelEntryMock` 缺失导出后转绿）、壁纸面板 8 例全绿；两目录 + 新包 11 套件 61 用例全绿；
+- [ ] `edgeElectron/components/AiSidebar` 切换（依赖 capabilities 发送 / 元素选择 / 探针，需额外适配能力，待下一轮）。
+- [ ] 删除各入口的 envelope/embedded hooks 适配层与 `features/ai/yunaPanel` 旧实现（被新包 runtime 取代）；Edge 仍引用 yunaPanel 的 `useYunaEmbeddedThreads`/types 等，待 Edge 切换后一并清理。
 - [ ] 主窗口侧边栏接入示例：`<AgentChatWidget workspace={ws} surface="sidebar" />`（full 形态）。
 
 ### Task D：门禁与收尾（待做）
@@ -74,3 +78,9 @@
 - `tsgo --noEmit -p tsconfig.renderer.json`：通过（0 错误）。
 - `pnpm jest src/renderer/packages/ide/src/features/yuna src/renderer/packages/agent-chat/src`：893 套件 / 6342 用例，889 通过、4 失败（14 用例），与主仓基线失败一致，无新增失败。
 - 失败基线：`useThreads.scoped.test.tsx`、`useComposerMcpMenu.test.tsx`、`composerRichDomStaticTag.test.ts`、`composerSegmentsWhitespace.test.ts`。
+
+## 阶段 C 实施记录（2026-12-23）
+
+- `AgentChatWidget` 增 `panelLabel` 透传与 `slots.emptyState` 空态槽；i18n 统一经 `panelEntry` 入口（生产同源；测试桩可拦截）。
+- 终端/壁纸面板测试：11 套件 61 用例全绿；`tsgo --noEmit -p tsconfig.renderer.json` 0 错误。
+- 备注：`TerminalPanel.test.tsx` 在主仓基线即 7 例失败（panelEntry 测试桩缺 `useChatAutoScrollEnabled` 等导出），本轮一并补齐桩导出后转绿。

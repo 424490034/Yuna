@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import type { AgentChatSlots } from '../types/surface';
 import type { EditorChatRailProps } from '../components/shell/EditorChatRail';
 import type { YunaPanelProps } from '../runtime/types';
-import { useI18n } from '../i18n/I18nContext';
+import { useI18n } from '../panelEntry';
 import { EmbeddedChatDock } from '../runtime/EmbeddedChatDock';
 
 // 左右两栏根容器
@@ -160,3 +160,4 @@ export const AgentChatFullLayout: React.FC<AgentChatFullLayoutProps> = ({ rail, 
     </FullRoot>
   );
 };
+

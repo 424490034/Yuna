@@ -59,6 +59,8 @@ export interface AgentChatSlots {
   senderPrefix?: ReactNode;
   // 消息区上方（欢迎屏/快捷指令）
   aboveMessages?: ReactNode;
+  // 空态占位（无消息且未生成时作为消息区上方内容；有消息时自动隐藏）
+  emptyState?: ReactNode;
   // 输入区底部扩展
   footer?: ReactNode;
 }
@@ -79,6 +81,8 @@ export interface AgentChatWidgetProps {
   colorScheme?: AgentChatColorScheme;
   // 初始会话 id（缺省取 workspace 最近会话）
   initialThreadId?: string;
+  // 面板名称（交互门降级文案用；缺省使用组件内置文案）
+  panelLabel?: string;
   // 关闭回调（存在时在顶栏展示关闭按钮）
   onClose?: () => void;
 }
