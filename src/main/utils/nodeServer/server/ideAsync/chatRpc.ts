@@ -42,7 +42,6 @@ import {
 } from '../../../aiRuntime/ide/chat/chatLatencyTraceCore';
 // info 特性信封提取（chat:send / editResend / queue 载荷 → 轮次特性归属与上下文）
 import {
-  composeTeamPlanningText,
   extractFeatureTurnInput,
   readFeatureEnvelopeFields,
   toFeatureEnvelopeFields,
@@ -594,16 +593,12 @@ import {
 import {
   getIdeTeamSessionSnapshot,
   getIdeTeamTurnSnapshots,
-  markTeamTurnAssistantMessage,
-  startTeamTurn,
   respondTeamPlanApproval,
   abortTeamSessionIfRunning,
   isTeamSessionRunning,
   removeIdeTeamSessionRecord,
-  type IdeTeamSettings,
   type IdeTeamExpert,
 } from '../../../aiRuntime/ide/team/ideTeamOrchestrator';
-import { resolveTeamTurnFinalText } from '../../../aiRuntime/ide/team/teamTurnFinalText';
 import {
   getBuiltinCatalogPayload,
   scanBuiltinTeamCatalogSync,
@@ -918,7 +913,6 @@ import {
 } from '../../../aiRuntime/ide/chat/autoResumeFence';
 // info 进行中轮次实时快照（窗口重进 / 切回会话时恢复正文本地无缓冲的内容）
 import {
-  beginLiveTurn,
   clearLiveTurnSnapshot,
   readLiveTurnSnapshot,
 } from '../../../aiRuntime/ide/chat/liveTurnSnapshotStore';
@@ -5192,7 +5186,7 @@ function maybeSeedThreadTitle(
 type IdeTeamSettingsSnapshot = Record<string, unknown>;
 
 /** 从设置存储读取团队配置（未配置时返回空对象；复用 settingsRpc 同一 store 实例保证路径一致） */
-function readTeamSettings(): IdeTeamSettingsSnapshot {
+export function readTeamSettings(): IdeTeamSettingsSnapshot {
   const snapshot = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
     | Record<string, unknown>
     | undefined;
@@ -5207,7 +5201,7 @@ function teamStringField(team: IdeTeamSettingsSnapshot, key: string): string | u
 }
 
 /** 设置字段宽松取布尔 */
-function teamBoolField(team: IdeTeamSettingsSnapshot, key: string): boolean | undefined {
+export function teamBoolField(team: IdeTeamSettingsSnapshot, key: string): boolean | undefined {
   const value = team[key];
   return typeof value === 'boolean' ? value : undefined;
 }
@@ -5264,7 +5258,7 @@ function toIdeTeamExpert(raw: unknown): {
 }
 
 /** 团队来源推断（与渲染层 inferTeamSource 一致：builtin 为缺省） */
-function inferIdeTeamSource(team: IdeTeamSettingsSnapshot): 'builtin' | 'custom' {
+export function inferIdeTeamSource(team: IdeTeamSettingsSnapshot): 'builtin' | 'custom' {
   if (team.source === 'builtin' || team.source === 'custom') {
     return team.source;
   }
@@ -5305,7 +5299,7 @@ function resolveBuiltinPreferredModelId(
  * builtin 来源专家装配：内置目录全量专家为基座，按 id 合并用户保存列表（用户字段优先），
  * 目录外保存项（用户新增自定义角色）追加，最后应用角色级模型覆盖并过滤禁用/空 prompt 项
  */
-function buildBuiltinExperts(
+export function buildBuiltinExperts(
   team: IdeTeamSettingsSnapshot,
   savedExperts: IdeTeamExpert[],
 ): IdeTeamExpert[] {
@@ -5353,7 +5347,7 @@ function buildBuiltinExperts(
 }
 
 /** 命名评审专家归一（builtin 来源时缺 preferredModelId 回退全局模型；禁用专家返回 null） */
-function toNamedReviewer(
+export function toNamedReviewer(
   raw: unknown,
   source: 'builtin' | 'custom',
   globalModelId: string | undefined,
@@ -5369,228 +5363,6 @@ function toNamedReviewer(
     return { ...expert, preferredModelId: globalModelId };
   }
   return expert;
-}
-
-/** 组装编排器消费的团队设置（从设置存储宽松归一；builtin 来源由主进程装配全量 roster） */
-function buildIdeTeamSettings(): IdeTeamSettings {
-  const team = readTeamSettings();
-  const savedExperts = Array.isArray(team.experts)
-    ? team.experts.map(toIdeTeamExpert).filter((e): e is IdeTeamExpert => e !== null)
-    : [];
-  const source = inferIdeTeamSource(team);
-  // info builtin 来源装配内置目录全量专家（含模型覆盖链）；custom 来源沿用保存列表
-  const experts = source === 'builtin' ? buildBuiltinExperts(team, savedExperts) : savedExperts;
-  const globalModelId = teamStringField(team, 'builtinGlobalModelId');
-  return {
-    ...(experts.length > 0 ? { experts } : {}),
-    ...(globalModelId ? { builtinGlobalModelId: globalModelId } : {}),
-    // info 单批并发度装配（此前断链：preset/保存值到不了 orchestrator，恒为缺省 3）
-    ...(team.maxParallelExperts !== undefined && Number.isFinite(Number(team.maxParallelExperts))
-      ? { maxParallelExperts: Math.floor(Number(team.maxParallelExperts)) }
-      : {}),
-    ...(teamBoolField(team, 'requirePlanApproval') !== undefined
-      ? { requirePlanApproval: teamBoolField(team, 'requirePlanApproval') }
-      : {}),
-    ...(teamBoolField(team, 'enablePreflightReview') !== undefined
-      ? { enablePreflightReview: teamBoolField(team, 'enablePreflightReview') }
-      : {}),
-    ...(teamBoolField(team, 'enableSimpleGoalShortCircuit') !== undefined
-      ? { enableSimpleGoalShortCircuit: teamBoolField(team, 'enableSimpleGoalShortCircuit') }
-      : {}),
-    ...(typeof team.taskSchedulingStrategy === 'string' &&
-    ['fifo', 'round-robin', 'least-busy', 'dependency-first', 'capability-match'].includes(
-      team.taskSchedulingStrategy,
-    )
-      ? {
-          taskSchedulingStrategy: team.taskSchedulingStrategy as IdeTeamSettings['taskSchedulingStrategy'],
-        }
-      : {}),
-    ...(team.planReviewer !== undefined
-      ? { planReviewer: toNamedReviewer(team.planReviewer, source, globalModelId) }
-      : {}),
-    ...(team.deliveryReviewer !== undefined
-      ? { deliveryReviewer: toNamedReviewer(team.deliveryReviewer, source, globalModelId) }
-      : {}),
-  };
-}
-
-/**
- * 渲染线程对话历史为规划上下文文本块（团队规划/重规划用）
- * 取最近 20 条消息，role 前缀 + 每条截断 800 字符；空线程返回 undefined
- */
-function renderThreadHistoryForPlanning(threadId: string): string | undefined {
-  const snapshot = readSnapshot();
-  const messages = snapshot.messages[threadId] ?? [];
-  const recent = messages.slice(-20);
-  if (recent.length === 0) {
-    return undefined;
-  }
-  const rendered = recent
-    .map((m) => {
-      const role = m.role === 'user' ? '用户' : '助手';
-      // info 结构化 assistant 消息先展开为可读轨迹：序列化 JSON 噪声会挤掉有效文本并污染规划输入
-      const content = (
-        m.role === 'assistant'
-          ? flattenStructuredAssistantText(m.content ?? '')
-          : String(m.content ?? '')
-      ).trim();
-      if (!content) {
-        return null;
-      }
-      const clipped =
-        content.length > 800 ? `${content.slice(0, 800)}…（已截断）` : content;
-      return `[${role}] ${clipped}`;
-    })
-    .filter((s): s is string => s !== null)
-    .join('\n\n');
-  return rendered || undefined;
-}
-
-/**
- * 团队轮次派发（chat:send mode:'team' 分流；用户消息已由 startChatSend 落库）
- * @param featureTurn 已校验的特性信封（合法时随规划上下文承载）
- */
-function dispatchTeamTurn(
-  yunaWinId: string,
-  threadId: string,
-  text: string,
-  payload: Record<string, unknown>,
-  featureTurn?: FeatureTurnInput,
-  userMessageId?: string,
-): IdeChatRpcResp {
-  // info 工作区根按线程归属解析：切工作区不漂移团队会话作用域
-  const snapshot = readSnapshot();
-  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
-  // info 多根参考根：按线程归属身份取（与 workspaceRoot 同口径）——只读清单全量透传，可写根按 referencesEditable 门禁过滤
-  const referenceRoots = resolveReferenceRoots(
-    resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
-    workspaceRoot,
-  );
-  // info 线程对话历史渲染（规划上下文；完整 messages 语义）
-  const threadHistoryText = renderThreadHistoryForPlanning(threadId);
-  // info 团队编排器无单 agent 轮次上下文通道：信封块随规划上下文承载，
-  // info 且必须前置——下游按头部截断，尾部追加会在超长历史下被裁掉
-  const planningHistoryText = composeTeamPlanningText(threadHistoryText, featureTurn);
-  // info 团队轮实时快照起点（窗口重进按角色域恢复专家流式内容）
-  beginLiveTurn(threadId, Date.now());
-  return startTeamTurn({
-    yunaWinId,
-    threadId,
-    text,
-    ...(userMessageId ? { userMessageId } : {}),
-    settings: buildIdeTeamSettings(),
-    sessionModelId:
-      typeof payload.modelId === 'string' && payload.modelId.trim()
-        ? payload.modelId.trim()
-        : undefined,
-    workspaceRoot,
-    referenceRoots,
-    writableExtraRoots: isReferencesEditableEnabled() ? referenceRoots : [],
-    streamNonce: typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
-    threadHistoryText: planningHistoryText,
-    // info 用户本轮选中的知识库（注入 lead/专家 packet，供 kb__search 直接寻址）
-    knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds),
-    // info 收尾回调复用单 agent 语义：assistant 消息落库 + 线程自动命名
-    onFinish: (finalText) => {
-      // info 空产出兜底：团队中止/空汇总时回落快照叙事，避免历史整轮只剩用户消息
-      const persistedFinalText = resolveTeamTurnFinalText(
-        finalText,
-        getIdeTeamSessionSnapshot(threadId),
-      );
-      const next = readSnapshot();
-      const target = next.threads.find((t) => t.id === threadId);
-      if (target) {
-        const assistantMessages = next.messages[threadId] ?? [];
-        const assistantMessageId = createIdeChatMessageId('assistant');
-        assistantMessages.push({
-          id: assistantMessageId,
-          role: 'assistant',
-          content: persistedFinalText,
-        });
-        next.messages[threadId] = assistantMessages;
-        target.updatedAt = Date.now();
-        target.previewCount = assistantMessages.length;
-        target.hasUserMessages = true;
-        // info 团队路径与单 agent 相同 titleSource 状态机（manual 锁定 + auto 落库）
-        if (target.title === DEFAULT_THREAD_TITLE && target.titleSource !== 'manual') {
-          target.title = deriveAutoTitle(text);
-          target.titleSource = 'auto';
-          writeSnapshot(next);
-          // info 标题升级使用渲染层所选模型条目 id（勿传线程 id，缺失回落默认模型）
-          void upgradeThreadTitleByModel(
-            yunaWinId,
-            threadId,
-            text,
-            persistedFinalText,
-            asString(payload.modelId) || undefined,
-          );
-        }
-        writeSnapshot(next);
-        // info 标题漂移判定：间隔到达后先判是否仍贴合最近对话，漂移才重生成
-        void maybeRefreshThreadTitleByDrift({
-          yunaWinId,
-          threadId,
-          modelId: asString(payload.modelId) || undefined,
-        });
-        // info 统一 append 入口：团队助手消息镜像到磁盘 JSONL
-        appendSessionEntry(threadId);
-        // info 回填本轮 assistant 消息 id：历史时间线按轮次锚定混排
-        markTeamTurnAssistantMessage(threadId, userMessageId, assistantMessageId);
-      }
-      // info 团队回合结束触发队列出队：与单 agent onSettled 同语义
-      scheduleQueueDrain(threadId);
-    },
-  });
-}
-
-/**
- * 团队轮次发送入口（chat:send mode:'team'）：用户消息落库后分流编排器
- * 与 startChatSend 同构，仅派发目标不同
- */
-export function startChatSendForTeam(
-  yunaWinId: string,
-  payload: Record<string, unknown>,
-): IdeChatRpcResp {
-  const threadId = asString(payload.threadId);
-  const text = asString(payload.text);
-  if (!threadId || !text.trim()) {
-    return { ok: false, error: 'invalid-chat-send-payload' };
-  }
-  // info 特性信封解析：非法信封返回可区分错误（不落用户消息、不静默降级为 app）
-  const featureEnvelope = extractFeatureTurnInput(payload);
-  if (!featureEnvelope.ok) {
-    return { ok: false, error: `invalid-feature-envelope:${featureEnvelope.error}` };
-  }
-  if (isTeamSessionRunning(threadId) || isIdeChatRunning(threadId)) {
-    return { ok: false, error: 'chat-in-flight' };
-  }
-  // info 用户显式发送即解除中止闸门（团队轮同样恢复自主开轮）
-  clearAutoResumeFence(threadId);
-  const snapshot = readSnapshot();
-  const thread = snapshot.threads.find((t) => t.id === threadId);
-  if (!thread) {
-    return { ok: false, error: 'thread-not-found' };
-  }
-  // info 用户消息先行落库（与单 agent 相同语义）；记录 id 作为团队轮次锚点
-  const history = snapshot.messages[threadId] ?? [];
-  const userMessageId = createIdeChatMessageId('user');
-  history.push({
-    id: userMessageId,
-    role: 'user',
-    content: text,
-    ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
-  });
-  snapshot.messages[threadId] = history;
-  thread.updatedAt = Date.now();
-  // info 用户消息落库即置位（实时扫描语义）：团队中止/空产出时 onFinish 不落库，
-  // info 收尾置位缺口会让侧栏过滤丢掉活动线程行
-  thread.hasUserMessages = true;
-  // info 首条消息落库即播种标题（中断轮不再丢标题；onFinish 命名分支自然跳过）
-  maybeSeedThreadTitle(snapshot, yunaWinId, threadId, text, asString(payload.modelId) || undefined);
-  writeSnapshot(snapshot);
-  // info 统一 append 入口：团队用户消息镜像到磁盘 JSONL
-  appendSessionEntry(threadId);
-  return dispatchTeamTurn(yunaWinId, threadId, text, payload, featureEnvelope.value, userMessageId);
 }
 
 /**
