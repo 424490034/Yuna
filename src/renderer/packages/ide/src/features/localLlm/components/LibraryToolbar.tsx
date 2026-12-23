@@ -23,8 +23,11 @@ const Toolbar = styled.div`
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 12px 24px;
-  border-bottom: 1px solid ${theme.borderSoft};
+  margin: 10px 24px;
+  padding: 10px 14px;
+  border: 1px solid ${theme.border};
+  border-radius: var(--void-radius-lg);
+  background: ${theme.panel};
 `;
 
 // 搜索框容器
