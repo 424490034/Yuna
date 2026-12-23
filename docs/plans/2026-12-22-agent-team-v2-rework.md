@@ -149,3 +149,9 @@
 ### 进度（IDE 越权清理 - 5）
 - 旧 Team UI 数据面下线：useTeamSession.getTeamSession 总是 null、getTeamTurns 总是空（旧 Team 时间线/交换面板不再显示）。
 
+
+### 下一步：旧 orchestrator 剩余引用（第 7 轮盘点）
+- main 仍引用 ideTeamOrchestrator 的：chatRpc（getIdeTeamSessionSnapshot / getIdeTeamTurnSnapshots / respondTeamPlanApproval / abortTeamSessionIfRunning / isTeamSessionRunning / removeIdeTeamSessionRecord / IdeTeamExpert 类型）、settingsActionsRpc（clearIdeTeamStore 动态 import）、teamPeerCore 类型。
+- 待做：删除这些旧 RPC（旧方案审批/旧 teamTurns 快照/清空旧 store）与类型依赖，再删 ideTeamOrchestrator 本体。
+- 明色主题验收未做（需用 CDP Emulation.setEmulatedMedia light 或主题切换 UI）。
+
