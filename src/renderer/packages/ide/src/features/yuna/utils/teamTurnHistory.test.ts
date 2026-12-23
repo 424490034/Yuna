@@ -8,7 +8,7 @@ import {
   buildTeamTurnAnchors,
   createEmptyTeamTurnAnchors,
 } from './teamTurnHistory';
-import type { TeamSessionSnapshot } from '../hooks/useTeamSession';
+import type { TeamSessionSnapshot } from '../hooks/teamSessionTypes';
 import type { ChatMessage } from '../types/threadTypes';
 
 /** 构造最小团队轮次快照 */

@@ -171,3 +171,7 @@
 - 删除 ideTeamOrchestrator.ts、ideTeamSessionSnapshot.test、teamCostGateWiring.test、ideToolTierExternalizeWiring.test、subagentUsageDedupeWiring.test、featureEnvelopeBypass.test；chatRpc 测试 helpers 的 jest.mock 旧编排器块全部移除。
 - typecheck:changed 通过；chatRpcEditResendBranch 2 例通过。
 
+
+### Team UI 剥离进度
+- teamSession 类型拆到 teamSessionTypes.ts，21 个文件的 type-only import 已切换；useTeamSession 仍 re-export 类型并供 AppMainWorkspace 运行时使用。
+

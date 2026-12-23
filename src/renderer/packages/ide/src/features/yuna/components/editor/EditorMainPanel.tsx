@@ -5,7 +5,7 @@ import { ExtWorkbenchDock } from './ExtWorkbenchDock';
 import { EditorBottomPanel } from './debugPanel/EditorBottomPanel';
 import type { TFunction } from '../../i18n';
 import type { EditorPtySession } from '../../hooks/useEditorTabs';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
+import type { TeamSessionState } from '../../hooks/teamSessionTypes';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { EditorEmptyStateOverlay } from './EditorEmptyStateOverlay';
 

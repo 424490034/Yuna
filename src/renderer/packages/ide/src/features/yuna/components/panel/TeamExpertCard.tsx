@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import type { TeamTask } from '../../hooks/useTeamSession';
+import type { TeamTask } from '../../hooks/teamSessionTypes';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 
 type Props = {

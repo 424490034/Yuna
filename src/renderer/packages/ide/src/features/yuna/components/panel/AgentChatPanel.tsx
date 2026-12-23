@@ -161,7 +161,7 @@ import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, isSystemNoticeMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
-import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/useTeamSession';
+import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/teamSessionTypes';
 import type {
 	AgentLifecycleStatus,
 	AgentUserInputRequest,

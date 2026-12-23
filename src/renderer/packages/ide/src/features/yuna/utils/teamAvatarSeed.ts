@@ -1,4 +1,4 @@
-import type { TeamRoleType } from '../hooks/useTeamSession';
+import type { TeamRoleType } from '../hooks/teamSessionTypes';
 
 type Params = {
 	roleType: TeamRoleType;

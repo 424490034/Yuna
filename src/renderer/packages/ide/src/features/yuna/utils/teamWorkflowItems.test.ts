@@ -1,6 +1,6 @@
 import { createEmptyLiveAgentBlocks } from './liveAgentBlocks';
 import { buildTeamWorkflowItems } from './teamWorkflowItems';
-import type { TeamSessionState } from '../hooks/useTeamSession';
+import type { TeamSessionState } from '../hooks/teamSessionTypes';
 
 /** 构造测试会话（缺省字段兜底） */
 function buildSession(overrides: Partial<TeamSessionState> = {}): TeamSessionState {

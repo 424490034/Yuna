@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { buildTeamWorkflowItems, type TeamWorkflowListItem } from '../../utils/teamWorkflowItems';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import type { TFunction } from '../../i18n';
-import type { TeamSessionState, TeamTaskStatus } from '../../hooks/useTeamSession';
+import type { TeamSessionState, TeamTaskStatus } from '../../hooks/teamSessionTypes';
 
 type Props = {
 	t: TFunction;

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { useI18n } from '../../i18n';
-import type { TeamPlanProposalState } from '../../hooks/useTeamSession';
+import type { TeamPlanProposalState } from '../../hooks/teamSessionTypes';
 import { normalizeTeamLeaderText } from '../../utils/teamChatTimeline';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 

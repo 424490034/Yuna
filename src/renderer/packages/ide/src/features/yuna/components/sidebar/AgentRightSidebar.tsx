@@ -18,7 +18,7 @@ import type { PlanTodoItem, ParsedPlan } from '../../utils/planParser';
 import type { AgentFilePreviewState } from '../../hooks/useAgentFileReview';
 import { useAgentFileRangePreview } from '../../hooks/useAgentFileRangePreview';
 import { useAppShellChromeCore, useAppShellSettings } from '../shell/appShellContexts';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
+import type { TeamSessionState } from '../../hooks/teamSessionTypes';
 import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
 import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
 import { AgentSessionPanel } from '../panel/AgentSessionPanel';

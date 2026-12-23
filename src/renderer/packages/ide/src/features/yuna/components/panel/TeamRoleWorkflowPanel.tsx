@@ -4,7 +4,7 @@ import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import { IconCloseSmall } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import type { ChatMessage } from '../../types/threadTypes';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
+import type { TeamSessionState } from '../../hooks/teamSessionTypes';
 import type { LiveAgentBlocksState } from '../../utils/liveAgentBlocks';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { buildTeamWorkflowItems, getTeamWorkflowItemById } from '../../utils/teamWorkflowItems';

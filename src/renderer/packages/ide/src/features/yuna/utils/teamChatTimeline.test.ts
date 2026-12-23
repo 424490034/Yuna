@@ -4,7 +4,7 @@ import {
 	normalizeTeamLeaderText,
 	shouldHideTeamPlanProposalSummary,
 } from './teamChatTimeline';
-import type { TeamPlanProposalState, TeamSessionState } from '../hooks/useTeamSession';
+import type { TeamPlanProposalState, TeamSessionState } from '../hooks/teamSessionTypes';
 
 /** 构造测试会话（缺省字段兜底） */
 function buildSession(overrides: Partial<TeamSessionState> = {}): TeamSessionState {

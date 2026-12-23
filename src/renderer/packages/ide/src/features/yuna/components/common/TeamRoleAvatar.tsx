@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import type { TeamRoleType } from '../../hooks/useTeamSession';
+import type { TeamRoleType } from '../../hooks/teamSessionTypes';
 import {
 	IconRoleLead,
 	IconRoleFrontend,

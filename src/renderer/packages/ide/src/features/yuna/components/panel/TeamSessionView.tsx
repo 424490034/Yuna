@@ -3,7 +3,7 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { TeamExpertCard } from './TeamExpertCard';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import type { TFunction } from '../../i18n';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
+import type { TeamSessionState } from '../../hooks/teamSessionTypes';
 
 type Props = {
 	t: TFunction;

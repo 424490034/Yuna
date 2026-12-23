@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
-import type { TeamPlanRevisionState } from '../../hooks/useTeamSession';
+import type { TeamPlanRevisionState } from '../../hooks/teamSessionTypes';
 import { useI18n } from '../../i18n';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 

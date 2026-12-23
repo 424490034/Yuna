@@ -339,7 +339,7 @@ export type StreamingSubscriptionRuntime = {
 	/** 漂移同步：主进程 team_session_sync 推送消费（仅挂起提案 id 不一致时重建，防陈旧审批卡） */
 	syncTeamSessionIfDrifted: (
 		threadId: string,
-		snapshot: import('../hooks/useTeamSession').TeamSessionSnapshot | null | undefined
+		snapshot: import('../hooks/teamSessionTypes').TeamSessionSnapshot | null | undefined
 	) => void;
 	markThreadUnread: (threadId: string) => void;
 	/** 当前工作区根（plan:save 透传，计划文件优先落工作区 .yuna/plans 使 read_file 可达） */
@@ -1478,7 +1478,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				// info 团队快照漂移同步：仅挂起提案 id 与本地不一致时重建（防恢复后陈旧审批卡）
 				rt.syncTeamSessionIfDrifted(
 					payload.threadId,
-					payload.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot
+					payload.teamSession as import('../hooks/teamSessionTypes').TeamSessionSnapshot
 				);
 				return;
 			}
