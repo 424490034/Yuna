@@ -199,6 +199,7 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="按模式设置"
       footer={null}

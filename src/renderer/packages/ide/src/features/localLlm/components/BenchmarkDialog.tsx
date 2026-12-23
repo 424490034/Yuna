@@ -120,6 +120,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="运行速度测试"
       footer={null}

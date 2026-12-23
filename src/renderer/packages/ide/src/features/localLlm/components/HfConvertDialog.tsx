@@ -129,6 +129,7 @@ export function HfConvertDialog(props: HfConvertDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="HF 模型转为 GGUF"
       footer={null}

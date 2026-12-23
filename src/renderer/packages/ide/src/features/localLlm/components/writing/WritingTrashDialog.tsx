@@ -121,6 +121,7 @@ export function WritingTrashDialog(props: WritingTrashDialogProps): ReactElement
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="回收站"
       footer={null}

@@ -113,6 +113,7 @@ export function WritingInterviewDialog(props: WritingInterviewDialogProps): Reac
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="角色访谈"
       footer={null}

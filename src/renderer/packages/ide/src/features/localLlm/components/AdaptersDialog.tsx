@@ -96,6 +96,7 @@ export function AdaptersDialog(props: AdaptersDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="LoRA 适配器"
       footer={null}

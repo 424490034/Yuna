@@ -101,6 +101,7 @@ export function ModelLogDialog(props: ModelLogDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="运行日志"
       footer={null}

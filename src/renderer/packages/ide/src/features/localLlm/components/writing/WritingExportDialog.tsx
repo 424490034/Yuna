@@ -87,6 +87,7 @@ export function WritingExportDialog(props: WritingExportDialogProps): ReactEleme
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="导出全书"
       footer={null}

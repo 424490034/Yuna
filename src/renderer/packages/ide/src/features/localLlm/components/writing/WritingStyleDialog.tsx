@@ -61,6 +61,7 @@ export function WritingStyleDialog(props: WritingStyleDialogProps): ReactElement
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="写作风格"
       footer={null}

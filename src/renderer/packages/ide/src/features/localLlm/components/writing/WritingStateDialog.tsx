@@ -231,6 +231,7 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="状态追踪"
       footer={null}

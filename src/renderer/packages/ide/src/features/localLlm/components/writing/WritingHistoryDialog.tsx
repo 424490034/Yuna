@@ -130,6 +130,7 @@ export function WritingHistoryDialog(props: WritingHistoryDialogProps): ReactEle
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="历史版本"
       footer={null}

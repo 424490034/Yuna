@@ -129,6 +129,7 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="量化 GGUF 模型"
       footer={null}

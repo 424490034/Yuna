@@ -132,6 +132,7 @@ export function LoraConvertDialog(props: LoraConvertDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="PEFT LoRA 转为 GGUF"
       footer={null}

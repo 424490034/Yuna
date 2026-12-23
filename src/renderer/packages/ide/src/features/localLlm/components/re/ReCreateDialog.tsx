@@ -34,6 +34,7 @@ export function ReCreateDialog(props: ReCreateDialogProps): ReactElement {
   const { draft } = props;
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="新建逆向会话"
       okText="创建"

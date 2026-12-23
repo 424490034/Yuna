@@ -157,6 +157,7 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="生成 imatrix"
       footer={null}

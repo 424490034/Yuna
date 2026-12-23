@@ -125,6 +125,7 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="新建冒险"
       footer={null}

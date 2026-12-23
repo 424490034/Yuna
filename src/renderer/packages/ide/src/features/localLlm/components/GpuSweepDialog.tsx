@@ -26,6 +26,7 @@ export function GpuSweepDialog(props: GpuSweepDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="GPU 层数扫描"
       footer={null}

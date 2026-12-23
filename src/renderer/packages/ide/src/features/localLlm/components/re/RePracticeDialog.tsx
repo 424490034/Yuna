@@ -186,6 +186,7 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="RE 练习（training kit）"
       footer={null}

@@ -23,6 +23,7 @@ import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import {
   FailureBanner,
   FailureText,
+  LocalLlmModalSkin,
   PageRoot,
   WorkspaceRoot,
 } from '../components/localLlm.styles';
@@ -139,6 +140,7 @@ export function LocalLlmContent(): ReactElement {
   const controller = useLocalLlmControllerContext();
   return (
     <PageRoot>
+      <LocalLlmModalSkin />
       <ModuleGate controller={controller}>
         <ReadyWorkspace controller={controller} />
       </ModuleGate>

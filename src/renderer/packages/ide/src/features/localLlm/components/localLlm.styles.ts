@@ -3,8 +3,30 @@
  *
  * 颜色、字号、字重与圆角全部引用共享主题令牌，保证明暗主题即时切换。
  */
-import styled from 'styled-components';
+import styled, { createGlobalStyle } from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+
+// 管理页弹窗统一皮肤：圆角、描边与标题层级（挂载点为窗口根，作用域由 rootClassName 收敛）
+export const LocalLlmModalSkin = createGlobalStyle`
+  .local-llm-modal .ant-modal-content {
+    border: 1px solid var(--void-border);
+    border-radius: var(--void-radius-lg);
+    background: var(--void-bg-1);
+    box-shadow: var(--void-shadow-card);
+  }
+
+  .local-llm-modal .ant-modal-header {
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--void-border-soft);
+    background: transparent;
+  }
+
+  .local-llm-modal .ant-modal-title {
+    font-weight: var(--void-font-weight-semibold);
+    letter-spacing: 0.2px;
+  }
+`;
 
 // 页面根容器：铺满窗口并允许子区域独立滚动
 export const PageRoot = styled.div`

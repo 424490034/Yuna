@@ -205,6 +205,7 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="llama.cpp 构建目录"
       footer={null}

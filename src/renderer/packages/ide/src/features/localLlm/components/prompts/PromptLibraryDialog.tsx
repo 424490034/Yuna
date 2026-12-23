@@ -134,6 +134,7 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="提示词库"
       footer={null}

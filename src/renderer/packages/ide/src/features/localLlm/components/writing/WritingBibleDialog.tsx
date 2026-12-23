@@ -217,6 +217,7 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="设定集"
       footer={null}

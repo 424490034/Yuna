@@ -68,6 +68,7 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
   const stepIndex = order.indexOf(guided.step);
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="写作向导"
       footer={null}

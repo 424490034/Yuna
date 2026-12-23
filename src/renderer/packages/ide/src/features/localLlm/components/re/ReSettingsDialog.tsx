@@ -91,6 +91,7 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
 
   return (
     <Modal
+      rootClassName="local-llm-modal"
       open={props.open}
       title="Reverse engineering 设置"
       footer={null}
