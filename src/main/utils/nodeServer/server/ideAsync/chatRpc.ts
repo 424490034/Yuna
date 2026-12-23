@@ -13710,17 +13710,6 @@ async function executeChatRpcAction(
       // info messages[threadId] 为派生投影），再由 writeSnapshot 的镜像同步按 id 去重吸收，避免新消息被先挂到旧 leaf 尾部重复写入
       persistBranchEntry(threadId, history, resolvedIndex, resentMessage);
       writeSnapshot(snapshot);
-      // info 与 chat:send 相同 mode 分流：团队会话重发走团队编排器
-      if (asString(payload.mode) === 'team') {
-        return dispatchTeamTurn(
-          yunaWinId,
-          threadId,
-          text,
-          payload,
-          featureEnvelope.value,
-          resentMessage.id,
-        );
-      }
       return dispatchTurn(yunaWinId, threadId, text, payload, featureEnvelope.value);
     }
     // info 保存 plan markdown 文件（有工作区时落 <ws>/.yuna/plans/（read_file 可达，
