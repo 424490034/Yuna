@@ -150,6 +150,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
       depends_on: z.array(z.string()).optional(),
       write_scopes: z.array(z.string()).optional(),
       owner: z.string().optional(),
+      parent_task_id: z.string().optional(),
     }),
     execute: async (arg: {
       title: string;
@@ -157,6 +158,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
       depends_on?: string[];
       write_scopes?: string[];
       owner?: string;
+      parent_task_id?: string;
     }): Promise<string> => {
       try {
         await ensure();
@@ -167,6 +169,7 @@ export function buildIdeTeamTools(input: IdeTeamToolsInput): Record<string, unkn
           ...(arg.depends_on !== undefined ? { dependsOn: arg.depends_on } : {}),
           ...(arg.write_scopes !== undefined ? { writeScopes: arg.write_scopes } : {}),
           ...(arg.owner !== undefined ? { owner: arg.owner } : {}),
+          ...(arg.parent_task_id ? { parentTaskId: arg.parent_task_id } : {}),
         };
         const r = await applyTeamUpdate({ teamId, actorId, command });
         return toText({ ok: true, task: r.result.task, overlaps: r.result.overlaps });

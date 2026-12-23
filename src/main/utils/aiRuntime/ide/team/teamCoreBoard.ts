@@ -291,8 +291,15 @@ function ownerNameOf(roster: TeamRoster, id: string): string {
 /** 校验 actor 是当前团队成员，返回成员 */
 function requireActor(roster: TeamRoster, actorId: string, err: TeamErrorFactory): TeamMember {
   const actor = roster.members.find((m) => m.id === actorId);
-  if (!actor) throw err(DENIED, '操作者不是本团队成员');
-  return actor;
+  if (actor) return actor;
+  // 子代理身份：sub:<注册成员 id>/sub-N（可递归），只能作为非协调者执行者
+  if (actorId.startsWith('sub:')) {
+    const root = actorId.slice(4).split('/')[0];
+    if (roster.members.some((m) => m.id === root)) {
+      return { id: actorId, name: actorId, isLead: false };
+    }
+  }
+  throw err(DENIED, '操作者不是本团队成员');
 }
 
 /** 找任务（不含墓碑） */
