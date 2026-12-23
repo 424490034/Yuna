@@ -59,6 +59,7 @@ function normalizePayload(raw: Record<string, unknown> | undefined): Record<stri
     ['depends_on', 'dependsOn'],
     ['expected_revision', 'expectedRevision'],
     ['write_scopes', 'writeScopes'],
+    ['parent_task_id', 'parentTaskId'],
   ];
   for (const [from, to] of alias) {
     if (out[to] === undefined && out[from] !== undefined) out[to] = out[from];
@@ -127,6 +128,7 @@ function toCommand(payload: Record<string, unknown>): TeamUpdateCommand {
     dependsOn: Array.isArray(payload.dependsOn) ? payload.dependsOn.map(String) : undefined,
     writeScopes: Array.isArray(payload.writeScopes) ? payload.writeScopes.map(String) : undefined,
     owner: payload.owner !== undefined && payload.owner !== null ? String(payload.owner) : undefined,
+    parentTaskId: payload.parentTaskId !== undefined ? String(payload.parentTaskId) : undefined,
   };
 }
 

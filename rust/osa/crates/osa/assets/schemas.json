@@ -2570,6 +2570,10 @@
           "owner": {
             "type": "string",
             "description": "可选：负责人（仅协调者）"
+          },
+          "parent_task_id": {
+            "type": "string",
+            "description": "父任务编号（可选）；建子任务时传，成员只能在自己负责的任务下建"
           }
         },
         "required": [
