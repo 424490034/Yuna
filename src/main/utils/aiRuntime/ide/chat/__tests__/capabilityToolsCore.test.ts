@@ -52,6 +52,13 @@ describe('capabilityToolsCore', () => {
     expect(isReadOnlyCapabilityCall('browser', { action: 'screenshot' })).toBe(true);
   });
 
+  it('完整协议的标签列表、控制台与错误读取为只读', () => {
+    expect(isReadOnlyCapabilityCall('browser', { action: 'tabs' })).toBe(true);
+    expect(isReadOnlyCapabilityCall('browser', { action: 'console' })).toBe(true);
+    expect(isReadOnlyCapabilityCall('browser', { action: 'errors' })).toBe(true);
+    expect(isReadOnlyCapabilityCall('browser', { action: 'call' })).toBe(false);
+  });
+
   it('统一浏览器打开、交互与关闭均为执行类', () => {
     for (const action of ['open', 'act', 'close']) {
       expect(isReadOnlyCapabilityCall('browser', { action })).toBe(false);

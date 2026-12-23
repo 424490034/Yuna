@@ -63,6 +63,20 @@ describe('describeCapabilityAction', () => {
     expect(summary).not.toContain('允许读取本地文件');
   });
 
+  it('完整协议打开页披露启动程序、启动参数与接管用户浏览器风险', () => {
+    const summary = describeCapabilityAction('browser', {
+      action: 'open',
+      url: 'https://x.dev',
+      app: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      argv: ['--remote-debugging-port=9222'],
+    });
+    expect(summary).toContain('启动应用');
+    expect(summary).toContain('启动参数');
+    expect(
+      describeCapabilityAction('browser', { action: 'open', app: 'relay' }),
+    ).toContain('接管用户自己的浏览器');
+  });
+
   it('键入超长文本截断并标注', () => {
     const summary = describeCapabilityAction('browser', {
       action: 'call',

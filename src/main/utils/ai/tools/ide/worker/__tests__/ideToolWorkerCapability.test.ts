@@ -59,6 +59,16 @@ jest.mock('../browserRelayHost', () => ({
   probeYunaBrowserRelay: async () => ({ connected: true, endpointUrl: 'http://127.0.0.1:42521' }),
 }));
 
+// info relay target 探测替身：能力路由确认外置可用，不发起真实 HTTP 探测
+jest.mock('../browserRelayTargetProbe', () => ({
+  probeRelayTargets: async () => ({
+    drivable: true,
+    hasPageTarget: true,
+    count: 1,
+    targets: [],
+  }),
+}));
+
 jest.mock('../orphanBrowserReaper', () => ({
   reapOrphanBrowsers: async () => 0,
 }));
