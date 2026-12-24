@@ -70,6 +70,7 @@ export const localLlmVisionGatewayStartHandler = handlers.visionGatewayStart;
 export const localLlmVisionGatewayStopHandler = handlers.visionGatewayStop;
 export const localLlmVisionSkillInstallHandler = handlers.visionSkillInstall;
 export const localLlmDocumentPickTextHandler = handlers.documentPickText;
+export const localLlmVisionClientConfigInstallHandler = handlers.visionClientConfigInstall;
 // 查询 Discover 下载任务状态
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务

@@ -41,6 +41,7 @@ export interface GatewayModelOption {
 // info value 为 providerId:modelId 地址型 id：同模型多供应商各成一项不再被按模型名去重吞掉
 export function collectGatewayModelOptions(
   gateway: LocalModelGatewayView,
+  localModels: readonly { id: string; name: string }[] = [],
 ): GatewayModelOption[] {
   const ordered = [...gateway.providers].sort(
     (left, right) => left.priority - right.priority,
@@ -61,6 +62,20 @@ export function collectGatewayModelOptions(
         providerLabel: provider.providerLabel,
       });
     }
+  }
+  // 本地模型库目录：以 local-llm:<modelId> 地址直达网关的本地模型适配分支
+  for (const local of localModels) {
+    const address = `local-llm:${local.id}`;
+    if (seen.has(address)) continue;
+    seen.add(address);
+    options.push({
+      value: address,
+      label: `${local.name} · 本地模型`,
+      modelId: local.id,
+      modelLabel: local.name,
+      providerId: 'local-llm',
+      providerLabel: '本地模型',
+    });
   }
   return options;
 }

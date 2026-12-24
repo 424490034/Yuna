@@ -2,6 +2,7 @@
  * Writing 编辑器：组装标题栏、大纲、正文、工具条、结果与弹窗集合。
  */
 import { useCallback, useState } from 'react';
+import { Switch } from 'antd';
 import type { ReactElement } from 'react';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
 import { useWritingEditor } from '../../hooks/useWritingEditor';
@@ -33,6 +34,8 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   const { state } = props;
   // 提示
   const [message, setMessage] = useState<string | null>(null);
+  // 联网资料开关
+  const [webSearch, setWebSearch] = useState(false);
   // 设定集窗口是否打开
   const [bibleOpen, setBibleOpen] = useState(false);
   // 状态追踪窗口是否打开
@@ -129,11 +132,12 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                 saving={editor.saving}
                 onSaveText={() => void editor.saveText()}
               />
+              <label><Switch size="small" checked={webSearch} onChange={setWebSearch} /> 联网检索资料辅助写作</label>
               <WritingToolbar
                 running={editor.running}
                 checking={editor.checking}
                 aborting={editor.aborting}
-                onWrite={(kind) => void state.startWrite(kind)}
+                onWrite={(kind) => void state.startWrite(kind, webSearch)}
                 onCheck={() => void editor.runCheck()}
                 onAbort={() => void editor.abortJob()}
               />

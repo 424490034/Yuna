@@ -79,5 +79,13 @@ export function buildVisionSkillMarkdown(
     '- 调用图片分析前确认目标机器上存在该图片路径；若传 `imageBase64` 建议小于 8MB 原图。',
     '- 调用视频分析时给文件绝对路径，工具会自动用 ffmpeg 均匀抽帧并带时间标签送给视觉模型。',
     '- 若模型未加载，可先调用 `vision_deploy_model` 或直接调用分析工具（服务端会自动加载已安装视觉模型）。',
+    '',
+    '## 重要：先把 MCP 配置合并进客户端的 mcpServers 并重启客户端',
+    '',
+    '仅安装本 SKILL.md 不会自动向外部客户端注册 MCP 工具。若工具列表中没有 `vision_analyze_image` 等工具，请让用户先完成以下配置并重启客户端：',
+    '- Claude Desktop：配置文件路径（Windows）`%APPDATA%\\Claude\\claude_desktop_config.json`（macOS 为 `~/Library/Application Support/Claude/claude_desktop_config.json`）。将「方式 A」JSON 里的 `local-llm-vision` 条目合并进现有 `mcpServers` 对象（不要整文件覆盖其它已有 MCP 服务），保存后完全退出并重启 Claude Desktop。',
+    '- Claude Code：在终端执行命令添加（请先把端口替换为当前服务实际端口）：`claude mcp add-json local-llm-vision \'{"type":"http","url":"' + url + '"}\'`，或在 `~/.claude.json` 的 `mcpServers` 中合并该条目。',
+    '- Cursor：把「方式 A」条目合并进 `~/.cursor/mcp.json` 的 `mcpServers` 字段（Windows 同样位于用户主目录 `.cursor/mcp.json`），保存后重启或重连 MCP。',
+    '- 端口变动说明：若 MCP 服务在应用内重启并更换了端口，SKILL.md 内写的地址不会自动更新，必须以视觉理解面板当前显示的接入地址为准更新配置后重连。',
   ].join('\n');
 }

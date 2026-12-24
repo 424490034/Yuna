@@ -917,6 +917,7 @@ describe('导出常量冻结', () => {
       visionGatewayStop: { name: 'LocalLlmVisionGatewayStop', path: '/local-llm/vision/gateway-stop' },
       visionSkillInstall: { name: 'LocalLlmVisionSkillInstall', path: '/local-llm/vision/skill-install' },
       documentPickText: { name: 'LocalLlmDocumentPickText', path: '/local-llm/document/pick-text' },
+      visionClientConfigInstall: { name: 'LocalLlmVisionClientConfigInstall', path: '/local-llm/vision/client-config-install' },
       pauseModelDownload: { name: 'LocalLlmDownloadsPause', path: '/local-llm/downloads/pause' },
       resumeModelDownload: { name: 'LocalLlmDownloadsResume', path: '/local-llm/downloads/resume' },
     });

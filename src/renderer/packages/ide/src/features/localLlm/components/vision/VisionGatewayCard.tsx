@@ -3,11 +3,12 @@
  */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, InputNumber } from 'antd';
+import { Button, InputNumber, Select } from 'antd';
 import { CopyOutlined, PlayCircleOutlined, StopOutlined, FolderOpenOutlined, DownloadOutlined, DeleteOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { useVisionGateway } from '../../hooks/useVisionGateway';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { localLlmApi } from '../../apis/localLlmApi';
 import { ChipPill, Eyebrow } from '../../theme/plinthShell.styles';
 import { MetaLine, NoticeBar, PlinthCard, CardHead } from '../plinth/plinthPage.styles';
 
@@ -160,6 +161,7 @@ export function VisionGatewayCard(): ReactElement {
             </Button>
           </RowLine>
           <CodePre>{configTab === 'http' ? (s?.httpConfig ?? '正在读取配置…') : (s?.stdioConfig ?? '正在读取配置…')}</CodePre>
+          <ExternalClientWriteRow />
           <MetaLine>
             外部客户端（Claude Desktop、Cursor 等）把上面 JSON 合入自己的 mcpServers 配置即可调用本地视觉能力；stdio 方式要求本机已启动上面的 MCP 服务。
           </MetaLine>
@@ -182,5 +184,48 @@ export function VisionGatewayCard(): ReactElement {
         </GateBox>
       </GateGrid>
     </PlinthCard>
+  );
+}
+
+// 一键把当前视觉 MCP 服务配置合并写入外部客户端配置文件（自动备份）
+function ExternalClientWriteRow(): ReactElement {
+  const [target, setTarget] = useState('claude-desktop');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <>
+      <RowLine>
+        <Select
+          size="small"
+          value={target}
+          disabled={busy}
+          options={[
+            { value: 'claude-desktop', label: 'Claude Desktop' },
+            { value: 'claude-code', label: 'Claude Code' },
+            { value: 'cursor', label: 'Cursor' },
+          ]}
+          onChange={setTarget}
+        />
+        <Button
+          size="small"
+          loading={busy}
+          disabled={busy}
+          onClick={() => {
+            if (busy) return;
+            setBusy(true);
+            setNote(null);
+            localLlmApi.visionClientConfigInstall({ target })
+              .then((r) => {
+                setNote(r.ok ? `已合并写入 ${r.path}（原文件已备份 .bak），请重启该客户端使配置生效。` : `写入失败：${r.error ?? "未知原因"}`);
+              })
+              .catch(() => setNote('写入配置失败'))
+              .finally(() => setBusy(false));
+          }}
+        >
+          一键写入所选客户端配置
+        </Button>
+      </RowLine>
+      {note ? <MetaLine>{note}</MetaLine> : null}
+    </>
   );
 }

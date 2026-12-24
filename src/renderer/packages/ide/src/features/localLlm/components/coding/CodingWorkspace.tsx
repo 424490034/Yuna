@@ -3,7 +3,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Select } from 'antd';
+import { Button, Input, Select, Switch } from 'antd';
 import { ClearOutlined, CodeOutlined, CommentOutlined, SearchOutlined, SendOutlined } from '@ant-design/icons';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../../shared/localLlm/contracts';
 import { ModeReloadBar } from '../ModeReloadBar';
@@ -27,6 +27,7 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   sources?: RagChatSource[];
+  webSources?: Array<{ title: string; url: string }>;
 }
 
 // Coding 工作区
@@ -35,6 +36,8 @@ export function CodingWorkspace(): ReactElement {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // 输入文本
   const [input, setInput] = useState('');
+  // 联网搜索预搜索开关
+  const [webSearch, setWebSearch] = useState(false);
   // 发送中
   const [sending, setSending] = useState(false);
   // 错误
@@ -177,10 +180,11 @@ void Promise.all([
         modelId,
         messages: apiMessages,
         folderIds,
+        webSearch,
       });
       setMessages([
         ...nextMessages,
-        { role: 'assistant', content: result.text, sources: result.sources },
+        { role: 'assistant', content: result.text, sources: result.sources, webSources: result.webSources },
       ]);
       autoSpeak(result.text);
     } catch {
@@ -188,7 +192,7 @@ void Promise.all([
     } finally {
       setSending(false);
     }
-  }, [autoSpeak, docs, folderIds, input, messages, modelId, sending]);
+  }, [autoSpeak, docs, folderIds, input, messages, modelId, sending, webSearch]);
 
   // 清空对话
   const clear = useCallback(() => {
@@ -275,6 +279,9 @@ void Promise.all([
                 messages.map((message, index) => (
                   <div key={`${message.role}-${index}`}>
                     <Bubble $user={message.role === 'user'}>{message.content}</Bubble>
+                    {message.webSources && message.webSources.length > 0 ? (
+                      <Sources>联网参考：{message.webSources.map((s) => `${s.title}（${s.url}）`).join('、')}</Sources>
+                    ) : null}
                     {message.sources && message.sources.length > 0 ? (
                       <Sources>
                         参考：
@@ -318,6 +325,9 @@ void Promise.all([
               </PromptMatches>
             ) : null}
             <ComposerColumn>
+              <label>
+                <Switch size="small" checked={webSearch} disabled={sending} onChange={setWebSearch} /> 联网搜索（预检索网页资料辅助回答）
+              </label>
               <Input.TextArea
                 rows={3}
                 value={input}

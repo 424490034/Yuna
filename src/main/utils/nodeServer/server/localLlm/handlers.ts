@@ -90,6 +90,10 @@ import { startVisionMcpHttpServer } from '../../../localLlm/visionMcpHttpServer'
 import { makeVisionMcpHandlers, runVisionPrompt, type VisionRuntimeService } from '../../../localLlm/visionToolRuntime';
 import { discoverRemoteModels } from '../../../localLlm/remoteDiscovery';
 import { readDocumentFileText } from '../../../localLlm/documentText';
+import { buildWebContext } from '../../../localLlm/webContext';
+import { mergeMcpServerIntoJsonText, resolveVisionMcpClientConfigPath, VISION_MCP_CLIENT_TARGETS, type VisionMcpClientTarget } from '../../../localLlm/visionMcpClientConfig';
+import { addMcpServer, updateMcpServer, getMcpList } from '../../../aiRuntime/mcp/McpService';
+import { syncMcpServersToOpenClaw } from '../../utils/backgroundInit';
 import { getRemoteRuntime } from '../../../localLlm/remoteRuntime';
 import { buildVisionSkillMarkdown, resolveStdioBridgePath } from '../../../localLlm/visionSkillPackage';
 import { SkillService } from '../../../aiRuntime/skills/SkillService';
@@ -679,7 +683,7 @@ export interface LocalLlmRouteHandlers {
   writingDelete: (context?: LocalLlmHandlerContext<{ id: string }>) => Promise<{ ok: true }>;
   // 开始写作生成
   writingStart: (
-    context?: LocalLlmHandlerContext<{ projectId: string; sceneId: string; kind: WritingJobKind }>,
+    context?: LocalLlmHandlerContext<{ projectId: string; sceneId: string; kind: WritingJobKind; webSearch?: boolean }>,
   ) => Promise<WritingJob>;
   // 列出写作任务
   writingJobs: (
@@ -1015,6 +1019,9 @@ export interface LocalLlmRouteHandlers {
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
   writingRecordsClear: () => Promise<{ ok: true }>;
   // Office 文本读取
+  visionClientConfigInstall: (
+    context?: LocalLlmHandlerContext<{ target: string }>,
+  ) => Promise<{ ok: boolean; path?: string; url?: string; error?: string }>;
   documentPickText: () => Promise<{
     ok: boolean;
     fileName?: string;
@@ -1094,8 +1101,9 @@ export interface LocalLlmRouteHandlers {
       modelId?: string | null;
       messages: { role: 'user' | 'assistant'; content: string }[];
       folderIds?: string[];
+      webSearch?: boolean;
     }>,
-  ) => Promise<{ text: string; sources: RagChatSource[] }>;
+  ) => Promise<{ text: string; sources: RagChatSource[]; webSources?: Array<{ title: string; url: string }> }>;
   // Reverse engineering 模式对话
   reChat: (
     context?: LocalLlmHandlerContext<{
@@ -1195,6 +1203,17 @@ async function readVisionGatewayStatus(): Promise<VisionGatewayStatus> {
 }
 
 // 创建本地 LLM 管理处理器
+// 确保对外视觉 MCP HTTP 服务正在运行（供一键写配置与 Skill 安装自动关联复用）
+async function ensureVisionMcpRunning(service: LocalLlmService) {
+  if (activeVisionMcp) return activeVisionMcp;
+  const handle = await startVisionMcpHttpServer(
+    makeVisionMcpHandlers(toVisionRuntimeService(service)),
+    0,
+  );
+  activeVisionMcp = handle;
+  return handle;
+}
+
 export function createLocalLlmHandlers(
   getService: () => LocalLlmService | null,
 ): LocalLlmRouteHandlers {
@@ -2279,7 +2298,8 @@ export function createLocalLlmHandlers(
         : null;
       if (!action) throw unavailable();
       const status = await readVisionGatewayStatus();
-      const skillText = buildVisionSkillMarkdown(status.url, status.stdioScriptPath, process.execPath);
+      const installUrl = action === 'install' ? (await ensureVisionMcpRunning(service)).url : status.url;
+      const skillText = buildVisionSkillMarkdown(installUrl, status.stdioScriptPath, process.execPath);
       try {
         if (action === 'export') {
           const picked = await dialog.showOpenDialog({
@@ -2314,8 +2334,43 @@ export function createLocalLlmHandlers(
           folderName: 'local-llm-vision',
           approveScripts: false,
         });
+        // 同步把视觉 MCP 注册进本应用 MCP 服务列表（避免 Skill 提示调用工具但本应用没有该 MCP 工具）
+        let mcpNote = '';
+        try {
+          if (!installUrl) throw new Error('视觉 MCP 地址为空');
+          const listed = await getMcpList();
+          const exist = (listed.servers ?? []).find((s) => s.name === VISION_MCP_SERVER_NAME && !s.isBuiltin);
+          if (exist) {
+            await updateMcpServer(exist.id, {
+              transport: 'streamableHttp',
+              baseUrl: installUrl,
+              autoStart: true,
+              isActive: true,
+            });
+          } else {
+            await addMcpServer({
+              name: VISION_MCP_SERVER_NAME,
+              transport: 'streamableHttp',
+              baseUrl: installUrl,
+              autoStart: true,
+              autoApproveTools: [],
+              disabledTools: [],
+              disabledAutoApproveTools: [],
+              isTrusted: true,
+              sortOrder: 0,
+              isActive: true,
+              shareWithOpenclaw: true,
+              timeout: 60000,
+              source: 'imported',
+            });
+          }
+          void syncMcpServersToOpenClaw().catch(() => undefined);
+          mcpNote = '，并已注册到本应用 MCP 服务';
+        } catch {
+          mcpNote = '（自动注册本应用 MCP 未完成，可手动复制面板 HTTP 配置）';
+        }
         const installedPath = path.join(SKILLS_STORAGE_DIR, 'local-llm-vision', 'SKILL.md');
-        return { ok: true, action, path: installedPath, message: '已安装到本应用 Skills 库' };
+        return { ok: true, action, path: installedPath, message: `已安装到本应用 Skills 库${mcpNote}` };
       } catch (err) {
         return { ok: false, action, error: err instanceof Error ? err.message : String(err) };
       }
@@ -3387,10 +3442,24 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
       try {
+        let webContext: string | undefined;
+        if (body.webSearch === true) {
+          const st = await getWriting(service).store.get(body.projectId);
+          const sceneTitles = st.outline.chapters
+            .flatMap((c) => c.scenes.map((s) => s.title))
+            .slice(0, 5)
+            .join(' ');
+          const wc = await buildWebContext(
+            path.dirname(service.getConfigFilePath()),
+            `${st.project.title} ${sceneTitles}`.trim(),
+          );
+          webContext = wc.context ?? undefined;
+        }
         return await getWriting(service).runs.start({
           projectId: body.projectId,
           sceneId: body.sceneId,
           kind: body.kind,
+          ...(webContext ? { webContext } : {}),
         });
       } catch {
         throw unavailable();
@@ -4815,6 +4884,36 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
     },
+    async visionClientConfigInstall(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      const targetRaw = isRecord(body) && typeof body.target === 'string' ? body.target : '';
+      if (!(VISION_MCP_CLIENT_TARGETS as readonly string[]).includes(targetRaw)) {
+        return { ok: false as const, error: '不支持的客户端目标' };
+      }
+      try {
+        const handle = await ensureVisionMcpRunning(service);
+        const url = handle.url;
+        const filePath = resolveVisionMcpClientConfigPath(targetRaw as VisionMcpClientTarget, {
+          homeDir: app.getPath('home'),
+          platform: process.platform,
+          ...(process.env.APPDATA ? { appData: process.env.APPDATA } : {}),
+        });
+        const existingText = await fsPromises.readFile(filePath, 'utf8').catch(() => null);
+        const merged = mergeMcpServerIntoJsonText(existingText, VISION_MCP_SERVER_NAME, {
+          type: 'http',
+          url,
+        });
+        await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
+        if (existingText !== null) {
+          await fsPromises.copyFile(filePath, `${filePath}.bak-${Date.now()}`).catch(() => undefined);
+        }
+        await fsPromises.writeFile(filePath, merged, 'utf8');
+        return { ok: true as const, path: filePath, url };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
     async documentPickText() {
       const res = await dialog.showOpenDialog({
         title: '选择要附加给模型的文档',
@@ -5413,12 +5512,28 @@ export function createLocalLlmHandlers(
           }
         }
       }
+      let webSources: Array<{ title: string; url: string }> = [];
+      if (body.webSearch === true) {
+        const lastUser = [...messages].reverse().find((item) => item.role === 'user');
+        if (lastUser) {
+          const wc = await buildWebContext(path.dirname(service.getConfigFilePath()), lastUser.content);
+          webSources = wc.sources;
+          if (wc.context) {
+            const at = messages.indexOf(lastUser);
+            const before = at >= 0 ? messages.slice(0, at) : messages;
+            messages = [
+              ...before,
+              { ...lastUser, content: `${wc.context}\n\n请结合以上资料回答以下问题：\n${lastUser.content}` },
+            ];
+          }
+        }
+      }
       try {
         const result = await runCodingChat(service, (id) => service.getModeDefaults()[id], {
           modelId,
           messages,
         });
-        return { text: result.text, sources };
+        return { text: result.text, sources, ...(webSources.length ? { webSources } : {}) };
       } catch {
         throw unavailable();
       }

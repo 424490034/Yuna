@@ -266,6 +266,7 @@ export interface LocalLlmApi {
   visionGatewayStop: () => Promise<VisionGatewayStatus>;
   // Skill 包导出到文件夹、安装到本应用 Skills 库或卸载
   visionSkillInstall: (input: { action: 'export' | 'install' | 'uninstall' }) => Promise<VisionSkillActionResult>;
+  visionClientConfigInstall: (input: { target: string }) => Promise<{ ok: boolean; path?: string; url?: string; error?: string }>;
   // 网络源可达性与延迟体检
   networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
   // 读取或设置模型下载源优先顺序
@@ -415,6 +416,7 @@ export interface LocalLlmApi {
     projectId: string,
     sceneId: string,
     kind: WritingJobKind,
+    webSearch?: boolean,
   ) => Promise<WritingJob>;
   // 列出写作任务
   writingJobs: (projectId: string) => Promise<WritingJob[]>;
@@ -725,7 +727,8 @@ export interface LocalLlmApi {
     modelId: string | null;
     messages: { role: 'user' | 'assistant'; content: string }[];
     folderIds?: string[];
-  }) => Promise<{ text: string; sources: RagChatSource[] }>;
+    webSearch?: boolean;
+  }) => Promise<{ text: string; sources: RagChatSource[]; webSources?: Array<{ title: string; url: string }> }>;
   // Reverse engineering 模式对话
   reChat: (input: {
     modelId: string | null;
@@ -1795,8 +1798,8 @@ export const localLlmApi: LocalLlmApi = {
   async writingDelete(id) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingDelete.path, { id });
   },
-  async writingStart(projectId, sceneId, kind) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStart.path, { projectId, sceneId, kind })) as WritingJob;
+  async writingStart(projectId, sceneId, kind, webSearch) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingStart.path, { projectId, sceneId, kind, ...(webSearch !== undefined ? { webSearch } : {}) })) as WritingJob;
   },
   async writingJobs(projectId) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.writingJobs.path, { projectId })) as WritingJob[];
@@ -1969,6 +1972,9 @@ export const localLlmApi: LocalLlmApi = {
   },
   async wbenchPrompts() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchPrompts.path, {})) as BenchPrompt[];
+  },
+  async visionClientConfigInstall(input: { target: string }) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionClientConfigInstall.path, input)) as { ok: boolean; path?: string; url?: string; error?: string };
   },
   async documentPickText() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.documentPickText.path, {})) as {

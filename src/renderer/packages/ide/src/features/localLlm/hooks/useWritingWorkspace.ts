@@ -54,7 +54,7 @@ export interface WritingWorkspaceController {
   // 选中场景
   selectScene: (sceneId: string | null) => void;
   // 开始写作任务
-  startWrite: (kind: WritingJobKind) => Promise<void>;
+  startWrite: (kind: WritingJobKind, webSearch?: boolean) => Promise<void>;
   // 中止任务
   abort: () => Promise<void>;
   // 把任务结果写入正文
@@ -253,13 +253,13 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
 
   // 开始写作任务
   const startWrite = useCallback(
-    async (kind: WritingJobKind) => {
+    async (kind: WritingJobKind, webSearch?: boolean) => {
       const current = stateRef.current;
       if (!current || !selectedSceneId || isRunning(jobRef.current) || startingRef.current) return;
       startingRef.current = true;
       setStarting(true);
       try {
-        setJob(await api.writingStart(current.project.id, selectedSceneId, kind));
+        setJob(await api.writingStart(current.project.id, selectedSceneId, kind, webSearch));
       } catch {
         setError('无法开始生成');
       } finally {

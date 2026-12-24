@@ -49,6 +49,7 @@ const RUNNING: WritingJobStatus[] = ['queued', 'preparing', 'writing'];
 interface JobRec {
   job: WritingJob;
   stopRequested: boolean;
+  webContext?: string;
   controller: AbortController | null;
 }
 
@@ -102,6 +103,7 @@ export class WritingRuns {
     projectId: string;
     sceneId: string;
     kind: WritingJobKind;
+    webContext?: string;
   }): Promise<WritingJob> {
     const projectId = checkWritingId(input.projectId);
     if (!WRITING_JOB_KINDS.includes(input.kind)) {
@@ -126,6 +128,7 @@ export class WritingRuns {
         endedAt: null,
       },
       stopRequested: false,
+      webContext: input.webContext,
       controller: null,
     };
     this.trim(projectId);
@@ -258,7 +261,9 @@ export class WritingRuns {
     if (rec.stopRequested) return this.finish(rec, 'stopped');
     const modes = this.deps.modeDefaults?.(model.modelId);
     const sampling = resolveModeSampling(modes, 'writing');
-    const system = withPromptExtra(writingSystemMessage(state.project), modePromptExtra(modes, 'writing'));
+    const system = withPromptExtra(writingSystemMessage(state.project), modePromptExtra(modes, 'writing')) + (rec.webContext ? `
+
+${rec.webContext}` : '');
     const user = writingUserMessage(state, rec.job.sceneId, rec.job.kind);
     if (!user) throw new Error('没有找到这个场景。');
     const client = cloudModel ? null : this.deps.service.getSupervisor().getHttpClient();
