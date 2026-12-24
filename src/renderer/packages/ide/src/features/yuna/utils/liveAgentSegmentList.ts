@@ -9,6 +9,9 @@ import {
 	liveBlockToAssistantSegments,
 	type LiveAgentBlocksState,
 } from './liveAgentBlocks';
+
+/** 块状态类型 re-export：ChatMarkdown 等消费方统一从本模块取增量入口与类型 */
+export type { LiveAgentBlocksState } from './liveAgentBlocks';
 import { finalizeAssistantSegmentsForRender, type AssistantSegment } from './agentChatSegments';
 import type { TFunction } from '../i18n';
 
