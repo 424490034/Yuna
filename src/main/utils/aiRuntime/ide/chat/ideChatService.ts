@@ -1960,6 +1960,8 @@ import {
   resolveEdgeBrowserSurface,
 } from '../../ide/browser/edgeBrowserSurface';
 import { runEdgeBrowserTool } from '../../ide/browser/edgeBrowserToolBridge';
+// info Edge 窗口下的统一浏览器能力动作直达该窗口（不经内置浏览器 worker 路由）
+import { runEdgeCapabilityTool } from '../../ide/browser/edgeCapabilityBridge';
 // info 结构化轮次构建器与历史回放置核
 import {
   buildFailedTurnStructuredContent,
@@ -17898,6 +17900,17 @@ export async function buildIdeToolSet(
           }
         }
         try {
+          // info Edge 窗口会话：统一能力动作直达该窗口，避免内置浏览器路由另开窗口
+          if (edgeBrowserOrigin) {
+            if (!interaction) {
+              return 'error: browser control requires an interactive session';
+            }
+            const edgeSurface = resolveEdgeBrowserSurface(interaction.yunaWinId);
+            if (!edgeSurface) {
+              return 'error: edge-browser-window-closed. The Edge browser window that started this session is closed; reopen it to continue in this session.';
+            }
+            return await runEdgeCapabilityTool(edgeSurface, input, workspaceRoot ?? undefined);
+          }
           // info 浏览器动作需要主进程反向外发：按会话登记线程上下文并安装执行器
           registerCapabilityHostContext(resolveCapabilitySessionKey(threadId, interaction), {
             threadId,

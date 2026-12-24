@@ -149,3 +149,24 @@
   - 结论：三处主窗口入口的 `.yuna-scope` 作用域样式与变量均生效、无样式丢失；与替换前一致（IDE 无 scope 包装）。
 - 备注：壁纸窗口首次点击未展开，检查发现 `#desktopsApp` opacity=0 且 `document.visibilityState=hidden`（窗口失焦）——经主进程 show/focus 后 opacity=1，再点「壁纸 AI 助手」正常展开并完成对话（环境窗口焦点问题，非代码缺陷）。
 - 调试实例已停止、端口已释放；临时文件/userData/dist-electron/build junction 已清理；本轮无源码改动，仅本文档提交。
+
+## 统一浏览器能力在 Edge 窗口的路由修复与领域工具复验（2026-12-25）
+
+- **实机发现**：真实 Edge 浏览器窗口（kind=edgeBrowser）的 AI 侧栏里，调用统一 `browser` 能力工具做 `snapshot`/`act` 时，返回「内置浏览器窗口已自动打开，但当前仍是空白页」，动作落到另一个 Playwright 内置浏览器窗口而非 Edge 当前标签页；模型最终只能绕道 CDP 脚本点按钮。
+- **根因**：`14cf61031` 之后统一浏览器能力始终注册（`browserTool: true`）并移除 `browser_control`，但统一能力执行分支没有 Edge 来源路由；`forceBuiltinBrowser` 只会走 worker → 主进程 `executeBuiltinBrowser`（Playwright 内置窗口），而 Edge 原生视图对应的 `runEdgeBrowserTool` 只在旧 `browser_control` 分支里被调用。
+- **修复**：
+  - 新增 `src/main/utils/aiRuntime/ide/browser/edgeCapabilityActions.ts`：把统一能力 6 动作（`status/open/snapshot/screenshot/close`、`act` 的 click/fill/press_key/hover/scroll/wait/navigate）映射为 Edge 原生动作；`fill` 读 `value`，`scroll` 的数值 `value` 转 `deltaY`，不支持的 `full_page`/仅 role/name 定位给出可读错误。
+  - 新增 `edgeCapabilityBridge.ts`：`runEdgeCapabilityTool` 按 `target`（标题或 URL 片段）匹配 Edge 标签页并注入 `tabId`，找不到时明确失败；随后 `runEdgeBrowserTool` 直达 Edge 原生视图。
+  - `ideChatService.ts` 的统一 `browser` 工具在 `edgeBrowserOrigin` 时直接走上面的直达路由（窗口已关闭时返回 closed 错误），其余会话仍走原有 worker 链路；`capabilityToolCatalog.ts` 的 `browser` 描述补一句「Edge 窗口侧栏调用时作用于同一窗口及其标签页」。
+- **新增测试**：`edgeCapabilityActions.test.ts`（18 例，动作/字段映射与失败语义）、`edgeCapabilityBridge.test.ts`（4 例，target 标题/URL 匹配、未命中不外发、映射失败不外发）。
+- **门禁**：`tsgo --noEmit -p tsconfig.main.json` 0 错误；`eslint` 改动 6 文件无告警；`pnpm run rules:check` 通过（含注释溯源修正 1 处）；相关 6 套件 71 用例全绿（ideCapabilityToolGating 等）。
+- **真实 Edge 窗口实机复验**（996-ai deepseek-v4.1-flash，经 `window.electron.edge.openWindow({url:'http://127.0.0.1:9400/'})` 打开 kind=edgeBrowser 的窗口，再指向 dev 地址；本地测试页「AgentChat Tool Test Page / 点击验收按钮 / 尚未点击」）：
+  - 提示：「当前这个 Edge 浏览器窗口里打开的页面中有一个『点击验收按钮』，请帮我点一下它，然后告诉我点击后页面显示了什么。」
+  - 线程日志：`browser snapshot target=127.0.0.1:9400` → Edge `readPage` 返回页面正文；`act click role/name` → 明确提示需要 selector；`act click selector=button` → Edge `clickElement` 返回 clickPoint(56,142)；再次 `snapshot` → 正文变为「按钮已点击 2026」；模型总结正确，URL 仍为 9400。
+  - 另用错窗口（把 kind=browser 的 IDE 内置浏览器窗口导航到 Edge 页面）时 origin 不是 edgeBrowser，不命中新分支；这解释了上一轮为何看到的是「开另一个内置窗口」。
+- **壁纸领域工具实机复验**（主窗口桌面 → 双击「乐享壁纸」→ 点「壁纸 AI 助手」；996-ai deepseek-v4.1-flash）：
+  - 提示：「帮我看看当前壁纸的设置是什么？把主要配置读给我听。」
+  - 线程日志：模型调用 `get_wallpaper_settings args={}`，工具返回配置对象（`wallpaperPattern: macos`、`aboveIcons: true`、`windowOpacity: 255`、`cornerPreference: 1` 等），模型正确总结当前壁纸窗口配置。
+  - 环境注意：worktree 初始缺少忽略入库的原生模块 `src/build/Release/web-manage-pci.node`（首次调用工具报错 Cannot find module）；从主仓 `src/build` 拷贝后重试成功（该目录 gitignored，非代码缺陷）。
+- **环境**：worktree 调试实例 PORT=5198 / CDP=9428 / Inspector=9435；旧端口 9425 存在死亡进程占用的僵尸监听，重启后改用新端口；IDE 窗口重启加载新主进程产物后复验。
+- 调试实例、测试页服务、临时脚本/userData/build junction 均在收尾清理；本轮改动与文档另提交。
