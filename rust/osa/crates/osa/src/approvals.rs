@@ -427,10 +427,28 @@ pub async fn request_with(task: &Arc<Task>, tool: &str, args: &Value, req: Req<'
         && crate::team::approval_mode(&chat) == "ask"
     {
         let origin = item["origin_chat_id"].as_i64().unwrap_or(task.chat_id);
+        // 子代理的等待带上身份路径（群里能看出是谁派出的子代理在等）
+        let actor = task
+            .team_actor
+            .as_deref()
+            .map(|a| format!("，子代理 {a}"))
+            .unwrap_or_default();
         let mirror = if origin != task.chat_id {
-            t!("⏳ {tool} 需要确认（任务 #{id}，来自讨论串）：回复「允许 #{aid}」或「拒绝 #{aid}」", tool = tool, id = task.id_value(), aid = aid)
+            t!(
+                "⏳ {tool} 需要确认（任务 #{id}{actor}，来自讨论串）：回复「允许 #{aid}」或「拒绝 #{aid}」",
+                tool = tool,
+                id = task.id_value(),
+                actor = actor,
+                aid = aid
+            )
         } else {
-            t!("⏳ {tool} 需要确认（任务 #{id}）：回复「允许 #{aid}」或「拒绝 #{aid}」", tool = tool, id = task.id_value(), aid = aid)
+            t!(
+                "⏳ {tool} 需要确认（任务 #{id}{actor}）：回复「允许 #{aid}」或「拒绝 #{aid}」",
+                tool = tool,
+                id = task.id_value(),
+                actor = actor,
+                aid = aid
+            )
         };
         crate::groups::note(task.chat_id, &mirror);
     }
