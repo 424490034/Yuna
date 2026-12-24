@@ -150,7 +150,7 @@
 - 备注：壁纸窗口首次点击未展开，检查发现 `#desktopsApp` opacity=0 且 `document.visibilityState=hidden`（窗口失焦）——经主进程 show/focus 后 opacity=1，再点「壁纸 AI 助手」正常展开并完成对话（环境窗口焦点问题，非代码缺陷）。
 - 调试实例已停止、端口已释放；临时文件/userData/dist-electron/build junction 已清理；本轮无源码改动，仅本文档提交。
 
-## 统一浏览器能力在 Edge 窗口的路由修复与领域工具复验（2026-12-25）
+## 统一浏览器能力在 Edge 窗口的路由修复与领域工具复验（2026-12-25，feat 分支状态）
 
 - **实机发现**：真实 Edge 浏览器窗口（kind=edgeBrowser）的 AI 侧栏里，调用统一 `browser` 能力工具做 `snapshot`/`act` 时，返回「内置浏览器窗口已自动打开，但当前仍是空白页」，动作落到另一个 Playwright 内置浏览器窗口而非 Edge 当前标签页；模型最终只能绕道 CDP 脚本点按钮。
 - **根因**：`14cf61031` 之后统一浏览器能力始终注册（`browserTool: true`）并移除 `browser_control`，但统一能力执行分支没有 Edge 来源路由；`forceBuiltinBrowser` 只会走 worker → 主进程 `executeBuiltinBrowser`（Playwright 内置窗口），而 Edge 原生视图对应的 `runEdgeBrowserTool` 只在旧 `browser_control` 分支里被调用。
@@ -170,3 +170,18 @@
   - 环境注意：worktree 初始缺少忽略入库的原生模块 `src/build/Release/web-manage-pci.node`（首次调用工具报错 Cannot find module）；从主仓 `src/build` 拷贝后重试成功（该目录 gitignored，非代码缺陷）。
 - **环境**：worktree 调试实例 PORT=5198 / CDP=9428 / Inspector=9435；旧端口 9425 存在死亡进程占用的僵尸监听，重启后改用新端口；IDE 窗口重启加载新主进程产物后复验。
 - 调试实例、测试页服务、临时脚本/userData/build junction 均在收尾清理；本轮改动与文档另提交。
+
+## 合并 vite 主线（2026-12-25）
+
+- 合并基线：vite 主线自 01bfa1113 后已前进 369 个提交；将 feat/agent-chat-package（含 d26b25c3b）合并到 vite，merge commit `722614081`。
+- **主线路由已变，Edge 统一能力修复弃用**：vite 的 `resolveCapabilityToolPlan` 已改为引擎互斥——仅 `browserEngine === 'external'` 且非强制内置时才注册统一 `browser` 工具，`BROWSER_CAPABILITY_DESCRIPTION` 回到外置完整协议（open/close/run/call/tabs/targets/console/errors）。Edge 窗口 `forceBuiltinBrowser=true` → 不注册统一 `browser` 工具，保留 Edge 感知的 `browser_control`；d26b25c3b 的 Edge 直达分支在主线不可达，故合并解决时丢弃其 4 个新增文件/测试、ideChatService 与 capabilityToolCatalog 改动（catalog 采用主线版本），避免死代码。
+- **冲突解决（7 文件）**：`capabilityToolCatalog.ts` 取主线；`agent-chat/src/i18n/messages.en/zh-CN.ts` 同时保留主线的 sessionArchive 键与本分支的 `agentChat.openFileUnsupported`；`useProviderEditActions.ts` 保留主线新增类型并把 `modelProviderBackupApply` 指向仍在 ide 的模块；`ThreadItem.tsx`/`AppShellOverlays.tsx` 取主线新增的 archive 图标/上下文导入并改写为 agent-chat 路径；`AppMainWorkspace.tsx` 合并主线 archive 导入与已迁移路径；`AgentChatFullLayout.tsx` 随 EditorChatRail 改名改用 `earlierThreads`。
+- **相对 import 批量修复**：按 01bfa1113→feat 的 rename 映射编写临时脚本，修复主线新文件（sessionArchive/models 迁移工具/localLlm/localStore 等）与迁移后 agent-chat 文件之间失效的相对 import（共 3 轮 114+17+4 处，另 4 个测试文件 jest.mock/import 路径）；改动 83 个文件。
+- **合并后门禁（tmp-merge-vite worktree）**：`tsgo --noEmit -p tsconfig.renderer.json` 0 错误、`-p tsconfig.main.json` 0 错误；`pnpm run rules:check` 通过；对 83 个修复文件 eslint 全绿；`jest src/renderer/packages/ide/src/features/yuna src/renderer/packages/agent-chat` 首轮 916 套件 908 通过 / 8 失败（14 用例失败），其中 4 个套件为路径失效（修后 16 用例全绿），剩余 4 个套件 14 用例为主仓既有基线失败（useComposerMcpMenu、useThreads.scoped、composerRichDomStaticTag、composerSegmentsWhitespace）。
+- **恢复到主仓工作区的并行未提交改动**：合并前主仓 vite 工作区有另一项未提交改动（27 文件，含 monacoServiceGraphReady 守卫等）；已 `git stash push -u` 暂存、vite fast-forward 到 722614081 后 `git stash pop` 无冲突落回（7 个已被迁移的路径自动落到 agent-chat 对应文件），并补修其 4 处相对 import（monacoServiceGraphReady 主模块与测试、CodeEditor、ScmCommitInput）。该 WIP 仍未提交，保留在主仓工作区。
+- **合并后实机复验（tmp-merge-vite，996-ai deepseek-v4.1-flash，PORT=5200 / CDP=9426 / Inspector=9437）**：
+  - IDE：projectPath 进入 yuna-ai 工作区 → 新建对话 → 选择 deepseek-v4.1-flash → 发送「你好，请用一句话说明你是哪个模型、能做什么。」→ 真实文本回复，线程 jsonl 记录完整。
+  - Edge 窗口（`window.electron.edge.openWindow({url:'http://127.0.0.1:9400/'})`，kind=edgeBrowser）：真实 `browser_control` 域工具（xd://browser_control）`readPage` → `clickElement #go` → `readPage` 读到「按钮已点击 2026」，模型回答正确。
+  - 集成终端窗口：模型先调用 `writeCommand`/`readTerminalOutput`（返回「当前没有存活的终端会话」——本实例 node-pty conpty `AttachConsole failed`，环境问题），随后用 `xd://terminal` run 成功执行 `echo AGENT_CHAT_TOOL_OK` 并读回输出；第二轮 xd://terminal open+run+read 完整拿到 `SECOND_OK` 且关闭会话。终端域工具链路可用。
+  - 壁纸（主窗口桌面 → 乐享壁纸 → 壁纸 AI 助手）：模型调用 `get_wallpaper_settings` 返回配置并正确总结。
+- 合并后调试实例、临时脚本、userData、build junction、tmp-merge-vite worktree 收尾清理；主仓 WIP 保留。
