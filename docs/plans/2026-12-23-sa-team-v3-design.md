@@ -115,7 +115,7 @@
 - [x] SA 成员独立智能体循环 + @调度员转派 + subagent 下放。
 - [x] 右侧栏只读任务板。
 - [x] 调度员巡检定时器。
-- [ ] 996day 真实 H5 + 登录接口开发任务验收。
+- [x] 996day 真实 H5 + 登录接口开发任务验收（功能面全部通过；任务板收尾因 SA 侧 996day 网关当日 token 预算耗尽未走完最后两步 complete，详见下文）。
 
 ### 进度（2026-12-24）
 
@@ -124,3 +124,20 @@
 - 右侧栏任务板：SA 群右栏新增「团队任务」标签（仅 team_enabled 群显示），只读树形（顶层→子任务缩进），显示状态徽标、owner 路径（`sub:` 翻译为 `member-N / sub-N`）、依赖、revision、相对活动时间；数据走 `sa-team:invoke team.snapshot`，经 preload `sa-team:event` IPC 订阅 `team/*` 事件自动刷新（无 HTTP 长连接）；旧群设置平铺任务列表下线；桥缺省 roster 不再把 enabled 写回 true。
 - 测试：Rust `team::tests` 12 例（子代理路径/收尾、巡检告警与差异、team_actor 持久化等）；Jest team 相关 6 套件 53 例（含任务树扁平化/owner 路径/事件刷新）；typecheck:changed、lint:changed、rules:check 通过。
 - 已知环境问题（非本次改动）：`osa board::tests` 3 例在缺少 rust/osa/config.yaml 的机器上因 setup 读根配置失败，为既有问题。
+
+### 996day 实机验收记录（2026-12-24）
+
+- 环境：隔离 userData（复制自 996day 缓存，独立端口 18770/CDP 19774/userData sav3），共享工作区指向临时目录；真实 996day 网关（deepseek-v4.1-flash 路由）。
+- 通过链路（全部经真实页面输入框发消息、真实模型决策，未指定任何工具名）：
+  1. 调度员把需求拆成 3 个顶层任务写入群任务板（task-1 后端登录 → member-2、task-2 H5 页 → member-1、task-3 联调验收 → member-1，含依赖）；revision CAS 认领流转正常（r1→r2）。
+  2. 成员认领任务后经 IDE 委派在共享工作区真实产出：`h5/index.html`（手机 viewport、标题/内容/提交按钮、提交成功提示、aria-live）与 `server/index.js`+`package.json`（零依赖 Node http、CORS、可配端口）。
+  3. 登录接口实机双向验证：demo/demo1234 → HTTP 200 + token；错误密码 → HTTP 401 + 错误 JSON。
+  4. 调度员巡检：识别「进行中停滞」「依赖阻塞」异常并发出只读巡检提醒；lead 收到后自主给成员发催办留言——「巡检只提醒、调度员自行决定催办」完整闭环。
+  5. 右侧栏只读任务板：群设置面板新增「团队任务」标签（仅 team_enabled 群显示），树形卡片显示状态徽标、编号、标题、revision、owner、依赖、相对活动时间与刷新按钮；任务事件经 IPC 订阅自动刷新；明暗两套主题实机截图核对（暗色经设置面板真实切换验证）。
+- 实机发现并当场修复的缺陷（各有独立提交）：
+  1. 巡检被长 IDE 委派的群调度锁卡死（last_run 冻结 40 分钟）→ 巡检提醒改经 `groups::wake` 异步排队，不再持锁等待（007bb4dbf）。
+  2. 巡检告警文本带「已 N 秒未更新」逐轮增长导致去重失效、每分钟重复打扰 lead → 改稳定指纹（类型+任务编号）去重，升级才再提醒（1017d7c5c）。
+  3. 成员按任务板目录名传 workspace 被 `ide_delegate` 误拦（提示列的是目录名、匹配只认路径）→ 匹配同时接受目录名（1b9add312）。
+  4. DSH 会话继承 `ELECTRON_RUN_AS_NODE=1` 导致调试实例 electron 以纯 Node 模式启动即崩 → `scripts/start-debug.mjs` 显式清除该变量。
+- 未走完的部分（如实记录）：task-1/task-2 的 complete 与 task-3 联调收尾未落到任务板——收尾阶段 SA 侧 996day 网关返回「今日 token 预算已用完」，成员无法继续执行验证轮次；h5 与登录接口本身已由本会话实机验证可用（见上）。
+- 清理：调试实例、osa-server、vite、成员遗留的登录服务进程已全部停止；隔离 userData 与验收工作区已删除（node_modules/.cache 下少量日志文件被 DSH 会话句柄占用暂锁，内容为无敏感信息的运行日志，句柄释放后可删）。

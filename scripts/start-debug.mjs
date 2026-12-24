@@ -48,6 +48,10 @@ const mode = process.argv[2] ?? 'default';
 const preset = resolvePreset(mode);
 const env = { ...process.env };
 
+// info AI 会话（DSH）会继承 ELECTRON_RUN_AS_NODE=1，electron 以纯 Node 模式启动会直接崩溃
+// info （app 模块 undefined）。调试实例必须以正常 Electron 模式运行，这里显式清掉。
+delete env.ELECTRON_RUN_AS_NODE;
+
 fillDefault(env, 'YUNA_DEBUG_CDP_PORT', preset.cdp);
 fillDefault(env, 'YUNA_DEBUG_INSPECT_PORT', preset.inspect);
 fillDefault(env, 'YUNA_DEBUG_USER_DATA', preset.userData);
