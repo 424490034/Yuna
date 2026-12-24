@@ -4,17 +4,20 @@
 import type { ReactElement } from 'react';
 import { Input, InputNumber, Select, Switch } from 'antd';
 import type { ApiServerSettings } from '../../../../../../../../shared/localLlm/apiServer';
-import { Card, Field } from './developerWorkspaceStyled';
+import { Card, Field, Hint } from './developerWorkspaceStyled';
 
 // 参数卡属性
 interface DeveloperSettingsCardProps {
   settings: ApiServerSettings;
   onPatch: (patch: Partial<ApiServerSettings>) => void;
+  // 当前接口实际运行端口与运行状态（用于区分输入框配置端口与正在监听的端口）
+  listeningPort?: number | null;
+  running?: boolean;
 }
 
 // 服务器参数卡
 export function DeveloperSettingsCard(props: DeveloperSettingsCardProps): ReactElement {
-  const { settings } = props;
+  const { settings, listeningPort, running } = props;
   return (
     <Card>
       <Field>
@@ -27,6 +30,13 @@ export function DeveloperSettingsCard(props: DeveloperSettingsCardProps): ReactE
             props.onPatch({ port: typeof value === 'number' ? value : settings.port })
           }
         />
+        <Hint>
+          {running && listeningPort
+            ? listeningPort === settings.port
+              ? `当前正在监听端口：${listeningPort}`
+              : `当前实际监听端口：${listeningPort}（输入框的新端口需保存并重启接口后生效）`
+            : `当前未运行 · 点击启动后监听配置端口：${settings.port}`}
+        </Hint>
       </Field>
       <Field>
         <span>监听地址</span>

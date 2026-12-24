@@ -18,6 +18,8 @@ import {
 import type { LocalLlmSnapshot } from '../../../../../../../../shared/localLlm/contracts';
 import type { LocalLlmController } from '../../hooks/useLocalLlmController';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { DEFAULT_API_SERVER_SETTINGS } from '../../../../../../../../shared/localLlm/apiServer';
+import { resolveUnifiedApiPort } from '../../utils/apiEndpoint';
 import { formatBytes } from '../../utils/modelFormat';
 import { ChipPill } from '../../theme/plinthShell.styles';
 import {
@@ -81,6 +83,8 @@ export function StudioWorkspace({ controller, snapshot, onNavigate }: StudioWork
     running: false,
     port: null,
   });
+  // 已保存的配置端口（接口未启动时用于展示目标地址）
+  const [configuredApiPort, setConfiguredApiPort] = useState<number>(DEFAULT_API_SERVER_SETTINGS.port);
   // 接口开关请求中
   const [apiBusy, setApiBusy] = useState(false);
   // 推荐加载进行中
@@ -89,11 +93,11 @@ export function StudioWorkspace({ controller, snapshot, onNavigate }: StudioWork
   // 读取接口服务器状态
   useEffect(() => {
     let active = true;
-    void localLlmApi
-      .apiServerStatus()
-      .then((status) => {
+    void Promise.all([localLlmApi.apiServerStatus(), localLlmApi.apiServerSettingsGet()])
+      .then(([status, cfg]) => {
         if (active) {
           setApiState({ running: status.running, port: status.port });
+          setConfiguredApiPort(cfg.port);
         }
       })
       .catch(() => undefined);
@@ -118,7 +122,7 @@ export function StudioWorkspace({ controller, snapshot, onNavigate }: StudioWork
   const recent = buildRecentRows(snapshot);
   const attention = buildAttentionItems(snapshot);
   // 接口地址
-  const baseUrl = apiState.port ? `http://127.0.0.1:${apiState.port}/v1` : 'http://127.0.0.1:—/v1';
+  const baseUrl = resolveUnifiedApiPort(apiState, configuredApiPort).baseUrl;
   // 显存占比（估算 / 最大显存）
   const vramRatio =
     focusModel && hw && hw.maxGpuBytes > 0
@@ -154,6 +158,9 @@ export function StudioWorkspace({ controller, snapshot, onNavigate }: StudioWork
       setApiState({ running: next.running, port: next.port });
     } catch {
       void message.error('接口服务器操作失败');
+      void localLlmApi.apiServerStatus()
+        .then((s) => setApiState({ running: s.running, port: s.port }))
+        .catch(() => undefined);
     } finally {
       setApiBusy(false);
     }

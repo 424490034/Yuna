@@ -3,7 +3,7 @@ import { ChipPill } from '../../theme/plinthShell.styles';
 /**
  * 开发者页：本地 API 服务器（OpenAI 兼容）设置、启停状态与请求日志。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button } from 'antd';
 import type {
@@ -41,6 +41,8 @@ export function DeveloperWorkspace(): ReactElement {
   const [message, setMessage] = useState<string | null>(null);
   // 辅助操作进行中（刷新 / 记录 / 断开）
   const [opsBusy, setOpsBusy] = useState(false);
+  // 刷新互斥引用（不触发引用变化避免 effect 死循环）
+  const opsLockRef = useRef(false);
   // 写作训练记录概况
   const [records, setRecords] = useState<{
     count: number;
@@ -84,7 +86,8 @@ export function DeveloperWorkspace(): ReactElement {
 
   // 读取状态与日志
   const refresh = useCallback(async () => {
-    if (opsBusy) return;
+    if (opsLockRef.current) return;
+    opsLockRef.current = true;
     setOpsBusy(true);
     try {
       setStatus(await localLlmApi.apiServerStatus());
@@ -94,9 +97,10 @@ export function DeveloperWorkspace(): ReactElement {
     } catch {
       setMessage('无法读取服务器状态');
     } finally {
+      opsLockRef.current = false;
       setOpsBusy(false);
     }
-  }, [opsBusy]);
+  }, []);
 
   // 切换手机访问
   const setPhoneEnabled = useCallback(async (enabled: boolean) => {
@@ -169,7 +173,8 @@ export function DeveloperWorkspace(): ReactElement {
     if (busy) return;
     setBusy(true);
     try {
-      await localLlmApi.apiServerSettingsSave(settings);
+      const saved = await localLlmApi.apiServerSettingsSave(settings);
+      setSettings(saved);
       setStatus(await localLlmApi.apiServerStart());
       setMessage('服务器已启动');
     } catch {
@@ -222,7 +227,12 @@ export function DeveloperWorkspace(): ReactElement {
       </Card>
       <CardGrid>
         <SideStack>
-          <DeveloperSettingsCard settings={settings} onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))} />
+          <DeveloperSettingsCard
+            settings={settings}
+            running={status.running}
+            listeningPort={status.port}
+            onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))}
+          />
           <Card>
             <strong>写作训练记录</strong>
             <Hint>

@@ -7,6 +7,8 @@ import { Button, Input, message } from 'antd';
 import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { LocalLlmSnapshot } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { DEFAULT_API_SERVER_SETTINGS } from '../../../../../../../../shared/localLlm/apiServer';
+import { resolveUnifiedApiPort } from '../../utils/apiEndpoint';
 import { ChipPill, TabPill } from '../../theme/plinthShell.styles';
 import {
   CardTitle,
@@ -56,10 +58,9 @@ interface SettingsWorkspaceProps {
 export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
   const { snapshot, onRefresh, onScan, scanning, onGoDeveloper, onGoVoice } = props;
   const [section, setSection] = useState<SectionKey>('basic');
-  const [apiRunning, setApiRunning] = useState(false);
-  const [apiPort, setApiPort] = useState<number | null>(null);
+  const [apiStatus, setApiStatus] = useState<{ running: boolean; port: number | null }>({ running: false, port: null });
   const [apiBusy, setApiBusy] = useState(false);
-  const [apiPortDraft, setApiPortDraft] = useState('');
+  const [configuredApiPort, setConfiguredApiPort] = useState(DEFAULT_API_SERVER_SETTINGS.port);
   const [scheme, setScheme] = useState<'light' | 'dark'>('light');
   const [accentColor, setAccentColor] = useState('');
   const [voiceReady, setVoiceReady] = useState('读取中');
@@ -74,12 +75,10 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
     readScheme();
     const observer = new MutationObserver(readScheme);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-scheme', 'style'] });
-    void localLlmApi
-      .apiServerStatus()
-      .then((s) => {
-        setApiRunning(s.running);
-        setApiPort(s.port);
-        setApiPortDraft(s.port ? String(s.port) : '');
+    void Promise.all([localLlmApi.apiServerStatus(), localLlmApi.apiServerSettingsGet()])
+      .then(([s, cfg]) => {
+        setApiStatus({ running: s.running, port: s.port });
+        setConfiguredApiPort(cfg.port);
       })
       .catch(() => undefined);
     return () => observer.disconnect();
@@ -100,15 +99,21 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
     if (apiBusy) return;
     setApiBusy(true);
     try {
-      const next = apiRunning ? await localLlmApi.apiServerStop() : await localLlmApi.apiServerStart();
-      setApiRunning(next.running);
-      setApiPort(next.port);
+      const next = apiStatus.running ? await localLlmApi.apiServerStop() : await localLlmApi.apiServerStart();
+      setApiStatus({ running: next.running, port: next.port });
     } catch {
       void message.error('接口服务器操作失败');
     } finally {
+      // 结束后统一以后端真实状态为准回读一次，避免失败时残留假状态
+      const fresh = await localLlmApi.apiServerStatus().catch(() => null);
+      const cfg = await localLlmApi.apiServerSettingsGet().catch(() => null);
+      if (fresh) setApiStatus({ running: fresh.running, port: fresh.port });
+      if (cfg) setConfiguredApiPort(cfg.port);
       setApiBusy(false);
     }
-  }, [apiBusy, apiRunning]);
+  }, [apiBusy, apiStatus.running]);
+
+  const apiPortView = resolveUnifiedApiPort(apiStatus, configuredApiPort);
 
   // 复制文本
   const copy = useCallback(async (text: string) => {
@@ -215,23 +220,21 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
               <FieldRow>
                 <FieldText>
                   <strong>本地 OpenAI 兼容接口</strong>
-                  <span>{apiPort ? `http://127.0.0.1:${apiPort}/v1` : '端口由模块分配，启动后显示'}</span>
+                  <span>{apiStatus.running ? `运行中 · 端口 ${apiPortView.displayPort}` : `未运行 · 配置端口 ${apiPortView.displayPort}`}</span>
                 </FieldText>
                 <Button loading={apiBusy} disabled={apiBusy} onClick={() => void toggleApi()}>
-                  {apiRunning ? '停止接口' : '启动接口'}
+                  {apiStatus.running ? '停止接口' : '启动接口'}
                 </Button>
               </FieldRow>
-              {apiPort ? (
-                <FieldRow>
-                  <FieldText>
-                    <strong>接口地址</strong>
-                    <Input value={`http://127.0.0.1:${apiPort}/v1`} readOnly />
-                  </FieldText>
-                  <Button icon={<CopyOutlined />} onClick={() => void copy(`http://127.0.0.1:${apiPort}/v1`)}>
-                    复制
-                  </Button>
-                </FieldRow>
-              ) : null}
+              <FieldRow>
+                <FieldText>
+                  <strong>统一 API 地址</strong>
+                  <Input value={apiPortView.baseUrl} readOnly />
+                </FieldText>
+                <Button icon={<CopyOutlined />} onClick={() => void copy(apiPortView.baseUrl)}>
+                  复制
+                </Button>
+              </FieldRow>
             </SettingsCard>
             <SettingsCard>
               <CardTitle>接入更多客户端</CardTitle>
@@ -263,7 +266,6 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps): ReactElement {
                 <span>{accentColor || '随主题变量解析'}</span>
               </FieldText>
             </FieldRow>
-            {apiPortDraft !== '' ? <span>上次记录的接口端口：{apiPortDraft}</span> : null}
           </SettingsCard>
         ) : null}
 
