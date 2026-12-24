@@ -1,9 +1,10 @@
 /**
  * 写作基准新建运行表单：标签、提示词、候选（模型 + 温度）、种子数、最大 token。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Select } from 'antd';
+import { localLlmApi } from '../../apis/localLlmApi';
 import styled from 'styled-components';
 import type {
   BenchCandidate,
@@ -69,19 +70,62 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
   const [seedCount, setSeedCount] = useState(1);
   // 最大 token
   const [maxTokens, setMaxTokens] = useState(600);
+  // 已保存的自定义提示词列表
+  const [customPrompts, setCustomPrompts] = useState<BenchPrompt[]>([]);
+  // 新自定义提示词表单
+  const [newPromptTitle, setNewPromptTitle] = useState('');
+  const [newPromptText, setNewPromptText] = useState('');
+  const [savingPrompt, setSavingPrompt] = useState(false);
+
+  // 读取已持久化的自定义提示词
+  useEffect(() => {
+    let alive = true;
+    localLlmApi.wbenchPrompts()
+      .then((list) => { if (alive) setCustomPrompts(list); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+
+  // 保存新自定义提示词并加入本次选择
+  const addCustomPrompt = async (): Promise<void> => {
+    if (!newPromptTitle.trim() || !newPromptText.trim() || savingPrompt) return;
+    setSavingPrompt(true);
+    try {
+      const draft: BenchPrompt = {
+        id: `custom-${Date.now().toString(36)}`,
+        title: newPromptTitle.trim(),
+        text: newPromptText.trim(),
+        builtin: false,
+      };
+      const saved = await localLlmApi.wbenchSavePrompts([...customPrompts, draft]);
+      setCustomPrompts(saved);
+      if (saved.some((p) => p.id === draft.id)) {
+        setPromptIds((prev) => [...new Set([...prev, draft.id])]);
+        setNewPromptTitle('');
+        setNewPromptText('');
+      }
+    } catch {
+      // 保存失败保持表单内容供重试
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
 
   // 提示词选项
   const promptOptions = useMemo(
-    () => BUILTIN_PROMPTS.map((prompt) => ({ value: prompt.id, label: prompt.title })),
-    [],
+    () => [...BUILTIN_PROMPTS, ...customPrompts].map((prompt) => ({
+      value: prompt.id,
+      label: prompt.builtin ? prompt.title : `${prompt.title}（自定义）`,
+    })),
+    [customPrompts],
   );
 
   // 提交
   const submit = (): void => {
-    const prompts = BUILTIN_PROMPTS.filter((prompt) => promptIds.includes(prompt.id));
+    const prompts = [...BUILTIN_PROMPTS, ...customPrompts].filter((prompt) => promptIds.includes(prompt.id));
     const candidates: BenchCandidate[] = candidateModelIds.map((modelId) => ({
       id: `cand-${modelId}`,
-      label: props.models.find((model) => model.id === modelId)?.name ?? modelId,
+          label: props.models.find((model) => model.id === modelId)?.name ?? modelId,
       modelId,
       modelName: props.models.find((model) => model.id === modelId)?.name ?? modelId,
       sampling: { temperature },
@@ -103,7 +147,7 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
         <Input value={label} onChange={(event) => setLabel(event.target.value)} />
       </Field>
       <Field>
-        <span>提示词（内置场景）</span>
+        <span>提示词（内置场景 + 自定义）</span>
         <Select
           mode="multiple"
           value={promptIds}
@@ -111,6 +155,56 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
           onChange={(value: string[]) => setPromptIds(value)}
         />
       </Field>
+      <Field>
+        <span>添加自定义提示词（持久化保存）</span>
+        <Input
+          placeholder="提示词名称"
+          value={newPromptTitle}
+          onChange={(e) => setNewPromptTitle(e.target.value)}
+        />
+        <Input.TextArea
+          rows={3}
+          placeholder="场景说明与写作要求（模型将按此提示写作）"
+          value={newPromptText}
+          onChange={(e) => setNewPromptText(e.target.value)}
+        />
+        <div>
+          <Button
+            size="small"
+            loading={savingPrompt}
+            disabled={savingPrompt || !newPromptTitle.trim() || !newPromptText.trim()}
+            onClick={() => void addCustomPrompt()}
+          >
+            保存并选用这条提示词
+          </Button>
+        </div>
+      </Field>
+      {customPrompts.length > 0 ? (
+        <Hint>
+          {customPrompts.map((p) => (
+            <div key={p.id}>
+              {p.title}
+              <Button
+                type="link"
+                size="small"
+                loading={savingPrompt}
+                onClick={() => {
+                  setSavingPrompt(true);
+                  localLlmApi.wbenchSavePrompts(customPrompts.filter((x) => x.id !== p.id))
+                    .then((saved) => {
+                      setCustomPrompts(saved);
+                      setPromptIds((prev) => prev.filter((id) => id !== p.id));
+                    })
+                    .catch(() => undefined)
+                    .finally(() => setSavingPrompt(false));
+                }}
+              >
+                删除
+              </Button>
+            </div>
+          ))}
+        </Hint>
+      ) : null}
       <Field>
         <span>候选模型（每个模型一个候选）</span>
         <Select

@@ -86,6 +86,7 @@ export const RAG_TEXT_EXTENSIONS = new Set([
   'clj', 'el', 'vim',
 ]);
 export const RAG_PDF_EXTENSIONS = new Set(['pdf']);
+export const RAG_OFFICE_EXTENSIONS = new Set(['docx', 'xlsx', 'pptx']);
 // 永不进入的目录
 export const RAG_SKIP_DIRS = new Set([
   'node_modules', '__pycache__', 'venv', '.venv', 'dist', 'build', 'out', 'target', 'bin', 'obj', '.git',
@@ -101,7 +102,7 @@ export function ragExtension(file: string): string {
 // 是否可索引的文件
 export function isRagFile(file: string): boolean {
   const ext = ragExtension(file);
-  return RAG_TEXT_EXTENSIONS.has(ext) || RAG_PDF_EXTENSIONS.has(ext);
+  return RAG_TEXT_EXTENSIONS.has(ext) || RAG_PDF_EXTENSIONS.has(ext) || RAG_OFFICE_EXTENSIONS.has(ext);
 }
 
 // 来源标签："notes/a.md, lines 10-24" 或 "book.pdf, page 3"

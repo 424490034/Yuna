@@ -530,6 +530,13 @@ export interface LocalLlmApi {
   wbenchSave: (run: WritingBenchRun) => Promise<WritingBenchRun>;
   wbenchDelete: (id: string) => Promise<void>;
   wbenchPrompts: () => Promise<BenchPrompt[]>;
+  documentPickText: () => Promise<{
+    ok: boolean;
+    fileName?: string;
+    text?: string;
+    error?: string;
+    truncated?: boolean;
+  }>;
   wbenchSavePrompts: (prompts: BenchPrompt[]) => Promise<BenchPrompt[]>;
   wbenchStart: (id: string) => Promise<WritingBenchRun>;
   wbenchStop: (id: string) => Promise<void>;
@@ -1962,6 +1969,15 @@ export const localLlmApi: LocalLlmApi = {
   },
   async wbenchPrompts() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchPrompts.path, {})) as BenchPrompt[];
+  },
+  async documentPickText() {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.documentPickText.path, {})) as {
+      ok: boolean;
+      fileName?: string;
+      text?: string;
+      error?: string;
+      truncated?: boolean;
+    };
   },
   async wbenchSavePrompts(prompts) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.wbenchSavePrompts.path, { prompts })) as BenchPrompt[];

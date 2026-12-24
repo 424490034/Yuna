@@ -16,7 +16,7 @@ import {
   cleanRun,
   nextOutput,
 } from '../../../shared/localLlm/writingBench';
-import { resolveModeLoad } from '../../../shared/localLlm/modes';
+import { resolveModeLoad, modeSamplingRequestFields } from '../../../shared/localLlm/modes';
 import type { LocalLlmAppMode, LocalLlmModeDefaults } from '../../../shared/localLlm/contracts';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 import type { CodingChatService } from './codingChat';
@@ -194,10 +194,10 @@ export class WritingBenchService {
         {
           model: candidate.modelId,
           messages: benchMessages(prompt),
-          max_tokens: run.maxTokens,
-          temperature: candidate.sampling.temperature,
-          seed: output.seed,
-          ...(candidate.sampling.top_p !== undefined ? { top_p: candidate.sampling.top_p } : {}),
+          ...modeSamplingRequestFields(candidate.sampling, {
+            maxTokens: run.maxTokens,
+            seed: output.seed,
+          }),
         },
         { signal: controller.signal },
       );
@@ -227,7 +227,11 @@ export class WritingBenchService {
           (item.state === 'ready' || item.state === 'busy' || item.state === 'idle'),
       );
       if (ready) continue;
-      const preset = resolveModeLoad({}, this.deps.modeDefaults?.(candidate.modelId), 'writing');
+      const preset = candidate.load ?? resolveModeLoad(
+        {},
+        this.deps.modeDefaults?.(candidate.modelId),
+        'writing',
+      );
       await this.deps.service.loadInstance({ modelId: candidate.modelId, preset }).catch(() => undefined);
       const deadline = Date.now() + 120000;
       while (Date.now() < deadline) {

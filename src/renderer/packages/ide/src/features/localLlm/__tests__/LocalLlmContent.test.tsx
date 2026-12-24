@@ -34,6 +34,7 @@ jest.mock('../apis/localLlmApi', () => ({
     datasetList: jest.fn(async () => []),
     promptsList: jest.fn(async () => []),
     wbenchList: jest.fn(async () => []),
+    wbenchPrompts: jest.fn(async () => []),
     apiServerStatus: jest.fn(async () => ({ running: false, port: null, address: null })),
     listDownloads: jest.fn(async () => []),
     monitorSample: jest.fn(async () => ({

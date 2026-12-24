@@ -3,7 +3,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, Popconfirm } from 'antd';
+import { Button, Input, InputNumber, Modal, Popconfirm } from 'antd';
 import {
   ArrowLeftOutlined,
   CopyOutlined,
@@ -18,6 +18,7 @@ import { ModeReloadBar } from '../ModeReloadBar';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { jobStatusText, stepText } from './adventurePlayHelpers';
+import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
 import { Wrap, Header, Title, Status, Body, Column, Passage, Step, ChoiceList, ActionRow, Notice, ErrorNotice, StatePanel, EndTag } from './adventurePlayViewStyled';
 
 // 游玩视图属性
@@ -32,6 +33,49 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
   const { state } = props;
   const adv = state.adv;
   const [typed, setTyped] = useState('');
+  // 修改设定弹窗与表单
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupDraft, setSetupDraft] = useState({ title: '', genre: '', premise: '', character: '', tone: '', choiceCount: 3 });
+  // 手改当前段落弹窗与表单
+  const [editOpen, setEditOpen] = useState(false);
+  const [editText, setEditText] = useState('');
+  const [editChoices, setEditChoices] = useState('');
+  // 编辑保存中状态
+  const [editBusy, setEditBusy] = useState(false);
+  // 打开修改设定弹窗
+  const openSetupModal = useCallback(() => {
+    if (!adv) return;
+    setSetupDraft({
+      title: adv.setup.title,
+      genre: adv.setup.genre ?? '',
+      premise: adv.setup.premise ?? '',
+      character: adv.setup.character ?? '',
+      tone: adv.setup.tone ?? '',
+      choiceCount: adv.setup.choiceCount ?? 3,
+    });
+    setSetupOpen(true);
+  }, [adv]);
+  // 提交保存设定修改
+  const saveSetup = useCallback(async () => {
+    if (!adv || editBusy || !setupDraft.title.trim()) return;
+    setEditBusy(true);
+    try {
+      await localLlmApi.adventureUpdateSetup(adv.id, {
+        title: setupDraft.title.trim(),
+        genre: setupDraft.genre.trim(),
+        premise: setupDraft.premise.trim(),
+        character: setupDraft.character.trim(),
+        tone: setupDraft.tone.trim(),
+        choiceCount: Math.max(1, Math.min(6, Math.trunc(setupDraft.choiceCount) || 3)),
+      });
+      await state.open(adv.id);
+      setSetupOpen(false);
+    } catch {
+      setMessage('保存设定修改失败');
+    } finally {
+      setEditBusy(false);
+    }
+  }, [adv, editBusy, setupDraft, state]);
   const [message, setMessage] = useState<string | null>(null);
   // 导出中
   const [exporting, setExporting] = useState(false);
@@ -50,6 +94,34 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
     ['queued', 'preparing', 'waiting', 'writing', 'choosing'].includes(state.job.status));
 
   // 提交自由行动
+  // 打开手改当前段落弹窗
+  const openEditModal = useCallback(() => {
+    if (!node) return;
+    setEditText(node.text);
+    setEditChoices(node.choices.map((c) => c.text).join('\n'));
+    setEditOpen(true);
+  }, [node]);
+  // 提交手改段落
+  const saveEdit = useCallback(async () => {
+    if (!adv || !node || editBusy || !editText.trim()) return;
+    setEditBusy(true);
+    try {
+      await localLlmApi.adventureEdit({
+        adventureId: adv.id,
+        nodeId: node.id,
+        rev: node.rev,
+        text: editText.trim(),
+        choices: editChoices.split('\n').map((s) => s.trim()).filter(Boolean).map((txt, i) => ({ id: node.choices[i]?.id, text: txt })),
+      });
+      await state.open(adv.id);
+      setEditOpen(false);
+    } catch {
+      setMessage('保存段落修改失败（内容可能在别处已变动）');
+    } finally {
+      setEditBusy(false);
+    }
+  }, [adv, editBusy, editChoices, editText, node, state]);
+
   const submitAction = useCallback(() => {
     const text = typed.trim();
     if (!text || running || !node) return;
@@ -91,6 +163,22 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
         />
         <Title>{adv.setup.title}</Title>
         {state.job ? <Status>{jobStatusText(state.job)}</Status> : null}
+        <Button size="small" disabled={running || editBusy} onClick={openSetupModal}>
+          修改设定
+        </Button>
+        {state.job && !running ? (
+          <Button
+            size="small"
+            onClick={() => {
+              if (!state.job) return;
+              void localLlmApi.adventureDismiss(state.job.id)
+                .then(() => state.open(adv.id))
+                .catch(() => setMessage('清除任务提示失败'));
+            }}
+          >
+            清除状态
+          </Button>
+        ) : null}
         {running ? (
           <Button
             size="small"
@@ -189,6 +277,9 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
                 >
                   重新生成选项
                 </Button>
+                <Button size="small" disabled={running || editBusy} onClick={openEditModal}>
+                  手改段落
+                </Button>
                 {node.parentId !== null ? (
                   <Popconfirm
                     title="删除这个分支？"
@@ -251,6 +342,41 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
           ) : null}
         </Column>
       </Body>
+      <Modal
+        rootClassName="local-llm-modal"
+        getContainer={getYunaRootPopupContainer}
+        title="修改冒险设定"
+        open={setupOpen}
+        confirmLoading={editBusy}
+        okText="保存"
+        cancelText="取消"
+        onOk={() => void saveSetup()}
+        onCancel={() => setSetupOpen(false)}
+      >
+        <Input placeholder="标题" value={setupDraft.title} onChange={(e) => setSetupDraft((p) => ({ ...p, title: e.target.value }))} />
+        <Input placeholder="题材类型" value={setupDraft.genre} onChange={(e) => setSetupDraft((p) => ({ ...p, genre: e.target.value }))} />
+        <Input.TextArea rows={3} placeholder="故事背景与前提" value={setupDraft.premise} onChange={(e) => setSetupDraft((p) => ({ ...p, premise: e.target.value }))} />
+        <Input placeholder="主角设定" value={setupDraft.character} onChange={(e) => setSetupDraft((p) => ({ ...p, character: e.target.value }))} />
+        <Input placeholder="基调风格" value={setupDraft.tone} onChange={(e) => setSetupDraft((p) => ({ ...p, tone: e.target.value }))} />
+        <div>
+          <span>每次选项数</span>
+          <InputNumber min={1} max={6} value={setupDraft.choiceCount} onChange={(v) => setSetupDraft((p) => ({ ...p, choiceCount: typeof v === 'number' ? v : 3 }))} />
+        </div>
+      </Modal>
+      <Modal
+        rootClassName="local-llm-modal"
+        getContainer={getYunaRootPopupContainer}
+        title="手改当前段落"
+        open={editOpen}
+        confirmLoading={editBusy}
+        okText="保存"
+        cancelText="取消"
+        onOk={() => void saveEdit()}
+        onCancel={() => setEditOpen(false)}
+      >
+        <Input.TextArea rows={6} value={editText} onChange={(e) => setEditText(e.target.value)} placeholder="段落正文" />
+        <Input.TextArea rows={4} value={editChoices} onChange={(e) => setEditChoices(e.target.value)} placeholder="选项（每行一个，留空则无选项）" />
+      </Modal>
     </Wrap>
   );
 }

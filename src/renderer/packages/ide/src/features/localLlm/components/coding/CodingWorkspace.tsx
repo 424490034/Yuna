@@ -39,6 +39,29 @@ export function CodingWorkspace(): ReactElement {
   const [sending, setSending] = useState(false);
   // 错误
   const [error, setError] = useState<string | null>(null);
+  // 已附加待发送给模型的文档文本
+  const [docs, setDocs] = useState<Array<{ name: string; text: string }>>([]);
+  // 文档选择中
+  const [pickingDoc, setPickingDoc] = useState(false);
+  // 选择并提取一个本地文档附加到当前对话
+  const addDoc = useCallback(async () => {
+    if (pickingDoc || sending) return;
+    setPickingDoc(true);
+    try {
+      const res = await localLlmApi.documentPickText();
+      if (res.ok && res.text) {
+        setDocs((prev) =>
+          prev.length >= 5 ? prev : [...prev, { name: res.fileName || '文档', text: res.text ?? '' }],
+        );
+      } else if (!res.ok && res.error) {
+        setError(res.error);
+      }
+    } catch {
+      setError('选择文档失败');
+    } finally {
+      setPickingDoc(false);
+    }
+  }, [pickingDoc, sending]);
   // 可用模型
   const [models, setModels] = useState<{ id: string; name: string; loaded: boolean }[]>([]);
   // 使用的模型；null 表示当前已加载的模型
@@ -115,7 +138,13 @@ void Promise.all([
             })),
         )
         .catch(() => []),
-    ]).then(([local, cloud, remote]) => setModels([...local, ...cloud, ...remote]));
+    ]).then(([local, cloud, remote]) =>
+      setModels([
+        ...local,
+        ...cloud.filter((c) => !local.some((l) => l.id === c.id)),
+        ...remote.filter((r) => !local.some((l) => l.id === r.id)),
+      ]),
+    );
   }, []);
 
   // 滚动到底部
@@ -127,15 +156,26 @@ void Promise.all([
   const send = useCallback(async () => {
     const text = input.trim();
     if (!text || sending) return;
-    const nextMessages: ChatMessage[] = [...messages, { role: 'user', content: text }];
+    const docContext = docs.length > 0
+      ? docs.map((d) => `【附加文档：${d.name}】\n${d.text}`).join('\n\n')
+      : '';
+    const composedUser = docContext ? `${docContext}\n\n【用户提问】\n${text}` : text;
+    const displayUser: ChatMessage = {
+      role: 'user',
+      content: docs.length > 0 ? `${text}\n（已附文档：${docs.map((d) => d.name).join('、')}）` : text,
+    };
+    const nextMessages: ChatMessage[] = [...messages, displayUser];
     setMessages(nextMessages);
     setInput('');
+    setDocs([]);
     setSending(true);
     setError(null);
     try {
+      const history = messages.map((m) => ({ role: m.role, content: m.content }));
+      const apiMessages = [...history, { role: 'user' as const, content: composedUser }];
       const result = await localLlmApi.codingChat({
         modelId,
-        messages: nextMessages,
+        messages: apiMessages,
         folderIds,
       });
       setMessages([
@@ -148,7 +188,7 @@ void Promise.all([
     } finally {
       setSending(false);
     }
-  }, [autoSpeak, folderIds, input, messages, modelId, sending]);
+  }, [autoSpeak, docs, folderIds, input, messages, modelId, sending]);
 
   // 清空对话
   const clear = useCallback(() => {
@@ -254,6 +294,20 @@ void Promise.all([
           </Messages>
           {error ? <ErrorText>{error}</ErrorText> : null}
           <Composer>
+            {docs.length > 0 ? (
+              <PromptMatches aria-label="已附加文档">
+                {docs.map((doc, index) => (
+                  <Button
+                    key={`${doc.name}-${index}`}
+                    size="small"
+                    onClick={() => setDocs((prev) => prev.filter((_, i) => i !== index))}
+                    title="点击移除该文档"
+                  >
+                    📄 {doc.name} ×
+                  </Button>
+                ))}
+              </PromptMatches>
+            ) : null}
             {matches.length > 0 ? (
               <PromptMatches role="listbox" aria-label="提示词匹配">
                 {matches.map((prompt) => (
@@ -277,6 +331,14 @@ void Promise.all([
                   }
                 }}
               />
+              <Button
+                size="small"
+                disabled={sending || pickingDoc || docs.length >= 5}
+                loading={pickingDoc}
+                onClick={() => void addDoc()}
+              >
+                附加文档
+              </Button>
               <Button
                 type="primary"
                 icon={<SendOutlined />}

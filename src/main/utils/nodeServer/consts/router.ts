@@ -1128,6 +1128,7 @@ export enum NodeIPCServerUrl {
   LocalLlmVisionGatewayStart = '/local-llm/vision/gateway-start',
   LocalLlmVisionGatewayStop = '/local-llm/vision/gateway-stop',
   LocalLlmVisionSkillInstall = '/local-llm/vision/skill-install',
+  LocalLlmDocumentPickText = '/local-llm/document/pick-text',
   LocalLlmDiscoverDownloadStatus = '/local-llm/discover/download/status',
   LocalLlmDiscoverDownloadCancel = '/local-llm/discover/download/cancel',
   LocalLlmDownloadsList = '/local-llm/downloads/list',

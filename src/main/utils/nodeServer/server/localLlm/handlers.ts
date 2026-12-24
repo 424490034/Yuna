@@ -89,6 +89,7 @@ import { VISION_MCP_SERVER_NAME, VISION_MCP_TOOL_SPECS } from '../../../localLlm
 import { startVisionMcpHttpServer } from '../../../localLlm/visionMcpHttpServer';
 import { makeVisionMcpHandlers, runVisionPrompt, type VisionRuntimeService } from '../../../localLlm/visionToolRuntime';
 import { discoverRemoteModels } from '../../../localLlm/remoteDiscovery';
+import { readDocumentFileText } from '../../../localLlm/documentText';
 import { getRemoteRuntime } from '../../../localLlm/remoteRuntime';
 import { buildVisionSkillMarkdown, resolveStdioBridgePath } from '../../../localLlm/visionSkillPackage';
 import { SkillService } from '../../../aiRuntime/skills/SkillService';
@@ -1014,6 +1015,13 @@ export interface LocalLlmRouteHandlers {
   writingRecordsExport: () => Promise<{ file: string; count: number }>;
   writingRecordsClear: () => Promise<{ ok: true }>;
   // Office 文本读取
+  documentPickText: () => Promise<{
+    ok: boolean;
+    fileName?: string;
+    text?: string;
+    error?: string;
+    truncated?: boolean;
+  }>;
   officeRead: (
     context?: LocalLlmHandlerContext<{ path: string }>,
   ) => Promise<{ ok: true; text: OfficeText } | { ok: false; error: string }>;
@@ -1462,6 +1470,10 @@ export function createLocalLlmHandlers(
         dataDir: path.join(path.dirname(service.getConfigFilePath()), 'rag'),
         embedder: ragEmbedder,
         readPdf: (target, signal) => readPdfPages(target, signal),
+        readOfficeText: async (target) => {
+          const bytes = await fsPromises.readFile(target);
+          return readOffice(new Uint8Array(bytes)).text;
+        },
         onChange: () => undefined,
       });
     }
@@ -4803,6 +4815,27 @@ export function createLocalLlmHandlers(
         throw unavailable();
       }
     },
+    async documentPickText() {
+      const res = await dialog.showOpenDialog({
+        title: '选择要附加给模型的文档',
+        properties: ['openFile'],
+        filters: [
+          { name: '支持文档', extensions: ['pdf', 'docx', 'xlsx', 'pptx', 'txt', 'md', 'markdown', 'csv'] },
+        ],
+      });
+      if (res.canceled || !res.filePaths[0]) return { ok: false };
+      try {
+        const out = await readDocumentFileText(res.filePaths[0]);
+        return {
+          ok: true as const,
+          fileName: path.basename(res.filePaths[0]),
+          text: out.text,
+          truncated: out.truncated,
+        };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : '读取文档失败' };
+      }
+    },
     async officeRead(context) {
       const body = context?.requestBody?.body;
       if (!isRecord(body) || typeof body.path !== 'string' || !body.path.trim()) throw unavailable();
@@ -5071,11 +5104,37 @@ export function createLocalLlmHandlers(
               inputSchema: def.inputSchema,
             }))
           : [];
+        // 本地文档读取内置工具（read_pdf / read_office）
+        const docTools: ReToolInfo[] = [
+          {
+            serverId: 'builtin-docs',
+            serverName: 'docs',
+            name: 'read_pdf',
+            description: 'Read text from a local PDF file by absolute path.',
+            inputSchema: {
+              type: 'object',
+              properties: { path: { type: 'string', description: 'Absolute path of a .pdf file' } },
+              required: ['path'],
+            },
+          },
+          {
+            serverId: 'builtin-docs',
+            serverName: 'docs',
+            name: 'read_office',
+            description: 'Read text from a local Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file by absolute path.',
+            inputSchema: {
+              type: 'object',
+              properties: { path: { type: 'string', description: 'Absolute path of .docx/.xlsx/.pptx file' } },
+              required: ['path'],
+            },
+          },
+        ];
         const listTools = async (): Promise<ReToolInfo[]> => [
           ...(await listReaTools()),
           ...webTools,
           ...skillTools,
           ...cloneTools,
+          ...docTools,
           ...(pythonSettings.enabled
             ? [
                 {
@@ -5092,6 +5151,22 @@ export function createLocalLlmHandlers(
           tool: ReToolInfo,
           args: Record<string, unknown>,
         ): Promise<{ text: string; isError: boolean }> => {
+          if (tool.serverId === 'builtin-docs') {
+            const target = typeof args.path === 'string' ? args.path.trim() : '';
+            const ext = path.extname(target).toLowerCase();
+            if (tool.name === 'read_pdf' && ext !== '.pdf') {
+              return { text: 'read_pdf 仅支持 .pdf 文件路径', isError: true };
+            }
+            if (tool.name === 'read_office' && !['.docx', '.xlsx', '.pptx'].includes(ext)) {
+              return { text: 'read_office 仅支持 .docx/.xlsx/.pptx 文件路径', isError: true };
+            }
+            try {
+              const out = await readDocumentFileText(target, { maxChars: 40_000 });
+              return { text: out.truncated ? `${out.text}\n\n(内容过长已截断前 40000 字)` : out.text, isError: false };
+            } catch (error) {
+              return { text: error instanceof Error ? error.message : '读取文档失败', isError: true };
+            }
+          }
           if (tool.serverId === 'builtin-web') {
             const result = await runWebTool(tool.name, args, {
               settings: () => webSettings,

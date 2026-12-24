@@ -156,7 +156,7 @@ export function RagWorkspace(): ReactElement {
         <HeadTitleBox>
           <Eyebrow>本地检索 · 嵌入索引</Eyebrow>
           <ViewTitle>文档</ViewTitle>
-          <MetaLine>把笔记、PDF、代码所在文件夹加入嵌入索引；先在右侧选择嵌入模型，再在对话中引用文档块。</MetaLine>
+      <MetaLine>把笔记、PDF、Word/Excel/PPT、代码所在文件夹加入嵌入索引；先在右侧选择嵌入模型，再在对话中引用文档块。</MetaLine>
         </HeadTitleBox>
         <HeadActions>
           <ChipPill $tone={folders.length > 0 ? 'success' : 'neutral'}>已索引 {folders.length} 个文件夹</ChipPill>

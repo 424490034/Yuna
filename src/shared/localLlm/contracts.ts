@@ -1414,6 +1414,7 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   visionGatewayStart: { name: 'LocalLlmVisionGatewayStart', path: '/local-llm/vision/gateway-start' },
   visionGatewayStop: { name: 'LocalLlmVisionGatewayStop', path: '/local-llm/vision/gateway-stop' },
   visionSkillInstall: { name: 'LocalLlmVisionSkillInstall', path: '/local-llm/vision/skill-install' },
+  documentPickText: { name: 'LocalLlmDocumentPickText', path: '/local-llm/document/pick-text' },
   // 开始下载 Hugging Face 仓库中的 GGUF 文件
   downloadDiscoverFile: { name: 'LocalLlmDiscoverDownload', path: '/local-llm/discover/download' },
   // 网络源可达性与延迟体检

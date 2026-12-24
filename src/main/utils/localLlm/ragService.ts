@@ -8,6 +8,7 @@ import {
   embedPrefixes,
   isRagFile,
   RAG_PDF_EXTENSIONS,
+  RAG_OFFICE_EXTENSIONS,
   RAG_SKIP_DIRS,
   ragExtension,
   type RagFolder,
@@ -72,6 +73,8 @@ export interface RagDeps {
   embedder: Embedder;
   // 读取 PDF 各页文本（null = 跳过 PDF）
   readPdf?: (path: string, signal?: AbortSignal) => Promise<{ page: number; text: string }[]>;
+  // 读取 Office 文件纯文本（null = 跳过 Office）
+  readOfficeText?: (path: string, signal?: AbortSignal) => Promise<string>;
   onChange: (folders: RagFolder[]) => void;
 }
 
@@ -303,6 +306,12 @@ export class RagService {
       if (!this.deps.readPdf || size > MAX_PDF_BYTES) return null;
       const pages = await this.deps.readPdf(full, signal);
       return chunkPages(pages).map((c) => ({ text: c.text, page: c.page }));
+    }
+    if (RAG_OFFICE_EXTENSIONS.has(ext)) {
+      if (!this.deps.readOfficeText || size > MAX_TEXT_BYTES * 4) return null;
+      const text = await this.deps.readOfficeText(full, signal);
+      if (!text.trim()) return null;
+      return chunkText(text, ext).map((c) => ({ text: c.text, line0: c.line0, line1: c.line1 }));
     }
     if (size > MAX_TEXT_BYTES) return null;
     const buf = await fs.readFile(full);
