@@ -12,7 +12,7 @@
 
 use crate::db::RowExt;
 use crate::ide_bridge;
-use crate::{approvals, bots, groups, py, registry, server};
+use crate::{approvals, bots, groups, py, registry, router, server};
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -198,6 +198,27 @@ pub fn members_snapshot(chat: &Value) -> Value {
         })
         .collect();
     json!({"leadId": lead, "members": list, "workspace": workspace(chat), "enabled": enabled(chat), "approvalMode": approval_mode(chat)})
+}
+
+/// 成员在其它群/后台的忙状态（R3.7）：A 群派了活，B 群调度员也能看见。
+/// 返回 bot_id → true（其它群轮次忙或后台任务在跑）；只在有跨群忙时才有键。
+pub fn cross_group_busy(chat: &Value, exclude_chat_id: i64) -> Value {
+    let mut out = json!({});
+    for id in bots::ids_of(chat) {
+        // 其它群的轮次忙
+        let cross_turn = {
+            let busy = groups::busy_all();
+            busy.iter().any(|(cid, set)| *cid != exclude_chat_id && *set == id)
+        };
+        // 后台任务在跑（其它会话；当前群自己的后台任务不算跨群）
+        let cross_task = router::tasks()
+            .into_iter()
+            .any(|t| t.bot_id == id && t.status() == "running" && t.chat_id != exclude_chat_id);
+        if cross_turn || cross_task {
+            out[id.to_string()] = json!(true);
+        }
+    }
+    out
 }
 
 /// 调桥：构造 teamId + 成员快照 + 动作入参；桥错误或未启用一律返回错误文本（不降级）。
@@ -960,6 +981,8 @@ async fn tool_send_message(chat: &Value, from_bot: i64, args: &Value) -> registr
 fn tool_list_agents(chat: &Value, self_bot: i64) -> registry::Out {
     let chat_id = chat["id"].as_i64().unwrap_or(0);
     let busy = crate::groups::busy_bots(chat_id);
+    // 跨群忙状态（R3.7）：别的群在用这个成员或它在跑后台任务
+    let cross = cross_group_busy(chat, chat_id);
     let agents: Vec<Value> = roster(chat)
         .into_iter()
         .map(|(id, name, is_lead, instructions)| {
@@ -970,6 +993,7 @@ fn tool_list_agents(chat: &Value, self_bot: i64) -> registry::Out {
                 "instructions": instructions,
                 "unread": inbox_unread_count(chat_id, id),
                 "busy": busy.contains(&id),
+                "crossBusy": py::truthy(&cross[id.to_string()]),
                 "isSelf": id == self_bot,
             })
         })
@@ -1044,11 +1068,13 @@ pub fn policy_block(chat: &Value) -> String {
         "never" => t!("本群审批策略是「总是拒绝」：需要确认的操作会被自动拒绝，请安排不需要确认的做法，或提醒用户调整群设置。"),
         _ => t!("本群审批策略是「每次询问」：需要确认的操作会请用户确认。"),
     };
+    let cross_line = t!("list_agents 的 crossBusy 表示该成员正在别的群或后台干活——派急活前先看负载，别把活压给忙的人。");
     format!(
-        "{} {}\n{}\n{}",
+        "{} {}\n{}\n{}\n{}",
         t!("本群已开启团队模式，成员共享同一块任务板（由 IDE 托管，持久化），团队内用 lead / member-1… 称呼成员（list_agents 可查）。"),
         ws_line,
         approval_line,
+        cross_line,
         t!(
             "任务板流程：team_task_list 看板 → team_task_get 读详情 → team_task_update 认领（claim，带 expected_revision，成功后拿到新 revision）→ 干活 → complete；依赖没完成的 pending 任务不能认领。每个成员都是独立智能体，不是协调员的子代理：自己的任务自己做，也可按任务用 ide_delegate 或 team_spawn_subagent 下放。只有协调者能建顶层任务或把任务改派给别的成员；成员只在自己负责的任务下用 parent_task_id 建子任务，或用 team_spawn_subagent 派自己的子代理。子代理用 sub:<身份>/sub-N 记账，不进花名册、不能被 @，产出由所属成员汇总；嵌套最多 3 层。要转给平级成员时，用 send_message 给 lead 说清任务编号、原因和建议接手人，请求改派；需要立即处理就再 handoff 给 lead，由 lead 决定改派。写范围重叠只是提示不是锁。任务变化不会自动叫醒谁——需要谁行动就用 send_message 发留言（对方下次被叫醒时收到未读留言，群里也会出现一条留言记录），也可以用 handoff 马上交给它接着说。wait_agent 只等自己的收件箱新留言（任务完成不会结束等待）；只有协调者能 interrupt_agent 中止成员的当前轮次。"
         ),

@@ -185,6 +185,14 @@ pub fn busy_bots(chat_id: i64) -> std::collections::HashSet<i64> {
     BUSY.lock().get(&chat_id).cloned().unwrap_or_default()
 }
 
+/// 全部群的忙轮次快照（(chat_id, bot_id) 集合拷贝）：跨群忙状态查询用
+pub fn busy_all() -> Vec<(i64, i64)> {
+    BUSY.lock()
+        .iter()
+        .flat_map(|(cid, set)| set.iter().map(move |b| (*cid, *b)))
+        .collect()
+}
+
 /// 中止某成员在当前群的轮次（中断信号：由 router 检查后停止该成员本轮的工具循环）
 /// 返回是否发出过中断（不在忙时返回 false）
 pub fn interrupt_member(chat_id: i64, bot_id: i64) -> bool {
