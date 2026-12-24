@@ -46,6 +46,27 @@ let lastPublishAt = 0;
 
 /** 流式发布最小间隔：30fps，避免长 markdown 每帧重解析占满主线程拖慢输入 */
 const MIN_PUBLISH_INTERVAL_MS = 1000 / 30;
+/** 非激活档发布间隔：4fps，后台/失焦窗口的流式 UI 无需全速 */
+const MIN_PUBLISH_INTERVAL_BG_MS = 1000 / 4;
+/** 强制发布等待帧数：激活档超 2 帧、非激活档超 8 帧必发布（杜绝高频写入跳帧饥饿） */
+const FORCE_PUBLISH_PENDING_FRAMES_ACTIVE = 2;
+const FORCE_PUBLISH_PENDING_FRAMES_BG = 8;
+
+/** 非激活门控（窗口隐藏/失焦时降低发布档位） */
+let activeVisible = true;
+/** pending 自上次发布以来等待的帧数（跳帧消除计数） */
+let pendingFrames = 0;
+
+/**
+ * 更新激活可见门控：窗口隐藏/失焦降为 4fps，恢复立即发布滞留 pending。
+ * 由 useStreamingChat 按 visibilitychange/blur/focus 驱动。
+ */
+export function setStreamingActiveVisible(visible: boolean): void {
+	activeVisible = visible;
+	if (visible) {
+		publish(false);
+	}
+}
 
 function subscribe(listener: () => void): () => void {
 	listeners.add(listener);
@@ -63,9 +84,17 @@ export function subscribeStreaming(listener: () => void): () => void {
 }
 
 function publish(force: boolean) {
-	// info 未到发布间隔：保留 pending，下一帧再尝试，避免高频 delta 驱动整棵流式 UI 重渲染
+	// info 未到发布间隔且等待未超帧数上限：保留 pending，下一帧再尝试（跳帧消除见 pendingFrames）
 	const now = performance.now();
-	if (!force && !Object.is(committed, pending) && now - lastPublishAt < MIN_PUBLISH_INTERVAL_MS) {
+	const minInterval = activeVisible ? MIN_PUBLISH_INTERVAL_MS : MIN_PUBLISH_INTERVAL_BG_MS;
+	const maxFrames = activeVisible ? FORCE_PUBLISH_PENDING_FRAMES_ACTIVE : FORCE_PUBLISH_PENDING_FRAMES_BG;
+	if (
+		!force &&
+		!Object.is(committed, pending) &&
+		now - lastPublishAt < minInterval &&
+		pendingFrames + 1 < maxFrames
+	) {
+		pendingFrames += 1;
 		scheduleFlush();
 		return;
 	}
@@ -73,6 +102,7 @@ function publish(force: boolean) {
 		return;
 	}
 	lastPublishAt = now;
+	pendingFrames = 0;
 	committed = pending;
 	for (const listener of listeners) {
 		listener();
