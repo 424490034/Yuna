@@ -126,6 +126,7 @@
     "verify:desktop-package": "tsx scripts/verify-desktop-package-cli.ts",
     "verify:desktop-install": "tsx scripts/verify-desktop-install.ts",
     "release:manifest": "node scripts/generate-release-manifest.mjs",
+    "release:win": "tsx scripts/release-win.ts",
     "security:audit": "node scripts/security-audit.mjs",
     "deps:license-audit": "node scripts/dependency-license-audit.mjs",
     "check:headless-runtime": "node scripts/check-headless-runtime-manifest.mjs",

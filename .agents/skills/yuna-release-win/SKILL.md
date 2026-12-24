@@ -1,0 +1,66 @@
+---
+name: yuna-release-win
+description: Use when the user asks to release Yuna's Windows installer, bump the app version for release, or publish/push the exe to GitHub Releases in this repository (发版、发布 exe、推送 exe 到 release、release:win、Windows 安装包、版本更新).
+---
+
+# Yuna Windows 发版
+
+把本仓库的 Windows 发版固定为两步：先 `install:all` 准备依赖，再 `release:win` 一条命令完成版本升级、打包与 GitHub Release 上传。
+
+## 适用与前置
+
+- 在仓库根目录执行；优先在 `vite` 分支操作，非 `vite` 分支先向用户确认。
+- 仅支持 Windows；需要环境变量 `GH_TOKEN` 或 `GITHUB_TOKEN`（目标仓库 Contents 写权限）。
+- 工作区必须干净；有未提交改动时先停下，让用户提交或清理（仅暂存不够）。
+- 不打印、不写入任何 token，不把 token 放进命令参数。
+
+## 执行步骤
+
+1. 预检
+   - `git status --short --branch`：确认工作区干净、分支正确。
+   - 检查 token 是否存在（只判断有无，不输出值）：PowerShell 用 `[bool]($env:GH_TOKEN -or $env:GITHUB_TOKEN)`。
+   - 读取 `package.json` 的 `version`。用户未指定版本时，明确告知将按默认 patch 升级（如 `0.0.5 → 0.0.6`，release tag 为 `v0.0.6`）。
+2. 安装依赖（必须执行）
+   ```powershell
+   pnpm run install:all
+   ```
+   等到退出码为 0 才能继续；失败直接报告，不进入发版。
+3. 打包并发布（一条命令）
+   ```powershell
+   pnpm run release:win
+   # 指定新版本（必须高于当前版本）
+   pnpm run release:win -- --version 0.1.0
+   # 升 minor / major
+   pnpm run release:win -- --bump minor
+   ```
+   该命令内部依次完成：升级 `package.json` 版本 → 提交 `chore(release): 发布 vX.Y.Z` 并创建本地 tag → 调用 Windows x64 打包 → 校验并上传 exe、`latest.yml`、`.blockmap` → 推送 tag → 创建或复用 release。
+4. 验证并汇报
+   - 只有退出码为 0 且日志出现 `上传资产：` 与三个文件名、release URL 时才能报告成功。
+   - 用 `git log -1 --oneline` 和 `git tag --points-at HEAD` 核对版本提交与 tag。
+   - 向用户报告：新版本、release 链接、上传资产；说明分支没有自动 push、tag 已推送到 GitHub 远端。
+
+## 必须遵守
+
+- **只打包一次**：不要先运行 `pnpm run package`、`pnpm run package:win*` 或 `pnpm run package:win:x64`；`release:win` 内已执行 Windows x64 打包，重复执行会多花约 40 分钟。
+- **只升版本**：不要手改 `package.json`；不要回填低于当前版本的旧 tag（例如当前 `0.0.5` 时不要发 `v0.0.2`）。tag 始终由新版本推导为 `v<version>`。
+- **不改写历史**：禁止 `--force`、`--force-with-lease`、强推；新建版本时远端已有同名 tag 或 release 就停止并选择更高版本，只有 `--resume` 续跑同一 tag 才复用既有 release。
+- **不自动 push 分支**：`release:win` 只推 tag；分支由用户自行 push，除非用户明确要求。
+- **失败不连点**：每步失败先读错误、说明原因；不要反复重试同一命令。
+
+## 失败续跑
+
+- 版本提交或 tag 已生成，但打包/上传失败：在同一个 HEAD 上执行 `pnpm run release:win -- --resume`。
+- 同一版本已有构建产物时，可在 `--resume` 基础上加 `--skip-build` 复用 `release/build`（`--skip-build` 只能与 `--resume` 一起使用）。
+- release 上已有同名资产：先告知用户，经同意才加 `--overwrite` 覆盖，例如 `pnpm run release:win -- --resume --skip-build --overwrite`。
+- 远端 tag 已存在，或 `--resume` 时 HEAD 没有对应 tag：停止并说明，不要强推或移动 tag。
+
+## 命令速查
+
+```powershell
+pnpm run install:all                             # 安装依赖（必须先做）
+pnpm run release:win                            # 默认 patch 升级、打包、发版
+pnpm run release:win -- --version 0.1.0         # 指定更高版本
+pnpm run release:win -- --bump minor            # 指定升级档位
+pnpm run release:win -- --resume                # 续跑已提交的同版本发版
+pnpm run release:win -- --help                  # 全部参数
+```

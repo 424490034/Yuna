@@ -101,7 +101,9 @@ scripts/aihelper/*.txt
 .cursor/commands/
 .opencode/skills/
 .opencode/commands/
-.agents/skills/
+# 技能由工作流安装生成，仅仓库自有的 Windows 发版技能入库
+.agents/skills/*
+!.agents/skills/yuna-release-win/
 .agent/
 # .trae 下的 skills 为 CI 生成，rules 除 trae-plan/trae-spec 外为 CI 生成
 .trae/skills/
