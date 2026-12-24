@@ -35,7 +35,18 @@ export type Chat = {
   unread?: number        // 你还没看过的 Bot 消息数（服务端算的，不含讨论串里的）；页面里用 store 的 unread
 }
 // 调度员巡检的最新结果（team_patrol 事件帧）：alerts 是人可读的告警列表，胶囊据此显示计数与明细
-export type TeamPatrolState = { alerts: string[]; checkedAt: number }
+export type TeamPatrolState = {
+  alerts: string[]
+  checkedAt: number
+  // 任务板三态计数：待认领/进行中/已完成（巡检帧携带）
+  counts?: TeamPatrolCounts
+  // 任务摘要（编号/状态/负责人/标题）：悬浮明细展开任务段用
+  tasks?: TeamPatrolTaskLine[]
+}
+// 任务板三态计数
+export type TeamPatrolCounts = { pending: number; inProgress: number; completed: number }
+// 巡检帧里的单行任务摘要
+export type TeamPatrolTaskLine = { id: string; status: TeamTaskStatus; owner?: string; title: string }
 // 消息的附件（meta.attachments，见 server 的 media.rs）：path 是电脑里的文件，media 是存在服务端的图片（缩略图、给模型看）
 // mac：path 在你的哪台 Mac 上（派到 Mac 上的任务发的文件），没有就在共用电脑里
 export type Attachment = { name: string; size?: number; path?: string; media?: string; mime?: string; w?: number; h?: number; mac?: number }

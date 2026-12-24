@@ -17,12 +17,23 @@ export interface PatrolCapsuleView {
   visible: boolean
   // 正常（无告警）还是有待关注项
   hasAlerts: boolean
-  // 胶囊主文案：巡检正常 / N 项待关注
-  label: string
-  // 悬浮明细行（空列表则只显示「一切正常」一行）
+  // 胶囊主文案：任务状态计数（待认领 n · 进行中 m · 已完成 k）
+  statusLabel: string
+  // 胶囊告警文案：巡检正常 / N 项待关注（无告警时弱化展示）
+  alertLabel: string
+  // 悬浮明细行：告警列表（空列表则只显示「一切正常」一行）
   detailLines: string[]
+  // 悬浮明细里的任务行文案（「task-1 [进行中] 标题 → member-1」），counts 缺省时为空
+  taskLines: string[]
   // 悬浮明细里的检查时间文案（空串表示未知）
   checkedLabel: string
+}
+
+// 状态原文转中文标签
+function statusLabel(status: string): string {
+  if (status === 'in_progress') return '进行中'
+  if (status === 'completed') return '已完成'
+  return '待认领'
 }
 
 // 相对时间文案：刚刚 / N 分钟前 / N 小时前 / N 天前，更早给完整时间
@@ -44,17 +55,29 @@ export function formatPatrolCheckedAt(checkedAt: number, now: number): string {
 export function patrolCapsuleView(input: PatrolCapsuleInput): PatrolCapsuleView {
   // 团队未开启时不显示；没有任何巡检结果时也不显示（避免空胶囊占位）
   if (!input.teamEnabled || !input.patrol) {
-    return { visible: false, hasAlerts: false, label: '', detailLines: [], checkedLabel: '' }
+    return { visible: false, hasAlerts: false, statusLabel: '', alertLabel: '', detailLines: [], taskLines: [], checkedLabel: '' }
   }
   const alerts = input.patrol.alerts ?? []
   const hasAlerts = alerts.length > 0
+  // 任务三态计数文案：巡检帧未携带时（旧版服务）退化为空串不显示
+  const counts = input.patrol.counts
+  const countsText = counts
+    ? `待认领 ${counts.pending} · 进行中 ${counts.inProgress} · 已完成 ${counts.completed}`
+    : ''
   // 相对时间在悬浮层里展示，胶囊本体保持极短
   const checkedLabel = formatPatrolCheckedAt(input.patrol.checkedAt, input.now ?? Date.now())
+  // 任务行：给悬浮明细的任务段
+  const taskLines = (input.patrol.tasks ?? []).map((t) => {
+    const owner = t.owner ? ` → ${t.owner}` : ''
+    return `${t.id} [${statusLabel(t.status)}] ${t.title}${owner}`
+  })
   return {
     visible: true,
     hasAlerts,
-    label: hasAlerts ? `巡检 · ${alerts.length} 项待关注` : '巡检正常',
+    statusLabel: countsText,
+    alertLabel: hasAlerts ? `巡检 · ${alerts.length} 项待关注` : '巡检正常',
     detailLines: hasAlerts ? alerts : ['任务板一切正常'],
+    taskLines,
     checkedLabel,
   }
 }

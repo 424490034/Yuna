@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { syncLang, t } from './i18n'
-import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, IdeDelegation, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState, TeamPatrolState } from './types'
+import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, IdeDelegation, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState, TeamPatrolState, TeamPatrolTaskLine } from './types'
 import { notice } from './components/Dialog'
 import { desktop } from './desktop'
 
@@ -37,6 +37,8 @@ type WsEvent = {
   ide_task?: IdeDelegation
   alerts?: unknown
   checkedAt?: number
+  counts?: unknown
+  tasks?: unknown
 }
 
 // 任务过程事件（task_step）：过程队列里先排着，加载回来后按顺序补上
@@ -664,9 +666,18 @@ function handle(d: WsEvent) {
       break
     }
     case 'team_patrol': {
-      // info 调度员巡检结果帧：更新群聊巡检胶囊的告警列表（不产生对话流消息）
+      // info 调度员巡检结果帧：更新群聊巡检胶囊的告警列表与任务状态计数（不产生对话流消息）
       const alerts = Array.isArray(d.alerts) ? d.alerts.filter((x): x is string => typeof x === 'string') : []
-      set(s => ({ teamPatrol: { ...s.teamPatrol, [cid]: { alerts, checkedAt: d.checkedAt ?? Date.now() } } }))
+      const rawCounts = (d as { counts?: unknown }).counts as { pending?: unknown; inProgress?: unknown; completed?: unknown } | undefined
+      const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0)
+      const counts = rawCounts ? { pending: num(rawCounts.pending), inProgress: num(rawCounts.inProgress), completed: num(rawCounts.completed) } : undefined
+      const rawTasks = (d as { tasks?: unknown }).tasks
+      const tasks = Array.isArray(rawTasks)
+        ? rawTasks.filter((x): x is { id: string; status: string; owner?: string; title: string } =>
+            Boolean(x) && typeof (x as { id?: unknown }).id === 'string' && typeof (x as { status?: unknown }).status === 'string' && typeof (x as { title?: unknown }).title === 'string')
+            .map((x) => ({ id: x.id, status: x.status as TeamPatrolTaskLine['status'], owner: typeof x.owner === 'string' ? x.owner : undefined, title: x.title }))
+        : undefined
+      set(s => ({ teamPatrol: { ...s.teamPatrol, [cid]: { alerts, checkedAt: d.checkedAt ?? Date.now(), ...(counts ? { counts } : {}), ...(tasks ? { tasks } : {}) } } }))
       break
     }
     case 'task_step': {

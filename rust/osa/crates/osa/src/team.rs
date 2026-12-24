@@ -590,8 +590,33 @@ impl Drop for PatrolGuard {
 }
 
 /// 构造一帧巡检状态广播（team_patrol）：前端巡检胶囊据此显示计数与明细。
-fn patrol_frame(chat_id: i64, alerts: Vec<String>, checked_at_ms: f64) -> Value {
-    json!({"type": "team_patrol", "chat_id": chat_id, "alerts": alerts, "checkedAt": checked_at_ms})
+fn patrol_frame(chat_id: i64, alerts: Vec<String>, checked_at_ms: f64, tasks: &[Value]) -> Value {
+    // 三态计数与胶囊任务摘要：待认领/进行中/已完成 + 每个任务的一行状态（编号+状态+负责人）
+    let mut pending = 0u32;
+    let mut doing = 0u32;
+    let mut done = 0u32;
+    let mut lines: Vec<Value> = Vec::new();
+    for t in tasks {
+        match t["status"].as_str().unwrap_or("pending") {
+            "completed" => done += 1,
+            "in_progress" => doing += 1,
+            _ => pending += 1,
+        }
+        lines.push(json!({
+            "id": t["id"],
+            "status": t["status"],
+            "owner": t["owner"].as_str().unwrap_or(""),
+            "title": t["title"],
+        }));
+    }
+    json!({
+        "type": "team_patrol",
+        "chat_id": chat_id,
+        "alerts": alerts,
+        "checkedAt": checked_at_ms,
+        "counts": {"pending": pending, "inProgress": doing, "completed": done},
+        "tasks": lines,
+    })
 }
 
 /// 检查一个团队：读任务板、算变化/异常、必要时唤醒 lead 做只读巡检判断。
@@ -608,7 +633,7 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
     if !tasks.iter().any(|t| t["status"].as_str() != Some("completed")) {
         // 没有未完成任务时清空基线、只记检查时间：之后有新任务从新基线开始，且不会每个 tick 都查一次；
         // 同步广播一帧空告警，前端巡检胶囊据此归零
-        server::broadcast(patrol_frame(chat_id, vec![], py::now() * 1000.0));
+        server::broadcast(patrol_frame(chat_id, vec![], py::now() * 1000.0, &patrol_compact(&tasks)));
         crate::db::exec(
             "insert into team_patrol(chat_id, state, last_run) values(?,'{}',?)
              on conflict(chat_id) do update set state='{}', last_run=excluded.last_run",
@@ -621,7 +646,7 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
     let alerts = patrol_alerts(&cur, now_ms, patrol_stall_s());
     // info 每次检查结果都广播一帧巡检状态：前端群聊左上角的巡检胶囊据此显示计数与明细，
     // info 不再往对话流里写巡检记录（太占位置），lead 的巡检输入仍走收件箱语义唤醒。
-    server::broadcast(patrol_frame(chat_id, alerts.clone(), now_ms));
+    server::broadcast(patrol_frame(chat_id, alerts.clone(), now_ms, &cur));
     let prev_raw = crate::db::scalar("select state from team_patrol where chat_id=?", params![chat_id]);
     let prev: Option<Value> = prev_raw.as_str().and_then(|s| serde_json::from_str(s).ok());
     let prev_tasks = prev.as_ref().and_then(|v| v["tasks"].as_array().cloned()).unwrap_or_default();
@@ -1188,15 +1213,31 @@ mod tests {
 
     #[test]
     fn patrol_frame_carries_type_chat_and_alerts() {
-        let frame = patrol_frame(4, vec!["停滞:task-1".to_string()], 1_800_000_000_000.0);
+        let tasks = vec![
+            json!({"id": "task-1", "title": "登录接口", "status": "in_progress", "owner": "member-1"}),
+            json!({"id": "task-2", "title": "H5 页面", "status": "pending", "owner": "member-2"}),
+            json!({"id": "task-3", "title": "验收", "status": "completed", "owner": "member-1"}),
+        ];
+        let frame = patrol_frame(4, vec!["停滞:task-1".to_string()], 1_800_000_000_000.0, &tasks);
         assert_eq!(frame["type"], "team_patrol");
         assert_eq!(frame["chat_id"], 4);
         assert_eq!(frame["alerts"][0], "停滞:task-1");
         assert_eq!(frame["checkedAt"], 1_800_000_000_000.0f64);
+        // 三态计数
+        assert_eq!(frame["counts"]["pending"], 1);
+        assert_eq!(frame["counts"]["inProgress"], 1);
+        assert_eq!(frame["counts"]["completed"], 1);
+        // 任务摘要：编号/状态/负责人/标题都在
+        assert_eq!(frame["tasks"].as_array().map(|a| a.len()), Some(3));
+        assert_eq!(frame["tasks"][0]["id"], "task-1");
+        assert_eq!(frame["tasks"][0]["owner"], "member-1");
+        assert_eq!(frame["tasks"][2]["status"], "completed");
         // 空告警帧（胶囊归零用）结构一致
-        let empty = patrol_frame(7, vec![], 0.0);
+        let empty = patrol_frame(7, vec![], 0.0, &[]);
         assert_eq!(empty["type"], "team_patrol");
         assert_eq!(empty["alerts"].as_array().map(|a| a.len()), Some(0));
+        assert_eq!(empty["counts"]["pending"], 0);
+        assert_eq!(empty["tasks"].as_array().map(|a| a.len()), Some(0));
     }
 
     #[test]

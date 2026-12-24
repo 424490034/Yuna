@@ -11,7 +11,7 @@ interface TeamPatrolCapsuleProps {
   chat: Chat
 }
 
-// 群聊左上角的调度员巡检胶囊：小圆点状态 + 计数文案，悬浮/点击展开告警明细
+// 群聊左上角的调度员巡检胶囊：任务三态计数 + 告警文案，悬浮/点击展开明细
 export default function TeamPatrolCapsule({ chat }: TeamPatrolCapsuleProps) {
   // 该群最新巡检状态（WS team_patrol 帧更新）
   const patrol = useStore((s) => s.teamPatrol[chat.id])
@@ -38,11 +38,14 @@ export default function TeamPatrolCapsule({ chat }: TeamPatrolCapsuleProps) {
         className="patrol-capsule-pill"
         onClick={() => setOpen(true)}
         aria-expanded={open}
-        aria-label={t('调度员巡检：{label}', { label: view.label })}
-        title={view.label}
+        aria-label={t('调度员巡检：{label}，任务板：{status}', { label: view.alertLabel, status: view.statusLabel })}
+        title={`${view.statusLabel} · ${view.alertLabel}`}
       >
-        <span className="patrol-capsule-dot" aria-hidden="true" />
-        <span className="patrol-capsule-label">{view.label}</span>
+        {view.statusLabel && <span className="patrol-capsule-status">{view.statusLabel}</span>}
+        <span className="patrol-capsule-alert">
+          <span className="patrol-capsule-dot" aria-hidden="true" />
+          <span>{view.alertLabel}</span>
+        </span>
       </button>
       {open && (
         <div className="patrol-capsule-pop" role="status">
@@ -50,11 +53,20 @@ export default function TeamPatrolCapsule({ chat }: TeamPatrolCapsuleProps) {
             <span>{view.hasAlerts ? t('{n} 项待关注', { n: view.detailLines.length }) : t('任务板一切正常')}</span>
             {view.checkedLabel && <span className="muted small">{view.checkedLabel}</span>}
           </div>
-          <ul className="patrol-capsule-list">
-            {view.detailLines.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
+          {view.taskLines.length > 0 && (
+            <ul className="patrol-capsule-tasks">
+              {view.taskLines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {view.hasAlerts && (
+            <ul className="patrol-capsule-list">
+              {view.detailLines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
           <button
             type="button"
             className="patrol-capsule-board"
