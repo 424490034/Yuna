@@ -89,6 +89,7 @@ jest.mock('../pluginPreflightRuntime', () => ({
 }));
 jest.mock('../pluginDirSnapshot', () => ({
   readPluginDirSnapshotSync: () => ({ manifestPath: null }),
+  readPluginDirSnapshotForDiscovery: () => ({ manifestPath: null }),
   invalidatePluginDirSnapshot: () => undefined,
 }));
 

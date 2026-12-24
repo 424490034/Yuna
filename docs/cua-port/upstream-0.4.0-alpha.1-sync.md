@@ -56,16 +56,38 @@
 
 ## 六、性能项
 
-本次未增加额外性能补丁。CUA 动画零权重跳过、帧转发与预览的包内优化随 `0.4.0-alpha.1` 升级获得；上游 `ui-code-viewer`、CodeMirror 与语法包裁剪面向不同的编辑器实现，本仓为 Monaco/Shiki，无同构落点，不强搬。
+### 6.1 随包升级获得
+
+CUA 动画零权重跳过、帧转发与预览的包内优化随 `0.4.0-alpha.1` 升级获得；上游 `ui-code-viewer`、CodeMirror 与语法包裁剪面向不同的编辑器实现，本仓为 Monaco/Shiki，无同构落点，不强搬。
+
+### 6.2 工具卡按可见性延迟工作
+
+- 折叠态不再解析 `read`、`find`、`web_search` 等只在展开区使用的详情；`formatArgs`、`formatResult` 只在展开后执行并随参数/展开状态缓存。
+- keyed 工具视图（如 CUA 动作行）不再构造通用摘要、媒体路径、错误预览和 read 警告。
+- 通用摘要按入参引用缓存；未知工具摘要限制字符串、数组和对象字段的预览量，不再为了 80 字标题序列化整个大参数对象/数组。
+- 新增性能回归：折叠 `web_search` 不调用解析器；包含超大数组的参数不会在摘要阶段读取尾部字段。
+
+### 6.3 插件管理目录快照按发现代际缓存
+
+- 在已有的目录快照 LRU 与插件扫描 LRU 上，增加按 `pluginDiscoveryVersion` 的快速命中：同一发现代际内直接复用快照，跳过全目录递归指纹；安装、卸载、启停、刷新、HMR 或文件监听递增发现代际后，重新校验目录指纹。
+- 完整性校验与激活前清单校验继续使用带指纹的严格读取，不以代际缓存替代安全校验；显示摘要、诊断与前置检查使用代际快读。显式 `reloadPlugin` 先释放目录快照，避免读取旧清单。
+- 360 次缓存命中（60 个插件、每插件 18 个文件、6 轮）的微基准：传统每次指纹校验 282.4ms，代际快读 1.1ms；该数据只反映目录快照读取路径，不等同于端到端 UI 收益。
+
+### 6.4 其他上游性能项评估
+
+- `ui-code-viewer` 搜索缓存、CodeMirror 大结果回退、语法包裁剪：本仓为 Monaco/Shiki，无同构实现，不搬。
+- 官方 `plugin-manager` 的 inventory 延迟读取、插件元数据共享缓存、按名称裁剪 bundle 查询：目标自研插件管理/市场不走对应官方 UI store；已吸收“按发现代际缓存并显式失效”的设计到目录快照，未复制整套官方 store。
+- `session-title` 投影缓存等依赖官方会话投影链路的优化，目标路径不同，未强行改入。
+- Cordis 错误栈延迟、共享工具行监听器等提交位于官方 UI 工具包与 vendor Cordis；目标自有工具卡与上下文垫片结构不同，本轮只采用可见性延迟原则，不整段搬运。
 
 ## 七、验证记录
 
 - `scripts/check-dependency-placement.mjs`：通过（依赖放置正确）。
 - 依赖安装：使用隔离 Node 24.22.3 完成，`pnpm-lock.yaml` 中旧 `0.3.0-rc.2` 行为 0。
 - 原生构建：`prepare-cua-artifacts.mjs --arch x64` 通过，1502 项 C# 协议测试通过。
-- 关联 Jest：最终相关集合 155 个套件、1361 项测试全部通过；主进程插件管理/设置集合此前也以 154 个套件、1343 项通过。新增任务模型数据面/组件测试 11 项，CUA 预览工厂回归测试 6 项通过。
-- TypeScript：最终 `pnpm run typecheck` 退出码 0。
-- 改动文件 lint：`pnpm run lint:changed` 退出码 0，0 error（仅有一个既有 ignored 文件 warning）。
+- 关联 Jest：基础同步相关集合 155 个套件、1361 项测试全部通过；追加性能优化后，插件主进程 144 个套件、1304 项测试通过，工具卡 7 个套件、29 项测试通过。新增任务模型数据面/组件测试 11 项，CUA 预览工厂回归测试 6 项通过。
+- TypeScript：追加优化后最终 `pnpm run typecheck` 退出码 0。
+- 改动文件 lint：追加优化后 `pnpm run lint:changed` 退出码 0；规则检查 `pnpm run rules:check` 全部通过。
 - 规则与打包资源：`pnpm run rules:check`、`pnpm run check:package-resources` 均通过。
 - 实机：以 `PORT=5317`、CDP `9313`、Inspector `9314`、专用 userData 启动 `start:debug:ide`。生态→插件页显示“自动电脑操作”卡片、预览图实际加载为 640×360，配置入口可打开；CUA 设置详情在浅色与深色主题下均完整可读。默认开关实测为：CUA 开启、实时预览开、操作动画开、系统键鼠开关开，系统键鼠说明为“无需再次确认”。CUA host 远程返回 `platform=windows`、`sessionLocked=false`、`captureAvailable=true`、`helper=dsh-cua-windows`，预览与动画均可用；`models/catalog` 与 `settings/describe` 远程面正常返回。
 - 实机启动环境：代理壳默认继承 `ELECTRON_RUN_AS_NODE=1`，需在该 worktree 的测试启动命令中移除，否则 Electron 被当作普通 Node 执行；此变量未写入仓库。

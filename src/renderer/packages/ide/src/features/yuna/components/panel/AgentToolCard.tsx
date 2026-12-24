@@ -104,8 +104,39 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 				.join(' ');
 		}
 		default:
-			return JSON.stringify(args).slice(0, 80);
+			return JSON.stringify(args, createSummaryReplacer()).slice(0, 80);
 	}
+}
+
+/** 摘要只保留足够填满单行预览的参数字段，避免为 80 字摘要遍历整个大数组 */
+function createSummaryReplacer(): (key: string, value: unknown) => unknown {
+	const bounded = new WeakSet<object>();
+	return (_key: string, value: unknown): unknown => {
+		if (typeof value === 'string') {
+			return value.length > 160 ? `${value.slice(0, 160)}…` : value;
+		}
+		if (Array.isArray(value) && value.length > 8 && !bounded.has(value)) {
+			bounded.add(value);
+			const preview: unknown[] = [...value.slice(0, 8), `… ${value.length - 8} more`];
+			bounded.add(preview);
+			return preview;
+		}
+		if (value && typeof value === 'object' && !bounded.has(value)) {
+			const record = value as Record<string, unknown>;
+			const keys = Object.keys(record);
+			if (keys.length > 12) {
+				bounded.add(value);
+				const preview: Record<string, unknown> = {};
+				for (const key of keys.slice(0, 12)) {
+					preview[key] = record[key];
+				}
+				preview['...'] = `${keys.length - 12} more`;
+				bounded.add(preview);
+				return preview;
+			}
+		}
+		return value;
+	};
 }
 
 /** 写文件工具名集合（模型原始下发名） */
@@ -217,7 +248,11 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 	const toolKey = `agent.tool.${segment.name}`;
 	const translated = t(toolKey);
 	const label = translated !== toolKey ? translated : segment.name;
-	const summary = summarizeArgs(segment.name, segment.args);
+	// info 摘要随入参引用缓存；keyed 工具视图由专属组件渲染，不构造通用摘要
+	const summary = useMemo(
+		() => (hasKeyedToolView ? '' : summarizeArgs(segment.name, segment.args)),
+		[hasKeyedToolView, segment.name, segment.args],
+	);
 	/** read 目标路径：用于按扩展名分流 Markdown / 图片 */
 	const readPath = String(
 		segment.args.file_path ?? segment.args.path ?? segment.args.relPath ?? ''
@@ -232,22 +267,43 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 	);
 	const resultTruncated = resultText.length > RESULT_PREVIEW_CHARS;
 	// info 音视频预览路径：显式 mediaPath 优先，其次音视频入参，最后 speak.filePath
-	const derivedMediaPath = resolveToolMediaPath({
-		...(segment.mediaPath ? { mediaPath: segment.mediaPath } : {}),
-		name: segment.name,
-		args: segment.args,
-		...(segment.result !== undefined ? { result: resultText } : {}),
-	});
+	const derivedMediaPath = useMemo(
+		() =>
+			hasKeyedToolView
+				? undefined
+				: resolveToolMediaPath({
+						...(segment.mediaPath ? { mediaPath: segment.mediaPath } : {}),
+						name: segment.name,
+						args: segment.args,
+						...(segment.result !== undefined ? { result: resultText } : {}),
+					}),
+		[hasKeyedToolView, segment.mediaPath, segment.name, segment.args, segment.result, resultText],
+	);
+	// info 完整参数格式化只发生在通用卡展开态
+	const formattedArgs = useMemo(
+		() => (expanded && !hasKeyedToolView ? formatArgs(segment.name, segment.args) : ''),
+		[expanded, hasKeyedToolView, segment.name, segment.args],
+	);
+	// info 结果格式化只在展开态执行，切换结果展开时复用缓存
+	const formattedResult = useMemo(
+		() => (expanded && hasResult && !hasKeyedToolView ? formatResult(resultText, resultExpanded) : ''),
+		[expanded, hasResult, hasKeyedToolView, resultText, resultExpanded],
+	);
 
 	// info find 专用卡视图：仅 find 类工具且有可解析 details 时启用，否则回退通用卡
 	const findView = useMemo(
-		() => (isFindResultTool(segment.name) ? parseFindDetails(segment.findDetails) : null),
-		[segment.name, segment.findDetails],
+		() => {
+			if (!expanded || hasKeyedToolView || !isFindResultTool(segment.name)) {
+				return null;
+			}
+			return parseFindDetails(segment.findDetails);
+		},
+		[expanded, hasKeyedToolView, segment.name, segment.findDetails],
 	);
 
 	/** 错误预览：失败结果首行单行展示，完整错误仍在结果区 */
 	const errorPreview = useMemo(() => {
-		if (!isFailure || !resultText) {
+		if (hasKeyedToolView || !isFailure || !resultText) {
 			return '';
 		}
 		const firstLine = resultText
@@ -260,25 +316,25 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 		return firstLine.length > RESULT_PREVIEW_CHARS
 			? `${firstLine.slice(0, RESULT_PREVIEW_CHARS - 1)}…`
 			: firstLine;
-	}, [isFailure, resultText]);
+	}, [hasKeyedToolView, isFailure, resultText]);
 
 	/** read 警告行：仅真实 details 存在时产出，失败态不渲染 */
 	const readNotes = useMemo(
-		() => buildReadNoteLines(segment.readDetails, t),
-		[segment.readDetails, t],
+		() => (hasKeyedToolView ? [] : buildReadNoteLines(segment.readDetails, t)),
+		[hasKeyedToolView, segment.readDetails, t],
 	);
 
 	/** 网页搜索详情：仅成功结果可解析时提供，缺失回退通用结果区 */
 	const webSearchDetails = useMemo(() => {
-		if (!isWebSearchToolName(segment.name) || segment.success === false) {
+		if (!expanded || hasKeyedToolView || !isWebSearchToolName(segment.name) || segment.success === false) {
 			return null;
 		}
 		return parseWebSearchToolResult(resultText);
-	}, [segment.name, segment.success, resultText]);
+	}, [expanded, hasKeyedToolView, segment.name, segment.success, resultText]);
 
 	/** read 结果分流视图：仅 read 工具成功结果启用，其余沿用通用结果区 */
 	const readView = useMemo(() => {
-		if (!hasResult || !isReadToolName(segment.name) || segment.success === false) {
+		if (!expanded || hasKeyedToolView || !hasResult || !isReadToolName(segment.name) || segment.success === false) {
 			return null;
 		}
 		return resolveReadResultView({
@@ -295,6 +351,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 			...(segment.mediaHeight !== undefined ? { height: segment.mediaHeight } : {}),
 		});
 	}, [
+		expanded,
+		hasKeyedToolView,
 		hasResult,
 		segment.name,
 		segment.success,
@@ -421,14 +479,14 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 						<>
 							<div className="ref-tool-card-section">
 								<div className="ref-tool-card-section-title">{t('agent.toolCard.args')}</div>
-								<pre className="ref-tool-card-pre">{formatArgs(segment.name, segment.args)}</pre>
+								<pre className="ref-tool-card-pre">{formattedArgs}</pre>
 							</div>
 							{findView ? (
 								<AgentFindCard details={segment.findDetails} onOpenFile={onOpenFile} />
 							) : hasResult ? (
 								<div className="ref-tool-card-section">
 									<div className="ref-tool-card-section-title">{t('agent.toolCard.result')}</div>
-									<pre className="ref-tool-card-pre">{formatResult(resultText, resultExpanded)}</pre>
+									<pre className="ref-tool-card-pre">{formattedResult}</pre>
 									{resultTruncated && (
 										<button
 											type="button"

@@ -17,7 +17,7 @@ import {
   isRecognizedPluginDirectorySync,
   readYunaPluginInstallMetaSync,
 } from './pluginFs';
-import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync, type PluginDirSnapshot } from './pluginDirSnapshot';
+import { invalidatePluginDirSnapshot, readPluginDirSnapshotForDiscovery, type PluginDirSnapshot } from './pluginDirSnapshot';
 import {
   configurePluginRuntimeProviders,
   getPluginRuntimeState,
@@ -540,12 +540,12 @@ function summaryFromSnapshot(snapshot: PluginDirSnapshot): PluginDirSummary | nu
 
 /** 目录内读取插件摘要（多形态清单；不可识别返回 null） */
 function readPluginSummaryFromDir(dirAbs: string): PluginDirSummary | null {
-  return summaryFromSnapshot(readPluginDirSnapshotSync(dirAbs));
+  return summaryFromSnapshot(readPluginDirSnapshotForDiscovery(dirAbs));
 }
 
 /** 按目录扫描单个插件（含安装元数据关联；清单不可识别返回 null） */
 async function scanPluginAt(dirAbs: string, scope: 'user' | 'project'): Promise<InstalledPluginRecord | null> {
-  const snapshot = readPluginDirSnapshotSync(dirAbs);
+  const snapshot = readPluginDirSnapshotForDiscovery(dirAbs);
   const summary = summaryFromSnapshot(snapshot);
   if (!summary) {
     return null;

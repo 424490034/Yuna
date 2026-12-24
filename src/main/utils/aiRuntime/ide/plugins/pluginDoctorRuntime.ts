@@ -14,7 +14,7 @@ import {
   runPluginInjectedServicesPreflight,
   runPluginPreflightForManifest,
 } from './pluginPreflightRuntime';
-import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
+import { readPluginDirSnapshotForDiscovery } from './pluginDirSnapshot';
 import { listPluginActivationFailures, listPluginActivations } from './pluginRuntimeController';
 import { buildPluginDoctorReport, type PluginDoctorReport } from './pluginDoctorCore';
 import { scanDshPluginCompatibilityLimitations } from './pluginCompatibilityLimitations';
@@ -37,7 +37,7 @@ const EMPTY_PREFLIGHT: PluginPreflightReport = {
 function collectPreflight(installDir: string): PluginPreflightReport {
   let manifestPath = path.join(installDir, 'async.plugin.json');
   try {
-    const snapshot = readPluginDirSnapshotSync(installDir);
+    const snapshot = readPluginDirSnapshotForDiscovery(installDir);
     if (snapshot.manifestPath) {
       manifestPath = snapshot.manifestPath;
     }

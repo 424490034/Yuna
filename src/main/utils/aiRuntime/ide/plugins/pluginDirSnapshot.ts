@@ -28,6 +28,7 @@ import {
   type YunaPluginInstallMeta,
 } from './pluginFs';
 import { computePluginFingerprintSync, verifyInstalledPluginIntegrity } from './pluginIntegrityCore';
+import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 
 /** 单插件目录快照 */
 export interface PluginDirSnapshot {
@@ -35,6 +36,8 @@ export interface PluginDirSnapshot {
   dir: string;
   /** 目录指纹（清单/元数据文件戳） */
   fingerprint: string;
+  /** 生成该快照时的插件发现版本（用于同代际快速命中） */
+  discoveryVersion: number;
   /** 定位到的清单路径（未识别为插件时为 null） */
   manifestPath: string | null;
   /** 是否自有 async.plugin.json 格式 */
@@ -75,13 +78,18 @@ const dirSnapshotState = getSharedPluginState('pluginDirSnapshot.state', () => (
   /** 快照访问序号 */
   accessCounter: 0,
   /** 快照统计（供诊断与测试） */
-  snapshotStats: { misses: 0, hits: 0, diskReads: 0 },
+  snapshotStats: { misses: 0, hits: 0, diskReads: 0, fingerprintReads: 0 },
 }));
 const snapshotCache = dirSnapshotState.snapshotCache;
 const snapshotStats = dirSnapshotState.snapshotStats;
 
 /** 读取快照统计（只读快照） */
-export function getPluginDirSnapshotStats(): { misses: number; hits: number; diskReads: number } {
+export function getPluginDirSnapshotStats(): {
+  misses: number;
+  hits: number;
+  diskReads: number;
+  fingerprintReads: number;
+} {
   return { ...snapshotStats };
 }
 
@@ -96,6 +104,7 @@ export function resetPluginDirSnapshotCacheForTest(): void {
   snapshotStats.misses = 0;
   snapshotStats.hits = 0;
   snapshotStats.diskReads = 0;
+  snapshotStats.fingerprintReads = 0;
   dirSnapshotState.accessCounter = 0;
 }
 
@@ -122,6 +131,7 @@ function statStamp(target: string): string {
  * 「新增更高优先级清单」「停用状态变化」等不改变文件内容指纹的场景。
  */
 function buildFingerprint(dir: string): string {
+  snapshotStats.fingerprintReads += 1;
   const candidates = [
     ...pluginManifestCandidatePaths(dir),
     ...claudePluginManifestCandidatePaths(dir),
@@ -157,16 +167,35 @@ function readManifestRaw(manifestPath: string | null): Record<string, unknown> |
  *
  * 同一目录在文件戳未变化时复用上次的清单解析、安装元数据与完整性结论；
  * 文件戳变化后重新定位与读取，保证外部修改清单/元数据后结果立即更新。
+ * 调用方已持有当前发现代际时可通过选项跳过同代际内的全目录指纹校验。
  */
-export function readPluginDirSnapshotSync(pluginDir: string): PluginDirSnapshot {
+export function readPluginDirSnapshotSync(
+  pluginDir: string,
+  options?: { discoveryVersion?: number },
+): PluginDirSnapshot {
   const dir = path.resolve(pluginDir);
-  const fingerprint = buildFingerprint(dir);
+  const discoveryVersion = getPluginDiscoveryVersion();
   const key = normalizeDir(dir);
   const cached = snapshotCache.get(key);
+  if (
+    cached &&
+    options?.discoveryVersion !== undefined &&
+    options.discoveryVersion === discoveryVersion &&
+    cached.snapshot.discoveryVersion === discoveryVersion
+  ) {
+    dirSnapshotState.accessCounter += 1;
+    cached.lastAccess = dirSnapshotState.accessCounter;
+    snapshotStats.hits += 1;
+    return cached.snapshot;
+  }
+  const fingerprint = buildFingerprint(dir);
   if (cached && cached.snapshot.fingerprint === fingerprint) {
     dirSnapshotState.accessCounter += 1;
     cached.lastAccess = dirSnapshotState.accessCounter;
     snapshotStats.hits += 1;
+    if (cached.snapshot.discoveryVersion !== discoveryVersion) {
+      cached.snapshot = { ...cached.snapshot, discoveryVersion };
+    }
     return cached.snapshot;
   }
   snapshotStats.misses += 1;
@@ -189,6 +218,7 @@ export function readPluginDirSnapshotSync(pluginDir: string): PluginDirSnapshot 
   const snapshot: PluginDirSnapshot = {
     dir,
     fingerprint,
+    discoveryVersion,
     manifestPath,
     isLegacyManifest,
     rawManifest,
@@ -217,4 +247,19 @@ export function readPluginDirSnapshotSync(pluginDir: string): PluginDirSnapshot 
     snapshotCache.delete(oldestKey);
   }
   return snapshot;
+}
+
+/**
+ * 按当前插件发现代际读取目录快照。
+ *
+ * 同一代际内命中缓存时不再递归扫描目录指纹；安装、卸载、启停、刷新或文件监听
+ * 递增发现版本后，下一次读取重新校验指纹并按需重建快照。
+ *
+ * @param pluginDir 插件目录
+ * @returns 插件目录快照
+ */
+export function readPluginDirSnapshotForDiscovery(pluginDir: string): PluginDirSnapshot {
+  return readPluginDirSnapshotSync(pluginDir, {
+    discoveryVersion: getPluginDiscoveryVersion(),
+  });
 }

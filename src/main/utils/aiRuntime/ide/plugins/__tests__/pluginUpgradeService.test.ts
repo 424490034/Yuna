@@ -29,6 +29,7 @@ import {
   upgradeMarketplacePlugin,
 } from '../PluginManagerService';
 import { addLocalDirectoryMarketplace } from '../marketplaceStore';
+import { bumpPluginDiscoveryVersion } from '../pluginDiscoveryVersion';
 
 /** 临时目录集合（afterEach 统一清理） */
 const tempDirs: string[] = [];
@@ -111,6 +112,7 @@ describe('previewPluginUpgrade 升级预览', () => {
       JSON.stringify({ pluginName: 'demo', marketplaceName: 'upgrade-mkt', version: '1.0.0' }),
       'utf-8',
     );
+    bumpPluginDiscoveryVersion();
 
     const preview = await previewPluginUpgrade({
       marketplaceName: 'upgrade-mkt',
@@ -220,6 +222,7 @@ describe('previewPluginUpgrade 升级预览', () => {
       JSON.stringify({ pluginName: 'demo', marketplaceName: 'upgrade-mkt', version: '2.0.0' }),
       'utf-8',
     );
+    bumpPluginDiscoveryVersion();
 
     const preview = await previewPluginUpgrade({
       marketplaceName: 'upgrade-mkt',
@@ -248,6 +251,7 @@ describe('previewPluginUpgrade 升级预览', () => {
       JSON.stringify({ pluginName: 'demo', marketplaceName: 'upgrade-mkt', version: 'latest' }),
       'utf-8',
     );
+    bumpPluginDiscoveryVersion();
 
     const preview = await previewPluginUpgrade({
       marketplaceName: 'upgrade-mkt',
@@ -310,6 +314,7 @@ describe('upgradeMarketplacePlugin 真实升级', () => {
       JSON.stringify({ pluginName: 'demo', marketplaceName: 'upgrade-mkt', version: '1.0.0' }),
       'utf-8',
     );
+    bumpPluginDiscoveryVersion();
 
     const preview = await previewPluginUpgrade({
       marketplaceName: 'upgrade-mkt',
