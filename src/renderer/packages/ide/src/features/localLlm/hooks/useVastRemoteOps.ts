@@ -1,7 +1,7 @@
 /**
  * vast.ai 实例远程操作 hook：探测 / 后台任务 / 隧道 / 模型文件。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { localLlmApi } from '../apis/localLlmApi';
 import type { RemoteOpState } from '../../../../../../../shared/localLlm/remoteOps';
 import type { RemoteTunnelInfo } from '../../../../../../../shared/localLlm/remoteTunnels';
@@ -22,6 +22,24 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
   const [opPort, setOpPort] = useState(8080);
   // 后台操作状态
   const [ops, setOps] = useState<RemoteOpState | null>(null);
+  // 启动请求在途状态与同步锁
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+
+  // 启动后台操作的统一包装（在途期间锁定防重复提交）
+  const beginOp = useCallback(async (body: Parameters<typeof localLlmApi.remoteOpsStart>[0]) => {
+    if (startingRef.current || ops?.running) return;
+    startingRef.current = true;
+    setStarting(true);
+    try {
+      setOps(await localLlmApi.remoteOpsStart(body));
+    } catch {
+      setMessage('操作未能启动（检查密钥与实例状态）');
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }, [ops?.running, setMessage]);
   // 隧道列表
   const [tunnels, setTunnels] = useState<RemoteTunnelInfo[]>([]);
   // 隧道操作中
@@ -57,18 +75,8 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
   // 在实例上下载模型仓库
   const downloadModel = useCallback(async () => {
     if (opInstanceId === null || ops?.running || !repo.trim()) return;
-    try {
-      setOps(
-        await localLlmApi.remoteOpsStart({
-          kind: 'download',
-          instanceId: opInstanceId,
-          repo: repo.trim(),
-        }),
-      );
-    } catch {
-      setMessage('下载任务未能启动');
-    }
-  }, [opInstanceId, ops, repo, setMessage]);
+    await beginOp({ kind: 'download', instanceId: opInstanceId, repo: repo.trim() });
+  }, [beginOp, opInstanceId, ops?.running, repo]);
 
   // 读取隧道列表
   const loadTunnels = useCallback(async () => {
@@ -115,41 +123,21 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
   const runOp = useCallback(
     async (kind: 'install' | 'start' | 'status' | 'stop') => {
       if (opInstanceId === null || ops?.running) return;
-      try {
-        setOps(
-          await localLlmApi.remoteOpsStart({
-            kind,
-            instanceId: opInstanceId,
-            modelPath,
-            port: opPort,
-          }),
-        );
-      } catch {
-        setMessage('操作未能启动（检查密钥与实例状态）');
-      }
+      await beginOp({ kind, instanceId: opInstanceId, modelPath, port: opPort });
     },
-    [modelPath, opInstanceId, opPort, ops, setMessage],
+    [beginOp, modelPath, opInstanceId, opPort, ops?.running],
   );
 
   // 启动本机文件上传任务
   const uploadLocal = useCallback(async () => {
     if (opInstanceId === null || ops?.running || !localPath.trim()) return;
-    try {
-      setOps(
-        await localLlmApi.remoteOpsStart({
-          kind: 'upload',
-          instanceId: opInstanceId,
-          localPath: localPath.trim(),
-        }),
-      );
-    } catch {
-      setMessage('上传任务未能启动');
-    }
-  }, [localPath, opInstanceId, ops, setMessage]);
+    await beginOp({ kind: 'upload', instanceId: opInstanceId, localPath: localPath.trim() });
+  }, [beginOp, localPath, opInstanceId, ops?.running]);
 
   // 操作运行中轮询状态
+  const opsRunning = Boolean(ops?.running);
   useEffect(() => {
-    if (!ops?.running) return undefined;
+    if (!opsRunning) return undefined;
     const timer = setInterval(() => {
       void localLlmApi
         .remoteOpsStatus()
@@ -157,7 +145,7 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
         .catch(() => undefined);
     }, 2000);
     return () => clearInterval(timer);
-  }, [ops]);
+  }, [opsRunning]);
 
   // 探测一台实例（ssh）
   const probeInstance = useCallback(
@@ -205,6 +193,7 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
   );
 
   return {
+    starting,
     opInstanceId,
     setOpInstanceId,
     modelPath,

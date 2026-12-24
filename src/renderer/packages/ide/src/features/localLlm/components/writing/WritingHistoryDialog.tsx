@@ -1,7 +1,7 @@
 /**
  * 写作历史版本窗口：列出当前场景的历史快照，可预览并恢复到某个版本。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Modal } from 'antd';
 import styled from 'styled-components';
@@ -96,13 +96,17 @@ export function WritingHistoryDialog(props: WritingHistoryDialogProps): ReactEle
       .catch(() => setItems([]));
   }, [props.open, props.projectId, props.sceneId]);
 
+  // 预览请求序号（只展示最后一次点击的快照，防慢响应乱序覆盖）
+  const previewSeqRef = useRef(0);
   // 预览
   const handlePreview = useCallback(
     async (item: WritingHistoryItem) => {
+      const seq = ++previewSeqRef.current;
       try {
-        setPreview(await localLlmApi.writingHistoryRead(props.projectId, item.snapshot));
+        const data = await localLlmApi.writingHistoryRead(props.projectId, item.snapshot);
+        if (seq === previewSeqRef.current) setPreview(data);
       } catch {
-        setPreview(null);
+        if (seq === previewSeqRef.current) setPreview(null);
       }
     },
     [props.projectId],

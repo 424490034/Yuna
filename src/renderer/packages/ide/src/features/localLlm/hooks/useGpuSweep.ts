@@ -77,19 +77,21 @@ export function useGpuSweep(deps: GpuSweepDeps) {
     prevOpen.current = open;
   }, [modelOptions, open]);
 
-  // 运行中轮询任务状态
+  const sweepTaskId = task?.taskId ?? null;
+  const sweepRunning = task?.state === 'running';
+  // 弹窗打开且任务运行中轮询状态
   useEffect(() => {
-    if (!task || task.state !== 'running') {
+    if (!open || !sweepTaskId || !sweepRunning) {
       return;
     }
     const timer = setInterval(() => {
       void localLlmApi
-        .getGpuSweepStatus(task.taskId)
+        .getGpuSweepStatus(sweepTaskId)
         .then(setTask)
         .catch(() => undefined);
     }, 800);
     return () => clearInterval(timer);
-  }, [task]);
+  }, [open, sweepRunning, sweepTaskId]);
 
   // 完成的候选结果写入本地显存校准缓存
   useEffect(() => {

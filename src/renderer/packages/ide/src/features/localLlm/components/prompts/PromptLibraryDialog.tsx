@@ -121,14 +121,18 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
 
   // 导出
   const doExport = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       const result = await localLlmApi.promptsExport();
       setExportText(result.json);
       setMessage(`已导出 ${result.count} 条`);
     } catch {
       setMessage('导出失败');
+    } finally {
+      setBusy(false);
     }
-  }, []);
+  }, [busy]);
 
   const fields = promptFields(text);
 

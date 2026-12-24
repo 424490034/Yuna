@@ -1,7 +1,7 @@
 /**
  * 监控页：显卡显存/利用率/温度/功耗、运行实例与最近请求速度柱状图。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Switch } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -37,8 +37,12 @@ export function MonitorWorkspace(): ReactElement {
   // 拉取失败提示
   const [errorText, setErrorText] = useState<string | null>(null);
 
+  // 采样在途锁（避免单次采样超过 2 秒时间隔重叠并发打后端）
+  const sampleLockRef = useRef(false);
   // 拉取一次采样
   const refresh = useCallback(async () => {
+    if (sampleLockRef.current) return;
+    sampleLockRef.current = true;
     setBusy(true);
     try {
       const next = await localLlmApi.monitorSample();
@@ -47,6 +51,7 @@ export function MonitorWorkspace(): ReactElement {
     } catch {
       setErrorText('监控数据拉取失败，稍后自动重试');
     } finally {
+      sampleLockRef.current = false;
       setBusy(false);
     }
   }, []);

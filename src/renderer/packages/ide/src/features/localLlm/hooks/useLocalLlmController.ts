@@ -13,6 +13,9 @@ import {
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi, type LocalLlmApi } from '../apis/localLlmApi';
 
+// 当前主进程窗口最新订阅的代次（快速重挂时防止旧实例退订覆盖新实例）
+let activeSubscribeGen = 0;
+
 // 页面可触发的异步动作标识
 export type LocalLlmAction =
   | 'selectFolder'
@@ -131,6 +134,8 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
 
   // 组件卸载时，如果订阅仍在建立，则补发一次退订
   useEffect(() => {
+    // 订阅代次号：快速重挂时旧代次迟到 resolve 不得发退订冲掉新实例订阅
+    const gen = ++activeSubscribeGen;
     // 当前 effect 是否仍有效
     let active = true;
     // 已注册的推送监听移除函数
@@ -149,7 +154,9 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
         off = apiRef.current.onSnapshotChanged(accept);
         await apiRef.current.subscribe();
         if (!active) {
-          void apiRef.current.unsubscribe().catch(() => undefined);
+          if (gen === activeSubscribeGen) {
+            void apiRef.current.unsubscribe().catch(() => undefined);
+          }
           return;
         }
         subscribed = true;
@@ -172,7 +179,7 @@ export function useLocalLlmController(api: LocalLlmApi = localLlmApi): LocalLlmC
     return () => {
       active = false;
       off?.();
-      if (subscribed) {
+      if (subscribed && gen === activeSubscribeGen) {
         void apiRef.current.unsubscribe().catch(() => undefined);
       }
     };

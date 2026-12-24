@@ -29,6 +29,8 @@ export interface WritingWorkspaceController {
   job: WritingJob | null;
   // 操作进行中
   busy: boolean;
+  // 生成任务启动请求在途（用于禁用启动按钮防双击）
+  starting: boolean;
   // 错误提示
   error: string | null;
   // 读取列表
@@ -44,9 +46,9 @@ export interface WritingWorkspaceController {
   // 更新项目
   updateProject: (patch: { title?: string; modelId?: string | null }) => Promise<void>;
   // 保存大纲
-  saveOutline: (outline: WritingOutline) => Promise<void>;
+  saveOutline: (outline: WritingOutline) => Promise<boolean>;
   // 保存场景正文
-  saveScene: (sceneId: string, text: string) => Promise<void>;
+  saveScene: (sceneId: string, text: string) => Promise<boolean>;
   // 删除项目
   deleteProject: (id: string) => Promise<void>;
   // 选中场景
@@ -90,6 +92,10 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
   // 当前任务引用
   const jobRef = useRef<WritingJob | null>(null);
   jobRef.current = job;
+  // 生成任务启动在途同步锁（请求未返回前防连点并发启动）
+  const startingRef = useRef(false);
+  // 生成任务启动在途状态
+  const [starting, setStarting] = useState(false);
 
   // 读取项目列表
   const refreshList = useCallback(async () => {
@@ -181,12 +187,14 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
   const saveOutline = useCallback(
     async (outline: WritingOutline) => {
       const current = stateRef.current;
-      if (!current) return;
+      if (!current) return false;
       try {
         const saved = await api.writingSaveOutline(current.project.id, outline);
         setState((previous) => (previous ? { ...previous, outline: saved } : previous));
+        return true;
       } catch {
         setError('无法保存大纲');
+        return false;
       }
     },
     [api],
@@ -196,7 +204,7 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
   const saveScene = useCallback(
     async (sceneId: string, text: string) => {
       const current = stateRef.current;
-      if (!current) return;
+      if (!current) return false;
       try {
         const result = await api.writingSaveScene(
           current.project.id,
@@ -206,15 +214,17 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         );
         if (!result.saved) {
           setError('场景正文在别处被改动，本次保存已跳过；请刷新项目后再编辑。');
-          return;
+          return false;
         }
         setState((previous) =>
           previous
             ? { ...previous, texts: { ...previous.texts, [sceneId]: text } }
-            : previous,
+          : previous,
         );
+        return true;
       } catch {
         setError('无法保存场景正文');
+        return false;
       }
     },
     [api],
@@ -245,11 +255,16 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
   const startWrite = useCallback(
     async (kind: WritingJobKind) => {
       const current = stateRef.current;
-      if (!current || !selectedSceneId || isRunning(jobRef.current)) return;
+      if (!current || !selectedSceneId || isRunning(jobRef.current) || startingRef.current) return;
+      startingRef.current = true;
+      setStarting(true);
       try {
         setJob(await api.writingStart(current.project.id, selectedSceneId, kind));
       } catch {
         setError('无法开始生成');
+      } finally {
+        startingRef.current = false;
+        setStarting(false);
       }
     },
     [api, selectedSceneId],
@@ -277,8 +292,9 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         mode === 'append'
           ? `${previousText}${previousText && !previousText.endsWith('\n') ? '\n\n' : ''}${finished.text}`
           : finished.text;
-      await saveScene(finished.sceneId, nextText);
-      setJob(null);
+      const saved = await saveScene(finished.sceneId, nextText);
+      // 保存成功才清空结果面板；冲突或失败时保留生成文本供重试
+      if (saved) setJob(null);
     },
     [saveScene],
   );
@@ -319,6 +335,7 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
       selectedSceneId,
       job,
       busy,
+      starting,
       error,
       refreshList,
       openProject,
@@ -340,6 +357,7 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
       abort,
       applyJobResult,
       busy,
+      starting,
       clearJob,
       closeProject,
       createProject,

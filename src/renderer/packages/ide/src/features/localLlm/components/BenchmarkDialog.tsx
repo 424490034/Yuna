@@ -1,7 +1,7 @@
 /**
  * 本地模型简短速度测试窗口：对已加载模型发送一次非流式请求。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select } from 'antd';
 import styled from 'styled-components';
@@ -111,17 +111,20 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
   // 当前模型 ID
   const selectedModelId = modelId || loadedOptions[0]?.value || '';
 
+  // 窗口上一次打开状态（只在刚打开时清结果，测速中快照更新不清空结果）
+  const prevOpenRef = useRef(false);
   // 窗口打开时重置结果并选择第一个已加载模型
   useEffect(() => {
     if (!props.open) {
+      prevOpenRef.current = false;
       return;
     }
+    if (prevOpenRef.current) return;
+    prevOpenRef.current = true;
     setResult(null);
     setFailed(false);
-    if (!loadedOptions.some((option) => option.value === modelId)) {
-      setModelId(loadedOptions[0]?.value ?? '');
-    }
-  }, [loadedOptions, modelId, props.open]);
+    setModelId((prev) => (prev && loadedOptions.some((o) => o.value === prev) ? prev : (loadedOptions[0]?.value ?? '')));
+  }, [loadedOptions, props.open]);
 
   // 运行一次速度测试
   const handleRun = useCallback(async () => {

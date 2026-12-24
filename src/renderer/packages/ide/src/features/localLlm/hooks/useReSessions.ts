@@ -1,7 +1,7 @@
 /**
  * Reverse Engineering 会话管理 hook：列表、打开 / 删除 / 导出与新建草稿。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { cloneFirstMessage, type ReClone, type ReOverview, type ReSession, type ReSessionSummary } from '../../../../../../../shared/localLlm/re';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
@@ -145,8 +145,11 @@ export function useReSessions(deps: ReSessionsDeps) {
   );
 
   // 从练习任务开始会话
+  const startingTaskRef = useRef(false);
   const startTask = useCallback(
     async (task: RePracticeTask, target: string) => {
+      if (startingTaskRef.current) return false;
+      startingTaskRef.current = true;
       try {
         const created = await localLlmApi.reSessionCreate(task.id);
         const updated = await localLlmApi.reSessionUpdate(created.id, {
@@ -159,6 +162,8 @@ export function useReSessions(deps: ReSessionsDeps) {
       } catch {
         setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
         return false;
+      } finally {
+        startingTaskRef.current = false;
       }
     },
     [onSessionChange, refresh],

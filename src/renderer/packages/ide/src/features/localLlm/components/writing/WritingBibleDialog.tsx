@@ -1,7 +1,7 @@
 /**
  * 写作设定集窗口：管理角色 / 地点 / 背景等设定条目（名称、类型、别名、触发词、优先级、正文）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Modal } from 'antd';
 import type {
@@ -69,21 +69,33 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
     [entries, selectedId],
   );
 
+  // 最新选中条目引用（仅在切换选中条目 ID 时填表单，保存同一条目不覆盖草稿）
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const selectedEntryId = selected?.id ?? null;
+  // 弹窗上一次打开状态
+  const prevOpenRef = useRef(false);
   // 把选中条目载入表单
   useEffect(() => {
-    if (!selected) return;
-    setName(selected.name);
-    setKind(selected.kind);
-    setAliases(selected.aliases.join(', '));
-    setTriggers(selected.triggers.join(', '));
-    setPriority(selected.priority);
-    setAlways(selected.always);
-    setBody(selected.body);
-  }, [selected]);
+    const s = selectedRef.current;
+    if (!s) return;
+    setName(s.name);
+    setKind(s.kind);
+    setAliases(s.aliases.join(', '));
+    setTriggers(s.triggers.join(', '));
+    setPriority(s.priority);
+    setAlways(s.always);
+    setBody(s.body);
+  }, [selectedEntryId]);
 
   // 打开时复制条目并选中第一个
   useEffect(() => {
-    if (!props.open) return;
+    if (!props.open) {
+      prevOpenRef.current = false;
+      return;
+    }
+    if (prevOpenRef.current) return;
+    prevOpenRef.current = true;
     setEntries(props.bible);
     setSelectedId(props.bible[0]?.id ?? null);
     setMessage(null);
@@ -104,6 +116,8 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
       setSelectedId(created.id);
       setNewName('');
       props.onChanged();
+    } catch {
+      setMessage('新建条目失败，请重试');
     } finally {
       setBusy(false);
     }
@@ -135,6 +149,8 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
       );
       setMessage('已保存');
       props.onChanged();
+    } catch {
+      setMessage('保存失败，请重试');
     } finally {
       setBusy(false);
     }
@@ -146,11 +162,14 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
     setBusy(true);
     try {
       await localLlmApi.writingBibleDelete(props.projectId, selected.id);
-      setEntries((previous) => previous.filter((entry) => entry.id !== selected.id));
+      const nextEntries = entries.filter((entry) => entry.id !== selected.id);
+      setEntries(nextEntries);
       setSelectedId((previous) =>
-        previous === selected.id ? (entries[0]?.id ?? null) : previous,
+        previous === selected.id ? (nextEntries[0]?.id ?? null) : previous,
       );
       props.onChanged();
+    } catch {
+      setMessage('删除条目失败，请重试');
     } finally {
       setBusy(false);
     }

@@ -35,11 +35,11 @@ export function DeveloperPhoneCard(props: DeveloperPhoneCardProps): ReactElement
               } · 已连接 ${phone.clients.length} 台`
             : '未读取'}
         </Hint>
-        <Switch checked={phone?.enabled ?? false} onChange={props.onToggle} />
-        <Button size="small" disabled={!phone?.enabled || props.busy} onClick={props.onLoadPairing}>
+        <Switch checked={phone?.enabled ?? false} disabled={props.busy} onChange={props.onToggle} />
+        <Button size="small" loading={props.busy} disabled={!phone?.enabled || props.busy} onClick={props.onLoadPairing}>
           配对链接
         </Button>
-        <Button size="small" disabled={!phone?.enabled || props.busy} onClick={props.onRotate}>
+        <Button size="small" loading={props.busy} disabled={!phone?.enabled || props.busy} onClick={props.onRotate}>
           换新配对码
         </Button>
       </Row>

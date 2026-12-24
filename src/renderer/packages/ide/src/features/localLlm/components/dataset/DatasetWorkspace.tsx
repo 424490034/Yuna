@@ -121,8 +121,8 @@ export function DatasetWorkspace(): ReactElement {
 
   // 评审 / 编辑
   const mark = useCallback(
-    async (itemId: string, patch: { verdict?: DatasetVerdict; edited?: string | null }) => {
-      if (!run) return;
+    async (itemId: string, patch: { verdict?: DatasetVerdict; edited?: string | null }): Promise<boolean> => {
+      if (!run) return false;
       try {
         const item = await localLlmApi.datasetMark(run.id, itemId, patch);
         setRun((previous) =>
@@ -132,8 +132,10 @@ export function DatasetWorkspace(): ReactElement {
         );
         // 评审后同步左侧列表的保留/拒绝计数
         await refreshList();
+        return true;
       } catch {
         setError('无法保存评审');
+        return false;
       }
     },
     [refreshList, run],
@@ -234,7 +236,7 @@ export function DatasetWorkspace(): ReactElement {
             exportResult={exportResult}
             onStart={() => void start()}
             onStop={(now) => void stop(now)}
-            onMark={(itemId, patch) => void mark(itemId, patch)}
+            onMark={(itemId, patch) => mark(itemId, patch)}
             onRetry={(itemIds) => void retry(itemIds)}
             onExport={(undecided) => void exportRun(undecided)}
             onDelete={() => void removeRun()}

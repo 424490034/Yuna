@@ -1,7 +1,7 @@
 /**
  * 按模式设置窗口：为每个模型编辑 re / adventure / writing / coding 的加载设置、采样与附加提示词。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Select } from 'antd';
 import {
@@ -86,9 +86,12 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
       ? modelId
       : (modelOptions[0]?.value ?? '');
 
+  // 表单已初始化的模型与模式组合键（防止快照引用变化覆盖未保存编辑）
+  const initFormKeyRef = useRef('');
   // 打开时读取全部模式配置
   useEffect(() => {
     if (!props.open) {
+      initFormKeyRef.current = '';
       return;
     }
     setFailed(false);
@@ -108,6 +111,11 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
     if (!props.open || !model) {
       return;
     }
+    const formKey = `${activeModelId}::${mode}`;
+    if (initFormKeyRef.current === formKey) {
+      return;
+    }
+    initFormKeyRef.current = formKey;
     const saved = all[activeModelId]?.[mode];
     const baseForm = {
       ...createLoadPresetForm(model),

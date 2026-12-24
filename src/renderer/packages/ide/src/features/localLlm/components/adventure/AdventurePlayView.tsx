@@ -45,8 +45,9 @@ export function AdventurePlayView(props: AdventurePlayViewProps): ReactElement {
   const node = state.position && adv ? adv.nodes[state.position] : undefined;
   // 任务是否运行中
   const running =
-    state.job !== null &&
-    ['queued', 'preparing', 'waiting', 'writing', 'choosing'].includes(state.job.status);
+    state.busy ||
+    (state.job !== null &&
+    ['queued', 'preparing', 'waiting', 'writing', 'choosing'].includes(state.job.status));
 
   // 提交自由行动
   const submitAction = useCallback(() => {

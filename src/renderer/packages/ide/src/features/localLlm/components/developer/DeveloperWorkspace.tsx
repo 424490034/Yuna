@@ -35,6 +35,8 @@ export function DeveloperWorkspace(): ReactElement {
   const [phone, setPhone] = useState<PhoneStatus | null>(null);
   // 配对信息
   const [pairing, setPairing] = useState<PhonePairing | null>(null);
+  // 手机卡操作在途状态（防配对链接/换码并发乱序）
+  const [phoneBusy, setPhoneBusy] = useState(false);
   // 忙碌
   const [busy, setBusy] = useState(false);
   // 提示
@@ -104,32 +106,44 @@ export function DeveloperWorkspace(): ReactElement {
 
   // 切换手机访问
   const setPhoneEnabled = useCallback(async (enabled: boolean) => {
+    if (phoneBusy) return;
+    setPhoneBusy(true);
     try {
       setPhone(await localLlmApi.phoneSetEnabled(enabled));
       setPairing(null);
     } catch {
       setMessage('无法切换手机访问');
+    } finally {
+      setPhoneBusy(false);
     }
-  }, []);
+  }, [phoneBusy]);
 
   // 读取配对链接
   const loadPairing = useCallback(async () => {
+    if (phoneBusy) return;
+    setPhoneBusy(true);
     try {
       setPairing(await localLlmApi.phonePairing());
     } catch {
       setMessage('手机访问未就绪，无法生成配对链接');
+    } finally {
+      setPhoneBusy(false);
     }
-  }, []);
+  }, [phoneBusy]);
 
   // 轮换配对码
   const rotateToken = useCallback(async () => {
+    if (phoneBusy) return;
+    setPhoneBusy(true);
     try {
       setPairing(await localLlmApi.phoneNewToken());
       setPhone(await localLlmApi.phoneStatus());
     } catch {
       setMessage('无法生成新的配对码');
+    } finally {
+      setPhoneBusy(false);
     }
-  }, []);
+  }, [phoneBusy]);
 
   // 断开一个手机
   const disconnectPhone = useCallback(async (clientId: string) => {
@@ -252,7 +266,7 @@ export function DeveloperWorkspace(): ReactElement {
           <DeveloperPhoneCard
             phone={phone}
             pairingUrl={pairing?.url ?? null}
-            busy={opsBusy}
+            busy={opsBusy || phoneBusy}
             onToggle={(checked) => void setPhoneEnabled(checked)}
             onLoadPairing={() => void loadPairing()}
             onRotate={() => void rotateToken()}

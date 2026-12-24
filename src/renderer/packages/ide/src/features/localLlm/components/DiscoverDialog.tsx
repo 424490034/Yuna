@@ -1,7 +1,7 @@
 /**
  * Hugging Face GGUF 模型发现窗口：搜索并展示仓库结果。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Input, Modal } from 'antd';
 import {
@@ -40,6 +40,8 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
   const [models, setModels] = useState<LocalLlmDiscoverModel[] | null>(null);
   // 搜索中
   const [loading, setLoading] = useState(false);
+  // 搜索批次号：旧搜索的后台文件探测结果不得覆盖新搜索结果
+  const searchSeqRef = useRef(0);
   // 搜索失败
   const [failed, setFailed] = useState(false);
   // 正在读取文件详情的仓库 ID
@@ -98,10 +100,12 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
       if (!keyword || loading) {
         return;
       }
+      const seq = ++searchSeqRef.current;
       setLoading(true);
       setFailed(false);
       try {
         const found = await localLlmApi.discoverModels(keyword, 20);
+        if (seq !== searchSeqRef.current) return;
         setModels(found);
         setProbeMap({});
         // 自动探测前几个仓库的文件大小，用于本机可运行判断与推荐
@@ -115,6 +119,7 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
             })),
           )
             .then((results) => {
+              if (seq !== searchSeqRef.current) return;
               const next: Record<string, LocalLlmDiscoverFile[]> = {};
               for (const item of results) {
                 if (item.status === 'fulfilled') {
@@ -123,13 +128,17 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
               }
               setProbeMap(next);
             })
-            .finally(() => setProbing(false));
+            .finally(() => {
+              if (seq === searchSeqRef.current) setProbing(false);
+            });
         }
       } catch {
-        setFailed(true);
-        setModels(null);
+        if (seq === searchSeqRef.current) {
+          setFailed(true);
+          setModels(null);
+        }
       } finally {
-        setLoading(false);
+        if (seq === searchSeqRef.current) setLoading(false);
       }
     },
     [loading],
@@ -163,24 +172,21 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     [detailId, filesLoadingId],
   );
 
-  // 下载任务处于进行中时轮询状态
+  // 弹窗打开且下载任务处于活跃进行中时才轮询（暂停、完成或关闭弹窗即停止）
+  const downloadPollId = downloadTask?.taskId ?? null;
+  const downloadPollActive = Boolean(downloadTask && isActiveDownload(downloadTask.state));
   useEffect(() => {
-    if (
-      !downloadTask ||
-      downloadTask.state === 'done' ||
-      downloadTask.state === 'failed' ||
-      downloadTask.state === 'cancelled'
-    ) {
+    if (!props.open || !downloadPollId || !downloadPollActive) {
       return;
     }
     const timer = setInterval(() => {
       void localLlmApi
-        .getDiscoverDownloadStatus(downloadTask.taskId)
+        .getDiscoverDownloadStatus(downloadPollId)
         .then(setDownloadTask)
         .catch(() => undefined);
     }, 800);
     return () => clearInterval(timer);
-  }, [downloadTask]);
+  }, [downloadPollActive, downloadPollId, props.open]);
 
   // 开始下载一个 GGUF 文件
   const handleStartDownload = useCallback(

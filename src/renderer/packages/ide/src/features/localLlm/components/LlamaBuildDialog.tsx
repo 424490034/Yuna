@@ -1,7 +1,7 @@
 /**
  * 自定义 llama.cpp 构建目录窗口。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Select } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
@@ -53,9 +53,12 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
   // 当前模型 ID
   const activeModelId = selectedModelId || modelOptions[0]?.value || '';
 
+  // 模型构建目录已读取的组合键（避免快照更新覆盖正在输入的目录草稿）
+  const modelDirKeyRef = useRef('');
   // 打开时读取已保存构建目录
   useEffect(() => {
     if (!props.open) {
+      modelDirKeyRef.current = '';
       return;
     }
     setFailed(false);
@@ -76,10 +79,13 @@ export function LlamaBuildDialog(props: LlamaBuildDialogProps): ReactElement {
     if (!props.open || !activeModelId) {
       return;
     }
+    const dirKey = `${activeModelId}`;
+    if (modelDirKeyRef.current === dirKey) return;
     if (!modelOptions.some((option) => option.value === activeModelId)) {
       setSelectedModelId(modelOptions[0]?.value ?? '');
       return;
     }
+    modelDirKeyRef.current = dirKey;
     let active = true;
     void localLlmApi
       .getModelBuild(activeModelId)

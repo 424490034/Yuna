@@ -1,7 +1,7 @@
 /**
  * 一键快速体验卡：自动选模型（必要时下载）→ 加载 → 真实测速 → 给出对话入口。
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, message } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
@@ -52,6 +52,12 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
   const [stage, setStage] = useState<string>('idle');
   // 运行中互斥 ref
   const runningRef = useRef(false);
+  // 组件挂载标记（切走页面后中止后续自动下载轮询、加载与测速动作）
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   // 结果文案
   const [resultText, setResultText] = useState<string | null>(null);
   // 完成后目标模型名
@@ -94,7 +100,7 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
                 });
                 const deadline = Date.now() + 10 * 60_000;
                 let finished = false;
-                while (Date.now() < deadline) {
+                while (mountedRef.current && Date.now() < deadline) {
                   await new Promise((r) => setTimeout(r, 3000));
                   const st = await localLlmApi.getDiscoverDownloadStatus(task.taskId);
                   if (st.state === 'done') { finished = true; break; }
@@ -106,6 +112,7 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
           } catch {
             // 下载源失败交给下方重扫与判断
           }
+          if (!mountedRef.current) return;
           await controller.scanModels();
           const after = await fetchSnapshot();
           const afterLocal = after.models.filter((m) => m.loadable).sort((a, b) => (a.sizeBytes ?? 0) - (b.sizeBytes ?? 0));
@@ -117,6 +124,7 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
       }
 
       // 2. 加载到就绪
+      if (!mountedRef.current) return;
       setStage('loading');
       const afterLoad = await fetchSnapshot();
       const alreadyReady = afterLoad.instances.some((i) => i.modelId === targetModelId && (i.state === 'ready' || i.state === 'idle'));
@@ -129,6 +137,7 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
       }
 
       // 3. 真实测速
+      if (!mountedRef.current) return;
       setStage('benching');
       const bench = await localLlmApi.benchmarkModel({ modelId: targetModelId, maxTokens: 32, runs: 1 });
       const modelName = afterLoad.models.find((m) => m.id === targetModelId)?.displayName ?? targetModelId;
@@ -137,8 +146,10 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
       setStage('done');
       void message.success('一键跑通完成，可以直接对话了');
     } catch {
-      setResultText('自动流程未完成（可能是下载源或显存受限），可手动去模型库或找模型操作。');
-      setStage('error');
+      if (mountedRef.current) {
+        setResultText('自动流程未完成（可能是下载源或显存受限），可手动去模型库或找模型操作。');
+        setStage('error');
+      }
     } finally {
       runningRef.current = false;
     }

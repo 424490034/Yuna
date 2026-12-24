@@ -90,6 +90,8 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
   // 当前任务引用
   const jobRef = useRef<AdventureJob | null>(null);
   jobRef.current = job;
+  // 启动/重试请求在途同步锁（请求未返回前防双击或连点并发启动多个模型任务）
+  const startingRef = useRef(false);
 
   // 读取冒险列表
   const refreshList = useCallback(async () => {
@@ -147,12 +149,18 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
   // 开始一局
   const startPlay = useCallback(
     async (adventureId: string, parentId: string | null, input: NodeInput) => {
+      if (startingRef.current || isRunning(jobRef.current)) return;
+      startingRef.current = true;
+      setBusy(true);
       try {
         const started = await api.adventurePlay({ adventureId, parentId, input });
         setJob(started);
         finishedRef.current = null;
       } catch {
         setError('无法开始生成');
+      } finally {
+        startingRef.current = false;
+        setBusy(false);
       }
     },
     [api],
@@ -203,13 +211,18 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
   const retry = useCallback(
     async (nodeId: string, what: 'passage' | 'choices') => {
       const current = advRef.current;
-      if (!current || isRunning(jobRef.current)) return;
+      if (!current || isRunning(jobRef.current) || startingRef.current) return;
+      startingRef.current = true;
+      setBusy(true);
       try {
         const started = await api.adventureRetry({ adventureId: current.id, nodeId, what });
         setJob(started);
         finishedRef.current = null;
       } catch {
         setError('无法重试');
+      } finally {
+        startingRef.current = false;
+        setBusy(false);
       }
     },
     [api],

@@ -1,9 +1,9 @@
 /**
  * 写作状态追踪窗口：查看、新增、结束与删除场景间的状态事实（位置 / 知道 / 携带 / 状态 / 关系等）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Modal } from 'antd';
+import { Button, Modal, message } from 'antd';
 import type {
   WritingBibleEntry,
   WritingOutline,
@@ -46,9 +46,16 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
   // 正在提取建议
   const [suggesting, setSuggesting] = useState(false);
 
+  // 弹窗上一次打开状态（只在刚打开时重置表单与建议列表）
+  const prevOpenRef = useRef(false);
   // 打开时复制事实
   useEffect(() => {
-    if (!props.open) return;
+    if (!props.open) {
+      prevOpenRef.current = false;
+      return;
+    }
+    if (prevOpenRef.current) return;
+    prevOpenRef.current = true;
     setFacts(props.state);
     setEntity(props.bible[0]?.id ?? '');
     setKind('location');
@@ -89,6 +96,8 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
       setFacts((previous) => [...previous, fact]);
       setValue('');
       props.onChanged();
+    } catch {
+      void message.error('新增事实失败，请重试');
     } finally {
       setBusy(false);
     }

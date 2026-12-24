@@ -50,8 +50,8 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
 
   // 互斥引用防止闭包读取旧状态
   const busyRef = useRef(false);
-  // 共享的模型加载 Promise（并发调用复用同一次加载）
-  const loadPromiseRef = useRef<Promise<boolean> | null>(null);
+  // 共享的模型加载 Promise（仅在同一 modelId 时复用，避免跨模型串用）
+  const loadPromiseRef = useRef<{ modelId: string; promise: Promise<boolean> } | null>(null);
 
   // 目标模型是否已就绪
   const isReady = snapshot.instances.some(
@@ -60,7 +60,7 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
 
   // 确保模型已加载到显卡：返回 true 才代表可推理
   const ensureLoaded = useCallback((targetId: string): Promise<boolean> => {
-    if (loadPromiseRef.current) return loadPromiseRef.current;
+    if (loadPromiseRef.current?.modelId === targetId) return loadPromiseRef.current.promise;
     const task = (async (): Promise<boolean> => {
       setLoadingModel(true);
       setError(null);
@@ -76,6 +76,11 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
           if (s.instances.some((i) => i.modelId === targetId && (i.state === 'ready' || i.state === 'idle'))) {
             return true;
           }
+          // 若实例进入故障态立即报错返回，不再空等 120 秒
+          if (s.instances.some((i) => i.modelId === targetId && i.state === 'faulted')) {
+            setError('模型加载失败（引擎报告故障），请检查显存或查看运行日志');
+            return false;
+          }
         }
         setError('模型加载超时，请检查显存占用后重试');
         return false;
@@ -86,10 +91,14 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
         setLoadingModel(false);
       }
     })();
-    loadPromiseRef.current = task.finally(() => {
-      loadPromiseRef.current = null;
-    });
-    return loadPromiseRef.current;
+    const entry: { modelId: string; promise: Promise<boolean> } = {
+      modelId: targetId,
+      promise: task.finally(() => {
+        if (loadPromiseRef.current === entry) loadPromiseRef.current = null;
+      }),
+    };
+    loadPromiseRef.current = entry;
+    return entry.promise;
   }, []);
 
   // 手动点击加载模型按钮

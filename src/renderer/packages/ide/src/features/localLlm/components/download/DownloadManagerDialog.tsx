@@ -1,7 +1,7 @@
 /**
  * 下载管理弹窗：展示全部模型下载任务，支持暂停、断点继续、重试与取消。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Modal } from 'antd';
 import {
@@ -54,13 +54,19 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
   // 正在执行控制动作的任务 ID
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
+  // 列表拉取在途锁（防止定时轮询与控制动作后的立即刷新并发覆盖）
+  const listLockRef = useRef(false);
   // 拉取下载列表
   const loadList = useCallback(async () => {
+    if (listLockRef.current) return;
+    listLockRef.current = true;
     try {
       const list = await localLlmApi.listDownloads();
       setTasks(list);
     } catch {
       // 轮询失败保持上次列表
+    } finally {
+      listLockRef.current = false;
     }
   }, []);
 

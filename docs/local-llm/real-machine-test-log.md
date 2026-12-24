@@ -446,6 +446,31 @@
   - 接口请求死循环狂刷已停止（进页面只拉取一次）。
 - 门禁：ESLint 0、干净树 **137 suites / 667 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS；测试进程、测试 userData 与临时文件已清理（9325/3015/18985 端口全部释放）。截图 `port-fix-developer.png`、`port-fix-studio-running.png`。
 
+## Round29：全面死循环与并发/竞态隐患专项排查及修复
+
+- 方法：TypeScript Compiler AST 扫描全部 90 个 `useEffect` 的递归依赖闭包（自依赖 setState、非 memo 函数入依赖、无依赖数组）+ 3 个独立审查智能体按目录分组交叉精读；对报告逐条对照源码核实后才修复，过滤误报（如 GpuSweep 与 GuidedFlow 原有 `prevOpen` 上升沿守卫已安全、各 job 轮询均有 interval cleanup 不会叠加）。
+- 确认并修复的死循环（全模块共 2 个，连同 Round28 的 DeveloperWorkspace）：
+  - `useVastAccount.ts`：进「租卡」页 `useEffect([refresh])` 调用 `refresh`，而 `refresh` 依赖 `pageLoading` 且内部 `setPageLoading` 造成无限循环狂刷 `vastStatus/vastMachines/vastRentals` → 改为 `pageLoadingRef` ref 互斥 + 稳定引用。
+- 确认并修复的 P1 数据覆盖/丢字/假保存问题：
+  - 写作编辑器：`useWritingEditor` 原以整个 `projectState` 对象引用为依赖，保存大纲/正文、改标题、切模型或设定集保存后回流新对象会把未保存正文/大纲冲掉 → 改为按 `projectId` 与「项目+场景 ID」键初始化草稿；`saveScene`/`saveOutline` 返回 `Promise<boolean>`，保存冲突/失败时 `applyJobResult` 与 `applySummary` **不再清空生成结果**（保留供重试），`saveText`/`saveOutline` 失败时**不再假报「已保存」**；`writingChecks` 只在切项目时读取一次不再每次保存重复打 IPC。
+  - 设定集弹窗：只在刚打开时初始化条目与选中项；表单仅在切换选中条目 ID 时载入（保存当前条目不再覆盖草稿）；修复「删除第 1 条后 selectedId 仍取旧 `entries[0]`（被删项）导致表单变空」bug（改用 `nextEntries[0]`）；增删改加 catch 错误提示。
+  - 状态追踪弹窗：`proposals` 建议与输入草稿只在刚打开时重置，应用部分建议或新增事实后不再被清空；新增失败 antd message 提示。
+  - 按模式设置 / 固定构建目录弹窗：增加当前模型+模式 key 守卫，快照推送不再覆盖未保存输入。
+- 弹窗任务被快照清空 / 关弹窗仍轮询 / 后台自主动作不停（同系列 6+ 处）：
+  - Quantize、Imatrix、HF 转换、LoRA 转换弹窗：改为仅在刚打开时重置（运行中的任务句柄保留，重开弹窗可恢复进度与取消按钮，不会丢失任务句柄重复启动重任务）；弹窗关闭时停止 800ms 轮询（GPU Sweep 弹窗轮询同步加 `open` 条件并收敛依赖为原始值减少 interval 重建）。Benchmark 测速弹窗只在刚打开时清旧结果。
+  - DiscoverDialog：下载轮询加 `props.open` 与 `isActiveDownload` 判断（暂停态与关闭弹窗不再空转轮询）；仓库文件自动探测加 `searchSeqRef` 搜索批次号，旧搜索的慢探测不再覆盖新搜索结果的适配徽章；ModelLogDialog / MonitorWorkspace / DownloadManagerDialog 轮询增加 in-flight 锁防止请求重叠与旧响应覆盖。
+  - QuickstartCard（一键跑通）与 VisionDeployCard（一键部署）：加组件挂载 `mountedRef` 守卫，用户中途切走页面后立即停止继续轮询及后续自动加载模型/跑测速动作（后端已开始下载的任务仍可在顶栏下载管理查看管理）。
+- 并发防重与 busy 竞态（统一用同步 `useRef` 锁，解决 state 闭包旧值在两次快速点击间仍是 false 的问题）：
+  - 写作 `startWrite` 加 `startingRef` 锁并暴露 `starting` 使 `running` 在启动期立即禁用按钮；冒险 `startPlay`/`retry` 加 `startingRef` 锁并让 `AdventurePlayView` 的 `running` 纳入 `state.busy`。
+  - 写作向导 `useGuidedFlow`：拆出不改 busy 的 `persistGuided` 供外层流程内部调用，`planChapters` 等在 LLM 长耗时规划期间 busy 保持 true 直到全部完成，不再因嵌套 `saveGuided` 提前解锁导致并发重复规划。
+  - 评审 `useWbenchJudge`：启动加 `startingRef` + `starting` 并给 `WbenchRunView` 加 `judgeStarting` loading/disabled；`stopJudge` 失败保持跟踪不丢停止按钮；轮询连续 3 次失败才放弃跟踪；切回基准页自动从 `judgeActive()` 恢复对正在跑评审的跟踪，失败也尝试重连；无变化进度不新建对象引用。
+  - Vast 远程操作 `useVastRemoteOps`：启动操作加 `startingRef`/`starting` 锁，卡片按钮 `runningOp` 纳入 `opsStarting` 立即禁用；轮询依赖收敛为 `opsRunning` 布尔。
+  - RE `startTask` 加 `startingTaskRef` 防双击重复建会话；RE 练习「批量运行」加启动在途 ref/state 锁与 loading。
+  - 数据集 `DatasetRunView` onBlur 保存改为成功后才清除本地编辑草稿（失败保留草稿不丢字），`DatasetWorkspace.mark` 返回 `Promise<boolean>`。
+  - OpenRouter 添加模型加 `busy` 与序号守卫，限额修改改 250ms 防抖合并 + 响应序号守卫防止连续输入丢最后一次值与乱序覆盖。
+- 其它核实的小问题：主进程 `phoneServer.ts` 心跳 `setInterval` 补 `.unref()` 防止阻碍进程退出；`useLocalLlmController` 订阅加 `activeSubscribeGen` 代次守卫（快速卸载重挂时旧实例迟到 resolve 不再发退订覆盖新实例的主进程订阅）；`useVisionWorkspace` 加载 Promise 按 `modelId` 隔离复用、模型加载进入 `faulted` 立即报错退出不再空等 120s（加载时禁用模型下拉防切换混淆）；历史预览加请求序号防慢响应覆盖最新点击；语音页「刷新状态」按钮改用独立 `refreshBusy` loading；提示词库导出补 `setBusy`；开发者页手机卡开关/按钮补 `phoneBusy` 防重 loading。
+- 验证：全模块 ESLint 0、干净树 **137 suites / 667 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。实机（选模块验签后的生产构建实例）：租卡页 6 秒 `vast/status` 循环重发 **0 次**（死循环消除）；写作未保存正文 `UNSAVED_KEEP_ME_12345` 在标题 blur 项目更新回流后原样保留（`PRESERVED_PASS`）；测试项目与进程全部清理（端口 9325/3015 释放）。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

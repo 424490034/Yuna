@@ -52,6 +52,7 @@ export function VastWorkspace(): ReactElement {
     opPort,
     setOpPort,
     ops,
+    starting: opsStarting,
     tunnels,
     tunnelBusy,
     repo,
@@ -110,6 +111,7 @@ export function VastWorkspace(): ReactElement {
         <SideStack>
           <VastInstancesCard
             instances={instances}
+            opsStarting={opsStarting}
             busy={busy}
             pageLoading={pageLoading}
             opInstanceId={opInstanceId}

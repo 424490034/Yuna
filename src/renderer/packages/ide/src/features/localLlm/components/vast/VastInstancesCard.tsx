@@ -20,6 +20,7 @@ interface VastInstancesCardProps {
   localPath: string;
   modelFiles: { path: string; size: number; name: string }[];
   ops: RemoteOpState | null;
+  opsStarting?: boolean;
   tunnels: RemoteTunnelInfo[];
   rentals: { app: number[]; attached: number[] };
   attaching: boolean;
@@ -48,7 +49,7 @@ interface VastInstancesCardProps {
 
 // 实例操作卡
 export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
-  const runningOp = !!props.ops?.running;
+  const runningOp = Boolean(props.ops?.running) || Boolean(props.opsStarting);
   return (
     <Card>
       <Row>

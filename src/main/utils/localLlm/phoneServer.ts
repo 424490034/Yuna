@@ -112,6 +112,7 @@ export class PhoneServer {
       throw error;
     }
     this.pinger = setInterval(() => this.ping(), PING_MS);
+    this.pinger.unref?.();
   }
 
   // 换配对码：旧码连接的手机全部断开

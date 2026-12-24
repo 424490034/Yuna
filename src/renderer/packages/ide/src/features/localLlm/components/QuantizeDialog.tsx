@@ -1,7 +1,7 @@
 /**
  * GGUF 量化任务窗口：选择已扫描模型与目标类型，启动 llama-quantize 并轮询状态。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Checkbox, Input, InputNumber, Modal, Select } from 'antd';
 import { StopOutlined } from '@ant-design/icons';
@@ -61,21 +61,21 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
   // 是否任务进行中
   const running = task?.state === 'running';
 
-  // 打开时重置并选择第一个模型
+  // 弹窗打开状态记录（仅在刚打开时初始化，避免快照推送改变 modelOptions 引用而清掉运行中任务）
+  const prevOpenRef = useRef(false);
+  // 打开时重置并选择第一个模型（正在运行的任务重开时保留任务句柄）
   useEffect(() => {
-    if (!props.open) {
-      return;
-    }
-    setTask(null);
+    const justOpened = props.open && !prevOpenRef.current;
+    prevOpenRef.current = props.open;
+    if (!justOpened) return;
+    setTask((prev) => (prev && prev.state === 'running' ? prev : null));
     setFailed(false);
-    if (!modelOptions.some((option) => option.value === modelId)) {
-      setModelId(modelOptions[0]?.value ?? '');
-    }
-  }, [modelId, modelOptions, props.open]);
+    setModelId((prev) => (prev && modelOptions.some((o) => o.value === prev) ? prev : (modelOptions[0]?.value ?? '')));
+  }, [modelOptions, props.open]);
 
   // 任务运行中轮询状态
   useEffect(() => {
-    if (!task || task.state !== 'running') {
+    if (!props.open || !task || task.state !== 'running') {
       return;
     }
     const timer = setInterval(() => {
@@ -85,7 +85,7 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
         .catch(() => undefined);
     }, 800);
     return () => clearInterval(timer);
-  }, [task]);
+  }, [props.open, task]);
 
   // 启动量化任务
   const handleStart = useCallback(async () => {

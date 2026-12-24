@@ -1,7 +1,7 @@
 /**
  * PEFT LoRA 目录转 GGUF 窗口：填写 PEFT 目录、基础模型目录与可选脚本并轮询任务状态。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Modal, Select } from 'antd';
 import { StopOutlined } from '@ant-design/icons';
@@ -69,17 +69,20 @@ export function LoraConvertDialog(props: LoraConvertDialogProps): ReactElement {
   // 是否运行中
   const running = task?.state === 'running';
 
-  // 打开时重置
+  // 弹窗上一次打开状态
+  const prevOpenRef = useRef(false);
+  // 打开时重置（运行中任务重开时保留任务句柄）
   useEffect(() => {
-    if (props.open) {
-      setTask(null);
-      setFailed(false);
-    }
+    const justOpened = props.open && !prevOpenRef.current;
+    prevOpenRef.current = props.open;
+    if (!justOpened) return;
+    setTask((prev) => (prev && prev.state === 'running' ? prev : null));
+    setFailed(false);
   }, [props.open]);
 
   // 轮询任务状态
   useEffect(() => {
-    if (!task || task.state !== 'running') {
+    if (!props.open || !task || task.state !== 'running') {
       return;
     }
     const timer = setInterval(() => {
@@ -89,7 +92,7 @@ export function LoraConvertDialog(props: LoraConvertDialogProps): ReactElement {
         .catch(() => undefined);
     }, 800);
     return () => clearInterval(timer);
-  }, [task]);
+  }, [props.open, task]);
 
   // 启动转换
   const handleStart = useCallback(async () => {

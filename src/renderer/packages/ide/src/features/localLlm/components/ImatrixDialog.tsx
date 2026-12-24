@@ -1,7 +1,7 @@
 /**
  * imatrix 生成窗口：选择模型与校准文本，启动 llama-imatrix 并轮询状态。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select } from 'antd';
 import { StopOutlined } from '@ant-design/icons';
@@ -90,21 +90,21 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
   // 是否运行中
   const running = task?.state === 'running';
 
-  // 打开时重置并选模型
+  // 弹窗上一次打开状态
+  const prevOpenRef = useRef(false);
+  // 打开时重置并选模型（运行中任务重开时保留任务句柄）
   useEffect(() => {
-    if (!props.open) {
-      return;
-    }
-    setTask(null);
+    const justOpened = props.open && !prevOpenRef.current;
+    prevOpenRef.current = props.open;
+    if (!justOpened) return;
+    setTask((prev) => (prev && prev.state === 'running' ? prev : null));
     setFailed(false);
-    if (!modelOptions.some((option) => option.value === modelId)) {
-      setModelId(modelOptions[0]?.value ?? '');
-    }
-  }, [modelId, modelOptions, props.open]);
+    setModelId((prev) => (prev && modelOptions.some((o) => o.value === prev) ? prev : (modelOptions[0]?.value ?? '')));
+  }, [modelOptions, props.open]);
 
   // 轮询任务状态
   useEffect(() => {
-    if (!task || task.state !== 'running') {
+    if (!props.open || !task || task.state !== 'running') {
       return;
     }
     const timer = setInterval(() => {
@@ -114,7 +114,7 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
         .catch(() => undefined);
     }, 800);
     return () => clearInterval(timer);
-  }, [task]);
+  }, [props.open, task]);
 
   // 启动 imatrix 生成
   const handleStart = useCallback(async () => {

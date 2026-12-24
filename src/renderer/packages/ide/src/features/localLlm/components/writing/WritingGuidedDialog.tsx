@@ -30,7 +30,7 @@ interface WritingGuidedDialogProps {
   onClose: () => void;
   projectId: string;
   state: WritingProjectState;
-  saveOutline: (outline: WritingOutline) => Promise<void>;
+  saveOutline: (outline: WritingOutline) => Promise<boolean>;
   selectScene: (sceneId: string) => void;
   refreshProject: () => Promise<void>;
 }

@@ -34,7 +34,7 @@ export function WbenchWorkspace(): ReactElement {
   // 错误
   const [error, setError] = useState<string | null>(null);
   // 评审任务（含进度轮询与裁决回写）
-  const { judgeJob, startJudge, stopJudge } = useWbenchJudge({ run, setError, setRun });
+  const { judgeJob, starting, startJudge, stopJudge } = useWbenchJudge({ run, setError, setRun });
 
   // 刷新列表
   const refreshList = useCallback(async () => {
@@ -227,6 +227,7 @@ export function WbenchWorkspace(): ReactElement {
                 ? { done: judgeJob.done, total: judgeJob.total, note: judgeJob.note }
                 : null
             }
+            judgeStarting={starting}
             onJudge={(modelId, criteria, bothOrders) => void startJudge(modelId, criteria, bothOrders)}
             onStopJudge={() => void stopJudge()}
           />

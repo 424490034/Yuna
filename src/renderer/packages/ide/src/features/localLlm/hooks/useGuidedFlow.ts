@@ -17,7 +17,7 @@ interface GuidedFlowDeps {
   open: boolean;
   projectId: string;
   state: WritingProjectState;
-  saveOutline: (outline: WritingOutline) => Promise<void>;
+  saveOutline: (outline: WritingOutline) => Promise<boolean>;
   selectScene: (sceneId: string) => void;
 }
 
@@ -86,15 +86,23 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
     prevOpenRef.current = open;
   }, [open, state.guided]);
 
-  // 保存向导状态
+  // 仅持久化向导状态（不切换 busy，供外层已持有 busy 的长流程内部调用）
+  const persistGuided = useCallback(
+    async (next: WritingGuidedState): Promise<WritingGuidedState> => {
+      const saved = await localLlmApi.writingGuidedSave(projectId, next);
+      setGuided(saved);
+      return saved;
+    },
+    [projectId],
+  );
+
+  // 保存向导状态（独立触发时自管 busy）
   const saveGuided = useCallback(
-    async (next: WritingGuidedState) => {
+    async (next: WritingGuidedState): Promise<WritingGuidedState> => {
       if (busy) return guided;
       setBusy(true);
       try {
-        const saved = await localLlmApi.writingGuidedSave(projectId, next);
-        setGuided(saved);
-        return saved;
+        return await persistGuided(next);
       } catch {
         setMessage('无法保存向导状态');
         return guided;
@@ -102,7 +110,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
         setBusy(false);
       }
     },
-    [busy, guided, projectId],
+    [busy, guided, persistGuided],
   );
 
   // 更新设定字段
@@ -119,15 +127,16 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
     setBusy(true);
     setMessage(null);
     try {
-      const saved = await saveGuided({ ...guided, step: 'chapters' });
-      setChapters(await localLlmApi.writingGuidedPlanChapters(projectId));
-      setGuided(saved);
+      const saved = await persistGuided({ ...guided, step: 'chapters' });
+      const proposals = await localLlmApi.writingGuidedPlanChapters(projectId);
+      setChapters(proposals);
+      setGuided({ ...saved, step: 'chapters' });
     } catch {
       setMessage('无法生成章节规划');
     } finally {
       setBusy(false);
     }
-  }, [busy, guided, projectId, saveGuided]);
+  }, [busy, guided, persistGuided, projectId]);
 
   // 先生成幕规划并保存
   const planActs = useCallback(async () => {
@@ -138,7 +147,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
       const proposals = await localLlmApi.writingGuidedPlanActs(projectId);
       setActs(proposals);
       setChapters(null);
-      const saved = await saveGuided({ ...guided, acts: proposals });
+      const saved = await persistGuided({ ...guided, acts: proposals });
       setGuided(saved);
       if (proposals.length === 0) setMessage('模型没有给出幕规划');
     } catch {
@@ -146,7 +155,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
     } finally {
       setBusy(false);
     }
-  }, [busy, guided, projectId, saveGuided]);
+  }, [busy, guided, persistGuided, projectId]);
 
   // 清除幕规划
   const clearActs = useCallback(async () => {
@@ -154,12 +163,12 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
     setBusy(true);
     try {
       setActs([]);
-      const saved = await saveGuided({ ...guided, acts: [] });
+      const saved = await persistGuided({ ...guided, acts: [] });
       setGuided(saved);
     } finally {
       setBusy(false);
     }
-  }, [busy, guided, saveGuided]);
+  }, [busy, guided, persistGuided]);
 
   // 采用章节规划
   const adoptChapters = useCallback(async () => {
@@ -178,7 +187,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
       };
       await deps.saveOutline(outline);
       const first = outline.chapters[0]?.id ?? null;
-      const saved = await saveGuided({
+      const saved = await persistGuided({
         ...guided,
         step: 'scenes',
         planningChapterId: first,
@@ -188,7 +197,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
     } finally {
       setBusy(false);
     }
-  }, [busy, chapters, deps, guided, saveGuided]);
+  }, [busy, chapters, deps, guided, persistGuided]);
 
   // 生成场景规划
   const planScenes = useCallback(async () => {
@@ -233,13 +242,13 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
       await deps.saveOutline(outline);
       const chapter = outline.chapters.find((item) => item.id === chapterId);
       const firstScene = chapter?.scenes[0]?.id ?? null;
-      await saveGuided({ ...guided, step: 'write', writingSceneId: firstScene });
+      await persistGuided({ ...guided, step: 'write', writingSceneId: firstScene });
       setScenes(null);
       if (firstScene) deps.selectScene(firstScene);
     } finally {
       setBusy(false);
     }
-  }, [busy, deps, guided, saveGuided, scenes, state.outline]);
+  }, [busy, deps, guided, persistGuided, scenes, state.outline]);
 
   // 清空场景提案
   const clearScenes = useCallback(() => setScenes(null), []);

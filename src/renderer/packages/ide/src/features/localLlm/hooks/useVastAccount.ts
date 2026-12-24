@@ -1,7 +1,7 @@
 /**
  * vast.ai 账户 hook：状态、密钥、实例、租用、附着、优惠搜索与机器名单。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   MachineLists,
   OfferFilter,
@@ -46,10 +46,13 @@ export function useVastAccount(deps: VastAccountDeps) {
   const [attaching, setAttaching] = useState(false);
   // 页面数据刷新中
   const [pageLoading, setPageLoading] = useState(false);
+  // 页面刷新互斥引用（避免 useCallback 依赖 pageLoading 形成死循环）
+  const pageLoadingRef = useRef(false);
 
   // 读取状态与机器列表
   const refresh = useCallback(async () => {
-    if (pageLoading) return;
+    if (pageLoadingRef.current) return;
+    pageLoadingRef.current = true;
     setPageLoading(true);
     try {
       setStatus(await localLlmApi.vastStatus());
@@ -58,9 +61,10 @@ export function useVastAccount(deps: VastAccountDeps) {
     } catch {
       setMessage('无法读取 vast.ai 状态');
     } finally {
+      pageLoadingRef.current = false;
       setPageLoading(false);
     }
-  }, [pageLoading, setMessage]);
+  }, [setMessage]);
 
   // 保存密钥
   const saveKey = useCallback(async () => {

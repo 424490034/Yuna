@@ -1,7 +1,7 @@
 /**
  * 本地 LLM 实时日志窗口：打开时每两秒刷新最近修改的模块日志尾部。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Modal, Spin } from 'antd';
 import styled from 'styled-components';
@@ -68,21 +68,29 @@ export function ModelLogDialog(props: ModelLogDialogProps): ReactElement {
   // 本地网关最近请求用量
   const [gatewayRequests, setGatewayRequests] = useState<LocalLlmGatewayRequestLogEntry[]>([]);
 
+  // 在途请求锁（防止轮询与手动刷新重叠导致旧响应覆盖新日志）
+  const loadInFlightRef = useRef(false);
   // 拉取一次日志尾部
   const load = useCallback(async () => {
-    const [tailResult, requestResult] = await Promise.allSettled([
-      localLlmApi.readLogTail(200),
-      localLlmApi.readGatewayRequestLog(),
-    ]);
-    if (tailResult.status === 'fulfilled') {
-      setFile(tailResult.value.file);
-      setLines(tailResult.value.lines);
-      setFailed(false);
-    } else {
-      setFailed(true);
-    }
-    if (requestResult.status === 'fulfilled') {
-      setGatewayRequests(requestResult.value);
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
+    try {
+      const [tailResult, requestResult] = await Promise.allSettled([
+        localLlmApi.readLogTail(200),
+        localLlmApi.readGatewayRequestLog(),
+      ]);
+      if (tailResult.status === 'fulfilled') {
+        setFile(tailResult.value.file);
+        setLines(tailResult.value.lines);
+        setFailed(false);
+      } else {
+        setFailed(true);
+      }
+      if (requestResult.status === 'fulfilled') {
+        setGatewayRequests(requestResult.value);
+      }
+    } finally {
+      loadInFlightRef.current = false;
     }
   }, []);
 

@@ -96,6 +96,7 @@ interface WbenchRunViewProps {
   models: { id: string; name: string }[];
   // 正在进行的评审
   judgeProgress: { done: number; total: number; note: string | null } | null;
+  judgeStarting?: boolean;
   onJudge: (modelId: string, criteria: string, bothOrders: boolean) => void;
   onStopJudge: () => void;
 }
@@ -195,7 +196,8 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
           <Button
             size="small"
             type="primary"
-            disabled={!judgeModel || props.judgeProgress !== null}
+            loading={props.judgeStarting}
+            disabled={!judgeModel || props.judgeProgress !== null || props.judgeStarting}
             onClick={() => props.onJudge(judgeModel, criteria, bothOrders)}
           >
             开始评审

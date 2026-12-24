@@ -1,7 +1,7 @@
 /**
  * Writing 编辑器的视图状态：本地副本、保存、检查、结果应用与派生统计。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WritingCheckResult, WritingOutline, WritingSceneStatus } from '../../../../../../../shared/localLlm/writing';
 import { writingUserMessage } from '../../../../../../../shared/localLlm/writingPrompts';
 import { matchEntries } from '../../../../../../../shared/localLlm/writingTriggers';
@@ -54,30 +54,49 @@ export function useWritingEditor(deps: WritingEditorDeps) {
   // 检查中
   const [checking, setChecking] = useState(false);
 
-  // 项目变化时重置本地副本
-  useEffect(() => {
-    if (!projectState) return;
-    setOutline(projectState.outline);
-    setTitle(projectState.project.title);
-  }, [projectState]);
+  // 最新项目状态引用（effect 只在切换项目/场景时读取一次，避免保存回流覆盖未保存输入）
+  const projectStateRef = useRef(projectState);
+  projectStateRef.current = projectState;
+  const currentProjectId = projectState?.project.id ?? null;
+  // 上次已载入正文的场景键（项目+场景 ID）
+  const loadedSceneKeyRef = useRef<string | null>(null);
 
-  // 选中场景变化时载入正文
+  // 切换项目时重置本地大纲与标题（同项目内保存回流不覆盖正在编辑的草稿）
   useEffect(() => {
-    if (!projectState || !state.selectedSceneId) {
+    const ps = projectStateRef.current;
+    loadedSceneKeyRef.current = null;
+    if (!ps) {
+      setOutline(null);
+      setTitle('');
       setText('');
       return;
     }
-    setText(projectState.texts[state.selectedSceneId] ?? '');
-  }, [projectState, state.selectedSceneId]);
+    setOutline(ps.outline);
+    setTitle(ps.project.title);
+  }, [currentProjectId]);
 
-  // 读取已保存的检查结果
+  // 选中场景变化时载入正文（仅按场景键切换载入，保存正文不重置正在输入的文本）
   useEffect(() => {
-    if (!projectState) return;
+    const ps = projectStateRef.current;
+    const sceneId = state.selectedSceneId;
+    const key = ps && sceneId ? `${ps.project.id}:${sceneId}` : null;
+    if (loadedSceneKeyRef.current === key) return;
+    loadedSceneKeyRef.current = key;
+    if (!ps || !sceneId) {
+      setText('');
+      return;
+    }
+    setText(ps.texts[sceneId] ?? '');
+  }, [currentProjectId, state.selectedSceneId]);
+
+  // 读取已保存的检查结果（按项目 ID 读取一次，保存正文不重复触发）
+  useEffect(() => {
+    if (!currentProjectId) return;
     void localLlmApi
-      .writingChecks(projectState.project.id)
+      .writingChecks(currentProjectId)
       .then(setChecks)
       .catch(() => undefined);
-  }, [projectState]);
+  }, [currentProjectId]);
 
   // 当前场景及其章节
   const current = useMemo(() => {
@@ -105,9 +124,9 @@ export function useWritingEditor(deps: WritingEditorDeps) {
     if (!outline) return;
     setSaving(true);
     setMessage(null);
-    await state.saveOutline(outline);
+    const ok = await state.saveOutline(outline);
     setSaving(false);
-    setMessage('大纲已保存');
+    setMessage(ok ? '大纲已保存' : '大纲未保存成功');
   }, [outline, setMessage, state]);
 
   // 保存正文
@@ -115,9 +134,9 @@ export function useWritingEditor(deps: WritingEditorDeps) {
     if (!state.selectedSceneId) return;
     setSaving(true);
     setMessage(null);
-    await state.saveScene(state.selectedSceneId, text);
+    const ok = await state.saveScene(state.selectedSceneId, text);
     setSaving(false);
-    setMessage('正文已保存');
+    setMessage(ok ? '正文已保存' : '正文未保存成功，请查看错误提示');
   }, [setMessage, state, text]);
 
   // 检查当前场景
@@ -166,13 +185,15 @@ export function useWritingEditor(deps: WritingEditorDeps) {
         ),
       };
     } else {
+      setApplying(false);
       return;
     }
     setOutline(next);
-    await state.saveOutline(next);
-    state.clearJob();
+    const ok = await state.saveOutline(next);
+    if (ok) state.clearJob();
+    else setMessage('概要未保存成功，结果已为您保留');
     setApplying(false);
-  }, [applying, current, outline, state]);
+  }, [applying, current, outline, setMessage, state]);
 
   // 应用任务结果（追加 / 替换），带进行中保护
   const applyResult = useCallback(
@@ -268,7 +289,7 @@ export function useWritingEditor(deps: WritingEditorDeps) {
 
   // 任务运行中
   const running =
-    state.job !== null && ['queued', 'preparing', 'writing'].includes(state.job.status);
+    state.starting || (state.job !== null && ['queued', 'preparing', 'writing'].includes(state.job.status));
   // 当前场景检查结果
   const checkResult = state.selectedSceneId ? (checks[state.selectedSceneId] ?? null) : null;
   // 场景状态文案

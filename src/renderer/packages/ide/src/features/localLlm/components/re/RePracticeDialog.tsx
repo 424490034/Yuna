@@ -1,7 +1,7 @@
 /**
  * RE 练习窗口：设置 training kit 目录，列出练习任务，输入答案并评分，可从任务开始一个会话。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select } from 'antd';
 import type {
@@ -117,8 +117,14 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
     return () => clearInterval(timer);
   }, [batch]);
 
+  // 批量启动在途锁与状态
+  const batchStartingRef = useRef(false);
+  const [batchStarting, setBatchStarting] = useState(false);
   // 开始批量运行
   const startBatch = useCallback(async () => {
+    if (batchStartingRef.current) return;
+    batchStartingRef.current = true;
+    setBatchStarting(true);
     try {
       setBatch(await localLlmApi.reBatchStart(undefined, lanes));
     } catch {
@@ -132,6 +138,9 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
         stopping: false,
         error: '无法开始批量运行',
       });
+    } finally {
+      batchStartingRef.current = false;
+      setBatchStarting(false);
     }
   }, [lanes]);
 
@@ -216,8 +225,8 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
           <Hint>共 {info.tasks.length} 个练习任务</Hint>
           <Row>
             <Button
-              loading={batch?.running}
-              disabled={batch?.running}
+              loading={Boolean(batch?.running) || batchStarting}
+              disabled={Boolean(batch?.running) || batchStarting}
               onClick={() => void startBatch()}
             >
               批量运行全部任务

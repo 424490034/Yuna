@@ -1,7 +1,7 @@
 /**
  * 视觉模型一键部署卡：解析主权重与 mmproj 投影，并行下载、重扫并自动加载。
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, Select, message } from 'antd';
 import { RocketOutlined } from '@ant-design/icons';
@@ -38,6 +38,12 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
   const [error, setError] = useState<string | null>(null);
   // 互斥锁防重复点击
   const lockRef = useRef(false);
+  // 组件是否仍挂载（切走页面后停止继续轮询与后续自动加载动作）
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 一键部署：解析文件对 → 并行下载 → 重扫 → 加载视觉模型
   const deploy = useCallback(async () => {
@@ -72,7 +78,7 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
       const beforeIds = new Set(snapshot.models.map((m) => m.id));
       const pendingIds = new Set(tasks.map((t) => t.taskId));
       const deadline = Date.now() + 20 * 60_000;
-      while (pendingIds.size > 0 && Date.now() < deadline) {
+      while (mountedRef.current && pendingIds.size > 0 && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 2000));
         let loaded = 0;
         let total = 0;
@@ -89,6 +95,7 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
           setStage(`正在下载主模型与视觉投影（${Math.round((loaded / total) * 100)}%）…`);
         }
       }
+      if (!mountedRef.current) return;
       if (pendingIds.size > 0) throw new Error('模型下载超时，请稍后重试');
 
       setStage('正在扫描模型库并配对视觉投影…');
@@ -110,7 +117,7 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
       await controller.loadInstance(target.id, { contextSize: 16384, gpuLayers: 999, useMmproj: true });
       const readyDeadline = Date.now() + 120_000;
       let ready = false;
-      while (Date.now() < readyDeadline) {
+      while (mountedRef.current && Date.now() < readyDeadline) {
         await new Promise((r) => setTimeout(r, 2000));
         const s = await localLlmApi.readSnapshot();
         if (s.instances.some((i) => i.modelId === target.id && (i.state === 'ready' || i.state === 'idle'))) {

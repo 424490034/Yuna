@@ -3,7 +3,7 @@ import { ChipPill } from '../../theme/plinthShell.styles';
 /**
  * OpenRouter 页面：密钥与额度、每日限额、模型目录（添加）与已添加模型。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Switch } from 'antd';
 import type {
@@ -83,15 +83,24 @@ export function OpenRouterWorkspace(): ReactElement {
     }
   }, [busy]);
 
+  // 选项与模型写入请求序号（只让最新一次响应落 state，防乱序覆盖）与并发锁
+  const writeSeqRef = useRef(0);
+  const optionLockRef = useRef(false);
   // 添加模型
   const addModel = useCallback(async (slug: string) => {
+    if (busy) return;
+    const seq = ++writeSeqRef.current;
+    setBusy(true);
     try {
-      setState(await localLlmApi.cloudAddModel(slug));
+      const next = await localLlmApi.cloudAddModel(slug);
+      if (seq === writeSeqRef.current) setState(next);
       setMessage(`已添加 ${slug}`);
     } catch {
       setMessage('添加失败');
+    } finally {
+      setBusy(false);
     }
-  }, []);
+  }, [busy]);
 
   // 移除模型
   const removeModel = useCallback(async (slug: string) => {
@@ -106,14 +115,21 @@ export function OpenRouterWorkspace(): ReactElement {
     }
   }, [busy]);
 
-  // 修改选项
+  // 限额修改防抖定时器（合并连续输入的多次变化，只把最新值发给后端）
+  const optionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 修改选项（防抖合并连续变更，避免丢最后一次输入与并发乱序）
   const setOptions = useCallback(
     async (patch: { dailyLimitUsd?: number | null; allowTraining?: boolean }) => {
-      try {
-        setState(await localLlmApi.cloudSetOptions(patch));
-      } catch {
-        setMessage('保存选项失败');
-      }
+      if (optionsTimerRef.current) clearTimeout(optionsTimerRef.current);
+      optionsTimerRef.current = setTimeout(() => {
+        optionsTimerRef.current = null;
+        const seq = ++writeSeqRef.current;
+        localLlmApi.cloudSetOptions(patch)
+          .then((next) => {
+            if (seq === writeSeqRef.current) setState(next);
+          })
+          .catch(() => setMessage('保存选项失败'));
+      }, 250);
     },
     [],
   );
@@ -121,10 +137,16 @@ export function OpenRouterWorkspace(): ReactElement {
   // 切换 allowApps
   const toggleApps = useCallback(
     async (slug: string, allowApps: boolean) => {
+      if (optionLockRef.current) return;
+      optionLockRef.current = true;
+      const seq = ++writeSeqRef.current;
       try {
-        setState(await localLlmApi.cloudUpdateModel(slug, { allowApps }));
+        const next = await localLlmApi.cloudUpdateModel(slug, { allowApps });
+        if (seq === writeSeqRef.current) setState(next);
       } catch {
         setMessage('保存失败');
+      } finally {
+        optionLockRef.current = false;
       }
     },
     [],
@@ -197,7 +219,7 @@ export function OpenRouterWorkspace(): ReactElement {
               <ModelRow key={model.slug}>
                 <ModelName>{model.name || model.slug}</ModelName>
                 <Hint>{model.free ? 'Free' : `${formatPerMillion(model.prices.prompt)} / ${formatPerMillion(model.prices.completion)}`}</Hint>
-                <Button size="small" disabled={addedSlugs.has(model.slug)} onClick={() => void addModel(model.slug)}>{addedSlugs.has(model.slug) ? '已添加' : '添加'}</Button>
+                <Button size="small" loading={busy} disabled={busy || addedSlugs.has(model.slug)} onClick={() => void addModel(model.slug)}>{addedSlugs.has(model.slug) ? '已添加' : '添加'}</Button>
               </ModelRow>
             ))}
           </Card>

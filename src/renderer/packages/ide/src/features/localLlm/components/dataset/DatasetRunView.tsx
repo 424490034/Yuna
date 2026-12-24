@@ -73,7 +73,7 @@ interface DatasetRunViewProps {
   exportResult: string | null;
   onStart: () => void;
   onStop: (now: boolean) => void;
-  onMark: (itemId: string, patch: { verdict?: DatasetVerdict; edited?: string | null }) => void;
+  onMark: (itemId: string, patch: { verdict?: DatasetVerdict; edited?: string | null }) => Promise<boolean>;
   onRetry: (itemIds: string[]) => void;
   onExport: (undecided: boolean) => void;
   onDelete: () => void;
@@ -158,11 +158,16 @@ export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
               onChange={(event) => setEditing((prev) => ({ ...prev, [item.id]: event.target.value }))}
               onBlur={() => {
                 if (editing[item.id] !== undefined) {
-                  props.onMark(item.id, { edited: editing[item.id] });
-                  setEditing((prev) => {
-                    const next = { ...prev };
-                    delete next[item.id];
-                    return next;
+                  const draft = editing[item.id];
+                  // 保存成功后才清本地草稿；失败时保留草稿避免丢字
+                  void props.onMark(item.id, { edited: draft }).then((ok) => {
+                    if (ok) {
+                      setEditing((prev) => {
+                        const next = { ...prev };
+                        delete next[item.id];
+                        return next;
+                      });
+                    }
                   });
                 }
               }}

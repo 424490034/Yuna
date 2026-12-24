@@ -137,6 +137,7 @@ export function VisionWorkspace({ controller, snapshot }: VisionWorkspaceProps):
             <Select
               value={v.modelId || undefined}
               placeholder="选择已配对的视觉模型"
+              disabled={v.loadingModel}
               options={v.visionModels.map((m) => ({ value: m.id, label: m.displayName }))}
               onChange={(val: string) => v.setChosenId(val)}
             />

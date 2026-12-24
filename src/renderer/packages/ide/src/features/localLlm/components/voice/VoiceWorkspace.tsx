@@ -65,12 +65,17 @@ export function VoiceWorkspace(): ReactElement {
   // 语音识别结果
   const [transcript, setTranscript] = useState('');
 
+  // 刷新按钮独立 busy 状态（不与下载保存 busy 混用）
+  const [refreshBusy, setRefreshBusy] = useState(false);
   // 读取状态
   const refresh = useCallback(async () => {
+    setRefreshBusy(true);
     try {
       setStatus(await localLlmApi.voiceStatus());
     } catch {
       setMessage('无法读取语音状态');
+    } finally {
+      setRefreshBusy(false);
     }
   }, []);
 
@@ -220,7 +225,7 @@ export function VoiceWorkspace(): ReactElement {
           <ChipPill $tone={recording ? 'danger' : transcribing || busy ? 'warning' : 'neutral'}>
             {recording ? '正在录音' : transcribing ? '正在识别' : '就绪'}
           </ChipPill>
-          <Button loading={busy} disabled={busy} onClick={() => void refresh()}>刷新状态</Button>
+          <Button loading={refreshBusy} disabled={refreshBusy} onClick={() => void refresh()}>刷新状态</Button>
         </HeadActions>
       </PageHeader>
       {message ? <NoticeBar>{message}</NoticeBar> : null}
