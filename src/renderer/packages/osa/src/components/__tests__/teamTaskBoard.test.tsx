@@ -53,6 +53,35 @@ const TASKS: TeamTaskView[] = [
   },
 ];
 
+// 带详情/创建者/写范围/依赖的任务：展开详情用例
+const TASKS_WITH_DETAIL: TeamTaskView[] = [
+  {
+    id: 'task-1',
+    title: '设计页面',
+    detail: '先出线框\n再补交互说明',
+    status: 'in_progress',
+    owner: 'sub:12/sub-1',
+    dependsOn: [],
+    revision: 2,
+    updatedAt: RECENT,
+    createdAt: 1,
+    createdBy: 'lead',
+  },
+  {
+    id: 'task-2',
+    title: '实现接口',
+    detail: '',
+    status: 'pending',
+    owner: '12',
+    dependsOn: ['task-1'],
+    revision: 1,
+    updatedAt: RECENT,
+    createdAt: 2,
+    parentTaskId: 'task-1',
+    writeScopes: ['work/src'],
+  },
+];
+
 // 快照响应形状
 type SnapshotReply = { ok: boolean; snapshot?: { tasks?: TeamTaskView[] }; error?: string };
 
@@ -216,5 +245,51 @@ describe('TeamTaskBoard', () => {
     delete (window as unknown as { electron?: unknown }).electron;
     render(<TeamTaskBoard chat={CHAT} />);
     expect((await screen.findByRole('alert')).textContent).toMatch(/Team tasks aren't available|当前窗口没有团队任务接口/);
+  });
+
+  it('点击任务卡展开显示详情（detail/createdBy/依赖状态），再点击收起', async () => {
+    // jsdom 没有 scrollIntoView，挂替身以便断言展开时的平滑滚动
+    const scrollIntoView = jest.fn();
+    (window.HTMLElement.prototype as unknown as { scrollIntoView?: (...args: unknown[]) => void }).scrollIntoView = scrollIntoView;
+    installBridge(() => Promise.resolve({ ok: true, snapshot: { tasks: TASKS_WITH_DETAIL } }));
+
+    render(<TeamTaskBoard chat={CHAT} />);
+    await screen.findByText('设计页面');
+
+    // 初始不渲染详情
+    expect(screen.queryByText(/详情|Details/)).toBeNull();
+
+    // 点击 task-1 卡头展开
+    const toggle1 = screen.getByText('设计页面').closest('.team-task-toggle') as HTMLElement;
+    const card1 = toggle1.closest('.team-task-card') as HTMLElement;
+    fireEvent.click(toggle1);
+
+    // 详情区出现：全文、创建者、创建时间；卡片与按钮带展开标记
+    expect(card1.getAttribute('class')).toContain('is-open');
+    expect(toggle1.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(/详情|Details/)).toBeTruthy();
+    expect(screen.getByText(/先出线框/)).toBeTruthy();
+    expect(screen.getByText(/再补交互说明/)).toBeTruthy();
+    expect(screen.getByText(/创建者|Creator/)).toBeTruthy();
+    expect(screen.getByText('lead')).toBeTruthy();
+    expect(screen.getByText(/创建时间|Created/)).toBeTruthy();
+    expect(screen.getByText(formatTeamTaskTime(1))).toBeTruthy();
+
+    // 展开时平滑滚动定位到卡片
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'nearest' });
+
+    // 点击 task-2 卡头展开：依赖逐项带当前状态，写范围逐条列出；task-1 详情保持展开
+    const toggle2 = screen.getByText('实现接口').closest('.team-task-toggle') as HTMLElement;
+    fireEvent.click(toggle2);
+    expect(screen.getByText('task-1 · 进行中')).toBeTruthy();
+    expect(screen.getByText('work/src')).toBeTruthy();
+    expect(screen.getByText(/先出线框/)).toBeTruthy();
+
+    // 再次点击 task-1 卡头收起；task-2 详情不受影响，收起不触发滚动
+    fireEvent.click(toggle1);
+    expect(toggle1.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(/先出线框/)).toBeNull();
+    expect(screen.getByText('task-1 · 进行中')).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
   });
 });

@@ -1639,8 +1639,11 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-task-node[data-depth="6"] { padding-left: 84px; }
 .team-task-node[data-depth="7"] { padding-left: 98px; }
 .team-task-node[data-depth="8"] { padding-left: 112px; }
-.team-task-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
+/* 任务卡容器：卡头按钮负责展开/收起，详情区展开在按钮下方 */
+.team-task-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
 .team-task-card:hover { border-color: var(--line2); }
+/* 卡头按钮：整块可点切换详情；排版沿用原卡头（头行 + 元信息行，间距 6px） */
+.team-task-toggle { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; text-align: left; }
 .team-task-head { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .team-task-status { flex: none; font-size: var(--fs-1); padding: 1px 7px; border-radius: var(--r-full); background: var(--bg3); color: var(--fg2); white-space: nowrap; }
 .team-task-status.s-in_progress { background: var(--info-bg); color: var(--link); }
@@ -1654,6 +1657,14 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-task-owner.unowned { color: var(--fg3); }
 .team-task-deps { color: var(--fg2); }
 .team-task-time { color: var(--fg3); }
+/* 展开/收起箭头：卡头右端小图标，展开时旋转向下 */
+.team-task-chevron { flex: none; align-self: center; color: var(--fg3); transition: transform var(--t-fast); }
+.team-task-card.is-open .team-task-chevron { transform: rotate(180deg); }
+/* 展开详情：细线分隔；字段行「标签 + 值」，值保留换行、可选中复制 */
+.team-task-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--line); font-size: var(--fs-2); color: var(--fg2); }
+.team-task-detail-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.team-task-detail-label { flex: none; color: var(--fg3); }
+.team-task-detail-value { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 /* 成员负载条：每人「进行中/待认领」计数，调度员派活前一眼看负载 */
 .team-workload { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg2); font-size: var(--fs-2); color: var(--fg2); }
 .team-workload-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }

@@ -8,6 +8,7 @@ import {
   formatTeamTaskTime,
   memberWorkloadRows,
   shouldRefreshTeamBoard,
+  taskDetailLines,
   type OwnerPathContext,
 } from '../teamTaskTree';
 
@@ -192,5 +193,38 @@ describe('memberWorkloadRows', () => {
       makeTask('task-2', { status: 'completed', owner: '12' }),
     ];
     expect(memberWorkloadRows(tasks, OWNER_CONTEXT)).toEqual([]);
+  });
+});
+
+describe('taskDetailLines', () => {
+  it('整理详情全文、创建者、创建时间、写范围与依赖的当前状态', () => {
+    const createdAt = new Date(2026, 0, 2, 3, 4, 5).getTime();
+    const task = makeTask('task-2', {
+      detail: '先出线框\n再补交互说明',
+      createdBy: 'sub:12/sub-1',
+      createdAt,
+      writeScopes: ['work/src', 'work/docs'],
+      dependsOn: ['task-1', 'task-9'],
+    });
+    const tasks = [makeTask('task-1', { status: 'in_progress' }), makeTask('task-9', { deleted: true })];
+
+    expect(taskDetailLines(task, tasks, OWNER_CONTEXT)).toEqual([
+      { label: '详情', lines: ['先出线框\n再补交互说明'] },
+      { label: '创建者', lines: ['member-1 / sub-1'] },
+      { label: '创建时间', lines: [formatTeamTaskTime(createdAt)] },
+      { label: '写范围', lines: ['work/src', 'work/docs'] },
+      { label: '依赖', lines: ['task-1 · 进行中', 'task-9 · 状态未知'] },
+    ]);
+  });
+
+  it('空详情与空写范围不出现，缺省字段给兜底值，依赖编号去空格后查状态', () => {
+    const task = makeTask('task-3', { detail: '   ', createdAt: 0, writeScopes: ['  '], dependsOn: ['', ' task-1 '] });
+    const tasks = [makeTask('task-1', { status: 'completed' })];
+
+    expect(taskDetailLines(task, tasks, OWNER_CONTEXT)).toEqual([
+      { label: '创建者', lines: ['未记录'] },
+      { label: '创建时间', lines: ['未知时间'] },
+      { label: '依赖', lines: ['task-1 · 已完成'] },
+    ]);
   });
 });

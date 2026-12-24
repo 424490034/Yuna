@@ -263,3 +263,59 @@ export function memberWorkloadRows(tasks: TeamTaskView[], context: OwnerPathCont
   }
   return rows
 }
+
+// 任务详情展开区的一行：标签 + 值行列表（值可能多行或多条）
+export interface TeamTaskDetailLine {
+  // 字段标签（中文原文，界面渲染时过 t() 查英文）
+  label: string
+  // 值行：多条逐行显示；整块文本（详情原文）只有一条
+  lines: string[]
+}
+
+// 整理任务卡的展开详情行：详情全文、创建者、创建时间、写范围、依赖（附当前状态）
+export function taskDetailLines(
+  task: TeamTaskView,
+  tasks: TeamTaskView[],
+  context: OwnerPathContext,
+): TeamTaskDetailLine[] {
+  // 展开行结果，按展示顺序追加
+  const rows: TeamTaskDetailLine[] = []
+  // 详情原文整块展示：保留内部换行，只去掉首尾空白
+  const detail = typeof task.detail === 'string' ? task.detail.trim() : ''
+  if (detail) rows.push({ label: '详情', lines: [detail] })
+  // 创建者：身份串按花名册换算成成员称呼，缺失时兜底未记录
+  const creator = task.createdBy ? formatOwnerPath(task.createdBy, context) : ''
+  rows.push({ label: '创建者', lines: [creator || '未记录'] })
+  // 创建时间：有效时间戳格式化为完整时间，缺失或异常兜底未知时间
+  const createdAt = typeof task.createdAt === 'number' && task.createdAt > 0 ? formatTeamTaskTime(task.createdAt) : ''
+  rows.push({ label: '创建时间', lines: [createdAt || '未知时间'] })
+  // 写范围：逐条列出非空且不重复的条目，整条为空则不显示本行
+  const scopes = Array.from(new Set(
+    (Array.isArray(task.writeScopes) ? task.writeScopes : [])
+      .map((scope) => String(scope).trim())
+      .filter((scope) => scope.length > 0),
+  ))
+  if (scopes.length > 0) rows.push({ label: '写范围', lines: scopes })
+  // 依赖：逐条显示并去重，从任务列表查出当前状态；墓碑/缺失的依赖按状态未知处理
+  const depIds = Array.from(new Set(
+    (task.dependsOn ?? [])
+      .map((id) => String(id).trim())
+      .filter((id) => id.length > 0),
+  ))
+  if (depIds.length > 0) {
+    // 存活任务索引：已删除任务的状态不可信，按缺失对待
+    const alive = new Map<string, TeamTaskView>()
+    for (const item of Array.isArray(tasks) ? tasks : []) {
+      if (item && !item.deleted) alive.set(item.id, item)
+    }
+    rows.push({
+      label: '依赖',
+      lines: depIds.map((id) => {
+        // 查依赖当前状态：查不到（已删除或不存在）显示状态未知
+        const found = alive.get(id)
+        return `${id} · ${found ? formatTeamTaskStatus(found.status) : '状态未知'}`
+      }),
+    })
+  }
+  return rows
+}

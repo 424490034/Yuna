@@ -3,6 +3,7 @@ import type { Chat, TeamTaskView } from '../types'
 import { useStore } from '../store'
 import { t } from '../i18n'
 import { Icon } from '../icons'
+import TeamTaskDetail from './TeamTaskDetail'
 import {
   flattenTeamTaskTree,
   formatOwnerPath,
@@ -12,6 +13,7 @@ import {
   formatTeamTaskTime,
   memberWorkloadRows,
   shouldRefreshTeamBoard,
+  taskDetailLines,
   type OwnerPathContext,
 } from '../utils/teamTaskTree'
 
@@ -56,8 +58,13 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
   const [error, setError] = useState('')
   // 刷新序号：初次加载、手动刷新与团队事件都靠它触发下一次拉取
   const [reloadTick, setReloadTick] = useState(0)
+  // 展开详情的任务编号集合：允许多张卡同时展开
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set<string>())
   // 本群在 Team Core 里的团队命名空间
   const teamId = `sa-group:${chat.id}`
+
+  // 切换群聊时清空展开状态，避免同名任务编号把旧展开带到新群
+  useEffect(() => { setExpandedIds(new Set<string>()) }, [teamId])
 
   // 订阅本团队任务事件：帧属于本团队且 type 以 team/ 开头时增加刷新序号
   useEffect(() => {
@@ -107,6 +114,20 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
 
   // 手动刷新：只增加刷新序号，请求期间按钮禁用防重复
   const refresh = useCallback(() => setReloadTick((tick) => tick + 1), [])
+
+  // 点击卡头：切换展开/收起；展开时把卡片平滑滚进视口（block: nearest 只在不可见时才滚）
+  const toggleExpand = useCallback((taskId: string, card: HTMLElement | null) => {
+    // 目标状态：当前未展开则展开并滚动定位，否则收起不滚动
+    const willExpand = !expandedIds.has(taskId)
+    const next = new Set(expandedIds)
+    if (willExpand) next.add(taskId)
+    else next.delete(taskId)
+    setExpandedIds(next)
+    // 展开才滚动；jsdom 等环境没有 scrollIntoView 时跳过
+    if (willExpand && card && typeof card.scrollIntoView === 'function') {
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [expandedIds])
 
   // 扁平化的树：已过滤墓碑任务，孤儿与环提升为顶层
   const nodes = useMemo(() => flattenTeamTaskTree(tasks), [tasks])
@@ -181,26 +202,38 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
             const fullTime = formatTeamTaskTime(task.updatedAt)
             // 人可读的最近活动时间
             const activity = formatTeamTaskActivityTime(task.updatedAt, now)
+            // 展开状态：点击卡头切换，多个任务可同时展开
+            const open = expandedIds.has(task.id)
             return (
               <li key={task.id} className="team-task-node" data-depth={Math.min(depth, 8)}>
-                <div className="team-task-card">
-                  <div className="team-task-head">
-                    <span className={`team-task-status s-${task.status}`}>{formatTeamTaskStatus(task.status)}</span>
-                    <span className="team-task-id">{task.id}</span>
-                    <span className="team-task-title" title={task.title}>{task.title}</span>
-                    <span className="team-task-rev" title={t('第 {n} 次修订', { n: task.revision })}>{`r${task.revision}`}</span>
-                  </div>
-                  <div className="team-task-meta">
-                    <span className={owner ? 'team-task-owner' : 'team-task-owner unowned'}>
-                      <Icon name="bot" size={12} />
-                      <span>{owner || t('未认领')}</span>
+                <div className={`team-task-card${open ? ' is-open' : ''}`}>
+                  <button
+                    type="button"
+                    className="team-task-toggle"
+                    onClick={(event) => toggleExpand(task.id, event.currentTarget.closest('li'))}
+                    aria-expanded={open}
+                    title={t(open ? '收起详情' : '展开详情')}
+                  >
+                    <span className="team-task-head">
+                      <span className={`team-task-status s-${task.status}`}>{formatTeamTaskStatus(task.status)}</span>
+                      <span className="team-task-id">{task.id}</span>
+                      <span className="team-task-title" title={task.title}>{task.title}</span>
+                      <span className="team-task-rev" title={t('第 {n} 次修订', { n: task.revision })}>{`r${task.revision}`}</span>
+                      <Icon name="chevron" size={12} className="team-task-chevron" />
                     </span>
-                    {deps && <span className="team-task-deps">{deps}</span>}
-                    <span className="team-task-time" title={fullTime}>
-                      <Icon name="clock" size={12} />
-                      <span>{activity}</span>
+                    <span className="team-task-meta">
+                      <span className={owner ? 'team-task-owner' : 'team-task-owner unowned'}>
+                        <Icon name="bot" size={12} />
+                        <span>{owner || t('未认领')}</span>
+                      </span>
+                      {deps && <span className="team-task-deps">{deps}</span>}
+                      <span className="team-task-time" title={fullTime}>
+                        <Icon name="clock" size={12} />
+                        <span>{activity}</span>
+                      </span>
                     </span>
-                  </div>
+                  </button>
+                  {open && <TeamTaskDetail rows={taskDetailLines(task, tasks, ownerContext)} />}
                 </div>
               </li>
             )
