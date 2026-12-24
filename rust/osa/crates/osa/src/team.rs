@@ -696,7 +696,12 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
     }
     let cur = patrol_compact(&tasks);
     let now_ms = py::now() * 1000.0;
-    let alerts = patrol_alerts(&cur, now_ms, patrol_stall_s());
+    let mut alerts = patrol_alerts(&cur, now_ms, patrol_stall_s());
+    // 留言超时提醒并入巡检告警（有积压才追加，无额外开销）
+    let stale = inbox_stale_alerts(chat_id, &chat);
+    if !stale.is_empty() {
+        alerts.extend(stale);
+    }
     // info 每次检查结果都广播一帧巡检状态：前端群聊左上角的巡检胶囊据此显示计数与明细，
     // info 不再往对话流里写巡检记录（太占位置），lead 的巡检输入仍走收件箱语义唤醒。
     server::broadcast(patrol_frame(chat_id, alerts.clone(), now_ms, &cur));
@@ -859,6 +864,29 @@ fn inbox_unread(chat_id: i64, bot_id: i64) -> Vec<Value> {
         .into_iter()
         .map(|r| json!({"id": r[0], "from": r[1], "body": r[2], "created": r[3]}))
         .collect()
+}
+
+/// 留言超时提醒（R3.4）：成员有超过 N 小时未投递的留言时，在群里提醒 lead 安排唤醒或改派。
+/// 触发点挂在巡检 tick（每 5 秒巡一次调度、到期才真正检查），每群每轮最多提醒一次，避免刷屏。
+pub fn inbox_stale_alerts(chat_id: i64, chat: &Value) -> Vec<String> {
+    let hours = crate::config::get_i64("limits.team_inbox_stale_hours", 2).clamp(1, 72) as f64;
+    let cutoff = py::now() - hours * 3600.0;
+    let rows = crate::db::rows(
+        "select to_bot, count(*) from team_inbox where chat_id=? and delivered=0 and read=0 and created<?
+         group by to_bot order by to_bot",
+        params![chat_id, cutoff],
+    );
+    let mut out = vec![];
+    for r in rows {
+        let to_id = r[0].as_i64().unwrap_or(0);
+        let n = r[1].as_i64().unwrap_or(0);
+        if n <= 0 || !bots::ids_of(chat).contains(&to_id) {
+            continue;
+        }
+        let name = bots::get(to_id).map(|b| py::str_of(&b["name"])).unwrap_or_else(|| t!("已删除的成员"));
+        out.push(t!("{name} 有 {n} 条留言超过 {h} 小时未投递（成员未被唤醒），请 send_message 催办或 handoff 处理", name = name, n = n, h = hours as i64));
+    }
+    out
 }
 
 /// 标记收件箱已读（传 ids 只标这些；不传则全部未读置读）
@@ -1493,5 +1521,27 @@ mod tests {
         // 非结果标记的方括号正文不动
         assert_eq!(crate::tasklog::strip_result_prefix("[任务已派发] 做点什么"), "[任务已派发] 做点什么");
         assert_eq!(crate::tasklog::strip_result_prefix("没有标记的正文"), "没有标记的正文");
+    }
+
+    #[test]
+    fn inbox_stale_alerts_report_undelivered_only() {
+        setup();
+        let lead = make_bot("积压员");
+        let m2 = make_bot("积压员B");
+        let g = bots::create_group(&json!([lead, m2]), "积压小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        let chat = bots::chat(gid).unwrap();
+        // 新留言（3 小时前）不算超时（默认阈值 2 小时才报）；这里直接控制 created 验证 SQL 条件
+        inbox_add(gid, lead, m2, "新留言");
+        assert!(inbox_stale_alerts(gid, &chat).is_empty());
+        // 把 created 拨到 5 小时前：应出现一条告警
+        crate::db::exec("update team_inbox set created=? where chat_id=?", params![py::now() - 5.0 * 3600.0, gid]);
+        let alerts = inbox_stale_alerts(gid, &chat);
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].contains("积压员B"), "{}", alerts[0].as_str());
+        assert!(alerts[0].contains("未投递"), "{}", alerts[0].as_str());
+        // 已投递的不再报
+        crate::db::exec("update team_inbox set delivered=1 where chat_id=?", params![gid]);
+        assert!(inbox_stale_alerts(gid, &chat).is_empty());
     }
 }

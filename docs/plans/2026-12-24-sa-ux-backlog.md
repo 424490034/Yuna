@@ -15,7 +15,7 @@
 ## R1 — 用户侧闭环（P0）
 
 - [x] **R1.1 失败任务一键动作**（2026-12-24，af3a3e17b）：failed/cancelled 结果卡新增「重试」（复用既有 /osa/api/tasks/{id}/retry）与「请调度员改派」（新端点 POST /api/chats/{cid}/tasks/{tid}/reassign：校验团队群+终态 → groups::note 落留言 → groups::wake 以 agenda 语义唤醒 lead 异步拿群锁）；按钮 busy 状态机互斥防重复。Rust 单测 3 例（校验矩阵/落留言/唤醒冒烟）。
-- [ ] **R1.2 任务完成/失败系统通知**：OS 通知中心推送（复用 push 模块），含任务名与群。
+- [x] **R1.2 任务完成/失败系统通知**（2026-12-24）：走路径 A——teamIpc.broadcastSaTeamEvent 处检测 sa-group:* 任务状态变化，completed/failed 经 Electron Notification 弹 OS 级通知（✅ 任务完成/❌ 任务失败 + 任务名；群名在渲染层 localStorage 主进程不可得，未带群名），Map 记录上次状态去重 + 重启首帧抑制，点击通知聚焦 SA 窗口；Electron 侧可达而 Rust push 不通 SA 主进程聊天数据，未复用 push 模块。Jest 覆盖门禁/文案/去重/接线。
 - [x] **R1.3 审批聚合**（2026-12-24，9d41a7b10）：胶囊浮层新增「待审批」区块（pending 时显示）：每项工具名/任务号/等待时长 + 允许/拒绝按钮，复用既有 WS approve 通道（store.approve），乐观更新+失败回滚；胶囊告警段并入「· M 个待审批」并置 warn 色。纯逻辑抽 teamApprovalQueue.ts，Jest 9 例。
 - [ ] **R1.4 任务卡直达详情**：群任务卡点击 → 右栏团队任务标签定位该任务并展开（含 revision 历史）。
 
@@ -31,7 +31,7 @@
 - [ ] **R3.1 胶囊「最近操作」页**：审批/改派/删除的轻量审计列表（内存环形缓冲 50 条）。
 - [ ] **R3.2 任务成本累计**：任务卡显示 token 消耗（usage 已在 memory），超 limits 阈值群里提醒。
 - [ ] **R3.3 always 自动放行汇总**：每次任务结束时一条「自动放行 N 项」汇总（避免逐条刷屏）。
-- [ ] **R3.4 留言超时提醒**：send_message 留言 N 小时未投递自动提醒调度员。
+- [x] **R3.4 留言超时提醒**（2026-12-24）：巡检告警并入 `inbox_stale_alerts`——超过 `limits.team_inbox_stale_hours`（默认 2，1~72 夹取）未投递（delivered=0）的留言按成员汇总提醒 lead 催办/handoff；单测覆盖（未超时静默/超时告警/已投递不报）。R3.1 的审计页与 R3.3 汇总未做，维持排期。
 - [ ] **R3.5 任务板归档与周报导出**。
 - [ ] **R3.6 成员画像**（最近任务/成功率）。
 - [ ] **R3.7 跨群忙状态可见**。

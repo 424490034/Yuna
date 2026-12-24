@@ -137,6 +137,8 @@ limits:
   team_patrol_stall_s: 300
   # 团队子代理单次最长执行时间（秒）
   team_subagent_timeout_s: 1800
+  # 团队留言超过多少小时未投递时提醒调度员（默认 2 小时）
+  team_inbox_stale_hours: 2
 
 memory:
   db: data/osa.db
