@@ -295,6 +295,7 @@ export class DatasetService {
         seed: item.seed,
       };
       if (config?.topP !== null && config?.topP !== undefined) request.top_p = config.topP;
+      if (run.config.thinkingOff) request.chat_template_kwargs = { enable_thinking: false };
       const result = await client.chatCompletions(request as never, { signal: controller.signal });
       active.controller = null;
       if (stoppedNow() || !result.ok) {

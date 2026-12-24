@@ -101,3 +101,24 @@ describe('findWinGetFfmpegExe', () => {
     }
   });
 });
+
+import { resolveVisionFfmpegExe } from '../visionDeploy';
+describe('resolveVisionFfmpegExe 系统 PATH 查找', () => {
+  it('环境变量未配置时可从系统 PATH 目录找到 ffmpeg', () => {
+    const win = process.platform === 'win32';
+    const sep = win ? String.fromCharCode(92) : '/';
+    const dir = win ? ['C:', 'fake-ff', 'bin'].join(sep) : '/fake-ff/bin';
+    const expected = (win ? dir + sep : dir + '/') + 'ffmpeg' + (win ? '.exe' : '');
+    const found = resolveVisionFfmpegExe({
+      env: { PATH: dir },
+      platform: process.platform,
+      localAppData: '/nonexistent-localappdata',
+      exists: (p) => p === expected,
+    });
+    expect(found).toBe(expected);
+  });
+  it('环境变量指定路径优先于 PATH', () => {
+    const found = resolveVisionFfmpegExe({ env: { FFMPEG_PATH: '/custom/ff', PATH: '/other' }, platform: 'linux', exists: (p) => p === '/custom/ff' || p === '/other/ffmpeg' });
+    expect(found).toBe('/custom/ff');
+  });
+});

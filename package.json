@@ -1320,6 +1320,14 @@
         "to": "resources/local-llm/"
       },
       {
+        "from": "./node_modules/pyodide",
+        "to": "resources/local-llm/python-sandbox/pyodide",
+        "filter": [
+          "!**/*.map",
+          "!**/test/**"
+        ]
+      },
+      {
         "from": "./resources/super-agent/",
         "to": "resources/super-agent/"
       },

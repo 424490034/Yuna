@@ -104,6 +104,8 @@ function samplingFields(
   if (sampling.repeat_penalty !== undefined) fields.repeat_penalty = sampling.repeat_penalty;
   if (sampling.presence_penalty !== undefined) fields.presence_penalty = sampling.presence_penalty;
   if (sampling.frequency_penalty !== undefined) fields.frequency_penalty = sampling.frequency_penalty;
+  if (sampling.max_tokens !== undefined && sampling.max_tokens > 0) fields.max_tokens = sampling.max_tokens;
+  if (sampling.seed !== undefined && sampling.seed >= 0) fields.seed = sampling.seed;
   return fields;
 }
 

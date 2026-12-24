@@ -1,7 +1,7 @@
 /**
  * Writing 模式的生成任务：调用本地模型续写或起草场景，管理任务状态与中止。
  */
-import { resolveModeLoad, resolveModeSampling, modePromptExtra, withPromptExtra } from '../../../shared/localLlm/modes';
+import { modeSamplingRequestFields,  resolveModeLoad, resolveModeSampling, modePromptExtra, withPromptExtra } from '../../../shared/localLlm/modes';
 import type { LocalLlmAppMode, LocalLlmModeDefaults, LocalLlmChatRequest } from '../../../shared/localLlm/contracts';
 import {
   findWritingScene,
@@ -68,14 +68,7 @@ function samplingRequest(
   maxTokens: number,
   seed: number,
 ): Partial<LocalLlmChatRequest> {
-  const request: Partial<LocalLlmChatRequest> = { max_tokens: maxTokens, seed };
-  if (sampling.temperature !== undefined) request.temperature = sampling.temperature;
-  if (sampling.top_p !== undefined) request.top_p = sampling.top_p;
-  if (sampling.top_k !== undefined) request.top_k = sampling.top_k;
-  if (sampling.min_p !== undefined) request.min_p = sampling.min_p;
-  if (sampling.repeat_penalty !== undefined) request.repeat_penalty = sampling.repeat_penalty;
-  if (sampling.presence_penalty !== undefined) request.presence_penalty = sampling.presence_penalty;
-  if (sampling.frequency_penalty !== undefined) request.frequency_penalty = sampling.frequency_penalty;
+  const request: Partial<LocalLlmChatRequest> = modeSamplingRequestFields(sampling, { maxTokens, seed });
   return request;
 }
 
@@ -284,9 +277,7 @@ export class WritingRuns {
             { role: 'system', content: system },
             { role: 'user', content: userText },
           ],
-          ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
-          ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
-          max_tokens: sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? sampling.max_tokens : 1024,
+          ...modeSamplingRequestFields(sampling, { maxTokens: 1024 }),
         });
         if (!result.ok) throw new Error(result.error);
         const value = result.value as { choices?: { message?: { content?: string } }[] };
@@ -301,9 +292,7 @@ export class WritingRuns {
             { role: 'system', content: system },
             { role: 'user', content: userText },
           ],
-          ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
-          ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
-          max_tokens: sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? sampling.max_tokens : 1024,
+          ...modeSamplingRequestFields(sampling, { maxTokens: 1024 }),
         });
         if (!result.ok) throw new Error(result.error);
         const value = result.value as { choices?: { message?: { content?: string } }[] };

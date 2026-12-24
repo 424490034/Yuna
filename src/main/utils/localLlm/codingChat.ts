@@ -1,7 +1,7 @@
 /**
  * Coding 模式对话：用本地模型进行代码问答，使用 coding 模式的加载 / 采样 / 提示词设置。
  */
-import { modePromptExtra, resolveModeLoad, resolveModeSampling, withPromptExtra } from '../../../shared/localLlm/modes';
+import { modePromptExtra, resolveModeLoad, resolveModeSampling, modeSamplingRequestFields, withPromptExtra } from '../../../shared/localLlm/modes';
 import type {
   LocalLlmAppMode,
   LocalLlmChatMessage,
@@ -55,20 +55,7 @@ function samplingRequest(
   sampling: LocalLlmModeSampling,
   seed: number,
 ): Record<string, unknown> {
-  const request: Record<string, unknown> = { seed };
-  if (sampling.temperature !== undefined) request.temperature = sampling.temperature;
-  if (sampling.top_p !== undefined) request.top_p = sampling.top_p;
-  if (sampling.top_k !== undefined) request.top_k = sampling.top_k;
-  if (sampling.min_p !== undefined) request.min_p = sampling.min_p;
-  if (sampling.repeat_penalty !== undefined) request.repeat_penalty = sampling.repeat_penalty;
-  if (sampling.presence_penalty !== undefined) request.presence_penalty = sampling.presence_penalty;
-  if (sampling.frequency_penalty !== undefined) request.frequency_penalty = sampling.frequency_penalty;
-  if (sampling.max_tokens !== undefined && sampling.max_tokens > 0) {
-    request.max_tokens = sampling.max_tokens;
-  } else {
-    request.max_tokens = 1024;
-  }
-  return request;
+  return { ...modeSamplingRequestFields(sampling, { maxTokens: 1024, seed }) };
 }
 
 // 等待模型就绪，必要时加载
@@ -141,9 +128,7 @@ export async function runModeChat(
         { role: 'system', content: system },
         ...input.messages.map((message) => ({ role: message.role, content: message.content })),
       ],
-      ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
-      ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
-      ...(sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? { max_tokens: sampling.max_tokens } : {}),
+      ...modeSamplingRequestFields(sampling),
     });
     if (!result.ok) throw new Error(result.error);
     const value = result.value as { choices?: { message?: { content?: string } }[] };
@@ -161,9 +146,7 @@ export async function runModeChat(
         { role: 'system', content: system },
         ...input.messages.map((message) => ({ role: message.role, content: message.content })),
       ],
-      ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
-      ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
-      ...(sampling.max_tokens !== undefined && sampling.max_tokens > 0 ? { max_tokens: sampling.max_tokens } : {}),
+      ...modeSamplingRequestFields(sampling),
     });
     if (!result.ok) throw new Error(result.error);
     const value = result.value as { choices?: { message?: { content?: string } }[] };

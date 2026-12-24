@@ -3,7 +3,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { Button, Input, InputNumber, Select } from 'antd';
+import { Button, Input, InputNumber, Select, Switch } from 'antd';
 import styled from 'styled-components';
 import type {
   DatasetCreate,
@@ -113,6 +113,8 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
   const [temperature, setTemperature] = useState(0.8);
   // 最大 token
   const [maxTokens, setMaxTokens] = useState(1024);
+  // 是否关闭思考型模型的思考输出（写入 run.config.thinkingOff 供推理请求使用）
+  const [thinkingOff, setThinkingOff] = useState(true);
   // 导入中
   const [importing, setImporting] = useState(false);
   // 导入错误
@@ -163,7 +165,7 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
       systemPrompt,
       models: modelIds.map((modelId) => ({ modelId, temperature, topP: null, maxTokens })),
       samples,
-      thinkingOff: true,
+        thinkingOff,
     },
     inputs: parsed.inputs,
   };
@@ -246,6 +248,10 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
         <Field>
           <span>最大 token</span>
           <InputNumber min={16} max={32768} value={maxTokens} onChange={(value) => setMaxTokens(typeof value === 'number' ? value : 1024)} />
+        </Field>
+        <Field>
+          <span>关闭思考输出</span>
+          <Switch checked={thinkingOff} onChange={setThinkingOff} />
         </Field>
       </Row>
       {problems.length > 0 ? (

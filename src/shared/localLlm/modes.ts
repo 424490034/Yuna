@@ -5,6 +5,7 @@
  */
 import type {
   LocalLlmAppMode,
+  LocalLlmChatRequest,
   LocalLlmLoadPreset,
   LocalLlmModeDefaults,
   LocalLlmModeSampling,
@@ -120,4 +121,30 @@ export function modeDefaultsEmpty(defaults: LocalLlmModeDefaults | null | undefi
     !defaults ||
     (defaults.load === null && defaults.sampling === null && defaults.systemPrompt.trim() === '')
   );
+}
+
+// 生成模式采样对应的对话请求字段（未显式设置的字段省略；max_tokens 为 0 时不写上限）
+export function modeSamplingRequestFields(
+  sampling: LocalLlmModeSampling,
+  defaults: { maxTokens?: number; seed?: number } = {},
+): Partial<LocalLlmChatRequest> {
+  const out: Partial<LocalLlmChatRequest> = {};
+  if (sampling.temperature !== undefined) out.temperature = sampling.temperature;
+  if (sampling.top_p !== undefined) out.top_p = sampling.top_p;
+  if (sampling.top_k !== undefined) out.top_k = sampling.top_k;
+  if (sampling.min_p !== undefined) out.min_p = sampling.min_p;
+  if (sampling.repeat_penalty !== undefined) out.repeat_penalty = sampling.repeat_penalty;
+  if (sampling.presence_penalty !== undefined) out.presence_penalty = sampling.presence_penalty;
+  if (sampling.frequency_penalty !== undefined) out.frequency_penalty = sampling.frequency_penalty;
+  if (sampling.max_tokens !== undefined && sampling.max_tokens > 0) {
+    out.max_tokens = Math.trunc(sampling.max_tokens);
+  } else if (sampling.max_tokens === undefined && defaults.maxTokens !== undefined && defaults.maxTokens > 0) {
+    out.max_tokens = Math.trunc(defaults.maxTokens);
+  }
+  if (sampling.seed !== undefined && sampling.seed >= 0) {
+    out.seed = Math.trunc(sampling.seed);
+  } else if (defaults.seed !== undefined) {
+    out.seed = Math.trunc(defaults.seed);
+  }
+  return out;
 }

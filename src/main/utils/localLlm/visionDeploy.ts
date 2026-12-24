@@ -187,11 +187,32 @@ export function findWinGetFfmpegExe(localAppData: string | undefined = process.e
   return null;
 }
 
-// 解析视觉视频抽帧可用的 ffmpeg 路径（环境变量/系统路径优先，缺失时浅层查 WinGet）
-export function resolveVisionFfmpegExe(): string | null {
+// 解析视觉视频抽帧可用的 ffmpeg 路径（环境变量 → 系统 PATH → WinGet 目录 → 常见系统路径）
+export function resolveVisionFfmpegExe(deps?: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  exists?: (target: string) => boolean;
+  localAppData?: string;
+}): string | null {
+  const env = deps?.env ?? process.env;
+  const platform = deps?.platform ?? process.platform;
+  const exists = deps?.exists ?? ((target: string) => fsSync.existsSync(target));
   for (const key of ['YUNA_FFMPEG_PATH', 'FFMPEG_PATH']) {
-    const v = process.env[key]?.trim();
-    if (v && fsSync.existsSync(v)) return v;
+    const v = env[key]?.trim();
+    if (v && exists(v)) return v;
   }
-  return findWinGetFfmpegExe();
+  const exeName = platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const pathValue = Object.entries(env).find(([k]) => k.toLowerCase() === 'path')?.[1] ?? '';
+  for (const dir of pathValue.split(path.delimiter).map((d) => d.trim().replace(/^"|"$/g, '')).filter(Boolean)) {
+    const candidate = path.join(dir, exeName);
+    if (exists(candidate)) return candidate;
+  }
+  if (platform === 'win32') {
+    const fromWinGet = findWinGetFfmpegExe(deps?.localAppData);
+    if (fromWinGet) return fromWinGet;
+  }
+  for (const candidate of ['/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg']) {
+    if (exists(candidate)) return candidate;
+  }
+  return null;
 }

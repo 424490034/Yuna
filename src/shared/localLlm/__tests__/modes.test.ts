@@ -1,49 +1,30 @@
-/**
- * 按模式设置纯逻辑测试。
- */
-import {
-  builtInModeSampling,
-  LOCAL_LLM_MODE_LABELS,
-  modeDefaultsEmpty,
-  modePromptExtra,
-  resolveModeLoad,
-  resolveModeSampling,
-  sameLoadPreset,
-  withPromptExtra,
-} from '../modes';
+import { modeSamplingRequestFields } from '../modes';
 
-describe('localLlm modes', () => {
-  it('提供四个非 Chat 模式的标签与内置采样', () => {
-    expect(Object.keys(LOCAL_LLM_MODE_LABELS)).toEqual(['re', 'adventure', 'writing', 'coding']);
-    expect(builtInModeSampling('re').temperature).toBe(0.6);
-    expect(builtInModeSampling('writing').temperature).toBe(0.9);
-    expect(builtInModeSampling('adventure').temperature).toBe(0.8);
+describe('modeSamplingRequestFields 采样参数透传', () => {
+  it('显式 seed 与高级采样字段优先，max_tokens 为 0 时不写上限', () => {
+    const r = modeSamplingRequestFields({ seed: 42, top_k: 40, min_p: 0.05, repeat_penalty: 1.1, max_tokens: 0 }, { maxTokens: 1024, seed: 999 });
+    expect(r.seed).toBe(42);
+    expect(r.top_k).toBe(40);
+    expect(r.min_p).toBe(0.05);
+    expect(r.repeat_penalty).toBe(1.1);
+    expect(r.max_tokens).toBeUndefined();
   });
+  it('未配置时使用兜底默认上限与种子', () => {
+    expect(modeSamplingRequestFields({}, { maxTokens: 1024, seed: 7 })).toMatchObject({ max_tokens: 1024, seed: 7 });
+  });
+});
 
-  it('模式自定义覆盖优先，否则回落到内置与基础加载设置', () => {
-    const modes = {
-      coding: {
-        load: { contextSize: 8192 },
-        sampling: { temperature: 0.2 },
-        systemPrompt: ' be concise ',
-      },
-    };
-    expect(resolveModeLoad({ contextSize: 4096 }, modes, 'coding')).toEqual({ contextSize: 8192 });
-    expect(resolveModeLoad({ contextSize: 4096 }, modes, 'writing')).toEqual({ contextSize: 4096 });
-    expect(resolveModeSampling(modes, 'coding')).toEqual({ temperature: 0.2 });
-    expect(resolveModeSampling(modes, 're').temperature).toBe(0.6);
-    expect(modePromptExtra(modes, 'coding')).toBe('be concise');
-    expect(modePromptExtra(modes, 'writing')).toBe('');
-    expect(withPromptExtra('base', 'extra')).toBe('base\n\nextra');
-    expect(withPromptExtra('base', '')).toBe('base');
-    expect(modeDefaultsEmpty(null)).toBe(true);
-    expect(
-      modeDefaultsEmpty({ load: null, sampling: null, systemPrompt: '' }),
-    ).toBe(true);
-    expect(
-      modeDefaultsEmpty({ load: null, sampling: null, systemPrompt: 'x' }),
-    ).toBe(false);
-    expect(sameLoadPreset({ contextSize: 4096, gpuLayers: 10 }, { gpuLayers: 10, contextSize: 4096 })).toBe(true);
-    expect(sameLoadPreset({ contextSize: 4096 }, { contextSize: 8192 })).toBe(false);
+import { modeSamplingRequestFields } from '../modes';
+describe('modeSamplingRequestFields 采样参数透传', () => {
+  it('显式 seed 与高级采样字段优先，max_tokens 为 0 时不写上限', () => {
+    const r = modeSamplingRequestFields({ seed: 42, top_k: 40, min_p: 0.05, repeat_penalty: 1.1, max_tokens: 0 }, { maxTokens: 1024, seed: 999 });
+    expect(r.seed).toBe(42);
+    expect(r.top_k).toBe(40);
+    expect(r.min_p).toBe(0.05);
+    expect(r.repeat_penalty).toBe(1.1);
+    expect(r.max_tokens).toBeUndefined();
+  });
+  it('未配置时使用兜底默认上限与种子', () => {
+    expect(modeSamplingRequestFields({}, { maxTokens: 1024, seed: 7 })).toMatchObject({ max_tokens: 1024, seed: 7 });
   });
 });

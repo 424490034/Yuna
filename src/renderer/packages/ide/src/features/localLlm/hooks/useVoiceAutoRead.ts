@@ -6,30 +6,24 @@ import { localLlmApi } from '../apis/localLlmApi';
 
 // 返回朗读函数
 export function useVoiceAutoRead(): (text: string) => void {
-  // 是否自动朗读
-  const enabledRef = useRef(false);
   // 当前播放的音频
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // 打开时读取语音设置
+  // 卸载时停止播放
   useEffect(() => {
-    void localLlmApi
-      .voiceSettingsGet()
-      .then((settings) => {
-        enabledRef.current = settings.autoRead;
-      })
-      .catch(() => undefined);
     return () => {
       audioRef.current?.pause();
       audioRef.current = null;
     };
   }, []);
 
-  // 朗读一段文本
+  // 朗读一段文本（每次朗读前实时读取最新自动朗读开关，设置修改立即生效无需重进页面）
   return useCallback((text: string) => {
-    if (!enabledRef.current || !text.trim()) return;
+    if (!text.trim()) return;
     void (async () => {
       try {
+        const settings = await localLlmApi.voiceSettingsGet();
+        if (!settings.autoRead) return;
         const result = await localLlmApi.voiceSpeak(`auto-${Date.now()}`, text);
         if (!result.ok) return;
         // 逐段播放

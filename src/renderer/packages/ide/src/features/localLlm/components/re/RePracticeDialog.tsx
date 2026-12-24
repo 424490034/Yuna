@@ -126,6 +126,8 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
     batchStartingRef.current = true;
     setBatchStarting(true);
     try {
+      // 先保存当前设置（含池模型选择），确保后端批量运行读取到最新设置
+      await localLlmApi.reSettingsSave(settings);
       setBatch(await localLlmApi.reBatchStart(undefined, lanes));
     } catch {
       setBatch({
@@ -142,7 +144,7 @@ export function RePracticeDialog(props: RePracticeDialogProps): ReactElement {
       batchStartingRef.current = false;
       setBatchStarting(false);
     }
-  }, [lanes]);
+  }, [lanes, settings]);
 
   // 停止批量运行
   const stopBatch = useCallback(async () => {

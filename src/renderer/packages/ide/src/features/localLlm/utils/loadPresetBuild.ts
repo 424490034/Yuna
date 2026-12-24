@@ -86,7 +86,7 @@ export function buildLoadPreset(
   if (parallel !== undefined && parallel >= 1) {
     preset.parallel = Math.trunc(parallel);
   }
-  if (seed !== undefined) {
+  if (seed !== undefined && seed >= 0) {
     preset.seed = Math.trunc(seed);
   }
   if (mainGpu !== undefined && mainGpu >= 0) {
@@ -211,4 +211,3 @@ export function buildLoadPreset(
   }
   return preset;
 }
-

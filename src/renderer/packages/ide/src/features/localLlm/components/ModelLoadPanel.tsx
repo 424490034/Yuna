@@ -3,7 +3,8 @@
  */
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button } from 'antd';
+import { Button, message } from 'antd';
+import { parseTensorSplit } from '../utils/loadPresetParse';
 import {
   DownOutlined,
   PlayCircleOutlined,
@@ -204,6 +205,11 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
 
   // 使用当前表单与能力生成预设并请求加载
   const handleLoad = useCallback(() => {
+    // 张量切分比例填写了但格式非法时明确提示并阻止加载，避免静默丢字段
+    if (form.tensorSplit.trim() && !parseTensorSplit(form.tensorSplit)) {
+      message.warning('GPU 分配比例（张量切分）格式无效：请填写正数并用英文逗号分隔，或清空该项');
+      return;
+    }
     const preset = buildLoadPreset(form, capabilities);
     writeSavedLoadForm(model.id, form);
     void onLoad(model.id, preset);
