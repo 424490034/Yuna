@@ -1629,6 +1629,14 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-board-refresh { flex: none; width: var(--h-md); height: var(--h-md); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); color: var(--fg2); display: grid; place-items: center; }
 .team-board-refresh:hover:not(:disabled) { color: var(--fg); border-color: var(--line2); background: var(--bg2); }
 .team-board-refresh[aria-busy="true"] .icon { animation: team-board-spin 1s linear infinite; }
+/* 头部动作组：归档已完成 / 导出本周周报 与刷新按钮并排（纯图标按钮，禁用时降低透明度） */
+.team-board-actions { flex: none; display: flex; align-items: center; gap: 4px; }
+.team-board-icon { flex: none; width: var(--h-md); height: var(--h-md); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); color: var(--fg2); display: grid; place-items: center; }
+.team-board-icon:hover:not(:disabled) { color: var(--fg); border-color: var(--line2); background: var(--bg2); }
+.team-board-icon:disabled { opacity: .45; cursor: default; }
+/* 头部动作的反馈条：成功为次要文字色，失败用危险色 */
+.team-board-notice { font-size: var(--fs-2); line-height: 1.5; color: var(--fg2); }
+.team-board-notice.error { color: var(--bad); }
 @keyframes team-board-spin { to { transform: rotate(360deg); } }
 .team-board-state { padding: 18px 14px; border: 1px dashed var(--line2); border-radius: var(--r-md); background: var(--bg2); color: var(--fg2); font-size: var(--fs-3); line-height: 1.6; }
 .team-board-state.error { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
@@ -1674,6 +1682,16 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-workload-name { font-weight: 600; color: var(--fg); }
 .team-workload-doing { color: var(--link); font-variant-numeric: tabular-nums; }
 .team-workload-pending { font-variant-numeric: tabular-nums; }
+/* 成员画像（TeamMemberPortrait.tsx）：每人「名字 + 完成率」，下挂三态计数与最近任务 */
+.team-portrait { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg2); }
+.team-portrait-title { font-size: var(--fs-2); font-weight: 600; color: var(--fg); }
+.team-portrait-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.team-portrait-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--fs-2); line-height: 1.5; }
+.team-portrait-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.team-portrait-name { font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.team-portrait-rate { flex: none; color: var(--link); font-variant-numeric: tabular-nums; }
+.team-portrait-counts { color: var(--fg2); font-variant-numeric: tabular-nums; }
+.team-portrait-recent { color: var(--fg3); overflow-wrap: anywhere; }
 /* 子代理流水（展开详情内）：一行「标题 + 状态」，失败的行标红 */
 .team-flow-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .team-flow-row.bad { color: var(--bad); }

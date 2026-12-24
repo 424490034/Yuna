@@ -37,6 +37,10 @@ export interface TeamTask {
   writeScopes: string[];
   /** 创建时间（ms） */
   createdAt: number;
+  /** 完成时间（ms）；仅 completed 有值，reopen / claim 后清空 */
+  completedAt?: number;
+  /** 归档时间（ms）；归档后从默认任务板隐藏，仍保留供周报与统计使用 */
+  archivedAt?: number;
   /** 最近更新时间（ms） */
   updatedAt: number;
   /** 版本号；每次变更 +1，CAS 用 */
@@ -304,7 +308,7 @@ function requireActor(roster: TeamRoster, actorId: string, err: TeamErrorFactory
 
 /** 找任务（不含墓碑） */
 function requireTask(tasks: TeamTask[], taskId: string | undefined, err: TeamErrorFactory): TeamTask {
-  const t = taskId ? tasks.find((x) => x.id === taskId && !x.deleted) : undefined;
+  const t = taskId ? tasks.find((x) => x.id === taskId && !x.deleted && !x.archivedAt) : undefined;
   if (!t) throw err(NOT_FOUND, `没有任务 ${taskId ?? ''}`);
   return t;
 }
@@ -343,7 +347,7 @@ export function applyTeamCommand(input: {
     const draftId = `task-${snapshot.nextSeq + 1}`;
     // 子任务只能建在自己负责的任务下
     if (command.parentTaskId) {
-      const parent = board.find((x) => x.id === command.parentTaskId && !x.deleted);
+      const parent = board.find((x) => x.id === command.parentTaskId && !x.deleted && !x.archivedAt);
       if (!parent) throw err(INVALID, `父任务不存在：${command.parentTaskId}`);
       if (parent.ownerId !== actor.id) throw err(DENIED, '只能在自己负责的任务下创建子任务');
       let depth = 0;
@@ -352,7 +356,7 @@ export function applyTeamCommand(input: {
         depth += 1;
         // 先取出父编号，避免在闭包里引用随后会被重赋值的 cursor
         const parentId: string | undefined = cursor.parentTaskId;
-        cursor = parentId ? board.find((x) => x.id === parentId && !x.deleted) : undefined;
+        cursor = parentId ? board.find((x) => x.id === parentId && !x.deleted && !x.archivedAt) : undefined;
       }
       if (depth >= 3) throw err(INVALID, '子任务层级超过上限（3 层）');
     }
@@ -452,6 +456,7 @@ export function applyTeamCommand(input: {
       throw err(DENIED, `任务 ${current.id} 已由 ${current.ownerName || current.ownerId} 认领`);
     }
     current.status = 'in_progress';
+    delete current.completedAt;
     current.ownerId = actor.id;
     current.ownerName = actor.name;
     current.updatedAt = now;
@@ -468,6 +473,7 @@ export function applyTeamCommand(input: {
   if (action === 'reopen') {
     if (!isLead && !isOwner) throw err(DENIED, '只能重新打开自己负责的任务');
     current.status = 'pending';
+    delete current.completedAt;
     current.ownerId = '';
     current.ownerName = '';
     current.updatedAt = now;
@@ -524,10 +530,12 @@ export function applyTeamCommand(input: {
     }
     if (action === 'complete') {
       current.status = 'completed';
+      current.completedAt = now;
       current.updatedAt = now;
       current.revision += 1;
     } else {
       current.status = 'pending';
+      delete current.completedAt;
       current.ownerId = '';
       current.ownerName = '';
       current.updatedAt = now;
@@ -544,12 +552,12 @@ export function applyTeamCommand(input: {
   throw err(INVALID, `未知操作：${String(action)}`);
 }
 
-/** 查询任务列表（分页 + 过滤；不含墓碑） */
+/** 查询任务列表（分页 + 过滤；不含墓碑与已归档） */
 export function queryTeamTasks(snapshot: TeamSnapshot, filter: TeamTaskFilter, err: TeamErrorFactory): TeamTaskPage {
   if (filter.owner && filter.unowned) throw err(INVALID, 'owner 与 unowned 不能同时使用');
   const limit = Math.min(Math.max(Math.floor(filter.limit ?? 50), 1), 100);
   const offset = Math.max(Math.floor(filter.offset ?? 0), 0);
-  let list = snapshot.tasks.filter((t) => !t.deleted);
+  let list = snapshot.tasks.filter((t) => !t.deleted && !t.archivedAt);
   if (filter.status) list = list.filter((t) => t.status === filter.status);
   if (filter.unowned) list = list.filter((t) => !t.ownerId);
   if (filter.owner) {
@@ -565,9 +573,9 @@ export function queryTeamTasks(snapshot: TeamSnapshot, filter: TeamTaskFilter, e
 /** 任务数上限：与官方默认一致 */
 export const TEAM_MAX_TASKS = 256;
 
-/** 统计未删除任务数 */
+/** 统计未删除且未归档的任务数（归档后不再占任务板名额） */
 export function countActiveTasks(tasks: TeamTask[]): number {
-  return tasks.filter((t) => !t.deleted).length;
+  return tasks.filter((t) => !t.deleted && !t.archivedAt).length;
 }
 
 /** 写入范围重叠检查导出（供调用方拼提示文案） */

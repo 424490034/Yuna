@@ -130,6 +130,8 @@ export function normalizeSnapshot(raw: Partial<TeamSnapshot> | undefined, teamId
         dependsOn: Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [],
         writeScopes: Array.isArray(t.writeScopes) ? t.writeScopes.map(String) : [],
         createdAt: Number(t.createdAt) || 0,
+        ...(Number(t.completedAt) > 0 ? { completedAt: Number(t.completedAt) } : {}),
+        ...(Number(t.archivedAt) > 0 ? { archivedAt: Number(t.archivedAt) } : {}),
         updatedAt: Number(t.updatedAt) || 0,
         revision: Number(t.revision) || 1,
         deleted: Boolean(t.deleted),
@@ -352,6 +354,32 @@ export function deleteTeamTask(input: { teamId: string; actorId: string; taskId:
     command: { action: 'delete', taskId: input.taskId },
     expectedRevision: input.expectedRevision,
   }).then((r) => r.result);
+}
+
+/** 归档已完成任务：给已完成且未归档的未删除任务打归档时间戳；返回本次归档条数与最新快照 */
+export async function archiveCompletedTasks(input: { teamId: string; now?: number }): Promise<{ archived: number; snapshot: TeamSnapshot }> {
+  return enqueue(input.teamId, async () => {
+    const cur = cache.get(input.teamId) ?? (await readFromDisk(input.teamId));
+    if (!cur) throw new TeamError('TEAM_TASK_NOT_FOUND', `团队未初始化：${input.teamId}`);
+    if (!cur.enabled) throw new TeamError('TEAM_DISABLED', '团队模式未开启');
+    // 归档时间：同一次归档共用
+    const now = input.now ?? Date.now();
+    // 本次归档的任务数
+    let archived = 0;
+    for (const task of cur.tasks) {
+      if (task.deleted || task.archivedAt || task.status !== 'completed') continue;
+      task.archivedAt = now;
+      task.updatedAt = now;
+      task.revision += 1;
+      archived += 1;
+    }
+    if (archived > 0) {
+      cur.updatedAt = now;
+      cache.set(input.teamId, cur);
+      await writeToDisk(cur);
+    }
+    return { archived, snapshot: cloneSnapshot(cur) };
+  });
 }
 
 /** 清空某团队内存缓存（测试 / 重置） */

@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   applyTeamUpdate,
+  archiveCompletedTasks,
   ensureTeam,
   getTeamList,
   getTeamSnapshot,
@@ -21,11 +22,13 @@ import {
 import type {
   TeamMember,
   TeamTask,
+  TeamTaskStatus,
   TeamUpdateCommand,
 } from './teamCoreBoard';
 import { TeamError, extractTeamErrorCode } from './teamCoreErrors';
 import { formatOverlapHint, resolveMember, type TeamRosterInput, type TeamSnapshot } from './teamCoreBoard';
 import { broadcastSaTeamEvent } from '../../../osa/serverHost/teamBroadcast';
+import { buildTeamWeeklyReport } from './teamCoreReport';
 
 /** 桥信封 */
 export interface TeamBridgeEnvelope {
@@ -158,9 +161,14 @@ export async function handleTeamBridgeAction(
     if (action === 'team.snapshot') {
       const { snapshot } = await syncEnvelope(env);
       const includeTasks = payload.includeTasks !== false && payload.includeTasks !== 'false';
+      // 默认隐藏已归档任务；周报与归档查看可显式带上
+      const includeArchived = payload.includeArchived === true || payload.includeArchived === 'true';
       return {
         ok: true,
-        snapshot: { ...toWireSnapshot(snapshot), tasks: includeTasks ? snapshot.tasks.filter((t) => !t.deleted).map(publicTask) : [] },
+        snapshot: {
+          ...toWireSnapshot(snapshot),
+          tasks: includeTasks ? snapshot.tasks.filter((t) => !t.deleted && (includeArchived || !t.archivedAt)).map(publicTask) : [],
+        },
       };
     }
     if (action === 'team.list') {
@@ -210,24 +218,57 @@ export async function handleTeamBridgeAction(
       };
     }
     if (action === 'team.stats') {
-      // 成员画像（只读）：每成员「已完成 n · 进行中 m · 待认领 k」，子代理产出归到根成员；无任务成员不列
+      // 成员画像（只读）：每成员「已完成 n · 进行中 m · 待认领 k」+ 最近 3 条任务，子代理产出归到根成员；无任务成员不列
       const { snapshot } = await syncEnvelope(env);
-      const byOwner = new Map<string, { completed: number; inProgress: number; pending: number }>();
+      // 每成员的计数与最近任务（按最近更新时间倒序取前 3 条）
+      const byOwner = new Map<
+        string,
+        { completed: number; inProgress: number; pending: number; recent: Array<{ id: string; title: string; status: TeamTaskStatus; updatedAt: number }> }
+      >();
       for (const t of snapshot.tasks) {
         if (t.deleted || t.parentTaskId) continue;
         const owner = t.ownerId ?? '';
         if (!owner) continue;
         const root = owner.startsWith('sub:') ? owner.slice(4).split('/')[0] : owner;
-        const row = byOwner.get(root) ?? { completed: 0, inProgress: 0, pending: 0 };
+        const row = byOwner.get(root) ?? { completed: 0, inProgress: 0, pending: 0, recent: [] };
         if (t.status === 'completed') row.completed += 1;
         else if (t.status === 'in_progress') row.inProgress += 1;
         else if (t.status === 'pending') row.pending += 1;
+        row.recent.push({ id: t.id, title: t.title, status: t.status, updatedAt: t.updatedAt });
         byOwner.set(root, row);
       }
       const stats = snapshot.roster.members
-        .map((m) => ({ id: m.id, name: m.name, ...(byOwner.get(m.id) ?? { completed: 0, inProgress: 0, pending: 0 }) }))
+        .map((m) => {
+          const row = byOwner.get(m.id);
+          return {
+            id: m.id,
+            name: m.name,
+            completed: row?.completed ?? 0,
+            inProgress: row?.inProgress ?? 0,
+            pending: row?.pending ?? 0,
+            recent: (row?.recent ?? []).slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3),
+          };
+        })
         .filter((row) => row.completed > 0 || row.inProgress > 0 || row.pending > 0);
       return { ok: true, stats };
+    }
+    if (action === 'team.archive') {
+      // 归档已完成任务：打归档时间后从默认任务板隐藏，仍保留供周报与画像统计
+      const { teamId, enabled } = await syncEnvelope(env);
+      if (!enabled) return fail('TEAM_DISABLED', '团队模式未开启');
+      const { archived } = await archiveCompletedTasks({ teamId, now });
+      if (archived > 0) broadcastSaTeamEvent({ type: 'team/task', teamId, archived });
+      return { ok: true, archived };
+    }
+    if (action === 'team.report') {
+      // 周报导出：按传入的周区间（本地周一 00:00 ~ 下周一 00:00）生成 Markdown，含归档任务
+      const { snapshot } = await syncEnvelope(env);
+      const from = Number(payload.from ?? 0);
+      const to = Number(payload.to ?? 0);
+      if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= from) {
+        return fail('TEAM_TASK_INVALID', '周报时间区间不合法（需要 from > 0 且 to > from）');
+      }
+      return { ok: true, markdown: buildTeamWeeklyReport({ snapshot, from, to, now }) };
     }
     return fail('TEAM_TASK_INVALID', `未知的团队动作：${action}`);
   } catch (e) {

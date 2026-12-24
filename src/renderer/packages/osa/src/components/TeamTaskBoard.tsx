@@ -1,22 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Chat, TeamTaskView } from '../types'
+import type { Chat } from '../types'
 import { useStore } from '../store'
 import { t } from '../i18n'
 import { Icon } from '../icons'
-import TeamTaskDetail from './TeamTaskDetail'
-import {
-  flattenTeamTaskTree,
-  formatOwnerPath,
-  formatTeamTaskActivityTime,
-  formatTeamTaskDependencies,
-  formatTeamTaskStatus,
-  formatTeamTaskTime,
-  memberWorkloadRows,
-  taskDetailLines,
-  type OwnerPathContext,
-} from '../utils/teamTaskTree'
+import TeamMemberPortrait from './TeamMemberPortrait'
+import TeamTaskNode from './TeamTaskNode'
+import { flattenTeamTaskTree, memberWorkloadRows, type OwnerPathContext } from '../utils/teamTaskTree'
 import { fetchSubagentFlow, type SubagentFlowRow } from '../utils/teamTaskFlow'
 import { takeTeamTaskFocus } from '../utils/teamTaskFocus'
+import { archiveCompletedTeamTasks, exportTeamWeeklyReport } from '../utils/teamBoardActions'
 import { useTeamBoardSnapshot } from '../hooks/useTeamBoardSnapshot'
 
 // 任务板属性
@@ -28,7 +20,7 @@ interface TeamTaskBoardProps {
 // 右侧栏只读团队任务板：树形展示 Team Core 快照，随任务事件自动刷新
 export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
   // 快照状态机：任务列表 / loading / 错误文案 / 手动刷新（事件订阅也在里面）
-  const { tasks, loading, error, refresh } = useTeamBoardSnapshot(chat)
+  const { tasks, stats, loading, error, refresh } = useTeamBoardSnapshot(chat)
   // 全部 Bot，用于把普通 owner 的 Bot id 附上真实名字
   const bots = useStore((state) => state.bots)
   // 展开详情的任务编号集合：允许多张卡同时展开
@@ -37,6 +29,10 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
   const [flows, setFlows] = useState<Record<string, SubagentFlowRow[]>>({})
   // 待定位的任务编号：从消息里的任务引用跳转来时，等快照里出现该任务再展开并滚动
   const [focusId, setFocusId] = useState('')
+  // 头部动作进行中的动作（'' 空闲；归档/导出期间按钮禁用防重复）
+  const [actionBusy, setActionBusy] = useState<'' | 'archive' | 'report'>('')
+  // 头部动作的反馈文案与类型（null 不显示）
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   // 任务板容器：定位时在里面找对应卡片
   const boardRef = useRef<HTMLDivElement>(null)
   // 本群在 Team Core 里的团队命名空间
@@ -46,6 +42,8 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
   useEffect(() => {
     setExpandedIds(new Set<string>())
     setFlows({})
+    setNotice(null)
+    setActionBusy('')
     // 待定位的任务编号：任务板挂载前点徽标时由消息组件暂存
     const pending = takeTeamTaskFocus()
     if (pending) setFocusId(pending)
@@ -108,8 +106,38 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
     }
   }, [expandedIds])
 
+  // 归档已完成任务：请求期间按钮禁用，成功提示条数并刷新任务板
+  const archiveDone = useCallback(async () => {
+    if (actionBusy) return
+    setActionBusy('archive')
+    setNotice(null)
+    // 归档结果：归档条数或失败原因
+    const result = await archiveCompletedTeamTasks(chat.id)
+    if (result.ok) {
+      setNotice({ kind: 'ok', text: result.archived > 0 ? t('已归档 {n} 个已完成任务', { n: result.archived }) : t('没有可归档的已完成任务') })
+      refresh()
+    } else {
+      setNotice({ kind: 'error', text: result.error })
+    }
+    setActionBusy('')
+  }, [actionBusy, chat.id, refresh])
+
+  // 导出本周周报：请求期间按钮禁用，成功后浏览器下载 Markdown
+  const exportWeekly = useCallback(async () => {
+    if (actionBusy) return
+    setActionBusy('report')
+    setNotice(null)
+    // 导出结果：失败原因（空串为成功）
+    const result = await exportTeamWeeklyReport(chat.id)
+    setNotice(result.ok ? { kind: 'ok', text: t('本周周报已开始下载') } : { kind: 'error', text: result.error })
+    setActionBusy('')
+  }, [actionBusy, chat.id])
+
   // 扁平化的树：已过滤墓碑任务，孤儿与环提升为顶层
   const nodes = useMemo(() => flattenTeamTaskTree(tasks), [tasks])
+
+  // 是否有可归档的已完成任务：没有时禁用归档按钮
+  const hasCompleted = useMemo(() => tasks.some((task) => task.status === 'completed'), [tasks])
 
   // owner 路径格式化上下文：成员顺序与协调者取自群聊，真实名字取自 Bot 列表
   const ownerContext = useMemo<OwnerPathContext>(() => {
@@ -139,18 +167,44 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
           <span className="team-board-title">{t('团队任务板')}</span>
           <span className="muted small">{summary}</span>
         </div>
-        <button
-          type="button"
-          className="team-board-refresh"
-          onClick={refresh}
-          disabled={loading}
-          title={loading ? t('正在刷新团队任务') : t('刷新团队任务')}
-          aria-label={loading ? t('正在刷新团队任务') : t('刷新团队任务')}
-          aria-busy={loading}
-        >
-          <Icon name="refresh" size={14} />
-        </button>
+        <div className="team-board-actions">
+          <button
+            type="button"
+            className="team-board-icon"
+            onClick={() => void archiveDone()}
+            disabled={loading || actionBusy !== '' || !hasCompleted}
+            title={t('归档已完成任务')}
+            aria-label={t('归档已完成任务')}
+            aria-busy={actionBusy === 'archive'}
+          >
+            <Icon name="archive" size={14} />
+          </button>
+          <button
+            type="button"
+            className="team-board-icon"
+            onClick={() => void exportWeekly()}
+            disabled={loading || actionBusy !== ''}
+            title={t('导出本周周报')}
+            aria-label={t('导出本周周报')}
+            aria-busy={actionBusy === 'report'}
+          >
+            <Icon name="download" size={14} />
+          </button>
+          <button
+            type="button"
+            className="team-board-refresh"
+            onClick={refresh}
+            disabled={loading}
+            title={loading ? t('正在刷新团队任务') : t('刷新团队任务')}
+            aria-label={loading ? t('正在刷新团队任务') : t('刷新团队任务')}
+            aria-busy={loading}
+          >
+            <Icon name="refresh" size={14} />
+          </button>
+        </div>
       </div>
+
+      {notice && <div className={`team-board-notice ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}</div>}
 
       {workload.length > 0 && (
         <div className="team-workload" aria-label={t('成员负载')}>
@@ -163,6 +217,8 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
           ))}
         </div>
       )}
+
+      <TeamMemberPortrait stats={stats} />
 
       {error && <div className="team-board-state error" role="alert">{error}</div>}
       {loading && !nodes.length && !error && <div className="team-board-state" role="status">{t('正在加载团队任务…')}</div>}
@@ -188,64 +244,5 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
         </ul>
       )}
     </div>
-  )
-}
-
-// 单张任务卡的渲染节点：把卡头与展开详情拆出去，保持主组件精简
-interface TeamTaskNodeProps {
-  task: TeamTaskView
-  // 全量任务列表：展开详情的依赖行要查其他任务的当前状态
-  tasks: TeamTaskView[]
-  depth: number
-  ownerContext: OwnerPathContext
-  now: number
-  expanded: boolean
-  onToggle: (taskId: string, card: HTMLElement | null) => void
-  flow: SubagentFlowRow[] | null
-}
-
-// 一张任务卡：卡头（状态/编号/标题/owner/依赖/时间）+ 展开详情（含子代理流水）
-function TeamTaskNode({ task, tasks, depth, ownerContext, now, expanded, onToggle, flow }: TeamTaskNodeProps) {
-  // owner 路径：sub 子代理显示为 member-N / sub-N，未认领为空串
-  const owner = task.owner ? formatOwnerPath(task.owner, ownerContext) : ''
-  // 依赖文案，无依赖为空串
-  const deps = formatTeamTaskDependencies(task.dependsOn)
-  // title 上的完整活动时间
-  const fullTime = formatTeamTaskTime(task.updatedAt)
-  // 人可读的最近活动时间
-  const activity = formatTeamTaskActivityTime(task.updatedAt, now)
-  // 展开时渲染详情行与子代理流水
-  return (
-    <li className="team-task-node" data-depth={Math.min(depth, 8)} data-task-id={task.id}>
-      <div className={`team-task-card${expanded ? ' is-open' : ''}`}>
-        <button
-          type="button"
-          className="team-task-toggle"
-          onClick={(event) => onToggle(task.id, event.currentTarget.closest('li'))}
-          aria-expanded={expanded}
-          title={t(expanded ? '收起详情' : '展开详情')}
-        >
-          <span className="team-task-head">
-            <span className={`team-task-status s-${task.status}`}>{formatTeamTaskStatus(task.status)}</span>
-            <span className="team-task-id">{task.id}</span>
-            <span className="team-task-title" title={task.title}>{task.title}</span>
-            <span className="team-task-rev" title={t('第 {n} 次修订', { n: task.revision })}>{`r${task.revision}`}</span>
-            <Icon name="chevron" size={12} className="team-task-chevron" />
-          </span>
-          <span className="team-task-meta">
-            <span className={owner ? 'team-task-owner' : 'team-task-owner unowned'}>
-              <Icon name="bot" size={12} />
-              <span>{owner || t('未认领')}</span>
-            </span>
-            {deps && <span className="team-task-deps">{deps}</span>}
-            <span className="team-task-time" title={fullTime}>
-              <Icon name="clock" size={12} />
-              <span>{activity}</span>
-            </span>
-          </span>
-        </button>
-        {expanded && <TeamTaskDetail rows={taskDetailLines(task, tasks, ownerContext)} flow={flow} />}
-      </div>
-    </li>
   )
 }

@@ -2,29 +2,23 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Chat, TeamTaskView } from '../types'
 import { t } from '../i18n'
 import { shouldRefreshTeamBoard } from '../utils/teamTaskTree'
+import type { TeamMemberStat } from '../utils/teamMemberStats'
+import { getTeamTaskBridge } from '../utils/teamBridge'
 
-// Team Core 的 team.snapshot 响应
+// Team Core 的 team.snapshot / team.stats 响应
 interface TeamSnapshotResponse {
   ok: boolean
   snapshot?: { tasks?: TeamTaskView[] }
+  stats?: TeamMemberStat[]
   error?: string
-}
-
-// preload 在 window.electron.saTeam 上暴露的团队任务通道
-interface TeamTaskBridge {
-  invoke: (action: string, env: unknown) => Promise<TeamSnapshotResponse>
-  subscribe?: (listener: (frame: unknown) => void) => () => void
-}
-
-// 读取当前窗口的团队任务 IPC 桥（普通网页或旧 preload 可能没有）
-function getTeamTaskBridge(): TeamTaskBridge | undefined {
-  return (window as unknown as { electron?: { saTeam?: TeamTaskBridge } }).electron?.saTeam
 }
 
 // 任务板快照加载的返回
 export interface TeamBoardSnapshot {
   // 最近一次成功拉取的任务列表
   tasks: TeamTaskView[]
+  // 成员画像：每成员任务计数与最近任务（team.stats；失败时为空数组，不影响任务板）
+  stats: TeamMemberStat[]
   // 是否有请求进行中（按钮禁用与 loading 文案用）
   loading: boolean
   // 错误文案；空串表示没有错误
@@ -37,6 +31,8 @@ export interface TeamBoardSnapshot {
 export function useTeamBoardSnapshot(chat: Chat): TeamBoardSnapshot {
   // 最近一次成功拉取的任务列表
   const [tasks, setTasks] = useState<TeamTaskView[]>([])
+  // 成员画像：team.stats 返回的每成员计数与最近任务
+  const [stats, setStats] = useState<TeamMemberStat[]>([])
   // 是否有请求进行中
   const [loading, setLoading] = useState(true)
   // 错误文案；空串表示没有错误
@@ -64,13 +60,16 @@ export function useTeamBoardSnapshot(chat: Chat): TeamBoardSnapshot {
     const bridge = getTeamTaskBridge()
     if (!bridge) {
       setTasks([])
+      setStats([])
       setError(t('当前窗口没有团队任务接口：请从桌面端打开本群查看。'))
       setLoading(false)
       return undefined
     }
     bridge
       .invoke('team.snapshot', { teamId, actorId: 'lead', payload: {} })
-      .then((response) => {
+      .then((raw) => {
+        // 快照响应（team.snapshot 的返回形状）
+        const response = raw as TeamSnapshotResponse | undefined
         if (!active) return
         if (response?.ok) {
           const next = response.snapshot?.tasks
@@ -87,6 +86,18 @@ export function useTeamBoardSnapshot(chat: Chat): TeamBoardSnapshot {
       .finally(() => {
         if (active) setLoading(false)
       })
+    // 成员画像与快照并发拉取：失败只清空画像，不拖垮任务板
+    bridge
+      .invoke('team.stats', { teamId, actorId: 'lead', payload: {} })
+      .then((raw) => {
+        // 画像响应（team.stats 的返回形状）
+        const response = raw as TeamSnapshotResponse | undefined
+        if (!active) return
+        setStats(response?.ok && Array.isArray(response.stats) ? response.stats : [])
+      })
+      .catch(() => {
+        if (active) setStats([])
+      })
     return () => {
       active = false
     }
@@ -94,5 +105,5 @@ export function useTeamBoardSnapshot(chat: Chat): TeamBoardSnapshot {
 
   // 手动刷新：只增加刷新序号
   const refresh = useCallback(() => setReloadTick((tick) => tick + 1), [])
-  return useMemo(() => ({ tasks, loading, error, refresh }), [tasks, loading, error, refresh])
+  return useMemo(() => ({ tasks, stats, loading, error, refresh }), [tasks, stats, loading, error, refresh])
 }

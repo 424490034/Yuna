@@ -250,13 +250,15 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
   },
   /**
    * 团队任务板（Team Core 唯一权威在 IDE 侧）：args[0] = {teamId, actorId, roster, payload}
-   * 动作：team.snapshot / team.list / team.get / team.update / team.stats
+   * 动作：team.snapshot / team.list / team.get / team.update / team.stats / team.archive / team.report
    */
   'team.snapshot': (body) => handleTeamCoreBridge('team.snapshot', body),
   'team.list': (body) => handleTeamCoreBridge('team.list', body),
   'team.get': (body) => handleTeamCoreBridge('team.get', body),
   'team.update': (body) => handleTeamCoreBridge('team.update', body),
   'team.stats': (body) => handleTeamCoreBridge('team.stats', body),
+  'team.archive': (body) => handleTeamCoreBridge('team.archive', body),
+  'team.report': (body) => handleTeamCoreBridge('team.report', body),
   /** 桥健康/能力声明 */
   'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),
   /** 查询常用浏览器 relay 状态：args[0] = {ensure?: boolean}；ensure 时按需拉起中继与升级扩展 */

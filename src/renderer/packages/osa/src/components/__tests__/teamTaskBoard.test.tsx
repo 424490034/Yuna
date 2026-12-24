@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TeamTaskBoard from '../TeamTaskBoard';
 import type { Chat, TeamTaskView } from '../../types';
 import { formatTeamTaskTime } from '../../utils/teamTaskTree';
+import type { TeamMemberStat } from '../../utils/teamMemberStats';
 
 // 用固定 Bot 列表顶替真实 store，避免组件测试依赖网络数据；
-// api 用 window.fetch 实现同款逻辑（osa 反代前缀 + !ok 抛错），子代理流水的拉取走这里
+// api 用 window.fetch 直接发请求（osa 反代前缀 + !ok 抛错），子代理流水的拉取走这里
 jest.mock('../../store', () => ({
   useStore: (selector: (state: { bots: { id: number; name: string }[] }) => unknown) =>
     selector({ bots: [{ id: 12, name: 'Dev' }, { id: 34, name: 'Lead' }, { id: 56, name: 'QA' }] }),
@@ -89,8 +90,8 @@ const TASKS_WITH_DETAIL: TeamTaskView[] = [
   },
 ];
 
-// 快照响应形状
-type SnapshotReply = { ok: boolean; snapshot?: { tasks?: TeamTaskView[] }; error?: string };
+// 快照/画像响应形状
+type SnapshotReply = { ok: boolean; snapshot?: { tasks?: TeamTaskView[] }; stats?: TeamMemberStat[]; error?: string };
 
 // 可手动决议的 Promise，用来观察请求期间界面状态
 interface Deferred<T> {
@@ -110,14 +111,18 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-// 把假的 saTeam 桥挂到 window.electron 上
-function installBridge(invoke: (action: string, env: unknown) => Promise<SnapshotReply>) {
+// 把假的 saTeam 桥挂到 window.electron 上；stats 单独供给，避免影响用例里的快照调用计数
+function installBridge(invoke: (action: string, env: unknown) => Promise<SnapshotReply>, stats: TeamMemberStat[] = []) {
   // 取消订阅替身，用来断言 cleanup 被调用
   const unsubscribe = jest.fn();
   // 订阅替身：记录回调，测试里可手动推事件帧
   const subscribe = jest.fn((_listener: (frame: unknown) => void) => unsubscribe);
-  (window as unknown as { electron?: unknown }).electron = { saTeam: { invoke, subscribe } };
-  return { subscribe, unsubscribe };
+  // 桥调用：画像请求直接返回给定 stats，其余动作交给用例替身
+  const call = jest.fn((action: string, env: unknown): Promise<SnapshotReply> =>
+    action === 'team.stats' ? Promise.resolve({ ok: true, stats }) : invoke(action, env),
+  );
+  (window as unknown as { electron?: unknown }).electron = { saTeam: { invoke: call, subscribe } };
+  return { subscribe, unsubscribe, invoke: call };
 }
 
 // 清理 window.electron，避免测试之间互相影响
@@ -353,5 +358,24 @@ describe('TeamTaskBoard', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.queryByText(/子代理流水|Sub-agent activity/)).toBeNull();
     // 详情区其他字段不受影响（task-1 没有详情字段，展开区只剩空流水）
+  });
+
+  it('成员画像展示完成率、三态计数与最近任务（team.stats）', async () => {
+    installBridge(() => Promise.resolve({ ok: true, snapshot: { tasks: TASKS } }), [
+      {
+        id: '12',
+        name: 'member-1',
+        completed: 2,
+        inProgress: 2,
+        pending: 0,
+        recent: [{ id: 'task-1', title: '设计页面', status: 'completed', updatedAt: RECENT }],
+      },
+    ]);
+
+    render(<TeamTaskBoard chat={CHAT} />);
+    expect(await screen.findByText(/成员画像|Member profiles/)).toBeTruthy();
+    expect(screen.getByText(/完成率 50%|Completion rate 50%/)).toBeTruthy();
+    expect(screen.getByText(/完成 2 · 进行中 2 · 待认领 0|Done 2 · In progress 2 · Unclaimed 0/)).toBeTruthy();
+    expect(screen.getByText(/最近：task-1 设计页面（已完成）|Recent: task-1 设计页面（已完成）/)).toBeTruthy();
   });
 });
