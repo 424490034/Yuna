@@ -122,6 +122,7 @@
 - SA 成员子代理下放：Rust 侧新增 `team_spawn_subagent` 工具（schema + 注册），成员在自己负责且进行中的任务下建子任务并派生 `sub:<成员>/sub-N` 子代理；子代理跑独立 Worker 循环（`Task.team_actor` 贯穿 dispatch/taskstore，重启可续），工具面带团队任务板、任务板动作按子代理身份记账，禁止 send_message/wait_agent/interrupt_agent；结果由成员汇总，失败/超时自动释放子任务回 pending；策略提示同步改写（独立成员、转派找 lead、子代理边界）。
 - 调度员巡检：`team::patrol_loop` 每 5 秒 tick、按团队 `limits.team_patrol_interval_s`（默认 60，夹取 5~3600）到期检查；基线持久化在 `team_patrol` 表（重启恢复、开关/工作区变更清基线、并发去重）；输出变化摘要（新增/状态/负责人/revision/删除）与异常（无主待认领、依赖阻塞、停滞/接近停滞，`limits.team_patrol_stall_s` 默认 300）；只提醒不修改任务板，经 `woke=patrol` 唤醒 lead，不触发假委派纠正；无未完成任务只记检查时间。
 - 巡检展示改版（2026-12-24 下午，用户确认后实施）：巡检状态不再写入对话流（实测占位且打断阅读），改为 SA 群聊左上角小胶囊——状态点+计数文案（「巡检正常 / 巡检 · N 项待关注」），悬浮/点击弹出告警明细（列表+检查时间），明细内「查看任务板」一键切到右侧栏团队任务标签。数据链：Rust 每轮巡检 `server::broadcast` `team_patrol` 帧 → SA 页面 WS 分发存入 store → 胶囊组件渲染；lead 的巡检输入与催办行为不变。
+- 胶囊并入任务状态（2026-12-24 傍晚，用户确认后实施）：巡检帧扩展携带任务板三态计数（待认领/进行中/已完成）与任务摘要（编号/状态/负责人/标题）；胶囊改为两段式——状态计数段（中性色）+ 告警段（绿/琥珀），悬浮明细增加任务清单段；旧版帧（无 counts/tasks）自动退化只显示告警。
 - 右侧栏任务板：SA 群右栏新增「团队任务」标签（仅 team_enabled 群显示），只读树形（顶层→子任务缩进），显示状态徽标、owner 路径（`sub:` 翻译为 `member-N / sub-N`）、依赖、revision、相对活动时间；数据走 `sa-team:invoke team.snapshot`，经 preload `sa-team:event` IPC 订阅 `team/*` 事件自动刷新（无 HTTP 长连接）；旧群设置平铺任务列表下线；桥缺省 roster 不再把 enabled 写回 true。
 - 测试：Rust `team::tests` 12 例（子代理路径/收尾、巡检告警与差异、team_actor 持久化等）；Jest team 相关 6 套件 53 例（含任务树扁平化/owner 路径/事件刷新）；typecheck:changed、lint:changed、rules:check 通过。
 - 已知环境问题（非本次改动）：`osa board::tests` 3 例在缺少 rust/osa/config.yaml 的机器上因 setup 读根配置失败，为既有问题。
