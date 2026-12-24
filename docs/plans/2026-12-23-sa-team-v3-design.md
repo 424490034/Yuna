@@ -154,3 +154,20 @@
   4. DSH 会话继承 `ELECTRON_RUN_AS_NODE=1` 导致调试实例 electron 以纯 Node 模式启动即崩 → `scripts/start-debug.mjs` 显式清除该变量。
 - 未走完的部分（如实记录）：task-1/task-2 的 complete 与 task-3 联调收尾未落到任务板——收尾阶段 SA 侧 996day 网关返回「今日 token 预算已用完」，成员无法继续执行验证轮次；h5 与登录接口本身已由本会话实机验证可用（见上）。
 - 清理：调试实例、osa-server、vite、成员遗留的登录服务进程已全部停止；隔离 userData 与验收工作区已删除（node_modules/.cache 下少量日志文件被 DSH 会话句柄占用暂锁，内容为无敏感信息的运行日志，句柄释放后可删）。
+
+### 996day 实机验收记录（2026-12-25 凌晨 · R0–R3 收束轮）
+
+- 环境：996day 缓存 profile 镜像为隔离 userData（`node_modules/.cache/yuna-debug-userdata-sav3`，验收后已删）；PORT=18770 / CDP=19774 / Inspector=19775；团队共享工作区经群设置改为临时目录 `node_modules/.cache/sa-accept-ws-1225`（验收后已删）；vite 走 `pnpm start:debug`（默认/主窗口会话），Electron 手工直启并显式设置 `NODE_ENV=development`（本机 electronmon 未拉起 Electron；缺 NODE_ENV 时窗口为 chrome-error）。
+- 真实模型链路（全部经页面输入框/按钮操作）：
+  1. 群「996团队验收」发消息请调度员建两张卡；第一轮 lead 派生了两条后台登记任务（#5 连续重复同一工具调用而失败，#6 待确认），该轮没有建出任务。向 lead 澄清「不要派生后台任务，直接用团队任务能力建卡」后，lead 用团队工具建出 task-1「团队验收·文案」（member-1 / 成员B）与 task-2「团队验收·校对」（member-2 / 成员C，依赖 task-1）；任务板 0→2 项，巡检与快照文案随之更新。
+  2. 群内 @成员B 让其认领并完成 task-1（只走流程不写文案）：真实模型完成 claim→complete，任务板出现 ✓ task-1，画像中 member-1 完成率 0%→100%。
+  3. 消息里的 `task-1/task-2` 共渲染 6 个 `.msg-task-ref` 徽标：任务板已开时点 task-2 → 卡片 is-open、aria-expanded=true 并展示详情；切到「群聊」tab（任务板卸载）后点 task-1 → 自动切回「团队任务」并展开 task-1。
+  4. 成员画像顶部卡片显示 member-1（成员B）100%（完成 1 · 进行中 0 · 待认领 0 · 最近 task-1…已完成）/ member-2（成员C）0%（待认领 1 · 最近 task-2…待认领）。
+  5. 点「归档已完成任务」→ 提示「已归档 1 个已完成任务」，任务板只剩 task-2；sa-group_4.json 中 task-1 带 archivedAt（revision 4），画像仍按历史统计。
+  6. 点「导出本周周报」→ 下载 `team-weekly-2026-12-21.md`；内容核对：# 团队周报 · 2026-12-21 ~ 2026-12-28、概览（本周完成 1 / 本周新建 2 / 当前待认领 1）、成员产出表（member-1 1/1/1 100%）、本周完成含已归档 task-1、本周新建 2 条、仍未完成 task-2。
+- 实机发现并当场修复：
+  1. 只改群共享工作区会把团队开关打回关闭（`server.rs` 拿 JSON 布尔当整数取 → enabled=false；DB team_enabled 1→0、团队任务 tab 消失）→ 新增 team::enabled_from_patch（显式布尔优先，缺省/null 沿用 py::truthy 当前值），加回归用例；重编 osa-server 后重开实例，经 UI 两次只改工作区并读库确认 team_enabled 保持 1。提交 72dcf7f70。
+  2. 启动：手工直启 Electron 必须设 NODE_ENV=development（否则窗口 chrome-error）；electronmon 在本次环境不拉起 Electron（沿用 vite + 手工 electron 的兜底）；osa-server 运行中会锁住 cargo 想替换的 exe → 先删进程树再 `cargo build -p osa`。
+- 测试：Rust `cargo test -p osa -- --test-threads=1 team routines worker audit` 31 passed；Jest OSA 10 套件 66 例、main team 12 套件 106 例、osaIdeBridge 15 例全过；typecheck:changed / lint:changed / rules:check 通过。
+- 清理：验收实例 electron 进程树、vite、osa-server、browser-relay 原生宿主已停；CDP 端口 19774 / Inspector 19775 / PORT 18770 已释放；隔离 userData 副本、验收工作区与临时脚本/日志已删。测试期间未触碰其他 worktree 的 electron 实例。
+- 未覆盖：审批拒绝/恢复、网络失败、超长输入等破坏性场景本轮未重跑（前序轮已有单测/部分实机）；本轮聚焦 R2.3 / R3.5 / R3.6 新面与团队开关回归。
