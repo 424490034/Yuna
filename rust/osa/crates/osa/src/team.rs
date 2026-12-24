@@ -496,6 +496,29 @@ fn patrol_alerts(tasks: &[Value], now_ms: f64, stall_s: i64) -> Vec<String> {
     out
 }
 
+/// 巡检告警的稳定指纹：去掉「已 N 秒未更新」这类逐轮增长的易变部分，
+/// 只留类型与任务编号，用于跨轮次去重（同类告警只提醒一次，升级才再提醒）。
+fn patrol_alert_key(alert: &str) -> String {
+    let Some((kind, rest)) = alert.split_once('：') else {
+        return alert.to_string();
+    };
+    let kind = match kind {
+        "进行中停滞" => "停滞",
+        "接近停滞" => "接近停滞",
+        "无主待认领" => "无主",
+        "依赖阻塞" => "阻塞",
+        other => other,
+    };
+    // 任务编号是首个分隔段（「task-1（成员）…」「task-3「标题」…」）
+    let id = rest
+        .split(['（', '「', ' '])
+        .next()
+        .unwrap_or(rest)
+        .trim()
+        .to_string();
+    format!("{kind}:{id}")
+}
+
 /// 比较两次任务板子集，输出人可读的变化摘要。
 fn patrol_diff(prev: &[Value], cur: &[Value]) -> Vec<String> {
     let mut old = std::collections::HashMap::new();
@@ -599,8 +622,11 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
     let now_ms = py::now() * 1000.0;
     let alerts = patrol_alerts(&cur, now_ms, patrol_stall_s());
     let changes = if prev.is_some() { patrol_diff(&prev_tasks, &cur) } else { vec![] };
-    let should_notify = !changes.is_empty() || (!alerts.is_empty() && alerts != prev_alerts);
-    let state = json!({"tasks": cur, "alerts": alerts});
+    // info 用稳定指纹去重：告警文本带「已 N 秒未更新」逐轮增长，直接比文本会每轮都判「变化」，
+    // info 实测导致巡检每分钟重复打扰 lead、lead 轮次反复抢锁把成员饿死。同类告警只提醒一次。
+    let alert_keys: Vec<String> = alerts.iter().map(|a| patrol_alert_key(a)).collect();
+    let should_notify = !changes.is_empty() || (!alert_keys.is_empty() && alert_keys != prev_alerts);
+    let state = json!({"tasks": cur, "alerts": alert_keys});
     // 先落盘状态与本次检查时间：即使 lead 本轮失败，也不会每个 tick 重复发同一条巡检
     crate::db::exec(
         "insert into team_patrol(chat_id, state, last_run) values(?,?,?)
@@ -1138,6 +1164,21 @@ mod tests {
         assert!(prompt.contains("任务板变化"), "{prompt}");
         assert!(prompt.contains("需要关注"), "{prompt}");
         assert!(prompt.contains("send_message 或 handoff"), "{prompt}");
+    }
+
+    #[test]
+    fn patrol_alert_key_is_stable_across_seconds_growth() {
+        assert_eq!(patrol_alert_key("进行中停滞：task-1（member-2）已 2715 秒未更新"), "停滞:task-1");
+        assert_eq!(patrol_alert_key("进行中停滞：task-1（member-2）已 3947 秒未更新"), "停滞:task-1");
+        assert_eq!(patrol_alert_key("接近停滞：task-4（member-2）已 230 秒未更新"), "接近停滞:task-4");
+        assert_eq!(patrol_alert_key("无主待认领：task-1「标题」"), "无主:task-1");
+        assert_eq!(patrol_alert_key("依赖阻塞：task-3「整体验收」等待 task-1、task-2"), "阻塞:task-3");
+        // 同类告警文本变了（秒数增长）但指纹不变 → 不重复提醒
+        let a = patrol_alert_key("进行中停滞：task-1（member-2）已 100 秒未更新");
+        let b = patrol_alert_key("进行中停滞：task-1（member-2）已 4000 秒未更新");
+        assert_eq!(a, b);
+        // 停滞升级（接近→停滞）指纹变化 → 再次提醒
+        assert_ne!(patrol_alert_key("接近停滞：task-1（m）已 100 秒未更新"), patrol_alert_key("进行中停滞：task-1（m）已 400 秒未更新"));
     }
 
     #[test]
