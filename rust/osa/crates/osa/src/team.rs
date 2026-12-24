@@ -611,17 +611,18 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
         return Ok(());
     }
     let prompt = patrol_prompt(&changes, &alerts);
-    let g = groups::get(chat_id);
-    let _lock = g.lock.lock().await;
     let Some(chat) = bots::chat(chat_id).filter(|c| c["kind"] == "group" && enabled(c)) else {
         return Ok(());
     };
     if !bots::ids_of(&chat).contains(&lead_id) {
         return Ok(());
     }
+    // info 巡检只提醒，不抢群调度锁：群锁可能被成员的长工具调用（如 IDE 委派）长期占用，
+    // info 同步持锁等待会卡住巡检节拍（实测 last_run 冻结 40 分钟）。落盘已完成，这里把
+    // info 「可见记录 + 唤醒 lead」交给后台按 groups::wake 的锁序排队，巡检协程立即返回。
     groups::note(chat_id, &prompt);
     let turn = crate::dm::Turn { woke: Some(crate::dm::Woke { kind: "patrol".into(), from: 0, text: prompt.clone(), edited: vec![] }), ..Default::default() };
-    g.run(vec![(lead_id, "patrol")], turn).await;
+    tokio::spawn(groups::wake(chat_id, lead_id, turn));
     Ok(())
 }
 
