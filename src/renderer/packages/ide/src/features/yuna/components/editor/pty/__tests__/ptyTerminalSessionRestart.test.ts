@@ -61,6 +61,16 @@ describe('createRestartedSession', () => {
     expect(renameCall).toEqual(['term:sessionRename', 'new-1', '旧标题']);
   });
 
+  it('sessionInfo 失败时回落引擎快照 cwd（第 2 级兜底）', async () => {
+    const { deps, invoke } = makeDeps({ fallbackCwd: 'D:/snapshot' });
+    const result = await createRestartedSession(deps);
+    expect(result).toEqual({ ok: true, sessionId: 'new-1', oldSessionId: 'old-1' });
+    const createCall = (invoke.mock.calls as unknown as [string, Record<string, unknown>?][]).find(
+      (call) => call[0] === 'term:sessionCreate',
+    );
+    expect((createCall![1] as Record<string, unknown>).cwd).toBe('D:/snapshot');
+  });
+
   it('创建失败时返回服务端错误码', async () => {
     const { deps } = makeDeps({ sessionCreate: { ok: false, error: 'boom' } });
     const result = await createRestartedSession(deps);

@@ -192,14 +192,17 @@ export function PtyTerminalView({
 		setRestartBusy(true);
 		try {
 			const result = await restartSessionRef.current();
+			// 成功：新会话重绑后清空旧错误态与失效标记；失败：错误落 UI（替代静默吞错）
 			if (result.ok) {
-				// 重启成功：新会话重绑后清空旧错误态与失效标记
 				setSessionError(null);
 				setSessionGone(false);
-				return;
+			} else {
+				setSessionError((prev) => `${prev ? `${prev}\n` : ''}restart-failed: ${result.error}`);
 			}
-			// 诚实失败：错误落 UI（附加到既有错误下方，替代静默吞错）
-			setSessionError((prev) => `${prev ? `${prev}\n` : ''}restart-failed: ${result.error}`);
+		} catch (err) {
+			// 引擎调用被拒（如 shell/term 未就绪抛出）同样落 UI，busy 由 finally 必复位
+			const message = err instanceof Error ? err.message : String(err);
+			setSessionError((prev) => `${prev ? `${prev}\n` : ''}restart-failed: ${message}`);
 		} finally {
 			setRestartBusy(false);
 		}

@@ -2583,8 +2583,10 @@ const invokeHandler = async (
             typeof rpc.error === 'string' && rpc.error ? rpc.error : 'session-subscribe-failed',
         };
       }
-      // info 数据经 subscribeTerminalSessionData 推送，浏览器模式订阅恒成功
-      return { ok: true };
+      // info 平台环境服务不可达时显式失败（假成功会让黑屏永远无解释）；浏览器模式订阅恒成功
+      return getPlatformElectron()
+        ? { ok: false, error: 'terminal-rpc-unreachable' }
+        : { ok: true };
     }
     case channel === 'term:sessionWrite': {
       const rpc = await invokeTerminalRpc('sessionWrite', [
