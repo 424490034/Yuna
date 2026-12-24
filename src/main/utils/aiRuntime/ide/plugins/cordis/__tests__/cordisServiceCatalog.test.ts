@@ -5,6 +5,7 @@
 import {
   diagnosePluginServiceGaps,
   diagnosePluginServices,
+  isClientUiServiceKey,
   isServiceProvided,
   listDeclaredProvidedServiceKeys,
   listServiceCatalog,
@@ -118,5 +119,19 @@ describe('cordisServiceCatalog', () => {
     expect(isServiceProvided('tools')).toBe(true);
     resetServiceCatalog();
     expect(isServiceProvided('tools')).toBe(false);
+  });
+
+  it('冒号与旧点号服务键互通，remote 客户端键同时兼容两种写法', () => {
+    setProvidedServiceKeys(['connection:authentication', 'remote:pluginManager']);
+    expect(isServiceProvided('connection.authentication')).toBe(true);
+    expect(isServiceProvided('connection:authentication')).toBe(true);
+    expect(isServiceProvided('remote.pluginManager')).toBe(true);
+    expect(isClientUiServiceKey('remote.pluginManager')).toBe(true);
+    expect(isClientUiServiceKey('remote:pluginManager')).toBe(true);
+    expect(diagnosePluginServices('legacy', ['connection.authentication'])).toEqual({
+      pluginId: 'legacy',
+      missingServices: [],
+      notApplicableServices: [],
+    });
   });
 });

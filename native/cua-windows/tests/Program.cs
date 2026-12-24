@@ -40,15 +40,6 @@ Check(original.Id != ApplicationAuthorization.Create("Fixture.Editor!Other", "Ot
     "Distinct application identifiers do not share consent even at the same executable path");
 Check(original.Id == Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
     System.Text.Encoding.UTF8.GetBytes("windows-aumid\0" + editorId))), "Existing AUMID authorization keys remain stable");
-Check(WindowEligibility.IsToolWindow(0x80), "The tool-window extended style is recognized");
-Check(!WindowEligibility.IsToolWindow(0x100), "Ordinary extended styles are not tool windows");
-Check(!WindowEligibility.AdmitsToolWindow(false, false, true), "An inactive tool window stays out of discovery even when its process has a regular window");
-Check(WindowEligibility.AdmitsToolWindow(true, false, false), "A foreground tool window is observable as the active transient surface");
-Check(!WindowEligibility.AdmitsToolWindow(false, true, false), "A related tool window without title or popup class stays out of discovery");
-Check(WindowEligibility.AdmitsToolWindow(false, true, true), "A titled or popup class tool window of the foreground application family is observable");
-Check(WindowEligibility.AdmitsToolWindow(false, true, false, true), "An owned tool-window popup of the foreground application family is observable even without a title");
-Check(!WindowEligibility.AdmitsToolWindow(false, true, false, false), "An unrelated ownerless tool window stays out of discovery");
-Check(!WindowEligibility.AdmitsToolWindow(false, false, false, true), "A foreign family popup is not admitted through ownership alone");
 Check(ApplicationAuthorization.Create(originalPath, "Editor", originalPath).Id
     != ApplicationAuthorization.Create(movedPath, "Editor", movedPath).Id,
     "Unidentified applications use separate canonical paths");
@@ -86,6 +77,12 @@ Check(ReadConfig().RecentActivityWindowMs == 1, "Per-connection history reaches 
 handshakeConfig["recentActivityWindowMs"] = 0;
 Refuses(() => ReadConfig(), "INVALID_CONFIG");
 handshakeConfig["recentActivityWindowMs"] = 60_000;
+Check(!ReadConfig().SimulateUserInput, "An ordinary connection dispatches as an agent");
+handshakeConfig["simulateUserInput"] = true;
+Check(ReadConfig().SimulateUserInput, "User simulation belongs to the configured connection");
+handshakeConfig["simulateUserInput"] = "true";
+Refuses(() => ReadConfig(), "INVALID_CONFIG");
+handshakeConfig.Remove("simulateUserInput");
 var ownerReadKey = Guid.NewGuid();
 handshakeConfig["activityReadKey"] = ownerReadKey.ToString("D");
 Check(ReadConfig().ActivityReadKey == ownerReadKey, "The private read key belongs to the connection handshake");
@@ -169,13 +166,6 @@ foreach (var query in new string?[] { "", null, " \t\n", "Editor" })
 Refuses(() => NativeRequest.Parse(WireJson.Parse("""{"id":"search","method":"findApps","params":{"maxAppMatches":1}}""")), "INVALID_ARGUMENT");
 Refuses(() => WireJson.Parse("""{"id":"one","id":"two"}"""), "INVALID_REQUEST");
 Refuses(() => WireJson.Parse("""{"params":{"x":1,"x":2}}"""), "INVALID_REQUEST");
-Check(WireJson.TryReadFrameId("""{"id":"one","method":"getState","params":{"appHandle":"app","maxElements":20001,"maxDepth":5}}""") == "one",
-    "Malformed request frames still carry their id into the refusal reply");
-Check(WireJson.TryReadFrameId("""{"id":"two","method":"getState","params":{"appHandle":"app","maxElements":20,"maxDepth":101}}""") == "two",
-    "Out-of-range traversal frames keep their id for the refusal reply");
-Check(WireJson.TryReadFrameId("""{"id":42,"method":"getState"}""") is null, "Only string ids correlate refusals");
-Check(WireJson.TryReadFrameId("""{"method":"getState"}""") is null, "Frames without an id return no correlation id");
-Check(WireJson.TryReadFrameId("""{"id":"broken" """) is null, "Invalid JSON yields no correlation id");
 foreach (var path in new[] { @"C:\Tools\Editor.exe", @"D:\Portable Apps\编辑器.exe", @"\\server\tools\Editor.exe" })
 {
     var selection = NativeRequest.Parse(WireJson.Parse(System.Text.Json.JsonSerializer.Serialize(new
@@ -229,6 +219,18 @@ foreach (var method in new[] { "getHeldInputs", "releaseHeldInputs" })
     Refuses(() => NativeRequest.Parse(WireJson.Parse($$$"""{"id":"holds","method":"{{{method}}}","params":{"taskId":"other"}}""")), "INVALID_ARGUMENT");
 }
 HeldInputChecks.Run(Check, Refuses);
+
+var clientOffset = new Win32.Point { X = 144, Y = -72 };
+Check(clientOffset.AtDpi(144, 144) is { X: 144, Y: -72 }, "Matching DPI leaves the client offset unchanged");
+Check(clientOffset.AtDpi(144, 96) is { X: 96, Y: -48 }, "A DPI-unaware recipient receives its client units at 150 percent scaling");
+Check(clientOffset.AtDpi(96, 120) is { X: 180, Y: -90 }, "Mouse message coordinates scale both axes for the recipient");
+
+var clientArea = new Win32.Rect { Right = 500, Bottom = 301 };
+Check(clientArea.FromCenter(-4, 6) is { X: 246, Y: 156 }, "Window motion starts at the center of the client area");
+Check(clientArea.FromCenter(int.MaxValue, int.MinValue) is { X: 499, Y: 0 }, "Extreme motion stops at the top right pixel");
+Check(clientArea.FromCenter(int.MinValue, int.MaxValue) is { X: 0, Y: 300 }, "Extreme motion stops at the bottom left pixel");
+Check(clientArea.FromCenter(0, 0) is { X: 250, Y: 150 }, "Zero motion returns to the center after reaching an edge");
+Check(new Win32.Rect { Right = 1, Bottom = 1 }.FromCenter(-1, 1) is { X: 0, Y: 0 }, "One-pixel client areas have one destination");
 
 var actionSchema = NativeRequest.Parse(WireJson.Parse("""{"id":"schema","method":"getActionSchema","params":{"action":"Invoke.Invoke"}}"""));
 Check(actionSchema.Params.EnumerateObject().Select(item => item.Name).SequenceEqual(["action"]),
@@ -464,9 +466,6 @@ Check(KeyChord.ModifiersForPress("+", []).Length == 0, "Bare plus has no modifie
 Check(KeyChord.ModifiersForPress("a", ["SHIFT", "Control", "ctrl", "ALT"]).SequenceEqual(["shift", "ctrl", "alt"]),
     "Application shortcuts normalize aliases and preserve modifier order");
 Check(KeyChord.NormalizeModifier("win") == "win", "Pointer gestures accept the Win modifier");
-foreach (var standalone in new[] { "Alt", "ctrl", "shift", "win", "control", "fn" })
-    Check(KeyChord.IsModifierName(standalone), "A modifier key name can be pressed standalone: " + standalone);
-Check(!KeyChord.IsModifierName("a") && !KeyChord.IsModifierName("enter"), "Ordinary key names stay ordinary keys");
 foreach (var key in new[] { "r", "l", "d", "a" })
     Refuses(() => KeyChord.ModifiersForPress(key, ["shift", "WIN"]), "UNSUPPORTED");
 Refuses(() => KeyChord.ModifiersForPress("Tab", ["alt"]), "UNSUPPORTED");

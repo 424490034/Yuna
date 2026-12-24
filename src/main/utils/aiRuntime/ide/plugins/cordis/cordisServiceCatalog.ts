@@ -83,7 +83,7 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
     summary: 'HTTP 精确路由与请求鉴别',
   },
   {
-    key: 'connection.authentication',
+    key: 'connection:authentication',
     level: 'L1',
     providedBy: '本仓 cordisConnectionService',
     summary: '请求鉴别器注册',
@@ -151,12 +151,24 @@ const serviceCatalogState = getSharedPluginState('cordisServiceCatalog.provided'
 }));
 
 /**
+ * 归一化 cordis 服务键：运行时已把旧点号分隔符统一为冒号。
+ *
+ * @param key 服务键（点号或冒号写法）
+ * @returns 冒号写法服务键
+ */
+export function normalizeCordisServiceKey(key: string): string {
+  return key.includes('.') ? key.replaceAll('.', ':') : key;
+}
+
+/**
  * 登记运行时实际提供的服务键
  *
  * @param keys 服务键集合
  */
 export function setProvidedServiceKeys(keys: Iterable<string>): void {
-  serviceCatalogState.providedServiceKeys = new Set(keys);
+  serviceCatalogState.providedServiceKeys = new Set(
+    [...keys].map((key) => normalizeCordisServiceKey(key)),
+  );
 }
 
 /**
@@ -166,7 +178,7 @@ export function setProvidedServiceKeys(keys: Iterable<string>): void {
  * @returns 是否已提供
  */
 export function isServiceProvided(key: string): boolean {
-  return serviceCatalogState.providedServiceKeys.has(key);
+  return serviceCatalogState.providedServiceKeys.has(normalizeCordisServiceKey(key));
 }
 
 /**
@@ -253,11 +265,13 @@ export const CORDIS_CLIENT_UI_SERVICE_KEYS: readonly string[] = [
   'userQuestionPanels',
 ];
 
-/** 客户端 UI 服务键前缀（客户端远程代理服务统一以 remote. 开头） */
-const CLIENT_UI_SERVICE_KEY_PREFIX = 'remote.';
+/** 客户端 UI 服务键前缀（远程代理服务同时接受新旧分隔符） */
+const CLIENT_UI_SERVICE_KEY_PREFIX = 'remote:';
 
-/** 客户端 UI 服务键集合（查表用） */
-const clientUiServiceKeySet = new Set(CORDIS_CLIENT_UI_SERVICE_KEYS);
+/** 客户端 UI 服务键集合（按归一化写法查表） */
+const clientUiServiceKeySet = new Set(
+  CORDIS_CLIENT_UI_SERVICE_KEYS.map((key) => normalizeCordisServiceKey(key)),
+);
 
 /**
  * 判断服务键是否属客户端 UI 范畴（宿主不提供且不计为缺失）
@@ -266,7 +280,8 @@ const clientUiServiceKeySet = new Set(CORDIS_CLIENT_UI_SERVICE_KEYS);
  * @returns 是否客户端 UI 键
  */
 export function isClientUiServiceKey(key: string): boolean {
-  return clientUiServiceKeySet.has(key) || key.startsWith(CLIENT_UI_SERVICE_KEY_PREFIX);
+  const normalized = normalizeCordisServiceKey(key);
+  return clientUiServiceKeySet.has(normalized) || normalized.startsWith(CLIENT_UI_SERVICE_KEY_PREFIX);
 }
 
 /**
@@ -362,16 +377,22 @@ export function summarizeApiCoverage(
   dshServiceKeys: readonly string[],
   dshEventCount: number,
 ): CordisApiCoverageSummary {
-  const catalogKeys = new Set(MERGED_SERVICE_CATALOG.map((entry) => entry.key));
-  const dshKeys = new Set(dshServiceKeys);
+  const catalogKeys = new Set(
+    MERGED_SERVICE_CATALOG.map((entry) => normalizeCordisServiceKey(entry.key)),
+  );
+  const dshKeys = new Set(dshServiceKeys.map((key) => normalizeCordisServiceKey(key)));
   const provided = dshServiceKeys.filter((key) => isServiceProvided(key));
   return {
     serviceTotal: dshServiceKeys.length,
     serviceProvided: provided.length,
     // info 已提供但本仓目录未分级的键：说明目录滞后于挂载，需要补登记
-    serviceUncatalogued: provided.filter((key) => !catalogKeys.has(key)),
+    serviceUncatalogued: provided.filter(
+      (key) => !catalogKeys.has(normalizeCordisServiceKey(key)),
+    ),
     // info 本仓扩展键（不属于 DSH 权威目录的服务）
-    serviceExtra: [...catalogKeys].filter((key) => !dshKeys.has(key)),
+    serviceExtra: MERGED_SERVICE_CATALOG
+      .map((entry) => entry.key)
+      .filter((key) => !dshKeys.has(normalizeCordisServiceKey(key))),
     eventTotal: dshEventCount,
     serviceCoverage: dshServiceKeys.length === 0 ? 0 : provided.length / dshServiceKeys.length,
   };
@@ -384,8 +405,10 @@ export function summarizeApiCoverage(
  * @returns 显式缺失的服务键
  */
 export function listExplicitlyMissingServices(dshServiceKeys: readonly string[]): string[] {
-  const levelByKey = new Map(MERGED_SERVICE_CATALOG.map((entry) => [entry.key, entry.level]));
+  const levelByKey = new Map(
+    MERGED_SERVICE_CATALOG.map((entry) => [normalizeCordisServiceKey(entry.key), entry.level]),
+  );
   return dshServiceKeys.filter(
-    (key) => levelByKey.get(key) === 'L3' && !isServiceProvided(key),
+    (key) => levelByKey.get(normalizeCordisServiceKey(key)) === 'L3' && !isServiceProvided(key),
   );
 }

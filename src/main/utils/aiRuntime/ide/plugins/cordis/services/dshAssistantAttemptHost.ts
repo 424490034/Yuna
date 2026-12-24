@@ -48,6 +48,8 @@ export interface DshAssistantAttemptHostOptions {
 /** 单次物理模型请求的 DSH 官方事件出口。 */
 export class DshAssistantAttemptHost {
   readonly attemptId: string;
+  /** 本次尝试开始时间（供 request-finish 载荷使用） */
+  readonly startedAt: number;
   private readonly messageId: string;
   private readonly collector: DshAssistantStreamSdkCollector;
   private readonly nextRevision: () => number;
@@ -59,6 +61,7 @@ export class DshAssistantAttemptHost {
 
   constructor(private readonly options: DshAssistantAttemptHostOptions) {
     this.attemptId = options.attemptId ?? `${options.threadId}:${nextAttemptNumber(options.threadId)}`;
+    this.startedAt = Date.now();
     this.messageId = options.messageId ?? randomUUID();
     this.nextRevision = (): number => nextRevision(options.threadId);
     this.collector = new DshAssistantStreamSdkCollector((accepted) => {

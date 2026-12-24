@@ -1213,6 +1213,28 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     options?: { fallback?: unknown },
   ): unknown => {
     const factory = pluginSlotRegistry.factory(name);
+    // info 官方插件详情预览工厂在自研插件管理页中由宿主原生图片壳承接
+    if (!factory && name === 'plugins.detail.preview') {
+      const image = props.image;
+      if (image && typeof image === 'object') {
+        const record = image as Record<string, unknown>;
+        if (typeof record.src === 'string' && record.src.length > 0) {
+          const title = typeof props.title === 'string' ? props.title : '';
+          const alt = typeof record.alt === 'string' && record.alt.length > 0 ? record.alt : title;
+          return createElement(
+            'div',
+            { className: 'ref-plugin-detail-preview' },
+            createElement('img', {
+              className: 'ref-plugin-detail-preview-image',
+              src: record.src,
+              alt,
+              title,
+            }),
+          );
+        }
+      }
+      return options?.fallback ?? null;
+    }
     if (!factory) return options?.fallback ?? null;
     try {
       return factory.renderer({ ...baseContext, ...props });
@@ -2596,9 +2618,9 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           items: sessionPanelActivityHub.items,
         };
       }
-      // info $mount 命名空间回查（官方 remote.<namespace> 服务键；ctx.get('remote.pluginEvents')）。
+      // info $mount 命名空间回查（官方服务键支持 remote.<name> 与 remote:<name> 两种写法）。
       //      已 $mount 的命名空间直返；未挂载时回落宿主 Host 服务 stub（无平台 shell 返回 undefined）
-      if (name.startsWith('remote.')) {
+      if (name.startsWith('remote.') || name.startsWith('remote:')) {
         const namespaceName = name.slice(7);
         const mountedNamespace = remoteNamespaces.get(namespaceName);
         if (mountedNamespace) {
@@ -3678,6 +3700,7 @@ const KEYED_HOST_SLOTS: ReadonlySet<string> = new Set([
   'chat.model.option.label',
   'settings.plugins.rowConfig',
   'plugins.item.control',
+  'plugins.item.preview',
   'tool.call.toolview',
   'conversation.session.panel.activity.icon',
   'conversation.session.panel.activity.item.status',
@@ -3780,6 +3803,9 @@ const OFFICIAL_SLOT_DEFAULT_SPECS: ReadonlyMap<string, PluginSlotSpec> = new Map
   ['plugins.detail.section', { kind: 'list', scope: 'root' }],
   ['plugins.item', { kind: 'list', scope: 'root' }],
   ['plugins.item.control', { kind: 'keyed', scope: 'root' }],
+  ['plugins.item.preview', { kind: 'keyed', scope: 'root' }],
+  ['plugins.bundle.settings', { kind: 'list', scope: 'root' }],
+  ['plugins.section.detail', { kind: 'keyed', scope: 'root' }],
   ['plugins.row.config', { kind: 'keyed', scope: 'root' }],
   ['plugins.tab', { kind: 'list', scope: 'root' }],
   ['rightbar', { kind: 'single', scope: 'root' }],

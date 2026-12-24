@@ -17,10 +17,10 @@ const rootPkg = createRequire(rootPkgPath)(rootPkgPath) as {
 
 // info 必须由主应用直接声明的依赖及其版本（锁定版本可避免依赖树出现两份 cordis 实例）
 const REQUIRED_DIRECT_DEPS: Record<string, string> = {
-  '@deepseek-ai/cordis': '4.2.0',
-  '@deepseek-ai/cordis-plugin-loader': '1.2.0',
-  '@deepseek-ai/cordis-plugin-include': '1.2.0',
-  '@deepseek-ai/schemastery': '3.20.0',
+  '@deepseek-ai/cordis': '4.2.2-alpha.3',
+  '@deepseek-ai/cordis-plugin-loader': '1.2.2-alpha.3',
+  '@deepseek-ai/cordis-plugin-include': '1.2.2-alpha.3',
+  '@deepseek-ai/schemastery': '3.20.2-alpha.3',
 };
 
 describe('cordis 依赖声明契约', () => {

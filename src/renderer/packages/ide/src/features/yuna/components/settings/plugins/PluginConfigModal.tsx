@@ -16,6 +16,7 @@ import { VoidSelect } from '../../common/VoidSelect';
 import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
 import { buildBundleDetailOwner } from '../../../utils/pluginDetailSubject';
 import type { PluginDetailOwnerProps } from '../../../types/pluginDetailTypes';
+import { DshAuxiliaryTaskModels } from './DshAuxiliaryTaskModels';
 
 /** 平台 shell 类型 */
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -430,6 +431,14 @@ export function PluginConfigModal({
 					</div>
 				) : null}
 				{body}
+				{/* info 官方插件任务模型设置区：由官方客户端 bundle 在本仓 Yuna 详情内渲染 */}
+				<PluginSlotOutlet
+					slotId="plugins.bundle.settings"
+					context={slotContext}
+					owner={resolvedDetailOwner}
+				/>
+				{/* info 任务模型设置（Yuna 原生等价实现；官方槽位有贡献时自行让位） */}
+				<DshAuxiliaryTaskModels shell={shell} installDir={installDir ?? undefined} />
 				{/* info 官方 plugins.detail.section 宿主表面：详情页正文之后的插件扩展分区（不按插件过滤，条目按 subject 认领） */}
 				<PluginSlotOutlet
 					slotId="plugins.detail.section"

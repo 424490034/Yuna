@@ -30,23 +30,8 @@ internal sealed class AppState(string handle, string appId, string name, Applica
         }
         launchedProcesses.Add(process);
     }
-    internal bool OwnsDirect(ResolvedWindow window) => string.Equals(window.AppId, AppId, StringComparison.Ordinal)
+    internal bool Owns(ResolvedWindow window) => string.Equals(window.AppId, AppId, StringComparison.Ordinal)
         || launchedProcesses.Any(process => process.Matches(window.AppId, window.ProcessId));
-
-    // Multi-process applications run component windows in child executables from the same installation directory.
-    internal bool Owns(ResolvedWindow window)
-    {
-        if (OwnsDirect(window)) return true;
-        if (Windows.Count == 0) return false;
-        foreach (var owned in Windows.Values)
-        {
-            if (owned.ProcessId == window.ProcessId) return true;
-            if (!ProcessFamily.SameDirectory(owned.ProcessId, window.ProcessId)) continue;
-            if (ProcessFamily.IsAncestor(owned.ProcessId, window.ProcessId)
-                || ProcessFamily.IsAncestor(window.ProcessId, owned.ProcessId)) return true;
-        }
-        return false;
-    }
 
     public void Dispose()
     {

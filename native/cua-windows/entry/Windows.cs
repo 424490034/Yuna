@@ -134,27 +134,15 @@ internal static class Windows
             app.Snapshots.Remove(handle);
         }
         var observation = DesktopWindows.Observe(context, app.Windows.Keys.ToHashSet());
-        // First admit directly associated windows so family discovery sees the application's root processes.
-        var pending = new List<ResolvedWindow>();
         foreach (var window in observation.Windows)
         {
             context.Check();
-            if (app.OwnsDirect(window)) Accept(app, window);
-            else pending.Add(window);
-        }
-        foreach (var window in pending)
-        {
-            context.Check();
-            if (app.Owns(window)) Accept(app, window);
+            if (!app.Owns(window)) continue;
+            app.Snapshots.Remove(window.Handle);
+            if (app.Windows.TryGetValue(window.Handle, out var current)) current.InvalidateObservation();
+            else app.Windows[window.Handle] = new WindowState(window);
         }
         return app.Windows.Values.OrderBy(window => (long)window.Handle).ToArray();
-    }
-
-    private static void Accept(AppState app, ResolvedWindow window)
-    {
-        app.Snapshots.Remove(window.Handle);
-        if (app.Windows.TryGetValue(window.Handle, out var current)) current.InvalidateObservation();
-        else app.Windows[window.Handle] = new WindowState(window);
     }
 
     internal static WindowState Resolve(AppState app, nint id, RequestContext context)
@@ -207,7 +195,7 @@ internal static class Windows
 
     internal static WindowState? Focused(AppState app, WindowState[] windows)
     {
-        var foreground = Win32.GetAncestor(Win32.GetForegroundWindow(), 2);
+        var foreground = Win32.GetAncestor(Win32.GetForegroundWindow(), Win32.GA_ROOT);
         var front = windows.FirstOrDefault(window => window.Handle == foreground);
         if (front is not null) return front;
         var roots = new HashSet<nint>();
@@ -216,7 +204,7 @@ internal static class Windows
             var info = new Win32.GuiThreadInfo { Size = (uint)Marshal.SizeOf<Win32.GuiThreadInfo>() };
             if (Win32.GetGUIThreadInfo(thread, ref info))
             {
-                var focused = Win32.GetAncestor(info.Focus != 0 ? info.Focus : info.Active, 2);
+                var focused = Win32.GetAncestor(info.Focus != 0 ? info.Focus : info.Active, Win32.GA_ROOT);
                 if (focused != 0) roots.Add(focused);
             }
         }
@@ -269,70 +257,9 @@ internal static class Windows
         context.Check();
         var restored = Win32.IsIconic(target.Handle) && Win32.ShowWindowAsync(target.Handle, 9);
         if (Win32.GetForegroundWindow() == target.Handle) return restored;
-        if (Win32.SetForegroundWindow(target.Handle) && Win32.GetForegroundWindow() == target.Handle) return true;
-        if (ActivateWithFallback(target, context)) return true;
-        throw new NativeFailure("FOREGROUND_DENIED", "Windows refused foreground access; ask the user to focus the target window");
-    }
-
-    /// <summary>Progressive foreground fallback: share input queues, release the foreground lock, then retry with escalating techniques.</summary>
-    private static bool ActivateWithFallback(WindowState target, RequestContext context)
-    {
-        // Allow this process to hand foreground to the target, then share the foreground thread's input state.
-        Win32.AllowSetForegroundWindow(Win32.ASFW_ANY);
-        var currentThread = Win32.GetCurrentThreadId();
-        var targetThread = Win32.GetWindowThreadProcessId(target.Handle, out _);
-        var attached = new List<uint>();
-        void Attach(uint thread)
-        {
-            if (thread == 0 || thread == currentThread || attached.Contains(thread)) return;
-            if (Win32.AttachThreadInput(currentThread, thread, true)) attached.Add(thread);
-        }
-        try
-        {
-            // Join the current foreground queue so the request is treated as coming from the active application.
-            Attach(Win32.GetWindowThreadProcessId(Win32.GetForegroundWindow(), out _));
-            for (var attempt = 0; attempt < 5; attempt++)
-            {
-                context.Check();
-                if (Win32.IsIconic(target.Handle)) Win32.ShowWindowAsync(target.Handle, 9);
-                Win32.SetWindowPos(target.Handle, Win32.HWND_TOP, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_SHOWWINDOW);
-                Win32.BringWindowToTop(target.Handle);
-                Win32.SetForegroundWindow(target.Handle);
-                if (Win32.GetForegroundWindow() == target.Handle) return true;
-                switch (attempt)
-                {
-                    case 0 or 1:
-                        // One synthetic Alt tap releases the system foreground lock without typing into the target.
-                        Win32.keybd_event(Win32.VK_MENU, 0, 0, 0);
-                        Win32.keybd_event(Win32.VK_MENU, 0, Win32.KEYEVENTF_KEYUP, 0);
-                        Thread.Sleep(40);
-                        break;
-                    case 2:
-                        // Attach to the target's own UI queue before asking it to become foreground.
-                        Attach(targetThread);
-                        Win32.SetForegroundWindow(target.Handle);
-                        break;
-                    case 3:
-                        // A hidden-then-restored cycle can receive the foreground lock where a plain call was denied.
-                        Win32.ShowWindowAsync(target.Handle, 6);
-                        Thread.Sleep(60);
-                        Win32.ShowWindowAsync(target.Handle, 9);
-                        Win32.SetForegroundWindow(target.Handle);
-                        break;
-                    default:
-                        // Shell activation path used by the taskbar for background processes.
-                        Win32.SwitchToThisWindow(target.Handle, true);
-                        Win32.SetForegroundWindow(target.Handle);
-                        break;
-                }
-                if (Win32.GetForegroundWindow() == target.Handle) return true;
-            }
-            return Win32.GetForegroundWindow() == target.Handle;
-        }
-        finally
-        {
-            foreach (var thread in attached) Win32.AttachThreadInput(currentThread, thread, false);
-        }
+        if (!Win32.SetForegroundWindow(target.Handle))
+            throw new NativeFailure("FOREGROUND_DENIED", "Windows refused foreground access; ask the user to focus the target window");
+        return true;
     }
 
     internal static void RequireForeground(AppState app, WindowState target, RequestContext context)
@@ -341,7 +268,7 @@ internal static class Windows
         DesktopSession.RequireInteractive();
         target.Geometry(app, context);
         var foreground = Win32.GetForegroundWindow();
-        if (Win32.GetAncestor(foreground, 2) != target.Handle)
+        if (Win32.GetAncestor(foreground, Win32.GA_ROOT) != target.Handle)
             throw new NativeFailure("FOREGROUND_REQUIRED", "This input needs the target in front; explain why, explicitly activate or raise it, then observe again");
     }
 }

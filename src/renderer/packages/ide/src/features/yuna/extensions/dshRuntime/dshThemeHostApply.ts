@@ -97,6 +97,7 @@ export const DSH_THEME_TOKEN_ALIASES: ReadonlyArray<readonly [string, string]> =
   ['--dsw-alias-bg-mask-1', '--void-overlay-scrim'],
   ['--dsw-elevation-panel', '--void-shadow-card'],
   ['--dsw-elevation-prominent', '--void-shadow-card'],
+  ['--dsw-shadow-lv2', '--void-shadow-card'],
   ['--dsw-specific-sidebar-fill', '--void-sidebar-fill'],
   ['--dsw-alias-scrollbar-bg-l1', '--void-scrollbar-track'],
   ['--dsw-alias-scrollbar-bg-l2', '--void-scrollbar-thumb'],

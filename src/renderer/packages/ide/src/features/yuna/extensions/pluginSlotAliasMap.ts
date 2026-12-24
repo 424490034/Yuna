@@ -237,6 +237,8 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'plugins.add.actions',
   'plugins.item',
   'plugins.item.control',
+  'plugins.item.preview',
+  'plugins.bundle.settings',
   'plugins.bundle.config',
   'plugins.row.config',
   'plugins.bundle.activation',

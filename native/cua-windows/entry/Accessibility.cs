@@ -63,43 +63,25 @@ internal static class Accessibility
                 elements.Add(runtimeId, new(element, target, center));
                 if (eventRows.ContainsKey(runtimeId)) eventRows[runtimeId] = row[2..];
             });
-        var treeUnavailable = false;
         try
         {
-            AutomationElement? root = null;
-            try
+            var root = context.Ax(() => AutomationElement.FromHandle(target.Handle).GetUpdatedCache(cache));
+            if (showDiff)
             {
-                root = context.Ax(() => AutomationElement.FromHandle(target.Handle).GetUpdatedCache(cache));
+                batch = context.Ax(() => notifications!.Begin(root,
+                    new(target, maximumElements, maximumDepth, includeMenus, details), previous?.Id, Properties));
+                if (batch?.Notices is { } notices)
+                    foreach (var notice in notices)
+                        if (notice.Id is { } id) eventRows.TryAdd(id, null);
             }
-            catch (ElementNotAvailableException) when (Win32.IsWindow(target.Handle) && Win32.IsWindowVisible(target.Handle))
-            {
-                // Some native popups expose no UI Automation root while remaining visible and interactive; report an
-                // empty observation instead of a stale-snapshot error so the caller can continue from a screenshot.
-                treeUnavailable = true;
-            }
-            if (root is not null)
-            {
-                if (showDiff)
-                {
-                    batch = context.Ax(() => notifications!.Begin(root,
-                        new(target, maximumElements, maximumDepth, includeMenus, details), previous?.Id, Properties));
-                    if (batch?.Notices is { } notices)
-                        foreach (var notice in notices)
-                            if (notice.Id is { } id) eventRows.TryAdd(id, null);
-                }
-                traversal.Walk(root);
-            }
-            else
-            {
-                Add("[No accessibility tree is exposed for this window; use its screenshot and pointer coordinates.]");
-            }
+            traversal.Walk(root);
         }
         catch (ElementNotAvailableException) { throw new NativeFailure("STALE_SNAPSHOT", "The window's accessibility root disappeared; read fresh state without repeating input"); }
         var after = target.Geometry(app, context);
         if (after.Pixels.Width != geometry.Pixels.Width || after.Pixels.Height != geometry.Pixels.Height || after.Dpi != geometry.Dpi)
             throw new NativeFailure("WINDOW_CHANGED", "The window changed during AX observation; read fresh state");
         var truncated = traversal.Truncated;
-        var hasUnreadableElements = treeUnavailable || traversal.HasUnreadableElements;
+        var hasUnreadableElements = traversal.HasUnreadableElements;
         // A partial tree is shown in full and never becomes the baseline of a later diff.
         var complete = !truncated && !hasUnreadableElements;
         if (truncated) Add($"[truncated: maxElements={maximumElements}, maxDepth={maximumDepth}]");
@@ -170,15 +152,7 @@ internal static class Accessibility
                 var prefix = context.Ax(document.Clone);
                 context.Ax(() => { prefix.MoveEndpointByRange(TextPatternRangeEndpoint.End, ranges[0], TextPatternRangeEndpoint.Start); return true; });
                 var start = context.Ax(() => prefix.GetText(context.Config.MaxResponseBytes)).Length;
-                // Read the selection end from a document clone instead of calling GetText on the provider's
-                // selection range: UIAutomationClient can access-violate on that range for rich edit controls.
-                var suffix = context.Ax(document.Clone);
-                context.Ax(() => { suffix.MoveEndpointByRange(TextPatternRangeEndpoint.End, ranges[0], TextPatternRangeEndpoint.End); return true; });
-                var end = context.Ax(() => suffix.GetText(context.Config.MaxResponseBytes)).Length;
-                var documentText = value ?? "";
-                var startIndex = Math.Min(start, documentText.Length);
-                var endIndex = Math.Min(Math.Max(end, startIndex), documentText.Length);
-                selectedText = documentText.Substring(startIndex, endIndex - startIndex);
+                selectedText = context.Ax(() => ranges[0].GetText(context.Config.MaxResponseBytes));
                 selection = new(start, selectedText.Length);
             }
         }

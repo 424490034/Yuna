@@ -28,7 +28,6 @@
     <Compile Include="../entry/OperationPrepare.cs" Link="OperationPrepare.cs" />
 	<Compile Include="../entry/SharedJob.cs" Link="SharedJob.cs" />
     <Compile Include="../entry/Win32.cs" Link="Win32.cs" />
-    <Compile Include="../entry/WindowEligibility.cs" Link="WindowEligibility.cs" />
   </ItemGroup>
 
 </Project>

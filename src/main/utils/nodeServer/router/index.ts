@@ -458,6 +458,9 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // info 插件客户端组合脚本（官方 /plugins/??pkg combo 语义宿主等价）：浏览器直接 GET
   [NodeIPCServerUrl.IdePluginCombo]: RequestRequestEnum.Get,
 
+  // info 插件包资产（预览图/图标等）由 img 直接 GET
+  [NodeIPCServerUrl.IdePluginAsset]: RequestRequestEnum.Get,
+
   // info 工作区文件按需读取：file:// 方案下工作台/扩展宿主 GET 原始字节或元信息
   [NodeIPCServerUrl.IdeWorkspaceFile]: RequestRequestEnum.Get,
   [NodeIPCServerUrl.IdeMediaFile]: RequestRequestEnum.Get,

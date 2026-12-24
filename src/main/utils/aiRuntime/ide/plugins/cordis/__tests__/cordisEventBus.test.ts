@@ -11,6 +11,7 @@ import {
   emitCordisAgentPreStep,
   emitCordisAgentRequest,
   emitCordisAgentRequestError,
+  emitCordisAgentRequestFinish,
   emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisCommandsChange,
@@ -490,6 +491,79 @@ describe('cordisEventBus（agent 事件面：官方载荷形状）', () => {
         provider: 'openai',
         failure: new Error('boom'),
         signal: new AbortController().signal,
+      }),
+    ).resolves.toBe(false);
+  });
+
+  it('agent/request-finish 载荷含完整签名并可认领重试', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { ctx } = makeCtx({
+      'agent/request-finish': [
+        (payload) => {
+          seen.push(payload as Record<string, unknown>);
+          return { kind: 'retry' };
+        },
+      ],
+    });
+    mockCtx = ctx;
+    const signal = new AbortController().signal;
+
+    await expect(
+      emitCordisAgentRequestFinish({
+        threadId: 'thread-f1',
+        turn: 2,
+        step: 1,
+        attemptId: 'thread-f1:3',
+        provider: 'openai',
+        model: 'gpt-test',
+        reason: { kind: 'error', failure: { message: 'boom', code: 'RATE_LIMIT' } },
+        startTime: 100,
+        endTime: 160,
+        signal,
+      }),
+    ).resolves.toEqual({ kind: 'retry' });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      turn: 2,
+      step: 1,
+      attemptId: 'thread-f1:3',
+      config: { provider: 'openai', model: 'gpt-test' },
+      reason: { kind: 'error' },
+      startTime: 100,
+      endTime: 160,
+      signal,
+    });
+    expect((seen[0].agent as { id?: string }).id).toBe('thread-f1');
+  });
+
+  it('agent/request-finish 无认领时返回 undefined，旧事件仍独立可用', async () => {
+    const { ctx } = makeCtx({});
+    mockCtx = ctx;
+    const signal = new AbortController().signal;
+
+    await expect(
+      emitCordisAgentRequestFinish({
+        threadId: 'thread-f2',
+        turn: 1,
+        step: 0,
+        attemptId: 'thread-f2:1',
+        provider: 'openai',
+        model: 'gpt-test',
+        reason: { kind: 'error', failure: { message: 'boom', code: 'UNKNOWN' } },
+        startTime: 1,
+        endTime: 2,
+        signal,
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      emitCordisAgentRequestError({
+        threadId: 'thread-f2',
+        turn: 1,
+        step: 0,
+        provider: 'openai',
+        failure: new Error('boom'),
+        signal,
       }),
     ).resolves.toBe(false);
   });

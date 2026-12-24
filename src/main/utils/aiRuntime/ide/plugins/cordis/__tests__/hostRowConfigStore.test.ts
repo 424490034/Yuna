@@ -62,12 +62,12 @@ describe('hostRowConfigStore', () => {
     resetStores();
   });
 
-  it('ui-cua 默认配置与官方行缺省一致', () => {
+  it('ui-cua 默认开启且不永久拦截系统输入', () => {
     expect(isKnownHostRowConfig('ui-cua')).toBe(true);
     expect(isKnownHostRowConfig('unknown-row')).toBe(false);
     expect(readHostRowConfig('ui-cua')).toEqual({
-      enabled: false,
-      blockSystemInput: true,
+      enabled: true,
+      blockSystemInput: false,
       blockPreview: false,
       blockAnimations: false,
     });
@@ -82,7 +82,7 @@ describe('hostRowConfigStore', () => {
     expect(saved.ok).toBe(true);
     expect(saved.values).toEqual({
       enabled: true,
-      blockSystemInput: true,
+      blockSystemInput: false,
       blockPreview: true,
       blockAnimations: false,
     });
@@ -93,7 +93,7 @@ describe('hostRowConfigStore', () => {
     const invalid = saveHostRowConfig('ui-cua', { enabled: 'yes' });
     expect(invalid.ok).toBe(false);
     expect(invalid.errors).toEqual(['invalid enabled: expected boolean']);
-    expect(readHostRowConfig('ui-cua')?.enabled).toBe(false);
+    expect(readHostRowConfig('ui-cua')?.enabled).toBe(true);
     expect(resolveHostRowConfig('unknown-row', {}).errors).toEqual(['unknown-host-row']);
   });
 
@@ -134,25 +134,25 @@ describe('hostRowConfigStore 旧电脑开关迁移', () => {
     expect(runLegacyComputerEnabledMigration()).toBe(false);
   });
 
-  it('旧值 false 或缺省不升级，保持默认关闭', () => {
+  it('旧值 false 或缺省不覆盖默认开启', () => {
     writeLegacyCapabilities({ computerEnabled: false });
-    expect(readHostRowConfig('ui-cua')?.enabled).toBe(false);
+    expect(readHostRowConfig('ui-cua')?.enabled).toBe(true);
     expect(runLegacyComputerEnabledMigration()).toBe(false);
 
     resetStores();
     writeLegacyCapabilities({ browserEngine: 'external' });
-    expect(readHostRowConfig('ui-cua')?.enabled).toBe(false);
+    expect(readHostRowConfig('ui-cua')?.enabled).toBe(true);
   });
 
   it('旧值非法类型不升级', () => {
     for (const legacyValue of ['yes', 1, null, {}]) {
       resetStores();
       writeLegacyCapabilities({ computerEnabled: legacyValue });
-      expect(readHostRowConfig('ui-cua')?.enabled).toBe(false);
+      expect(readHostRowConfig('ui-cua')?.enabled).toBe(true);
     }
     resetStores();
     writeLegacyCapabilities('not-object');
-    expect(readHostRowConfig('ui-cua')?.enabled).toBe(false);
+    expect(readHostRowConfig('ui-cua')?.enabled).toBe(true);
   });
 
   it('迁移只执行一次：用户随后关闭 CUA 不会被旧键重新开启', () => {

@@ -110,8 +110,6 @@ function buildHostOverlay(): CordisBundleOverlay {
     'tool-subagent': { disabled: true },
     'tool-subagent-fork': { disabled: true },
     'tool-subagent-control': { disabled: true },
-    'tool-workflow': { disabled: true },
-    'workflow-ptc': { disabled: true },
     'command-goal': { disabled: true },
     'plan-mode': { disabled: true },
     // info 官方 web 搜索族：网络检索能力，暂不启用
@@ -129,7 +127,7 @@ function buildHostOverlay(): CordisBundleOverlay {
  * 使客户端 UI、原生 provider、帧转发、窗口预览、操作动画全部走官方实现。
  *
  * 关键语义：
- *   - `ui-cua` 只提供开关与偏好（`cuaEnabled` 等），默认关闭时其 reflect 检查
+ *   - `ui-cua` 只提供开关与偏好（`cuaEnabled` 等），默认开启时其 reflect 检查
  *     让 `cuaEnabled` 视为未提供；
  *   - `cua-runtime` 是官方组行（`group: true` + 子行数组），子行 `inject: [cuaEnabled]`
  *     由官方 `ComputerUseGroup` 在关闭态整体过滤——关闭时零行挂载；
@@ -142,8 +140,8 @@ function buildHostOverlay(): CordisBundleOverlay {
 function buildHostExtraRows(): CordisBundlePatchRow[] {
   // info 宿主行配置：ui-cua 开关与偏好由设置面板持久化后合并入行配置（缺省值见 hostRowConfigStore）
   const uiCuaConfig = readHostRowConfig('ui-cua') ?? {
-    enabled: false,
-    blockSystemInput: true,
+    enabled: true,
+    blockSystemInput: false,
     blockPreview: false,
     blockAnimations: false,
   };
@@ -242,6 +240,11 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       id: 'ui-theme',
       name: '@deepseek-ai/dsh-client-ui-theme',
       config: { preference: 'system' },
+    },
+    {
+      // info 官方模型设置客户端行：插件任务模型设置依赖的客户端模块由宿主装载
+      id: 'ui-settings-models',
+      name: '@deepseek-ai/dsh-client-ui-settings-models',
     },
     {
       // info GUI 预设声明：preset 子插件只有内置结构化 GUI 工具面（cordis:gui-tools，

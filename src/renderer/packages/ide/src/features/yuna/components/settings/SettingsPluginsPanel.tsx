@@ -166,6 +166,8 @@ export function SettingsPluginsPanel({ shell }: Props) {
 		pluginName: string;
 		rowId: string;
 		description: string | null;
+		/** 插件安装目录（任务模型设置定位本 bundle 启用行） */
+		installDir: string;
 		/** 详情槽位 owner（官方 PluginDetailProps {subject: row 主体}） */
 		detailOwner?: PluginDetailOwnerProps;
 	} | null>(null);
@@ -693,6 +695,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 					pluginName={rowConfigTarget.pluginName}
 					rowId={rowConfigTarget.rowId}
 					description={rowConfigTarget.description ?? undefined}
+					installDir={rowConfigTarget.installDir}
 					detailOwner={rowConfigTarget.detailOwner}
 					onBack={() => setRowConfigTarget(null)}
 				/>
@@ -995,6 +998,7 @@ export function SettingsPluginsPanel({ shell }: Props) {
 													pluginName: plugin.displayName,
 													rowId: plugin.pluginName,
 													description: plugin.description,
+													installDir: plugin.installDir,
 													detailOwner: buildRowDetailOwner(
 														{
 															pluginName: plugin.pluginName,

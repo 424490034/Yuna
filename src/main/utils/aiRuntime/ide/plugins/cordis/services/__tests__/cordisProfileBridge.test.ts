@@ -112,8 +112,8 @@ describe('cordisProfileBridge', () => {
     await expect(editor.edit(entry, (current) => ({ ...current, enabled: true }))).rejects.toThrow('invalid config');
     expect(update).not.toHaveBeenCalled();
     expect(readHostRowConfig('ui-cua')).toEqual({
-      enabled: false,
-      blockSystemInput: true,
+      enabled: true,
+      blockSystemInput: false,
       blockPreview: false,
       blockAnimations: false,
     });

@@ -22,14 +22,14 @@ afterEach(() => {
 });
 
 describe('cordisApiCatalog', () => {
-  it('服务键全集与 DSH api-catalog 口径一致（120 个且无重复）', () => {
-    expect(DSH_SERVICE_KEYS).toHaveLength(120);
-    expect(new Set(DSH_SERVICE_KEYS).size).toBe(120);
+  it('服务键全集与 DSH api-catalog 口径一致（140 个且无重复）', () => {
+    expect(DSH_SERVICE_KEYS).toHaveLength(140);
+    expect(new Set(DSH_SERVICE_KEYS).size).toBe(140);
   });
 
-  it('事件键全集与 DSH api-catalog 口径一致（100 个且无重复）', () => {
-    expect(DSH_EVENTS).toHaveLength(100);
-    expect(new Set(DSH_EVENTS.map((event) => event.name)).size).toBe(100);
+  it('事件键全集与 DSH api-catalog 口径一致（113 个且无重复）', () => {
+    expect(DSH_EVENTS).toHaveLength(113);
+    expect(new Set(DSH_EVENTS.map((event) => event.name)).size).toBe(113);
   });
 
   it('事件派发模式取值合法', () => {
@@ -53,6 +53,16 @@ describe('cordisApiCatalog', () => {
     ]) {
       expect(names.has(key)).toBe(true);
     }
+  });
+
+  it('新版服务分隔符、辅助模型与请求结束事件进入目录，旧事件已移除', () => {
+    expect(DSH_SERVICE_KEYS).toContain('connection:authentication');
+    expect(DSH_SERVICE_KEYS).toContain('auxiliaryModel');
+    expect(DSH_SERVICE_KEYS).not.toContain('connection.authentication');
+    expect(DSH_SERVICE_KEYS).not.toContain('workflowEngine');
+    const requestFinish = DSH_EVENTS.find((event) => event.name === 'agent/request-finish');
+    expect(requestFinish?.mode).toBe('waterfall');
+    expect(DSH_EVENTS.some((event) => event.name === 'agent/request-error')).toBe(false);
   });
 });
 
@@ -79,10 +89,10 @@ describe('服务目录全量分级', () => {
 describe('summarizeApiCoverage', () => {
   it('未登记任何服务时覆盖率为 0 且缺口为全集', () => {
     const summary = summarizeApiCoverage(DSH_SERVICE_KEYS, DSH_EVENTS.length);
-    expect(summary.serviceTotal).toBe(120);
+    expect(summary.serviceTotal).toBe(140);
     expect(summary.serviceProvided).toBe(0);
     expect(summary.serviceCoverage).toBe(0);
-    expect(summary.eventTotal).toBe(100);
+    expect(summary.eventTotal).toBe(113);
   });
 
   it('已提供但目录未分级时列入 serviceUncatalogued', () => {
@@ -98,7 +108,7 @@ describe('summarizeApiCoverage', () => {
   it('本仓扩展键（不在权威目录）列入 serviceExtra', () => {
     setProvidedServiceKeys(['tools']);
     const summary = summarizeApiCoverage(DSH_SERVICE_KEYS, DSH_EVENTS.length);
-    // info loader 为 cordis 原生服务名，不在 DSH 的 120 键目录内
+    // info loader 为 cordis 原生服务名，不在 DSH 的 140 键目录内
     expect(summary.serviceExtra).toContain('loader');
   });
 });
