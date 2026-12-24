@@ -108,3 +108,16 @@ Commit 信息按 AGENTS.md 的「Commit 规范」执行，强制使用中文。
 **机械门禁**：`.husky/pre-push` 内置非快进检测——远端 ref 已存在且本地 sha 不包含远端 sha 时直接拒绝（新建/删除远端分支除外），任何人、任何会话一视同仁；绕过仅剩 `--no-verify`，按仓规同样禁用。
 
 **平台侧建议（人工可选）**：gitee / github 仓库设置中为 `main`、`vite` 开启分支保护（禁止 force-push 与直接推送），作为服务器端第二道闸。
+
+## 八、大文件入库禁令（机械校验强制拦截）
+
+**禁令**：任何 ≥50MB 的文件禁止进入提交；构建产物型二进制（`.node` / `.exe` / `.dll` / `.so` / `.dylib` / `.wasm` 等）一律不入库，由 `.gitignore` 拦截 + 打包期按目标平台现场生成。
+
+**历史事故（2026-12-19）**：Rust 构建产物 `yuna_natives.win32-x64.node`（142MB）经 stash 工作区快照往返混入 `af6013296` 正式提交。`.gitignore` 规则虽已于前一日加入，但 stash pop 后文件重回工作区，又被一次大范围 add 带入——单靠 `.gitignore` 无法拦截此类路径。Gitee 无文件大小限制，静默收下；GitHub 因 100MB 上限拒收后续整段推送（`! [remote rejected] pre-receive hook declined`），且 blob 已进入共享历史，无法在不改历史（违反禁 force-push）的前提下移除，导致 github/vite 长期停摆。
+
+**机械门禁**：
+
+1. `scripts/check-large-files.mjs`：扫描 git 暂存区全部待提交条目，单文件 ≥50MB 即输出明细并退出码 1；已挂进 `pnpm run rules:check` 与 `.husky/pre-commit`，任何人、任何会话一视同仁
+2. 阈值取 50MB：低于 GitHub 100MB 硬限制的一半，留出余量；`.git`/`node_modules`/`build`/`dist` 等不入库路径天然不在暂存区，无需豁免名单
+
+**误提交后的处置（历史已含大文件时）**：禁止本机 filter-repo 后强推（违反第七章）。可行路径：① 该文件后续提交已删除且 Gitee 为权威远端时，GitHub 分支暂缓推送并登记待办；② 确需彻底清除时，由用户显式授权后对**未推送区段**重写，并评估双远端哈希分叉的同步成本。

@@ -198,6 +198,7 @@ src/
 - Never 让插件/扩展路由反代在整条请求路径任意位置匹配路由段，或在宿主命名空间（`/api` 等）上接管请求：插件注册同名首段会导致宿主接口整片 404（详见「进程通信 · 插件路由反代边界」）
 - Never 修改 lock 文件
 - Never force-push（严禁 `--force` / `-f` / `--force-with-lease`；远端历史只进不改，落后时 fetch + merge 后重推）
+- Never 提交大文件（机械校验强制拦截）：任何 ≥50MB 的文件禁止进入提交（暂存区与待提交树均扫描）；构建产物（`.node`/`.exe`/`.dll` 等二进制）一律走 `.gitignore` + 打包期生成，禁止入库。违反由 `pnpm run rules:check`（scripts/check-large-files.mjs）与 pre-commit 强制拦截。背景：2026-12-19 有 142MB 的 Rust `.node` 构建产物经 stash 往返混入 vite 历史，Gitee 无限制静默收下，GitHub 因 100MB 上限拒收整段推送且无法在不改历史的前提下移除
 
 ## 用户规则
 

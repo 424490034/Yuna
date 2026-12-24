@@ -22,4 +22,11 @@ if [ $CHECK_EXIT -ne 0 ]; then
   exit $CHECK_EXIT
 fi
 
+# 大文件入库禁令：暂存区任一文件 ≥50MB 直接拒绝（构建产物二进制走 .gitignore + 打包期生成）
+pnpm run check:large-files
+if [ $? -ne 0 ]; then
+  echo "[pre-commit] 大文件校验未通过，提交已阻止。请从暂存区移除大文件（git restore --staged <file>）后重新提交。"
+  exit 1
+fi
+
 echo "[pre-commit] 校验通过，继续提交。"
