@@ -350,7 +350,9 @@ export function applyTeamCommand(input: {
       let cursor: TeamTask | undefined = parent;
       while (cursor && depth <= 3) {
         depth += 1;
-        cursor = cursor.parentTaskId ? board.find((x) => x.id === cursor.parentTaskId && !x.deleted) : undefined;
+        // 先取出父编号，避免在闭包里引用随后会被重赋值的 cursor
+        const parentId: string | undefined = cursor.parentTaskId;
+        cursor = parentId ? board.find((x) => x.id === parentId && !x.deleted) : undefined;
       }
       if (depth >= 3) throw err(INVALID, '子任务层级超过上限（3 层）');
     }

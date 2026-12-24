@@ -326,6 +326,17 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('sa-team:invoke', { action: 'team.get', env: { teamId, taskId, actorId, roster, payload: { taskId } } }),
     /** 通用团队动作（仅 team.* 白名单；命名空间限 sa-group:*） */
     invoke: (action: string, env: unknown) => ipcRenderer.invoke('sa-team:invoke', { action, env }),
+    /** 订阅团队任务事件帧（仅 IPC 推送）；返回取消订阅函数，会移除监听并通知主进程退订 */
+    subscribe: (listener: (frame: unknown) => void): (() => void) => {
+      // IPC 事件监听器：只把帧内容交给业务回调，不暴露 Electron event
+      const subscription = (_event: IpcRendererEvent, frame: unknown) => listener(frame);
+      ipcRenderer.send('sa-team:event:subscribe');
+      ipcRenderer.on('sa-team:event', subscription);
+      return () => {
+        ipcRenderer.removeListener('sa-team:event', subscription);
+        ipcRenderer.send('sa-team:event:unsubscribe');
+      };
+    },
   },
   // info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道（port 由 preload 代持）
   extHostNode: {

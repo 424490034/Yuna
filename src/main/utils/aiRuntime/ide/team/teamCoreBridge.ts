@@ -107,15 +107,17 @@ async function syncEnvelope(env: TeamBridgeEnvelope): Promise<{ teamId: string; 
   const teamId = String(env.teamId).trim();
   const actorId = String(env.actorId).trim();
   const fixed = fixedMembers(rosterOf(env));
-  const enabledFlag = env.roster && 'enabled' in env.roster ? (env.roster as { enabled?: boolean }).enabled !== false : true;
+  // 只读展示请求可以不带 roster：缺省字段保留 Team Core 现值，不能把刚关闭的团队重新写回 enabled
+  const enabledFlag = env.roster && 'enabled' in env.roster ? (env.roster as { enabled?: boolean }).enabled !== false : undefined;
   const workspace = env.roster && 'workspace' in env.roster ? String((env.roster as { workspace?: string }).workspace ?? '') : undefined;
+  const hasRoster = fixed.members.length > 0 || Boolean(fixed.leadId);
   const snapshot = await ensureTeam({
     teamId,
-    enabled: enabledFlag,
-    workspace,
-    roster: fixed,
+    ...(enabledFlag !== undefined ? { enabled: enabledFlag } : {}),
+    ...(workspace !== undefined ? { workspace } : {}),
+    ...(hasRoster ? { roster: fixed } : {}),
   });
-  return { teamId, actorId, enabled: enabledFlag, snapshot };
+  return { teamId, actorId, enabled: snapshot.enabled, snapshot };
 }
 
 /** 把命令 payload 转成 TeamUpdateCommand */

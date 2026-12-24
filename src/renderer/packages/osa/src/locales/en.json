@@ -1839,5 +1839,18 @@
   "没找到可用的常用浏览器：任务会使用 Bot 自己的 Chrome。": "No supported preferred browser found; tasks will use the bot's own Chrome.",
   "已连接 {name}：任务优先使用你的常用浏览器，每个任务一个独立标签页；遇到不支持的操作时会改用 Bot 自己的 Chrome。": "Connected to {name}: tasks prefer your browser, one separate tab per task; operations it doesn't support fall back to the bot's own Chrome.",
   "扩展有新版本，可到 IDE 的「外部调用」里更新。": "An extension update is available under External Calls in the IDE.",
-  "浏览器偏好、扩展安装和登录状态仍在 IDE 的「外部调用」里配置。": "Browser preference, extension installation and sign-in state are still configured under External Calls in the IDE."
+  "浏览器偏好、扩展安装和登录状态仍在 IDE 的「外部调用」里配置。": "Browser preference, extension installation and sign-in state are still configured under External Calls in the IDE.",
+  "团队任务": "Team tasks",
+  "团队任务板": "Team task board",
+  "未认领": "Unassigned",
+  "刷新团队任务": "Refresh team tasks",
+  "正在刷新团队任务": "Refreshing team tasks",
+  "正在同步团队任务…": "Syncing team tasks…",
+  "正在加载团队任务…": "Loading team tasks…",
+  "读取团队任务失败": "Failed to read team tasks",
+  "当前窗口没有团队任务接口：请从桌面端打开本群查看。": "Team tasks aren't available in this window. Open this group in the desktop app to view them.",
+  "只读 · 随任务变化自动刷新": "Read-only · refreshes automatically when tasks change",
+  "只读 · 共 {n} 个任务 · 随任务变化自动刷新": "Read-only · {n} tasks · refreshes automatically when tasks change",
+  "还没有团队任务。协调者创建任务后，这里会按父子层级显示。": "No team tasks yet. Tasks created by the coordinator will appear here in a parent–child hierarchy.",
+  "第 {n} 次修订": "Revision {n}"
 }

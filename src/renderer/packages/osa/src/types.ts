@@ -11,7 +11,18 @@ export type TeamTaskStatus = 'pending' | 'in_progress' | 'completed'
 // 团队任务板上的任务视图（owner 为成员展示名或成员 id；任务板由 IDE Team Core 托管）
 export type TeamTaskView = {
   id: string; title: string; detail: string; status: TeamTaskStatus
-  owner?: string; dependsOn: string[]; writeScopes: string[]; revision: number; updatedAt: number
+  // 负责人：成员 / sub 子代理路径，或 Bot id / 真实名字；为空串或 undefined 表示未认领
+  owner?: string; dependsOn: string[]; writeScopes?: string[]
+  // 版本号；每次变更 +1
+  revision: number; updatedAt: number
+  // 创建时间（ms）；旧版服务可能没有
+  createdAt?: number
+  // 父任务编号；顶层任务没有
+  parentTaskId?: string
+  // 创建者身份（lead / member-N / sub:...）
+  createdBy?: string
+  // 是否已删除（墓碑）；任务板应过滤
+  deleted?: boolean
 }
 export type Chat = {
   id: number; kind: 'direct' | 'group'; title: string; bot_ids: number[]

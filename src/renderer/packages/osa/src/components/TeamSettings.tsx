@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, refreshLists, useStore } from '../store';
+import { api, refreshLists } from '../store';
 import { t } from '../i18n';
-import type { Chat, TeamTaskView } from '../types';
-import { Icon } from '../icons';
+import type { Chat } from '../types';
 
 /** 群设置里的团队协作开关与共享工作区 */
 export function TeamSettings({ chat, onErr }: { chat: Chat; onErr: (msg: string) => void }) {
@@ -67,62 +66,6 @@ export function TeamSettings({ chat, onErr }: { chat: Chat; onErr: (msg: string)
       <p className="muted small">
         {t('开启后将授权所有群成员在该目录下协作；成员私聊与其他群的工作区不受影响。')}
       </p>
-    </div>
-  );
-}
-
-/** 读任务板快照：仅当 IDE 主进程提供 sa-team IPC 时可用 */
-function teamApiAvailable(): boolean {
-  const w = window as unknown as { yuna?: { saTeam?: unknown } };
-  return Boolean(w.yuna?.saTeam);
-}
-
-/** 群任务板：读取本群（teamId=sa-group:<id>）Team Core 任务 */
-export function TeamTaskPanel({ chatId }: { chatId: number }) {
-  const [tasks, setTasks] = useState<TeamTaskView[]>([]);
-  const [err, setErr] = useState('');
-  const bots = useStore((s) => s.bots);
-  // 拉取本群 Team Core 任务板（只读）
-  const load = useCallback(async () => {
-    const w = window as unknown as {
-      yuna?: { saTeam?: { list: (teamId: string) => Promise<{ ok: boolean; tasks?: TeamTaskView[]; error?: string }> } };
-    };
-    if (!w.yuna?.saTeam) {
-      setErr(t('团队任务板由 IDE 托管：请从 IDE 中打开群任务板，或在 IDE 运行时查看。'));
-      return;
-    }
-    const r = await w.yuna.saTeam.list(`sa-group:${chatId}`);
-    if (r.ok) setTasks(r.tasks ?? []);
-    else setErr(r.error ?? t('读取任务板失败'));
-  }, [chatId]);
-  useEffect(() => {
-    void load();
-  }, [load]);
-  // 把 owner 名翻译成可读的成员称呼
-  const nameOf = (owner: string) => {
-    const m = owner.match(/^member-(\d+)$/);
-    if (m) return `成员 ${m[1]}`;
-    if (owner === 'lead') return t('协调者');
-    const b = bots.find((x) => String(x.id) === owner);
-    return b?.name ?? owner;
-  };
-  return (
-    <div className="team-tasks">
-      {err && <div className="muted small">{err}</div>}
-      {!err && tasks.length === 0 && <div className="muted small">{t('团队任务板还是空的')}</div>}
-      {tasks.map((tk) => (
-        <div key={tk.id} className="mini-task team-task-row">
-          <Icon name="list" size={14} className="lead" />
-          <span className={`team-task-status s-${tk.status}`}>{tk.status}</span>
-          <span className="team-task-title">{tk.title}</span>
-          {tk.owner && <span className="muted small">@{nameOf(tk.owner)}</span>}
-        </div>
-      ))}
-      {teamApiAvailable() && (
-        <button className="ghost-btn" disabled={false} onClick={() => void load()} title={t('刷新')} aria-label={t('刷新')}>
-          <Icon name="refresh" size={14} />
-        </button>
-      )}
     </div>
   );
 }
