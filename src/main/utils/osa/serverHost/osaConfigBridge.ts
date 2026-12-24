@@ -139,6 +139,8 @@ limits:
   team_subagent_timeout_s: 1800
   # 团队留言超过多少小时未投递时提醒调度员（默认 2 小时）
   team_inbox_stale_hours: 2
+  # 团队任务模型花费超过多少时在群里提醒（货币单位同价格配置，默认 5）
+  team_task_cost_warn: 5
 
 memory:
   db: data/osa.db

@@ -1428,7 +1428,20 @@ impl Router {
         let result_chat = task.st.lock().result_chat.unwrap_or(task.chat_id);
         // 群审批策略「总是执行」的汇总：本任务被自动放行的操作次数，随结果卡一并可见（R3.3）
         let auto_ok = approvals::take_auto_approved(&task.id_value());
-        self.add("task", &format!("[任务 #{} 结果]\n{result}", task.id), Some(result_chat), meta);
+        // 任务成本（R3.2）：本次任务累计的模型花费；团队群在花费超阈值时多一条提醒
+        let cost = memory::task_cost(task.id);
+        let cost_note = if cost > 0.01 { format!("（模型花费 {cost:.2}）") } else { String::new() };
+        self.add("task", &format!("[任务 #{} 结果]{cost_note}\n{result}", task.id), Some(result_chat), meta);
+        if let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c)) {
+            let warn_at = config::get_f64("limits.team_task_cost_warn", 5.0);
+            if cost >= warn_at {
+                groups::note(
+                    task.chat_id,
+                    &t!("💰 任务 #{id} 已消耗模型花费 {cost:.2}（超过提醒阈值 {warn:.2}），继续加任务前请留意预算。", id = task.id, cost = cost, warn = warn_at),
+                );
+            }
+            let _ = chat;
+        }
         if auto_ok > 0
             && let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c))
         {
