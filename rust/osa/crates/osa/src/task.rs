@@ -108,6 +108,8 @@ pub struct Task {
     pub doubts: Mutex<Vec<crate::taskstore::Doubt>>,
     /// 模型这一步调工具前说的话（卡片上的“查过什么”）
     pub last_say: Mutex<String>,
+    /// 团队子代理身份（sub:<成员 id>/sub-N）；普通任务为空
+    pub team_actor: Option<String>,
 }
 
 #[derive(Default)]
@@ -131,6 +133,8 @@ pub struct NewTask {
     pub store: bool,
     pub seed: Option<Vec<Value>>,
     pub result_chat: Option<i64>,
+    /// 团队子代理身份（sub:<成员 id>/sub-N）；普通任务为空
+    pub team_actor: Option<String>,
 }
 
 impl Task {
@@ -184,6 +188,7 @@ impl Task {
             resume_steps: Mutex::new(None),
             doubts: Mutex::new(vec![]),
             last_say: Mutex::new(String::new()),
+            team_actor: n.team_actor,
         })
     }
 

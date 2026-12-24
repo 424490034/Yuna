@@ -71,7 +71,8 @@ impl Group {
             }
             turns += 1;
             self.handoffs.lock().clear();
-            let tn = if why == "dm" { turn.clone() } else { Turn::with_depth(turn.depth()) };
+            // 巡检沿用同一条来由（woke=patrol），不能被当成用户新消息触发自动派单
+            let tn = if why == "dm" || why == "patrol" { turn.clone() } else { Turn::with_depth(turn.depth()) };
             // 团队模式：被叫醒的成员先消费收件箱（未读留言作为可见记录进群），执行期间登记 busy
             let team_on = bots::chat(self.chat_id).map(|c| crate::team::enabled(&c)).unwrap_or(false);
             if team_on {

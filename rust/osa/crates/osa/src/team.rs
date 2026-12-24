@@ -45,9 +45,13 @@ pub fn migrate() {
             read integer not null default 0
         )",
     );
-    crate::db::exec(
-        "create index if not exists team_inbox_to on team_inbox(chat_id, to_bot, read)",
-        [],
+    crate::db::exec("create index if not exists team_inbox_to on team_inbox(chat_id, to_bot, read)", []);
+    crate::db::batch(
+        "create table if not exists team_patrol(
+            chat_id integer primary key,
+            state text not null default '{}',
+            last_run real not null default 0
+        )",
     );
 }
 
@@ -78,10 +82,7 @@ pub fn clean_workspace(raw: &str) -> Result<String, String> {
 /// 协调者当前绑定的第一个工作区（启用团队时的默认值）；没有则空串
 fn lead_default_workspace(chat: &Value) -> String {
     let lead = chat["lead"].as_i64().unwrap_or(0);
-    bots::get(lead)
-        .and_then(|b| b["workspaces"].as_array().and_then(|a| a.first()).cloned())
-        .and_then(|w| w["path"].as_str().map(String::from))
-        .unwrap_or_default()
+    bots::get(lead).and_then(|b| b["workspaces"].as_array().and_then(|a| a.first()).cloned()).and_then(|w| w["path"].as_str().map(String::from)).unwrap_or_default()
 }
 
 /// 设置群团队开关与共享工作区。
@@ -99,10 +100,9 @@ pub fn set_team(chat_id: i64, enabled_flag: bool, workspace_arg: Option<&str>) -
     if enabled_flag && ws.is_empty() {
         ws = lead_default_workspace(&chat);
     }
-    crate::db::exec(
-        "update chats set team_enabled=?, team_workspace=? where id=?",
-        params![enabled_flag as i64, ws, chat_id],
-    );
+    crate::db::exec("update chats set team_enabled=?, team_workspace=? where id=?", params![enabled_flag as i64, ws, chat_id]);
+    // 团队开关/工作区变了：清掉巡检基线，避免拿旧任务板状态做变化比较
+    crate::db::exec("delete from team_patrol where chat_id=?", params![chat_id]);
     let out = bots::chat(chat_id).unwrap_or(Value::Null);
     server::broadcast(json!({"type": "chats_changed"}));
     Ok(out)
@@ -147,8 +147,9 @@ pub fn members_snapshot(chat: &Value) -> Value {
     json!({"leadId": lead, "members": list, "workspace": workspace(chat), "enabled": enabled(chat)})
 }
 
-/// 调桥：构造 teamId + 成员快照 + 动作入参；桥错误或未启用一律返回错误文本（不降级）
-async fn bridge_call(chat_id: i64, actor_bot_id: i64, action: &str, payload: Value) -> Result<Value, String> {
+/// 调桥：构造 teamId + 成员快照 + 动作入参；桥错误或未启用一律返回错误文本（不降级）。
+/// actor 可以是成员 Bot id，也可以是 sub:<成员 id>/sub-N 这样的子代理身份路径。
+async fn bridge_call_as(chat_id: i64, actor: &str, action: &str, payload: Value) -> Result<Value, String> {
     if !ide_bridge::available() {
         return Err(t!("团队任务板由 IDE 托管，当前 IDE 未连接；请打开 IDE 后再试"));
     }
@@ -164,7 +165,7 @@ async fn bridge_call(chat_id: i64, actor_bot_id: i64, action: &str, payload: Val
     let team_id = format!("sa-group:{chat_id}");
     let env = json!({
         "teamId": team_id,
-        "actorId": actor_bot_id,
+        "actorId": actor,
         "roster": members_snapshot(&chat),
         "payload": payload,
     });
@@ -175,6 +176,16 @@ async fn bridge_call(chat_id: i64, actor_bot_id: i64, action: &str, payload: Val
         let e = py::str_of(&r["error"]);
         Err(if e.is_empty() { t!("团队任务板操作失败") } else { e })
     }
+}
+
+/// 调桥（成员 Bot 身份）
+async fn bridge_call(chat_id: i64, actor_bot_id: i64, action: &str, payload: Value) -> Result<Value, String> {
+    bridge_call_as(chat_id, &actor_bot_id.to_string(), action, payload).await
+}
+
+/// 当前调用的团队身份：成员是 Bot id，子代理取 worker 环境里登记的 sub 路径。
+fn actor_of(call: &registry::Call) -> String {
+    call.env.get("team_actor").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| call.bot_id().to_string())
 }
 
 /// 注册 router 可用的团队工具（仅群聊且开启团队模式时提供）
@@ -194,14 +205,12 @@ pub fn register_tools(ctx: &registry::Context) {
         "list_agents",
         "wait_agent",
         "interrupt_agent",
+        "team_spawn_subagent",
     ];
     for name in all {
         let schema = crate::assets::schemas()[name].clone();
         let run: registry::RunFn = std::sync::Arc::new(move |call| Box::pin(run_team_tool(call, name)));
-        let tool = registry::Tool {
-            when: Some(is_team_group),
-            ..registry::Tool::new(name, schema, run)
-        };
+        let tool = registry::Tool { when: Some(is_team_group), ..registry::Tool::new(name, schema, run) };
         if let Err(e) = ctx.tool(tool) {
             tracing::warn!("注册团队工具 {name} 失败：{e}");
         }
@@ -220,17 +229,23 @@ async fn run_team_tool(call: registry::Call, action: &str) -> registry::Out {
         return t!("这个群还没开启团队模式").into();
     }
     let args = call.args.clone();
+    let actor = actor_of(&call);
+    // 子代理只在所属成员的任务树里干活：不能向成员发留言、等待或中断成员轮次
+    if call.env.get("team_actor").and_then(Value::as_str).is_some() && matches!(action, "send_message" | "wait_agent" | "interrupt_agent") {
+        return t!("子代理不能使用 {tool}；只处理自己的团队子任务，结果交给派生的成员汇总。", tool = action).into();
+    }
     match action {
         "send_message" => tool_send_message(&chat, bot_id, &args).await,
         "list_agents" => tool_list_agents(&chat, bot_id),
         "wait_agent" => tool_wait_agent(&chat, bot_id, &args).await,
         "interrupt_agent" => tool_interrupt_agent(&chat, bot_id, &args),
+        "team_spawn_subagent" => tool_spawn_subagent(&chat, &call, &actor, args).await,
         "team_task_create" => {
             // 独立建任务工具：等价于 team_task_update{action:create}
             let mut a = translate_owner(&chat, bot_id, args);
             a["action"] = json!("create");
             let task_id = a["task_id"].as_str().map(String::from);
-            match bridge_call(chat_id, bot_id, "team.update", a).await {
+            match bridge_call_as(chat_id, &actor, "team.update", a).await {
                 Ok(v) => {
                     crate::router::mark_team_progress(chat_id, bot_id, task_id);
                     registry::Out::Text(compact_result(v))
@@ -249,7 +264,7 @@ async fn run_team_tool(call: registry::Call, action: &str) -> registry::Out {
             // 把外界传的 owner（群内名称 / lead / member-N）翻译成本群成员的 Bot id，再交给桥
             let a = translate_owner(&chat, bot_id, args);
             let task_id = a["task_id"].as_str().map(String::from);
-            match bridge_call(chat_id, bot_id, bridge_action, a).await {
+            match bridge_call_as(chat_id, &actor, bridge_action, a).await {
                 Ok(v) => {
                     if bridge_action == "team.update" {
                         crate::router::mark_team_progress(chat_id, bot_id, task_id);
@@ -268,6 +283,389 @@ fn compact_result(v: Value) -> String {
     serde_json::to_string(&v).unwrap_or_else(|_| "{}".into())
 }
 
+/// 子代理的任务路径：成员 `sub:<id>/sub-1`，嵌套时继续追加 `/sub-N`。
+fn next_sub_actor(actor: &str, tasks: &[Value]) -> String {
+    let prefix = if actor.starts_with("sub:") { format!("{actor}/sub-") } else { format!("sub:{actor}/sub-") };
+    let mut max = 0u32;
+    for task in tasks {
+        let Some(rest) = task["owner"].as_str().and_then(|s| s.strip_prefix(&prefix)) else {
+            continue;
+        };
+        if let Ok(n) = rest.parse::<u32>() {
+            max = max.max(n);
+        }
+    }
+    format!("{prefix}{}", max + 1)
+}
+
+/// 任务板里的 owner 是否就是当前 actor（成员名、Bot id 或子代理路径）。
+fn actor_matches_owner(chat: &Value, actor: &str, owner: &str) -> bool {
+    if actor == owner {
+        return true;
+    }
+    let Ok(bot_id) = actor.parse::<i64>() else {
+        return false;
+    };
+    roster(chat).into_iter().find(|(id, _, _, _)| *id == bot_id).is_some_and(|(id, name, _, _)| owner == name || owner == id.to_string())
+        || bots::get(bot_id).is_some_and(|b| py::str_of(&b["name"]) == owner)
+}
+
+/// 子代理的系统提示段：限定它只在所属成员的任务树里工作。
+pub fn subagent_prompt(actor: &str) -> String {
+    t!(
+        "你是团队成员派生的子代理（身份 {actor}）。你不是群花名册成员，不能 @ 其他成员、不能给其他成员发留言；只执行分给你的团队子任务。先用 team_task_get 读任务详情，再用 team_task_update 认领/完成自己的任务（带 expected_revision）；需要继续拆分时，只能在自己的任务下调用 team_spawn_subagent。完成后用中文向派生你的成员汇总：做了什么、验证结果、遗留风险。",
+        actor = actor
+    )
+}
+
+/// 把子任务的状态收尾：成功时未完成就由子代理补齐 complete；失败时释放回 pending 供上级决定。
+async fn settle_child_task(chat_id: i64, child_actor: &str, task_id: &str, success: bool) -> Result<(), String> {
+    let got = bridge_call_as(chat_id, child_actor, "team.get", json!({"task_id": task_id})).await?;
+    let task = &got["task"];
+    let status = task["status"].as_str().unwrap_or("");
+    if !success {
+        if status == "in_progress" {
+            bridge_call_as(chat_id, child_actor, "team.update", json!({"action": "release", "task_id": task_id, "expected_revision": task["revision"]})).await?;
+        }
+        return Ok(());
+    }
+    if status == "completed" {
+        return Ok(());
+    }
+    let mut revision = task["revision"].as_i64().unwrap_or(0);
+    let mut status = status.to_string();
+    if status == "pending" {
+        let claimed = bridge_call_as(chat_id, child_actor, "team.update", json!({"action": "claim", "task_id": task_id, "expected_revision": revision})).await?;
+        revision = claimed["task"]["revision"].as_i64().unwrap_or(revision + 1);
+        status = "in_progress".into();
+    }
+    if status == "in_progress" {
+        bridge_call_as(chat_id, child_actor, "team.update", json!({"action": "complete", "task_id": task_id, "expected_revision": revision})).await?;
+    }
+    Ok(())
+}
+
+/// team_spawn_subagent：成员在自己的任务下建一个子任务，派自己的子代理在独立循环里执行并等它交回结果。
+async fn tool_spawn_subagent(chat: &Value, call: &registry::Call, actor: &str, args: Value) -> registry::Out {
+    let chat_id = chat["id"].as_i64().unwrap_or(0);
+    let parent_id = args["parent_task_id"].as_str().unwrap_or("").trim().to_string();
+    let title = args["title"].as_str().unwrap_or("").trim().to_string();
+    let detail = args["task"].as_str().unwrap_or("").trim().to_string();
+    if parent_id.is_empty() || title.is_empty() || detail.is_empty() {
+        return "team_spawn_subagent 需要 parent_task_id、title 和 task（完整任务说明）".into();
+    }
+    let parent = match bridge_call_as(chat_id, actor, "team.get", json!({"task_id": parent_id})).await {
+        Ok(v) => v,
+        Err(e) => return format!("子代理下派失败：{e}").into(),
+    };
+    let parent_task = &parent["task"];
+    if parent_task["status"].as_str() != Some("in_progress") {
+        return format!("父任务 {parent_id} 还没在进行中：请先认领父任务，再派子代理").into();
+    }
+    if !actor_matches_owner(chat, actor, parent_task["owner"].as_str().unwrap_or("")) {
+        return format!("只能在自己负责的任务下派子代理：{parent_id} 的负责人不是当前身份").into();
+    }
+    let snap = match bridge_call_as(chat_id, actor, "team.snapshot", json!({})).await {
+        Ok(v) => v,
+        Err(e) => return format!("子代理下派失败：{e}").into(),
+    };
+    let tasks = snap["snapshot"]["tasks"].as_array().cloned().unwrap_or_default();
+    let child_actor = next_sub_actor(actor, &tasks);
+    let mut create = json!({
+        "action": "create",
+        "title": title,
+        "detail": detail,
+        "parent_task_id": parent_id,
+        "owner": child_actor,
+    });
+    if args["write_scopes"].is_array() {
+        create["write_scopes"] = args["write_scopes"].clone();
+    }
+    if args["depends_on"].is_array() {
+        create["depends_on"] = args["depends_on"].clone();
+    }
+    let created = match bridge_call_as(chat_id, actor, "team.update", create).await {
+        Ok(v) => v,
+        Err(e) => return format!("子代理下派失败：{e}").into(),
+    };
+    let child_task_id = created["task"]["id"].as_str().unwrap_or("").to_string();
+    let child_revision = created["task"]["revision"].as_i64().unwrap_or(1);
+    if let Err(e) = bridge_call_as(chat_id, &child_actor, "team.update", json!({"action": "claim", "task_id": child_task_id, "expected_revision": child_revision})).await {
+        return format!("子代理下派失败：子任务 {child_task_id} 认领失败：{e}").into();
+    }
+    let goal = format!(
+        "你被派来执行团队子任务 {child_task_id}（父任务 {parent_id}）。\n任务标题：{title}\n\n任务详情：\n{detail}\n\n子任务已经由你认领（in_progress），不用再 claim。请先读任务板确认，再完成工作；完成时调用 team_task_update complete（带 expected_revision）。结束前用中文给出简明结果、验证与遗留风险。"
+    );
+    let task = crate::router::runtime(call.bot_id())
+        .dispatch(crate::router::Dispatch { goal, mode: "single".into(), background: true, chat_id: Some(chat_id), team_actor: Some(child_actor.clone()), ..Default::default() })
+        .await;
+    let timeout_s = crate::config::get_i64("limits.team_subagent_timeout_s", 1800).clamp(60, 7200);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_s as u64);
+    loop {
+        let status = task.status();
+        if status != "running" {
+            let ok = status == "done";
+            if let Err(e) = settle_child_task(chat_id, &child_actor, &child_task_id, ok).await {
+                tracing::warn!("子代理 {child_actor} 的任务 {child_task_id} 收尾失败：{e}");
+            }
+            let result = task.st.lock().result.clone();
+            crate::router::mark_team_progress(chat_id, call.bot_id(), Some(child_task_id.clone()));
+            return if ok {
+                format!("子代理 {child_actor} 已完成子任务 {child_task_id}（结果由你汇总）：\n{result}").into()
+            } else {
+                format!("子代理 {child_actor} 未完成子任务 {child_task_id}（{status}）：{result}").into()
+            };
+        }
+        if std::time::Instant::now() >= deadline {
+            let why = t!("团队子代理超过 {n} 秒未完成，已中止", n = timeout_s);
+            let _ = crate::router::runtime(call.bot_id()).cancel(task.id, &why);
+            let _ = settle_child_task(chat_id, &child_actor, &child_task_id, false).await;
+            return format!("{why}；子任务 {child_task_id} 已释放，可稍后重试或改派").into();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
+/// 巡检间隔（秒）；配置在 config.yaml 的 limits.team_patrol_interval_s，夹取到合理范围。
+fn patrol_interval_s() -> i64 {
+    crate::config::get_i64("limits.team_patrol_interval_s", 60).clamp(5, 3600)
+}
+
+/// 巡检判定进行中任务停滞的时长（秒）。
+fn patrol_stall_s() -> i64 {
+    crate::config::get_i64("limits.team_patrol_stall_s", 300).clamp(5, 86400)
+}
+
+/// 从 Task Core 任务里取巡检需要的稳定子集，并按编号排序。
+fn patrol_compact(tasks: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = tasks
+        .iter()
+        .filter(|t| !py::truthy(&t["deleted"]))
+        .map(|t| {
+            let mut item = json!({
+                "id": t["id"],
+                "title": t["title"],
+                "status": t["status"],
+                "owner": t["owner"],
+                "revision": t["revision"],
+                "updatedAt": t["updatedAt"],
+                "dependsOn": t["dependsOn"].is_array().then(|| t["dependsOn"].clone()).unwrap_or(json!([])),
+            });
+            if t["parentTaskId"].is_string() {
+                item["parentTaskId"] = t["parentTaskId"].clone();
+            }
+            item
+        })
+        .collect();
+    out.sort_by(|a, b| a["id"].as_str().unwrap_or("").cmp(b["id"].as_str().unwrap_or("")));
+    out
+}
+
+/// 读任务板异常：无主待认领、依赖阻塞、进行中停滞/接近停滞。
+fn patrol_alerts(tasks: &[Value], now_ms: f64, stall_s: i64) -> Vec<String> {
+    let mut by_id = std::collections::HashMap::new();
+    for t in tasks {
+        if let Some(id) = t["id"].as_str() {
+            by_id.insert(id, t);
+        }
+    }
+    let mut out = Vec::new();
+    for t in tasks {
+        let id = t["id"].as_str().unwrap_or("");
+        let title = t["title"].as_str().unwrap_or("");
+        let status = t["status"].as_str().unwrap_or("pending");
+        let owner = t["owner"].as_str().unwrap_or("");
+        if status == "pending" {
+            let deps: Vec<String> = t["dependsOn"].as_array().map(|a| a.iter().map(py::str_of).collect()).unwrap_or_default();
+            let blocked: Vec<String> = deps.into_iter().filter(|d| by_id.get(d.as_str()).is_none_or(|x| x["status"].as_str() != Some("completed"))).collect();
+            if !blocked.is_empty() {
+                out.push(format!("依赖阻塞：{id}「{title}」等待 {}", blocked.join("、")));
+            } else if owner.is_empty() {
+                out.push(format!("无主待认领：{id}「{title}」"));
+            }
+        } else if status == "in_progress" {
+            let updated = t["updatedAt"].as_f64().unwrap_or(0.0);
+            let idle = ((now_ms - updated) / 1000.0).max(0.0) as i64;
+            if idle >= stall_s {
+                out.push(format!("进行中停滞：{id}（{owner}）已 {idle} 秒未更新"));
+            } else if idle * 4 >= stall_s * 3 {
+                out.push(format!("接近停滞：{id}（{owner}）已 {idle} 秒未更新"));
+            }
+        }
+    }
+    out
+}
+
+/// 比较两次任务板子集，输出人可读的变化摘要。
+fn patrol_diff(prev: &[Value], cur: &[Value]) -> Vec<String> {
+    let mut old = std::collections::HashMap::new();
+    for t in prev {
+        if let Some(id) = t["id"].as_str() {
+            old.insert(id.to_string(), t);
+        }
+    }
+    let mut now_ids = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for t in cur {
+        let id = t["id"].as_str().unwrap_or("");
+        now_ids.insert(id.to_string());
+        let title = t["title"].as_str().unwrap_or("");
+        match old.get(id) {
+            None => out.push(format!("新增 {id}「{title}」（{}，负责人 {}）", t["status"].as_str().unwrap_or("pending"), t["owner"].as_str().unwrap_or("无"))),
+            Some(p) => {
+                let ps = p["status"].as_str().unwrap_or("pending");
+                let cs = t["status"].as_str().unwrap_or("pending");
+                let po = p["owner"].as_str().unwrap_or("");
+                let co = t["owner"].as_str().unwrap_or("");
+                if ps != cs {
+                    out.push(format!("状态变化：{id} {ps} → {cs}"));
+                } else if po != co {
+                    out.push(format!("负责人变化：{id} {} → {}", if po.is_empty() { "无" } else { po }, if co.is_empty() { "无" } else { co }));
+                } else if p["revision"] != t["revision"] {
+                    out.push(format!("任务更新：{id} revision {} → {}", p["revision"], t["revision"]));
+                } else if p["title"] != t["title"] {
+                    out.push(format!("标题变化：{id}「{}」→「{title}」", p["title"].as_str().unwrap_or("")));
+                }
+            }
+        }
+    }
+    for t in prev {
+        let id = t["id"].as_str().unwrap_or("");
+        if !now_ids.contains(id) {
+            out.push(format!("任务已删除或移出看板：{id}「{}」", t["title"].as_str().unwrap_or("")));
+        }
+    }
+    out
+}
+
+/// 巡检输入文本：只列变化与异常，明确巡检不替调度员做决定。
+fn patrol_prompt(changes: &[String], alerts: &[String]) -> String {
+    let mut lines = vec!["【团队巡检】这是一条只读巡检提醒，巡检不会修改任务板。".to_string()];
+    if !changes.is_empty() {
+        lines.push("任务板变化：".into());
+        lines.extend(changes.iter().take(10).map(|x| format!("- {x}")));
+        if changes.len() > 10 {
+            lines.push(format!("- ……还有 {} 项变化", changes.len() - 10));
+        }
+    }
+    if !alerts.is_empty() {
+        lines.push("需要关注：".into());
+        lines.extend(alerts.iter().take(10).map(|x| format!("- {x}")));
+        if alerts.len() > 10 {
+            lines.push(format!("- ……还有 {} 项异常", alerts.len() - 10));
+        }
+    }
+    lines.push("请由你（lead）判断：给成员发留言催办、改派，或继续观察；需要谁行动就用 send_message 或 handoff。".into());
+    lines.join("\n")
+}
+
+/// 巡检并发去重：同一团队同一时刻只允许一个巡检轮次。
+static PATROLLING: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
+
+/// 巡检去重守卫，任务结束或 panic 时自动释放团队。
+struct PatrolGuard(i64);
+
+impl Drop for PatrolGuard {
+    fn drop(&mut self) {
+        PATROLLING.lock().remove(&self.0);
+    }
+}
+
+/// 检查一个团队：读任务板、算变化/异常、必要时唤醒 lead 做只读巡检判断。
+async fn patrol_once(chat_id: i64) -> Result<(), String> {
+    let Some(chat) = bots::chat(chat_id).filter(|c| c["kind"] == "group" && enabled(c)) else {
+        return Ok(());
+    };
+    let lead_id = chat["lead"].as_i64().unwrap_or(0);
+    if lead_id == 0 || !bots::ids_of(&chat).contains(&lead_id) {
+        return Ok(());
+    }
+    let snap = bridge_call(chat_id, lead_id, "team.snapshot", json!({})).await?;
+    let tasks = snap["snapshot"]["tasks"].as_array().cloned().unwrap_or_default();
+    if !tasks.iter().any(|t| t["status"].as_str() != Some("completed")) {
+        // 没有未完成任务时清空基线、只记检查时间：之后有新任务从新基线开始，且不会每个 tick 都查一次
+        crate::db::exec(
+            "insert into team_patrol(chat_id, state, last_run) values(?,'{}',?)
+             on conflict(chat_id) do update set state='{}', last_run=excluded.last_run",
+            params![chat_id, py::now()],
+        );
+        return Ok(());
+    }
+    let cur = patrol_compact(&tasks);
+    let prev_raw = crate::db::scalar("select state from team_patrol where chat_id=?", params![chat_id]);
+    let prev: Option<Value> = prev_raw.as_str().and_then(|s| serde_json::from_str(s).ok());
+    let prev_tasks = prev.as_ref().and_then(|v| v["tasks"].as_array().cloned()).unwrap_or_default();
+    let prev_alerts: Vec<String> = prev.as_ref().and_then(|v| v["alerts"].as_array()).map(|a| a.iter().map(py::str_of).collect()).unwrap_or_default();
+    let now_ms = py::now() * 1000.0;
+    let alerts = patrol_alerts(&cur, now_ms, patrol_stall_s());
+    let changes = if prev.is_some() { patrol_diff(&prev_tasks, &cur) } else { vec![] };
+    let should_notify = !changes.is_empty() || (!alerts.is_empty() && alerts != prev_alerts);
+    let state = json!({"tasks": cur, "alerts": alerts});
+    // 先落盘状态与本次检查时间：即使 lead 本轮失败，也不会每个 tick 重复发同一条巡检
+    crate::db::exec(
+        "insert into team_patrol(chat_id, state, last_run) values(?,?,?)
+         on conflict(chat_id) do update set state=excluded.state, last_run=excluded.last_run",
+        params![chat_id, serde_json::to_string(&state).unwrap_or_else(|_| "{}".into()), py::now()],
+    );
+    if !should_notify {
+        return Ok(());
+    }
+    let prompt = patrol_prompt(&changes, &alerts);
+    let g = groups::get(chat_id);
+    let _lock = g.lock.lock().await;
+    let Some(chat) = bots::chat(chat_id).filter(|c| c["kind"] == "group" && enabled(c)) else {
+        return Ok(());
+    };
+    if !bots::ids_of(&chat).contains(&lead_id) {
+        return Ok(());
+    }
+    groups::note(chat_id, &prompt);
+    let turn = crate::dm::Turn { woke: Some(crate::dm::Woke { kind: "patrol".into(), from: 0, text: prompt.clone(), edited: vec![] }), ..Default::default() };
+    g.run(vec![(lead_id, "patrol")], turn).await;
+    Ok(())
+}
+
+/// 调度员巡检后台循环：只提醒、不改任务；无未完成任务时不产生巡检输入。
+pub async fn patrol_loop() {
+    // 等启动握手与应用初始化稳定后再开始第一个巡检 tick
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    loop {
+        patrol_tick().await;
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+/// 巡检调度的一轮 tick：按团队检查是否到期，并发去重后异步执行。
+async fn patrol_tick() {
+    if !ide_bridge::available() {
+        return;
+    }
+    let now = py::now();
+    let interval = patrol_interval_s() as f64;
+    for chat in bots::list_chats() {
+        if chat["kind"] != "group" || !enabled(&chat) {
+            continue;
+        }
+        let chat_id = chat["id"].as_i64().unwrap_or(0);
+        if chat_id == 0 {
+            continue;
+        }
+        let last = crate::db::scalar("select last_run from team_patrol where chat_id=?", params![chat_id]).as_f64().unwrap_or(0.0);
+        if now - last < interval {
+            continue;
+        }
+        if !PATROLLING.lock().insert(chat_id) {
+            continue;
+        }
+        tokio::spawn(async move {
+            let _guard = PatrolGuard(chat_id);
+            if let Err(e) = patrol_once(chat_id).await {
+                tracing::warn!("团队巡检（群 {chat_id}）失败：{e}");
+            }
+        });
+    }
+}
+
 /// 把工具参数里的名字 / 显示名解析成群成员：支持 lead、member-N、@真实名字、Bot id 数字串
 fn resolve_member(chat: &Value, key: &str) -> Option<(i64, String, bool)> {
     let k = key.trim().trim_start_matches('@').to_lowercase();
@@ -275,12 +673,7 @@ fn resolve_member(chat: &Value, key: &str) -> Option<(i64, String, bool)> {
         return None;
     }
     for (id, name, is_lead, _) in roster(chat) {
-        if name.to_lowercase() == k
-            || id.to_string() == k
-            || bots::get(id)
-                .and_then(|b| b["name"].as_str().map(|n| n.to_lowercase() == k))
-                .unwrap_or(false)
-        {
+        if name.to_lowercase() == k || id.to_string() == k || bots::get(id).and_then(|b| b["name"].as_str().map(|n| n.to_lowercase() == k)).unwrap_or(false) {
             return Some((id, name, is_lead));
         }
     }
@@ -290,11 +683,7 @@ fn resolve_member(chat: &Value, key: &str) -> Option<(i64, String, bool)> {
 /// 把工具参数里的 owner 翻译成 Bot id：支持 lead、member-N、或真实名字；找不到保留原值让 IDE 侧报错
 fn translate_owner(chat: &Value, actor_bot_id: i64, mut args: Value) -> Value {
     let _ = actor_bot_id;
-    if let Some(owner) = args
-        .get("owner")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    if let Some(owner) = args.get("owner").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
         && let Some((id, _, _)) = resolve_member(chat, owner)
     {
         args["owner"] = json!(id.to_string());
@@ -306,7 +695,9 @@ fn translate_owner(chat: &Value, actor_bot_id: i64, mut args: Value) -> Value {
 /// 不依赖模型复述，也不叫醒任何成员（DSH 语义：任务板变化不唤醒）。
 pub async fn report_progress_after_turn(chat: &Value, bot_id: i64, changed_task: Option<&str>) {
     let chat_id = chat["id"].as_i64().unwrap_or(0);
-    let Some(v) = bridge_call(chat_id, bot_id, "team.snapshot", json!({})).await.ok() else { return };
+    let Some(v) = bridge_call(chat_id, bot_id, "team.snapshot", json!({})).await.ok() else {
+        return;
+    };
     let snap = &v["snapshot"];
     let tasks = snap["tasks"].as_array().cloned().unwrap_or_default();
     let total = tasks.len();
@@ -344,29 +735,20 @@ pub async fn report_progress_after_turn(chat: &Value, bot_id: i64, changed_task:
 
 /// 写一条收件箱记录（未读），返回 id
 fn inbox_add(chat_id: i64, from_bot: i64, to_bot: i64, body: &str) -> i64 {
-    crate::db::insert(
-        "insert into team_inbox(chat_id, from_bot, to_bot, body, created) values(?,?,?,?,?)",
-        params![chat_id, from_bot, to_bot, body, py::now()],
-    )
+    crate::db::insert("insert into team_inbox(chat_id, from_bot, to_bot, body, created) values(?,?,?,?,?)", params![chat_id, from_bot, to_bot, body, py::now()])
 }
 
 /// 某成员未读收件箱条数
 fn inbox_unread_count(chat_id: i64, bot_id: i64) -> i64 {
-    crate::db::scalar_i64(
-        "select count(*) from team_inbox where chat_id=? and to_bot=? and read=0",
-        params![chat_id, bot_id],
-    )
+    crate::db::scalar_i64("select count(*) from team_inbox where chat_id=? and to_bot=? and read=0", params![chat_id, bot_id])
 }
 
 /// 取未读收件箱（按时间正序）
 fn inbox_unread(chat_id: i64, bot_id: i64) -> Vec<Value> {
-    crate::db::rows(
-        "select id, from_bot, body, created from team_inbox where chat_id=? and to_bot=? and read=0 order by id",
-        params![chat_id, bot_id],
-    )
-    .into_iter()
-    .map(|r| json!({"id": r[0], "from": r[1], "body": r[2], "created": r[3]}))
-    .collect()
+    crate::db::rows("select id, from_bot, body, created from team_inbox where chat_id=? and to_bot=? and read=0 order by id", params![chat_id, bot_id])
+        .into_iter()
+        .map(|r| json!({"id": r[0], "from": r[1], "body": r[2], "created": r[3]}))
+        .collect()
 }
 
 /// 标记收件箱已读（传 ids 只标这些；不传则全部未读置读）
@@ -374,17 +756,11 @@ pub fn inbox_ack(chat_id: i64, bot_id: i64, ids: Option<&[i64]>) {
     match ids {
         Some(list) if !list.is_empty() => {
             for id in list {
-                crate::db::exec(
-                    "update team_inbox set read=1 where id=? and chat_id=? and to_bot=?",
-                    params![id, chat_id, bot_id],
-                );
+                crate::db::exec("update team_inbox set read=1 where id=? and chat_id=? and to_bot=?", params![id, chat_id, bot_id]);
             }
         }
         _ => {
-            crate::db::exec(
-                "update team_inbox set read=1 where chat_id=? and to_bot=? and read=0",
-                params![chat_id, bot_id],
-            );
+            crate::db::exec("update team_inbox set read=1 where chat_id=? and to_bot=? and read=0", params![chat_id, bot_id]);
         }
     }
 }
@@ -398,9 +774,7 @@ pub fn deliver_inbox_to_group(chat_id: i64, bot_id: i64) -> usize {
     }
     for it in &items {
         let from_id = it["from"].as_i64().unwrap_or(0);
-        let from_name = bots::get(from_id)
-            .map(|b| py::str_of(&b["name"]))
-            .unwrap_or_else(|| t!("已删除的 Bot"));
+        let from_name = bots::get(from_id).map(|b| py::str_of(&b["name"])).unwrap_or_else(|| t!("已删除的 Bot"));
         let body = it["body"].as_str().unwrap_or("");
         groups::note_pair(
             chat_id,
@@ -463,11 +837,7 @@ fn tool_list_agents(chat: &Value, self_bot: i64) -> registry::Out {
         })
         .collect();
     let out = json!({"agents": agents});
-    if crate::ide_bridge::available() {
-        registry::Out::Text(compact_result(out))
-    } else {
-        registry::Out::Text(compact_result(out))
-    }
+    if crate::ide_bridge::available() { registry::Out::Text(compact_result(out)) } else { registry::Out::Text(compact_result(out)) }
 }
 
 /// wait_agent 工具：等待自己的收件箱出现未读消息，或等待某个任务/成员完成
@@ -535,7 +905,9 @@ pub fn policy_block(chat: &Value) -> String {
         "{} {}\n{}",
         t!("本群已开启团队模式，成员共享同一块任务板（由 IDE 托管，持久化），团队内用 lead / member-1… 称呼成员（list_agents 可查）。"),
         ws_line,
-        t!("任务板流程：team_task_list 看板 → team_task_get 读详情 → team_task_update 认领（claim，带 expected_revision，成功后拿到新 revision）→ 干活 → complete；依赖没完成的 pending 任务不能认领。只有协调者能把任务重新分配给别人；其他成员自己认领就绪任务。写范围重叠只是提示不是锁。任务变化不会自动叫醒谁——需要谁行动就用 send_message 发留言（对方下次被叫醒时收到未读留言，群里也会出现一条留言记录），也可以用 handoff 马上交给它接着说。wait_agent 只等自己的收件箱新留言（任务完成不会结束等待）；只有协调者能 interrupt_agent 中止成员的当前轮次。"),
+        t!(
+            "任务板流程：team_task_list 看板 → team_task_get 读详情 → team_task_update 认领（claim，带 expected_revision，成功后拿到新 revision）→ 干活 → complete；依赖没完成的 pending 任务不能认领。每个成员都是独立智能体，不是协调员的子代理：自己的任务自己做，也可按任务用 ide_delegate 或 team_spawn_subagent 下放。只有协调者能建顶层任务或把任务改派给别的成员；成员只在自己负责的任务下用 parent_task_id 建子任务，或用 team_spawn_subagent 派自己的子代理。子代理用 sub:<身份>/sub-N 记账，不进花名册、不能被 @，产出由所属成员汇总；嵌套最多 3 层。要转给平级成员时，用 send_message 给 lead 说清任务编号、原因和建议接手人，请求改派；需要立即处理就再 handoff 给 lead，由 lead 决定改派。写范围重叠只是提示不是锁。任务变化不会自动叫醒谁——需要谁行动就用 send_message 发留言（对方下次被叫醒时收到未读留言，群里也会出现一条留言记录），也可以用 handoff 马上交给它接着说。wait_agent 只等自己的收件箱新留言（任务完成不会结束等待）；只有协调者能 interrupt_agent 中止成员的当前轮次。"
+        ),
     )
 }
 
@@ -551,6 +923,7 @@ pub fn install() -> Result<(), String> {
 /// 删除群聊时同步清理（任务板在 IDE 侧，不在此处处理；收件箱随库表删除）
 pub fn forget(chat_id: i64) {
     crate::db::exec("delete from team_inbox where chat_id=?", params![chat_id]);
+    crate::db::exec("delete from team_patrol where chat_id=?", params![chat_id]);
     groups::forget(chat_id);
 }
 
@@ -584,10 +957,7 @@ mod tests {
 
     /// 建一个 Bot
     fn make_bot(name: &str) -> i64 {
-        crate::db::insert(
-            "insert into bots(name, avatar, instructions, is_primary, created) values(?, '{}', ?, 0, 0)",
-            params![name, format!("职责：{name}")],
-        )
+        crate::db::insert("insert into bots(name, avatar, instructions, is_primary, created) values(?, '{}', ?, 0, 0)", params![name, format!("职责：{name}")])
     }
 
     #[test]
@@ -618,10 +988,8 @@ mod tests {
         let r = set_team(gid, true, Some("Z:\\__osa_no_such_dir__"));
         assert!(r.is_err());
         // 私聊不能被当作群组开启团队：先建一个 Bot 的私聊对话（kind=direct）
-        let direct = crate::db::insert(
-            "insert into chats(kind, title, bot_ids, updated) values('direct', ?, ?, 0)",
-            rusqlite::params![t!("私聊测试B"), crate::py::dumps_u(&json!([m2]))],
-        );
+        let direct =
+            crate::db::insert("insert into chats(kind, title, bot_ids, updated) values('direct', ?, ?, 0)", rusqlite::params![t!("私聊测试B"), crate::py::dumps_u(&json!([m2]))]);
         assert!(set_team(direct, true, None).is_err());
     }
 
@@ -705,5 +1073,80 @@ mod tests {
         let registry::Out::Text(text) = out else { panic!("unexpected out") };
         assert!(text.contains("等待超时"), "text={text}");
         assert!(started.elapsed().as_millis() >= 900);
+    }
+
+    #[test]
+    fn subagent_actor_paths_increment_and_nest() {
+        let tasks = vec![json!({"owner": "sub:12/sub-1"}), json!({"owner": "sub:12/sub-7"}), json!({"owner": "member-1"})];
+        assert_eq!(next_sub_actor("12", &tasks), "sub:12/sub-8");
+        let nested = vec![json!({"owner": "sub:12/sub-2/sub-1"}), json!({"owner": "sub:12/sub-2/sub-3"})];
+        assert_eq!(next_sub_actor("sub:12/sub-2", &nested), "sub:12/sub-2/sub-4");
+        assert!(actor_matches_owner(&json!({}), "sub:12/sub-1", "sub:12/sub-1"));
+        assert!(!actor_matches_owner(&json!({}), "sub:12/sub-1", "sub:12/sub-2"));
+    }
+
+    #[test]
+    fn subagent_tool_schema_and_prompt_are_wired() {
+        let schema = &crate::assets::schemas()["team_spawn_subagent"];
+        assert_eq!(schema["function"]["name"], "team_spawn_subagent");
+        let required = schema["function"]["parameters"]["required"].as_array().unwrap();
+        assert!(required.contains(&json!("parent_task_id")));
+        assert!(required.contains(&json!("task")));
+        let prompt = subagent_prompt("sub:12/sub-1");
+        assert!(prompt.contains("sub:12/sub-1"));
+        assert!(prompt.contains("不是群花名册成员"));
+        assert!(prompt.contains("team_spawn_subagent"));
+    }
+
+    #[test]
+    fn patrol_alerts_cover_unowned_blocked_and_stalled_tasks() {
+        let now = 1_000_000_000.0;
+        let tasks = vec![
+            json!({"id": "task-1", "title": "待认领", "status": "pending", "owner": "", "dependsOn": [], "revision": 1, "updatedAt": now}),
+            json!({"id": "task-2", "title": "依赖未完成", "status": "pending", "owner": "member-1", "dependsOn": ["task-1"], "revision": 1, "updatedAt": now}),
+            json!({"id": "task-3", "title": "停滞", "status": "in_progress", "owner": "member-1", "dependsOn": [], "revision": 2, "updatedAt": now - 301_000.0}),
+            json!({"id": "task-4", "title": "接近停滞", "status": "in_progress", "owner": "member-2", "dependsOn": [], "revision": 2, "updatedAt": now - 230_000.0}),
+            json!({"id": "task-5", "title": "完成", "status": "completed", "owner": "member-2", "dependsOn": [], "revision": 3, "updatedAt": now}),
+        ];
+        let alerts = patrol_alerts(&tasks, now, 300);
+        let text = alerts.join("\n");
+        assert!(text.contains("无主待认领：task-1"), "{text}");
+        assert!(text.contains("依赖阻塞：task-2"), "{text}");
+        assert!(text.contains("进行中停滞：task-3"), "{text}");
+        assert!(text.contains("接近停滞：task-4"), "{text}");
+        assert!(!text.contains("task-5"), "{text}");
+    }
+
+    #[test]
+    fn patrol_diff_and_prompt_describe_changes_without_mutations() {
+        let prev = vec![
+            json!({"id": "task-1", "title": "实现", "status": "pending", "owner": "", "dependsOn": [], "revision": 1, "updatedAt": 1.0}),
+            json!({"id": "task-2", "title": "验证", "status": "completed", "owner": "member-1", "dependsOn": [], "revision": 3, "updatedAt": 1.0}),
+        ];
+        let cur = vec![
+            json!({"id": "task-1", "title": "实现", "status": "in_progress", "owner": "member-1", "dependsOn": [], "revision": 2, "updatedAt": 2.0}),
+            json!({"id": "task-3", "title": "补充", "status": "pending", "owner": "", "dependsOn": [], "revision": 1, "updatedAt": 2.0}),
+        ];
+        let changes = patrol_diff(&prev, &cur);
+        let text = changes.join("\n");
+        assert!(text.contains("状态变化：task-1 pending → in_progress"), "{text}");
+        assert!(text.contains("新增 task-3"), "{text}");
+        assert!(text.contains("任务已删除或移出看板：task-2"), "{text}");
+        let prompt = patrol_prompt(&changes, &["无主待认领：task-3".to_string()]);
+        assert!(prompt.contains("只读巡检提醒"), "{prompt}");
+        assert!(prompt.contains("任务板变化"), "{prompt}");
+        assert!(prompt.contains("需要关注"), "{prompt}");
+        assert!(prompt.contains("send_message 或 handoff"), "{prompt}");
+    }
+
+    #[test]
+    fn taskstore_persists_team_actor_for_resume() {
+        setup();
+        crate::taskstore::migrate();
+        let task = crate::task::Task::new(crate::task::NewTask { id: 990_001, goal: "子代理任务".into(), team_actor: Some("sub:12/sub-1".into()), ..Default::default() });
+        crate::taskstore::create(&task, None);
+        let raw = crate::db::scalar("select args from task_runs where task_id=?", params![990_001]);
+        let args: Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).unwrap();
+        assert_eq!(args["team_actor"].as_str(), Some("sub:12/sub-1"));
     }
 }

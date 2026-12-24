@@ -733,6 +733,10 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
         Some(m) => m,
         None => {
             let mut system = WORKER_PROMPT.replace("{date}", &py::strftime("%Y-%m-%d")).replace("{lang}", answer_lang());
+            // 团队子代理：只执行所属成员下派的任务，任务板动作以子代理身份记账
+            if let Some(actor) = &task.team_actor {
+                system += &format!("\n\n{}", crate::team::subagent_prompt(actor));
+            }
             if pages {
                 system += &format!("\n{}", page_hint());
             }
@@ -781,7 +785,12 @@ async fn run_inner(task: Arc<Task>, goal: &str, label: &str) -> anyhow::Result<S
             vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": goal})]
         }
     };
-    let env = json!({"scope": WORKER, "pages": pages, "use_pc": use_pc});
+    let mut env = json!({"scope": WORKER, "pages": pages, "use_pc": use_pc});
+    // 只有成员派生的子代理拿团队工具；普通后台任务保持原工具面
+    if let Some(actor) = &task.team_actor {
+        env["team"] = json!(true);
+        env["team_actor"] = json!(actor);
+    }
     let mut schemas = registry::schemas(WORKER, &env);
     if use_pc {
         schemas.extend(ctools::schemas());

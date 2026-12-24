@@ -113,4 +113,5 @@ pub fn background() {
     videos::resume();
     tokio::spawn(board::watcher());
     tokio::spawn(taskstore::resume()); // 重启前在做的任务接着做
+    tokio::spawn(team::patrol_loop()); // 团队调度员只读巡检
 }

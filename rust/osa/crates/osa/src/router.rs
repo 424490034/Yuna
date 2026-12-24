@@ -620,6 +620,10 @@ impl Router {
 
     fn turn_block(&self, turn: &Turn) -> String {
         let Some(woke) = &turn.woke else { return String::new() };
+        // 团队巡检：系统只读提醒，不是用户消息，也不是成员交接
+        if woke.kind == "patrol" {
+            return format!("\n\n{}", woke.text);
+        }
         if woke.kind == "botadmin" {
             let o = turn.reply.as_ref().and_then(|r| bots::get(r.bot));
             let mut s = BOTADMIN_TURN.to_string();
@@ -1190,6 +1194,9 @@ impl Router {
     pub async fn dispatch(self: &Arc<Self>, d: Dispatch) -> Arc<Task> {
         let cid = d.chat_id.unwrap_or_else(|| self.chat_id());
         let mut meta = json!({"kind": "dispatch", "mode": d.mode, "status": "running"});
+        if let Some(actor) = &d.team_actor {
+            meta["team_actor"] = json!(actor);
+        }
         if let Some(h) = &d.handoff {
             meta["handoff_to"] = json!(h.to);
         }
@@ -1230,6 +1237,7 @@ impl Router {
             mac_name: d.mac.as_ref().map(|m| py::str_of(&m["name"])).unwrap_or_default(),
             round: 1,
             store,
+            team_actor: d.team_actor,
             ..Default::default()
         });
         if let Some(f) = d.on_done {
@@ -1489,6 +1497,8 @@ pub struct Dispatch {
     pub mac: Option<Value>,
     /// 归到哪张卡（看板）：None 是不归卡（不是用户提的事）
     pub need: Option<board::NeedReq>,
+    /// 团队子代理身份（sub:<成员 id>/sub-N）；普通派发为空
+    pub team_actor: Option<String>,
 }
 
 /// dispatch 的 mac：按名字找用户登记过的 Mac

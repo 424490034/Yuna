@@ -64,7 +64,7 @@ pub fn create(task: &Task, mac: Option<&Value>) {
     };
     let args = json!({"goal": task.goal, "mode": task.mode, "notes": task.notes, "background": task.background,
         "approval_chat_id": task.approval_chat_id, "depth": task.depth, "mac": mac.cloned().unwrap_or(Value::Null),
-        "handoff": handoff, "reply": reply});
+        "handoff": handoff, "reply": reply, "team_actor": task.team_actor});
     // 重试从头做时也走这里：说不准的写操作（doubts）留着
     db::exec(
         "insert into task_runs(task_id, bot_id, chat_id, status, round, msgs, args, updated) values(?,?,?,'running',?,NULL,?,?)
@@ -220,6 +220,7 @@ fn continue_round(
         store: true,
         seed: Some(msgs),
         result_chat,
+        team_actor: a["team_actor"].as_str().filter(|s| !s.is_empty()).map(String::from),
         ..Default::default()
     });
     if let Some(h) = &task.st.lock().handoff {
@@ -254,6 +255,7 @@ fn fresh(task_id: i64, d: &Dispatched) -> Result<Arc<Task>, ApiError> {
         approval_chat_id: bot["chat_id"].as_i64().unwrap_or(0),
         round,
         store: mode == "single",
+        team_actor: d.meta["team_actor"].as_str().filter(|s| !s.is_empty()).map(String::from),
         ..Default::default()
     });
     create(&task, None);
