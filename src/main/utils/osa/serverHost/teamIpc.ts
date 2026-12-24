@@ -11,6 +11,7 @@ import { app, ipcMain } from 'electron';
 import path from 'node:path';
 import { setTeamBroadcaster } from './teamBroadcast';
 import { setTeamCoreRoot } from '../../aiRuntime/ide/team/teamCoreStore';
+import { notifySaTeamTask } from './saTeamNotify';
 import type { TeamBridgeEnvelope } from '../../aiRuntime/ide/team/teamCoreBridge';
 
 /** 允许的桥动作白名单 */
@@ -27,6 +28,8 @@ const subscribers = new Map<number, (frame: Record<string, unknown>) => void>();
 
 /** 向所有 SA 订阅窗口广播一帧（失败静默，单窗关闭不拖垮推送） */
 export function broadcastSaTeamEvent(frame: Record<string, unknown>): void {
+  // 团队任务终态系统通知（内部自带 sa-group 命名空间门禁与状态变化去重）
+  notifySaTeamTask(frame);
   for (const [id, send] of subscribers) {
     try {
       send({ ...frame, at: Date.now() });
