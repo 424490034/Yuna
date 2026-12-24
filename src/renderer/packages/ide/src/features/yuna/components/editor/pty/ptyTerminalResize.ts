@@ -1,7 +1,7 @@
 import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { MutableRefObject } from 'react';
-import type { TerminalAppSettings } from '../terminalShared/terminalSettings';
+import type { TerminalAppSettings } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 
 // 尺寸装配依赖：终端、壳、会话 id 与各运行时引用
 export type PtyTerminalResizeDeps = {

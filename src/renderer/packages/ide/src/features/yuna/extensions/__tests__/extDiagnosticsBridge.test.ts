@@ -6,7 +6,7 @@ import {
 	installExtDiagnosticsBridge,
 	isExtDiagnosticsBridgeInstalled,
 	resetExtDiagnosticsBridgeForTest,
-} from '../extDiagnosticsBridge';
+} from '../../../../../../agent-chat/src/extensions/extDiagnosticsBridge';
 
 /** registerSingleton 调用记录（消费者视角：注册动作是桥生效的唯一可观测面） */
 const mockRegisterCalls: Array<{ id: unknown; impl: unknown; type: unknown }> = [];

@@ -4,8 +4,8 @@
  * 失败保持该 tab 的脏态，不中断其余 tab 的保存；全部结束后刷新一次 git 状态。
  */
 
-import type { EditorTab } from '../../components/editor/EditorTabBar';
-import { saveFileCore } from './saveFileCore';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
+import { saveFileCore } from '../../../../../../agent-chat/src/explorer/utils/saveFileCore';
 
 /** 批量保存回调集（由挂载层注入；写盘通道与既有单 tab 保存一致） */
 export type SaveTabsCallbacks = {

@@ -3,7 +3,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import type { SessionArchiveNoticeState } from '../../types/sessionArchiveTypes';
 
 /** 单条提示自动关闭时长。 */

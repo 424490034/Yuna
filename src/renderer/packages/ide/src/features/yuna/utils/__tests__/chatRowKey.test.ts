@@ -1,7 +1,7 @@
 /**
  * 消息行稳定 key 测试：有落库 id 时按 id 稳定，缺失时回退下标。
  */
-import { buildChatRowId } from '../chatRowKey';
+import { buildChatRowId } from '../../../../../../agent-chat/src/utils/chatRowKey';
 
 describe('buildChatRowId', () => {
 	it('有落库 id 时与下标无关', () => {

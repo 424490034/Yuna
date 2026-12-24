@@ -1,7 +1,7 @@
 /** 世界书只读列表与匹配预览 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
 import { PersonaLorebookSection } from '../PersonaLorebookSection';
 
 /** 世界书摘要 */

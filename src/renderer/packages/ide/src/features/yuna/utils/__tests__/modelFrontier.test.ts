@@ -2,7 +2,7 @@
  * 模型前沿单测：有分/未匹配划分、排序、坐标范围与刻度。
  */
 
-import { buildModelFrontier, type FrontierModelInput } from '../modelFrontier';
+import { buildModelFrontier, type FrontierModelInput } from '../../../../../../agent-chat/src/utils/modelFrontier';
 
 /** 构造前沿行 */
 function model(input: Partial<FrontierModelInput> & { id: string }): FrontierModelInput {

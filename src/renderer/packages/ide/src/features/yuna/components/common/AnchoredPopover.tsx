@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import {
 	computeClampedPopoverLayout,
 	type ClampedPopoverLayout,
-} from '../../utils/anchorPopoverLayout';
+} from '../../../../../../agent-chat/src/utils/anchorPopoverLayout';
 
 type AnchoredPopoverProps = {
 	/** 锚点元素（触发按钮的包裹容器），弹层贴其边缘展开并钳制在视口内 */

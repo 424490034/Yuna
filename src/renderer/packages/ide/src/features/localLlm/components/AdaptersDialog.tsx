@@ -6,7 +6,7 @@ import type { ReactElement } from 'react';
 import { Modal } from 'antd';
 import styled from 'styled-components';
 import type { LocalLlmModelSummary } from '../../../../../../../shared/localLlm/contracts';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
 // 列表容器

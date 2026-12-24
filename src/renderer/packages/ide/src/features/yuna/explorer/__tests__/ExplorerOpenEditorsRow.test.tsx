@@ -4,10 +4,10 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import { ExplorerOpenEditorsRow } from '../components/ExplorerOpenEditorsRow';
-import type { UseOpenEditorsDragResult } from '../useOpenEditorsDrag';
-import type { EditorTab } from '../../components/editor/EditorTabBar';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { ExplorerOpenEditorsRow } from '../../../../../../agent-chat/src/explorer/components/ExplorerOpenEditorsRow';
+import type { UseOpenEditorsDragResult } from '../../../../../../agent-chat/src/explorer/useOpenEditorsDrag';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
 
 /** 行拖拽回调桩（行渲染只透传，不触发） */
 function makeDrag(): UseOpenEditorsDragResult {

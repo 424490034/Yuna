@@ -10,7 +10,7 @@ import {
   type LocalLlmGatewayRequestLogEntry,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
 // 日志正文等宽容器

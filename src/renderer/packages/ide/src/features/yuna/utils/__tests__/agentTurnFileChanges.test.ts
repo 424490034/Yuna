@@ -5,9 +5,9 @@
  * 折叠条跟随每条 assistant 回复底部，右侧面板标题为该轮用户输入。
  * 断言口径：轮次分组、git 统计归因（最近一轮持有 git 累计值）、快照路径归属、dismiss 过滤。
  */
-import { buildAgentTurnFileChanges, shouldRenderTurnChangesBar } from '../agentTurnFileChanges';
-import type { FileChangeSummary } from '../agentChatSegments';
-import type { ChatMessage } from '../../types/threadTypes';
+import { buildAgentTurnFileChanges, shouldRenderTurnChangesBar } from '../../../../../../agent-chat/src/utils/agentTurnFileChanges';
+import type { FileChangeSummary } from '../../../../../../agent-chat/src/utils/agentChatSegments';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造用户消息 */
 function makeUser(content: string, id?: string): ChatMessage {

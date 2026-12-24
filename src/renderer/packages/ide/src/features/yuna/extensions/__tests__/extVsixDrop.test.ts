@@ -1,4 +1,4 @@
-import { isVsixPath, resolveVsixDropPath } from '../extVsixDrop';
+import { isVsixPath, resolveVsixDropPath } from '../../../../../../agent-chat/src/extensions/extVsixDrop';
 
 /** 构造仅带名称的伪 File（解析依赖壳层桥，不读文件内容） */
 function fakeFile(name: string): File {

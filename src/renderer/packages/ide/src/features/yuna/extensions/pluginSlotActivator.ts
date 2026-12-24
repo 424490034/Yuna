@@ -15,7 +15,7 @@ import {
   pluginSlotRegistry,
   type PluginSlotContext,
   type PluginSlotRegistration,
-} from './pluginSlotsCore';
+} from '../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { mapPluginSlotId } from './pluginSlotAliasMap';
 import {
   loadPluginClientModule,

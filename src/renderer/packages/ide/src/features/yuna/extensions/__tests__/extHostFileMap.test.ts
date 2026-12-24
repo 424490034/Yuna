@@ -4,7 +4,7 @@ import {
 	extensionFileUri,
 	normalizeExtensionRelativePath,
 	stripDotSegments,
-} from '../extHostFileMap';
+} from '../../../../../../agent-chat/src/extensions/extHostFileMap';
 
 describe('normalizeExtensionRelativePath', () => {
 	it('统一分隔符并去掉首尾斜杠', () => {

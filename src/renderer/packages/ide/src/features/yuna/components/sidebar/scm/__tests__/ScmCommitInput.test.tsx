@@ -4,8 +4,8 @@
 
 import { act, render, screen } from '@testing-library/react';
 import * as monacoModule from 'monaco-editor';
-import { I18nProvider } from '../../../../i18n';
-import { ScmCommitInput, type ScmCommitInputProps } from '../ScmCommitInput';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { ScmCommitInput, type ScmCommitInputProps } from '../../../../../../../../agent-chat/src/components/sidebar/scm/ScmCommitInput';
 
 /** 伪键盘事件 */
 interface FakeKeyEvent {

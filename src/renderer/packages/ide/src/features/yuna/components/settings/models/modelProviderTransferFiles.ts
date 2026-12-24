@@ -3,7 +3,7 @@
  */
 
 import { axiosInstance } from '../../../../../config/setupAxios';
-import type { TFunction } from '../../../i18n';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
 import {
 	MODEL_PROVIDER_BACKUP_MAX_BYTES,
 	createModelProviderBackupJson,

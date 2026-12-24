@@ -1,7 +1,7 @@
 // info DAP Dock 纯工具：断点分组、栈帧定位文本、launch/attach 参数组装
 // info 全部无副作用，便于单测；参数组装只保留非空字段
 
-import type { DapBreakpointItem, DapStackFrame } from '../../apis/dap';
+import type { DapBreakpointItem, DapStackFrame } from '../../../../../../agent-chat/src/apis/dap';
 import type { DapLaunchFormValues } from './types';
 
 /** 断点文件分组 */

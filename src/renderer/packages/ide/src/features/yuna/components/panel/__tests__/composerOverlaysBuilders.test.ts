@@ -1,11 +1,11 @@
 // info 面板浮层纯构造测试：MCP 列表与回调透传，技能 chip 插入回归
 import { createRef } from 'react';
-import type { ComposerPlusMcpItem, ComposerPlusSkillItem } from '../../menus/ComposerPlusMenu';
-import type { useComposerAtMention } from '../../../hooks/useComposerAtMention';
-import type { useComposerSlashCommand } from '../../../hooks/useComposerSlashCommand';
-import type { useComposerUrlCompletion } from '../../../hooks/useComposerUrlCompletion';
-import { buildComposerOverlaysConfig, insertSkillSegment } from '../composerOverlaysBuilders';
-import type { ComposerSegment } from '../../../utils/composerSegments';
+import type { ComposerPlusMcpItem, ComposerPlusSkillItem } from '../../../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
+import type { useComposerAtMention } from '../../../../../../../agent-chat/src/hooks/useComposerAtMention';
+import type { useComposerSlashCommand } from '../../../../../../../agent-chat/src/hooks/useComposerSlashCommand';
+import type { useComposerUrlCompletion } from '../../../../../../../agent-chat/src/hooks/useComposerUrlCompletion';
+import { buildComposerOverlaysConfig, insertSkillSegment } from '../../../../../../../agent-chat/src/components/panel/composerOverlaysBuilders';
+import type { ComposerSegment } from '../../../../../../../agent-chat/src/utils/composerSegments';
 
 // info 三套浮层状态机在纯构造测试中只需占位对象
 const atMention = {

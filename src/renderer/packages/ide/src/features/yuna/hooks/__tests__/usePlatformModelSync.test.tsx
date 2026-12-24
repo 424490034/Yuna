@@ -8,7 +8,7 @@
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { usePlatformModelSync } from '../usePlatformModelSync';
-import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../agent-chat/src/utils/modelCatalog';
 
 /** 平台桥接 mock 返回值（null = 桥接不可达） */
 let bridgeResult: { providers: UserLlmProvider[]; entries: UserModelEntry[] } | null = null;
@@ -63,7 +63,7 @@ const LEGACY_ORPHAN_ENTRY: UserModelEntry = {
 	requestName: 'zai/glm-orphan',
 };
 
-jest.mock('../../components/settings/openclawModelBridge', () => ({
+jest.mock('../../../../../../agent-chat/src/components/settings/openclawModelBridge', () => ({
 	fetchOpenClawModelBridge: () => Promise.resolve(bridgeResult),
 }));
 

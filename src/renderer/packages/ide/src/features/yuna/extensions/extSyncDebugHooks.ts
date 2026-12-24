@@ -4,17 +4,17 @@
  */
 
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
-import { installIdeOutputService } from './extOutputServiceOverride';
-import { isOutputLogCaptureInstalled, registerBuiltinOutputChannels } from './extOutputChannels';
-import { createExtViewsServiceOverride, getIdeViewsService } from './extViewsServiceOverride';
+import { installIdeOutputService } from '../../../../../agent-chat/src/extensions/extOutputServiceOverride';
+import { isOutputLogCaptureInstalled, registerBuiltinOutputChannels } from '../../../../../agent-chat/src/extensions/extOutputChannels';
+import { createExtViewsServiceOverride, getIdeViewsService } from '../../../../../agent-chat/src/extensions/extViewsServiceOverride';
 import {
   isIdeDocumentSaveWriterInstalled,
   notifyIdeDocumentSaved,
   runIdeWillSaveParticipants,
   subscribeIdeDocumentSaved,
-} from './extDocumentSaveBridge';
-import { openIdeResource } from './extEditorServiceBridge';
-import { getIdeOutputLogStore } from '../utils/outputChannelRegistry';
+} from '../../../../../agent-chat/src/extensions/extDocumentSaveBridge';
+import { openIdeResource } from '../../../../../agent-chat/src/extensions/extEditorServiceBridge';
+import { getIdeOutputLogStore } from '../../../../../agent-chat/src/utils/outputChannelRegistry';
 import { webviewDebugApi } from './extSyncDebugHooksWebview';
 import type {
   AppDebugApi,

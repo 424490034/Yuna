@@ -1,8 +1,8 @@
 /** 官方 conversation 服务：scope 会话动作与 composer block 登记。 */
 
-import { createSnapshotStore, type SnapshotStore } from './dshClientStoreBridge';
-import { composerSegmentsActions } from '../../utils/composerStore';
-import { dshRetainedSessionService } from './sessions/dshRetainedSessionService';
+import { createSnapshotStore, type SnapshotStore } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import { composerSegmentsActions } from '../../../../../../agent-chat/src/utils/composerStore';
+import { dshRetainedSessionService } from '../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshRetainedSessionService';
 
 const blocks = new Map<string, SnapshotStore<{ readonly reason: string } | undefined>>();
 

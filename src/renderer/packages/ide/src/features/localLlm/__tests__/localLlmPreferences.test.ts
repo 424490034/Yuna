@@ -11,7 +11,7 @@ import {
 } from '../utils/localLlmPreferences';
 import { createLoadPresetForm } from '../utils/loadPreset';
 import { READY_SNAPSHOT, makeModel } from './helpers/localLlmTestUtils';
-import { readLegacyPreferenceValues } from '../../yuna/utils/localStoreMigration';
+import { readLegacyPreferenceValues } from '../../../../../agent-chat/src/utils/localStoreMigration';
 import { writeVramCalibration } from '../utils/localLlmCalibration';
 
 beforeEach(() => {

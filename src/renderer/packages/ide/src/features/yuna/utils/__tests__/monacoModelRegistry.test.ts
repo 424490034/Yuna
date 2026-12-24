@@ -3,7 +3,7 @@ import {
 	clearEditorViewStatesForTab,
 	saveEditorViewState,
 	takeEditorViewState,
-} from '../monacoModelRegistry';
+} from '../../../../../../agent-chat/src/utils/monacoModelRegistry';
 
 describe('monacoModelRegistry', () => {
 	it('save 后 take 取出同值且一次性（二次取为 undefined）', () => {

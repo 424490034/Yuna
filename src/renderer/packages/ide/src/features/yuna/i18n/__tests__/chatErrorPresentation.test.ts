@@ -6,10 +6,10 @@
  * - 额度 / 限流仅在存在时间字段时给出重置提示。
  */
 
-import type { ChatErrorKind, ChatMessageErrorInfo } from '../../types/threadTypes';
-import { resolveChatErrorKind } from '../chatErrorKind';
-import { defaultT } from '../createTranslate';
-import { describeChatError } from '../translateChatError';
+import type { ChatErrorKind, ChatMessageErrorInfo } from '../../../../../../agent-chat/src/types/threadTypes';
+import { resolveChatErrorKind } from '../../../../../../agent-chat/src/i18n/chatErrorKind';
+import { defaultT } from '../../../../../../agent-chat/src/i18n/createTranslate';
+import { describeChatError } from '../../../../../../agent-chat/src/i18n/translateChatError';
 
 /** 类别推导表[说明, 错误信息, 期望类别] */
 const KIND_CASES: ReadonlyArray<readonly [string, ChatMessageErrorInfo, ChatErrorKind]> = [

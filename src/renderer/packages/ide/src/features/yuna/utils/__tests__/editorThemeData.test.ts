@@ -3,8 +3,8 @@ import {
 	buildAppearanceEditorThemeData,
 	buildVoidThemeData,
 	resolveEditorThemeForAppearance,
-} from '../editorThemeData';
-import { defaultAppearanceSettingsForScheme } from '../appearanceSettings';
+} from '../../../../../../agent-chat/src/utils/editorThemeData';
+import { defaultAppearanceSettingsForScheme } from '../../../../../../agent-chat/src/utils/appearanceSettings';
 
 describe('editorThemeData', () => {
 	it('出厂 void 主题：亮暗两档基础与配色正确', () => {

@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnchoredPopover } from '../common/AnchoredPopover';
-import { fuzzyMatchRanges } from '../../explorer/explorerFilterCore';
+import { fuzzyMatchRanges } from '../../../../../../agent-chat/src/explorer/explorerFilterCore';
 import { movePickerSelection } from '../../utils/breadcrumbSymbols';
 import { BreadcrumbFileIcon } from './BreadcrumbFileIcon';
 import { BreadcrumbSymbolIcon } from './BreadcrumbSymbolIcon';

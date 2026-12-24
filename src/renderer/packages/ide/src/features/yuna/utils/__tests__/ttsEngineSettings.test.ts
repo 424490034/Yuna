@@ -5,7 +5,7 @@ import {
   persistLocalSttModel,
   persistLocalTtsModel,
   readLocalVoiceModelSelection,
-} from '../ttsEngineSettings';
+} from '../../../../../../agent-chat/src/utils/ttsEngineSettings';
 
 /** 构造 shell 替身（invoke 结果按 action 配置） */
 function makeShell(getResult?: unknown) {

@@ -4,14 +4,14 @@ import {
 	deriveContentFromParts,
 	partsToSegments,
 	segmentsToParts,
-} from '../messageParts';
+} from '../../../../../../agent-chat/src/utils/messageParts';
 import {
 	segmentsContentKey,
 	segmentsToWireText,
 	userMessageToSegments,
 	wirePlainToSegments,
 	type ComposerSegment,
-} from '../composerSegments';
+} from '../../../../../../agent-chat/src/utils/composerSegments';
 
 describe('模型提及 segments ↔ parts', () => {
 	it('模型段转换为 model_mention_ref part（name 兜底 selector）', () => {

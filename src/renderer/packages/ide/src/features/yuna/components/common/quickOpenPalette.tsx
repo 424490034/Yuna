@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileTypeIcon } from './fileTypeIcons';
+import { FileTypeIcon } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
 import { useExplorerQuickCommands } from './explorerQuickCommands';
-import { shouldIgnoreComposerKeyForIme } from '../../utils/composerImeGuard';
-import type { TFunction } from '../../i18n';
+import { shouldIgnoreComposerKeyForIme } from '../../../../../../agent-chat/src/utils/composerImeGuard';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 type QuickMode = 'files' | 'commands' | 'symbol' | 'text' | 'goline';
 

@@ -7,8 +7,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import { defaultT } from '../../../../../i18n/createTranslate';
-import { FileeBeautifyCard } from '../components/FileeBeautifyCard';
+import { defaultT } from '../../../../../../../../../agent-chat/src/i18n/createTranslate';
+import { FileeBeautifyCard } from '../../../../../../../../../agent-chat/src/components/settings/tools/filee/components/FileeBeautifyCard';
 
 /** 渲染卡片 */
 function renderCard(overrides: Partial<React.ComponentProps<typeof FileeBeautifyCard>> = {}) {

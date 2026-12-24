@@ -4,7 +4,7 @@
  */
 import { renderHook, act, waitFor } from '@testing-library/react';
 
-import { useBotChannelStatus } from '../useBotChannelStatus';
+import { useBotChannelStatus } from '../../../../../../agent-chat/src/hooks/useBotChannelStatus';
 
 type InvokeMock = jest.Mock;
 

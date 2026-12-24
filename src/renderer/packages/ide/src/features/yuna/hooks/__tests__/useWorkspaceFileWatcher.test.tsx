@@ -4,7 +4,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 import { useWorkspaceFileWatcher, type WorkspaceFsChangePayload } from '../useWorkspaceFileWatcher';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 主项目 folder 摘要 */
 const FOLDERS: YunaFolder[] = [

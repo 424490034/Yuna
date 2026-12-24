@@ -6,7 +6,7 @@
  * restoreTeamSession 是 useTeamSession 内部回调，这里通过 renderHook 驱动真实路径。
  */
 import { renderHook, act } from '@testing-library/react';
-import { useTeamSession } from '../useTeamSession';
+import { useTeamSession } from '../../../../../../agent-chat/src/hooks/useTeamSession';
 
 describe('restoreTeamSession workflow 重建', () => {
   it('快照含 transcript 时恢复后 roleWorkflowByTaskId 有对应条目且 messages 非空', () => {

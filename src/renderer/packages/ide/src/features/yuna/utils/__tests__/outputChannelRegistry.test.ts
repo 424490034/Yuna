@@ -8,7 +8,7 @@ import {
   formatChannelTimestamp,
   resetOutputChannelRegistryForTest,
   getOutputChannelBufferRegistry,
-} from '../outputChannelRegistry';
+} from '../../../../../../agent-chat/src/utils/outputChannelRegistry';
 
 describe('outputChannelRegistry', () => {
   beforeEach(() => {

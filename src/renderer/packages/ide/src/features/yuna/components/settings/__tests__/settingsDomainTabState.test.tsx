@@ -5,8 +5,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { useState } from 'react';
-import { SettingsDomainsProvider, useGeneralSettingsDomain } from '../settingsDomains';
-import { SettingsTabBody } from '../settingsTabGroup';
+import { SettingsDomainsProvider, useGeneralSettingsDomain } from '../../../../../../../agent-chat/src/components/settings/settingsDomains';
+import { SettingsTabBody } from '../../../../../../../agent-chat/src/components/settings/settingsTabGroup';
 import { createSettingsPageProps } from './helpers/settingsPagePropsFixture';
 
 /** tab 内输入：状态由组件自身持有，用于验证隐藏后仍保挂载 */

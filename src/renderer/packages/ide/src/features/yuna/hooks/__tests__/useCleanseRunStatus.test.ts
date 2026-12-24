@@ -8,8 +8,8 @@ import {
 	readCleanseRunState,
 	setCleanseRunState,
 	useCleanseRunStatus,
-} from '../cleanseRunStore';
-import { createCleanseSnapshot } from '../../utils/cleanseProgressCore';
+} from '../../../../../../agent-chat/src/hooks/cleanseRunStore';
+import { createCleanseSnapshot } from '../../../../../../agent-chat/src/utils/cleanseProgressCore';
 
 describe('cleanseRunStore', () => {
 	beforeEach(() => {

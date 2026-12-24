@@ -1,8 +1,8 @@
 import '@xterm/xterm/css/xterm.css';
 import './ptyTerminalLinkHover.css';
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { useI18n } from '../../i18n';
-import { ComposerActionsContext } from '../shell/ComposerActionsContext';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { ComposerActionsContext } from '../../../../../../agent-chat/src/components/shell/ComposerActionsContext';
 import { PtyTerminalContextMenu } from './PtyTerminalContextMenu';
 import { PtyTerminalPasteConfirm } from './PtyTerminalPasteConfirm';
 import { PtyTerminalRunRecentQuickPick } from './PtyTerminalRunRecentQuickPick';

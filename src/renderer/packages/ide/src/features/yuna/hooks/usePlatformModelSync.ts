@@ -11,8 +11,8 @@
  * 磁盘快照与合并结果逐字节一致时跳过写入，阻断「落库 → 广播 → 再落库」回流。
  */
 import { useEffect, useRef } from 'react';
-import { fetchOpenClawModelBridge } from '../components/settings/openclawModelBridge';
-import type { UserLlmProvider, UserModelEntry } from '../utils/modelCatalog';
+import { fetchOpenClawModelBridge } from '../../../../../agent-chat/src/components/settings/openclawModelBridge';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../agent-chat/src/utils/modelCatalog';
 
 /** 平台提供商稳定 id 前缀（与设置页桥接一致） */
 const PLATFORM_PROVIDER_ID_PREFIX = 'ocp-';

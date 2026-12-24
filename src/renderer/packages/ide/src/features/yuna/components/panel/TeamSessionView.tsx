@@ -1,9 +1,9 @@
 import { memo, useMemo } from 'react';
-import { ChatMarkdown } from './ChatMarkdown';
+import { ChatMarkdown } from '../../../../../../agent-chat/src/components/panel/ChatMarkdown';
 import { TeamExpertCard } from './TeamExpertCard';
-import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
-import type { TFunction } from '../../i18n';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
+import { TeamRoleAvatar } from '../../../../../../agent-chat/src/components/common/TeamRoleAvatar';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { TeamSessionState } from '../../../../../../agent-chat/src/hooks/useTeamSession';
 
 type Props = {
 	t: TFunction;

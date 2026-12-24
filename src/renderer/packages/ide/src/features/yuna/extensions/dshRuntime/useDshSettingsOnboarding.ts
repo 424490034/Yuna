@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
-import { pluginSlotRegistry, type PluginSlotRegistration } from '../pluginSlotsCore';
-import { getDshSettingsShellStore } from './dshSettingsShellStore';
+import { pluginSlotRegistry, type PluginSlotRegistration } from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { getDshSettingsShellStore } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshSettingsShellStore';
 
 export type DshSettingsOnboardingStep = {
 	/** 官方 settings.onboarding 条目使用的稳定步骤 id。 */

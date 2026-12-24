@@ -2,8 +2,8 @@
 import type { ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { ThinkingLevelBadge } from '../ThinkingLevelBadge';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { ThinkingLevelBadge } from '../../../../../../../agent-chat/src/components/common/ThinkingLevelBadge';
 
 // 渲染徽标并包裹语言上下文
 function renderBadge(node: ReactNode) {

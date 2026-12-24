@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
-import { YunaScopedPortal } from '../../utils/YunaScopedPortal';
-import { computeClampedPopoverLayout, POPOVER_VIEW_MARGIN } from '../../utils/anchorPopoverLayout';
-import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
-import { useI18n } from '../../i18n';
+import { YunaScopedPortal } from '../../../../../../agent-chat/src/utils/YunaScopedPortal';
+import { computeClampedPopoverLayout, POPOVER_VIEW_MARGIN } from '../../../../../../agent-chat/src/utils/anchorPopoverLayout';
+import type { SlashCommandListRow } from '../../../../../../agent-chat/src/utils/composerSlashCommands';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 
 type Props = {
 	open: boolean;

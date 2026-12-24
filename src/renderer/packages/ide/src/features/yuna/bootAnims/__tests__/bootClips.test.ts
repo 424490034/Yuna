@@ -1,8 +1,8 @@
 // info 开机动画片库清单测试：id 唯一、默认片源有效、每条片源都有中英文显示名
 
-import { BOOT_CLIPS, DEFAULT_CLIP_ID } from '../bootClips';
-import { messagesZhCN } from '../../i18n/messages.zh-CN';
-import { messagesEn } from '../../i18n/messages.en';
+import { BOOT_CLIPS, DEFAULT_CLIP_ID } from '../../../../../../agent-chat/src/bootAnims/bootClips';
+import { messagesZhCN } from '../../../../../../agent-chat/src/i18n/messages.zh-CN';
+import { messagesEn } from '../../../../../../agent-chat/src/i18n/messages.en';
 
 /** 取片源在设置面板使用的 i18n key */
 const clipLabelKey = (id: string): string => `settings.appearance.bootAnim.clip.${id}`;

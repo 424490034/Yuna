@@ -1,6 +1,6 @@
 import { Checkbox } from 'antd';
-import { useI18n } from '../../i18n';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { EditorThemeModal } from '../../../../../../agent-chat/src/components/common/editorThemeModal.styles';
 
 type Props = {
 	/** 弹窗可见（存在未保存组合时置 true） */

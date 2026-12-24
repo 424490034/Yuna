@@ -1,9 +1,9 @@
 /**
  * 会话分支子项派生测试：思考/正文/工具调用与可回退标记。
  */
-import type { SessionGraphPayload } from '../../types/sessionGraphTypes';
-import { layoutSessionGraph } from '../sessionGraphLayout';
-import { buildRowItems } from '../sessionGraphItems';
+import type { SessionGraphPayload } from '../../../../../../agent-chat/src/types/sessionGraphTypes';
+import { layoutSessionGraph } from '../../../../../../agent-chat/src/utils/sessionGraphLayout';
+import { buildRowItems } from '../../../../../../agent-chat/src/utils/sessionGraphItems';
 
 /** 构造布局并取指定行 */
 function rowOf(payload: SessionGraphPayload, id: string) {

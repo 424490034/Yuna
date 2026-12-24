@@ -1,8 +1,8 @@
 import type {
 	AgentFilePreviewKind,
 	AgentFilePreviewUnsupportedReason,
-} from './useAgentFileReview';
-import { AGENT_FILE_PREVIEW_RANGE_CHUNK_BYTES } from './useAgentFileRangePreview';
+} from '../../../../../agent-chat/src/hooks/useAgentFileReview';
+import { AGENT_FILE_PREVIEW_RANGE_CHUNK_BYTES } from '../../../../../agent-chat/src/hooks/useAgentFileRangePreview';
 
 /** 旧文本预览接口单次读取上限（1.5MB）：小文件与回退路径沿用 */
 const AGENT_FILE_PREVIEW_MAX_TEXT_BYTES = 1_500_000;

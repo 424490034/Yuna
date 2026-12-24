@@ -6,7 +6,7 @@ import {
 	clearAutoRetryStatus,
 	readAutoRetryStatus,
 	setAutoRetryStatus,
-} from '../autoRetryStore';
+} from '../../../../../../agent-chat/src/hooks/autoRetryStore';
 
 describe('autoRetryStore', () => {
 	it('同一线程多次重试只保留最新一条', () => {

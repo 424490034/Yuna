@@ -1,7 +1,7 @@
 // info acpConfigOptions 测试：findConfigOption / deriveSelectOption（category+回退 id、仅 select 型）
 
-import { findConfigOption, deriveSelectOption, getOptionCurrentValue } from '../acpConfigOptions';
-import type { AcpConfigOptionDto } from '../acpConfigOptions';
+import { findConfigOption, deriveSelectOption, getOptionCurrentValue } from '../../../../../../agent-chat/src/utils/acpConfigOptions';
+import type { AcpConfigOptionDto } from '../../../../../../agent-chat/src/utils/acpConfigOptions';
 
 const options: AcpConfigOptionDto[] = [
   {

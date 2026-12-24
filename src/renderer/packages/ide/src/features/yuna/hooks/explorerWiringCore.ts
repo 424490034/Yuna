@@ -1,15 +1,15 @@
 /** explorerWiringCore — 资源管理器接线用纯函数集合（分组映射/导入只读门禁/命令清单） */
 
-import type { TFunction } from '../i18n';
-import type { OpenEditorsGroup } from '../explorer/openEditorsCore';
-import { isReadonlyByGlobs } from '../explorer/explorerReadonly';
-import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { OpenEditorsGroup } from '../../../../../agent-chat/src/explorer/openEditorsCore';
+import { isReadonlyByGlobs } from '../../../../../agent-chat/src/explorer/explorerReadonly';
+import { MAIN_ROOT_KEY } from '../../../../../agent-chat/src/utils/workspaceFolders';
 import {
 	resolveExplorerCommandEnabled,
 	type ExplorerCommandGateInput,
 	type ExplorerQuickCommand,
 } from '../components/common/explorerQuickCommands';
-import type { AgentConversationFileOpenOptions } from './useFileOperations';
+import type { AgentConversationFileOpenOptions } from '../../../../../agent-chat/src/hooks/useFileOperations';
 
 /** 打开标签选项（与文件操作链路保持一致） */
 export type OpenFileInTabOptions = {

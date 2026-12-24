@@ -3,7 +3,7 @@
  * hunk 内以 `---`/`+++` 开头的内容行（SQL 注释、Markdown 分隔线、顶层 `--`/`++` 文本）
  * 必须按 hunk 头剩余行数配额归位为删除/新增，而不是被误认成文件头。
  */
-import { classifyUnifiedDiffLines, parseUnifiedDiffHunkCounts } from '../unifiedDiffLines';
+import { classifyUnifiedDiffLines, parseUnifiedDiffHunkCounts } from '../../../../../../agent-chat/src/utils/unifiedDiffLines';
 
 describe('parseUnifiedDiffHunkCounts', () => {
 	it('标准两段 hunk 头解析行列数（省略计数按 1）', () => {

@@ -1,14 +1,14 @@
 /** 后台任务面板测试：任务类型标签与标题同行展示。 */
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { AsyncJobSnapshot } from '../../../types/asyncJobTypes';
-import { AsyncJobsPanel } from '../AsyncJobsPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { AsyncJobSnapshot } from '../../../../../../../agent-chat/src/types/asyncJobTypes';
+import { AsyncJobsPanel } from '../../../../../../../agent-chat/src/components/asyncJobs/AsyncJobsPanel';
 
 /** 可变的快照返回（供各用例注入任务行） */
 const mockUseAsyncJobs = jest.fn();
 
-jest.mock('../../../hooks/useAsyncJobs', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useAsyncJobs', () => ({
   useAsyncJobs: () => mockUseAsyncJobs(),
 }));
 

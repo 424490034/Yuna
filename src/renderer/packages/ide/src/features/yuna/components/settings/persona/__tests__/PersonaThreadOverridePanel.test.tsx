@@ -1,8 +1,8 @@
 /** 线程覆盖面板：会话选择使用 VoidSelect 且无原生 select */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { PersonaThreadOverridePanel } from '../PersonaThreadOverridePanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PersonaThreadOverridePanel } from '../../../../../../../../agent-chat/src/components/settings/persona/PersonaThreadOverridePanel';
 
 /** 构造线程列表响应 */
 function makeShell() {

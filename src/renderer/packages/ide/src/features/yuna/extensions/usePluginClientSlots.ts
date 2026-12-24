@@ -19,7 +19,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { bytesToBase64 } from '@deepseek-ai/dsh-util-crypto';
 
 import { getServePort } from '../../../config/setupAxios';
-import { bindDshConfigFormsShell, registerDshConfigNamespaceAlias } from '../extensions/dshRuntime/dshConfigFormsBridge';
+import { bindDshConfigFormsShell, registerDshConfigNamespaceAlias } from '../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
 import {
   activatePluginClientSlots,
   adoptPluginClientSlots,

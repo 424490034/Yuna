@@ -1,9 +1,9 @@
 /** OneBot 进阶区块：风险未确认只给入口，确认后开放模式切换 */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { OneBotConfigSection } from '../OneBotConfigSection';
-import type { BotIntegrationConfig } from '../../../../types/botSettingsTypes';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { OneBotConfigSection } from '../../../../../../../../agent-chat/src/components/settings/bots/OneBotConfigSection';
+import type { BotIntegrationConfig } from '../../../../../../../../agent-chat/src/types/botSettingsTypes';
 
 /** 构造 QQ 机器人草稿 */
 function makeDraft(): BotIntegrationConfig {

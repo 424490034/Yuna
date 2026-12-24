@@ -1,4 +1,4 @@
-import { readLocal, writeLocal, removeLocal } from '../../utils/localStore';
+import { readLocal, writeLocal, removeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
 const STORAGE_KEY = 'void-shell:terminal:recent-profile-ids-v1';
 const MAX_RECENT = 12;

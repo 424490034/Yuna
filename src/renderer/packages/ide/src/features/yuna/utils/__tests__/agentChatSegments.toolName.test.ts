@@ -9,7 +9,7 @@ import {
 	segmentAssistantContentUnified,
 	segmentsFromClosedToolRound,
 	segmentsFromPendingToolCall,
-} from '../agentChatSegments';
+} from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 /** 构造与主进程写入一致的已闭合 tool_call + tool_result 协议片段 */
 function closedRound(name: string, args: Record<string, unknown>, result: string): string {

@@ -1,15 +1,15 @@
 /** useOpenEditorsWiring — Open Editors 分组映射与行/组级动作接线 */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { TFunction } from '../i18n';
-import type { EditorTab } from '../components/editor/EditorTabBar';
-import type { EditorGroupsCoreApi } from './useEditorGroups';
-import type { OpenEditorsExternalDropPayload } from '../explorer/openEditorsDrag';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
+import type { EditorGroupsCoreApi } from '../../../../../agent-chat/src/hooks/useEditorGroups';
+import type { OpenEditorsExternalDropPayload } from '../../../../../agent-chat/src/explorer/openEditorsDrag';
 import {
 	pickSavableTabs,
 	reorderIndexForDrop,
 	type OpenEditorsGroup,
-} from '../explorer/openEditorsCore';
+} from '../../../../../agent-chat/src/explorer/openEditorsCore';
 import { buildOpenEditorGroups } from './explorerWiringCore';
 
 /** Open Editors 接线入参 */

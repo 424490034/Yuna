@@ -1,10 +1,10 @@
 import type { Terminal } from '@xterm/xterm';
 import type { SearchAddon } from '@xterm/addon-search';
 import type { MutableRefObject } from 'react';
-import type { TerminalAppSettings } from '../terminalShared/terminalSettings';
+import type { TerminalAppSettings } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 import { dispatchTerminalHotkey } from '../terminalShared/terminalHotkeyDispatch';
 import { installXtermHotkeyRouting } from '../terminalShared/terminalHotkeyXtermInstall';
-import { mergeResolvedTerminalHotkeysMap } from '../terminalShared/terminalSettings';
+import { mergeResolvedTerminalHotkeysMap } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 
 // 快捷键装配依赖：终端、壳、会话 id、搜索 addon 与各能力回调
 export type PtyTerminalHotkeyDeps = {

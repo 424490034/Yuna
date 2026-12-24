@@ -7,7 +7,7 @@ import {
 	AgentLeftSidebar,
 	type AgentLeftSidebarProps,
 	type AgentSidebarWorkspace,
-} from '../AgentLeftSidebar';
+} from '../../../../../../../agent-chat/src/components/sidebar/AgentLeftSidebar';
 
 /** 单项目测试数据 */
 const WORKSPACE: AgentSidebarWorkspace = {

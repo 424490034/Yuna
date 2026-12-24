@@ -8,7 +8,7 @@ import {
   buildWebviewCsp,
   buildWebviewDocument,
   buildWebviewSandbox,
-} from '../webviewDocument';
+} from '../../../../../../../agent-chat/src/components/webview/webviewDocument';
 
 describe('buildWebviewSandbox', () => {
   it('缺省给出官方 sandbox 令牌全集', () => {

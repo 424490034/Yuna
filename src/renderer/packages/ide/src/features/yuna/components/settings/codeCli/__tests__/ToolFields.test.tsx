@@ -4,9 +4,9 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { I18nProvider } from '../../../../i18n';
-import { DeepSeekHarnessFields } from '../dialogs/toolFields/DeepSeekHarnessFields';
-import { CodexFields } from '../dialogs/toolFields/CodexFields';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { DeepSeekHarnessFields } from '../../../../../../../../agent-chat/src/components/settings/codeCli/dialogs/toolFields/DeepSeekHarnessFields';
+import { CodexFields } from '../../../../../../../../agent-chat/src/components/settings/codeCli/dialogs/toolFields/CodexFields';
 
 // info 以 I18nProvider 包裹渲染（组件可见文案依赖 useI18n 上下文）
 function renderWithI18n(ui: React.ReactElement): ReturnType<typeof render> {

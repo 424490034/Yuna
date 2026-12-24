@@ -5,7 +5,7 @@ import {
   composeRuntimeSelectorLabel,
   isConfigSetting,
   filterModels,
-} from '../acpSelectorLabel';
+} from '../../../../../../agent-chat/src/utils/acpSelectorLabel';
 
 const thought = {
   id: 'thought_level',

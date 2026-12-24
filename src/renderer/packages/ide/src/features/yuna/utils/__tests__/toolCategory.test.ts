@@ -2,12 +2,12 @@
  * 工具类别映射与工具卡状态点解析测试。
  * 覆盖：各类别命中、未知工具回退、命名空间写法、状态三态与优先级。
  */
-import { resolveToolCategory, type ToolCategory } from '../toolCategory';
+import { resolveToolCategory, type ToolCategory } from '../../../../../../agent-chat/src/utils/toolCategory';
 import {
 	resolveToolCardStatus,
 	toolCardStatusLabelKey,
 	toolCardStatusModifier,
-} from '../toolCardStatus';
+} from '../../../../../../agent-chat/src/utils/toolCardStatus';
 
 describe('resolveToolCategory 工具类别映射', () => {
 	/** 常见工具名到类别的期望映射 */

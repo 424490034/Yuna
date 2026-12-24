@@ -1,6 +1,6 @@
 /** 渲染层大附件流式上传适配器测试。 */
 // @jest-environment jsdom
-import { uploadComposerAttachmentFile } from '../dshComposerFileUpload';
+import { uploadComposerAttachmentFile } from '../../../../../../agent-chat/src/utils/dshComposerFileUpload';
 
 interface UploadCall {
 	channel: string;

@@ -3,8 +3,8 @@
  */
 import { cleanup, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../../i18n';
-import { GptSovitsTrainProgress } from '../GptSovitsTrainProgress';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { GptSovitsTrainProgress } from '../../../../../../../../../agent-chat/src/components/settings/tools/gptsovits/GptSovitsTrainProgress';
 
 /** 渲染进度卡 */
 function renderProgress(status: Parameters<typeof GptSovitsTrainProgress>[0]['status'], running = false) {

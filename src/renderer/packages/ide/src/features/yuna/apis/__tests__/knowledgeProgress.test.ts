@@ -3,8 +3,8 @@ import {
   normalizeProgressItem,
   normalizeProgressList,
   subscribeKnowledgeProgress,
-} from '../knowledgeProgress';
-import type { KnowledgeJobProgress } from '../knowledgeTypes';
+} from '../../../../../../agent-chat/src/apis/knowledgeProgress';
+import type { KnowledgeJobProgress } from '../../../../../../agent-chat/src/apis/knowledgeTypes';
 
 /** 进度夹具 */
 const job: KnowledgeJobProgress = {

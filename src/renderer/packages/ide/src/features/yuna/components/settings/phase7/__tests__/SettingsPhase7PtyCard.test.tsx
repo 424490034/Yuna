@@ -6,13 +6,13 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import type { UsePhase7RuntimeState } from '../../../../hooks/usePhase7Runtime';
-import { SettingsPhase7PtyCard } from '../SettingsPhase7PtyCard';
+import type { UsePhase7RuntimeState } from '../../../../../../../../agent-chat/src/hooks/usePhase7Runtime';
+import { SettingsPhase7PtyCard } from '../../../../../../../../agent-chat/src/components/settings/phase7/SettingsPhase7PtyCard';
 
 /** Hook 替身 */
 const mockUsePhase7Runtime = jest.fn();
 
-jest.mock('../../../../hooks/usePhase7Runtime', () => ({
+jest.mock('../../../../../../../../agent-chat/src/hooks/usePhase7Runtime', () => ({
   usePhase7Runtime: (options: unknown) => mockUsePhase7Runtime(options),
 }));
 

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 
 type NewTerminalMenuProps = {
 	/** 关闭菜单回调（点击菜单项或点击外部时触发） */

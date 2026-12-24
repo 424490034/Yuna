@@ -5,24 +5,24 @@
  */
 import { fireEvent, render } from '@testing-library/react';
 import type { KeyboardEvent } from 'react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ChatComposer } from '../ChatComposer';
-import { composerSegmentsActions } from '../../../utils/composerStore';
-import type { ComposerSegment } from '../../../utils/composerSegments';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ChatComposer } from '../../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { composerSegmentsActions } from '../../../../../../../agent-chat/src/utils/composerStore';
+import type { ComposerSegment } from '../../../../../../../agent-chat/src/utils/composerSegments';
 
 /** 采纳后应回读到宿主的主输入命令片段 */
 const adoptedSegments: ComposerSegment[] = [{ id: 'cmd-1', kind: 'command', command: 'compact' }];
 
 /** 轻量输入框桩：转发键盘事件即可 */
-jest.mock('../ComposerRichInput', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerRichInput', () => ({
 	ComposerRichInput: (props: { onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void }) => (
 		<div data-role="rich-input-stub" onKeyDown={props.onKeyDown} />
 	),
 }));
-jest.mock('../../../utils/acpStreamStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/acpStreamStore', () => ({
 	useAcpVisibleBound: () => null,
 }));
-jest.mock('../../../utils/composerRichDom', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/composerRichDom', () => ({
 	placeCaretAtEndOfRichRoot: jest.fn(),
 	placeCaretAtStartOfRichRoot: jest.fn(),
 	readSegmentsFromRoot: jest.fn(() => [{ id: 'cmd-1', kind: 'command', command: 'compact' }]),

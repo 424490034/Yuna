@@ -5,8 +5,8 @@
  * 断言输出长度 = 输入/3 且正弦波频率不变（能量谱保持）。
  */
 
-import { DISCUSSION_RESAMPLER_WORKLET } from '../resamplerWorkletSource';
-import { createResamplerState, resampleLinear } from '../linearResampler';
+import { DISCUSSION_RESAMPLER_WORKLET } from '../../../../../../../agent-chat/src/voice-discussion/utils/resamplerWorkletSource';
+import { createResamplerState, resampleLinear } from '../../../../../../../agent-chat/src/voice-discussion/utils/linearResampler';
 
 /** 源采样率（48k） */
 const SOURCE_RATE = 48000;

@@ -12,7 +12,7 @@
  *   - 同名槽位（已在宿主词表内）原样放行
  *   - `listUnmappedOfficialSlotIds` 暴露宿主未保持一致的官方词汇（诊断与表面规划用）
  */
-import { HOST_SLOT_IDS } from './pluginSlotsCore';
+import { HOST_SLOT_IDS } from '../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 /** 宿主内置槽位 id 集合（单一来源：pluginSlotsCore.HOST_SLOT_IDS） */
 const hostSlotIds = new Set<string>(HOST_SLOT_IDS);

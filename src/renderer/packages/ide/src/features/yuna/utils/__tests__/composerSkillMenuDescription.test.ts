@@ -1,7 +1,7 @@
 /**
  * 技能菜单描述测试：frontmatter 不进入描述回退。
  */
-import { skillMenuDescription } from '../composerSkillInvocations';
+import { skillMenuDescription } from '../../../../../../agent-chat/src/utils/composerSkillInvocations';
 
 describe('skillMenuDescription', () => {
 	it('优先使用 frontmatter description', () => {

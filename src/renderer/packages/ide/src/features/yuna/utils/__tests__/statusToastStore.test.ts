@@ -6,7 +6,7 @@ import {
   dismissAllStatusToasts,
   getStatusToasts,
   showStatusToast,
-} from '../statusToastStore';
+} from '../../../../../../agent-chat/src/utils/statusToastStore';
 
 /** 推进合并窗口，让缓冲提示落盘 */
 function flushToastWindow(): void {

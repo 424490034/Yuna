@@ -13,7 +13,7 @@ import {
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { FieldRow, StatusText, Notice, ActionRow } from './quantizeDialogStyled';
 
 // 量化窗口属性

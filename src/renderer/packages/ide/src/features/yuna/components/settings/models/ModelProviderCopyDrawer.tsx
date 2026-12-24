@@ -4,14 +4,14 @@
 
 import { useCallback, useState } from 'react';
 import { Button } from 'antd';
-import { useI18n } from '../../../i18n';
-import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
-import type { ProviderPolicySetting } from '../../../types/providerPolicyTypes';
+import { useI18n } from '../../../../../../../agent-chat/src/i18n';
+import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../../../../../../agent-chat/src/utils/providerIdentitySettings';
+import type { ProviderPolicySetting } from '../../../../../../../agent-chat/src/types/providerPolicyTypes';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
-import type { UserLlmProvider } from '../../../utils/modelCatalog';
+import type { UserLlmProvider } from '../../../../../../../agent-chat/src/utils/modelCatalog';
 import type { ModelProviderCopyDraft } from '../../../utils/modelProviderBackupApply';
-import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
-import { ModelsProviderConfigFields } from './ModelsProviderConfigFields';
+import { SettingsOverlayDrawer } from '../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells';
+import { ModelsProviderConfigFields } from '../../../../../../../agent-chat/src/components/settings/models/ModelsProviderConfigFields';
 
 /** 复制抽屉入参 */
 export interface ModelProviderCopyDrawerProps {

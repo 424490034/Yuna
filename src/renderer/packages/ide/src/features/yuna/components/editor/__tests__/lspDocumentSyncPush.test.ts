@@ -2,8 +2,8 @@
  * lspDocumentSync 诊断推送单测：主进程推送 → Monaco markers 实时落地的可观测行为。
  */
 import type * as Monaco from 'monaco-editor';
-import type { YunaShellAPI } from '../../../types/yunaShell';
-import type { YunaFolder } from '../../../utils/workspaceFolders';
+import type { YunaShellAPI } from '../../../../../../../agent-chat/src/types/yunaShell';
+import type { YunaFolder } from '../../../../../../../agent-chat/src/utils/workspaceFolders';
 import { attachDocumentSync, detachDocumentSync } from '../lspDocumentSync';
 
 /** 测试工作区 folder（主根） */

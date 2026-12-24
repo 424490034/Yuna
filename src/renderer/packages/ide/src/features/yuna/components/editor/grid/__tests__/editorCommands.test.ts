@@ -7,7 +7,7 @@ import {
 	P0_KEYBINDINGS,
 	type EditorCommandsApi,
 } from '../editorCommands';
-import { addView, createGrid, type GridBranch } from '../gridModel';
+import { addView, createGrid, type GridBranch } from '../../../../../../../../agent-chat/src/components/editor/grid/gridModel';
 
 /** 构造三列横排真实 grid 根节点（g1/g2/g3） */
 function mkRoot(): GridBranch {

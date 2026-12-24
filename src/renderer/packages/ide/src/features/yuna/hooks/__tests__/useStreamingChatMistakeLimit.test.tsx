@@ -11,11 +11,11 @@ import {
   adoptRunningAgentTurn,
   useStreamingChatControls,
   useStreamingChatSubscription,
-} from '../useStreamingChat';
+} from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 import type {
   AgentSessionSnapshot,
   AgentSessionSnapshotAgent,
-} from '../../types/agentSessionTypes';
+} from '../../../../../../agent-chat/src/types/agentSessionTypes';
 
 type SubscriptionRuntime = Parameters<typeof useStreamingChatSubscription>[0];
 type ControlsRuntime = Parameters<typeof useStreamingChatControls>[0];

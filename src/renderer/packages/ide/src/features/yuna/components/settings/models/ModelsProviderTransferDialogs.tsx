@@ -2,7 +2,7 @@
  * 模型面板的导入、导出与复制弹层组合。
  */
 
-import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
+import type { ProviderIdentitySettings } from '../../../../../../../agent-chat/src/utils/providerIdentitySettings';
 import type { UseModelProviderTransferResult } from './useModelProviderTransfer';
 import { ModelProviderExportDialog } from './ModelProviderExportDialog';
 import { ModelProviderImportDialog } from './ModelProviderImportDialog';

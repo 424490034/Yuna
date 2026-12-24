@@ -4,9 +4,9 @@
  */
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { I18nProvider } from '../../../../i18n';
-import type { VersionStatus } from '../../../../hooks/codeCli/types';
-import { VersionStatusCard } from '../VersionStatusCard';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { VersionStatus } from '../../../../../../../../agent-chat/src/hooks/codeCli/types';
+import { VersionStatusCard } from '../../../../../../../../agent-chat/src/components/settings/codeCli/VersionStatusCard';
 
 // info 构造最小可用的版本状态（仅覆盖必填字段）
 function makeStatus(overrides: Partial<VersionStatus> = {}): VersionStatus {

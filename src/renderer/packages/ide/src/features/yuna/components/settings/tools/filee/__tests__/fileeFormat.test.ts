@@ -16,8 +16,8 @@ import {
   isActiveTaskStatus,
   presetAcceptsSource,
   taskStatusClass,
-} from '../fileeFormat'
-import type { TFunction } from '../../../../../i18n/types'
+} from '../../../../../../../../../agent-chat/src/components/settings/tools/filee/fileeFormat'
+import type { TFunction } from '../../../../../../../../../agent-chat/src/i18n/types'
 
 // info 翻译桩：输出 key 与参数，便于断言
 const t = ((key: string, params?: Record<string, unknown>) =>

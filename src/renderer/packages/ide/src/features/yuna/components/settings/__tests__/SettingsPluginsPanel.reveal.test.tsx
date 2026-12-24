@@ -4,8 +4,8 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { SettingsPluginsPanel } from '../SettingsPluginsPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsPluginsPanel } from '../../../../../../../agent-chat/src/components/settings/SettingsPluginsPanel';
 
 /** 构造面板状态载荷（未安装插件，仅两个根目录） */
 function buildPluginState() {

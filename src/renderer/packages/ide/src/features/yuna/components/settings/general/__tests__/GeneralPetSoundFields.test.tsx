@@ -4,12 +4,12 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { makeTestPetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { makeTestPetSettings } from '../../../../../../../../agent-chat/src/vendor/main/utils/petDesktop/petSettings';
 import {
   GeneralPetSoundFields,
   type GeneralPetSoundFieldsProps,
-} from '../GeneralPetSoundFields';
+} from '../../../../../../../../agent-chat/src/components/settings/general/GeneralPetSoundFields';
 
 /** 设置快照工厂（保留原 mock 差异字段：播报关/音源 cue/峰谷关/无高峰时段） */
 const makeSettings = (

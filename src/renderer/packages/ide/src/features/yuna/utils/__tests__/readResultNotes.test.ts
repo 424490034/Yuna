@@ -1,7 +1,7 @@
 /** read 警告行装配纯函数：真实字段展示、多警告、缺字段隐藏、去重。 */
 
-import { defaultT } from '../../i18n';
-import { buildReadNoteLines, formatReadBytes } from '../readResultNotes';
+import { defaultT } from '../../../../../../agent-chat/src/i18n';
+import { buildReadNoteLines, formatReadBytes } from '../../../../../../agent-chat/src/utils/readResultNotes';
 
 describe('formatReadBytes', () => {
 	it('按 B/KB/MB 格式化真实字节数', () => {

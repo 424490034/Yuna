@@ -3,7 +3,7 @@
  * 语义遵循 VS Code 文件装饰：删除不向父目录传播，目录色取字典序首个可传播后代。
  */
 
-import { aggregateDirStatus, dirStatusOf, dirStatusTitleOf } from '../gitDecorate';
+import { aggregateDirStatus, dirStatusOf, dirStatusTitleOf } from '../../../../../../agent-chat/src/explorer/gitDecorate';
 
 describe('aggregateDirStatus', () => {
 	test('空 pathStatus 返回空聚合', () => {

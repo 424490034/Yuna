@@ -3,11 +3,11 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { readLocal, writeLocal } from '../../utils/localStore';
-import { useExplorerModel } from '../useExplorerModel';
-import { TREE_STATE_LS_KEY_PREFIX, TREE_STATE_VERSION } from '../treeStatePersistence';
+import { readLocal, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
+import { useExplorerModel } from '../../../../../../agent-chat/src/explorer/useExplorerModel';
+import { TREE_STATE_LS_KEY_PREFIX, TREE_STATE_VERSION } from '../../../../../../agent-chat/src/explorer/treeStatePersistence';
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
 	readLocal: jest.fn(),
 	writeLocal: jest.fn(),
 }));

@@ -1,7 +1,7 @@
 // 思考 run 合并测试：相邻思考块合并为单一展示 run、计时按分片求和不拆卡
 
-import type { AcpLiveBlock } from '../acpStreamAdapter';
-import { groupAcpThinkingRuns } from '../acpThinkingRuns';
+import type { AcpLiveBlock } from '../../../../../../agent-chat/src/utils/acpStreamAdapter';
+import { groupAcpThinkingRuns } from '../../../../../../agent-chat/src/utils/acpThinkingRuns';
 
 /** 构造思考块 */
 function think(id: string, text: string, startedAt: number, endedAt?: number): AcpLiveBlock {

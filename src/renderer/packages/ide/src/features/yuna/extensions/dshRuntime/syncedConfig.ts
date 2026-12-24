@@ -7,7 +7,7 @@
  *   - 一次 update 先写入全部变化字段再统一通知；激活释放后不再接收后续更新
  *   - 值比较为 JSON 结构相等（对象键序无关）
  */
-import { notifySubscribers } from './dshClientStoreBridge';
+import { notifySubscribers } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 
 /** 一次同步配置值（字段 → JSON 值） */
 export type SyncedConfigValues = Record<string, unknown>;

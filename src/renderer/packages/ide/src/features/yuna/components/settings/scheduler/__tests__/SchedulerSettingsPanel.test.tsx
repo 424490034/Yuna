@@ -3,14 +3,14 @@
  * 覆盖：列表渲染 / 空态 / 启停 / 立即执行 / 删除确认 / 错误态展示
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import { SchedulerSettingsPanel } from '../SchedulerSettingsPanel';
-import type { SchedulerTaskView } from '../schedulerClient';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { SchedulerSettingsPanel } from '../../../../../../../../agent-chat/src/components/settings/scheduler/SchedulerSettingsPanel';
+import type { SchedulerTaskView } from '../../../../../../../../agent-chat/src/components/settings/scheduler/schedulerClient';
 
 // info 请求 Hook 统一 mock：useRequest 内部用 useState 持有响应，run 后 setData 触发重渲染
 const runMock = jest.fn();
 
-jest.mock('../../../../../../hooks/useRequest', () => {
+jest.mock('../../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest', () => {
   const { useState } = jest.requireActual('react') as typeof import('react');
   return {
     useRequest: () => {
@@ -28,7 +28,7 @@ jest.mock('../../../../../../hooks/useRequest', () => {
 });
 
 // info 弹层容器依赖真实 DOM 结构，测试中直接挂 body
-jest.mock('../../../../utils/yunaPopupContainer', () => ({
+jest.mock('../../../../../../../../agent-chat/src/utils/yunaPopupContainer', () => ({
   getYunaRootPopupContainer: () => document.body,
 }));
 

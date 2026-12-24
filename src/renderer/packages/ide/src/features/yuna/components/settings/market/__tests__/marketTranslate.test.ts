@@ -3,7 +3,7 @@
  * 覆盖：首次请求与缓存命中 / 切回原文 / 语种切换 / 并发串行 / 取消响应不落缓存
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useMarketTranslate } from '../marketTranslate';
+import { useMarketTranslate } from '../../../../../../../../agent-chat/src/components/settings/market/marketTranslate';
 
 // info 接口层 mock：按调用参数返回译文，供缓存与请求次数断言
 const mockFetch = jest.fn();
@@ -14,7 +14,7 @@ function mockStableFetch(...args: unknown[]) {
 }
 
 // info 用固定 fetch 替换 useRequest，避免真实网络请求
-jest.mock('../../../../../../hooks/useRequest', () => ({
+jest.mock('../../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest', () => ({
 	useRequest: () => [{ data: undefined, loading: false }, mockStableFetch],
 }));
 

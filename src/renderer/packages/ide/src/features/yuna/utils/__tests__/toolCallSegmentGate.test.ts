@@ -1,4 +1,4 @@
-import { shouldRenderToolCallSegment } from '../toolCallSegmentGate';
+import { shouldRenderToolCallSegment } from '../../../../../../agent-chat/src/utils/toolCallSegmentGate';
 
 describe('shouldRenderToolCallSegment', () => {
 	it('live blocks 路径下即使处于抑制态也渲染（工具卡唯一来源）', () => {

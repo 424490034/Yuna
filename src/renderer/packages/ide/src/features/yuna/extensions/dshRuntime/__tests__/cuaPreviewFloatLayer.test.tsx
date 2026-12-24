@@ -8,19 +8,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { IpcMainKey } from '../../../../../../../../../main/consts';
+import { IpcMainKey } from '../../../../../../../agent-chat/src/vendor/main/consts';
 import { activateDshClientModule, resetDshClientActivationsForTest } from '../dshClientActivator';
 import {
   clearPluginClientCache,
   configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
-import { pluginSlotRegistry } from '../../pluginSlotsCore';
-import { PluginSlotOutlet } from '../../PluginSlotOutlet';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { PluginSlotOutlet } from '../../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
 import { resetDshModulesForTest } from '../dshModuleRegistry';
-import { resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
+import { resetDshConfigFormsForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
 import { resetProvidedServicesForTest } from '../dshContextShim';
-import { publishDshWorkspaceNavigationSnapshot } from '../dshWorkspaceNavigationBridge';
+import { publishDshWorkspaceNavigationSnapshot } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceNavigationBridge';
 
 /** 读取真实客户端 bundle 源码 */
 function readBundle(pkg: string): string {

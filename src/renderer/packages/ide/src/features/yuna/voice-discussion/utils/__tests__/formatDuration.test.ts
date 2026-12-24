@@ -2,7 +2,7 @@
  * formatDuration 测试：mm:ss 与 h:mm:ss 分段展示。
  */
 
-import { formatDuration } from '../formatDuration';
+import { formatDuration } from '../../../../../../../agent-chat/src/voice-discussion/utils/formatDuration';
 
 describe('formatDuration', () => {
   it('不足 1 小时：mm:ss 补零两位', () => {

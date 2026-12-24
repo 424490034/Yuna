@@ -10,7 +10,7 @@ import {
   setCompareSelection,
   useCompareSelection,
   type ExplorerCompareSelection,
-} from '../compareSelection';
+} from '../../../../../../agent-chat/src/explorer/compareSelection';
 
 /** 测试后清空基线（用例间状态隔离） */
 function resetState(): void {

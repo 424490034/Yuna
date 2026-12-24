@@ -1,8 +1,8 @@
 // info Dock 适配器引导：列出不可用适配器与安装提示，并引导到「设置 → 调试适配器」
 
 import { useMemo } from 'react';
-import type { DapAdapterItem } from '../../apis/dap';
-import { useI18n } from '../../i18n';
+import type { DapAdapterItem } from '../../../../../../agent-chat/src/apis/dap';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { EmptyHint, List, MutedText, SectionHeader, SectionTitle, StaticRow } from './debugDock.styles';
 
 /** 适配器引导 props */

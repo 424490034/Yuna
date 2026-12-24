@@ -6,8 +6,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { useAgentSidebarFilePreview } from '../useAgentSidebarFilePreview';
-import { AGENT_FILE_PREVIEW_RANGE_CHUNK_BYTES } from '../useAgentFileRangePreview';
-import type { AgentFilePreviewState } from '../useAgentFileReview';
+import { AGENT_FILE_PREVIEW_RANGE_CHUNK_BYTES } from '../../../../../../agent-chat/src/hooks/useAgentFileRangePreview';
+import type { AgentFilePreviewState } from '../../../../../../agent-chat/src/hooks/useAgentFileReview';
 
 /** shell 调用处理器：channel + 已归一化的参数数组 */
 type InvokeHandler = (channel: string, args: unknown[]) => Promise<unknown>;

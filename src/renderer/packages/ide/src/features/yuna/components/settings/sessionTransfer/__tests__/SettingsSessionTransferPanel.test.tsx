@@ -4,13 +4,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import { I18nProvider } from '../../../../i18n';
-import { SettingsSessionTransferPanel } from '../SettingsSessionTransferPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { SettingsSessionTransferPanel } from '../../../../../../../../agent-chat/src/components/settings/sessionTransfer/SettingsSessionTransferPanel';
 
 /** RPC 请求替身 */
 const request = jest.fn();
 
-jest.mock('../../../../apis/sessionPack', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/sessionPack', () => ({
   useSessionPackRpc: () => [{}, request],
 }));
 

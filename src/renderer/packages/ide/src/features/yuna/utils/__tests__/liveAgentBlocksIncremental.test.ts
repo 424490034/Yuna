@@ -5,7 +5,7 @@ import {
 	applyLiveAgentChatPayload,
 	createEmptyLiveAgentBlocks,
 	type LiveAgentBlocksState,
-} from '../liveAgentBlocks';
+} from '../../../../../../agent-chat/src/utils/liveAgentBlocks';
 
 describe('applyLiveAgentChatPayload changed 下标集', () => {
 	it('delta 追加 → changed 仅含尾块下标', () => {

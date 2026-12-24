@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import { TerminalHotkeyMatcher } from './terminalHotkeyMatcher';
 
 const INPUT_TIMEOUT_MS = 1000;

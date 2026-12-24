@@ -25,7 +25,7 @@ jest.mock('../pluginSlotActivator', () => ({
   },
 }));
 
-jest.mock('../dshRuntime/dshConfigFormsBridge', () => ({
+jest.mock('../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge', () => ({
   bindDshConfigFormsShell: jest.fn(),
   registerDshConfigNamespaceAlias: jest.fn(),
 }));
@@ -35,7 +35,7 @@ jest.mock('../pluginClientLoader', () => ({
   putPluginClientSource: jest.fn(),
 }));
 
-jest.mock('../../../../config/setupAxios', () => ({ getServePort: () => 15000 }));
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({ getServePort: () => 15000 }));
 
 import { usePluginClientSlots } from '../usePluginClientSlots';
 import {

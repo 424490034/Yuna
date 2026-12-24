@@ -7,7 +7,7 @@ import {
   hydrateLocalStore,
   readLocal,
   writeLocal,
-} from '../utils/localStore';
+} from '../../../../../agent-chat/src/utils/localStore';
 import {
   SESSION_ARCHIVE_FILTER_STORAGE_KEY,
   parseSessionArchiveFilter,

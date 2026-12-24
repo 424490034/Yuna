@@ -1,6 +1,6 @@
 import { useCallback, type MutableRefObject } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import type { TFunction } from '../i18n';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
 
 export type EditActionKind = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll';
 

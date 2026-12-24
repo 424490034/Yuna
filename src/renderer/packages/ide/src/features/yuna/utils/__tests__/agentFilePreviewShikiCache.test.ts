@@ -6,8 +6,8 @@ import {
 	AGENT_FILE_PREVIEW_SHIKI_MAX_LINES,
 	computeAgentFilePreviewLineHtmls,
 	shikiLineToInlineHtml,
-} from '../agentFilePreviewShiki';
-import type { AgentFilePreviewRow } from '../agentFilePreviewDiff';
+} from '../../../../../../agent-chat/src/utils/agentFilePreviewShiki';
+import type { AgentFilePreviewRow } from '../../../../../../agent-chat/src/utils/agentFilePreviewDiff';
 
 /** 构造只统计调用次数的高亮器桩，用于验证缓存与上限，不涉及真实语法着色 */
 function createCountingHighlighter(): { highlighter: Highlighter; calls: () => number } {

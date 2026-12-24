@@ -6,8 +6,8 @@
  */
 import { useCallback } from 'react';
 
-import type { SideConversationTab } from '../../types/threadTypes';
-import type { TFunction } from '../../i18n';
+import type { SideConversationTab } from '../../../../../../agent-chat/src/types/threadTypes';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import type { SideConversationVariant } from './SideConversationHost';
 
 export interface SideConversationTabsProps {

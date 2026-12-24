@@ -4,14 +4,14 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { AGENT_NUMERIC_FIELD_SPECS } from '../../../utils/agentNumericFieldValidation';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { AGENT_NUMERIC_FIELD_SPECS } from '../../../../../../../agent-chat/src/utils/agentNumericFieldValidation';
 import {
 	parseMaxToolRoundsOptionValue,
 	resolveMaxToolRoundsOptionValue,
-} from '../../../utils/maxToolRoundsSetting';
-import { AgentNumericInputField } from '../AgentNumericSettingField';
-import { AgentNumericSelectField } from '../AgentNumericSelectField';
+} from '../../../../../../../agent-chat/src/utils/maxToolRoundsSetting';
+import { AgentNumericInputField } from '../../../../../../../agent-chat/src/components/settings/AgentNumericSettingField';
+import { AgentNumericSelectField } from '../../../../../../../agent-chat/src/components/settings/AgentNumericSelectField';
 
 const serviceSpec = AGENT_NUMERIC_FIELD_SPECS.serviceRegistryLimit;
 const toolApprovalSpec = AGENT_NUMERIC_FIELD_SPECS.toolApprovalIdleTimeoutMs;

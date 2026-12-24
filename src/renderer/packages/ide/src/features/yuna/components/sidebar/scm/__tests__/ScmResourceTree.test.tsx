@@ -1,19 +1,19 @@
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ScmGroupHeader, type ScmGroupHeaderProps } from '../ScmGroupHeader';
-import { ScmResourceRow, type ScmResourceRowLabels, type ScmResourceRowProps } from '../ScmResourceRow';
-import { ScmResourceTree, type ScmResourceTreeProps, type ScmResourceTreeSelection } from '../ScmResourceTree';
-import type { ScmGroup, ScmResource } from '../types';
+import { ScmGroupHeader, type ScmGroupHeaderProps } from '../../../../../../../../agent-chat/src/components/sidebar/scm/ScmGroupHeader';
+import { ScmResourceRow, type ScmResourceRowLabels, type ScmResourceRowProps } from '../../../../../../../../agent-chat/src/components/sidebar/scm/ScmResourceRow';
+import { ScmResourceTree, type ScmResourceTreeProps, type ScmResourceTreeSelection } from '../../../../../../../../agent-chat/src/components/sidebar/scm/ScmResourceTree';
+import type { ScmGroup, ScmResource } from '../../../../../../../../agent-chat/src/components/sidebar/scm/types';
 
 // 文件图标桩：避免引入 react-dom/server
-jest.mock('../../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: ({ fileName, isDirectory }: { fileName: string; isDirectory: boolean }) => (
 		<span data-testid="file-icon">{isDirectory ? `dir:${fileName}` : `file:${fileName}`}</span>
 	),
 }));
 
 // 图标桩：只保留测试需要的标识类
-jest.mock('../../../common/icons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/icons', () => ({
 	IconChevron: ({ className }: { className?: string }) => <span data-testid="chevron" className={className} />,
 	IconPlus: () => <span data-testid="icon-add" />,
 	IconCloseSmall: () => <span data-testid="icon-remove" />,

@@ -2,7 +2,7 @@
  * 编辑器批量关闭目标筛选（纯函数）。
  * 只负责算出「哪些 tab 要关」，实际关闭必须由 glue 走关闭链（脏确认 + tab 池清理 + 模型释放）。
  */
-import type { EditorGroupModel } from '../hooks/useEditorGroups';
+import type { EditorGroupModel } from '../../../../../agent-chat/src/hooks/useEditorGroups';
 
 /** 取组内 pinned 集合（未登记时为空） */
 function pinnedOf(g: EditorGroupModel): readonly string[] {

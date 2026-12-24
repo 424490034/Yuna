@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TFunction } from '../../i18n';
-import { FileTypeIcon } from '../common/fileTypeIcons';
-import { IconCloseSmall } from '../common/icons';
-import type { TerminalProfile } from './terminalSettings';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { FileTypeIcon } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
+import { IconCloseSmall } from '../../../../../../agent-chat/src/components/common/icons';
+import type { TerminalProfile } from '../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 import { TerminalAuthPromptModal } from './TerminalAuthPromptModal';
 
 type YunaShell = NonNullable<Window['yunaShell']>;

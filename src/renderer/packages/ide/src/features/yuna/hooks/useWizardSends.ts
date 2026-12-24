@@ -1,9 +1,9 @@
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
-import { segmentsToWireText, type ComposerSegment } from '../utils/composerSegments';
-import type { TFunction } from '../i18n';
-import type { ChatMessage } from '../types/threadTypes';
-import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
-import type { AgentRuleScope } from '../types/agentSettingsTypes';
+import { segmentsToWireText, type ComposerSegment } from '../../../../../agent-chat/src/utils/composerSegments';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { ChatMessage } from '../../../../../agent-chat/src/types/threadTypes';
+import type { ComposerMode } from '../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
+import type { AgentRuleScope } from '../../../../../agent-chat/src/types/agentSettingsTypes';
 
 export type WizardPending = {
 	tailSegments: ComposerSegment[];

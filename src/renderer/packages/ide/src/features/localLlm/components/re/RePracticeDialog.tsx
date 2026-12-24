@@ -11,7 +11,7 @@ import type {
 } from '../../../../../../../../shared/localLlm/rePractice';
 import type { ReBatchStatus } from '../../../../../../../../shared/localLlm/reBatch';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { Field, Row, PoolWrap, TaskCard, Prompt, Hint } from './rePracticeDialogStyled';
 
 // 练习窗口属性

@@ -5,18 +5,18 @@ import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-import { I18nProvider } from '../../../i18n';
-import { ChatComposer } from '../ChatComposer';
-import { composerSegmentsActions } from '../../../utils/composerStore';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { ChatComposer } from '../../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { composerSegmentsActions } from '../../../../../../../agent-chat/src/utils/composerStore';
 
 // info 文件图标与设置卡片无关，替换为空实现避免服务端渲染依赖
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
   FileTypeIcon: () => null,
   fileTypeIconHtmlForRelPath: () => '',
   isRasterImageRelPath: () => false,
 }));
 // info Git 行使用外壳上下文，这里只验证输入区按键
-jest.mock('../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
   useAppShellChromeCore: () => ({ shell: undefined, t: (key: string) => key }),
   useAppShellGitMeta: () => ({
     gitBranch: '',
@@ -27,13 +27,13 @@ jest.mock('../../shell/appShellContexts', () => ({
   useAppShellGitActions: () => ({ setGitBranchPickerOpen: () => undefined }),
   useAppShellSettings: () => ({ agentCustomization: {}, setAgentCustomization: () => undefined }),
 }));
-jest.mock('../../../utils/acpStreamStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/acpStreamStore', () => ({
   useAcpVisibleBound: () => null,
 }));
-jest.mock('../../../hooks/useSttSettings', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useSttSettings', () => ({
   useSttSettings: () => ({ enabled: false, language: 'auto', submitTrigger: 'release' }),
 }));
-jest.mock('../../../hooks/useVoiceConversation', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useVoiceConversation', () => ({
   useVoiceConversation: () => ({
     status: 'idle',
     error: null,

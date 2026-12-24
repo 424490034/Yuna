@@ -16,8 +16,8 @@ import {
 	selectDebugSession,
 	subscribeDebugState,
 	type IdeDapStateEvent,
-} from '../debugStateStore';
-import type { IdeDapSessionSnapshot } from '../../types/ipcTypes';
+} from '../../../../../../agent-chat/src/utils/debugStateStore';
+import type { IdeDapSessionSnapshot } from '../../../../../../agent-chat/src/types/ipcTypes';
 
 /** 构造会话快照 */
 function buildSession(id: string, overrides: Partial<IdeDapSessionSnapshot> = {}): IdeDapSessionSnapshot {

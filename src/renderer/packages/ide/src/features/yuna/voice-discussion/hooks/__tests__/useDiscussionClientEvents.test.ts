@@ -4,12 +4,12 @@
  * 无归属事件放行兼容旧广播路径。
  */
 
-import type { DiscussionEvent, DiscussionSnapshot } from '../../../../../../../../../shared/ide/discussionSettings';
+import type { DiscussionEvent, DiscussionSnapshot } from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
 import {
   buildCoreFromSnapshot,
   INITIAL_CORE_STATE,
   reduceDiscussionEvent,
-} from '../useDiscussionClientEvents';
+} from '../../../../../../../agent-chat/src/voice-discussion/hooks/useDiscussionClientEvents';
 
 /** 构造会话快照（最小字段，sessionId 可指定） */
 function makeSnapshot(sessionId: string): DiscussionSnapshot {

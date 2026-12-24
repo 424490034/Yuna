@@ -3,14 +3,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import type { CapabilitySettings } from '../../../../../../../../../shared/ide/capabilitySettings';
-import { I18nProvider } from '../../../i18n';
-import { SettingsExternalCallsPanel } from '../external/SettingsExternalCallsPanel';
+import type { CapabilitySettings } from '../../../../../../../agent-chat/src/vendor/shared/ide/capabilitySettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsExternalCallsPanel } from '../../../../../../../agent-chat/src/components/settings/external/SettingsExternalCallsPanel';
 
 /** Relay RPC 替身 */
 const relayRequest = jest.fn();
 
-jest.mock('../../../apis/browserRelay', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/browserRelay', () => ({
   useBrowserRelayRpc: () => [{}, relayRequest],
 }));
 

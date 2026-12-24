@@ -1,7 +1,7 @@
 /** 编辑器历史下拉：水位线展开/收起、搜索态不折叠与仅归档空态。 */
 import { fireEvent, render, screen } from '@testing-library/react';
-import { defaultT } from '../../../i18n';
-import type { ThreadInfo } from '../../../types/threadTypes';
+import { defaultT } from '../../../../../../../agent-chat/src/i18n';
+import type { ThreadInfo } from '../../../../../../../agent-chat/src/types/threadTypes';
 import { EditorChatHistoryBody } from '../EditorChatHistoryBody';
 
 /** 各用例可替换的归档上下文投影。 */

@@ -17,7 +17,7 @@ import {
   buildTerminalSnapshotContent,
   buildTerminalSnapshotRelPath,
   TERMINAL_SNAPSHOT_REL_DIR,
-} from '../../../../../../renderer/packages/ide/src/features/yuna/utils/terminalSnapshot';
+} from '../../../../../../renderer/packages/agent-chat/src/utils/terminalSnapshot';
 
 describe('终端选区快照注入（端到端）', () => {
   let root = '';

@@ -10,9 +10,9 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 
-import { I18nProvider } from '../../../../i18n';
-import { PluginConfigModal } from '../PluginConfigModal';
-import { pluginSlotRegistry } from '../../../../extensions/pluginSlotsCore';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PluginConfigModal } from '../../../../../../../../agent-chat/src/components/settings/plugins/PluginConfigModal';
+import { pluginSlotRegistry } from '../../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 describe('PluginConfigModal 控件投影', () => {
   beforeAll(() => {

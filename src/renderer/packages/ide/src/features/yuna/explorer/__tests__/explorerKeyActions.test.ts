@@ -4,10 +4,10 @@
  */
 
 import type React from 'react';
-import { handleExplorerTreeKeyDown } from '../explorerKeyActions';
-import type { ExplorerKeyActionContext } from '../hooks/useExplorerKeyHandler';
-import type { ExplorerNode } from '../explorerModel';
-import type { ExplorerRow } from '../flattenRows';
+import { handleExplorerTreeKeyDown } from '../../../../../../agent-chat/src/explorer/explorerKeyActions';
+import type { ExplorerKeyActionContext } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerKeyHandler';
+import type { ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import type { ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
 
 /** 构造文件行（单段 trail，无压缩链） */
 function makeFileRow(): ExplorerRow {

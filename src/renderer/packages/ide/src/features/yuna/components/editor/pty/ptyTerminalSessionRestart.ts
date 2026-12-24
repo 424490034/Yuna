@@ -10,8 +10,8 @@
  * 4) 交由引擎切换绑定会话 id 重新订阅（sessionSubscribe 回放去重逻辑复用）。
  */
 
-import { createShellIntegrationNonce, registerShellIntegrationNonce } from './shellIntegrationNonceRegistry';
-import { loadTerminalSettings } from '../terminalShared/terminalSettings';
+import { createShellIntegrationNonce, registerShellIntegrationNonce } from '../../../../../../../agent-chat/src/components/editor/pty/shellIntegrationNonceRegistry';
+import { loadTerminalSettings } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 
 /** 重启结果（oldSessionId 供面板执行 pane 树换绑与旧 pty 回收，避免 exit 监听误关标签） */
 export type PtyTerminalSessionRestartResult =

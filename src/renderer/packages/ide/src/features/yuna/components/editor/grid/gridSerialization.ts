@@ -3,7 +3,7 @@
  * 实现 delta spec 的序列化/恢复语义（ISerializedGrid 往返与失败回落，见 specs/ide-editor-groups/spec.md）。
  */
 
-import type { GridBranch, GridNode, GridOrientation } from './gridModel';
+import type { GridBranch, GridNode, GridOrientation } from '../../../../../../../agent-chat/src/components/editor/grid/gridModel';
 
 /** 序列化叶节点 */
 export interface ISerializedLeafNode {

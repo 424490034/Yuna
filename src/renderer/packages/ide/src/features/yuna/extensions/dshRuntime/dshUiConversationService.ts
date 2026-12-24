@@ -1,7 +1,7 @@
 /** 官方 uiConversation 的宿主登记面；IDE 继续负责实际消息渲染。 */
 
-import { notifySubscribers, type ObservableSnapshot } from './dshClientStoreBridge';
-import { dshRetainedSessionService } from './sessions/dshRetainedSessionService';
+import { notifySubscribers, type ObservableSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import { dshRetainedSessionService } from '../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshRetainedSessionService';
 import { dshConversationRuntime } from './dshConversationRuntime';
 
 type Definition = Record<string, unknown>;

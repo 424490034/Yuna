@@ -3,11 +3,11 @@
  */
 
 import { useCallback, useDeferredValue, useMemo } from 'react';
-import type { TFunction } from '../../../i18n';
-import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
-import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
-import type { OpenClawAccountItem } from '../../../hooks/useOpenClawAccounts';
-import type { OpenClawModelBridgeData } from '../openclawModelBridge';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
+import type { ProviderIdentitySettings } from '../../../../../../../agent-chat/src/utils/providerIdentitySettings';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../../agent-chat/src/utils/modelCatalog';
+import type { OpenClawAccountItem } from '../../../../../../../agent-chat/src/hooks/useOpenClawAccounts';
+import type { OpenClawModelBridgeData } from '../../../../../../../agent-chat/src/components/settings/openclawModelBridge';
 
 /** hook 入参 */
 export interface UseModelsPanelCatalogProps {

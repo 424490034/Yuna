@@ -1,15 +1,15 @@
 // info 会话列表行摘要纯函数测试：相对时间单位、双语文案与用量占位
 
-import { createTranslate, interpolate } from '../../i18n';
-import type { TFunction } from '../../i18n';
-import { messagesEn } from '../../i18n/messages.en';
+import { createTranslate, interpolate } from '../../../../../../agent-chat/src/i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { messagesEn } from '../../../../../../agent-chat/src/i18n/messages.en';
 import {
 	formatSessionAbsoluteTime,
 	formatSessionRelativeTime,
 	formatSessionUsageSummary,
 	resolveSessionRelativeTime,
 	resolveSessionUsageTotal,
-} from '../agentSessionRowSummary';
+} from '../../../../../../agent-chat/src/utils/agentSessionRowSummary';
 
 /** 中文翻译函数 */
 const tZh = createTranslate('zh-CN');

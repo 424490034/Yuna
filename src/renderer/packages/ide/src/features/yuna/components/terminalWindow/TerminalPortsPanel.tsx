@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { TFunction } from '../../i18n';
-import type { TerminalPortForward, TerminalProfile } from './terminalSettings';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { TerminalPortForward, TerminalProfile } from '../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 
 type PortCheckStatus = 'checking' | 'listening' | 'closed' | 'remote-unchecked' | 'unknown';
 

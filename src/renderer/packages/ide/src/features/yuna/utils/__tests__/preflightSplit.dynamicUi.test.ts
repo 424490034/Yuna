@@ -4,8 +4,8 @@
  * 背景：无 outcome_marker 时仅末尾连续 markdown 作为收尾正文外置，
  * dynamic_ui 等过程内容在正文输出前统一留在过程区壳内。
  */
-import type { AssistantSegment } from '../agentChatSegments';
-import { splitPreflightAndOutcome, type RenderUnit } from '../preflightSplit';
+import type { AssistantSegment } from '../../../../../../agent-chat/src/utils/agentChatSegments';
+import { splitPreflightAndOutcome, type RenderUnit } from '../../../../../../agent-chat/src/utils/preflightSplit';
 
 /** 构造 markdown 渲染单元 */
 const md = (text: string): RenderUnit => ({ type: 'markdown', text });

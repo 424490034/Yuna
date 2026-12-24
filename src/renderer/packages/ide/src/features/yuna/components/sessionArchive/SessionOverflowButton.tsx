@@ -2,7 +2,7 @@
  * 会话水位线末尾按钮：展开剩余会话，全部显示后转为收起。
  */
 
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 /** 水位线按钮属性。 */
 interface Props {

@@ -10,7 +10,7 @@ import type {
   PetTaskThreadRow,
   PetTaskWorkspaceGroup,
 } from '../../../../main/utils/petDesktop/petTaskGroups';
-import type { ChatMessage } from '../../../packages/ide/src/features/yuna/panelEntry';
+import type { ChatMessage } from '../../../packages/agent-chat/src/panelEntry';
 import type {
   PetChatMemoryMessage,
 } from '../../../../main/utils/petDesktop/petChatMemory';

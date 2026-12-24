@@ -1,13 +1,13 @@
 /**
  * @jest-environment node
  */
-import type { DshSessionEvent, DshSessionEventEntry } from '../../../../../../../../../shared/ide/dshSessionEventTypes';
+import type { DshSessionEvent, DshSessionEventEntry } from '../../../../../../../agent-chat/src/vendor/shared/ide/dshSessionEventTypes';
 import {
   DshConversationRuntime,
   type DshConversationViewBuilder,
   type DshConversationViewNode,
 } from '../dshConversationRuntime';
-import type { DshSessionEventSource } from '../sessions/dshSessionScopeTypes';
+import type { DshSessionEventSource } from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 function event(type: string, seq: number, data: DshSessionEvent['data']): DshSessionEvent {
   return { type, seq, time: seq, data };

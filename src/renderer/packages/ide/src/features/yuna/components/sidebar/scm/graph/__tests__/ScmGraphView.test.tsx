@@ -3,10 +3,10 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import { ScmGraphView, type ScmGraphViewProps } from '../ScmGraphView';
-import type { GraphShell } from '../types';
-import type { GraphCommit } from '../../../../../types/scmGraph';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { ScmGraphView, type ScmGraphViewProps } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/ScmGraphView';
+import type { GraphShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
+import type { GraphCommit } from '../../../../../../../../../agent-chat/src/types/scmGraph';
 
 // 虚拟滚动桩：按 count 全量产出虚拟项
 jest.mock('@tanstack/react-virtual', () => ({

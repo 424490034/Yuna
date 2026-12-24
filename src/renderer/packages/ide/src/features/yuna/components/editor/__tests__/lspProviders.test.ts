@@ -2,8 +2,8 @@
  * lspProviders 单测：注册幂等、保留语言让位、RPC 异常降级。
  */
 import type * as Monaco from 'monaco-editor';
-import type { YunaShellAPI } from '../../../types/yunaShell';
-import type { YunaFolder } from '../../../utils/workspaceFolders';
+import type { YunaShellAPI } from '../../../../../../../agent-chat/src/types/yunaShell';
+import type { YunaFolder } from '../../../../../../../agent-chat/src/utils/workspaceFolders';
 import { disposeLspProviders, ensureLspProviders } from '../lspProviders';
 
 /** 测试工作区 folder（主根） */

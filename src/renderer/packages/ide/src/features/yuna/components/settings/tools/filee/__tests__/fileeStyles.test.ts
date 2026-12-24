@@ -12,7 +12,7 @@ const RAW_COLOR_PATTERN = /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(/g
 describe('Filee 面板样式', () => {
   it('存在转换内核分区且只使用 --void-* 令牌', () => {
     const css = readFileSync(
-      join(process.cwd(), 'src/renderer/packages/ide/src/features/yuna/styles/index.css'),
+      join(process.cwd(), 'src/renderer/packages/agent-chat/src/styles/index.css'),
       'utf8',
     )
     const start = css.indexOf('/* ===== Filee 转换内核面板 ===== */')

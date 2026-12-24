@@ -6,7 +6,7 @@ import {
 	nativeWindowChromeFromAppearance,
 	normalizeAppearanceSettings,
 	type AppAppearanceSettings,
-} from '../utils/appearanceSettings';
+} from '../../../../../agent-chat/src/utils/appearanceSettings';
 import { resolveAppearanceForScheme } from '../utils/appearanceScheme';
 import { useAppColorScheme } from '../utils/useAppColorScheme';
 import {
@@ -15,23 +15,23 @@ import {
 	readPrefersDark,
 	readStoredColorMode,
 	resolveEffectiveScheme,
-} from '../utils/colorMode';
-import { resolveEditorThemeForAppearance } from '../utils/editorThemeData';
+} from '../../../../../agent-chat/src/utils/colorMode';
+import { resolveEditorThemeForAppearance } from '../../../../../agent-chat/src/utils/editorThemeData';
 import {
 	INITIAL_WINDOW_THEME_STORAGE_KEY,
 	persistInitialWindowThemeSnapshot,
 	type InitialWindowThemeSnapshot,
-} from '../utils/initialWindowTheme';
-import type { AppLocale, TFunction } from '../i18n';
+} from '../../../../../agent-chat/src/utils/initialWindowTheme';
+import type { AppLocale, TFunction } from '../../../../../agent-chat/src/i18n';
 import type {
 	AppShellChromeCoreValue,
 	AppShellChromeLayoutValue,
 	AppShellChromeThemeValue,
 	AppShellSettingsValue,
 	AppShellWorkspaceValue,
-} from '../components/shell/appShellContexts';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { useSettings } from '../hooks/useSettings';
+} from '../../../../../agent-chat/src/components/shell/appShellContexts';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import type { useSettings } from '../../../../../agent-chat/src/hooks/useSettings';
 import { useStableSettingsSlice } from './settingsSlice';
 
 type SettingsHook = ReturnType<typeof useSettings>;

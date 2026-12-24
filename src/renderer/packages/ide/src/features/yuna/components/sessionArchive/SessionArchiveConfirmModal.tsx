@@ -3,13 +3,13 @@
  */
 
 import { Button } from 'antd';
-import type { TFunction } from '../../i18n';
-import { useI18n } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import type {
   SessionArchiveActivity,
   SessionArchiveConfirmRequest,
 } from '../../types/sessionArchiveTypes';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import { EditorThemeModal } from '../../../../../../agent-chat/src/components/common/editorThemeModal.styles';
 
 /** 确认框属性。 */
 interface Props {

@@ -26,24 +26,24 @@ import { NodeIPCServerUrl } from '../../../consts/request';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../shared/data/presets/codeCliTools';
 import type { CodeCli } from '../../../../../../../shared/types/codeCli';
 
-import { ChatMarkdown } from './panel/ChatMarkdown';
-import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
-import { type ComposerAnchorSlot } from './panel/ChatComposer';
-import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { ChatMarkdown } from '../../../../../agent-chat/src/components/panel/ChatMarkdown';
+import { type CfgApprovalDecision } from '../../../../../agent-chat/src/components/panel/CfgApprovalCard';
+import { type ComposerAnchorSlot } from '../../../../../agent-chat/src/components/panel/ChatComposer';
+import { ComposerLoopStatusBar } from '../../../../../agent-chat/src/components/panel/ComposerLoopStatusBar';
 import { ComposerRetryStatusBar } from './panel/ComposerRetryStatusBar';
 import { CleanseStatusCard } from './panel/CleanseStatusCard';
-import { useThreadCost } from '../hooks/useThreadCost';
-import { useLoopRunStatus } from '../hooks/loopRunStore';
-import { useAutoRetryStatus } from '../hooks/autoRetryStore';
-import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
-import { AgentSessionPanel } from './panel/AgentSessionPanel';
-import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
-import { useComposerSlashExtras } from './panel/useComposerSlashExtras';
+import { useThreadCost } from '../../../../../agent-chat/src/hooks/useThreadCost';
+import { useLoopRunStatus } from '../../../../../agent-chat/src/hooks/loopRunStore';
+import { useAutoRetryStatus } from '../../../../../agent-chat/src/hooks/autoRetryStore';
+import { clearCleanseRunState, useCleanseRunStatus } from '../../../../../agent-chat/src/hooks/cleanseRunStore';
+import { AgentSessionPanel } from '../../../../../agent-chat/src/components/panel/AgentSessionPanel';
+import { TeamRoleWorkflowPanel } from '../../../../../agent-chat/src/components/panel/TeamRoleWorkflowPanel';
+import { useComposerSlashExtras } from '../../../../../agent-chat/src/components/panel/useComposerSlashExtras';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
-import { AgentAgentCenterColumn } from './shell/AgentAgentCenterColumn';
+import { AgentAgentCenterColumn } from '../../../../../agent-chat/src/components/shell/AgentAgentCenterColumn';
 import { AppProvider } from './shell/AppContext';
-import { ComposerActionsProvider } from './shell/ComposerActionsContext';
-import { displayThreadTitle } from './shell/threadRowUi';
+import { ComposerActionsProvider } from '../../../../../agent-chat/src/components/shell/ComposerActionsContext';
+import { displayThreadTitle } from '../../../../../agent-chat/src/components/shell/threadRowUi';
 import { runDesktopShellInit } from './shell/desktopShellInit';
 import { TerminalWindowSurface } from './TerminalWindowSurface';
 import { AgentBrowserWindowSurface } from './AgentBrowserWindowSurface';
@@ -55,32 +55,32 @@ import {
   readStoredShellLayoutModeFromKey,
   writeStoredShellLayoutMode,
   type ShellLayoutMode,
-} from './shell/shellLayoutStorage';
-import { readStartupWindowPreference } from '../utils/preferencesSettings';
-import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
-import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
-import { usePluginSlotRegistrations } from '../extensions/usePluginSlotRegistrations';
+} from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import { readStartupWindowPreference } from '../../../../../agent-chat/src/utils/preferencesSettings';
+import { dedupeToolPermissionRules } from '../../../../../agent-chat/src/utils/toolPermissionRules';
+import { extractAssistantTextForDisplay } from '../../../../../agent-chat/src/utils/agentStructuredMessage';
+import { usePluginSlotRegistrations } from '../../../../../agent-chat/src/extensions/usePluginSlotRegistrations';
 import { createDshIdeSessionCatalog } from '../extensions/dshRuntime/sessions/dshSessionCatalog';
-import { dshRetainedSessionService } from '../extensions/dshRuntime/sessions/dshRetainedSessionService';
-import { createDshSubagentCatalogProjection, DSH_OPEN_SUBAGENT_SESSION_EVENT, type DshSubagentAddress } from '../extensions/dshRuntime/dshSubagentProjection';
+import { dshRetainedSessionService } from '../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshRetainedSessionService';
+import { createDshSubagentCatalogProjection, DSH_OPEN_SUBAGENT_SESSION_EVENT, type DshSubagentAddress } from '../../../../../agent-chat/src/extensions/dshRuntime/dshSubagentProjection';
 import { dshSessionStatusService } from '../extensions/dshRuntime/dshSessionStatusService';
 import { syncIdePendingInteractions } from '../extensions/dshRuntime/dshUiSessionPendingService';
 import { DshIdeSessionDriver } from '../extensions/dshRuntime/sessions/dshIdeSessionDriver';
-import { getDshWorkspacesHostService } from '../extensions/dshRuntime/dshWorkspaceHostAdapter';
+import { getDshWorkspacesHostService } from '../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceHostAdapter';
 import {
   publishDshWorkspaceNavigationSnapshot,
   registerDshWorkspaceNavigationHost,
-} from '../extensions/dshRuntime/dshWorkspaceNavigationBridge';
-import { getDshSidebarRightService } from '../extensions/dshRuntime/dshSidebarRightService';
+} from '../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceNavigationBridge';
+import { getDshSidebarRightService } from '../../../../../agent-chat/src/extensions/dshRuntime/dshSidebarRightService';
 import {
   isLocalStoreHydrated,
   readLocal,
   writeLocal,
-} from '../utils/localStore';
+} from '../../../../../agent-chat/src/utils/localStore';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import { revealWithTimeout } from '../utils/revealWithTimeout';
-import { stripPlanFrontmatterForPreview } from '../utils/editorMarkdownView';
-import { clearTabPendingReveal } from '../utils/pendingReveal';
+import { stripPlanFrontmatterForPreview } from '../../../../../agent-chat/src/utils/editorMarkdownView';
+import { clearTabPendingReveal } from '../../../../../agent-chat/src/utils/pendingReveal';
 import {
   AppShellProviders,
   useAppShellChromeCore,
@@ -91,7 +91,7 @@ import {
   useAppShellGitMeta,
   useAppShellGitFiles,
   useAppShellSettings,
-} from './shell/appShellContexts';
+} from '../../../../../agent-chat/src/components/shell/appShellContexts';
 import { AppShellMenubar } from './shell/AppShellMenubar';
 import { AppShellOverlays } from './shell/AppShellOverlays';
 import { ArchiveSearchModal } from './archiveSearch/ArchiveSearchModal';
@@ -104,7 +104,7 @@ import type {
 } from './shell/ShellWorkspaceColumns';
 import { ShellWorkspaceGrid } from './shell/ShellWorkspaceGrid';
 import { ThreadItem } from './shell/ThreadItem';
-import { AgentSidebarThreadItem } from './shell/AgentSidebarThreadItem';
+import { AgentSidebarThreadItem } from '../../../../../agent-chat/src/components/shell/AgentSidebarThreadItem';
 import { useDshArchivedSessionIds } from '../hooks/useSessionArchiveState';
 import { useSessionArchiveActions } from '../hooks/useSessionArchiveActions';
 import {
@@ -129,10 +129,10 @@ import {
   readStoredWorkspaceLauncher,
   type WorkspaceLauncherTool,
   workspaceLauncherLabel,
-} from './shell/workspaceLaunchers';
-import { DevProfiler } from './common/devProfiler';
+} from '../../../../../agent-chat/src/components/shell/workspaceLaunchers';
+import { DevProfiler } from '../../../../../agent-chat/src/components/common/devProfiler';
 import { MessagesScrollSync, UpdateReadyToast } from './AppMainWorkspace.parts';
-import { CodiconFontGlobal } from '../styles/codiconFont';
+import { CodiconFontGlobal } from '../../../../../agent-chat/src/styles/codiconFont';
 
 const EditorMainPanel = lazy(async () => {
   // info 编辑器分包与扩展宿主引导并行下载：面板挂载由 editorInfrastructureReady 门禁把守
@@ -160,67 +160,67 @@ import {
   type ChatPlanExecutePayload,
   type ThreadContextUsage,
   type TurnTokenUsage,
-} from '../types/ipcTypes';
+} from '../../../../../agent-chat/src/types/ipcTypes';
 import {
   type SettingsNavRequest,
   isKnownSettingsNavRequest,
   type SettingsPageProps,
-} from '../types/settingsNav';
-import { agentChangeKeyFromDiff } from '../utils/agentChatSegments';
+} from '../../../../../agent-chat/src/types/settingsNav';
+import { agentChangeKeyFromDiff } from '../../../../../agent-chat/src/utils/agentChatSegments';
 import {
   clearPersistedAgentFileChanges,
   hashAgentAssistantContent,
   readPersistedAgentFileChanges,
-} from '../utils/agentFileChangesPersist';
+} from '../../../../../agent-chat/src/utils/agentFileChangesPersist';
 import {
   normalizeWorkspaceRelPath,
   workspaceRelPathsEqual,
-} from '../utils/agentFileChangesFromGit';
+} from '../../../../../agent-chat/src/utils/agentFileChangesFromGit';
 import { filterTabsForDiskReconcile } from '../utils/workspaceTabReconcile';
-import { buildConversationRenderKey } from '../utils/agentTurnFocus';
-import { writeStoredColorMode } from '../utils/colorMode';
-import { debugLog } from '../utils/debugLog';
-import { type ComposerMode } from './menus/ComposerPlusMenu';
+import { buildConversationRenderKey } from '../../../../../agent-chat/src/utils/agentTurnFocus';
+import { writeStoredColorMode } from '../../../../../agent-chat/src/utils/colorMode';
+import { debugLog } from '../../../../../agent-chat/src/utils/debugLog';
+import { type ComposerMode } from '../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
 import {
   pendingPlanQuestionFromMessages,
   type PlanQuestion,
-} from '../utils/planParser';
+} from '../../../../../agent-chat/src/utils/planParser';
 import {
   getLeadingWizardCommand,
   newSegmentId,
   segmentsToWireText,
   segmentsTrimmedEmpty,
   type ComposerSegment,
-} from '../utils/composerSegments';
-import { composerSegmentsActions } from '../utils/composerStore';
-import { isImagePath, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
-import { buildRetryResendSegments, resolveRetryUserMessage, shouldResetInlineResendOnThreadChange } from '../utils/retryResend';
+} from '../../../../../agent-chat/src/utils/composerSegments';
+import { composerSegmentsActions } from '../../../../../agent-chat/src/utils/composerStore';
+import { isImagePath, segmentsToParts, type UserMessagePart } from '../../../../../agent-chat/src/utils/messageParts';
+import { buildRetryResendSegments, resolveRetryUserMessage, shouldResetInlineResendOnThreadChange } from '../../../../../agent-chat/src/utils/retryResend';
 import {
   computeComposerDraftEstimate,
   computeMessageContextUsedEstimate,
   mergeContextEstimates,
   resolveContextWindowForMeter,
-} from '../utils/contextMeterFormat';
-import { getAtMentionRange, type ModelAtMenuSource } from '../utils/composerAtMention';
-import { resolvePluginModelPillLabel } from '../utils/modelSelectorIndex';
+} from '../../../../../agent-chat/src/utils/contextMeterFormat';
+import { getAtMentionRange, type ModelAtMenuSource } from '../../../../../agent-chat/src/utils/composerAtMention';
+import { resolvePluginModelPillLabel } from '../../../../../agent-chat/src/utils/modelSelectorIndex';
 import { projectModelSupportedSpeeds, type ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
-import { domPlainPrefixForAt, textBeforeCaretForAt } from '../utils/composerRichDom';
-import { insertComposerFileReference } from '../utils/composerInsertion';
+import { domPlainPrefixForAt, textBeforeCaretForAt } from '../../../../../agent-chat/src/utils/composerRichDom';
+import { insertComposerFileReference } from '../../../../../agent-chat/src/utils/composerInsertion';
 import {
   buildTerminalSnapshotContent,
   buildTerminalSnapshotRelPath,
   type TerminalSelectionSnapshot,
-} from '../utils/terminalSnapshot';
+} from '../../../../../agent-chat/src/utils/terminalSnapshot';
 import {
   useComposerAtMention,
   type AtComposerSlot,
-} from '../hooks/useComposerAtMention';
-import { useComposerSlashCommand } from '../hooks/useComposerSlashCommand';
-import { useComposerUrlCompletion } from '../hooks/useComposerUrlCompletion';
-import { useUrlCompletionSchemes } from '../apis/urlCompletion';
-import { extractInternalUrlContext } from '../utils/composerUrlToken';
-import { buildSlashCommandListRows, knownSlashCommandNames } from '../utils/composerSlashCommands';
-import { skillMenuDescription } from '../utils/composerSkillInvocations';
+} from '../../../../../agent-chat/src/hooks/useComposerAtMention';
+import { useComposerSlashCommand } from '../../../../../agent-chat/src/hooks/useComposerSlashCommand';
+import { useComposerUrlCompletion } from '../../../../../agent-chat/src/hooks/useComposerUrlCompletion';
+import { useUrlCompletionSchemes } from '../../../../../agent-chat/src/apis/urlCompletion';
+import { extractInternalUrlContext } from '../../../../../agent-chat/src/utils/composerUrlToken';
+import { buildSlashCommandListRows, knownSlashCommandNames } from '../../../../../agent-chat/src/utils/composerSlashCommands';
+import { skillMenuDescription } from '../../../../../agent-chat/src/utils/composerSkillInvocations';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 const EMPTY_SNAPSHOT_PATHS: ReadonlySet<string> = new Set<string>();
@@ -256,16 +256,16 @@ import {
   loadTabInteractionSettings,
   TAB_INTERACTION_SETTINGS_CHANGED_EVENT,
   type TabInteractionSettings,
-} from '../utils/editorTabSettings';
+} from '../../../../../agent-chat/src/utils/editorTabSettings';
 import { useEditorTabInteractions } from '../hooks/useEditorTabInteractions';
-import { useWorkspaceProblems } from '../hooks/useWorkspaceProblems';
+import { useWorkspaceProblems } from '../../../../../agent-chat/src/hooks/useWorkspaceProblems';
 // info 扩展宿主桥：保存脏状态广播、资源打开器与批量编辑落盘的装配入口
-import { notifyIdeDocumentDirtyChanged, installIdeDocumentSaveWriter } from '../extensions/extDocumentSaveBridge';
-import { installIdeEditorOpener } from '../extensions/extEditorServiceBridge';
-import { installWorkspaceEditFsBridge } from '../extensions/extWorkspaceEditBridge';
+import { notifyIdeDocumentDirtyChanged, installIdeDocumentSaveWriter } from '../../../../../agent-chat/src/extensions/extDocumentSaveBridge';
+import { installIdeEditorOpener } from '../../../../../agent-chat/src/extensions/extEditorServiceBridge';
+import { installWorkspaceEditFsBridge } from '../../../../../agent-chat/src/extensions/extWorkspaceEditBridge';
 import { installExtSyncDebugHooks } from '../extensions/extSyncDebugHooks';
 // info 插件槽位出口与斜杠命令桥：输入框上方插件条 + 插件命令写入 composer
-import { PluginSlotOutlet } from '../extensions/PluginSlotOutlet';
+import { PluginSlotOutlet } from '../../../../../agent-chat/src/extensions/PluginSlotOutlet';
 import { usePluginSlashCommandBridge } from '../extensions/usePluginSlashCommandBridge';
 // info 视图宿主桥：扩展视图服务与 IDE 面板/侧栏的显隐、聚焦联动
 import {
@@ -276,16 +276,16 @@ import {
   onIdeViewVisibilityChanged,
   registerIdeViewHostHandlers,
   requestIdeViewFocus,
-} from '../utils/ideViewHostBridge';
+} from '../../../../../agent-chat/src/utils/ideViewHostBridge';
 // info Webview 宿主：扩展面板 tab 与视图容器承载
 import { WebviewPanelHost } from './webview/WebviewPanelHost';
 import { WebviewViewHost } from './webview/WebviewViewHost';
-import { installIdeWebviewPanelOpener, disposeIdeWebviewPanel } from './webview/webviewPanelService';
-import type { IdeWebviewPanelOpenRequest } from './webview/webviewPanelService';
-import { registerIdeWebviewViewHost } from './webview/webviewViewService';
-import type { IdeWebviewViewDescriptor } from './webview/webviewViewService';
-import { installIdeWebviewResourceResolver } from './webview/webviewElementTypes';
-import { registerAuxViewContainer, removeAuxViewContainer } from './auxbar/auxViewContainerRegistry';
+import { installIdeWebviewPanelOpener, disposeIdeWebviewPanel } from '../../../../../agent-chat/src/components/webview/webviewPanelService';
+import type { IdeWebviewPanelOpenRequest } from '../../../../../agent-chat/src/components/webview/webviewPanelService';
+import { registerIdeWebviewViewHost } from '../../../../../agent-chat/src/components/webview/webviewViewService';
+import type { IdeWebviewViewDescriptor } from '../../../../../agent-chat/src/components/webview/webviewViewService';
+import { installIdeWebviewResourceResolver } from '../../../../../agent-chat/src/components/webview/webviewElementTypes';
+import { registerAuxViewContainer, removeAuxViewContainer } from '../../../../../agent-chat/src/components/auxbar/auxViewContainerRegistry';
 import type { TabMarkerLike } from './editor/tabs/tabDecorations';
 import { EditorQuickSwitcher } from './editor/tabs/EditorQuickSwitcher';
 import type { QuickSwitchItem } from './editor/tabs/EditorQuickSwitcher';
@@ -302,31 +302,31 @@ import {
   pushNavEntry,
   type NavHistoryEntry,
 } from '../utils/editorNavHistory';
-import { useSettings } from '../hooks/useSettings';
+import { useSettings } from '../../../../../agent-chat/src/hooks/useSettings';
 import { usePlanSystem } from '../hooks/usePlanSystem';
 import {
   useStreamingChat,
   useStreamingChatControls,
   useStreamingChatSubscription,
   adoptRunningAgentTurn,
-} from '../hooks/useStreamingChat';
+} from '../../../../../agent-chat/src/hooks/useStreamingChat';
 import { useMenubarMenuReducer } from '../hooks/useMenubarMenuReducer';
-import { useMcpStatusEvents } from '../hooks/useMcpStatusEvents';
-import { useWizardPending } from '../hooks/useWizardPending';
+import { useMcpStatusEvents } from '../../../../../agent-chat/src/hooks/useMcpStatusEvents';
+import { useWizardPending } from '../../../../../agent-chat/src/hooks/useWizardPending';
 import {
   gitErrorDocKeyOf,
   isGitErrorDocId,
   releaseGitErrorDoc,
-} from '../hooks/useGitErrorDocs';
-import { expandGitLogPanel } from '../hooks/useGitCommandLog';
-import { useGitAutofetch } from '../hooks/useGitAutofetch';
+} from '../../../../../agent-chat/src/hooks/useGitErrorDocs';
+import { expandGitLogPanel } from '../../../../../agent-chat/src/hooks/useGitCommandLog';
+import { useGitAutofetch } from '../../../../../agent-chat/src/hooks/useGitAutofetch';
 import { ScmErrorToastHost } from './sidebar/ScmErrorToastHost';
 import { ScmMultiDiffView } from './editor/ScmMultiDiffView';
 import { ScmCommitMultiDiffView } from './sidebar/scm/graph/ScmCommitMultiDiffView';
 import {
   useFileOperations,
   type AgentConversationFileOpenOptions,
-} from '../hooks/useFileOperations';
+} from '../../../../../agent-chat/src/hooks/useFileOperations';
 import {
   EXTERNAL_ROOT_KEY,
   GIT_ERROR_ROOT_KEY,
@@ -338,55 +338,55 @@ import {
   resolveFileTarget,
   workspaceMainFolderMatches,
   type YunaFolder,
-} from '../utils/workspaceFolders';
+} from '../../../../../agent-chat/src/utils/workspaceFolders';
 import type { BreadcrumbSymbol } from '../utils/breadcrumbSymbols';
-import type { EditorTab } from './editor/EditorTabBar';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
-import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
-import { useAgentRightSidebarProps } from '../hooks/useAgentRightSidebarProps';
-import { useAgentLeftSidebarProps } from '../hooks/useAgentLeftSidebarProps';
+import { useAgentChatPanelProps } from '../../../../../agent-chat/src/hooks/useAgentChatPanelProps';
+import { useAgentRightSidebarProps } from '../../../../../agent-chat/src/hooks/useAgentRightSidebarProps';
+import { useAgentLeftSidebarProps } from '../../../../../agent-chat/src/hooks/useAgentLeftSidebarProps';
 import { useEditorMainPanelProps } from '../hooks/useEditorMainPanelProps';
 // info 拖出编辑器开新窗接线（tab 右键 Move/Copy into New Window）
 import { useEditorDragOutWindow } from '../hooks/useEditorDragOutWindow';
 // info 辅助侧栏宿主与内置容器 props 注入（编辑器布局右缘）
 import { AuxBarHost } from './auxbar/AuxBarHost';
 import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
-import { useWorkspaceManager, WORKSPACE_BINDING_BLOCKED_EVENT, type WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
-import { isKnownBlankThread, useThreads } from '../hooks/useThreads';
+import { useWorkspaceManager, WORKSPACE_BINDING_BLOCKED_EVENT, type WorkspaceFileSearchItem } from '../../../../../agent-chat/src/hooks/useWorkspaceManager';
+import { isKnownBlankThread, useThreads } from '../../../../../agent-chat/src/hooks/useThreads';
 import { useDshSettingsOnboarding } from '../extensions/dshRuntime/useDshSettingsOnboarding';
 import {
   registerDshApplicationShortcuts,
   type DshApplicationShortcutActions,
 } from '../extensions/dshRuntime/dshApplicationShortcuts';
-import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
+import { type ChatMessage, type ThreadInfo } from '../../../../../agent-chat/src/types/threadTypes';
 // info 侧边对话组合容器与命令式句柄（agent 三栏 / editor 覆盖层共用）
 import {
   SideConversationArea,
   type SideConversationAreaHandle,
 } from './side-conversation/SideConversationArea';
 import type { SideConversationChatDeps } from '../hooks/sideConversationChat/useSideConversationChat';
-import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
-import { useAgentFileReview } from '../hooks/useAgentFileReview';
+import { normWorkspaceRootKey } from '../../../../../agent-chat/src/utils/workspaceRootKey';
+import { useAgentFileReview } from '../../../../../agent-chat/src/hooks/useAgentFileReview';
 import { useComposer, hasStoredComposerMode } from '../hooks/useComposer';
-import { streamingStore } from '../utils/streamingStore';
-import { ensureDraftHasLiveBlocks } from '../utils/streamInflightSnapshot';
+import { streamingStore } from '../../../../../agent-chat/src/utils/streamingStore';
+import { ensureDraftHasLiveBlocks } from '../../../../../agent-chat/src/utils/streamInflightSnapshot';
 import {
   buildReplayedLiveTurn,
   hasRestorableLiveTurn,
   shouldApplyReplayedText,
-} from '../utils/liveTurnReplay';
+} from '../../../../../agent-chat/src/utils/liveTurnReplay';
 import type { LiveTurnSnapshot } from '../../../../../../../shared/ide/liveTurn';
 import {
   useEditorTabs,
   clampEditorTerminalHeight,
   type EditorPtySession,
-} from '../hooks/useEditorTabs';
+} from '../../../../../agent-chat/src/hooks/useEditorTabs';
 import {
   isEditorTerminalWorkspaceSwitch,
   killEditorTerminalSessionsForWorkspaceSwitch,
 } from './editor/debugPanel/editorTerminalWorkspaceSwitch';
-import { useEditorGroupsCore } from '../hooks/useEditorGroups';
-import { useGridLayout } from './editor/grid/useGridLayout';
+import { useEditorGroupsCore } from '../../../../../agent-chat/src/hooks/useEditorGroups';
+import { useGridLayout } from '../../../../../agent-chat/src/components/editor/grid/useGridLayout';
 import { deserializeGrid, serializeGrid } from './editor/grid/gridSerialization';
 import {
   editorLayoutStorageKeyFor,
@@ -398,24 +398,24 @@ import {
 } from './editor/editorLayoutStorage';
 import { shouldRetryTabContent, TAB_CONTENT_RETRY_DELAY_MS } from './editor/tabContentRetry';
 import { EditorPartGrid } from './editor/EditorPartGrid';
-import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/workspaceUri';
+import { externalFileUrlString, workspaceRelativeFileUrl } from '../../../../../agent-chat/src/utils/workspaceUri';
 import { resolveExternalDropPaths } from '../utils/editorExternalDrop';
-import { isMediaPreviewActive, isMediaPreviewPath, isSvgPreviewPath } from '../utils/mediaPreview';
+import { isMediaPreviewActive, isMediaPreviewPath, isSvgPreviewPath } from '../../../../../agent-chat/src/utils/mediaPreview';
 import { disposeMonacoLiveModel, getMonacoLiveModel } from '../utils/monacoLiveModelRegistry';
 import {
 	clearAllEditorDiskBaselines,
 	clearEditorDiskBaseline,
 	setEditorDiskBaseline,
-} from '../utils/editorDiskBaseline';
-import { getMonacoRuntime } from '../utils/monacoRuntime';
+} from '../../../../../agent-chat/src/utils/editorDiskBaseline';
+import { getMonacoRuntime } from '../../../../../agent-chat/src/utils/monacoRuntime';
 import { EditorEmptyStateOverlay } from './editor/EditorEmptyStateOverlay';
 import { getDiffEditorInstance } from './editor/diffEditorRegistry';
 import { EditorTitleActions } from './editor/groups/EditorTitleActions';
 import type { EditorTitleMenuEntry } from './editor/groups/EditorTitleMenu';
 import type { EditorTabContextAction } from './editor/groups/EditorTabContextMenu';
-import { VoidSelect } from './common/VoidSelect';
+import { VoidSelect } from '../../../../../agent-chat/src/components/common/VoidSelect';
 import { useEditorKeybindings } from './editor/grid/editorCommands';
-import { useResizeRails } from '../hooks/useResizeRails';
+import { useResizeRails } from '../../../../../agent-chat/src/hooks/useResizeRails';
 import { useUiZoom } from '../hooks/useUiZoom';
 import { useEditCommands } from '../hooks/useEditCommands';
 import { useBlameGutter } from '../hooks/useBlameGutter';
@@ -425,24 +425,24 @@ import {
   EXT_HOST_BOOT_TIMEOUT_MS,
   startExtHostBootstrap,
   subscribeExtHostBootStatus,
-} from '../extensions/extHostBoot';
+} from '../../../../../agent-chat/src/extensions/extHostBoot';
 import { EditorPaneBoot } from './editor/EditorPaneBoot';
-import { dockExtWorkbench, undockExtWorkbench } from '../extensions/extWorkbenchDockRuntime';
+import { dockExtWorkbench, undockExtWorkbench } from '../../../../../agent-chat/src/extensions/extWorkbenchDockRuntime';
 import { useWizardSends } from '../hooks/useWizardSends';
-import { useMessagesScroll } from '../hooks/useMessagesScroll';
+import { useMessagesScroll } from '../../../../../agent-chat/src/hooks/useMessagesScroll';
 import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
-import { useAgentTurnFileChanges } from '../hooks/useAgentTurnFileChanges';
-import type { AgentTurnFileChanges } from '../utils/agentTurnFileChanges';
+import { useAgentTurnFileChanges } from '../../../../../agent-chat/src/hooks/useAgentTurnFileChanges';
+import type { AgentTurnFileChanges } from '../../../../../agent-chat/src/utils/agentTurnFileChanges';
 import { useThreadActions } from '../hooks/useThreadActions';
-import { useComposerAttachments } from '../hooks/useComposerAttachments';
-import { useComposerKnowledgeBases } from '../hooks/useComposerKnowledgeBases';
+import { useComposerAttachments } from '../../../../../agent-chat/src/hooks/useComposerAttachments';
+import { useComposerKnowledgeBases } from '../../../../../agent-chat/src/hooks/useComposerKnowledgeBases';
 import { useActivePersonaName } from '../hooks/useActivePersonaName';
 // info 编码 CLI ACP 菜单数据源与选择器合成（T20 入口接线）
 import { useAcpMenuSource } from '../hooks/codeCli/useAcpMenuSource';
-import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
+import { useAcpCliMenu } from '../../../../../agent-chat/src/hooks/useAcpCliMenu';
 // info ACP 流式外部 store（T22/T23：切线程同步可见线程 + 绑定快照写入，徽标/选择器订阅消费）
-import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, removeAcpThreadBinding, markAcpSessionState, useAcpVisibleBound } from '../utils/acpStreamStore';
-import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
+import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, removeAcpThreadBinding, markAcpSessionState, useAcpVisibleBound } from '../../../../../agent-chat/src/utils/acpStreamStore';
+import { useComposerInputHistory } from '../../../../../agent-chat/src/hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
 import { useExplorerSidebarState } from '../hooks/useExplorerSidebarState';
@@ -457,40 +457,40 @@ import { useExplorerCommandsWiring } from '../hooks/useExplorerCommandsWiring';
 import { useEditorDropExplorerWiring } from '../hooks/useEditorDropExplorerWiring';
 import { useEditorSidebarProps } from '../hooks/useEditorSidebarProps';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
-import { useTeamSessionActions } from '../hooks/useTeamSessionActions';
+import { useTeamSessionActions } from '../../../../../agent-chat/src/hooks/useTeamSessionActions';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
 import { useEditorCenterDerived } from '../hooks/useEditorCenterDerived';
 import { usePlanWizardActions } from '../hooks/usePlanWizardActions';
 import { useAgentSidebarFilePreview } from '../hooks/useAgentSidebarFilePreview';
-import { useTeamSession } from '../hooks/useTeamSession';
-import { useAgentSession } from '../hooks/useAgentSession';
-import { normalizeLocale } from '../i18n';
+import { useTeamSession } from '../../../../../agent-chat/src/hooks/useTeamSession';
+import { useAgentSession } from '../../../../../agent-chat/src/hooks/useAgentSession';
+import { normalizeLocale } from '../../../../../agent-chat/src/i18n';
 import {
   readPrefersDark,
   readStoredColorMode,
   resolveEffectiveScheme,
-} from '../utils/colorMode';
+} from '../../../../../agent-chat/src/utils/colorMode';
 import {
   appearanceToUiPatch,
   isSameAppearanceSettings,
   normalizeAppearanceSettings,
-} from '../utils/appearanceSettings';
+} from '../../../../../agent-chat/src/utils/appearanceSettings';
 import { resolveAppearanceForScheme } from '../utils/appearanceScheme';
-import type { AgentUserInputRequest } from '../types/agentSessionTypes';
-import { buildTeamWorkflowItems } from '../utils/teamWorkflowItems';
+import type { AgentUserInputRequest } from '../../../../../agent-chat/src/types/agentSessionTypes';
+import { buildTeamWorkflowItems } from '../../../../../agent-chat/src/utils/teamWorkflowItems';
 import {
   loadTerminalSettings,
   subscribeTerminalSettings,
   syncTerminalSettingsToMain,
-} from './editor/terminalShared/terminalSettings';
+} from '../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 import {
   readInitialWindowThemeSnapshot,
   readWindowThemeSearchString,
   type InitialWindowThemeSnapshot,
-} from '../utils/initialWindowTheme';
-import { useI18n } from '../i18n';
+} from '../../../../../agent-chat/src/utils/initialWindowTheme';
+import { useI18n } from '../../../../../agent-chat/src/i18n';
 import { hideBootSplash } from '../utils/bootSplash';
-import { readYunaQueryFlag, readYunaQueryText } from '../utils/yunaQueryParams';
+import { readYunaQueryFlag, readYunaQueryText } from '../../../../../agent-chat/src/utils/yunaQueryParams';
 import { readWindowStorageId } from '../utils/windowScopedStorage';
 import { diffCreatesNewFile, sameStringArray } from '../utils/appDiffUtils';
 import { usePlatformModelSync } from '../hooks/usePlatformModelSync';
@@ -1766,7 +1766,7 @@ function AppMainWorkspaceInner() {
         id: string;
         threadId: string;
         createdAt: number;
-        request: import('../types/agentSessionTypes').AgentUserInputRequest;
+        request: import('../../../../../agent-chat/src/types/agentSessionTypes').AgentUserInputRequest;
         interrupted?: boolean;
         interruptedReason?: string;
       }
@@ -2139,7 +2139,7 @@ function AppMainWorkspaceInner() {
     }
     let cancelled = false;
     const aligned = resolveAppearanceForScheme(appearanceSettings, effectiveScheme);
-    void import('../utils/monacoSetup').then((setup) => {
+    void import('../../../../../agent-chat/src/utils/monacoSetup').then((setup) => {
       if (!cancelled) {
         setup.ensureEditorThemeForAppearance(aligned, effectiveScheme);
       }
@@ -3721,14 +3721,14 @@ function AppMainWorkspaceInner() {
       if (extra?.teamSession && typeof extra.teamSession === 'object') {
         restoreTeamSession(
           threadId,
-          extra.teamSession as import('../hooks/useTeamSession').TeamSessionSnapshot,
+          extra.teamSession as import('../../../../../agent-chat/src/hooks/useTeamSession').TeamSessionSnapshot,
         );
       }
       // info 全部团队轮次快照：历史时间线按轮次锚定混排（跨 composerMode 保留）
       if (Array.isArray(extra?.teamTurns)) {
         restoreTeamTurns(
           threadId,
-          extra.teamTurns as import('../hooks/useTeamSession').TeamSessionSnapshot[],
+          extra.teamTurns as import('../../../../../agent-chat/src/hooks/useTeamSession').TeamSessionSnapshot[],
         );
       }
       if (extra?.agentSession && typeof extra.agentSession === 'object') {
@@ -3736,7 +3736,7 @@ function AppMainWorkspaceInner() {
         // 丢弃结果属无效调用）
         restoreAgentSession(
           threadId,
-          extra.agentSession as import('../types/agentSessionTypes').AgentSessionSnapshot,
+          extra.agentSession as import('../../../../../agent-chat/src/types/agentSessionTypes').AgentSessionSnapshot,
         );
       }
       // info 挂起交互门恢复：线程展示时拉取主进程仍挂起的审批/提问/输入/错误上限门并重绘
@@ -3751,7 +3751,7 @@ function AppMainWorkspaceInner() {
       ) {
         adoptRunningAgentTurn(
           threadId,
-          extra.agentSession as import('../types/agentSessionTypes').AgentSessionSnapshot,
+          extra.agentSession as import('../../../../../agent-chat/src/types/agentSessionTypes').AgentSessionSnapshot,
           { ipcInFlightChatThreadIdRef, setAwaitingReply, setStreamingThreadId },
         );
       }
@@ -6489,7 +6489,7 @@ function AppMainWorkspaceInner() {
       monacoDiffChangeDisposableRef.current = null;
       monacoEditorRef.current = ed;
       // info 编辑器就绪后开启 TS/JS 语言智能（诊断/hover/跳转；幂等）
-      void import('../utils/monacoSetup').then((m) =>
+      void import('../../../../../agent-chat/src/utils/monacoSetup').then((m) =>
         m.ensureTsLanguageDefaults(),
       );
       // info 通知 blame gutter 等编辑器实例消费者重新绑定
@@ -7821,7 +7821,7 @@ function AppMainWorkspaceInner() {
     async (threadId: string) => {
       if (!shell) return;
       const msgs = (await shell.invoke('threads:messages', threadId)) as {
-        teamSession?: import('../hooks/useTeamSession').TeamSessionSnapshot;
+        teamSession?: import('../../../../../agent-chat/src/hooks/useTeamSession').TeamSessionSnapshot;
       };
       if (msgs?.teamSession) {
         syncTeamSessionIfDrifted(threadId, msgs.teamSession);
@@ -9711,7 +9711,7 @@ function AppMainWorkspaceInner() {
         onMonacoMount(ed);
       } else {
         // info 非焦点组：仅需语言智能就绪（不抢占全局引用、不触发重绑计数）
-        void import('../utils/monacoSetup').then((m) => m.ensureTsLanguageDefaults());
+        void import('../../../../../agent-chat/src/utils/monacoSetup').then((m) => m.ensureTsLanguageDefaults());
       }
     },
     [editorGroupsApi, onMonacoMount],

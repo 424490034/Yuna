@@ -5,7 +5,7 @@ import {
   STANDARD_THINKING_EFFORTS,
   resolveAutoThinkingLevel,
   resolveThinkingAutoBadge,
-} from '../thinkingBadgeGlyph';
+} from '../../../../../../agent-chat/src/utils/thinkingBadgeGlyph';
 
 describe('thinkingBadgeGlyph', () => {
   it('字形常量与紧凑单字符预设一致', () => {

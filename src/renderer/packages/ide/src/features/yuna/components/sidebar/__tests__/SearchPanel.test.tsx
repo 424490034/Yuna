@@ -4,8 +4,8 @@
  */
 
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { SearchPanel } from '../SearchPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { SearchPanel } from '../../../../../../../agent-chat/src/components/sidebar/SearchPanel';
 
 // 虚拟滚动桩：按 count 全量产出虚拟项
 jest.mock('@tanstack/react-virtual', () => ({
@@ -17,7 +17,7 @@ jest.mock('@tanstack/react-virtual', () => ({
 }));
 
 // 搜索流桩：恒返回一条命中结果（filteredGroups.length > 0，F4 具备可导航目标）
-jest.mock('../../../hooks/useContentSearch', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useContentSearch', () => ({
 	useContentSearch: () => ({
 		groups: [
 			{
@@ -38,7 +38,7 @@ jest.mock('../../../hooks/useContentSearch', () => ({
 }));
 
 // 搜索历史桩：空历史（避免 shell 读取）
-jest.mock('../../../hooks/useSearchHistory', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useSearchHistory', () => ({
 	useSearchHistory: () => ({
 		history: { query: [], replace: [], include: [], exclude: [] },
 		record: jest.fn(),

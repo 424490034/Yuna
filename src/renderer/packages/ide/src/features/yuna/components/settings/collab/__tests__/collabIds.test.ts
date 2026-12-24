@@ -6,7 +6,7 @@ import {
   COLLAB_HOST_TOKEN_KEY,
   readCollabToken,
   writeCollabToken,
-} from '../collabIds';
+} from '../../../../../../../../agent-chat/src/components/settings/collab/collabIds';
 
 describe('collabIds 连接令牌', () => {
   afterEach(() => {

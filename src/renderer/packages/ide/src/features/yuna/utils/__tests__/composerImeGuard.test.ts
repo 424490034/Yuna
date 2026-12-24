@@ -2,7 +2,7 @@
  * 组合输入（中文输入法）期间的按键保护单测
  */
 
-import { isImeComposingEvent, shouldIgnoreComposerKeyForIme } from '../composerImeGuard';
+import { isImeComposingEvent, shouldIgnoreComposerKeyForIme } from '../../../../../../agent-chat/src/utils/composerImeGuard';
 
 describe('shouldIgnoreComposerKeyForIme', () => {
   it('组合中（isComposing）忽略菜单与发送按键', () => {

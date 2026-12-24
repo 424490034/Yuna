@@ -6,7 +6,7 @@ import { createRef } from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-import { ComposerRichInput } from '../ComposerRichInput';
+import { ComposerRichInput } from '../../../../../../../agent-chat/src/components/panel/ComposerRichInput';
 
 /** 组合输入测试最小属性 */
 function renderComposer() {

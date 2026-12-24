@@ -6,7 +6,7 @@ import { Button, Popover } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { findTermEntry } from '../utils/termGlossary';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
 // 气泡内容容器

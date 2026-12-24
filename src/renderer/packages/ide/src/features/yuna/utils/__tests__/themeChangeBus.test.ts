@@ -1,5 +1,5 @@
 /** 共享主题观察器：订阅合并、分类分发、去重与退订测试 */
-import { subscribeColorSchemeChange, subscribeThemeSurfaceChange } from '../themeChangeBus';
+import { subscribeColorSchemeChange, subscribeThemeSurfaceChange } from '../../../../../../agent-chat/src/utils/themeChangeBus';
 
 /** 等待 MutationObserver 微任务与回调批次完成 */
 const flushMutations = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));

@@ -1,8 +1,8 @@
 /** IDE session driver 的真实线程快照与提交通道回归。 */
-import type { ChatMessage, ThreadInfo } from '../../../../types/threadTypes';
+import type { ChatMessage, ThreadInfo } from '../../../../../../../../agent-chat/src/types/threadTypes';
 import { DshIdeSessionDriver } from '../dshIdeSessionDriver';
 import type { DshIdeSessionDriverHost } from '../dshIdeSessionDriver';
-import type { DshSessionGenerationOwner, DshSubmissionObserver } from '../dshSessionScopeTypes';
+import type { DshSessionGenerationOwner, DshSubmissionObserver } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 构造完整线程摘要，未指定字段使用 IDE 的稳定默认值。 */
 function thread(overrides: Partial<ThreadInfo> = {}): ThreadInfo {

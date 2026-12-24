@@ -4,9 +4,9 @@
  * 末轮状态与置顶按优先级展示，数据缺失隐藏且不重复。
  */
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ThreadTurnStatus } from '../../../types/threadTypes';
-import { ThreadRowBadges } from '../ThreadRowBadges';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ThreadTurnStatus } from '../../../../../../../agent-chat/src/types/threadTypes';
+import { ThreadRowBadges } from '../../../../../../../agent-chat/src/components/shell/ThreadRowBadges';
 
 /** 徽标组入参（与组件 Props 同构） */
 type BadgeProps = {

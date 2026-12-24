@@ -3,18 +3,18 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { ThreadInfo } from '../types/threadTypes';
+import type { ThreadInfo } from '../../../../../agent-chat/src/types/threadTypes';
 import type {
   SessionArchiveConfirmRequest,
   SessionArchiveNoticeState,
 } from '../types/sessionArchiveTypes';
-import { getDshWorkspacesHostService } from '../extensions/dshRuntime/dshWorkspaceHostAdapter';
+import { getDshWorkspacesHostService } from '../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceHostAdapter';
 import {
   readBulkActiveSessionCount,
   readSessionArchiveActivities,
   sessionArchiveErrorMessage,
 } from '../utils/sessionArchiveFailure';
-import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
+import { normWorkspaceRootKey } from '../../../../../agent-chat/src/utils/workspaceRootKey';
 
 /** 归档动作 Hook 入参。 */
 export interface SessionArchiveActionsInput {

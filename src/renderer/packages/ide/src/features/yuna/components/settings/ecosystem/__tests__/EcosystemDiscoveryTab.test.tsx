@@ -6,9 +6,9 @@
  * 的 key 退化为相同（`plugin:`），触发 React duplicate-key 警告并丢弃后续条目。
  */
 import { render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n/I18nContext';
-import { EcosystemDiscoveryTab } from '../EcosystemDiscoveryTab';
-import type { EcosystemDiscoverySnapshot } from '../../../../types/ecosystemTypes';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n/I18nContext';
+import { EcosystemDiscoveryTab } from '../../../../../../../../agent-chat/src/components/settings/ecosystem/EcosystemDiscoveryTab';
+import type { EcosystemDiscoverySnapshot } from '../../../../../../../../agent-chat/src/types/ecosystemTypes';
 
 /** 构造发现快照 */
 function makeSnapshot(duplicates: EcosystemDiscoverySnapshot['duplicates']): EcosystemDiscoverySnapshot {

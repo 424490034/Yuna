@@ -8,10 +8,10 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import {
 	SettingsAgentItemDrawer,
 	type AgentItemEditorState,
-} from '../SettingsAgentItemDrawer';
-import { I18nProvider } from '../../../i18n';
-import { TEAM_PRESET_LIBRARY } from '../../../utils/teamPresetCatalog';
-import type { AgentRule, AgentSubagent } from '../../../types/agentSettingsTypes';
+} from '../../../../../../../agent-chat/src/components/settings/SettingsAgentItemDrawer';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { TEAM_PRESET_LIBRARY } from '../../../../../../../agent-chat/src/utils/teamPresetCatalog';
+import type { AgentRule, AgentSubagent } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 const baseSubagent: AgentSubagent = {
 	id: 'sub-1',

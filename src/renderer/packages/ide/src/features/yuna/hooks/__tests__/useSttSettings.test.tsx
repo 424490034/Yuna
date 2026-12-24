@@ -1,7 +1,7 @@
 // info useSttSettings 广播补丁应用单测：stt 补丁本地合并不重取，旧版载荷回退全量 get
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useSttSettings } from '../useSttSettings';
-import type { SettingsChangePayload } from '../settingsChangePatch';
+import { useSttSettings } from '../../../../../../agent-chat/src/hooks/useSttSettings';
+import type { SettingsChangePayload } from '../../../../../../agent-chat/src/hooks/settingsChangePatch';
 
 describe('useSttSettings', () => {
   /** 设置变更监听器（订阅回调） */

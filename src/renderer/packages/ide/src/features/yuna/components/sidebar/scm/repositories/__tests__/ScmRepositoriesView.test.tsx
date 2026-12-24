@@ -3,15 +3,15 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import { ScmRepositoriesView, type ScmRepositoriesViewProps } from '../ScmRepositoriesView';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { ScmRepositoriesView, type ScmRepositoriesViewProps } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/repositories/ScmRepositoriesView';
 import type {
 	ScmArtifactGroupId,
 	ScmArtifactItem,
 	ScmRepositoriesActions,
 	ScmRepositoriesByRoot,
 	ScmRepositoryArtifactGroup,
-} from '../types';
+} from '../../../../../../../../../agent-chat/src/components/sidebar/scm/repositories/types';
 
 /** 构造工件条目 */
 function makeItem(label: string, overrides: Partial<ScmArtifactItem> = {}): ScmArtifactItem {

@@ -7,8 +7,8 @@ import '@testing-library/jest-dom';
 import { Modal, message } from 'antd';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { I18nProvider } from '../../../../i18n';
-import { LocalModelsPanel } from '../LocalModelsPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { LocalModelsPanel } from '../../../../../../../../agent-chat/src/components/settings/tools/LocalModelsPanel';
 
 // info 记录 React 调度创建的 MessageChannel，用例结束后关闭端口，避免 jest worker 常驻
 const BaseMessageChannel = globalThis.MessageChannel;
@@ -48,7 +48,7 @@ const mockPackClear = jest.fn();
 let mockGptSovitsInstalled = true;
 
 // info mock 本地模型 API hooks
-jest.mock('../localModelsApi', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/tools/localModelsApi', () => ({
   useLocalModelStatus: () => [{}, mockStatus],
   useLocalModelDownload: () => [{}, mockDownload],
   useLocalModelCancel: () => [{}, mockCancel],
@@ -64,12 +64,12 @@ jest.mock('../localModelsApi', () => ({
 }));
 
 // info 目录选择替身（外部登记入口不触发原生对话框）
-jest.mock('../../../../apis/filee', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/filee', () => ({
   useYunaWindowPick: () => [{}, jest.fn()],
 }));
 
 // info GPT-SoVITS 安装状态替身（避免测试访问后端）
-jest.mock('../gptsovits/useGptSovitsInstalled', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/tools/gptsovits/useGptSovitsInstalled', () => ({
   useGptSovitsInstalled: () => ({
     installed: mockGptSovitsInstalled,
     refresh: jest.fn(),
@@ -360,18 +360,18 @@ afterAll(() => {
 describe('本地模型面板主题守卫', () => {
   /** 本任务源码文件 */
   const TASK_FILES = [
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelsPanel.tsx',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelPackCard.tsx',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/useLocalModelPack.ts',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelsGeneralTab.tsx',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelCard.tsx',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelMirrorSource.tsx',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelVoiceSelectors.tsx',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/useLocalModels.ts',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/useLocalModelActions.ts',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/localModelsApi.ts',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/localModelsModel.ts',
-    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/localModels.types.ts',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/LocalModelsPanel.tsx',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/LocalModelPackCard.tsx',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/useLocalModelPack.ts',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/LocalModelsGeneralTab.tsx',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/LocalModelCard.tsx',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/LocalModelMirrorSource.tsx',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/LocalModelVoiceSelectors.tsx',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/useLocalModels.ts',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/useLocalModelActions.ts',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/localModelsApi.ts',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/localModelsModel.ts',
+    'src/renderer/packages/agent-chat/src/components/settings/tools/localModels.types.ts',
   ];
 
   /** 硬编码颜色匹配 */
@@ -398,7 +398,7 @@ describe('本地模型面板主题守卫', () => {
     const css = readFileSync(
       join(
         process.cwd(),
-        'src/renderer/packages/ide/src/features/yuna/styles/index.css',
+        'src/renderer/packages/agent-chat/src/styles/index.css',
       ),
       'utf8',
     );

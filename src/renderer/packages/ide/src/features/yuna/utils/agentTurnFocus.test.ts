@@ -2,8 +2,8 @@
  * 轮次锚点选择测试：aside 投递消息（后台任务结果卡片）不得作为用户轮次锚点。
  * 该锚点驱动 sticky 置顶与 tail spacer，误选会导致卡片吸顶覆盖真实用户消息。
  */
-import { findLatestTurnStartUserIndex } from './agentTurnFocus';
-import type { ChatMessage } from '../types/threadTypes';
+import { findLatestTurnStartUserIndex } from '../../../../../agent-chat/src/utils/agentTurnFocus';
+import type { ChatMessage } from '../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造消息（测试基线，默认 user 角色） */
 function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {

@@ -12,7 +12,7 @@ import {
   resolveFileTarget,
   workspaceMainFolderMatches,
   type YunaFolder,
-} from '../workspaceFolders';
+} from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 构造标准 folder 列表 */
 function sampleFolders(): YunaFolder[] {

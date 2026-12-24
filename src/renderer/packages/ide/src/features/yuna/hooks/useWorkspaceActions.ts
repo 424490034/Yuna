@@ -7,9 +7,9 @@ import {
 	type Dispatch,
 	type SetStateAction,
 } from 'react';
-import type { TFunction } from '../i18n';
-import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
-import { WORKSPACE_BINDING_BLOCKED_EVENT } from './useWorkspaceManager';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import { normWorkspaceRootKey } from '../../../../../agent-chat/src/utils/workspaceRootKey';
+import { WORKSPACE_BINDING_BLOCKED_EVENT } from '../../../../../agent-chat/src/hooks/useWorkspaceManager';
 
 function workspacePathDisplayName(full: string): string {
 	const norm = full.replace(/\\/g, '/');

@@ -1,7 +1,7 @@
 // info debug 卡解析工具单测：结构化信封直通 + 旧历史结果纯文本兜底锁定
 
-import type { ToolCallSegment } from '../../../../utils/agentChatSegments';
-import { buildDebugViewBlockFromToolCall } from '../utils';
+import type { ToolCallSegment } from '../../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { buildDebugViewBlockFromToolCall } from '../../../../../../../../agent-chat/src/components/panel/debugCard/utils';
 
 /** 构造 debug 工具调用段 */
 function buildSegment(overrides: Partial<ToolCallSegment> = {}): ToolCallSegment {

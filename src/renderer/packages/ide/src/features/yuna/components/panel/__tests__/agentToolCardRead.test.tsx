@@ -2,12 +2,12 @@
  * read 工具卡分流测试：Markdown 单元、图片尺寸、编号代码与缺字段回退。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ToolCallSegment } from '../../../utils/agentChatSegments';
-import { AgentToolCard } from '../AgentToolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ToolCallSegment } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentToolCard } from '../../../../../../../agent-chat/src/components/panel/AgentToolCard';
 
 /** 媒体附件测试替身：只暴露宽高，避免触发预览 token */
-jest.mock('../media/AgentMediaAttachments', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/media/AgentMediaAttachments', () => ({
 	AgentMediaAttachments: (props: { width?: number; height?: number }) => (
 		<div
 			data-testid="media-attachments"
@@ -18,7 +18,7 @@ jest.mock('../media/AgentMediaAttachments', () => ({
 }));
 
 /** Markdown 单元测试替身：避免懒加载聊天渲染器 */
-jest.mock('../ReadMarkdownUnit', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ReadMarkdownUnit', () => ({
 	ReadMarkdownUnit: ({ content }: { content: string }) => (
 		<div data-testid="read-markdown">{content}</div>
 	),

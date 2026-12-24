@@ -4,9 +4,9 @@
  */
 
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { AsyncJobsPanel } from '../AsyncJobsPanel';
-import type { AsyncJobSnapshot } from '../../../types/asyncJobTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { AsyncJobsPanel } from '../../../../../../../agent-chat/src/components/asyncJobs/AsyncJobsPanel';
+import type { AsyncJobSnapshot } from '../../../../../../../agent-chat/src/types/asyncJobTypes';
 
 /** 取消动作桩 */
 const cancelMock = jest.fn();
@@ -23,7 +23,7 @@ const runningJob: AsyncJobSnapshot = {
 	widgetInputs: [],
 };
 
-jest.mock('../../../hooks/useAsyncJobs', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useAsyncJobs', () => ({
 	useAsyncJobs: () => ({
 		jobs: [runningJob],
 		loading: false,

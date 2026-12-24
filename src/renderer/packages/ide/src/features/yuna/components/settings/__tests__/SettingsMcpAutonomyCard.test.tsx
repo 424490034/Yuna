@@ -5,8 +5,8 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { SettingsMcpAutonomyCard } from '../SettingsMcpAutonomyCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsMcpAutonomyCard } from '../../../../../../../agent-chat/src/components/settings/SettingsMcpAutonomyCard';
 
 /** 渲染进程 shell 替身类型 */
 type Shell = NonNullable<Window['yunaShell']>;

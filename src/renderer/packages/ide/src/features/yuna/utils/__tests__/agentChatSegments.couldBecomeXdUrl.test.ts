@@ -4,7 +4,7 @@
  * 流式路径前缀仍可能成长为 xd:// 协议 URL 时，抑制该前缀被当作文件路径
  * 投影为 file_edit 卡（协议落定后再按设备卡呈现）。
  */
-import { buildStreamingToolSegments, couldBecomeXdUrl } from '../agentChatSegments';
+import { buildStreamingToolSegments, couldBecomeXdUrl } from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 /** 最小 TFunction 替身（键缺失原样返回，与实现回退一致） */
 const t = (key: string, vars?: Record<string, unknown>) => {

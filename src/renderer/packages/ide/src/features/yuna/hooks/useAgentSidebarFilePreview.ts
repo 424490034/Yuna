@@ -1,18 +1,18 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import { buildAgentFilePreviewHunks } from '../utils/agentFilePreviewDiff';
-import { countDiffAddDel } from '../utils/agentChatSegments';
-import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agentFileChangesFromGit';
-import { voidShellDebugLog } from '../utils/tabCloseDebug';
+import { buildAgentFilePreviewHunks } from '../../../../../agent-chat/src/utils/agentFilePreviewDiff';
+import { countDiffAddDel } from '../../../../../agent-chat/src/utils/agentChatSegments';
+import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../../../../../agent-chat/src/utils/agentFileChangesFromGit';
+import { voidShellDebugLog } from '../../../../../agent-chat/src/utils/tabCloseDebug';
 import { debugDiffHead } from '../utils/appDiffUtils';
 import { readAgentFilePreviewWindow } from './agentFilePreviewWindow';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { AgentConversationFileOpenOptions } from '../hooks/useFileOperations';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import type { AgentConversationFileOpenOptions } from '../../../../../agent-chat/src/hooks/useFileOperations';
 import type {
 	AgentFilePreviewKind,
 	AgentFilePreviewState,
 	AgentFilePreviewUnsupportedReason,
-} from '../hooks/useAgentFileReview';
-import type { AgentRightSidebarView } from '../hooks/useTeamSessionActions';
+} from '../../../../../agent-chat/src/hooks/useAgentFileReview';
+import type { AgentRightSidebarView } from '../../../../../agent-chat/src/hooks/useTeamSessionActions';
 
 type DiffPreview = {
 	diff: string;

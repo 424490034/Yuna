@@ -4,7 +4,7 @@
 import {
 	createContentSearchAccumulator,
 	type ContentSearchMatch,
-} from '../contentSearchAccumulator';
+} from '../../../../../../agent-chat/src/hooks/contentSearchAccumulator';
 
 /** 构造一条命中 */
 function makeMatch(line: number, preview = 'needle'): ContentSearchMatch {

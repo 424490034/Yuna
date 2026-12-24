@@ -11,7 +11,7 @@ import {
 	resolveBreakpointAbsolutePath,
 	toggleBreakpointLine,
 } from '../breakpointGutterLogic';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 构造 folder 测试数据 */
 function folder(rootKey: string, absPath: string, kind: YunaFolder['kind'] = 'reference'): YunaFolder {

@@ -3,8 +3,8 @@
  * 无重试不渲染；展示次数/上限与原因；有 deadline 时展示倒计时；无 deadline 不展示倒计时。
  */
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { AutoRetryStatusSnapshot } from '../../../hooks/autoRetryStore';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { AutoRetryStatusSnapshot } from '../../../../../../../agent-chat/src/hooks/autoRetryStore';
 import { ComposerRetryStatusBar } from '../ComposerRetryStatusBar';
 
 /** 基线重试快照（第 1/3 次，网络波动） */

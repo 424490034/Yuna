@@ -10,8 +10,8 @@ import { useState } from 'react';
 import {
 	useComposerDraftIsolation,
 	type ComposerDraftIsolationResult,
-} from '../useComposerDraftIsolation';
-import { segmentsToWireText, type ComposerSegment } from '../../utils/composerSegments';
+} from '../../../../../../agent-chat/src/hooks/useComposerDraftIsolation';
+import { segmentsToWireText, type ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
 
 /** 构造单段文本输入 */
 function textSegments(text: string): ComposerSegment[] {

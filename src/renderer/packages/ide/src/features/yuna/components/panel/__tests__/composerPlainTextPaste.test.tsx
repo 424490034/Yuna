@@ -5,11 +5,11 @@
  */
 import { useRef, useState } from 'react';
 import { fireEvent, render } from '@testing-library/react';
-import { ComposerRichInput } from '../ComposerRichInput';
-import type { ComposerSegment, PersistedComposerAttachment } from '../../../utils/composerSegments';
+import { ComposerRichInput } from '../../../../../../../agent-chat/src/components/panel/ComposerRichInput';
+import type { ComposerSegment, PersistedComposerAttachment } from '../../../../../../../agent-chat/src/utils/composerSegments';
 
 // info 文件图标模块依赖 react-dom/server（当前测试环境缺 MessageChannel），与粘贴清洗契约无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,

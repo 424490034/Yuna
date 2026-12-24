@@ -2,7 +2,7 @@
  * SHA-256 实现：与 Node crypto 结果一致，供 renderer 快照摘要校验使用。
  */
 import { createHash } from 'node:crypto';
-import { sha256Hex } from '../digestCore';
+import { sha256Hex } from '../../../../../../../../agent-chat/src/components/settings/collab/digestCore';
 
 /** 用 Node 计算参考摘要 */
 function reference(text: string): string {

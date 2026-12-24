@@ -3,7 +3,7 @@
  */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { SettingsTabGroup } from '../settingsTabGroup';
+import { SettingsTabGroup } from '../../../../../../../agent-chat/src/components/settings/settingsTabGroup';
 
 describe('SettingsTabGroup 顺序常量驱动', () => {
 	it('按显式常量排序，常量未声明的 tab 保留在末尾', () => {

@@ -1,6 +1,6 @@
 /** DSH action-card 会话投影回归。 */
-import type { DshSessionEvent } from '../../../../../../../../../shared/ide/dshSessionEventTypes';
-import { foldDshActionCards } from '../dshActionCardProjection';
+import type { DshSessionEvent } from '../../../../../../../agent-chat/src/vendor/shared/ide/dshSessionEventTypes';
+import { foldDshActionCards } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshActionCardProjection';
 
 function event(type: string, seq: number, data: DshSessionEvent['data'], extra: Partial<DshSessionEvent> = {}): DshSessionEvent {
   return { type, seq, time: seq, data, ...extra };

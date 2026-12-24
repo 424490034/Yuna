@@ -2,7 +2,7 @@
  * 提供商策略键：平台托管与已迁移提供商按账户键存取策略。
  */
 
-import type { UserLlmProvider } from './modelCatalog';
+import type { UserLlmProvider } from '../../../../../agent-chat/src/utils/modelCatalog';
 
 /** 平台托管提供商的稳定 id 前缀 */
 export const PLATFORM_PROVIDER_ID_PREFIX = 'ocp-';

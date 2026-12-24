@@ -5,7 +5,7 @@ import {
 	aggregateActivityBadge,
 	clampBadgeCount,
 	resolveScmActivityBadge,
-} from '../activityBadge';
+} from '../../../../../../agent-chat/src/utils/activityBadge';
 
 describe('clampBadgeCount 角标数值钳制', () => {
 	it('负数回落 0（不显示）', () => {

@@ -3,7 +3,7 @@
  * 只读 glob 命中/豁免、目录后代脏标签、跨根隔离、根行豁免。
  */
 
-import { isRowDirtyByOpenTabs, isRowReadonlyByGlobs, type ExplorerPolicyTab } from '../explorerRowPolicy';
+import { isRowDirtyByOpenTabs, isRowReadonlyByGlobs, type ExplorerPolicyTab } from '../../../../../../agent-chat/src/explorer/explorerRowPolicy';
 
 /** 构造策略行 */
 function row(rel: string, kind: 'file' | 'dir', rootKey = 'main') {

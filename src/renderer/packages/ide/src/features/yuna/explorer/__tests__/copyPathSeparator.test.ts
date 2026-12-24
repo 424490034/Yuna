@@ -3,7 +3,7 @@
  * 强制分隔符、auto 跟随平台、混合斜杠归一。
  */
 
-import { applyCopyPathSeparator, resolveCopyPathSeparator } from '../copyPathSeparator';
+import { applyCopyPathSeparator, resolveCopyPathSeparator } from '../../../../../../agent-chat/src/explorer/copyPathSeparator';
 
 describe('resolveCopyPathSeparator（生效分隔符）', () => {
 	it('强制正斜杠原样返回', () => {

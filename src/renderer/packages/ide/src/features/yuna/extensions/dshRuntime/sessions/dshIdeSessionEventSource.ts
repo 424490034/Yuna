@@ -8,8 +8,8 @@ import type {
   DshSessionEventEntry,
 } from '../../../../../../../../../shared/ide/dshSessionEventTypes';
 import { DSH_SESSION_EVENT_PAGE_LIMIT_MAX } from '../../../../../../../../../shared/ide/dshSessionEventWindow';
-import { notifySubscribers } from '../dshClientStoreBridge';
-import type { DshSessionEventSource } from './dshSessionScopeTypes';
+import { notifySubscribers } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import type { DshSessionEventSource } from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 事件窗口依赖的 IDE IPC 通道。 */
 export interface DshIdeSessionEventHost {

@@ -1,4 +1,4 @@
-import { normalizeWorkspaceRelPathForMatch } from './agentFileChangesFromGit';
+import { normalizeWorkspaceRelPathForMatch } from '../../../../../agent-chat/src/utils/agentFileChangesFromGit';
 
 /** 磁盘对账所需的最小 tab 字段（避免与编辑器 tab 组件类型耦合） */
 export type DiskReconcileTabLike = {

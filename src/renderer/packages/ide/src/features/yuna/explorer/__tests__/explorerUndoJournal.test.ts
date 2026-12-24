@@ -13,7 +13,7 @@ import {
 	redoExplorerAction,
 	subscribeExplorerUndoJournal,
 	undoExplorerAction,
-} from '../explorerUndoJournal';
+} from '../../../../../../agent-chat/src/explorer/explorerUndoJournal';
 
 /** 构造日志条目（undo/redo 为可替换的 jest 桩） */
 function makeEntry(label: string, undoResult = true, redoResult = true) {

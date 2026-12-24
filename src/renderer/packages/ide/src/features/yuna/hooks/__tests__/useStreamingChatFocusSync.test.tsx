@@ -7,7 +7,7 @@
  * 后续审批事件命中门控建卡；挂载时兜底拉取一次待决交互补渲染。
  */
 import { renderHook } from '@testing-library/react';
-import { useStreamingChatSubscription } from '../useStreamingChat';
+import { useStreamingChatSubscription } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 
 type SubscriptionRuntime = Parameters<typeof useStreamingChatSubscription>[0];
 

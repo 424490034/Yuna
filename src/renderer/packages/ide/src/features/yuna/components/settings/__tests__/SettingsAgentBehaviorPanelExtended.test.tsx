@@ -6,9 +6,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { SettingsAgentBehaviorPanel } from '../SettingsAgentBehaviorPanel';
-import { defaultAgentCustomization, type AgentCustomization } from '../../../types/agentSettingsTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsAgentBehaviorPanel } from '../../../../../../../agent-chat/src/components/settings/SettingsAgentBehaviorPanel';
+import { defaultAgentCustomization, type AgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 /** 受控宿主：托管 AgentCustomization state，模拟设置页受控写入 */
 function ControlledHost({ initial }: { initial: AgentCustomization }) {

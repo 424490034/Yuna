@@ -2,8 +2,8 @@
 // info 展开状态由各行本地维护，父级合并子节点后自动展示
 
 import { useCallback, useState } from 'react';
-import type { DapVariableNode } from '../../apis/dap';
-import { useI18n } from '../../i18n';
+import type { DapVariableNode } from '../../../../../../agent-chat/src/apis/dap';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { EmptyHint, ExpandButton, List, MonoText, MutedText, TreeIndent, TreeRow } from './debugDock.styles';
 import { variableNodeKey } from './debugDockUtils';
 

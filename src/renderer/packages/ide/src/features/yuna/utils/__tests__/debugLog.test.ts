@@ -1,9 +1,9 @@
 // Jest（CJS）无法解析 import.meta：mock 构建注入的 DEV 标记（与仓库既有范式一致）
-jest.mock('../../components/panel/devEnv', () => ({ isDevEnv: true }));
+jest.mock('../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: true }));
 
 // localStore 桩：Map 后备的开关存储（debugLog 经 readLocal 读开关键）
 const storeMock = new Map<string, unknown>();
-jest.mock('../localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
   readLocal: (key: string) => storeMock.get(key),
   writeLocal: (key: string, value: unknown) => {
     storeMock.set(key, value);
@@ -24,7 +24,7 @@ let calls: unknown[][];
 let logSpy: jest.SpyInstance;
 
 /** 本用例的被测函数（resetModules 后重新装载的新实例） */
-let debugLogImpl: typeof import('../debugLog')['debugLog'];
+let debugLogImpl: typeof import('../../../../../../agent-chat/src/utils/debugLog')['debugLog'];
 
 beforeEach(async () => {
   // 重置模块注册表：debugLog 模块内有 enabledCache 折叠状态等模块级缓存，
@@ -38,7 +38,7 @@ beforeEach(async () => {
   });
   storeMock.set(STORAGE_KEY, '1');
   // 重新加载被测模块（拿到启用缓存干净的新实例）
-  const mod = await import('../debugLog');
+  const mod = await import('../../../../../../agent-chat/src/utils/debugLog');
   debugLogImpl = mod.debugLog;
 });
 

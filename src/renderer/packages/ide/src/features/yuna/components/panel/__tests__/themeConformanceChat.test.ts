@@ -5,17 +5,26 @@
  * 不得引用 codeCli 私有主题，静态内联视觉必须收敛为样式类（仅动态值可登记白名单），
  * 且引用的 --void-* 令牌必须在 styles/*.css 中有定义。
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** 对话区组件目录 */
-const PANEL_DIR = 'src/renderer/packages/ide/src/features/yuna/components/panel';
+/** 对话区组件目录（已迁入 agent-chat 包） */
+const PANEL_DIR = 'src/renderer/packages/agent-chat/src/components/panel';
 
-/** 主题样式目录 */
-const STYLES_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
+/** 主题样式目录（已迁入 agent-chat 包） */
+const STYLES_DIR = 'src/renderer/packages/agent-chat/src/styles';
 
-/** yuna 特性根目录（新增调试 UI 的扫描基准） */
+/** yuna 特性根目录（新增调试 UI 的扫描基准，仍在 IDE 侧） */
 const YUNA_DIR = 'src/renderer/packages/ide/src/features/yuna';
+
+/** agent-chat 包源码根（已迁走的调试 UI 在此） */
+const PKG_DIR = 'src/renderer/packages/agent-chat/src';
+
+/** 已迁走的文件优先取包内路径，未迁走的回退 IDE 侧路径 */
+function locateMovedOrOriginal(rel: string): string {
+	const pkgPath = join(PKG_DIR, rel);
+	return existsSync(pkgPath) ? pkgPath : join(YUNA_DIR, rel);
+}
 
 /** A 组主题合规文件（设备调用卡 / 审批卡 / 调试卡 / 只读徽标）：必须零 styles/Color 引用 */
 const A_GROUP_FILES = [
@@ -46,7 +55,7 @@ const DEBUG_UI_FILES = [
 	'components/editor/debugPanel/EditorBottomPanel.tsx',
 	'components/settings/tools/SettingsDebugAdaptersPanel.tsx',
 	'components/settings/tools/debugAdaptersPanel.styles.ts',
-].map((name) => join(YUNA_DIR, name));
+].map((name) => locateMovedOrOriginal(name));
 
 /** 对话区待扫描文件（相对仓库根） */
 const TARGET_FILES = [

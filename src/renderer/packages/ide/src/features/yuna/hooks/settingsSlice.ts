@@ -1,6 +1,6 @@
 import { useRef } from 'react';
-import type { AppShellSettingsValue } from '../components/shell/appShellContexts';
-import type { useSettings } from './useSettings';
+import type { AppShellSettingsValue } from '../../../../../agent-chat/src/components/shell/appShellContexts';
+import type { useSettings } from '../../../../../agent-chat/src/hooks/useSettings';
 
 /** 设置 hook 返回类型（切片构建数据源） */
 type SettingsHook = ReturnType<typeof useSettings>;

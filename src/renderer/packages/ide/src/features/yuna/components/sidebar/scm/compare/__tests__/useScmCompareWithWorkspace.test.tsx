@@ -3,8 +3,8 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { createTranslate } from '../../../../../i18n';
-import { useScmCompareWithWorkspace } from '../useScmCompareWithWorkspace';
+import { createTranslate } from '../../../../../../../../../agent-chat/src/i18n';
+import { useScmCompareWithWorkspace } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/compare/useScmCompareWithWorkspace';
 
 const t = createTranslate('zh-CN');
 

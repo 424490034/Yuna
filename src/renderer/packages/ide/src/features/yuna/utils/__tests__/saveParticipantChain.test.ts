@@ -8,7 +8,7 @@ import {
   type SaveParticipantLike,
   type SaveParticipantProgress,
   type SaveParticipantToken,
-} from '../saveParticipantChain';
+} from '../../../../../../agent-chat/src/utils/saveParticipantChain';
 
 /** 静默进度上报 */
 const noopProgress: SaveParticipantProgress = { report: () => undefined };

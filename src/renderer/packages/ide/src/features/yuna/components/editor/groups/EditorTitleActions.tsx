@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import { IconArrowDown, IconArrowUp, IconDiff, IconDotsHorizontal, IconGoToFile, IconSplitHorizontal } from '../../common/icons';
-import { useI18nOptional } from '../../../i18n/I18nContext';
+import { IconArrowDown, IconArrowUp, IconDiff, IconDotsHorizontal, IconGoToFile, IconSplitHorizontal } from '../../../../../../../agent-chat/src/components/common/icons';
+import { useI18nOptional } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import { EditorTitleMenu } from './EditorTitleMenu';
 import type { EditorTitleMenuEntry } from './EditorTitleMenu';
 

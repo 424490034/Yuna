@@ -2,7 +2,7 @@
  * useSearchHistory 测试：内存即时更新、落盘按防抖合并、卸载兜底写回。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useSearchHistory, type SearchHistoryState } from '../useSearchHistory';
+import { useSearchHistory, type SearchHistoryState } from '../../../../../../agent-chat/src/hooks/useSearchHistory';
 
 /** settings:get / settings:set 桩 */
 function makeShell() {

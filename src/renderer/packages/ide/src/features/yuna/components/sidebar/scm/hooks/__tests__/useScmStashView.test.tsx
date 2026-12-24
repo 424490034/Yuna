@@ -3,8 +3,8 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { createTranslate } from '../../../../../i18n';
-import { useScmStashView } from '../useScmStashView';
+import { createTranslate } from '../../../../../../../../../agent-chat/src/i18n';
+import { useScmStashView } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/hooks/useScmStashView';
 
 const t = createTranslate('zh-CN');
 

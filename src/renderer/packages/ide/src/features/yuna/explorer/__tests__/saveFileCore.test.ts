@@ -2,13 +2,13 @@
  * saveFileCore 测试 — 写盘透传读盘编码/行尾、写后刷新基线与元信息、失败不更新基线。
  */
 
-import { saveFileCore } from '../utils/saveFileCore';
-import { clearAllEditorDiskBaselines, getEditorDiskBaseline } from '../../utils/editorDiskBaseline';
+import { saveFileCore } from '../../../../../../agent-chat/src/explorer/utils/saveFileCore';
+import { clearAllEditorDiskBaselines, getEditorDiskBaseline } from '../../../../../../agent-chat/src/utils/editorDiskBaseline';
 import {
 	clearAllEditorDiskMetas,
 	getEditorDiskMeta,
 	setEditorDiskMeta,
-} from '../../utils/editorDiskMeta';
+} from '../../../../../../agent-chat/src/utils/editorDiskMeta';
 
 /** 记录调用参数的 shell mock（fs:writeFile 返回可配置响应） */
 function makeShell(response: Record<string, unknown>) {

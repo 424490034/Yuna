@@ -2,15 +2,15 @@
  * 多文件差异视图的单文件 diff 渲染：Shiki 逐行着色（复用 sidebar diff 渲染 helper 与样式类）。
  */
 import { memo, useEffect, useMemo, useState } from 'react';
-import { useDomColorScheme } from '../../utils/useDomColorScheme';
+import { useDomColorScheme } from '../../../../../../agent-chat/src/utils/useDomColorScheme';
 import {
 	agentFilePreviewPathToLang,
 	buildGitSidebarDiffLineRender,
 	ensureAgentFilePreviewLang,
 	getAgentFilePreviewHighlighter,
 	type GitSidebarDiffLineRender,
-} from '../../utils/agentFilePreviewShiki';
-import { classifyUnifiedDiffLines, type UnifiedDiffLineKind } from '../../utils/unifiedDiffLines';
+} from '../../../../../../agent-chat/src/utils/agentFilePreviewShiki';
+import { classifyUnifiedDiffLines, type UnifiedDiffLineKind } from '../../../../../../agent-chat/src/utils/unifiedDiffLines';
 
 /** 单文件 diff 最大渲染行数（超大 diff 截断，避免一次性着色过多行） */
 const MAX_DIFF_LINES = 5000;

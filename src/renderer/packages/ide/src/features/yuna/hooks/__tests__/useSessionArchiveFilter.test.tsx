@@ -14,7 +14,7 @@ const mockWriteLocal = jest.fn((key: string, value: unknown) => {
   }
 });
 
-jest.mock('../../utils/localStore', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/localStore', () => ({
   hydrateLocalStore: jest.fn(async () => undefined),
   readLocal: (_key: string) => mockStored,
   writeLocal: (key: string, value: unknown) => mockWriteLocal(key, value),

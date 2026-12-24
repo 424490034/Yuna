@@ -1,7 +1,7 @@
 /**
  * 活动结果行截断纯函数测试：覆盖默认阈值、自定义阈值、空行语义与边界值。
  */
-import { truncateActivityResultLines, type ActivityResultLine } from '../agentChatSegments';
+import { truncateActivityResultLines, type ActivityResultLine } from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 /** 构造指定行数的结果行 */
 function makeLines(count: number): ActivityResultLine[] {

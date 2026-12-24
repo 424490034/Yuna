@@ -2,11 +2,11 @@
  * quickOpenPalette 测试：符号搜索单飞——连续输入只采纳最后一次结果。
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { TFunction } from '../../../i18n';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
 import { MAX_COMMAND_ROWS, QuickOpenPalette, type FileSearchResult } from '../quickOpenPalette';
 
 // info 图标模块经 react-dom/server 渲染，jsdom 下会留下 MessagePort 句柄：测试内替换为轻量占位
-jest.mock('../fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 }));
 

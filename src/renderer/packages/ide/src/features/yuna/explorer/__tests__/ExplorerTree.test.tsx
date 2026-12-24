@@ -5,10 +5,10 @@
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createRef, type ReactElement } from 'react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import { ExplorerTree } from '../ExplorerTree';
-import type { ExplorerTreeProps, WorkspaceExplorerActions, WorkspaceExplorerHandle } from '../types';
-import { EXPLORER_DRAG_MIME, setExplorerDragPayload } from '../../utils/explorerDropImport';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { ExplorerTree } from '../../../../../../agent-chat/src/explorer/ExplorerTree';
+import type { ExplorerTreeProps, WorkspaceExplorerActions, WorkspaceExplorerHandle } from '../../../../../../agent-chat/src/explorer/types';
+import { EXPLORER_DRAG_MIME, setExplorerDragPayload } from '../../../../../../agent-chat/src/utils/explorerDropImport';
 
 // 虚拟滚动桩：jsdom 无布局尺寸，按 count 全量渲染（行高 22）
 jest.mock('@tanstack/react-virtual', () => ({

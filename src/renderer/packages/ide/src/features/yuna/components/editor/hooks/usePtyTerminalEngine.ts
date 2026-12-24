@@ -3,11 +3,11 @@ import type { MutableRefObject } from 'react';
 import type { Terminal as XTerm } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
-import { createTerminalInstance, type TerminalRenderTheme } from '../../terminalShared/terminalXtermFactory';
+import { createTerminalInstance, type TerminalRenderTheme } from '../../../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory';
 import { openTerminalLinkInBuiltinBrowser } from '../../terminalShared/openTerminalLink';
-import type { TFunction } from '../../../i18n';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
 import { showTerminalCopiedNotice } from '../terminalShared/terminalNoticeToast';
-import type { TerminalAppSettings } from '../terminalShared/terminalSettings';
+import type { TerminalAppSettings } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 import {
 	createPtyTerminalClipboard,
 	createPtyTerminalRunSelectedText,
@@ -20,7 +20,7 @@ import { createPtyTerminalResize } from '../pty/ptyTerminalResize';
 import { createTerminalCommandDetection, type TerminalCommandDetection } from '../pty/commandDetection/commandDetection';
 import { attachShellIntegrationOsc } from '../pty/commandDetection/shellIntegrationOsc';
 import { PromptInputState } from '../pty/commandDetection/promptInputTypes';
-import { takeShellIntegrationNonce } from '../pty/shellIntegrationNonceRegistry';
+import { takeShellIntegrationNonce } from '../../../../../../../agent-chat/src/components/editor/pty/shellIntegrationNonceRegistry';
 import { wirePtyTerminalDrop } from '../pty/ptyTerminalDropWiring';
 import {
 	attachPtyTerminalPathLinkProvider,
@@ -32,8 +32,8 @@ import {
 	type PtyTerminalRunRecentBridge,
 } from '../pty/ptyTerminalRunRecent';
 import { createRestartedSession, type PtyTerminalSessionRestartResult } from '../pty/ptyTerminalSessionRestart';
-import type { TerminalSelectionSnapshot } from '../../../utils/terminalSnapshot';
-import { buildCommandSnapshot } from '../../../utils/terminalSnapshot';
+import type { TerminalSelectionSnapshot } from '../../../../../../../agent-chat/src/utils/terminalSnapshot';
+import { buildCommandSnapshot } from '../../../../../../../agent-chat/src/utils/terminalSnapshot';
 import { usePtyTerminalViewSync } from './usePtyTerminalViewSync';
 
 /** 会话序列化入参（与 terminalXtermFactory 对应；startMarker/endMarker 行区间裁剪） */

@@ -1,5 +1,5 @@
 // info 辅助角色模型回填归一化单测：settings:get 回显逐键剥空白，translate/vision 不丢失
-import { normalizeRoleModelSettings } from '../agentSettingsTypes';
+import { normalizeRoleModelSettings } from '../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 describe('normalizeRoleModelSettings', () => {
 	it('回填保留 translate 与 vision（剥空白）', () => {

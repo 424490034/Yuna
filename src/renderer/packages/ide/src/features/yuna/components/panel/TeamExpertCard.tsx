@@ -1,6 +1,6 @@
 import { memo } from 'react';
-import type { TeamTask } from '../../hooks/useTeamSession';
-import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
+import type { TeamTask } from '../../../../../../agent-chat/src/hooks/useTeamSession';
+import { TeamRoleAvatar } from '../../../../../../agent-chat/src/components/common/TeamRoleAvatar';
 
 type Props = {
 	task: TeamTask;

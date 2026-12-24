@@ -3,7 +3,7 @@ import {
 	isSameAppearanceSettings,
 	normalizeAppearanceSettings,
 	type AppAppearanceSettings,
-} from './appearanceSettings';
+} from '../../../../../agent-chat/src/utils/appearanceSettings';
 import {
 	APP_UI_STYLE,
 	normalizeColorMode,
@@ -13,9 +13,9 @@ import {
 	writeStoredColorMode,
 	type AppColorMode,
 	type EffectiveColorScheme,
-} from './colorMode';
-import { readInitialWindowThemeSnapshot, readWindowThemeSearchString } from './initialWindowTheme';
-import { hydrateLocalStore } from './localStore';
+} from '../../../../../agent-chat/src/utils/colorMode';
+import { readInitialWindowThemeSnapshot, readWindowThemeSearchString } from '../../../../../agent-chat/src/utils/initialWindowTheme';
+import { hydrateLocalStore } from '../../../../../agent-chat/src/utils/localStore';
 
 /** 主题引导可选参数 */
 export interface ThemeBootstrapOptions {

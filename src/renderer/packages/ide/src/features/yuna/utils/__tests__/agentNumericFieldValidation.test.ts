@@ -9,8 +9,8 @@ import {
 	sanitizeAgentNumericFields,
 	validateAgentNumericInput,
 	validateAgentNumericValue,
-} from '../agentNumericFieldValidation';
-import type { AgentCustomization } from '../../types/agentSettingsTypes';
+} from '../../../../../../agent-chat/src/utils/agentNumericFieldValidation';
+import type { AgentCustomization } from '../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 const serviceSpec = AGENT_NUMERIC_FIELD_SPECS.serviceRegistryLimit;
 const providerSpec = AGENT_NUMERIC_FIELD_SPECS.providerMaxConcurrency;

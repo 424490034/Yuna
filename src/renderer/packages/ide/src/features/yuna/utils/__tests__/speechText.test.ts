@@ -1,4 +1,4 @@
-import { SPEECH_SEGMENT_MAX, splitSpeechSegments, toSpeechText } from '../speechText';
+import { SPEECH_SEGMENT_MAX, splitSpeechSegments, toSpeechText } from '../../../../../../agent-chat/src/utils/speechText';
 
 describe('toSpeechText 清洗规则', () => {
   it('移除 HTML 标签与注释', () => {

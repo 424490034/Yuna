@@ -13,8 +13,8 @@ import {
 	toggleIncludePreset,
 	writeSearchSettings,
 	type SearchSettings,
-} from '../searchSettings';
-import { resetLocalStoreForTests, writeLocal } from '../localStore';
+} from '../../../../../../agent-chat/src/utils/searchSettings';
+import { resetLocalStoreForTests, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
 
 /** 清理持久化缓存，保证用例间隔离 */
 beforeEach(() => {

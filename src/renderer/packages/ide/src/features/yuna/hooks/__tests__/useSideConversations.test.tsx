@@ -6,15 +6,15 @@
 
 import { act, renderHook } from '@testing-library/react';
 
-jest.mock('../../apis/sideConversationApi', () => ({
+jest.mock('../../../../../../agent-chat/src/apis/sideConversationApi', () => ({
 	createSideConversation: jest.fn(),
 }));
 
-import { createSideConversation } from '../../apis/sideConversationApi';
-import { useSideConversations } from '../useSideConversations';
-import { loadSideTabs, saveSideTabs } from '../../utils/sideConversationStorage';
-import { resetLocalStoreForTests } from '../../utils/localStore';
-import type { ThreadInfo } from '../../types/threadTypes';
+import { createSideConversation } from '../../../../../../agent-chat/src/apis/sideConversationApi';
+import { useSideConversations } from '../../../../../../agent-chat/src/hooks/useSideConversations';
+import { loadSideTabs, saveSideTabs } from '../../../../../../agent-chat/src/utils/sideConversationStorage';
+import { resetLocalStoreForTests } from '../../../../../../agent-chat/src/utils/localStore';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
 
 const mockedCreate = createSideConversation as jest.Mock;
 

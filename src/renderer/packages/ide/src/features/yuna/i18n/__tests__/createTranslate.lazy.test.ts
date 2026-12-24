@@ -1,5 +1,5 @@
 /** 默认语言内联、次语言动态加载与回退行为测试 */
-import { createTranslate, defaultT, isMessagesEnLoaded, loadMessagesEn } from '../createTranslate';
+import { createTranslate, defaultT, isMessagesEnLoaded, loadMessagesEn } from '../../../../../../agent-chat/src/i18n/createTranslate';
 
 /** 有中英文差异的探针文案键 */
 const PROBE_KEY = 'settings.language';

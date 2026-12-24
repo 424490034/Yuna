@@ -7,7 +7,7 @@ import { Button, Modal, Select } from 'antd';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 
 // 字段
 const Field = styled.label`

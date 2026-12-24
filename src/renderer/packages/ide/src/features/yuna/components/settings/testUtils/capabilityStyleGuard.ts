@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 样式表目录（相对仓库根） */
-export const STYLE_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
+export const STYLE_DIR = 'src/renderer/packages/agent-chat/src/styles';
 
 /** 读取样式表文本 */
 export function readStyle(file: string): string {

@@ -9,7 +9,7 @@ import { Button } from 'antd';
 import { ArrowRightOutlined, DesktopOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../shared/localLlm/contracts';
-import { useI18n } from '../../yuna/i18n';
+import { useI18n } from '../../../../../agent-chat/src/i18n';
 import { openLocalLlmWindow } from '../apis/openLocalLlmWindow';
 
 // 入口卡片容器

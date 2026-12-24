@@ -10,8 +10,8 @@ jest.mock('antd', () => ({
 	},
 }));
 
-import { I18nProvider } from '../../../../i18n';
-import { PersonaGlobalTab } from '../PersonaGlobalTab';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PersonaGlobalTab } from '../../../../../../../../agent-chat/src/components/settings/persona/PersonaGlobalTab';
 
 /** 构造带两个人设的列表响应 */
 function makeRegistry() {

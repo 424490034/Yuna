@@ -8,7 +8,7 @@ import {
   isAllowedWebviewMessageOrigin,
   resolveWebviewResourceUrl,
   rewriteWebviewResourceUrls,
-} from '../webviewRegistry';
+} from '../../../../../../agent-chat/src/utils/webviewRegistry';
 
 /** 构造注册条目 */
 function makeEntry(id: string, kind: 'panel' | 'view', viewType: string) {

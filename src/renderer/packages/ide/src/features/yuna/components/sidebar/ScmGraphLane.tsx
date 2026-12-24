@@ -5,8 +5,8 @@
  * 配色走色板 CSS 变量，与源码管理视图的提交图渲染保持同一套度量。
  */
 import { memo, useMemo } from 'react';
-import { buildGraphLaneGeometry, type GraphLaneRow } from '../../utils/scmGraphRender';
-import { SCM_GRAPH_COLOR_COUNT } from '../../utils/scmGraphLayout';
+import { buildGraphLaneGeometry, type GraphLaneRow } from '../../../../../../agent-chat/src/utils/scmGraphRender';
+import { SCM_GRAPH_COLOR_COUNT } from '../../../../../../agent-chat/src/utils/scmGraphLayout';
 
 /** 色板槽位 → CSS 变量（泳道与徽章配色） */
 export function graphColorVar(slot: number): string {

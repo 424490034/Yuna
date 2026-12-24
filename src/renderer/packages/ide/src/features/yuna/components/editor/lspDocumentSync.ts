@@ -6,12 +6,12 @@
  * TypeScript / JavaScript 由既有通道接管，本模块一律让位（避免双 provider 与回归）。
  */
 import type * as Monaco from 'monaco-editor';
-import type { YunaShellAPI } from '../../types/yunaShell';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import type { YunaShellAPI } from '../../../../../../agent-chat/src/types/yunaShell';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 import { applyLspDiagnostics } from './lspDiagnosticsSink';
 import type { LspDiagnosticDto } from './lspDiagnosticsSink';
-import { resolveModelTarget } from './lspBridge';
-import type { ModelTarget } from './lspBridge';
+import { resolveModelTarget } from '../../../../../../agent-chat/src/components/editor/lspBridge';
+import type { ModelTarget } from '../../../../../../agent-chat/src/components/editor/lspBridge';
 
 /** 同步上下文 */
 export interface LspSyncContext {

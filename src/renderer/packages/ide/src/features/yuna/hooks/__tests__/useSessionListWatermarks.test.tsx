@@ -1,6 +1,6 @@
 /** 会话水位线 Hook：分批展开、关注抬升不回退、折叠与搜索重置及项目隔离。 */
 import { act, renderHook } from '@testing-library/react';
-import type { ThreadInfo } from '../../types/threadTypes';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
 import {
   useSessionListWatermarks,
   type SessionWatermarkGroup,

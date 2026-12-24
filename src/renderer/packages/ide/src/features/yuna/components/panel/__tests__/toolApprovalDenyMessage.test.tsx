@@ -2,9 +2,9 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../ToolApprovalCard';
-import { APPROVAL_SHORTCUT_ARM_MS } from '../../../utils/toolApprovalInteraction';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../../../../../../../agent-chat/src/components/panel/ToolApprovalCard';
+import { APPROVAL_SHORTCUT_ARM_MS } from '../../../../../../../agent-chat/src/utils/toolApprovalInteraction';
 
 // info jsdom 未实现 scrollIntoView，审批卡挂载 effect 需 stub
 Element.prototype.scrollIntoView = () => {};

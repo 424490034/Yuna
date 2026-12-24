@@ -3,9 +3,9 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { PluginInstallProgressCard } from '../PluginInstallProgressCard';
-import type { PluginInstallJobView } from '../usePluginInstallJob';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PluginInstallProgressCard } from '../../../../../../../../agent-chat/src/components/settings/plugins/PluginInstallProgressCard';
+import type { PluginInstallJobView } from '../../../../../../../../agent-chat/src/components/settings/plugins/usePluginInstallJob';
 
 /** 构造任务视图 */
 function makeJob(overrides: Partial<PluginInstallJobView> = {}): PluginInstallJobView {

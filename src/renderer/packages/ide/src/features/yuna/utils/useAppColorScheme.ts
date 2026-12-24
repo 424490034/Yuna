@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AppColorMode, ThemeTransitionOrigin } from '../utils/colorMode';
-import { APP_UI_STYLE, readPrefersDark, resolveEffectiveScheme } from '../utils/colorMode';
+import type { AppColorMode, ThemeTransitionOrigin } from '../../../../../agent-chat/src/utils/colorMode';
+import { APP_UI_STYLE, readPrefersDark, resolveEffectiveScheme } from '../../../../../agent-chat/src/utils/colorMode';
 
 const THEME_SWITCH_SETTLE_MS = 260;
 

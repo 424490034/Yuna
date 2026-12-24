@@ -11,7 +11,7 @@ import {
   type LocalLlmModelUpdateNotice,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { DiscoverUpdates } from './DiscoverUpdates';
 import { DiscoverResults } from './DiscoverResults';
 import {

@@ -1,4 +1,4 @@
-import { getYunaPopupContainer } from '../yunaPopupContainer';
+import { getYunaPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 
 describe('getYunaPopupContainer', () => {
 	// 触发节点位于作用域内时返回最近的 yuna 作用域容器

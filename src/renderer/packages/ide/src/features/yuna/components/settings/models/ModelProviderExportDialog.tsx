@@ -4,8 +4,8 @@
 
 import { useCallback } from 'react';
 import { Button } from 'antd';
-import { useI18n } from '../../../i18n';
-import { SettingsOverlayModal } from '../SettingsOverlayShells';
+import { useI18n } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsOverlayModal } from '../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells';
 
 /** 导出弹窗入参 */
 export interface ModelProviderExportDialogProps {

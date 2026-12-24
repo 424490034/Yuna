@@ -3,50 +3,50 @@
  * 从 EditorMainPanel 的文件内容分支整体迁移；按 (groupId, tabId) 存取视图态。
  */
 
-import '../../utils/monacoSetup';
+import '../../../../../../agent-chat/src/utils/monacoSetup';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { EditorFileBreadcrumb } from './EditorFileBreadcrumb';
 import { EditorSelectionToolbar } from './EditorSelectionToolbar';
-import { ChatMarkdown } from '../panel/ChatMarkdown';
+import { ChatMarkdown } from '../../../../../../agent-chat/src/components/panel/ChatMarkdown';
 import { Editor, DiffEditor } from '@monaco-editor/react';
 import {
 	editorSettingsToMonacoOptions,
 	type EditorSettings,
-} from './EditorSettingsPanel';
-import { languageFromFilePath } from '../common/fileTypeIcons';
-import { isMarkdownEditorPath } from '../../utils/editorMarkdownView';
-import type { ComposerLineRange } from '../../utils/composerSegments';
-import type { EditorInlineDiffState } from '../../hooks/useEditorTabs';
-import { IconRefresh } from '../common/icons';
-import { VoidSelect } from '../common/VoidSelect';
-import type { MarkdownTabView } from './EditorTabBar';
-import { MediaPreviewPane } from './MediaPreviewPane';
+} from '../../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import { languageFromFilePath } from '../../../../../../agent-chat/src/components/common/fileTypeIcons';
+import { isMarkdownEditorPath } from '../../../../../../agent-chat/src/utils/editorMarkdownView';
+import type { ComposerLineRange } from '../../../../../../agent-chat/src/utils/composerSegments';
+import type { EditorInlineDiffState } from '../../../../../../agent-chat/src/hooks/useEditorTabs';
+import { IconRefresh } from '../../../../../../agent-chat/src/components/common/icons';
+import { VoidSelect } from '../../../../../../agent-chat/src/components/common/VoidSelect';
+import type { MarkdownTabView } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
+import { MediaPreviewPane } from '../../../../../../agent-chat/src/components/editor/MediaPreviewPane';
 import {
 	isMediaPreviewActive,
 	isSvgPreviewPath,
 	mediaPreviewKindFromPath,
-} from '../../utils/mediaPreview';
-import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
+} from '../../../../../../agent-chat/src/utils/mediaPreview';
+import { takeEditorViewState, saveEditorViewState } from '../../../../../../agent-chat/src/utils/monacoModelRegistry';
 import { registerMonacoLiveModel } from '../../utils/monacoLiveModelRegistry';
 import { registerDiffEditorInstance, unregisterDiffEditorInstance } from './diffEditorRegistry';
 import { bindEditorLayoutHealOnVisible, scheduleEditorLayoutHeal } from '../../utils/editorLayoutHeal';
 import {
 	applyPendingReveal,
 	type PendingReveal,
-} from '../../utils/pendingReveal';
+} from '../../../../../../agent-chat/src/utils/pendingReveal';
 import { revealWithTimeout } from '../../utils/revealWithTimeout';
-import { HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED, attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
+import { HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED, attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from '../../../../../../agent-chat/src/components/editor/lspBridge';
 import { ensureLspProviders } from './lspProviders';
 import { DefinitionPickerModal } from './DefinitionPickerModal';
-import type { DefinitionChoice } from './lspDefinitionNavigation';
-import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
-import { getAcpVisibleThreadId, subscribeAcpStream } from '../../utils/acpStreamStore';
+import type { DefinitionChoice } from '../../../../../../agent-chat/src/components/editor/lspDefinitionNavigation';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
+import { getAcpVisibleThreadId, subscribeAcpStream } from '../../../../../../agent-chat/src/utils/acpStreamStore';
 import { useBreakpointGutter } from '../../hooks/useBreakpointGutter';
 import { useQuickDiffDecorations } from './useQuickDiffDecorations';
 import './quickDiff.css';
-import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
-import type { TFunction } from '../../i18n';
+import type { ModelPickerItem } from '../../../../../../agent-chat/src/components/menus/ModelPickerDropdown';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import type { BreadcrumbSymbol } from '../../utils/breadcrumbSymbols';
 
 /** EditorPane props：EditorMainPanel 文件分支的子集 + groupId */

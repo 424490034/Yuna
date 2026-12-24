@@ -3,12 +3,12 @@
  * 覆盖：开启状态/搜索源类型/Key 判定，配置变更与窗口聚焦触发重取
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { WebSearchStoreConfig } from '../../apis/builtinTools';
+import type { WebSearchStoreConfig } from '../../../../../../agent-chat/src/apis/builtinTools';
 import {
   isWebSearchAvailable,
   notifyWebSearchConfigChanged,
   useWebSearchAvailability,
-} from '../useWebSearchAvailability';
+} from '../../../../../../agent-chat/src/hooks/useWebSearchAvailability';
 
 // info 当前配置替身（事件重取时读取最新值）
 let mockConfig: WebSearchStoreConfig | undefined;
@@ -16,7 +16,7 @@ let mockConfig: WebSearchStoreConfig | undefined;
 const mockRefetch = jest.fn();
 
 // info 查询 hook 替身：保持状态以便验证事件重取后的重算
-jest.mock('../../apis/builtinTools', () => {
+jest.mock('../../../../../../agent-chat/src/apis/builtinTools', () => {
   const React = jest.requireActual('react') as typeof import('react');
   return {
     useWebSearchConfigQuery: () => {

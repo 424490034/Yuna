@@ -8,11 +8,11 @@
 import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { messagesZhCN } from '../../../i18n/messages.zh-CN';
-import { messagesEn } from '../../../i18n/messages.en';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { messagesZhCN } from '../../../../../../../agent-chat/src/i18n/messages.zh-CN';
+import { messagesEn } from '../../../../../../../agent-chat/src/i18n/messages.en';
 import { SettingsCapabilityPanel } from '../SettingsCapabilityPanel';
-import type { CapabilitySettings } from '../../../../../../../../../shared/ide/capabilitySettings';
+import type { CapabilitySettings } from '../../../../../../../agent-chat/src/vendor/shared/ide/capabilitySettings';
 import {
 	collectRuleBodies,
 	contrastRatio,

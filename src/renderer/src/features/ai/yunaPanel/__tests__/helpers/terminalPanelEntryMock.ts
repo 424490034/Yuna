@@ -195,4 +195,53 @@ export const terminalPanelEntryMock = {
     scrollMessagesToBottom: () => undefined,
     scheduleMessagesScrollToBottom: () => undefined,
   }),
+  // info 自动滚动偏好桩
+  useChatAutoScrollEnabled: () => false,
+  // info 会话渲染键桩
+  buildConversationRenderKey: (threadId: string | null, mode: string) => `${threadId ?? ''}:${mode}`,
+  // info 片段还原桩
+  partsToSegments: () => [],
+  // info 用户消息文本转片段桩
+  userMessageToSegments: () => [],
+  // info 输入片段内存 store：按作用域隔离的最小实现（发送/编辑重发用例需要）
+  composerSegmentsStore: (() => {
+    // 按作用域保存主片段与内联编辑片段
+    const mainByScope = new Map<string, unknown[]>();
+    const inlineByScope = new Map<string, unknown[]>();
+    // 作用域操作集
+    interface FakeScopedComposer {
+      getMain: () => unknown[];
+      setMain: (next: unknown[] | ((prev: unknown[]) => unknown[])) => void;
+      getInline: () => unknown[];
+      setInline: (next: unknown[]) => void;
+      resetAll: () => void;
+    }
+    // 取或建作用域操作集
+    const forScope = (scope: string): FakeScopedComposer => ({
+      getMain: () => mainByScope.get(scope) ?? [],
+      setMain: (next) => {
+        const prev = mainByScope.get(scope) ?? [];
+        mainByScope.set(scope, typeof next === 'function' ? (next as (p: unknown[]) => unknown[])(prev) : next);
+      },
+      getInline: () => inlineByScope.get(scope) ?? [],
+      setInline: (next) => {
+        inlineByScope.set(scope, next);
+      },
+      resetAll: () => {
+        mainByScope.delete(scope);
+        inlineByScope.delete(scope);
+      },
+    });
+    return { forScope };
+  })(),
+  // info 模型目录默认模型归一化桩
+  coerceDefaultModel: () => '',
+  // info 模型启用集合合并桩
+  mergeEnabledIdsWithAllModels: () => [],
+  // info 模型范式判定桩
+  paradigmForModelEntry: () => 'text',
+  // info 模型桥接取数桩
+  fetchOpenClawModelBridge: async () => null,
+  // info 思考档位常量
+  THINKING_EFFORT_IDS: {},
 };

@@ -3,9 +3,9 @@ import {
 	saveSideTabs,
 	setSkipDeleteConfirm,
 	shouldSkipDeleteConfirm,
-} from '../sideConversationStorage';
-import type { SideTabStateByParent } from '../../types/threadTypes';
-import { resetLocalStoreForTests } from '../localStore';
+} from '../../../../../../agent-chat/src/utils/sideConversationStorage';
+import type { SideTabStateByParent } from '../../../../../../agent-chat/src/types/threadTypes';
+import { resetLocalStoreForTests } from '../../../../../../agent-chat/src/utils/localStore';
 
 /** 空的侧边对话状态 */
 const emptyState = (): SideTabStateByParent => ({ tabsByParent: {}, activeByParent: {} });

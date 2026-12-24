@@ -1,6 +1,6 @@
 // info acpUsage 测试：缺 used 隐藏 / 有上限算 ratio / 无上限仅已用
 
-import { computeUsageDisplay, formatTokenCount } from '../acpUsage';
+import { computeUsageDisplay, formatTokenCount } from '../../../../../../agent-chat/src/utils/acpUsage';
 
 describe('computeUsageDisplay', () => {
   it('缺 used 整块隐藏', () => {

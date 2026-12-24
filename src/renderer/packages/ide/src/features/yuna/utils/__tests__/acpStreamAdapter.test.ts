@@ -4,11 +4,11 @@ import {
   applyAcpEvent,
   createEmptyAcpChatDraft,
   type AcpChatDraft,
-} from '../acpStreamAdapter';
+} from '../../../../../../agent-chat/src/utils/acpStreamAdapter';
 import type {
   AcpEventPayload,
   NormalizedAcpUpdate,
-} from '../../../../../../../../shared/types/codeCliAcp';
+} from '../../../../../../agent-chat/src/vendor/shared/types/codeCliAcp';
 
 /** 构造 update 事件载荷 */
 function makeUpdate(

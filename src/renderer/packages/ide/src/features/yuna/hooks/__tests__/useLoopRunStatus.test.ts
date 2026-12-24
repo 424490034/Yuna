@@ -3,7 +3,7 @@
  * loop_state 推送事件驱动状态出现/更新/消失；线程切换不串扰。
  */
 import { renderHook, act } from '@testing-library/react';
-import { setLoopRunState, clearLoopRunState, useLoopRunStatus } from '../loopRunStore';
+import { setLoopRunState, clearLoopRunState, useLoopRunStatus } from '../../../../../../agent-chat/src/hooks/loopRunStore';
 
 /** 每用例前清空 store（模块级单例） */
 beforeEach(() => {

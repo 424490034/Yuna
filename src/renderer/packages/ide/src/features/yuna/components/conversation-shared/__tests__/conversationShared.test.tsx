@@ -3,11 +3,11 @@
  * 契约：主对话与侧边对话必须渲染出同一套类名与 chips（ref-msg-user / ref-msg-assistant-body）
  */
 import { fireEvent, render } from '@testing-library/react';
-import { AssistantMessageBody } from '../AssistantMessageBody';
-import { UserMessageBubble } from '../UserMessageBubble';
+import { AssistantMessageBody } from '../../../../../../../agent-chat/src/components/conversation-shared/AssistantMessageBody';
+import { UserMessageBubble } from '../../../../../../../agent-chat/src/components/conversation-shared/UserMessageBubble';
 
 // info 文件图标模块依赖 react-dom/server（当前测试环境缺 MessageChannel），与契约无关，替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	isRasterImageRelPath: () => false,
 	fileTypeIconHtmlForRelPath: () => '',

@@ -12,8 +12,8 @@ import {
 	resetExtFileProviderForTest,
 	resolveDiskExtensionFile,
 	resolveWorkspaceFile,
-} from '../extHostFileProvider';
-import type { ExtFileProviderDeps } from '../extHostFileProvider';
+} from '../../../../../../agent-chat/src/extensions/extHostFileProvider';
+import type { ExtFileProviderDeps } from '../../../../../../agent-chat/src/extensions/extHostFileProvider';
 
 /** 官方 provider 抛出的「不存在」错误码 */
 const FILE_NOT_FOUND = 'FileNotFound';

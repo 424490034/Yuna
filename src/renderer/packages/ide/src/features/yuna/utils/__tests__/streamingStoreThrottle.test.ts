@@ -1,7 +1,7 @@
 /**
  * streamingStore 降频与跳帧消除测试（rAF 与 performance.now 经 jest 桩控制）。
  */
-import type * as StreamingStoreModule from '../streamingStore';
+import type * as StreamingStoreModule from '../../../../../../agent-chat/src/utils/streamingStore';
 
 /** 被测模块句柄（beforeEach 中 resetModules 后重新加载，隔离模块级节流状态） */
 let mod: typeof StreamingStoreModule;
@@ -13,7 +13,7 @@ beforeEach(() => {
 	jest.resetModules();
 	// 重新加载模块：清空模块级 lastPublishAt / pendingFrames / committed 状态
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
-	mod = require('../streamingStore') as typeof StreamingStoreModule;
+	mod = require('../../../../../../agent-chat/src/utils/streamingStore') as typeof StreamingStoreModule;
 	rafQueue = new Map();
 	rafSeq = 1;
 	jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {

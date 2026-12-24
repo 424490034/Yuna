@@ -2,7 +2,7 @@
  * settingsDomainStore.test — 域 store：切片缓存、按域换引用与稳定回调。
  */
 
-import { createSettingsDomainStore } from '../settingsDomainStore';
+import { createSettingsDomainStore } from '../../../../../../../agent-chat/src/components/settings/settingsDomainStore';
 import { createSettingsPageProps } from './helpers/settingsPagePropsFixture';
 
 describe('设置域 store', () => {

@@ -3,8 +3,8 @@
  * 数据源为主进程 auto_retry 推送（真实重试状态）；无重试（retry=null）渲染 null 零痕迹。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { useI18n } from '../../i18n/I18nContext';
-import type { AutoRetryStatusSnapshot } from '../../hooks/autoRetryStore';
+import { useI18n } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import type { AutoRetryStatusSnapshot } from '../../../../../../agent-chat/src/hooks/autoRetryStore';
 import { computeRetryRemainingSeconds } from '../../utils/autoRetryStatus';
 
 type Props = {

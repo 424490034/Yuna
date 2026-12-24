@@ -1,7 +1,7 @@
 /** 会话投影面与 Host projection 桥回归。 */
-import type { DshSessionEvent } from '../../../../../../../../../../shared/ide/dshSessionEventTypes';
-import type { DshSessionEventSource } from '../dshSessionScopeTypes';
-import { createDshEventProjectionFace } from '../dshSessionFace';
+import type { DshSessionEvent } from '../../../../../../../../agent-chat/src/vendor/shared/ide/dshSessionEventTypes';
+import type { DshSessionEventSource } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
+import { createDshEventProjectionFace } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionFace';
 
 function sourceOf(initial: readonly DshSessionEvent[] = []): {
   source: DshSessionEventSource;

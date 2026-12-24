@@ -6,7 +6,7 @@ import {
 	buildMappingRows,
 	createEmptyPoolRow,
 	type MappingRow,
-} from '../SettingsAccountPoolCard.model';
+} from '../../../../../../../agent-chat/src/components/settings/SettingsAccountPoolCard.model';
 
 /** 构造已填好账户的池行 */
 function poolRow(id: string) {

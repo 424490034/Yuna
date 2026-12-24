@@ -3,8 +3,8 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { createTranslate } from '../../../i18n';
-import { GitUnavailableState } from '../../common/gitBadge';
+import { createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import { GitUnavailableState } from '../../../../../../../agent-chat/src/components/common/gitBadge';
 
 const t = createTranslate('zh-CN');
 

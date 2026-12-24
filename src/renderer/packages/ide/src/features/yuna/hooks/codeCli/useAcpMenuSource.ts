@@ -8,9 +8,9 @@ import {
   isApiGatewayProviderId,
 } from '../../../../../../../../shared/types/codeCli';
 import type { CodeCliConfigs } from '../../../../../../../../shared/types/codeCli';
-import { useGetCodeCliConfigsFull, useGetCodeCliConfigsLite } from '../../apis/codeCli';
-import { useOpenClawProviderAccounts } from './useOpenClawProviderAccounts';
-import { readToolState } from './panel/useCliPanelPure';
+import { useGetCodeCliConfigsFull, useGetCodeCliConfigsLite } from '../../../../../../agent-chat/src/apis/codeCli';
+import { useOpenClawProviderAccounts } from '../../../../../../agent-chat/src/hooks/codeCli/useOpenClawProviderAccounts';
+import { readToolState } from '../../../../../../agent-chat/src/hooks/codeCli/panel/useCliPanelPure';
 
 // info 菜单首次展开后延迟全量回填窗口（补系统安装态，不阻塞菜单首帧）
 const ACP_MENU_FULL_BACKFILL_DELAY_MS = 600;

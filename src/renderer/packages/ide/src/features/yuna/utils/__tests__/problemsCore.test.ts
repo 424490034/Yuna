@@ -1,7 +1,7 @@
 /**
  * problemsCore 纯核单测：级别归一、问题聚合排序、计数。
  */
-import { buildProblemItems, countProblems, normalizeSeverity, type RawProblemMarker } from '../problemsCore';
+import { buildProblemItems, countProblems, normalizeSeverity, type RawProblemMarker } from '../../../../../../agent-chat/src/utils/problemsCore';
 
 /** 构造 marker 样例 */
 function marker(overrides: Partial<RawProblemMarker> & { severity: number; message: string }): RawProblemMarker {

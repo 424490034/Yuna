@@ -1,13 +1,13 @@
 // info 会话列表行摘要组件测试：相对时间、状态、用量占位与选中不回归
 
 import { fireEvent, render } from '@testing-library/react';
-import { AgentSessionPanel } from '../AgentSessionPanel';
-import { createTranslate } from '../../../i18n';
-import type { AgentSessionState } from '../../../hooks/useAgentSession';
-import type { AgentSessionSnapshotAgent } from '../../../types/agentSessionTypes';
+import { AgentSessionPanel } from '../../../../../../../agent-chat/src/components/panel/AgentSessionPanel';
+import { createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import type { AgentSessionState } from '../../../../../../../agent-chat/src/hooks/useAgentSession';
+import type { AgentSessionSnapshotAgent } from '../../../../../../../agent-chat/src/types/agentSessionTypes';
 
-jest.mock('../ChatMarkdown', () => ({ ChatMarkdown: () => null }));
-jest.mock('../AgentStructuredResultCard', () => ({ AgentStructuredResultCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({ ChatMarkdown: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentStructuredResultCard', () => ({ AgentStructuredResultCard: () => null }));
 
 /** 固定当前时间，确保相对时间断言稳定 */
 const NOW = new Date('2026-12-04T12:00:00Z').getTime();

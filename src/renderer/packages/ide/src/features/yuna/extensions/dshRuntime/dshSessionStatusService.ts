@@ -1,7 +1,7 @@
 /** 官方 uiSession.sessionStatus 的统一状态表，数据来自 IDE retained 会话目录。 */
 
-import { createSnapshotStore, type ObservableSnapshot } from './dshClientStoreBridge';
-import { dshRetainedSessionService } from './sessions/dshRetainedSessionService';
+import { createSnapshotStore, type ObservableSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import { dshRetainedSessionService } from '../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshRetainedSessionService';
 import { dshUiSessionPendingInteractions } from './dshUiSessionPendingService';
 
 export interface DshSessionStatus {

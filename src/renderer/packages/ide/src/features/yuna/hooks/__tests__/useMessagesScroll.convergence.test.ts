@@ -5,7 +5,7 @@
 import {
 	MESSAGES_SMOOTH_CONVERGE_MAX_FRAMES,
 	shouldSettleProgrammaticBottomScroll,
-} from '../useMessagesScroll';
+} from '../../../../../../agent-chat/src/hooks/useMessagesScroll';
 
 describe('shouldSettleProgrammaticBottomScroll', () => {
 	it('距离目标较远时不收敛', () => {

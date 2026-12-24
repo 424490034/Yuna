@@ -2,14 +2,14 @@
 // info 断点拉取失败静默处理，不阻断调试主流程
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { buildDapBreakpointsBody, useDapBreakpoints } from '../../../apis/dap';
-import type { DapBreakpointItem } from '../../../apis/dap';
+import { buildDapBreakpointsBody, useDapBreakpoints } from '../../../../../../../agent-chat/src/apis/dap';
+import type { DapBreakpointItem } from '../../../../../../../agent-chat/src/apis/dap';
 import {
 	applyDapBreakpoints,
 	useDapBreakpointsForThread,
 	useLastDapEvent,
 	type IdeDapStateEvent,
-} from '../../../utils/debugStateStore';
+} from '../../../../../../../agent-chat/src/utils/debugStateStore';
 
 /** 断点控制器返回值 */
 export interface DapBreakpointsController {

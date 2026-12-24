@@ -6,9 +6,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import { I18nProvider } from '../../../../i18n';
-import type { CustomToolDefinition } from '../../../../../../../../../../shared/types/binary';
-import { CustomToolManager } from '../CustomToolManager';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { CustomToolDefinition } from '../../../../../../../../agent-chat/src/vendor/shared/types/binary';
+import { CustomToolManager } from '../../../../../../../../agent-chat/src/components/settings/codeCli/CustomToolManager';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 表单校验异步调度依赖）
 if (typeof globalThis.MessageChannel === 'undefined') {
@@ -35,13 +35,13 @@ const mockConfirm = jest.fn((props: { onOk?: () => void | Promise<void> }) => {
 });
 
 // info mock antd App 上下文桥（message/modal 句柄可控可断言）
-jest.mock('../useAntdStatic', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/codeCli/useAntdStatic', () => ({
   useAntdStatic: () => ({ message: mockMessage, modal: { confirm: mockConfirm } }),
 }));
 
 // info 统一确认框改为受控壳实现：直接执行 onOk 以复用同步断言
-jest.mock('../../SettingsOverlayShells', () => {
-  const actual = jest.requireActual('../../SettingsOverlayShells');
+jest.mock('../../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells', () => {
+  const actual = jest.requireActual('../../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells');
   return {
     ...actual,
     settingsOverlayConfirm: jest.fn((options: { onOk?: () => void | Promise<void> }) => {
@@ -51,7 +51,7 @@ jest.mock('../../SettingsOverlayShells', () => {
 });
 
 // info mock Task 2 binary apis hooks（数据源与增删请求）
-jest.mock('../../../../apis/binary', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/binary', () => ({
   useBinaryPreferenceQuery: () => [
     { data: { data: { customTools: mockCustomTools, toolStates: {} } } },
     mockRefresh,

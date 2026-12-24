@@ -4,7 +4,7 @@
 /**
  * pluginSupportLevel 用例：从诊断检查项推导支持级别（忽略 activation）。
  */
-import { derivePluginSupportLevel } from '../pluginSupportLevel';
+import { derivePluginSupportLevel } from '../../../../../../../../agent-chat/src/components/settings/plugins/pluginSupportLevel';
 
 describe('derivePluginSupportLevel', () => {
 	it('全部 ok（含 activation error）时判为完全支持', () => {

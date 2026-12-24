@@ -4,9 +4,9 @@ import {
 	useSideConversationChat,
 	type SideConversationChatDeps,
 } from '../../hooks/sideConversationChat/useSideConversationChat';
-import type { SideConversationTab } from '../../types/threadTypes';
-import type { ComposerScope } from '../../utils/composerStore';
-import type { ComposerLineRange } from '../../utils/composerSegments';
+import type { SideConversationTab } from '../../../../../../agent-chat/src/types/threadTypes';
+import type { ComposerScope } from '../../../../../../agent-chat/src/utils/composerStore';
+import type { ComposerLineRange } from '../../../../../../agent-chat/src/utils/composerSegments';
 import type { SideConversationVariant } from './SideConversationHost';
 import { SideConversationPanel } from './SideConversationPanel';
 

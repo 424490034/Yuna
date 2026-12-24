@@ -1,7 +1,7 @@
 /** 归档 UI 小组件：水位线按钮、筛选菜单、活动文案、确认框与归档提示。 */
 import { fireEvent, render, screen } from '@testing-library/react';
-import { defaultT } from '../../../i18n';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { defaultT } from '../../../../../../../agent-chat/src/i18n';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import {
   SessionArchiveUiProvider,
   type SessionArchiveUiContextValue,

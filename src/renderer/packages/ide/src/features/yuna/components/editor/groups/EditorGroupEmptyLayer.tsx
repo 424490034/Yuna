@@ -4,7 +4,7 @@
  */
 
 import { EmptyEditorGroupContext } from './EmptyEditorGroupContext';
-import { useI18nOptional } from '../../../i18n/I18nContext';
+import { useI18nOptional } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 
 /** 空组交互动作（拆分方向/关闭组） */
 export type EmptyGroupAction = 'splitUp' | 'splitDown' | 'splitLeft' | 'splitRight' | 'closeGroup';

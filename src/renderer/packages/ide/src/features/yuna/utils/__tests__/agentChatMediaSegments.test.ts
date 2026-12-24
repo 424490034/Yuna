@@ -1,7 +1,7 @@
 /**
  * 分段用例：结构化工具结果携带的 mediaPath/displayTargets 应透传到活动行/工具卡分段。
  */
-import { segmentAssistantContentUnified } from '../agentChatSegments';
+import { segmentAssistantContentUnified } from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 /** 构造结构化助手载荷（单工具结果） */
 function buildPayload(part: Record<string, unknown>): string {

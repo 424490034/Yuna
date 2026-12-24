@@ -1,10 +1,10 @@
 /**
  * 工具结果诊断展示纯函数测试：排序、去重、5 行阈值、+N more 文案与空诊断。
  */
-import type { ToolDiagnostic } from '../../../../../../../../shared/ide/toolDiagnostics';
-import { interpolate } from '../../i18n/createTranslate';
-import { messagesEn } from '../../i18n/messages.en';
-import { messagesZhCN } from '../../i18n/messages.zh-CN';
+import type { ToolDiagnostic } from '../../../../../../agent-chat/src/vendor/shared/ide/toolDiagnostics';
+import { interpolate } from '../../../../../../agent-chat/src/i18n/createTranslate';
+import { messagesEn } from '../../../../../../agent-chat/src/i18n/messages.en';
+import { messagesZhCN } from '../../../../../../agent-chat/src/i18n/messages.zh-CN';
 import {
 	buildDiagnosticsView,
 	dedupeDiagnostics,
@@ -12,7 +12,7 @@ import {
 	formatDiagnosticsMore,
 	MAX_VISIBLE_DIAGNOSTICS,
 	sortDiagnostics,
-} from '../diagnosticsFormat';
+} from '../../../../../../agent-chat/src/utils/diagnosticsFormat';
 
 /** 构造诊断 */
 function diagnostic(overrides: Partial<ToolDiagnostic>): ToolDiagnostic {

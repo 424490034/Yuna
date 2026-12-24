@@ -1,7 +1,7 @@
 // info Dock 输出区：拉取调试输出（action: output）与求值结果展示
 
 import { Button } from 'antd';
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { EmptyHint, PreBlock, SectionHeader, SectionTitle, ToolbarGroup } from './debugDock.styles';
 
 /** 输出区 props */

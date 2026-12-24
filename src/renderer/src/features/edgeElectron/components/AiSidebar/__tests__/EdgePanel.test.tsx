@@ -6,7 +6,8 @@ import {
   useUserThemeContext,
 } from '../../../../../providers/userThemeConfig';
 import type { YunaPanelProps } from '../../../../ai/yunaPanel/types';
-import type { EdgeTabInfo, EdgeYunaChatResult } from '../types';
+import type { YunaEmbeddedChatResult } from '../../../../../../packages/agent-chat/src/runtime/useYunaEmbeddedChat';
+import type { EdgeTabInfo } from '../types';
 import {
   resetYunaModelBridgeForTests,
 } from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
@@ -22,7 +23,7 @@ import {
 } from '../utils/edgeYunaProbe';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以最小契约替代
-jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../../packages/agent-chat/src/panelEntry', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   const { createYunaPanelEntryMock } = jest.requireActual<
     typeof import('./helpers/yunaPanelEntryMock')
@@ -31,13 +32,15 @@ jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
 });
 
 // info 嵌入会话桩：容器内部创建，测试通过该桩注入数据源与翻译
-let mockEmbedded: EdgeYunaChatResult;
+let mockEmbedded: YunaEmbeddedChatResult;
 
 // info hook 入参捕获
 const mockHookState: {
-  tabInfo: EdgeTabInfo | null;
   t: YunaPanelProps['t'] | null;
-} = { tabInfo: null, t: null };
+  createEnvelopeShell: ((shell: {
+    invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+  }) => { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> }) | null;
+} = { t: null, createEnvelopeShell: null };
 
 // info 统一流发送槽捕获（验证 capabilities 透传）
 const mockSenderState: {
@@ -57,10 +60,15 @@ jest.mock('../../../../../components/ai/base/transport/unifiedStreamSender', () 
   },
 }));
 
-jest.mock('../hooks/useEdgeYunaChat', () => ({
-  useEdgeYunaChat: (params: { tabInfo: EdgeTabInfo | null; t: YunaPanelProps['t'] }) => {
-    mockHookState.tabInfo = params.tabInfo;
+jest.mock('../../../../../../packages/agent-chat/src/runtime/useYunaEmbeddedChat', () => ({
+  useYunaEmbeddedChat: (params: {
+    t: YunaPanelProps['t'];
+    createEnvelopeShell?: (shell: {
+      invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+    }) => { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> };
+  }) => {
     mockHookState.t = params.t;
+    mockHookState.createEnvelopeShell = params.createEnvelopeShell ?? null;
     return mockEmbedded;
   },
 }));
@@ -90,13 +98,13 @@ describe('EdgePanel', () => {
   beforeEach(() => {
     resetYunaModelBridgeForTests();
     resetEdgeYunaProbeForTests();
-    mockHookState.tabInfo = null;
+    mockHookState.createEnvelopeShell = null;
     mockHookState.t = null;
     mockEmbedded = createEmbeddedChat();
     mockSenderState.sender = null;
   });
 
-  it('渲染 yuna 作用域、面板、对话 Tab 栏与空态单 logo', () => {
+  it('渲染 yuna 作用域、面板、对话 Tab 栏与空态单 logo', async () => {
     const { container } = renderPanel();
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
@@ -104,7 +112,19 @@ describe('EdgePanel', () => {
     expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-threads', '1');
     expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-current', 't1');
     expect(screen.getByTestId('embedded-empty-logo')).toBeInTheDocument();
-    expect(mockHookState.tabInfo).toMatchObject({ url: 'https://example.com/docs/page?q=1' });
+    // info 浏览器域信封：createEnvelopeShell 为 chat:send 注入当前标签页上下文
+    const baseInvoke = jest.fn(async () => ({}));
+    const envelopeShell = mockHookState.createEnvelopeShell?.({ invoke: baseInvoke });
+    await envelopeShell?.invoke('chat:send', { threadId: 't1', text: 'hi' });
+    expect(baseInvoke).toHaveBeenCalledWith(
+      'chat:send',
+      expect.objectContaining({
+        featureType: 'browser',
+        featureContext: expect.objectContaining({
+          browserTab: expect.objectContaining({ url: 'https://example.com/docs/page?q=1' }),
+        }),
+      }),
+    );
   });
 
   it('对话 Tab 栏关闭按钮触发面板关闭回调', () => {
@@ -257,9 +277,10 @@ describe('EdgePanel', () => {
     expect(mockSenderState.sender).not.toBeNull();
     mockSenderState.sender?.('引导消息', 'model-x', { permissionMode: 'auto' });
 
-    expect(mockEmbedded.sendWithCapabilities).toHaveBeenCalledWith(
+    expect(mockEmbedded.source.sendMessage).toHaveBeenCalledWith(
       '引导消息',
       'model-x',
+      undefined,
       { permissionMode: 'auto' },
     );
   });

@@ -18,9 +18,9 @@ import {
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
 import { resetDshModulesForTest, listDshPluginModuleIds } from '../dshModuleRegistry';
-import { bindDshConfigFormsShell, resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
-import { pluginSlotRegistry } from '../../pluginSlotsCore';
-import { sessionPanelActivityHub } from '../dshSessionPanelActivityHub';
+import { bindDshConfigFormsShell, resetDshConfigFormsForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { sessionPanelActivityHub } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSessionPanelActivityHub';
 
 /** 待验证卸载/重载的官方客户端包 */
 const PACKAGES: readonly string[] = [

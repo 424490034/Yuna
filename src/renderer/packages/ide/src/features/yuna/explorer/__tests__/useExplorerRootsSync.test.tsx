@@ -2,9 +2,9 @@
  * useExplorerRootsSync 用例：fsEpoch 变化限流重拉已加载目录，新代次取消旧轮继续领取。
  */
 import { act, renderHook } from '@testing-library/react';
-import type { ExplorerModel } from '../explorerModel';
-import type { UseExplorerModelParams } from '../hooks/useExplorerModelTypes';
-import { useExplorerRootsSync } from '../hooks/useExplorerRootsSync';
+import type { ExplorerModel } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import type { UseExplorerModelParams } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerModelTypes';
+import { useExplorerRootsSync } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerRootsSync';
 
 describe('useExplorerRootsSync fsEpoch 限流', () => {
 	it('fsEpoch 变化并发不超过 4，新 epoch 到来后旧轮停止继续领取', async () => {

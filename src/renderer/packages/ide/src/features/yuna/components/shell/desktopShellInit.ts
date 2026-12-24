@@ -1,24 +1,24 @@
-import { hydrateLocalStore, writeLocal } from '../../utils/localStore';
-import { debugLog } from '../../utils/debugLog';
+import { hydrateLocalStore, writeLocal } from '../../../../../../agent-chat/src/utils/localStore';
+import { debugLog } from '../../../../../../agent-chat/src/utils/debugLog';
 import type { Dispatch, SetStateAction } from 'react';
 import { hideBootSplash } from '../../utils/bootSplash';
-import { normalizeAppearanceSettings, appearanceToUiPatch, type AppAppearanceSettings } from '../../utils/appearanceSettings';
-import { readInitialWindowThemeSnapshot, readWindowThemeSearchString } from '../../utils/initialWindowTheme';
+import { normalizeAppearanceSettings, appearanceToUiPatch, type AppAppearanceSettings } from '../../../../../../agent-chat/src/utils/appearanceSettings';
+import { readInitialWindowThemeSnapshot, readWindowThemeSearchString } from '../../../../../../agent-chat/src/utils/initialWindowTheme';
 import {
 	readBootAnimPreference,
 	writeBootAnimPreference,
 	type BootAnimPreference,
-} from '../../utils/bootAnimRunner';
+} from '../../../../../../agent-chat/src/utils/bootAnimRunner';
 import {
 	readPrefersDark,
 	readStoredColorMode,
 	resolveEffectiveScheme,
 	writeStoredColorMode,
 	type AppColorMode,
-} from '../../utils/colorMode';
-import { normalizeLocale, type AppLocale, type TFunction } from '../../i18n';
-import type { LoadedSettingsSnapshot } from '../../hooks/useSettings';
-import type { McpServerConfig, McpServerStatus } from '../../types/mcpTypes';
+} from '../../../../../../agent-chat/src/utils/colorMode';
+import { normalizeLocale, type AppLocale, type TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { LoadedSettingsSnapshot } from '../../../../../../agent-chat/src/hooks/useSettings';
+import type { McpServerConfig, McpServerStatus } from '../../../../../../agent-chat/src/types/mcpTypes';
 import {
 	clampSidebarLayout,
 	readSidebarLayout,
@@ -27,11 +27,11 @@ import {
 	syncDesktopSidebarLayout,
 	writeStoredShellLayoutMode,
 	type ShellLayoutMode,
-} from './shellLayoutStorage';
+} from '../../../../../../agent-chat/src/components/shell/shellLayoutStorage';
 import {
 	normalizeStartupWindowPreference,
 	readStartupWindowPreference,
-} from '../../utils/preferencesSettings';
+} from '../../../../../../agent-chat/src/utils/preferencesSettings';
 
 type SettingsGetPayload = LoadedSettingsSnapshot & {
 	language?: string;

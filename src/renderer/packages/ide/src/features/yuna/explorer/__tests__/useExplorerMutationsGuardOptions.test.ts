@@ -6,8 +6,8 @@
 import {
 	createExplorerMutations,
 	type CreateExplorerMutationsParams,
-} from '../../hooks/useExplorerMutations';
-import { clearExplorerUndoJournal } from '../explorerUndoJournal';
+} from '../../../../../../agent-chat/src/hooks/useExplorerMutations';
+import { clearExplorerUndoJournal } from '../../../../../../agent-chat/src/explorer/explorerUndoJournal';
 
 /** 通道桩实现 */
 type InvokeImpl = (channel: string, ...args: unknown[]) => Promise<unknown>;

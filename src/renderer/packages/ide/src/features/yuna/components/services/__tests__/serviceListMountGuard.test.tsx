@@ -8,8 +8,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ServiceListMount, ServiceListPanel } from '../ServiceListPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ServiceListMount, ServiceListPanel } from '../../../../../../../agent-chat/src/components/services/ServiceListPanel';
 
 /** RPC 调用记录 */
 const calls: { action: string; args?: unknown[] }[] = [];
@@ -23,7 +23,7 @@ const DEFAULT_SERVICES = [
 	{ name: 'web-worker', state: 'running', mode: 'session', pid: 4243, startedAt: Date.now() - 2000, ready: true },
 ];
 
-jest.mock('../../../apis/service', () => {
+jest.mock('../../../../../../../agent-chat/src/apis/service', () => {
 	/** 模拟一次 RPC 调用 */
 	const request = async (config: { data: { action: string; args?: unknown[] } }) => {
 		calls.push({ action: config.data.action, args: config.data.args });
@@ -42,7 +42,7 @@ jest.mock('../../../apis/service', () => {
 
 /** 聊天面板源码路径（用于校验挂载接线） */
 const CHAT_PANEL_PATH = join(
-	'src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatPanel.tsx',
+	'src/renderer/packages/agent-chat/src/components/panel/AgentChatPanel.tsx',
 );
 
 /** 定位指定服务的动作按钮 */

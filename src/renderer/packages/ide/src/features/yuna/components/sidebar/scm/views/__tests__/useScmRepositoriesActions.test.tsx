@@ -4,10 +4,10 @@
 
 import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import type { ScmRepositoriesActions } from '../../repositories/types';
-import type { GraphShell } from '../../graph/types';
-import { useScmRepositoriesActions } from '../useScmRepositoriesActions';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import type { ScmRepositoriesActions } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/repositories/types';
+import type { GraphShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
+import { useScmRepositoriesActions } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/views/useScmRepositoriesActions';
 
 /** 引用操作扩展动作 */
 interface RefOpsActions extends ScmRepositoriesActions {

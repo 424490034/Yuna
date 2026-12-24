@@ -4,8 +4,8 @@
  * 验证：关闭后清空选中并抑制新任务自动选中；新团队会话开始时恢复自动选中。
  */
 import { renderHook, act } from '@testing-library/react';
-import { useTeamSession } from '../useTeamSession';
-import type { ChatStreamPayload } from '../../types/ipcTypes';
+import { useTeamSession } from '../../../../../../agent-chat/src/hooks/useTeamSession';
+import type { ChatStreamPayload } from '../../../../../../agent-chat/src/types/ipcTypes';
 
 /** 构造团队任务创建事件 */
 function buildTaskCreated(threadId: string, taskId: string): ChatStreamPayload {

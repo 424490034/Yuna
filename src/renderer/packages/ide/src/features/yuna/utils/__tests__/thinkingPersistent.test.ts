@@ -1,8 +1,8 @@
 // 持久思考档（persistent）测试：等级识别保留 + 徽标/强度文案以 ∞ 表示
 
-import { coerceThinkingLevel } from '../../types/ipcTypes';
-import { messagesZhCN } from '../../i18n/messages.zh-CN';
-import { messagesEn } from '../../i18n/messages.en';
+import { coerceThinkingLevel } from '../../../../../../agent-chat/src/types/ipcTypes';
+import { messagesZhCN } from '../../../../../../agent-chat/src/i18n/messages.zh-CN';
+import { messagesEn } from '../../../../../../agent-chat/src/i18n/messages.en';
 
 describe('persistent 思考档', () => {
   it('coerceThinkingLevel 保留 persistent（不再回退 high）', () => {

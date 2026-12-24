@@ -2,8 +2,8 @@
  * SCM 标题动作文案测试：中英文键存在且菜单标签可解析。
  */
 
-import { createTranslate, loadMessagesEn } from '../../../../../i18n';
-import { buildScmActionMenuItems, type ScmActionMenuHandlers } from '../scmActionMenu';
+import { createTranslate, loadMessagesEn } from '../../../../../../../../../agent-chat/src/i18n';
+import { buildScmActionMenuItems, type ScmActionMenuHandlers } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/titleMenu/scmActionMenu';
 
 const zh = createTranslate('zh-CN');
 /** 英文翻译函数：语言包按需加载，beforeAll 中就绪 */

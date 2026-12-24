@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import { Input, Modal, Select, Switch } from 'antd';
 import type { ReClone } from '../../../../../../../../shared/localLlm/re';
 import { CLONE_LANGUAGES, CLONE_PIECES } from '../../../../../../../../shared/localLlm/re';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { CreateField, CreateRow } from './reWorkspaceStyled';
 
 // 新建会话草稿

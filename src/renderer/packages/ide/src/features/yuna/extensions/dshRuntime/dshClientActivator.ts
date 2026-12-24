@@ -19,7 +19,7 @@ import {
   setDshAssetContext,
 } from './dshModuleRegistry';
 import { createDshPluginContext } from './dshContextShim';
-import { disposeDshConfigFormsFor } from './dshConfigFormsBridge';
+import { disposeDshConfigFormsFor } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
 import {
   getOrCreateSyncedConfigEntry,
   type SyncedConfigEntry,

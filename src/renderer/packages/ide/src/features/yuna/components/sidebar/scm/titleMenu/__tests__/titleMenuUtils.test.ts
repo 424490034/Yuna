@@ -7,7 +7,7 @@ import {
 	encodeRemoteTagTarget,
 	shortLocalName,
 	splitRemoteRef,
-} from '../titleMenuUtils';
+} from '../../../../../../../../../agent-chat/src/components/sidebar/scm/titleMenu/titleMenuUtils';
 
 describe('SCM 标题动作工具', () => {
 	it('按首个斜杠拆分远端引用', () => {

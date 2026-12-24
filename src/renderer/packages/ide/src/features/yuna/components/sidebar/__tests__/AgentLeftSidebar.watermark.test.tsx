@@ -1,13 +1,13 @@
 /** Agent 侧栏水位线：默认五条、展开收起、当前会话自动露出与仅归档空态。 */
 import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { defaultT } from '../../../i18n';
-import type { ThreadInfo } from '../../../types/threadTypes';
+import { defaultT } from '../../../../../../../agent-chat/src/i18n';
+import type { ThreadInfo } from '../../../../../../../agent-chat/src/types/threadTypes';
 import {
   AgentLeftSidebar,
   type AgentLeftSidebarProps,
   type AgentSidebarWorkspace,
-} from '../AgentLeftSidebar';
+} from '../../../../../../../agent-chat/src/components/sidebar/AgentLeftSidebar';
 
 /** 可替换的归档上下文投影。 */
 let mockArchiveUi: unknown = null;

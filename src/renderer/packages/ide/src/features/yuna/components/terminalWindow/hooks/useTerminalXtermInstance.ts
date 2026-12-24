@@ -6,10 +6,10 @@ import type { SearchAddon } from '@xterm/addon-search';
 import {
   createTerminalInstance,
   type TerminalRenderTheme,
-} from '../../terminalShared/terminalXtermFactory';
+} from '../../../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory';
 import { openTerminalLinkInBuiltinBrowser } from '../../terminalShared/openTerminalLink';
 import { createTerminalImageAddon } from '../../terminalShared/terminalImageAddon';
-import type { TerminalAppSettings } from '../terminalSettings';
+import type { TerminalAppSettings } from '../../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 
 /** 终端实例装配依赖：容器与运行时引用 + 会话 + 渲染设置 */
 export interface TerminalXtermInstanceDeps {

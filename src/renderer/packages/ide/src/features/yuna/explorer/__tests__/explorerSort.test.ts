@@ -2,9 +2,9 @@
  * explorerSort 单测 — 同级排序：foldersNestsFiles 语义、字典序选项透传。
  */
 
-import { sortSiblings, type ExplorerSortOrder } from '../explorerSort';
-import type { ExplorerSortLexicographic } from '../fileComparers';
-import type { ExplorerNode } from '../explorerModel';
+import { sortSiblings, type ExplorerSortOrder } from '../../../../../../agent-chat/src/explorer/explorerSort';
+import type { ExplorerSortLexicographic } from '../../../../../../agent-chat/src/explorer/fileComparers';
+import type { ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
 
 /** 构造文件节点 */
 function file(rel: string): ExplorerNode {

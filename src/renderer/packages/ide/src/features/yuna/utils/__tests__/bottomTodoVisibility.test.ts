@@ -4,8 +4,8 @@
  * 断言全部落在消费者视角的「面板该不该出现」这一可观测行为上，
  * 不涉及组件内部实现或渲染时序。
  */
-import { shouldShowBottomTodoPanel } from '../bottomTodoVisibility';
-import type { BottomTodoStatusItem } from '../bottomTodoVisibility';
+import { shouldShowBottomTodoPanel } from '../../../../../../agent-chat/src/utils/bottomTodoVisibility';
+import type { BottomTodoStatusItem } from '../../../../../../agent-chat/src/utils/bottomTodoVisibility';
 
 /** 构造 TODO 项 */
 const todo = (status: BottomTodoStatusItem['status']): BottomTodoStatusItem => ({ status });

@@ -1,8 +1,8 @@
 /** 全局人设切换器：使用 VoidSelect 渲染，不出现原生 select */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { GlobalPersonaSwitcher } from '../GlobalPersonaSwitcher';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { GlobalPersonaSwitcher } from '../../../../../../../../agent-chat/src/components/settings/persona/GlobalPersonaSwitcher';
 
 /** 构造人设列表响应 */
 function makeShell() {

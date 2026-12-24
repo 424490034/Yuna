@@ -1,4 +1,4 @@
-import { buildTeamAvatarSeed } from './teamAvatarSeed';
+import { buildTeamAvatarSeed } from '../../../../../agent-chat/src/utils/teamAvatarSeed';
 
 describe('buildTeamAvatarSeed', () => {
 	it('优先使用 assignmentKey，保证同一角色跨卡片头像稳定', () => {

@@ -3,7 +3,7 @@ import {
   COMPOSER_CLIENT_COMMANDS,
   clientCommandsToSlashMenuEntries,
   resolveClientCommandAction,
-} from '../composerClientCommands';
+} from '../../../../../../agent-chat/src/utils/composerClientCommands';
 
 describe('COMPOSER_CLIENT_COMMANDS', () => {
   it('覆盖设置导航与计划模式切换', () => {

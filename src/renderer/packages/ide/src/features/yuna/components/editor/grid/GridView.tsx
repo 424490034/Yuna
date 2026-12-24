@@ -4,7 +4,7 @@
  */
 
 import { memo, useCallback, useRef, type ReactNode } from 'react';
-import type { GridBranch, GridLeaf, GridNode } from './gridModel';
+import type { GridBranch, GridLeaf, GridNode } from '../../../../../../../agent-chat/src/components/editor/grid/gridModel';
 
 export type GridViewProps = {
 	/** 视图树根 */

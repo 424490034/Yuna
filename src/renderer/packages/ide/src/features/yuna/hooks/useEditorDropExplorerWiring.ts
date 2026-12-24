@@ -1,8 +1,8 @@
 /** useEditorDropExplorerWiring — 编辑器区接收资源管理器/Open Editors 拖出投放接线 */
 
 import { useCallback, useMemo } from 'react';
-import type { EditorGroupsCoreApi } from './useEditorGroups';
-import { EXTERNAL_ROOT_KEY } from '../utils/workspaceFolders';
+import type { EditorGroupsCoreApi } from '../../../../../agent-chat/src/hooks/useEditorGroups';
+import { EXTERNAL_ROOT_KEY } from '../../../../../agent-chat/src/utils/workspaceFolders';
 import type { OpenFileInTab } from './explorerWiringCore';
 
 /** 拖出投放接线入参 */

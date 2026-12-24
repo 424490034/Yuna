@@ -1,11 +1,11 @@
 // info useOpenClawProviderAccounts 契约测试：快照成功透传 / 失败置空不抛出 / 卸载安全
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useOpenClawProviderAccounts } from '../useOpenClawProviderAccounts';
+import { useOpenClawProviderAccounts } from '../../../../../../../agent-chat/src/hooks/codeCli/useOpenClawProviderAccounts';
 
 // info axiosInstance mock：get 行为由用例定制（setupAxios 依赖 window.electron/antd，测试中仅验证调用形态）
 const mockGet = jest.fn();
 
-jest.mock('../../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
   axiosInstance: { get: (...args: unknown[]) => mockGet(...args) },
 }));
 

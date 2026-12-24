@@ -1,13 +1,13 @@
 import { memo, type RefObject } from 'react';
-import { IconArchive, IconArchiveRestore, IconCheckCircle, IconPencil, IconPin } from '../common/icons';
-import { normWorkspaceRootKey } from '../../utils/workspaceRootKey';
-import type { TFunction } from '../../i18n';
-import type { ThreadInfo } from '../../types/threadTypes';
-import { formatThreadRowSubtitle, threadRowTitle } from './threadRowUi';
-import { AcpThreadPendingMark } from './AcpThreadPendingMark';
-import { ThreadRowBadges } from './ThreadRowBadges';
-import { ThreadSearchSnippet } from './ThreadSearchSnippet';
-import { buildThreadRowSearchPreview } from '../../utils/threadSearchPreview';
+import { IconArchive, IconArchiveRestore, IconCheckCircle, IconPencil, IconPin } from '../../../../../../agent-chat/src/components/common/icons';
+import { normWorkspaceRootKey } from '../../../../../../agent-chat/src/utils/workspaceRootKey';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
+import { formatThreadRowSubtitle, threadRowTitle } from '../../../../../../agent-chat/src/components/shell/threadRowUi';
+import { AcpThreadPendingMark } from '../../../../../../agent-chat/src/components/shell/AcpThreadPendingMark';
+import { ThreadRowBadges } from '../../../../../../agent-chat/src/components/shell/ThreadRowBadges';
+import { ThreadSearchSnippet } from '../../../../../../agent-chat/src/components/shell/ThreadSearchSnippet';
+import { buildThreadRowSearchPreview } from '../../../../../../agent-chat/src/utils/threadSearchPreview';
 
 export type ThreadItemProps = {
 	th: ThreadInfo;

@@ -18,7 +18,7 @@ describe('dshWorkspaceHostAdapter', () => {
       invoke,
       subscribeChat(callback: (payload: unknown) => void) { notify = callback; return () => undefined; },
     };
-    const { getDshWorkspacesHostService } = await import('../dshWorkspaceHostAdapter');
+    const { getDshWorkspacesHostService } = await import('../../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceHostAdapter');
     const service = getDshWorkspacesHostService();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(service.list.getSnapshot().items[0]?.title).toBe('Old');
@@ -42,7 +42,7 @@ describe('dshWorkspaceHostAdapter', () => {
       subscribeChat: () => () => undefined,
       subscribeThreadsChanged: () => () => undefined,
     };
-    const { getDshWorkspacesHostService } = await import('../dshWorkspaceHostAdapter');
+    const { getDshWorkspacesHostService } = await import('../../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceHostAdapter');
     const service = getDshWorkspacesHostService();
     await new Promise(resolve => setTimeout(resolve, 0));
 

@@ -8,7 +8,7 @@ import {
 	preloadExtensionIconFonts,
 	isIconFontPreloaded,
 	resetExtIconFontsForTest,
-} from '../extIconFontBridge';
+} from '../../../../../../agent-chat/src/extensions/extIconFontBridge';
 
 // info 官方包为 ESM 原文（jest 解析不了），按生产契约打桩：注册表记录动作即可
 const iconFontCalls: Record<string, unknown> = {};

@@ -2,8 +2,8 @@
  * 子代理结果汇总条交互测试：默认一行收起，点击展开完整原文，再次点击收起。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { SubAgentDigestCard } from '../SubAgentDigestCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { SubAgentDigestCard } from '../../../../../../../agent-chat/src/components/panel/SubAgentDigestCard';
 
 /** 渲染汇总条并返回根节点与查询函数 */
 function renderCard(content = '子代理原样回复：SUBAGENT-OK') {

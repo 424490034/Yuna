@@ -1,5 +1,5 @@
-import { applyEditorLayout, type EditorPartLayout } from '../applyLayout';
-import { addView, createGrid, type GridBranch } from '../gridModel';
+import { applyEditorLayout, type EditorPartLayout } from '../../../../../../../../agent-chat/src/components/editor/grid/applyLayout';
+import { addView, createGrid, type GridBranch } from '../../../../../../../../agent-chat/src/components/editor/grid/gridModel';
 
 /** 前序叶 id 序列（测试辅助） */
 function leafIds(branch: GridBranch): string[] {

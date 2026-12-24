@@ -4,9 +4,9 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { McpServerToolsSection, type McpServerToolsSectionProps } from '../McpServerToolsSection';
-import type { McpToolDef } from '../../../types/mcpTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { McpServerToolsSection, type McpServerToolsSectionProps } from '../../../../../../../agent-chat/src/components/settings/McpServerToolsSection';
+import type { McpToolDef } from '../../../../../../../agent-chat/src/types/mcpTypes';
 
 /** 构造测试工具定义 */
 function makeTool(name: string, description?: string): McpToolDef {

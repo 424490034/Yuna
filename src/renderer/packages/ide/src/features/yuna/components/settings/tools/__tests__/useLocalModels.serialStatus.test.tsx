@@ -4,8 +4,8 @@
  */
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { LocalModelsPanel } from '../LocalModelsPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { LocalModelsPanel } from '../../../../../../../../agent-chat/src/components/settings/tools/LocalModelsPanel';
 
 // info 记录 React 调度创建的 MessageChannel，用例结束后关闭端口，避免 jest worker 常驻
 const BaseMessageChannel = globalThis.MessageChannel;
@@ -27,7 +27,7 @@ let inFlight = 0;
 /** 被并发取消的次数 */
 let cancelled = 0;
 
-jest.mock('../localModelsApi', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/tools/localModelsApi', () => ({
   useLocalModelStatus: () => [{}, mockStatus],
   useLocalModelDownload: () => [{}, jest.fn()],
   useLocalModelCancel: () => [{}, jest.fn()],
@@ -44,12 +44,12 @@ jest.mock('../localModelsApi', () => ({
 }));
 
 // info 目录选择替身（外部登记入口不触发原生对话框）
-jest.mock('../../../../apis/filee', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/filee', () => ({
   useYunaWindowPick: () => [{}, jest.fn()],
 }));
 
 // info GPT-SoVITS 安装状态替身（避免测试访问后端）
-jest.mock('../gptsovits/useGptSovitsInstalled', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/settings/tools/gptsovits/useGptSovitsInstalled', () => ({
   useGptSovitsInstalled: () => ({
     installed: true,
     refresh: jest.fn(),

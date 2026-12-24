@@ -19,7 +19,7 @@ import {
   modeDefaultsEmpty,
 } from '../../../../../../../shared/localLlm/modes';
 import { localLlmApi } from '../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import {
   buildLoadPreset,
   createLoadPresetForm,

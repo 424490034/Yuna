@@ -7,9 +7,9 @@
  */
 import { useMemo, type ReactElement } from 'react';
 
-import { useI18n } from '../i18n/I18nContext';
-import { PluginSlotOutlet } from './PluginSlotOutlet';
-import type { PluginSlotContext } from './pluginSlotsCore';
+import { useI18n } from '../../../../../agent-chat/src/i18n/I18nContext';
+import { PluginSlotOutlet } from '../../../../../agent-chat/src/extensions/PluginSlotOutlet';
+import type { PluginSlotContext } from '../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 /** 全屏浮层槽位出口（窗口根层挂载） */
 export const AppOverlayOutlet = (): ReactElement => {

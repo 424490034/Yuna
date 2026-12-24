@@ -14,11 +14,11 @@ import {
   configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
-import { pluginSlotRegistry } from '../../pluginSlotsCore';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { resetDshModulesForTest } from '../dshModuleRegistry';
-import { resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
+import { resetDshConfigFormsForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
 import { createDshPluginContext, listProvidedServices, resetProvidedServicesForTest } from '../dshContextShim';
-import { publishDshWorkspaceNavigationSnapshot } from '../dshWorkspaceNavigationBridge';
+import { publishDshWorkspaceNavigationSnapshot } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceNavigationBridge';
 
 /** 读取真实客户端 bundle 源码 */
 function readBundle(pkg: string): string {

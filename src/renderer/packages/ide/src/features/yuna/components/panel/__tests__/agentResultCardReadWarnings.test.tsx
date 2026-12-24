@@ -1,13 +1,13 @@
 /** AgentResultCard read 警告：真实 details 渲染、无警告不占位、非 read 不渲染。 */
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ActivityResultLine } from '../../../utils/agentChatSegments';
-import type { ToolReadDetails } from '../../../../../../../../../shared/ide/toolRenderDetails';
-import { AgentResultCard } from '../AgentResultCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ActivityResultLine } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import type { ToolReadDetails } from '../../../../../../../agent-chat/src/vendor/shared/ide/toolRenderDetails';
+import { AgentResultCard } from '../../../../../../../agent-chat/src/components/panel/AgentResultCard';
 
 // info 测试环境隔离 Monaco 与文本测量，专注警告行装配
-jest.mock('../../../utils/agentResultMonaco', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/agentResultMonaco', () => ({
 	colorizeJoinedLines: async (lines: readonly string[]) => lines.map(() => null),
 	languageIdFromPath: () => 'plaintext',
 }));

@@ -3,9 +3,9 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import type { GraphShell } from '../../graph/types';
-import { ScmRefCompareModal } from '../ScmRefCompareModal';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import type { GraphShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
+import { ScmRefCompareModal } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/views/ScmRefCompareModal';
 
 /** 窗口根容器（弹窗挂载目标） */
 let root: HTMLDivElement;

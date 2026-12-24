@@ -12,8 +12,8 @@ import {
   unregisterIdeViewDescriptor,
   type IdeViewInstance,
   type IdeViewVisibilityEvent,
-} from '../extViewsServiceOverride';
-import { IDE_VIEW_ID_OUTPUT, notifyIdeViewVisibility } from '../../utils/ideViewHostBridge';
+} from '../../../../../../agent-chat/src/extensions/extViewsServiceOverride';
+import { IDE_VIEW_ID_OUTPUT, notifyIdeViewVisibility } from '../../../../../../agent-chat/src/utils/ideViewHostBridge';
 
 /** 与实现同口径的官方服务标识串（createDecorator('viewsService')） */
 const VIEWS_SERVICE_OVERRIDE_KEY = 'viewsService';

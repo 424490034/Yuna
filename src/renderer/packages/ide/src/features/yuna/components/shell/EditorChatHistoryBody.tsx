@@ -4,11 +4,11 @@
 
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import type { TFunction } from '../../i18n';
-import type { ThreadInfo } from '../../types/threadTypes';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
 import { useSessionArchiveUi } from '../../contexts/SessionArchiveUiContext';
 import { useSessionListWatermarks } from '../../hooks/useSessionListWatermarks';
-import { IconSearch } from '../common/icons';
+import { IconSearch } from '../../../../../../agent-chat/src/components/common/icons';
 import { SessionOverflowButton } from '../sessionArchive/SessionOverflowButton';
 
 /** 历史下拉内容属性。 */

@@ -4,10 +4,10 @@
  */
 
 import { useEffect, useState } from 'react';
-import { useAppShellChromeCoreOptional } from '../components/shell/appShellContexts';
-import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
-import { buildMediaPreviewUrl } from '../utils/mediaPreviewUrl';
-import type { MediaPreviewTokenState } from './useMediaPreviewToken';
+import { useAppShellChromeCoreOptional } from '../../../../../agent-chat/src/components/shell/appShellContexts';
+import { MAIN_ROOT_KEY } from '../../../../../agent-chat/src/utils/workspaceFolders';
+import { buildMediaPreviewUrl } from '../../../../../agent-chat/src/utils/mediaPreviewUrl';
+import type { MediaPreviewTokenState } from '../../../../../agent-chat/src/hooks/useMediaPreviewToken';
 
 /** 初始状态（无 Provider 时即终态 no-source） */
 const INITIAL_STATE: MediaPreviewTokenState = {

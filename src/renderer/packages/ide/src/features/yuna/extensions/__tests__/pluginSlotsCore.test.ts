@@ -10,7 +10,7 @@ import {
   resolveDeclaredSlots,
   resolvePluginSlotTitle,
   type RenderablePluginSlotRegistration,
-} from '../pluginSlotsCore';
+} from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 /** 造注册项 */
 function makeRegistration(

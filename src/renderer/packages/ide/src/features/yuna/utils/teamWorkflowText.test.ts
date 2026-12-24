@@ -1,4 +1,4 @@
-import { extractTeamLeadNarrative } from './teamWorkflowText';
+import { extractTeamLeadNarrative } from '../../../../../agent-chat/src/utils/teamWorkflowText';
 
 describe('extractTeamLeadNarrative', () => {
 	it('剥离围栏任务载荷并保留叙事文本', () => {

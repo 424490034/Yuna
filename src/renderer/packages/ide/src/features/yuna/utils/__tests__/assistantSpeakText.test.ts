@@ -1,4 +1,4 @@
-import { buildAssistantSpeakText } from '../assistantSpeakText';
+import { buildAssistantSpeakText } from '../../../../../../agent-chat/src/utils/assistantSpeakText';
 
 describe('buildAssistantSpeakText：朗读文本提取', () => {
   it('非 agent 纯文本消息全文保留（ask/debug 模式外显即全文）', () => {

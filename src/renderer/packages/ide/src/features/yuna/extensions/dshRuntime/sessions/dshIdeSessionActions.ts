@@ -1,7 +1,7 @@
 /** IDE 已有会话动作到 DSH 公开 session 契约的严格适配。 */
 import type {
   DshRemoteResult, DshSessionGenerationOwner,
-} from './dshSessionScopeTypes';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 动作层只依赖真实 IDE IPC 通道。 */
 export interface DshIdeSessionActionHost {

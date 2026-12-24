@@ -14,7 +14,7 @@ const mockService = {
   },
 };
 
-jest.mock('../../extensions/dshRuntime/dshWorkspaceHostAdapter', () => ({
+jest.mock('../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceHostAdapter', () => ({
   getDshWorkspacesHostService: () => mockService,
 }));
 

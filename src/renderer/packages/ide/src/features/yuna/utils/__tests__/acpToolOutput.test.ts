@@ -7,7 +7,7 @@ import {
   mimeTypeFromImagePath,
   isImagePath,
   sanitizeAcpToolUpdate,
-} from '../acpToolOutput';
+} from '../../../../../../agent-chat/src/utils/acpToolOutput';
 
 // info 构造超阈值的内联 base64 PNG 前缀结果
 function bigBase64(): string {

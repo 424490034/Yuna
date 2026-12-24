@@ -28,7 +28,7 @@ function resetMonacoGlobals(): void {
 /** 在隔离模块注册表中加载一次 monacoSetup */
 function loadMonacoSetup(): void {
 	jest.isolateModules(() => {
-		jest.requireActual('../monacoSetup');
+		jest.requireActual('../../../../../../agent-chat/src/utils/monacoSetup');
 	});
 }
 
@@ -47,7 +47,7 @@ jest.mock('monaco-editor/esm/vs/basic-languages/monaco.contribution', () => ({})
 	virtual: true,
 });
 
-jest.mock('../editorThemeData', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/editorThemeData', () => ({
 	buildVoidThemeData: jest.fn(() => ({})),
 	resolveEditorThemeForAppearance: jest.fn(() => null),
 }));
@@ -97,8 +97,8 @@ describe('monaco 全局注册幂等', () => {
 	});
 
 	it('重复安装 MonacoEnvironment 不重复创建', () => {
-		const envModule = jest.requireActual<typeof import('../monacoEnvironment')>(
-			'../monacoEnvironment'
+		const envModule = jest.requireActual<typeof import('../../../../../../agent-chat/src/utils/monacoEnvironment')>(
+			'../../../../../../agent-chat/src/utils/monacoEnvironment'
 		);
 		resetMonacoGlobals();
 		envModule.installMonacoEnvironment();
@@ -112,8 +112,8 @@ describe('monaco 全局注册幂等', () => {
 	it('已安装标记存在时跳过 MonacoEnvironment 安装', () => {
 		resetMonacoGlobals();
 		(globalThis as MonacoGlobals).__yunaMonacoEnvironmentInstalled = true;
-		const envModule = jest.requireActual<typeof import('../monacoEnvironment')>(
-			'../monacoEnvironment'
+		const envModule = jest.requireActual<typeof import('../../../../../../agent-chat/src/utils/monacoEnvironment')>(
+			'../../../../../../agent-chat/src/utils/monacoEnvironment'
 		);
 		envModule.installMonacoEnvironment();
 		expect((globalThis as MonacoGlobals).MonacoEnvironment).toBeUndefined();

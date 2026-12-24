@@ -3,7 +3,7 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
-import { useToolApprovalKeyboard } from '../useToolApprovalKeyboard';
+import { useToolApprovalKeyboard } from '../../../../../../agent-chat/src/hooks/useToolApprovalKeyboard';
 
 /** 审批卡键位探针属性 */
 interface HarnessProps {

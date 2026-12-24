@@ -3,14 +3,14 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { defaultAgentCustomization, type AgentCustomization } from '../../../types/agentSettingsTypes';
-import { SettingsAccountPoolCard } from '../SettingsAccountPoolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { defaultAgentCustomization, type AgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { SettingsAccountPoolCard } from '../../../../../../../agent-chat/src/components/settings/SettingsAccountPoolCard';
 
 /** 平台账户替身 */
 const mockRefresh = jest.fn(async () => undefined);
 
-jest.mock('../../../hooks/useOpenClawAccounts', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useOpenClawAccounts', () => ({
 	useOpenClawAccounts: () => ({
 		accounts: [
 			{ id: 'a1', name: '账户 A' },
@@ -42,7 +42,7 @@ function resolvedPoolStats() {
 /** 账户池统计替身 */
 const mockPoolStatsFetch = jest.fn();
 
-jest.mock('../../../apis/agentRuntime', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/agentRuntime', () => ({
 	useAgentAccountPoolStatsRpc: () => [{}, mockPoolStatsFetch],
 }));
 

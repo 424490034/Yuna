@@ -5,7 +5,7 @@
  * 浏览器（Worker）宿主；若 Node 宿主的 initData 灌入全量注册表，本宿主会抢答其激活事件，
  * 浏览器 bundle 在 Node 环境激活即失败（tsserver 启动报错）。
  */
-import { filterExtensionsForHost } from '../extNodeProcessHost';
+import { filterExtensionsForHost } from '../../../../../../agent-chat/src/extensions/extNodeProcessHost';
 import type { IExtensionDescription } from '@codingame/monaco-vscode-api/vscode/vs/platform/extensions/common/extensions';
 
 // info 官方包为 ESM 形态，jest 无法直接加载；本文件只测纯函数，故按既有约定在边界 mock 全部官方依赖

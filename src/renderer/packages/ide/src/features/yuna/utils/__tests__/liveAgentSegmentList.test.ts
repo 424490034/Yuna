@@ -1,7 +1,7 @@
 /**
  * 块级增量段列表测试：未变块段引用复用、变化块重算、引用变化全量重建。
  */
-import { applyLiveAgentChatPayload, createEmptyLiveAgentBlocks } from '../liveAgentBlocks';
+import { applyLiveAgentChatPayload, createEmptyLiveAgentBlocks } from '../../../../../../agent-chat/src/utils/liveAgentBlocks';
 import { liveBlocksToAssistantSegmentsIncremental } from '../liveAgentSegmentList';
 
 /** 最小 TFunction 替身（段生成只按 key 取文案） */

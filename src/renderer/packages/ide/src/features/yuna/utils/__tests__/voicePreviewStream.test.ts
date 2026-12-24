@@ -1,7 +1,7 @@
 /**
  * 录音预览流测试：节奏节流、在途合并、慢预览停用与释放
  */
-import { createVoicePreviewStream } from '../voicePreviewStream';
+import { createVoicePreviewStream } from '../../../../../../agent-chat/src/utils/voicePreviewStream';
 
 /** 生成音频片段 */
 function makeBlob(): Blob {

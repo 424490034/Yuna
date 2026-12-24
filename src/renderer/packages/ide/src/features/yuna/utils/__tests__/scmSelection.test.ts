@@ -2,7 +2,7 @@
  * scmSelection 单测：Shift 范围选择、单项切换、键盘焦点移动边界。
  */
 
-import { moveFocus, rangeSelect, toggleSelected } from '../scmSelection';
+import { moveFocus, rangeSelect, toggleSelected } from '../../../../../../agent-chat/src/utils/scmSelection';
 
 describe('rangeSelect', () => {
 	const rels = ['a.ts', 'b.ts', 'c.ts', 'd.ts'];

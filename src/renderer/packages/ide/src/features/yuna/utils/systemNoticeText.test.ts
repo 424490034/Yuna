@@ -1,4 +1,4 @@
-import { collapseNoticeWhitespace, stripSystemNoticeEnvelope, summarizeSystemNotice } from './systemNoticeText';
+import { collapseNoticeWhitespace, stripSystemNoticeEnvelope, summarizeSystemNotice } from '../../../../../agent-chat/src/utils/systemNoticeText';
 
 describe('stripSystemNoticeEnvelope', () => {
 	it('剥离系统通知信封，保留信封内正文', () => {

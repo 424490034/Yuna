@@ -15,7 +15,7 @@ import {
 } from '../../../../../../../../shared/localLlm/writingState';
 import type { WritingStateChange } from '../../../../../../../../shared/localLlm/writingState';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { Row, Hint } from './writingStateDialogStyled';
 import { StateProposals } from './StateProposals';
 import { StateFactsList } from './StateFactsList';

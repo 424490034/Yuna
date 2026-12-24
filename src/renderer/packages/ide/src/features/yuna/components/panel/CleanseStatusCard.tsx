@@ -5,12 +5,12 @@
  */
 import { useCallback } from 'react';
 import styled, { keyframes } from 'styled-components';
-import { useI18n } from '../../i18n/I18nContext';
+import { useI18n } from '../../../../../../agent-chat/src/i18n/I18nContext';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
 import { Spacing } from '../../../../styles/Spacing';
-import type { CleanseRunSnapshot } from '../../types/cleanseTypes';
+import type { CleanseRunSnapshot } from '../../../../../../agent-chat/src/types/cleanseTypes';
 
 type Props = {
 	/** 清理运行态快照（null=无运行，渲染 null） */

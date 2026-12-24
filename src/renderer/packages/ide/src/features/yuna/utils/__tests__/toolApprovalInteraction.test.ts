@@ -6,7 +6,7 @@ import {
 	isApprovalShortcutArmed,
 	normalizeToolApprovalIdleTimeoutMs,
 	remainingApprovalSeconds,
-} from '../toolApprovalInteraction';
+} from '../../../../../../agent-chat/src/utils/toolApprovalInteraction';
 
 describe('toolApprovalInteraction', () => {
 	it('挂载后 500ms 内键位未布防，到时后布防', () => {

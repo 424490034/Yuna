@@ -4,9 +4,9 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { ModelsProviderPolicyFields } from '../ModelsProviderPolicyFields';
-import type { ProviderPolicySetting } from '../../../../types/providerPolicyTypes';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { ModelsProviderPolicyFields } from '../../../../../../../../agent-chat/src/components/settings/models/ModelsProviderPolicyFields';
+import type { ProviderPolicySetting } from '../../../../../../../../agent-chat/src/types/providerPolicyTypes';
 
 /** 渲染策略字段（可注入已有策略与变更回调） */
 function renderFields(policy: ProviderPolicySetting | undefined, onChange: (next: ProviderPolicySetting) => void) {

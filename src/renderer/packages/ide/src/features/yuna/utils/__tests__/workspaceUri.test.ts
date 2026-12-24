@@ -1,4 +1,4 @@
-import { externalFileUrlString, workspaceRelativeFileUrl } from '../workspaceUri';
+import { externalFileUrlString, workspaceRelativeFileUrl } from '../../../../../../agent-chat/src/utils/workspaceUri';
 
 describe('workspaceUri 模型标识换算', () => {
   it('工作区相对路径按根拼接（缺根返回 null）', () => {

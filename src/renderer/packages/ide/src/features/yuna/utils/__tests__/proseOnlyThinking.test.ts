@@ -2,7 +2,7 @@
  * 思考正文「仅 prose」提取测试：
  * 覆盖围栏代码、纯 JSON、工具输出块、过长表格的剔除，以及自然语言与行内代码的保留、空结果回退。
  */
-import { extractProseOnlyThinking } from '../proseOnlyThinking';
+import { extractProseOnlyThinking } from '../../../../../../agent-chat/src/utils/proseOnlyThinking';
 
 /** 拼装 markdown 长表格 */
 function buildTable(dataRows: number): string {

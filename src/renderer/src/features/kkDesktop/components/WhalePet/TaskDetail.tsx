@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { ChatMarkdown, type ChatMessage } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { ChatMarkdown, type ChatMessage } from '../../../../../packages/agent-chat/src/panelEntry';
 import type { PetTaskSelectedThread } from './hooks/usePetTasks';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';

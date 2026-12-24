@@ -15,7 +15,7 @@ import {
   configurePluginClientModuleEvaluator,
   configurePluginClientSourceFetcher,
 } from '../../pluginClientLoader';
-import { IpcMainKey } from '../../../../../../../../../main/consts';
+import { IpcMainKey } from '../../../../../../../agent-chat/src/vendor/main/consts';
 
 /** 官方 Remote 装配包的真实客户端 bundle 源码 */
 const API_REMOTES_CLIENT_SOURCE = fs.readFileSync(

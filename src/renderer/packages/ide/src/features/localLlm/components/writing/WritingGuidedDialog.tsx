@@ -8,7 +8,7 @@ import type {
   WritingOutline,
   WritingProjectState,
 } from '../../../../../../../../shared/localLlm/writing';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { useGuidedFlow } from '../../hooks/useGuidedFlow';
 import { GuidedSettingsStep } from './GuidedSettingsStep';
 import { GuidedChaptersStep } from './GuidedChaptersStep';

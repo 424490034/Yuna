@@ -2,7 +2,7 @@
  * 会话归档筛选：三态解析与过滤。
  */
 
-import type { ThreadInfo } from '../types/threadTypes';
+import type { ThreadInfo } from '../../../../../agent-chat/src/types/threadTypes';
 
 /** 归档会话的三态显隐。 */
 export type SessionArchiveFilter = 'default' | 'show' | 'only';

@@ -5,9 +5,9 @@
  */
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { useI18n } from '../../i18n';
-import { ScmBranchQuickPick } from '../sidebar/scm/ScmBranchQuickPick';
-import { useScmRemoteBranchList } from '../sidebar/scm/useScmRemoteBranchList';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { ScmBranchQuickPick } from '../../../../../../agent-chat/src/components/sidebar/scm/ScmBranchQuickPick';
+import { useScmRemoteBranchList } from '../../../../../../agent-chat/src/components/sidebar/scm/useScmRemoteBranchList';
 type ShellApi = NonNullable<Window['yunaShell']>;
 
 type Props = {

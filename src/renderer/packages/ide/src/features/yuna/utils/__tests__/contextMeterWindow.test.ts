@@ -8,8 +8,8 @@ import {
 	clampIdeMaxOutputTokens,
 	computeCompactTokenLimit,
 	MAX_IDE_CONTEXT_WINDOW_TOKENS,
-} from '../../../../../../../../shared/ai/ideContextWindow';
-import { computeComposerContextUsedEstimate, resolveContextWindowForMeter } from '../contextMeterFormat';
+} from '../../../../../../agent-chat/src/vendor/shared/ai/ideContextWindow';
+import { computeComposerContextUsedEstimate, resolveContextWindowForMeter } from '../../../../../../agent-chat/src/utils/contextMeterFormat';
 
 /** 构造最小模型条目（仅窗口解析所需字段） */
 function entry(id: string, extra: Record<string, unknown> = {}): {

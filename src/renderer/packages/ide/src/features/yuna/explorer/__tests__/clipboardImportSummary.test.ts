@@ -3,7 +3,7 @@
  * 文件名取末段、限条展示、溢出计数与目标相对目录透传。
  */
 
-import { clipboardEntryName, summarizeClipboardImport } from '../clipboardImportSummary';
+import { clipboardEntryName, summarizeClipboardImport } from '../../../../../../agent-chat/src/explorer/clipboardImportSummary';
 
 describe('clipboardEntryName', () => {
 	it('兼容 Windows 反斜杠与 POSIX 正斜杠路径', () => {

@@ -1,8 +1,8 @@
 /** PluginFactoryOutlet：官方 named factory 的 React 消费面。 */
 import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { PluginFactoryOutlet } from '../PluginSlotOutlet';
-import { pluginSlotRegistry, type PluginSlotContext } from '../pluginSlotsCore';
+import { PluginFactoryOutlet } from '../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
+import { pluginSlotRegistry, type PluginSlotContext } from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 const context: PluginSlotContext = {
   threadId: null,

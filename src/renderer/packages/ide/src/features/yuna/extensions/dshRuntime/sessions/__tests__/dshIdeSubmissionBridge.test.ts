@@ -1,7 +1,7 @@
 /** IDE 后台提交桥的通道和身份契约回归。 */
 import { DshIdeSubmissionBridge } from '../dshIdeSubmissionBridge';
 import type { DshIdeSubmissionObservationHost } from '../dshIdeSubmissionWatcher';
-import type { DshSessionGenerationOwner } from '../dshSessionScopeTypes';
+import type { DshSessionGenerationOwner } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 构造只实现 invoke 的观察宿主。 */
 function createHost(invoke: jest.Mock): DshIdeSubmissionObservationHost {

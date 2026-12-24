@@ -4,13 +4,13 @@
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { SettingsMcpPanel, type SettingsMcpPanelProps } from '../SettingsMcpPanel';
-import type { McpServerConfig, McpServerStatus, McpToolDef } from '../../../types/mcpTypes';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsMcpPanel, type SettingsMcpPanelProps } from '../../../../../../../agent-chat/src/components/settings/SettingsMcpPanel';
+import type { McpServerConfig, McpServerStatus, McpToolDef } from '../../../../../../../agent-chat/src/types/mcpTypes';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 // info 自主安装卡片与本用例无关，替换为空组件避免其异步加载干扰断言
-jest.mock('../SettingsMcpAutonomyCard', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/SettingsMcpAutonomyCard', () => ({
 	SettingsMcpAutonomyCard: () => null,
 }));
 

@@ -1,16 +1,16 @@
 // info 面板 + 菜单 MCP 数据源契约：真实 mcp:* 通道拉取、实时状态合并、启停与重试
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { I18nProvider } from '../../../i18n';
-import { useMcpStatusEvents } from '../../../hooks/useMcpStatusEvents';
-import type { McpLiveServerStatus } from '../../../hooks/useMcpStatusEvents';
-import type { McpServerConfig, McpServerStatus } from '../../../types/mcpTypes';
-import { useComposerMcpMenu } from '../useComposerMcpMenu';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { useMcpStatusEvents } from '../../../../../../../agent-chat/src/hooks/useMcpStatusEvents';
+import type { McpLiveServerStatus } from '../../../../../../../agent-chat/src/hooks/useMcpStatusEvents';
+import type { McpServerConfig, McpServerStatus } from '../../../../../../../agent-chat/src/types/mcpTypes';
+import { useComposerMcpMenu } from '../../../../../../../agent-chat/src/components/panel/useComposerMcpMenu';
 
 // info 平台壳由测试注入（无壳场景置 undefined）
 let mockShell: NonNullable<Window['yunaShell']> | undefined;
 
-jest.mock('../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
 	useAppShellChromeCore: () => ({
 		shell: mockShell,
 		t: (key: string) => key,
@@ -19,7 +19,7 @@ jest.mock('../../shell/appShellContexts', () => ({
 	}),
 }));
 
-jest.mock('../../../hooks/useMcpStatusEvents', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useMcpStatusEvents', () => ({
 	useMcpStatusEvents: jest.fn(),
 }));
 

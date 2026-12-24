@@ -1,31 +1,31 @@
 // 侧边对话面板：展示层组件（消息流 + 摘要回传 + 输入区接线）；流式会话状态由上层 TabInstance 注入
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { ChatComposer } from '../panel/ChatComposer';
-import { PasteTextPreviewModal, type PasteTextPreview } from '../panel/PasteTextPreviewModal';
-import { ComposerOverlaysMount, type ComposerOverlaysApi } from '../panel/ComposerOverlaysMount';
-import { ModelPickerPopover } from '../panel/ModelPickerPopover';
-import { RewindPanel } from '../panel/RewindPanel';
-import { ComposerActionsProvider, type ComposerActionsValue } from '../shell/ComposerActionsContext';
-import { composerSegmentsStore, type ComposerScope } from '../../utils/composerStore';
+import { ChatComposer } from '../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { PasteTextPreviewModal, type PasteTextPreview } from '../../../../../../agent-chat/src/components/panel/PasteTextPreviewModal';
+import { ComposerOverlaysMount, type ComposerOverlaysApi } from '../../../../../../agent-chat/src/components/panel/ComposerOverlaysMount';
+import { ModelPickerPopover } from '../../../../../../agent-chat/src/components/panel/ModelPickerPopover';
+import { RewindPanel } from '../../../../../../agent-chat/src/components/panel/RewindPanel';
+import { ComposerActionsProvider, type ComposerActionsValue } from '../../../../../../agent-chat/src/components/shell/ComposerActionsContext';
+import { composerSegmentsStore, type ComposerScope } from '../../../../../../agent-chat/src/utils/composerStore';
 import {
 	segmentsToWireText,
 	segmentsTrimmedEmpty,
 	userMessageToSegments,
 	type ComposerLineRange,
 	type ComposerSegment,
-} from '../../utils/composerSegments';
-import { partsToSegments, segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
-import { quantizeThoughtElapsed } from '../../utils/liveTailFrameGate';
-import { useThinkingTick } from '../../utils/streamingStore';
-import { useTurnActions } from '../../hooks/useTurnActions';
-import { useRewindSession } from '../../hooks/useRewindSession';
-import { generateSideSummary } from '../../apis/sideConversationApi';
-import type { UserModelEntry } from '../../utils/modelCatalog';
-import { resolvePluginModelPillLabel } from '../../utils/modelSelectorIndex';
-import { isAsideChatMessage, type SideConversationTab } from '../../types/threadTypes';
+} from '../../../../../../agent-chat/src/utils/composerSegments';
+import { partsToSegments, segmentsToParts, type UserMessagePart } from '../../../../../../agent-chat/src/utils/messageParts';
+import { quantizeThoughtElapsed } from '../../../../../../agent-chat/src/utils/liveTailFrameGate';
+import { useThinkingTick } from '../../../../../../agent-chat/src/utils/streamingStore';
+import { useTurnActions } from '../../../../../../agent-chat/src/hooks/useTurnActions';
+import { useRewindSession } from '../../../../../../agent-chat/src/hooks/useRewindSession';
+import { generateSideSummary } from '../../../../../../agent-chat/src/apis/sideConversationApi';
+import type { UserModelEntry } from '../../../../../../agent-chat/src/utils/modelCatalog';
+import { resolvePluginModelPillLabel } from '../../../../../../agent-chat/src/utils/modelSelectorIndex';
+import { isAsideChatMessage, type SideConversationTab } from '../../../../../../agent-chat/src/types/threadTypes';
 import type { SideConversationChatApi } from '../../hooks/sideConversationChat/useSideConversationChat';
-import type { ComposerAnchorSlot } from '../panel/ChatComposer';
-import { useI18n } from '../../i18n';
+import type { ComposerAnchorSlot } from '../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import {
 	SideConversationMessages,
 	type SideLiveThoughtMeta,

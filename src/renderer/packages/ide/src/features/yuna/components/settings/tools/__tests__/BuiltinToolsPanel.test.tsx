@@ -7,10 +7,10 @@ import '@testing-library/jest-dom';
 import React from 'react';
 import { message } from 'antd';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import { I18nProvider } from '../../../../i18n';
-import type { WebSearchStoreConfig } from '../../../../apis/builtinTools';
-import { WEB_SEARCH_CONFIG_CHANGED_EVENT } from '../../../../hooks/useWebSearchAvailability';
-import { BuiltinToolsPanel } from '../BuiltinToolsPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { WebSearchStoreConfig } from '../../../../../../../../agent-chat/src/apis/builtinTools';
+import { WEB_SEARCH_CONFIG_CHANGED_EVENT } from '../../../../../../../../agent-chat/src/hooks/useWebSearchAvailability';
+import { BuiltinToolsPanel } from '../../../../../../../../agent-chat/src/components/settings/tools/BuiltinToolsPanel';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
 if (typeof globalThis.MessageChannel === 'undefined') {
@@ -78,7 +78,7 @@ const mockRefetchMcpList = jest.fn(() => Promise.resolve({} as never));
 const mockSetEnabled = jest.fn(() => Promise.resolve({} as never));
 
 // info mock API hooks（数据由替身提供，写操作转 mock 函数）
-jest.mock('../../../../apis/builtinTools', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/builtinTools', () => ({
   useBuiltinMcpSettings: () => [{ data: MOCK_SETTINGS.data }, mockRefetchSettings],
   useUpdateBuiltinMcpSettings: () => [{}, mockUpdateSettings],
   useWebSearchConfigQuery: () => [{ data: { data: mockWebSearchConfig } }, mockRefetchWebSearch],

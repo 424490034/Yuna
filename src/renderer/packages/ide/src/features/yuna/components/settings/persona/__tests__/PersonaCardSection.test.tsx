@@ -10,7 +10,7 @@ jest.mock('antd', () => ({
 	},
 }));
 
-import { I18nProvider } from '../../../../i18n';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
 import { PersonaCardSection } from '../PersonaCardSection';
 
 /** 构造 shell 桩：返回卡片预览与转换成功 */

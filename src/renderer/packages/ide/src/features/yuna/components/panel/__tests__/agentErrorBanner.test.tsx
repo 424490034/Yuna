@@ -8,13 +8,13 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { AgentErrorBanner } from '../AgentErrorBanner';
+import { AgentErrorBanner } from '../../../../../../../agent-chat/src/components/panel/AgentErrorBanner';
 import {
   ERROR_BANNER_MAX_LINES,
   ERROR_BUBBLE_MAX_LINES,
   splitErrorBannerLines,
   splitErrorBubbleLines,
-} from '../errorBubbleLines';
+} from '../../../../../../../agent-chat/src/components/panel/errorBubbleLines';
 
 /** 生成指定行数的错误文本 */
 function lines(count: number): string {

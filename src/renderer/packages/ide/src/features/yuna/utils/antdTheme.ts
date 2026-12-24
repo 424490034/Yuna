@@ -3,7 +3,7 @@
  * 只覆盖颜色/字体等视觉语义，不改变 antd 的尺寸、圆角与布局体系。
  */
 import { theme as antdTheme, type ThemeConfig } from 'antd';
-import { readDomColorScheme, type EffectiveColorScheme } from './colorMode';
+import { readDomColorScheme, type EffectiveColorScheme } from '../../../../../agent-chat/src/utils/colorMode';
 
 /** Yuna 主题色板（由 CSS 变量解析出的具体色值） */
 export type YunaAntdPalette = {

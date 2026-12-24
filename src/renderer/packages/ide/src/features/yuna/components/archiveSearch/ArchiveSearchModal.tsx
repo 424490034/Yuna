@@ -12,12 +12,12 @@ import type { KeyboardEvent } from 'react';
 import { Input } from 'antd';
 import type { InputRef } from 'antd';
 
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { useArchiveSearch, type ArchiveSearchOutput } from '../../apis/archiveSearch';
-import type { ArchiveSearchHit } from '../../types/sessionPackRpcTypes';
-import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
-import { shouldIgnoreComposerKeyForIme } from '../../utils/composerImeGuard';
-import { ThemeModal } from '../settings/codeCli/dialogs/configEdit.styles';
+import type { ArchiveSearchHit } from '../../../../../../agent-chat/src/types/sessionPackRpcTypes';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { shouldIgnoreComposerKeyForIme } from '../../../../../../agent-chat/src/utils/composerImeGuard';
+import { ThemeModal } from '../../../../../../agent-chat/src/components/settings/codeCli/dialogs/configEdit.styles';
 import { ArchiveSearchResultList } from './ArchiveSearchResultList';
 
 /** 弹窗属性 */

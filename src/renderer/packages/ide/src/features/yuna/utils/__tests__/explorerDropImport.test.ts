@@ -16,7 +16,7 @@ import {
 	serializeExplorerDragPayload,
 	setExplorerDragPayload,
 	type ExplorerDragPayload,
-} from '../explorerDropImport';
+} from '../../../../../../agent-chat/src/utils/explorerDropImport';
 
 /** 由 rel 求父目录 rel（与树组件同语义：无分隔符视为仓根） */
 const parentRelOf = (rel: string): string => {

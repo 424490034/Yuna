@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import {
   applyAppearanceSettingsToDom,
   normalizeAppearanceSettings,
-} from '../../yuna/utils/appearanceSettings';
+} from '../../../../../agent-chat/src/utils/appearanceSettings';
 import { getServePort } from '../../../config/setupAxios';
 
 // 主题配色方案

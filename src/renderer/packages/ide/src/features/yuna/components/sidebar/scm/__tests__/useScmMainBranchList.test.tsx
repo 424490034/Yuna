@@ -4,9 +4,9 @@
 
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { I18nProvider, useI18n } from '../../../../i18n';
-import type { ScmWriteActions } from '../../../../hooks/useScmWriteActions';
-import { useScmMainBranchList } from '../useScmMainBranchList';
+import { I18nProvider, useI18n } from '../../../../../../../../agent-chat/src/i18n';
+import type { ScmWriteActions } from '../../../../../../../../agent-chat/src/hooks/useScmWriteActions';
+import { useScmMainBranchList } from '../../../../../../../../agent-chat/src/components/sidebar/scm/useScmMainBranchList';
 
 /** 语言 Provider 包装 */
 function wrapper({ children }: { children: ReactNode }) {

@@ -3,9 +3,9 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
-import { I18nProvider } from '../../../../i18n';
-import type { CollabGuestView, CollabRoomView } from '../../../../types/collabTypes';
-import { CollabJoinSection } from '../CollabJoinSection';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { CollabGuestView, CollabRoomView } from '../../../../../../../../agent-chat/src/types/collabTypes';
+import { CollabJoinSection } from '../../../../../../../../agent-chat/src/components/settings/collab/CollabJoinSection';
 
 /** 已加入房间 */
 const room: CollabRoomView = {

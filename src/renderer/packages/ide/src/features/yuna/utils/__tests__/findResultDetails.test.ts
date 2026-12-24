@@ -4,7 +4,7 @@
 import {
 	readToolRenderDetails,
 	withToolRenderDetails,
-} from '../../../../../../../../shared/ide/toolRenderDetails';
+} from '../../../../../../agent-chat/src/vendor/shared/ide/toolRenderDetails';
 import {
 	formatFindCost,
 	formatFindElapsed,
@@ -15,7 +15,7 @@ import {
 	selectVisibleFindPassages,
 	sortFindHits,
 	type FindPassageView,
-} from '../findResultDetails';
+} from '../../../../../../agent-chat/src/utils/findResultDetails';
 
 /** 构造段落样本 */
 function passage(start: number): FindPassageView {

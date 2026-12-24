@@ -13,7 +13,7 @@
  *
  * CUA 消费面：cua-app-icon（应用图标）与 cua-session-apps（会话应用流）两个协议。
  */
-import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from './dshClientStoreBridge';
+import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 
 /** 资源地址唯一 scheme */
 export const DSH_RESOURCE_SCHEME = 'dsh-resource';

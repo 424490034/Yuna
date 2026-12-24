@@ -1,12 +1,12 @@
 /**
  * pendingQuestionInteraction 单元测试：CUA 审批识别 / 答案映射 / 关闭态与防重复提交。
  */
-import type { AgentUserInputRequest } from '../../../types/agentSessionTypes';
+import type { AgentUserInputRequest } from '../../../../../../../agent-chat/src/types/agentSessionTypes';
 import {
 	createPendingQuestionInteraction,
 	isCuaApprovalRequest,
-} from '../pendingQuestionInteraction';
-import type { PendingQuestionAnswerInput } from '../pendingQuestionInteraction';
+} from '../../../../../../../agent-chat/src/components/panel/pendingQuestionInteraction';
+import type { PendingQuestionAnswerInput } from '../../../../../../../agent-chat/src/components/panel/pendingQuestionInteraction';
 
 /** 构造最小用户输入请求 */
 function buildRequest(

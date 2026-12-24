@@ -6,16 +6,16 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import { I18nProvider } from '../../../../i18n';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
 import type {
   WebSearchStoreConfig,
   WebSearchTestProviderInput,
   WebSearchTestProviderResult,
-} from '../../../../apis/builtinTools';
+} from '../../../../../../../../agent-chat/src/apis/builtinTools';
 import {
   WebSearchProviderDrawer,
   type WebSearchProviderDrawerProps,
-} from '../WebSearchProviderDrawer';
+} from '../../../../../../../../agent-chat/src/components/settings/tools/WebSearchProviderDrawer';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
 if (typeof globalThis.MessageChannel === 'undefined') {

@@ -3,8 +3,8 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useScmTimelineData } from '../useScmTimelineData';
-import type { TimelineCommit, UseScmTimelineDataOptions } from '../types';
+import { useScmTimelineData } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/timeline/useScmTimelineData';
+import type { TimelineCommit, UseScmTimelineDataOptions } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/timeline/types';
 
 /** 构造提交桩 */
 function makeCommit(hash: string): TimelineCommit {

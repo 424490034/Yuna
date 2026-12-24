@@ -2,10 +2,10 @@
  * find 语义检索结果卡测试：分数排序、段落折叠、元信息展示、缺字段隐藏与空结果。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ToolCallSegment } from '../../../utils/agentChatSegments';
-import { AgentFindCard } from '../AgentFindCard';
-import { AgentToolCard } from '../AgentToolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ToolCallSegment } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentFindCard } from '../../../../../../../agent-chat/src/components/panel/AgentFindCard';
+import { AgentToolCard } from '../../../../../../../agent-chat/src/components/panel/AgentToolCard';
 
 /** 构造多段落命中样本 */
 function makeHit(path: string, score: number, passageCount: number) {

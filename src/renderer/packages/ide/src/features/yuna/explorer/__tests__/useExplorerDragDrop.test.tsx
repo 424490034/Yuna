@@ -12,11 +12,11 @@ import {
 	getExplorerDragPayload,
 	parseFileUriList,
 	setExplorerDragPayload,
-} from '../../utils/explorerDropImport';
-import { useExplorerDragDrop, type UseExplorerDragDropParams } from '../useExplorerDragDrop';
-import type { ExplorerNode } from '../explorerModel';
-import type { ExplorerRow } from '../flattenRows';
-import type { WorkspaceExplorerActions } from '../types';
+} from '../../../../../../agent-chat/src/utils/explorerDropImport';
+import { useExplorerDragDrop, type UseExplorerDragDropParams } from '../../../../../../agent-chat/src/explorer/useExplorerDragDrop';
+import type { ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
+import type { ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import type { WorkspaceExplorerActions } from '../../../../../../agent-chat/src/explorer/types';
 
 /** 构造树节点（parent 链按传入挂接；rootKey 缺省 rk） */
 function makeNode(rel: string, kind: 'file' | 'dir', parent: ExplorerNode | null, rootKey = 'rk'): ExplorerNode {

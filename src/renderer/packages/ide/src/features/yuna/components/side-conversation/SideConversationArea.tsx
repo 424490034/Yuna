@@ -7,17 +7,17 @@ import {
 	useRef,
 	useState,
 } from 'react';
-import { useI18n } from '../../i18n';
-import { deleteSideConversation } from '../../apis/sideConversationApi';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { deleteSideConversation } from '../../../../../../agent-chat/src/apis/sideConversationApi';
 import {
 	loadSidePanelWidth,
 	saveSidePanelWidth,
 	shouldSkipDeleteConfirm,
-} from '../../utils/sideConversationStorage';
-import { useSideConversations } from '../../hooks/useSideConversations';
+} from '../../../../../../agent-chat/src/utils/sideConversationStorage';
+import { useSideConversations } from '../../../../../../agent-chat/src/hooks/useSideConversations';
 import type { SideConversationChatDeps } from '../../hooks/sideConversationChat/useSideConversationChat';
-import type { ComposerLineRange } from '../../utils/composerSegments';
-import type { SideConversationTab } from '../../types/threadTypes';
+import type { ComposerLineRange } from '../../../../../../agent-chat/src/utils/composerSegments';
+import type { SideConversationTab } from '../../../../../../agent-chat/src/types/threadTypes';
 import { SideConversationCloseConfirm } from './SideConversationCloseConfirm';
 import {
 	SIDE_HOST_MIN_WIDTH,

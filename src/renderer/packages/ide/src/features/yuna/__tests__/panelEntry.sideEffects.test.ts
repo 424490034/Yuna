@@ -5,8 +5,8 @@ import axios from 'axios';
 // 引入静态扫描与分类入口
 import { scan, scanRun } from '../../../../../../../../scripts/ai-retirement/scanPanelImports';
 
-// 面板门面绝对路径
-const PANEL_ENTRY = path.resolve(__dirname, '..', 'panelEntry.ts');
+// 面板门面绝对路径（已迁至独立 agent-chat 包）
+const PANEL_ENTRY = path.resolve(__dirname, '../../../../..', 'agent-chat/src/panelEntry.ts');
 
 /*
  * 已复核的加载期全局副作用白名单：

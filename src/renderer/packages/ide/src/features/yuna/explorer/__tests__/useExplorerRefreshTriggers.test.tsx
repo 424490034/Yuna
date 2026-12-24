@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react';
-import { useExplorerRefreshTriggers } from '../hooks/useExplorerRefreshTriggers';
+import { useExplorerRefreshTriggers } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerRefreshTriggers';
 
 /** 渲染并返回刷新桩与重渲染器 */
 function renderTriggers(filesExcludePatterns: string[]) {

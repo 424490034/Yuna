@@ -5,11 +5,11 @@ import {
 	readSegmentsFromRoot,
 	removeKnowledgeBaseChip,
 	type FileChipDomHandlers,
-} from '../composerRichDom';
-import { segmentsToParts } from '../messageParts';
+} from '../../../../../../agent-chat/src/utils/composerRichDom';
+import { segmentsToParts } from '../../../../../../agent-chat/src/utils/messageParts';
 
 // info 文档 chip 图标依赖 react-dom/server（当前测试环境缺 MessageChannel），与回读契约无关
-jest.mock('../../components/common/fileTypeIcons', () => ({
+jest.mock('../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,

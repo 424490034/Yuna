@@ -1,5 +1,5 @@
-import type { EditorLeftSidebarProps } from '../../editorLeftSidebarTypes';
-import type { WorkspaceExplorerActionDeps } from '../../../../hooks/useWorkspaceExplorerActions';
+import type { EditorLeftSidebarProps } from '../../../../../../../../agent-chat/src/components/sidebar/editorLeftSidebarTypes';
+import type { WorkspaceExplorerActionDeps } from '../../../../../../../../agent-chat/src/hooks/useWorkspaceExplorerActions';
 
 /** shell 句柄（非空别名） */
 type Shell = NonNullable<Window['yunaShell']>;

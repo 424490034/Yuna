@@ -5,50 +5,50 @@
  */
 import { createRef } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
-import { I18nProvider } from '../../../i18n';
-import type { ChatMessage } from '../../../types/threadTypes';
+import { AgentChatPanel, type AgentChatPanelProps } from '../../../../../../../agent-chat/src/components/panel/AgentChatPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { ChatMessage } from '../../../../../../../agent-chat/src/types/threadTypes';
 
 // 富输入依赖 react-dom/server，与插槽契约无关，替换为空壳
-jest.mock('../ComposerRichInput', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerRichInput', () => ({
 	ComposerRichInput: () => <div data-testid="composer-rich-input" />,
 }));
 // DEV 日志判定/日志器：Jest（CJS）不可解析 import.meta，直接置为关闭
-jest.mock('../devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../../utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
 // info pretext 依赖 ESM 文本测量包，jsdom 下不需要真实排版
-jest.mock('../../../utils/pretextLayout', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/pretextLayout', () => ({
 	estimateAtMenuContentHeightPx: () => 100,
 }));
-jest.mock('../ChatMarkdown', () => ({ ChatMarkdown: () => null }));
-jest.mock('../ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
-jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({ ChatMarkdown: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
 // 团队卡片依赖 import.meta.glob 资源清单，与插槽契约无关
-jest.mock('../TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
-jest.mock('../TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
 // 文件图标依赖 react-dom/server（当前测试环境缺 MessageChannel），与插槽契约无关
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,
 }));
 // 面板子视图各自订阅 store/网络，插槽测试无关，替换为空
-jest.mock('../AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
-jest.mock('../AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
-jest.mock('../AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
-	jest.mock('../AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
-jest.mock('../AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
-jest.mock('../AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
-jest.mock('../AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
-jest.mock('../../services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
+	jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
 // 输入区底部控件行订阅壳 Git/Settings 上下文，与插槽位置无关；保留可查询标记校验挂载位置
-jest.mock('../ComposerGitBranchRow', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerGitBranchRow', () => ({
 	ComposerGitBranchRow: () => <div data-testid="composer-git-branch-row" />,
 }));
 // 壳上下文与流式 store：测试只关心插槽位置
-jest.mock('../../shell/appShellContexts', () => ({
-	...jest.requireActual('../../shell/appShellContexts'),
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
+	...jest.requireActual('../../../../../../../agent-chat/src/components/shell/appShellContexts'),
 	useAppShellChromeCore: () => ({
 		shell: undefined,
 		t: (key: string) => key,
@@ -59,7 +59,7 @@ jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellGitFiles: () => ({ gitChangedPaths: [], diffPreviews: {} }),
 	useAppShellSettings: () => ({ agentCustomization: {} }),
 }));
-jest.mock('../../../utils/streamingStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/streamingStore', () => ({
 	useStreaming: () => '',
 	useStreamingThinking: () => '',
 	useStreamingToolPreview: () => null,

@@ -4,20 +4,20 @@
 
 import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 
 /** 会话缓存指标替身 */
-jest.mock('../../../hooks/useThreadCacheMetrics', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useThreadCacheMetrics', () => ({
   useThreadCacheMetrics: () => null,
 }));
 
 /** 成本看板替身（避免图表与网络依赖） */
-jest.mock('../cost/CostDashboardPanel', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/cost/CostDashboardPanel', () => ({
   CostDashboardPanel: () => null,
 }));
 
 /** 可观测性 Hook 替身 */
-jest.mock('../../../hooks/useObservabilityRpc', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useObservabilityRpc', () => ({
   useObservabilityRpc: () => ({
     result: null,
     data: null,
@@ -28,7 +28,7 @@ jest.mock('../../../hooks/useObservabilityRpc', () => ({
   }),
 }));
 
-import { SettingsUsageStatsPanel } from '../SettingsUsageStatsPanel';
+import { SettingsUsageStatsPanel } from '../../../../../../../agent-chat/src/components/settings/SettingsUsageStatsPanel';
 
 /** 构造 shell 替身 */
 function createShell() {

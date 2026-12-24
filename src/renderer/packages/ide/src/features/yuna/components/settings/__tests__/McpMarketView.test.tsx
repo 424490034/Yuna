@@ -4,8 +4,8 @@
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import { McpMarketView } from '../McpMarketView';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { McpMarketView } from '../../../../../../../agent-chat/src/components/settings/McpMarketView';
 
 // 市场精选会加载 markdown 渲染链，测试中替换为纯文本容器
 jest.mock('react-markdown', () => ({

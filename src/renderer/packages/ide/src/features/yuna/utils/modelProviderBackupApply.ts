@@ -2,14 +2,14 @@
  * 模型提供商备份应用：导入预览、逐项动作应用与单提供商复制草稿。
  */
 
-import type { ProviderPoliciesSettings, ProviderPolicySetting } from '../types/providerPolicyTypes';
+import type { ProviderPoliciesSettings, ProviderPolicySetting } from '../../../../../agent-chat/src/types/providerPolicyTypes';
 import type {
 	CodexAuthRecord,
 	ProviderOAuthAuthRecord,
 	UserLlmProvider,
 	UserModelEntry,
-} from './modelCatalog';
-import type { ProviderIdentitySettings } from './providerIdentitySettings';
+} from '../../../../../agent-chat/src/utils/modelCatalog';
+import type { ProviderIdentitySettings } from '../../../../../agent-chat/src/utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../shared/ide/proxySettings';
 import {
 	MODEL_PROVIDER_BACKUP_FORMAT,

@@ -5,14 +5,14 @@
 
 import { act, renderHook } from '@testing-library/react'
 
-jest.mock('../../../../../apis/filee', () => ({
+jest.mock('../../../../../../../../../agent-chat/src/apis/filee', () => ({
   useFileeTaskList: jest.fn(),
   useFileeTaskCancel: jest.fn(),
 }))
 
-import { useFileeTaskList, useFileeTaskCancel } from '../../../../../apis/filee'
-import { useFileeTasks } from '../hooks/useFileeTasks'
-import type { FileeTask } from '../filee.types'
+import { useFileeTaskList, useFileeTaskCancel } from '../../../../../../../../../agent-chat/src/apis/filee'
+import { useFileeTasks } from '../../../../../../../../../agent-chat/src/components/settings/tools/filee/hooks/useFileeTasks'
+import type { FileeTask } from '../../../../../../../../../agent-chat/src/components/settings/tools/filee/filee.types'
 
 const mockedListHook = useFileeTaskList as jest.Mock
 const mockedCancelHook = useFileeTaskCancel as jest.Mock

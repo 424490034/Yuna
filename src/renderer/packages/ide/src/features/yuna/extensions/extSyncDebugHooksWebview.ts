@@ -10,7 +10,7 @@ import {
   getIdeWebviewRegistry,
   getIdeWebviewViewService,
   type IdeWebviewElement,
-} from './extWebviewServiceOverride';
+} from '../../../../../agent-chat/src/extensions/extWebviewServiceOverride';
 import type { WebviewDebugApi } from './extSyncDebugHooks.types';
 
 /** 面板消息缓冲（panelId → 上行消息） */

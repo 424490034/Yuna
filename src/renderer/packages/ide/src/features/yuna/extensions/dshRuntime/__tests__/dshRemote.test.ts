@@ -6,7 +6,7 @@
  * remote.$stream 单代帧包裹与取消。
  */
 import { createDshPluginContext } from '../dshContextShim';
-import { IpcMainKey } from '../../../../../../../../../main/consts';
+import { IpcMainKey } from '../../../../../../../agent-chat/src/vendor/main/consts';
 import {
   evaluateDshModuleGraph,
   installDshModuleLoader,

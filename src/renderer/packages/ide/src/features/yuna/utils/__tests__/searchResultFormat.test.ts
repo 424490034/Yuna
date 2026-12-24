@@ -10,7 +10,7 @@ import {
 	lineNoTextOf,
 	previewWithReplace,
 	shouldShowLineNo,
-} from '../searchResultFormat';
+} from '../../../../../../agent-chat/src/utils/searchResultFormat';
 
 /** 构造单条匹配（默认单行、首个命中在列 0） */
 function makeMatch(over: Partial<Parameters<typeof extraLineCountOf>[0]> = {}) {

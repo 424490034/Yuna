@@ -7,7 +7,7 @@ import { Button, Input, Modal } from 'antd';
 import type { SavedPrompt } from '../../../../../../../../shared/localLlm/prompts';
 import { promptFields } from '../../../../../../../../shared/localLlm/prompts';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { Layout, List, ListItem, Form, Field, Row, Hint } from './promptLibraryDialogStyled';
 
 // 窗口属性

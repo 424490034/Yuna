@@ -10,7 +10,7 @@ import {
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { LlamaBuildUpdateSection } from './LlamaBuildUpdateSection';
 import { Hint, StatusText, ActionRow, SectionDivider } from './llamaBuildDialogStyled';
 

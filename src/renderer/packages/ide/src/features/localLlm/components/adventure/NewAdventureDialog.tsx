@@ -6,7 +6,7 @@ import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Modal, Select, Segmented } from 'antd';
 import type { AdventureSetup, AdventureStarter } from '../../../../../../../../shared/localLlm/adventure';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { FieldRow, TwoColumn, StarterRow, Hint } from './newAdventureDialogStyled';
 
 // 新建冒险窗口属性

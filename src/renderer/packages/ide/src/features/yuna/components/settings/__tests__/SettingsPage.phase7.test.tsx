@@ -6,43 +6,43 @@
 import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import type { SettingsPageProps } from '../../../types/settingsNav';
-import { DEFAULT_CAPABILITY_SETTINGS } from '../../../../../../../../../shared/ide/capabilitySettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { SettingsPageProps } from '../../../../../../../agent-chat/src/types/settingsNav';
+import { DEFAULT_CAPABILITY_SETTINGS } from '../../../../../../../agent-chat/src/vendor/shared/ide/capabilitySettings';
 import {
 	DEFAULT_DOWNLOAD_PROXY_SETTINGS,
 	DEFAULT_GLOBAL_PROXY_SETTINGS,
-} from '../../../../../../../../../shared/ide/proxySettings';
-import { defaultAgentCustomization } from '../../../types/agentSettingsTypes';
-import { defaultEditorSettings } from '../../editor/EditorSettingsPanel';
-import { defaultProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
-import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../utils/preferencesSettings';
-import { defaultAppearanceSettings } from '../../../utils/appearanceSettings';
-import type { UsePhase7SettingsState } from '../../../hooks/usePhase7Settings';
+} from '../../../../../../../agent-chat/src/vendor/shared/ide/proxySettings';
+import { defaultAgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { defaultEditorSettings } from '../../../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import { defaultProviderIdentitySettings } from '../../../../../../../agent-chat/src/utils/providerIdentitySettings';
+import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../../../../../agent-chat/src/utils/preferencesSettings';
+import { defaultAppearanceSettings } from '../../../../../../../agent-chat/src/utils/appearanceSettings';
+import type { UsePhase7SettingsState } from '../../../../../../../agent-chat/src/hooks/usePhase7Settings';
 import {
 	PHASE7_SETTINGS_DEFAULT_VALUES,
 	PHASE7_SETTINGS_FIELDS,
 	PHASE7_SETTINGS_SECTIONS,
 	buildPhase7SettingsFromForm,
-} from '../../../../../../../../src/services/phase7SettingsModel';
+} from '../../../../../../../agent-chat/src/vendor/renderer/src/services/phase7SettingsModel';
 
 /** Hook 替身 */
 const mockUsePhase7Settings = jest.fn();
 
-jest.mock('../../../hooks/usePhase7Settings', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/usePhase7Settings', () => ({
 	usePhase7Settings: (options?: { auto?: boolean }) => mockUsePhase7Settings(options),
 }));
 
-jest.mock('../general/GeneralSettingsPanel', () => ({ GeneralSettingsPanel: () => null }));
-jest.mock('../external/SettingsExternalCallsPanel', () => ({ SettingsExternalCallsPanel: () => null }));
-jest.mock('../models/ModelsSettingsPanel', () => ({ ModelsSettingsPanel: () => null }));
-jest.mock('../agents/AgentsSettingsPanel', () => ({ AgentsSettingsPanel: () => null }));
-jest.mock('../search/SearchSettingsPanel', () => ({ SearchSettingsPanel: () => null }));
-jest.mock('../tools/ToolsSettingsPanel', () => ({ ToolsSettingsPanel: () => null }));
-jest.mock('../pet/PetSettingsPanel', () => ({ PetSettingsPanel: () => null }));
-jest.mock('../persona/PersonaSettingsPanel', () => ({ PersonaSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/general/GeneralSettingsPanel', () => ({ GeneralSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/external/SettingsExternalCallsPanel', () => ({ SettingsExternalCallsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/models/ModelsSettingsPanel', () => ({ ModelsSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/agents/AgentsSettingsPanel', () => ({ AgentsSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/search/SearchSettingsPanel', () => ({ SearchSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/tools/ToolsSettingsPanel', () => ({ ToolsSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/pet/PetSettingsPanel', () => ({ PetSettingsPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/persona/PersonaSettingsPanel', () => ({ PersonaSettingsPanel: () => null }));
 
-import { SettingsPage } from '../SettingsPage';
+import { SettingsPage } from '../../../../../../../agent-chat/src/components/settings/SettingsPage';
 
 /** 构造 Hook 返回值 */
 function createState(): UsePhase7SettingsState {

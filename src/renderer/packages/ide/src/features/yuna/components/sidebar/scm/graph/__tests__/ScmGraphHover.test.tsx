@@ -3,9 +3,9 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
-import { ScmGraphHover } from '../ScmGraphHover';
-import type { GraphCommit } from '../../../../../types/scmGraph';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { ScmGraphHover } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/ScmGraphHover';
+import type { GraphCommit } from '../../../../../../../../../agent-chat/src/types/scmGraph';
 
 /** 构造提交桩 */
 function makeCommit(): GraphCommit {

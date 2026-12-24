@@ -3,7 +3,7 @@
  * 仅本次自动展开且当前仍展开的目录需要折叠，投放目标及祖先链保留，用户手动展开的目录不受影响。
  */
 
-import { computeAutoCollapseKeys, type AutoExpandedEntry } from '../explorerDragAutoExpand';
+import { computeAutoCollapseKeys, type AutoExpandedEntry } from '../../../../../../agent-chat/src/explorer/explorerDragAutoExpand';
 
 /** 构造自动展开条目 */
 function entry(rootKey: string, rel: string): AutoExpandedEntry {

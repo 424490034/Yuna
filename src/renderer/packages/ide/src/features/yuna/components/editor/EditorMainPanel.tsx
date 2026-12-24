@@ -1,12 +1,12 @@
-import '../../utils/monacoSetup';
+import '../../../../../../agent-chat/src/utils/monacoSetup';
 import '../../styles/editor-layout.css';
 import { memo, type MouseEventHandler, type ReactNode } from 'react';
 import { ExtWorkbenchDock } from './ExtWorkbenchDock';
 import { EditorBottomPanel } from './debugPanel/EditorBottomPanel';
-import type { TFunction } from '../../i18n';
-import type { EditorPtySession } from '../../hooks/useEditorTabs';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { EditorPtySession } from '../../../../../../agent-chat/src/hooks/useEditorTabs';
+import type { TeamSessionState } from '../../../../../../agent-chat/src/hooks/useTeamSession';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 import { EditorEmptyStateOverlay } from './EditorEmptyStateOverlay';
 
 export { EditorEmptyStateOverlay };

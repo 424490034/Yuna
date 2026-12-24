@@ -18,7 +18,7 @@ import { ModeReloadBar } from '../ModeReloadBar';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { jobStatusText, stepText } from './adventurePlayHelpers';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { Wrap, Header, Title, Status, Body, Column, Passage, Step, ChoiceList, ActionRow, Notice, ErrorNotice, StatePanel, EndTag } from './adventurePlayViewStyled';
 
 // 游玩视图属性

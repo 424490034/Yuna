@@ -1,5 +1,5 @@
 /** 窗口打开参数读取单测：search 段与 hash 段兼容（独立窗口路径类种子参数依赖此模块） */
-import { readYunaQueryFlag, readYunaQueryText } from './yunaQueryParams';
+import { readYunaQueryFlag, readYunaQueryText } from '../../../../../agent-chat/src/utils/yunaQueryParams';
 
 describe('readYunaQueryText', () => {
 	it('优先读取 search 段并解码', () => {

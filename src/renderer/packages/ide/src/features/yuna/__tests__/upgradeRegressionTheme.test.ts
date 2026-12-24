@@ -9,10 +9,10 @@ import { join } from 'node:path';
 import {
   INITIAL_WINDOW_THEME_QUERY_PARAM,
   readInitialWindowThemeSnapshot,
-} from '../utils/initialWindowTheme';
+} from '../../../../../agent-chat/src/utils/initialWindowTheme';
 
 /** 主题样式目录 */
-const STYLE_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
+const STYLE_DIR = 'src/renderer/packages/agent-chat/src/styles';
 
 /** 读取样式文本 */
 const readStyle = (file: string): string => readFileSync(join(STYLE_DIR, file), 'utf8');

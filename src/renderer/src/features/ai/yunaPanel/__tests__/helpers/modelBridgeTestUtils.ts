@@ -2,8 +2,8 @@
 import {
   resetYunaModelBridgeForTests as resetBridgeState,
   setYunaModelBridgeSelectionForTests,
-} from '../../modelBridgeCore';
-import { resetYunaModelRefreshForTests } from '../../modelBridgeRefresh';
+} from '../../../../../../packages/agent-chat/src/runtime/modelBridgeCore';
+import { resetYunaModelRefreshForTests } from '../../../../../../packages/agent-chat/src/runtime/modelBridgeRefresh';
 
 // info 复位桥状态与共享订阅/去抖，避免用例间串扰
 export function resetYunaModelBridgeForTests(): void {
@@ -12,3 +12,4 @@ export function resetYunaModelBridgeForTests(): void {
 }
 
 export { setYunaModelBridgeSelectionForTests };
+

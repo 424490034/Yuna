@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { render, screen } from '@testing-library/react';
 import { Theme } from '../../../../consts/theme';
-import { useI18n } from '../../../../../packages/ide/src/features/yuna/panelEntry';
-import type { I18nProvider as PanelEntryI18nProvider } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { useI18n } from '../../../../../packages/agent-chat/src/panelEntry';
+import type { I18nProvider as PanelEntryI18nProvider } from '../../../../../packages/agent-chat/src/panelEntry';
 import { YunaScope } from '../YunaScope';
 import { YunaI18nProvider } from '../YunaI18nProvider';
 
@@ -13,7 +13,7 @@ import { YunaI18nProvider } from '../YunaI18nProvider';
  * jsdom + ts-jest（CJS）无法加载，故用等价最小 I18n 契约替代；
  * 组件是否真的从 panelEntry 接入 I18nProvider 由下方静态断言覆盖。
  */
-jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+jest.mock('../../../../../packages/agent-chat/src/panelEntry', () => {
   // 取真实 React，避免 mock 模块丢失 hooks 实例
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   // 最小 I18n 上下文，结构与 yuna 公开契约一致

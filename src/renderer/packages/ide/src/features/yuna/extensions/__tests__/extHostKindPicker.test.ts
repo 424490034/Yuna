@@ -12,8 +12,8 @@ import {
 	installDesktopHostKindPicker,
 	patchBrowserHostKindPicker,
 	resetHostKindPickerPatchForTest,
-} from '../extHostKindPicker';
-import type { DesktopExtHostKindPicker } from '../extHostKindPicker';
+} from '../../../../../../agent-chat/src/extensions/extHostKindPicker';
+import type { DesktopExtHostKindPicker } from '../../../../../../agent-chat/src/extensions/extHostKindPicker';
 
 /** 构造扩展标识入参 */
 function id(value: string): { value: string } {

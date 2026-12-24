@@ -1,6 +1,6 @@
 // info useCodeCliSettings 契约测试：写队列串行化 / refresh 等待队列排空 / 挂载 lite 轮询
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useCodeCliSettings } from '../useCodeCliSettings';
+import { useCodeCliSettings } from '../../../../../../../agent-chat/src/hooks/codeCli/useCodeCliSettings';
 
 // info 全量配置拉取句柄 mock
 const mockFetchConfigs = jest.fn();
@@ -10,7 +10,7 @@ const mockSaveConfigs = jest.fn();
 const mockFetchConfigsLite = jest.fn();
 
 // info mock 数据层 apis 模块（hook 仅消费这三个封装；全量改为手动 hook）
-jest.mock('../../../apis/codeCli', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/codeCli', () => ({
   useGetCodeCliConfigsFull: () => [{ data: undefined, loading: false }, mockFetchConfigs],
   useSaveCodeCliConfigs: () => [{ data: undefined, loading: false }, mockSaveConfigs],
   useGetCodeCliConfigsLite: () => [{ data: undefined, loading: false }, mockFetchConfigsLite],

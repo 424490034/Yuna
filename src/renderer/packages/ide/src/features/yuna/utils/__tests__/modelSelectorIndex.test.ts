@@ -9,8 +9,8 @@ import {
   isModelVisionEnabledByIndex,
   resolvePluginModelPillLabel,
   resolveModelPillLabel,
-} from '../modelSelectorIndex';
-import { mergeEnabledIdsWithAllModels, type UserLlmProvider, type UserModelEntry } from '../modelCatalog';
+} from '../../../../../../agent-chat/src/utils/modelSelectorIndex';
+import { mergeEnabledIdsWithAllModels, type UserLlmProvider, type UserModelEntry } from '../../../../../../agent-chat/src/utils/modelCatalog';
 
 // info 简易翻译桩（直接回显 key）
 const t = (key: string): string => key;

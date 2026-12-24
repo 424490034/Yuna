@@ -1,13 +1,13 @@
 // info yunaShellMock MCP 自主安装设置通道契约测试
 // info 覆盖：平台环境读写转发宿主端点、浏览器环境显式失败且不发起请求
 
-import { createYunaShellMock } from '../yunaShellMock';
+import { createYunaShellMock } from '../../../../../../agent-chat/src/mock/yunaShellMock';
 
 /** axiosInstance mock：post 行为由用例定制 */
 const mockPost = jest.fn();
 
 // info mock axiosInstance（postNodeServer 依赖，仅验证转发 URL/载荷与降级语义）
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
   axiosInstance: { post: (...args: unknown[]) => mockPost(...args) },
 }));
 

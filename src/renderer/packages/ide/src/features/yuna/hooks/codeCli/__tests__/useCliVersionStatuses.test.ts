@@ -1,7 +1,7 @@
 // info useCliVersionStatuses 契约测试：refreshSignal 强刷 / IPC 缺失静默 / remove 广播清缓存
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useCliVersionStatuses } from '../useCliVersionStatuses';
-import type { CodeCliConfigs } from '../../../../../../../../../shared/types/codeCli';
+import { useCliVersionStatuses } from '../../../../../../../agent-chat/src/hooks/codeCli/useCliVersionStatuses';
+import type { CodeCliConfigs } from '../../../../../../../agent-chat/src/vendor/shared/types/codeCli';
 
 // info npm latest 拉取句柄 mock（返回值由用例定制）
 const mockGetLatest = jest.fn();
@@ -9,11 +9,11 @@ const mockGetLatest = jest.fn();
 const mockGetSnapshots = jest.fn();
 
 // info mock 数据层 apis 模块（hook 仅消费这两个封装；IpcMainKey 为纯枚举不 mock）
-jest.mock('../../../apis/codeCli', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/codeCli', () => ({
   useGetLatestCodeCliVersion: () => [{ data: undefined }, mockGetLatest],
 }));
 
-jest.mock('../../../apis/binary', () => ({
+jest.mock('../../../../../../../agent-chat/src/apis/binary', () => ({
   useToolSnapshots: () => [{}, mockGetSnapshots],
 }));
 

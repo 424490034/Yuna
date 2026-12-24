@@ -8,7 +8,7 @@ import styled from 'styled-components';
 import type { WritingBibleEntry } from '../../../../../../../../shared/localLlm/writing';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 
 // 消息
 interface InterviewMessage {

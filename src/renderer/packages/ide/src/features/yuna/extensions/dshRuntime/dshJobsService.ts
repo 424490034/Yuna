@@ -1,6 +1,6 @@
 /** 官方 jobs Client 契约到 IDE 现有后台任务 RPC 的适配。 */
 
-import { createSnapshotStore, type ObservableSnapshot } from './dshClientStoreBridge';
+import { createSnapshotStore, type ObservableSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 
 interface IdeJob {
   readonly id: string;

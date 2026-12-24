@@ -3,7 +3,7 @@
  * 切换到不同工作区根时终止当前窗口的 editor 终端会话并清空状态，防止旧工作区终端串入新工作区。
  */
 import type { Dispatch, SetStateAction } from 'react';
-import type { EditorPtySession } from '../../../hooks/useEditorTabs';
+import type { EditorPtySession } from '../../../../../../../agent-chat/src/hooks/useEditorTabs';
 import { editorTerminalPaneTreeStorageKey } from './editorTerminalStorage';
 
 /** 判断是否从已有工作区切换到不同工作区根（首次进入/关闭工作区不视为切换） */

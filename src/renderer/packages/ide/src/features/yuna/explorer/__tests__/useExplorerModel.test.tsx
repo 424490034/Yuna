@@ -3,8 +3,8 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { nestCollapsedKey } from '../flattenRows';
-import { useExplorerModel } from '../useExplorerModel';
+import { nestCollapsedKey } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import { useExplorerModel } from '../../../../../../agent-chat/src/explorer/useExplorerModel';
 
 /** 文件嵌套配置（`*.ts` 收纳同名 `.js`；expand 控制默认展开） */
 const NESTING_PATTERNS = { '*.ts': '${capture}.js' };

@@ -4,7 +4,7 @@ import {
 	parseMaxToolRoundsOptionValue,
 	buildMaxToolRoundsOptions,
 	withCurrentNumericOption,
-} from '../maxToolRoundsSetting';
+} from '../../../../../../agent-chat/src/utils/maxToolRoundsSetting';
 
 describe('resolveMaxToolRoundsOptionValue', () => {
 	it('未设置时回落到默认档位', () => {

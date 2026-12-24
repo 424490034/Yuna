@@ -5,9 +5,9 @@
 
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import { ExplorerTree } from '../ExplorerTree';
-import type { ExplorerTreeProps } from '../types';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { ExplorerTree } from '../../../../../../agent-chat/src/explorer/ExplorerTree';
+import type { ExplorerTreeProps } from '../../../../../../agent-chat/src/explorer/types';
 
 // 虚拟滚动桩：jsdom 无布局尺寸，按 count 全量渲染（行高 22）
 jest.mock('@tanstack/react-virtual', () => ({

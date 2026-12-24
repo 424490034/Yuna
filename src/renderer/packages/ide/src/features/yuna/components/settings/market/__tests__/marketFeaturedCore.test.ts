@@ -5,7 +5,7 @@
 import {
   parseFeaturedIndex,
   pickFeatured,
-} from '../marketFeaturedCore';
+} from '../../../../../../../../agent-chat/src/components/settings/market/marketFeaturedCore';
 
 describe('parseFeaturedIndex', () => {
   it('保留合法条目并丢弃缺字段条目', () => {

@@ -17,7 +17,7 @@ import { createElement, Fragment, useEffect, useLayoutEffect, useRef, useState, 
 import { createPortal } from 'react-dom';
 
 import { mapPluginSlotId } from '../pluginSlotAliasMap';
-import { PluginSlotOutlet } from '../PluginSlotOutlet';
+import { PluginSlotOutlet } from '../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
 import {
   isRenderablePluginSlotRegistration,
   isSessionScopedSlot,
@@ -30,45 +30,45 @@ import {
   type PluginSlotRegistration,
   type PluginSlotScope,
   type PluginSlotSpec,
-} from '../pluginSlotsCore';
-import { createSnapshotStore, type ObservableSnapshot } from './dshClientStoreBridge';
-import { getDshConfigFormsService } from './dshConfigFormsBridge';
+} from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { createSnapshotStore, type ObservableSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import { getDshConfigFormsService } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
 import { openDshHostRemoteStream } from './dshHostRemoteStream';
-import { getDshWorkspacesHostService } from './dshWorkspaceHostAdapter';
-import { getDshUiWorkspaceService } from './dshUiWorkspaceService';
+import { getDshWorkspacesHostService } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceHostAdapter';
+import { getDshUiWorkspaceService } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshUiWorkspaceService';
 import {
   currentDshSidebarTabContext,
   dshSidebarRightTabs,
   getDshSidebarRightService,
   type DshSidebarTabDefinition,
-} from './dshSidebarRightService';
+} from '../../../../../../agent-chat/src/extensions/dshRuntime/dshSidebarRightService';
 import {
   bindDshActionCardLocaleTranslator,
   dshActionCardRegistry,
   resetDshActionCardRegistry,
   setDshActionCardRegistry,
-} from './dshActionCardRegistry';
+} from '../../../../../../agent-chat/src/extensions/dshRuntime/dshActionCardRegistry';
 import { dshSessionStatusService } from './dshSessionStatusService';
 import { dshUiSessionPendingInteractions } from './dshUiSessionPendingService';
 import { createDshWebTerminalsService } from './dshWebTerminalsService';
 import { dshUiConversationService } from './dshUiConversationService';
 import { EMPTY_CONVERSATION_SNAPSHOT, dshConversationRuntime } from './dshConversationRuntime';
-import { getDshForgeChangesCompatibilityService } from './dshForgeCompatibility';
+import { getDshForgeChangesCompatibilityService } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshForgeCompatibility';
 import { dshConversationService } from './dshConversationService';
 import { dshJobsService } from './dshJobsService';
-import { getDshCurrentWorkspaceSource, getDshWorkspaceNavigationSnapshot, publishDshWorkspaceNavigationSnapshot } from './dshWorkspaceNavigationBridge';
+import { getDshCurrentWorkspaceSource, getDshWorkspaceNavigationSnapshot, publishDshWorkspaceNavigationSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceNavigationBridge';
 import {
   bumpDshLocaleRevision,
   dshLocaleLookupOrder,
   getDshHostLocaleSnapshot,
   resolveDshLocalizedText,
   subscribeDshHostLocale,
-} from './dshLocaleBridge';
+} from '../../../../../../agent-chat/src/extensions/dshRuntime/dshLocaleBridge';
 import { applyDshCuaLocaleOverrides } from './dshCuaCopyOverrides';
 import { resolveConfigByPackage } from './syncedConfig';
-import { composerSegmentsActions } from '../../utils/composerStore';
+import { composerSegmentsActions } from '../../../../../../agent-chat/src/utils/composerStore';
 import { bytesToBase64, randomUUID } from '@deepseek-ai/dsh-util-crypto';
-import { uploadComposerAttachmentData } from '../../utils/dshComposerFileUpload';
+import { uploadComposerAttachmentData } from '../../../../../../agent-chat/src/utils/dshComposerFileUpload';
 import { DshResourceRegistry } from './dshResourceRegistry';
 import {
   evaluateDshModuleGraph,
@@ -85,7 +85,7 @@ import {
   type DshSessionPanelActivityItemDetails,
   type DshSessionPanelActivityItemStatus,
   type DshSessionPanelActivityItemsBySession,
-} from './dshSessionPanelActivityHub';
+} from '../../../../../../agent-chat/src/extensions/dshRuntime/dshSessionPanelActivityHub';
 import {
   createDshFiber,
   createScopedDshEffect,
@@ -98,14 +98,14 @@ import {
   type DshFiberCore,
   type DshFiberHandle,
 } from './dshPluginFiber';
-import { DshRemoteError, dshRemoteFailure } from './dshRemoteError';
+import { DshRemoteError, dshRemoteFailure } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshRemoteError';
 import { followDshPluginEvents } from './dshPluginEvents';
 import {
   bindInjectSources,
   keyedObservableHook,
   observableHook,
   standardHookPropName,
-} from './dshSlotBindings';
+} from '../../../../../../agent-chat/src/extensions/dshRuntime/dshSlotBindings';
 import { DshApprovalCard } from '../DshApprovalCard';
 import {
   DshContextMenuButton,
@@ -116,18 +116,18 @@ import {
   useDshContextMenu,
   type DshContextMenus,
 } from './dshContextMenuService';
-import { getDshSettingsShellStore } from './dshSettingsShellStore';
+import { getDshSettingsShellStore } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshSettingsShellStore';
 import { getDshShortcutsService } from './dshShortcutsService';
 import { getDshThemeService } from './dshThemeService';
-import { dshInputTriggerService } from './inputTriggers/dshInputTriggerService';
-import { dshRetainedSessionService } from './sessions/dshRetainedSessionService';
-import type { InputTriggerSource } from './inputTriggers/dshInputTriggerTypes';
-import { defaultT } from '../../i18n';
+import { dshInputTriggerService } from '../../../../../../agent-chat/src/extensions/dshRuntime/inputTriggers/dshInputTriggerService';
+import { dshRetainedSessionService } from '../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshRetainedSessionService';
+import type { InputTriggerSource } from '../../../../../../agent-chat/src/extensions/dshRuntime/inputTriggers/dshInputTriggerTypes';
+import { defaultT } from '../../../../../../agent-chat/src/i18n';
 import {
   filterSlashMenuEntries,
   mergeSlashMenuEntries,
   resolveSlashMenuRow,
-} from '../../utils/composerSlashCommands';
+} from '../../../../../../agent-chat/src/utils/composerSlashCommands';
 
 
 /** 宿主内置设置分区 Factory 组件（官方 settings.section.view 的 IDE 复用出口）。 */

@@ -1,6 +1,6 @@
 /** 把 IDE 原生线程目录投影为 DSH sessions 的宿主目录。 */
-import type { ThreadInfo } from '../../../types/threadTypes';
-import type { DshIdeSessionCatalog } from './dshSessionScopeTypes';
+import type { ThreadInfo } from '../../../../../../../agent-chat/src/types/threadTypes';
+import type { DshIdeSessionCatalog } from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** 仅为真实线程建立目录项，不伪造 IDE 未提供的 cwd。 */
 export function createDshIdeSessionCatalog(

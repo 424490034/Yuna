@@ -1,12 +1,12 @@
 /** coding agent 用户可见文案不暴露旧产品展示名。 */
 import fs from 'node:fs';
 import path from 'node:path';
-import { CodeCli } from '../../../../../../../../../../shared/types/codeCli';
-import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../../shared/data/presets/codeCliTools';
+import { CodeCli } from '../../../../../../../../agent-chat/src/vendor/shared/types/codeCli';
+import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../agent-chat/src/vendor/shared/data/presets/codeCliTools';
 import { AGENT_RUNTIME_CAPABILITIES } from '../../../../../../../../../../shared/ai/agentRuntimeCapabilities';
-import { CLI_TOOLS } from '../cliTools';
-import { messagesZhCN } from '../../../../i18n/messages.zh-CN';
-import { messagesEn } from '../../../../i18n/messages.en';
+import { CLI_TOOLS } from '../../../../../../../../agent-chat/src/components/settings/codeCli/cliTools';
+import { messagesZhCN } from '../../../../../../../../agent-chat/src/i18n/messages.zh-CN';
+import { messagesEn } from '../../../../../../../../agent-chat/src/i18n/messages.en';
 
 describe('coding agent 展示文案', () => {
   it('工具选择、预设与运行时能力统一显示 coding agent', () => {

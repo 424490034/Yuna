@@ -4,7 +4,7 @@ import {
   SEARCH_MODE_LABEL,
   formatBytes,
   resolveEmbeddingMode,
-} from '../knowledgeUi';
+} from '../../../../../../../../agent-chat/src/components/settings/knowledge/knowledgeUi';
 
 describe('knowledgeUi 展示映射', () => {
   it('搜索模式与分块策略文案完整', () => {

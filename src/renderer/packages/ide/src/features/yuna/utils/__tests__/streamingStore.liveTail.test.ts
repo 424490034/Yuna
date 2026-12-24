@@ -9,8 +9,8 @@ import {
 	streamingStore,
 	useLiveAssistantActive,
 	useLiveAssistantTodos,
-} from '../streamingStore';
-import { createEmptyLiveAgentBlocks, type LiveToolBlock } from '../liveAgentBlocks';
+} from '../../../../../../agent-chat/src/utils/streamingStore';
+import { createEmptyLiveAgentBlocks, type LiveToolBlock } from '../../../../../../agent-chat/src/utils/liveAgentBlocks';
 
 /** 重置全局流式 store，避免用例间污染 */
 function resetStreamingStore(): void {

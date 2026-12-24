@@ -3,9 +3,9 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { TFunction } from '../../../i18n';
-import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
-import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
+import type { ProviderPoliciesSettings } from '../../../../../../../agent-chat/src/types/providerPolicyTypes';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../../agent-chat/src/utils/modelCatalog';
 import type { ModelProviderBackupFileV1 } from '../../../utils/modelProviderBackupFormat';
 import {
 	applyModelProviderImport,

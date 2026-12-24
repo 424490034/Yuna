@@ -12,7 +12,7 @@ import {
 	getExtHostBootStatus,
 	subscribeExtHostBootStatus,
 	type ExtHostBootStatus,
-} from '../../extensions/extHostBoot';
+} from '../../../../../../agent-chat/src/extensions/extHostBoot';
 
 /** 阶段文案键（i18n 由调用方注入的 t 承载；本组件输出结构化字段） */
 export type EditorPaneBootPhase =

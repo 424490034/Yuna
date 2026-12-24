@@ -6,7 +6,7 @@ import {
   providerIdentityPresetOptions,
   resolveProviderIdentitySettings,
   resolveProviderIdentityWithOverride,
-} from '../providerIdentitySettings';
+} from '../../../../../../agent-chat/src/utils/providerIdentitySettings';
 
 /** opencode 预设解析：OpenCode Go 网关指纹字段 */
 describe('opencode preset resolution', () => {

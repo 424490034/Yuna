@@ -2,7 +2,7 @@
 import { EditorQuickSwitcher } from '../../tabs/EditorQuickSwitcher';
 
 // info FileTypeIcon 顶层引入 react-dom/server 与 jsdom 环境互斥，smoke 不渲染图标
-jest.mock('../../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => <span data-testid="file-icon" />,
 }));
 

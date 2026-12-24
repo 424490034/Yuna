@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useChatAutoScrollEnabled } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { useChatAutoScrollEnabled } from '../../../../packages/agent-chat/src/panelEntry';
 
 /**
  * 距底部多少像素以内视为"在底部"/跟随粘滞区（与旧 70px 阈值口径一致）

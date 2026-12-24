@@ -3,9 +3,9 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../../../i18n';
+import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
 import { ScmCommitMultiDiffView } from '../ScmCommitMultiDiffView';
-import type { GraphFileChange, GraphShell } from '../types';
+import type { GraphFileChange, GraphShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/graph/types';
 
 // diff 渲染桩：直接输出文本，避免测试加载着色器
 jest.mock('../../../../editor/ScmMultiDiffFileDiff', () => ({

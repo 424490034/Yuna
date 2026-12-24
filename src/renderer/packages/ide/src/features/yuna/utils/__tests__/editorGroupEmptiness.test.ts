@@ -1,5 +1,5 @@
 import { isEditorGroupsAllEmpty } from '../editorGroupEmptiness';
-import type { EditorGroupModel } from '../../hooks/useEditorGroups';
+import type { EditorGroupModel } from '../../../../../../agent-chat/src/hooks/useEditorGroups';
 
 /** 构造编辑组模型（仅空态判定所需字段） */
 function mkGroup(id: string, tabIds: string[]): EditorGroupModel {

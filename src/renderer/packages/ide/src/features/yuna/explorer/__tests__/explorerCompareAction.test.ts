@@ -3,8 +3,8 @@
  * 双文件读取、diff 状态注入（A=original / B=modifiedContent）、tab 打开透传参数。
  */
 
-import { createExplorerCompareAction, type ExplorerCompareActionDeps } from '../../hooks/explorerCompareAction';
-import type { EditorInlineDiffState } from '../../hooks/useEditorTabs';
+import { createExplorerCompareAction, type ExplorerCompareActionDeps } from '../../../../../../agent-chat/src/hooks/explorerCompareAction';
+import type { EditorInlineDiffState } from '../../../../../../agent-chat/src/hooks/useEditorTabs';
 
 /** diff 状态写入桩（捕获 updater 执行结果） */
 function makeDeps(overrides: Partial<ExplorerCompareActionDeps> = {}): ExplorerCompareActionDeps & {

@@ -1,6 +1,6 @@
 /** asyncJobWidgetViews 测试：四类组件解析与缺失字段降级。 */
 
-import { resolveAsyncJobWidgetViews } from '../asyncJobWidgetViews';
+import { resolveAsyncJobWidgetViews } from '../../../../../../agent-chat/src/utils/asyncJobWidgetViews';
 
 describe('resolveAsyncJobWidgetViews', () => {
   it('terminal/text/stat/meter 完整数据正常解析', () => {

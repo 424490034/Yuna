@@ -4,11 +4,11 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import { ExplorerContextMenu, type ExplorerContextMenuProps, type ExplorerMenuRunner } from '../ExplorerContextMenu';
-import { setCompareSelection, clearCompareSelection, type ExplorerCompareSelection } from '../compareSelection';
-import type { ExplorerRow } from '../flattenRows';
-import { MAIN_ROOT_KEY } from '../../utils/workspaceFolders';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { ExplorerContextMenu, type ExplorerContextMenuProps, type ExplorerMenuRunner } from '../../../../../../agent-chat/src/explorer/ExplorerContextMenu';
+import { setCompareSelection, clearCompareSelection, type ExplorerCompareSelection } from '../../../../../../agent-chat/src/explorer/compareSelection';
+import type { ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import { MAIN_ROOT_KEY } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 测试内注入比较基线（直接写模块级 store；act 包裹避免订阅更新告警） */
 function applyCompareSelection(sel: ExplorerCompareSelection): void {

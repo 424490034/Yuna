@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { YunaFolder } from '../utils/workspaceFolders';
+import type { YunaFolder } from '../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 文件变更回调负载（rootKey 为空 = 全量/未知根，消费方按全量处理） */
 export type WorkspaceFsChangePayload = {

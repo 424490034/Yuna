@@ -3,8 +3,8 @@
  * 组装：yunaShell 注入（平台真壳桥优先，纯浏览器回落 mock） → I18nProvider → AppShellProviders → 主工作区壳
  */
 import React from 'react';
-import { installPlatformYunaShell } from './shell/platformYunaShell';
-import { I18nProvider } from './i18n';
+import { installPlatformYunaShell } from '../../../../agent-chat/src/shell/platformYunaShell';
+import { I18nProvider } from '../../../../agent-chat/src/i18n';
 import { AppMainWorkspace } from './components/AppMainWorkspace';
 import { usePcmVoiceStream } from './hooks/usePcmVoiceStream';
 import { PluginSlotActivatorMount } from './extensions/PluginSlotActivatorMount';

@@ -5,37 +5,37 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import {
   isVoiceTurnPending,
   resetVoiceTurnSignalForTests,
-} from '../../../utils/voiceTurnSignal';
-import { useSttSettings } from '../../../hooks/useSttSettings';
+} from '../../../../../../../agent-chat/src/utils/voiceTurnSignal';
+import { useSttSettings } from '../../../../../../../agent-chat/src/hooks/useSttSettings';
 import {
   useVoiceConversation,
   type UseVoiceConversationParams,
   type VoiceConversationController,
-} from '../../../hooks/useVoiceConversation';
-import { ChatComposer } from '../ChatComposer';
-import { composerSegmentsActions } from '../../../utils/composerStore';
+} from '../../../../../../../agent-chat/src/hooks/useVoiceConversation';
+import { ChatComposer } from '../../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { composerSegmentsActions } from '../../../../../../../agent-chat/src/utils/composerStore';
 
 /** 切断重编译链与 ACP 订阅（与本测试无关） */
-jest.mock('../ComposerRichInput', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerRichInput', () => ({
   ComposerRichInput: () => <div data-role="rich-input-stub" />,
 }));
-jest.mock('../../../utils/acpStreamStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/acpStreamStore', () => ({
   useAcpVisibleBound: () => null,
 }));
-jest.mock('../../../utils/composerRichDom', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/composerRichDom', () => ({
   placeCaretAtEndOfRichRoot: jest.fn(),
   placeCaretAtStartOfRichRoot: jest.fn(),
   readSegmentsFromRoot: jest.fn(() => []),
   writeSegmentsToRoot: jest.fn(),
 }));
-jest.mock('../../../hooks/useSttSettings', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useSttSettings', () => ({
   useSttSettings: jest.fn(),
 }));
-jest.mock('../../../hooks/useVoiceConversation', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useVoiceConversation', () => ({
   useVoiceConversation: jest.fn(),
 }));
 

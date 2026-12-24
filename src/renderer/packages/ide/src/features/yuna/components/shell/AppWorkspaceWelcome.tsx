@@ -1,10 +1,10 @@
 import { memo } from 'react';
 import '../../styles/editor-layout.css';
 import { BrandLogo } from '../common/BrandLogo';
-import { IconExplorer, IconCloudOutline, IconServerOutline } from '../common/icons';
-import type { TFunction } from '../../i18n';
+import { IconExplorer, IconCloudOutline, IconServerOutline } from '../../../../../../agent-chat/src/components/common/icons';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import { collectExternalDropEntries, splitExternalDropEntries } from '../../utils/editorExternalDrop';
-import { isExternalFilesDrag } from '../../utils/explorerDropImport';
+import { isExternalFilesDrag } from '../../../../../../agent-chat/src/utils/explorerDropImport';
 
 function workspacePathDisplayName(full: string): string {
 	const norm = full.replace(/\\/g, '/');

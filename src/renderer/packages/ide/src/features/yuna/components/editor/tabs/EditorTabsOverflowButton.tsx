@@ -1,7 +1,7 @@
 /**
  * EditorTabsOverflowButton — 标签溢出下拉入口（更多标签按钮）。
  */
-import { useI18nOptional } from '../../../i18n/I18nContext';
+import { useI18nOptional } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 
 /** 溢出按钮入参 */
 export type EditorTabsOverflowButtonProps = {

@@ -1,8 +1,8 @@
 // info useAgentSessionActions 发送路径单测：发送成功不得清空当前详情导航作用域
 import { act, renderHook } from '@testing-library/react';
 import { useAgentSessionActions } from '../useAgentSessionActions';
-import type { AgentSessionState } from '../useAgentSession';
-import type { TFunction } from '../../i18n';
+import type { AgentSessionState } from '../../../../../../agent-chat/src/hooks/useAgentSession';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 /** 发送成功的最小 shell 替身 */
 const invoke = jest.fn(async () => ({ ok: true }));

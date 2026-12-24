@@ -1,10 +1,10 @@
 /** useThreads 版本增量：同版本不重建、变化行增量合并、切工作区/重连全量校准 */
-jest.mock('../../components/panel/devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
 
 import { act, renderHook } from '@testing-library/react';
-import { useThreads } from '../useThreads';
-import type { ThreadInfo } from '../../types/threadTypes';
+import { useThreads } from '../../../../../../agent-chat/src/hooks/useThreads';
+import type { ThreadInfo } from '../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造轻量线程行 */
 function row(id: string, updatedAt: number, extra: Partial<ThreadInfo> = {}): ThreadInfo {

@@ -2,20 +2,20 @@
  * 模型提供商备份格式：导出内容构造、导入校验与 JSON 序列化。
  */
 
-import type { ModelRequestParadigm } from '../types/llmProvider';
-import type { ProviderPoliciesSettings, ProviderPolicySetting } from '../types/providerPolicyTypes';
+import type { ModelRequestParadigm } from '../../../../../agent-chat/src/types/llmProvider';
+import type { ProviderPoliciesSettings, ProviderPolicySetting } from '../../../../../agent-chat/src/types/providerPolicyTypes';
 import type {
 	CodexAuthRecord,
 	ProviderOAuthAuthRecord,
 	UserLlmProvider,
 	UserModelEntry,
 	UserModelTemperatureMode,
-} from './modelCatalog';
+} from '../../../../../agent-chat/src/utils/modelCatalog';
 import type {
 	ProviderIdentityExtraHeader,
 	ProviderIdentityPreset,
 	ProviderIdentitySettings,
-} from './providerIdentitySettings';
+} from '../../../../../agent-chat/src/utils/providerIdentitySettings';
 import type { ProviderProxyOverride, ProviderProxyOverrideMode } from '../../../../../../../shared/ide/proxySettings';
 import { isPlatformProviderId, providerPolicyKeyOf } from './providerPolicyKey';
 

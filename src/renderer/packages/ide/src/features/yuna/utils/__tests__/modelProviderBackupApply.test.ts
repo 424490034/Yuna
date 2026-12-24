@@ -2,7 +2,7 @@
  * 模型提供商备份应用测试：预览冲突、逐项动作、默认模型与复制草稿。
  */
 
-import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../agent-chat/src/utils/modelCatalog';
 import type {
 	ModelProviderBackupContext,
 	ModelProviderBackupEntry,

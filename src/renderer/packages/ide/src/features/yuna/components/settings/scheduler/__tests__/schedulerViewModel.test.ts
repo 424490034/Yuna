@@ -2,11 +2,11 @@
  * schedulerViewModel 单测：时刻/站点/时间格式化、状态与推送标签、目标 key 映射。
  */
 
-import type { TFunction } from '../../../../i18n';
+import type { TFunction } from '../../../../../../../../agent-chat/src/i18n';
 import type {
   SchedulerPushTargetOption,
   SchedulerTaskView,
-} from '../schedulerClient';
+} from '../../../../../../../../agent-chat/src/components/settings/scheduler/schedulerClient';
 import {
   buildTargetKey,
   findTargetByKey,
@@ -17,7 +17,7 @@ import {
   resolvePushTargetSelection,
   statusLabelKey,
   statusTone,
-} from '../schedulerViewModel';
+} from '../../../../../../../../agent-chat/src/components/settings/scheduler/schedulerViewModel';
 
 /** 假翻译函数：直接返回 key */
 const t: TFunction = (key) => key;

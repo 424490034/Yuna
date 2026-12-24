@@ -6,8 +6,8 @@
  *
  * 覆盖 attach/detach 生命周期、逐帧消费、错误帧重建、不可用端点与无 IPC 环境、取消中止。
  */
-import { IpcMainKey } from '../../../../../../../../../main/consts';
-import { DshRemoteError } from '../dshRemoteError';
+import { IpcMainKey } from '../../../../../../../agent-chat/src/vendor/main/consts';
+import { DshRemoteError } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshRemoteError';
 import { openDshHostRemoteStream } from '../dshHostRemoteStream';
 
 /** 测试用 IPC 客户端替身 */

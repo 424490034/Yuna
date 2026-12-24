@@ -11,15 +11,15 @@ import {
 	type RefObject,
 	type SetStateAction,
 } from 'react';
-import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
-import type { EditorTab } from '../components/editor/EditorTabBar';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { ExplorerClipboardState, ExplorerFindScope } from '../explorer/types';
+import type { EditorSettings } from '../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import type { ExplorerClipboardState, ExplorerFindScope } from '../../../../../agent-chat/src/explorer/types';
 import {
 	resolveExplorerRevealTarget,
 	type ExplorerRevealTarget,
-} from '../explorer/explorerRevealTarget';
-import type { YunaFolder } from '../utils/workspaceFolders';
+} from '../../../../../agent-chat/src/explorer/explorerRevealTarget';
+import type { YunaFolder } from '../../../../../agent-chat/src/utils/workspaceFolders';
 
 /** 侧栏局部状态入参 */
 export type UseExplorerSidebarStateParams = {

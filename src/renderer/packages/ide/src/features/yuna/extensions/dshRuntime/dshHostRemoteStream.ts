@@ -11,7 +11,7 @@
  * 帧为 JSON 可序列化值；错误经 RemoteError 形态重建并抛出。
  */
 import { IpcMainKey } from '../../../../../../../../main/consts';
-import { DshRemoteError, normalizeDshRemoteError } from './dshRemoteError';
+import { DshRemoteError, normalizeDshRemoteError } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshRemoteError';
 
 /** 主进程推送的流帧 */
 interface DshStreamWireFrame {

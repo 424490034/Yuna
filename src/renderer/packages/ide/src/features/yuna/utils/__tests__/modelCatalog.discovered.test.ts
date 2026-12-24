@@ -4,7 +4,7 @@ import {
   createEmptyUserModel,
   mergeDiscoveredProviderModels,
   type UserModelEntry,
-} from '../modelCatalog';
+} from '../../../../../../agent-chat/src/utils/modelCatalog';
 
 /** 构造指定 provider 的已有条目 */
 function makeEntry(overrides: Partial<UserModelEntry>): UserModelEntry {

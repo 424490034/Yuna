@@ -1,8 +1,8 @@
 /** Agent 左栏导航：技能 / 插件按钮跳转设置-市场 */
 import { createRef } from 'react';
 import { renderHook } from '@testing-library/react';
-import type { SettingsNavRequest } from '../../types/settingsNav';
-import { useAgentLeftSidebarProps, type UseAgentLeftSidebarPropsParams } from '../useAgentLeftSidebarProps';
+import type { SettingsNavRequest } from '../../../../../../agent-chat/src/types/settingsNav';
+import { useAgentLeftSidebarProps, type UseAgentLeftSidebarPropsParams } from '../../../../../../agent-chat/src/hooks/useAgentLeftSidebarProps';
 
 /** 构造最小 hook 入参 */
 function makeParams(openSettingsPage: (nav: SettingsNavRequest) => void): UseAgentLeftSidebarPropsParams {

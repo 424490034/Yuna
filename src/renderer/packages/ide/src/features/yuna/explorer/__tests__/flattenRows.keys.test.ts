@@ -2,7 +2,7 @@
  * flattenRows 展开键工具单测 — 拼接与解析（根键含冒号按最长前缀匹配）。
  */
 
-import { EXPANDED_KEY_SEPARATOR, buildExpandedKey, parseExpandedKey } from '../flattenRows';
+import { EXPANDED_KEY_SEPARATOR, buildExpandedKey, parseExpandedKey } from '../../../../../../agent-chat/src/explorer/flattenRows';
 
 describe('buildExpandedKey', () => {
 	it('按分隔符拼接根键与相对路径', () => {

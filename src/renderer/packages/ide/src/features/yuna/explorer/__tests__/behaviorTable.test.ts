@@ -2,9 +2,9 @@
  * behaviorTable 单测 — 点击选择/键盘语义分发表/type-ahead 匹配器。
  */
 
-import { applyRowClick, createTypeAhead, dispatchKey, type ExplorerKeyAction, type ExplorerSelectionState } from '../behaviorTable';
-import type { ExplorerRow } from '../flattenRows';
-import type { ExplorerNode } from '../explorerModel';
+import { applyRowClick, createTypeAhead, dispatchKey, type ExplorerKeyAction, type ExplorerSelectionState } from '../../../../../../agent-chat/src/explorer/behaviorTable';
+import type { ExplorerRow } from '../../../../../../agent-chat/src/explorer/flattenRows';
+import type { ExplorerNode } from '../../../../../../agent-chat/src/explorer/explorerModel';
 
 /** 构造行数组（key 即 rel 简化） */
 function rows(keys: string[]): ExplorerRow[] {

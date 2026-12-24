@@ -10,7 +10,7 @@ import {
 	isDiskUnchangedSince,
 	setEditorDiskMeta,
 	type EditorDiskMeta,
-} from '../editorDiskMeta';
+} from '../../../../../../agent-chat/src/utils/editorDiskMeta';
 
 /** 构造磁盘元信息 */
 function meta(overrides: Partial<EditorDiskMeta> = {}): EditorDiskMeta {

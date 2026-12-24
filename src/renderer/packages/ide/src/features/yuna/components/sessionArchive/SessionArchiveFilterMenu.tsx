@@ -4,10 +4,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import { useSessionArchiveUi } from '../../contexts/SessionArchiveUiContext';
 import type { SessionArchiveFilter } from '../../utils/sessionArchiveFilter';
-import { IconSliders } from '../common/icons';
+import { IconSliders } from '../../../../../../agent-chat/src/components/common/icons';
 
 /** 菜单项定义。 */
 const FILTER_OPTIONS: readonly {

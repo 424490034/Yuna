@@ -1,6 +1,6 @@
 // info thinkTagFilter 测试：成对的标签 / 孤立闭合 / 孤立标签 / 空行折叠 / 对象内容
 
-import { stripThinkTags, hasThinkTags, filterMessageContent } from '../thinkTagFilter';
+import { stripThinkTags, hasThinkTags, filterMessageContent } from '../../../../../../agent-chat/src/utils/thinkTagFilter';
 
 describe('hasThinkTags', () => {
   it('识别开/闭/孤立闭合标签', () => {

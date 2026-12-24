@@ -8,12 +8,12 @@
 import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-jest.mock('../../../i18n', () => ({
+jest.mock('../../../../../../../agent-chat/src/i18n', () => ({
 	useI18n: () => ({ t: (key: string) => key, locale: 'zh-CN' }),
 }));
 
-import { ModelPickerDropdown, type ModelPickerItem } from '../ModelPickerDropdown';
-import { PLUGIN_MODEL_GROUP } from '../../../utils/modelSelectorIndex';
+import { ModelPickerDropdown, type ModelPickerItem } from '../../../../../../../agent-chat/src/components/menus/ModelPickerDropdown';
+import { PLUGIN_MODEL_GROUP } from '../../../../../../../agent-chat/src/utils/modelSelectorIndex';
 
 /** 测试条目：用户模型 + 插件模型各一条 */
 const ITEMS: ModelPickerItem[] = [

@@ -1,9 +1,9 @@
 import { useCallback, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import { writePersistedAgentFileChanges } from '../utils/agentFileChangesPersist';
-import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
-import type { ChatMessage } from '../types/threadTypes';
-import type { AgentPendingPatch } from '../types/ipcTypes';
-import type { TFunction } from '../i18n';
+import { writePersistedAgentFileChanges } from '../../../../../agent-chat/src/utils/agentFileChangesPersist';
+import { normalizeWorkspaceRelPath } from '../../../../../agent-chat/src/utils/agentFileChangesFromGit';
+import type { ChatMessage } from '../../../../../agent-chat/src/types/threadTypes';
+import type { AgentPendingPatch } from '../../../../../agent-chat/src/types/ipcTypes';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
 
 const EMPTY_AGENT_PENDING_PATCHES: AgentPendingPatch[] = [];
 

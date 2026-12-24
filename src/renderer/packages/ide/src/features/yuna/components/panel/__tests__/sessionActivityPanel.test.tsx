@@ -1,13 +1,13 @@
 // info 会话面板活动分区测试：登记订阅、图标 keyed 槽位、折叠、停止两次确认与卸载释放
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { SessionActivityPanel } from '../SessionActivityPanel';
-import { createTranslate } from '../../../i18n';
-import { createSnapshotStore } from '../../../extensions/dshRuntime/dshClientStoreBridge';
+import { SessionActivityPanel } from '../../../../../../../agent-chat/src/components/panel/SessionActivityPanel';
+import { createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import { createSnapshotStore } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 import {
   sessionPanelActivityHub,
   type DshSessionPanelActivityItem,
-} from '../../../extensions/dshRuntime/dshSessionPanelActivityHub';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSessionPanelActivityHub';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
 const t = createTranslate('zh-CN');
 

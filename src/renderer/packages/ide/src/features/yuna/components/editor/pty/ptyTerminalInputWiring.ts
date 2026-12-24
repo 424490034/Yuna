@@ -1,5 +1,5 @@
 import type { Terminal } from '@xterm/xterm';
-import type { TerminalAppSettings } from '../terminalShared/terminalSettings';
+import type { TerminalAppSettings } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 import {
 	isTerminalAlternateScreen,
 	playAudibleTerminalBell,

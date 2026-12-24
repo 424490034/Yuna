@@ -11,7 +11,7 @@ import {
 	isExternalFilesDrag,
 	isInternalExplorerDrag,
 	parseFileUriList,
-} from '../explorerDropImport';
+} from '../../../../../../agent-chat/src/utils/explorerDropImport';
 
 describe('拖出 uri-list 构造（buildFileUriList）', () => {
 	it('Windows 反斜杠路径归一为正斜杠 file:// URI', () => {

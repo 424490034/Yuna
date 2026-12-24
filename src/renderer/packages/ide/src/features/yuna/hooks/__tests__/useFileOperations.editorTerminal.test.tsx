@@ -6,8 +6,8 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { useFileOperations, type UseFileOperationsParams } from '../useFileOperations';
-import type { EditorPtySession } from '../useEditorTabs';
+import { useFileOperations, type UseFileOperationsParams } from '../../../../../../agent-chat/src/hooks/useFileOperations';
+import type { EditorPtySession } from '../../../../../../agent-chat/src/hooks/useEditorTabs';
 
 /** 构造 shell 桩：sessionCreate 由外部控制返回，记录 kill 调用 */
 function makeShell(createResult: { ok: boolean; session?: { id: string }; error?: string }) {

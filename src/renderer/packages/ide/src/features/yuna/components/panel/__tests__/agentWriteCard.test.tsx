@@ -3,10 +3,10 @@
  */
 import type { ComponentProps } from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { AgentWriteCard } from '../AgentWriteCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { AgentWriteCard } from '../../../../../../../agent-chat/src/components/panel/AgentWriteCard';
 
-jest.mock('../AgentResultCard', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentResultCard', () => ({
 	AgentResultCard: ({
 		lines,
 	}: {

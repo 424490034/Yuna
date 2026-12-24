@@ -3,7 +3,7 @@
  * 官方 ESM 模块以 mock 边界隔离（与同目录桥测试同范式），只测本仓编排逻辑。
  */
 
-import { getIdeOutputLogStore, getOutputChannelBufferRegistry, resetOutputChannelRegistryForTest } from '../../utils/outputChannelRegistry';
+import { getIdeOutputLogStore, getOutputChannelBufferRegistry, resetOutputChannelRegistryForTest } from '../../../../../../agent-chat/src/utils/outputChannelRegistry';
 import {
   bindOfficialOutputChannelRegistry,
   createExtOutputServiceOverride,
@@ -13,8 +13,8 @@ import {
   installIdeOutputService,
   markBuiltinOutputChannels,
   resetExtOutputServiceForTest,
-} from '../extOutputServiceOverride';
-import { IDE_VIEW_ID_OUTPUT, registerIdeViewHostHandlers, unregisterIdeViewHostHandlers } from '../../utils/ideViewHostBridge';
+} from '../../../../../../agent-chat/src/extensions/extOutputServiceOverride';
+import { IDE_VIEW_ID_OUTPUT, registerIdeViewHostHandlers, unregisterIdeViewHostHandlers } from '../../../../../../agent-chat/src/utils/ideViewHostBridge';
 
 /** 官方通道描述最小面（mock 载荷） */
 interface MockDescriptor {

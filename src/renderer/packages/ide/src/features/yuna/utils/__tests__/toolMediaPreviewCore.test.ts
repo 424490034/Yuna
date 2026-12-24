@@ -1,7 +1,7 @@
 import {
   extractMediaPathsFromContent,
   resolveToolMediaPath,
-} from '../toolMediaPreviewCore';
+} from '../../../../../../agent-chat/src/utils/toolMediaPreviewCore';
 
 describe('resolveToolMediaPath', () => {
   it('优先显式 mediaPath', () => {

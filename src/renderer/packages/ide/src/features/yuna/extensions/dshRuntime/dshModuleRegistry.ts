@@ -20,7 +20,7 @@ import { jsx, jsxs, Fragment } from 'react/jsx-runtime';
 import * as zodModule from 'zod';
 
 import { dshPrimitivesModule } from './dshPrimitives';
-import * as dshClientStoreModule from './dshClientStoreBridge';
+import * as dshClientStoreModule from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 import { dshGatewayClientModule } from './dshGatewayClient';
 import * as dshUiSlotsModule from './dshUiSlotsBridge';
 

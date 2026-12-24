@@ -1,11 +1,11 @@
 /**
  * @jest-environment jsdom
  */
-import type { AgentSessionSnapshotAgent } from '../../../types/agentSessionTypes';
-import type { AgentSessionState } from '../../../hooks/useAgentSession';
-import { createDshSubagentCatalogProjection, DSH_OPEN_SUBAGENT_SESSION_EVENT } from '../dshSubagentProjection';
-import { getDshUiWorkspaceService } from '../dshUiWorkspaceService';
-import { projectDshSessionList } from '../sessions/dshSessionListAdapter';
+import type { AgentSessionSnapshotAgent } from '../../../../../../../agent-chat/src/types/agentSessionTypes';
+import type { AgentSessionState } from '../../../../../../../agent-chat/src/hooks/useAgentSession';
+import { createDshSubagentCatalogProjection, DSH_OPEN_SUBAGENT_SESSION_EVENT } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSubagentProjection';
+import { getDshUiWorkspaceService } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshUiWorkspaceService';
+import { projectDshSessionList } from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionListAdapter';
 
 function agent(id: string, overrides: Partial<AgentSessionSnapshotAgent> = {}): AgentSessionSnapshotAgent {
   return {

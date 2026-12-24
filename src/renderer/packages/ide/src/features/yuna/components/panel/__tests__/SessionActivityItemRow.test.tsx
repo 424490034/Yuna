@@ -1,9 +1,9 @@
 // info 会话活动行细节用例：状态槽位、详情/内容/动作 keyed 槽位、悬停标题、停止确认与 goto 跳转
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createTranslate } from '../../../i18n';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
-import { SessionActivityItemRow } from '../SessionActivityItemRow';
-import type { SessionActivityItem } from '../sessionActivityModel';
+import { createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { SessionActivityItemRow } from '../../../../../../../agent-chat/src/components/panel/SessionActivityItemRow';
+import type { SessionActivityItem } from '../../../../../../../agent-chat/src/components/panel/sessionActivityModel';
 
 const t = createTranslate('zh-CN');
 

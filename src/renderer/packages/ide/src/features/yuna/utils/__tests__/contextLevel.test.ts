@@ -7,7 +7,7 @@ import {
   CONTEXT_LEVEL_THRESHOLDS,
   resolveContextLevel,
   resolveContextLevelDetail,
-} from '../contextLevel';
+} from '../../../../../../agent-chat/src/utils/contextLevel';
 
 describe('resolveContextLevel', () => {
   it('零、负值与非有限值视为正常', () => {

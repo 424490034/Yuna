@@ -3,9 +3,9 @@
  * 完成态默认仅 prose 且可切回完整思考，流式阶段不影响正文，无过滤内容时不提供切换。
  */
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { I18nProvider } from '../../i18n/I18nContext';
-import { ThinkingProseToggle } from '../../components/panel/ThinkingProseToggle';
-import { useThinkingProseView } from '../../components/panel/useThinkingProseView';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n/I18nContext';
+import { ThinkingProseToggle } from '../../../../../../agent-chat/src/components/panel/ThinkingProseToggle';
+import { useThinkingProseView } from '../../../../../../agent-chat/src/components/panel/useThinkingProseView';
 
 /** 含围栏代码、可被过滤的思考文本 */
 const FILTERED_TEXT = '分析一下。\n\n```ts\nconst a = 1;\n```';

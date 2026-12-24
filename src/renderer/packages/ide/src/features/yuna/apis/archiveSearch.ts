@@ -8,7 +8,7 @@ import type {
   ArchiveSearchHit,
   SessionPackRpcBody,
   SessionPackRpcResult,
-} from '../types/sessionPackRpcTypes';
+} from '../../../../../agent-chat/src/types/sessionPackRpcTypes';
 
 /** 归档检索入参 */
 export interface ArchiveSearchInput {
@@ -69,4 +69,4 @@ export function useArchiveSearch() {
   return { run };
 }
 
-export type { ArchiveSearchHit } from '../types/sessionPackRpcTypes';
+export type { ArchiveSearchHit } from '../../../../../agent-chat/src/types/sessionPackRpcTypes';

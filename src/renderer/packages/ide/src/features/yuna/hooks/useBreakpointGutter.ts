@@ -6,9 +6,9 @@
 
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import { useDapBreakpoints } from '../apis/dap';
-import { subscribeDebugState } from '../utils/debugStateStore';
-import type { YunaFolder } from '../utils/workspaceFolders';
+import { useDapBreakpoints } from '../../../../../agent-chat/src/apis/dap';
+import { subscribeDebugState } from '../../../../../agent-chat/src/utils/debugStateStore';
+import type { YunaFolder } from '../../../../../agent-chat/src/utils/workspaceFolders';
 import {
 	breakpointGlyphClassName,
 	buildBreakpointBody,

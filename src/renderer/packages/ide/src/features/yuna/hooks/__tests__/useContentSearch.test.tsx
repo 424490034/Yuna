@@ -2,14 +2,14 @@
  * useContentSearch 测试：连续按键单飞、旧请求取消不回填、替换输入不触发重搜。
  */
 import { act, renderHook } from '@testing-library/react';
-import { runSearchStream, type SearchStreamEvent, type SearchStreamRequestOptions } from '../../utils/searchStreamClient';
+import { runSearchStream, type SearchStreamEvent, type SearchStreamRequestOptions } from '../../../../../../agent-chat/src/utils/searchStreamClient';
 import {
 	SEARCH_DEBOUNCE_MS,
 	useContentSearch,
 	type ContentSearchInputs,
-} from '../useContentSearch';
+} from '../../../../../../agent-chat/src/hooks/useContentSearch';
 
-jest.mock('../../utils/searchStreamClient', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/searchStreamClient', () => ({
 	runSearchStream: jest.fn(),
 }));
 

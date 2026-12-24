@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { loadYunaProjects, type YunaProjectOption } from './openWorkspaceProjects';
 
 type YunaShell = NonNullable<Window['yunaShell']>;

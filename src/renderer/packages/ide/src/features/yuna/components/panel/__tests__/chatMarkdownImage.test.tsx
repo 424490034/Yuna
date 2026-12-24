@@ -4,12 +4,12 @@
 import type { ComponentProps } from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { ChatMarkdown } from '../ChatMarkdown';
-import { I18nProvider } from '../../../i18n';
+import { ChatMarkdown } from '../../../../../../../agent-chat/src/components/panel/ChatMarkdown';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 
 // info 测试环境关闭 DEV 分支，避免探针日志影响断言
-jest.mock('../devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../../utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
 // info react-markdown 在 Jest（CJS）下为 ESM 包，替换为最小实现：
 // info 仅解析 markdown 图片语法并调用宿主注入的 img 渲染器，保留兜底契约断言
 jest.mock('react-markdown', () => ({
@@ -27,15 +27,15 @@ jest.mock('react-markdown', () => ({
 }));
 jest.mock('remark-gfm', () => ({ __esModule: true, default: () => undefined }));
 // info 工具/文件卡片与本用例无关，替换为空壳避免加载 ESM 依赖（如 @chenglou/pretext）
-jest.mock('../AgentActivityGroup', () => ({ AgentActivityGroup: () => null }));
-jest.mock('../AgentCommandCard', () => ({ AgentCommandCard: () => null }));
-jest.mock('../XdevToolCallCard', () => ({ XdevToolCallCard: () => null }));
-jest.mock('../AgentDiffCard', () => ({ AgentDiffCard: () => null }));
-jest.mock('../AgentStreamingFenceCard', () => ({ AgentStreamingFenceCard: () => null }));
-jest.mock('../AgentEditCard', () => ({ AgentEditCard: () => null }));
-jest.mock('../AgentResultCard', () => ({ AgentResultCard: () => null }));
-jest.mock('../AgentToolCard', () => ({ AgentToolCard: () => null }));
-jest.mock('../debugCard/AgentDebugCard', () => ({ AgentDebugCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentActivityGroup', () => ({ AgentActivityGroup: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentCommandCard', () => ({ AgentCommandCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/XdevToolCallCard', () => ({ XdevToolCallCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentDiffCard', () => ({ AgentDiffCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentStreamingFenceCard', () => ({ AgentStreamingFenceCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentEditCard', () => ({ AgentEditCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentResultCard', () => ({ AgentResultCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentToolCard', () => ({ AgentToolCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/debugCard/AgentDebugCard', () => ({ AgentDebugCard: () => null }));
 
 /** 渲染 ChatMarkdown（统一包 I18nProvider） */
 function renderMarkdown(props: Partial<ComponentProps<typeof ChatMarkdown>>) {

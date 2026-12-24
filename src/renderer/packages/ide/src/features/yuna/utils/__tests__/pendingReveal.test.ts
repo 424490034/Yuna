@@ -2,7 +2,7 @@
  * pendingReveal 单测：待定位区间（tab 携带）的归一化、钳制、消费清除与编辑器定位语义。
  */
 import { jest } from '@jest/globals';
-import type { EditorTab, PendingReveal } from '../../components/editor/EditorTabBar';
+import type { EditorTab, PendingReveal } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
 import {
 	PENDING_REVEAL_DECORATION_MS,
 	applyPendingReveal,
@@ -12,7 +12,7 @@ import {
 	type PendingRevealDecorationItem,
 	type PendingRevealEditorLike,
 	type PendingRevealSelection,
-} from '../pendingReveal';
+} from '../../../../../../agent-chat/src/utils/pendingReveal';
 
 /** 构造带待定位区间的 tab */
 function makeTab(id: string, pendingReveal?: PendingReveal): EditorTab {

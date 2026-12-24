@@ -2,9 +2,9 @@
  * 模型提供商备份格式测试：导出凭据边界、往返校验与非法输入拒绝。
  */
 
-import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
-import type { ProviderPoliciesSettings, ProviderPolicySetting } from '../../types/providerPolicyTypes';
-import type { ProviderIdentitySettings } from '../../utils/providerIdentitySettings';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../agent-chat/src/utils/modelCatalog';
+import type { ProviderPoliciesSettings, ProviderPolicySetting } from '../../../../../../agent-chat/src/types/providerPolicyTypes';
+import type { ProviderIdentitySettings } from '../../../../../../agent-chat/src/utils/providerIdentitySettings';
 import {
 	MODEL_PROVIDER_BACKUP_FORMAT,
 	MODEL_PROVIDER_BACKUP_VERSION,

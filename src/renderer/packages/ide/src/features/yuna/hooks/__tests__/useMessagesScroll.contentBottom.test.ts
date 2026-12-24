@@ -11,7 +11,7 @@ import {
 	resolveContentBottomFromGeometry,
 	resolveScrollFollowTarget,
 	type MessagesContentBottomGeometry,
-} from '../useMessagesScroll';
+} from '../../../../../../agent-chat/src/hooks/useMessagesScroll';
 
 /** 构造内容底几何样本：内容底 820，活动 preflight 顶 400，sticky 高 50 */
 function buildGeometry(): MessagesContentBottomGeometry {

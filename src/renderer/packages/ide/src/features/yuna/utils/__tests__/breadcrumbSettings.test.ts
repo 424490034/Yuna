@@ -1,13 +1,13 @@
 /**
  * breadcrumbSettings 单测：面包屑配置归一与读写（localStore 键独立于 EditorSettings）。
  */
-import { resetLocalStoreForTests } from '../localStore';
+import { resetLocalStoreForTests } from '../../../../../../agent-chat/src/utils/localStore';
 import {
 	DEFAULT_BREADCRUMB_SETTINGS,
 	normalizeBreadcrumbSettings,
 	readBreadcrumbSettings,
 	writeBreadcrumbSettings,
-} from '../breadcrumbSettings';
+} from '../../../../../../agent-chat/src/utils/breadcrumbSettings';
 
 describe('normalizeBreadcrumbSettings 归一', () => {
 	it('空输入回落官方默认（filePath/symbolPath=on、icons=true）', () => {

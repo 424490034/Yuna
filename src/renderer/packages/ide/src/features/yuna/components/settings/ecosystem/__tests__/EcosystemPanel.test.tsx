@@ -2,14 +2,14 @@
  * 生态设置页测试：tab 顺序、来源视图落点与内容渲染。
  */
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n/I18nContext';
-import { defaultAgentCustomization } from '../../../../types/agentSettingsTypes';
-import { EcosystemPanel } from '../EcosystemPanel';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n/I18nContext';
+import { defaultAgentCustomization } from '../../../../../../../../agent-chat/src/types/agentSettingsTypes';
+import { EcosystemPanel } from '../../../../../../../../agent-chat/src/components/settings/ecosystem/EcosystemPanel';
 
 /** 生态 RPC 调用器 */
 const mockCall = jest.fn().mockResolvedValue({ ok: true });
 
-jest.mock('../../../../apis/ecosystem', () => ({
+jest.mock('../../../../../../../../agent-chat/src/apis/ecosystem', () => ({
 	useEcosystemRpc: () => ({
 		data: {
 			discovery: {

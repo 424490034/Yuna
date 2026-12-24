@@ -5,8 +5,8 @@
  * 其余内容（思考 / 活动 / 工具卡 / 文件编辑 / 命令 / 动态 UI 等）在正文输出前全部留在过程区壳内；
  * 用户澄清及其上方连续 markdown 兜底外置。
  */
-import type { AssistantSegment } from '../agentChatSegments';
-import { preflightHasContent, splitPreflightAndOutcome, type RenderUnit } from '../preflightSplit';
+import type { AssistantSegment } from '../../../../../../agent-chat/src/utils/agentChatSegments';
+import { preflightHasContent, splitPreflightAndOutcome, type RenderUnit } from '../../../../../../agent-chat/src/utils/preflightSplit';
 
 /** 构造 markdown 渲染单元 */
 const md = (text: string): RenderUnit => ({ type: 'markdown', text });

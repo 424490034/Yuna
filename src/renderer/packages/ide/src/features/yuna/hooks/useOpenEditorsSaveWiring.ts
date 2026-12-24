@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import type { EditorTab } from '../components/editor/EditorTabBar';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
 import { saveTabs } from '../explorer/utils/saveTabs';
 
 /** 桌面壳 API 类型 */

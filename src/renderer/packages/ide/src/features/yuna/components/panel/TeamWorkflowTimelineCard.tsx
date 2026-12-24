@@ -1,8 +1,8 @@
 import { memo } from 'react';
-import { buildTeamWorkflowItems, type TeamWorkflowListItem } from '../../utils/teamWorkflowItems';
-import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
-import type { TFunction } from '../../i18n';
-import type { TeamSessionState, TeamTaskStatus } from '../../hooks/useTeamSession';
+import { buildTeamWorkflowItems, type TeamWorkflowListItem } from '../../../../../../agent-chat/src/utils/teamWorkflowItems';
+import { TeamRoleAvatar } from '../../../../../../agent-chat/src/components/common/TeamRoleAvatar';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { TeamSessionState, TeamTaskStatus } from '../../../../../../agent-chat/src/hooks/useTeamSession';
 
 type Props = {
 	t: TFunction;

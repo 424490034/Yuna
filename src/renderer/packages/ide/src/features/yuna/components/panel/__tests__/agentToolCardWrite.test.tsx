@@ -2,11 +2,11 @@
  * AgentToolCard write 分支接线测试：write/write_to_file 展开后渲染专用写卡。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { ToolCallSegment } from '../../../utils/agentChatSegments';
-import { AgentToolCard } from '../AgentToolCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { ToolCallSegment } from '../../../../../../../agent-chat/src/utils/agentChatSegments';
+import { AgentToolCard } from '../../../../../../../agent-chat/src/components/panel/AgentToolCard';
 
-jest.mock('../AgentResultCard', () => ({ AgentResultCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentResultCard', () => ({ AgentResultCard: () => null }));
 
 /** 渲染工具卡并返回容器 */
 function renderCard(segment: ToolCallSegment) {

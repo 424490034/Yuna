@@ -1,10 +1,10 @@
 /** Git 变更文件菜单的 Forge 插件出口回归。 */
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import { ScmChangeRow, type ScmRowActions } from '../ScmChangeRow';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
-import { publishDshWorkspaceNavigationSnapshot } from '../../../extensions/dshRuntime/dshWorkspaceNavigationBridge';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { publishDshWorkspaceNavigationSnapshot } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceNavigationBridge';
 
 const actions: ScmRowActions = {
   stage: () => undefined,

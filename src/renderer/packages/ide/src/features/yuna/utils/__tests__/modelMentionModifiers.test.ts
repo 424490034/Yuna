@@ -9,7 +9,7 @@ import {
 	popMentionModifiers,
 	resolveMentionSelector,
 	withMentionModifiers,
-} from '../modelMentionModifiers';
+} from '../../../../../../agent-chat/src/utils/modelMentionModifiers';
 
 describe('词表与单段解析', () => {
 	it('effort / speed 词表互不重叠', () => {

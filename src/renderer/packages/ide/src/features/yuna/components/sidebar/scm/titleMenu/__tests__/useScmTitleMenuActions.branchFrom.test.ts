@@ -3,9 +3,9 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { createTranslate } from '../../../../../i18n';
-import { useScmTitleMenuActions } from '../useScmTitleMenuActions';
-import type { ScmTitleShell } from '../titleMenuData';
+import { createTranslate } from '../../../../../../../../../agent-chat/src/i18n';
+import { useScmTitleMenuActions } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/titleMenu/useScmTitleMenuActions';
+import type { ScmTitleShell } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/titleMenu/titleMenuData';
 
 const t = createTranslate('zh-CN');
 

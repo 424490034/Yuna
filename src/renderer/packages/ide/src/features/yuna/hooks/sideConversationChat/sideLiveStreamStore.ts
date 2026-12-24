@@ -5,7 +5,7 @@ import { useRef } from 'react';
 import {
 	createEmptyLiveAgentBlocks,
 	type LiveAgentBlocksState,
-} from '../../utils/liveAgentBlocks';
+} from '../../../../../../agent-chat/src/utils/liveAgentBlocks';
 
 /** side store 状态（切片形状与主对话流式渲染消费一致） */
 export interface SideLiveState {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 // 终端内右键菜单：纯展示，样式复用现有 ref-uterm-dropdown 系列类；
 // 菜单项分组与排序（清屏/运行选中/重命名/终止/重启/拆分/查找）

@@ -3,12 +3,12 @@
  * 真实 branch_summary 条目解析、无摘要不渲染、默认收起、展开/收起、来源与详情展示。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { BranchSummaryCard } from '../BranchSummaryCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { BranchSummaryCard } from '../../../../../../../agent-chat/src/components/panel/BranchSummaryCard';
 import {
 	branchSummaryMetaFromEntry,
 	type BranchSummaryEntryShape,
-} from '../../../types/threadTypes';
+} from '../../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造真实 branch_summary 条目形状（本地分叉起点以 parentId 记录） */
 function makeEntry(overrides: BranchSummaryEntryShape = {}): BranchSummaryEntryShape {

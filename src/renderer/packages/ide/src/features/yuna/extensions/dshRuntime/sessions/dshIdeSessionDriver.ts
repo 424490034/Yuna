@@ -1,9 +1,9 @@
 /** 将 IDE 线程与消息投影为身份稳定的 DSH session 驱动。 */
-import type { ChatMessage, ThreadInfo } from '../../../types/threadTypes';
-import { createSnapshotStore } from '../dshClientStoreBridge';
+import type { ChatMessage, ThreadInfo } from '../../../../../../../agent-chat/src/types/threadTypes';
+import { createSnapshotStore } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 import { createDshIdeSubmissionBridge } from './dshIdeSubmissionBridge';
 import { DshIdeSessionActions } from './dshIdeSessionActions';
-import { createDefaultDshSessionSnapshot } from './dshSessionFace';
+import { createDefaultDshSessionSnapshot } from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionFace';
 import {
   createDshIdeSessionEventSource, DshIdeSessionEventSource, type DshIdeSessionEventHost,
 } from './dshIdeSessionEventSource';
@@ -11,7 +11,7 @@ import type { DshIdeSubmissionObservationHost } from './dshIdeSubmissionWatcher'
 import type {
   DshSessionDriver, DshSessionEventSource, DshSessionPromptDriverRequest,
   DshSessionGenerationOwner, DshSessionSnapshot, DshSubmissionWatchTarget, DshRemoteResult,
-} from './dshSessionScopeTypes';
+} from '../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 /** IDE 同步快照、提交观察与事件窗口通道的完整宿主。 */
 export type DshIdeSessionDriverHost = DshIdeSubmissionObservationHost & DshIdeSessionEventHost;

@@ -9,7 +9,7 @@ import type {
   WritingBibleKind,
 } from '../../../../../../../../shared/localLlm/writing';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { Layout, List, ListItem, Form, Hint } from './writingBibleDialogStyled';
 import { BibleEntryForm } from './BibleEntryForm';
 import { BibleCreateRow } from './BibleCreateRow';

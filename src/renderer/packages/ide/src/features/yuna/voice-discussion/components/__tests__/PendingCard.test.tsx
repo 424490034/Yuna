@@ -5,9 +5,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import type { PendingFrameChange } from '../../../../../../../../../shared/ide/discussionSettings';
-import { I18nProvider } from '../../../i18n';
-import { PendingCard } from '../PendingCard';
+import type { PendingFrameChange } from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { PendingCard } from '../../../../../../../agent-chat/src/voice-discussion/components/PendingCard';
 
 /** 构造待确认变更 */
 function makePending(): PendingFrameChange {

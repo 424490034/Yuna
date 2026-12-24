@@ -1,8 +1,8 @@
 /** read 警告行列表：位置过滤、无行不占位。 */
 
 import { render } from '@testing-library/react';
-import type { ReadNoteLine } from '../../../utils/readResultNotes';
-import { ReadNoteList } from '../ReadNoteList';
+import type { ReadNoteLine } from '../../../../../../../agent-chat/src/utils/readResultNotes';
+import { ReadNoteList } from '../../../../../../../agent-chat/src/components/panel/ReadNoteList';
 
 /** 构造警告行 */
 function makeNotes(): ReadNoteLine[] {

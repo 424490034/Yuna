@@ -4,7 +4,7 @@
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { useVoiceConversation } from '../useVoiceConversation';
+import { useVoiceConversation } from '../../../../../../agent-chat/src/hooks/useVoiceConversation';
 
 /** 端点检测请求替身 */
 const mockEndpoint = jest.fn();
@@ -19,7 +19,7 @@ const mockDuck = jest.fn(async () => ({ data: { ok: true } }));
 /** 朗读增益恢复替身 */
 const mockUnduck = jest.fn(async () => ({ data: { ok: true } }));
 
-jest.mock('../../apis/voice', () => ({
+jest.mock('../../../../../../agent-chat/src/apis/voice', () => ({
   useSttEndpoint: () => [{}, mockEndpoint],
   useSttTranscribe: () => [{}, mockTranscribe, mockCancelTranscribe],
   useSttPreview: () => [{}, mockPreview],

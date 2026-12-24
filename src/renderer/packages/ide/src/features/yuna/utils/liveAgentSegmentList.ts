@@ -8,12 +8,12 @@
 import {
 	liveBlockToAssistantSegments,
 	type LiveAgentBlocksState,
-} from './liveAgentBlocks';
+} from '../../../../../agent-chat/src/utils/liveAgentBlocks';
 
 /** 块状态类型 re-export：ChatMarkdown 等消费方统一从本模块取增量入口与类型 */
-export type { LiveAgentBlocksState } from './liveAgentBlocks';
-import { finalizeAssistantSegmentsForRender, type AssistantSegment } from './agentChatSegments';
-import type { TFunction } from '../i18n';
+export type { LiveAgentBlocksState } from '../../../../../agent-chat/src/utils/liveAgentBlocks';
+import { finalizeAssistantSegmentsForRender, type AssistantSegment } from '../../../../../agent-chat/src/utils/agentChatSegments';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
 
 /** 上帧缓存：state 对象引用为主键（发布间多次渲染消费同一 committed 快照） */
 type SegListCache = {

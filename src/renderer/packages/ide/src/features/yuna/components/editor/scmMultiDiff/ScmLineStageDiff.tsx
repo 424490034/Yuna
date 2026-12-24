@@ -3,15 +3,15 @@
  * 块内新增/修改行可点选后「暂存所选行」。Shiki 着色复用既有 helper。
  */
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { useDomColorScheme } from '../../../utils/useDomColorScheme';
+import { useDomColorScheme } from '../../../../../../../agent-chat/src/utils/useDomColorScheme';
 import {
 	agentFilePreviewPathToLang,
 	buildGitSidebarDiffLineRender,
 	ensureAgentFilePreviewLang,
 	getAgentFilePreviewHighlighter,
 	type GitSidebarDiffLineRender,
-} from '../../../utils/agentFilePreviewShiki';
-import { useI18n } from '../../../i18n';
+} from '../../../../../../../agent-chat/src/utils/agentFilePreviewShiki';
+import { useI18n } from '../../../../../../../agent-chat/src/i18n';
 import type { ParsedDiffHunk, ParsedDiffLine } from './diffHunks';
 import type { ScmLineStageApi } from './useScmLineStage';
 

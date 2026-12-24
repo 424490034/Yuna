@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ThreadInfo } from '../types/threadTypes';
+import type { ThreadInfo } from '../../../../../agent-chat/src/types/threadTypes';
 import {
   SESSION_WATERMARK_BASE,
   baselineSessionWatermark,

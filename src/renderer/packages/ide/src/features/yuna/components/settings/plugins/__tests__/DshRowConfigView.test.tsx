@@ -10,9 +10,9 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { createElement } from 'react';
 
-import { I18nProvider } from '../../../../i18n';
-import { pluginSlotRegistry } from '../../../../extensions/pluginSlotsCore';
-import { DshRowConfigView } from '../DshRowConfigView';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { pluginSlotRegistry } from '../../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { DshRowConfigView } from '../../../../../../../../agent-chat/src/components/settings/plugins/DshRowConfigView';
 
 describe('DshRowConfigView', () => {
   const PLUGIN_ID = 'user:/tmp/plugins/demo';
@@ -110,7 +110,7 @@ describe('DshRowConfigView', () => {
 
   it('countRowConfigContributions 按插件过滤贡献条数', async () => {
     registerViewRecorder(PLUGIN_ID, []);
-    const mod = await import('../DshRowConfigView');
+    const mod = await import('../../../../../../../../agent-chat/src/components/settings/plugins/DshRowConfigView');
     expect(mod.countRowConfigContributions(PLUGIN_ID)).toBe(1);
     expect(mod.countRowConfigContributions('user:/other')).toBe(0);
   });

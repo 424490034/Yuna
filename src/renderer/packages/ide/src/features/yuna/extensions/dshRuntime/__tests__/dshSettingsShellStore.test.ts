@@ -8,7 +8,7 @@
  *   init {open:false, activeId:void 0}；actions open/close/select/openSection；
  *   seat.create() 钉住唯一存活实例（插件读 entries('sidebar.settings')[0].store）。
  */
-import { getDshSettingsShellStore, resetDshSettingsShellForTest, type DshSettingsShellSnapshot } from '../dshSettingsShellStore';
+import { getDshSettingsShellStore, resetDshSettingsShellForTest, type DshSettingsShellSnapshot } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshSettingsShellStore';
 
 describe('dshSettingsShellStore', () => {
   beforeEach(() => {

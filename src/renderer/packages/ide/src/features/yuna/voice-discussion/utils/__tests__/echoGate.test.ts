@@ -8,7 +8,7 @@ import {
   normalizedCorrelation,
   pickBestReferenceFrame,
   type EchoReferenceCandidate,
-} from '../echoGate';
+} from '../../../../../../../agent-chat/src/voice-discussion/utils/echoGate';
 
 /** 生成指定长度的定值帧 */
 function constantFrame(length: number, value: number): Float32Array {

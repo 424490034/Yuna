@@ -11,48 +11,48 @@ import {
 	type SetStateAction,
 } from 'react';
 import { BrandLogo } from '../common/BrandLogo';
-import { ComposerAtMenu } from '../menus/ComposerAtMenu';
-import { ComposerUrlCompletionMenu } from '../menus/ComposerUrlCompletionMenu';
-import type { UrlCompletionItem } from '../../utils/composerUrlToken';
+import { ComposerAtMenu } from '../../../../../../agent-chat/src/components/menus/ComposerAtMenu';
+import { ComposerUrlCompletionMenu } from '../../../../../../agent-chat/src/components/menus/ComposerUrlCompletionMenu';
+import type { UrlCompletionItem } from '../../../../../../agent-chat/src/utils/composerUrlToken';
 import {
 	ComposerPlusMenu,
 	type ComposerMode,
 	type ComposerPlusMcpItem,
 	type ComposerPlusSkillItem,
 	type ComposerPlusKnowledgeBaseItem,
-} from '../menus/ComposerPlusMenu';
-import { ComposerSlashMenu } from '../menus/ComposerSlashMenu';
+} from '../../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
+import { ComposerSlashMenu } from '../../../../../../agent-chat/src/components/menus/ComposerSlashMenu';
 import { GitBranchPickerDropdown } from '../menus/GitBranchPickerDropdown';
-import { ModelPickerDropdown, type ModelPickerItem } from '../menus/ModelPickerDropdown';
+import { ModelPickerDropdown, type ModelPickerItem } from '../../../../../../agent-chat/src/components/menus/ModelPickerDropdown';
 import { OpenWorkspaceModal } from '../sidebar/OpenWorkspaceModal';
-import { AsyncJobsPanel } from '../asyncJobs/AsyncJobsPanel';
+import { AsyncJobsPanel } from '../../../../../../agent-chat/src/components/asyncJobs/AsyncJobsPanel';
 import { QuickOpenPalette } from '../common/quickOpenPalette';
 import { executeExtensionCommand, listExtensionCommands } from '../../extensions/extCommandRuntime';
-import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
+import { PluginSlotOutlet } from '../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
 import type { DshSettingsOnboardingStep } from '../../extensions/dshRuntime/useDshSettingsOnboarding';
-import type { QuickOpenSearchFn } from '../../hooks/useWorkspaceManager';
+import type { QuickOpenSearchFn } from '../../../../../../agent-chat/src/hooks/useWorkspaceManager';
 import { SlashCommandsHelpPop } from '../panel/SlashCommandsHelpPop';
 import { SettingsErrorBoundary } from './SettingsErrorBoundary';
-import type { SettingsPageProps } from '../settings/SettingsPage';
-import { SettingsOverlayStackProvider } from '../settings/settingsOverlayStack';
-import type { CaretRectSnapshot } from '../../utils/caretRectSnapshot';
-import type { AtMenuItem } from '../../utils/composerAtMention';
-import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
-import { useWebSearchAvailability } from '../../hooks/useWebSearchAvailability';
-import type { TFunction } from '../../i18n';
-import type { ThinkingLevel } from '../../types/ipcTypes';
+import type { SettingsPageProps } from '../../../../../../agent-chat/src/components/settings/SettingsPage';
+import { SettingsOverlayStackProvider } from '../../../../../../agent-chat/src/components/settings/settingsOverlayStack';
+import type { CaretRectSnapshot } from '../../../../../../agent-chat/src/utils/caretRectSnapshot';
+import type { AtMenuItem } from '../../../../../../agent-chat/src/utils/composerAtMention';
+import type { SlashCommandListRow } from '../../../../../../agent-chat/src/utils/composerSlashCommands';
+import { useWebSearchAvailability } from '../../../../../../agent-chat/src/hooks/useWebSearchAvailability';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import type { ThinkingLevel } from '../../../../../../agent-chat/src/types/ipcTypes';
 import type { ModelSpeedId } from '../../../../../../../../shared/ai/modelSpeedCapability';
-import type { StreamingToast } from '../../hooks/useStreamingChat';
+import type { StreamingToast } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 // info 编码 CLI ACP 选择器菜单项类型（T20 入口接线）
-import type { CodeCliMenuItem } from '../../hooks/useAcpCliMenu';
-import { IconArchive, IconArrowUpRight, IconFolderPlus, IconPencil, IconTrash } from '../common/icons';
-import type { AgentSidebarWorkspace } from '../sidebar/AgentLeftSidebar';
+import type { CodeCliMenuItem } from '../../../../../../agent-chat/src/hooks/useAcpCliMenu';
+import { IconArchive, IconArrowUpRight, IconFolderPlus, IconPencil, IconTrash } from '../../../../../../agent-chat/src/components/common/icons';
+import type { AgentSidebarWorkspace } from '../../../../../../agent-chat/src/components/sidebar/AgentLeftSidebar';
 import { useSessionArchiveUi } from '../../contexts/SessionArchiveUiContext';
-import type { ShellLayoutMode } from './shellLayoutStorage';
-import { useAppShellGitActions, useAppShellGitMeta } from './appShellContexts';
+import type { ShellLayoutMode } from '../../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import { useAppShellGitActions, useAppShellGitMeta } from '../../../../../../agent-chat/src/components/shell/appShellContexts';
 import { DshContextMenuOverlay } from './DshContextMenuOverlay';
 
-const SettingsPage = lazy(() => import('../settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const SettingsPage = lazy(() => import('../../../../../../agent-chat/src/components/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 /** 分支选择器：内部订阅 Git Meta/Actions，避免父组件因 pathStatus/diff 等大对象更新而带动整层 overlays props 失效 */
 function GitBranchPickerOverlaySection({

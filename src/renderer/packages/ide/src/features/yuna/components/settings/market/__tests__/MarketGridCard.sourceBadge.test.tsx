@@ -3,8 +3,8 @@
  */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MarketGridCard } from '../MarketGridCard';
-import type { MarketSourceBadgeView, MarketSourceKind } from '../marketSourceBadgeCore';
+import { MarketGridCard } from '../../../../../../../../agent-chat/src/components/settings/market/MarketGridCard';
+import type { MarketSourceBadgeView, MarketSourceKind } from '../../../../../../../../agent-chat/src/components/settings/market/marketSourceBadgeCore';
 
 /** 各来源徽标文案 */
 const LABELS: Record<MarketSourceKind, string> = {

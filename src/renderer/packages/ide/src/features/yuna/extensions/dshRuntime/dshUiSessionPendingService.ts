@@ -1,5 +1,5 @@
 /** 官方 uiSession pending interaction 域注册与按优先级投影（ctx.uiSession.pendingInteractions）。 */
-import { notifySubscribers, type ObservableSnapshot } from './dshClientStoreBridge';
+import { notifySubscribers, type ObservableSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 
 /** 单个待交互值的最小公共身份。 */
 export interface DshSessionPendingInteraction {

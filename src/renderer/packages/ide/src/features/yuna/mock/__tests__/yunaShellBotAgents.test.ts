@@ -1,12 +1,12 @@
 // src/renderer/packages/ide/src/features/yuna/mock/__tests__/yunaShellBotAgents.test.ts
 // info yunaShellMock settings:listBotAgents 通道契约测试：平台环境转发设置域扩展 RPC、服务不可达降级与浏览器环境空降级
-import { createYunaShellMock } from '../yunaShellMock';
+import { createYunaShellMock } from '../../../../../../agent-chat/src/mock/yunaShellMock';
 
 /** axiosInstance mock：post 行为由用例定制 */
 const mockPost = jest.fn();
 
 // info mock axiosInstance（postNodeServer 依赖，测试中仅验证转发 URL/载荷与降级语义）
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
 	axiosInstance: { post: (...args: unknown[]) => mockPost(...args) },
 }));
 

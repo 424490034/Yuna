@@ -36,13 +36,13 @@ import type { InputRef } from 'antd';
 import { PtyTerminalView } from '../PtyTerminalView';
 import { openTerminalLinkInBuiltinBrowser } from '../../terminalShared/openTerminalLink';
 import { NewTerminalMenu } from '../../menus/NewTerminalMenu';
-import { IconCloseSmall, IconPlus } from '../../common/icons';
-import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
-import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../../extensions/pluginSlotsCore';
+import { IconCloseSmall, IconPlus } from '../../../../../../../agent-chat/src/components/common/icons';
+import { PluginSlotOutlet } from '../../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
+import { pluginSlotRegistry, resolvePluginSlotTitle } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { DebugDockPanel } from '../../debugDock/DebugDockPanel';
 import { ProblemsPanel } from '../panels/ProblemsPanel';
 import { OutputPanel } from '../panels/OutputPanel';
-import { getAcpVisibleThreadId, subscribeAcpStream } from '../../../utils/acpStreamStore';
+import { getAcpVisibleThreadId, subscribeAcpStream } from '../../../../../../../agent-chat/src/utils/acpStreamStore';
 import {
   IDE_VIEW_ID_DEBUG,
   IDE_VIEW_ID_OUTPUT,
@@ -51,18 +51,18 @@ import {
   consumePendingIdeViewFocus,
   notifyIdeViewVisibility,
   onIdeViewFocusRequested,
-} from '../../../utils/ideViewHostBridge';
-import { readLocal, writeLocal } from '../../../utils/localStore';
+} from '../../../../../../../agent-chat/src/utils/ideViewHostBridge';
+import { readLocal, writeLocal } from '../../../../../../../agent-chat/src/utils/localStore';
 import { PANEL_ACTIVE_TAB_KEY, PANEL_MAXIMIZED_KEY, type PanelId } from '../panels/panelRegistry';
 import {
   loadEditorTerminalPaneTree,
   saveEditorTerminalPaneTree,
   editorTerminalPaneTreeStorageKey,
 } from './editorTerminalStorage';
-import type { TFunction } from '../../../i18n';
-import type { EditorPtySession } from '../../../hooks/useEditorTabs';
-import type { YunaFolder } from '../../../utils/workspaceFolders';
-import { EDITOR_TERMINAL_H_MAX_RATIO, EDITOR_TERMINAL_H_MIN } from '../../../hooks/useEditorTabs';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
+import type { EditorPtySession } from '../../../../../../../agent-chat/src/hooks/useEditorTabs';
+import type { YunaFolder } from '../../../../../../../agent-chat/src/utils/workspaceFolders';
+import { EDITOR_TERMINAL_H_MAX_RATIO, EDITOR_TERMINAL_H_MIN } from '../../../../../../../agent-chat/src/hooks/useEditorTabs';
 import {
   appendSessionToPaneLeaf,
   equalizePaneSash,

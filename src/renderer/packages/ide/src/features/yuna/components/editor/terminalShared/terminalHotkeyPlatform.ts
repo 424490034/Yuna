@@ -1,4 +1,4 @@
-import type { TerminalRuntimePlatform } from './terminalSettings';
+import type { TerminalRuntimePlatform } from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
 
 export function readHotkeyPlatform(): TerminalRuntimePlatform {
 	if (typeof document !== 'undefined') {

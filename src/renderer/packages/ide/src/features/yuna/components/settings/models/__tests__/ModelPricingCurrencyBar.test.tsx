@@ -1,8 +1,8 @@
 // info 全局币种/汇率设置栏单测：默认值保存与双向汇率联动
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { ModelPricingCurrencyBar } from '../ModelPricingCurrencyBar';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { ModelPricingCurrencyBar } from '../../../../../../../../agent-chat/src/components/settings/models/ModelPricingCurrencyBar';
 
 /** 渲染设置栏 */
 function renderBar(onSave = jest.fn()) {

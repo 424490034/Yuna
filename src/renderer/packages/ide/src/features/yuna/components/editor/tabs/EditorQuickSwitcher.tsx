@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { FileTypeIcon } from '../../common/fileTypeIcons';
-import { useI18nOptional } from '../../../i18n/I18nContext';
+import { FileTypeIcon } from '../../../../../../../agent-chat/src/components/common/fileTypeIcons';
+import { useI18nOptional } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 
 /** 快速切换 overlay 列表项 */
 export type QuickSwitchItem = {

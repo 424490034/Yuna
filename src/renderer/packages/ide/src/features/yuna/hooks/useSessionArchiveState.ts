@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { getDshWorkspacesHostService } from '../extensions/dshRuntime/dshWorkspaceHostAdapter';
+import { getDshWorkspacesHostService } from '../../../../../agent-chat/src/extensions/dshRuntime/dshWorkspaceHostAdapter';
 
 /**
  * 订阅并返回主进程持久化的归档会话集合。

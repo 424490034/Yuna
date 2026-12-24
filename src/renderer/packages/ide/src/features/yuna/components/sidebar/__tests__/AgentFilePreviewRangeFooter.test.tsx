@@ -3,8 +3,8 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n';
-import { AgentFilePreviewRangeFooter } from '../AgentFilePreviewRangeFooter';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { AgentFilePreviewRangeFooter } from '../../../../../../../agent-chat/src/components/sidebar/AgentFilePreviewRangeFooter';
 
 /** 渲染状态条（包裹 i18n Provider） */
 function renderFooter(props: Parameters<typeof AgentFilePreviewRangeFooter>[0]) {

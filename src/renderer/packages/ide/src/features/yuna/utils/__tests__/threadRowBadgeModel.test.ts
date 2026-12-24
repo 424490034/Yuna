@@ -6,7 +6,7 @@ import {
 	THREAD_BADGE_MAX_VISIBLE,
 	resolveThreadBadges,
 	type ThreadBadgeInput,
-} from '../threadRowBadgeModel';
+} from '../../../../../../agent-chat/src/utils/threadRowBadgeModel';
 
 /** 读取徽标 kind 序列（便于断言优先级） */
 function kinds(input: ThreadBadgeInput): string[] {

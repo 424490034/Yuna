@@ -68,7 +68,7 @@ import {
 import { filterByGate } from './cordis/cordisContributionTypes';
 import { readActivatedWorkflow } from './workflow/workflowActivationRegistry';
 import type { McpServerConfig } from '../../mcp/types';
-import type { PluginModelEntryView } from '../../../../../renderer/packages/ide/src/features/yuna/types/pluginRuntimeTypes';
+import type { PluginModelEntryView } from '../../../../../renderer/packages/agent-chat/src/types/pluginRuntimeTypes';
 import { aiLogger } from '../../../logger';
 import { parseWorkflowContribution } from './workflow/workflowContributionCore';
 import { getSharedPluginState } from './sharedPluginState';

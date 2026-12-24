@@ -2,7 +2,7 @@
  * filePreviewRangeScroll 测试 — 大文本续读的滚动到底判定。
  */
 
-import { isNearScrollBottom, PREVIEW_RANGE_SCROLL_THRESHOLD } from '../filePreviewRangeScroll';
+import { isNearScrollBottom, PREVIEW_RANGE_SCROLL_THRESHOLD } from '../../../../../../agent-chat/src/utils/filePreviewRangeScroll';
 
 describe('isNearScrollBottom', () => {
 	it('滚动到距底部容差内返回 true', () => {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FileTypeIcon } from '../../common/fileTypeIcons';
-import { useAppShellGitFiles } from '../../shell/appShellContexts';
+import { FileTypeIcon } from '../../../../../../../agent-chat/src/components/common/fileTypeIcons';
+import { useAppShellGitFiles } from '../../../../../../../agent-chat/src/components/shell/appShellContexts';
 import { DROP_MIME, encodeDropPayload } from '../useEditorDropTarget';
-import type { EditorTab } from '../EditorTabBar';
-import { useI18nOptional } from '../../../i18n/I18nContext';
+import type { EditorTab } from '../../../../../../../agent-chat/src/components/editor/EditorTabBar';
+import { useI18nOptional } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import { computeTabInsertEdge } from '../../../utils/tabInsertEdge';
 import { resolveTabGitClass, TabDiagnosticBadge, type TabMarkerLike } from '../tabs/tabDecorations';
 

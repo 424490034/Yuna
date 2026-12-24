@@ -2,7 +2,7 @@
  * useTreeStateRestore 纯逻辑单测 — 展开键解析（根键可含冒号）与路径深度计算。
  */
 
-import { relDepthOf, resolveExpandedKey } from '../useTreeStateRestore';
+import { relDepthOf, resolveExpandedKey } from '../../../../../../agent-chat/src/explorer/useTreeStateRestore';
 
 describe('resolveExpandedKey', () => {
 	it('常量根键：按根键切分相对路径', () => {

@@ -3,11 +3,11 @@ import { Fragment, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useSyncExternalStore } from 'react';
 
-import { useI18n } from '../../i18n';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { getDshShortcutsService } from '../../extensions/dshRuntime/dshShortcutsService';
 import type { DshShortcutCatalogEntry } from '../../extensions/dshRuntime/dshShortcutContracts';
-import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
-import type { PluginSlotContext } from '../../extensions/pluginSlotsCore';
+import { PluginSlotOutlet } from '../../../../../../agent-chat/src/extensions/PluginSlotOutlet';
+import type { PluginSlotContext } from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { DshContextMenuSurface, toDshContextMenuItems, type DshContextMenuItem } from './DshContextMenuSurface';
 import {
   getDshContextMenuService,

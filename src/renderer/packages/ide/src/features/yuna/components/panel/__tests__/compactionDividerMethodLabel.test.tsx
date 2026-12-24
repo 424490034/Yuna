@@ -6,8 +6,8 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { CompactionDividerCard } from '../CompactionDividerCard';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { CompactionDividerCard } from '../../../../../../../agent-chat/src/components/panel/CompactionDividerCard';
 
 /** 构造分隔线消息 meta（与主进程落库形态一致：meta.compactionDivider 承载数据） */
 function makeDivider(overrides: Record<string, unknown> = {}): Record<string, unknown> {

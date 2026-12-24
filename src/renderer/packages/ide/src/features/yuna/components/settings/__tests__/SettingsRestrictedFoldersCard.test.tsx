@@ -5,9 +5,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { SettingsRestrictedFoldersCard } from '../SettingsRestrictedFoldersCard';
-import { defaultAgentCustomization, type AgentCustomization } from '../../../types/agentSettingsTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsRestrictedFoldersCard } from '../../../../../../../agent-chat/src/components/settings/SettingsRestrictedFoldersCard';
+import { defaultAgentCustomization, type AgentCustomization } from '../../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 /** 受控宿主：托管 AgentCustomization state */
 function ControlledHost({ initial }: { initial: AgentCustomization }) {

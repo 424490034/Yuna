@@ -6,8 +6,8 @@
  * - 关窗后窗口计数归零，后续 bump 不再被去抖。
  */
 import { renderHook, act } from '@testing-library/react';
-import { useExplorerDirLoader } from '../hooks/useExplorerDirLoader';
-import type { UseExplorerModelParams } from '../hooks/useExplorerModelTypes';
+import { useExplorerDirLoader } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerDirLoader';
+import type { UseExplorerModelParams } from '../../../../../../agent-chat/src/explorer/hooks/useExplorerModelTypes';
 
 /** 构造最小 hook 参数（shell 返回单文件目录） */
 function makeParams(): UseExplorerModelParams {

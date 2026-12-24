@@ -1,7 +1,7 @@
 /**
  * 终端会话重启测试：cwd 三级兜底（主进程权威值 → 引擎快照 → 省略由窗口根解析）。
  */
-jest.mock('../../terminalShared/terminalSettings', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings', () => ({
   loadTerminalSettings: () => ({ shellIntegration: { enabled: false } }),
 }));
 

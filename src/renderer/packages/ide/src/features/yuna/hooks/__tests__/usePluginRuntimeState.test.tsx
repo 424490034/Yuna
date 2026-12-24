@@ -2,7 +2,7 @@
  * usePluginRuntimeState.test — 插件运行态加载与事件驱动刷新
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
+import type { PluginRuntimeState } from '../../../../../../agent-chat/src/types/pluginRuntimeTypes';
 import { usePluginRuntimeState } from '../usePluginRuntimeState';
 
 /** 构造含单条插件模型的运行态 */

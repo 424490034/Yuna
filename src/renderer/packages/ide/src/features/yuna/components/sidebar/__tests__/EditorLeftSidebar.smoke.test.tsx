@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-jest.mock('../../shell/appShellContexts', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
 	useAppShellChromeCore: () => ({ t: (key: string) => key }),
 	useAppShellGitActions: () => ({ refreshGit: jest.fn(), refreshReferenceStatus: jest.fn() }),
 	useAppShellGitMeta: () => ({
@@ -34,13 +34,13 @@ jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellWorkspace: () => ({ workspace: 'D:/ws' }),
 }));
 
-jest.mock('../../../i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+jest.mock('../../../../../../../agent-chat/src/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 
-jest.mock('../../../hooks/useWorkspaceProblems', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useWorkspaceProblems', () => ({
 	useWorkspaceProblems: () => ({ problems: [], counts: { error: 0, warning: 0, info: 0, total: 0 } }),
 }));
 
-jest.mock('../../../explorer/ExplorerTree', () => {
+jest.mock('../../../../../../../agent-chat/src/explorer/ExplorerTree', () => {
 	const { forwardRef } = jest.requireActual<typeof import('react')>('react');
 	return {
 		ExplorerTree: forwardRef(function MockExplorerTree() {
@@ -49,24 +49,24 @@ jest.mock('../../../explorer/ExplorerTree', () => {
 	};
 });
 
-jest.mock('../../../explorer/components/ExplorerRecoveryDialogs', () => ({
+jest.mock('../../../../../../../agent-chat/src/explorer/components/ExplorerRecoveryDialogs', () => ({
 	ExplorerUndoConfirmDialog: () => null,
 }));
 
-jest.mock('../EditorOpenEditorsSection', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/EditorOpenEditorsSection', () => ({
 	EditorOpenEditorsSection: () => <div data-testid="mock-open-editors" />,
 }));
 
-jest.mock('../SearchPanel', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/SearchPanel', () => ({
 	SearchPanel: () => <div data-testid="mock-search-panel" />,
 }));
 
-jest.mock('../ScmMainGroup', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/ScmMainGroup', () => ({
 	ScmMainGroup: () => <div data-testid="mock-scm-main" />,
 }));
 
 // info 源代码管理分区按真实组件挂载依赖大量 Git 上下文；冒烟测试只验证视图切换，用桩替代分区本体
-jest.mock('../EditorScmSidebarSection', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/EditorScmSidebarSection', () => ({
 	EditorLeftSidebarGitPane: () => (
 		<div data-testid="mock-scm-main">
 			<span className="ref-editor-sidebar-section-name">app.tabGit</span>
@@ -74,7 +74,7 @@ jest.mock('../EditorScmSidebarSection', () => ({
 	),
 }));
 
-jest.mock('../ReferenceScmGroup', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/ReferenceScmGroup', () => ({
 	ReferenceScmGroup: () => <div data-testid="mock-reference-scm" />,
 }));
 
@@ -82,13 +82,13 @@ jest.mock('../ScmGraphView', () => ({
 	ScmGraphView: () => <div data-testid="mock-scm-graph" />,
 }));
 
-jest.mock('../GitOutputPanel', () => ({ GitOutputPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/sidebar/GitOutputPanel', () => ({ GitOutputPanel: () => null }));
 
-jest.mock('../../extensions/ExtensionsPane', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/extensions/ExtensionsPane', () => ({
 	ExtensionsPane: () => <div data-testid="mock-extensions-pane" />,
 }));
 
-import { EditorLeftSidebar } from '../EditorLeftSidebar';
+import { EditorLeftSidebar } from '../../../../../../../agent-chat/src/components/sidebar/EditorLeftSidebar';
 import { buildEditorLeftSidebarProps } from './helpers/editorLeftSidebarSmokeFixture';
 
 /** 统计文本出现次数 */

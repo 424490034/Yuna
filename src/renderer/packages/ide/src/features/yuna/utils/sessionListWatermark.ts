@@ -2,7 +2,7 @@
  * 会话列表水位线纯逻辑：默认基线、关注状态自动露出与分批展开。
  */
 
-import type { ThreadInfo } from '../types/threadTypes';
+import type { ThreadInfo } from '../../../../../agent-chat/src/types/threadTypes';
 
 /** 每个项目默认展示的普通会话数。 */
 export const SESSION_WATERMARK_BASE = 5;

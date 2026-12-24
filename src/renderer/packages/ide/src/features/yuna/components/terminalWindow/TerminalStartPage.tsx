@@ -1,6 +1,6 @@
 import { BrandLogo } from '../common/BrandLogo';
-import type { TFunction } from '../../i18n';
-import { IconPlus, IconServerOutline, IconSettings, IconTerminal } from '../common/icons';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { IconPlus, IconServerOutline, IconSettings, IconTerminal } from '../../../../../../agent-chat/src/components/common/icons';
 import { CodeCliProfileBrandIcon } from './codeCliProfileIcon';
 
 export type TerminalStartPageProfile = {

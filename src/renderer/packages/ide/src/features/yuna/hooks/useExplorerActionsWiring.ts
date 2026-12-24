@@ -1,15 +1,15 @@
 /** useExplorerActionsWiring — 资源管理器动作集接线（主树动作集 + 参考树工厂依赖 + 按 tab 取动作集） */
 
 import { useCallback, useMemo } from 'react';
-import type { EditorTab } from '../components/editor/EditorTabBar';
-import type { WorkspaceExplorerActions } from '../explorer/types';
-import { MAIN_ROOT_KEY } from '../utils/workspaceFolders';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
+import type { WorkspaceExplorerActions } from '../../../../../agent-chat/src/explorer/types';
+import { MAIN_ROOT_KEY } from '../../../../../agent-chat/src/utils/workspaceFolders';
 import {
 	buildWorkspaceExplorerActions,
 	useWorkspaceExplorerActions,
 	type UseWorkspaceExplorerActionsParams,
 	type WorkspaceExplorerActionDeps,
-} from './useWorkspaceExplorerActions';
+} from '../../../../../agent-chat/src/hooks/useWorkspaceExplorerActions';
 
 /** 资源管理器动作集接线返回值 */
 export type ExplorerActionsWiringResult = {

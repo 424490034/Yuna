@@ -16,7 +16,7 @@ import { localLlmApi } from '../../apis/localLlmApi';
 import { formatBytes } from '../../utils/modelFormat';
 import { formatDownloadEta } from '../../utils/downloadFormat';
 import { ChipPill } from '../../theme/plinthShell.styles';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import {
   EmptyNote,
   ProgressFill,

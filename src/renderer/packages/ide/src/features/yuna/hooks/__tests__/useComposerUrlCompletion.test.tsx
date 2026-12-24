@@ -4,11 +4,11 @@
  */
 // info 显式工厂 mock：避免加载 composerRichDom 真实模块（其 fileTypeIcons → react-dom/server 的
 // info MessageChannel 会让 jest worker 挂起）
-jest.mock('../../apis/urlCompletion', () => ({
+jest.mock('../../../../../../agent-chat/src/apis/urlCompletion', () => ({
 	useUrlCompletions: jest.fn(),
 	useUrlCompletionSchemes: jest.fn(),
 }));
-jest.mock('../../utils/composerRichDom', () => ({
+jest.mock('../../../../../../agent-chat/src/utils/composerRichDom', () => ({
 	textBeforeCaretForAt: jest.fn(),
 	getCaretRectFromRichRoot: jest.fn(() => null),
 	readSegmentsFromRoot: jest.fn(() => []),
@@ -16,14 +16,14 @@ jest.mock('../../utils/composerRichDom', () => ({
 }));
 
 import { renderHook, act, waitFor } from '@testing-library/react';
-import { useComposerUrlCompletion } from '../useComposerUrlCompletion';
-import { useUrlCompletions } from '../../apis/urlCompletion';
+import { useComposerUrlCompletion } from '../../../../../../agent-chat/src/hooks/useComposerUrlCompletion';
+import { useUrlCompletions } from '../../../../../../agent-chat/src/apis/urlCompletion';
 import {
 	applyUrlCompletionInsert,
 	getCaretRectFromRichRoot,
 	readSegmentsFromRoot,
 	textBeforeCaretForAt,
-} from '../../utils/composerRichDom';
+} from '../../../../../../agent-chat/src/utils/composerRichDom';
 
 const mockUseUrlCompletions = useUrlCompletions as jest.Mock;
 const mockTextBefore = textBeforeCaretForAt as jest.Mock;

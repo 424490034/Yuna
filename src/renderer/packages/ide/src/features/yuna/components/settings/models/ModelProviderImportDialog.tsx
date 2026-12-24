@@ -4,9 +4,9 @@
 
 import { Button } from 'antd';
 import { useCallback } from 'react';
-import { useI18n } from '../../../i18n';
-import { VoidSelect } from '../../common/VoidSelect';
-import { SettingsOverlayModal } from '../SettingsOverlayShells';
+import { useI18n } from '../../../../../../../agent-chat/src/i18n';
+import { VoidSelect } from '../../../../../../../agent-chat/src/components/common/VoidSelect';
+import { SettingsOverlayModal } from '../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells';
 import type { ModelProviderImportAction, ModelProviderImportPreviewItem } from '../../../utils/modelProviderBackupApply';
 
 /** 导入弹窗入参 */

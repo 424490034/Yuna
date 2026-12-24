@@ -4,7 +4,7 @@
 /**
  * DSH configForms 桥测试：refresh/revision 推进、降级 service（shell 缺位）、共享 controller。
  */
-import { bindDshConfigFormsShell, getDshConfigFormsService, resetDshConfigFormsForTest } from '../dshConfigFormsBridge';
+import { bindDshConfigFormsShell, getDshConfigFormsService, resetDshConfigFormsForTest } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
 
 /** 平台 shell 最小接口 */
 type ShellApi = NonNullable<Parameters<typeof bindDshConfigFormsShell>[0]>;

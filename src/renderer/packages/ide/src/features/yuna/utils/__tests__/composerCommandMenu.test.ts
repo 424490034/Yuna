@@ -15,12 +15,12 @@ import {
 	resolveSlashMenuRow,
 	slashMenuEntryLabel,
 	type SlashMenuRowItem,
-} from '../composerSlashCommands';
+} from '../../../../../../agent-chat/src/utils/composerSlashCommands';
 import {
 	isSlashCommandDomPendingUpgrade,
 	isSkillInvocationDomPendingUpgrade,
-} from '../composerSegments';
-import type { SkillInvokeMenuItem } from '../composerSkillInvocations';
+} from '../../../../../../agent-chat/src/utils/composerSegments';
+import type { SkillInvokeMenuItem } from '../../../../../../agent-chat/src/utils/composerSkillInvocations';
 
 const commandRows: SlashMenuRowItem[] = [
 	{

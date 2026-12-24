@@ -6,8 +6,8 @@
  * 数据来源；官方插件注册的 Definition 与 View builder 在这里消费这些数据。
  */
 import type { DshSessionEventEntry } from '../../../../../../../../shared/ide/dshSessionEventTypes';
-import { notifySubscribers, type ObservableSnapshot } from './dshClientStoreBridge';
-import type { DshSessionBinding, DshSessionEventSource } from './sessions/dshSessionScopeTypes';
+import { notifySubscribers, type ObservableSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
+import type { DshSessionBinding, DshSessionEventSource } from '../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 
 type RecordValue = Record<string, unknown>;
 

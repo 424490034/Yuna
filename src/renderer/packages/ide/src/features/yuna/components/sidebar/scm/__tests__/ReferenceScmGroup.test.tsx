@@ -3,25 +3,25 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import type { GitSyncSummary } from '../../../../hooks/useGitIntegration';
-import { ReferenceScmGroup } from '../../ReferenceScmGroup';
-import type { ReferenceScmActions } from '../scmGroupTypes';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { GitSyncSummary } from '../../../../../../../../agent-chat/src/hooks/useGitIntegration';
+import { ReferenceScmGroup } from '../../../../../../../../agent-chat/src/components/sidebar/ReferenceScmGroup';
+import type { ReferenceScmActions } from '../../../../../../../../agent-chat/src/components/sidebar/scm/scmGroupTypes';
 
 // 文件图标桩：避免引入 react-dom/server
-jest.mock('../../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: ({ fileName, isDirectory }: { fileName: string; isDirectory: boolean }) => (
 		<span data-testid="file-icon">{isDirectory ? `dir:${fileName}` : `file:${fileName}`}</span>
 	),
 }));
 
 // 提交输入桩：避开 Monaco 编辑器
-jest.mock('../ScmCommitInput', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/sidebar/scm/ScmCommitInput', () => ({
 	ScmCommitInput: (props: { branch: string }) => <textarea data-testid="commit-input" data-branch={props.branch} />,
 }));
 
 // 主题弹窗桩：只保留标题、正文与按钮文案
-jest.mock('../../../common/editorThemeModal.styles', () => {
+jest.mock('../../../../../../../../agent-chat/src/components/common/editorThemeModal.styles', () => {
 	const react = jest.requireActual<typeof import('react')>('react');
 	type ModalProps = {
 		open: boolean;

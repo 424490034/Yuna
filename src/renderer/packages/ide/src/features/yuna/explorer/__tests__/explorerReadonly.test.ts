@@ -2,7 +2,7 @@
  * explorerReadonly 单测 — files.readonlyInclude / files.readonlyExclude 判定语义。
  */
 
-import { isReadonlyByGlobs } from '../explorerReadonly';
+import { isReadonlyByGlobs } from '../../../../../../agent-chat/src/explorer/explorerReadonly';
 
 describe('isReadonlyByGlobs', () => {
 	it('include 为空时不启用只读', () => {

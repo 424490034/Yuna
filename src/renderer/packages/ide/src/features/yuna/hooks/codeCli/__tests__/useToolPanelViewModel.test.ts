@@ -4,23 +4,23 @@
 import { act, renderHook } from '@testing-library/react';
 import { App } from 'antd';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import type { CodeCliConfigs } from '../../../../../../../../../shared/types/codeCli';
-import { CLI_API_GATEWAY_PROVIDER_ID } from '../../../../../../../../../shared/types/codeCli';
-import { CLI_TOOL_PROVIDER_MAP } from '../../../components/settings/codeCli/cliTools';
-import type { ProviderAccount } from '../../../types/codeCli';
-import { createCodeCliStore } from '../store/codeCliStore';
-import { CodeCliStoreProvider } from '../store/codeCliStoreHooks';
-import { EMPTY_GATEWAY, EMPTY_MANAGED } from '../store/codeCliStable';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { CodeCliConfigs } from '../../../../../../../agent-chat/src/vendor/shared/types/codeCli';
+import { CLI_API_GATEWAY_PROVIDER_ID } from '../../../../../../../agent-chat/src/vendor/shared/types/codeCli';
+import { CLI_TOOL_PROVIDER_MAP } from '../../../../../../../agent-chat/src/components/settings/codeCli/cliTools';
+import type { ProviderAccount } from '../../../../../../../agent-chat/src/types/codeCli';
+import { createCodeCliStore } from '../../../../../../../agent-chat/src/hooks/codeCli/store/codeCliStore';
+import { CodeCliStoreProvider } from '../../../../../../../agent-chat/src/hooks/codeCli/store/codeCliStoreHooks';
+import { EMPTY_GATEWAY, EMPTY_MANAGED } from '../../../../../../../agent-chat/src/hooks/codeCli/store/codeCliStable';
 import type {
   CodeCliActions,
   CodeCliMetaSlice,
   CodeCliSnapshot,
-} from '../store/codeCliStoreTypes';
-import { useToolPanelViewModel } from '../useToolPanelViewModel';
+} from '../../../../../../../agent-chat/src/hooks/codeCli/store/codeCliStoreTypes';
+import { useToolPanelViewModel } from '../../../../../../../agent-chat/src/hooks/codeCli/useToolPanelViewModel';
 
 // info 单点 mock ide 包 useRequest：全部 apis hooks 经它发请求
-jest.mock('../../../../../hooks/useRequest', () => ({
+jest.mock('../../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/hooks/useRequest', () => ({
   useRequest: () => [
     { loading: false, data: undefined, requestBody: undefined },
     jest.fn(() => Promise.resolve({ data: undefined })),

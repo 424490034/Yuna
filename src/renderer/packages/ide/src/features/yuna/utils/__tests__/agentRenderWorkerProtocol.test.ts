@@ -8,7 +8,7 @@ import {
 	isAgentRenderWorkerRequest,
 	isAgentRenderWorkerResponse,
 	truncateDiffAtLine,
-} from '../agentRenderWorkerProtocol';
+} from '../../../../../../agent-chat/src/utils/agentRenderWorkerProtocol';
 
 describe('isAgentRenderWorkerRequest', () => {
 	it('接受合法 diff 与高亮请求', () => {

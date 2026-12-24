@@ -3,12 +3,12 @@
  * 覆盖分级纯函数一致性、压缩阈值满格语义、缺数据回退与用量文案格式化
  */
 import { describe, expect, it } from '@jest/globals';
-import { resolveContextLevelDetail } from '../contextLevel';
+import { resolveContextLevelDetail } from '../../../../../../agent-chat/src/utils/contextLevel';
 import {
   computeContextMeterRatio,
   formatContextUsageText,
   resolveContextMeterLevel,
-} from '../contextMeterFormat';
+} from '../../../../../../agent-chat/src/utils/contextMeterFormat';
 
 describe('resolveContextMeterLevel 与底栏同源', () => {
   it('相同 used/limit 下环与底栏得到同一等级与来源', () => {

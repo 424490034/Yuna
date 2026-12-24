@@ -3,9 +3,9 @@
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 
-import type { CostDashboardData } from '../../../../types/costDashboard';
-import { I18nProvider } from '../../../../i18n';
-import { LocalGatewayUsageSection } from '../LocalGatewayUsageSection';
+import type { CostDashboardData } from '../../../../../../../../agent-chat/src/types/costDashboard';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { LocalGatewayUsageSection } from '../../../../../../../../agent-chat/src/components/settings/cost/LocalGatewayUsageSection';
 
 // info 构造消耗统计明细行
 function detail(patch: Partial<CostDashboardData['details'][number]>) {

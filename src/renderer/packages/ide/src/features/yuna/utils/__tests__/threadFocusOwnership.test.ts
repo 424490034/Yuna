@@ -5,7 +5,7 @@
  * 该会话常是另一窗口刚活跃的那一个。渲染层若直接采纳，本窗口焦点即被改到别人的会话上，
  * 后续发送的消息落入该会话（用户视角为「在 A 会话输入，消息发往 B 会话」）。
  */
-import { resolveEffectiveCurrentId } from '../threadFocusOwnership';
+import { resolveEffectiveCurrentId } from '../../../../../../agent-chat/src/utils/threadFocusOwnership';
 
 describe('resolveEffectiveCurrentId', () => {
 	const rows = [{ id: 'thread-a' }, { id: 'thread-b' }];

@@ -4,8 +4,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { SettingsBrowserPanel } from '../SettingsBrowserPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsBrowserPanel } from '../../../../../../../agent-chat/src/components/settings/SettingsBrowserPanel';
 
 /** 渲染面板（无 shell 时走默认配置，不触发 IPC） */
 function renderPanel() {

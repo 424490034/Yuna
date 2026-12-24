@@ -1,8 +1,8 @@
 /** 库人设编辑器：注入方式使用 VoidSelect 且无原生 select */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
-import { PersonaLibraryEditor } from '../PersonaLibraryEditor';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { PersonaLibraryEditor } from '../../../../../../../../agent-chat/src/components/settings/persona/PersonaLibraryEditor';
 
 /** 构造人设读取响应 */
 function makeShell() {

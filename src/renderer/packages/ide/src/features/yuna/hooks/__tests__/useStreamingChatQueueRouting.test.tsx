@@ -4,7 +4,7 @@
  * - chat:send 报 chat-in-flight（竞态漏判）时兜底改走入队，而非展示错误。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useStreamingChatControls } from '../useStreamingChat';
+import { useStreamingChatControls } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
 
 type ControlsRuntime = Parameters<typeof useStreamingChatControls>[0];
 

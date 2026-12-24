@@ -3,10 +3,10 @@
  */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import type { DiscussionMessage } from '../../../../../../../../../shared/ide/discussionSettings';
+import type { DiscussionMessage } from '../../../../../../../agent-chat/src/vendor/shared/ide/discussionSettings';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { SubtitleFlow } from '../SubtitleFlow';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SubtitleFlow } from '../../../../../../../agent-chat/src/voice-discussion/components/SubtitleFlow';
 
 /** SubtitleFlow 最小入参（无 pending / 无重试交互） */
 function baseProps(overrides: { agentWorking?: boolean; agentWorkingSpeaker?: DiscussionMessage['speaker'] } = {}) {

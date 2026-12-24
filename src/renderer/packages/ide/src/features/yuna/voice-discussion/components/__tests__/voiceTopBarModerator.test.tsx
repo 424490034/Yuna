@@ -5,8 +5,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { I18nProvider } from '../../../i18n';
-import { VoiceTopBar } from '../VoiceTopBar';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { VoiceTopBar } from '../../../../../../../agent-chat/src/voice-discussion/components/VoiceTopBar';
 
 /** 顶栏基础入参（除主持人相关外全部 jest.fn 占位） */
 function baseProps(overrides: Partial<Parameters<typeof VoiceTopBar>[0]> = {}): Parameters<typeof VoiceTopBar>[0] {

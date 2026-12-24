@@ -1,6 +1,6 @@
 // info useThreads 未落库失败轮保留守卫：投影刷新不抹除本地 用户消息 + 失败气泡
-import { incomingMissesUnsentFailedRound } from '../threadProjectionGuards';
-import type { ChatMessage } from '../../types/threadTypes';
+import { incomingMissesUnsentFailedRound } from '../../../../../../agent-chat/src/hooks/threadProjectionGuards';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造一条历史消息 */
 function msg(role: ChatMessage['role'], content: string): ChatMessage {

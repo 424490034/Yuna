@@ -2,9 +2,9 @@
  * scmRepositoriesMenu 测试：本地/远端分支菜单顺序与动作接线。
  */
 
-import { createTranslate } from '../../../../../i18n';
-import type { ScmRepositoriesActions } from '../types';
-import { buildScmArtifactMenuItems, type ScmArtifactMenuContext } from '../scmRepositoriesMenu';
+import { createTranslate } from '../../../../../../../../../agent-chat/src/i18n';
+import type { ScmRepositoriesActions } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/repositories/types';
+import { buildScmArtifactMenuItems, type ScmArtifactMenuContext } from '../../../../../../../../../agent-chat/src/components/sidebar/scm/repositories/scmRepositoriesMenu';
 
 const t = createTranslate('zh-CN');
 

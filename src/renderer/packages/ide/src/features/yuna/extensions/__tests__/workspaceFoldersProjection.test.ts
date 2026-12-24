@@ -1,7 +1,7 @@
 /**
  * workspaceFoldersProjection 测试 — 工作区状态判定、命名、去重与边界
  */
-import { basenameOfPath, projectWorkspaceFolders } from '../workspaceFoldersProjection';
+import { basenameOfPath, projectWorkspaceFolders } from '../../../../../../agent-chat/src/extensions/workspaceFoldersProjection';
 
 describe('basenameOfPath', () => {
 	it('兼容正反斜杠并忽略末尾分隔符', () => {

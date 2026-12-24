@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { TFunction } from '../../../i18n';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
 import { operationFromRef } from './mergeLabels';
 import type { MergeStageInfo, Shell } from './types';
 

@@ -1,8 +1,8 @@
 /** 后台命令步骤列表测试：当前步骤、程序名、慢调用与状态标记。 */
 
 import { render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { AsyncJobCommandTape } from '../AsyncJobCommandTape';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { AsyncJobCommandTape } from '../../../../../../../agent-chat/src/components/asyncJobs/AsyncJobCommandTape';
 
 describe('AsyncJobCommandTape', () => {
   it('渲染当前步骤、程序名与耗时', () => {

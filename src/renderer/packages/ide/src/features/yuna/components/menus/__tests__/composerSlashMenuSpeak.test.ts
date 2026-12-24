@@ -1,8 +1,8 @@
-import { defaultT } from '../../../i18n';
+import { defaultT } from '../../../../../../../agent-chat/src/i18n';
 import {
 	mergeSlashMenuEntries,
 	resolveSlashMenuRow,
-} from '../../../utils/composerSlashCommands';
+} from '../../../../../../../agent-chat/src/utils/composerSlashCommands';
 
 describe('斜杠菜单内置命令', () => {
 	it('包含 /speak 并展示朗读说明', () => {

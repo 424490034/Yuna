@@ -7,12 +7,12 @@ import {
 	pasteAttachmentWire,
 	segmentsToWireText,
 	type ComposerSegment,
-} from '../composerSegments';
+} from '../../../../../../agent-chat/src/utils/composerSegments';
 import {
 	deriveContentFromParts,
 	partsToSegments,
 	segmentsToParts,
-} from '../messageParts';
+} from '../../../../../../agent-chat/src/utils/messageParts';
 
 const hugeDoc = Array.from(
 	{ length: PASTED_TEXT_ARTIFACT_MIN_LINES + 5 },

@@ -1,11 +1,11 @@
 /**
  * STT 端到端验收：有效语音转写后按策略提交、提交失败回退草稿、取消后忽略迟到结果
  */
-import type { VoiceCapture } from '../voiceAudioCapture';
-import { runVoiceStopFlow, type VoiceStopFlowParams } from '../voiceStopFlow';
+import type { VoiceCapture } from '../../../../../../agent-chat/src/utils/voiceAudioCapture';
+import { runVoiceStopFlow, type VoiceStopFlowParams } from '../../../../../../agent-chat/src/utils/voiceStopFlow';
 
-jest.mock('../voiceConversationSupport', () => ({
-  ...jest.requireActual('../voiceConversationSupport'),
+jest.mock('../../../../../../agent-chat/src/utils/voiceConversationSupport', () => ({
+  ...jest.requireActual('../../../../../../agent-chat/src/utils/voiceConversationSupport'),
   readBlobAsBase64: jest.fn(async () => 'YmFzZTY0'),
 }));
 

@@ -2,9 +2,9 @@
  * 渲染 worker 客户端回退测试：测试环境无 Worker 时，
  * diff 解析回退主线程且结果与同步分类一致，超限高亮直接降级。
  */
-import { classifyUnifiedDiffLines } from '../unifiedDiffLines';
-import { highlightCodeInWorker, parseUnifiedDiffInWorker } from '../agentRenderWorkerClient';
-import { AGENT_RENDER_MAX_HIGHLIGHT_CHARS } from '../agentRenderWorkerProtocol';
+import { classifyUnifiedDiffLines } from '../../../../../../agent-chat/src/utils/unifiedDiffLines';
+import { highlightCodeInWorker, parseUnifiedDiffInWorker } from '../../../../../../agent-chat/src/utils/agentRenderWorkerClient';
+import { AGENT_RENDER_MAX_HIGHLIGHT_CHARS } from '../../../../../../agent-chat/src/utils/agentRenderWorkerProtocol';
 
 describe('parseUnifiedDiffInWorker 回退', () => {
 	it('无 Worker 时回退主线程且结果与同步实现一致', async () => {

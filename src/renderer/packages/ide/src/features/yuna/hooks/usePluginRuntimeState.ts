@@ -9,7 +9,7 @@ import {
 	EMPTY_PLUGIN_RUNTIME_STATE,
 	type PluginModelEntryView,
 	type PluginRuntimeState,
-} from '../types/pluginRuntimeTypes';
+} from '../../../../../agent-chat/src/types/pluginRuntimeTypes';
 import { scheduleIdleWorkspaceLoad } from '../utils/idleWorkspaceLoad';
 
 /** 尚未加载过任何工作区时的哨兵 */

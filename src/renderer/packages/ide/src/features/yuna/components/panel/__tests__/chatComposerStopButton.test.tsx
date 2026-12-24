@@ -10,9 +10,9 @@
  */
 import { fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { ChatComposer } from '../ChatComposer';
-import { composerSegmentsActions } from '../../../utils/composerStore';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { ChatComposer } from '../../../../../../../agent-chat/src/components/panel/ChatComposer';
+import { composerSegmentsActions } from '../../../../../../../agent-chat/src/utils/composerStore';
 
 // info 片段 store 为模块级单例：每个用例注入非空文本保证「可发送」，结束后清空
 beforeEach(() => {
@@ -23,13 +23,13 @@ afterEach(() => {
 });
 
 /** 切断重编译链与订阅链（仅本测试文件生效） */
-jest.mock('../ComposerRichInput', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerRichInput', () => ({
 	ComposerRichInput: () => <div data-role="rich-input-stub" />,
 }));
-jest.mock('../../../utils/acpStreamStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/acpStreamStore', () => ({
 	useAcpVisibleBound: () => null,
 }));
-jest.mock('../../../utils/composerRichDom', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/composerRichDom', () => ({
 	placeCaretAtEndOfRichRoot: jest.fn(),
 	placeCaretAtStartOfRichRoot: jest.fn(),
 	readSegmentsFromRoot: jest.fn(() => []),

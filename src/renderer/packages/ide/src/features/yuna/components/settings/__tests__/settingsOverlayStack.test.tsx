@@ -6,7 +6,7 @@ import { fireEvent, render } from '@testing-library/react';
 import {
 	SettingsOverlayStackProvider,
 	useSettingsOverlayEscape,
-} from '../settingsOverlayStack';
+} from '../../../../../../../agent-chat/src/components/settings/settingsOverlayStack';
 
 /** 等待 Esc 延迟判定 */
 async function flushEscape(): Promise<void> {

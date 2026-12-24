@@ -7,7 +7,7 @@ import {
 	buildTerminalSnapshotRelPath,
 	formatSnapshotTime,
 	TERMINAL_SNAPSHOT_REL_DIR,
-} from '../terminalSnapshot';
+} from '../../../../../../agent-chat/src/utils/terminalSnapshot';
 
 describe('buildTerminalSnapshotRelPath', () => {
 	it('落在工作区元数据目录并带时间戳与随机后缀', () => {

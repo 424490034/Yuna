@@ -10,8 +10,8 @@ import {
   notifyIdeDocumentSaved,
   resetExtDocumentSaveBridgeForTest,
   runIdeWillSaveParticipants,
-} from '../extDocumentSaveBridge';
-import type { IdeSaveModelLike, SaveParticipantLike } from '../../utils/saveParticipantChain';
+} from '../../../../../../agent-chat/src/extensions/extDocumentSaveBridge';
+import type { IdeSaveModelLike, SaveParticipantLike } from '../../../../../../agent-chat/src/utils/saveParticipantChain';
 
 /** 与桥实现同口径的服务标识串（官方 createDecorator 字面串） */
 const KEY = 'textFileService';

@@ -1,12 +1,12 @@
 // info AgentSessionPanel 导航作用域测试：只显示同组 agent、补入选中项、单元素不渲染切换列表
 import { render } from '@testing-library/react';
-import { AgentSessionPanel } from '../AgentSessionPanel';
-import { createTranslate } from '../../../i18n';
-import type { AgentSessionState } from '../../../hooks/useAgentSession';
-import type { AgentSessionSnapshotAgent } from '../../../types/agentSessionTypes';
+import { AgentSessionPanel } from '../../../../../../../agent-chat/src/components/panel/AgentSessionPanel';
+import { createTranslate } from '../../../../../../../agent-chat/src/i18n';
+import type { AgentSessionState } from '../../../../../../../agent-chat/src/hooks/useAgentSession';
+import type { AgentSessionSnapshotAgent } from '../../../../../../../agent-chat/src/types/agentSessionTypes';
 
-jest.mock('../ChatMarkdown', () => ({ ChatMarkdown: () => null }));
-jest.mock('../AgentStructuredResultCard', () => ({ AgentStructuredResultCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({ ChatMarkdown: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentStructuredResultCard', () => ({ AgentStructuredResultCard: () => null }));
 
 /** 构造带助手回复的子会话条目（满足 hasSubAgentContent） */
 function makeAgent(id: string, title: string, startedAt: number): AgentSessionSnapshotAgent {

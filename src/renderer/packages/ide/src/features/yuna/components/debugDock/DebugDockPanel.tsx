@@ -2,9 +2,9 @@
 // info 仅组装子组件与控制器，业务逻辑分散在 hooks 与子组件中
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useI18n } from '../../i18n';
-import { useLastDebugResult } from '../../utils/debugStateStore';
-import { YUNA_SCOPE_CLASS_NAME } from '../../utils/yunaPopupContainer';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import { useLastDebugResult } from '../../../../../../agent-chat/src/utils/debugStateStore';
+import { YUNA_SCOPE_CLASS_NAME } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { DebugAdapterGuide } from './DebugAdapterGuide';
 import { DebugBreakpointList } from './DebugBreakpointList';
 import { DebugLaunchModal } from './DebugLaunchModal';

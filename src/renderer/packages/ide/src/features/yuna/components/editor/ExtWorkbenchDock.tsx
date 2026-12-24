@@ -10,11 +10,11 @@ import { memo, useEffect } from 'react';
 import {
 	dockExtWorkbench,
 	undockExtWorkbench,
-} from '../../extensions/extWorkbenchDockRuntime';
+} from '../../../../../../agent-chat/src/extensions/extWorkbenchDockRuntime';
 import {
 	startExtHostSession,
 	stopExtHostSession,
-} from '../../extensions/extHostRuntime';
+} from '../../../../../../agent-chat/src/extensions/extHostRuntime';
 
 /** 扩展宿主 workbench 停靠占位 */
 export const ExtWorkbenchDock = memo(function ExtWorkbenchDock() {

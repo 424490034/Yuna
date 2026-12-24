@@ -1,4 +1,4 @@
-import type { TFunction } from '../../../i18n';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
 
 /** 由传入侧引用推导当前合并操作名称 */
 export function operationFromRef(ref: string): string {

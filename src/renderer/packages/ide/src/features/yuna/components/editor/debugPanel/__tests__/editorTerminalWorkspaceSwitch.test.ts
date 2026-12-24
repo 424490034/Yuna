@@ -2,7 +2,7 @@
  * editor 终端工作区切换生命周期测试：根键比较与旧会话终止清理。
  */
 import type { Dispatch, SetStateAction } from 'react';
-import type { EditorPtySession } from '../../../../hooks/useEditorTabs';
+import type { EditorPtySession } from '../../../../../../../../agent-chat/src/hooks/useEditorTabs';
 import {
   isEditorTerminalWorkspaceSwitch,
   killEditorTerminalSessionsForWorkspaceSwitch,

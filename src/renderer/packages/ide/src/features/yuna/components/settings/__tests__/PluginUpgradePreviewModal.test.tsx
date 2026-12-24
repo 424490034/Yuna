@@ -3,11 +3,11 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import {
 	PluginUpgradePreviewModal,
 	type PluginUpgradePreviewRow,
-} from '../PluginUpgradePreviewModal';
+} from '../../../../../../../agent-chat/src/components/settings/PluginUpgradePreviewModal';
 
 /** 渲染预览弹窗 */
 function renderModal(rows: PluginUpgradePreviewRow[], onConfirm = jest.fn()) {

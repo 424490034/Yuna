@@ -5,9 +5,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
-import { DEFAULT_VOICE_TTS_SETTINGS } from '../../../../../../../../../../shared/ide/voiceTtsSettings';
-import { I18nProvider } from '../../../../i18n';
-import { GeneralVoiceLocalModelFields } from '../GeneralVoiceLocalModelFields';
+import { DEFAULT_VOICE_TTS_SETTINGS } from '../../../../../../../../agent-chat/src/vendor/shared/ide/voiceTtsSettings';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import { GeneralVoiceLocalModelFields } from '../../../../../../../../agent-chat/src/components/settings/general/GeneralVoiceLocalModelFields';
 
 describe('GeneralVoiceLocalModelFields', () => {
   it('展示当前本地模型与管理跳转，不渲染重复的模型选择器', () => {

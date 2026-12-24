@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import type { TFunction } from '../../i18n';
-import { IconHistory, IconServerOutline, IconSettings, IconTerminal, IconTrash } from '../common/icons';
-import { isBuiltinTerminalProfileId, sortTerminalProfilesByOrder, type TerminalProfile } from './terminalSettings';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { IconHistory, IconServerOutline, IconSettings, IconTerminal, IconTrash } from '../../../../../../agent-chat/src/components/common/icons';
+import { isBuiltinTerminalProfileId, sortTerminalProfilesByOrder, type TerminalProfile } from '../../../../../../agent-chat/src/components/terminalWindow/terminalSettings';
 import { CodeCliProfileBrandIcon } from './codeCliProfileIcon';
 import {
 	clearRecentTerminalProfileIds,

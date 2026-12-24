@@ -3,15 +3,15 @@
  * 覆盖：列表渲染 / 启停回调 / 删除回调 / 连接测试 / 空态
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n';
-import { SettingsBotsPanel } from '../SettingsBotsPanel';
-import type { BotIntegrationConfig } from '../../../types/botSettingsTypes';
-import type { UserModelEntry } from '../../../utils/modelCatalog';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { SettingsBotsPanel } from '../../../../../../../agent-chat/src/components/settings/SettingsBotsPanel';
+import type { BotIntegrationConfig } from '../../../../../../../agent-chat/src/types/botSettingsTypes';
+import type { UserModelEntry } from '../../../../../../../agent-chat/src/utils/modelCatalog';
 
 // info 扫码/日志/OneBot 区块为独立重组件，替换为可探测空壳（编辑器默认不打开，无需 mock 内联弹窗）
-jest.mock('../bots/WechatScanModal', () => ({ WechatScanModal: () => null }));
-jest.mock('../bots/BotChannelLogDialog', () => ({ BotChannelLogDialog: () => null }));
-jest.mock('../bots/OneBotConfigSection', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/bots/WechatScanModal', () => ({ WechatScanModal: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/bots/BotChannelLogDialog', () => ({ BotChannelLogDialog: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/settings/bots/OneBotConfigSection', () => ({
   OneBotConfigSection: ({
     riskAcknowledged,
     onRequestRiskAck,
@@ -27,7 +27,7 @@ jest.mock('../bots/OneBotConfigSection', () => ({
     </div>
   ),
 }));
-jest.mock('../bots/OneBotRiskGateModal', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/settings/bots/OneBotRiskGateModal', () => ({
   OneBotRiskGateModal: ({ open, onOk }: { open: boolean; onOk: () => void }) =>
     open ? (
       <button type="button" onClick={onOk}>
@@ -35,10 +35,10 @@ jest.mock('../bots/OneBotRiskGateModal', () => ({
       </button>
     ) : null,
 }));
-jest.mock('../../common/VoidSelect', () => ({ VoidSelect: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/VoidSelect', () => ({ VoidSelect: () => null }));
 // info 删除渠道改为统一确认框：mock 为直接执行 onOk，保留「点击即移除」原断言
-jest.mock('../SettingsOverlayShells', () => {
-  const actual = jest.requireActual('../SettingsOverlayShells');
+jest.mock('../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells', () => {
+  const actual = jest.requireActual('../../../../../../../agent-chat/src/components/settings/SettingsOverlayShells');
   return {
     ...actual,
     settingsOverlayConfirm: jest.fn((options: { onOk?: () => void | Promise<void> }) => {

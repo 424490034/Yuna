@@ -2,7 +2,7 @@
  * gitStatusView 单测：由瘦身 entries 派生 pathStatus/lines/changedPaths。
  */
 
-import { deriveGitStatusView } from '../gitStatusView';
+import { deriveGitStatusView } from '../../../../../../agent-chat/src/utils/gitStatusView';
 
 describe('deriveGitStatusView', () => {
 	it('由条目派生映射/行/变更路径并保持顺序', () => {

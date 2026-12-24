@@ -2,14 +2,14 @@
 // info store 仍是权威数据源，拉取仅用于首次进入 Dock 时补齐事件缺失的快照
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useDapSessionList } from '../../../apis/dap';
+import { useDapSessionList } from '../../../../../../../agent-chat/src/apis/dap';
 import {
 	applyIdeDapStateEvent,
 	selectDebugSession,
 	useDebugSelectedSessionId,
 	useDebugSessionsForThread,
-} from '../../../utils/debugStateStore';
-import type { IdeDapSessionSnapshot } from '../../../types/ipcTypes';
+} from '../../../../../../../agent-chat/src/utils/debugStateStore';
+import type { IdeDapSessionSnapshot } from '../../../../../../../agent-chat/src/types/ipcTypes';
 
 /** 会话控制器返回值 */
 export interface DapSessionsController {

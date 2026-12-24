@@ -4,7 +4,7 @@
 import type { ReactElement } from 'react';
 import { Button, Modal } from 'antd';
 import type { LocalLlmSnapshot } from '../../../../../../../shared/localLlm/contracts';
-import { getYunaRootPopupContainer } from '../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { useGpuSweep } from '../hooks/useGpuSweep';
 import { GpuSweepForm } from './GpuSweepForm';
 import { GpuSweepResultTable } from './GpuSweepResultTable';

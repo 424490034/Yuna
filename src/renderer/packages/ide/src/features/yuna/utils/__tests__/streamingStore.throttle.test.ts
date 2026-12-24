@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { streamingStore, useStreaming } from '../streamingStore';
+import { streamingStore, useStreaming } from '../../../../../../agent-chat/src/utils/streamingStore';
 
 describe('streamingStore 发布节流', () => {
 	let frames: FrameRequestCallback[];

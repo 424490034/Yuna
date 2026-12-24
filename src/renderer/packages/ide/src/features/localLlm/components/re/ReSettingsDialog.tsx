@@ -12,7 +12,7 @@ import type { PythonToolSettings } from '../../../../../../../../shared/localLlm
 import { DEFAULT_PYTHON_SETTINGS } from '../../../../../../../../shared/localLlm/python';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
-import { getYunaRootPopupContainer } from '../../../yuna/utils/yunaPopupContainer';
+import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 
 // 字段
 const Field = styled.label`

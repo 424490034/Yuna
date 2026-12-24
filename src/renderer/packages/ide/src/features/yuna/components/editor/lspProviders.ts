@@ -5,8 +5,8 @@
  * 无语言服务器接管的文件一律返回 null，编辑器行为与未接入时完全一致。
  */
 import type * as Monaco from 'monaco-editor';
-import type { YunaShellAPI } from '../../types/yunaShell';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import type { YunaShellAPI } from '../../../../../../agent-chat/src/types/yunaShell';
+import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 import { attachDocumentSync, detachDocumentSync, invokeGenericLsp, modelTargetOf } from './lspDocumentSync';
 import { LspRequestCoordinator, lspRequestKey } from './lspRequestCoordinator';
 

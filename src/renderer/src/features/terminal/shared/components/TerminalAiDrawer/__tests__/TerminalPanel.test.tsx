@@ -98,13 +98,13 @@ const mockEmbeddedState: {
 // info 嵌入会话 hook 桩：记录输入参数并返回可替换状态
 const mockUseYunaEmbeddedChat = jest.fn();
 
-jest.mock('../../../../../ai/yunaPanel/useYunaEmbeddedChat', () => ({
+jest.mock('../../../../../../../packages/agent-chat/src/runtime/useYunaEmbeddedChat', () => ({
   useYunaEmbeddedChat: (params: unknown) => mockUseYunaEmbeddedChat(params),
 }));
 
 // info panelEntry 桩：闭包依赖 import.meta.env/worker，测试以等价最小契约替代
 jest.mock(
-  '../../../../../../../packages/ide/src/features/yuna/panelEntry',
+  '../../../../../../../packages/agent-chat/src/panelEntry',
   () => jest.requireActual('../../../../../ai/yunaPanel/__tests__/helpers/terminalPanelEntryMock').terminalPanelEntryMock,
 );
 
@@ -157,7 +157,7 @@ describe('TerminalPanel', () => {
     mockUseYunaEmbeddedChat.mockReturnValue(mockEmbeddedState);
   });
 
-  it('渲染统一对话抽屉，按 resident 传入终端上下文并移除模式选择', () => {
+  it('渲染统一对话抽屉，按 resident 传入终端上下文并移除模式选择', async () => {
     // info 关闭回调（由 rail 的 extraActions 触发）
     const onClose = jest.fn();
     const { container } = render(
@@ -175,13 +175,30 @@ describe('TerminalPanel', () => {
     // info Tab 栏接管线程列表与新建入口
     expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-threads', '1');
     expect(screen.queryByLabelText('终端 AI 工作模式')).toBeNull();
-    // info 嵌入会话收到完整终端上下文（信封数据源）
+    // info 嵌入会话收到 createEnvelopeShell，由它注入终端域信封（cwd / 会话标识 / 终端快照）
     expect(mockUseYunaEmbeddedChat).toHaveBeenCalledWith(
+      expect.objectContaining({ createEnvelopeShell: expect.any(Function) }),
+    );
+    const lastCall = mockUseYunaEmbeddedChat.mock.calls[mockUseYunaEmbeddedChat.mock.calls.length - 1][0] as {
+      createEnvelopeShell: (shell: {
+        invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+      }) => { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> };
+    };
+    const baseInvoke = jest.fn(async () => ({}));
+    const envelopeShell = lastCall.createEnvelopeShell({ invoke: baseInvoke });
+    await envelopeShell.invoke('chat:send', { threadId: 't1', text: 'hi' });
+    expect(baseInvoke).toHaveBeenCalledWith(
+      'chat:send',
       expect.objectContaining({
-        mode: 'resident',
-        cwd: 'D:/work/demo',
-        sessionKey: 'terminal-1',
-        getTerminalSnapshot: expect.any(Function),
+        threadId: 't1',
+        text: 'hi',
+        featureType: 'terminal',
+        featureContext: expect.objectContaining({
+          mode: 'resident',
+          cwd: 'D:/work/demo',
+          sessionKey: 'terminal-1',
+          terminalSnapshot: 'snap',
+        }),
       }),
     );
 

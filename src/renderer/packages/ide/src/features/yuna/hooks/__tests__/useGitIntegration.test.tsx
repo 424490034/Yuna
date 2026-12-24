@@ -4,9 +4,9 @@
 
 import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { I18nProvider } from '../../i18n';
-import { useGitIntegration } from '../useGitIntegration';
-import { useScmViewPrefs } from '../useScmViewPrefs';
+import { I18nProvider } from '../../../../../../agent-chat/src/i18n';
+import { useGitIntegration } from '../../../../../../agent-chat/src/hooks/useGitIntegration';
+import { useScmViewPrefs } from '../../../../../../agent-chat/src/hooks/useScmViewPrefs';
 
 /** 包裹国际化 Provider */
 function wrapper({ children }: { children: ReactNode }) {

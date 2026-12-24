@@ -3,11 +3,11 @@
  */
 
 import { useCallback, useState } from 'react';
-import type { TFunction } from '../../../i18n';
-import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
-import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
+import type { TFunction } from '../../../../../../../agent-chat/src/i18n';
+import type { ProviderPoliciesSettings } from '../../../../../../../agent-chat/src/types/providerPolicyTypes';
+import type { ProviderIdentitySettings } from '../../../../../../../agent-chat/src/utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
-import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
+import type { UserLlmProvider, UserModelEntry } from '../../../../../../../agent-chat/src/utils/modelCatalog';
 import {
 	createModelProviderCopyDraft,
 	type ModelProviderCopyDraft,

@@ -6,9 +6,9 @@
 import {
 	createExplorerMutations,
 	type CreateExplorerMutationsParams,
-} from '../../hooks/useExplorerMutations';
-import type { ExplorerImportOptions } from '../types';
-import { clearExplorerUndoJournal, peekExplorerUndoEntry, undoExplorerAction } from '../explorerUndoJournal';
+} from '../../../../../../agent-chat/src/hooks/useExplorerMutations';
+import type { ExplorerImportOptions } from '../../../../../../agent-chat/src/explorer/types';
+import { clearExplorerUndoJournal, peekExplorerUndoEntry, undoExplorerAction } from '../../../../../../agent-chat/src/explorer/explorerUndoJournal';
 
 /** 通道桩实现 */
 type InvokeImpl = (channel: string, ...args: unknown[]) => Promise<unknown>;

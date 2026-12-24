@@ -1,18 +1,18 @@
 /** 诊断面板性能快照测试：空态 / 错误态 / 数据态 / 刷新交互。 */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
 import type {
 	PerfWatchdogDimensionView,
 	PerfWatchdogMetricView,
 	PerfWatchdogSnapshotView,
-} from '../../../types/perfWatchdogTypes';
-import { SettingsDiagnosticsPanel } from '../SettingsDiagnosticsPanel';
+} from '../../../../../../../agent-chat/src/types/perfWatchdogTypes';
+import { SettingsDiagnosticsPanel } from '../../../../../../../agent-chat/src/components/settings/SettingsDiagnosticsPanel';
 
 /** 可切换的快照状态 */
 const mockState = jest.fn();
 
-jest.mock('../../../hooks/usePerfWatchdogDiagnostics', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/usePerfWatchdogDiagnostics', () => ({
 	usePerfWatchdogDiagnostics: () => mockState(),
 }));
 

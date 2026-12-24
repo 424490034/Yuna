@@ -5,12 +5,12 @@
  */
 
 import { fireEvent, render } from '@testing-library/react';
-import { UserMessageBubble } from '../UserMessageBubble';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import type { UserMessagePart } from '../../../utils/messageParts';
+import { UserMessageBubble } from '../../../../../../../agent-chat/src/components/conversation-shared/UserMessageBubble';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import type { UserMessagePart } from '../../../../../../../agent-chat/src/utils/messageParts';
 
 // info 文件图标依赖 react-dom/server（测试环境缺 MessageChannel），替换为占位
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
   FileTypeIcon: () => null,
   isRasterImageRelPath: () => false,
   fileTypeIconHtmlForRelPath: () => '',

@@ -16,8 +16,8 @@ import {
 	buildOpenEditorsRows,
 	isOpenEditorsGroupedView,
 	isOpenEditorsReorderEnabled,
-} from '../openEditorsCore';
-import type { EditorTab } from '../../components/editor/EditorTabBar';
+} from '../../../../../../agent-chat/src/explorer/openEditorsCore';
+import type { EditorTab } from '../../../../../../agent-chat/src/components/editor/EditorTabBar';
 
 /** 构造基础 tab（可覆写字段） */
 function makeTab(overrides: Partial<EditorTab> = {}): EditorTab {

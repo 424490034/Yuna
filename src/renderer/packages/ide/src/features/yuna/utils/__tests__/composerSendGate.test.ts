@@ -1,7 +1,7 @@
 /**
  * 输入区发送门控测试：会话模型覆盖可独立解锁发送；slash 采纳产生的命令片段视为非空内容。
  */
-import type { ComposerSegment } from '../composerSegments';
+import type { ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
 import { isComposerSendable } from '../composerSendGate';
 
 /** 命令片段（slash 采纳后的形态） */

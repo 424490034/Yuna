@@ -11,8 +11,8 @@ import {
   restoreAcpStreamSnapshot,
   setAcpVisibleThreadId,
   subscribeAcpStream,
-} from '../acpStreamStore';
-import { createEmptyAcpChatDraft } from '../acpStreamAdapter';
+} from '../../../../../../agent-chat/src/utils/acpStreamStore';
+import { createEmptyAcpChatDraft } from '../../../../../../agent-chat/src/utils/acpStreamAdapter';
 
 describe('acpStreamStore（T22）', () => {
   beforeEach(() => {

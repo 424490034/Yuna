@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
 /** 设置页目录 */
-const SETTINGS_DIR = 'src/renderer/packages/ide/src/features/yuna/components/settings';
+const SETTINGS_DIR = 'src/renderer/packages/agent-chat/src/components/settings';
 
 /** 需要递归扫描的子目录 */
 const SCAN_DIRS = ['codeCli'];

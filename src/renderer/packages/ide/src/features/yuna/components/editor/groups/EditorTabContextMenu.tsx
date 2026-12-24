@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { useI18nOptional } from '../../../i18n/I18nContext';
-import { EXTERNAL_ROOT_KEY } from '../../../utils/workspaceFolders';
-import type { EditorTab } from '../EditorTabBar';
+import { useI18nOptional } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { EXTERNAL_ROOT_KEY } from '../../../../../../../agent-chat/src/utils/workspaceFolders';
+import type { EditorTab } from '../../../../../../../agent-chat/src/components/editor/EditorTabBar';
 
 /** 标签右键菜单动作 */
 export type EditorTabContextAction = {

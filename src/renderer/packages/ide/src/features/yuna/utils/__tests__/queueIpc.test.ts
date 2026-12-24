@@ -8,8 +8,8 @@ import {
 	resumeChatQueue,
 	takeChatQueueItem,
 	terminateAndSendQueueHead,
-} from '../queueIpc';
-import type { IdeChatQueueItem } from '../../types/queueTypes';
+} from '../../../../../../agent-chat/src/utils/queueIpc';
+import type { IdeChatQueueItem } from '../../../../../../agent-chat/src/types/queueTypes';
 
 type Shell = NonNullable<Window['yunaShell']>;
 

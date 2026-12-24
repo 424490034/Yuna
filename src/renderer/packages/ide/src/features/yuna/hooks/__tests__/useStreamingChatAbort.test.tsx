@@ -9,11 +9,11 @@
  *  - ACP 绑定线程走 CODECLI_ACP_STOP 分流，仍收敛等待态。
  */
 import { act, renderHook } from '@testing-library/react';
-import { useStreamingChatControls } from '../useStreamingChat';
-import { clearAutoRetryStatus, readAutoRetryStatus, setAutoRetryStatus } from '../autoRetryStore';
+import { useStreamingChatControls } from '../../../../../../agent-chat/src/hooks/useStreamingChat';
+import { clearAutoRetryStatus, readAutoRetryStatus, setAutoRetryStatus } from '../../../../../../agent-chat/src/hooks/autoRetryStore';
 
 const postMock = jest.fn();
-jest.mock('../../../../config/setupAxios', () => ({
+jest.mock('../../../../../../agent-chat/src/vendor/renderer/packages/ide/src/config/setupAxios', () => ({
   axiosInstance: { post: (...args: unknown[]) => postMock(...args) },
 }));
 

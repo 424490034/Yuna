@@ -1,5 +1,5 @@
 // info yuna MCP 通道客户端：壳解析、列表拉取与操作结果归一
-import { installPlatformYunaShell } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import { installPlatformYunaShell } from '../../../../../../packages/agent-chat/src/panelEntry';
 import type { YunaMcpServerConfig, YunaMcpServerStatus } from './mcpShapeAdapter';
 
 // info yuna 壳最小能力

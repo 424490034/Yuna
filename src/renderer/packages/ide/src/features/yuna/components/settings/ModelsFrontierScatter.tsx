@@ -2,8 +2,8 @@
  * 模型前沿散点图：SVG 绘制，配一份仅读屏可见的等价列表。
  */
 
-import type { TFunction } from '../../i18n';
-import { DEFAULT_FRONTIER_LAYOUT, type ModelFrontierPoint, type ModelFrontierView } from '../../utils/modelFrontier';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
+import { DEFAULT_FRONTIER_LAYOUT, type ModelFrontierPoint, type ModelFrontierView } from '../../../../../../agent-chat/src/utils/modelFrontier';
 
 /** 散点图入参 */
 export interface ModelsFrontierScatterProps {

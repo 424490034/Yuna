@@ -2,12 +2,12 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { ChatMarkdown } from '../ChatMarkdown';
-import { I18nProvider } from '../../../i18n';
-import { pluginSlotRegistry } from '../../../extensions/pluginSlotsCore';
+import { ChatMarkdown } from '../../../../../../../agent-chat/src/components/panel/ChatMarkdown';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import { pluginSlotRegistry } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 
-jest.mock('../devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../../utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
 jest.mock('react-markdown', () => ({
   __esModule: true,
   default: ({ children, components }: { children?: unknown; components?: Record<string, unknown> }) => {
@@ -25,15 +25,15 @@ jest.mock('react-markdown', () => ({
   },
 }));
 jest.mock('remark-gfm', () => ({ __esModule: true, default: () => undefined }));
-jest.mock('../AgentActivityGroup', () => ({ AgentActivityGroup: () => null }));
-jest.mock('../AgentCommandCard', () => ({ AgentCommandCard: () => null }));
-jest.mock('../XdevToolCallCard', () => ({ XdevToolCallCard: () => null }));
-jest.mock('../AgentDiffCard', () => ({ AgentDiffCard: () => null }));
-jest.mock('../AgentStreamingFenceCard', () => ({ AgentStreamingFenceCard: () => null }));
-jest.mock('../AgentEditCard', () => ({ AgentEditCard: () => null }));
-jest.mock('../AgentResultCard', () => ({ AgentResultCard: () => null }));
-jest.mock('../AgentToolCard', () => ({ AgentToolCard: () => null }));
-jest.mock('../debugCard/AgentDebugCard', () => ({ AgentDebugCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentActivityGroup', () => ({ AgentActivityGroup: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentCommandCard', () => ({ AgentCommandCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/XdevToolCallCard', () => ({ XdevToolCallCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentDiffCard', () => ({ AgentDiffCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentStreamingFenceCard', () => ({ AgentStreamingFenceCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentEditCard', () => ({ AgentEditCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentResultCard', () => ({ AgentResultCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentToolCard', () => ({ AgentToolCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/debugCard/AgentDebugCard', () => ({ AgentDebugCard: () => null }));
 
 function renderMarkdown(props: Partial<ComponentProps<typeof ChatMarkdown>>) {
   return render(

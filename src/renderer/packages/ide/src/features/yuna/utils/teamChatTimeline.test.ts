@@ -1,10 +1,10 @@
-import { createEmptyLiveAgentBlocks } from './liveAgentBlocks';
+import { createEmptyLiveAgentBlocks } from '../../../../../agent-chat/src/utils/liveAgentBlocks';
 import {
 	buildTeamConversationTimeline,
 	normalizeTeamLeaderText,
 	shouldHideTeamPlanProposalSummary,
-} from './teamChatTimeline';
-import type { TeamPlanProposalState, TeamSessionState } from '../hooks/useTeamSession';
+} from '../../../../../agent-chat/src/utils/teamChatTimeline';
+import type { TeamPlanProposalState, TeamSessionState } from '../../../../../agent-chat/src/hooks/useTeamSession';
 
 /** 构造测试会话（缺省字段兜底） */
 function buildSession(overrides: Partial<TeamSessionState> = {}): TeamSessionState {

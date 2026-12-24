@@ -10,9 +10,9 @@ import {
   findPersistedMessageIndex,
   resolveRetryUserIndex,
   resolveRewindKeepCount,
-} from '../turnActionsCore';
-import type { ChatMessage } from '../../types/threadTypes';
-import type { ComposerSegment } from '../composerSegments';
+} from '../../../../../../agent-chat/src/utils/turnActionsCore';
+import type { ChatMessage } from '../../../../../../agent-chat/src/types/threadTypes';
+import type { ComposerSegment } from '../../../../../../agent-chat/src/utils/composerSegments';
 
 /** 构造基础消息 */
 function message(partial: Partial<ChatMessage> & Pick<ChatMessage, 'role'>): ChatMessage {

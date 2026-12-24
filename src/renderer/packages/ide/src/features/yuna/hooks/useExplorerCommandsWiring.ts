@@ -10,22 +10,22 @@ import {
 	type SetStateAction,
 } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import type { TFunction } from '../i18n';
-import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
-import type { EditorTab } from '../components/editor/EditorTabBar';
-import type { EditorPartLayout } from '../components/editor/grid/applyLayout';
-import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
-import type { EditorGroupsCoreApi } from './useEditorGroups';
-import type { WorkspaceExplorerActions, WorkspaceExplorerHandle } from '../explorer/types';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+import type { EditorSettings } from '../../../../../agent-chat/src/components/editor/EditorSettingsPanel';
+import type { EditorTab } from '../../../../../agent-chat/src/components/editor/EditorTabBar';
+import type { EditorPartLayout } from '../../../../../agent-chat/src/components/editor/grid/applyLayout';
+import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
+import type { EditorGroupsCoreApi } from '../../../../../agent-chat/src/hooks/useEditorGroups';
+import type { WorkspaceExplorerActions, WorkspaceExplorerHandle } from '../../../../../agent-chat/src/explorer/types';
 import {
 	clearCompareSelection,
 	useCompareSelection,
-} from '../explorer/compareSelection';
+} from '../../../../../agent-chat/src/explorer/compareSelection';
 import {
 	resolveExplorerRevealTarget,
 	type ExplorerRevealTarget,
-} from '../explorer/explorerRevealTarget';
-import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
+} from '../../../../../agent-chat/src/explorer/explorerRevealTarget';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../../../../../agent-chat/src/utils/workspaceFolders';
 import {
 	setExplorerQuickCommands,
 	type ExplorerCommandGateInput,

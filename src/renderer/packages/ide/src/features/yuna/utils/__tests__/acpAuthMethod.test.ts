@@ -1,6 +1,6 @@
 // info acpAuthMethod 测试：terminal-auth / env_var / unknown 分类
 
-import { classifyAuthMethod, isTerminalAuth } from '../acpAuthMethod';
+import { classifyAuthMethod, isTerminalAuth } from '../../../../../../agent-chat/src/utils/acpAuthMethod';
 
 describe('classifyAuthMethod', () => {
   it('_meta.terminal-auth 判定为 terminal', () => {

@@ -4,20 +4,20 @@
 
 import type { ChangeEvent, TextareaHTMLAttributes } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { I18nProvider } from '../../../../i18n';
-import type { ScmCommitInputProps } from '../ScmCommitInput';
-import { ScmChangesView, type ScmChangesViewProps } from '../ScmChangesView';
-import type { ScmGroup, ScmGroupId, ScmRepositoryModel, ScmResource } from '../types';
+import { I18nProvider } from '../../../../../../../../agent-chat/src/i18n';
+import type { ScmCommitInputProps } from '../../../../../../../../agent-chat/src/components/sidebar/scm/ScmCommitInput';
+import { ScmChangesView, type ScmChangesViewProps } from '../../../../../../../../agent-chat/src/components/sidebar/scm/ScmChangesView';
+import type { ScmGroup, ScmGroupId, ScmRepositoryModel, ScmResource } from '../../../../../../../../agent-chat/src/components/sidebar/scm/types';
 
 // 文件图标桩：避免引入 react-dom/server
-jest.mock('../../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: ({ fileName, isDirectory }: { fileName: string; isDirectory: boolean }) => (
 		<span data-testid="file-icon">{isDirectory ? `dir:${fileName}` : `file:${fileName}`}</span>
 	),
 }));
 
 // 提交输入桩：避开 Monaco 编辑器，仅回传输入变化
-jest.mock('../ScmCommitInput', () => {
+jest.mock('../../../../../../../../agent-chat/src/components/sidebar/scm/ScmCommitInput', () => {
 	const react = jest.requireActual<typeof import('react')>('react');
 	return {
 		ScmCommitInput: (props: ScmCommitInputProps) =>

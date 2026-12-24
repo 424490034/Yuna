@@ -5,7 +5,7 @@ import {
   buildDebugViewBlockFromToolCall,
   extractDebugViewFromEvent,
   summarizeDebugAction,
-} from '../utils';
+} from '../../../../../../../../agent-chat/src/components/panel/debugCard/utils';
 
 describe('summarizeDebugAction', () => {
   /** 断点 action：file:line 摘要 */

@@ -3,9 +3,9 @@
  */
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../i18n';
-import type { McpToolCallMetrics } from '../../../types/mcpTypes';
-import { McpServerMetricsBadges } from '../McpServerMetricsBadges';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
+import type { McpToolCallMetrics } from '../../../../../../../agent-chat/src/types/mcpTypes';
+import { McpServerMetricsBadges } from '../../../../../../../agent-chat/src/components/settings/McpServerMetricsBadges';
 
 /** 渲染被测组件 */
 function renderBadges(metrics?: McpToolCallMetrics) {

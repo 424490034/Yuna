@@ -2,10 +2,10 @@
  * 消息媒体附件组件结构用例：存在字段展示、缺失无块、不可读降级。
  */
 import { render } from '@testing-library/react';
-import type { TFunction } from '../../../../i18n';
-import type { MediaAttachmentItem } from '../../../../utils/mediaAttachmentCore';
-import { AgentMediaAttachments } from '../AgentMediaAttachments';
-import { MediaAttachmentView } from '../MediaAttachmentView';
+import type { TFunction } from '../../../../../../../../agent-chat/src/i18n';
+import type { MediaAttachmentItem } from '../../../../../../../../agent-chat/src/utils/mediaAttachmentCore';
+import { AgentMediaAttachments } from '../../../../../../../../agent-chat/src/components/panel/media/AgentMediaAttachments';
+import { MediaAttachmentView } from '../../../../../../../../agent-chat/src/components/panel/media/MediaAttachmentView';
 
 /** 构造媒体展示项 */
 function makeItem(overrides: Partial<MediaAttachmentItem> = {}): MediaAttachmentItem {

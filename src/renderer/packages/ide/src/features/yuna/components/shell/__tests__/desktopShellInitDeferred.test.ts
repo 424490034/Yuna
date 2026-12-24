@@ -4,22 +4,22 @@
 import { runDesktopShellInit } from '../desktopShellInit';
 import * as bootSplash from '../../../utils/bootSplash';
 
-jest.mock('../../../utils/localStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/localStore', () => ({
 	hydrateLocalStore: jest.fn(async () => undefined),
 	writeLocal: jest.fn(),
 	readLocal: jest.fn(() => null),
 }));
-jest.mock('../../../utils/debugLog', () => ({ debugLog: jest.fn() }));
+jest.mock('../../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: jest.fn() }));
 jest.mock('../../../utils/bootSplash', () => ({ hideBootSplash: jest.fn() }));
-jest.mock('../../../utils/appearanceSettings', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/appearanceSettings', () => ({
 	normalizeAppearanceSettings: jest.fn(() => ({})),
 	appearanceToUiPatch: jest.fn(() => ({})),
 }));
-jest.mock('../../../utils/initialWindowTheme', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/initialWindowTheme', () => ({
 	readInitialWindowThemeSnapshot: jest.fn(() => null),
 	readWindowThemeSearchString: jest.fn(() => ''),
 }));
-jest.mock('../../../utils/bootAnimRunner', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/bootAnimRunner', () => ({
 	readBootAnimPreference: jest.fn(() => ({
 		disabled: false,
 		animId: '',
@@ -29,20 +29,20 @@ jest.mock('../../../utils/bootAnimRunner', () => ({
 	})),
 	writeBootAnimPreference: jest.fn(),
 }));
-jest.mock('../../../utils/colorMode', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/colorMode', () => ({
 	readPrefersDark: jest.fn(() => false),
 	readStoredColorMode: jest.fn(() => 'system'),
 	resolveEffectiveScheme: jest.fn(() => 'light'),
 	writeStoredColorMode: jest.fn(),
 }));
-jest.mock('../../../i18n', () => ({
+jest.mock('../../../../../../../agent-chat/src/i18n', () => ({
 	normalizeLocale: jest.fn(() => 'en'),
 }));
-jest.mock('../../../utils/preferencesSettings', () => {
-	const actual = jest.requireActual('../../../utils/preferencesSettings');
+jest.mock('../../../../../../../agent-chat/src/utils/preferencesSettings', () => {
+	const actual = jest.requireActual('../../../../../../../agent-chat/src/utils/preferencesSettings');
 	return { ...actual, readStartupWindowPreference: jest.fn(() => 'system') };
 });
-jest.mock('../shellLayoutStorage', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/shell/shellLayoutStorage', () => ({
 	clampSidebarLayout: (left: number, right: number) => ({ left, right }),
 	readSidebarLayout: () => ({ left: 300, right: 300 }),
 	readStoredShellLayoutModeFromKey: jest.fn(() => 'agent'),

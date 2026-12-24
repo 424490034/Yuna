@@ -10,11 +10,11 @@ import '@testing-library/jest-dom';
 /** 健康探测服务替身 */
 const mockPhase7RuntimeRequest = jest.fn();
 
-jest.mock('../../../../utils/phase7RuntimeService', () => ({
+jest.mock('../../../../../../../../agent-chat/src/utils/phase7RuntimeService', () => ({
   phase7RuntimeRequest: (input: unknown) => mockPhase7RuntimeRequest(input),
 }));
 
-import { SettingsPhase7HealthCard } from '../SettingsPhase7HealthCard';
+import { SettingsPhase7HealthCard } from '../../../../../../../../agent-chat/src/components/settings/phase7/SettingsPhase7HealthCard';
 
 /** 期望的固定探测顺序 */
 const EXPECTED_DOMAINS = [

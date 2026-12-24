@@ -1,8 +1,8 @@
 // info Dock 断点列表：按文件分组展示行号、verified 状态与适配器说明
 
 import { useMemo } from 'react';
-import type { DapBreakpointItem } from '../../apis/dap';
-import { useI18n } from '../../i18n';
+import type { DapBreakpointItem } from '../../../../../../agent-chat/src/apis/dap';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import {
 	Badge,
 	BreakpointFileHeader,

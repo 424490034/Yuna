@@ -3,14 +3,14 @@
  * 覆盖：密钥掩码、阶段状态推进、步骤校验、审查摘要真实值与掩码。
  */
 
-import type { McpServerConfig } from '../../../types/mcpTypes';
+import type { McpServerConfig } from '../../../../../../../agent-chat/src/types/mcpTypes';
 import {
 	MCP_WIZARD_PHASES,
 	buildMcpWizardReviewRows,
 	isMcpWizardStepValid,
 	maskMcpSecret,
 	resolveMcpWizardPhaseStates,
-} from '../mcpWizardModel';
+} from '../../../../../../../agent-chat/src/components/settings/mcpWizardModel';
 
 /** 构造测试用 MCP 配置（默认 stdio） */
 function makeConfig(overrides: Partial<McpServerConfig> = {}): McpServerConfig {

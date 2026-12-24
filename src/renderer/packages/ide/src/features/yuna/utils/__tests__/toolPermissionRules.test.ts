@@ -1,8 +1,8 @@
 /**
  * toolPermissionRules.test — 工具权限规则去重口径
  */
-import { dedupeToolPermissionRules } from '../toolPermissionRules';
-import type { AgentToolPermissionRule } from '../../types/agentSettingsTypes';
+import { dedupeToolPermissionRules } from '../../../../../../agent-chat/src/utils/toolPermissionRules';
+import type { AgentToolPermissionRule } from '../../../../../../agent-chat/src/types/agentSettingsTypes';
 
 /** 构造规则 */
 const rule = (

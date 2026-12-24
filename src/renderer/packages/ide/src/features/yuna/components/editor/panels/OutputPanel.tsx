@@ -6,11 +6,11 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { getOutputChannelBufferRegistry } from '../../../utils/outputChannelRegistry';
-import { getIdeOutputService, installIdeOutputService } from '../../../extensions/extOutputServiceOverride';
-import { registerBuiltinOutputChannels } from '../../../extensions/extOutputChannels';
-import type { IdeOutputService } from '../../../extensions/extOutputServiceOverride';
-import type { YunaOutputChannelDescriptor } from '../../../utils/outputChannelRegistry';
+import { getOutputChannelBufferRegistry } from '../../../../../../../agent-chat/src/utils/outputChannelRegistry';
+import { getIdeOutputService, installIdeOutputService } from '../../../../../../../agent-chat/src/extensions/extOutputServiceOverride';
+import { registerBuiltinOutputChannels } from '../../../../../../../agent-chat/src/extensions/extOutputChannels';
+import type { IdeOutputService } from '../../../../../../../agent-chat/src/extensions/extOutputServiceOverride';
+import type { YunaOutputChannelDescriptor } from '../../../../../../../agent-chat/src/utils/outputChannelRegistry';
 
 /** 输出面板入参 */
 export interface OutputPanelProps {

@@ -1,10 +1,10 @@
 // info Dock「最近一次调试结果」区：复用 debugCard 的事件解析与分组渲染，只读消费不改动其文件
 
 import { useMemo } from 'react';
-import { useI18n } from '../../i18n';
-import type { DebugResultSnapshot } from '../../utils/debugStateStore';
-import { DebugSectionRenderer } from '../panel/debugCard/DebugSectionRenderer';
-import { extractDebugViewFromEvent } from '../panel/debugCard/utils';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
+import type { DebugResultSnapshot } from '../../../../../../agent-chat/src/utils/debugStateStore';
+import { DebugSectionRenderer } from '../../../../../../agent-chat/src/components/panel/debugCard/DebugSectionRenderer';
+import { extractDebugViewFromEvent } from '../../../../../../agent-chat/src/components/panel/debugCard/utils';
 import { EmptyHint, ResultBox, SectionHeader, SectionTitle } from './debugDock.styles';
 
 /** 最近一次调试结果区 props */

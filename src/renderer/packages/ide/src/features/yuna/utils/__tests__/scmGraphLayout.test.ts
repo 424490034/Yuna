@@ -1,4 +1,4 @@
-import { layoutGraph, EMPTY_GRAPH_STATE, SCM_GRAPH_COLOR_COUNT } from '../scmGraphLayout';
+import { layoutGraph, EMPTY_GRAPH_STATE, SCM_GRAPH_COLOR_COUNT } from '../../../../../../agent-chat/src/utils/scmGraphLayout';
 
 describe('layoutGraph', () => {
 	it('线性历史：单泳道延续（首父继承本泳道）', () => {

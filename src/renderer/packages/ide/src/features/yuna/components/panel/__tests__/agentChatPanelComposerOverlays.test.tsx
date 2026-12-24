@@ -4,39 +4,39 @@
  * 不传时保持 IDE 既有行为（由 AppShellOverlays 承载，面板内不渲染）。
  */
 import { render } from '@testing-library/react';
-import { AgentChatPanel } from '../AgentChatPanel';
-import { I18nProvider } from '../../../i18n';
+import { AgentChatPanel } from '../../../../../../../agent-chat/src/components/panel/AgentChatPanel';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import { buildPanelProps } from './helpers/panelPropsFactory';
 
 // info 富输入依赖 react-dom/server，与浮层契约无关，替换为空壳
-jest.mock('../ComposerRichInput', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerRichInput', () => ({
 	ComposerRichInput: () => <div data-testid="composer-rich-input" />,
 }));
 // info DEV 日志判定依赖 import.meta，Jest 无法解析，直接关闭
-jest.mock('../devEnv', () => ({ isDevEnv: false }));
-jest.mock('../../../utils/debugLog', () => ({ debugLog: () => undefined }));
-jest.mock('../ChatMarkdown', () => ({ ChatMarkdown: () => null }));
-jest.mock('../ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
-jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
-jest.mock('../TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
-jest.mock('../TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
-jest.mock('../../common/fileTypeIcons', () => ({
+jest.mock('../../../../../../../agent-chat/src/components/panel/devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../../../../../agent-chat/src/utils/debugLog', () => ({ debugLog: () => undefined }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', () => ({ ChatMarkdown: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
 	isRasterImageRelPath: () => false,
 }));
-jest.mock('../AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
-jest.mock('../AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
-jest.mock('../AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
-	jest.mock('../AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
-jest.mock('../AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
-jest.mock('../AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
-jest.mock('../AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
-jest.mock('../../services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
-jest.mock('../ComposerGitBranchRow', () => ({ ComposerGitBranchRow: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
+	jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpElicitationCard', () => ({ AgentChatAcpElicitationCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
+jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerGitBranchRow', () => ({ ComposerGitBranchRow: () => null }));
 // info 知识库列表走网络，浮层装配测试不关心其数据
-jest.mock('../../../hooks/useComposerKnowledgeBases', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useComposerKnowledgeBases', () => ({
 	useComposerKnowledgeBases: () => ({
 		bases: [],
 		selectedIds: [],
@@ -50,7 +50,7 @@ jest.mock('../../../hooks/useComposerKnowledgeBases', () => ({
 	}),
 }));
 // info MCP 实时状态走 SSE，浮层装配测试不建立真实连接
-jest.mock('../../../hooks/useMcpStatusEvents', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useMcpStatusEvents', () => ({
 	useMcpStatusEvents: () => ({
 		statuses: {},
 		connected: false,
@@ -59,13 +59,13 @@ jest.mock('../../../hooks/useMcpStatusEvents', () => ({
 	}),
 }));
 // info 联网搜索配置走网络，浮层装配测试按不可用处理
-jest.mock('../../../hooks/useWebSearchAvailability', () => ({
+jest.mock('../../../../../../../agent-chat/src/hooks/useWebSearchAvailability', () => ({
 	useWebSearchAvailability: () => ({ available: false, loaded: true }),
 	notifyWebSearchConfigChanged: jest.fn(),
 }));
 // info 壳上下文：只提供浮层数据源所需最小切片
-jest.mock('../../shell/appShellContexts', () => ({
-	...jest.requireActual('../../shell/appShellContexts'),
+jest.mock('../../../../../../../agent-chat/src/components/shell/appShellContexts', () => ({
+	...jest.requireActual('../../../../../../../agent-chat/src/components/shell/appShellContexts'),
 	useAppShellChromeCore: () => ({
 		shell: undefined,
 		t: (key: string) => key,
@@ -85,10 +85,10 @@ jest.mock('../../shell/appShellContexts', () => ({
 	}),
 }));
 // info pretext 依赖 ESM 文本测量包，jsdom 下不需要真实排版
-jest.mock('../../../utils/pretextLayout', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/pretextLayout', () => ({
 	estimateAtMenuContentHeightPx: () => 100,
 }));
-jest.mock('../../../utils/streamingStore', () => ({
+jest.mock('../../../../../../../agent-chat/src/utils/streamingStore', () => ({
 	useStreaming: () => '',
 	useStreamingThinking: () => '',
 	useStreamingToolPreview: () => null,

@@ -13,7 +13,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { bootstrapWindowTheme, subscribeWindowTheme } from '../ide/src/features/yuna/utils/themeBootstrap';
-import { appearanceSettingsColorVars } from '../ide/src/features/yuna/utils/appearanceSettings';
+import { appearanceSettingsColorVars } from '../agent-chat/src/utils/appearanceSettings';
 import { AppErrorBoundary } from '../ide/src/features/yuna/components/shell/AppErrorBoundary';
 import { attachWindowDrag } from './src/windowDrag';
 import { handleExternalLinks } from './src/desktop';

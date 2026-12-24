@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
-import type { TerminalRenderTheme } from '../../terminalShared/terminalXtermFactory';
+import type { TerminalRenderTheme } from '../../../../../../../agent-chat/src/components/terminalShared/terminalXtermFactory';
 import {
 	loadTerminalSettings,
 	subscribeTerminalSettings,
 	type TerminalAppSettings,
-} from '../terminalShared/terminalSettings';
-import { subscribeColorSchemeChange } from '../../../utils/themeChangeBus';
+} from '../../../../../../../agent-chat/src/components/editor/terminalShared/terminalSettings';
+import { subscribeColorSchemeChange } from '../../../../../../../agent-chat/src/utils/themeChangeBus';
 
 // 读取 CSS 变量值，失败回退默认色
 function readCssVar(name: string, fallback: string): string {

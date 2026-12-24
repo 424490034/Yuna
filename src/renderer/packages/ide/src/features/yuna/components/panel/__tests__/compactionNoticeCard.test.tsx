@@ -4,9 +4,9 @@
  * 死路告警常驻展示（不随展开态隐藏）。
  */
 import { fireEvent, render } from '@testing-library/react';
-import { I18nProvider } from '../../../i18n/I18nContext';
-import { CompactionNoticeCard } from '../CompactionNoticeCard';
-import type { ChatCompactionMeta } from '../../../types/threadTypes';
+import { I18nProvider } from '../../../../../../../agent-chat/src/i18n/I18nContext';
+import { CompactionNoticeCard } from '../../../../../../../agent-chat/src/components/panel/CompactionNoticeCard';
+import type { ChatCompactionMeta } from '../../../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造压缩元数据基线 */
 function makeMeta(overrides: Partial<ChatCompactionMeta> = {}): ChatCompactionMeta {

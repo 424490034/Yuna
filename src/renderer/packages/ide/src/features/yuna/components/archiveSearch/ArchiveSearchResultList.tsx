@@ -1,11 +1,11 @@
 /** 归档检索结果列表：会话标题、元信息与命中片段 */
 
-import type { TFunction } from '../../i18n';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import type {
   ArchiveSearchHit,
   ArchiveSearchMatch,
   ArchiveSearchMatchSource,
-} from '../../types/sessionPackRpcTypes';
+} from '../../../../../../agent-chat/src/types/sessionPackRpcTypes';
 
 /** 单条命中最多展示的消息片段数 */
 const MAX_SNIPPET_LINES = 3;

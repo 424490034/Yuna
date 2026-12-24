@@ -4,7 +4,7 @@
  * 背景：动态可视化组件围栏（```dynamic-ui）此前落入 markdown 段，在分析期
  * 直接渲染 iframe 导致持续闪动。切段后独立成段，由渲染层按上下文分派占位卡或完整组件。
  */
-import { segmentAssistantContentUnified } from '../agentChatSegments';
+import { segmentAssistantContentUnified } from '../../../../../../agent-chat/src/utils/agentChatSegments';
 
 /** 最小 TFunction 替身（键缺失原样返回，与实现回退一致） */
 const t = (key: string, vars?: Record<string, unknown>) => {
