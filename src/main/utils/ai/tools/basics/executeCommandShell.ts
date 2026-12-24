@@ -338,6 +338,13 @@ export function translateCommandForShell(
     return command;
   }
 
+  // info 无需兼容改写时直接返回，避免逐字符扫描命令
+  if (
+    !/>|&&|\|\||(?:^|[\s;])(?:cd|chdir)(?:\s|\/|$)/i.test(command)
+  ) {
+    return command;
+  }
+
   // info 切分顶层链；无 && / || 时仅需处理 cd /d 与重定向规范化
   const chain = splitCommandChain(command);
   if (!chain) {
@@ -366,12 +373,57 @@ export function translateCommandForShell(
   return buildPowerShell51Chain(chain);
 }
 
+/** shell 配置缓存 */
+let cachedShellConfig: { key: string; config: ShellConfig } | null = null;
+
+/**
+ * 构造 shell 配置缓存键，环境中的路径来源变化时重新解析
+ * @returns 缓存键
+ */
+function getShellConfigCacheKey(): string {
+  if (process.platform === 'win32') {
+    return [
+      'win32',
+      process.env.PATH ?? '',
+      process.env.ProgramFiles ?? '',
+      process.env.PROGRAMFILES ?? '',
+      process.env.ProgramW6432 ?? '',
+      process.env.SystemRoot ?? '',
+      process.env.WINDIR ?? '',
+    ].join('\u0000');
+  }
+  return ['posix', process.env.PATH ?? '', process.env.SHELL ?? ''].join('\u0000');
+}
+
+/**
+ * 清空 shell 配置缓存（测试用）
+ */
+export function resetShellConfigCacheForTest(): void {
+  cachedShellConfig = null;
+}
+
 /**
  * 获取 shell 配置
  * Windows 上使用 PowerShell，POSIX 上根据 SHELL 环境变量或 PATH 解析
  * @returns shell 配置 { shell, args }
  */
 export function getShellConfig(): ShellConfig {
+  const cacheKey = getShellConfigCacheKey();
+  const cached = cachedShellConfig;
+  if (cached && cached.key === cacheKey) {
+    return { shell: cached.config.shell, args: [...cached.config.args] };
+  }
+
+  const config = resolveShellConfig();
+  cachedShellConfig = { key: cacheKey, config };
+  return { shell: config.shell, args: [...config.args] };
+}
+
+/**
+ * 解析当前平台的 shell 配置
+ * @returns shell 配置
+ */
+function resolveShellConfig(): ShellConfig {
   if (process.platform === 'win32') {
     return {
       shell: resolvePowerShellPath(),
@@ -401,6 +453,38 @@ export function getShellConfig(): ShellConfig {
   const shell =
     resolveShellFromPath('sh') ?? resolveShellFromPath('bash') ?? 'sh';
   return { shell, args: getPosixShellArgs(shell) };
+}
+
+/**
+ * 为 PowerShell 子进程补充默认的遥测与更新检查行为，保留调用方显式配置
+ * @param env - 原始环境变量
+ * @param shellPath - shell 可执行文件路径
+ * @returns 环境变量（无需修改时返回原对象）
+ */
+export function withPowerShellStartupEnvironment(
+  env: NodeJS.ProcessEnv,
+  shellPath: string,
+): NodeJS.ProcessEnv {
+  if (process.platform !== 'win32' || !isPowerShellFamily(shellPath)) {
+    return env;
+  }
+  const hasKey = (key: string): boolean =>
+    Object.keys(env).some((name) => name.toLowerCase() === key.toLowerCase());
+  if (
+    hasKey('POWERSHELL_TELEMETRY_OPTOUT') &&
+    hasKey('POWERSHELL_UPDATECHECK')
+  ) {
+    return env;
+  }
+  return {
+    ...env,
+    ...(hasKey('POWERSHELL_TELEMETRY_OPTOUT')
+      ? {}
+      : { POWERSHELL_TELEMETRY_OPTOUT: '1' }),
+    ...(hasKey('POWERSHELL_UPDATECHECK')
+      ? {}
+      : { POWERSHELL_UPDATECHECK: 'Off' }),
+  };
 }
 
 /**

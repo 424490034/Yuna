@@ -80,6 +80,17 @@ CUA 动画零权重跳过、帧转发与预览的包内优化随 `0.4.0-alpha.1`
 - `session-title` 投影缓存等依赖官方会话投影链路的优化，目标路径不同，未强行改入。
 - Cordis 错误栈延迟、共享工具行监听器等提交位于官方 UI 工具包与 vendor Cordis；目标自有工具卡与上下文垫片结构不同，本轮只采用可见性延迟原则，不整段搬运。
 
+### 6.5 会话型 PowerShell 与高频渲染热路径
+
+- Windows 下 `executeCommand` 在能确定会话键时复用同一 PowerShell 宿主，同一对话的变量、函数、当前目录与环境变量会保留；首次启动约 0.34 秒，随后短命令不再重复支付进程启动成本。无会话键时仍走一次性 PowerShell，非 Windows 路径不变。
+- 命令经独立命名管道送入，子进程标准输入与协议通道分离；同一会话调用串行执行，空闲 15 分钟回收，最多保留 16 个会话。超时或外部取消会终止进程树、返回当前输出并释放会话，下一条命令自动重建，避免旧状态残留。
+- 宿主在同一作用域执行命令，标准输出经 `Out-String -Stream` 在稳定结果行之前写出；标准错误由单独结束标识确认后再结算，保留 PowerShell 表格格式、stdout/stderr 分离与真实退出码。会话级接口不再需要每次命令重新解析 shell。
+- shell 配置按路径类环境变量组成的缓存键复用，环境变化时重新解析；命令翻译在不存在重定向、链操作符或 `cd /d` 改写点时直接返回，避免逐字符扫描。PowerShell 子进程默认注入 `POWERSHELL_TELEMETRY_OPTOUT=1` 与 `POWERSHELL_UPDATECHECK=Off`，已显式配置的值保持不变。
+- 本机微基准（PowerShell 7，12 次短命令复用）：首次会话启动约 340ms，复用调用中位 0.5ms；一次性命令 8 次中位 285ms。该数据只衡量短命令执行通道，不代表完整工具调用或模型轮次的端到端耗时。
+- DSH 会话视图装配原先对每个助手实时片段同步全量重放。现在仅含实时片段的窗口变化合并到下一个动画帧装配一次，普通事件、结算与 Definition 注册变化仍立即装配；回归用 30 个同帧片段断言只触发一次装配。
+- grep 结果卡的 Monaco 着色增加 280px 视口观察，远离视口的卡片进入视口后才发起着色；已有 read 结果卡和聊天大代码块已具备视口/空闲延迟，未重复改造。
+- 批量探测与按名查询复核后未新增实现：目标插件面板已在同一请求内复用安装扫描结果，扫描与目录快照均有代际缓存和在途去重；`searchPlugins` 需要用完整已安装集合同时检索并标注市场结果，按名称裁剪会改变语义，因此保留现有路径。
+
 ## 七、验证记录
 
 - `scripts/check-dependency-placement.mjs`：通过（依赖放置正确）。
@@ -88,6 +99,7 @@ CUA 动画零权重跳过、帧转发与预览的包内优化随 `0.4.0-alpha.1`
 - 关联 Jest：基础同步相关集合 155 个套件、1361 项测试全部通过；追加性能优化后，插件主进程 144 个套件、1304 项测试通过，工具卡 7 个套件、29 项测试通过。新增任务模型数据面/组件测试 11 项，CUA 预览工厂回归测试 6 项通过。
 - TypeScript：追加优化后最终 `pnpm run typecheck` 退出码 0。
 - 改动文件 lint：追加优化后 `pnpm run lint:changed` 退出码 0；规则检查 `pnpm run rules:check` 全部通过。
+- 本轮 PowerShell 会话、经过 tool adapter 的会话键传递、会话视图合并与 grep 离屏着色：8 个 Jest 套件、56 项测试通过；最终 typecheck、lint:changed、rules:check 再次通过。
 - 规则与打包资源：`pnpm run rules:check`、`pnpm run check:package-resources` 均通过。
 - 实机：以 `PORT=5317`、CDP `9313`、Inspector `9314`、专用 userData 启动 `start:debug:ide`。生态→插件页显示“自动电脑操作”卡片、预览图实际加载为 640×360，配置入口可打开；CUA 设置详情在浅色与深色主题下均完整可读。默认开关实测为：CUA 开启、实时预览开、操作动画开、系统键鼠开关开，系统键鼠说明为“无需再次确认”。CUA host 远程返回 `platform=windows`、`sessionLocked=false`、`captureAvailable=true`、`helper=dsh-cua-windows`，预览与动画均可用；`models/catalog` 与 `settings/describe` 远程面正常返回。
 - 实机启动环境：代理壳默认继承 `ELECTRON_RUN_AS_NODE=1`，需在该 worktree 的测试启动命令中移除，否则 Electron 被当作普通 Node 执行；此变量未写入仓库。

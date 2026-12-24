@@ -1,7 +1,11 @@
 /**
  * @jest-environment node
  */
-import type { DshSessionEvent, DshSessionEventEntry } from '../../../../../../../../../shared/ide/dshSessionEventTypes';
+import type {
+  DshEventWindowSnapshot,
+  DshSessionEvent,
+  DshSessionEventEntry,
+} from '../../../../../../../../../shared/ide/dshSessionEventTypes';
 import {
   DshConversationRuntime,
   type DshConversationViewBuilder,
@@ -16,17 +20,27 @@ function event(type: string, seq: number, data: DshSessionEvent['data']): DshSes
 function sourceOf(initial: readonly DshSessionEvent[] = []): {
   source: DshSessionEventSource;
   append(event: DshSessionEvent): void;
+  appendTransient(attemptId: string, seq: number): void;
 } {
-  let entries: DshSessionEventEntry[] = initial.map((item) => ({ type: 'event', event: item }));
-  let revision = 0;
+  let snapshot: DshEventWindowSnapshot = {
+    entries: initial.map((item) => ({ type: 'event', event: item })),
+    hasMore: false,
+    revision: 0,
+    change: { kind: 'replace', entries: initial.map((item) => ({ type: 'event', event: item })) },
+  };
   const listeners = new Set<() => void>();
-  const source: DshSessionEventSource = {
-    getSnapshot: () => ({
+  const publish = (entry: DshSessionEventEntry): void => {
+    const entries = [...snapshot.entries, entry];
+    snapshot = {
       entries,
       hasMore: false,
-      revision,
-      change: { kind: 'replace', entries },
-    }),
+      revision: snapshot.revision + 1,
+      change: { kind: 'append', entries: [entry] },
+    };
+    for (const listener of [...listeners]) listener();
+  };
+  const source: DshSessionEventSource = {
+    getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -35,9 +49,23 @@ function sourceOf(initial: readonly DshSessionEvent[] = []): {
   return {
     source,
     append(item) {
-      entries = [...entries, { type: 'event', event: item }];
-      revision += 1;
-      for (const listener of [...listeners]) listener();
+      publish({ type: 'event', event: item });
+    },
+    appendTransient(attemptId, seq) {
+      publish({
+        type: 'transient',
+        event: {
+          type: 'assistant/live-chunk',
+          seq,
+          time: seq,
+          data: {
+            attemptId,
+            turn: 1,
+            step: 1,
+            chunk: { type: 'text-delta', index: 0, text: `c${seq}` },
+          },
+        },
+      });
     },
   };
 }
@@ -187,5 +215,88 @@ describe('DshConversationRuntime', () => {
       ['exclusive', 'two'],
       ['fallback', 'test/unknown'],
     ]);
+  });
+
+  it('同一帧内的实时助手片段合并为一次会话视图装配', () => {
+    const originalRequest = globalThis.requestAnimationFrame;
+    const originalCancel = globalThis.cancelAnimationFrame;
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 1;
+    Object.defineProperty(globalThis, 'requestAnimationFrame', {
+      configurable: true,
+      value: (callback: FrameRequestCallback): number => {
+        const id = nextFrame++;
+        frames.set(id, callback);
+        return id;
+      },
+    });
+    Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+      configurable: true,
+      value: (id: number): void => {
+        frames.delete(id);
+      },
+    });
+    try {
+      const runtime = new DshConversationRuntime();
+      let assemblyCount = 0;
+      runtime.views.register({
+        target: 'demo',
+        create: () => ({
+          replace: (input) => {
+            assemblyCount += 1;
+            return { nodes: input.nodes };
+          },
+        }),
+        isActive: () => false,
+      });
+      const feed = sourceOf();
+      const binding = { eventSource: feed.source } as Parameters<DshConversationRuntime['sourceFor']>[0];
+      const source = runtime.sourceFor(binding);
+      const listener = jest.fn();
+      const unsubscribe = source.subscribe(listener);
+      const initialAssemblies = assemblyCount;
+      listener.mockClear();
+
+      for (let index = 0; index < 30; index += 1) {
+        feed.appendTransient('attempt-1', index);
+      }
+      expect(assemblyCount).toBe(initialAssemblies);
+      expect(listener).not.toHaveBeenCalled();
+      expect(frames.size).toBe(1);
+
+      for (const [id, callback] of [...frames]) {
+        frames.delete(id);
+        callback(0);
+      }
+      expect(assemblyCount).toBe(initialAssemblies + 1);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      for (let index = 30; index < 33; index += 1) {
+        feed.appendTransient('attempt-1', index);
+      }
+      expect(frames.size).toBe(1);
+      feed.append(event('test/durable', 1, {}));
+      expect(frames.size).toBe(0);
+      expect(assemblyCount).toBe(initialAssemblies + 2);
+      expect(listener).toHaveBeenCalledTimes(2);
+      unsubscribe();
+    } finally {
+      if (originalRequest === undefined) {
+        delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+      } else {
+        Object.defineProperty(globalThis, 'requestAnimationFrame', {
+          configurable: true,
+          value: originalRequest,
+        });
+      }
+      if (originalCancel === undefined) {
+        delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+      } else {
+        Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+          configurable: true,
+          value: originalCancel,
+        });
+      }
+    }
   });
 });

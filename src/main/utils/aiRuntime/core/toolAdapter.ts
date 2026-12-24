@@ -284,7 +284,7 @@ function convertToAiTool(
                 toolCallId: sdkToolCallId,
                 signal,
                 runId: '',
-                sessionKey: '',
+                sessionKey: conversationId ?? '',
                 timestamp: Date.now(),
                 metadata: requestContext ? { requestContext } : undefined,
               })
