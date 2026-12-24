@@ -280,6 +280,8 @@ export type Routine = {
   next_run: number | null; running: boolean; last_run: RoutineRun | null
   category: 'schedule' | 'event'; event?: EventState; note?: string
   describe?: string   // 触发方式的一句话（服务端按界面语言写好；事件的来源说明只有服务端知道）
+  chat_id?: number | null   // 汇报地群聊（null/缺省 = 结果发 Bot 私聊）
+  lead_agenda?: boolean     // 团队群「交调度员安排」：到点唤醒群调度员拆任务，不派后台任务
 }
 export type SourceField = {
   key: string; label: string; type: 'text' | 'textarea' | 'url' | 'number' | 'select' | 'multi' | 'bool' | 'secret' | 'list'

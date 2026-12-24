@@ -18,7 +18,7 @@ use crate::registry::{Call, Out, POLL, PUSH};
 use crate::router::{self, Dispatch};
 use crate::task::Task;
 use crate::web::{ApiError, Body, Peer, Res, ok};
-use crate::{bots, config, events, i18n, memory, providers, py, server};
+use crate::{bots, config, events, groups, i18n, memory, providers, py, server};
 use axum::extract::Path;
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
@@ -42,13 +42,10 @@ pub const EVENT_START: &str = "<<<事件原文开始>>>";
 pub const EVENT_END: &str = "<<<事件原文结束>>>";
 
 fn quiet_hint() -> String {
-    format!(
-        "这次没有值得告诉用户的新内容时（比如没有新邮件、和上次一样、事件不需要处理），结果只写 {QUIET} 这几个字，不写别的，用户就不会被打扰。"
-    )
+    format!("这次没有值得告诉用户的新内容时（比如没有新邮件、和上次一样、事件不需要处理），结果只写 {QUIET} 这几个字，不写别的，用户就不会被打扰。")
 }
 
-static QUIET_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^\s*[\[【]?\s*(无新内容|没有新内容|nothing new)\s*[\]】]?\s*[。.!！]?\s*$").unwrap());
+static QUIET_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*[\[【]?\s*(无新内容|没有新内容|nothing new)\s*[\]】]?\s*[。.!！]?\s*$").unwrap());
 
 /// routine_id -> 正在跑的 run id
 static RUNNING: LazyLock<Mutex<HashMap<i64, i64>>> = LazyLock::new(Default::default);
@@ -66,19 +63,20 @@ pub fn migrate() {
           id integer primary key, routine_id integer, ts real, source text, status text, task_id integer,
           detail text default '', finished real);",
     );
+    // 群汇报地（v3）：chat_id 非空时结果落群；团队群可交调度员安排（lead_agenda）。
+    // 必须在建表之后：表不存在时 alter 会失败，新库就永远没有这两列
+    db::add_column("routines", "chat_id", "integer");
+    db::add_column("routines", "lead_agenda", "integer not null default 0");
     // 旧版的 webhook 定时任务 → source=webhook 的事件（旧地址 /hooks/<名字> 照旧能用）
     for r in db::rows("select id, name, trigger from routines", []) {
         let t = r.j(2);
         if t["kind"] == "webhook" {
-            db::exec(
-                "update routines set trigger=?, next_run=null where id=?",
-                params![py::dumps_u(&events::migrate_legacy(&t, &r.s(1))), r.i(0)],
-            );
+            db::exec("update routines set trigger=?, next_run=null where id=?", params![py::dumps_u(&events::migrate_legacy(&t, &r.s(1))), r.i(0)]);
         }
     }
 }
 
-const COLS: &str = "id, bot_id, name, prompt, skill, trigger, enabled, next_run, created, updated";
+const COLS: &str = "id, bot_id, name, prompt, skill, trigger, enabled, next_run, created, updated, chat_id, lead_agenda";
 
 fn row_out(r: &[Value]) -> Value {
     let r = r.to_vec();
@@ -86,7 +84,8 @@ fn row_out(r: &[Value]) -> Value {
     let t = r.j(5);
     let mut out = json!({"id": i, "bot_id": r[1], "name": r[2], "prompt": r.s(3), "skill": r.s(4), "trigger": t,
         "enabled": r.i(6) != 0, "next_run": r[7], "created": r[8], "updated": r[9], "running": is_running(i),
-        "last_run": last_run(i), "category": if t["kind"] == "event" { "event" } else { "schedule" }, "describe": describe(&t, None)});
+        "last_run": last_run(i), "category": if t["kind"] == "event" { "event" } else { "schedule" }, "describe": describe(&t, None),
+        "chat_id": r.i(10), "lead_agenda": r.i(11) != 0});
     if t["kind"] == "event" {
         let src = events::get_source(t["source"].as_str().unwrap_or(""));
         let mut e = events::state_of(i);
@@ -115,22 +114,16 @@ fn run_out(r: &[Value]) -> Value {
 }
 
 pub fn last_run(rid: i64) -> Value {
-    db::row(
-        "select id, ts, source, status, task_id, detail, finished from routine_runs where routine_id=? order by id desc limit 1",
-        params![rid],
-    )
-    .map(|r| run_out(&r))
-    .unwrap_or(Value::Null)
+    db::row("select id, ts, source, status, task_id, detail, finished from routine_runs where routine_id=? order by id desc limit 1", params![rid])
+        .map(|r| run_out(&r))
+        .unwrap_or(Value::Null)
 }
 
 pub fn runs(rid: i64) -> Vec<Value> {
-    db::rows(
-        "select id, ts, source, status, task_id, detail, finished from routine_runs where routine_id=? order by id desc limit ?",
-        params![rid, KEEP_RUNS],
-    )
-    .iter()
-    .map(|r| run_out(r))
-    .collect()
+    db::rows("select id, ts, source, status, task_id, detail, finished from routine_runs where routine_id=? order by id desc limit ?", params![rid, KEEP_RUNS])
+        .iter()
+        .map(|r| run_out(r))
+        .collect()
 }
 
 // ---------- 时间计算 ----------
@@ -138,10 +131,7 @@ static HM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([01]\d|2[0-3]):[0-5
 static H1: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d:[0-5]\d$").unwrap());
 
 fn times_of(t: &Value) -> Result<Vec<String>, String> {
-    let mut times: Vec<String> = t["times"]
-        .as_array()
-        .map(|a| a.iter().map(|x| py::str_of(x).trim().to_string()).filter(|x| !x.is_empty()).collect())
-        .unwrap_or_default();
+    let mut times: Vec<String> = t["times"].as_array().map(|a| a.iter().map(|x| py::str_of(x).trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
     times = times.into_iter().map(|x| if H1.is_match(&x) { format!("0{x}") } else { x }).collect();
     if times.is_empty() || !times.iter().all(|x| HM.is_match(x)) {
         return Err(t!("时间要写成 HH:MM，比如 09:00"));
@@ -331,6 +321,22 @@ pub fn save(bot_id: i64, data: &Value, rid: Option<i64>) -> Result<Value, String
     let skill = pick("skill").trim().trim_start_matches('/').to_string();
     let raw = if py::truthy(&data["trigger"]) { data["trigger"].clone() } else { cur["trigger"].clone() };
     let trig = clean_trigger(&raw, &cur["trigger"])?;
+    // 汇报地：显式给了用显式的（null/0 表示回落 Bot 私聊）；没给保留旧值
+    let chat_id = if data.get("chat_id").is_some() { data["chat_id"].as_i64().filter(|c| *c != 0) } else { old.as_ref().and_then(|o| o["chat_id"].as_i64().filter(|c| *c != 0)) };
+    let lead_agenda = if data.get("lead_agenda").is_some() { py::truthy(&data["lead_agenda"]) } else { old.as_ref().is_some_and(|o| o["lead_agenda"].as_i64().unwrap_or(0) != 0) };
+    if let Some(cid) = chat_id {
+        let Some(chat) = bots::chat(cid).filter(|c| c["kind"] == "group") else {
+            return Err(t!("汇报地必须是群聊"));
+        };
+        if !bots::ids_of(&chat).contains(&bot_id) {
+            return Err(t!("执行者不在「{title}」群里，先把 Bot 加进群再指定汇报地", title = py::str_of(&chat["title"])));
+        }
+        if lead_agenda && !crate::team::enabled(&chat) {
+            return Err(t!("「交调度员安排」只在开启团队模式的群里可用"));
+        }
+    } else if data.get("lead_agenda").is_some() && py::truthy(&data["lead_agenda"]) {
+        return Err(t!("「交调度员安排」需要先选一个汇报群"));
+    }
     let enabled = py::truthy(if data.get("enabled").is_some() { &data["enabled"] } else { &cur["enabled"] });
     if name.is_empty() {
         return Err(t!("名字不能为空"));
@@ -355,8 +361,8 @@ pub fn save(bot_id: i64, data: &Value, rid: Option<i64>) -> Result<Value, String
                 events::reset(rid);
             }
             db::exec(
-                "update routines set name=?, prompt=?, skill=?, trigger=?, enabled=?, next_run=?, updated=? where id=?",
-                params![name, prompt, skill, tj, enabled as i64, if keep_next { onext } else { nxt }, now, rid],
+                "update routines set name=?, prompt=?, skill=?, trigger=?, enabled=?, next_run=?, updated=?, chat_id=?, lead_agenda=? where id=?",
+                params![name, prompt, skill, tj, enabled as i64, if keep_next { onext } else { nxt }, now, chat_id, lead_agenda as i64, rid],
             );
             rid
         }
@@ -365,8 +371,8 @@ pub fn save(bot_id: i64, data: &Value, rid: Option<i64>) -> Result<Value, String
                 return Err(t!("每个 Bot 最多 {n} 个定时任务和事件", n = MAX_PER_BOT));
             }
             db::insert(
-                "insert into routines(bot_id, name, prompt, skill, trigger, enabled, next_run, created, updated) values(?,?,?,?,?,?,?,?,?)",
-                params![bot_id, name, prompt, skill, tj, enabled as i64, nxt, now, now],
+                "insert into routines(bot_id, name, prompt, skill, trigger, enabled, next_run, created, updated, chat_id, lead_agenda) values(?,?,?,?,?,?,?,?,?,?,?)",
+                params![bot_id, name, prompt, skill, tj, enabled as i64, nxt, now, now, chat_id, lead_agenda as i64],
             )
         }
     };
@@ -415,18 +421,12 @@ pub fn record(rid: i64, source: &str, status: &str, detail: &str, task_id: Optio
         "insert into routine_runs(routine_id, ts, source, status, task_id, detail, finished) values(?,?,?,?,?,?,?)",
         params![rid, now, source, status, task_id, py::head(detail, 300), if status == "running" { None } else { Some(now) }],
     );
-    db::exec(
-        "delete from routine_runs where routine_id=? and id not in (select id from routine_runs where routine_id=? order by id desc limit ?)",
-        params![rid, rid, KEEP_RUNS],
-    );
+    db::exec("delete from routine_runs where routine_id=? and id not in (select id from routine_runs where routine_id=? order by id desc limit ?)", params![rid, rid, KEEP_RUNS]);
     id
 }
 
 fn finish(run_id: i64, status: &str, detail: &str) {
-    db::exec(
-        "update routine_runs set status=?, detail=?, finished=? where id=?",
-        params![status, py::head(detail, 300), py::now(), run_id],
-    );
+    db::exec("update routine_runs set status=?, detail=?, finished=? where id=?", params![status, py::head(detail, 300), py::now(), run_id]);
 }
 
 pub fn changed(r: &Value) {
@@ -452,18 +452,11 @@ pub async fn llm_filter(rule: &str, text: &str, bot_id: Option<i64>) -> Result<(
         {"role": "user", "content": format!("规则：{rule}\n\n事件：\n{}", py::head(text, 6000))}
     ]);
     let who = memory::Who { bot_id, ..memory::who() };
-    let resp = memory::WHO
-        .scope(who, providers::complete_role("filter", &msgs, Some(json!({"type": "json_object"}))))
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = memory::WHO.scope(who, providers::complete_role("filter", &msgs, Some(json!({"type": "json_object"})))).await.map_err(|e| e.to_string())?;
     match serde_json::from_str::<Value>(&resp.content) {
-        Ok(d) if d.is_object() => Ok((
-            py::truthy(&d["handle"]),
-            d["reason"]
-                .as_str()
-                .map(String::from)
-                .unwrap_or_else(|| if d["reason"].is_null() { String::new() } else { py::str_of(&d["reason"]) }),
-        )),
+        Ok(d) if d.is_object() => {
+            Ok((py::truthy(&d["handle"]), d["reason"].as_str().map(String::from).unwrap_or_else(|| if d["reason"].is_null() { String::new() } else { py::str_of(&d["reason"]) })))
+        }
         _ => Ok((true, t!("过滤结果解析失败，默认放行"))),
     }
 }
@@ -519,16 +512,10 @@ pub fn is_quiet(result: &str) -> bool {
 }
 
 pub fn last_result(rid: i64) -> String {
-    let Some(row) = db::row(
-        "select task_id from routine_runs where routine_id=? and status='done' and task_id is not null order by id desc limit 1",
-        params![rid],
-    ) else {
+    let Some(row) = db::row("select task_id from routine_runs where routine_id=? and status='done' and task_id is not null order by id desc limit 1", params![rid]) else {
         return String::new();
     };
-    let m = db::row(
-        "select content from messages where role='task' and json_extract(meta, '$.kind')='result' and json_extract(meta, '$.task_id')=?",
-        params![row.i(0)],
-    );
+    let m = db::row("select content from messages where role='task' and json_extract(meta, '$.kind')='result' and json_extract(meta, '$.task_id')=?", params![row.i(0)]);
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[任务 #\d+ 结果\]\n?").unwrap());
     m.map(|m| py::head(&RE.replace(&m.s(0), ""), LAST_CHARS)).unwrap_or_default()
 }
@@ -548,8 +535,38 @@ pub async fn fire(r: Value, source: &str, event: String) -> Value {
     let run_id = record(rid, source, "running", "", None);
     RUNNING.lock().insert(rid, run_id);
     let quiet = source != "test";
+    // 汇报地：chat_id 指到群（结果与任务卡落群）；团队群可改「议程模式」交给调度员安排
+    let chat_id = r["chat_id"].as_i64().filter(|c| *c != 0);
+    if let Some(cid) = chat_id.filter(|_| py::truthy(&r["lead_agenda"])) {
+        let Some(chat) = bots::chat(cid).filter(|c| c["kind"] == "group" && crate::team::enabled(&c)) else {
+            RUNNING.lock().remove(&rid);
+            finish(run_id, "failed", &t!("汇报群不存在或未开启团队模式"));
+            changed(&r);
+            return json!({"accepted": false, "reason": t!("汇报群不存在或未开启团队模式")});
+        };
+        let lead_id = chat["lead"].as_i64().unwrap_or(0);
+        if lead_id == 0 || !bots::ids_of(&chat).contains(&lead_id) {
+            RUNNING.lock().remove(&rid);
+            finish(run_id, "failed", &t!("群里没有调度员"));
+            changed(&r);
+            return json!({"accepted": false, "reason": t!("群里没有调度员")});
+        }
+        // 议程文本：prompt 或技能说明；调度员自行决定怎么安排
+        let body = if py::truthy(&r["prompt"]) { py::str_of(&r["prompt"]) } else { t!("按技能 /{s} 完成", s = py::str_of(&r["skill"])) };
+        let text = t!(
+            "【定时议程】定时任务「{name}」到点了。\n要做的事：{body}\n请安排执行：可以拆给成员并在任务板跟踪，也可以直接处理；完成后在群里说明结果。",
+            name = py::str_of(&r["name"]),
+            body = body
+        );
+        finish(run_id, "delivered", &t!("已作为议程交给调度员"));
+        changed(&r);
+        let turn = crate::dm::Turn { woke: Some(crate::dm::Woke { kind: "agenda".into(), from: 0, text, edited: vec![] }), ..Default::default() };
+        tokio::spawn(groups::wake(cid, lead_id, turn));
+        return json!({"accepted": true, "delivered": "agenda"});
+    }
     let rt = router::runtime(bot_id);
     let r2 = r.clone();
+    let r3 = r.clone();
     let done: crate::task::OnDone = Box::new(move |task: Arc<Task>| {
         Box::pin(async move {
             RUNNING.lock().remove(&rid);
@@ -562,6 +579,18 @@ pub async fn fire(r: Value, source: &str, event: String) -> Value {
             } else {
                 finish(run_id, &status, &py::head(&result, 300));
             }
+            // 群汇报地：终态在群里落一条可见记录（仅终态；开始由标准任务卡承载）
+            if let Some(cid) = chat_id {
+                let head = py::head(&result, 300);
+                let line = if q {
+                    t!("[定时] {name}：没有新内容", name = py::str_of(&r3["name"]))
+                } else if status == "done" {
+                    t!("[定时] {name} 完成：{head}", name = py::str_of(&r3["name"]), head = head)
+                } else {
+                    t!("[定时] {name} 失败（{status}）：{head}", name = py::str_of(&r3["name"]), status = status, head = head)
+                };
+                groups::note(cid, &line);
+            }
             changed(&r2);
             if is_event(&r2) {
                 events::after_run(&r2).await;
@@ -573,6 +602,7 @@ pub async fn fire(r: Value, source: &str, event: String) -> Value {
             goal: goal_for(&r, &event),
             mode: "single".into(),
             background: true,
+            chat_id,
             on_done: Some(done),
             label: format!("[{} {}]", noun(&r), py::str_of(&r["name"])),
             quiet_ok: quiet,
@@ -634,11 +664,7 @@ pub fn import_legacy(bot_id: i64) {
         };
         let p = if py::truthy(&t["prompt"]) { py::str_of(&t["prompt"]) } else { py::str_of(&t["name"]) };
         let prompt = p.replace("{event}", "").trim().to_string();
-        let _ = save(
-            bot_id,
-            &json!({"name": t["name"], "prompt": prompt, "trigger": trig, "enabled": t.get("enabled").cloned().unwrap_or(json!(true))}),
-            None,
-        );
+        let _ = save(bot_id, &json!({"name": t["name"], "prompt": prompt, "trigger": trig, "enabled": t.get("enabled").cloned().unwrap_or(json!(true))}), None);
     }
     memory::set_setting_raw("triggers_imported", "1");
 }
@@ -715,8 +741,7 @@ fn when(r: &Value, full: bool) -> String {
 
 fn run_line(run: &Value, full: bool) -> String {
     let status = run["status"].as_str().unwrap_or("");
-    let mut s =
-        format!("{} {} {}", hm(run["ts"].as_f64().unwrap_or(0.0)), source_word(run["source"].as_str().unwrap_or("")), status_word(status));
+    let mut s = format!("{} {} {}", hm(run["ts"].as_f64().unwrap_or(0.0)), source_word(run["source"].as_str().unwrap_or("")), status_word(status));
     let detail = run["detail"].as_str().unwrap_or("");
     if !detail.is_empty() && status != "running" && status != "quiet" && (full || status != "done") {
         s += &format!("：{}", detail.replace('\n', " "));
@@ -728,11 +753,7 @@ fn run_line(run: &Value, full: bool) -> String {
 }
 
 fn not_mine(me: &Value) -> String {
-    if me["is_primary"] == true {
-        String::new()
-    } else {
-        format!("（只能管你自己的，别的 Bot 的归主 Bot「{}」管）", bots::primary_name())
-    }
+    if me["is_primary"] == true { String::new() } else { format!("（只能管你自己的，别的 Bot 的归主 Bot「{}」管）", bots::primary_name()) }
 }
 
 fn mine(me: &Value, rid: &Value) -> Option<Value> {
@@ -776,11 +797,7 @@ fn summary(r: &Value, full: bool) -> String {
         let n = py::char_len(p);
         lines.push(format!(
             "做什么：{}",
-            if full || n <= BRIEF_PROMPT {
-                p.to_string()
-            } else {
-                format!("{}……（共 {n} 字，看全文用 list_routines 填 id）", py::head(p, BRIEF_PROMPT))
-            }
+            if full || n <= BRIEF_PROMPT { p.to_string() } else { format!("{}……（共 {n} 字，看全文用 list_routines 填 id）", py::head(p, BRIEF_PROMPT)) }
         ));
     }
     let sk = r["skill"].as_str().unwrap_or("");
@@ -793,11 +810,8 @@ fn summary(r: &Value, full: bool) -> String {
             lines.push(format!("参数：{}", py::dumps_u(&t["params"])));
         }
         let join = |k: &str| t[k].as_array().map(|a| a.iter().map(py::str_of).collect::<Vec<_>>().join("、")).unwrap_or_default();
-        for (k, v) in [
-            ("只处理含这些词的", join("include")),
-            ("含这些词的不处理", join("exclude")),
-            ("LLM 过滤规则", t["llm_filter"].as_str().unwrap_or("").to_string()),
-        ] {
+        for (k, v) in [("只处理含这些词的", join("include")), ("含这些词的不处理", join("exclude")), ("LLM 过滤规则", t["llm_filter"].as_str().unwrap_or("").to_string())]
+        {
             if !v.is_empty() {
                 lines.push(format!("{k}：{v}"));
             }
@@ -807,11 +821,7 @@ fn summary(r: &Value, full: bool) -> String {
         let rs: Vec<Value> = runs(r["id"].as_i64().unwrap_or(0)).into_iter().take(5).collect();
         lines.push(format!(
             "最近运行：{}",
-            if rs.is_empty() {
-                "还没跑过".to_string()
-            } else {
-                format!("\n{}", rs.iter().map(|x| format!("- {}", run_line(x, true))).collect::<Vec<_>>().join("\n"))
-            }
+            if rs.is_empty() { "还没跑过".to_string() } else { format!("\n{}", rs.iter().map(|x| format!("- {}", run_line(x, true))).collect::<Vec<_>>().join("\n")) }
         ));
     } else if py::truthy(&r["last_run"]) {
         lines.push(format!("上次：{}", run_line(&r["last_run"], false)));
@@ -916,8 +926,7 @@ pub async fn tool_create_event(c: Call) -> Out {
         let head = if py::truthy(&a["source"]) { format!("没有 {sid} 这种事件来源。") } else { "要填 source。".into() };
         return format!("没建成：{head}能用的事件来源和参数：\n{}", events::brief_sources()).into();
     };
-    let mut trig =
-        json!({"kind": "event", "source": src.id, "params": if py::truthy(&a["params"]) { a["params"].clone() } else { json!({}) }});
+    let mut trig = json!({"kind": "event", "source": src.id, "params": if py::truthy(&a["params"]) { a["params"].clone() } else { json!({}) }});
     for k in ["every", "include", "exclude", "llm_filter"] {
         if a.get(k).is_some_and(|v| !v.is_null()) {
             trig[k] = a[k].clone();
@@ -930,14 +939,7 @@ pub async fn tool_create_event(c: Call) -> Out {
             let fs: Vec<String> = src
                 .fields()
                 .iter()
-                .map(|f| {
-                    format!(
-                        "{}（{}{}）",
-                        py::str_of(&f["key"]),
-                        f["label"].as_str().unwrap_or(""),
-                        if py::truthy(&f["required"]) { "，必填" } else { "" }
-                    )
-                })
+                .map(|f| format!("{}（{}{}）", py::str_of(&f["key"]), f["label"].as_str().unwrap_or(""), if py::truthy(&f["required"]) { "，必填" } else { "" }))
                 .collect();
             let fs = fs.join("、");
             return format!("没建成：{e}{}", if fs.is_empty() { String::new() } else { format!("\n{} 的参数：{fs}", src.id) }).into();
@@ -989,11 +991,7 @@ pub async fn tool_update(c: Call) -> Out {
         let mut d = Value::Object(data.clone());
         let ev = is_event(&r);
         if (ev && !skeys.is_empty()) || (!ev && !ekeys.is_empty()) {
-            out.push(format!(
-                "没改 #{}：{}，要换就新建一个、再删掉这个",
-                py::str_of(&rid),
-                if ev { "事件不能改成按时间跑" } else { "定时任务不能改成事件" }
-            ));
+            out.push(format!("没改 #{}：{}，要换就新建一个、再删掉这个", py::str_of(&rid), if ev { "事件不能改成按时间跑" } else { "定时任务不能改成事件" }));
             continue;
         }
         if !skeys.is_empty() {
@@ -1137,8 +1135,7 @@ async fn routine_action(Path((rid, action)): Path<(i64, String)>) -> Res {
         }
         "check" if is_event(&r) => {
             let res = events::poll(r.clone()).await;
-            note =
-                if res["accepted"] == true { t!("有新的，已经交给 Bot") } else { res["reason"].as_str().unwrap_or("").to_string() };
+            note = if res["accepted"] == true { t!("有新的，已经交给 Bot") } else { res["reason"].as_str().unwrap_or("").to_string() };
             r = get(rid).unwrap_or(r);
         }
         "rekey" if py::truthy(&r["trigger"]["key"]) => r = rekey(rid),
@@ -1164,13 +1161,7 @@ async fn routine_runs(Path(rid): Path<i64>) -> Res {
 }
 
 // ---------- Webhook ----------
-async fn webhook(
-    Path(name): Path<String>,
-    h: HeaderMap,
-    peer: Peer,
-    q: crate::web::Q,
-    body: axum::body::Bytes,
-) -> axum::response::Response {
+async fn webhook(Path(name): Path<String>, h: HeaderMap, peer: Peer, q: crate::web::Q, body: axum::body::Bytes) -> axum::response::Response {
     let r = if name.chars().count() >= 16 { events::by_key(&name) } else { None };
     let r = match r {
         Some(r) => r,
@@ -1196,8 +1187,7 @@ async fn webhook(
     if clen > events::MAX_BODY || body.len() > events::MAX_BODY {
         return ApiError::new(413, t!("内容太大")).into_response();
     }
-    let headers: HashMap<String, String> =
-        h.iter().filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_string(), v.to_string()))).collect();
+    let headers: HashMap<String, String> = h.iter().filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_string(), v.to_string()))).collect();
     let bot_id = r["bot_id"].clone();
     match events::on_push(r, headers, body.to_vec(), q.0).await {
         Err(e) => ApiError::new(401, e).into_response(),
@@ -1233,4 +1223,112 @@ pub fn routes() -> axum::Router {
         .route("/api/routines/{rid}/{action}", post(routine_action))
         .route("/hooks/{name}", post(webhook).get(hook_check))
         .layer(axum::extract::DefaultBodyLimit::max(4 << 20))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::params;
+
+    /// 独立临时数据目录（不碰真实 data/，也不和其它测试目录冲突）
+    fn setup() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let tmp = std::env::temp_dir().join("osa-routines-test");
+            let _ = std::fs::remove_dir_all(&tmp);
+            std::fs::create_dir_all(tmp.join("data")).unwrap();
+            let root = tmp.join("root");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("config.yaml"), "providers: {}\nroles: {}\n").unwrap();
+            std::fs::write(tmp.join("config.yaml"), "providers: {}\nroles: {}\n").unwrap();
+            // SAFETY: 测试开头、还没有别的线程读环境变量
+            unsafe {
+                std::env::set_var("OSA_ROOT", &tmp);
+                std::env::set_var("OSA_DATA_DIR", tmp.join("data"));
+                std::env::set_var("OSA_CONFIG", "config.yaml");
+            }
+            crate::memory::migrate();
+            bots::migrate();
+            crate::team::migrate();
+            migrate();
+        });
+    }
+
+    /// 建一个 Bot
+    fn make_bot(name: &str) -> i64 {
+        crate::db::insert("insert into bots(name, avatar, instructions, is_primary, created) values(?, '{}', ?, 0, 0)", params![name, format!("职责：{name}")])
+    }
+
+    /// 每天九点跑一次的触发（校验通过的合法样例）
+    fn daily_trigger() -> Value {
+        json!({"kind": "daily", "times": ["09:00"], "days": []})
+    }
+
+    #[test]
+    fn save_persists_group_target_and_validates() {
+        setup();
+        let lead = make_bot("定时员");
+        let m2 = make_bot("定时员B");
+        let g = bots::create_group(&json!([lead, m2]), "定时小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        // 正常：汇报到群，任务归属群里成员
+        let out = save(lead, &json!({"name": "群早报", "prompt": "发早报", "trigger": daily_trigger(), "chat_id": gid}), None).unwrap();
+        assert_eq!(out["chat_id"], gid);
+        assert_eq!(out["lead_agenda"], false);
+        // 更新时不带 chat_id：保留旧值
+        let upd = save(lead, &json!({"name": "群早报2"}), Some(out["id"].as_i64().unwrap())).unwrap();
+        assert_eq!(upd["chat_id"], gid);
+        // 执行者不在群里：拒绝
+        let outsider = make_bot("定时员C");
+        let r = save(outsider, &json!({"name": "越界", "prompt": "x", "trigger": daily_trigger(), "chat_id": gid}), None);
+        assert!(r.is_err());
+        // 非群聊：拒绝
+        let direct = crate::db::insert("insert into chats(kind, title, bot_ids, updated) values('direct', ?, ?, 0)", params![t!("私聊"), crate::py::dumps_u(&json!([lead]))]);
+        let r2 = save(lead, &json!({"name": "落私聊", "prompt": "x", "trigger": daily_trigger(), "chat_id": direct}), None);
+        assert!(r2.is_err());
+    }
+
+    #[test]
+    fn save_agenda_rules() {
+        setup();
+        let lead = make_bot("议程员");
+        let m2 = make_bot("议程员B");
+        let g = bots::create_group(&json!([lead, m2]), "议程小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        // 未开团队模式的群：交调度员安排被拒
+        let r = save(lead, &json!({"name": "议程", "prompt": "x", "trigger": daily_trigger(), "chat_id": gid, "lead_agenda": true}), None);
+        assert!(r.is_err());
+        // 开启团队模式后可用
+        let ws = std::env::temp_dir().join("osa-routines-test-ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        bots::update(lead, &json!({"workspaces": [ws.to_string_lossy().to_string()]})).unwrap();
+        crate::team::set_team(gid, true, None).unwrap();
+        let out = save(lead, &json!({"name": "议程", "prompt": "x", "trigger": daily_trigger(), "chat_id": gid, "lead_agenda": true}), None).unwrap();
+        assert_eq!(out["lead_agenda"], true);
+        // 没选汇报群却开了议程：拒绝
+        let r2 = save(lead, &json!({"name": "议程2", "prompt": "x", "trigger": daily_trigger(), "lead_agenda": true}), None);
+        assert!(r2.is_err());
+    }
+
+    #[tokio::test]
+    async fn fire_agenda_wakes_lead_and_records() {
+        setup();
+        let lead = make_bot("议程触发员");
+        let m2 = make_bot("议程触发员B");
+        let g = bots::create_group(&json!([lead, m2]), "议程触发小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        let ws = std::env::temp_dir().join("osa-routines-test-ws2");
+        std::fs::create_dir_all(&ws).unwrap();
+        bots::update(lead, &json!({"workspaces": [ws.to_string_lossy().to_string()]})).unwrap();
+        crate::team::set_team(gid, true, None).unwrap();
+        let out = save(lead, &json!({"name": "每晚盘点", "prompt": "盘点任务板", "trigger": daily_trigger(), "chat_id": gid, "lead_agenda": true}), None).unwrap();
+        let rid = out["id"].as_i64().unwrap();
+        let r = get(rid).unwrap();
+        let res = fire(r, "test", String::new()).await;
+        assert_eq!(res["delivered"], "agenda");
+        assert_eq!(res["accepted"], true);
+        // 运行记录落了 delivered 终态
+        let runs = runs(rid);
+        assert_eq!(runs[0]["status"], "delivered");
+    }
 }

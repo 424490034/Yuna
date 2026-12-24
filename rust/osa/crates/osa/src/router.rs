@@ -620,8 +620,8 @@ impl Router {
 
     fn turn_block(&self, turn: &Turn) -> String {
         let Some(woke) = &turn.woke else { return String::new() };
-        // 团队巡检：系统只读提醒，不是用户消息，也不是成员交接
-        if woke.kind == "patrol" {
+        // 团队巡检 / 定时议程：系统输入，不是用户消息，也不是成员交接
+        if woke.kind == "patrol" || woke.kind == "agenda" {
             return format!("\n\n{}", woke.text);
         }
         if woke.kind == "botadmin" {

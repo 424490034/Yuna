@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, loadSkills, openApps, setTeachDraft, showTask, useStore, osaUrl } from '../store'
 import type { Avatar, Bot, MarketSkill, Routine, RoutineRun, Skill, SkillDraft, Trigger } from '../types'
 import { lang, locale, t, tc, tn } from '../i18n'
@@ -17,7 +17,7 @@ const DAYS = [tc('weekday', '一'), tc('weekday', '二'), tc('weekday', '三'), 
 const LIST = lang === 'en' ? ', ' : '、'   // 列举用的分隔符
 export const STATUS: Record<string, string> = {
   running: t('运行中'), done: t('完成'), failed: t('失败'), cancelled: t('已取消'), skipped: t('跳过'), filtered: t('被过滤'),
-  quiet: t('没有新内容'), ignored: t('不处理'),
+  quiet: t('没有新内容'), ignored: t('不处理'), delivered: t('议程已送达'),
 }
 export const SOURCE: Record<string, string> = { schedule: tc('source', '定时'), webhook: t('收到推送'), event: tc('source', '事件'), test: t('测试') }
 
@@ -321,6 +321,8 @@ export function RoutinesPanel({ bot }: { bot: Bot }) {
   const [edit, setEdit] = useState<Partial<Routine> | null>(null)
   const [open, setOpen] = useState<number | null>(null)
   const [err, setErr] = useState('')
+  // 汇报地群名（列表标签用）
+  const chats = useStore(s => s.chats)
   const load = () => api<Routine[]>(`/osa/api/bots/${bot.id}/routines`).then(rs => setList(rs.filter(r => r.category !== 'event')))
   useEffect(() => {
     load()
@@ -343,6 +345,8 @@ export function RoutinesPanel({ bot }: { bot: Bot }) {
         <div key={r.id} className={'routine' + (r.enabled ? '' : ' off')}>
           <div className="routine-head" onClick={() => setOpen(open === r.id ? null : r.id)}>
             <b>{r.name}</b>
+            {r.lead_agenda && <span className="tag">{t('调度员安排')}</span>}
+            {r.chat_id && <span className="tag">{t('发到 {where}', { where: chats.find(c => c.id === r.chat_id)?.title || t('群聊') })}</span>}
             <span className="muted small">{describe(r.trigger)}{!r.enabled && ' · ' + t('已暂停')}{r.running && ' · ' + t('运行中')}</span>
           </div>
           <div className="muted small">
@@ -410,7 +414,13 @@ function RoutineEditor({ bot, routine, onDone }: { bot: Bot; routine: Partial<Ro
   const [days, setDays] = useState<number[]>(t0.days || [])
   const [mdays, setMdays] = useState((t0.month_days || [1]).join(', '))
   const [minutes, setMinutes] = useState(String(t0.minutes || 60))
+  // 汇报地：空 = Bot 私聊（默认）；数字 = 指定群聊；团队群可再选「交调度员安排」
+  const [chatId, setChatId] = useState<string>(routine.chat_id ? String(routine.chat_id) : '')
+  const [leadAgenda, setLeadAgenda] = useState(Boolean(routine.lead_agenda))
   const [err, setErr] = useState('')
+  // 执行者所在的群聊（只有它加入的群才能当汇报地）
+  const groupOptions = useStore(s => s.chats).filter(c => c.kind === 'group' && c.bot_ids.includes(bot.id))
+  const pickedGroup = groupOptions.find(c => String(c.id) === chatId)
   const split = (s: string) => s.split(/[,，\s]+/).filter(Boolean)
   const save = async () => {
     const trigger = kind === 'once' ? { kind, at: at.replace('T', ' ') }
@@ -418,7 +428,11 @@ function RoutineEditor({ bot, routine, onDone }: { bot: Bot; routine: Partial<Ro
       : kind === 'monthly' ? { kind, times: split(times), month_days: split(mdays).map(Number) }
       : { kind, minutes: Number(minutes) }
     try {
-      const data = { name, prompt, skill, trigger }
+      const data = {
+        name, prompt, skill, trigger,
+        chat_id: chatId ? Number(chatId) : null,
+        lead_agenda: Boolean(pickedGroup?.team_enabled) && leadAgenda,
+      }
       if (routine.id) await api(`/osa/api/routines/${routine.id}`, { method: 'PUT', body: data })
       else await api(`/osa/api/bots/${bot.id}/routines`, { method: 'POST', body: data })
       onDone()
@@ -439,6 +453,16 @@ function RoutineEditor({ bot, routine, onDone }: { bot: Bot; routine: Partial<Ro
           {(skills || []).map(k => <option key={k.id} value={k.name}>/{k.name}</option>)}
         </select>
       </label>
+      <label className="field">{t('结果发到哪')}
+        <select value={chatId} onChange={e => { setChatId(e.target.value); if (!e.target.value) setLeadAgenda(false) }}>
+          <option value="">{t('{name} 的私聊', { name: bot.name })}</option>
+          {groupOptions.map(c => <option key={c.id} value={String(c.id)}>{t('群「{title}」', { title: c.title })}</option>)}
+        </select>
+      </label>
+      {pickedGroup?.team_enabled && <label className="field team-agenda-toggle">
+        <input type="checkbox" checked={leadAgenda} disabled={!chatId} onChange={e => setLeadAgenda(e.target.checked)} />
+        <span>{t('交调度员安排（到点在群里提醒调度员，由它拆任务分派）')}</span>
+      </label>}
       <label className="field">{t('什么时候')}
         <select value={kind} onChange={e => setKind(e.target.value as ScheduleKind)}>
           <option value="once">{t('某个时间点一次（提醒）')}</option>

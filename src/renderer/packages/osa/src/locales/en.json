@@ -1856,5 +1856,13 @@
   "调度员巡检：{label}": "Coordinator patrol: {label}",
   "{n} 项待关注": "{n} to review",
   "任务板一切正常": "All tasks look healthy",
-  "查看任务板": "Open task board"
+  "查看任务板": "Open task board",
+  "议程已送达": "Agenda delivered",
+  "结果发到哪": "Send results to",
+  "{name} 的私聊": "{name}'s private chat",
+  "群「{title}」": "Group \"{title}\"",
+  "交调度员安排（到点在群里提醒调度员，由它拆任务分派）": "Hand to the coordinator (it gets reminded in the group at fire time and splits the work)",
+  "调度员安排": "Coordinator handles",
+  "发到 {where}": "sent to {where}",
+  "群聊": "group"
 }

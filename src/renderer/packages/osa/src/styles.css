@@ -1674,3 +1674,5 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .patrol-capsule.warn .patrol-capsule-list li { color: var(--fg); }
 .patrol-capsule-board { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: none; color: var(--link); font-size: var(--fs-2); }
 .patrol-capsule-board:hover { border-color: var(--line2); background: var(--bg2); }
+.team-agenda-toggle { display: flex; align-items: center; gap: 8px; font-size: var(--fs-3); }
+.team-agenda-toggle input[type='checkbox'] { width: 15px; height: 15px; flex: none; cursor: pointer; }
