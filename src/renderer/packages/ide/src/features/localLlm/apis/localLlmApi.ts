@@ -7,6 +7,7 @@
 import axios from 'axios';
 import {
   type VisionChatResult,
+  type VisionExtConfigView,
   type VisionInputImage,
   type VisionPickedMedia,
   type VisionRepoFilesInfo,
@@ -256,6 +257,29 @@ export interface LocalLlmApi {
     maxTokens?: number;
     history?: Array<{ role: 'user' | 'assistant'; text: string }>;
   }) => Promise<VisionChatResult>;
+  // 读取视觉外部 MCP 与 Skill 接入配置
+  visionExtList: () => Promise<VisionExtConfigView>;
+  // 添加外部 MCP 服务器（注册进宿主 MCP 服务并自动勾选）
+  visionExtAddMcp: (input: {
+    name: string;
+    transport: 'stdio' | 'streamableHttp' | 'sse';
+    command?: string;
+    args?: string[];
+    baseUrl?: string;
+  }) => Promise<{ ok: boolean; serverId?: string; error?: string; view?: VisionExtConfigView }>;
+  // 导入本地 SKILL.md 文件夹或新增自定义技能提示词
+  visionExtAddSkill: (input: {
+    name?: string;
+    content?: string;
+    pickFolder?: boolean;
+  }) => Promise<{ ok: boolean; canceled?: boolean; error?: string; view?: VisionExtConfigView }>;
+  // 保存勾选状态或移除指定技能/外部 MCP
+  visionExtSave: (input: {
+    enabledServerIds?: string[];
+    enabledSkillIds?: string[];
+    removeSkillId?: string;
+    removeMcpId?: string;
+  }) => Promise<VisionExtConfigView>;
   // 网络源可达性与延迟体检
   networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
   // 读取或设置模型下载源优先顺序
@@ -1480,6 +1504,18 @@ export const localLlmApi: LocalLlmApi = {
         input,
         180_000,
       )) as VisionChatResult;
+    },
+    async visionExtList() {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtList.path, {})) as VisionExtConfigView;
+    },
+    async visionExtAddMcp(input) {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtAddMcp.path, input)) as { ok: boolean; serverId?: string; error?: string; view?: VisionExtConfigView };
+    },
+    async visionExtAddSkill(input) {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtAddSkill.path, input)) as { ok: boolean; canceled?: boolean; error?: string; view?: VisionExtConfigView };
+    },
+    async visionExtSave(input) {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtSave.path, input)) as VisionExtConfigView;
     },
     async getDiscoverDownloadStatus(taskId) {
       const raw = await postManagementRaw(

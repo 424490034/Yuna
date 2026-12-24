@@ -3,7 +3,7 @@
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { LocalLlmSnapshot } from '../../../../../../../shared/localLlm/contracts';
-import type { VisionInputImage } from '../../../../../../../shared/localLlm/vision';
+import type { VisionInputImage, VisionToolTraceItem } from '../../../../../../../shared/localLlm/vision';
 import { localLlmApi } from '../apis/localLlmApi';
 
 // 一条视觉对话记录
@@ -11,6 +11,7 @@ export interface VisionTurnItem {
   role: 'user' | 'assistant';
   text: string;
   thumbs?: string[];
+  toolTrace?: VisionToolTraceItem[];
 }
 
 // 视觉工作台 hook 入参
@@ -194,7 +195,15 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
         setError(result.error || '视觉理解请求失败');
         return;
       }
-      setTurns((prev) => [...prev, { role: 'user', text, thumbs }, { role: 'assistant', text: result.text as string }]);
+      setTurns((prev) => [...prev, {
+        role: 'user',
+        text,
+        thumbs,
+      }, {
+        role: 'assistant',
+        text: result.text as string,
+        toolTrace: result.toolTrace,
+      }]);
       setPrompt('');
       // 保留参考素材供继续追问（可在界面点击清除附件移除）
     } catch {

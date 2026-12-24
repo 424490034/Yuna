@@ -138,15 +138,18 @@ describe('LocalLlmPage 模式切换', () => {
     fireEvent.click(within(nav).getByText('编码'));
     expect(screen.getByLabelText('Coding 对话')).toBeInTheDocument();
 
+    fireEvent.click(within(nav).getByText('更多'));
     fireEvent.click(within(nav).getByText('逆向'));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /新建会话/ })).toBeInTheDocument(),
     );
 
+    fireEvent.click(within(nav).getByText('更多'));
     fireEvent.click(within(nav).getByText('数据集'));
     await waitFor(() => expect(screen.getByText('Datasets')).toBeInTheDocument());
     expect(localLlmApi.datasetList).toHaveBeenCalled();
 
+    fireEvent.click(within(nav).getByText('更多'));
     fireEvent.click(within(nav).getByText('基准'));
     await waitFor(() => expect(localLlmApi.wbenchList).toHaveBeenCalled());
     expect(screen.getAllByText('写作基准').length).toBeGreaterThan(0);
@@ -158,9 +161,11 @@ describe('LocalLlmPage 模式切换', () => {
     fireEvent.click(within(nav).getByText('云端'));
     await waitFor(() => expect(localLlmApi.cloudState).toHaveBeenCalled());
 
+    fireEvent.click(within(nav).getByText('更多'));
     fireEvent.click(within(nav).getByText('语音'));
     await waitFor(() => expect(localLlmApi.voiceStatus).toHaveBeenCalled());
 
+    fireEvent.click(within(nav).getByText('更多'));
     fireEvent.click(within(nav).getByText('文档'));
     await waitFor(() => expect(localLlmApi.ragList).toHaveBeenCalled());
 

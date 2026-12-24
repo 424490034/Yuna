@@ -64,6 +64,11 @@ export const localLlmVisionPickMediaHandler = handlers.visionPickMedia;
 export const localLlmVisionExtractFramesHandler = handlers.visionExtractFrames;
 // 视觉多模态问答
 export const localLlmVisionChatHandler = handlers.visionChat;
+// 视觉外部 MCP 与 Skill 接入配置
+export const localLlmVisionExtListHandler = handlers.visionExtList;
+export const localLlmVisionExtAddMcpHandler = handlers.visionExtAddMcp;
+export const localLlmVisionExtAddSkillHandler = handlers.visionExtAddSkill;
+export const localLlmVisionExtSaveHandler = handlers.visionExtSave;
 // 查询 Discover 下载任务状态
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务

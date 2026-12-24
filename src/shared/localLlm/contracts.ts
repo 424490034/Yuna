@@ -1410,6 +1410,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   visionPickMedia: { name: 'LocalLlmVisionPickMedia', path: '/local-llm/vision/pick-media' },
   visionExtractFrames: { name: 'LocalLlmVisionExtractFrames', path: '/local-llm/vision/extract-frames' },
   visionChat: { name: 'LocalLlmVisionChat', path: '/local-llm/vision/chat' },
+  visionExtList: { name: 'LocalLlmVisionExtList', path: '/local-llm/vision/ext-list' },
+  visionExtAddMcp: { name: 'LocalLlmVisionExtAddMcp', path: '/local-llm/vision/ext-add-mcp' },
+  visionExtAddSkill: { name: 'LocalLlmVisionExtAddSkill', path: '/local-llm/vision/ext-add-skill' },
+  visionExtSave: { name: 'LocalLlmVisionExtSave', path: '/local-llm/vision/ext-save' },
   // 开始下载 Hugging Face 仓库中的 GGUF 文件
   downloadDiscoverFile: { name: 'LocalLlmDiscoverDownload', path: '/local-llm/discover/download' },
   // 网络源可达性与延迟体检

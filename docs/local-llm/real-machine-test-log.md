@@ -397,6 +397,20 @@
   - 加载互斥：`useVisionWorkspace` hook 统一 `ensureLoaded` 共享 Promise 并返回布尔结果，加载失败/超时阻断发送；发送与加载按钮共享互斥 disabled/loading。UI 组件拆分为 hook + 组装文件（均 <250 行）。
   - P1 修复后全量离线门禁：ESLint 0、干净树 **134 suites / 654 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` PASS；DOM 几何复查 5 卡片、横向溢出 0。
 
+## Round26：左侧菜单「更多」收纳优化 + 视觉理解「外部 MCP / Skills 接入」卡片
+
+- 方案确认（Sir 选定）：温和收纳（主栏 7 项 `工作台/模型库/视觉理解/编码/写作/冒险/监控`；底部 `更多/开发者/云端/租卡/设置` 5 项；`逆向/数据集/基准/文档/语音` 5 项收进「更多」）；来源为宿主已有 MCP + 手动新增外部 MCP + 自定义/导入 Skill；调用方式为模型自动多步调用 MCP 工具（含图片回传）+ Skill 提示词注入。
+- 实现要点：
+  - `RailNav.tsx`：底部新增「更多」项，点击按按钮位置弹出固定定位面板（避免 Rail overflow 裁剪），点击项跳转并关闭、点外部 `pointerdown` 关闭，当前页属于收纳项时「更多」高亮。`LocalLlmContent.test.tsx` 更新为先展开「更多」再点收纳项。
+  - 视觉页新增 `VisionExternalCard.tsx` + `useVisionExternal.ts`：列出宿主 MCP 服务供勾选（或点刷新），Modal 支持添加 stdio（command/args）或远程 HTTP/SSE（url）外部 MCP（直接注册进宿主 `McpService.addMcpServer` + `connectMcpServer` 统一管理连接，自动勾选）；支持「导入 SKILL.md」文件夹解析 `SKILL.md`（`parseSkillMarkdown` 兼容不规范 front matter）和「新建技能」直接输入提示词；勾选与自定义项持久化在 `vision-external.json`。删除保护：仅允许移除本卡片自行添加的 MCP（`addedByVision` 标记），宿主原有 MCP 绝不误删。
+  - 工具循环 `visionToolChat.ts`：最多 5 轮，支持原生 `tool_calls` 与本地小模型纯文本 JSON（`extractFallbackToolCall`）兜底；**系统提示显式列出工具清单 + JSON 调用格式约束 + 反编造提示**（因为实测发现 Qwen2-VL 系 GGUF 聊天模板不渲染 `tools` 参数，仅靠 tools 字段模型会无视工具凭空编时间）；文本兜底调用结果以带图片的用户消息回填，兼容不支持 tool 角色的模板；原生调用按 `role: 'tool'` 回填；严格限制只能执行已勾选启用 server 下的工具。
+- 实机验证（独立 CDP 9325 / PORT 3015 生产构建实例）：
+  - 菜单：初始按钮恰为主栏 7 项 + 更多 + 底部 4 项；打开「更多」显示 `逆向/数据集/基准/文档/语音`；点「数据集」跳转并自动关面板；点面板外触发 `pointerdown` 正确关闭（`POINTERDOWN_OUTSIDE_CLOSE true`）。截图 `rail-more-open.png`。
+  - 外部 MCP：UI Modal 填 stdio `node D:\...\ext-test-mcp.cjs`（实现了真实 MCP stdio 协议的测试服务，含 `read_clock` 返回固定读数 `18:45:37` 与 `draw_green_square` 返回纯绿色 PNG image content）→ 宿主日志 `ext-vision-clock 连接成功`、注册 2 个工具，宿主 MCP 从 21 增至 22 且自动勾选（`addedByVision: true`），重启后配置持久化仍在且自动重连。
+  - 自动工具循环：问当前精确时钟 → 模型发起调用 `read_clock`，回复 `当前的精确时钟读数是18:45:37。`（`toolTrace` 含该工具调用记录）；要求生成测试参考画面 → 模型调用 `draw_green_square` 拿到工具返回的绿色 PNG 图片并回传视觉模型，模型看图后回答 `这张图里是纯绿色的，没有其他颜色。`——文本工具调用与图片结果视觉回传全部真实走通。
+  - Skill 注入：UI 新建技能「第一行 ★首… 第二行 ★尾…」→ 模型输出严格两行 `★首：红色给人热情、热烈、喜庆的感觉。\n★尾：红色还象征着力量、勇气和决心。`。
+  - 安全移除：移除本卡片新增的外部 MCP 后日志显示子进程连接关闭，列表中该项消失且宿主原有其它 MCP 全部保持不变（`othersIntact: true`）。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

@@ -5,6 +5,7 @@
  * 由既有路由错误处理返回非 2xx，底层错误文本与路径不会进入响应。
  */
 
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import {
@@ -22,7 +23,6 @@ import {
   type LocalLlmMonitorSampleResponse,
   type LocalLlmImportResponse,
   type LocalLlmDiagnoseFaultResponse,
-  type LocalLlmChatContentPart,
   type LocalLlmDiscoverResolveResponse,
   type LocalLlmNetworkProbeResult,
   type LocalLlmNetworkOrderMode,
@@ -78,12 +78,28 @@ import {
 import { importModelFolder, previewModelImport } from '../../../localLlm/modelImporter';
 import type {
   VisionChatResult,
+  VisionExtConfigView,
   VisionPickedMedia,
   VisionRepoFilesInfo,
   VisionSource,
   VisionVideoFrames,
   VisionInputImage,
 } from '../../../../../shared/localLlm/vision';
+import {
+  loadVisionExtConfig,
+  parseSkillMarkdown,
+  saveVisionExtConfig,
+  type VisionExtPersisted,
+} from '../../../localLlm/visionExtStore';
+import { runVisionToolLoop } from '../../../localLlm/visionToolChat';
+import {
+  addMcpServer,
+  connectMcpServer,
+  getMcpList,
+  listMcpTools,
+  removeMcpServer,
+} from '../../../aiRuntime/mcp/McpService';
+import { mcpDataPlane } from '../../../aiRuntime/mcp/dataPlane';
 import {
   IMAGE_MIME_MAP,
   extractVideoFrames,
@@ -419,6 +435,35 @@ export interface LocalLlmRouteHandlers {
       history?: Array<{ role: 'user' | 'assistant'; text: string }>;
     }>,
   ) => Promise<VisionChatResult>;
+  visionExtList: (
+    context?: LocalLlmHandlerContext<Record<string, never>>,
+  ) => Promise<VisionExtConfigView>;
+  visionExtAddMcp: (
+    context?: LocalLlmHandlerContext<{
+      name: string;
+      transport: 'stdio' | 'streamableHttp' | 'sse';
+      command?: string;
+      args?: string[];
+      baseUrl?: string;
+      headers?: Record<string, string>;
+    }>,
+  ) => Promise<{ ok: boolean; serverId?: string; error?: string; view?: VisionExtConfigView }>;
+  visionExtAddSkill: (
+    context?: LocalLlmHandlerContext<{
+      name?: string;
+      content?: string;
+      folderPath?: string;
+      pickFolder?: boolean;
+    }>,
+  ) => Promise<{ ok: boolean; canceled?: boolean; error?: string; view?: VisionExtConfigView }>;
+  visionExtSave: (
+    context?: LocalLlmHandlerContext<{
+      enabledServerIds?: string[];
+      enabledSkillIds?: string[];
+      removeSkillId?: string;
+      removeMcpId?: string;
+    }>,
+  ) => Promise<VisionExtConfigView>;
   // 查询 Discover 下载任务状态
   downloadDiscoverStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
@@ -1111,6 +1156,89 @@ function readSelection(body: unknown): LocalLlmModuleSelection {
     throw unavailable();
   }
   return { kind: selection.kind, path: selection.path };
+}
+
+// 组装视觉外部接入配置视图（宿主 MCP 列表合并自定义 Skill 与勾选状态）
+async function readVisionExtView(dir: string): Promise<VisionExtConfigView> {
+  const cfg = await loadVisionExtConfig(dir);
+  const list = await getMcpList().catch(() => ({ servers: [] }));
+  return {
+    mcpServers: (list.servers ?? []).map((s) => ({
+      id: s.id,
+      name: s.name,
+      transport: s.transport,
+      isActive: s.isActive,
+      addedByVision: cfg.addedMcpIds.includes(s.id),
+    })),
+    skills: cfg.customSkills,
+    enabledServerIds: cfg.enabledServerIds.filter((id) => (list.servers ?? []).some((s) => s.id === id)),
+    enabledSkillIds: cfg.enabledSkillIds.filter((id) => cfg.customSkills.some((s) => s.id === id)),
+  };
+}
+
+// 视觉问答用的目录与外部工具桥接
+function visionExternalBridge(service: LocalLlmService, serverIds: string[]) {
+  return {
+    listTools: async () => {
+      const list = await getMcpList();
+      const definitions: Array<{
+        type: 'function';
+        function: { name: string; description: string; parameters: Record<string, unknown> };
+      }> = [];
+      const targets = new Map<string, { server: (typeof list.servers)[number]; toolName: string }>();
+      for (const id of serverIds) {
+        const server = list.servers.find((s) => s.id === id);
+        if (!server) continue;
+        let tools: Awaited<ReturnType<typeof listMcpTools>> = [];
+        try {
+          tools = await listMcpTools(id);
+          if (!tools.length && !server.isBuiltin) {
+            await connectMcpServer(id).catch(() => undefined);
+            tools = await listMcpTools(id).catch(() => []);
+          }
+        } catch {
+          continue;
+        }
+        const tag = createHash('md5').update(id).digest('hex').slice(0, 5);
+        for (const tool of tools) {
+          let alias = `s${tag}__${tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 50)}`;
+          let suffix = 1;
+          while (targets.has(alias)) alias = `${alias.slice(0, 56)}_${suffix++}`;
+          const inputSchema = isRecord(tool.inputSchema)
+            ? (tool.inputSchema as Record<string, unknown>)
+            : { type: 'object', properties: {} };
+          definitions.push({
+            type: 'function',
+            function: {
+              name: alias,
+              description: `[${server.name}] ${tool.description || tool.name}`.slice(0, 400),
+              parameters: inputSchema,
+            },
+          });
+          targets.set(alias, { server, toolName: tool.name });
+        }
+      }
+      return {
+        definitions,
+        execute: async (alias: string, args: Record<string, unknown>) => {
+          const target = targets.get(alias);
+          if (!target) throw new Error('工具不在已启用的外部 MCP 白名单内');
+          const result = await mcpDataPlane.callTool(target.server, target.toolName, args);
+          const content = Array.isArray(result.content) ? result.content : [];
+          const texts: string[] = [];
+          const images: Array<{ dataUrl: string; mimeType: string }> = [];
+          for (const raw of content) {
+            const part = raw as { type?: string; text?: string; data?: string; mimeType?: string };
+            if (part.type === 'text' && typeof part.text === 'string') texts.push(part.text);
+            if (part.type === 'image' && typeof part.data === 'string' && typeof part.mimeType === 'string') {
+              images.push({ dataUrl: `data:${part.mimeType};base64,${part.data}`, mimeType: part.mimeType });
+            }
+          }
+          return { text: texts.join('\n'), isError: Boolean(result.isError), images };
+        },
+      };
+    },
+  };
 }
 
 // 创建本地 LLM 管理处理器
@@ -2130,12 +2258,6 @@ export function createLocalLlmHandlers(
       if (!client) {
         return { ok: false, error: '本地模型推理客户端尚未就绪，请确认视觉模型已加载。' };
       }
-      const parts: LocalLlmChatContentPart[] = [{ type: 'text', text: body.prompt.trim() }];
-      imgs.forEach((img, idx) => {
-        const tag = img.label ? `（第 ${idx + 1} 张画面：时间 ${img.label}）` : `（第 ${idx + 1} 张图片）`;
-        parts.push({ type: 'text', text: tag });
-        parts.push({ type: 'image_url', image_url: { url: img.dataUrl, detail: 'auto' } });
-      });
       const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
       if (Array.isArray(body.history)) {
         for (const h of body.history.slice(-8)) {
@@ -2147,28 +2269,150 @@ export function createLocalLlmHandlers(
       const maxTokens =
         typeof body.maxTokens === 'number' && body.maxTokens >= 32 && body.maxTokens <= 8192
           ? Math.floor(body.maxTokens)
-          : 768;
+          : 1024;
       const t0 = Date.now();
-      const result = await client.chatCompletions({
+      const extDir = path.dirname(service.getConfigFilePath());
+      const extCfg = await loadVisionExtConfig(extDir);
+      const skillContents = extCfg.customSkills
+        .filter((s) => extCfg.enabledSkillIds.includes(s.id))
+        .map((s) => s.content);
+      const bridge = visionExternalBridge(service, extCfg.enabledServerIds);
+      const out = await runVisionToolLoop({
+        chat: (req) => client.chatCompletions(req, { timeoutMs: 120_000 }),
+        listTools: bridge.listTools,
+        maxRounds: 5,
+      }, {
         model: body.modelId,
-        messages: [
-          ...history,
-          { role: 'user', content: imgs.length > 0 ? parts : body.prompt.trim() },
-        ],
-        max_tokens: maxTokens,
-        temperature: 0.3,
-      }, { timeoutMs: 120_000 });
+        prompt: body.prompt,
+        images: imgs,
+        history,
+        skillContents,
+        enabledServerIds: extCfg.enabledServerIds,
+        maxTokens,
+      });
       const durationMs = Date.now() - t0;
-      if (!result.ok) {
-        const code = (result as { fault?: { code?: string } }).fault?.code ?? 'vision_request_failed';
-        return { ok: false, error: `视觉模型请求失败：${code}` };
+      if (!out.ok || !out.text) {
+        return { ok: false, error: out.error || '视觉模型请求失败', durationMs, toolTrace: out.toolTrace };
       }
-      const value = result.value as { choices?: Array<{ message?: { content?: string } }> };
-      const text = value.choices?.[0]?.message?.content ?? '';
-      if (!text.trim()) {
-        return { ok: false, error: '模型返回了空内容，请确认已正确加载 mmproj 视觉投影。', durationMs };
+      return { ok: true, text: out.text, durationMs, toolTrace: out.toolTrace };
+    },
+    async visionExtList(context) {
+      const service = requireService(getService);
+      void context;
+      return readVisionExtView(path.dirname(service.getConfigFilePath()));
+    },
+    async visionExtAddMcp(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.name !== 'string' ||
+        !body.name.trim() ||
+        (body.transport !== 'stdio' && body.transport !== 'streamableHttp' && body.transport !== 'sse')
+      ) {
+        throw unavailable();
       }
-      return { ok: true, text, durationMs };
+      const transport = body.transport;
+      if (transport === 'stdio' && (typeof body.command !== 'string' || !body.command.trim())) {
+        return { ok: false, error: 'stdio 类型必须填写启动命令（command）' };
+      }
+      if (transport !== 'stdio' && (typeof body.baseUrl !== 'string' || !/^https?:\/\//i.test(body.baseUrl))) {
+        return { ok: false, error: '远程 MCP 必须填写 http(s):// 开头的服务地址（baseUrl）' };
+      }
+      try {
+        const cfg = await addMcpServer({
+          name: body.name.trim().slice(0, 80),
+          transport,
+          ...(transport === 'stdio'
+            ? { command: body.command!.trim(), args: Array.isArray(body.args) ? body.args.map(String).slice(0, 32) : [], env: {} }
+            : { baseUrl: body.baseUrl!.trim(), headers: isRecord(body.headers) ? (body.headers as Record<string, string>) : {} }),
+          autoStart: false,
+          autoApproveTools: [],
+          disabledTools: [],
+          disabledAutoApproveTools: [],
+          isTrusted: true,
+          sortOrder: 0,
+          isActive: true,
+          shareWithOpenclaw: false,
+          timeout: 30000,
+          source: 'manual',
+        });
+        try {
+          await connectMcpServer(cfg.id);
+        } catch {
+          // 连接异常记录进视图，由用户在卡片里看到状态
+        }
+        const dir = path.dirname(service.getConfigFilePath());
+        const persisted: VisionExtPersisted = await loadVisionExtConfig(dir);
+        if (!persisted.addedMcpIds.includes(cfg.id)) persisted.addedMcpIds.push(cfg.id);
+        if (!persisted.enabledServerIds.includes(cfg.id)) persisted.enabledServerIds.push(cfg.id);
+        await saveVisionExtConfig(dir, persisted);
+        return { ok: true, serverId: cfg.id, view: await readVisionExtView(dir) };
+      } catch (e) {
+        return { ok: false, error: `添加外部 MCP 失败：${e instanceof Error ? e.message : String(e)}` };
+      }
+    },
+    async visionExtAddSkill(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body ?? {};
+      if (!isRecord(body)) throw unavailable();
+      const dir = path.dirname(service.getConfigFilePath());
+      let name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+      let content = typeof body.content === 'string' ? body.content.trim() : '';
+      let origin: 'custom' | 'folder' = 'custom';
+      if (body.pickFolder === true || (typeof body.folderPath === 'string' && body.folderPath.trim())) {
+        let folderPath = typeof body.folderPath === 'string' ? body.folderPath.trim() : '';
+        if (body.pickFolder === true) {
+          const picked = await dialog.showOpenDialog({
+            title: '选择包含 SKILL.md 的技能文件夹',
+            properties: ['openDirectory'],
+          });
+          if (picked.canceled || !picked.filePaths.length) return { ok: true, canceled: true };
+          folderPath = picked.filePaths[0];
+        }
+        try {
+          const mdPath = path.join(folderPath, 'SKILL.md');
+          const st = await fsPromises.stat(mdPath);
+          if (st.size > 64 * 1024) return { ok: false, error: 'SKILL.md 超过 64KB 大小上限' };
+          const parsed = parseSkillMarkdown(await fsPromises.readFile(mdPath, 'utf8'), path.basename(folderPath));
+          name = name || parsed.name;
+          content = parsed.content;
+          origin = 'folder';
+        } catch {
+          return { ok: false, error: '所选文件夹中没有可读取的 SKILL.md 文件' };
+        }
+      }
+      if (!content) return { ok: false, error: '技能正文不能为空' };
+      if (!name) name = `自定义技能-${Date.now().toString(36).slice(-4)}`;
+      const persisted = await loadVisionExtConfig(dir);
+      const item = { id: `sk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, name, content: content.slice(0, 32_000), origin };
+      persisted.customSkills.push(item);
+      if (!persisted.enabledSkillIds.includes(item.id)) persisted.enabledSkillIds.push(item.id);
+      await saveVisionExtConfig(dir, persisted);
+      return { ok: true, view: await readVisionExtView(dir) };
+    },
+    async visionExtSave(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      const dir = path.dirname(service.getConfigFilePath());
+      const persisted = await loadVisionExtConfig(dir);
+      if (isRecord(body)) {
+        const arr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+        if (Array.isArray(body.enabledServerIds)) persisted.enabledServerIds = arr(body.enabledServerIds);
+        if (Array.isArray(body.enabledSkillIds)) persisted.enabledSkillIds = arr(body.enabledSkillIds);
+        if (typeof body.removeSkillId === 'string') {
+          persisted.customSkills = persisted.customSkills.filter((s) => s.id !== body.removeSkillId);
+          persisted.enabledSkillIds = persisted.enabledSkillIds.filter((id) => id !== body.removeSkillId);
+        }
+        if (typeof body.removeMcpId === 'string' && persisted.addedMcpIds.includes(body.removeMcpId)) {
+          // 仅允许移除由视觉卡片自己添加的外部 MCP，绝不误删宿主原有配置
+          await removeMcpServer(body.removeMcpId).catch(() => undefined);
+          persisted.addedMcpIds = persisted.addedMcpIds.filter((id) => id !== body.removeMcpId);
+          persisted.enabledServerIds = persisted.enabledServerIds.filter((id) => id !== body.removeMcpId);
+        }
+      }
+      await saveVisionExtConfig(dir, persisted);
+      return readVisionExtView(dir);
     },
     async downloadsList() {
       return { tasks: modelDownloads.list() };

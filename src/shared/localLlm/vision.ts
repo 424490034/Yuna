@@ -87,9 +87,45 @@ export interface VisionInputImage {
 }
 
 // 视觉对话响应
+// 工具调用轨迹项
+export interface VisionToolTraceItem {
+  name: string;
+  argsPreview: string;
+  ok: boolean;
+  summary: string;
+}
+
+// 外部接入卡片里的 MCP 服务器条目
+export interface VisionExtMcpItem {
+  id: string;
+  name: string;
+  transport: string;
+  isActive: boolean;
+  // 是否由视觉卡片自行添加（允许在卡片中移除，避免误删宿主原有配置）
+  addedByVision: boolean;
+}
+
+// 外部接入卡片里的自定义 Skill 条目
+export interface VisionExtSkillItem {
+  id: string;
+  name: string;
+  content: string;
+  origin: 'custom' | 'folder';
+}
+
+// 外部接入配置视图
+export interface VisionExtConfigView {
+  mcpServers: VisionExtMcpItem[];
+  skills: VisionExtSkillItem[];
+  enabledServerIds: string[];
+  enabledSkillIds: string[];
+}
+
 export interface VisionChatResult {
   ok: boolean;
   text?: string;
   error?: string;
   durationMs?: number;
+  // 本轮调用的外部工具轨迹
+  toolTrace?: VisionToolTraceItem[];
 }
