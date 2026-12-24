@@ -77,7 +77,7 @@ import { useI18n } from '../../i18n';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import type { ChatMessageErrorInfo } from '../../types/threadTypes';
-import { liveBlocksToAssistantSegments, type LiveAgentBlocksState } from '../../utils/liveAgentBlocks';
+import { liveBlocksToAssistantSegmentsIncremental, type LiveAgentBlocksState } from '../../utils/liveAgentSegmentList';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
 import { splitCodeTextByUrlParts } from '../../utils/codeBlockLinks';
@@ -1054,7 +1054,7 @@ const ChatMarkdownImpl = memo(function ChatMarkdown({
 		if (!agentMarkdown) return [] as AssistantSegment[];
 		const t0 = performance.now();
 		if (useLiveBlockRender && liveAgentBlocksState) {
-			const result = liveBlocksToAssistantSegments(liveAgentBlocksState.blocks, t);
+			const result = liveBlocksToAssistantSegmentsIncremental(liveAgentBlocksState, t);
 			if (isDevEnv) {
 				const elapsed = performance.now() - t0;
 				if (elapsed > 8) {

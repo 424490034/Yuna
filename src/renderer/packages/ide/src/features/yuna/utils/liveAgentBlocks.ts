@@ -720,36 +720,44 @@ const textBlockSegmentCache = new WeakMap<
 	Extract<AssistantSegment, { type: 'markdown' }>
 >();
 
+/** 单块 → AssistantSegment[]（块级 WeakMap 缓存命中复用段对象；不经 finalize） */
+export function liveBlockToAssistantSegments(b: LiveAgentBlock, t: TFunction): AssistantSegment[] {
+	if (b.type === 'text' && b.text.trim()) {
+		let segment = textBlockSegmentCache.get(b);
+		if (!segment) {
+			segment = { type: 'markdown', text: b.text };
+			textBlockSegmentCache.set(b, segment);
+		}
+		return [segment];
+	}
+	if (b.type === 'thinking') {
+		let segment = thinkingBlockSegmentCache.get(b);
+		if (!segment) {
+			segment = {
+				type: 'thinking',
+				id: b.id,
+				text: b.text,
+				startedAt: b.startedAt,
+				endedAt: b.endedAt,
+			};
+			thinkingBlockSegmentCache.set(b, segment);
+		}
+		return [segment];
+	}
+	if (b.type === 'tool') {
+		return toolBlockToAssistantSegments(b, t);
+	}
+	return [];
+}
+
 /** 块列表 → 与 ChatMarkdown 一致的 AssistantSegment[]（不经由整段 content 解析） */
 export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunction): AssistantSegment[] {
 	const out: AssistantSegment[] = [];
 
 	for (const b of blocks) {
-		if (b.type === 'text' && b.text.trim()) {
-			let segment = textBlockSegmentCache.get(b);
-			if (!segment) {
-				segment = { type: 'markdown', text: b.text };
-				textBlockSegmentCache.set(b, segment);
-			}
+		const segs = liveBlockToAssistantSegments(b, t);
+		for (const segment of segs) {
 			out.push(segment);
-		} else if (b.type === 'thinking') {
-			let segment = thinkingBlockSegmentCache.get(b);
-			if (!segment) {
-				segment = {
-					type: 'thinking',
-					id: b.id,
-					text: b.text,
-					startedAt: b.startedAt,
-					endedAt: b.endedAt,
-				};
-				thinkingBlockSegmentCache.set(b, segment);
-			}
-			out.push(segment);
-		} else if (b.type === 'tool') {
-			const segments = toolBlockToAssistantSegments(b, t);
-			for (const segment of segments) {
-				out.push(segment);
-			}
 		}
 	}
 
