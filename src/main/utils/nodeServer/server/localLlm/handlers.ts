@@ -1167,9 +1167,9 @@ async function readVisionGatewayStatus(): Promise<VisionGatewayStatus> {
   const stdioConfig = JSON.stringify({
     mcpServers: {
       [VISION_MCP_SERVER_NAME]: {
-        command: 'node',
+        command: process.execPath,
         args: [stdioScriptPath],
-        env: { VISION_MCP_URL: sampleUrl },
+        env: { VISION_MCP_URL: sampleUrl, ELECTRON_RUN_AS_NODE: '1' },
       },
     },
   }, null, 2);
@@ -1520,10 +1520,18 @@ export function createLocalLlmHandlers(
               .map((model) => ({ id: `openrouter/${model.slug}` }));
           },
           chat: async (body) => {
+            const slug = typeof body.model === 'string' ? body.model : '';
+            const st = await getOpenRouter(service).getState();
+            const def = st.models.find((m) => m.slug === slug);
+            if (def && !def.allowApps) return { ok: false, error: '该模型未开启允许其他程序调用' };
             const result = await getOpenRouter(service).chat(body);
             return result.ok ? { ok: true, value: result.value } : { ok: false, error: result.error };
           },
           chatStream: async (body, onChunk) => {
+            const slug = typeof body.model === 'string' ? body.model : '';
+            const st = await getOpenRouter(service).getState();
+            const def = st.models.find((m) => m.slug === slug);
+            if (def && !def.allowApps) return { ok: false, error: '该模型未开启允许其他程序调用' };
             const result = await getOpenRouter(service).chatStream(body, onChunk);
             return result.ok ? { ok: true } : { ok: false, error: result.error };
           },
@@ -2192,10 +2200,6 @@ export function createLocalLlmHandlers(
         }
         imgs.push({ dataUrl: raw.dataUrl, label: typeof raw.label === 'string' ? raw.label.slice(0, 40) : undefined });
       }
-      const client = service.getSupervisor().getHttpClient();
-      if (!client) {
-        return { ok: false, error: '本地模型推理客户端尚未就绪，请确认视觉模型已加载。' };
-      }
       const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
       if (Array.isArray(body.history)) {
         for (const h of body.history.slice(-8)) {
@@ -2208,7 +2212,6 @@ export function createLocalLlmHandlers(
         typeof body.maxTokens === 'number' && body.maxTokens >= 32 && body.maxTokens <= 8192
           ? Math.floor(body.maxTokens)
           : 1024;
-      void client;
       try {
         const out = await runVisionPrompt(toVisionRuntimeService(service), {
           modelId: body.modelId,
@@ -2264,7 +2267,7 @@ export function createLocalLlmHandlers(
         : null;
       if (!action) throw unavailable();
       const status = await readVisionGatewayStatus();
-      const skillText = buildVisionSkillMarkdown(status.url, status.stdioScriptPath);
+      const skillText = buildVisionSkillMarkdown(status.url, status.stdioScriptPath, process.execPath);
       try {
         if (action === 'export') {
           const picked = await dialog.showOpenDialog({
@@ -5092,7 +5095,7 @@ export function createLocalLlmHandlers(
           if (tool.serverId === 'builtin-web') {
             const result = await runWebTool(tool.name, args, {
               settings: () => webSettings,
-              braveKey: () => null,
+              braveKey: () => webSettings.braveKey || process.env.BRAVE_SEARCH_API_KEY || null,
             });
             return result ?? { text: `未知工具：${tool.name}`, isError: true };
           }
@@ -5306,6 +5309,13 @@ export function createLocalLlmHandlers(
         if (last) {
           try {
             const settings = await loadRagSettings(service);
+            // 隐私开关：关闭「允许加入云端对话」时，云端模型请求不注入本地文档块
+            const reqModelId = typeof body.modelId === 'string' ? body.modelId : '';
+            const isCloudTarget =
+              reqModelId.startsWith('openrouter/') || reqModelId.startsWith('cloud/');
+            if (!settings.allowCloud && isCloudTarget) {
+              // 跳过检索与拼接，保留原始用户消息
+            } else {
             const rag = getRag(service);
             await rag.init();
             const hits = await rag.search(folderIds, last.content, settings.topK);
@@ -5321,6 +5331,7 @@ export function createLocalLlmHandlers(
               messages = messages.map((item) =>
                 item === last ? { ...item, content: ragBlock(kept) + item.content } : item,
               );
+            }
             }
           } catch {
             // 检索失败不阻断对话

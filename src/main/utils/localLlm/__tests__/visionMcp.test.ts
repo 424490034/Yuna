@@ -12,7 +12,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { createVisionMcpServer, VISION_MCP_TOOL_SPECS, type VisionMcpHandlers } from '../visionMcp';
 import { startVisionMcpHttpServer } from '../visionMcpHttpServer';
-import { buildVisionSkillMarkdown } from '../visionSkillPackage';
+import { buildVisionSkillMarkdown, resolveStdioBridgePath } from '../visionSkillPackage';
 import { parseSkillContent } from '../../aiRuntime/skills/SkillMetadataParser';
 
 const makeHandlers = (): VisionMcpHandlers & { calls: string[] } => {
@@ -97,6 +97,16 @@ describe('本地视觉理解对外 MCP（真实协议集成测试）', () => {
     expect(JSON.stringify(meta)).toContain('local-llm-vision');
     expect(md).toContain('http://127.0.0.1:19999/mcp');
     for (const t of VISION_MCP_TOOL_SPECS) expect(md).toContain(t.name);
+  });
+
+  it('打包态 stdio 桥路径包含 resources/local-llm 完整目录，未启动服务时兜底 URL 干净无中文说明', () => {
+    const packaged = resolveStdioBridgePath('/app', true, '/res');
+    expect(packaged.replace(/\\/g, '/')).toBe('/res/resources/local-llm/vision-mcp-stdio.cjs');
+    const dev = resolveStdioBridgePath('/app', false, '/res');
+    expect(dev.replace(/\\/g, '/')).toBe('/app/resources/local-llm/vision-mcp-stdio.cjs');
+    const md = buildVisionSkillMarkdown(null, '/x.cjs', '/electron');
+    expect(md).not.toContain('mcp（请替换');
+    expect(md).toContain('ELECTRON_RUN_AS_NODE');
   });
 
   it('HTTP 非 POST 方法按无状态规范返回 405 提示', async () => {

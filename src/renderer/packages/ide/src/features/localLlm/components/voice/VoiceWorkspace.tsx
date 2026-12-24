@@ -122,6 +122,16 @@ export function VoiceWorkspace(): ReactElement {
     [busy, refresh],
   );
 
+  // 取消正在进行的语音资源下载
+  const cancelDownload = useCallback(async () => {
+    try {
+      await localLlmApi.voiceCancelGet();
+      setMessage('已请求取消下载');
+    } catch {
+      setMessage('取消下载失败');
+    }
+  }, []);
+
   // 朗读测试
   const speak = useCallback(async () => {
     if (busy || !speakText.trim()) return;
@@ -258,7 +268,13 @@ export function VoiceWorkspace(): ReactElement {
               </NoticeBar>
             ) : null}
           </Card>
-          <VoiceDownloadCard busy={busy} whisperFile={whisperFile} onWhisperFile={(value) => setWhisperFile(value)} onDownload={(what, label) => void download(what, label)} />
+          <VoiceDownloadCard
+            busy={busy}
+            whisperFile={whisperFile}
+            onWhisperFile={(value) => setWhisperFile(value)}
+            onDownload={(what, label) => void download(what, label)}
+            onCancel={() => void cancelDownload()}
+          />
         </SideStack>
         <SideStack>
           <Card>

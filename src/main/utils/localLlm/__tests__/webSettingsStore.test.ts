@@ -18,12 +18,14 @@ describe('webSettingsStore', () => {
         provider: 'searxng',
         searxngUrl: '  http://127.0.0.1:8888  ',
         allowLocal: true,
+        braveKey: '',
       });
       expect(saved).toEqual({
         enabled: true,
         provider: 'searxng',
         searxngUrl: 'http://127.0.0.1:8888',
         allowLocal: true,
+        braveKey: '',
       });
       expect(await readWebSettings(root)).toEqual(saved);
       const invalid = await writeWebSettings(root, {
@@ -31,6 +33,7 @@ describe('webSettingsStore', () => {
         provider: 'bogus' as never,
         searxngUrl: '',
         allowLocal: false,
+        braveKey: '',
       });
       expect(invalid.provider).toBe('duckduckgo');
     } finally {

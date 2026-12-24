@@ -8,13 +8,17 @@ import { VISION_MCP_SERVER_NAME, VISION_MCP_TOOL_SPECS } from './visionMcp';
 export function resolveStdioBridgePath(appPath: string, packaged: boolean, resourcesPath?: string): string {
   const rel = path.join('local-llm', 'vision-mcp-stdio.cjs');
   return packaged && resourcesPath
-    ? path.join(resourcesPath, rel)
+    ? path.join(resourcesPath, 'resources', rel)
     : path.join(appPath, 'resources', rel);
 }
 
 // 生成标准 SKILL.md 文本（front matter + 教外部模型如何接入调用本地视觉能力的说明）
-export function buildVisionSkillMarkdown(httpUrl: string | null, stdioScriptPath: string): string {
-  const url = httpUrl || 'http://127.0.0.1:19321/mcp（请替换为应用内实际运行端口）';
+export function buildVisionSkillMarkdown(
+  httpUrl: string | null,
+  stdioScriptPath: string,
+  nodeCommand = 'node',
+): string {
+  const url = httpUrl || 'http://127.0.0.1:19321/mcp';
   const toolLines = VISION_MCP_TOOL_SPECS.map((t) => {
     const props = Object.keys((t.inputSchema as { properties?: object }).properties ?? {});
     return `- \`${t.name}\`：${t.description}\n  - 参数：${props.length ? props.join(', ') : '无参数'}`;
@@ -23,9 +27,12 @@ export function buildVisionSkillMarkdown(httpUrl: string | null, stdioScriptPath
     {
       mcpServers: {
         [VISION_MCP_SERVER_NAME]: {
-          command: 'node',
+          command: nodeCommand,
           args: [stdioScriptPath],
-          env: { VISION_MCP_URL: httpUrl || 'http://127.0.0.1:19321/mcp' },
+          env: {
+            VISION_MCP_URL: url,
+            ...(nodeCommand !== 'node' ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+          },
         },
       },
     },

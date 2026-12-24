@@ -12,6 +12,8 @@ export interface WebToolSettings {
   searxngUrl: string;
   // 是否允许打开本机 / 内网地址
   allowLocal: boolean;
+  // Brave Search API 密钥（提供方为 brave 时使用）
+  braveKey: string;
 }
 
 // 默认设置
@@ -20,6 +22,7 @@ export const DEFAULT_WEB_SETTINGS: WebToolSettings = {
   provider: 'duckduckgo',
   searxngUrl: '',
   allowLocal: false,
+  braveKey: '',
 };
 
 // 工具名

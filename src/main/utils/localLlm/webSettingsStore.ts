@@ -20,6 +20,7 @@ function normalize(raw: unknown): WebToolSettings {
       : 'duckduckgo',
     searxngUrl: typeof r.searxngUrl === 'string' ? r.searxngUrl.trim() : '',
     allowLocal: r.allowLocal === true,
+    braveKey: typeof r.braveKey === 'string' ? r.braveKey.trim() : '',
   };
 }
 

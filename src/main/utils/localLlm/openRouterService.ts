@@ -367,7 +367,11 @@ export class OpenRouterService {
         res = await f(`${OPENROUTER_BASE}/chat/completions`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, model: slug }),
+          body: JSON.stringify({
+            ...body,
+            ...(this.state.options.allowTraining ? {} : { provider: { data_collection: 'deny' } }),
+            model: slug,
+          }),
         });
       } catch (error) {
         if (!last) {
@@ -459,7 +463,12 @@ export class OpenRouterService {
       res = await f(`${OPENROUTER_BASE}/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ ...body, model: slug, stream: true }),
+        body: JSON.stringify({
+          ...body,
+          ...(this.state.options.allowTraining ? {} : { provider: { data_collection: 'deny' } }),
+          model: slug,
+          stream: true,
+        }),
         signal,
       });
     } catch (error) {

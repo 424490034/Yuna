@@ -202,9 +202,31 @@ export function WbenchWorkspace(): ReactElement {
                 </ListMeta>
               </ListItem>
             ) : (
-              <ListItem key={entry.id} type="button" $active={false} onClick={() => undefined}>
-                <span>{entry.id}</span>
-                <ListMeta>{entry.problem}</ListMeta>
+              <ListItem as="div" key={entry.id} $active={false}>
+                <div>
+                  <div>{entry.id}</div>
+                  <ListMeta>{entry.problem}</ListMeta>
+                </div>
+                <Button
+                  size="small"
+                  danger
+                  loading={busy}
+                  onClick={() =>
+                    void (async () => {
+                      setBusy(true);
+                      try {
+                        await localLlmApi.wbenchDelete(entry.id);
+                        await refreshList();
+                      } catch {
+                        setError('删除损坏记录失败');
+                      } finally {
+                        setBusy(false);
+                      }
+                    })()
+                  }
+                >
+                  删除
+                </Button>
               </ListItem>
             ),
           )}

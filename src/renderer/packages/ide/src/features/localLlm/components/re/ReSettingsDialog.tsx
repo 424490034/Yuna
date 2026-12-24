@@ -169,6 +169,17 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
           }
         />
       </Field>
+      {web.provider === 'brave' ? (
+        <Field>
+          <span>Brave Search API 密钥</span>
+          <Input.Password
+            value={web.braveKey}
+            disabled={!web.enabled}
+            placeholder="填写 Brave API Key（留空则读取环境变量）"
+            onChange={(event) => setWeb((previous) => ({ ...previous, braveKey: event.target.value }))}
+          />
+        </Field>
+      ) : null}
       <Field>
         <span>SearXNG 地址（provider = searxng 时）</span>
         <Input

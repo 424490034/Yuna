@@ -12,6 +12,7 @@ interface VoiceDownloadCardProps {
   whisperFile: string;
   onWhisperFile: (file: string) => void;
   onDownload: (request: VoiceGet, label: string) => void;
+  onCancel?: () => void;
 }
 
 // 资源下载卡
@@ -63,6 +64,11 @@ export function VoiceDownloadCard(props: VoiceDownloadCardProps): ReactElement {
           下载朗读模型（Soprano + 声学投影）
         </Button>
       </Row>
+      {props.busy && props.onCancel ? (
+        <Row>
+          <Button size="small" danger onClick={props.onCancel}>取消下载</Button>
+        </Row>
+      ) : null}
     </Card>
   );
 }

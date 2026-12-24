@@ -491,6 +491,22 @@
     4. 视觉理解 UI 选租卡模型：下拉正确分组出现「租卡实例模型（经隧道调用）」→ 选中后显示不占用本地显卡提示 → 贴图提问返回 **「左边是红色圆形，右边是蓝色正方形。」**，且**本地引擎实例加载数 `instances.length === 0`**（完全跑在租卡隧道通道，没占本地显卡）。
 - 门禁：全模块 ESLint 0、干净树 **138 suites / 670 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。测试 Electron、远端 llama-server、测试转发 `ssh.exe`、模拟 Vast 服务全部清理（相关端口全部释放），测试临时文件与 userData 已删除。截图 `vision-remote-vast-answer.png`。
 
+## Round31：全模块前后端接线率盘点与已确认隐患修复
+
+- 盘点方法：全量比对 `LOCAL_LLM_MANAGEMENT_ROUTES` 233 条管理路由与前端 `localLlmApi` 及组件调用关系、主进程导出符号生产引用扫描（除本文件外生产引用为 0 的导出函数为 **0 个**）、全库扫描 TODO/占位文案（0 处），并由 2 个独立审查智能体精读 233 条路由对应 handler 与业务流程调用链核实「假开关、孤儿接口、外部依赖边界」。
+- 本次核实并直接修复的已确认问题：
+  - 打包态 stdio 桥路径错误：`resolveStdioBridgePath` 打包态少拼一层 `'resources'` 目录（实际 extraResources 落盘为 `process.resourcesPath/resources/local-llm/vision-mcp-stdio.cjs`，与 `LocalLlmTrustedKeys` 一致），打包安装后对外 MCP stdio 配置指向不存在文件——已修正路径并补单测断言。
+  - 视觉理解对外 MCP 配置不再依赖外部机器安装 Node.js：`stdioConfig` 与导出的 SKILL.md 改用应用自带运行时 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 运行桥脚本；未启动服务时导出的 SKILL.md 不再把中文提示文字混进 HTTP `url` 值里（改为干净兜底地址 + 正文提示替换端口）。
+  - 租卡视觉被无关本地引擎预检误拦：`visionChat` handler 原先要求本地 `getSupervisor().getHttpClient()` 非空（且拿到的 `client` 变量根本未使用就 `void client`），本地引擎未启动时选租卡视觉会被误报「本地模型推理客户端尚未就绪」——删除这段多余预检，本地推理仍由 `runVisionPrompt` 内部校验本地 client，租卡分支走 `remoteChat` 不再依赖本地引擎。
+  - OpenRouter `allowTraining` 假开关：默认 `allowTraining: false` 但发请求从未传隐私限制字段——`chat` 与 `chatStream` 在未允许训练时传入 `provider: { data_collection: 'deny' }`。
+  - OpenRouter `allowApps` 只过滤列表不拦截调用：在本地 API 服务器的 `cloud` 适配器 `chat` / `chatStream` 入口校验目标模型的 `allowApps`（关闭后外部程序调用返回明确错误），只作用于对外 API 入口不影响应用内部业务调用。
+  - RAG「把文档块加入云端对话」`allowCloud` 假开关（隐私泄露）：开启编码对话时 RAG 注入从未读 `allowCloud`，关闭该开关时本地文档块仍会被拼进发往 OpenRouter 的 prompt——已在注入前检查：目标为云端模型且 `allowCloud === false` 时跳过文档块检索与拼接。
+  - Brave 搜索提供方必失败：提供方下拉可选 `brave` 但密钥回调硬编码 `() => null` 且界面无密钥输入框——`WebToolSettings` 增加 `braveKey` 字段与持久化，RE 设置选择 Brave 时显示 API Key 输入框，执行时回退读取 `BRAVE_SEARCH_API_KEY` 环境变量。
+  - 基准（Wbench）损坏记录无法删除：左侧 `entry.ok === false` 记录原先渲染成空 `onClick` 按钮且打不开右侧删除面板——改为非按钮容器并加独立「删除」按钮调用 `wbenchDelete`。
+  - 语音资源下载无取消入口：后端 `cancelGet` 与路由早已实现但 UI 未调用——语音下载卡在下载进行中显示「取消下载」按钮调用 `voiceCancelGet`。
+- 未在本次直接改动、已如实列入清单交付 Sir 决策的未完整接入功能（详见对话总结与下方清单索引）：Office/PDF 解析接口未接入 UI 与模型工具链、Python 沙箱打包态缺 pyodide 目录、Wbench 自定义提示词链路与候选加载采样未生效、冒险改设定与手改段落无 UI、dismiss 清任务接口未用、按模式 `seed`/`max_tokens` 部分写死或丢弃、云端与租卡高级采样参数未透传、数据集 `thinkingOff` 未生效、普通对话/写作/冒险未接联网搜索工具（仅 RE 单次会话有）、宿主统一模型网关 UI 下拉与 CLI 解析选不到本地模型（仅外部 HTTP 可用 `local-llm:`）、手机远程无网页二维码与对话通道、Skill 外部 Agent 不会自动写 MCP 配置、ffmpeg 查找不查系统 PATH、部分历史冗余接口（`cloudChat`/`reChat`/`reTraces`）被新链路替代未清理。
+- 门禁与验证：全模块 ESLint 0、干净树 **138 suites / 671 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS、`pnpm run build` 成功。实机冒烟核对：`stdioConfig` 含 `ELECTRON_RUN_AS_NODE` 且桥脚本路径真实存在、视觉理解页（含 MCP 卡）与语音页渲染正常；测试进程与临时文件全部清理（端口 9325/3015 释放）。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
