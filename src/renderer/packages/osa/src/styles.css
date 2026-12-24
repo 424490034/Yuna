@@ -1654,6 +1654,12 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-task-owner.unowned { color: var(--fg3); }
 .team-task-deps { color: var(--fg2); }
 .team-task-time { color: var(--fg3); }
+/* 成员负载条：每人「进行中/待认领」计数，调度员派活前一眼看负载 */
+.team-workload { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg2); font-size: var(--fs-2); color: var(--fg2); }
+.team-workload-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.team-workload-name { font-weight: 600; color: var(--fg); }
+.team-workload-doing { color: var(--link); font-variant-numeric: tabular-nums; }
+.team-workload-pending { font-variant-numeric: tabular-nums; }
 /* 群聊左上角的调度员巡检胶囊：状态点 + 计数文案，悬浮/点击弹出告警明细（不占对话流） */
 .patrol-capsule { position: relative; flex: none; margin-right: 8px; }
 .patrol-capsule-pill { display: inline-flex; align-items: center; gap: 8px; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg2); font-size: var(--fs-1); line-height: 1; white-space: nowrap; }
@@ -1676,3 +1682,22 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .patrol-capsule-board:hover { border-color: var(--line2); background: var(--bg2); }
 .team-agenda-toggle { display: flex; align-items: center; gap: 8px; font-size: var(--fs-3); }
 .team-agenda-toggle input[type='checkbox'] { width: 15px; height: 15px; flex: none; cursor: pointer; }
+/* 胶囊浮层的「待审批」区块：标题行 + 列表行（标题/任务号/等待时长 + 允许/拒绝小按钮） */
+.patrol-approval-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.patrol-approval-head { font-weight: 600; font-size: var(--fs-2); color: var(--warn); }
+.patrol-approval-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; }
+.patrol-approval-row { display: flex; align-items: center; gap: 8px; }
+.patrol-approval-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.patrol-approval-title { font-size: var(--fs-2); line-height: 1.4; color: var(--fg); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.patrol-approval-meta { font-size: var(--fs-1); color: var(--fg3); font-variant-numeric: tabular-nums; }
+.patrol-approval-actions { display: inline-flex; gap: 4px; flex: none; }
+.patrol-approval-btn { min-height: 22px; padding: 2px 8px; border: 1px solid var(--line2); border-radius: var(--r-sm); background: var(--card); color: var(--fg2); font-size: var(--fs-2); line-height: 1.2; }
+.patrol-approval-btn.ok { color: var(--good); }
+.patrol-approval-btn.reject { color: var(--bad); }
+.patrol-approval-btn:hover:not(:disabled) { background: var(--bg3); }
+.patrol-approval-btn:disabled { opacity: .5; }
+/* 失败/取消结果卡上的一键动作：重试 + 请调度员改派（图标小按钮，请求期间禁用转圈） */
+.result-failure-actions { display: flex; gap: 4px; margin: 4px 0 2px; }
+.result-failure-actions .icon-btn { width: 26px; height: 26px; border: 1px solid var(--line); background: var(--card); color: var(--fg2); }
+.result-failure-actions .icon-btn:hover:not(:disabled) { border-color: var(--line2); color: var(--fg); }
+.result-failure-actions .icon-btn:disabled { opacity: .5; }

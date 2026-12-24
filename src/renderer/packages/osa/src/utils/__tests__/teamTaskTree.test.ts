@@ -6,6 +6,7 @@ import {
   formatTeamTaskDependencies,
   formatTeamTaskStatus,
   formatTeamTaskTime,
+  memberWorkloadRows,
   shouldRefreshTeamBoard,
   type OwnerPathContext,
 } from '../teamTaskTree';
@@ -167,5 +168,29 @@ describe('shouldRefreshTeamBoard', () => {
     expect(shouldRefreshTeamBoard({ teamId: 'sa-group:1' }, 'sa-group:1')).toBe(false);
     expect(shouldRefreshTeamBoard(null, 'sa-group:1')).toBe(false);
     expect(shouldRefreshTeamBoard('team/task', 'sa-group:1')).toBe(false);
+  });
+});
+
+describe('memberWorkloadRows', () => {
+  it('按根成员汇总进行中与待认领，子代理归到根成员', () => {
+    const tasks = [
+      makeTask('task-1', { status: 'in_progress', owner: '12' }),
+      makeTask('task-2', { status: 'pending', owner: 'sub:12/sub-1' }),
+      makeTask('task-3', { status: 'pending', owner: '56' }),
+      makeTask('task-4', { status: 'completed', owner: '34' }),
+    ];
+    const rows = memberWorkloadRows(tasks, OWNER_CONTEXT);
+    expect(rows).toEqual([
+      { label: 'member-1（开发助手）', doing: 1, pending: 1 },
+      { label: 'member-2（测试助手）', doing: 0, pending: 1 },
+    ]);
+  });
+
+  it('无任务的成员与未认领任务不出现', () => {
+    const tasks = [
+      makeTask('task-1', { status: 'pending', owner: '' }),
+      makeTask('task-2', { status: 'completed', owner: '12' }),
+    ];
+    expect(memberWorkloadRows(tasks, OWNER_CONTEXT)).toEqual([]);
   });
 });

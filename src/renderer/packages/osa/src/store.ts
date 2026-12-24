@@ -589,6 +589,10 @@ export function approve(id: number, ok: boolean, note = '', always = false, edit
   ws?.send(JSON.stringify({ type: 'approve', id, ok, note, always, ...(edits ? { edits } : {}), ...(scope ? { scope } : {}), ...(prefix ? { prefix } : {}) }))
 }
 
+// 乐观更新一张审批卡（巡检胶囊待审批列表的允许 / 拒绝用）：先改本地让它立即从聚合消失，权威结果仍以服务端 approval 帧为准
+export const optimisticApproval = (id: number, patch: Partial<Approval>) =>
+  set(s => (s.approvals[id] ? { approvals: { ...s.approvals, [id]: { ...s.approvals[id], ...patch } } } : {}))
+
 // 别的模块（需求看板）直接看收到的 WebSocket 事件；返回取消订阅的函数
 const eventSubs = new Set<(d: WsEvent) => void>()
 export function onEvent(f: (d: WsEvent) => void) { eventSubs.add(f); return () => { eventSubs.delete(f) } }

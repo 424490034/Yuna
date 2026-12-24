@@ -227,3 +227,39 @@ export function shouldRefreshTeamBoard(frame: unknown, teamId: string): boolean 
   if (frameTeamId !== teamId) return false
   return typeof type === 'string' && type.startsWith('team/')
 }
+
+// 成员负载行：称呼 + 进行中数 + 待认领数
+export interface TeamWorkloadRow {
+  // 成员称呼（lead / member-N（真名））
+  label: string
+  // 该成员进行中的任务数（含其子代理）
+  doing: number
+  // 该成员名下待认领的任务数
+  pending: number
+}
+
+// 按任务快照汇总每个成员的负载：owner 归一化到根成员（sub:x/y 记到根 x 头上），未认领不归属个人
+export function memberWorkloadRows(tasks: TeamTaskView[], context: OwnerPathContext): TeamWorkloadRow[] {
+  // 根成员 id → 计数
+  const byOwner = new Map<string, { doing: number; pending: number }>()
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    if (!task || task.deleted || task.parentTaskId) continue
+    const owner = task.owner ?? ''
+    if (!owner) continue
+    // 子代理路径归到根成员
+    const root = owner.startsWith('sub:') ? owner.slice(4).split('/')[0] : owner
+    const row = byOwner.get(root) ?? { doing: 0, pending: 0 }
+    if (task.status === 'in_progress') row.doing += 1
+    else if (task.status === 'pending') row.pending += 1
+    byOwner.set(root, row)
+  }
+  // 按花名册顺序输出，只列有任务的成员
+  const rows: TeamWorkloadRow[] = []
+  for (const id of context.memberIds.map((v) => String(v))) {
+    const row = byOwner.get(id)
+    if (!row || (row.doing === 0 && row.pending === 0)) continue
+    const label = formatOwnerPath(id, context) || id
+    rows.push({ label, doing: row.doing, pending: row.pending })
+  }
+  return rows
+}

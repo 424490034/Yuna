@@ -121,7 +121,8 @@ describe('TeamTaskBoard', () => {
     expect(screen.getByText('进行中')).toBeTruthy();
     expect(screen.getByText('待认领')).toBeTruthy();
     expect(screen.getByText('member-1 / sub-1')).toBeTruthy();
-    expect(screen.getByText('member-1（Dev）')).toBeTruthy();
+    // member-1（Dev）同时出现在负载条与任务卡
+    expect(screen.getAllByText('member-1（Dev）').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('依赖 task-1')).toBeTruthy();
     expect(screen.getByText('r2')).toBeTruthy();
 

@@ -10,6 +10,7 @@ import {
   formatTeamTaskDependencies,
   formatTeamTaskStatus,
   formatTeamTaskTime,
+  memberWorkloadRows,
   shouldRefreshTeamBoard,
   type OwnerPathContext,
 } from '../utils/teamTaskTree'
@@ -118,6 +119,9 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
     return { memberIds: chat.bot_ids, leadId: chat.lead, botNames }
   }, [bots, chat.bot_ids, chat.lead])
 
+  // 成员负载行：每人「进行中 n · 待认领 m」（调度员派活前一眼看负载）
+  const workload = useMemo(() => memberWorkloadRows(tasks, ownerContext), [tasks, ownerContext])
+
   // 文案里的任务数按顶层与子任务的总数统计
   const summary = loading
     ? t('正在同步团队任务…')
@@ -147,6 +151,18 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
           <Icon name="refresh" size={14} />
         </button>
       </div>
+
+      {workload.length > 0 && (
+        <div className="team-workload" aria-label={t('成员负载')}>
+          {workload.map(({ label, doing, pending }) => (
+            <span key={label} className="team-workload-item">
+              <span className="team-workload-name">{label}</span>
+              <span className={doing > 0 ? 'team-workload-doing' : 'muted'}>{t('进行中 {n}', { n: doing })}</span>
+              <span className={pending > 0 ? 'team-workload-pending' : 'muted'}>{t('待认领 {n}', { n: pending })}</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       {error && <div className="team-board-state error" role="alert">{error}</div>}
       {loading && !nodes.length && !error && <div className="team-board-state" role="status">{t('正在加载团队任务…')}</div>}

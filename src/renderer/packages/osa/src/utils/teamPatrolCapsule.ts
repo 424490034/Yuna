@@ -7,6 +7,8 @@ export interface PatrolCapsuleInput {
   patrol: TeamPatrolState | undefined
   // 群聊是否开启团队协作
   teamEnabled: boolean
+  // 本群待审批数量（pending 审批卡）：大于 0 时并入告警段计数
+  pendingCount?: number
   // 当前时间（相对时间计算用；默认取真实时钟，测试注入固定值）
   now?: number
 }
@@ -17,6 +19,8 @@ export interface PatrolCapsuleView {
   visible: boolean
   // 正常（无告警）还是有待关注项
   hasAlerts: boolean
+  // 告警或待审批任一存在（胶囊本体 warn 色判断）
+  hasAttention: boolean
   // 胶囊主文案：任务状态计数（待认领 n · 进行中 m · 已完成 k）
   statusLabel: string
   // 胶囊告警文案：巡检正常 / N 项待关注（无告警时弱化展示）
@@ -27,6 +31,8 @@ export interface PatrolCapsuleView {
   taskLines: string[]
   // 悬浮明细里的检查时间文案（空串表示未知）
   checkedLabel: string
+  // 本群待审批数量（原样回传，悬浮层标题用）
+  pendingCount: number
 }
 
 // 状态原文转中文标签
@@ -55,10 +61,14 @@ export function formatPatrolCheckedAt(checkedAt: number, now: number): string {
 export function patrolCapsuleView(input: PatrolCapsuleInput): PatrolCapsuleView {
   // 团队未开启时不显示；没有任何巡检结果时也不显示（避免空胶囊占位）
   if (!input.teamEnabled || !input.patrol) {
-    return { visible: false, hasAlerts: false, statusLabel: '', alertLabel: '', detailLines: [], taskLines: [], checkedLabel: '' }
+    return { visible: false, hasAlerts: false, hasAttention: false, statusLabel: '', alertLabel: '', detailLines: [], taskLines: [], checkedLabel: '', pendingCount: 0 }
   }
   const alerts = input.patrol.alerts ?? []
   const hasAlerts = alerts.length > 0
+  // 待审批计数：旧调用方不传按 0 算（向后兼容）
+  const pendingCount = input.pendingCount ?? 0
+  // 告警或待审批任一存在：胶囊本体换 warn 色
+  const hasAttention = hasAlerts || pendingCount > 0
   // 任务三态计数文案：巡检帧未携带时（旧版服务）退化为空串不显示
   const counts = input.patrol.counts
   const countsText = counts
@@ -74,10 +84,16 @@ export function patrolCapsuleView(input: PatrolCapsuleInput): PatrolCapsuleView 
   return {
     visible: true,
     hasAlerts,
+    hasAttention,
     statusLabel: countsText,
-    alertLabel: hasAlerts ? `巡检 · ${alerts.length} 项待关注` : '巡检正常',
+    // 告警段文案：巡检告警与待审批并成一段，保持两段式紧凑
+    alertLabel: hasAlerts && pendingCount > 0
+      ? `巡检 · ${alerts.length} 项待关注 · ${pendingCount} 个待审批`
+      : hasAlerts ? `巡检 · ${alerts.length} 项待关注`
+      : pendingCount > 0 ? `巡检 · ${pendingCount} 个待审批` : '巡检正常',
     detailLines: hasAlerts ? alerts : ['任务板一切正常'],
     taskLines,
     checkedLabel,
+    pendingCount,
   }
 }
