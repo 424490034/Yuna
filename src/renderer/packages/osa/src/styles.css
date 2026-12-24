@@ -1671,6 +1671,12 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-workload-name { font-weight: 600; color: var(--fg); }
 .team-workload-doing { color: var(--link); font-variant-numeric: tabular-nums; }
 .team-workload-pending { font-variant-numeric: tabular-nums; }
+/* 子代理流水（展开详情内）：一行「标题 + 状态」，失败的行标红 */
+.team-flow-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.team-flow-row.bad { color: var(--bad); }
+.team-flow-title { min-width: 0; overflow-wrap: anywhere; }
+.team-flow-status { flex: none; color: var(--fg3); }
+.team-flow-row.bad .team-flow-status { color: var(--bad); }
 /* 群聊左上角的调度员巡检胶囊：状态点 + 计数文案，悬浮/点击弹出告警明细（不占对话流） */
 .patrol-capsule { position: relative; flex: none; margin-right: 8px; }
 .patrol-capsule-pill { display: inline-flex; align-items: center; gap: 8px; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg2); font-size: var(--fs-1); line-height: 1; white-space: nowrap; }

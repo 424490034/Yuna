@@ -12,28 +12,11 @@ import {
   formatTeamTaskStatus,
   formatTeamTaskTime,
   memberWorkloadRows,
-  shouldRefreshTeamBoard,
   taskDetailLines,
   type OwnerPathContext,
 } from '../utils/teamTaskTree'
-
-// Team Core 的 team.snapshot 响应
-interface TeamSnapshotResponse {
-  // 是否成功
-  ok: boolean
-  // 任务板快照（任务列表可能缺省）
-  snapshot?: { tasks?: TeamTaskView[] }
-  // 失败原因
-  error?: string
-}
-
-// preload 在 window.electron.saTeam 上暴露的团队任务通道
-interface TeamTaskBridge {
-  // 通用团队动作（这里只调用 team.snapshot）
-  invoke: (action: string, env: unknown) => Promise<TeamSnapshotResponse>
-  // 订阅团队事件帧；旧版 preload 可能没有
-  subscribe?: (listener: (frame: unknown) => void) => () => void
-}
+import { fetchSubagentFlow, type SubagentFlowRow } from '../utils/teamTaskFlow'
+import { useTeamBoardSnapshot } from '../hooks/useTeamBoardSnapshot'
 
 // 任务板属性
 interface TeamTaskBoardProps {
@@ -41,79 +24,39 @@ interface TeamTaskBoardProps {
   chat: Chat
 }
 
-// 读取当前窗口的团队任务 IPC 桥（普通网页或旧 preload 可能没有）
-function getTeamTaskBridge(): TeamTaskBridge | undefined {
-  return (window as unknown as { electron?: { saTeam?: TeamTaskBridge } }).electron?.saTeam
-}
-
 // 右侧栏只读团队任务板：树形展示 Team Core 快照，随任务事件自动刷新
 export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
+  // 快照状态机：任务列表 / loading / 错误文案 / 手动刷新（事件订阅也在里面）
+  const { tasks, loading, error, refresh } = useTeamBoardSnapshot(chat)
   // 全部 Bot，用于把普通 owner 的 Bot id 附上真实名字
   const bots = useStore((state) => state.bots)
-  // 最近一次成功拉取的任务列表
-  const [tasks, setTasks] = useState<TeamTaskView[]>([])
-  // 是否有请求进行中（按钮禁用与 loading 文案用）
-  const [loading, setLoading] = useState(true)
-  // 错误文案；空串表示没有错误
-  const [error, setError] = useState('')
-  // 刷新序号：初次加载、手动刷新与团队事件都靠它触发下一次拉取
-  const [reloadTick, setReloadTick] = useState(0)
   // 展开详情的任务编号集合：允许多张卡同时展开
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set<string>())
+  // 子代理流水（task id → 最后几条 tool/note 步骤）；空数组与缺键都不显示
+  const [flows, setFlows] = useState<Record<string, SubagentFlowRow[]>>({})
   // 本群在 Team Core 里的团队命名空间
   const teamId = `sa-group:${chat.id}`
 
-  // 切换群聊时清空展开状态，避免同名任务编号把旧展开带到新群
-  useEffect(() => { setExpandedIds(new Set<string>()) }, [teamId])
+  // 切换群聊时清空展开状态与流水缓存，避免同名任务编号把旧展开带到新群
+  useEffect(() => { setExpandedIds(new Set<string>()); setFlows({}) }, [teamId])
 
-  // 订阅本团队任务事件：帧属于本团队且 type 以 team/ 开头时增加刷新序号
+  // 展开的卡片按需拉「子代理流水」：只看 in_progress / completed 的任务，同一张卡只拉一次
   useEffect(() => {
-    const bridge = getTeamTaskBridge()
-    if (!bridge?.subscribe) return undefined
-    return bridge.subscribe((frame) => {
-      if (shouldRefreshTeamBoard(frame, teamId)) setReloadTick((tick) => tick + 1)
-    })
-  }, [teamId])
-
-  // 拉取任务板快照：teamId 变化或刷新序号变化时重新执行，卸载或重跑后丢弃过期响应
-  useEffect(() => {
-    // 本轮请求是否仍然有效
+    // 本轮拉取是否仍然有效（群聊切换、收起后丢弃过期响应）
     let active = true
-    setLoading(true)
-    setError('')
-    const bridge = getTeamTaskBridge()
-    if (!bridge) {
-      setTasks([])
-      setError(t('当前窗口没有团队任务接口：请从桌面端打开本群查看。'))
-      setLoading(false)
-      return undefined
+    for (const id of expandedIds) {
+      const status = tasks.find((task) => task.id === id)?.status
+      if (status !== 'in_progress' && status !== 'completed') continue
+      if (flows[id]) continue
+      fetchSubagentFlow(id).then((rows) => {
+        // 没有映射或拉取失败时记空结果，避免重复打接口
+        if (active) setFlows((prev) => (prev[id] ? prev : { ...prev, [id]: rows }))
+      })
     }
-    bridge
-      .invoke('team.snapshot', { teamId, actorId: 'lead', payload: {} })
-      .then((response) => {
-        if (!active) return
-        if (response?.ok) {
-          const next = response.snapshot?.tasks
-          setTasks(Array.isArray(next) ? next : [])
-          setError('')
-        } else {
-          setError(response?.error || t('读取团队任务失败'))
-        }
-      })
-      .catch((reason: unknown) => {
-        if (!active) return
-        setError(reason instanceof Error && reason.message ? reason.message : t('读取团队任务失败'))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
     return () => {
       active = false
     }
-  }, [teamId, reloadTick])
-
-  // 手动刷新：只增加刷新序号，请求期间按钮禁用防重复
-  const refresh = useCallback(() => setReloadTick((tick) => tick + 1), [])
+  }, [expandedIds, tasks, flows])
 
   // 点击卡头：切换展开/收起；展开时把卡片平滑滚进视口（block: nearest 只在不可见时才滚）
   const toggleExpand = useCallback((taskId: string, card: HTMLElement | null) => {
@@ -193,53 +136,80 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
 
       {nodes.length > 0 && (
         <ul className="team-task-list">
-          {nodes.map(({ task, depth }) => {
-            // owner 路径：sub 子代理显示为 member-N / sub-N，未认领为空串
-            const owner = task.owner ? formatOwnerPath(task.owner, ownerContext) : ''
-            // 依赖文案，无依赖为空串
-            const deps = formatTeamTaskDependencies(task.dependsOn)
-            // title 上的完整活动时间
-            const fullTime = formatTeamTaskTime(task.updatedAt)
-            // 人可读的最近活动时间
-            const activity = formatTeamTaskActivityTime(task.updatedAt, now)
-            // 展开状态：点击卡头切换，多个任务可同时展开
-            const open = expandedIds.has(task.id)
-            return (
-              <li key={task.id} className="team-task-node" data-depth={Math.min(depth, 8)}>
-                <div className={`team-task-card${open ? ' is-open' : ''}`}>
-                  <button
-                    type="button"
-                    className="team-task-toggle"
-                    onClick={(event) => toggleExpand(task.id, event.currentTarget.closest('li'))}
-                    aria-expanded={open}
-                    title={t(open ? '收起详情' : '展开详情')}
-                  >
-                    <span className="team-task-head">
-                      <span className={`team-task-status s-${task.status}`}>{formatTeamTaskStatus(task.status)}</span>
-                      <span className="team-task-id">{task.id}</span>
-                      <span className="team-task-title" title={task.title}>{task.title}</span>
-                      <span className="team-task-rev" title={t('第 {n} 次修订', { n: task.revision })}>{`r${task.revision}`}</span>
-                      <Icon name="chevron" size={12} className="team-task-chevron" />
-                    </span>
-                    <span className="team-task-meta">
-                      <span className={owner ? 'team-task-owner' : 'team-task-owner unowned'}>
-                        <Icon name="bot" size={12} />
-                        <span>{owner || t('未认领')}</span>
-                      </span>
-                      {deps && <span className="team-task-deps">{deps}</span>}
-                      <span className="team-task-time" title={fullTime}>
-                        <Icon name="clock" size={12} />
-                        <span>{activity}</span>
-                      </span>
-                    </span>
-                  </button>
-                  {open && <TeamTaskDetail rows={taskDetailLines(task, tasks, ownerContext)} />}
-                </div>
-              </li>
-            )
-          })}
+          {nodes.map(({ task, depth }) => (
+            <TeamTaskNode
+              key={task.id}
+              task={task}
+              tasks={tasks}
+              depth={depth}
+              ownerContext={ownerContext}
+              now={now}
+              expanded={expandedIds.has(task.id)}
+              onToggle={toggleExpand}
+              flow={flows[task.id] ?? null}
+            />
+          ))}
         </ul>
       )}
     </div>
+  )
+}
+
+// 单张任务卡的渲染节点：把卡头与展开详情拆出去，保持主组件精简
+interface TeamTaskNodeProps {
+  task: TeamTaskView
+  // 全量任务列表：展开详情的依赖行要查其他任务的当前状态
+  tasks: TeamTaskView[]
+  depth: number
+  ownerContext: OwnerPathContext
+  now: number
+  expanded: boolean
+  onToggle: (taskId: string, card: HTMLElement | null) => void
+  flow: SubagentFlowRow[] | null
+}
+
+// 一张任务卡：卡头（状态/编号/标题/owner/依赖/时间）+ 展开详情（含子代理流水）
+function TeamTaskNode({ task, tasks, depth, ownerContext, now, expanded, onToggle, flow }: TeamTaskNodeProps) {
+  // owner 路径：sub 子代理显示为 member-N / sub-N，未认领为空串
+  const owner = task.owner ? formatOwnerPath(task.owner, ownerContext) : ''
+  // 依赖文案，无依赖为空串
+  const deps = formatTeamTaskDependencies(task.dependsOn)
+  // title 上的完整活动时间
+  const fullTime = formatTeamTaskTime(task.updatedAt)
+  // 人可读的最近活动时间
+  const activity = formatTeamTaskActivityTime(task.updatedAt, now)
+  // 展开时渲染详情行与子代理流水
+  return (
+    <li className="team-task-node" data-depth={Math.min(depth, 8)}>
+      <div className={`team-task-card${expanded ? ' is-open' : ''}`}>
+        <button
+          type="button"
+          className="team-task-toggle"
+          onClick={(event) => onToggle(task.id, event.currentTarget.closest('li'))}
+          aria-expanded={expanded}
+          title={t(expanded ? '收起详情' : '展开详情')}
+        >
+          <span className="team-task-head">
+            <span className={`team-task-status s-${task.status}`}>{formatTeamTaskStatus(task.status)}</span>
+            <span className="team-task-id">{task.id}</span>
+            <span className="team-task-title" title={task.title}>{task.title}</span>
+            <span className="team-task-rev" title={t('第 {n} 次修订', { n: task.revision })}>{`r${task.revision}`}</span>
+            <Icon name="chevron" size={12} className="team-task-chevron" />
+          </span>
+          <span className="team-task-meta">
+            <span className={owner ? 'team-task-owner' : 'team-task-owner unowned'}>
+              <Icon name="bot" size={12} />
+              <span>{owner || t('未认领')}</span>
+            </span>
+            {deps && <span className="team-task-deps">{deps}</span>}
+            <span className="team-task-time" title={fullTime}>
+              <Icon name="clock" size={12} />
+              <span>{activity}</span>
+            </span>
+          </span>
+        </button>
+        {expanded && <TeamTaskDetail rows={taskDetailLines(task, tasks, ownerContext)} flow={flow} />}
+      </div>
+    </li>
   )
 }

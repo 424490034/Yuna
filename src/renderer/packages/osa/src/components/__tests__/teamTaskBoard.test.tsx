@@ -3,10 +3,17 @@ import TeamTaskBoard from '../TeamTaskBoard';
 import type { Chat, TeamTaskView } from '../../types';
 import { formatTeamTaskTime } from '../../utils/teamTaskTree';
 
-// 用固定 Bot 列表顶替真实 store，避免组件测试依赖网络数据
+// 用固定 Bot 列表顶替真实 store，避免组件测试依赖网络数据；
+// api 用 window.fetch 实现同款逻辑（osa 反代前缀 + !ok 抛错），子代理流水的拉取走这里
 jest.mock('../../store', () => ({
   useStore: (selector: (state: { bots: { id: number; name: string }[] }) => unknown) =>
     selector({ bots: [{ id: 12, name: 'Dev' }, { id: 34, name: 'Lead' }, { id: 56, name: 'QA' }] }),
+  api: async <T,>(path: string): Promise<T> => {
+    const response = await window.fetch(`http://127.0.0.1:14520${path.startsWith('/osa/') ? path : `/osa${path}`}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error((data as { detail?: string }).detail || `请求失败（${response.status}）`);
+    return data as T;
+  },
 }));
 
 // 测试用群聊：协调者是 Bot 34
@@ -117,6 +124,17 @@ function installBridge(invoke: (action: string, env: unknown) => Promise<Snapsho
 afterEach(() => {
   delete (window as unknown as { electron?: unknown }).electron;
 });
+
+// 子代理流水测试替身：按路径记 fetch 调用，可注入映射与详情响应
+function installFetch(mapReply?: unknown, detailReply?: unknown) {
+  const fetchMock = jest.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/api/team/map/')) return Promise.resolve(mapReply ?? { status: 404, ok: false, json: () => Promise.resolve({}) });
+    return Promise.resolve(detailReply ?? { status: 404, ok: false, json: () => Promise.resolve({}) });
+  });
+  window.fetch = fetchMock as unknown as typeof window.fetch;
+  return fetchMock;
+}
 
 describe('TeamTaskBoard', () => {
   it('初次加载期间禁用刷新按钮并显示加载文案，随后渲染树形任务信息', async () => {
@@ -291,5 +309,49 @@ describe('TeamTaskBoard', () => {
     expect(screen.queryByText(/先出线框/)).toBeNull();
     expect(screen.getByText('task-1 · 进行中')).toBeTruthy();
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it('展开进行中的任务时拉取子代理流水并渲染在详情区', async () => {
+    const fetchMock = installFetch({ status: 200, ok: true, json: () => Promise.resolve({ osaTask: 501 }) }, {
+      status: 200,
+      ok: true,
+      json: () => Promise.resolve({ steps: [{ kind: 'say', title: '先看看任务板', status: 'done' }, { kind: 'tool', title: 'run_tests', status: 'done' }, { kind: 'tool', title: 'patch_file', status: 'error' }] }),
+    });
+    installBridge(() => Promise.resolve({ ok: true, snapshot: { tasks: TASKS } }));
+
+    render(<TeamTaskBoard chat={CHAT} />);
+    await screen.findByText('设计页面');
+
+    // 展开 task-1（in_progress）：详情出现且带「子代理流水」，say 步骤被过滤
+    fireEvent.click(screen.getByText('设计页面').closest('.team-task-toggle') as HTMLElement);
+    expect(await screen.findByText(/子代理流水|Sub-agent activity/)).toBeTruthy();
+    expect(screen.getByText('run_tests')).toBeTruthy();
+    const badRow = screen.getByText('patch_file').closest('.team-flow-row');
+    expect(badRow?.getAttribute('class')).toContain('bad');
+    expect(screen.queryByText('先看看任务板')).toBeNull();
+    // 两跳请求都按 osa 反代路径发出
+    const calledPaths = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(calledPaths.some((p) => p.endsWith('/osa/api/team/map/task-1'))).toBe(true);
+    expect(calledPaths.some((p) => p.endsWith('/osa/api/tasks/501'))).toBe(true);
+  });
+
+  it('没有映射（404）或 pending 任务时不显示流水小节', async () => {
+    const fetchMock = installFetch();
+    installBridge(() => Promise.resolve({ ok: true, snapshot: { tasks: TASKS } }));
+
+    render(<TeamTaskBoard chat={CHAT} />);
+    await screen.findByText('设计页面');
+
+    // 展开 task-2（pending）：不拉映射也不渲染流水
+    fireEvent.click(screen.getByText('实现接口').closest('.team-task-toggle') as HTMLElement);
+    expect(screen.getByText(/创建者|Creator/)).toBeTruthy();
+    expect(screen.queryByText(/子代理流水|Sub-agent activity/)).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 展开 task-1（in_progress）：映射 404，静默不显示流水
+    fireEvent.click(screen.getByText('设计页面').closest('.team-task-toggle') as HTMLElement);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByText(/子代理流水|Sub-agent activity/)).toBeNull();
+    // 详情区其他字段不受影响（task-1 没有详情字段，展开区只剩空流水）
   });
 });
