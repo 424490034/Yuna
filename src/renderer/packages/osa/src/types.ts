@@ -31,6 +31,7 @@ export type Chat = {
   image: string | null   // 群聊自己的头像图片；没有就用成员的头像拼
   team_enabled?: boolean | number   // 群聊团队协作开关（任务板由 IDE Team Core 托管）
   team_workspace?: string   // 群级共享工作区（启用时默认取协调者当前工作区）
+  team_approval_mode?: string   // 群审批策略：ask（每次询问）/ always（总是执行）/ never（总是拒绝）
   threads?: number       // 下面有几个讨论串：有的话对话顶上显示“讨论串”按钮
   unread?: number        // 你还没看过的 Bot 消息数（服务端算的，不含讨论串里的）；页面里用 store 的 unread
 }

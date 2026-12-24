@@ -11,7 +11,7 @@
 //! - 桥不可用时明确报错，不退回本地任务板。
 
 use crate::ide_bridge;
-use crate::{bots, groups, py, registry, server};
+use crate::{approvals, bots, groups, py, registry, server};
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 const COL_ENABLED: &str = "team_enabled";
 /// 群级共享工作区路径的字段名
 const COL_WORKSPACE: &str = "team_workspace";
+/// 群审批策略的字段名：ask（每次询问，默认）/ always（总是执行）/ never（总是拒绝）
+const COL_APPROVAL: &str = "team_approval_mode";
 /// 桥动作：任务板读写
 const ACTIONS: [&str; 4] = ["team.list", "team.get", "team.update", "team.snapshot"];
 /// 桥动作：收件箱读写
@@ -32,6 +34,9 @@ pub fn migrate() {
     }
     if !cols.iter().any(|c| c == COL_WORKSPACE) {
         crate::db::exec("alter table chats add column team_workspace text not null default ''", []);
+    }
+    if !cols.iter().any(|c| c == COL_APPROVAL) {
+        crate::db::exec("alter table chats add column team_approval_mode text not null default 'ask'", []);
     }
     crate::db::batch(
         "create table if not exists team_inbox(
@@ -63,6 +68,53 @@ pub fn enabled(chat: &Value) -> bool {
 /// 群级共享工作区（可能为空串）
 pub fn workspace(chat: &Value) -> String {
     chat[COL_WORKSPACE].as_str().unwrap_or("").trim().to_string()
+}
+
+/// 群审批策略：ask（默认，弹卡片）/ always（团队任务自动放行）/ never（自动拒绝）
+pub fn approval_mode(chat: &Value) -> String {
+    let v = chat[COL_APPROVAL].as_str().unwrap_or("ask");
+    if ["ask", "always", "never"].contains(&v) {
+        v.to_string()
+    } else {
+        "ask".to_string()
+    }
+}
+
+/// 设置群审批策略（非法值回落 ask）
+pub fn set_approval_mode(chat_id: i64, mode: &str) -> Result<Value, String> {
+    let mode = if ["ask", "always", "never"].contains(&mode) { mode } else { "ask" };
+    let Some(chat) = bots::chat(chat_id).filter(|c| c["kind"] == "group") else {
+        return Err(t!("没有这个群聊"));
+    };
+    crate::db::exec("update chats set team_approval_mode=? where id=?", params![mode, chat_id]);
+    server::broadcast(json!({"type": "chats_changed"}));
+    Ok(bots::chat(chat_id).unwrap_or(chat))
+}
+
+/// 群聊文字直通审批：「允许 #12」「拒绝 #12」等卡片动作词 + 编号，群成员均可操作。
+/// 命中且该编号确有 pending 卡片：resolve 并在群里落一条简短回执，返回 true（消息不再进调度）。
+pub fn approval_direct(text: &str, chat_id: i64) -> bool {
+    // 复用渠道层的动作词解析（允许/拒绝/总是允许…+ #编号）
+    let Some((act, aid)) = crate::channels::word_cmd_public(text) else {
+        return false;
+    };
+    // 只处理本群的卡片：审批的 origin 会话必须是这个群
+    let Some(item) = approvals::PENDING.lock().get(&aid).filter(|p| p.tx.is_some()).map(|p| p.item.clone()) else {
+        return false;
+    };
+    if item["origin_chat_id"].as_i64() != Some(chat_id) && item["chat_id"].as_i64() != Some(chat_id) {
+        return false;
+    }
+    let scope = match act {
+        "always" => Some("always"),
+        "task" => Some("task"),
+        _ => None,
+    };
+    let ok = ["ok", "always", "task"].contains(&act);
+    let note = approvals::resolve(aid, ok, "", false, &Value::Null, scope, None);
+    // 简短回执：防抢答与重复回复；失败原因随回执带出
+    groups::note(chat_id, &t!("{act} #{aid}：{note}", act = if ok { t!("已允许") } else { t!("已拒绝") }, aid = aid, note = note));
+    true
 }
 
 /// 规范化并校验工作区路径：必须是存在的目录；空串表示清空
@@ -144,7 +196,7 @@ pub fn members_snapshot(chat: &Value) -> Value {
             })
         })
         .collect();
-    json!({"leadId": lead, "members": list, "workspace": workspace(chat), "enabled": enabled(chat)})
+    json!({"leadId": lead, "members": list, "workspace": workspace(chat), "enabled": enabled(chat), "approvalMode": approval_mode(chat)})
 }
 
 /// 调桥：构造 teamId + 成员快照 + 动作入参；桥错误或未启用一律返回错误文本（不降级）。
@@ -958,10 +1010,16 @@ pub fn policy_block(chat: &Value) -> String {
     } else {
         t!("本群共享工作区：{w}。所有成员的写入都在这个目录下，write_scopes 用相对它的路径。", w = ws)
     };
+    let approval_line = match approval_mode(chat).as_str() {
+        "always" => t!("本群审批策略是「总是执行」：成员干活需要确认的操作会自动放行，不需要向用户请示。"),
+        "never" => t!("本群审批策略是「总是拒绝」：需要确认的操作会被自动拒绝，请安排不需要确认的做法，或提醒用户调整群设置。"),
+        _ => t!("本群审批策略是「每次询问」：需要确认的操作会请用户确认。"),
+    };
     format!(
-        "{} {}\n{}",
+        "{} {}\n{}\n{}",
         t!("本群已开启团队模式，成员共享同一块任务板（由 IDE 托管，持久化），团队内用 lead / member-1… 称呼成员（list_agents 可查）。"),
         ws_line,
+        approval_line,
         t!(
             "任务板流程：team_task_list 看板 → team_task_get 读详情 → team_task_update 认领（claim，带 expected_revision，成功后拿到新 revision）→ 干活 → complete；依赖没完成的 pending 任务不能认领。每个成员都是独立智能体，不是协调员的子代理：自己的任务自己做，也可按任务用 ide_delegate 或 team_spawn_subagent 下放。只有协调者能建顶层任务或把任务改派给别的成员；成员只在自己负责的任务下用 parent_task_id 建子任务，或用 team_spawn_subagent 派自己的子代理。子代理用 sub:<身份>/sub-N 记账，不进花名册、不能被 @，产出由所属成员汇总；嵌套最多 3 层。要转给平级成员时，用 send_message 给 lead 说清任务编号、原因和建议接手人，请求改派；需要立即处理就再 handoff 给 lead，由 lead 决定改派。写范围重叠只是提示不是锁。任务变化不会自动叫醒谁——需要谁行动就用 send_message 发留言（对方下次被叫醒时收到未读留言，群里也会出现一条留言记录），也可以用 handoff 马上交给它接着说。wait_agent 只等自己的收件箱新留言（任务完成不会结束等待）；只有协调者能 interrupt_agent 中止成员的当前轮次。"
         ),
@@ -1249,5 +1307,27 @@ mod tests {
         let raw = crate::db::scalar("select args from task_runs where task_id=?", params![990_001]);
         let args: Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).unwrap();
         assert_eq!(args["team_actor"].as_str(), Some("sub:12/sub-1"));
+    }
+
+    #[test]
+    fn approval_mode_persists_and_rejects_bad_values() {
+        setup();
+        let lead = make_bot("审批员");
+        let m2 = make_bot("审批员B");
+        let g = bots::create_group(&json!([lead, m2]), "审批小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        // 默认 ask
+        assert_eq!(approval_mode(&bots::chat(gid).unwrap()), "ask");
+        // 合法值落盘并广播后可读回
+        set_approval_mode(gid, "always").unwrap();
+        assert_eq!(approval_mode(&bots::chat(gid).unwrap()), "always");
+        set_approval_mode(gid, "never").unwrap();
+        assert_eq!(approval_mode(&bots::chat(gid).unwrap()), "never");
+        // 非法值回落 ask
+        set_approval_mode(gid, "yolo").unwrap();
+        assert_eq!(approval_mode(&bots::chat(gid).unwrap()), "ask");
+        // 成员快照带策略（供策略提示与桥）
+        set_approval_mode(gid, "always").unwrap();
+        assert_eq!(members_snapshot(&bots::chat(gid).unwrap())["approvalMode"], "always");
     }
 }

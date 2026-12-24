@@ -17,7 +17,7 @@
 use crate::db::{self, RowExt};
 use crate::task::Task;
 use crate::util::{fnmatch, normpath};
-use crate::{config, i18n, memory, py, server};
+use crate::{bots, config, i18n, memory, py, server};
 use parking_lot::Mutex;
 use regex::Regex;
 use rusqlite::params;
@@ -336,6 +336,17 @@ pub async fn request_with(task: &Arc<Task>, tool: &str, args: &Value, req: Req<'
     if kind == "approval" && !req.once && granted(&task.id_value(), tool, value.as_deref()) {
         return (true, String::new(), args.clone());
     }
+    // 群审批策略（v3）：任务发生在团队群时按群设置短路——总是执行 / 总是拒绝。
+    // 提问（question/“请你帮忙”）不短路：那是真的要人回答，机器放行没有意义。
+    if kind == "approval"
+        && let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c))
+    {
+        match crate::team::approval_mode(&chat).as_str() {
+            "always" => return (true, t!("群审批策略「总是执行」：已自动放行"), args.clone()),
+            "never" => return (false, t!("群审批策略「总是拒绝」：该操作已被拒绝"), args.clone()),
+            _ => {}
+        }
+    }
     let mut scopes = vec!["once"];
     if kind == "approval" && !req.once {
         if task.fake_id.is_none() {
@@ -410,6 +421,19 @@ pub async fn request_with(task: &Arc<Task>, tool: &str, args: &Value, req: Req<'
     ev["type"] = json!("approval");
     ev["status"] = json!("pending");
     server::broadcast(ev);
+    // 群镜像（v3）：任务发生在团队群且策略是「每次询问」时，把卡片文字版镜像到群——
+    // 群成员可直接回复「允许/拒绝 #编号」，不必去 Bot 的私聊找卡片；渠道用户在渠道里同样有效。
+    if let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c))
+        && crate::team::approval_mode(&chat) == "ask"
+    {
+        let origin = item["origin_chat_id"].as_i64().unwrap_or(task.chat_id);
+        let mirror = if origin != task.chat_id {
+            t!("⏳ {tool} 需要确认（任务 #{id}，来自讨论串）：回复「允许 #{aid}」或「拒绝 #{aid}」", tool = tool, id = task.id_value(), aid = aid)
+        } else {
+            t!("⏳ {tool} 需要确认（任务 #{id}）：回复「允许 #{aid}」或「拒绝 #{aid}」", tool = tool, id = task.id_value(), aid = aid)
+        };
+        crate::groups::note(task.chat_id, &mirror);
+    }
     let got = match timeout {
         Some(t) => match tokio::time::timeout(std::time::Duration::from_secs(t.max(0) as u64), rx).await {
             Ok(r) => r.ok(),

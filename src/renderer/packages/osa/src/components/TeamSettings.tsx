@@ -7,16 +7,19 @@ import type { Chat } from '../types';
 export function TeamSettings({ chat, onErr }: { chat: Chat; onErr: (msg: string) => void }) {
   const [enabled, setEnabled] = useState(() => Boolean(chat.team_enabled));
   const [workspace, setWorkspace] = useState(chat.team_workspace ?? '');
+  // 群审批策略：每次询问（默认）/ 总是执行 / 总是拒绝
+  const [approvalMode, setApprovalMode] = useState(() => (chat as Chat & { team_approval_mode?: string }).team_approval_mode || 'ask');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setEnabled(Boolean(chat.team_enabled));
     setWorkspace(chat.team_workspace ?? '');
+    setApprovalMode((chat as Chat & { team_approval_mode?: string }).team_approval_mode || 'ask');
   }, [chat.id, chat.team_enabled, chat.team_workspace]);
 
   // 保存团队开关或共享工作区（单飞防重复提交）
   const save = useCallback(
-    async (next: { enabled?: boolean; workspace?: string }) => {
+    async (next: { enabled?: boolean; workspace?: string; approvalMode?: string }) => {
       // 保存团队开关/工作区：请求期间禁用控件防重复提交
       if (saving) return;
       setSaving(true);
@@ -25,9 +28,11 @@ export function TeamSettings({ chat, onErr }: { chat: Chat; onErr: (msg: string)
         const body: Record<string, unknown> = {};
         if (next.enabled !== undefined) body.team_enabled = next.enabled;
         if (next.workspace !== undefined) body.team_workspace = next.workspace;
+        if (next.approvalMode !== undefined) body.team_approval_mode = next.approvalMode;
         const updated = await api<Chat>(`/osa/api/chats/${chat.id}`, { method: 'PATCH', body });
         setEnabled(Boolean(updated.team_enabled));
         setWorkspace(updated.team_workspace ?? '');
+        setApprovalMode((updated as Chat & { team_approval_mode?: string }).team_approval_mode || 'ask');
         await refreshLists();
       } catch (e) {
         onErr((e as Error).message);
@@ -63,6 +68,20 @@ export function TeamSettings({ chat, onErr }: { chat: Chat; onErr: (msg: string)
           onBlur={() => workspace !== (chat.team_workspace ?? '') && void save({ workspace })}
         />
       </label>
+      {enabled && (
+        <label className="field">
+          {t('任务审批')}
+          <select
+            value={approvalMode}
+            disabled={saving}
+            onChange={(e) => void save({ approvalMode: e.target.value })}
+          >
+            <option value="ask">{t('每次询问（群内可回复「允许/拒绝 #编号」）')}</option>
+            <option value="always">{t('总是执行（需要确认的操作自动放行）')}</option>
+            <option value="never">{t('总是拒绝（需要确认的操作自动拒绝）')}</option>
+          </select>
+        </label>
+      )}
       <p className="muted small">
         {t('开启后将授权所有群成员在该目录下协作；成员私聊与其他群的工作区不受影响。')}
       </p>

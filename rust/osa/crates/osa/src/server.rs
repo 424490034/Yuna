@@ -72,6 +72,12 @@ pub async fn safe_handle(chat: Value, text: String, via: String, attachments: Ve
     {
         return;
     }
+    // 群聊里回复「允许/拒绝 #编号」：直通审批（群成员均可），Bot 不被叫醒
+    if chat["kind"] == "group"
+        && crate::team::approval_direct(&text, cid)
+    {
+        return;
+    }
     let r = if chat["kind"] == "group" {
         groups::on_user(&chat, &text, &via, &attachments).await;
         Ok(())
@@ -308,6 +314,10 @@ async fn update_group(Path(chat_id): Path<i64>, Body(d): Body) -> Res {
         };
         let ws_arg = d.get("team_workspace").and_then(|v| v.as_str());
         team::set_team(chat_id, enabled, ws_arg).map_err(ApiError::bad)?;
+    }
+    // 群审批策略：请求里出现该字段就更新（ask/always/never）
+    if let Some(m) = d.get("team_approval_mode").and_then(|v| v.as_str()) {
+        team::set_approval_mode(chat_id, m).map_err(ApiError::bad)?;
     }
     let g = bots::update_group(chat_id, d["title"].as_str(), &d["bot_ids"], &d["lead"], d["image"].as_str())?;
     broadcast(json!({"type": "bots_changed"}));
