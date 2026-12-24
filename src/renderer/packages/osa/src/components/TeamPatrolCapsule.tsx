@@ -36,7 +36,7 @@ export default function TeamPatrolCapsule({ chat }: TeamPatrolCapsuleProps) {
       <button
         type="button"
         className="patrol-capsule-pill"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpen(true)}
         aria-expanded={open}
         aria-label={t('调度员巡检：{label}', { label: view.label })}
         title={view.label}
