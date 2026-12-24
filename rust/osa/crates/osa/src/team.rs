@@ -1330,4 +1330,36 @@ mod tests {
         set_approval_mode(gid, "always").unwrap();
         assert_eq!(members_snapshot(&bots::chat(gid).unwrap())["approvalMode"], "always");
     }
+
+    #[tokio::test]
+    async fn approval_direct_resolves_matching_card_and_posts_receipt() {
+        setup();
+        let lead = make_bot("直通员");
+        let m2 = make_bot("直通员B");
+        let g = bots::create_group(&json!([lead, m2]), "直通小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        // 伪造一张 pending 卡（origin 指向本群；带回传通道模拟真实卡片）
+        let aid = 77_001;
+        let (_tx, _rx) = tokio::sync::oneshot::channel::<(bool, String)>();
+        approvals::PENDING.lock().insert(
+            aid,
+            approvals::Pending {
+                item: json!({"id": aid, "kind": "approval", "chat_id": gid, "origin_chat_id": gid, "tool": "run_code"}),
+                tx: Some(_tx),
+                args: json!({}),
+            },
+        );
+        // 非动作文本不拦截
+        assert!(!approval_direct("帮我看下任务板", gid));
+        // 别的群的编号不拦截
+        assert!(!approval_direct("允许 #77002", gid));
+        // 命中：resolve 成功、群里落回执
+        assert!(approval_direct("允许 #77001", gid));
+        assert!(!approvals::PENDING.lock().get(&aid).is_some_and(|p| p.tx.is_some()));
+        let msgs = crate::db::rows("select content from messages where chat_id=?", params![gid]);
+        use crate::db::RowExt;
+        assert!(msgs.iter().any(|r| r.s(0).contains(&t!("已允许 #77001"))));
+        // 再次回复同一编号：卡已不在 pending → 不拦截
+        assert!(!approval_direct("允许 #77001", gid));
+    }
 }
