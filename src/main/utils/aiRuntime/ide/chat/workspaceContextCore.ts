@@ -24,80 +24,58 @@ const INLINE_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 /** @ 引用注入的单文件内容上限（防止大文件撑爆上下文） */
 const MAX_FILE_CONTENT_CHARS = 60_000;
 
-/** 路径前缀 Trie 节点（子供表 + 终端标记） */
-interface PathPrefixTrieNode {
-  children: Map<string, PathPrefixTrieNode>;
-  terminal: boolean;
-}
-
-/**
- * 构建路径前缀 Trie（正斜杠归一化路径集）。
- * 用于把 @ 引用的「最长前缀命中」从 O(路径数) 线性扫描降为 O(待匹配文本长度)。
- */
-function buildPathPrefixTrie(paths: Iterable<string>): PathPrefixTrieNode {
-  const root: PathPrefixTrieNode = { children: new Map(), terminal: false };
-  for (const p of paths) {
-    if (!p) {
-      continue;
-    }
-    let node = root;
-    for (const ch of p) {
-      let child = node.children.get(ch);
-      if (!child) {
-        child = { children: new Map(), terminal: false };
-        node.children.set(ch, child);
-      }
-      node = child;
-    }
-    node.terminal = true;
-  }
-  return root;
-}
-
-/**
- * 自 start 起在 Trie 中取「最长命中前缀」的长度（沿 Trie 下钻，记录最深的终端位置）。
- * 与既有 paths.find（按长度降序取首个前缀命中）语义一致：命中最长已知路径；无命中返回 0。
- */
-function matchLongestPathPrefixAt(
-  text: string,
-  start: number,
-  root: PathPrefixTrieNode,
-): number {
-  let node = root;
-  let best = 0;
-  for (let j = start; j < text.length; j += 1) {
-    const child = node.children.get(text[j]);
-    if (!child) {
-      break;
-    }
-    node = child;
-    if (node.terminal) {
-      best = j - start + 1;
-    }
-  }
-  return best;
+/** 文本是否含工作区 @ 引用标记（'@' 或全角 '＃'） */
+export function hasWorkspaceReferenceMarker(text: string): boolean {
+  return text.includes('@') || text.includes('\uFF03');
 }
 
 /**
  * 用已知相对路径集合对文本做 @ 前缀匹配（最长路径优先，验证真实存在性）。
- * 实现改用前缀 Trie：一次构建后每个 @ 位 O(命中长度) 完成，替代原先的排序 + 逐 @ 线性扫描。
+ * 路径集合用 Set 承载，逐 @ 位做「最长前缀」扫描（长度受最长已知路径封顶）；
+ * 相比逐字符 Trie（每条路径每个字符一个 Map 节点，80k 路径即产生数百万节点、500MB+ 堆），
+ * Set 查找只做少量 substring 哈希，堆占用与路径总量线性而非按字符数放大。
+ * 文本不含 @ 引用标记时直接返回空数组，不做路径去重与集合构建。
  * @returns 按出现顺序的去重路径列表
  */
 export function collectAtWorkspacePathsInText(
   text: string,
   knownRelativePaths: string[],
 ): string[] {
-  const paths = [...new Set(knownRelativePaths.map((p) => p.replace(/\\/g, '/')))];
-  const trie = buildPathPrefixTrie(paths);
+  // info 常见路径：文本没有引用标记，直接返回（避免为无引用消息构建路径索引）
+  if (!hasWorkspaceReferenceMarker(text)) {
+    return [];
+  }
+  const pathSet = new Set<string>();
+  let maxPathLength = 0;
+  for (const p of knownRelativePaths) {
+    const normalized = p.replace(/\\/g, '/');
+    if (!normalized) {
+      continue;
+    }
+    pathSet.add(normalized);
+    if (normalized.length > maxPathLength) {
+      maxPathLength = normalized.length;
+    }
+  }
+  if (pathSet.size === 0) {
+    return [];
+  }
   const seen = new Set<string>();
   const order: string[] = [];
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
     if (ch === '@' || ch === '\uFF03') {
-      const matchedLength = matchLongestPathPrefixAt(text, i + 1, trie);
+      const start = i + 1;
+      const limit = Math.min(text.length, start + maxPathLength);
+      let matchedLength = 0;
+      for (let end = start + 1; end <= limit; end += 1) {
+        if (pathSet.has(text.slice(start, end))) {
+          matchedLength = end - start;
+        }
+      }
       if (matchedLength > 0) {
-        const hit = text.slice(i + 1, i + 1 + matchedLength);
+        const hit = text.slice(start, start + matchedLength);
         if (!seen.has(hit)) {
           seen.add(hit);
           order.push(hit);
@@ -155,6 +133,10 @@ export async function expandUserTextWithWorkspaceFiles(
   workspaceRoot: string,
   knownFiles?: string[],
 ): Promise<string> {
+  // info 文本不含 @ 引用标记：无需枚举工作区文件、推导目录前缀或构建匹配集合（大多数轮次走此快路）
+  if (!hasWorkspaceReferenceMarker(text)) {
+    return text;
+  }
   let known: string[];
   try {
     if (knownFiles) {

@@ -48,6 +48,22 @@ describe('collectAtWorkspacePathsInText 前缀 Trie 匹配', () => {
   it('已知路径反斜杠归一化后可被正斜杠文本命中', () => {
     expect(collectAtWorkspacePathsInText('@src/a.ts', ['src\\a.ts'])).toEqual(['src/a.ts']);
   });
+
+  it('无引用标记文本短路返回空数组（不构建匹配索引）', () => {
+    // info 普通消息不含 @ 时为高频路径：应直接返回，不遍历/索引大路径清单
+    const many = Array.from({ length: 2000 }, (_, i) => `dir/sub/file-${i}.ts`);
+    expect(collectAtWorkspacePathsInText('这里没有引用标记，只是一段普通消息', many)).toEqual([]);
+  });
+
+  it('路径清单为空时返回空数组', () => {
+    expect(collectAtWorkspacePathsInText('@a.ts', [])).toEqual([]);
+  });
+
+  it('重复路径不影响最长前缀命中', () => {
+    expect(
+      collectAtWorkspacePathsInText('看 @src/a/b.ts', ['src/a/b.ts', 'src/a/b.ts', 'src/a']),
+    ).toEqual(['src/a/b.ts']);
+  });
 });
 
 describe('collectDirPrefixesFromFiles', () => {
