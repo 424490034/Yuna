@@ -308,10 +308,8 @@ async fn update_group(Path(chat_id): Path<i64>, Body(d): Body) -> Res {
     let team_has = d.get("team_enabled").is_some() || d.get("team_workspace").is_some();
     if team_has {
         let cur = bots::chat(chat_id).ok_or_else(|| ApiError::not_found(t!("没有这个群聊")))?;
-        let enabled = match d.get("team_enabled") {
-            Some(v) if !v.is_null() => py::truthy(v),
-            _ => cur["team_enabled"].as_i64().unwrap_or(0) != 0,
-        };
+        // 只改工作区（没带团队开关）时沿用当前开关；team_enabled 是布尔值，不能按整数取
+        let enabled = team::enabled_from_patch(&d, &cur);
         let ws_arg = d.get("team_workspace").and_then(|v| v.as_str());
         team::set_team(chat_id, enabled, ws_arg).map_err(ApiError::bad)?;
     }

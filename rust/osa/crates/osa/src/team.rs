@@ -165,6 +165,15 @@ pub fn clean_workspace(raw: &str) -> Result<String, String> {
     Ok(p)
 }
 
+/// 群更新请求里的团队开关：显式布尔值优先；缺省或 null 时沿用当前值
+/// （chat 的 team_enabled 是 JSON 布尔值，不能按整数取）
+pub fn enabled_from_patch(patch: &Value, chat: &Value) -> bool {
+    match patch.get("team_enabled") {
+        Some(v) if !v.is_null() => py::truthy(v),
+        _ => py::truthy(&chat["team_enabled"]),
+    }
+}
+
 /// 协调者当前绑定的第一个工作区（启用团队时的默认值）；没有则空串
 fn lead_default_workspace(chat: &Value) -> String {
     let lead = chat["lead"].as_i64().unwrap_or(0);
@@ -1220,6 +1229,19 @@ mod tests {
     /// 建一个 Bot
     fn make_bot(name: &str) -> i64 {
         crate::db::insert("insert into bots(name, avatar, instructions, is_primary, created) values(?, '{}', ?, 0, 0)", params![name, format!("职责：{name}")])
+    }
+
+    #[test]
+    fn enabled_from_patch_keeps_current_bool_when_omitted() {
+        // 当前已开启团队：只改工作区（不带 team_enabled）或显式 null 时都必须保持开启
+        let on = json!({"team_enabled": true, "team_workspace": "D:\\work"});
+        assert!(enabled_from_patch(&json!({}), &on));
+        assert!(enabled_from_patch(&json!({"team_enabled": null}), &on));
+        assert!(enabled_from_patch(&json!({"team_workspace": "D:\\new"}), &on));
+        // 显式 false 才关闭；当前关闭时不带开关仍保持关闭
+        assert!(!enabled_from_patch(&json!({"team_enabled": false}), &on));
+        let off = json!({"team_enabled": false});
+        assert!(!enabled_from_patch(&json!({"team_workspace": "D:\\new"}), &off));
     }
 
     #[test]
