@@ -10,6 +10,7 @@
 //!     * list_agents：成员花名册与状态。
 //! - 桥不可用时明确报错，不退回本地任务板。
 
+use crate::db::RowExt;
 use crate::ide_bridge;
 use crate::{approvals, bots, groups, py, registry, server};
 use rusqlite::params;
@@ -1042,6 +1043,57 @@ pub fn forget(chat_id: i64) {
     groups::forget(chat_id);
 }
 
+// ---------- 失败任务的群内一键改派 ----------
+
+/// 校验「用户请求改派任务 #N」的前提：群是开启团队模式的团队群、任务存在且已终态（failed/cancelled）。
+/// 校验通过返回 (结果文本, 协调者 bot id)；任何一条不满足都返回明确的错误文案。
+pub fn reassign_check(chat_id: i64, task_id: i64) -> Result<(String, i64), String> {
+    let Some(chat) = bots::chat(chat_id) else {
+        return Err(t!("没有这个群聊"));
+    };
+    if chat["kind"] != "group" {
+        return Err(t!("只在团队群可用"));
+    }
+    if !enabled(&chat) {
+        return Err(t!("只在团队群可用"));
+    }
+    let lead_id = chat["lead"].as_i64().unwrap_or(0);
+    if lead_id == 0 || !bots::ids_of(&chat).contains(&lead_id) {
+        return Err(t!("群里没有调度员"));
+    }
+    let Some(r) = crate::db::row(
+        "select content, meta from messages where id=? and role='task' and json_extract(meta, '$.kind')='result'",
+        params![task_id],
+    ) else {
+        return Err(t!("没有这个任务"));
+    };
+    let status = r.j(1)["status"].as_str().unwrap_or("done").to_string();
+    if status != "failed" && status != "cancelled" {
+        return Err(t!("任务 #{id} 还没失败，不用改派", id = task_id));
+    }
+    let result = crate::tasklog::strip_result_prefix(&r.s(0));
+    Ok((result, lead_id))
+}
+
+/// 落一条用户可见的改派留言（群里能看到用户请求了改派）；唤醒 lead 由调用方异步执行
+pub fn reassign_note(chat_id: i64, task_id: i64) {
+    groups::note(chat_id, &t!("用户请求改派任务 #{id}（原因见结果）", id = task_id));
+}
+
+/// 改派入口：校验 + 落留言 + 构造给 lead 的 agenda 唤醒帧；HTTP handler 只负责把它异步执行
+pub fn reassign(chat_id: i64, task_id: i64) -> Result<Value, String> {
+    let (result, lead_id) = reassign_check(chat_id, task_id)?;
+    reassign_note(chat_id, task_id);
+    let text = t!(
+        "请安排改派任务 #{id}，失败原因：{why}",
+        id = task_id,
+        why = crate::py::head(result.trim(), 200)
+    );
+    let turn = crate::dm::Turn { woke: Some(crate::dm::Woke { kind: "agenda".into(), from: 0, text, edited: vec![] }), ..Default::default() };
+    tokio::spawn(groups::wake(chat_id, lead_id, turn));
+    Ok(json!({"ok": true, "chat_id": chat_id, "task_id": task_id}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1361,5 +1413,85 @@ mod tests {
         assert!(msgs.iter().any(|r| r.s(0).contains(&t!("已允许 #77001"))));
         // 再次回复同一编号：卡已不在 pending → 不拦截
         assert!(!approval_direct("允许 #77001", gid));
+    }
+
+    /// 伪造一条失败任务的结果消息（router::run 完成任务时的落库格式），返回消息 id
+    fn seed_failed_result(chat_id: i64, task_id: i64, status: &str, result: &str) -> i64 {
+        crate::memory::add(
+            "task",
+            &format!("[任务 #{task_id} 结果]\n{result}"),
+            chat_id,
+            None,
+            &json!({"kind": "result", "task_id": task_id, "status": status, "round": 1}),
+        )
+    }
+
+    #[test]
+    fn reassign_check_validates_team_group_and_final_status() {
+        setup();
+        let lead = make_bot("改派员");
+        let m2 = make_bot("改派员B");
+        let g = bots::create_group(&json!([lead, m2]), "改派小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        // 没开团队模式的群：明确报错
+        assert_eq!(reassign_check(gid, 1).unwrap_err(), t!("只在团队群可用"));
+        crate::team::set_team(gid, true, None).unwrap();
+        // 任务不存在
+        assert_eq!(reassign_check(gid, 42).unwrap_err(), t!("没有这个任务"));
+        // 任务做完（done）不算终态失败：不用改派
+        let done = seed_failed_result(gid, 101, "done", "完成了");
+        assert!(reassign_check(gid, done).unwrap_err().contains("不用改派"));
+        // 失败的任务：返回结果正文和协调者 id
+        let bad = seed_failed_result(gid, 102, "failed", "编译没过");
+        let (result, lead_id) = reassign_check(gid, bad).unwrap();
+        assert_eq!(result, "编译没过");
+        assert_eq!(lead_id, lead);
+    }
+
+    #[test]
+    fn reassign_note_posts_visible_message() {
+        setup();
+        let lead = make_bot("留言员");
+        let m2 = make_bot("留言员B");
+        let g = bots::create_group(&json!([lead, m2]), "留言小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        reassign_note(gid, 55);
+        let msgs = crate::db::rows("select content from messages where chat_id=?", params![gid]);
+        use crate::db::RowExt;
+        assert!(msgs.iter().any(|r| r.s(0).contains("用户请求改派任务 #55")), "留言要落在群里");
+    }
+
+    #[tokio::test]
+    async fn reassign_posts_note_and_wakes_lead() {
+        setup();
+        let lead = make_bot("改派触发员");
+        let m2 = make_bot("改派触发员B");
+        let g = bots::create_group(&json!([lead, m2]), "改派触发小组", &json!(lead)).unwrap();
+        let gid = g["id"].as_i64().unwrap();
+        set_team(gid, true, None).unwrap();
+        let bad = seed_failed_result(gid, 66, "failed", "磁盘满了，写不进去");
+        let out = reassign(gid, bad).unwrap();
+        assert_eq!(out["ok"], true);
+        // 可见的改派留言已落群（带结果消息的真实编号）
+        let msgs = crate::db::rows("select content from messages where chat_id=?", params![gid]);
+        use crate::db::RowExt;
+        let want = format!("用户请求改派任务 #{bad}");
+        assert!(msgs.iter().any(|r| r.s(0).contains(&want)), "留言要落在群里");
+        // 唤醒帧在后台排队（groups::wake 拿群锁）；等锁释放后轮次真正跑完，不会阻塞这里
+        for _ in 0..200 {
+            if crate::groups::busy_bots(gid).is_empty() && crate::db::scalar_i64("select count(*) from messages where chat_id=?", params![gid]) > 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    #[test]
+    fn strip_result_prefix_keeps_body_only() {
+        assert_eq!(crate::tasklog::strip_result_prefix("[任务 #3 结果]\n磁盘满了"), "磁盘满了");
+        assert_eq!(crate::tasklog::strip_result_prefix("[任务 #12 结果]直接接正文"), "直接接正文");
+        // 非结果标记的方括号正文不动
+        assert_eq!(crate::tasklog::strip_result_prefix("[任务已派发] 做点什么"), "[任务已派发] 做点什么");
+        assert_eq!(crate::tasklog::strip_result_prefix("没有标记的正文"), "没有标记的正文");
     }
 }

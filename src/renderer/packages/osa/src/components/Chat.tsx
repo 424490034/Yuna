@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { api, approve, chatById, clearMessageTarget, loadOlder, markThreadSeen, openChat, openChatOrThread, openLibrary, openThread, pinChat, showTask, taskLabel, taskWaiting, useStore } from '../store'
+import { api, approve, chatById, clearMessageTarget, loadOlder, markThreadSeen, openChat, openChatOrThread, openLibrary, openThread, pinChat, retryTask, showTask, taskLabel, taskWaiting, useStore } from '../store'
 import { speakText, stopSpeaking } from '../voice'
 import type { Approval, Avatar, Bot, Chat as ChatT, Message, Task, ThreadInfo } from '../types'
 import { Preview, plain } from '../plain'
@@ -388,6 +388,10 @@ function ResultMessage({ bot, m, goal, showName, reply }: { bot?: Bot; m: Messag
   const taskId = taskKind(m).taskId
   const round: number = m.meta.round || 1   // 做完以后又接着做出来的：第几轮
   const can = useStore(s => (taskId ? s.tasks[taskId]?.can_continue : undefined))   // 明确不能接着说的不给“接着说”
+  const failureActions = useStore(s => {
+    const c = taskId ? chatById(s, s.active) : undefined
+    return !!taskId && (status === 'failed' || status === 'cancelled') && !!c && c.kind === 'group' && !!c.team_enabled
+  })   // 失败/取消的结果卡在团队群里给「重试」和「请调度员改派」
   return (
     <div className="msg bot">
       {bot && <BotAvatar avatar={bot.avatar} size={28} />}
@@ -401,6 +405,7 @@ function ResultMessage({ bot, m, goal, showName, reply }: { bot?: Bot; m: Messag
         {!open && <button className="expand" onClick={() => setOpen(true)}>{t('展开全文')}</button>}
         <Attachments items={m.meta.attachments} />
         {(m.meta.apps as AppView[] | undefined)?.map((v, i) => <McpAppView key={i} view={v} botId={m.bot_id} />)}
+        {failureActions && <ResultFailureActions taskId={taskId} />}
         <ThreadLink m={m} reply={reply} />
         <div className="msg-actions"><span>{stamp(m.ts)}</span><CopyBtn text={text} /><SpeakBtn text={text} />
           {status === 'done' && <SavePageBtn bot={bot} text={text} goal={goal} taskId={taskId} />}
@@ -408,6 +413,54 @@ function ResultMessage({ bot, m, goal, showName, reply }: { bot?: Bot; m: Messag
           {taskId && <button className="ghost-btn" onClick={() => showTask(taskId)}>{t('查看过程')}</button>}
           <ReplyBtn m={m} reply={reply} /></div>
       </div>
+    </div>
+  )
+}
+
+// 失败/取消结果卡上的一键动作：重试（再派一轮）和请调度员改派（群里落留言并唤醒 lead）。
+// 请求期间按钮禁用并显示 loading 文案，两个动作互斥防重复点击
+function ResultFailureActions({ taskId }: { taskId: number | undefined }) {
+  const [busy, setBusy] = useState<'retry' | 'reassign' | null>(null)
+  const chatId = useStore(s => s.active)
+  // 重试：复用任务详情页的既有重试接口（失败任务从停下的地方接着做）
+  const retry = async () => {
+    if (!taskId || busy) return
+    setBusy('retry')
+    try {
+      await retryTask(taskId)
+      notice(t('任务 #{id} 已重新开始，结果会回到群里', { id: taskId }))
+    } catch (e) {
+      notice((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+  // 改派：POST 团队群改派端点，由服务端落留言并唤醒调度员
+  const reassign = async () => {
+    if (!taskId || !chatId || busy) return
+    setBusy('reassign')
+    try {
+      await api(`/osa/api/chats/${chatId}/tasks/${taskId}/reassign`, { method: 'POST' })
+      notice(t('已请调度员安排改派任务 #{id}', { id: taskId }))
+    } catch (e) {
+      notice((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+  if (!taskId) return null
+  const retrying = busy === 'retry'
+  const reassigning = busy === 'reassign'
+  return (
+    <div className="result-failure-actions">
+      <button className="icon-btn" title={retrying ? t('正在重试…') : t('重试：让这个任务从停下的地方接着做')}
+        aria-label={t('重试')} disabled={!!busy} onClick={retry}>
+        {retrying ? <span className="spin" /> : <Icon name="refresh" size={16} />}
+      </button>
+      <button className="icon-btn" title={reassigning ? t('正在请调度员改派…') : t('请调度员改派：让协调员把这个任务安排给别人')}
+        aria-label={t('请调度员改派')} disabled={!!busy} onClick={reassign}>
+        {reassigning ? <span className="spin" /> : <Icon name="users" size={16} />}
+      </button>
     </div>
   )
 }

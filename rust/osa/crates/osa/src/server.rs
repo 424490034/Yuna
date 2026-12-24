@@ -395,6 +395,15 @@ async fn cancel_task(Path(task_id): Path<i64>) -> Res {
     ok(json!({"result": router::cancel(task_id, &t!("用户在界面上取消"))}))
 }
 
+/// 用户请求改派失败任务（群聊结果卡上的「请调度员改派」）：校验后落留言并异步唤醒 lead，
+/// groups::wake 会拿群锁，放后台执行避免 HTTP 响应被卡住
+async fn reassign_task(Path((chat_id, task_id)): Path<(i64, i64)>) -> Res {
+    match team::reassign(chat_id, task_id) {
+        Ok(v) => ok(v),
+        Err(e) => Err(ApiError::bad(e)),
+    }
+}
+
 /// 活跃的 IDE 委派（群设置「正在进行」看板用；?chat_id= 按对话过滤）
 async fn delegations(q: Q) -> Res {
     let cid = qi(&q, "chat_id").filter(|c| *c > 0);
@@ -605,6 +614,7 @@ pub fn app() -> Router {
         .route("/api/tasks", get(list_tasks))
         .route("/api/tasks/{task_id}", get(task_detail))
         .route("/api/tasks/{task_id}/cancel", post(cancel_task))
+        .route("/api/chats/{chat_id}/tasks/{task_id}/reassign", post(reassign_task))
         .route("/api/delegations", get(delegations))
         .route("/api/bots/{bot_id}/memories", get(list_memories).post(add_memory))
         .route("/api/bots/{bot_id}/memories/import", post(import_memories))
