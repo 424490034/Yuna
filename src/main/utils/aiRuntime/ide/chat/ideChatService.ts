@@ -1614,6 +1614,7 @@ import {
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+import { computeSkillContentSignature } from './skillSnapshotSignatureCore';
 // info 会话内技能正文注入去重（W4：同版本全文只注入一次，其余轮回执）
 import {
   checkSkillBodyInjection,
@@ -6357,12 +6358,14 @@ interface SkillSnapshotCacheEntry {
   sourceSignature: string;
   /** 参与签名的来源目录 */
   sourceDirs: string[];
+  /** 技能内容签名（逐技能目录 SKILL.md 的 mtime+size；内容变化即失效） */
+  contentSignature: string;
   /** 快照本体 */
   snapshot: SkillCapabilitySnapshot;
 }
 
-/** 快照 TTL（目录内容变化最多延迟该窗口可见；显式重发现走 force 立即重建） */
-const SKILL_SNAPSHOT_TTL_MS = 3_000;
+/** 无签名变化时的最长复用窗口（兜底无目录签名的插件技能变化；显式重发现走 force 立即重建） */
+const SKILL_SNAPSHOT_MAX_REUSE_MS = 5 * 60_000;
 
 /** 快照缓存（按工作区根；上限 4 防多窗口无限累积） */
 const skillSnapshotCache = new Map<string, SkillSnapshotCacheEntry>();
@@ -6394,9 +6397,11 @@ async function computeSkillSourceSignature(sourceDirs: readonly string[]): Promi
   return parts.join('|');
 }
 
+
 /**
  * 解析工作区技能能力快照（缓存 + 失效单点）：
- * TTL 内且设置/来源签名未变直接复用；force 强制重建（重发现/写入后）。
+ * 设置/来源签名与内容签名均未变则复用（无变化不重建）；超过兜底复用窗口或 force 时重建；
+ * force 强制重建（重发现/写入后）。
  * @param root 工作区根
  * @param options force 强制重建
  * @returns 技能能力快照
@@ -6411,9 +6416,13 @@ async function resolveSkillCapabilitySnapshot(
   if (!options?.force && cached) {
     if (cached.settingsSignature === settingsSignature) {
       const sourceSignature = await computeSkillSourceSignature(cached.sourceDirs);
-      const fresh = Date.now() - cached.snapshot.scannedAt < SKILL_SNAPSHOT_TTL_MS;
-      if (sourceSignature === cached.sourceSignature && fresh) {
-        return cached.snapshot;
+      if (sourceSignature === cached.sourceSignature) {
+        const contentSignature = await computeSkillContentSignature(cached.snapshot.skills);
+        const withinFallbackWindow =
+          Date.now() - cached.snapshot.scannedAt < SKILL_SNAPSHOT_MAX_REUSE_MS;
+        if (contentSignature === cached.contentSignature && withinFallbackWindow) {
+          return cached.snapshot;
+        }
       }
     }
   }
@@ -6474,10 +6483,12 @@ async function resolveSkillCapabilitySnapshot(
     scannedAt: Date.now(),
   };
   const sourceSignature = await computeSkillSourceSignature(disk.sourceDirs);
+  const contentSignature = await computeSkillContentSignature(snapshot.skills);
   skillSnapshotCache.set(key, {
     settingsSignature,
     sourceSignature,
     sourceDirs: disk.sourceDirs,
+    contentSignature,
     snapshot,
   });
   if (skillSnapshotCache.size > 4) {
