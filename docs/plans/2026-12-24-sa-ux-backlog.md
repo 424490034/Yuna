@@ -24,7 +24,7 @@
 - [ ] **R2.1 成员负载条**：任务板顶部按成员汇总「进行中/待认领」计数（数据来自快照，零新接口）。
 - [x] **R2.2 定时议程闭环**（2026-12-24，01a7553a1）：议程文本尾部带「（议程编号 AG-<rid>-<run_id>）」锚点（agenda_text 辅助函数，fire 与测试共用防漂移）；routine_runs 加 agenda_chat_id 列记录送达群，runs/last_run 输出 agendaChatId（前端数据面就绪）；单测断言锚点完整与群 id 写入。注：模型拆任务时自动携带锚点属 prompt 层引导（policy/议程文本已含编号），强绑定需 Team Core 事件溯源，暂不做。
 - [ ] **R2.3 #task-1 语法**：群聊消息里的任务编号自动链接到任务板详情。
-- [ ] **R2.4 子代理流水展开**：成员任务卡展开「子代理执行流水」（数据在 tasklog，拼 UI）。
+- [x] **R2.4 子代理流水展开**（2026-12-24，10f41e5cd + 79ed76c0c）：Rust 建 team_task_map 映射表（Team Core 字符串 id ↔ osa 数字任务，spawn 成功即写入，upsert+校验）+ 查询函数与 `GET /api/team/map/{team_task}` 端点；前端任务板展开时按需两跳拉取（map → task detail steps），取末尾 5 条 tool/note 步骤渲染「子代理流水」小节（失败行标红），无映射/失败静默降级；快照状态机抽 useTeamBoardSnapshot hook、卡片拆 TeamTaskNode。Jest 48 例（新增 10 例）、Rust team 22 例全过。
 
 ## R3 — 运营与信任
 
