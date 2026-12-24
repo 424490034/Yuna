@@ -272,6 +272,8 @@ describe('useSideConversationChat', () => {
 		expect(result.current.liveStream.text).toBe('');
 
 		// 切回激活：flushNow 立即发布（绕过低档间隔）
+		// info 该断言在 lastPublishAt=0 时即使还原低档门控也会通过，主要防护来自
+		// info sideLiveStreamStore 的 store 层用例与下方「新 delta 首帧即发布」断言
 		await act(async () => {
 			rerender({ active: true });
 			await nextFrame();

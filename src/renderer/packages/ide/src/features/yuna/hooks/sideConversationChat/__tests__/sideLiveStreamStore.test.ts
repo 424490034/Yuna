@@ -174,4 +174,29 @@ describe('sideLiveStreamStore 运行时档位切换', () => {
 		unsub();
 		jest.useRealTimers();
 	});
+
+	it('高档发布后切低档：未到间隔的首帧延后（lastPublishAt 门控）', () => {
+		jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+		// 非 0 时钟起点：与初始 lastPublishAt=0 区分，锁死 commit 更新时间戳的语义
+		jest.setSystemTime(1000);
+		const store = createSideLiveStore();
+		const listener = jest.fn();
+		const unsub = store.subscribe(listener);
+
+		store.update('text', 'a');
+		flushFrames(); // 高档首帧立即发布，lastPublishAt=1000
+		expect(listener).toHaveBeenCalledTimes(1);
+
+		store.setFlushIntervalMs(250);
+		store.update('text', (prev) => prev + 'b');
+		flushFrames(); // wait = 1000+250-1000 = 250 > 0 → 延后
+		expect(listener).toHaveBeenCalledTimes(1);
+
+		jest.advanceTimersByTime(300); // 回退定时器到点发布
+		expect(listener).toHaveBeenCalledTimes(2);
+		expect(store.getSnapshot().text).toBe('ab');
+
+		unsub();
+		jest.useRealTimers();
+	});
 });
