@@ -60,7 +60,7 @@ export function VoiceDownloadCard(props: VoiceDownloadCardProps): ReactElement {
           disabled={props.busy}
           onClick={() => props.onDownload({ kind: 'tts' }, '朗读模型')}
         >
-          下载朗读模型（OuteTTS + WavTokenizer）
+          下载朗读模型（Soprano + 声学投影）
         </Button>
       </Row>
     </Card>

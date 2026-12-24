@@ -51,14 +51,15 @@ export const WHISPER_REPO = 'ggerganov/whisper.cpp';
 // 可下载的朗读模型
 export const TTS_FILES = {
   model: {
-    repo: 'OuteAI/OuteTTS-0.2-500M-GGUF',
-    file: 'OuteTTS-0.2-500M-Q8_0.gguf',
-    size: 536_666_752,
+    repo: 'ggml-org/Soprano-1.1-80M-GGUF',
+    file: 'Soprano-1.1-80M-Q8_0.gguf',
+    size: 84_921_216,
   },
+  // 键名沿用 vocoder 以兼容既有设置字段，内容为 Soprano 的多模态投影 mmproj
   vocoder: {
-    repo: 'ggml-org/WavTokenizer',
-    file: 'WavTokenizer-Large-75-F16.gguf',
-    size: 130_186_688,
+    repo: 'ggml-org/Soprano-1.1-80M-GGUF',
+    file: 'mmproj-Soprano-1.1-80M-F16.gguf',
+    size: 60_821_216,
   },
 } as const;
 

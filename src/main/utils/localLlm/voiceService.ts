@@ -21,7 +21,7 @@ import {
   type VoiceStatus,
 } from '../../../shared/localLlm/voice';
 import { terminateLocalLlmProcessTree } from './LocalLlmProcessTree';
-import { downloadFile, hfFileInfo, pickWhisperAsset } from './voiceDownload';
+import { downloadFile, hfFileInfo, parseWhisperExpandedAssets, pickWhisperAsset } from './voiceDownload';
 
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const IDLE_MS = 10 * 60_000;
@@ -67,7 +67,7 @@ export function whisperArgs(model: string, port: number, language: string, gpu: 
   return a;
 }
 
-// llama-tts 参数
+// llama-tts 参数（新版 llama.cpp 多模态接口：主模型 -m + 声学投影 -mm）
 export function ttsArgs(
   model: string,
   vocoder: string,
@@ -75,7 +75,7 @@ export function ttsArgs(
   out: string,
   gpuLayers: number,
 ): string[] {
-  return ['-m', model, '-mv', vocoder, '-p', text, '-o', out, '--n-gpu-layers', String(gpuLayers)];
+  return ['-m', model, '-mm', vocoder, '-p', text, '-o', out, '--n-gpu-layers', String(gpuLayers), '--temp', '0'];
 }
 
 // 在目录下按文件名找文件（最多几层）
@@ -425,18 +425,42 @@ export class VoiceService {
         const res = await f('https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest', {
           signal: ctrl.signal,
           headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'local-llm' },
-        });
-        if (!res.ok) throw new Error(`GitHub answered ${res.status} for the whisper.cpp release.`);
-        const rel = (await res.json()) as {
-          tag_name?: string;
-          assets?: { name: string; browser_download_url: string; size: number; digest?: string | null }[];
-        };
+        }).catch(() => null);
         const gpu = what.gpu === true;
-        const asset = pickWhisperAsset(rel.assets ?? [], gpu);
-        if (!asset) {
-          throw new Error(`The latest whisper.cpp release has no ${gpu ? 'CUDA' : 'CPU'} build for Windows.`);
+        let asset = null as ReturnType<typeof pickWhisperAsset>;
+        let tag = '';
+        if (res && res.ok) {
+          const rel = (await res.json()) as {
+            tag_name?: string;
+            assets?: { name: string; browser_download_url: string; size: number; digest?: string | null }[];
+          };
+          tag = String(rel.tag_name ?? '');
+          asset = pickWhisperAsset(rel.assets ?? [], gpu);
         }
-        const tag = String(rel.tag_name ?? 'latest').replace(/[^\w.-]/g, '');
+        // API 限流、返回非 JSON 或最新 tag 未附带预编译 zip 时，回退到 release 网页公开资产列表
+        if (!asset) {
+          const candidates = [tag, 'v1.7.6', 'v1.7.5'].filter(Boolean);
+          for (const t of candidates) {
+            try {
+              const r2 = await f(
+                `https://github.com/ggml-org/whisper.cpp/releases/expanded_assets/${encodeURIComponent(t)}`,
+                { signal: ctrl.signal, headers: { 'User-Agent': 'local-llm' } },
+              );
+              if (!r2.ok) continue;
+              const parsed = parseWhisperExpandedAssets(await r2.text(), gpu, t);
+              if (parsed) {
+                asset = parsed;
+                tag = t;
+                break;
+              }
+            } catch {
+              // 尝试下一个候选版本
+            }
+          }
+        }
+        if (!asset || !tag) {
+          throw new Error(`No downloadable whisper.cpp ${gpu ? 'CUDA' : 'CPU'} Windows build found on GitHub.`);
+        }
         const root = join(this.deps.dataDir, 'whisper');
         await fs.mkdir(root, { recursive: true });
         const zip = join(root, asset.name);

@@ -23,7 +23,7 @@ import type { CloudErrorKind } from '../../../shared/localLlm/cloud';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 
 // OpenRouter 地址
-const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+const OPENROUTER_BASE = process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1';
 
 // 加密存储端口（Electron safeStorage）
 export interface SafeStorageLike {

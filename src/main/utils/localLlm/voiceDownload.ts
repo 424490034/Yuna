@@ -147,3 +147,26 @@ export function pickWhisperAsset(
     sha256: /^[0-9a-f]{64}$/i.test(digest) ? digest.toLowerCase() : null,
   };
 }
+
+// 解析 GitHub release 网页的 expanded_assets 列表（API 限流或返回无资产时兜底）
+export function parseWhisperExpandedAssets(html: string, gpu: boolean, tag: string): ReleaseAsset | null {
+  const tagClean = tag.replace(/[^\w.-]/g, '');
+  if (!tagClean) return null;
+  const cpu = (n: string): boolean => /^whisper-bin-x64\.zip$/i.test(n);
+  const cuda = (n: string): boolean => /^whisper-cublas-[\d.]+-bin-x64\.zip$/i.test(n);
+  const names: string[] = [];
+  const re = /href="([^"]+\.zip)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const name = m[1].split('/').pop() ?? '';
+    if ((gpu ? cuda(name) : cpu(name)) && !names.includes(name)) names.push(name);
+  }
+  if (!names.length) return null;
+  const name = names[0];
+  return {
+    name,
+    url: `https://github.com/ggml-org/whisper.cpp/releases/download/${encodeURIComponent(tagClean)}/${encodeURIComponent(name)}`,
+    size: 0,
+    sha256: null,
+  };
+}

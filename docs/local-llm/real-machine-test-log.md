@@ -352,6 +352,27 @@
   7. 新重写的 10 页是在生产构建静态产物实例上验证的，未重新打 `app.asar` 包验证全部 E2E。
 - 清理：测试 Electron 实例与静态服务已全部关闭（3000/9328 端口释放），独立测试 userData 目录 `e2e-userdata-clean`（含测试 key 与语音缓存）整个删除，正式测试模型目录经核对无残留新增文件。
 
+## Round24：全量补齐测试（含 Vast/OpenRouter 模拟上游、代理下载语音模型、最新打包 .asar 全项复验）
+
+- 要求：Sir 要求必须所有项目都测试，Vast 无密钥可模拟测试，网络代理 `127.0.0.1:10808`。
+- 测试代码改动（均有单测、全量门禁通过）：
+  1. **TTS 与新版 llama.cpp 兼容修复**：实测模块内新版 `llama-tts.exe` 已淘汰 `-mv`（WavTokenizer）参数，改为 `-mm` 多模态投影接口，导致旧 `OuteTTS-0.2` + `-mv` 下载/朗读组合报错 `invalid argument: -mv`。改用官方 Soprano-1.1-80M（`ggml-org/Soprano-1.1-80M-GGUF` Q8 85MB + mmproj F16 61MB），`ttsArgs` 改为 `-m ... -mm ... --temp 0`，同步更新 UI 标签与 `ttsArgs` 单测。
+  2. **whisper.cpp 下载 GitHub 403 限流回退**：原应用内下载 whisper 走 GitHub API `releases/latest` 遇到匿名 API 403 直接失败，且最新 tag（v1.9.6）不带预编译 Windows zip。新增 `parseWhisperExpandedAssets` 在 API 失败/无资产时回退解析 release 网页 `expanded_assets` 并回退候选版本 v1.7.6/v1.7.5，补 `voiceDownload.test.ts` 单测。
+  3. **诊断映射**：`model_unsupported` 故障码归入「模型文件损坏/格式不兼容」专属步骤（实测坏 GGUF 触发）。
+  4. **测试可注入上游基址**：`vastApi.ts` 与 `openRouterService.ts` 基址支持环境变量覆盖（`VAST_API_BASE_URL`、`OPENROUTER_BASE_URL`，默认仍为官方地址），仅用于指向本地模拟上游。
+- 非打包实例实测（代理 10808，全新独立 userData）：
+  - **Vast 模拟全生命周期（真实客户端代码）**：模拟 key 保存读到余额 88.5 → 搜索返回 3 个 GPU 报价 → 租用 `offerId 502` 返回 `contractId 9001` 且状态 `running` → 停止变 `stopped` → 启动回 `running` → 销毁列表清空。模拟端 `/__stats` 确认实际调用 `/users/current/`、`/bundles/`、`/asks/502/`、`/api/v1/instances/`、`PUT/DELETE /instances/9001/`。注：模拟实例无真实 SSH 远端，SSH 隧道/远端文件传输未连真实机器。
+  - **OpenRouter 模拟上游客户端全链路**：模拟 key 校验 → 拉取目录 2 模型 → 添加 `sim/openrouter-chat` → `chat` 200 返回回复且**每日花费 `spend.spent` 真实累加 40** → UI 云端页显示已添加模型。说明：因无真实 OpenRouter 付费 key，对话上游为本地模拟响应，应用侧的请求组装/计费/限额/列表逻辑真实执行；公开真实目录（489 模型）此前也已实机拉通。
+  - **Coding 工作台 composer 真实对话**：UI 输入「中国的首都是哪里」点发送 → 模型回复「中国首都位于北京市。」；后端 `/coding/chat` 亦验证 200。
+  - **RAG 真实向量检索（专用嵌入模型）**：此前报 `llama-server path is unknown`（需配置 llama-server 路径）以及用聊天模型嵌入报 `Pooling type 'none'`（聊天 GGUF 非嵌入模型）。配置 `YUNA_LOCAL_LLM_LLAMA_SERVER` 并下载专用嵌入 GGUF `bge-small-zh-v1.5-q8_0`（26MB，ModelScope 下载 2 秒完成）后：2 文件索引为 2 块 → 后端搜索「蓝鲸计划的秘密代号」命中 `blue-whale.txt`（score 0.762 vs 干扰 0.238）返回 `XJ9427` → UI 显示「命中 2 段」且含 `XJ9427`。
+  - **语音 TTS + ASR 全闭环**：应用内「下载 whisper.cpp」按钮自动下载解压 whisper-server 成功（新回退逻辑生效）；应用内下载 Soprano + mmproj 成功；调用朗读合成真实 RIFF WAV（131KB）→ 送入 Whisper 识别返回 `Hello World, 123`（输入 `Hello world, one two three.`）；另用 Windows SAPI 生成真人发音 WAV 经 Whisper 逐字识别为原文。
+  - **真实引擎故障诊断**：构造文件头为 `GGUF` 但内容损坏的测试模型加载，真实触发 `model_unsupported` 故障 → `/diagnose/last-fault` 返回专属诊断（随后清理坏文件并重扫）。
+- 最新代码 electron-builder 打包（`win-unpacked/yuna.exe` 直启，asar 包内 nodeServer 托管渲染，无 vite/无静态服务器）全项验收 7/7 PASS：
+  - `PKG_模型加载3072: true`、`PKG_Vast模拟租用销毁: true`、`PKG_OpenRouter模拟对话: true`、`PKG_语音TTS与ASR闭环: true`、`PKG_真实故障诊断卡: true`（UI 展示新专属文案）、`PKG_10个新页面打包态渲染: true`（10/10）、`PKG_Coding页对话: true`。
+  - 打包说明：因跨仓 junction 下 electron-builder `traversal` 依赖收集问题，测试打包沿用了之前补入 `json5/dotenv` 的方法并跳过了 `beforePack` 中下载 aria2 等钩子的执行（aria2 模型下载在打包包内未复测，已在非打包构建实例完整测过 ModelScope 下载与断点续传）。
+- 门禁（干净树）：ESLint 0、**133 suites / 649 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
+- 清理：所有测试实例、模拟服务、静态服务均已退出（9328/9329/19001/19002/3000 端口全部释放）；临时打包目录、测试 userData、解压工具与临时音频文件全部删除，测试模型目录无残留。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

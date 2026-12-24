@@ -12,7 +12,7 @@ import {
 } from '../../../shared/localLlm/remote';
 import { pinFavorites } from './vastMachines';
 
-const BASE = 'https://console.vast.ai/api/v0';
+const BASE = process.env.VAST_API_BASE_URL || 'https://console.vast.ai/api/v0';
 const USER_AGENT = 'local-llm';
 const BACKOFF_SECONDS = [1, 2, 4, 8];
 const READ_TIMEOUT_MS = 20_000;

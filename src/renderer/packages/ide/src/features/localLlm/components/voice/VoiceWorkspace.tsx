@@ -212,9 +212,9 @@ export function VoiceWorkspace(): ReactElement {
     <PageCanvas>
       <PageHeader>
         <HeadTitleBox>
-          <Eyebrow>本机转写与朗读 · whisper.cpp + OuteTTS</Eyebrow>
+          <Eyebrow>本机转写与朗读 · whisper.cpp + Soprano</Eyebrow>
           <ViewTitle>语音</ViewTitle>
-          <MetaLine>语音转写（whisper.cpp）与朗读（llama-tts + OuteTTS）都在本机运行，左侧试转写、右侧试朗读。</MetaLine>
+          <MetaLine>语音转写（whisper.cpp）与朗读（llama-tts + Soprano）都在本机运行，左侧试转写、右侧试朗读。</MetaLine>
         </HeadTitleBox>
         <HeadActions>
           <ChipPill $tone={recording ? 'danger' : transcribing || busy ? 'warning' : 'neutral'}>
@@ -231,7 +231,7 @@ export function VoiceWorkspace(): ReactElement {
           <div><dt>语音识别模型</dt><dd>{status?.whisperModel ?? '未安装'}</dd></div>
           <div><dt>llama-tts</dt><dd>{status?.ttsTool ?? '未找到'}</dd></div>
           <div><dt>TTS 模型</dt><dd>{status?.ttsModel ?? '未安装'}</dd></div>
-          <div><dt>WavTokenizer</dt><dd>{status?.ttsVocoder ?? '未安装'}</dd></div>
+          <div><dt>声学投影 mmproj</dt><dd>{status?.ttsVocoder ?? '未安装'}</dd></div>
         </StatGrid>
       </Card>
       <CardGrid>

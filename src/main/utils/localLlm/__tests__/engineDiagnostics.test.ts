@@ -30,6 +30,7 @@ describe('diagnoseEngineFailure', () => {
   });
 
   it('未知错误回落通用诊断', () => {
+    expect(diagnoseEngineFailure({ code: 'model_unsupported', detail: null }).kind).toBe('model_corrupted');
     expect(diagnoseEngineFailure(null).kind).toBe('generic');
     expect(diagnoseEngineFailure({ code: 'unknown_fault' }).title).toBeTruthy();
   });

@@ -151,6 +151,7 @@ export function diagnoseEngineFailure(fault: { code?: string; detail?: unknown }
     text.includes('gguf') && (text.includes('invalid') || text.includes('corrupt') || text.includes('mismatch')) ||
     text.includes('checksum') ||
     code.includes('model_file_invalid') ||
+    code.includes('model_unsupported') ||
     text.includes('not a valid')
   ) {
     return {

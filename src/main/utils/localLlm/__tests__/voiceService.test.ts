@@ -25,7 +25,10 @@ describe('voiceService', () => {
       '-ng',
     ]);
     expect(whisperArgs('m.bin', 8080, 'de', true)).not.toContain('-ng');
-    expect(ttsArgs('t.gguf', 'v.gguf', 'hello', 'out.wav', 99)).toContain('--n-gpu-layers');
+expect(ttsArgs('t.gguf', 'v.gguf', 'hello', 'out.wav', 99)).toContain('--n-gpu-layers');
+expect(ttsArgs('t.gguf', 'v.gguf', 'hello', 'out.wav', 99)).toEqual([
+  '-m', 't.gguf', '-mm', 'v.gguf', '-p', 'hello', '-o', 'out.wav', '--n-gpu-layers', '99', '--temp', '0',
+]);
   });
 
   it('挑选 whisper.cpp 的 CPU / CUDA 资产', () => {

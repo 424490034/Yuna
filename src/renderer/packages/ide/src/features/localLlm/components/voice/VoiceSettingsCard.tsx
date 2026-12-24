@@ -41,7 +41,7 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): ReactElement {
         <Input value={settings.ttsModel} onChange={(event) => props.onPatch({ ttsModel: event.target.value })} />
       </Field>
       <Field>
-        <span>WavTokenizer 路径（.gguf）</span>
+        <span>声学投影 mmproj 路径（.gguf）</span>
         <Input value={settings.ttsVocoder} onChange={(event) => props.onPatch({ ttsVocoder: event.target.value })} />
       </Field>
       <Field>
