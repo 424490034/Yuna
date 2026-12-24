@@ -63,20 +63,47 @@ export interface SideLiveStoreApi {
 	flushNow: () => void;
 }
 
+/** 创建选项：flushIntervalMs 传入时启用低档发布间隔（非激活 Tab 降频用） */
+export interface SideLiveStoreOptions {
+	/** 最小发布间隔毫秒；undefined = 每帧发布（激活档现状） */
+	flushIntervalMs?: number;
+}
+
 /** 创建 side store */
-export function createSideLiveStore(): SideLiveStoreApi {
+export function createSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreApi {
 	/** 已发布快照（getSnapshot 只有此处变化，保证引用稳定） */
 	let committed: SideLiveState = emptySideLiveState();
 	/** 累积中的快照（setter 操作此值） */
 	let pending: SideLiveState = committed;
 	/** 待触发的帧句柄（null 表示无挂起） */
 	let frameHandle: number | null = null;
+	/** 低档最小发布间隔（undefined = 每帧发布） */
+	const minIntervalMs = opts?.flushIntervalMs;
+	/** 上次发布时间戳（仅低档使用） */
+	let lastPublishAt = 0;
+	/** 低档间隔未到时的回退重排句柄 */
+	let throttleHandle: ReturnType<typeof setTimeout> | null = null;
 	/** 订阅者集合 */
 	const listeners = new Set<() => void>();
 
 	/** 发布 pending 并通知订阅者 */
 	const publish = (): void => {
 		frameHandle = null;
+		if (minIntervalMs !== undefined) {
+			// info 低档：帧回调时未到间隔则回退定时器补发布（页签隐藏 rAF 停摆时仍能按间隔推进）
+			const wait = lastPublishAt + minIntervalMs - Date.now();
+			if (wait > 0) {
+				if (throttleHandle !== null) {
+					clearTimeout(throttleHandle);
+				}
+				throttleHandle = setTimeout(() => {
+					throttleHandle = null;
+					publish();
+				}, wait);
+				return;
+			}
+			lastPublishAt = Date.now();
+		}
 		if (Object.is(committed, pending)) {
 			return;
 		}
@@ -125,6 +152,10 @@ export function createSideLiveStore(): SideLiveStoreApi {
 			cancelFrame(frameHandle);
 			frameHandle = null;
 		}
+		if (throttleHandle !== null) {
+			clearTimeout(throttleHandle);
+			throttleHandle = null;
+		}
 		publish();
 	};
 
@@ -133,6 +164,10 @@ export function createSideLiveStore(): SideLiveStoreApi {
 		if (frameHandle !== null) {
 			cancelFrame(frameHandle);
 			frameHandle = null;
+		}
+		if (throttleHandle !== null) {
+			clearTimeout(throttleHandle);
+			throttleHandle = null;
 		}
 		const empty = emptySideLiveState();
 		pending = empty;
@@ -145,12 +180,12 @@ export function createSideLiveStore(): SideLiveStoreApi {
 	return { getSnapshot, subscribe, update, reset, flushNow };
 }
 
-/** hook 内创建并持有 side store（useRef 防重渲染重建） */
-export function useSideLiveStore(): SideLiveStoreApi {
+/** hook 内创建并持有 side store（useRef 防重渲染重建；opts 仅首次创建生效） */
+export function useSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreApi {
 	/** store ref */
 	const ref = useRef<SideLiveStoreApi | null>(null);
 	if (!ref.current) {
-		ref.current = createSideLiveStore();
+		ref.current = createSideLiveStore(opts);
 	}
 	return ref.current;
 }

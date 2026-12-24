@@ -8,7 +8,7 @@ import {
 	type MutableRefObject,
 	type SetStateAction,
 } from 'react';
-import { streamingStore } from '../utils/streamingStore';
+import { setStreamingActiveVisible, streamingStore } from '../utils/streamingStore';
 import {
 	type OffThreadStreamDraft,
 	ensureDraftHasLiveBlocks,
@@ -629,6 +629,22 @@ export function useStreamingChat() {
 	}, [awaitingReply]);
 
 	useEffect(() => () => clearToastTimer(), [clearToastTimer]);
+
+	// 流式发布档位门控：窗口隐藏/失焦降为 4fps，恢复可见/聚焦恢复 30fps 并立即发布滞留帧
+	useEffect(() => {
+		const sync = () => {
+			setStreamingActiveVisible(document.visibilityState === 'visible' && document.hasFocus());
+		};
+		sync();
+		document.addEventListener('visibilitychange', sync);
+		window.addEventListener('blur', sync);
+		window.addEventListener('focus', sync);
+		return () => {
+			document.removeEventListener('visibilitychange', sync);
+			window.removeEventListener('blur', sync);
+			window.removeEventListener('focus', sync);
+		};
+	}, []);
 
 	return {
 		setStreaming,

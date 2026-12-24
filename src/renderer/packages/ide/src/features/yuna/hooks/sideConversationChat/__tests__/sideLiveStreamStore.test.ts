@@ -88,3 +88,29 @@ describe('sideLiveStreamStore 合帧发布', () => {
 		expect(frameQueue.size).toBe(0);
 	});
 });
+
+describe('sideLiveStreamStore 非激活档位', () => {
+	it('低档间隔未到时合帧延后，跨间隔后发布', () => {
+		jest.useFakeTimers();
+		jest.setSystemTime(0);
+		const store = createSideLiveStore({ flushIntervalMs: 250 });
+		const listener = jest.fn();
+		const unsub = store.subscribe(listener);
+		store.update('text', 'a');
+
+		flushFrames(); // 首帧到期：未到 250ms 间隔 → setTimeout 重排
+		expect(listener).not.toHaveBeenCalled();
+
+		jest.advanceTimersByTime(300); // 低档回退定时器到点
+		expect(listener).toHaveBeenCalledTimes(1);
+		expect(store.getSnapshot().text).toBe('a');
+
+		store.update('text', 'ab');
+		flushFrames();
+		jest.advanceTimersByTime(300); // 距上次发布 300ms ≥ 250ms → 首帧即发布
+		expect(listener).toHaveBeenCalledTimes(2);
+
+		unsub();
+		jest.useRealTimers();
+	});
+});

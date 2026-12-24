@@ -90,8 +90,8 @@ const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
 export function useSideConversationChat(input: UseSideConversationChatInput): SideConversationChatApi {
 	/** 解构入参，active 缺省视为激活 */
 	const { shell, threadId, deps, active = true } = input;
-	/** 本 Tab 流式槽（实例级外部存储） */
-	const liveStore = useSideLiveStore();
+	/** 本 Tab 流式槽（实例级外部存储；非激活 Tab 降为 4fps 低档发布） */
+	const liveStore = useSideLiveStore(active ? undefined : { flushIntervalMs: 250 });
 	/** 消息列表本地态 */
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	/** 消息列表归属线程（乐观追加前先绑定） */

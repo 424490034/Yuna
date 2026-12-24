@@ -58,7 +58,7 @@ describe('streamingStore 发布节流', () => {
 		nowSpy.mockRestore();
 	});
 
-	it('30fps 提交间隔生效：间隔内重复跑帧不发布，跨过间隔后下一帧发布', () => {
+	it('30fps 间隔生效且跳帧消除：等待超 2 帧强制发布，杜绝高频写入饥饿', () => {
 		const baseNow = performance.now();
 		// info 重置上一用例遗留的流式内容，保证初始快照为空
 		streamingStore.setStreaming('');
@@ -78,7 +78,7 @@ describe('streamingStore 发布节流', () => {
 		});
 		expect(result.current).toBe('a');
 
-		// 间隔内写入：跑帧只保留 pending，不发布
+		// 间隔内写入：跑帧只保留 pending，不发布（等待帧数 1）
 		nowSpy.mockReturnValue(baseNow + 2005);
 		act(() => {
 			streamingStore.setStreaming('ab');
@@ -86,20 +86,20 @@ describe('streamingStore 发布节流', () => {
 		});
 		expect(result.current).toBe('a');
 
-		// 间隔内再次跑帧：仍不发布，继续留帧
+		// 跳帧消除：等待达 2 帧强制发布（旧语义继续留帧会导致工具卡状态延迟）
 		nowSpy.mockReturnValue(baseNow + 2015);
 		act(() => {
 			runNextFrame();
 		});
-		expect(result.current).toBe('a');
-		expect(frames).toHaveLength(1);
+		expect(result.current).toBe('ab');
 
-		// 跨过间隔后下一帧：发布累积的 pending
-		nowSpy.mockReturnValue(baseNow + 2040);
+		// 正常跨间隔帧照常发布
+		nowSpy.mockReturnValue(baseNow + 2060);
 		act(() => {
+			streamingStore.setStreaming('abc');
 			runNextFrame();
 		});
-		expect(result.current).toBe('ab');
+		expect(result.current).toBe('abc');
 		nowSpy.mockRestore();
 	});
 });
