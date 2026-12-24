@@ -428,17 +428,17 @@ export function createBrowserCapabilityTool(
         normalizedRecord && isCaptureAction(action)
           ? toCaptureCallParams(normalizedRecord, action)
           : normalizedParams;
-      try {
-        const prelude = await ensurePrelude();
-        const raw = await prelude.invoke(upstreamParams, { session, toolCallId: 'browser', signal: lastSignal });
-        const translated = toCapabilityToolResult(raw);
-        if (translated.isError) {
-          return { kind: 'business-error', error: raw };
-        }
-        return { kind: 'success', value: raw };
-      } catch (error) {
-        return { kind: 'business-error', error };
+      const prelude = await ensurePrelude();
+      const raw = await prelude.invoke(upstreamParams, {
+        session,
+        toolCallId: 'browser',
+        signal: lastSignal,
+      });
+      const translated = toCapabilityToolResult(raw);
+      if (translated.isError) {
+        return { kind: 'business-error', error: raw };
       }
+      return { kind: 'success', value: raw };
     };
   };
 

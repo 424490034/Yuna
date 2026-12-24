@@ -158,6 +158,19 @@ describe('browserCapabilityTool', () => {
     expect(requests).toEqual([]);
   });
 
+  it('外置上游抛错时保留异常向上传播，而不是吞成空业务错误', async () => {
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async () => {
+        throw new Error('Browser code execution hung past grace; tab killed');
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await expect(
+      tool.invoke({ action: 'run', code: 'while (true) {}', timeout: 1 }),
+    ).rejects.toThrow(/hung past grace/);
+  });
+
   it('内置业务错误立即返回且不尝试 CUA', async () => {
     mockRelayState.connected = false;
     const { bridge, requests } = makeBridge({
