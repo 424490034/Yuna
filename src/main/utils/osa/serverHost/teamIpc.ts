@@ -15,7 +15,7 @@ import { notifySaTeamTask } from './saTeamNotify';
 import type { TeamBridgeEnvelope } from '../../aiRuntime/ide/team/teamCoreBridge';
 
 /** 允许的桥动作白名单 */
-const TEAM_ACTIONS = new Set(['team.snapshot', 'team.list', 'team.get', 'team.update']);
+const TEAM_ACTIONS = new Set(['team.snapshot', 'team.list', 'team.get', 'team.update', 'team.stats']);
 /** 只允许 SA 群聊团队命名空间，防止渲染层越权访问 IDE 专家团团队 */
 const TEAM_ID_PATTERN = /^sa-group:\d+$/;
 /** IPC 通道名：调用与推送 */

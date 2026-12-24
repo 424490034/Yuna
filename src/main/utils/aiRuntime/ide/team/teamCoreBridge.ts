@@ -209,6 +209,26 @@ export async function handleTeamBridgeAction(
         ...(hints ? { hint: hints } : {}),
       };
     }
+    if (action === 'team.stats') {
+      // 成员画像（只读）：每成员「已完成 n · 进行中 m · 待认领 k」，子代理产出归到根成员；无任务成员不列
+      const { snapshot } = await syncEnvelope(env);
+      const byOwner = new Map<string, { completed: number; inProgress: number; pending: number }>();
+      for (const t of snapshot.tasks) {
+        if (t.deleted || t.parentTaskId) continue;
+        const owner = t.ownerId ?? '';
+        if (!owner) continue;
+        const root = owner.startsWith('sub:') ? owner.slice(4).split('/')[0] : owner;
+        const row = byOwner.get(root) ?? { completed: 0, inProgress: 0, pending: 0 };
+        if (t.status === 'completed') row.completed += 1;
+        else if (t.status === 'in_progress') row.inProgress += 1;
+        else if (t.status === 'pending') row.pending += 1;
+        byOwner.set(root, row);
+      }
+      const stats = snapshot.roster.members
+        .map((m) => ({ id: m.id, name: m.name, ...(byOwner.get(m.id) ?? { completed: 0, inProgress: 0, pending: 0 }) }))
+        .filter((row) => row.completed > 0 || row.inProgress > 0 || row.pending > 0);
+      return { ok: true, stats };
+    }
     return fail('TEAM_TASK_INVALID', `未知的团队动作：${action}`);
   } catch (e) {
     if (e instanceof TeamError) return fail(e.code, e.message);

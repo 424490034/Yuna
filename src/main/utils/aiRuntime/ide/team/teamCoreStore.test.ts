@@ -157,4 +157,32 @@ describe('teamCoreStore 持久化与并发', () => {
     expect(released.ownerId).toBe('');
     expect(released.status).toBe('pending');
   });
+
+  it('team.stats 按成员汇总画像，子代理归到根成员', async () => {
+    const full = {
+      leadId: '1',
+      members: [
+        { id: '1', name: 'lead', isLead: true },
+        { id: '2', name: 'member-1', isLead: false },
+      ],
+      workspace: 'D:\\repo',
+      enabled: true,
+    };
+    const env = (actorId: string) => ({ teamId: 'sa-group:99', actorId, roster: full, payload: {} });
+    // lead 建顶层任务给成员 2（已完成）；成员 2 在自己任务下派子任务给子代理（进行中）
+    const c1 = await handleTeamBridgeAction('team.update', { ...env('1'), payload: { action: 'create', title: '顶层', owner: '2' } });
+    const t1 = c1.task as { id: string; revision: number };
+    const cl1 = await handleTeamBridgeAction('team.update', { ...env('2'), payload: { action: 'claim', taskId: t1.id, expectedRevision: t1.revision } });
+    const claimRev = (cl1.task as { revision: number }).revision;
+    await handleTeamBridgeAction('team.update', { ...env('2'), payload: { action: 'complete', taskId: t1.id, expectedRevision: claimRev } });
+    const c2 = await handleTeamBridgeAction('team.update', { ...env('1'), payload: { action: 'create', title: '父任务', owner: '2' } });
+    const t2 = c2.task as { id: string; revision: number };
+    await handleTeamBridgeAction('team.update', { ...env('2'), payload: { action: 'claim', taskId: t2.id, expectedRevision: t2.revision } });
+    await handleTeamBridgeAction('team.update', { ...env('2'), payload: { action: 'create', title: '子任务', parentTaskId: t2.id, owner: 'sub:2/sub-1' } });
+    const stats = await handleTeamBridgeAction('team.stats', { ...env('2') });
+    expect(stats.ok).toBe(true);
+    const rows = stats.stats as Array<{ id: string; completed: number; inProgress: number; pending: number }>;
+    // 只有 member-1（id=2）有任务：已完成 1 + 进行中 1（子任务归到根成员）；lead 无任务不列
+    expect(rows).toEqual([{ id: '2', name: 'member-1', completed: 1, inProgress: 1, pending: 0 }]);
+  });
 });
