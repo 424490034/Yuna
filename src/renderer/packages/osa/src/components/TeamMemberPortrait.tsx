@@ -1,15 +1,17 @@
 import { t } from '../i18n'
-import { formatTeamTaskStatus } from '../utils/teamTaskTree'
+import { formatOwnerPath, formatTeamTaskStatus, type OwnerPathContext } from '../utils/teamTaskTree'
 import { memberCompletionRate, type TeamMemberStat } from '../utils/teamMemberStats'
 
 // 成员画像属性
 interface TeamMemberPortraitProps {
   // team.stats 返回的成员计数与最近任务
   stats: TeamMemberStat[]
+  // owner 路径上下文：把成员 id 映成「member-N（真名）」的称呼
+  ownerContext: OwnerPathContext
 }
 
 // 成员画像：每人完成率 + 三态计数 + 最近任务（只读，数据来自 team.stats）
-export default function TeamMemberPortrait({ stats }: TeamMemberPortraitProps) {
+export default function TeamMemberPortrait({ stats, ownerContext }: TeamMemberPortraitProps) {
   if (!stats.length) return null
   return (
     <div className="team-portrait" aria-label={t('成员画像')}>
@@ -18,7 +20,7 @@ export default function TeamMemberPortrait({ stats }: TeamMemberPortraitProps) {
         {stats.map((row) => (
           <li key={row.id} className="team-portrait-row" data-member-id={row.id}>
             <span className="team-portrait-head">
-              <span className="team-portrait-name">{row.name}</span>
+              <span className="team-portrait-name">{formatOwnerPath(row.id, ownerContext) || row.name}</span>
               <span className="team-portrait-rate" title={t('完成率 = 已完成任务 / 全部任务')}>{t('完成率 {n}%', { n: memberCompletionRate(row) })}</span>
             </span>
             <span className="team-portrait-counts">

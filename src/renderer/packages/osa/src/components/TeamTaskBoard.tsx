@@ -218,7 +218,7 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
         </div>
       )}
 
-      <TeamMemberPortrait stats={stats} />
+      <TeamMemberPortrait stats={stats} ownerContext={ownerContext} />
 
       {error && <div className="team-board-state error" role="alert">{error}</div>}
       {loading && !nodes.length && !error && <div className="team-board-state" role="status">{t('正在加载团队任务…')}</div>}
