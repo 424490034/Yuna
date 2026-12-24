@@ -9,8 +9,8 @@
 
 - [x] **R0.1 工具清单与角色错配**（2026-12-24，c185ab33a）：实机归因修正——Windows 无代码沙箱（place() 为空）时 run_code 本就不该提供，属平台限制而非清单错配；真正缺口是 Worker 自我说明未告知替代路径。已改：WORKER_PROMPT 明确「无 run_code=本机无沙箱，开发任务走 ide_delegate，纯问答直接推理；带前缀的名字不代表存在，查记忆用 search_memory」。已知剩余：子代理继承群工具面仍待评估（沙箱在 Windows 无解，ide_delegate 已覆盖主路径）。
 - [x] **R0.2 幻觉工具名的自纠成本过高**（2026-12-24，c185ab33a）：建议算法抽纯函数 suggest_tools 并增强——查询名按分隔符切段（≥4 字符）关键词包含（memory__search → search_memory/search_posts 命中实测）+ 前后缀包含，取 3 个；单测覆盖关键词段/前缀幻觉/无关名三案。清单折叠待观察实际效果再定。
-- [ ] **R0.3 gated 工具在 Worker 的审批断路**：Worker 里 gated 工具弹卡片走 approval 等待，群策略 always/never 已短路；但 Worker 无群上下文时（子代理）超时 30 分钟才失败。方案：子代理继承所属成员的群审批策略，等待时在群里镜像。
-- [ ] **R0.4 工具失败的可观测性**：工具 error 只有模型看得见，用户侧没有「这一步调了什么、为什么失败」。方案：任务过程步骤（tasklog）里的 error 步骤在群任务卡展开时以红色行展示（配 R1.4 的详情直达）。
+- [x] **R0.3 gated 工具在 Worker 的审批断路**（2026-12-24 核查后确认已由架构覆盖）：子代理经 tool_spawn_subagent 派生时 Dispatch.chat_id=群 id（team.rs），审批短路（approvals.rs 读 task.chat_id 的群策略）与群镜像（ask 模式）天然继承；等待时的镜像提示已补子代理身份标注「，子代理 sub:x/sub-N」便于群里辨认。
+- [x] **R0.4 工具失败的可观测性**（2026-12-24 闭环）：数据面已有 GET /api/tasks/{id} 返回 steps（含 error 步骤）；展示面由 R1.1 的失败结果卡（含结果前 200 字）+ R1.4 的任务板详情展开承接。改派留言也带失败原因（strip_result_prefix）。剩余的「子代理流水逐行展示」并入 R2.4。
 
 ## R1 — 用户侧闭环（P0）
 
