@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { syncLang, t } from './i18n'
-import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, IdeDelegation, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState } from './types'
+import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, IdeDelegation, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState, TeamPatrolState } from './types'
 import { notice } from './components/Dialog'
 import { desktop } from './desktop'
 
@@ -35,6 +35,8 @@ type WsEvent = {
   append?: string
   at?: number
   ide_task?: IdeDelegation
+  alerts?: unknown
+  checkedAt?: number
 }
 
 // 任务过程事件（task_step）：过程队列里先排着，加载回来后按顺序补上
@@ -86,6 +88,7 @@ type State = {
   streams: Record<number, Stream | undefined>
   tasks: Record<number, Task>
   ideTasks: Record<string, IdeDelegation>   // 活跃的 IDE 委派（线程号 → 委派）：服务端登记，完成/失败/超时都会推送终态
+  teamPatrol: Record<number, TeamPatrolState>   // 各群调度员巡检的最新状态（群号 → 告警列表）：胶囊显示，不进对话流
   taskSteps: Record<number, TaskStep[]>   // 打开着的任务详情的过程，边做边更新
   openTask: number | null            // 右栏“任务”里打开的是哪个任务
   taskFocus: number | null           // 打开时要把光标放进输入框的任务（结果卡片上的“接着说”），放好就清掉
@@ -113,7 +116,7 @@ type State = {
 
 let state: State = {
   ready: false, connected: false, bots: [], chats: [], settings: null, shapes: [], colors: [],
-  active: null, thread: null, threads: {}, messageTarget: null, visible: document.visibilityState === 'visible', messages: {}, hasMore: {}, streams: {}, tasks: {}, ideTasks: {}, taskSteps: {}, openTask: null, taskFocus: null, approvals: {}, unread: {}, errors: {}, computers: {}, macs: null, apps: [], catalog: [], categories: [], oauthCallback: '', skills: {},
+  active: null, thread: null, threads: {}, messageTarget: null, visible: document.visibilityState === 'visible', messages: {}, hasMore: {}, streams: {}, tasks: {}, ideTasks: {}, teamPatrol: {}, taskSteps: {}, openTask: null, taskFocus: null, approvals: {}, unread: {}, errors: {}, computers: {}, macs: null, apps: [], catalog: [], categories: [], oauthCallback: '', skills: {},
   view: 'chat', needOpen: null, backTo: null, libraryPage: null, teach: null, teachDraft: null, auth: false, onboarding: false, newBuild: false, appUpdate: null,
 }
 const subs = new Set<() => void>()
@@ -658,6 +661,12 @@ function handle(d: WsEvent) {
       const it = d.ide_task as IdeDelegation
       if (it.status === 'running') set(s => ({ ideTasks: { ...s.ideTasks, [it.thread]: it } }))
       else set(s => { const rest = { ...s.ideTasks }; delete rest[it.thread]; return { ideTasks: rest } })
+      break
+    }
+    case 'team_patrol': {
+      // info 调度员巡检结果帧：更新群聊巡检胶囊的告警列表（不产生对话流消息）
+      const alerts = Array.isArray(d.alerts) ? d.alerts.filter((x): x is string => typeof x === 'string') : []
+      set(s => ({ teamPatrol: { ...s.teamPatrol, [cid]: { alerts, checkedAt: d.checkedAt ?? Date.now() } } }))
       break
     }
     case 'task_step': {

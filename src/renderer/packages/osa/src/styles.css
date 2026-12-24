@@ -1654,3 +1654,18 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-task-owner.unowned { color: var(--fg3); }
 .team-task-deps { color: var(--fg2); }
 .team-task-time { color: var(--fg3); }
+/* 群聊左上角的调度员巡检胶囊：状态点 + 计数文案，悬浮/点击弹出告警明细（不占对话流） */
+.patrol-capsule { position: relative; flex: none; margin-right: 8px; }
+.patrol-capsule-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg2); font-size: var(--fs-1); line-height: 1; white-space: nowrap; }
+.patrol-capsule-pill:hover { color: var(--fg); border-color: var(--line2); }
+.patrol-capsule-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--good); flex: none; }
+.patrol-capsule.warn .patrol-capsule-dot { background: var(--warn); animation: patrol-pulse 2s ease-in-out infinite; }
+.patrol-capsule.warn .patrol-capsule-pill { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
+@keyframes patrol-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.patrol-capsule-pop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; width: 320px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: var(--r-md); background: var(--card); box-shadow: var(--shadow-md); display: flex; flex-direction: column; gap: 8px; }
+.patrol-capsule-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 600; font-size: var(--fs-3); color: var(--fg); }
+.patrol-capsule-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; max-height: 200px; overflow-y: auto; }
+.patrol-capsule-list li { font-size: var(--fs-2); line-height: 1.5; color: var(--fg2); overflow-wrap: anywhere; }
+.patrol-capsule.warn .patrol-capsule-list li { color: var(--fg); }
+.patrol-capsule-board { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: none; color: var(--link); font-size: var(--fs-2); }
+.patrol-capsule-board:hover { border-color: var(--line2); background: var(--bg2); }

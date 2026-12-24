@@ -1852,5 +1852,9 @@
   "只读 · 随任务变化自动刷新": "Read-only · refreshes automatically when tasks change",
   "只读 · 共 {n} 个任务 · 随任务变化自动刷新": "Read-only · {n} tasks · refreshes automatically when tasks change",
   "还没有团队任务。协调者创建任务后，这里会按父子层级显示。": "No team tasks yet. Tasks created by the coordinator will appear here in a parent–child hierarchy.",
-  "第 {n} 次修订": "Revision {n}"
+  "第 {n} 次修订": "Revision {n}",
+  "调度员巡检：{label}": "Coordinator patrol: {label}",
+  "{n} 项待关注": "{n} to review",
+  "任务板一切正常": "All tasks look healthy",
+  "查看任务板": "Open task board"
 }

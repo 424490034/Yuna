@@ -18,6 +18,7 @@ import { cardFor, registerCard, taskTone, type CardProps } from '../cards'
 import { McpAppView } from './Applet'
 import { MAC_FEATURES_ENABLED } from '../features'
 import { HeadStatus, names, role } from './BotStatus'
+import TeamPatrolCapsule from './TeamPatrolCapsule'
 import type { AppView } from '../mcpapp'
 
 // 已处理的卡片收成的一行：前面一个对勾或叉
@@ -1057,6 +1058,7 @@ export default function Chat({ onToggleDetails }: { onToggleDetails: () => void 
   return (
     <main className="chat">
       <header className="chat-head bot-head">
+        {group && <TeamPatrolCapsule chat={chat} />}
         <button className="head-bot" onClick={onToggleDetails} title={group ? t('群聊设置') : t('Bot 详情')}>
           {group ? <GroupFace image={chat.image} bots={members} size={36} stack={26} /> : <BotAvatar avatar={bot!.avatar} size={36} />}
           <span className="head-text">

@@ -510,12 +510,7 @@ fn patrol_alert_key(alert: &str) -> String {
         other => other,
     };
     // 任务编号是首个分隔段（「task-1（成员）…」「task-3「标题」…」）
-    let id = rest
-        .split(['（', '「', ' '])
-        .next()
-        .unwrap_or(rest)
-        .trim()
-        .to_string();
+    let id = rest.split(['（', '「', ' ']).next().unwrap_or(rest).trim().to_string();
     format!("{kind}:{id}")
 }
 
@@ -594,6 +589,11 @@ impl Drop for PatrolGuard {
     }
 }
 
+/// 构造一帧巡检状态广播（team_patrol）：前端巡检胶囊据此显示计数与明细。
+fn patrol_frame(chat_id: i64, alerts: Vec<String>, checked_at_ms: f64) -> Value {
+    json!({"type": "team_patrol", "chat_id": chat_id, "alerts": alerts, "checkedAt": checked_at_ms})
+}
+
 /// 检查一个团队：读任务板、算变化/异常、必要时唤醒 lead 做只读巡检判断。
 async fn patrol_once(chat_id: i64) -> Result<(), String> {
     let Some(chat) = bots::chat(chat_id).filter(|c| c["kind"] == "group" && enabled(c)) else {
@@ -606,7 +606,9 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
     let snap = bridge_call(chat_id, lead_id, "team.snapshot", json!({})).await?;
     let tasks = snap["snapshot"]["tasks"].as_array().cloned().unwrap_or_default();
     if !tasks.iter().any(|t| t["status"].as_str() != Some("completed")) {
-        // 没有未完成任务时清空基线、只记检查时间：之后有新任务从新基线开始，且不会每个 tick 都查一次
+        // 没有未完成任务时清空基线、只记检查时间：之后有新任务从新基线开始，且不会每个 tick 都查一次；
+        // 同步广播一帧空告警，前端巡检胶囊据此归零
+        server::broadcast(patrol_frame(chat_id, vec![], py::now() * 1000.0));
         crate::db::exec(
             "insert into team_patrol(chat_id, state, last_run) values(?,'{}',?)
              on conflict(chat_id) do update set state='{}', last_run=excluded.last_run",
@@ -615,12 +617,15 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
         return Ok(());
     }
     let cur = patrol_compact(&tasks);
+    let now_ms = py::now() * 1000.0;
+    let alerts = patrol_alerts(&cur, now_ms, patrol_stall_s());
+    // info 每次检查结果都广播一帧巡检状态：前端群聊左上角的巡检胶囊据此显示计数与明细，
+    // info 不再往对话流里写巡检记录（太占位置），lead 的巡检输入仍走收件箱语义唤醒。
+    server::broadcast(patrol_frame(chat_id, alerts.clone(), now_ms));
     let prev_raw = crate::db::scalar("select state from team_patrol where chat_id=?", params![chat_id]);
     let prev: Option<Value> = prev_raw.as_str().and_then(|s| serde_json::from_str(s).ok());
     let prev_tasks = prev.as_ref().and_then(|v| v["tasks"].as_array().cloned()).unwrap_or_default();
     let prev_alerts: Vec<String> = prev.as_ref().and_then(|v| v["alerts"].as_array()).map(|a| a.iter().map(py::str_of).collect()).unwrap_or_default();
-    let now_ms = py::now() * 1000.0;
-    let alerts = patrol_alerts(&cur, now_ms, patrol_stall_s());
     let changes = if prev.is_some() { patrol_diff(&prev_tasks, &cur) } else { vec![] };
     // info 用稳定指纹去重：告警文本带「已 N 秒未更新」逐轮增长，直接比文本会每轮都判「变化」，
     // info 实测导致巡检每分钟重复打扰 lead、lead 轮次反复抢锁把成员饿死。同类告警只提醒一次。
@@ -645,8 +650,8 @@ async fn patrol_once(chat_id: i64) -> Result<(), String> {
     }
     // info 巡检只提醒，不抢群调度锁：群锁可能被成员的长工具调用（如 IDE 委派）长期占用，
     // info 同步持锁等待会卡住巡检节拍（实测 last_run 冻结 40 分钟）。落盘已完成，这里把
-    // info 「可见记录 + 唤醒 lead」交给后台按 groups::wake 的锁序排队，巡检协程立即返回。
-    groups::note(chat_id, &prompt);
+    // info 「唤醒 lead」交给后台按 groups::wake 的锁序排队，巡检协程立即返回。
+    // info 对话流里不再落巡检记录（改由前端巡检胶囊承载状态），lead 仍通过 woke=patrol 拿到输入。
     let turn = crate::dm::Turn { woke: Some(crate::dm::Woke { kind: "patrol".into(), from: 0, text: prompt.clone(), edited: vec![] }), ..Default::default() };
     tokio::spawn(groups::wake(chat_id, lead_id, turn));
     Ok(())
@@ -1179,6 +1184,19 @@ mod tests {
         assert_eq!(a, b);
         // 停滞升级（接近→停滞）指纹变化 → 再次提醒
         assert_ne!(patrol_alert_key("接近停滞：task-1（m）已 100 秒未更新"), patrol_alert_key("进行中停滞：task-1（m）已 400 秒未更新"));
+    }
+
+    #[test]
+    fn patrol_frame_carries_type_chat_and_alerts() {
+        let frame = patrol_frame(4, vec!["停滞:task-1".to_string()], 1_800_000_000_000.0);
+        assert_eq!(frame["type"], "team_patrol");
+        assert_eq!(frame["chat_id"], 4);
+        assert_eq!(frame["alerts"][0], "停滞:task-1");
+        assert_eq!(frame["checkedAt"], 1_800_000_000_000.0f64);
+        // 空告警帧（胶囊归零用）结构一致
+        let empty = patrol_frame(7, vec![], 0.0);
+        assert_eq!(empty["type"], "team_patrol");
+        assert_eq!(empty["alerts"].as_array().map(|a| a.len()), Some(0));
     }
 
     #[test]
