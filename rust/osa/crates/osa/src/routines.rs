@@ -67,6 +67,8 @@ pub fn migrate() {
     // 必须在建表之后：表不存在时 alter 会失败，新库就永远没有这两列
     db::add_column("routines", "chat_id", "integer");
     db::add_column("routines", "lead_agenda", "integer not null default 0");
+    // 议程送达的群：定时议程 delivered 时记下这次议程发给了哪个群
+    db::add_column("routine_runs", "agenda_chat_id", "integer");
     // 旧版的 webhook 定时任务 → source=webhook 的事件（旧地址 /hooks/<名字> 照旧能用）
     for r in db::rows("select id, name, trigger from routines", []) {
         let t = r.j(2);
@@ -110,17 +112,17 @@ pub fn get(rid: i64) -> Option<Value> {
 }
 
 fn run_out(r: &[Value]) -> Value {
-    json!({"id": r[0], "ts": r[1], "source": r[2], "status": r[3], "task_id": r[4], "detail": r[5], "finished": r[6]})
+    json!({"id": r[0], "ts": r[1], "source": r[2], "status": r[3], "task_id": r[4], "detail": r[5], "finished": r[6], "agendaChatId": r[7]})
 }
 
 pub fn last_run(rid: i64) -> Value {
-    db::row("select id, ts, source, status, task_id, detail, finished from routine_runs where routine_id=? order by id desc limit 1", params![rid])
+    db::row("select id, ts, source, status, task_id, detail, finished, agenda_chat_id from routine_runs where routine_id=? order by id desc limit 1", params![rid])
         .map(|r| run_out(&r))
         .unwrap_or(Value::Null)
 }
 
 pub fn runs(rid: i64) -> Vec<Value> {
-    db::rows("select id, ts, source, status, task_id, detail, finished from routine_runs where routine_id=? order by id desc limit ?", params![rid, KEEP_RUNS])
+    db::rows("select id, ts, source, status, task_id, detail, finished, agenda_chat_id from routine_runs where routine_id=? order by id desc limit ?", params![rid, KEEP_RUNS])
         .iter()
         .map(|r| run_out(r))
         .collect()
@@ -511,6 +513,20 @@ pub fn is_quiet(result: &str) -> bool {
     QUIET_RE.is_match(result)
 }
 
+/// 议程文本：要做的事 + 末尾一行 AG-<routine_id>-<run_id> 锚点，方便把群里的执行回溯到这次运行
+fn agenda_text(r: &Value, run_id: i64) -> String {
+    let rid = r["id"].as_i64().unwrap_or(0);
+    let body = if py::truthy(&r["prompt"]) { py::str_of(&r["prompt"]) } else { t!("按技能 /{s} 完成", s = py::str_of(&r["skill"])) };
+    format!(
+        "{}\n（议程编号 AG-{rid}-{run_id}）",
+        t!(
+            "【定时议程】定时任务「{name}」到点了。\n要做的事：{body}\n请安排执行：可以拆给成员并在任务板跟踪，也可以直接处理；完成后在群里说明结果。",
+            name = py::str_of(&r["name"]),
+            body = body
+        )
+    )
+}
+
 pub fn last_result(rid: i64) -> String {
     let Some(row) = db::row("select task_id from routine_runs where routine_id=? and status='done' and task_id is not null order by id desc limit 1", params![rid]) else {
         return String::new();
@@ -551,15 +567,11 @@ pub async fn fire(r: Value, source: &str, event: String) -> Value {
             changed(&r);
             return json!({"accepted": false, "reason": t!("群里没有调度员")});
         }
-        // 议程文本：prompt 或技能说明；调度员自行决定怎么安排
-        let body = if py::truthy(&r["prompt"]) { py::str_of(&r["prompt"]) } else { t!("按技能 /{s} 完成", s = py::str_of(&r["skill"])) };
-        let text = t!(
-            "【定时议程】定时任务「{name}」到点了。\n要做的事：{body}\n请安排执行：可以拆给成员并在任务板跟踪，也可以直接处理；完成后在群里说明结果。",
-            name = py::str_of(&r["name"]),
-            body = body
-        );
         finish(run_id, "delivered", &t!("已作为议程交给调度员"));
+        // 议程送达的群写进运行记录：方便查「这次议程发给了哪个群」
+        db::exec("update routine_runs set agenda_chat_id=? where id=?", params![cid, run_id]);
         changed(&r);
+        let text = agenda_text(&r, run_id);
         let turn = crate::dm::Turn { woke: Some(crate::dm::Woke { kind: "agenda".into(), from: 0, text, edited: vec![] }), ..Default::default() };
         tokio::spawn(groups::wake(cid, lead_id, turn));
         return json!({"accepted": true, "delivered": "agenda"});
@@ -1324,11 +1336,16 @@ mod tests {
         let out = save(lead, &json!({"name": "每晚盘点", "prompt": "盘点任务板", "trigger": daily_trigger(), "chat_id": gid, "lead_agenda": true}), None).unwrap();
         let rid = out["id"].as_i64().unwrap();
         let r = get(rid).unwrap();
-        let res = fire(r, "test", String::new()).await;
+        let res = fire(r.clone(), "test", String::new()).await;
         assert_eq!(res["delivered"], "agenda");
         assert_eq!(res["accepted"], true);
-        // 运行记录落了 delivered 终态
+        // 运行记录落了 delivered 终态，并记下议程送达的群
         let runs = runs(rid);
         assert_eq!(runs[0]["status"], "delivered");
+        assert_eq!(runs[0]["agendaChatId"], gid);
+        // 议程文本末尾带 AG-<routine_id>-<run_id> 锚点
+        let run_id = runs[0]["id"].as_i64().unwrap();
+        let anchor = format!("（议程编号 AG-{rid}-{run_id}）");
+        assert!(agenda_text(&r, run_id).contains(&anchor));
     }
 }
