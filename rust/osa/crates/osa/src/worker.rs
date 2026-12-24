@@ -14,6 +14,7 @@ use tokio::sync::Semaphore;
 
 pub const WORKER_PROMPT: &str = "你是执行任务的 Worker。用工具查证事实，给出结论时附上来源链接。
 工具名只能从本轮给你的工具清单里原样选。清单里没有的名字（例如 mcp__filesystem_read、read、write、edit、bash、ls）在你这里不存在，调用只会返回「未知工具」，不要重试同一个名字；要读写文件时用清单内的工具（开发任务用 ide_delegate 交给 IDE）。
+清单里没有 run_code/quick_code 时表示本机没有可用的代码沙箱（Windows 常见）：需要跑代码或跑命令的开发任务，改用 ide_delegate 交给 IDE；纯问答不需要真的执行，直接推理作答。名字带前缀（如 memory__search）不代表清单里有它——查记忆用清单里的 search_memory。
 需要读写用户的外部服务（应用）时，使用名字带“应用名__”前缀的工具；任务里写了“@应用名”就必须用那个应用。
 任务里写了按技能 /名字 做、却没附上做法或要用技能带的文件时，先用 use_skill 取。
 写操作会先请用户确认；被拒绝时不要换个工具绕过去，按用户的意见调整或说明无法完成。
@@ -409,23 +410,13 @@ async fn run_tool(
                             return Box::pin(run_tool(task, log, step, one, args, env, shots, progress, confirmed)).await;
                         }
                         [] => {
-                            // 没命中：报错带建议（omp suggestToolNames：按 __/_ 边界取尾段做后缀匹配，最多 3 个）+ 可用工具清单，模型才能自纠
+                            // 没命中：报错带建议（关键词段/前后缀匹配，最多 3 个）+ 可用工具清单，模型才能自纠
                             let mut names: Vec<String> =
                                 registry::schemas(WORKER, env).iter().filter_map(|s| s["function"]["name"].as_str().map(String::from)).collect();
                             names.extend(ctools::names());
                             names.sort();
                             names.dedup();
-                            let lower = name.to_lowercase();
-                            let suggestions: Vec<String> = names
-                                .iter()
-                                .filter(|n| {
-                                    lower.rsplit(['_', '-']).take(2).any(|seg| seg.len() >= 3 && n.to_lowercase().contains(seg))
-                                        || n.to_lowercase().ends_with(&lower)
-                                        || lower.ends_with(&n.to_lowercase())
-                                })
-                                .take(3)
-                                .cloned()
-                                .collect();
+                            let suggestions = suggest_tools(&name, &names);
                             let hint = names.join("、");
                             let suggest = if suggestions.is_empty() {
                                 String::new()
@@ -540,6 +531,23 @@ fn calls_are_known(calls: &[Value], env: &Value) -> bool {
         let n = c["function"]["name"].as_str().unwrap_or("");
         !n.is_empty() && (ctools::is_name(n) || registry::available(n, WORKER, env).is_some())
     })
+}
+
+/// 未知工具的建议候选：查询名按分隔符切段（≥4 字符），任一段被候选包含，或前后缀互相包含即命中。
+/// 最多返回 3 个，保持顺序（清单顺序即注册顺序，常用的在前）。例：memory__search → search_memory。
+fn suggest_tools(name: &str, names: &[String]) -> Vec<String> {
+    let lower = name.to_lowercase();
+    names
+        .iter()
+        .filter(|n| {
+            let nl = n.to_lowercase();
+            lower.split(['_', '-', ':']).filter(|seg| seg.chars().count() >= 4).any(|seg| nl.contains(seg))
+                || nl.ends_with(&lower)
+                || lower.ends_with(&nl)
+        })
+        .take(3)
+        .cloned()
+        .collect()
 }
 
 async fn run_calls(task: &Arc<Task>, log: &Log, calls: &[Value], env: &Value) -> Vec<(String, Vec<ctools::Shot>)> {
@@ -1142,5 +1150,23 @@ mod tests {
             json!({"function": {"name": "read", "arguments": "{}"}}),
         ];
         assert!(!calls_are_known(&calls, &env()), "批次里混入未知工具即整批不计入死循环");
+    }
+
+    #[test]
+    fn suggest_tools_matches_keyword_segments() {
+        let names = vec![
+            "search_memory".to_string(),
+            "search_posts".to_string(),
+            "use_skill".to_string(),
+            "ide_delegate".to_string(),
+        ];
+        // memory__search：memory 段不中，search 段命中 search_memory / search_posts
+        let got = suggest_tools("memory__search", &names);
+        assert_eq!(got, vec!["search_memory".to_string(), "search_posts".to_string()]);
+        // 整名后缀命中：deepwiki 前缀幻觉
+        let got2 = suggest_tools("read_wiki_structure", &vec!["deepwiki__read_wiki_structure".to_string()]);
+        assert_eq!(got2, vec!["deepwiki__read_wiki_structure".to_string()]);
+        // 完全无关：空建议
+        assert!(suggest_tools("zzz", &names).is_empty());
     }
 }
