@@ -242,6 +242,50 @@ describe('useSideConversationChat', () => {
 		expect(result.current.messages).toEqual(msgs);
 	});
 
+	it('非激活挂载后切回激活恢复每帧发布（档位不滞留低档）', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result, rerender } = renderHook(
+			({ active }: { active: boolean }) =>
+				useSideConversationChat({ shell, threadId: 't1', deps, active }),
+			{ initialProps: { active: false } },
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.send('问题');
+		});
+		const nonce = (invoke.mock.calls.find(([action]) => action === 'chat:send')![1] as {
+			streamNonce: number;
+		}).streamNonce;
+
+		// 非激活期间累积正文（无订阅者直写快照，不通知渲染）
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '离线累积', streamNonce: nonce });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('');
+
+		// 切回激活：flushNow 立即发布（绕过低档间隔）
+		await act(async () => {
+			rerender({ active: true });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('离线累积');
+
+		// 激活后新 delta 首帧即发布（档位已回切高档，不被 250ms 低档压制）
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '再', streamNonce: nonce });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('离线累积再');
+	});
+
 	it('stop 调用 chat:abort 中止当前线程', async () => {
 		const { shell, invoke } = makeShell();
 		invoke.mockImplementation(async (action: string) => {

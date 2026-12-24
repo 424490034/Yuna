@@ -59,11 +59,13 @@ export interface SideLiveStoreApi {
 	update: <K extends keyof SideLiveState>(key: K, next: Updater<SideLiveState[K]>) => void;
 	/** 清空（立即发布） */
 	reset: () => void;
-	/** 立即发布挂起更新（切回可见 / 收尾场景用） */
+	/** 立即发布挂起更新（切回可见 / 收尾场景用；绕过低档间隔） */
 	flushNow: () => void;
+	/** 运行时切换低档发布间隔（激活/非激活切换用；undefined = 每帧发布） */
+	setFlushIntervalMs: (ms?: number) => void;
 }
 
-/** 创建选项：flushIntervalMs 传入时启用低档发布间隔（非激活 Tab 降频用） */
+/** 创建选项：flushIntervalMs 传入时启用低档发布间隔（非激活 Tab 降频用，可经 setFlushIntervalMs 运行时切换） */
 export interface SideLiveStoreOptions {
 	/** 最小发布间隔毫秒；undefined = 每帧发布（激活档现状） */
 	flushIntervalMs?: number;
@@ -77,8 +79,8 @@ export function createSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreA
 	let pending: SideLiveState = committed;
 	/** 待触发的帧句柄（null 表示无挂起） */
 	let frameHandle: number | null = null;
-	/** 低档最小发布间隔（undefined = 每帧发布） */
-	const minIntervalMs = opts?.flushIntervalMs;
+	/** 低档最小发布间隔（undefined = 每帧发布；运行时可经 setFlushIntervalMs 切换） */
+	let minIntervalMs = opts?.flushIntervalMs;
 	/** 上次发布时间戳（仅低档使用） */
 	let lastPublishAt = 0;
 	/** 低档间隔未到时的回退重排句柄 */
@@ -86,11 +88,22 @@ export function createSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreA
 	/** 订阅者集合 */
 	const listeners = new Set<() => void>();
 
-	/** 发布 pending 并通知订阅者 */
+	/** 提交 pending 并通知订阅者（绕过间隔门控，publish 与 flushNow 共用尾部） */
+	const commit = (): void => {
+		lastPublishAt = Date.now();
+		if (Object.is(committed, pending)) {
+			return;
+		}
+		committed = pending;
+		for (const cb of listeners) {
+			cb();
+		}
+	};
+
+	/** 发布 pending（低档间隔门控：未到间隔回退定时器补发布，页签隐藏 rAF 停摆时仍能按间隔推进） */
 	const publish = (): void => {
 		frameHandle = null;
 		if (minIntervalMs !== undefined) {
-			// info 低档：帧回调时未到间隔则回退定时器补发布（页签隐藏 rAF 停摆时仍能按间隔推进）
 			const wait = lastPublishAt + minIntervalMs - Date.now();
 			if (wait > 0) {
 				if (throttleHandle !== null) {
@@ -102,15 +115,8 @@ export function createSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreA
 				}, wait);
 				return;
 			}
-			lastPublishAt = Date.now();
 		}
-		if (Object.is(committed, pending)) {
-			return;
-		}
-		committed = pending;
-		for (const cb of listeners) {
-			cb();
-		}
+		commit();
 	};
 
 	/** 安排一次合帧发布；无订阅者时直接推进快照，避免空转 rAF */
@@ -146,7 +152,7 @@ export function createSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreA
 		schedulePublish();
 	};
 
-	/** 立即发布挂起更新（取消剩余帧调度） */
+	/** 立即发布挂起更新（取消剩余帧/回退定时器调度，绕过低档间隔） */
 	const flushNow = (): void => {
 		if (frameHandle !== null) {
 			cancelFrame(frameHandle);
@@ -156,7 +162,7 @@ export function createSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreA
 			clearTimeout(throttleHandle);
 			throttleHandle = null;
 		}
-		publish();
+		commit();
 	};
 
 	/** 清空（流结束/重置用，立即发布） */
@@ -177,10 +183,15 @@ export function createSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreA
 		}
 	};
 
-	return { getSnapshot, subscribe, update, reset, flushNow };
+	/** 运行时切换低档发布间隔（undefined = 每帧发布） */
+	const setFlushIntervalMs = (ms?: number): void => {
+		minIntervalMs = ms;
+	};
+
+	return { getSnapshot, subscribe, update, reset, flushNow, setFlushIntervalMs };
 }
 
-/** hook 内创建并持有 side store（useRef 防重渲染重建；opts 仅首次创建生效） */
+/** hook 内创建并持有 side store（useRef 防重渲染重建；档位由 useSideConversationChat 经 setFlushIntervalMs 同步） */
 export function useSideLiveStore(opts?: SideLiveStoreOptions): SideLiveStoreApi {
 	/** store ref */
 	const ref = useRef<SideLiveStoreApi | null>(null);

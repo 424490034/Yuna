@@ -32,12 +32,25 @@ describe('applyLiveAgentChatPayload changed 下标集', () => {
 		expect(st.changed!.size).toBe(1);
 	});
 
-	it('非变更 payload（parentToolCallId 子流）→ changed 为空集合', () => {
-		const st = applyLiveAgentChatPayload(createEmptyLiveAgentBlocks(), {
+	it('非变更 payload（parentToolCallId 子流）→ 原样返回 state 引用', () => {
+		const initial = createEmptyLiveAgentBlocks();
+		const st = applyLiveAgentChatPayload(initial, {
 			type: 'delta', text: 'x', parentToolCallId: 'sub-1',
 		});
-		expect(st.changed).toBeDefined();
-		expect(st.changed!.size).toBe(0);
+		// 引用不变：下游 store/Object.is 可直接 bail out，子流 delta 零渲染成本
+		expect(Object.is(st, initial)).toBe(true);
+	});
+
+	it('连续子流 delta 全程保持同一引用', () => {
+		let st = applyLiveAgentChatPayload(createEmptyLiveAgentBlocks(), { type: 'delta', text: '主' });
+		const snapshot = st;
+		st = applyLiveAgentChatPayload(st, { type: 'delta', text: 'x', parentToolCallId: 'sub-1' });
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_result', name: 'run_command', result: 'ok', success: true,
+			toolCallId: 's1', parentToolCallId: 'sub-1',
+		});
+		st = applyLiveAgentChatPayload(st, { type: 'thinking_delta', text: 'x', parentToolCallId: 'sub-1' });
+		expect(Object.is(st, snapshot)).toBe(true);
 	});
 
 	it('thinking 封口连带：tool_call 关闭尾思考时两个下标都记录', () => {

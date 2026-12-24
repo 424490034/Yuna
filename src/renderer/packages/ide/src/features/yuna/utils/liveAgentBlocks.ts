@@ -60,9 +60,6 @@ export function createEmptyLiveAgentBlocks(): LiveAgentBlocksState {
 	return { blocks: [] };
 }
 
-/** 复用的空变化集（payload 未命中任何变更分支时返回，避免每次新建） */
-const EMPTY_CHANGED: ReadonlySet<number> = new Set();
-
 /** 按新旧块数组引用对比出变化下标（不可变更新 ⇒ 新对象引用 = 变化块） */
 function diffChangedIndices(prev: LiveAgentBlock[], next: LiveAgentBlock[]): ReadonlySet<number> {
 	const changed = new Set<number>();
@@ -451,8 +448,8 @@ export function applyLiveAgentChatPayload(
 		blocks: next,
 		changed: diffChangedIndices(state.blocks, next),
 	});
-	/** 本帧无变化：保留原 blocks 引用并给空变化集 */
-	const unchanged = (): LiveAgentBlocksState => ({ ...state, changed: EMPTY_CHANGED });
+	/** 本帧无变化：原样返回 state（引用不变使下游 Object.is bail out，子流 delta 零渲染成本） */
+	const unchanged = (): LiveAgentBlocksState => state;
 	let { blocks } = state;
 	if (payload.type !== 'thinking_delta' || payload.parentToolCallId) {
 		blocks = closeTrailingRootThinking(blocks);

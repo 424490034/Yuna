@@ -80,6 +80,9 @@ export interface SideConversationChatApi {
 /** IPC 流式事件宽松形状（字段全 unknown，按需窄化） */
 type ChatEvent = Record<string, unknown>;
 
+/** 非激活 Tab 的低档发布间隔（毫秒） */
+const SIDE_FLUSH_INTERVAL_BG_MS = 250;
+
 /** 读字符串字段 */
 const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -90,8 +93,8 @@ const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
 export function useSideConversationChat(input: UseSideConversationChatInput): SideConversationChatApi {
 	/** 解构入参，active 缺省视为激活 */
 	const { shell, threadId, deps, active = true } = input;
-	/** 本 Tab 流式槽（实例级外部存储；非激活 Tab 降为 4fps 低档发布） */
-	const liveStore = useSideLiveStore(active ? undefined : { flushIntervalMs: 250 });
+	/** 本 Tab 流式槽（实例级外部存储；档位随激活态经 setFlushIntervalMs 同步，避免非激活挂载后切回仍滞留低档） */
+	const liveStore = useSideLiveStore();
 	/** 消息列表本地态 */
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	/** 消息列表归属线程（乐观追加前先绑定） */
@@ -116,8 +119,9 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 	);
 	/** 流式快照（useSyncExternalStore 订阅 side store） */
 	const liveStream = useSyncExternalStore(subscribeLive, liveStore.getSnapshot);
-	/** 切回可见时立即发布挂起快照，避免恢复后停在旧帧 */
+	/** 激活态变化：同步低档发布间隔，切回激活时立即发布挂起快照（flushNow 绕过低档间隔） */
 	useEffect(() => {
+		liveStore.setFlushIntervalMs(active ? undefined : SIDE_FLUSH_INTERVAL_BG_MS);
 		if (active) {
 			liveStore.flushNow();
 		}
