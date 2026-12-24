@@ -2574,8 +2574,14 @@ const invokeHandler = async (
       if (rpc?.ok) {
         return { ok: true, slice: rpc.slice };
       }
+      // info 服务端错误码必须透传（session-not-found/window-not-found/session-forbidden）：
+      // info 吞掉后 UI 只能显示兜底文案，无法区分「会话已失效」与「窗口身份失效」等根因
       if (rpc) {
-        return { ok: false };
+        return {
+          ok: false,
+          error:
+            typeof rpc.error === 'string' && rpc.error ? rpc.error : 'session-subscribe-failed',
+        };
       }
       // info 数据经 subscribeTerminalSessionData 推送，浏览器模式订阅恒成功
       return { ok: true };

@@ -4,7 +4,7 @@
  * 复用既有 xterm 实例（保留 scrollback），结束旧进程并以原 cwd/尺寸重建新进程后重新附着。
  *
  * 本项目会话由主进程持有、无 in-place 重启 RPC，故实现为：
- * 1) 读取旧会话 cwd（term:sessionInfo，失败回落引擎 cwdRef 快照）；
+ * 1) 读取旧会话 cwd（term:sessionInfo，失败回落引擎 cwdRef 快照，均为空时省略）；
  * 2) 以 { cwd, shellIntegration, cols, rows } 创建新会话（term:sessionCreate）；
  * 3) 渲染层注册新会话 nonce（引擎重绑后按新会话 id 取回校验 OSC）；
  * 4) 交由引擎切换绑定会话 id 重新订阅（sessionSubscribe 回放去重逻辑复用）。
@@ -54,6 +54,8 @@ async function readSessionInfo(
 /**
  * 创建重启用新会话：保留旧会话 cwd 注入新会话；shell integration nonce 由渲染层生成下发。
  * 只创建不绑定：绑定切换由引擎 setBoundSessionId 完成（复用 sessionSubscribe 回放去重）。
+ * cwd 三级兜底：主进程权威值 → 引擎快照 → 省略（主进程按调用窗口工作区根解析）；
+ * 会话已失效且快照为空时省略 cwd，重启仍可原地复活会话。
  */
 export async function createRestartedSession(deps: CreateRestartedSessionDeps): Promise<PtyTerminalSessionRestartResult> {
   const { shell, oldSessionId, fallbackCwd, getCols, getRows } = deps;
@@ -61,12 +63,13 @@ export async function createRestartedSession(deps: CreateRestartedSessionDeps): 
   // 1) 旧会话信息：cwd 优先取主进程权威值，失败回落引擎快照；title 保留（尽力维持标签标题）
   const info = await readSessionInfo(shell, oldSessionId);
   const cwd = (typeof info?.cwd === 'string' && info.cwd) || fallbackCwd();
-  if (!cwd) {
-    return { ok: false, error: 'restart-cwd-unavailable' };
-  }
 
-  // 2) 组装 payload：cwd 注入 + 尺寸对应 + shell integration（开关关闭时不下发，回落启发式）
-  const payload: Record<string, unknown> = { cwd, cols: getCols(), rows: getRows() };
+  // 2) 组装 payload：尺寸对应 + shell integration（开关关闭时不下发，回落启发式）；
+  //    cwd 有值才下发，省略时主进程按调用窗口生效根解析（空值缺省窗口工作区根）
+  const payload: Record<string, unknown> = { cols: getCols(), rows: getRows() };
+  if (cwd) {
+    payload.cwd = cwd;
+  }
   let pendingNonce: string | null = null;
   if (loadTerminalSettings().shellIntegration?.enabled !== false) {
     const nonce = createShellIntegrationNonce();

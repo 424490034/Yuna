@@ -6754,6 +6754,8 @@ export const messagesEn: Record<string, string> = {
   // ---- Editor terminal session error overlay ----
   'app.editorTerminalSessionErrorTitle': 'Terminal session failed',
   'app.editorTerminalSessionErrorHint': 'Session output is unavailable. Close this terminal tab and reopen it; if it persists, check terminal entries in the main-process logs.',
+  'app.editorTerminalSessionStaleTitle': 'Terminal session unavailable',
+  'app.editorTerminalSessionStaleHint': 'The session was reclaimed or has exited (idle sessions are cleaned up automatically). Click "Restart Session" to restore it in place, or close the tab if no longer needed.',
   // ---- Editor title actions & "More" menu ----
   'editor.title.openFile': 'Open File',
   'editor.title.prevChange': 'Previous Change',

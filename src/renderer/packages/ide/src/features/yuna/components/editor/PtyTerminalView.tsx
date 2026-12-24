@@ -76,6 +76,15 @@ export function PtyTerminalView({
 	} = usePtyTerminalContextMenu({ active });
 	// 会话订阅/回放错误信息（null = 正常）：落 UI 覆盖层替代静默黑屏
 	const [sessionError, setSessionError] = useState<string | null>(null);
+	// 会话失效标记：主进程透传 session-not-found 时切换「会话已失效」提示语义
+	const [sessionGone, setSessionGone] = useState(false);
+	// 重启请求进行中标记：请求期间禁用重启按钮，防重复触发
+	const [restartBusy, setRestartBusy] = useState(false);
+	// 订阅失败回调：识别会话失效错误码并落 UI（错误码由 shell 层透传）
+	const handleSubscribeError = useCallback((message: string) => {
+		setSessionGone(message === 'session-not-found');
+		setSessionError(message);
+	}, []);
 	// 引擎：xterm 装配 / 会话 / 快捷键 / 输入事件；并暴露绑定会话 id、运行最近命令桥与重启能力
 	const {
 		containerRef,
@@ -104,7 +113,7 @@ export function PtyTerminalView({
 		confirmMultilinePasteRef,
 		cancelPendingPasteConfirm,
 		// 订阅/回放失败：错误落 UI（历史为静默黑屏，生产不可诊断）
-		onSubscribeError: setSessionError,
+		onSubscribeError: handleSubscribeError,
 		// 本地文件链接：宿主接编辑器打开与 fs 存在性校验（未接线时引擎内回落内置浏览器）
 		onTerminalOpenPath,
 		validateTerminalPath,
@@ -140,6 +149,7 @@ export function PtyTerminalView({
 	// 会话切换时清空上一会话的错误态（错误只属于产生它的会话）
 	useEffect(() => {
 		setSessionError(null);
+		setSessionGone(false);
 	}, [sessionId]);
 
 	// 选区变化订阅：终端挂载后跟踪 hasSelection（点击「添加到对话」前必须仍有选区）
@@ -176,15 +186,24 @@ export function PtyTerminalView({
 
 	// 重启会话：保留 xterm 内容，创建新 pty 会话并重新订阅（重启后重新附着进程）
 	const handleRestartSession = useCallback(async () => {
-		const result = await restartSessionRef.current();
-		if (result.ok) {
-			// 重启成功：新会话重绑后清空旧错误态
-			setSessionError(null);
+		if (restartBusy) {
 			return;
 		}
-		// 诚实失败：错误落 UI（附加到既有错误下方，替代静默吞错）
-		setSessionError((prev) => `${prev ? `${prev}\n` : ''}restart-failed: ${result.error}`);
-	}, [restartSessionRef]);
+		setRestartBusy(true);
+		try {
+			const result = await restartSessionRef.current();
+			if (result.ok) {
+				// 重启成功：新会话重绑后清空旧错误态与失效标记
+				setSessionError(null);
+				setSessionGone(false);
+				return;
+			}
+			// 诚实失败：错误落 UI（附加到既有错误下方，替代静默吞错）
+			setSessionError((prev) => `${prev ? `${prev}\n` : ''}restart-failed: ${result.error}`);
+		} finally {
+			setRestartBusy(false);
+		}
+	}, [restartBusy, restartSessionRef]);
 
 	// 右键菜单「重命名/终止/拆分」：交宿主面板执行（未接线时菜单项隐藏）；目标会话 = 当前绑定会话（重启后为新会话）
 	const handleMenuRename = useCallback(() => {
@@ -211,6 +230,8 @@ export function PtyTerminalView({
 	const findRegexLabel = getTerminalInstanceMessage(locale, 'terminalInstance.find.regex');
 	const findNoResultsLabel = getTerminalInstanceMessage(locale, 'terminalInstance.find.noResults');
 	const restartButtonLabel = getTerminalInstanceMessage(locale, 'terminalInstance.restart.button');
+	// 重启进行中文案（按钮请求期反馈）
+	const restartBusyLabel = getTerminalInstanceMessage(locale, 'terminalInstance.restart.restarting');
 
 	return (
 		<div className={`pty-term-root${compactChrome ? ' pty-term-root--embedded' : ''}`}>
@@ -322,12 +343,25 @@ export function PtyTerminalView({
 				{/* 会话错误覆盖层：订阅/回放失败时替代静默黑屏（保留终端 DOM 便于诊断） */}
 				{sessionError ? (
 					<div className="pty-term-session-error" role="alert">
-						<div className="pty-term-session-error-title">{t('app.editorTerminalSessionErrorTitle')}</div>
+						<div className="pty-term-session-error-title">
+							{sessionGone ? t('app.editorTerminalSessionStaleTitle') : t('app.editorTerminalSessionErrorTitle')}
+						</div>
 						<pre className="pty-term-session-error-detail">{sessionError}</pre>
-						<div className="pty-term-session-error-hint">{t('app.editorTerminalSessionErrorHint')}</div>
+						<div className="pty-term-session-error-hint">
+							{sessionGone ? t('app.editorTerminalSessionStaleHint') : t('app.editorTerminalSessionErrorHint')}
+						</div>
 						{/* 重启会话入口：保留 xterm 内容，新会话以旧 cwd 重建并重新订阅 */}
-						<button type="button" className="ref-uterm-findbar-btn" onClick={handleRestartSession}>
-							{restartButtonLabel}
+						{/* 请求进行中禁用（防重复触发），恢复后可原地复活失效会话 */}
+						<button
+							type="button"
+							className="ref-uterm-findbar-btn"
+							title={restartButtonLabel}
+							aria-label={restartButtonLabel}
+							aria-busy={restartBusy}
+							disabled={restartBusy}
+							onClick={handleRestartSession}
+						>
+							{restartBusy ? restartBusyLabel : restartButtonLabel}
 						</button>
 					</div>
 				) : null}

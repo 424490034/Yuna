@@ -16,7 +16,8 @@ export type TerminalInstanceMessageKey =
   | 'terminalInstance.runRecent.directoryPlaceholder'
   | 'terminalInstance.runRecent.currentSession'
   | 'terminalInstance.runRecent.fuzzy'
-  | 'terminalInstance.restart.button';
+  | 'terminalInstance.restart.button'
+  | 'terminalInstance.restart.restarting';
 
 /** 默认语言（zh-CN）文案 */
 const messagesZhCN: Record<TerminalInstanceMessageKey, string> = {
@@ -32,6 +33,7 @@ const messagesZhCN: Record<TerminalInstanceMessageKey, string> = {
   'terminalInstance.runRecent.fuzzy': '模糊搜索',
   // 重启会话
   'terminalInstance.restart.button': '重启会话',
+  'terminalInstance.restart.restarting': '重启中…',
 };
 
 /** 英文文案 */
@@ -45,6 +47,7 @@ const messagesEn: Record<TerminalInstanceMessageKey, string> = {
   'terminalInstance.runRecent.currentSession': 'Current Session',
   'terminalInstance.runRecent.fuzzy': 'Fuzzy search',
   'terminalInstance.restart.button': 'Restart Session',
+  'terminalInstance.restart.restarting': 'Restarting…',
 };
 
 /** 按语言取文案（未识别语言回退默认语言） */

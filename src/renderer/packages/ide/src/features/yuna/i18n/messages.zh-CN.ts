@@ -6633,6 +6633,8 @@ export const messagesZhCN: Record<string, string> = {
   // ---- 编辑器终端会话错误覆盖层 ----
   'app.editorTerminalSessionErrorTitle': '终端会话连接失败',
   'app.editorTerminalSessionErrorHint': '会话输出不可用。请关闭该终端标签后重新打开；若持续出现，请查看主进程日志中 terminal 相关记录。',
+  'app.editorTerminalSessionStaleTitle': '终端会话已失效',
+  'app.editorTerminalSessionStaleHint': '会话已被回收或已退出（长时间无输出的会话会被自动清理）。点击「重启会话」可在原标签恢复；不再需要时请关闭该标签。',
   // ---- 编辑器标题动作栏与「更多」菜单 ----
   'editor.title.openFile': '打开文件',
   'editor.title.prevChange': '上一个更改',
