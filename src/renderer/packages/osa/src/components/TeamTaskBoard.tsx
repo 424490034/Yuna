@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat, TeamTaskView } from '../types'
 import { useStore } from '../store'
 import { t } from '../i18n'
@@ -16,6 +16,7 @@ import {
   type OwnerPathContext,
 } from '../utils/teamTaskTree'
 import { fetchSubagentFlow, type SubagentFlowRow } from '../utils/teamTaskFlow'
+import { takeTeamTaskFocus } from '../utils/teamTaskFocus'
 import { useTeamBoardSnapshot } from '../hooks/useTeamBoardSnapshot'
 
 // 任务板属性
@@ -34,11 +35,46 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set<string>())
   // 子代理流水（task id → 最后几条 tool/note 步骤）；空数组与缺键都不显示
   const [flows, setFlows] = useState<Record<string, SubagentFlowRow[]>>({})
+  // 待定位的任务编号：从消息里的任务引用跳转来时，等快照里出现该任务再展开并滚动
+  const [focusId, setFocusId] = useState('')
+  // 任务板容器：定位时在里面找对应卡片
+  const boardRef = useRef<HTMLDivElement>(null)
   // 本群在 Team Core 里的团队命名空间
   const teamId = `sa-group:${chat.id}`
 
-  // 切换群聊时清空展开状态与流水缓存，避免同名任务编号把旧展开带到新群
-  useEffect(() => { setExpandedIds(new Set<string>()); setFlows({}) }, [teamId])
+  // 切换群聊时清空展开状态与流水缓存；挂载时接住点击消息徽标暂存的定位编号
+  useEffect(() => {
+    setExpandedIds(new Set<string>())
+    setFlows({})
+    // 待定位的任务编号：任务板挂载前点徽标时由消息组件暂存
+    const pending = takeTeamTaskFocus()
+    if (pending) setFocusId(pending)
+  }, [teamId])
+
+  // 任务板已打开时监听定位事件：点击消息里的任务编号直接传给正在显示的看板
+  useEffect(() => {
+    const handler = (event: Event) => {
+      // 事件详情：要定位的任务编号
+      const taskId = (event as CustomEvent<{ taskId?: unknown }>).detail?.taskId
+      if (typeof taskId === 'string' && taskId) setFocusId(taskId)
+    }
+    window.addEventListener('osa-open-team-board', handler)
+    return () => window.removeEventListener('osa-open-team-board', handler)
+  }, [])
+
+  // 快照里出现目标任务后展开并滚动过去；加载完仍找不到（已删除/不在本群）就静默放弃
+  useEffect(() => {
+    if (!focusId || loading) return
+    if (!tasks.some((task) => task.id === focusId)) {
+      setFocusId('')
+      return
+    }
+    setExpandedIds((prev) => (prev.has(focusId) ? prev : new Set(prev).add(focusId)))
+    // 对应任务卡：用 data-task-id 精确定位（任务编号只由字母数字与连字符组成）
+    const card = boardRef.current?.querySelector<HTMLElement>(`li[data-task-id="${focusId}"]`)
+    if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    setFocusId('')
+  }, [focusId, tasks, loading])
 
   // 展开的卡片按需拉「子代理流水」：只看 in_progress / completed 的任务，同一张卡只拉一次
   useEffect(() => {
@@ -97,7 +133,7 @@ export default function TeamTaskBoard({ chat }: TeamTaskBoardProps) {
   const now = Date.now()
 
   return (
-    <div className="panel-body team-board" aria-busy={loading}>
+    <div className="panel-body team-board" aria-busy={loading} ref={boardRef}>
       <div className="team-board-head">
         <div className="team-board-heading">
           <span className="team-board-title">{t('团队任务板')}</span>
@@ -180,7 +216,7 @@ function TeamTaskNode({ task, tasks, depth, ownerContext, now, expanded, onToggl
   const activity = formatTeamTaskActivityTime(task.updatedAt, now)
   // 展开时渲染详情行与子代理流水
   return (
-    <li className="team-task-node" data-depth={Math.min(depth, 8)}>
+    <li className="team-task-node" data-depth={Math.min(depth, 8)} data-task-id={task.id}>
       <div className={`team-task-card${expanded ? ' is-open' : ''}`}>
         <button
           type="button"
