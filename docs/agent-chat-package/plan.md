@@ -136,3 +136,16 @@
 - 一过性问题：editor 发送后曾出现 `Maximum update depth exceeded` 刷屏（栈落在 AppMainWorkspace 的 planQuestion 同步 effect）；重启后多种发送/新建会话/刷新均未复现。
 - 既有宿主接线：edgeElectron/index.tsx 的 aiPanel 未把 controls（ElementSelectionControls）传给 AiSidebar，元素选择 footer 不显示（替换前相同）。
 - 调试实例已全部停止、端口释放；临时脚本/日志/截图/userData 已清理；源码未改动（仅本文档提交）。
+
+## 996day 模型复测与 CSS 样式检查（2026-12-24）
+
+- 以真实 Yuna 用户数据（`%APPDATA%/Yuna/ide-yuna-settings.json`、`yuanx-providers.json`）作为调试 userData 种子，启用 **996-ai** 供应商（`api.ai.996day.com`）；模型列表确认 996-ai 条目：glm-5.3-flash、glm-5.3、deepseek-v4.1-flash、hy4-flash。
+- 四个入口均选 996-ai 的 deepseek-v4.1-flash 并收到真实回复：editor 右栏（问候回复）、终端集成窗口「终端已收到」、浏览器 EdgeElectron 侧栏「浏览器已收到」、壁纸 VideoDesktop 抽屉「壁纸已收到」。
+- CSS 检查（CDP 计算样式）：
+  - editor：233 个样式表 / 11312 条规则；`--void-bg-0`=#1A1513、`--void-bg-1`=#342B25、`--void-fg-0`=#FFF4EE（真实设置的深色主题）；右侧 rail 背景 rgb(52,43,37)、composer 字体 14px；无 4xx 资源。IDE 页面样式变量挂在 `html[data-ui-style]` 上（与替换前一致）。
+  - 终端集成窗口：`.yuna-scope` 1 个，作用域规则 8401 / 总 15547，`data-color-scheme=light`，`--void-bg-0`=#e8edf5、`--void-fg-0`=#18202e；dock 359×760，composer 宽 289。
+  - 浏览器 EdgeElectron：`.yuna-scope` 1 个，8401 / 15660，light，bg0 #e8edf5；dock 639×891，composer 569。
+  - 壁纸 VideoDesktop：`.yuna-scope` 1 个，8402 / 17091，light，bg0 #e8edf5；dock 359×692，composer 305。
+  - 结论：三处主窗口入口的 `.yuna-scope` 作用域样式与变量均生效、无样式丢失；与替换前一致（IDE 无 scope 包装）。
+- 备注：壁纸窗口首次点击未展开，检查发现 `#desktopsApp` opacity=0 且 `document.visibilityState=hidden`（窗口失焦）——经主进程 show/focus 后 opacity=1，再点「壁纸 AI 助手」正常展开并完成对话（环境窗口焦点问题，非代码缺陷）。
+- 调试实例已停止、端口已释放；临时文件/userData/dist-electron/build junction 已清理；本轮无源码改动，仅本文档提交。
