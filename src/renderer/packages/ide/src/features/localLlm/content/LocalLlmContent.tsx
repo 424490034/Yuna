@@ -41,6 +41,7 @@ import type { StudioTarget } from '../components/studio/StudioWorkspace';
 import { FindModelsView } from '../components/studio/FindModelsView';
 import { SettingsWorkspace } from '../components/studio/SettingsWorkspace';
 import { MonitorWorkspace } from '../components/studio/MonitorWorkspace';
+import { VisionWorkspace } from '../components/vision/VisionWorkspace';
 import { DownloadBadge } from '../components/download/DownloadBadge';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
@@ -157,6 +158,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
             </LibraryHubWrap>
           ) : mode === 'monitor' ? (
             <MonitorWorkspace />
+          ) : mode === 'vision' ? (
+            <VisionWorkspace controller={controller} snapshot={snapshot} />
           ) : mode === 'settings' ? (
             <SettingsWorkspace
               snapshot={snapshot}

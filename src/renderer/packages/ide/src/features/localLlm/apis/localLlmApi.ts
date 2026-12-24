@@ -6,6 +6,13 @@
  */
 import axios from 'axios';
 import {
+  type VisionChatResult,
+  type VisionInputImage,
+  type VisionPickedMedia,
+  type VisionRepoFilesInfo,
+  type VisionVideoFrames,
+} from '../../../../../../../shared/localLlm/vision';
+import {
   LOCAL_LLM_IPC_CHANNELS,
   LOCAL_LLM_BACKEND_KINDS,
   LOCAL_LLM_MANAGEMENT_ROUTES,
@@ -235,6 +242,20 @@ export interface LocalLlmApi {
   diagnoseLastFault: () => Promise<LocalLlmDiagnoseFaultResponse>;
   // 通过链接或 owner/repo 直接解析仓库文件
   discoverResolve: (input: string) => Promise<LocalLlmDiscoverResolveResponse>;
+  // 解析视觉模型仓库的主权重与配套 mmproj 投影文件
+  visionResolveRepo: (input: { repoId: string; source?: 'modelscope' | 'huggingface' }) => Promise<VisionRepoFilesInfo>;
+  // 弹出系统文件框选择图片或视频
+  visionPickMedia: (input: { kind: 'image' | 'video' }) => Promise<VisionPickedMedia>;
+  // 从本地视频抽取均匀时间点的画面帧
+  visionExtractFrames: (input: { videoPath: string; frameCount?: number }) => Promise<VisionVideoFrames>;
+  // 多模态视觉模型问答（图片或视频帧序列）
+  visionChat: (input: {
+    modelId: string;
+    prompt: string;
+    images: VisionInputImage[];
+    maxTokens?: number;
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  }) => Promise<VisionChatResult>;
   // 网络源可达性与延迟体检
   networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
   // 读取或设置模型下载源优先顺序
@@ -767,13 +788,14 @@ function parseSelection(raw: unknown): LocalLlmModulePickResult {
 async function postManagementRaw(
   path: LocalLlmManagementRoutePath,
   body: unknown,
+  timeoutMs = 30000,
 ): Promise<unknown> {
   // 单独的请求实例不经过全局提示拦截器，失败文案由页面统一映射
   const response = await axios.request({
     url: `http://127.0.0.1:${getServePort()}/api${path}`,
     method: 'POST',
     data: body,
-    timeout: 30000,
+    timeout: timeoutMs,
     adapter: 'fetch',
   });
   return response.data;
@@ -1433,6 +1455,31 @@ export const localLlmApi: LocalLlmApi = {
         LOCAL_LLM_MANAGEMENT_ROUTES.discoverResolve.path,
         { input },
       )) as LocalLlmDiscoverResolveResponse;
+    },
+    async visionResolveRepo(input) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.visionResolveRepo.path,
+        input,
+      )) as VisionRepoFilesInfo;
+    },
+    async visionPickMedia(input) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.visionPickMedia.path,
+        input,
+      )) as VisionPickedMedia;
+    },
+    async visionExtractFrames(input) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.visionExtractFrames.path,
+        input,
+      )) as VisionVideoFrames;
+    },
+    async visionChat(input) {
+      return (await postManagementRaw(
+        LOCAL_LLM_MANAGEMENT_ROUTES.visionChat.path,
+        input,
+        180_000,
+      )) as VisionChatResult;
     },
     async getDiscoverDownloadStatus(taskId) {
       const raw = await postManagementRaw(

@@ -56,6 +56,14 @@ export const localLlmMonitorSampleHandler = handlers.monitorSample;
 export const localLlmDiagnoseLastFaultHandler = handlers.diagnoseLastFault;
 // 链接直达仓库解析
 export const localLlmDiscoverResolveHandler = handlers.discoverResolve;
+// 视觉模型部署配对解析
+export const localLlmVisionResolveRepoHandler = handlers.visionResolveRepo;
+// 选择图片或视频媒体
+export const localLlmVisionPickMediaHandler = handlers.visionPickMedia;
+// 视频抽帧
+export const localLlmVisionExtractFramesHandler = handlers.visionExtractFrames;
+// 视觉多模态问答
+export const localLlmVisionChatHandler = handlers.visionChat;
 // 查询 Discover 下载任务状态
 export const localLlmDiscoverDownloadStatusHandler = handlers.downloadDiscoverStatus;
 // 取消 Discover 下载任务

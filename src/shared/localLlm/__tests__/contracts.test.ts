@@ -908,6 +908,10 @@ describe('导出常量冻结', () => {
       diagnoseLastFault: { name: 'LocalLlmDiagnoseLastFault', path: '/local-llm/diagnose/last-fault' },
       discoverResolve: { name: 'LocalLlmDiscoverResolve', path: '/local-llm/discover/resolve' },
       listModelDownloads: { name: 'LocalLlmDownloadsList', path: '/local-llm/downloads/list' },
+      visionResolveRepo: { name: 'LocalLlmVisionResolveRepo', path: '/local-llm/vision/resolve-repo' },
+      visionPickMedia: { name: 'LocalLlmVisionPickMedia', path: '/local-llm/vision/pick-media' },
+      visionExtractFrames: { name: 'LocalLlmVisionExtractFrames', path: '/local-llm/vision/extract-frames' },
+      visionChat: { name: 'LocalLlmVisionChat', path: '/local-llm/vision/chat' },
       pauseModelDownload: { name: 'LocalLlmDownloadsPause', path: '/local-llm/downloads/pause' },
       resumeModelDownload: { name: 'LocalLlmDownloadsResume', path: '/local-llm/downloads/resume' },
     });

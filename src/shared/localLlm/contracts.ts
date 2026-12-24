@@ -1406,6 +1406,10 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   monitorSample: { name: 'LocalLlmMonitorSample', path: '/local-llm/metrics/sample' },
   diagnoseLastFault: { name: 'LocalLlmDiagnoseLastFault', path: '/local-llm/diagnose/last-fault' },
   discoverResolve: { name: 'LocalLlmDiscoverResolve', path: '/local-llm/discover/resolve' },
+  visionResolveRepo: { name: 'LocalLlmVisionResolveRepo', path: '/local-llm/vision/resolve-repo' },
+  visionPickMedia: { name: 'LocalLlmVisionPickMedia', path: '/local-llm/vision/pick-media' },
+  visionExtractFrames: { name: 'LocalLlmVisionExtractFrames', path: '/local-llm/vision/extract-frames' },
+  visionChat: { name: 'LocalLlmVisionChat', path: '/local-llm/vision/chat' },
   // 开始下载 Hugging Face 仓库中的 GGUF 文件
   downloadDiscoverFile: { name: 'LocalLlmDiscoverDownload', path: '/local-llm/discover/download' },
   // 网络源可达性与延迟体检

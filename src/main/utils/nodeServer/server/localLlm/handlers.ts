@@ -22,6 +22,7 @@ import {
   type LocalLlmMonitorSampleResponse,
   type LocalLlmImportResponse,
   type LocalLlmDiagnoseFaultResponse,
+  type LocalLlmChatContentPart,
   type LocalLlmDiscoverResolveResponse,
   type LocalLlmNetworkProbeResult,
   type LocalLlmNetworkOrderMode,
@@ -75,6 +76,22 @@ import {
   searchModelScopeGgufModels,
 } from '../../../localLlm/modelScopeSource';
 import { importModelFolder, previewModelImport } from '../../../localLlm/modelImporter';
+import type {
+  VisionChatResult,
+  VisionPickedMedia,
+  VisionRepoFilesInfo,
+  VisionSource,
+  VisionVideoFrames,
+  VisionInputImage,
+} from '../../../../../shared/localLlm/vision';
+import {
+  IMAGE_MIME_MAP,
+  extractVideoFrames,
+  findWinGetFfmpegExe,
+  selectVisionFilePair,
+} from '../../../localLlm/visionDeploy';
+import { getFfmpegPath } from '../../../node/ffmpeg';
+import { existsSync as fsExistsSync } from 'node:fs';
 import { sampleGpuMetrics } from '../../../localLlm/gpuMonitor';
 import { getGpuHistorySampler } from '../../../localLlm/gpuHistorySampler';
 import { diagnoseEngineFailure } from '../../../localLlm/engineDiagnostics';
@@ -384,6 +401,24 @@ export interface LocalLlmRouteHandlers {
   discoverResolve: (
     context?: LocalLlmHandlerContext<{ input: string }>,
   ) => Promise<LocalLlmDiscoverResolveResponse>;
+  visionResolveRepo: (
+    context?: LocalLlmHandlerContext<{ repoId: string; source?: VisionSource }>,
+  ) => Promise<VisionRepoFilesInfo>;
+  visionPickMedia: (
+    context?: LocalLlmHandlerContext<{ kind: 'image' | 'video' }>,
+  ) => Promise<VisionPickedMedia>;
+  visionExtractFrames: (
+    context?: LocalLlmHandlerContext<{ videoPath: string; frameCount?: number }>,
+  ) => Promise<VisionVideoFrames>;
+  visionChat: (
+    context?: LocalLlmHandlerContext<{
+      modelId: string;
+      prompt: string;
+      images: VisionInputImage[];
+      maxTokens?: number;
+      history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    }>,
+  ) => Promise<VisionChatResult>;
   // 查询 Discover 下载任务状态
   downloadDiscoverStatus: (
     context?: LocalLlmHandlerContext<{ taskId: string }>,
@@ -1928,6 +1963,212 @@ export function createLocalLlmHandlers(
             (l.completionTokens && l.durationMs ? Math.round((l.completionTokens / Math.max(0.05, l.durationMs / 1000)) * 10) / 10 : null),
         })),
       };
+    },
+    async visionResolveRepo(context) {
+      const body = context?.requestBody?.body;
+      const repoId = isRecord(body) && typeof body.repoId === 'string' ? body.repoId.trim() : '';
+      const source: VisionSource = isRecord(body) && body.source === 'huggingface' ? 'huggingface' : 'modelscope';
+      if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoId)) {
+        throw unavailable();
+      }
+      const service = getService();
+      const modelsDir = service?.getModelsDirectory() ?? null;
+      try {
+        const files =
+          source === 'modelscope'
+            ? await getModelScopeGgufFiles({ id: repoId })
+            : await getHuggingFaceGgufModelFiles({ id: repoId });
+        const pair = selectVisionFilePair(files);
+        const enrich = (f: (typeof files)[number] | null) =>
+          f
+            ? {
+                name: f.name,
+                sizeBytes: f.sizeBytes,
+                sha256: f.sha256,
+                downloaded: isDiscoverFileDownloaded(modelsDir, repoId, f.name),
+              }
+            : null;
+        return {
+          repoId,
+          source,
+          mainFile: enrich(pair.main),
+          mmprojFile: enrich(pair.mmproj),
+          ...(!pair.mmproj ? { message: '该仓库未找到 mmproj 视觉投影文件，请选择带 mmproj 的 GGUF 仓库。' } : {}),
+        };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async visionPickMedia(context) {
+      const body = context?.requestBody?.body;
+      const kind = isRecord(body) && body.kind === 'video' ? 'video' : 'image';
+      try {
+        const picked = await dialog.showOpenDialog(
+          kind === 'image'
+            ? {
+                title: '选择图片',
+                properties: ['openFile', 'multiSelections'],
+                filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }],
+              }
+            : {
+                title: '选择视频',
+                properties: ['openFile'],
+                filters: [{ name: '视频', extensions: ['mp4', 'mkv', 'mov', 'avi', 'webm', 'flv', 'wmv', 'm4v'] }],
+              },
+        );
+        if (picked.canceled || picked.filePaths.length === 0) {
+          return { canceled: true };
+        }
+        if (kind === 'video') {
+          return { canceled: false, videoPath: picked.filePaths[0] };
+        }
+        const images: string[] = [];
+        let totalChars = 0;
+        let skippedBig = false;
+        for (const fp of picked.filePaths.slice(0, 8)) {
+          const ext = path.extname(fp).toLowerCase();
+          const mime = IMAGE_MIME_MAP[ext] ?? 'image/jpeg';
+          const buf = await fsPromises.readFile(fp);
+          if (buf.length > 8 * 1024 * 1024) {
+            skippedBig = true;
+            continue;
+          }
+          const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+          if (totalChars + dataUrl.length > 35_000_000) {
+            skippedBig = true;
+            break;
+          }
+          totalChars += dataUrl.length;
+          images.push(dataUrl);
+        }
+        return {
+          canceled: false,
+          images,
+          ...(skippedBig ? { message: '部分图片因超过 8MB 或总量超限已跳过，请压缩后再试。' } : {}),
+        };
+      } catch {
+        throw unavailable();
+      }
+    },
+    async visionExtractFrames(context) {
+      const body = context?.requestBody?.body;
+      if (!isRecord(body) || typeof body.videoPath !== 'string') {
+        throw unavailable();
+      }
+      const frameCount = body.frameCount === undefined ? 8 : Number(body.frameCount);
+      if (!Number.isFinite(frameCount) || frameCount < 1 || frameCount > 32) {
+        throw unavailable();
+      }
+      try {
+        const runtime = getFfmpegPath();
+        // 优先用解析器给的可执行路径；仅当它无效或系统未找到时浅层查找 WinGet 安装目录
+        const resolvedExe = runtime.ffmpegPath && path.isAbsolute(runtime.ffmpegPath) && fsExistsSync(runtime.ffmpegPath)
+          ? runtime.ffmpegPath
+          : findWinGetFfmpegExe();
+        if (!resolvedExe) {
+          return {
+            videoPath: body.videoPath,
+            videoName: path.basename(body.videoPath),
+            durationSec: 0,
+            frames: [],
+            error: '未在系统中找到可用的 ffmpeg，请安装 ffmpeg 或设置 YUNA_FFMPEG_PATH 环境变量',
+          };
+        }
+        const result = await extractVideoFrames({
+          videoPath: body.videoPath,
+          frameCount: Math.floor(frameCount),
+          ffmpegPath: resolvedExe,
+        });
+        return {
+          videoPath: body.videoPath,
+          videoName: path.basename(body.videoPath),
+          durationSec: result.durationSec,
+          frames: result.frames,
+        };
+      } catch (err) {
+        return {
+          videoPath: body.videoPath,
+          videoName: path.basename(body.videoPath),
+          durationSec: 0,
+          frames: [],
+          error: err instanceof Error ? `${err.message} (code=${(err as NodeJS.ErrnoException).code ?? 'none'})` : String(err),
+        };
+      }
+    },
+    async visionChat(context) {
+      const service = requireService(getService);
+      const body = context?.requestBody?.body;
+      if (
+        !isRecord(body) ||
+        typeof body.modelId !== 'string' ||
+        !body.modelId.trim() ||
+        typeof body.prompt !== 'string' ||
+        !body.prompt.trim() ||
+        !Array.isArray(body.images)
+      ) {
+        throw unavailable();
+      }
+      if (body.images.length > 16) {
+        throw unavailable();
+      }
+      let totalChars = 0;
+      const imgs: VisionInputImage[] = [];
+      for (const raw of body.images) {
+        if (!isRecord(raw) || typeof raw.dataUrl !== 'string' || !raw.dataUrl.startsWith('data:image/')) {
+          throw unavailable();
+        }
+        if (raw.dataUrl.length > 12_000_000) {
+          return { ok: false, error: '单张图片过大（超过 9MB），请压缩图片后再试。' };
+        }
+        totalChars += raw.dataUrl.length;
+        if (totalChars > 35_000_000) {
+          return { ok: false, error: '本次图片总大小超过单次上限（约 25MB），请减少图片数量或压缩后再试。' };
+        }
+        imgs.push({ dataUrl: raw.dataUrl, label: typeof raw.label === 'string' ? raw.label.slice(0, 40) : undefined });
+      }
+      const client = service.getSupervisor().getHttpClient();
+      if (!client) {
+        return { ok: false, error: '本地模型推理客户端尚未就绪，请确认视觉模型已加载。' };
+      }
+      const parts: LocalLlmChatContentPart[] = [{ type: 'text', text: body.prompt.trim() }];
+      imgs.forEach((img, idx) => {
+        const tag = img.label ? `（第 ${idx + 1} 张画面：时间 ${img.label}）` : `（第 ${idx + 1} 张图片）`;
+        parts.push({ type: 'text', text: tag });
+        parts.push({ type: 'image_url', image_url: { url: img.dataUrl, detail: 'auto' } });
+      });
+      const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+      if (Array.isArray(body.history)) {
+        for (const h of body.history.slice(-8)) {
+          if (h && (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string' && h.text.trim()) {
+            history.push({ role: h.role, content: h.text.slice(0, 4000) });
+          }
+        }
+      }
+      const maxTokens =
+        typeof body.maxTokens === 'number' && body.maxTokens >= 32 && body.maxTokens <= 8192
+          ? Math.floor(body.maxTokens)
+          : 768;
+      const t0 = Date.now();
+      const result = await client.chatCompletions({
+        model: body.modelId,
+        messages: [
+          ...history,
+          { role: 'user', content: imgs.length > 0 ? parts : body.prompt.trim() },
+        ],
+        max_tokens: maxTokens,
+        temperature: 0.3,
+      }, { timeoutMs: 120_000 });
+      const durationMs = Date.now() - t0;
+      if (!result.ok) {
+        const code = (result as { fault?: { code?: string } }).fault?.code ?? 'vision_request_failed';
+        return { ok: false, error: `视觉模型请求失败：${code}` };
+      }
+      const value = result.value as { choices?: Array<{ message?: { content?: string } }> };
+      const text = value.choices?.[0]?.message?.content ?? '';
+      if (!text.trim()) {
+        return { ok: false, error: '模型返回了空内容，请确认已正确加载 mmproj 视觉投影。', durationMs };
+      }
+      return { ok: true, text, durationMs };
     },
     async downloadsList() {
       return { tasks: modelDownloads.list() };

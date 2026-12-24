@@ -373,6 +373,30 @@
 - 门禁（干净树）：ESLint 0、**133 suites / 649 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
 - 清理：所有测试实例、模拟服务、静态服务均已退出（9328/9329/19001/19002/3000 端口全部释放）；临时打包目录、测试 userData、解压工具与临时音频文件全部删除，测试模型目录无残留。
 
+## Round25：新增独立「视觉理解」工作台（本地视觉模型部署 + 图片理解 + 视频抽帧理解）
+
+- 方案确认（Sir 选定）：左侧新增独立「视觉理解」工作台；视频采用内置 ffmpeg 抽帧 + 多图序列理解；实机验证用 1.5–2.5GB 小型视觉模型档。
+- 新增内容：
+  - 路由 4 个（`vision/resolve-repo` 解析主权重与 mmproj 配对、`vision/pick-media` 原生对话框选图片/视频、`vision/extract-frames` ffmpeg 均匀抽帧带时间标签、`vision/chat` 多模态 `image_url` 消息问答），已接满契约/枚举/路由表/handler/导出 5 处。
+  - `visionDeploy.ts`：`selectVisionFilePair`（避免把 mmproj 当主模型，优先 Q4_K_M 主 + f16 mmproj）、`computeSampleTimes` / `parseFfmpegDuration`、`extractVideoFrames`（临时目录用完即删，错误透传首帧原因不静默吞）、`findWinGetFfmpegExe`（浅层查 WinGet 安装目录，不改公共 ffmpegResolver），配套 `visionDeploy.test.ts` 单测。
+  - 前端 `VisionWorkspace` + `VisionDeployCard`：一键部署（并行下载主权重与 mmproj → 重扫配对 → 自动加载 16K 上下文）、支持选择图片/视频、Ctrl+V 粘贴图片/多帧、抽帧帧数选择、预览缩略图、多轮对话、加载中提示。
+- 实测中发现并修复的真实问题：
+  1. Electron 进程 PATH 未含 ffmpeg 时 `getFfmpegPath` 兜底裸命令名导致 ENOENT，且抽帧循环 catch 静默吞错只报「无帧」→ 改为记录首帧错误原因，并加 WinGet 浅层查找兜底；实测 `/vision/extract-frames` 返回 200、12 帧 JPEG 正常。
+  2. `visionChat` 前端 `postManagementRaw` 写死 30s axios 超时，导致多帧推理（约 30–40 秒）恰好在 30s 被前端主动中断报「视觉理解请求异常中断」→ 给 `postManagementRaw` 加可选 `timeoutMs` 参数（默认 30s 不变），视觉请求传 180s，后端 client 超时设 120s，页面显示推理等待提示。
+- 实机验证结果（一次性构建、无热更新，独立 CDP 9325 / PORT 3015 实例）：
+  - 一键部署：UI 点击「一键部署视觉模型」（默认预置 `ggml-org/Qwen2-VL-2B-Instruct-GGUF`）→ 约 55 秒下完主权重与 mmproj → 自动扫描配对（`qwen2-vl-2b-instruct:q4_k_m` `hasMmproj=true`）→ 自动加载到 `ready`。测试模型已保留在测试模型目录可直接复用。
+  - 图片理解（UI 粘贴图片 + 点「发送」）：测试图（左红圆 + 右蓝方块），模型回复原文：**「左边是一个红色的圆形，右边是一个蓝色的正方形。」**（颜色/形状/位置全对）。
+  - 视频理解（ffmpeg 抽 12 帧 → 按时间顺序取前 2 红段、中 2 绿段、后 2 蓝段共 6 帧贴入 UI 发送）：模型回复逐帧颜色：**第 1、2 张红色，第 3 张绿色，第 4、5、6 张蓝色**，顺序与内容全对。
+  - UI 完整性 DOM 巡检：标题 `视觉理解` 唯一，5 张卡片标题无重复、圆角全部 24px、卡片两两无重叠、横向溢出 0、消息气泡无空消息。
+  - 截图留存：`D:\code\me\yuna-test\real-machine\vision-deployed.png`、`vision-img-final.png`、`vision-final-page.png`。
+- 门禁（干净树）：ESLint 0、134 suites / 654 tests 全绿（之后小改局部回归 19 suites / 173 tests 全绿）、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。
+- 测试边界说明：原生 `dialog.showOpenDialog` 文件选择框为系统模态窗口，自动化中通过输入框 `paste` 事件注入真实图片字节验证同一 `visionChat` 链路；原生对话框在代码层复用已测过的 Electron `dialog.showOpenDialog` 实现。清理：测试 Electron 与静态服务已全部关闭（本测试的 9325、3015 端口均已释放；机器上残留的 14522 监听属于另一个并行会话实例，未触碰），测试 userData 与临时素材目录已删除。
+- 独立智能体验收与 P1 修复复验：派出独立验收智能体只读审查，确认无 `any`、无 mock/孤儿、无溯源违禁词；提出的 3 个 P1（图片 base64 超 nodeServer 50MB 上限风险、多轮文案与实际不符、加载未完成仍可能继续发送）已全部修复并实机复验通过：
+  - 体积保护：单张 base64 超 12M 字符或单次总超 35M 字符返回 200 业务错误与明确中文提示（粘贴超 10MB 自动跳过提示），避免触发 413。
+  - 多轮追问真实可用：后端支持 `history` 文本轮次与无新图追问；前端首轮后保留参考素材可继续带图追问，也可「清除附件」后纯文字追问历史。实机三轮连测：首轮「左边红色的圆形，右边蓝色的正方形」→ 保留素材追问变色「左边蓝色的圆形，右边红色的正方形」→ 清除附件后纯文字问「原本左边是圆形还是正方形」模型 **0.18s** 正确回复「左边原本是圆形。」。
+  - 加载互斥：`useVisionWorkspace` hook 统一 `ensureLoaded` 共享 Promise 并返回布尔结果，加载失败/超时阻断发送；发送与加载按钮共享互斥 disabled/loading。UI 组件拆分为 hook + 组装文件（均 <250 行）。
+  - P1 修复后全量离线门禁：ESLint 0、干净树 **134 suites / 654 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` PASS；DOM 几何复查 5 卡片、横向溢出 0。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
