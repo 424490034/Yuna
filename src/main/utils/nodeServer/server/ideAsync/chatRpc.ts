@@ -1366,9 +1366,10 @@ const chatStore = new Store<Record<string, unknown>>({
 // info 防抖落盘窗口（毫秒，值为 100）
 const CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS = 100;
 
-// info 主快照落盘时每线程保留的消息尾部窗口（条数）：
-// info 完整历史权威在每线程 JSONL 文件；该窗口只为 hydrate 前读路径与无会话文件的线程兜底，
-// info 截断后主快照不再随对话轮数线性膨胀（实测 29MB 级 → KB 级）
+// info 主快照落盘消息持久化开关（false=完全剥离；消息权威在每线程 JSONL）
+const CHAT_SNAPSHOT_PERSIST_MESSAGES = false;
+
+// info 条数截窗上限（PERSIST_MESSAGES=true 时的每线程保留窗口）
 const CHAT_SNAPSHOT_PERSISTED_TAIL = 200;
 
 /** 快照原子镜像文件名（userData/yuna-sessions 下，供崩溃恢复） */
@@ -1407,6 +1408,11 @@ const chatSnapshotPersist = createSessionSnapshotPersist<IdeChatSnapshot>({
   // info 完整历史权威在 JSONL（hydrate 按视图合并，快照窗口消息按 id 去重不重复），
   // info 尾部窗口为无会话文件的线程兜底与 hydrate 前窗口提供近期消息；内存权威不受影响
   serialize: (snapshot) => {
+    // info 完全剥离分支：主快照只剩元数据（KB 级），落盘成本与消息量脱钩
+    if (!CHAT_SNAPSHOT_PERSIST_MESSAGES) {
+      const { messages: _messages, ...rest } = snapshot;
+      return rest;
+    }
     const messages: Record<string, IdeChatMessage[]> = {};
     for (const [threadId, list] of Object.entries(snapshot.messages)) {
       messages[threadId] =
