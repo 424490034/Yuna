@@ -88,6 +88,8 @@ pub fn set_approval_mode(chat_id: i64, mode: &str) -> Result<Value, String> {
         return Err(t!("没有这个群聊"));
     };
     crate::db::exec("update chats set team_approval_mode=? where id=?", params![mode, chat_id]);
+    // 审计：策略变更留痕（R3.1）
+    crate::audit::record("用户", "群审批策略变更", &format!("群 {chat_id} → {mode}"));
     server::broadcast(json!({"type": "chats_changed"}));
     Ok(bots::chat(chat_id).unwrap_or(chat))
 }
@@ -113,6 +115,8 @@ pub fn approval_direct(text: &str, chat_id: i64) -> bool {
     };
     let ok = ["ok", "always", "task"].contains(&act);
     let note = approvals::resolve(aid, ok, "", false, &Value::Null, scope, None);
+    // 审计：群内直通的操作留痕（R3.1）
+    crate::audit::record("群成员", if ok { "允许" } else { "拒绝" }, &format!("#{aid} {note}"));
     // 简短回执：防抢答与重复回复；失败原因随回执带出
     groups::note(chat_id, &t!("{act} #{aid}：{note}", act = if ok { t!("已允许") } else { t!("已拒绝") }, aid = aid, note = note));
     true
@@ -154,6 +158,12 @@ pub fn set_team(chat_id: i64, enabled_flag: bool, workspace_arg: Option<&str>) -
         ws = lead_default_workspace(&chat);
     }
     crate::db::exec("update chats set team_enabled=?, team_workspace=? where id=?", params![enabled_flag as i64, ws, chat_id]);
+    // 审计：团队开关/工作区变更留痕（R3.1）
+    crate::audit::record(
+        "用户",
+        if enabled_flag { "开启团队" } else { "关闭团队" },
+        &format!("群 {chat_id}，工作区 {ws}"),
+    );
     // 团队开关/工作区变了：清掉巡检基线，避免拿旧任务板状态做变化比较
     crate::db::exec("delete from team_patrol where chat_id=?", params![chat_id]);
     let out = bots::chat(chat_id).unwrap_or(Value::Null);

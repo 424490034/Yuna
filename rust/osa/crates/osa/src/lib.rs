@@ -13,6 +13,7 @@ pub mod web;
 
 pub mod applets;
 pub mod approvals;
+pub mod audit;
 pub mod apps;
 pub mod auth;
 pub mod avatars;
