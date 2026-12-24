@@ -471,6 +471,26 @@
 - 其它核实的小问题：主进程 `phoneServer.ts` 心跳 `setInterval` 补 `.unref()` 防止阻碍进程退出；`useLocalLlmController` 订阅加 `activeSubscribeGen` 代次守卫（快速卸载重挂时旧实例迟到 resolve 不再发退订覆盖新实例的主进程订阅）；`useVisionWorkspace` 加载 Promise 按 `modelId` 隔离复用、模型加载进入 `faulted` 立即报错退出不再空等 120s（加载时禁用模型下拉防切换混淆）；历史预览加请求序号防慢响应覆盖最新点击；语音页「刷新状态」按钮改用独立 `refreshBusy` loading；提示词库导出补 `setBusy`；开发者页手机卡开关/按钮补 `phoneBusy` 防重 loading。
 - 验证：全模块 ESLint 0、干净树 **137 suites / 667 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。实机（选模块验签后的生产构建实例）：租卡页 6 秒 `vast/status` 循环重发 **0 次**（死循环消除）；写作未保存正文 `UNSAVED_KEEP_ME_12345` 在标题 blur 项目更新回流后原样保留（`PRESERVED_PASS`）；测试项目与进程全部清理（端口 9325/3015 释放）。
 
+## Round30：本地模型与视觉理解真正接通租卡远程模型
+
+- 核查发现的事实（如实报告给 Sir 后确认方案）：文本各业务（codingChat/writingRuns/adventureRuns/reToolChat/localApiServer）后端其实已有 `isRemoteModelId`（`vast/` 前缀）经隧道推理分支，但模型列表函数 `remoteModelIds` 无人调用，各下拉 `adventureModels` 只返回本地模型，导致用户界面根本选不到租卡模型；视觉理解此前完全没接租卡。方案经 Sir 确认：文本+视觉都接；自动发现并自动开隧道连已附着实例；远端支持配置 mmproj 参数。
+- 实现内容：
+  - 新增 `remoteDiscovery.ts`：列出已就绪隧道对应的 `vast/<隧道名>` 模型（通过隧道本地端口查 `/v1/models` 获取模型名并缓存）；后台自动为 `vast.rentals()`（已租 `app` + 已附着 `attached`）里运行中的实例自动开 SSH 隧道（隧道名 `srv<instanceId>` 与默认启动脚本 `--alias` 一致；自动清理 `status === 'down'` 的死隧道记录再重开，避免生产登记表复用失败 key 永不重连）；45 秒冷却防止频繁并发重复开隧道。
+  - `adventureModels` handler 增加可选 `includeRemote` 参数：默认（不传/false）保持只返回本地模型，Dataset/Wbench 等不支持 `vast/` 远程推理的页面不混入；编码（CodingWorkspace）、写作（useModelOptions、useGuidedFlow）、冒险（NewAdventureDialog）改为传 `{ includeRemote: true }` 自动显示租卡模型；RE 设置默认模型 Input 提示可填 `vast/隧道名`。
+  - 本地 API 服务器 `/v1/models` 的 remote 列表改用 `discoverRemoteModels`（自动触发连接后，外部 OpenAI 客户端拉 `/v1/models` 能看到 `vast/...` 模型，`/v1/chat/completions` 走已有的 `remote.chat` 隧道分支）。
+  - 视觉理解接入租卡：`visionToolRuntime` 的 `ensureVisionModelReady` 识别 `isRemoteModelId` 直接视为远端就绪（绝不触发本地加载）；`runVisionPrompt` 增加远端分支经 `remoteChat` 把含 `image_url` 的多模态消息发给远端 `llama-server`（远端非多模态时报错并明确提示「需确认远端实例已用 --mmproj 启动多模态视觉模型」）；对外视觉 MCP 工具 `vision_list_models` 合并租卡远程模型、`vision_analyze_image/video` 传 `vast/...` modelId 同样可用。视觉工作台模型下拉改为分组展示「本地视觉模型（带 mmproj）」+「租卡实例模型（经隧道调用）」，选租卡模型时提示「不占用本地显卡」且本地加载按钮禁用。
+  - 远端 mmproj 配置支持：`remoteScripts.serverStartScript` 增加可选 `mmprojPath` 参数（经 `assertModelPath` + `shq` 安全校验转义后拼 `--mmproj`）；`remoteOpsStart` 透传 `body.mmprojPath`；租卡实例操作卡在模型路径下方新增可选输入框「视觉投影 mmproj 远端路径」，点「启动服务」自动带上 `--mmproj`。
+  - `remoteRuntime.chat` / `chatStream` 请求体改为 `{ model: name, ...body }`（默认仍传隧道名，允许显式传 `model` 覆盖）。
+- 测试与实机验收（生产全链路，未改产品代码注入假隧道）：
+  - 新增 `remoteDiscovery.test.ts`（隧道列表转 `vast/` 模型 ID 与空列表）；`remoteScripts.test.ts` 补 `--mmproj` 参数与省略用例；`visionToolRuntime.test.ts` 补租卡分支不触发本地加载、多模态 `image_url` 透传与错误提示断言。
+  - 实机测试构造：本机起一个真实加载 Qwen2-VL-2B + mmproj 的 `llama-server`（端口 19399，alias `srv9001`）；模拟 Vast API 提供运行中的实例 9001 与 SSH 路由；测试专用 PATH 放置用 .NET `csc.exe` 编译的小型 TCP 转发 `ssh.exe`（解析真实 `-L 127.0.0.1:<port>:...` 参数转发到本机 19399）。**完整走生产真实 `VastService.refreshRental` → `RemoteTunnelRegistry.open` → `SshRunner` 打开与探活隧道 → 自动 ready 流程**。测试边界说明：真实云 GPU 主机与 `ssh.exe` 加密隧道段以本地 TCP 转发替代（本机未开 sshd 服务且无真实 vast 实例），隧道建立、状态管理、HTTP 推理请求与多模态模型推理全部真实。
+  - 实测结果：
+    1. 自动发现并自动开隧道：租一台模拟实例后，轮询 `adventure/models { includeRemote: true }` 自动出现 `[{ id: 'vast/srv9001', name: 'srv9001（租卡实例 #9001）', loaded: true }]`；默认 `adventure/models` 不含 `vast/`（`defaultListHasRemote=false`）。
+    2. 文本 Coding 选租卡模型：`coding/chat` 传 `modelId: 'vast/srv9001'` 返回 **200 `{"text":"租卡好。"}`**（0.2 秒真实回复）。
+    3. 本地 API 服务器：启动在 18986 后外部拉 `/v1/models` 包含 `vast/srv9001`；外部客户端 `POST /v1/chat/completions` 传 `model: 'vast/srv9001'` 返回 **200 `"content": "2"`**。
+    4. 视觉理解 UI 选租卡模型：下拉正确分组出现「租卡实例模型（经隧道调用）」→ 选中后显示不占用本地显卡提示 → 贴图提问返回 **「左边是红色圆形，右边是蓝色正方形。」**，且**本地引擎实例加载数 `instances.length === 0`**（完全跑在租卡隧道通道，没占本地显卡）。
+- 门禁：全模块 ESLint 0、干净树 **138 suites / 670 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS。测试 Electron、远端 llama-server、测试转发 `ssh.exe`、模拟 Vast 服务全部清理（相关端口全部释放），测试临时文件与 userData 已删除。截图 `vision-remote-vast-answer.png`。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

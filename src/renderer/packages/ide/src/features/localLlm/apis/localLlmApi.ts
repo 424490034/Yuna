@@ -371,7 +371,7 @@ export interface LocalLlmApi {
   // 读取预设开局
   adventureStarters: () => Promise<AdventureStarter[]>;
   // 读取可用模型列表
-  adventureModels: () => Promise<{ id: string; name: string; loaded: boolean }[]>;
+  adventureModels: (input?: { includeRemote?: boolean }) => Promise<{ id: string; name: string; loaded: boolean }[]>;
   // 导出 Markdown
   adventureExport: (id: string, nodeId?: string | null) => Promise<{ markdown: string; fileName: string }>;
   // 检查 llama.cpp 构建更新
@@ -637,6 +637,7 @@ export interface LocalLlmApi {
     name?: string;
     port?: number;
     ctxSize?: number;
+    mmprojPath?: string;
     repo?: string;
     folder?: string;
     localPath?: string;
@@ -1721,8 +1722,8 @@ export const localLlmApi: LocalLlmApi = {
   async adventureStarters() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureStarters.path, {})) as AdventureStarter[];
   },
-  async adventureModels() {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureModels.path, {})) as {
+  async adventureModels(input?: { includeRemote?: boolean }) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureModels.path, input ?? {})) as {
       id: string;
       name: string;
       loaded: boolean;

@@ -136,17 +136,28 @@ export function VisionWorkspace({ controller, snapshot }: VisionWorkspaceProps):
             <CardHead><h2>视觉模型</h2></CardHead>
             <Select
               value={v.modelId || undefined}
-              placeholder="选择已配对的视觉模型"
+              placeholder="选择本地或租卡视觉模型"
               disabled={v.loadingModel}
-              options={v.visionModels.map((m) => ({ value: m.id, label: m.displayName }))}
+              options={[
+                {
+                  label: '本地视觉模型（带 mmproj）',
+                  options: v.visionModels.map((m) => ({ value: m.id, label: m.displayName })),
+                },
+                ...(v.remoteModels.length
+                  ? [{
+                      label: '租卡实例模型（经隧道调用）',
+                      options: v.remoteModels.map((m) => ({ value: m.id, label: m.label })),
+                    }]
+                  : []),
+              ]}
               onChange={(val: string) => v.setChosenId(val)}
             />
             <ButtonRow>
-              <Button type="primary" loading={v.loadingModel} disabled={v.loadingModel || v.sending || !v.modelId} onClick={v.handleLoadModel}>
-                {v.isReady ? '重新加载模型' : '加载模型到显卡'}
+              <Button type="primary" loading={v.loadingModel} disabled={v.loadingModel || v.sending || !v.modelId || v.modelId.startsWith('vast/')} onClick={v.handleLoadModel}>
+                {v.modelId.startsWith('vast/') ? '租卡模型远端运行' : v.isReady ? '重新加载模型' : '加载模型到显卡'}
               </Button>
             </ButtonRow>
-            <MetaLine>本地已配对 mmproj 的视觉模型 {v.visionModels.length} 个；加载自动带 mmproj 并建议 16K 上下文。</MetaLine>
+            <MetaLine>{v.modelId.startsWith('vast/') ? '当前使用租卡远端实例模型（不占用本地显卡），需远端实例已启动带 mmproj 的视觉模型服务。' : `本地已配对 mmproj 的视觉模型 ${v.visionModels.length} 个，租卡可选模型 ${v.remoteModels.length} 个。`}</MetaLine>
           </PlinthCard>
           <PlinthCard>
             <CardHead><h2>视频抽帧设置</h2></CardHead>

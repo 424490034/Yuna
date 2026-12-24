@@ -42,6 +42,14 @@ describe('remoteScripts', () => {
     );
     expect(() => serverStartScript({ modelPath: '/a', name: 'a b', port: 8080 })).toThrow(/service name/);
     expect(() => serverStartScript({ modelPath: '/a', name: 'ok', port: 80 })).toThrow(/port/);
+    const withMm = serverStartScript({
+      modelPath: '/models/vl.gguf',
+      mmprojPath: '/models/mmproj-f16.gguf',
+      name: 'srv1',
+      port: 8080,
+    });
+    expect(withMm).toMatch(/--mmproj\s+'?\/models\/mmproj-f16\.gguf'?/);
+    expect(serverStartScript({ modelPath: '/models/vl.gguf', name: 'srv1', port: 8080 })).not.toContain('--mmproj');
     expect(serverStatusScript('srv5', 8080)).toContain('HEALTH_OK');
     expect(serverStopScript('srv5')).toContain('rm -f');
   });

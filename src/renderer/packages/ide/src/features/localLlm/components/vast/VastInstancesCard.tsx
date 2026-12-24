@@ -15,6 +15,7 @@ interface VastInstancesCardProps {
   pageLoading: boolean;
   opInstanceId: number | null;
   modelPath: string;
+  mmprojPath?: string;
   opPort: number;
   repo: string;
   localPath: string;
@@ -30,6 +31,7 @@ interface VastInstancesCardProps {
   probes: Record<number, { text: string; hostkey?: boolean }>;
   onSetOpInstance: (id: number) => void;
   onSetModelPath: (path: string) => void;
+  onSetMmprojPath?: (path: string) => void;
   onSetOpPort: (port: number) => void;
   onSetRepo: (repo: string) => void;
   onSetLocalPath: (path: string) => void;
@@ -74,6 +76,11 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           placeholder="实例上的模型文件绝对路径"
           value={props.modelPath}
           onChange={(event) => props.onSetModelPath(event.target.value)}
+        />
+        <Input
+          placeholder="可选：视觉投影 mmproj 远端路径（视觉模型填此启用多模态）"
+          value={props.mmprojPath ?? ''}
+          onChange={(event) => props.onSetMmprojPath?.(event.target.value)}
         />
         <InputNumber
           size="small"

@@ -74,7 +74,7 @@ export function getRemoteRuntime(service: RemoteRuntimeService): RemoteRuntime |
           const res = await fetch(`${base}/v1/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...body, model: name }),
+          body: JSON.stringify({ model: name, ...body }),
           });
           if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
           return { ok: true, value: await res.json() };
@@ -89,7 +89,7 @@ export function getRemoteRuntime(service: RemoteRuntimeService): RemoteRuntime |
           const res = await fetch(`${base}/v1/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            body: JSON.stringify({ ...body, model: name, stream: true }),
+          body: JSON.stringify({ model: name, stream: true, ...body }),
           });
           if (!res.ok || !res.body) return { ok: false, error: `HTTP ${res.status}` };
           const reader = res.body.getReader();

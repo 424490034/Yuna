@@ -128,7 +128,7 @@ export function ReSettingsDialog(props: ReSettingsDialogProps): ReactElement {
         <span>新会话默认模型 ID（留空 = 使用已加载的模型）</span>
         <Input
           value={settings.modelId}
-          placeholder="模型 ID"
+          placeholder="模型 ID（本地 ID 或租卡 vast/隧道名）"
           onChange={(event) =>
             setSettings((previous) => ({ ...previous, modelId: event.target.value }))
           }

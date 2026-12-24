@@ -88,6 +88,8 @@ import type {
 import { VISION_MCP_SERVER_NAME, VISION_MCP_TOOL_SPECS } from '../../../localLlm/visionMcp';
 import { startVisionMcpHttpServer } from '../../../localLlm/visionMcpHttpServer';
 import { makeVisionMcpHandlers, runVisionPrompt, type VisionRuntimeService } from '../../../localLlm/visionToolRuntime';
+import { discoverRemoteModels } from '../../../localLlm/remoteDiscovery';
+import { getRemoteRuntime } from '../../../localLlm/remoteRuntime';
 import { buildVisionSkillMarkdown, resolveStdioBridgePath } from '../../../localLlm/visionSkillPackage';
 import { SkillService } from '../../../aiRuntime/skills/SkillService';
 import { SKILLS_STORAGE_DIR } from '../../../aiRuntime/skills/SkillInstaller';
@@ -624,7 +626,9 @@ export interface LocalLlmRouteHandlers {
   // 读取预设开局
   adventureStarters: () => Promise<AdventureStarter[]>;
   // 读取可用模型列表
-  adventureModels: () => Promise<{ id: string; name: string; loaded: boolean }[]>;
+  adventureModels: (
+    context?: LocalLlmHandlerContext<{ includeRemote?: boolean }>,
+  ) => Promise<{ id: string; name: string; loaded: boolean }[]>;
   // 导出 Markdown
   adventureExport: (
     context?: LocalLlmHandlerContext<{ id: string; nodeId?: string | null }>,
@@ -981,10 +985,11 @@ export interface LocalLlmRouteHandlers {
     context?: LocalLlmHandlerContext<{
       kind: RemoteOpKind;
       instanceId: number;
-      modelPath?: string;
-      name?: string;
-      port?: number;
-      ctxSize?: number;
+        modelPath?: string;
+        name?: string;
+        port?: number;
+        ctxSize?: number;
+        mmprojPath?: string;
       repo?: string;
       folder?: string;
       localPath?: string;
@@ -1140,6 +1145,12 @@ function toVisionRuntimeService(service: LocalLlmService): VisionRuntimeService 
     loadInstance: (req) => service.loadInstance(req),
     refreshInstances: () => service.refreshInstances(),
     getChatClient: () => service.getSupervisor().getHttpClient(),
+    remoteChat: (name, body) => {
+      const runtime = getRemoteRuntime(service);
+      if (!runtime) return Promise.resolve({ ok: false as const, error: '租用运行时未就绪' });
+      return runtime.chat(name, body);
+    },
+    listRemoteOptions: () => discoverRemoteModels(service, { autoConnect: true }),
   };
 }
 
@@ -1520,10 +1531,7 @@ export function createLocalLlmHandlers(
         // vast/ 模型经 ssh 隧道访问租用实例上的 llama-server
         remote: {
           listModels: async () =>
-            getRemoteTunnels(service)
-              .list()
-              .filter((tunnel) => tunnel.status === 'ready')
-              .map((tunnel) => ({ id: `vast/${tunnel.name}` })),
+            (await discoverRemoteModels(service, { autoConnect: true })).map((item) => ({ id: item.id })),
           chat: (name, body) => remoteChat(service, name, body),
           chatStream: (name, body, onChunk) => remoteChatStream(service, name, body, onChunk),
         },
@@ -3169,7 +3177,7 @@ export function createLocalLlmHandlers(
     async adventureStarters() {
       return ADVENTURE_STARTERS;
     },
-    async adventureModels() {
+    async adventureModels(context) {
       const service = requireService(getService);
       const snapshot = service.getSnapshot();
       const ready = new Set(
@@ -3179,11 +3187,19 @@ export function createLocalLlmHandlers(
           )
           .map((item) => item.modelId),
       );
-      return snapshot.models.map((model) => ({
+      const localItems = snapshot.models.map((model) => ({
         id: model.id,
         name: model.displayName,
         loaded: ready.has(model.id),
       }));
+      const body = context?.requestBody?.body;
+      if (isRecord(body) && body.includeRemote === true) {
+        const remoteItems = await discoverRemoteModels(service, { autoConnect: true });
+        for (const item of remoteItems) {
+          localItems.push({ id: item.id, name: item.label, loaded: true });
+        }
+      }
+      return localItems;
     },
     async adventureExport(context) {
       const service = requireService(getService);
@@ -4682,6 +4698,10 @@ export function createLocalLlmHandlers(
             name,
             port,
             ctxSize: typeof body.ctxSize === 'number' ? body.ctxSize : undefined,
+            mmprojPath:
+              typeof body.mmprojPath === 'string' && body.mmprojPath.trim()
+                ? body.mmprojPath.trim()
+                : undefined,
           });
           timeoutMs = 60_000;
         } else if (kind === 'status') {

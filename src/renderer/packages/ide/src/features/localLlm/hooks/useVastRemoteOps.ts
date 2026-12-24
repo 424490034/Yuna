@@ -18,6 +18,8 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
   const [opInstanceId, setOpInstanceId] = useState<number | null>(null);
   // 模型路径
   const [modelPath, setModelPath] = useState('');
+  // 视觉投影 mmproj 远端路径（可选）
+  const [mmprojPath, setMmprojPath] = useState('');
   // 服务端口
   const [opPort, setOpPort] = useState(8080);
   // 后台操作状态
@@ -123,9 +125,15 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
   const runOp = useCallback(
     async (kind: 'install' | 'start' | 'status' | 'stop') => {
       if (opInstanceId === null || ops?.running) return;
-      await beginOp({ kind, instanceId: opInstanceId, modelPath, port: opPort });
+      await beginOp({
+        kind,
+        instanceId: opInstanceId,
+        modelPath,
+        port: opPort,
+        ...(kind === 'start' && mmprojPath.trim() ? { mmprojPath: mmprojPath.trim() } : {}),
+      });
     },
-    [beginOp, modelPath, opInstanceId, opPort, ops?.running],
+    [beginOp, mmprojPath, modelPath, opInstanceId, opPort, ops?.running],
   );
 
   // 启动本机文件上传任务
@@ -198,6 +206,8 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
     setOpInstanceId,
     modelPath,
     setModelPath,
+    mmprojPath,
+    setMmprojPath,
     opPort,
     setOpPort,
     ops,

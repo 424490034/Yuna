@@ -49,6 +49,8 @@ export function VastWorkspace(): ReactElement {
     setOpInstanceId,
     modelPath,
     setModelPath,
+    mmprojPath,
+    setMmprojPath,
     opPort,
     setOpPort,
     ops,
@@ -111,6 +113,8 @@ export function VastWorkspace(): ReactElement {
         <SideStack>
           <VastInstancesCard
             instances={instances}
+            mmprojPath={mmprojPath}
+            onSetMmprojPath={(value) => setMmprojPath(value)}
             opsStarting={opsStarting}
             busy={busy}
             pageLoading={pageLoading}

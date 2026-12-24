@@ -13,6 +13,7 @@ import type {
   LocalLlmModelSummary,
 } from '../../../shared/localLlm/contracts';
 import { IMAGE_MIME_MAP, extractVideoFrames, resolveVisionFfmpegExe } from './visionDeploy';
+import { isRemoteModelId } from '../../../shared/localLlm/remote';
 import type { VisionMcpHandlers } from './visionMcp';
 
 // 运行时依赖的最小模型实例状态视图
@@ -29,6 +30,10 @@ export interface VisionRuntimeService {
   getChatClient: () => {
     chatCompletions: (req: LocalLlmChatRequest, opts?: { timeoutMs?: number }) => Promise<LocalLlmResult<LocalLlmChatCompletion>>;
   } | null;
+  // 经租卡 SSH 隧道调用远端 llama-server 的对话接口（远端模型时必需）
+  remoteChat?: (name: string, body: Record<string, unknown>) => Promise<{ ok: boolean; value?: unknown; error?: string }>;
+  // 列出当前已连接的租卡远程模型（用于对外 MCP 工具列表合并）
+  listRemoteOptions?: () => Promise<Array<{ id: string; label: string }>>;
 }
 
 // 视觉推理调用入参
@@ -42,6 +47,11 @@ export interface RunVisionPromptInput {
 
 // 确保视觉模型已加载到显卡就绪，返回就绪的 modelId
 export async function ensureVisionModelReady(service: VisionRuntimeService, modelId?: string): Promise<string> {
+  // 租卡远程模型已在远端实例运行，绝不触发本地模型加载
+  if (modelId && isRemoteModelId(modelId)) {
+    if (!service.remoteChat) throw new Error('租卡隧道推理通道未就绪。');
+    return modelId;
+  }
   const models = service.getSnapshot().models.filter((m) => m.loadable && m.resources?.hasMmproj);
   if (!models.length) {
     throw new Error('本地尚未部署带 mmproj 的视觉模型，请先在应用「视觉理解」页点击「一键部署视觉模型」。');
@@ -70,10 +80,6 @@ export async function ensureVisionModelReady(service: VisionRuntimeService, mode
 
 // 执行一次视觉多模态问答（带时间标签的多图内容）
 export async function runVisionPrompt(service: VisionRuntimeService, input: RunVisionPromptInput): Promise<{ text: string; durationMs: number }> {
-  const client = service.getChatClient();
-  if (!client) {
-    throw new Error('本地推理客户端尚未就绪，请确认视觉模型已加载。');
-  }
   const parts: LocalLlmChatContentPart[] = [{ type: 'text', text: input.prompt.trim() }];
   input.images.forEach((img, idx) => {
     const tag = img.label ? `（第 ${idx + 1} 张画面：时间 ${img.label}）` : `（第 ${idx + 1} 张图片）`;
@@ -87,6 +93,29 @@ export async function runVisionPrompt(service: VisionRuntimeService, input: RunV
   ];
   const maxTokens = input.maxTokens && input.maxTokens >= 32 && input.maxTokens <= 8192 ? Math.floor(input.maxTokens) : 1024;
   const t0 = Date.now();
+  // 租卡模型分支：经隧道把多模态请求发给远端实例上的 llama-server
+  if (isRemoteModelId(input.modelId)) {
+    if (!service.remoteChat) throw new Error('租卡隧道推理通道未就绪。');
+    const tunnelName = input.modelId.slice('vast/'.length);
+    const res = await service.remoteChat(tunnelName, {
+      messages,
+      max_tokens: maxTokens,
+      temperature: 0.3,
+    });
+    if (!res.ok || res.value === undefined) {
+      throw new Error(
+        `租卡远程实例推理失败：${res.error ?? '未知错误'}（用于视觉理解时请确认远端实例已用 --mmproj 启动多模态视觉模型）`,
+      );
+    }
+    const value = res.value as { choices?: Array<{ message?: { content?: string } }> };
+    const text = value.choices?.[0]?.message?.content ?? '';
+    if (!text.trim()) throw new Error('租卡远程视觉模型返回了空内容，请确认远端视觉模型已正常加载。');
+    return { text, durationMs: Date.now() - t0 };
+  }
+  const client = service.getChatClient();
+  if (!client) {
+    throw new Error('本地推理客户端尚未就绪，请确认视觉模型已加载。');
+  }
   const result = await client.chatCompletions(
     { model: input.modelId, messages, max_tokens: maxTokens, temperature: 0.3 },
     { timeoutMs: 120_000 },
@@ -134,7 +163,9 @@ export function makeVisionMcpHandlers(service: VisionRuntimeService): VisionMcpH
           ready: snap.instances.some((i) => i.modelId === m.id && (i.state === 'ready' || i.state === 'idle')),
           sizeGb: Number((m.sizeBytes / 1e9).toFixed(2)),
         }));
-      return { models, count: models.length };
+      const remoteOpts = service.listRemoteOptions ? await service.listRemoteOptions().catch(() => []) : [];
+      const remoteModels = remoteOpts.map((r) => ({ modelId: r.id, name: r.label, ready: true, source: 'remote' }));
+      return { models: [...models, ...remoteModels], count: models.length + remoteModels.length };
     },
     deployModel: async (input) => {
       const modelId = await ensureVisionModelReady(service, input.modelId);

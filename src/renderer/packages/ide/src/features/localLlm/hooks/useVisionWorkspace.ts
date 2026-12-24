@@ -1,9 +1,10 @@
 /**
  * 视觉理解工作台业务 hook：模型加载互斥、图片/视频媒体读取、多轮多模态问答。
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LocalLlmSnapshot } from '../../../../../../../shared/localLlm/contracts';
 import type { VisionInputImage } from '../../../../../../../shared/localLlm/vision';
+import { isRemoteModelId } from '../../../../../../../shared/localLlm/remote';
 import { localLlmApi } from '../apis/localLlmApi';
 
 // 一条视觉对话记录
@@ -26,6 +27,20 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
     () => snapshot.models.filter((m) => m.loadable && m.resources?.hasMmproj),
     [snapshot.models],
   );
+  // 租卡远程模型列表（已连接隧道或已附着实例自动连隧道发现的远端模型）
+  const [remoteModels, setRemoteModels] = useState<Array<{ id: string; label: string }>>([]);
+  useEffect(() => {
+    let alive = true;
+    localLlmApi.adventureModels({ includeRemote: true })
+      .then((items) => {
+        if (!alive) return;
+        setRemoteModels(
+          items.filter((i) => isRemoteModelId(i.id)).map((i) => ({ id: i.id, label: i.name })),
+        );
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [snapshot.models.length]);
   // 用户选择的模型 ID（空则用第一个可用视觉模型）
   const [chosenId, setChosenId] = useState('');
   const modelId = chosenId || visionModels[0]?.id || '';
@@ -54,12 +69,14 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
   const loadPromiseRef = useRef<{ modelId: string; promise: Promise<boolean> } | null>(null);
 
   // 目标模型是否已就绪
-  const isReady = snapshot.instances.some(
+  const isReady = isRemoteModelId(modelId) || snapshot.instances.some(
     (i) => i.modelId === modelId && (i.state === 'ready' || i.state === 'idle' || i.state === 'busy'),
   );
 
   // 确保模型已加载到显卡：返回 true 才代表可推理
   const ensureLoaded = useCallback((targetId: string): Promise<boolean> => {
+    // 租卡模型跑在远端实例，不经本地显卡加载直接视为就绪
+    if (isRemoteModelId(targetId)) return Promise.resolve(true);
     if (loadPromiseRef.current?.modelId === targetId) return loadPromiseRef.current.promise;
     const task = (async (): Promise<boolean> => {
       setLoadingModel(true);
@@ -217,6 +234,6 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
   return {
     visionModels, modelId, setChosenId, prompt, setPrompt, images, videoNote, turns, frameCount, setFrameCount,
     sending, mediaBusy, loadingModel, error, isReady, ensureLoaded, handleLoadModel, pickImages, pickVideo,
-    pasteImages, clearImages, send,
+    pasteImages, clearImages, send, remoteModels,
   };
 }

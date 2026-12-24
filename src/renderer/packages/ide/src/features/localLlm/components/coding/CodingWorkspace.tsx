@@ -92,7 +92,7 @@ export function CodingWorkspace(): ReactElement {
   // 读取模型列表
   useEffect(() => {
 void Promise.all([
-     localLlmApi.adventureModels().catch(() => []),
+      localLlmApi.adventureModels({ includeRemote: true }).catch(() => []),
      localLlmApi
        .cloudState()
        .then((state) =>

@@ -19,7 +19,7 @@ export function useModelOptions(): ModelOption[] {
   // 挂载时读取三类模型
   useEffect(() => {
     void Promise.all([
-      localLlmApi.adventureModels().catch(() => []),
+      localLlmApi.adventureModels({ includeRemote: true }).catch(() => []),
       localLlmApi
         .cloudState()
         .then((state) =>

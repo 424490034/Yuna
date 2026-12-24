@@ -102,6 +102,8 @@ export interface ServerStartOptions {
   port: number;
   // 上下文长度（可选）
   ctxSize?: number;
+  // 视觉投影 mmproj 文件在实例上的绝对路径（可选，多模态视觉模型用）
+  mmprojPath?: string;
 }
 
 // 启动 llama-server（nohup 后台，pid 与日志落盘）
@@ -113,6 +115,9 @@ export function serverStartScript(opts: ServerStartOptions): string {
     opts.ctxSize !== undefined && Number.isInteger(opts.ctxSize) && opts.ctxSize >= 256
       ? `--ctx-size ${opts.ctxSize}`
       : '';
+  const mmproj = opts.mmprojPath && opts.mmprojPath.trim()
+    ? `--mmproj ${shq(assertModelPath(opts.mmprojPath.trim()))}`
+    : '';
   return [
     'set -e',
     `mkdir -p ${SRV_DIR}`,
@@ -120,7 +125,7 @@ export function serverStartScript(opts: ServerStartOptions): string {
     `test -f ${model} || { echo NO_MODEL; exit 3; }`,
     `nohup /llama.cpp/build/bin/llama-server -m ${model} --alias ${shq(name)} --host 127.0.0.1 --port ${port}${
       ctx ? ` ${ctx}` : ''
-    } > ${SRV_DIR}/log_${name} 2>&1 &`,
+    }${mmproj ? ` ${mmproj}` : ''} > ${SRV_DIR}/log_${name} 2>&1 &`,
     `echo $! > ${SRV_DIR}/pid_${name}`,
     'echo STARTED',
   ].join('\n');

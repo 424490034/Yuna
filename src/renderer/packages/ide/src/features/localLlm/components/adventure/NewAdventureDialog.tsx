@@ -68,7 +68,7 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
       .then(setStarters)
       .catch(() => undefined);
     void localLlmApi
-      .adventureModels()
+      .adventureModels({ includeRemote: true })
       .then(setModels)
       .catch(() => undefined);
   }, [props.open]);

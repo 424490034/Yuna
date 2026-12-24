@@ -74,4 +74,37 @@ describe('visionToolRuntime', () => {
     await runVisionPrompt(wrapped, { modelId: 'vision-a', prompt: '纯文字', images: [] });
     expect(gotContent).toBe('纯文字');
   });
+
+  it('租卡模型 ID 经 remoteChat 隧道调用而不触发本地加载，远端错误给明确提示', async () => {
+    const remoteCalls: Array<[string, Record<string, unknown>]> = [];
+    const { service } = makeService({ readyAtStart: false });
+    const svc: VisionRuntimeService = {
+      ...service,
+      remoteChat: async (name, body) => {
+        remoteCalls.push([name, body]);
+        if (body.promptForceError) return { ok: false as const, error: 'HTTP 500' };
+        return {
+          ok: true as const,
+          value: { choices: [{ message: { content: '远端识别：红色圆形' } }] },
+        };
+      },
+    };
+    // 本地视觉模型未加载，但租卡模型直接就绪
+    expect(await ensureVisionModelReady(svc, 'vast/srv9001')).toBe('vast/srv9001');
+    const out = await runVisionPrompt(svc, {
+      modelId: 'vast/srv9001',
+      prompt: '看左边',
+      images: [{ dataUrl: 'data:image/png;base64,AA' }],
+    });
+    expect(out.text).toBe('远端识别：红色圆形');
+    expect(remoteCalls.length).toBe(1);
+    expect(remoteCalls[0][0]).toBe('srv9001');
+    expect(JSON.stringify(remoteCalls[0][1].messages)).toContain('image_url');
+    await expect(
+      runVisionPrompt(
+        { ...svc, remoteChat: async () => ({ ok: false as const, error: 'HTTP 500' }) },
+        { modelId: 'vast/srv9001', prompt: 'x', images: [] },
+      ),
+    ).rejects.toThrow(/--mmproj/);
+  });
 });

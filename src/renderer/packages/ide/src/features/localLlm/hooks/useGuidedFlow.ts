@@ -43,7 +43,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
   useEffect(() => {
     if (!open) return;
     void Promise.all([
-      localLlmApi.adventureModels().catch(() => []),
+      localLlmApi.adventureModels({ includeRemote: true }).catch(() => []),
       localLlmApi
         .cloudState()
         .then((cloud) =>
