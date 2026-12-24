@@ -130,6 +130,14 @@
 - 测试：Rust `team::tests` 12 例（子代理路径/收尾、巡检告警与差异、team_actor 持久化等）；Jest team 相关 6 套件 53 例（含任务树扁平化/owner 路径/事件刷新）；typecheck:changed、lint:changed、rules:check 通过。
 - 已知环境问题（非本次改动）：`osa board::tests` 3 例在缺少 rust/osa/config.yaml 的机器上因 setup 读根配置失败，为既有问题。
 
+### 进度（2026-12-24 深夜 · SA 体验迭代 R0–R3 收束）
+
+- 排期文档 `2026-12-24-sa-ux-backlog.md` 的全部项目已勾选（R0 工具调用有效性 → R3 运营与信任）；本轮补齐 R2.3 任务编号链接（6ca73c6f9）、R3.6 成员画像（decb7091b 数据面 + acb1b9b7d 展示）、R3.5 任务板归档与周报导出（acb1b9b7d）。
+- 任务编号链接：消息 Markdown 正文里独立成词的 task-1~task-9999 渲染为 `.msg-task-ref` 徽标，点击派发 `osa-open-team-board`（detail.taskId）；任务板展开并滚动到对应卡片。代码/行内代码/已有链接内的编号不处理。
+- 成员画像：`team.stats` 按成员汇总「已完成/进行中/待认领」（子代理归到根成员）+ 最近 3 条任务；任务板顶部「成员画像」卡片显示三态计数、完成率（已完成/全部任务）与最近任务。
+- 任务板归档与周报：`TeamTask` 加 `completedAt`/`archivedAt`；`team.archive` 归档已完成任务（默认快照/列表隐藏，`includeArchived` 可取，归档任务不可再改）；`team.report` 按本地周区间生成 Markdown（概览/成员产出/本周完成/本周新建/仍未完成）；头部加归档与导出周报图标按钮，周报经 Blob 下载。
+- 测试：OSA Jest 10 套件 66 例；main team 12 套件 106 例 + osaIdeBridge 15 例；typecheck:changed、lint:changed、rules:check 通过。待办：全部功能完成后统一 996day 隔离实例实机验收。
+
 ### 996day 实机验收记录（2026-12-24）
 
 - 环境：隔离 userData（复制自 996day 缓存，独立端口 18770/CDP 19774/userData sav3），共享工作区指向临时目录；真实 996day 网关（deepseek-v4.1-flash 路由）。

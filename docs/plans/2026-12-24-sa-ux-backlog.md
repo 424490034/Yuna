@@ -21,19 +21,19 @@
 
 ## R2 — 效率与感知（P1）
 
-- [ ] **R2.1 成员负载条**：任务板顶部按成员汇总「进行中/待认领」计数（数据来自快照，零新接口）。
+- [x] **R2.1 成员负载条**（2026-12-24，9d41a7b10）：任务板顶部按成员汇总「进行中 n · 待认领 m」，子代理任务归到根成员（memberWorkloadRows 纯函数），随快照刷新，零新接口。
 - [x] **R2.2 定时议程闭环**（2026-12-24，01a7553a1）：议程文本尾部带「（议程编号 AG-<rid>-<run_id>）」锚点（agenda_text 辅助函数，fire 与测试共用防漂移）；routine_runs 加 agenda_chat_id 列记录送达群，runs/last_run 输出 agendaChatId（前端数据面就绪）；单测断言锚点完整与群 id 写入。注：模型拆任务时自动携带锚点属 prompt 层引导（policy/议程文本已含编号），强绑定需 Team Core 事件溯源，暂不做。
-- [ ] **R2.3 #task-1 语法**：群聊消息里的任务编号自动链接到任务板详情。
+- [x] **R2.3 #task-1 语法**（2026-12-24，6ca73c6f9）：Markdown 文本节点里独立成词的 task-1~task-9999 经 remark 插件转成内部链接，`Link` 渲染为 `.msg-task-ref` 徽标；点击后暂存待定位编号并派发 `osa-open-team-board`（detail.taskId），任务板挂载/已打开时消费该编号并展开、滚动到对应卡片（data-task-id 定位）。代码块、行内代码与已有链接里的编号不处理；115 个字符前后紧邻字母数字/下划线/连字符（subtask-3、my-task-8）不算。Jest taskRef 7 例（含语法树改写）。
 - [x] **R2.4 子代理流水展开**（2026-12-24，10f41e5cd + 79ed76c0c）：Rust 建 team_task_map 映射表（Team Core 字符串 id ↔ osa 数字任务，spawn 成功即写入，upsert+校验）+ 查询函数与 `GET /api/team/map/{team_task}` 端点；前端任务板展开时按需两跳拉取（map → task detail steps），取末尾 5 条 tool/note 步骤渲染「子代理流水」小节（失败行标红），无映射/失败静默降级；快照状态机抽 useTeamBoardSnapshot hook、卡片拆 TeamTaskNode。Jest 48 例（新增 10 例）、Rust team 22 例全过。
 
 ## R3 — 运营与信任
 
 - [x] **R3.1 审计数据面**（2026-12-24，90c9528d4）：新增 `audit.rs` 内存环形缓冲（50 条：审批直通/策略变更/团队开关与工作区变更），记录点接在 approvals 直通、set_approval_mode、set_team；查询端点 `GET /api/team/audit`。胶囊「最近操作」页（前端消费该端点）与改派/删除的记录点并入后续 UI 批次。
-- [ ] **R3.2 任务成本累计**：任务卡显示 token 消耗（usage 已在 memory），超 limits 阈值群里提醒。
+- [x] **R3.2 任务成本累计**（2026-12-24，edd99d506 + 8a10bf4e5）：memory::task_cost 查 llm_calls 汇总任务花费，结果卡显示「（模型花费 x.xx）」；团队群花费超过 `limits.team_task_cost_warn`（默认 5）时在群里提醒一次。
 - [x] **R3.3 always 自动放行汇总**（2026-12-24，eac7d0554）：approvals 记录每任务被策略自动放行次数（AUTO_APPROVED map），router 任务收尾读数清零，团队群里落一条「本任务按群策略自动放行了 N 项…」汇总（完成/失败两种措辞），避免逐条刷屏。
-- [x] **R3.4 留言超时提醒**（2026-12-24）：巡检告警并入 `inbox_stale_alerts`——超过 `limits.team_inbox_stale_hours`（默认 2，1~72 夹取）未投递（delivered=0）的留言按成员汇总提醒 lead 催办/handoff；单测覆盖（未超时静默/超时告警/已投递不报）。R3.1 的审计页与 R3.3 汇总未做，维持排期。
-- [ ] **R3.5 任务板归档与周报导出**。
-- [ ] **R3.6 成员画像**（最近任务/成功率）。
+- [x] **R3.4 留言超时提醒**（2026-12-24）：巡检告警并入 `inbox_stale_alerts`——超过 `limits.team_inbox_stale_hours`（默认 2，1~72 夹取）未投递（delivered=0）的留言按成员汇总提醒 lead 催办/handoff；单测覆盖（未超时静默/超时告警/已投递不报）。
+- [x] **R3.5 任务板归档与周报导出**（2026-12-24，acb1b9b7d）：TeamTask 加 `completedAt`（complete 写入，reopen/claim/release 清空）与 `archivedAt`；`team.archive` 给已完成任务打归档时间戳（revision+1，默认 team.snapshot / team.list 隐藏，`includeArchived` 可取，归档任务不可再 reopen/edit，也不占任务板上限）；`team.report` 按传入周区间（本地周一 00:00 ~ 下周一 00:00）生成 Markdown：概览、成员产出表（本周完成/累计完成/全部任务/完成率）、本周完成、本周新建、仍未完成，归档任务按 completedAt 计入对应周。任务板头部加「归档已完成」（无已完成时禁用）与「导出本周周报」图标按钮，请求期间禁用并显示提示条；周报经 Blob 下载 `team-weekly-YYYY-MM-DD.md`。teamIpc 白名单与 osaIdeBridge 同步放行 team.archive / team.report。
+- [x] **R3.6 成员画像**（2026-12-24，decb7091b + acb1b9b7d）：`team.stats` 按成员汇总已完成/进行中/待认领（子代理归到根成员，无任务成员不列）+ 最近 3 条任务（已按 updatedAt 倒序）；任务板顶部「成员画像」卡片展示每人三态计数、完成率（memberCompletionRate：已完成/全部任务取整百分比）与最近任务行。数据随快照并发拉取，画像失败不影响任务板。
 - [x] **R3.7 跨群忙状态可见**（2026-12-24，c4934adfb）：list_agents 输出新增 crossBusy（成员在其它群的轮次忙或其它会话后台任务 running；groups::busy_all 提供全群忙快照），policy_block 提示调度员派急活前先看负载。成员负载条（R2.1）是任务板视角，crossBusy 是轮次视角，两者互补。
 
 ## 实施记录
