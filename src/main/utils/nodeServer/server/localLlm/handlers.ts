@@ -1020,7 +1020,7 @@ export interface LocalLlmRouteHandlers {
   writingRecordsClear: () => Promise<{ ok: true }>;
   // Office 文本读取
   visionClientConfigInstall: (
-    context?: LocalLlmHandlerContext<{ target: string }>,
+    context?: LocalLlmHandlerContext<{ target: string; targetPath?: string }>,
   ) => Promise<{ ok: boolean; path?: string; url?: string; error?: string }>;
   documentPickText: () => Promise<{
     ok: boolean;
@@ -4894,7 +4894,8 @@ export function createLocalLlmHandlers(
       try {
         const handle = await ensureVisionMcpRunning(service);
         const url = handle.url;
-        const filePath = resolveVisionMcpClientConfigPath(targetRaw as VisionMcpClientTarget, {
+        const customPath = isRecord(body) && typeof body.targetPath === 'string' ? body.targetPath.trim() : '';
+        const filePath = customPath || resolveVisionMcpClientConfigPath(targetRaw as VisionMcpClientTarget, {
           homeDir: app.getPath('home'),
           platform: process.platform,
           ...(process.env.APPDATA ? { appData: process.env.APPDATA } : {}),

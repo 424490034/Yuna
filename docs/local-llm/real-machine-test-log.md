@@ -507,6 +507,40 @@
 - 未在本次直接改动、已如实列入清单交付 Sir 决策的未完整接入功能（详见对话总结与下方清单索引）：Office/PDF 解析接口未接入 UI 与模型工具链、Python 沙箱打包态缺 pyodide 目录、Wbench 自定义提示词链路与候选加载采样未生效、冒险改设定与手改段落无 UI、dismiss 清任务接口未用、按模式 `seed`/`max_tokens` 部分写死或丢弃、云端与租卡高级采样参数未透传、数据集 `thinkingOff` 未生效、普通对话/写作/冒险未接联网搜索工具（仅 RE 单次会话有）、宿主统一模型网关 UI 下拉与 CLI 解析选不到本地模型（仅外部 HTTP 可用 `local-llm:`）、手机远程无网页二维码与对话通道、Skill 外部 Agent 不会自动写 MCP 配置、ffmpeg 查找不查系统 PATH、部分历史冗余接口（`cloudChat`/`reChat`/`reTraces`）被新链路替代未清理。
 - 门禁与验证：全模块 ESLint 0、干净树 **138 suites / 671 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS、`pnpm run build` 成功。实机冒烟核对：`stdioConfig` 含 `ELECTRON_RUN_AS_NODE` 且桥脚本路径真实存在、视觉理解页（含 MCP 卡）与语音页渲染正常；测试进程与临时文件全部清理（端口 9325/3015 释放）。
 
+## Round32：三批「未完整接入」功能全部补齐与打包/实机验收
+
+经 Sir 确认四项关键设计（文档入口做全：RAG Office + 对话附加文档 + RE 工具；联网采用预搜索增强兼容所有本地模型；授权修改宿主网关 `resolveConfiguredGatewayRuntime` 与 `collectGatewayModelOptions` 两处共享函数放行 `local-llm` 分支；MCP 同时注册进本应用并支持一键合并写入外部客户端配置），分三批实现并分别提交。
+
+### 第一批（提交 `bd9a58b7e`）：打包与参数透传、假开关修复
+- Python 沙箱打包资源：`package.json` `extraResources` 增加 `./node_modules/pyodide` 映射至 `resources/local-llm/python-sandbox/pyodide`。
+- `resolveVisionFfmpegExe` 增加系统 `PATH` 各目录查找（支持环境变量优先 → 系统 PATH → WinGet → Unix 常见路径），新增 2 个单测。
+- 新增共享 `modeSamplingRequestFields`（`shared/localLlm/modes.ts`）并接入编码、写作、逆向、基准：透传 `temperature / top_p / top_k / min_p / repeat_penalty / presence_penalty / frequency_penalty`；显式 `seed` 优先于随机默认种子；`max_tokens` 显式为 0 时不写死上限。
+- 假开关与提示：数据集 `thinkingOff` 改为界面可切换 Switch 并在推理请求中传 `chat_template_kwargs: { enable_thinking: false }`；RE 练习批量运行前自动先保存当前设置（池模型选择立即生效）；自动朗读每次朗读前实时读取最新 `autoRead`（无需重进页面即热更新）；加载面板负种子不再触发 zod 拒绝，GPU 张量切分非法输入给出明确提示并阻止误加载。
+
+### 第二批（提交 `0cbe7c901`）：文档解析、基准自定义提示词与冒险编辑
+- RAG 索引支持 `.docx / .xlsx / .pptx`（`RAG_OFFICE_EXTENSIONS` + `RagDeps.readOfficeText` 注入 `readOffice`）。
+- 新增 `documentText.ts`（提取 PDF/Office/TXT/MD/CSV，带 80MB 文件上限与字符截断保护）与 `documentPickText` 路由；普通对话（Coding）新增「附加文档」按钮（最多附 5 份，发送时拼入上下文并在气泡标注文档名，可单独移除）。
+- 逆向 RE 单次会话工具列表内置 `read_pdf` 与 `read_office` 工具（路径扩展名校验与长度截断）。
+- 基准（Wbench）新建页支持自定义提示词录入、持久化保存（`wbenchSavePrompts`）与删除，自定义提示词与内置提示词一起进入 `run.prompts` 执行；候选 `candidate.load` 非空时优先作为加载 preset 生效，生成透传完整 `candidate.sampling` 参数。
+- 冒险游玩页新增「修改设定」Modal（标题/题材/前提/主角/基调/选项数调 `adventureUpdateSetup`）、「手改段落」Modal（正文与选项调 `adventureEdit`）与已结束任务的「清除状态」按钮（调 `adventureDismiss`）。
+
+### 第三批（提交 `852b75e1d`）：联网搜索、宿主网关放行本地模型、MCP 自动注册与写配置
+- 新增 `webContext.ts`（预搜索构建中文资料上下文块，沿用 `web-tools.json` 配置与 Brave Key；搜索失败不阻断对话、拼入提示如实说明未联网成功）；普通对话（Coding）与写作工具栏分别加「联网搜索 / 联网检索资料」开关，对话显示联网参考来源。
+- 宿主统一网关放行本地模型（经 Sir 授权仅改这两处共享函数 + 网关表单传本地目录）：`resolveConfiguredGatewayRuntime` 在 `lockedProviderId === 'local-llm'` 或模型带 `local-llm:` 前缀时直接返回网关回环地址与 `local-llm:` 模型名（普通云模型解析逻辑不变，有单测保证）；`collectGatewayModelOptions` 支持附加 `localModels` 并显示 `xxx · 本地模型`，编码 CLI 网关表单拉取本地模型目录传入下拉。
+- 视觉 MCP 与 Skill 联动：「安装到本应用 Skills 库」自动确保 HTTP MCP 运行，并调用宿主 `McpService.addMcpServer`（已存在则更新）把 `local-llm-vision` 注册到本应用 MCP 服务列表（`streamableHttp` + 实际端口）；新增 `visionClientConfigInstall` 路由（支持目标 `claude-desktop`/`claude-code`/`cursor` 及可选自定义 `targetPath`），自动备份 `.bak` 后只合并 `mcpServers` 下的本服务键、绝不覆盖其它配置；`visionSkillPackage.ts` 生成的 SKILL.md 补全 Claude Desktop 各平台路径、Claude Code `claude mcp add-json` 命令、Cursor 配置路径、合并与重启提醒、端口变动说明。
+
+### 验收证据
+- **真实打包目录验证**：执行 `electron-builder build --win --dir --publish never --config.npmRebuild=false` **exit code 0 成功**；产物中 `pyodide/pyodide.js` 与 `runner.cjs` 均准确位于 `<resources>/resources/local-llm/python-sandbox/`；直接用打包产物的 `runner.cjs` 与 `pyodide` 以 Node 权限模型参数运行代码 `print(6 * 7)`，输出 `{"ok":true,"sandbox":true,"stdout":"42\n"}`（打包后 Python 沙箱真实跑通）。
+- **实机验收（干净独立 userData）**：
+  - 编码对话页「联网搜索」开关与「附加文档」按钮均存在（`hasWeb:true, hasDoc:true`）；写作编辑器联网开关存在（`true`）。
+  - 视觉 MCP「安装到本应用 Skills 库」返回「已安装到本应用 Skills 库，并已注册到本应用 MCP 服务」；宿主 `/api/mcp/list-servers` 出现 `local-llm-vision`，后台日志实测 `[McpRuntime] local-llm-vision 连接成功` 且 `已注册 4 个工具来自 local-llm-vision`。
+  - 一键写入外部配置：隔离测试路径下 Cursor 配置文件合并验证 `keptExisting=true, addedVision=true, bakFiles=1`，Claude Desktop 配置成功生成含 `local-llm-vision` 的 JSON。（测试期间一次 UI 脚本下拉未选中 Cursor 导致测试配置曾写入一次默认真实 `~/.cursor/mcp.json`，**已当场从其自动生成的 `.bak` 备份完整恢复原文件并删除测试 `.bak`**；复查 `REAL_CURSOR_TEST_KEYS=0`、真实 Claude 文件不存在，真实配置零残留。测试 Skill 已调卸载接口卸载，`skillInstalled=false`。）
+  - 基准自定义提示词：UI 录入「未来环保短篇」保存后下拉出现并选中（`BATCH2_WBENCH_CUSTOM_IN_SELECT=true`），后端 `wbenchPrompts` 读取到 1 条持久化记录（测后已清空恢复）。
+  - 冒险修改设定：调 `adventureUpdateSetup` 把测试冒险标题改为「已改设定标题XYZ」、`choiceCount=4`，重新 `adventureGet` 验证持久化值完全一致（`true true`），测试冒险已删除（列表恢复为空）。
+  - 文档提取：`documentText.test.ts` 用手工构造的合法 stored zip `.docx` 真实提取出中文正文「合同编号DOCX987」通过。
+- **最终离线门禁**：ESLint 全模块与网关/CLI 改动范围 0 错；干净树 **161 suites / 815+ tests 全绿**（新增 `documentText` docx 用例后同套 3 项全过）；typecheck 基线 **40**（localLlm 0 新增错误）；`rules:check` 全 PASS。
+- **清理**：所有测试 Electron、静态服务已停止（端口 9325/3015 已释放），测试打包目录 `pkg-test`、测试 userData 与临时脚本已删除。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）
