@@ -14,6 +14,10 @@ import { AiRuntimeError } from './types';
 import { isChromiumTransientNetError } from './networkErrorCopy';
 // info 首事件预算缺省下限（与流看门狗同口径单一事实源）
 import { DEFAULT_FIRST_EVENT_TIMEOUT_MS } from './streamIdleIteratorCore';
+import {
+  LOCAL_LLM_DEFAULT_READINESS_TIMEOUT_MS,
+  LOCAL_LLM_MODEL_ADDRESS_PREFIX,
+} from '../../../../shared/localLlm/contracts';
 
 /** 缺省最大尝试次数：首次请求 + 5 次步级重试；环境变量可覆盖（≤16） */
 export function parseTransportMaxAttempts(): number {
@@ -217,6 +221,20 @@ export function resolveHeadersTimeoutMs(): number {
 }
 
 /**
+ * 本地 LLM 模型地址的首包预算：不能被普通上游的 60s 连接层上限截断。
+ * 本地模型可能处于 300s 冷启动/长提示词预填充阶段，至少给到就绪阈值加 60s 余量。
+ */
+export function resolveLocalLlmHeadersTimeoutMs(modelId: string | undefined): number | undefined {
+  if (typeof modelId !== 'string' || !modelId.startsWith(LOCAL_LLM_MODEL_ADDRESS_PREFIX)) {
+    return undefined;
+  }
+  return Math.max(
+    resolveHeadersTimeoutMs(),
+    LOCAL_LLM_DEFAULT_READINESS_TIMEOUT_MS + 60_000,
+  );
+}
+
+/**
  * fetch 响应头超时包装：仅覆盖「发起请求 → 响应头到达」窗口，fetch resolve 后立即解除，
  * body 流读取不受影响（SDK client timeout 语义）；预算解析层恒为正值（0 不产生裸奔），
  * ≤0 防御分支仅兜底直通。
@@ -228,8 +246,9 @@ export async function fetchWithHeadersTimeout(
   url: string | URL | globalThis.Request,
   init: RequestInit,
   onSlowHeaders?: (elapsedMs: number) => void,
+  timeoutMsOverride?: number,
 ): Promise<Response> {
-  const timeoutMs = resolveHeadersTimeoutMs();
+  const timeoutMs = timeoutMsOverride ?? resolveHeadersTimeoutMs();
   if (!(timeoutMs > 0)) {
     return fetchFn(url, init);
   }

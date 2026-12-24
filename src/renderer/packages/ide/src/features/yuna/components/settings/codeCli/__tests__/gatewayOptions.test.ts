@@ -113,3 +113,15 @@ describe('collectGatewayModelOptions', () => {
     ]);
   });
 });
+
+describe('collectGatewayModelOptions localModels 本地模型选项', () => {
+  it('追加 local-llm: 地址选项并去重', () => {
+    const opts = collectGatewayModelOptions(
+      { id: 'g', name: 'gw', port: 1234, apiKey: '', protocol: 'openai', status: { running: true }, providers: [] } as never,
+      [{ id: 'm1', name: '本地模型1' }],
+    );
+    const local = opts.find((o) => o.providerId === 'local-llm');
+    expect(local).toBeDefined();
+    expect(local?.value).toBe('local-llm:m1');
+  });
+});

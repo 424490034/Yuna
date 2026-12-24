@@ -31,10 +31,24 @@ import type { LocalGatewayFailoverState } from './localGatewayFailover';
 import { routeWithFailover } from './localGatewayRouter';
 import { buildGatewayIdentityHeaders } from './identityRecipes';
 import { recordLocalGatewayUsage } from './localGatewayUsage';
+import { recordLocalGatewayRequest } from './localGatewayRequestLog';
 import { resolveOpencodeSessionIdentity, type OpencodeProtocol } from './opencodeSessionIdentity';
 import { screenLanRequestSource } from './localGatewaySourceGuard';
 import { estimateGeminiTokenCount, isSameSecret } from './localGatewayUtils';
 import type { AccumulatedUsage } from '../../core/usageObserver';
+import {
+  LOCAL_LLM_PROVIDER_ID,
+  LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  parseLocalLlmModelAddress,
+  resolveLocalLlmReadinessTimeoutMs,
+} from '../../../../../shared/localLlm/contracts';
+import { getActiveLocalLlmProviderAdapter } from '../../../localLlm/LocalLlmProviderAdapterRegistry';
+import { convertGatewayRequestDocuments } from './gatewayRequestDocuments';
+import {
+  buildChatCompletionRequestsFromCompletion,
+  convertChatCompletionStreamToTextCompletion,
+  convertChatCompletionToTextCompletion,
+} from './localGatewayCompletions';
 
 // info 上游调用身份上下文（会话/请求 id 由 OpenCode 解析器统一产出）
 interface UpstreamInvokeIdentity {
@@ -91,6 +105,13 @@ function buildUsageRecorder(
 ) {
   return (usage: AccumulatedUsage): void => {
     recordLocalGatewayUsage({
+      gatewayId: options.gatewayId,
+      gatewayName: options.gatewayName,
+      providerId,
+      modelId,
+      usage,
+    });
+    recordLocalGatewayRequest({
       gatewayId: options.gatewayId,
       gatewayName: options.gatewayName,
       providerId,
@@ -164,6 +185,14 @@ function buildModelsResponse(
       }
     }
   }
+  // info 向模型列表补充本地 LLM 动态目录；地址使用显式 local-llm:<modelId>，不暴露临时端点与令牌
+  const localAdapter = getActiveLocalLlmProviderAdapter();
+  for (const model of localAdapter?.getModelCatalog() ?? []) {
+    const address = `${LOCAL_LLM_PROVIDER_ID}:${model.id}`;
+    if (!entries.has(address)) {
+      entries.set(address, { modelLabel: model.displayName, owner: LOCAL_LLM_PROVIDER_ID });
+    }
+  }
   if (protocol === 'gemini') {
     return {
       models: [...entries.entries()].map(([modelId, entry]) => ({
@@ -216,6 +245,36 @@ async function handleRoutedRequest(
   modelId: string,
   invoke: (providerId: string, modelId: string) => Promise<Response>,
 ): Promise<Response> {
+  // info 显式本地分支：local-llm:<modelId> 直接进入本地适配器，不参与云端供应商候选与密钥解析
+  const localModelId = parseLocalLlmModelAddress(
+    normalizeLocalModelGatewayRequestedModel(modelId),
+  );
+  if (localModelId !== null) {
+    const localAdapter = getActiveLocalLlmProviderAdapter();
+    if (!localAdapter || !localAdapter.hasModel(localModelId)) {
+      return buildRouteErrorResponse(options.protocol, 503, LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    }
+    const localResponse = await invoke(LOCAL_LLM_PROVIDER_ID, localModelId);
+    // 本地引擎故障对客户端只暴露统一增值功能提示，不转发底层 fault / 原始错误文本
+    if (!localResponse.ok) {
+      try {
+        await localResponse.body?.cancel();
+      } catch {
+        // 取消失败不影响错误响应替换
+      }
+      return buildRouteErrorResponse(
+        options.protocol,
+        localResponse.status,
+        LOCAL_LLM_UNAVAILABLE_MESSAGE,
+      );
+    }
+    try {
+      (localResponse as unknown as Record<symbol, unknown>)[SERVED_BY_KEY] = LOCAL_LLM_PROVIDER_ID;
+    } catch {
+      // info 冻结响应对象时跳过标记
+    }
+    return localResponse;
+  }
   const outcome = await routeWithFailover(modelId, {
     providers: options.providers,
     failoverState: options.failoverState,
@@ -278,6 +337,11 @@ function buildUpstreamInvoke(
         fillSessionHeader: binding?.identityFillSession !== false,
       },
     );
+    const documents = await convertGatewayRequestDocuments(spec.body, spec.signal);
+    if (!documents.ok) {
+      return buildRouteErrorResponse(options.protocol, 400, documents.message);
+    }
+    spec.body = documents.body;
     const response = await processMessage({
       params: spec.body,
       modelString: buildModelAddress(providerId, modelId),
@@ -288,6 +352,10 @@ function buildUpstreamInvoke(
       onUsage: buildUsageRecorder(options, providerId, modelId),
       headers: {},
       identityHeaders,
+      // info 本地 LLM 使用更长的首包超时阈值，避免冷启动与长推理被普通上游超时提前失败
+      ...(providerId === LOCAL_LLM_PROVIDER_ID
+        ? { startupTimeoutMs: resolveLocalLlmReadinessTimeoutMs() + 60_000 }
+        : {}),
     });
     // info 标记实际服务的供应商（handleRoutedRequest 据此追加 served-by 响应头）
     try {
@@ -473,6 +541,153 @@ function buildProtocolApi(options: PinnedGatewayAppOptions) {
             ),
           { body: ChatCompletionBodySchema },
         )
+        .post('/v1/completions', async ({ body, request, headers }) => {
+          const built = buildChatCompletionRequestsFromCompletion(body);
+          if (!built.ok) {
+            return buildRouteErrorResponse(options.protocol, 400, built.message);
+          }
+          const invokeCompletion = (chatBody: Record<string, unknown>): Promise<Response> =>
+            handleRoutedRequest(
+              options,
+              readBodyModel(chatBody),
+              buildUpstreamInvoke(
+                options,
+                {
+                  inputFormat: 'openai',
+                  outputFormat: 'openai',
+                  body: chatBody,
+                  signal: request.signal,
+                },
+                buildUpstreamIdentity('openai', headers, chatBody),
+              ),
+            );
+          const requestedModel = readBodyModel(built.chatBodies[0]);
+          const response = await invokeCompletion(built.chatBodies[0]);
+          if (!response.ok) {
+            return response;
+          }
+          if (built.stream && response.body) {
+            return new Response(
+              convertChatCompletionStreamToTextCompletion(response.body, requestedModel),
+              {
+                status: 200,
+                headers: {
+                  'content-type': 'text/event-stream',
+                  'cache-control': 'no-cache',
+                },
+              },
+            );
+          }
+          if (built.stream) {
+            return buildRouteErrorResponse(
+              options.protocol,
+              502,
+              'empty upstream completion stream',
+            );
+          }
+          const mergedChoices: unknown[] = [];
+          let first: Record<string, unknown> | null = null;
+          let current = response;
+          for (let index = 0; index < built.chatBodies.length; index += 1) {
+            if (index > 0) {
+              current = await invokeCompletion(built.chatBodies[index]);
+            }
+            if (!current.ok) {
+              return current;
+            }
+            let payload: unknown;
+            try {
+              payload = await current.json();
+            } catch {
+              return buildRouteErrorResponse(
+                options.protocol,
+                502,
+                'invalid upstream completion response',
+              );
+            }
+            const out = convertChatCompletionToTextCompletion(payload, requestedModel);
+            if (!out) {
+              return buildRouteErrorResponse(
+                options.protocol,
+                502,
+                'invalid upstream completion response',
+              );
+            }
+            if (first === null) {
+              first = out;
+            }
+            const choices = Array.isArray(out.choices) ? out.choices : [];
+            for (const choice of choices) {
+              if (typeof choice === 'object' && choice !== null) {
+                const record = choice as Record<string, unknown>;
+                mergedChoices.push({
+                  ...record,
+                  ...(built.echo
+                    ? { text: `${built.prompts[index] ?? ''}${String(record.text ?? '')}` }
+                    : {}),
+                  index: mergedChoices.length,
+                });
+              }
+            }
+          }
+          if (!first) {
+            return buildRouteErrorResponse(
+              options.protocol,
+              502,
+              'empty upstream completion response',
+            );
+          }
+          return Response.json(
+            built.chatBodies.length === 1 && !built.echo
+              ? first
+              : { ...first, choices: mergedChoices },
+            { status: 200 },
+          );
+        })
+        .post('/v1/embeddings', async ({ body, request }) => {
+          const record =
+            typeof body === 'object' && body !== null
+              ? (body as Record<string, unknown>)
+              : null;
+          const input = record?.input;
+          const texts =
+            typeof input === 'string'
+              ? [input]
+              : Array.isArray(input) && input.every((item) => typeof item === 'string')
+                ? (input as string[])
+                : null;
+          if (texts === null) {
+            return buildRouteErrorResponse(
+              options.protocol,
+              400,
+              'input must be a string or an array of strings',
+            );
+          }
+          const model =
+            typeof record?.model === 'string' && record.model.length > 0
+              ? record.model
+              : 'local-embedding';
+          try {
+            const { embedTexts } = await import('../../inference/localEmbeddingProvider');
+            const vectors = await embedTexts(texts, request.signal);
+            return Response.json({
+              object: 'list',
+              data: vectors.map((embedding, index) => ({
+                object: 'embedding',
+                index,
+                embedding,
+              })),
+              model,
+              usage: { prompt_tokens: 0, total_tokens: 0 },
+            });
+          } catch {
+            return buildRouteErrorResponse(
+              options.protocol,
+              503,
+              'Embedding service unavailable',
+            );
+          }
+        })
         .get('/v1/models', () =>
           buildModelsResponse(options.protocol, options.providers),
         );
@@ -515,9 +730,14 @@ export function buildPinnedGatewayApp(options: PinnedGatewayAppOptions) {
       name: 'Yuna Local Model Gateway',
       protocol: options.protocol,
       // info 裸模型名列表（与 /v1/models 口径一致；显式 providerId:modelId 地址仍可锁定路由）
-      models: [...new Set(options.providers.flatMap((provider) =>
-        provider.models.map((model) => model.modelId),
-      ))],
+      models: [
+        ...new Set(options.providers.flatMap((provider) =>
+          provider.models.map((model) => model.modelId),
+        )),
+        ...(getActiveLocalLlmProviderAdapter()?.getModelCatalog() ?? []).map(
+          (model) => `${LOCAL_LLM_PROVIDER_ID}:${model.id}`,
+        ),
+      ],
     }))
     .use(buildProtocolApi(options));
 }

@@ -36,6 +36,17 @@ import { shouldReplayGoogleNativeContent } from '../compat/googleRequestShapingC
 // info gemini 哨兵后缀剥离（网关入口统一防线）
 import { stripGeminiGatewayModelSuffix } from '../../../../shared/utils/apiGateway';
 import { extractStepUsage, type AccumulatedUsage } from '../core/usageObserver';
+import type { AIAssistantRuntimeConfig } from '../core/types';
+import {
+  LOCAL_LLM_PROVIDER_ID,
+  parseLocalLlmModelAddress,
+} from '../../../../shared/localLlm/contracts';
+import { getActiveLocalLlmProviderAdapter } from '../../localLlm/LocalLlmProviderAdapterRegistry';
+import {
+  LocalLlmProviderError,
+  createLocalLlmUnavailableError,
+  type LocalLlmProviderConnection,
+} from '../../localLlm/LocalLlmProviderAdapter';
 
 const logger = aiLogger;
 
@@ -113,6 +124,8 @@ export interface MessageConfig {
   // info 上游身份头（本地模型网关按模型绑定的提供商标识注入：UA/x-opencode-session 等）
   // info 合并序：identityHeaders 先展开，客户端显式 headers 同名后置覆盖
   identityHeaders?: Record<string, string>;
+  // info 上游首包超时覆盖（毫秒）；本地 LLM 冷启动与长推理使用
+  startupTimeoutMs?: number;
 }
 
 /**
@@ -263,6 +276,11 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     onUsage,
     signal,
   } = config;
+  // 上游首包超时：本地 LLM 分支可传入更长阈值，避免冷启动或长推理被普通超时提前中止
+  const effectiveStartupTimeoutMs =
+    typeof config.startupTimeoutMs === 'number' && Number.isFinite(config.startupTimeoutMs)
+      ? Math.max(STARTUP_TIMEOUT_MS, Math.trunc(config.startupTimeoutMs))
+      : STARTUP_TIMEOUT_MS;
   const params = config.params as InputParams;
 
   const asClientError = (error: unknown): Error & { status: number } => {
@@ -313,50 +331,104 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     (config.headers?.['x-yuan-provider-key'] as string | undefined) ??
     (config.headers?.['X-Yuan-Provider-Key'] as string | undefined);
 
-  let resolvedAddress:
-    | Awaited<ReturnType<typeof resolveGatewayModelAddressCached>>
-    | undefined;
-  try {
-    if (headerProviderKey) {
-      // info header 模式：providerKey 来自 header，modelId 来自 body.model（纯模型名）
-      resolvedAddress = {
-        providerId: headerProviderKey,
-        apiModelId: modelString,
-        uniqueModelId: `${headerProviderKey}/${modelString}`,
-        provider: { id: headerProviderKey },
-      };
-    } else {
-      // info 兼容模式：从 body.model 解析 providerId:modelId（并校验 provider 真实存在）
-      // info 走共享缓存：同一模型地址在 TTL 内复用，避免重复扫描账户与密钥
-      resolvedAddress = await resolveGatewayModelAddressCached(modelString);
-    }
-  } catch (error) {
-    throw asClientError(error);
-  }
-
-  if (!resolvedAddress) {
-    throw asClientError(new Error('Failed to resolve gateway model address'));
-  }
-
-  const { providerId, apiModelId: modelId } = resolvedAddress;
-
   const isStreaming =
     config.streaming ??
     parsedGatewayRequest?.stream ??
     ('stream' in params && (params as { stream?: boolean }).stream === true);
 
-  // info 根据 providerKey 解析真实 provider 配置（apiKey、baseUrl 等）
-  // info resolveRuntimeConfigForAccount 期望格式为 "providerKey/modelId"（如 custom-custom8a/glm-5.2）
-  // info 避免使用全局默认 runtime，确保使用正确的凭据调用上游 API
-  const accountRef = `${providerId}/${modelId}`;
-  const providerRuntimeConfig =
-    await resolveRuntimeConfigForAccount(accountRef);
-  if (!providerRuntimeConfig) {
-    throw asClientError(
-      new Error(
-        `Provider "${providerId}" (model="${modelId}") 未找到或未配置有效的 API Key`,
-      ),
-    );
+  // info 显式本地分支：仅 strict local-llm: 前缀或 local-llm 请求头进入，跳过云端账户与密钥解析
+  const localModelId =
+    parseLocalLlmModelAddress(modelString) ??
+    (headerProviderKey === LOCAL_LLM_PROVIDER_ID ? modelString : null);
+  // 解析后的供应商标识
+  let providerId: string;
+  // 解析后的模型 ID
+  let modelId: string;
+  // 本次请求的运行时配置
+  let providerRuntimeConfig: AIAssistantRuntimeConfig;
+  if (localModelId !== null) {
+    const adapter = getActiveLocalLlmProviderAdapter();
+    if (!adapter) {
+      throw asClientError(
+        createLocalLlmUnavailableError('engine_unavailable', { reason: 'adapter_missing' }),
+      );
+    }
+    // 共享冷启动等待，按模型 singleflight；仅等待自身取消或超时
+    let connection: LocalLlmProviderConnection;
+    try {
+      connection = await adapter.ensureModelReady({ modelId: localModelId, signal });
+    } catch (error) {
+      throw asClientError(
+        error instanceof LocalLlmProviderError
+          ? error
+          : createLocalLlmUnavailableError('engine_unavailable', {
+              reason: 'readiness_failed',
+            }),
+      );
+    }
+    providerId = LOCAL_LLM_PROVIDER_ID;
+    modelId = localModelId;
+    const localCapabilities = connection.capabilities;
+    // 本地模型的运行时配置只在内存中使用，端点与令牌不落盘、不发渲染层
+    providerRuntimeConfig = {
+      providerKey: LOCAL_LLM_PROVIDER_ID,
+      accountId: LOCAL_LLM_PROVIDER_ID,
+      vendorId: LOCAL_LLM_PROVIDER_ID,
+      modelId,
+      modelRef: `${LOCAL_LLM_PROVIDER_ID}/${modelId}`,
+      baseUrl: connection.baseUrl,
+      apiKey: connection.token,
+      apiProtocol: 'openai-completions',
+      headers: {},
+      capabilities: {
+        contextWindow: connection.contextLength ?? 8192,
+        supportsTools: localCapabilities?.toolCalling === true,
+        supportsReasoning: localCapabilities?.reasoning === true,
+        supportsVision: localCapabilities?.vision === true,
+      },
+    };
+  } else {
+    let resolvedAddress:
+      | Awaited<ReturnType<typeof resolveGatewayModelAddressCached>>
+      | undefined;
+    try {
+      if (headerProviderKey) {
+        // info header 模式：providerKey 来自 header，modelId 来自 body.model（纯模型名）
+        resolvedAddress = {
+          providerId: headerProviderKey,
+          apiModelId: modelString,
+          uniqueModelId: `${headerProviderKey}/${modelString}`,
+          provider: { id: headerProviderKey },
+        };
+      } else {
+        // info 兼容模式：从 body.model 解析 providerId:modelId（并校验 provider 真实存在）
+        // info 走共享缓存：同一模型地址在 TTL 内复用，避免重复扫描账户与密钥
+        resolvedAddress = await resolveGatewayModelAddressCached(modelString);
+      }
+    } catch (error) {
+      throw asClientError(error);
+    }
+
+    if (!resolvedAddress) {
+      throw asClientError(new Error('Failed to resolve gateway model address'));
+    }
+
+    providerId = resolvedAddress.providerId;
+    modelId = resolvedAddress.apiModelId;
+
+    // info 根据 providerKey 解析真实 provider 配置（apiKey、baseUrl 等）
+    // info resolveRuntimeConfigForAccount 期望格式为 "providerKey/modelId"（如 custom-custom8a/glm-5.2）
+    // info 避免使用全局默认 runtime，确保使用正确的凭据调用上游 API
+    const accountRef = `${providerId}/${modelId}`;
+    const resolvedRuntimeConfig = await resolveRuntimeConfigForAccount(accountRef);
+    if (!resolvedRuntimeConfig) {
+      throw asClientError(
+        new Error(
+          `Provider "${providerId}" (model="${modelId}") 未找到或未配置有效的 API Key`,
+        ),
+      );
+    }
+    providerRuntimeConfig = resolvedRuntimeConfig;
   }
 
   logger.info(
@@ -576,16 +648,16 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
         startupTimeout = setTimeout(() => {
           if (startupState === 'pending') {
             logger.warn(
-              `[GatewayProxy] 上游首包响应超时（${STARTUP_TIMEOUT_MS}ms），中止流`,
+            `[GatewayProxy] 上游首包响应超时（${effectiveStartupTimeoutMs}ms），中止流`,
             );
             abortController.abort();
             fail(
               new Error(
-                `Gateway upstream timeout: no response within ${STARTUP_TIMEOUT_MS / 1000}s`,
+                `Gateway upstream timeout: no response within ${effectiveStartupTimeoutMs / 1000}s`,
               ),
             );
           }
-        }, STARTUP_TIMEOUT_MS);
+        }, effectiveStartupTimeoutMs);
 
         try {
           // 调用系统轮次装配层，使用组合信号（HTTP 请求信号 + 流取消信号）

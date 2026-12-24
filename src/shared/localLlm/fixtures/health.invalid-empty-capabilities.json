@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "value": {
+    "protocolVersion": 1,
+    "moduleVersion": "1.0.0",
+    "ready": true,
+    "capabilitiesSummary": {
+      "backends": [],
+      "features": [],
+      "modelCount": 0
+    }
+  }
+}

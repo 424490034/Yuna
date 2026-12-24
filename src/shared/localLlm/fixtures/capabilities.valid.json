@@ -1,0 +1,67 @@
+{
+  "ok": true,
+  "value": {
+    "protocolVersion": 1,
+    "moduleVersion": "1.0.0",
+    "hardware": {
+      "platform": "win32",
+      "arch": "x64",
+      "cpuModel": "Example CPU 8-Core",
+      "logicalCores": 16,
+      "totalMemoryBytes": 68719476736,
+      "availableMemoryBytes": 34359738368,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "Example GPU",
+          "vendor": "nvidia",
+          "memoryBytes": 25769803776,
+          "backend": "cuda"
+        }
+      ]
+    },
+    "backends": [
+      {
+        "kind": "cpu",
+        "available": true,
+        "deviceCount": 1,
+        "version": null
+      },
+      {
+        "kind": "cuda",
+        "available": true,
+        "deviceCount": 1,
+        "version": "12.4"
+      }
+    ],
+    "modelCapabilities": {
+      "text": true,
+      "vision": true,
+      "toolCalling": true,
+      "streaming": true,
+      "reasoning": true,
+      "speculativeDecoding": true,
+      "lora": true
+    },
+    "advancedParameters": {
+      "contextSize": true,
+      "gpuLayers": true,
+      "threads": true,
+      "batchSize": true,
+      "ubatchSize": true,
+      "flashAttention": true,
+      "kvCacheQuantization": true,
+      "mmap": true,
+      "ropeScaling": true,
+      "tensorSplit": true,
+      "lora": true,
+      "visionProjector": true,
+      "speculativeDecoding": true,
+      "moeOffload": true,
+      "mlock": true,
+      "chatTemplate": true,
+      "extraArgs": true,
+      "thinking": true
+    }
+  }
+}

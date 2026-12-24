@@ -1,5 +1,21 @@
 export enum IpcMainKey {
   IpcExample = 'ipc-example',
+  // 本地 LLM 管理窗口订阅状态推送
+  LocalLlmSubscribe = 'local-llm:subscribe',
+  // 本地 LLM 管理窗口退订状态推送
+  LocalLlmUnsubscribe = 'local-llm:unsubscribe',
+  // 本地 LLM 管理窗口主动拉取快照
+  LocalLlmSnapshotRequest = 'local-llm:snapshot:request',
+  // 本地 LLM 主进程向订阅窗口推送快照
+  LocalLlmSnapshotChanged = 'local-llm:snapshot:changed',
+  // 打开本地 LLM 模块文件夹选择框
+  LocalLlmPickModuleFolder = 'local-llm:module:pick-folder',
+  // 打开本地 LLM 模块文件选择框
+  LocalLlmPickModuleFile = 'local-llm:module:pick-file',
+  // 打开本地 LLM 数据集输入文件选择框
+  LocalLlmPickDatasetInput = 'local-llm:dataset:pick-input',
+  // 打开 Super Agent 模块文件夹选择框
+  SuperAgentPickModuleFolder = 'super-agent:module:pick-folder',
   MinMainWindow = 'min-main-window',
   MaxMainWindow = 'max-main-window',
   RestoreWindow = 'restore-window',

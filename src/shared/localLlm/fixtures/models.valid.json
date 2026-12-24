@@ -1,0 +1,51 @@
+{
+  "ok": true,
+  "value": {
+    "protocolVersion": 1,
+    "scannedAt": "2026-12-19T00:00:00.000Z",
+    "models": [
+      {
+        "id": "qwen2.5-7b-instruct:q4_k_m",
+        "displayName": "Qwen2.5 7B Instruct",
+        "family": "qwen2.5",
+        "architecture": "qwen2",
+        "quantization": "Q4_K_M",
+        "parameterCount": 7615616512,
+        "contextLength": 32768,
+        "sizeBytes": 4683073952,
+        "capabilities": {
+          "text": true,
+          "vision": true,
+          "toolCalling": true,
+          "streaming": true,
+          "reasoning": true,
+          "speculativeDecoding": true,
+          "lora": true
+        },
+        "pairing": {
+          "primary": {
+            "file": "qwen2.5-7b-instruct-q4_k_m.gguf",
+            "sizeBytes": 4683073952
+          },
+          "mmproj": {
+            "file": "qwen2.5-7b-vision-mmproj-f16.gguf",
+            "sizeBytes": 1352463360
+          },
+          "draft": {
+            "file": "qwen2.5-0.5b-draft-q8_0.gguf",
+            "sizeBytes": 531628032
+          },
+          "lora": [
+            {
+              "file": "adapters/sql-lora.gguf",
+              "sizeBytes": 33554432
+            }
+          ]
+        },
+        "loadable": true,
+        "estimatedMemoryBytes": 12884901888,
+        "unavailableReason": null
+      }
+    ]
+  }
+}

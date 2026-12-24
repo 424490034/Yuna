@@ -66,7 +66,8 @@ export type YunaWindowKind =
   | 'browser'
   | 'terminal'
   | 'edgeBrowser'
-  | 'harness';
+  | 'harness'
+  | 'localLlm';
 
 /** async 窗口注册表条目 */
 interface YunaWindowEntry {
@@ -94,6 +95,9 @@ const childIdsByHost = new Map<string, Map<string, string>>();
 
 /** Harness 工作台窗口 id 集合（全局单例复用；OSA 窗口沿用该窗池与历史命名） */
 const harnessWinIds = new Set<string>();
+
+/** 本地 LLM 管理窗口 id 集合（全局单例复用） */
+const localLlmWinIds = new Set<string>();
 
 /** 平台窗口 → yunaWinId 映射（幂等登记；同时用于 IDE 退出时排除平台窗口） */
 const platformWindowIds = new WeakMap<BrowserWindow, string>();
@@ -144,6 +148,7 @@ const resolveWindowTitle = (
 ): string => {
   if (kind === 'browser') return 'Yuna 浏览器';
   if (kind === 'terminal') return 'Yuna 终端';
+  if (kind === 'localLlm') return '本地 LLM';
   if (surface === 'osa') return 'Super Agent';
   if (surface === 'editor') return 'Yuna Editor';
   return 'Yuna Agent';
@@ -162,10 +167,13 @@ const createYunaWindowUrl = (opts: {
   extraParams?: Record<string, string>;
   /** 页面入口（ide / osa），缺省 ide */
   page?: 'ide' | 'osa';
+  /** 页面 hash 路由，缺省为布局路由 /yuna */
+  route?: string;
 }): string =>
   buildYunaWindowUrl(createIdeBaseUrl(opts.page ?? 'ide'), {
     ...opts,
     bootAnimParam: BOOT_ANIM_URL_PARAM,
+    ...(opts.route ? { route: opts.route } : {}),
   });
 
 /** 在主显示器工作区内居中计算窗口尺寸与位置 */
@@ -270,6 +278,7 @@ const reapOrphanTerminalSessions = (): void => {
 const cleanupEntry = (entry: YunaWindowEntry): void => {
   entriesByYunaId.delete(entry.yunaWinId);
   harnessWinIds.delete(entry.yunaWinId);
+  localLlmWinIds.delete(entry.yunaWinId);
   // info 注销该窗口的全部主题订阅，避免窗口关闭后订阅表残留
   windowBroadcastCenter.removeWindow('yuna', entry.yunaWinId);
   // info 窗口销毁即释放其持有的进程级暂停，避免暂停门永久泄漏
@@ -491,6 +500,8 @@ const createYunaWindow = (opts: {
   extraParams?: Record<string, string>;
   /** 页面入口（ide / osa），缺省 ide */
   page?: 'ide' | 'osa';
+  /** 页面 hash 路由，缺省为布局路由 /yuna */
+  route?: string;
 }): YunaWindowEntry => {
   const yunaWinId = randomUUID();
   const yunaWindowIconPath = path.join(
@@ -599,6 +610,7 @@ const createYunaWindow = (opts: {
         bootAnim: claimBootAnimPlayback() ? '1' : '0',
         extraParams: opts.extraParams,
         page: opts.page,
+        route: opts.route,
       }),
     );
   })().catch(() => undefined);
@@ -837,6 +849,38 @@ export const openYunaOsaWindow = (options: YunaWindowOsaOpenOptions = {}): 'focu
     created.hostYunaWinId = created.yunaWinId;
   }
   harnessWinIds.add(created.yunaWinId);
+  return 'created';
+};
+
+/**
+ * 打开或聚焦本地 LLM 管理窗口（全局单例，加载 ide.html#/local-llm）。
+ */
+export const openLocalLlmWindow = (options: {
+  // 调用方窗口 yunaWinId（未知时不挂宿主，以自身为宿主）
+  hostYunaWinId?: string;
+} = {}): 'focused' | 'created' => {
+  for (const winId of localLlmWinIds) {
+    const entry = entriesByYunaId.get(winId);
+    if (entry && !entry.win.isDestroyed()) {
+      focusEntry(entry);
+      return 'focused';
+    }
+    localLlmWinIds.delete(winId);
+  }
+  const callerId = options.hostYunaWinId;
+  const host = callerId && entriesByYunaId.has(callerId) ? callerId : '';
+  const created = createYunaWindow({
+    kind: 'localLlm',
+    surface: null,
+    hostYunaWinId: host,
+    route: '/local-llm',
+  });
+  if (host) {
+    bindChildToHost(host, resolveChildKey('localLlm', null), created.yunaWinId);
+  } else {
+    created.hostYunaWinId = created.yunaWinId;
+  }
+  localLlmWinIds.add(created.yunaWinId);
   return 'created';
 };
 

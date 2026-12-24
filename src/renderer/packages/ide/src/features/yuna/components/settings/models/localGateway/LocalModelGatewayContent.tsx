@@ -8,6 +8,7 @@ import type { LocalModelGatewayView } from '../../../../../../../../../../shared
 import type { ProviderAccount } from '../../../../types/codeCli';
 import { useOpenClawProviderAccounts } from '../../../../hooks/codeCli/useOpenClawProviderAccounts';
 import { useI18n } from '../../../../i18n';
+import { LocalLlmEntryCard } from '../../../../../localLlm/components/LocalLlmEntryCard';
 import { LocalModelGatewayCard } from './LocalModelGatewayCard';
 import { LocalModelGatewayReadonlyCard } from './LocalModelGatewayReadonlyCard';
 import {
@@ -109,6 +110,7 @@ export function LocalModelGatewayContent() {
 
   return (
     <div className="ref-settings-panel ref-settings-panel--local-gateway">
+      <LocalLlmEntryCard />
       <p className="ref-settings-models-hint">{t('settings.localModelGateway.hint')}</p>
 
       <div className="ref-local-gateway-toolbar">

@@ -10,6 +10,10 @@ import {
   type LocalModelGatewayProviderProtocol,
 } from '../../../../../shared/ide/localModelGateway';
 import { localModelGatewayRegistry } from './LocalModelGatewayRegistry';
+import { LOCAL_LLM_PROVIDER_ID } from '../../../../../shared/localLlm/contracts';
+
+// 本地模型在网关模型列表与 CLI 选项中的 providerId 标识
+const LOCAL_LLM_ROUTE_PROVIDER_ID = LOCAL_LLM_PROVIDER_ID;
 
 // info 已配置网关解析结果
 export interface ConfiguredGatewayRuntime {
@@ -59,6 +63,32 @@ export function resolveConfiguredGatewayRuntime(
     .gateways.find((item) => item.id === id);
   if (!gateway) return null;
   if (options?.requireRunning !== false && !gateway.status.running) return null;
+  // 本地模型显式路由：providerId 锁定为 local-llm 或模型地址带 local-llm: 前缀时直达本地模型适配器
+  const bareLocalId = requested.startsWith(`${LOCAL_LLM_ROUTE_PROVIDER_ID}:`)
+    ? requested.slice(LOCAL_LLM_ROUTE_PROVIDER_ID.length + 1)
+    : requested;
+  if (
+    options?.lockedProviderId === LOCAL_LLM_ROUTE_PROVIDER_ID ||
+    (!options?.lockedProviderId && requested.startsWith(`${LOCAL_LLM_ROUTE_PROVIDER_ID}:`))
+  ) {
+    const modelLabel = bareLocalId;
+    return {
+      gatewayId: gateway.id,
+      gatewayName: gateway.name,
+      baseUrl: buildLocalModelGatewayBaseUrl(
+        LOCAL_MODEL_GATEWAY_LOOPBACK_HOST,
+        gateway.port,
+      ),
+      apiKey: gateway.apiKey,
+      protocol: gateway.protocol,
+      providerProtocol: mapGatewayProtocolToProviderProtocol(gateway.protocol),
+      providerId: LOCAL_LLM_ROUTE_PROVIDER_ID,
+      providerLabel: '本地模型',
+      modelId: `${LOCAL_LLM_ROUTE_PROVIDER_ID}:${bareLocalId}`,
+      modelLabel,
+      running: gateway.status.running,
+    };
+  }
   // info 有锁定供应商时精确匹配（组合不存在返回 null），无锁定沿用按优先级挑选首个候选
   const binding = resolveLocalGatewayProviderBinding(
     gateway.providers,

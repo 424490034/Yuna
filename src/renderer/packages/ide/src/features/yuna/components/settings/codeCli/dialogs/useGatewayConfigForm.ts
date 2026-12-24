@@ -10,6 +10,7 @@ import {
   findGatewayModelOption,
 } from '../gatewayOptions';
 import { useGatewayConfigSubmit } from './useGatewayConfigSubmit';
+import { localLlmApi } from '../../../../../localLlm/apis/localLlmApi';
 import type { GatewayConfigDialogProps } from './gatewayConfig.types';
 
 // info 网关配置弹窗表单 hook
@@ -91,9 +92,19 @@ export function useGatewayConfigForm({
     [gateways, selectedGatewayId],
   );
   // info 已配置网关模型选项
+  // 本地模型目录（用于在网关模型下拉追加 local-llm: 本地模型选项）
+  const [localModels, setLocalModels] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    localLlmApi.adventureModels().then((list) => {
+      if (alive) setLocalModels(list.map((m) => ({ id: m.id, name: m.name })));
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [open]);
   const gatewayModelOptions = useMemo(
-    () => (selectedGateway ? collectGatewayModelOptions(selectedGateway) : []),
-    [selectedGateway],
+    () => (selectedGateway ? collectGatewayModelOptions(selectedGateway, localModels) : []),
+    [selectedGateway, localModels],
   );
 
   // info 已配置模式：网关列表到达后补齐默认选择（已有选择时保留，便于提示已停止）

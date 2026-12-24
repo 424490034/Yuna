@@ -1,0 +1,134 @@
+{
+  "revision": 7,
+  "updatedAt": "2026-12-19T00:00:00.000Z",
+  "managerState": "ready",
+  "configured": true,
+  "module": {
+    "moduleId": "developer.local-llm",
+    "moduleVersion": "1.0.0",
+    "platform": "win32",
+    "arch": "x64",
+    "hostProtocol": {
+      "min": 1,
+      "max": 1
+    }
+  },
+  "capabilities": {
+    "protocolVersion": 1,
+    "moduleVersion": "1.0.0",
+    "hardware": {
+      "platform": "win32",
+      "arch": "x64",
+      "cpuModel": "Example CPU 8-Core",
+      "logicalCores": 16,
+      "totalMemoryBytes": 68719476736,
+      "availableMemoryBytes": 34359738368,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "Example GPU",
+          "vendor": "nvidia",
+          "memoryBytes": 25769803776,
+          "backend": "cuda"
+        }
+      ]
+    },
+    "backends": [
+      {
+        "kind": "cpu",
+        "available": true,
+        "deviceCount": 1,
+        "version": null
+      },
+      {
+        "kind": "cuda",
+        "available": true,
+        "deviceCount": 1,
+        "version": "12.4"
+      }
+    ],
+    "modelCapabilities": {
+      "text": true,
+      "vision": true,
+      "toolCalling": true,
+      "streaming": true,
+      "reasoning": true,
+      "speculativeDecoding": true,
+      "lora": true
+    },
+    "advancedParameters": {
+      "contextSize": true,
+      "gpuLayers": true,
+      "threads": true,
+      "batchSize": true,
+      "ubatchSize": true,
+      "flashAttention": true,
+      "kvCacheQuantization": true,
+      "mmap": true,
+      "ropeScaling": true,
+      "tensorSplit": true,
+      "lora": true,
+      "visionProjector": true,
+      "speculativeDecoding": true,
+      "moeOffload": true,
+      "mlock": true,
+      "chatTemplate": true,
+      "extraArgs": true,
+      "thinking": true
+    }
+  },
+  "models": [
+    {
+      "id": "qwen2.5-7b-instruct:q4_k_m",
+      "displayName": "Qwen2.5 7B Instruct",
+      "family": "qwen2.5",
+      "quantization": "Q4_K_M",
+      "parameterCount": 7615616512,
+      "contextLength": 32768,
+      "sizeBytes": 4683073952,
+      "capabilities": {
+        "text": true,
+        "vision": true,
+        "toolCalling": true,
+        "streaming": true,
+        "reasoning": true,
+        "speculativeDecoding": true,
+        "lora": true
+      },
+      "resources": {
+        "hasPrimary": true,
+        "hasMmproj": true,
+        "hasDraft": true,
+        "loraCount": 1
+      },
+      "estimatedMemoryBytes": 12884901888,
+      "loadable": true,
+      "instanceId": "inst-1",
+      "instanceState": "ready"
+    }
+  ],
+  "instances": [
+    {
+      "id": "inst-1",
+      "modelId": "qwen2.5-7b-instruct:q4_k_m",
+      "state": "ready",
+      "backend": "cuda",
+      "progress": null,
+      "activeRequests": 0,
+      "queuedRequests": 0,
+      "loadedAt": "2026-12-19T00:01:00.000Z",
+      "lastUsedAt": "2026-12-19T00:02:00.000Z",
+      "canUnload": true
+    }
+  ],
+  "activities": [
+    {
+      "kind": "downloading",
+      "targetId": "qwen2.5-7b-instruct:q4_k_m",
+      "percent": 42
+    }
+  ],
+  "userMessage": null,
+  "canSelectModule": true,
+  "canScanModels": true
+}

@@ -306,12 +306,14 @@ app.on('will-quit', () => {
   })();
 });
 
-// info osa-server 随 IDE 退出优雅停机（54 号设计 V2；未启动时为空操作）
+// info Super Agent 外部模块随 IDE 退出停机（未配置/未启动时为空操作）
 app.on('will-quit', () => {
   void (async () => {
     try {
-      const { stopOsaServer } = await import('./utils/osa/serverHost/osaServerHost');
-      await stopOsaServer();
+      const { shutdownSuperAgentService } = await import(
+        './utils/superAgent/SuperAgentServiceRuntime'
+      );
+      await shutdownSuperAgentService();
     } catch {
       /* osa 未初始化时忽略 */
     }
@@ -802,16 +804,13 @@ const startGatewayTask = async (win: BrowserWindow | null): Promise<void> => {
   await deploySkillsAndStartGateway(target);
 };
 
-/** 启动 osa-server 常驻进程：不依赖 Super Agent 窗口，确保定时任务调度器持续运行 */
+/** 初始化 Super Agent 模块加载器：未配置模块时保持未配置，不启动后端 */
 const startOsaServerTask = async (): Promise<void> => {
-  const { ensureOsaServer } = await import(
-    './utils/osa/serverHost/osaServerHost'
+  const { startSuperAgentService } = await import(
+    './utils/superAgent/SuperAgentServiceRuntime'
   );
-  const port = await ensureOsaServer();
-  if (port === null) {
-    throw new Error('osa-server 启动失败（二进制缺失或端口未就绪）');
-  }
-  log.info(`[osa-host] osa-server 已就绪，端口 ${port}`);
+  await startSuperAgentService();
+  log.info('[super-agent-host] 模块加载器初始化完成（未配置时不会启动后端）');
 };
 
 /**
@@ -1190,6 +1189,18 @@ const createWindow = async () => {
       },
     },
     {
+      // info 初始化本地 LLM 服务：无配置或启动失败只进入快照与诊断，不阻断宿主启动
+      name: 'start-local-llm-service',
+      phase: 'deferred',
+      retry: DEFERRED_TASK_RETRY,
+      run: async () => {
+        const { startLocalLlmService } = await import(
+          './utils/localLlm/LocalLlmServiceRuntime'
+        );
+        await startLocalLlmService();
+      },
+    },
+    {
       name: 'sync-download-cli-endpoint',
       phase: 'critical',
       run: syncDownloadCliEndpoint,
@@ -1454,6 +1465,28 @@ const createIdeDebugSession = async () => {
           './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
         );
         await startAllEnabledLocalModelGateways();
+      },
+    },
+    {
+      // info 初始化本地 LLM 服务：无配置或启动失败只进入快照与诊断，不阻断宿主启动
+      name: 'start-local-llm-service',
+      phase: 'deferred',
+      retry: DEFERRED_TASK_RETRY,
+      run: async () => {
+        const { startLocalLlmService } = await import(
+          './utils/localLlm/LocalLlmServiceRuntime'
+        );
+        await startLocalLlmService();
+      },
+    },
+    {
+      // info IDE 调试会话同样初始化下载引擎，确保下载中心可用
+      name: 'init-aria2',
+      phase: 'deferred',
+      retry: DEFERRED_TASK_RETRY,
+      run: async () => {
+        const aria2Module = await ensureAria2ApplicationLoaded();
+        aria2Module?.Aria2Application.init();
       },
     },
     {
@@ -1781,6 +1814,17 @@ function runShutdownCleanupOnce(): Promise<void> {
       await disposeToolExecRuntime();
     } catch (toolExecErr) {
       log.error(`[shutdown] 释放 tool_exec worker 出错: ${toolExecErr}`);
+    }
+
+    // info 停止本地 LLM 服务并释放引擎进程树
+    try {
+      log.info('[shutdown] 停止本地 LLM 服务');
+      const { shutdownLocalLlmService } = await import(
+        './utils/localLlm/LocalLlmServiceRuntime'
+      );
+      await shutdownLocalLlmService();
+    } catch (localLlmErr) {
+      log.error(`[shutdown] 停止本地 LLM 服务出错: ${localLlmErr}`);
     }
 
     // info 停止 OpenClaw Gateway

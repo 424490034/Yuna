@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "contract": "local-llm-v1",
+  "description": "跨语言契约夹具索引：target 指向校验入口，expect 为 valid 或 invalid，invalid 时 faultCode 为期望的稳定故障码。",
+  "host": {
+    "protocolVersion": 1,
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "cases": [
+    {
+      "id": "manifest/valid",
+      "target": "manifest",
+      "file": "manifest.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "manifest/unknown-field",
+      "target": "manifest",
+      "file": "manifest.invalid-unknown-field.json",
+      "expect": "invalid",
+      "faultCode": "module_manifest_unknown_field"
+    },
+    {
+      "id": "manifest/traversal",
+      "target": "manifest",
+      "file": "manifest.invalid-traversal.json",
+      "expect": "invalid",
+      "faultCode": "module_manifest_path_unsafe"
+    },
+    {
+      "id": "manifest/absolute-path",
+      "target": "manifest",
+      "file": "manifest.invalid-absolute-path.json",
+      "expect": "invalid",
+      "faultCode": "module_manifest_path_unsafe"
+    },
+    {
+      "id": "manifest/invalid-hash",
+      "target": "manifest",
+      "file": "manifest.invalid-hash.json",
+      "expect": "invalid",
+      "faultCode": "module_manifest_hash_invalid"
+    },
+    {
+      "id": "manifest/protocol-incompatible",
+      "target": "manifest",
+      "file": "manifest.invalid-protocol.json",
+      "expect": "invalid",
+      "faultCode": "protocol_incompatible"
+    },
+    {
+      "id": "manifest/platform-incompatible",
+      "target": "manifest",
+      "file": "manifest.invalid-platform.json",
+      "expect": "invalid",
+      "faultCode": "platform_unsupported"
+    },
+    {
+      "id": "manifest/arch-incompatible",
+      "target": "manifest",
+      "file": "manifest.invalid-arch.json",
+      "expect": "invalid",
+      "faultCode": "arch_unsupported"
+    },
+    {
+      "id": "manifest/entrypoint-not-in-files",
+      "target": "manifest",
+      "file": "manifest.invalid-entrypoint.json",
+      "expect": "invalid",
+      "faultCode": "module_manifest_entrypoint_missing"
+    },
+    {
+      "id": "manifest/duplicate-file",
+      "target": "manifest",
+      "file": "manifest.invalid-duplicate-file.json",
+      "expect": "invalid",
+      "faultCode": "module_manifest_duplicate_file"
+    },
+    {
+      "id": "manifest/backslash-path",
+      "target": "manifest",
+      "file": "manifest.invalid-backslash.json",
+      "expect": "invalid",
+      "faultCode": "module_manifest_path_unsafe"
+    },
+    {
+      "id": "handshake/valid",
+      "target": "handshake",
+      "file": "handshake.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "handshake/protocol-incompatible",
+      "target": "handshake",
+      "file": "handshake.invalid-protocol.json",
+      "expect": "invalid",
+      "faultCode": "process_handshake_failed"
+    },
+    {
+      "id": "health/valid",
+      "target": "health",
+      "file": "health.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "health/empty-capabilities",
+      "target": "health",
+      "file": "health.invalid-empty-capabilities.json",
+      "expect": "invalid",
+      "faultCode": "engine_protocol_error"
+    },
+    {
+      "id": "capabilities/valid",
+      "target": "capabilities",
+      "file": "capabilities.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "capabilities/empty",
+      "target": "capabilities",
+      "file": "capabilities.invalid-empty.json",
+      "expect": "invalid",
+      "faultCode": "engine_protocol_error"
+    },
+    {
+      "id": "models/valid",
+      "target": "models",
+      "file": "models.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "models/valid-empty",
+      "target": "models",
+      "file": "models.valid-empty.json",
+      "expect": "valid"
+    },
+    {
+      "id": "models/resource-path-unsafe",
+      "target": "models",
+      "file": "models.invalid-resource-path.json",
+      "expect": "invalid",
+      "faultCode": "engine_protocol_error"
+    },
+    {
+      "id": "scan/request-valid",
+      "target": "scanRequest",
+      "file": "scan.request.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "scan/response-valid",
+      "target": "scanResponse",
+      "file": "scan.response.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "load/request-valid",
+      "target": "loadRequest",
+      "file": "load.request.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "load/request-timeout-too-small",
+      "target": "loadRequest",
+      "file": "load.request.invalid-timeout.json",
+      "expect": "invalid",
+      "faultCode": "engine_request_invalid"
+    },
+    {
+      "id": "load/request-unknown-field",
+      "target": "loadRequest",
+      "file": "load.request.invalid-unknown-field.json",
+      "expect": "invalid",
+      "faultCode": "engine_request_invalid"
+    },
+    {
+      "id": "load/response-valid",
+      "target": "loadResponse",
+      "file": "load.response.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "load/response-invalid-state",
+      "target": "loadResponse",
+      "file": "load.response.invalid-state.json",
+      "expect": "invalid",
+      "faultCode": "engine_protocol_error"
+    },
+    {
+      "id": "unload/request-valid",
+      "target": "unloadRequest",
+      "file": "unload.request.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "unload/response-valid",
+      "target": "unloadResponse",
+      "file": "unload.response.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "instances/response-valid",
+      "target": "instances",
+      "file": "instances.response.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "error/envelope-valid",
+      "target": "errorEnvelope",
+      "file": "error.envelope.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "error/envelope-sensitive-key",
+      "target": "errorEnvelope",
+      "file": "error.envelope.invalid-sensitive-key.json",
+      "expect": "invalid",
+      "faultCode": "engine_protocol_error"
+    },
+    {
+      "id": "chat/request-valid",
+      "target": "chatRequest",
+      "file": "chat.request.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "chat/request-empty-messages",
+      "target": "chatRequest",
+      "file": "chat.request.invalid-messages.json",
+      "expect": "invalid",
+      "faultCode": "chat_request_invalid"
+    },
+    {
+      "id": "chat/completion-valid",
+      "target": "chatCompletion",
+      "file": "chat.completion.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "chat/chunk-valid",
+      "target": "chatChunk",
+      "file": "chat.chunk.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "snapshot/valid",
+      "target": "snapshot",
+      "file": "snapshot.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "snapshot/unavailable-valid",
+      "target": "snapshot",
+      "file": "snapshot.unavailable.valid.json",
+      "expect": "valid"
+    },
+    {
+      "id": "snapshot/raw-user-message",
+      "target": "snapshot",
+      "file": "snapshot.invalid-user-message.json",
+      "expect": "invalid",
+      "faultCode": "internal_error"
+    }
+  ]
+}

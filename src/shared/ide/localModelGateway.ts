@@ -1,6 +1,7 @@
 // info 本地模型网关跨进程契约：配置结构、入站协议映射与地址拼装纯函数
 
 import { stripGeminiGatewayModelSuffix } from '../utils/apiGateway';
+import { LOCAL_LLM_PROVIDER_ID } from '../localLlm/contracts';
 
 // info 网关入站协议枚举（决定暴露的协议路径）
 export const LOCAL_MODEL_GATEWAY_PROTOCOLS = [
@@ -419,6 +420,8 @@ export function normalizeLocalModelGatewayProviders(
     const providerId =
       typeof source.providerId === 'string' ? source.providerId.trim() : '';
     if (!providerId || seen.has(providerId)) continue;
+    // info 本地 LLM 使用专用显式分支，不允许被普通供应商绑定占用该保留 id
+    if (providerId === LOCAL_LLM_PROVIDER_ID) continue;
     const models = normalizeLocalModelGatewayModels(source.models);
     if (models.length === 0) continue;
     seen.add(providerId);

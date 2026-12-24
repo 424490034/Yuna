@@ -84,7 +84,6 @@
     "uv:download": "node scripts/download-binaries.js",
     "agent-browser:download": "node scripts/download-bundled-agent-browser.mjs",
     "binaries:download": "node scripts/download-binaries.js",
-    "oad:prepare": "node scripts/build-open-agent-docs.mjs",
     "tokenizer:tables": "node scripts/build-tokenizer-tables.mjs",
     "download:binaries": "node scripts/download-binaries.js && pnpm run install:exe",
     "prepare:filee": "node scripts/prepare-filee.mjs",
@@ -1322,6 +1321,22 @@
       {
         "from": "./resources/team-experts/",
         "to": "resources/team-experts/"
+      },
+      {
+        "from": "./resources/local-llm/",
+        "to": "resources/local-llm/"
+      },
+      {
+        "from": "./node_modules/pyodide",
+        "to": "resources/local-llm/python-sandbox/pyodide",
+        "filter": [
+          "!**/*.map",
+          "!**/test/**"
+        ]
+      },
+      {
+        "from": "./resources/super-agent/",
+        "to": "resources/super-agent/"
       },
       {
         "from": "./resources/builtin-team/",
