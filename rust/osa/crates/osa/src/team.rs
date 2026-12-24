@@ -59,6 +59,35 @@ pub fn migrate() {
             last_run real not null default 0
         )",
     );
+    // 子代理映射：Team Core 子任务编号（task-1）→ 派去执行的 osa 数字任务 id
+    crate::db::batch(
+        "create table if not exists team_task_map(
+            team_task text primary key,
+            osa_task integer,
+            created real not null default 0
+        )",
+    );
+}
+
+/// 记一条子代理映射：Team Core 子任务编号（task-1）→ 派去执行的 osa 数字任务 id。
+/// 同一子任务重派时覆盖旧映射；空编号或非法任务 id 不写。
+pub fn map_subagent_task(team_task: &str, osa_task: i64) {
+    let id = team_task.trim();
+    if id.is_empty() || osa_task <= 0 {
+        return;
+    }
+    crate::db::exec(
+        "insert into team_task_map(team_task, osa_task, created) values(?, ?, ?)
+        on conflict(team_task) do update set osa_task=excluded.osa_task, created=excluded.created",
+        params![id, osa_task, py::now()],
+    );
+}
+
+/// 查子代理映射：Team Core 子任务编号对应的 osa 数字任务 id；没派过子代理是 None
+pub fn osa_task_of(team_task: &str) -> Option<i64> {
+    crate::db::row("select osa_task from team_task_map where team_task=?", params![team_task.trim()])
+        .and_then(|r| r.oi(0))
+        .filter(|id| *id > 0)
 }
 
 /// 一个群是否开启了团队模式
@@ -483,6 +512,8 @@ async fn tool_spawn_subagent(chat: &Value, call: &registry::Call, actor: &str, a
     let task = crate::router::runtime(call.bot_id())
         .dispatch(crate::router::Dispatch { goal, mode: "single".into(), background: true, chat_id: Some(chat_id), team_actor: Some(child_actor.clone()), ..Default::default() })
         .await;
+    // 记映射（子任务编号 → 子代理的 osa 任务 id）：任务板的展开详情靠它拉「子代理流水」
+    map_subagent_task(&child_task_id, task.id);
     let timeout_s = crate::config::get_i64("limits.team_subagent_timeout_s", 1800).clamp(60, 7200);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_s as u64);
     loop {
@@ -1423,6 +1454,29 @@ mod tests {
         let raw = crate::db::scalar("select args from task_runs where task_id=?", params![990_001]);
         let args: Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).unwrap();
         assert_eq!(args["team_actor"].as_str(), Some("sub:12/sub-1"));
+    }
+
+    #[test]
+    fn subagent_task_map_roundtrip_and_overwrite() {
+        setup();
+        // 没派过：查不到
+        assert_eq!(osa_task_of("task-1"), None);
+        // 写入后能查到
+        map_subagent_task("task-1", 42);
+        assert_eq!(osa_task_of("task-1"), Some(42));
+        // 同一子任务重派：覆盖旧映射
+        map_subagent_task("task-1", 43);
+        assert_eq!(osa_task_of("task-1"), Some(43));
+        // 编号两边空白与非法 id 不入库
+        map_subagent_task("  task-2  ", 7);
+        assert_eq!(osa_task_of("task-2"), Some(7));
+        map_subagent_task("", 9);
+        map_subagent_task("task-3", 0);
+        map_subagent_task("task-3", -5);
+        assert_eq!(osa_task_of("task-3"), None);
+        assert_eq!(osa_task_of("  "), None);
+        // created 落了时间
+        assert!(crate::db::scalar_i64("select count(*) from team_task_map where created > 0", params![]) > 0);
     }
 
     #[test]

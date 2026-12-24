@@ -391,6 +391,14 @@ async fn task_detail(Path(task_id): Path<i64>) -> Res {
     ok(json!({"task": live(t), "steps": tasklog::steps(task_id)}))
 }
 
+/// 子代理映射查询：Team Core 子任务编号（task-1）→ 派去执行的 osa 数字任务 id。
+/// 没派过子代理是常态，返回 404，前端静默处理
+async fn team_task_map(Path(team_task): Path<String>) -> Res {
+    team::osa_task_of(&team_task)
+        .map(|id| ok(json!({"osaTask": id})))
+        .unwrap_or_else(|| Err(ApiError::not_found(t!("没有这个子代理映射"))))
+}
+
 async fn cancel_task(Path(task_id): Path<i64>) -> Res {
     ok(json!({"result": router::cancel(task_id, &t!("用户在界面上取消"))}))
 }
@@ -616,6 +624,7 @@ pub fn app() -> Router {
         .route("/api/tasks/{task_id}", get(task_detail))
         .route("/api/tasks/{task_id}/cancel", post(cancel_task))
         .route("/api/chats/{chat_id}/tasks/{task_id}/reassign", post(reassign_task))
+        .route("/api/team/map/{team_task}", get(team_task_map))
         .route("/api/delegations", get(delegations))
         .route("/api/bots/{bot_id}/memories", get(list_memories).post(add_memory))
         .route("/api/bots/{bot_id}/memories/import", post(import_memories))
