@@ -579,6 +579,13 @@ pub fn tokens_today() -> i64 {
     )
 }
 
+/// 单个任务累计的模型花费（R3.2）：群任务收尾时随结果展示，超阈值由调用方提醒。
+pub fn task_cost(task_id: i64) -> f64 {
+    db::scalar("select coalesce(sum(cost),0) from llm_calls where task_id=?", params![task_id])
+        .as_f64()
+        .unwrap_or(0.0)
+}
+
 pub fn usage_stats() -> Value {
     let now = py::now();
     let day0 = day_start(now);
