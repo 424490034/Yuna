@@ -112,8 +112,15 @@
 - [x] Team Core: parentTaskId/createdBy；顶层仅 lead；子任务仅 owner；子任务 owner 仅自己/自己的子代理（含嵌套）。
 - [x] Team Core: sub:* actor 认领/完成；深度上限 3；删除级联墓碑后代；roster 变更时子代理 owner 随根成员保留/释放。
 - [x] bridge / SA schema: parent_task_id 透传；team_task_create 描述更新。
-- [ ] SA 成员独立智能体循环 + @调度员转派 + subagent 下放。
-- [ ] 右侧栏只读任务板。
-- [ ] 调度员巡检定时器。
+- [x] SA 成员独立智能体循环 + @调度员转派 + subagent 下放。
+- [x] 右侧栏只读任务板。
+- [x] 调度员巡检定时器。
 - [ ] 996day 真实 H5 + 登录接口开发任务验收。
 
+### 进度（2026-12-24）
+
+- SA 成员子代理下放：Rust 侧新增 `team_spawn_subagent` 工具（schema + 注册），成员在自己负责且进行中的任务下建子任务并派生 `sub:<成员>/sub-N` 子代理；子代理跑独立 Worker 循环（`Task.team_actor` 贯穿 dispatch/taskstore，重启可续），工具面带团队任务板、任务板动作按子代理身份记账，禁止 send_message/wait_agent/interrupt_agent；结果由成员汇总，失败/超时自动释放子任务回 pending；策略提示同步改写（独立成员、转派找 lead、子代理边界）。
+- 调度员巡检：`team::patrol_loop` 每 5 秒 tick、按团队 `limits.team_patrol_interval_s`（默认 60，夹取 5~3600）到期检查；基线持久化在 `team_patrol` 表（重启恢复、开关/工作区变更清基线、并发去重）；输出变化摘要（新增/状态/负责人/revision/删除）与异常（无主待认领、依赖阻塞、停滞/接近停滞，`limits.team_patrol_stall_s` 默认 300）；只提醒不修改任务板，经 `woke=patrol` 唤醒 lead，不触发假委派纠正；无未完成任务只记检查时间。
+- 右侧栏任务板：SA 群右栏新增「团队任务」标签（仅 team_enabled 群显示），只读树形（顶层→子任务缩进），显示状态徽标、owner 路径（`sub:` 翻译为 `member-N / sub-N`）、依赖、revision、相对活动时间；数据走 `sa-team:invoke team.snapshot`，经 preload `sa-team:event` IPC 订阅 `team/*` 事件自动刷新（无 HTTP 长连接）；旧群设置平铺任务列表下线；桥缺省 roster 不再把 enabled 写回 true。
+- 测试：Rust `team::tests` 12 例（子代理路径/收尾、巡检告警与差异、team_actor 持久化等）；Jest team 相关 6 套件 53 例（含任务树扁平化/owner 路径/事件刷新）；typecheck:changed、lint:changed、rules:check 通过。
+- 已知环境问题（非本次改动）：`osa board::tests` 3 例在缺少 rust/osa/config.yaml 的机器上因 setup 读根配置失败，为既有问题。
