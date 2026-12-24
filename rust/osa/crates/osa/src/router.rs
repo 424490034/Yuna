@@ -1426,7 +1426,19 @@ impl Router {
         }
         // 在讨论串里回复过这个任务的，结果发进讨论串
         let result_chat = task.st.lock().result_chat.unwrap_or(task.chat_id);
+        // 群审批策略「总是执行」的汇总：本任务被自动放行的操作次数，随结果卡一并可见（R3.3）
+        let auto_ok = approvals::take_auto_approved(&task.id_value());
         self.add("task", &format!("[任务 #{} 结果]\n{result}", task.id), Some(result_chat), meta);
+        if auto_ok > 0
+            && let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c))
+        {
+            let line = if status == "done" {
+                t!("本任务按群策略「总是执行」自动放行了 {n} 项需要确认的操作。", n = auto_ok)
+            } else {
+                t!("本任务按群策略「总是执行」自动放行过 {n} 项操作后失败/中止。", n = auto_ok)
+            };
+            groups::note(task.chat_id, &line);
+        }
         self.emit(json!({"type": "task", "task": task.public()}), Some(task.chat_id));
         registry::fire("task_done", json!({"task": task.public(), "bot": self.bot(), "result": result}));
         let (h, reply) = {

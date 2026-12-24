@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 use regex::Regex;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock};
 use tokio::sync::oneshot;
 
@@ -50,6 +50,9 @@ pub struct Pending {
 }
 
 pub static PENDING: LazyLock<Mutex<BTreeMap<i64, Pending>>> = LazyLock::new(Default::default);
+
+/// 本任务被群审批策略自动放行的次数（task_id → 次数；任务结束时由 router 读取并清零，用于群里落汇总）
+static AUTO_APPROVED: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 
 struct Grant {
     pattern: String,
@@ -342,7 +345,11 @@ pub async fn request_with(task: &Arc<Task>, tool: &str, args: &Value, req: Req<'
         && let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c))
     {
         match crate::team::approval_mode(&chat).as_str() {
-            "always" => return (true, t!("群审批策略「总是执行」：已自动放行"), args.clone()),
+            "always" => {
+                let key = task.id_value().to_string();
+                *AUTO_APPROVED.lock().entry(key).or_insert(0) += 1;
+                return (true, t!("群审批策略「总是执行」：已自动放行"), args.clone());
+            }
             "never" => return (false, t!("群审批策略「总是拒绝」：该操作已被拒绝"), args.clone()),
             _ => {}
         }
@@ -475,6 +482,11 @@ pub async fn request_with(task: &Arc<Task>, tool: &str, args: &Value, req: Req<'
     drop(guard);
     let (ok, note) = got.unwrap_or((false, "任务已取消".into()));
     (ok, note, args_after)
+}
+
+/// 取走本任务被策略自动放行的次数（任务收尾时调用；读了即清零）
+pub fn take_auto_approved(task_id: &Value) -> u32 {
+    AUTO_APPROVED.lock().remove(&task_id.to_string()).unwrap_or(0)
 }
 
 pub fn resolve(aid: i64, ok: bool, note: &str, always: bool, edits: &Value, scope: Option<&str>, prefix: Option<&str>) -> String {
