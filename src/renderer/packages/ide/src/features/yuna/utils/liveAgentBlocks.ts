@@ -52,10 +52,27 @@ export type LiveAgentBlock =
 
 export type LiveAgentBlocksState = {
 	blocks: LiveAgentBlock[];
+	/** 本帧发生变化的块下标集（应用 payload 后的数组下标；空集 = 无变化） */
+	changed?: ReadonlySet<number>;
 };
 
 export function createEmptyLiveAgentBlocks(): LiveAgentBlocksState {
 	return { blocks: [] };
+}
+
+/** 复用的空变化集（payload 未命中任何变更分支时返回，避免每次新建） */
+const EMPTY_CHANGED: ReadonlySet<number> = new Set();
+
+/** 按新旧块数组引用对比出变化下标（不可变更新 ⇒ 新对象引用 = 变化块） */
+function diffChangedIndices(prev: LiveAgentBlock[], next: LiveAgentBlock[]): ReadonlySet<number> {
+	const changed = new Set<number>();
+	const max = Math.max(prev.length, next.length);
+	for (let i = 0; i < max; i++) {
+		if (prev[i] !== next[i]) {
+			changed.add(i);
+		}
+	}
+	return changed;
 }
 
 /** 块列表中 afterIndex 之后是否仅有根级 thinking（无工具/子 Agent 等），用于正文与思考交错流式时合并到同一段正文。 */
@@ -429,6 +446,13 @@ export function applyLiveAgentChatPayload(
 	state: LiveAgentBlocksState,
 	payload: LiveAgentChatPayload
 ): LiveAgentBlocksState {
+	/** 按新旧块数组引用对比出变化下标（不可变更新 ⇒ 新对象引用 = 变化块） */
+	const diffChanged = (next: LiveAgentBlock[]): LiveAgentBlocksState => ({
+		blocks: next,
+		changed: diffChangedIndices(state.blocks, next),
+	});
+	/** 本帧无变化：保留原 blocks 引用并给空变化集 */
+	const unchanged = (): LiveAgentBlocksState => ({ ...state, changed: EMPTY_CHANGED });
 	let { blocks } = state;
 	if (payload.type !== 'thinking_delta' || payload.parentToolCallId) {
 		blocks = closeTrailingRootThinking(blocks);
@@ -436,46 +460,46 @@ export function applyLiveAgentChatPayload(
 
 	if (payload.type === 'delta') {
 		if (payload.parentToolCallId) {
-			return state;
+			return unchanged();
 		}
 		blocks = appendRootText(blocks, payload.text);
-		return { blocks };
+		return diffChanged(blocks);
 	}
 
 	if (payload.type === 'thinking_delta') {
 		if (!payload.parentToolCallId) {
 			blocks = appendRootThinking(blocks, payload.text);
-			return { blocks };
+			return diffChanged(blocks);
 		}
-		return state;
+		return unchanged();
 	}
 
 	if (payload.type === 'tool_input_delta') {
 		if (payload.parentToolCallId) return state;
 		blocks = upsertToolStreaming(blocks, payload.index, payload.name, payload.partialJson);
-		return { blocks };
+		return diffChanged(blocks);
 	}
 
 	if (payload.type === 'tool_call') {
-		if (payload.parentToolCallId) return state;
+		if (payload.parentToolCallId) return unchanged();
 		blocks = applyToolCallRoot(blocks, payload.name, payload.args, payload.toolCallId);
-		return { blocks };
+		return diffChanged(blocks);
 	}
 
 	if (payload.type === 'tool_result') {
-		if (payload.parentToolCallId) return state;
+		if (payload.parentToolCallId) return unchanged();
 		blocks = applyToolResultRoot(blocks, payload.toolCallId, payload.name, payload.result, payload.success, { ...(payload.mediaPath ? { mediaPath: payload.mediaPath } : {}), ...(payload.displayTargets ? { displayTargets: payload.displayTargets } : {}) });
-		return { blocks };
+		return diffChanged(blocks);
 	}
 
 	if (payload.type === 'tool_render_details') {
-		if (payload.parentToolCallId) return state;
+		if (payload.parentToolCallId) return unchanged();
 		blocks = applyToolRenderDetailsRoot(blocks, payload.toolCallId, payload.name, payload.details);
-		return { blocks };
+		return diffChanged(blocks);
 	}
 
 	if (payload.type === 'tool_progress') {
-		if (payload.parentToolCallId) return state;
+		if (payload.parentToolCallId) return unchanged();
 		blocks = [
 			...blocks,
 			{
@@ -486,10 +510,10 @@ export function applyLiveAgentChatPayload(
 				detail: payload.detail,
 			},
 		];
-		return { blocks };
+		return diffChanged(blocks);
 	}
 
-	return state;
+	return unchanged();
 }
 
 export function getActiveStreamingToolPreviewFromBlocks(blocks: LiveAgentBlock[]): StreamingToolPreview | null {
