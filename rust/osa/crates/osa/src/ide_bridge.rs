@@ -285,7 +285,16 @@ pub async fn tool_delegate(c: Call) -> Out {
         return blocked(t!("这个助手绑了多个工作区，要用 workspace 参数指定一个：{names}", names = names.join("、")));
     } else {
         let wn = norm_path(&want);
-        match ws.iter().find(|w| w["path"].as_str().map(|p| norm_path(p) == wn).unwrap_or(false)) {
+        // info 按完整路径匹配；目录名（name）也接受——错误提示里列的就是 name，
+        // info 团队群里成员常拿任务板详情里的共享工作区目录名当 workspace，只比 path 会误拦
+        let wanted = wn.to_lowercase();
+        match ws
+            .iter()
+            .find(|w| {
+                w["path"].as_str().map(|p| norm_path(p) == wn).unwrap_or(false)
+                    || w["name"].as_str().map(|n| norm_path(n).to_lowercase() == wanted).unwrap_or(false)
+            })
+        {
             Some(w) => w["path"].as_str().unwrap_or_default().to_string(),
             None => {
                 let names: Vec<String> = ws.iter().map(|w| py::str_of(&w["name"]).clone()).collect();
