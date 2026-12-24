@@ -134,15 +134,3 @@ export const ExampleList = styled.div`
     }
   }
 `;
-
-// 工具调用轨迹列表
-export const ToolTraceBox = styled.div`
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed ${theme.borderSoft};
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 11.5px;
-  color: ${theme.textMuted};
-`;

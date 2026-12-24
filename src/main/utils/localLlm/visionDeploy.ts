@@ -186,3 +186,12 @@ export function findWinGetFfmpegExe(localAppData: string | undefined = process.e
   }
   return null;
 }
+
+// 解析视觉视频抽帧可用的 ffmpeg 路径（环境变量/系统路径优先，缺失时浅层查 WinGet）
+export function resolveVisionFfmpegExe(): string | null {
+  for (const key of ['YUNA_FFMPEG_PATH', 'FFMPEG_PATH']) {
+    const v = process.env[key]?.trim();
+    if (v && fsSync.existsSync(v)) return v;
+  }
+  return findWinGetFfmpegExe();
+}

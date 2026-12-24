@@ -7,10 +7,11 @@
 import axios from 'axios';
 import {
   type VisionChatResult,
-  type VisionExtConfigView,
+  type VisionGatewayStatus,
   type VisionInputImage,
   type VisionPickedMedia,
   type VisionRepoFilesInfo,
+  type VisionSkillActionResult,
   type VisionVideoFrames,
 } from '../../../../../../../shared/localLlm/vision';
 import {
@@ -257,29 +258,14 @@ export interface LocalLlmApi {
     maxTokens?: number;
     history?: Array<{ role: 'user' | 'assistant'; text: string }>;
   }) => Promise<VisionChatResult>;
-  // 读取视觉外部 MCP 与 Skill 接入配置
-  visionExtList: () => Promise<VisionExtConfigView>;
-  // 添加外部 MCP 服务器（注册进宿主 MCP 服务并自动勾选）
-  visionExtAddMcp: (input: {
-    name: string;
-    transport: 'stdio' | 'streamableHttp' | 'sse';
-    command?: string;
-    args?: string[];
-    baseUrl?: string;
-  }) => Promise<{ ok: boolean; serverId?: string; error?: string; view?: VisionExtConfigView }>;
-  // 导入本地 SKILL.md 文件夹或新增自定义技能提示词
-  visionExtAddSkill: (input: {
-    name?: string;
-    content?: string;
-    pickFolder?: boolean;
-  }) => Promise<{ ok: boolean; canceled?: boolean; error?: string; view?: VisionExtConfigView }>;
-  // 保存勾选状态或移除指定技能/外部 MCP
-  visionExtSave: (input: {
-    enabledServerIds?: string[];
-    enabledSkillIds?: string[];
-    removeSkillId?: string;
-    removeMcpId?: string;
-  }) => Promise<VisionExtConfigView>;
+  // 查询对外视觉 MCP 服务运行状态与接入配置
+  visionGatewayStatus: () => Promise<VisionGatewayStatus>;
+  // 启动本地 HTTP MCP 服务（port 为 0 时自动分配空闲端口）
+  visionGatewayStart: (input: { port?: number }) => Promise<VisionGatewayStatus>;
+  // 停止对外视觉 MCP 服务
+  visionGatewayStop: () => Promise<VisionGatewayStatus>;
+  // Skill 包导出到文件夹、安装到本应用 Skills 库或卸载
+  visionSkillInstall: (input: { action: 'export' | 'install' | 'uninstall' }) => Promise<VisionSkillActionResult>;
   // 网络源可达性与延迟体检
   networkProbe: () => Promise<LocalLlmNetworkProbeResult>;
   // 读取或设置模型下载源优先顺序
@@ -1505,17 +1491,17 @@ export const localLlmApi: LocalLlmApi = {
         180_000,
       )) as VisionChatResult;
     },
-    async visionExtList() {
-      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtList.path, {})) as VisionExtConfigView;
+    async visionGatewayStatus() {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionGatewayStatus.path, {})) as VisionGatewayStatus;
     },
-    async visionExtAddMcp(input) {
-      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtAddMcp.path, input)) as { ok: boolean; serverId?: string; error?: string; view?: VisionExtConfigView };
+    async visionGatewayStart(input) {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionGatewayStart.path, input, 60_000)) as VisionGatewayStatus;
     },
-    async visionExtAddSkill(input) {
-      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtAddSkill.path, input)) as { ok: boolean; canceled?: boolean; error?: string; view?: VisionExtConfigView };
+    async visionGatewayStop() {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionGatewayStop.path, {}, 60_000)) as VisionGatewayStatus;
     },
-    async visionExtSave(input) {
-      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionExtSave.path, input)) as VisionExtConfigView;
+    async visionSkillInstall(input) {
+      return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.visionSkillInstall.path, input, 120_000)) as VisionSkillActionResult;
     },
     async getDiscoverDownloadStatus(taskId) {
       const raw = await postManagementRaw(

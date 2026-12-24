@@ -411,6 +411,25 @@
   - Skill 注入：UI 新建技能「第一行 ★首… 第二行 ★尾…」→ 模型输出严格两行 `★首：红色给人热情、热烈、喜庆的感觉。\n★尾：红色还象征着力量、勇气和决心。`。
   - 安全移除：移除本卡片新增的外部 MCP 后日志显示子进程连接关闭，列表中该项消失且宿主原有其它 MCP 全部保持不变（`othersIntact: true`）。
 
+## Round27：纠正方向——视觉理解对外提供 MCP 服务与标准 SKILL.md（供外部接入调用）
+
+- 背景：Sir 指出要的是「视觉理解支持外部通过 skill/mcp 接入，不是你去接入别人」。确认方案：本地 HTTP MCP 端口 + stdio 启动配置；Skill 导出到文件夹 + 安装到本应用 Skills 库；移除 Round26 做反的卡片与内部调用外部工具循环代码。
+- 移除与替换：
+  - 删除 `visionToolChat.ts`、`visionExtStore.ts` 及对应测试、`VisionExternalCard.tsx`、`useVisionExternal.ts` 及 4 个 `visionExt*` 路由（保留 Round25 修好的视觉页多轮对话/体积预算/加载互斥功能）。
+  - 新增对外 MCP 服务 `visionMcp.ts`（低层 SDK `Server` + 4 个工具 JSON Schema： `vision_list_models`、`vision_deploy_model`、`vision_analyze_image`、`vision_analyze_video`）、`visionMcpHttpServer.ts`（监听 `127.0.0.1` 的无状态 Streamable HTTP JSON 响应服务，不依赖 Hono）、`visionToolRuntime.ts`（供页面与对外工具共用：自动加载已安装视觉模型、图片路径/base64 读盘校验、ffmpeg 抽帧、多模态推理）、`visionSkillPackage.ts`（生成标准 front matter `name: local-llm-vision` 的 SKILL.md，含当前实际端口 URL 与工具清单）、`resources/local-llm/vision-mcp-stdio.cjs`（纯 Node 无依赖 stdio↔HTTP 桥脚本，随 extraResources 分发，外部 Claude/Cursor 拉起的 stdio 配置直接指向它并传 `VISION_MCP_URL` 环境变量）。
+  - 新 4 路由：`vision/gateway-status`、`gateway-start`、`gateway-stop`、`skill-install`（export 弹原生目录框导出 `<目录>/local-llm-vision/SKILL.md`；install 走宿主官方 `SkillService.install({ source: 'directory', folderName: 'local-llm-vision' })` 注册进宿主库并支持更新；uninstall 走 `SkillService.uninstall`）。
+  - 前端 `VisionGatewayCard.tsx` + `useVisionGateway.ts` 面板（端口输入、启动/停止开关、运行状态徽标与接入地址复制、HTTP/stdio 两种配置预览与一键复制、4 个工具清单、Skill 导出/安装/更新/卸载按钮，全部 loading/disabled）。
+- 测试与实机验收：
+  - 协议级单测 `visionMcp.test.ts`（`@jest-environment node`）用官方 SDK `Client` 分别通过 InMemoryTransport、真实 HTTP 端口、以及官方 `StdioClientTransport` 拉起 stdio 桥脚本连 HTTP 服务三条真实协议链路全通；SKILL.md 能被宿主 `parseSkillContent` 解析；端口停止立即释放可重绑、冲突报错、非 POST 405。`visionToolRuntime.test.ts` 覆盖自动加载、无模型报错、图片入参校验、多模态拼装。
+  - 实机外部客户端视角测试（独立 Electron 9325 / 静态 3015，模型 Qwen2-VL-2B 复用已下载权重）：
+    - 旧卡片已移除（`OLD_WRONG_CARD_REMOVED true`），UI 点「启动 MCP 服务」后显示运行中地址 `http://127.0.0.1:19321/mcp`。
+    - **外部脚本直接通过 HTTP 协议 POST 到 19321 端口接入**：initialize 返回 `serverInfo: { name: 'local-llm-vision', version: '1.0.0' }`；`tools/list` 返回 4 个工具；外部 `tools/call vision_analyze_image` 传本地图片路径返回 `"左边是圆，右边是正方形"`（驱动本地模型真实推理）；外部 `tools/call vision_analyze_video` 传本地 mp4 返回 `durationSec: 8, framesUsed: 6` 与模型回答文本（2B 模型对纯背景色画面颜色概括答为「白色」，抽帧与推理链路本身真实执行）。
+    - **外部 stdio 客户端**：从面板读取 `stdioConfig` 用官方 `StdioClientTransport` 拉起桥脚本连入 → `listTools` 4 个、`vision_analyze_image` 返回 `"图里左边是红色圆形。"`。
+    - **Skill 库安装/卸载**：UI 点「安装到本应用 Skills 库」→ 日志 `已安装技能: local-llm-vision`、文件落盘 `~/.openclaw/skills/local-llm-vision/SKILL.md` 且内容含实际运行端口 19321、`skillInstalled=true`；UI 点「卸载」→ 文件与目录删除、`skillInstalled=false`（不污染宿主原有技能）。
+    - UI 点「停止」→ `running=false` 且 19321 端口立即连接拒绝（释放成功）。
+    - 原生目录选择框导出的「导出 Skill 文件夹」未在自动化中点选目录，生成文本与安装路径一致并经单测校验。
+- 门禁：ESLint 0、干净树 **136 suites / 664 tests 全绿**、typecheck 基线 40（localLlm 0 错）、`rules:check` 全 PASS；测试进程与临时文件全部清理（端口 9325/3015/19321 均释放）。
+
 ## Round8-9：UI 铺开 + 补测
 
 ### UI（提交 `bee1538f5` / `e6b86df39` / 未提交→已提交见 git log）

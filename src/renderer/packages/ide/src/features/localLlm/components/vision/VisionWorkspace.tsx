@@ -21,7 +21,7 @@ import {
   SideStack,
 } from '../plinth/plinthPage.styles';
 import { VisionDeployCard } from './VisionDeployCard';
-import { VisionExternalCard } from './VisionExternalCard';
+import { VisionGatewayCard } from './VisionGatewayCard';
 import {
   ButtonRow,
   ComposerBox,
@@ -31,7 +31,6 @@ import {
   MessageList,
   PreviewGrid,
   ThumbRow,
-  ToolTraceBox,
 } from './visionStyled';
 
 // 工作台属性
@@ -60,7 +59,7 @@ export function VisionWorkspace({ controller, snapshot }: VisionWorkspaceProps):
       </PageHeader>
 
       <VisionDeployCard controller={controller} snapshot={snapshot} onDeployed={(id) => v.setChosenId(id)} />
-      <VisionExternalCard />
+      <VisionGatewayCard />
       {v.error ? <NoticeBar>提示：{v.error}</NoticeBar> : null}
 
       <CardGrid $template="minmax(0, 2.1fr) minmax(280px, 1fr)">
@@ -91,13 +90,6 @@ export function VisionWorkspace({ controller, snapshot }: VisionWorkspaceProps):
                 {turn.text}
                 {turn.thumbs?.length ? (
                   <ThumbRow>{turn.thumbs.map((src, k) => <img key={k} src={src} alt="缩略图" />)}</ThumbRow>
-                ) : null}
-                {turn.toolTrace?.length ? (
-                  <ToolTraceBox>
-                    {turn.toolTrace.map((t, k) => (
-                      <span key={k}>{t.ok ? '✓' : '✗'} 调用工具 {t.name}：{t.summary || t.argsPreview}</span>
-                    ))}
-                  </ToolTraceBox>
                 ) : null}
               </MessageBubble>
             ))}
