@@ -31,6 +31,15 @@ describe('cordisServiceCatalog', () => {
     expect(declared).toContain('agentDefaultModel');
   });
 
+  it('官方基础行提供的会话数据服务进入 L1 声明集；sessionPanelActivities 归入客户端键', () => {
+    const declared = listDeclaredProvidedServiceKeys();
+    for (const key of ['sessionProjectionCache', 'sessionData', 'sessionDataPersisted', 'sessionStore']) {
+      expect(declared).toContain(key);
+    }
+    expect(isClientUiServiceKey('sessionPanelActivities')).toBe(true);
+    expect(listServiceCatalog().some((entry) => entry.key === 'sessionPanelActivities')).toBe(false);
+  });
+
   it('登记后目录正确反映已提供状态', () => {
     setProvidedServiceKeys(['tools', 'fs']);
     const catalog = listServiceCatalog();

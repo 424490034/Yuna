@@ -61,8 +61,19 @@ export interface CordisWorkingDirectoryService {
   host(session: unknown): CordisWorkingDirectoryHost | undefined;
   /** 校验并（必要时恢复）目录 */
   ensure(agent: { session?: unknown } | unknown, signal?: AbortSignal): Promise<string>;
-  /** 移动到指定目录 */
-  set(agent: { session?: unknown } | unknown, target: string, signal?: AbortSignal): Promise<string>;
+  /** 移动到指定目录（第 4 参为远程执行宿主；本地宿主为 null/缺省） */
+  set(
+    agent: { session?: unknown } | unknown,
+    target: string,
+    signal?: AbortSignal,
+    host?: CordisWorkingDirectoryHost | null,
+  ): Promise<string>;
+  /** 选择后续工具调用使用的执行宿主（本地宿主为 null；IDE 仅支持本地） */
+  setHost(
+    agent: unknown,
+    host: CordisWorkingDirectoryHost | null,
+    signal?: AbortSignal,
+  ): Promise<void>;
 }
 
 /** cordis 事件派发的最小结构契约 */
@@ -241,7 +252,19 @@ export function createCordisWorkingDirectoryService(
       );
     },
 
-    async set(agent: unknown, target: string, signal?: AbortSignal): Promise<string> {
+    async set(
+      agent: unknown,
+      target: string,
+      signal?: AbortSignal,
+      host?: CordisWorkingDirectoryHost | null,
+    ): Promise<string> {
+      // info IDE 仅支持本地执行宿主：显式指定远程宿主时 fail-loud，避免静默在本地执行
+      if (host !== undefined && host !== null) {
+        throw new CordisWorkingDirectoryError(
+          'remote execution host is not supported in IDE',
+          'WORKING_DIRECTORY_UNAVAILABLE',
+        );
+      }
       if (!target?.trim()) {
         throw new CordisWorkingDirectoryError('working directory path is empty', 'WORKING_DIRECTORY_INVALID');
       }
@@ -265,6 +288,24 @@ export function createCordisWorkingDirectoryService(
         directoryBySession.set(session, published);
       }
       return published;
+    },
+
+    async setHost(
+      agent: unknown,
+      host: CordisWorkingDirectoryHost | null,
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (signal?.aborted) {
+        throw new CordisWorkingDirectoryError('working directory setHost aborted', 'WORKING_DIRECTORY_UNAVAILABLE');
+      }
+      // info IDE 仅支持本地执行宿主：选择本地（null/缺省）与已记录状态一致，不写事件
+      if (host !== undefined && host !== null) {
+        throw new CordisWorkingDirectoryError(
+          'remote execution host is not supported in IDE',
+          'WORKING_DIRECTORY_UNAVAILABLE',
+        );
+      }
+      void agent;
     },
   };
 }

@@ -2,11 +2,21 @@
 
 import {
   SlotCore,
+  SlotOwnershipError,
+  StaleAuthorizationError,
   apply,
   resolveSlotLabel,
+  standardHookPropName,
 } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts';
 
-export { SlotCore, apply, resolveSlotLabel };
+export {
+  SlotCore,
+  SlotOwnershipError,
+  StaleAuthorizationError,
+  apply,
+  resolveSlotLabel,
+  standardHookPropName,
+};
 
 /** 宿主共享插槽核心单例，供插件客户端按官方模块名复用变更批处理与稳定快照。 */
 let sharedSlotCore: SlotCore | null = null;

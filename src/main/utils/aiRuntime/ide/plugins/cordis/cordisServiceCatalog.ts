@@ -249,6 +249,7 @@ export const CORDIS_CLIENT_UI_SERVICE_KEYS: readonly string[] = [
   'remoteConnection',
   'resources',
   'scriptRealms',
+  'sessionPanelActivities',
   'sessionStatus',
   'sessionToolResults',
   'settingsSchema',

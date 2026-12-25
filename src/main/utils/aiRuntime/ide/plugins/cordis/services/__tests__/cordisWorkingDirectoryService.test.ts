@@ -65,6 +65,34 @@ describe('createCordisWorkingDirectoryService', () => {
     expect(service.get(session)).toBe(path.resolve(otherDir));
   });
 
+  it('set 显式传入远程宿主时拒绝且不改变目录；null 宿主按本地处理', async () => {
+    const service = createCordisWorkingDirectoryService(buildCtx(), {
+      defaultDirectory: tempDir,
+    });
+    const session = {};
+    await expect(
+      service.set({ session }, otherDir, undefined, { id: 'ssh:vps', cwd: '/srv/app' }),
+    ).rejects.toMatchObject({ code: 'WORKING_DIRECTORY_UNAVAILABLE' });
+    expect(service.get(session)).toBe(path.resolve(tempDir));
+    await expect(service.set({ session }, otherDir, undefined, null)).resolves.toBe(path.resolve(otherDir));
+    expect(service.get(session)).toBe(path.resolve(otherDir));
+  });
+
+  it('setHost 本地宿主（null）成功返回，远程宿主与取消信号拒绝', async () => {
+    const service = createCordisWorkingDirectoryService(buildCtx(), {
+      defaultDirectory: tempDir,
+    });
+    await expect(service.setHost({}, null)).resolves.toBeUndefined();
+    await expect(service.setHost({}, { id: 'ssh:vps', cwd: '/srv/app' })).rejects.toMatchObject({
+      code: 'WORKING_DIRECTORY_UNAVAILABLE',
+    });
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(service.setHost({}, null, aborted.signal)).rejects.toMatchObject({
+      code: 'WORKING_DIRECTORY_UNAVAILABLE',
+    });
+  });
+
   it('set 空路径报 WORKING_DIRECTORY_INVALID', async () => {
     const service = createCordisWorkingDirectoryService(buildCtx(), {
       defaultDirectory: tempDir,

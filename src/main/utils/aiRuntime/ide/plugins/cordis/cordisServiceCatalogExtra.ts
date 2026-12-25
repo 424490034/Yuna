@@ -18,18 +18,17 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'sessionController', level: 'L2', providedBy: 'api/session-controller', summary: '会话控制面（宿主以 chatRpc 等价提供）' },
   { key: 'sessionSkillCatalog', level: 'L2', providedBy: 'api/session-controller', summary: '会话技能目录' },
   { key: 'sessionStatus', level: 'L2', providedBy: 'client/ui-session-status', summary: '会话状态视图（渲染层）' },
-  { key: 'sessionProjectionCache', level: 'L2', providedBy: 'session/session-projection-cache', summary: '投影缓存' },
+  { key: 'sessionProjectionCache', level: 'L1', providedBy: '@deepseek-ai/dsh-session-projection-cache（bundle 基础行 session-projection-cache）', summary: '投影缓存（官方基础行已挂载）' },
   { key: 'sessionLogDeepSeek', level: 'L2', providedBy: 'session/session-log-deepseek', summary: '会话日志远端同步' },
   { key: 'sessionTelemetry', level: 'L2', providedBy: 'session/session-telemetry', summary: '会话遥测' },
   { key: 'sessionTitle', level: 'L3', providedBy: '(未提供)', summary: '会话标题生成（官方构造需强制配置）' },
   { key: 'sessionReferenceResolver', level: 'L2', providedBy: 'context/session-reference', summary: '会话引用解析' },
   { key: 'sessionAutoResume', level: 'L2', providedBy: 'session/session-auto-resume', summary: '会话自动恢复策略' },
   // info rc.1 新服务键：会话数据所有权面（AgentLoop inject 硬键；宿主自有轮次以 L2 桥接会话存储）
-  { key: 'sessionData', level: 'L2', providedBy: 'session/session-data + session-data-persisted', summary: '会话数据创建/打开（rc.1 新键；宿主会话存储可桥接）' },
-  { key: 'sessionDataPersisted', level: 'L2', providedBy: 'session/session-data-persisted', summary: '持久化会话数据实现（bundle base 新 row）' },
-  { key: 'sessionStore', level: 'L2', providedBy: 'session/session-store', summary: '会话存储插件（bundle base session row 改挂；ctx.sessions 由它提供）' },
-  // info rc.1 新服务键：session-panel activity 体系（新版官方面板插件 inject 硬键）
-  { key: 'sessionPanelActivities', level: 'L2', providedBy: 'client/ui-session-panel', summary: '会话面板 activity 注册与观察（渲染层；rc.1 新键）' },
+  // info rc.1 新服务键：会话数据所有权面（官方基础行已启用，L1 声明参与预检兜底）
+  { key: 'sessionData', level: 'L1', providedBy: '@deepseek-ai/dsh-session-data（bundle 基础行 session-data）', summary: '会话数据创建/打开（官方基础行已挂载）' },
+  { key: 'sessionDataPersisted', level: 'L1', providedBy: '@deepseek-ai/dsh-session-data-persisted（bundle 基础行 session-data-persisted）', summary: '持久化会话数据实现（官方基础行已挂载）' },
+  { key: 'sessionStore', level: 'L1', providedBy: '@deepseek-ai/dsh-session-store（bundle 基础行 session）', summary: '会话存储（官方基础行已挂载；ctx.sessions 由它提供）' },
   { key: 'fileReferences', level: 'L2', providedBy: 'context/file-reference', summary: '文件引用（宿主 @ 引用等价）' },
   { key: 'profileContext', level: 'L3', providedBy: 'experimental/webworker-runtime', summary: '配置档上下文（渲染层 worker）' },
   // info 工作区与文件
