@@ -684,13 +684,13 @@ export function App() {
         }
       }, SESSION_TIMEOUT_MS);
       port
-        .request({ op: 'open', title: '浏览器对话', cwd: settings.value.defaultCwd })
+        .request({ op: 'open', title: '浏览器对话' })
         .catch((openError: unknown) => {
           clearTimeout(timer);
           reject(openError instanceof Error ? openError : new Error(String(openError)));
         });
     });
-  }, [settings.value.defaultCwd]);
+  }, []);
 
   /** 把输入中的 /快捷指令 展开为完整提示词 */
   const expandShortcuts = useCallback(
@@ -1026,11 +1026,11 @@ export function App() {
     }
     sessionKeyRef.current = '';
     if (port) {
-      port.request({ op: 'open', title: '浏览器对话', cwd: settings.value.defaultCwd }).catch((openError: unknown) => {
+      port.request({ op: 'open', title: '浏览器对话' }).catch((openError: unknown) => {
         setError(openError instanceof Error ? openError.message : String(openError));
       });
     }
-  }, [settings.value.newChat, settings.value.defaultCwd]);
+  }, [settings.value.newChat]);
 
   /** 展开/收起历史会话（展开时拉取） */
   const toggleHistory = useCallback(() => {
@@ -1095,11 +1095,11 @@ export function App() {
     setActivePastId(id);
     const port = portRef.current;
     if (port) {
-      port.request({ op: 'open', title: '浏览器对话', resume: id, cwd: settings.value.defaultCwd }).catch((openError: unknown) => {
+      port.request({ op: 'open', title: '浏览器对话', resume: id }).catch((openError: unknown) => {
         setError(openError instanceof Error ? openError.message : String(openError));
       });
     }
-  }, [settings.value.defaultCwd]);
+  }, []);
 
   /** 打开或关闭设置 */
   const toggleSettings = useCallback(() => {

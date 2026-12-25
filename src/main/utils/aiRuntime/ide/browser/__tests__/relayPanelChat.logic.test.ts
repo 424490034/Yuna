@@ -206,4 +206,41 @@ describe('侧栏对话：worker op 转发', () => {
     await expect(handle({ op: 'cancel', sessionKey: 'k' })).resolves.toBeNull();
     expect(forwarded.map((f) => f.op)).toEqual(['open', 'send', 'cancel']);
   });
+
+  it('models 有 postPanel 时转发主进程并返回 null', async () => {
+    const forwarded: Record<string, unknown>[] = [];
+    const handle = handlers.createPanelRequestHandler({
+      getRelayStatus: () => ({}),
+      readActiveTab: async () => null,
+      teachCollector: {},
+      postPanel: (frame: Record<string, unknown>) => {
+        forwarded.push(frame);
+      },
+    });
+    await expect(handle({ op: 'models' })).resolves.toBeNull();
+    expect(forwarded).toEqual([{ op: 'models' }]);
+  });
+
+  it('models 无 postPanel 时回退本地缓存', async () => {
+    const fallback = createExtensionSandbox({
+      globals: {
+        chrome: {
+          storage: {
+            local: {
+              get: async () => ({ 'yuna.panel.models': [{ key: 'p/m1', name: 'M1' }] }),
+            },
+          },
+        },
+      },
+    });
+    fallback.run('worker/protocol.js');
+    fallback.run('worker/panel-handlers.js');
+    const fallbackHandlers = fallback.relay().panelHandlers as HandlersModule;
+    const handle = fallbackHandlers.createPanelRequestHandler({
+      getRelayStatus: () => ({}),
+      readActiveTab: async () => null,
+      teachCollector: {},
+    });
+    await expect(handle({ op: 'models' })).resolves.toEqual([{ key: 'p/m1', name: 'M1' }]);
+  });
 });

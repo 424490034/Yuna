@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import type { AgentChatColorScheme } from '../types/surface';
+import { syncYunaPopupHostTheme } from '../utils/yunaPopupContainer';
 
 // yuna 固定的 UI 风格标识，供作用域样式变量选择器命中
 const AGENT_CHAT_UI_STYLE = 'mac-codex';
@@ -76,6 +77,11 @@ export const AgentChatScope: React.FC<AgentChatScopeProps> = ({ colorScheme, chi
     }),
     [colorScheme],
   );
+
+  // info 同步弹层宿主明暗：挂 #root 的 Modal/抽屉经宿主节点继承 .yuna-scope 作用域样式
+  useEffect(() => {
+    syncYunaPopupHostTheme(colorScheme);
+  }, [colorScheme]);
 
   return (
     <ScopeRoot className="yuna-scope" {...attrs}>

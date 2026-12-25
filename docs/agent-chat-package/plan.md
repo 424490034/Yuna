@@ -185,3 +185,26 @@
   - 集成终端窗口：模型先调用 `writeCommand`/`readTerminalOutput`（返回「当前没有存活的终端会话」——本实例 node-pty conpty `AttachConsole failed`，环境问题），随后用 `xd://terminal` run 成功执行 `echo AGENT_CHAT_TOOL_OK` 并读回输出；第二轮 xd://terminal open+run+read 完整拿到 `SECOND_OK` 且关闭会话。终端域工具链路可用。
   - 壁纸（主窗口桌面 → 乐享壁纸 → 壁纸 AI 助手）：模型调用 `get_wallpaper_settings` 返回配置并正确总结。
 - 合并后调试实例、临时脚本、userData、build junction、tmp-merge-vite worktree 收尾清理；主仓 WIP 保留。
+
+## 嵌入窗口弹层失样与浏览器侧栏模型/工作区修复（2026-12-25）
+
+### 问题与根因
+1. **集成终端语音讨论弹窗无样式且关不掉**：嵌入式窗口（终端集成/壁纸/Edge 侧栏）只加载作用域化样式表 `virtual:yuna-scope.css`（`:root` 令牌与 `.ref-*` 规则全部收敛到 `.yuna-scope`），而 `EditorThemeModal` 经 `getContainer` 直挂 `#root`，落在作用域之外 → 弹窗无背景/高度、顶栏与关闭按钮不可见。
+2. **浏览器插件侧栏「选择模型」只有默认项**：worker `models` 请求读 `chrome.storage` 缓存（React 面板链路无人写缓存，恒为空）；且主进程桥 `listModels` 走 openclaw 账户目录（`provider/model` 复合 key），与 IDE 面板选择器的数据源（设置快照 `models.entries`，含平台落库 `ocm-` 条目）不一致，发送链 `resolveIdeModelRuntimeConfig` 也无法解析该 key。
+3. **侧栏历史会话与其他工作区串台**：桥的专属工作区取「最后登记的 IDE 窗口根」并进程内缓存，建会却用面板传入的 `defaultCwd`（默认 `~`→用户目录），两个口径都不稳定。
+
+### 修复（分支 fix/browser-panel-workspace-modal，基线 vite cd00bf314）
+- `agent-chat/src/utils/yunaPopupContainer.ts`：`getYunaRootPopupContainer` 改为返回/惰性创建 `#root` 内的 `.yuna-scope` 宿主节点（`#yuna-popup-host`，带 `data-ui-style`/`data-color-scheme`），新增 `syncYunaPopupHostTheme`；`AgentChatScope` 明暗变化时同步宿主属性；`EditorThemeModal.getContainer` 统一走该宿主。IDE 窗口（全局样式）不受影响，嵌入窗口弹层恢复作用域样式与遮罩。
+- `panelChatBridgeCore.ts`：新增纯函数 `buildPanelModelsFromSettings`（设置快照 → 面板模型目录，key=条目 id）。
+- `panelChatBridge.ts`：`listModels` 改读 `readIdeSettingsFromDisk()` 的模型域（与 IDE 面板同一数据，ocm- 条目可被发送链解析）；专属工作区固定为 `<userData>/browser-panel-workspace`（不存在则创建，仅 `YUNA_PANEL_WORKSPACE` 环境变量可覆盖），建会与历史列表共用该根，忽略面板传入 cwd。
+- 扩展侧：`worker/panel-handlers.js` 的 `models` 请求在有 `postPanel` 时转发主进程（结果以 models 帧回推），无通道时保留缓存回退；`panel-src` 打开/恢复会话不再传 `defaultCwd`，设置页移除「默认工作目录」行（工作区由主进程固定）。
+- 顺带修复 vite 顶端既有编译错误：`SettingsAutoUpdatePanel.test.tsx` 挂起回调 `resolveSave` 声明为 `| null = null` 被控制流收窄为 null，改为 `| undefined` 无初值声明。
+
+### 验证
+- jest：`panelChatBridgeCore`（含新增 buildPanelModelsFromSettings 4 用例）、`relayPanelChat.logic`（新增 models 转发/缓存回退 2 用例）、`panelChatServer`、`panelReactApp`、`panelModules`、`yunaPopupHost`（新增 5 用例）、`AgentChatScope`、`voice-discussion` 全量、`SettingsAutoUpdatePanel` —— 相关 25 套件 257 用例 + 5 用例全绿。
+- 门禁：`tsgo -p tsconfig.main.json` 0 错误；`tsgo -p tsconfig.renderer.json` 0 错误；改动文件 eslint 0；`panel-src` tsc 0 错误；`pnpm run rules:check` 通过。
+- 实机（worktree fix-panel-modal，PORT=5201 / CDP=9428 / Inspector=9439 / userData 隔离 + `YUNA_USER_DATA_DIR` 隔离发现目录，996-ai deepseek-v4.1-flash）：
+  - 集成终端窗口（dev URL）：点击「语音讨论」→ 引导页正常渲染（卡片底/圆角/顶栏/关闭 × 全部有样式），`#yuna-popup-host` 挂 `#root` 内且带 `.yuna-scope`；点击 × → 弹窗与遮罩均消失。
+  - IDE agent 窗口（全局样式宿主）：同样打开/关闭正常，无回归。
+  - 侧栏桥（模拟原生主机连 panel-chat WS，token 鉴权）：`models` 返回 5 条 IDE 设置条目（ocm- key、996-ai 提供商）；`open` 的 `workspaceRoot=<userData>/browser-panel-workspace`（面板传 `~` 被忽略）；`send` 真实模型回合 completed、回复「收到」；`pastSessions` 仅返回该专属工作区线程，无其他工作区串台。
+- 收尾：调试实例与端口清理、`.tmp-*` 脚本与 userData/共享目录删除、node_modules/build junction 移除、worktree 移除。

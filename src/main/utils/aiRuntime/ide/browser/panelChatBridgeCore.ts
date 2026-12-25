@@ -132,6 +132,58 @@ export interface PanelChatPorts {
 /** 出站帧发送回调 */
 export type PanelOutboundSink = (frame: PanelOutboundFrame) => void;
 
+/** IDE 设置快照中的模型域最小形状（面板目录解析用） */
+interface PanelSettingsModelsShape {
+  /** 提供商列表 */
+  providers?: Array<{ id?: string; displayName?: string }>;
+  /** 模型条目列表 */
+  entries?: Array<{ id?: string; providerId?: string; displayName?: string; requestName?: string }>;
+}
+
+/**
+ * 由 IDE 设置快照构建面板模型目录（与 IDE 面板选择器同一数据源）：
+ * 条目 id 即发送链可解析的模型条目 id（含平台落库的 ocm- 条目），
+ * 展示名为空的脏条目跳过，重复 id 仅保留首条。
+ * @param settings settings 域快照（readIdeSettingsFromDisk 返回值）
+ * @returns 面板模型列表
+ */
+export function buildPanelModelsFromSettings(settings: unknown): PanelChatModel[] {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    return [];
+  }
+  const models = (settings as { models?: PanelSettingsModelsShape }).models;
+  const entries = Array.isArray(models?.entries) ? models.entries : [];
+  const providers = Array.isArray(models?.providers) ? models.providers : [];
+  // info 提供商展示名索引（面板下拉副标题展示来源）
+  const providerNames = new Map<string, string>();
+  for (const provider of providers) {
+    const providerId = typeof provider?.id === 'string' ? provider.id : '';
+    if (providerId) {
+      providerNames.set(providerId, String(provider?.displayName ?? '').trim());
+    }
+  }
+  const out: PanelChatModel[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+    if (!id || seen.has(id)) {
+      continue;
+    }
+    const name = String(entry?.displayName ?? '').trim() || String(entry?.requestName ?? '').trim();
+    if (!name) {
+      continue;
+    }
+    seen.add(id);
+    out.push({
+      id,
+      key: id,
+      name,
+      provider: providerNames.get(String(entry?.providerId ?? '')) ?? '',
+    });
+  }
+  return out;
+}
+
 /** 对话桥核心对外接口 */
 export interface PanelChatBridgeCore {
   /** 处理一条入站帧（已校验） */
