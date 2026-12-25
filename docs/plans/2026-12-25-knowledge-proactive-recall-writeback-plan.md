@@ -147,3 +147,21 @@
 - 按顺序串行执行：目标 jest → `pnpm run lint:changed` → `pnpm run typecheck`（或改动文件相关）→ `pnpm run rules:check`；修复所有报错。
 - 检查新文件行数 ≤250、无 any、无 eslint 禁用注释（除非既有特例）、中文注释齐全、无参考项目名称/溯源词。
 - 实机：确认无其他并行调试实例后，在当前工作区执行 `pnpm run start:debug:ide`（独立端口/userData），按设计 §15.2 逐项验证正向召回、未挂载负向、参数生效、旧 @ 链路、回写 direct/audit/冲突/模型路由、缓存字节稳定、UI 明暗主题；记录结果并清理实例与测试数据。
+
+## 实机验收记录（2026-12-26）
+
+环境：当前工作区 dev 渲染产物（PORT=5391、CDP=9523、Inspector=9530、隔离 `YUNA_DEBUG_USER_DATA`、隔离 `YUNA_DEBUG_PROGRAM_DATA_NAME`，真实模型 deepseek-v4.1-flash 经已配置 996ai 网关）。因 IDE 专属调试（`YUNA_DEBUG_STARTUP=ide`）按设计跳过主窗口知识库恢复与 `JobManager` 启动，验收改用全量 dev 主进程（携带 `.yuna-workspace` 打开 IDE 窗口）并保持端口/ProgramData/userData 隔离；验收后已停止进程树、释放端口并删除隔离 userData/ProgramData/测试工作区/临时脚本与截图。
+
+| 验收项 | 结果与证据 |
+| --- | --- |
+| 挂载管理与设置 UI | 设置→知识库面板展示已建知识库；「挂载与召回」弹窗四个页签（挂载管理/召回设置/回写策略/待审核与任务）渲染正常；通过 UI 新增挂载并保存（API 回读 1 条挂载），通过 UI 删除挂载（挂载数回读 0）；召回设置 UI 将自动召回条数改为 0 并保存（设置接口回读 `autoRecallLimit:0`）。 |
+| 正向主动召回（未 @ 选择） | 挂载后新对话直接提问「Yuna 知识库暗号是什么？生产环境统一监听哪个端口？」；持久化 `modelContentByMessage` 出现 `[Automatically retrieved knowledge for the current user request]` 片段（含 `handle=k1.…`）；模型仅调用一次 `knowledge(action=call, tool=knowledge_read, arguments={handle})` 读完文档并正确回答 `极光海豚-7291` / `3081`。 |
+| 挂载库地图 + 统一工具链（关闭自动召回） | 保持挂载并把 `autoRecallLimit=0` 后新对话问回滚口令；用户消息内容无召回块（`len=360`, `hasRecall=false`），模型按目录引导依次调用 `knowledge(list)` → `knowledge(call, knowledge_base_search)` → `knowledge(describe, knowledge_search)` → `knowledge(call, knowledge_search)` → `knowledge(describe, knowledge_read)` → `knowledge(call, knowledge_read)`，正确回答文档后半段口令「琥珀猫头鹰-5502」。 |
+| 未挂载严格负向 | 删除挂载后新对话问同一知识问题；用户消息无召回块（`len=377`, `hasRecall=false`），无任何 knowledge 工具调用，模型明确回答「目前都不知道……不会猜测」，未泄露暗号/端口。 |
+| 回写提取与冲突保护（审核写入挂载） | 首轮普通问答任务完成且无候选（0 写入）；第二轮用户明确要求记住长期发布规范，后台独立调用 deepseek-v4.1-flash 完成一次提取，生成 1 条 `pending` 冲突候选（目标为人工文件类 deploy-guide.md，审核说明「目标知识项不是 AI 沉淀的 note 知识项，不能自动改写」），未修改任何知识项/文件；回答下方状态行显示「知识库回写 · 待审核 1」，点击打开「待审核与任务」页签正确展示候选、理由、置信度 88%、审核说明与任务记录。 |
+| 审核拒绝 UI | 在待审核页签点击「拒绝」，候选状态变为 rejected、待审核 0、拒绝列表 1，UI 刷新为「暂无待审核候选」。 |
+| 对话缓存保护 | 自动召回块经 `prep.turnContextBlocks` 写入并随 `onModelUserMessage` 落入 `modelContentByMessage`（首轮 len=1275 `hasRecall=true`，第二轮 len=2268 `hasRecall=true`），下轮回放字节包含同一块；无选库/未挂载与 `autoRecallLimit=0` 轮次消息不含召回块；挂载库地图仅进入 `project` 桶并参与基座指纹。 |
+| UI 明暗主题 | 挂载管理弹窗在亮色与暗色（`data-color-scheme=dark`）下截图核对：弹性行、标签、图标按钮与新增按钮可读，无文字重叠/空白块；暗色下 `--void-*` 令牌生效（行背景 `rgb(21,28,34)`、文字 `rgb(243,247,248)`）。 |
+| 自动化检查 | 知识库目录 Jest 18 套件 130 用例全部通过（含回写队列/worker/审核/提取/设置写入）；`pnpm run lint:changed`、`pnpm run typecheck:changed`、`pnpm run rules:check` 均通过。 |
+
+未在实机逐项走到的边界（由对应单元测试覆盖）：直接写入模式自动新建 note 项与 append/revise 版本更新、每库专用回写模型真实调用与 `session-only` 切换、旧 `@`/`+` 选择在真实 UI 的手动点击链路、任务耗尽 5 次重试的真实时间退避（已用 mock 时序测试验证）。
