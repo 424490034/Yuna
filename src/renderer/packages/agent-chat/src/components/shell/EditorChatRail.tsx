@@ -181,37 +181,40 @@ export const EditorChatRail = memo(function EditorChatRail({
 					) : null}
 				</div>
 				<SessionArchiveFilterMenu t={t} triggerClassName="ref-editor-chat-icon-btn" />
-				<div className="ref-editor-chat-menu-wrap" ref={moreMenuRef}>
-					<button
-						type="button"
-						className={`ref-editor-chat-icon-btn ${moreOpen ? 'is-active' : ''}`}
-						title={t('app.editorChatMoreAria')}
-						aria-label={t('app.editorChatMoreAria')}
-						aria-expanded={moreOpen}
-						aria-haspopup="menu"
-						onClick={toggleMore}
-					>
-						<IconDotsHorizontal className="ref-editor-chat-icon-btn-svg" />
-					</button>
-					{moreOpen ? (
-						<div className="ref-editor-chat-dropdown ref-editor-chat-dropdown--more" role="menu">
-							{moreMenuItems.map((item) => (
-								<button
-									key={item.key}
-									type="button"
-									className="ref-editor-chat-more-item"
-									role="menuitem"
-									onClick={() => {
-										setMoreOpen(() => false);
-										item.onSelect();
-									}}
-								>
-									{item.label}
-								</button>
-							))}
-						</div>
-					) : null}
-				</div>
+				{/* info 无菜单项时不渲染「更多」按钮（嵌入抽屉等宿主不提供菜单项，避免点开空菜单） */}
+				{moreMenuItems.length > 0 ? (
+					<div className="ref-editor-chat-menu-wrap" ref={moreMenuRef}>
+						<button
+							type="button"
+							className={`ref-editor-chat-icon-btn ${moreOpen ? 'is-active' : ''}`}
+							title={t('app.editorChatMoreAria')}
+							aria-label={t('app.editorChatMoreAria')}
+							aria-expanded={moreOpen}
+							aria-haspopup="menu"
+							onClick={toggleMore}
+						>
+							<IconDotsHorizontal className="ref-editor-chat-icon-btn-svg" />
+						</button>
+						{moreOpen ? (
+							<div className="ref-editor-chat-dropdown ref-editor-chat-dropdown--more" role="menu">
+								{moreMenuItems.map((item) => (
+									<button
+										key={item.key}
+										type="button"
+										className="ref-editor-chat-more-item"
+										role="menuitem"
+										onClick={() => {
+											setMoreOpen(() => false);
+											item.onSelect();
+										}}
+									>
+										{item.label}
+									</button>
+								))}
+							</div>
+						) : null}
+					</div>
+				) : null}
 				{extraActions}
 			</div>
 		</div>
