@@ -485,6 +485,8 @@ async function* followDshWorkspaceState(signal: AbortSignal): AsyncGenerator<unk
     const snapshot = service.list.getSnapshot();
     return {
       items: snapshot.items,
+      // info 0.4.0-alpha.1 官方 Workspace state baseline 必须携带 environments（无执行环境概念时为空数组）
+      environments: [],
       archivedSessionIds: snapshot.archivedSessionIds,
       pinnedSessionIds: snapshot.pinnedSessionIds,
     };

@@ -49450,6 +49450,7 @@ div[data-dsh-market-portal] {
   --dsw-focus-ring-color: var(--void-ring);
   --dsw-focus-ring-width: 2px;
   --dsw-elevation-prominent: var(--void-shadow-card);
+  --dsw-shadow-lv2: var(--void-shadow-card);
   /* info 桌面控制与预览流客户端消费的其余语义别名（开关滑块/扫光/骨架/浮层） */
   --dsw-alias-switch-thumb: var(--void-bg-0);
   --dsw-alias-label-shimmer: var(--void-fg-0);
