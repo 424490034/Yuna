@@ -75,6 +75,42 @@ describe('activateDshClientModule', () => {
     expect(result.disposers.length).toBeGreaterThan(0);
   });
 
+  it('必需 inject 服务缺失时不进入 apply 并返回 dsh-inject-missing', async () => {
+    configurePluginClientSourceFetcher(async () => `window.__ModuleLoader__.load({
+  id: 'needs-missing',
+  factory: function () {
+    return {
+      inject: ['slots', 'serviceThatDoesNotExist'],
+      apply: function (ctx) {
+        ctx.slots.register({ name: 'settings.section', label: 'ShouldNot' }, function () { return null; });
+      }
+    };
+  }
+});`);
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7009/client.js');
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('dsh-inject-missing: serviceThatDoesNotExist');
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(0);
+  });
+
+  it('对象形态 inject.required 缺失同样按硬门禁处理', async () => {
+    configurePluginClientSourceFetcher(async () => `window.__ModuleLoader__.load({
+  id: 'needs-missing-object',
+  factory: function () {
+    return {
+      inject: { required: ['slots', 'missingObjectService'] },
+      apply: function (ctx) {
+        ctx.slots.register({ name: 'settings.section', label: 'ShouldNot' }, function () { return null; });
+      }
+    };
+  }
+});`);
+    const result = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7010/client.js');
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('dsh-inject-missing: missingObjectService');
+    expect(pluginSlotRegistry.list('settings.section')).toHaveLength(0);
+  });
+
   it('缓存命中重复激活回落首次模块 id，可幂等重建', async () => {
     const first = await activateDshClientModule('user:dsh', 'http://127.0.0.1:7002/client.js');
     expect(first.ok).toBe(true);

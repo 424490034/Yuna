@@ -75,11 +75,14 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   // info DSH 插件详情页头部操作控件（list；owner PluginDetailProps {subject}）→
   //      本项目插件配置弹窗头部操作区
   'plugins.detail.actions': 'settings.plugins.detailActions',
+  // info 旧版生态插件配置页卡片槽（dshmarket 等 keyed 注册）→ 宿主插件条目卡片槽
+  'settings.plugin.item': 'plugins.item',
   // ── 官方最新 SlotMap 剩余表面：优先收编到语义最近的 IDE 已有表面 ──
   'conversation.chat.reasoning.body': 'chat.message.after',
   'conversation.composer.bar': 'chat.composer.actions',
   'conversation.header': 'chat.header.right',
   'conversation.header.leading': 'chat.header.right',
+  'conversation.hero.headline': 'chat.composer.above',
   'conversation.hero.workspace.directoryFlow': 'chat.composer.above',
   'conversation.hero.workspace.mark': 'chat.composer.above',
   'conversation.input.model': 'chat.composer.actions',
@@ -119,6 +122,7 @@ const OFFICIAL_SLOT_TO_HOST: Readonly<Record<string, string>> = {
   'sidebar.right.tab.document.office.native': 'sidebar.right.tab',
   'sidebar.right.tab.document.office.native.action': 'sidebar.right.tab',
   'sidebar.right.tab.document.office.pdf': 'sidebar.right.tab',
+  'sidebar.right.tab.document.office.pdf.action': 'sidebar.right.tab',
   'sidebar.right.tab.document.office.spreadsheet': 'sidebar.right.tab',
   'sidebar.right.tab.document.unpreviewable': 'sidebar.right.tab',
   'sidebar.right.tab.files.actions': 'sidebar.right.tab',
@@ -176,6 +180,7 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'conversation.hero.brand.mark',
   'conversation.hero.agentPreset',
   'conversation.hero.options',
+  'conversation.hero.headline',
   // ui-chat 内容面
   'conversation.chat.flow',
   'conversation.chat.node',
@@ -299,6 +304,7 @@ const OFFICIAL_SLOT_VOCABULARY: readonly string[] = [
   'sidebar.right.tab.document.office.native',
   'sidebar.right.tab.document.office.native.action',
   'sidebar.right.tab.document.office.pdf',
+  'sidebar.right.tab.document.office.pdf.action',
   'sidebar.right.tab.document.office.spreadsheet',
   'sidebar.right.tab.document.unpreviewable',
   'sidebar.right.tab.files.actions',

@@ -331,6 +331,43 @@ const recordActivation = (
 };
 
 /**
+ * 提取插件声明的必需注入服务名（兼容 string 数组与对象形态）
+ *
+ * @param plugin 解包后的插件导出
+ * @returns 必需依赖服务名列表
+ */
+function requiredInjectNamesOf(plugin: unknown): string[] {
+  if (!plugin || (typeof plugin !== 'object' && typeof plugin !== 'function')) {
+    return [];
+  }
+  /** 插件导出的 inject 声明（string[] 或对象形态） */
+  const inject = (plugin as { inject?: unknown }).inject;
+  if (Array.isArray(inject)) {
+    return inject.filter((name): name is string => typeof name === 'string' && name.length > 0);
+  }
+  if (!inject || typeof inject !== 'object') {
+    return [];
+  }
+  /** 对象形态的 inject 声明 */
+  const record = inject as Record<string, unknown>;
+  if (Array.isArray(record.required)) {
+    return record.required.filter((name): name is string => typeof name === 'string' && name.length > 0);
+  }
+  /** 对象键形态的必需依赖（value=true / 'required' / { required: true }） */
+  const names: string[] = [];
+  for (const [name, value] of Object.entries(record)) {
+    if (
+      value === true
+      || value === 'required'
+      || (typeof value === 'object' && value !== null && (value as { required?: unknown }).required === true)
+    ) {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+/**
  * 激活 DSH 插件客户端 bundle
  *
  * @param pluginId 插件 id（槽位归属）
@@ -446,6 +483,32 @@ export async function activateDshClientModule(
     // info 激活卸载释放同步配置：后续值等待下次激活
     bundle.disposers.push(() => configEntry.release(syncedActivation));
     syncedActivationByPluginId.set(pluginId, { entry: configEntry, activation: syncedActivation });
+  }
+  // info 官方 exports.inject 硬门禁：必需服务未提供时不进入 apply，避免半初始化运行
+  /** 读取服务键的 ctx.get（注入不满足时据此判定） */
+  const readService = (bundle.ctx as { get?: (key: string) => unknown }).get;
+  /** 当前缺失的必需注入服务名 */
+  const missingInjects = requiredInjectNamesOf(resolved).filter(
+    (name) => typeof readService !== 'function' || readService.call(bundle.ctx, name) === undefined,
+  );
+  if (missingInjects.length > 0) {
+    if (syncedActivation) {
+      configEntry.release(syncedActivation);
+    }
+    syncedActivationByPluginId.delete(pluginId);
+    for (const dispose of bundle.disposers) {
+      dispose();
+    }
+    /** 缺失注入的激活失败原因 */
+    const message = `dsh-inject-missing: ${missingInjects.join(', ')}`;
+    recordActivation(pluginId, { ok: false, error: message, registeredSlots: [] });
+    return {
+      ok: false,
+      registeredSlots: [],
+      unsupportedSlots: [],
+      disposers: [],
+      error: message,
+    };
   }
   try {
     // info 调用插件入口（对象导出经自有 apply、函数导出按构造/直调），透传同步配置或响应式缺省配置面；

@@ -98,6 +98,12 @@ describe('mapPluginSlotId', () => {
     expect(mapPluginSlotId('deliverables.file.actions')).toBe('deliverables.file.actions');
   });
 
+  it('0.4.0 新增槽位与旧版插件卡片槽兼容映射', () => {
+    expect(mapPluginSlotId('settings.plugin.item')).toBe('plugins.item');
+    expect(mapPluginSlotId('conversation.hero.headline')).toBe('chat.composer.above');
+    expect(mapPluginSlotId('sidebar.right.tab.document.office.pdf.action')).toBe('sidebar.right.tab');
+  });
+
   it('第四轮 P1：通配词汇前缀命中即宿主同名直达', () => {
     expect(mapPluginSlotId('sidebar.brand.logo')).toBe('sidebar.brand.logo');
     expect(mapPluginSlotId('sidebar.panel.notes')).toBe('sidebar.panel.notes');
