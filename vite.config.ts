@@ -956,6 +956,10 @@ export default defineConfig({
         //      必须交给 nodeServer 由「宿主路由优先 + webServer 已登记路由」统一裁决。
         //      生产页本就由 nodeServer 承载，此规则只补齐 dev 语义差异。
         '^/api(/|$)': { target, changeOrigin: false },
+        // info 插件 connection.fetch 精确路由（nodeServer 挂在 /plugin-api 下）与页面相对插件 API
+        '^/plugin-api(/|$)': { target, changeOrigin: false },
+        '^/packages/ide/api(/|$)': { target, changeOrigin: false },
+        '^/packages/ide/ide\\.html/api(/|$)': { target, changeOrigin: false },
         '^/plugins(/|$)': { target, changeOrigin: false },
         '^/dsh-[a-z0-9-]+(/|$)': { target, changeOrigin: false },
         // info 点前缀插件路由（如 dsh-orb 的 /.dsh-orb）：首段以点开头，dsh-* 规则不命中，单列转发

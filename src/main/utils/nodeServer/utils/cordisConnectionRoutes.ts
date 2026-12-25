@@ -21,12 +21,50 @@ import {
 /** 插件路由前缀（与宿主既有 API 隔离） */
 export const CORDIS_PLUGIN_ROUTE_PREFIX = '/plugin-api';
 
+/** 页面相对 API 前缀（官方插件客户端以 api/... 相对页面地址请求） */
+const CORDIS_PLUGIN_PAGE_API_PREFIXES: readonly string[] = [
+  '/packages/ide/api',
+  '/packages/ide/ide.html/api',
+];
+
+/**
+ * 把页面相对插件 API 路径改写为宿主插件路由路径
+ *
+ * 官方插件客户端按页面地址相对请求 `api/<plugin>/...`；IDE 页面挂载在
+ * `/packages/ide/ide.html`，相对路径落在 `/packages/ide/api/...` 或
+ * `/packages/ide/ide.html/api/...`。宿主 connection.fetch 路由统一挂在
+ * `/plugin-api` 前缀下，此处仅对这两个页面挂载前缀后的首段 `api` 做精确改写，
+ * 不接管根级宿主的 `/api` 命名空间。
+ *
+ * @param pathname 请求路径（不含查询串）
+ * @returns 改写后的插件路由路径；不属于页面相对 API 时返回 null
+ */
+export function rewriteCordisPluginPageApiPath(pathname: string): string | null {
+  for (const prefix of CORDIS_PLUGIN_PAGE_API_PREFIXES) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      return `${CORDIS_PLUGIN_ROUTE_PREFIX}/api${pathname.slice(prefix.length)}`;
+    }
+  }
+  return null;
+}
+
 /**
  * 安装 cordis 插件路由挂载点
  *
  * @param app 宿主 Express 应用
  */
 export function installCordisConnectionRoutes(app: Express): void {
+  // info 官方插件客户端以页面相对 api/... 请求插件 HTTP 路由：先改写到 /plugin-api/api/...
+  app.use((req: Request, _res: Response, next: NextFunction): void => {
+    const rewritten = rewriteCordisPluginPageApiPath(req.path);
+    if (rewritten) {
+      const queryIndex = req.url.indexOf('?');
+      const query = queryIndex >= 0 ? req.url.slice(queryIndex) : '';
+      req.url = `${rewritten}${query}`;
+      req.originalUrl = req.url;
+    }
+    next();
+  });
   const mount: CordisConnectionMount = (route) => {
     // info 完整路径 = 前缀 + 插件声明的绝对路径
     const fullPath = `${CORDIS_PLUGIN_ROUTE_PREFIX}${route.path}`;
