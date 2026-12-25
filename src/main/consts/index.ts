@@ -462,6 +462,14 @@ export enum StoreStorageKey {
   AIKnowledgeGroupStore = 'AI_KNOWLEDGE_GROUP_STORE',
   // info AI知识库 - 幂等性表
   AIKnowledgeIdempotencyStore = 'AI_KNOWLEDGE_IDEMPOTENCY_STORE',
+  // info AI知识库 - 挂载表（项目/会话级）
+  AIKnowledgeMountStore = 'AI_KNOWLEDGE_MOUNT_STORE',
+  // info AI知识库 - 回写提取任务表（outbox）
+  AIKnowledgeWritebackJobStore = 'AI_KNOWLEDGE_WRITEBACK_JOB_STORE',
+  // info AI知识库 - 回写候选表（审核写入）
+  AIKnowledgeWritebackCandidateStore = 'AI_KNOWLEDGE_WRITEBACK_CANDIDATE_STORE',
+  // info AI知识库 - 知识项版本表（仅 AI 沉淀 note 项）
+  AIKnowledgeItemVersionStore = 'AI_KNOWLEDGE_ITEM_VERSION_STORE',
   // info AI知识库 - 相似度阈值默认值一次性迁移标记
   AIKnowledgeRagDefaultsMigrated = 'AI_KNOWLEDGE_RAG_DEFAULTS_MIGRATED',
 

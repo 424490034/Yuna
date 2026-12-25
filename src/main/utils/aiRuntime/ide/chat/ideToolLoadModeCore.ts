@@ -106,6 +106,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	list_dir: true,
 	// info 技能与 MCP 管理入口（藏进设备后无发现通道）
 	manage_skill: true,
+	// info 知识库统一入口常驻顶层，避免主动召回前模型经设备二次发现
+	knowledge: true,
 	web_search: true,
 	// info CUA 主入口：仅在 CUA 开启并注册工具时出现，常驻顶层避免经设备二次发现
 	cua_run_code: true,
@@ -140,7 +142,8 @@ export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	browser_control: true,
 	browserCapture: true,
 	playwright: true,
-	// info 知识库只读面：选中知识库后再按需发现
+	// info 旧 kb__* 只读工具（其它表面使用）：保留 discoverable 档位登记；
+	// info IDE 对话顶层改由统一常驻入口 knowledge 承载，不再注入这五项。
 	kb__list: true,
 	kb__tree: true,
 	kb__search: true,

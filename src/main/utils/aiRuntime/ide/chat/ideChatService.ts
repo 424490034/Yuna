@@ -311,15 +311,6 @@ import {
   createWebSearchToolEntry,
   createWebFetchToolEntry,
 } from '../../core/tools/builtins/WebSearchTool';
-import {
-  createKbListToolEntry,
-  createKbTreeToolEntry,
-} from '../../core/tools/builtins/KnowledgeListTool';
-import {
-  createKbSearchToolEntry,
-  createKbGrepToolEntry,
-} from '../../core/tools/builtins/KnowledgeSearchTool';
-import { createKbReadToolEntry } from '../../core/tools/builtins/KnowledgeReadTool';
 import { createMcpToolName } from '../../core/tools/mcp/mcpTools';
 import { resolveAssistantMcpTools } from '../../core/tools/mcp/resolveAssistantMcpTools';
 import {
@@ -659,6 +650,12 @@ import {
   buildKnowledgeBaseSection,
   buildKnowledgeDocumentSection,
 } from './knowledgeContextCore';
+import { createKnowledgeToolEntry } from '../knowledge/knowledgeToolEntry';
+import {
+  buildAutoRecallForTurn,
+  buildKnowledgeMountCatalogForTurn,
+} from '../knowledge/knowledgeRecallService';
+import { setKnowledgeTurnScope } from '../knowledge/knowledgeTurnScope';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
 // info run_command 前置派发（补丁/工具命令/内建 coreutils；未接管时回退真实系统 shell）
 import { dispatchShellCommand } from '../exec/shellCommandCore';
@@ -8524,32 +8521,20 @@ function renderWritableRootsHint(writableExtraRoots?: string[]): string {
 }
 
 /**
- * IDE 知识库只读工具集（进程内单例，惰性构建）
+ * IDE 知识库工具集：只暴露一个常驻顶层 `knowledge` 统一入口
  *
- * 这五个工具的定义与闭包均无轮次状态（知识库 ID 由模型在调用参数中给出），
- * 故只需构建一次；每轮 buildIdeToolSet 复用同一份定义，
- * 避免重复走 catalogToolDesc 的目录解析与 Electron 资源定位。
+ * 工具描述与 schema 为静态常量（不拼接会话/挂载动态信息，保护前缀缓存）；
+ * 挂载范围与句柄校验在 execute 内按本轮上下文实时解析。
+ * 旧 kb__* 工具仍保留在核心注册表供其它表面使用，不在 IDE 对话工具面出现。
  */
-let ideKnowledgeBaseToolSetCache: Record<string, unknown> | null = null;
-
-/** 获取 IDE 知识库只读工具集（首次调用构建，后续复用） */
-function getIdeKnowledgeBaseToolSet(): Record<string, unknown> {
-  if (ideKnowledgeBaseToolSetCache) {
-    return ideKnowledgeBaseToolSetCache;
-  }
-  const entries = [
-    createKbListToolEntry(),
-    createKbTreeToolEntry(),
-    createKbSearchToolEntry(),
-    createKbGrepToolEntry(),
-    createKbReadToolEntry(),
-  ];
-  const toolSet: Record<string, unknown> = {};
-  for (const entry of entries) {
-    toolSet[entry.name] = entry.tool;
-  }
-  ideKnowledgeBaseToolSetCache = toolSet;
-  return toolSet;
+function getIdeKnowledgeBaseToolSet(
+  threadId?: string,
+  workspaceRoot?: string,
+): Record<string, unknown> {
+  const entry = createKnowledgeToolEntry({
+    getContext: () => (threadId ? { threadId, workspaceRoot } : undefined),
+  });
+  return { [entry.name]: entry.tool };
 }
 
 /**
@@ -9289,7 +9274,7 @@ export async function buildIdeToolSet(
   // info 不走 MCP 通路的原因：① kb_search 必填 knowledgeBaseId，模型在无选择面板时无法自行获知 ID；
   // info ② 免受 IDE 级 MCP 禁用开关影响。
   // info 不挂 kb__manage：写类工具涉及增删文档与重建索引，须经审批门，不在只读工具面暴露。
-  Object.assign(set, getIdeKnowledgeBaseToolSet());
+  Object.assign(set, getIdeKnowledgeBaseToolSet(threadId, workspaceRoot));
   // info 暂存预览决议工具：resolve/reject 桥接 worker 的 resolvePending（ast_edit 等预览落地/丢弃）
   Object.assign(
     set,
@@ -19744,6 +19729,8 @@ async function buildIdeSystemPrompt(
   modelPromptPlan?: ResolvedModelPromptPlan,
   /** 任务深度（子代理为 1，用于记忆指令区分） */
   taskDepth?: number,
+  /** 本轮挂载库地图文本（有界；为空零注入；由调用方按挂载指纹参与基座缓存） */
+  knowledgeMountCatalog?: string,
 ): Promise<{ staticText: string; projectText: string; blocks: IdePromptBlock[] }> {
   // info 显式分块：static 跨线程稳定，project 随工作区/会话变化，各自独立缓存断点
   const blocks: IdePromptBlock[] = [];
@@ -19998,6 +19985,10 @@ async function buildIdeSystemPrompt(
     if (snapshot?.memoryBlock) {
       pushProject('memoryIndex', snapshot.memoryBlock);
     }
+  }
+  // info 挂载库地图（仅持久可召回挂载）：进 project 桶而非 static 桶，同挂载下字节逐轮稳定
+  if (knowledgeMountCatalog) {
+    pushProject('knowledgeMountCatalog', knowledgeMountCatalog);
   }
   // info 知识库内容改为轮次上下文注入（末条 user），不计入 system 前缀与缓存指纹：
   // info 用户逐轮可选/取消知识库时不再改写缓存头，避免整段历史重算
@@ -24357,6 +24348,13 @@ export async function runIdeChatTurn(
     const toolSetStage = latency?.stage('turn.toolSet', {
       mode: options.mode ?? 'agent',
     });
+    // info 登记本轮显式 @ 选择范围：knowledge 工具按 threadId 实时读取，仅本轮有效
+    if (threadId) {
+      setKnowledgeTurnScope(threadId, {
+        explicitBaseIds: options.knowledgeBaseIds ?? [],
+        explicitItemIds: options.knowledgeItemIds ?? [],
+      });
+    }
     const tools = await buildIdeToolSet(
       workspaceRoot,
       threadId,
@@ -24570,6 +24568,18 @@ export async function runIdeChatTurn(
     // info 每模型提示规划先于缓存指纹求值：只把实际生效的模板/档位写入指纹
     const modelPromptPlan = resolveIdeModelPromptPlan(resolution.config.modelRef);
     const cuaPromptEnabled = await resolveCuaPromptEnabled();
+    // info 挂载库地图（仅持久可召回挂载）：作为 project 段内容参与基座缓存指纹，挂载不变时字节稳定
+    let knowledgeMountCatalogText = '';
+    if (threadId) {
+      try {
+        knowledgeMountCatalogText = await buildKnowledgeMountCatalogForTurn({
+          threadId,
+          workspaceRoot,
+        });
+      } catch {
+        knowledgeMountCatalogText = '';
+      }
+    }
     const baseSystemFingerprint = [
       threadId,
       workspaceRoot ?? '',
@@ -24601,6 +24611,8 @@ export async function runIdeChatTurn(
       cuaPromptEnabled ? 'cua-on' : 'cua-off',
       // info 模型轴提示规则：只包含实际命中的模板/档位，默认模型与无关配置不破坏前缀
       modelPromptPlan.fingerprint,
+      // info 挂载库地图变化（用户编辑挂载）时重建基座；挂载不变时字节相同保持缓存命中
+      knowledgeMountCatalogText,
     ].join('\u0001');
     const baseSystemBlocks = options.systemPrefixAnchor
       ? readAnchoredBaseLayout(options.systemPrefixAnchor)
@@ -24627,6 +24639,7 @@ export async function runIdeChatTurn(
                 turnToolNames,
                 modelPromptPlan,
                 interaction?.subagent === true ? 1 : 0,
+                knowledgeMountCatalogText,
               );
           const identityPrefix = resolveProviderIdentitySettings(
             resolution.providerIdentity,
@@ -25311,7 +25324,7 @@ export async function runIdeChatTurn(
     try {
       const [knowledgeBaseSection, knowledgeDocumentSection] = await Promise.all([
         buildKnowledgeBaseSection(options.knowledgeBaseIds),
-        buildKnowledgeDocumentSection(options.knowledgeItemIds),
+        buildKnowledgeDocumentSection(options.knowledgeItemIds, threadId),
       ]);
       if (knowledgeBaseSection) {
         prep.turnContextBlocks.push(knowledgeBaseSection);
@@ -25321,6 +25334,27 @@ export async function runIdeChatTurn(
       }
     } catch {
       // info 知识库读取失败不阻断本轮
+    }
+    // info 自动召回：直接用户新轮首步，并入轮次上下文块（随 onModelUserMessage 持久化护前缀缓存）
+    if (
+      threadId &&
+      options.continuation !== true &&
+      options.goalContinuation !== true &&
+      options.resumeTranscript === undefined
+    ) {
+      try {
+        const autoRecallSection = await buildAutoRecallForTurn({
+          threadId,
+          workspaceRoot,
+          explicitBaseIds: options.knowledgeBaseIds,
+          rawUserText: lastUserText,
+        });
+        if (autoRecallSection) {
+          prep.turnContextBlocks.push(autoRecallSection);
+        }
+      } catch {
+        // info 自动召回失败不阻断本轮
+      }
     }
     // info 人设世界书块并入轮次上下文（位置 before/after/AN/EM 与 system 深度条目）
     if (personaLorebook?.blockText) {

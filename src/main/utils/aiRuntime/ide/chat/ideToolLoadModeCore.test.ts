@@ -135,6 +135,14 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 		expect(isMountableUnderXdev({ name: 'cua_run_code' })).toBe(false);
 	});
 
+	/** 知识库统一请求入口常驻顶层：避免主动召回前被 xd:// 设备发现门槛拦住 */
+	it('knowledge 锁定为 essential 顶层', () => {
+		expect('knowledge' in ESSENTIAL_TOOL_NAMES).toBe(true);
+		expect('knowledge' in DISCOVERABLE_TOOL_NAMES).toBe(false);
+		expect(defaultLoadModeForToolName('knowledge')).toBe('essential');
+		expect(isMountableUnderXdev({ name: 'knowledge' })).toBe(false);
+	});
+
 	/** 剩余外移锁定：档表登记 + essential 名单移除（漏登记即回落 essential 破坏挂载） */
 	it('低频控制面锁定为 discoverable', () => {
 		for (const name of [

@@ -76,6 +76,27 @@ function normalizePositiveInt(value: unknown): unknown {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : value;
 }
 
+// info 知识库自动召回条数归一：0–10 的整数，0 表示关闭自动召回
+function normalizeKnowledgeAutoRecallLimit(value: unknown): unknown {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(10, Math.max(0, Math.floor(value)))
+    : value;
+}
+
+// info 知识库自动召回最低相关性归一：0–1 之间的数值
+function normalizeKnowledgeAutoRecallMinScore(value: unknown): unknown {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(1, Math.max(0, value))
+    : value;
+}
+
+// info 知识库自动召回字符预算归一：500–20000 的整数
+function normalizeKnowledgeRecallMaxChars(value: unknown): unknown {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(20000, Math.max(500, Math.floor(value)))
+    : value;
+}
+
 // info 空闲维护配置归一（阈值越界钳制；非对象原样返回交给类型校验）
 function normalizeIdleMaintenance(value: unknown): unknown {
   return isPlainRecord(value) ? resolveIdleMaintenanceConfig(value) : value;
@@ -450,6 +471,42 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   },
   // info 全局记忆写入开关（缺省关闭；显式打开后写入才允许 scope: global）
   { id: 'memory.globalScope', type: 'boolean', default: false, description: '全局记忆写入开关' },
+  // info 知识库主动召回与回写设置（knowledge.* 点分键，消费方见 knowledgeRecallCore）
+  {
+    id: 'knowledge.autoRecallLimit',
+    type: 'number',
+    default: 3,
+    description: '知识库自动召回最大条数（0 表示关闭自动召回）',
+    normalize: normalizeKnowledgeAutoRecallLimit,
+  },
+  {
+    id: 'knowledge.autoRecallMinScore',
+    type: 'number',
+    default: 0.2,
+    description: '知识库自动召回最低归一相关性',
+    normalize: normalizeKnowledgeAutoRecallMinScore,
+  },
+  {
+    id: 'knowledge.recallMaxChars',
+    type: 'number',
+    default: 5000,
+    description: '知识库自动召回字符预算上限',
+    normalize: normalizeKnowledgeRecallMaxChars,
+  },
+  {
+    id: 'knowledge.writebackPolicy',
+    type: 'enum',
+    default: 'conservative',
+    enumValues: ['conservative', 'proactive'],
+    description: '知识回写严谨模式',
+  },
+  {
+    id: 'knowledge.writebackModelMode',
+    type: 'enum',
+    default: 'base-first',
+    enumValues: ['base-first', 'session-only'],
+    description: '知识回写模型选择模式（每库专用模型优先或一律跟随会话模型）',
+  },
   // info 记忆注入/召回限额组（memoryScope.* 点分键，消费方为 resolveMemoryInjectionLimits）
   { id: 'memoryScope.summaryInjectionTokenLimit', type: 'number', default: 5000, description: '记忆摘要+沉淀教训共享注入 token 预算', normalize: normalizeNonNegativeInt },
   { id: 'memoryScope.injectionTokenLimit', type: 'number', default: 5000, description: '召回注入 token 上限', normalize: normalizeNonNegativeInt },

@@ -21,7 +21,7 @@ describe('buildKnowledgeBaseSection', () => {
     expect(await buildKnowledgeBaseSection([])).toBe('');
   });
 
-  it('注入库名与 ID，并给出 kb__search 指引', async () => {
+  it('注入库名与 ID，并给出 knowledge_search 操作指引', async () => {
     (AIKnowledgeStore.getKnowledgeDetail as jest.Mock).mockResolvedValue({
       id: 38,
       name: '支付网关发布手册',
@@ -32,7 +32,7 @@ describe('buildKnowledgeBaseSection', () => {
     expect(text).toContain('支付网关发布手册');
     expect(text).toContain('ID: 38');
     expect(text).toContain('上线流程');
-    expect(text).toContain('kb__search');
+    expect(text).toContain('knowledge_search');
   });
 
   it('单个库查询失败不影响整体，全部失败时零注入', async () => {
@@ -56,18 +56,19 @@ describe('buildKnowledgeDocumentSection', () => {
     expect(await buildKnowledgeDocumentSection([])).toBe('');
   });
 
-  it('注入文档名、itemId、所属库 ID，并给出 kb__read 指引', async () => {
+  it('注入文档名、itemId、所属库 ID 与会话句柄，并给出 knowledge_read 指引', async () => {
     (AIKnowledgeStore.getItemById as jest.Mock).mockResolvedValue({
       id: 'item-abc',
       baseId: 38,
       name: '发布前置检查清单',
     });
-    const text = await buildKnowledgeDocumentSection(['item-abc']);
+    const text = await buildKnowledgeDocumentSection(['item-abc'], 'thread-1');
     expect(text).toContain('【已选知识库文档】');
     expect(text).toContain('发布前置检查清单');
     expect(text).toContain('itemId: item-abc');
     expect(text).toContain('所属知识库 ID: 38');
-    expect(text).toContain('kb__read');
+    expect(text).toMatch(/handle: k1\./);
+    expect(text).toContain('knowledge_read');
   });
 
   it('查不到的文档被跳过，全部查不到时零注入', async () => {

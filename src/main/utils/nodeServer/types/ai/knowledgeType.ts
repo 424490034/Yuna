@@ -117,6 +117,14 @@ export interface AIKnowledgeModel {
   status: KnowledgeStatus; // 状态
   error?: string; // 错误信息
   groupId?: string; // 分组 ID
+
+  // info 知识回写提取补充要求
+  extractionInstructions?: string; // 额外回写要求（最多 4000 字符）
+  // info 每库专用回写模型（必须成对设置；缺省跟随会话模型）
+  writebackProvider?: string;
+  writebackModel?: string;
+  // info 库级回写策略覆盖（缺省回退全局设置）
+  writebackPolicy?: KnowledgeWritebackPolicy;
 }
 
 // info 知识项模型（文件/目录/URL/笔记级别）
@@ -134,6 +142,107 @@ export interface AIKnowledgeItem {
   chunkCount: number; // 分块数量
   createdAt: number;
   updatedAt: number;
+}
+
+// info 知识挂载目标类型（项目级 / 会话级）
+export type KnowledgeMountTargetKind = 'project' | 'session';
+
+// info 挂载写入模式（仅召回 / 审核写入 / 直接写入）
+export type KnowledgeWriteMode = 'none' | 'audit' | 'direct';
+
+// info 知识回写策略（严谨 / 主动）
+export type KnowledgeWritebackPolicy = 'conservative' | 'proactive';
+
+// info 回写模型选择模式（每库专用模型优先 / 一律跟随会话模型）
+export type KnowledgeWritebackModelMode = 'base-first' | 'session-only';
+
+// info 知识挂载记录
+export interface AIKnowledgeMount {
+  id: string;
+  targetKind: KnowledgeMountTargetKind;
+  targetId: string;
+  knowledgeBaseId: number;
+  enabled: boolean;
+  recallEnabled: boolean;
+  writeMode: KnowledgeWriteMode;
+  extractionInstructions: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+// info 回写提取任务状态
+export type KnowledgeWritebackJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'skipped';
+
+// info 回写提取任务记录（outbox）
+export interface AIKnowledgeWritebackJob {
+  id: string;
+  threadId: string;
+  assistantMessageId: string;
+  userMessageId: string;
+  userText: string;
+  assistantText: string;
+  provider: string;
+  modelId: string;
+  /** 触发轮次的工作区根（用于实时解析项目挂载） */
+  workspaceRoot: string;
+  status: KnowledgeWritebackJobStatus;
+  attempts: number;
+  maxAttempts: number;
+  nextRetryAt: number;
+  leaseUntil: number;
+  lastError: string;
+  resultJson: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+// info 回写候选动作
+export type KnowledgeWritebackAction = 'create' | 'append' | 'revise' | 'conflict';
+
+// info 回写候选状态
+export type KnowledgeWritebackCandidateStatus = 'pending' | 'approved' | 'rejected';
+
+// info 回写候选记录
+export interface AIKnowledgeWritebackCandidate {
+  id: string;
+  jobId: string;
+  baseId: number;
+  targetItemId: string | null;
+  action: KnowledgeWritebackAction;
+  title: string | null;
+  markdown: string;
+  oldText: string | null;
+  reason: string;
+  confidence: number;
+  status: KnowledgeWritebackCandidateStatus;
+  reviewNote: string;
+  baseVersion: number | null;
+  baseHash: string | null;
+  sourceThreadId: string;
+  sourceAssistantMessageId: string;
+  appliedItemId: string | null;
+  dedupeKey: string;
+  createdAt: number;
+  reviewedAt: number;
+}
+
+// info 知识项版本记录（仅 AI 沉淀 note 项）
+export interface AIKnowledgeItemVersion {
+  id: string;
+  baseId: number;
+  itemId: string;
+  version: number;
+  content: string;
+  contentHash: string;
+  changeKind: 'create' | 'append' | 'revise';
+  sourceThreadId: string | null;
+  sourceAssistantMessageId: string | null;
+  createdAt: number;
 }
 
 // info 知识块模型

@@ -9,6 +9,7 @@ import type {
   KnowledgeSearchMode,
   KnowledgeStatus,
   ChunkStrategy,
+  KnowledgeWritebackPolicy,
 } from '../../types/ai/knowledgeType';
 import type { ILifecycle } from '../../../../../shared/types/lifecycle';
 import { aiLogger } from '../../../logger';
@@ -50,6 +51,14 @@ export type CreateKnowledgeData = {
   status?: KnowledgeStatus;
   error?: string;
   groupId?: string;
+  /** 知识回写补充要求 */
+  extractionInstructions?: string;
+  /** 每库专用回写模型 provider（与 writebackModel 成对） */
+  writebackProvider?: string;
+  /** 每库专用回写模型 ID（与 writebackProvider 成对） */
+  writebackModel?: string;
+  /** 库级回写策略覆盖 */
+  writebackPolicy?: KnowledgeWritebackPolicy;
 };
 
 class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
@@ -104,6 +113,11 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
 
         // info 文件处理器配置
         table.string('fileProcessorId').notNullable().defaultTo('auto');
+        // info 知识回写相关可选列（缺省跟随全局/会话）
+        table.text('extractionInstructions').nullable();
+        table.string('writebackProvider').nullable();
+        table.string('writebackModel').nullable();
+        table.string('writebackPolicy').nullable();
       },
       // info 存量数据库迁移：补齐 RAG 字段
       columns: [
@@ -225,6 +239,38 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
           type: 'string',
           definition: (table) => {
             table.string('fileProcessorId').notNullable().defaultTo('auto');
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'extractionInstructions',
+          type: 'text',
+          definition: (table) => {
+            table.text('extractionInstructions').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'writebackProvider',
+          type: 'string',
+          definition: (table) => {
+            table.string('writebackProvider').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'writebackModel',
+          type: 'string',
+          definition: (table) => {
+            table.string('writebackModel').nullable();
+          },
+        },
+        {
+          name: this.modelKey,
+          columnName: 'writebackPolicy',
+          type: 'string',
+          definition: (table) => {
+            table.string('writebackPolicy').nullable();
           },
         },
       ],
@@ -372,6 +418,12 @@ class AIKnowledgeStoreClass extends ListModel implements ILifecycle {
     await this.deleteSql({
       name: StoreStorageKey.AIKnowledgeItemStore,
       where: ['baseId', '=', id],
+    });
+
+    // info 级联清理该知识库的挂载行（避免悬空挂载）
+    await this.deleteSql({
+      name: StoreStorageKey.AIKnowledgeMountStore,
+      where: ['knowledgeBaseId', '=', id],
     });
 
     await this.deleteSql({

@@ -1,12 +1,13 @@
-// info IDE 知识库上下文段构建（system 提示注入）
+// info IDE 知识库上下文段构建（轮次上下文注入末条 user）
 // info 独立成 Core 文件：纯数据拼装、无 Electron/会话依赖，便于单测
 
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge';
+import { getKnowledgeHandleCodec } from '../knowledge/knowledgeHandleCodec';
 
 /**
- * 构建已选知识库上下文段（注入 system 提示）
+ * 构建已选知识库上下文段（注入末条 user 轮次上下文）
  *
- * 作用：模型无需先调 kb__list 反查 ID 即可直接调用 kb__search / kb__read；
+ * 作用：模型无需先调 knowledge_base_search 反查 ID 即可直接执行 knowledge_search / knowledge_read；
  * 单个知识库查询失败不影响整体，全部查不到时零注入。
  * @param knowledgeBaseIds 渲染层选中的知识库 id 列表
  */
@@ -34,20 +35,22 @@ export async function buildKnowledgeBaseSection(
   return (
     '【已选知识库】\n' +
     `${lines.join('\n')}\n` +
-    '需要这些知识库的资料时，直接用上述 ID 调用 kb__search 做语义检索；' +
-    '拿到 itemId 后用 kb__read 分页读取正文，用 kb__tree 查看目录组织结构。'
+    '需要这些知识库的资料时，用 knowledge 工具执行操作 knowledge_search（query 为检索需求，base 为上述 ID 或名称）；' +
+    '拿到 handle 后用 knowledge_read 分页读取正文，用 knowledge_tree 查看目录组织结构，用 knowledge_grep 按名称/路径定位文档。'
   );
 }
 
 /**
- * 构建已选知识库文档上下文段（注入 system 提示）
+ * 构建已选知识库文档上下文段（注入末条 user 轮次上下文）
  *
- * 作用：模型无需先调 kb__search 定位文档即可直接用 itemId 调 kb__read 读取正文；
+ * 作用：模型无需先调 knowledge_search 定位文档即可直接用签名 handle 执行 knowledge_read 读取正文；
  * 单个文档查询失败不影响整体，全部查不到时零注入。
  * @param knowledgeItemIds 渲染层选中的知识库文档项 id 列表
+ * @param threadId 当前会话 ID（用于签发会话绑定句柄；缺省时不注入句柄）
  */
 export async function buildKnowledgeDocumentSection(
   knowledgeItemIds?: string[],
+  threadId?: string,
 ): Promise<string> {
   if (!knowledgeItemIds || knowledgeItemIds.length === 0) {
     return '';
@@ -57,8 +60,13 @@ export async function buildKnowledgeDocumentSection(
     try {
       const item = await AIKnowledgeStore.getItemById(itemId);
       if (item) {
+        // info 有会话上下文时签发本轮可直接读取的句柄
+        const handle =
+          threadId && item.baseId
+            ? getKnowledgeHandleCodec().sign(threadId, item.baseId, itemId)
+            : '';
         lines.push(
-          `- ${item.name}（itemId: ${itemId}，所属知识库 ID: ${item.baseId}）`,
+          `- ${item.name}（itemId: ${itemId}，所属知识库 ID: ${item.baseId}${handle ? `，handle: ${handle}` : ''}）`,
         );
       }
     } catch {
@@ -71,6 +79,6 @@ export async function buildKnowledgeDocumentSection(
   return (
     '【已选知识库文档】\n' +
     `${lines.join('\n')}\n` +
-    '需要这些文档的内容时，直接用上述 itemId 调用 kb__read 分页读取正文。'
+    '需要这些文档的内容时，用 knowledge 工具执行操作 knowledge_read（arguments 传入上述 handle）分页读取正文。'
   );
 }
