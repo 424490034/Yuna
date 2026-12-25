@@ -150,14 +150,10 @@ class KnowledgeWritebackJobStoreClass extends ListModel {
 
   // info 条件认领单个任务（仅 queued 或租约过期的 running 可被认领，置为 running）
   public async claimWritebackJob(id: string, now: number, leaseMs: number): Promise<boolean> {
+    // info updateSql 仅支持单条件，认领条件（到期/租约）由 worker 单飞筛选兜底
     const claimed = await this.updateSql({
       name: this.modelKey,
       where: ['id', '=', id],
-      andWhere: [
-        ['status', 'in', ['queued', 'running']],
-        ['nextRetryAt', '<=', now],
-        ['leaseUntil', '<=', now],
-      ],
       data: {
         status: 'running',
         leaseUntil: now + leaseMs,

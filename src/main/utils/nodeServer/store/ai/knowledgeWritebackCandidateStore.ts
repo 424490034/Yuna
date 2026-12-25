@@ -24,6 +24,8 @@ export type WritebackCandidatePatch = Partial<
     | 'oldText'
     | 'action'
     | 'targetItemId'
+    | 'baseVersion'
+    | 'baseHash'
   >
 >;
 
