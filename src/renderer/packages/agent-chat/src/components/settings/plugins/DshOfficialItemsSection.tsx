@@ -283,6 +283,11 @@ export function DshOfficialItemsSection(): ReactElement | null {
                   ownerProps={{ view: 'summary' }}
                 />
               </ItemSummary>
+              <PluginSlotOutlet
+                slotId="plugins.item.preview"
+                context={slotContext}
+                entryKey={item.id}
+              />
             </ItemInfo>
             <ItemActions>
               <button

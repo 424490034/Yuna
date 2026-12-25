@@ -538,6 +538,7 @@ import {
   emitCordisAgentPreStep,
   emitCordisAgentRequest,
   emitCordisAgentRequestError,
+  emitCordisAgentRequestFinish,
   emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisSessionCreated,
@@ -30806,6 +30807,9 @@ export async function runIdeChatTurn(
     }
   } catch (err) {
     timeoutManager.stop();
+    // info 请求结束时间与尝试身份须在收口前留存，后续步骤关闭会清空活动尝试
+    const requestFinishedAt = Date.now();
+    const failedDshAttempt = activeDshAttempt;
     // info 官方会话日志：异常路径闭合本轮（中止归 aborted，其余归 error）
     finishCordisTurn(
       controller.signal.aborted
@@ -30916,7 +30920,40 @@ export async function runIdeChatTurn(
     // info 无监听器时零开销（waterfall 无监听返回 false），不影响宿主恢复语义。
     const requestErrorFailure = extractRequestErrorFailureFields(err);
     if (!controller.signal.aborted) {
-      const pluginClaimedRetry = await emitCordisAgentRequestError({
+      const requestFinishDecision = await emitCordisAgentRequestFinish({
+        threadId,
+        ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+        turn: cordisTurnCounters.get(threadId) ?? 0,
+        step: cordisTurnSteps.get(threadId) ?? 0,
+        attemptId:
+          failedDshAttempt?.attemptId ??
+          `${threadId}:${cordisTurnCounters.get(threadId) ?? 0}:${cordisTurnSteps.get(threadId) ?? 0}`,
+        provider: resolution.config.providerKey ?? '',
+        model: resolution.config.modelId ?? '',
+        reason: {
+          kind: 'error',
+          failure: {
+            message: err instanceof Error ? err.message : String(err),
+            code: requestErrorFailure.code ?? 'UNKNOWN',
+            ...(requestErrorFailure.offloadImages !== undefined
+              ? { offloadImages: requestErrorFailure.offloadImages }
+              : {}),
+          },
+        },
+        startTime: failedDshAttempt?.startedAt ?? requestFinishedAt,
+        endTime: requestFinishedAt,
+        signal: controller.signal,
+      });
+      if (requestFinishDecision?.kind === 'retry') {
+        try {
+          await requestFinishDecision.beforeResend?.();
+        } catch (error) {
+          aiLogger.warn(
+            `[ide-agent] request-finish beforeResend 失败: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      const pluginClaimedRetry = requestFinishDecision?.kind === 'retry' || await emitCordisAgentRequestError({
         threadId,
         ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
         turn: cordisTurnCounters.get(threadId) ?? 0,

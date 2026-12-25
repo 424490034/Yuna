@@ -29,6 +29,7 @@ import { useI18n } from '../../../i18n';
 import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
 import { buildRowDetailOwner } from '../../../utils/pluginDetailSubject';
 import type { PluginDetailOwnerProps } from '../../../types/pluginDetailTypes';
+import { DshAuxiliaryTaskModels } from './DshAuxiliaryTaskModels';
 
 /** 平台 shell 类型 */
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -49,6 +50,8 @@ export interface DshRowConfigViewProps {
   detailOwner?: PluginDetailOwnerProps;
   /** 返回插件列表回调（面包屑） */
   onBack: () => void;
+  /** 插件安装目录（任务模型设置的数据面定位本插件启用行） */
+  installDir?: string | undefined;
 }
 
 /** 槽位上下文扩展：rowConfig 槽注入官方 PluginConfigViewProps 形态（view/form 由渲染器按形态分发） */
@@ -154,7 +157,7 @@ function renderContribution(contribution: RowConfigContribution, context: Plugin
  * @returns 配置视图；插件无 rowConfig 贡献时为 null
  */
 export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
-  const { shell, pluginId, pluginName, rowId, description, detailOwner, onBack } = props;
+  const { shell, pluginId, pluginName, rowId, description, detailOwner, onBack, installDir } = props;
   const { t } = useI18n();
   const contributions = useRowConfigContributions(pluginId);
   // info 详情槽位 owner：缺省按插件名与行 id 构造 row 主体（官方 PluginDetailProps {subject}）
@@ -271,6 +274,14 @@ export function DshRowConfigView(props: DshRowConfigViewProps): ReactNode {
             {renderContribution(contribution, pageContext)}
           </div>
         ))}
+        {/* info 官方插件任务模型设置区：在 bundle 详情页接入 official bundle 的能力 */}
+        <PluginSlotOutlet
+          slotId="plugins.bundle.settings"
+          context={baseContext}
+          owner={resolvedDetailOwner}
+        />
+        {/* info 任务模型设置（Yuna 原生等价实现；官方槽位有贡献时自行让位） */}
+        <DshAuxiliaryTaskModels shell={shell} installDir={installDir} />
         {/* info 官方 plugins.detail.section 宿主表面：详情页正文之后的插件扩展分区 */}
         <PluginSlotOutlet
           slotId="plugins.detail.section"

@@ -676,6 +676,8 @@ class SessionConversationSource implements ObservableSnapshot<ConversationSnapsh
   private readonly listeners = new Set<() => void>();
   private readonly disposes: Array<() => void> = [];
   private snapshot: ConversationSnapshot = EMPTY_CONVERSATION_SNAPSHOT;
+  /** 已排队等待下一帧的实时片段装配 */
+  private rebuildFrame: number | null = null;
 
   constructor(
     private readonly eventSource: DshSessionEventSource,
@@ -684,7 +686,7 @@ class SessionConversationSource implements ObservableSnapshot<ConversationSnapsh
     private readonly groupDefinitions: DshConversationGroupRegistry,
   ) {
     this.assembler = new SessionConversationAssembler(eventDefinitions, viewDefinitions, groupDefinitions);
-    this.rebuild();
+    this.rebuildNow();
   }
 
   getSnapshot = (): ConversationSnapshot => this.snapshot;
@@ -699,20 +701,53 @@ class SessionConversationSource implements ObservableSnapshot<ConversationSnapsh
   };
 
   private attach(): void {
-    this.rebuild();
+    this.rebuildNow();
     this.disposes.push(
-      this.eventSource.subscribe(this.rebuild),
-      this.eventDefinitions.subscribe(this.rebuild),
-      this.viewDefinitions.subscribe(this.rebuild),
-      this.groupDefinitions.subscribe(this.rebuild),
+      this.eventSource.subscribe(this.onEventWindowChange),
+      this.eventDefinitions.subscribe(this.rebuildNow),
+      this.viewDefinitions.subscribe(this.rebuildNow),
+      this.groupDefinitions.subscribe(this.rebuildNow),
     );
   }
 
   private detach(): void {
+    this.cancelScheduledRebuild();
     for (const dispose of this.disposes.splice(0)) dispose();
   }
 
-  private readonly rebuild = (): void => {
+  /** 普通事件与注册变化立即装配，实时片段只合并到下一帧。 */
+  private readonly onEventWindowChange = (): void => {
+    const window = this.eventSource.getSnapshot();
+    const transientOnly = window.change.kind === 'append'
+      && window.change.entries.length > 0
+      && window.change.entries.every((entry) => entry.type === 'transient');
+    if (
+      transientOnly
+      && this.rebuildFrame === null
+      && typeof requestAnimationFrame === 'function'
+      && typeof cancelAnimationFrame === 'function'
+    ) {
+      this.rebuildFrame = requestAnimationFrame(() => {
+        this.rebuildFrame = null;
+        this.rebuildNow();
+      });
+      return;
+    }
+    if (!transientOnly) this.cancelScheduledRebuild();
+    if (transientOnly && this.rebuildFrame !== null) return;
+    this.rebuildNow();
+  };
+
+  /** 取消已排队的实时片段装配。 */
+  private cancelScheduledRebuild(): void {
+    if (this.rebuildFrame !== null) {
+      cancelAnimationFrame(this.rebuildFrame);
+      this.rebuildFrame = null;
+    }
+  }
+
+  /** 按最新事件窗口同步装配会话视图并通知观察者。 */
+  private readonly rebuildNow = (): void => {
     const window = this.eventSource.getSnapshot();
     const assembled = this.assembler.assemble(window.entries);
     const next = Object.freeze({

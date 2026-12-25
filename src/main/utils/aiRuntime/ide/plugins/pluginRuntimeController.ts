@@ -35,7 +35,7 @@ import {
 } from './cordis/cordisLifecycleQueue';
 import { unmountBundleRows } from './cordis/services/cordisBundleMount';
 import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
-import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync } from './pluginDirSnapshot';
+import { invalidatePluginDirSnapshot, readPluginDirSnapshotForDiscovery } from './pluginDirSnapshot';
 import {
   isEntryInsidePluginRoot,
   resolvePluginEntryModulePath,
@@ -326,7 +326,7 @@ function deactivateCordisIfActive(installDir: string): Promise<void> {
 function assertPreflightPassed(installDir: string): string | null {
   let manifestPath = path.join(installDir, 'async.plugin.json');
   try {
-    const snapshot = readPluginDirSnapshotSync(installDir);
+    const snapshot = readPluginDirSnapshotForDiscovery(installDir);
     if (snapshot.manifestPath) {
       manifestPath = snapshot.manifestPath;
     }
@@ -483,6 +483,8 @@ export function disablePlugin(installDir: string): boolean {
 export function reloadPlugin(target: PluginActivationTarget): PluginActivationResult {
   const key = activationKey(target.installDir);
   const previous = activations.get(key);
+  // info 显式重载以磁盘当前内容为准，先释放目录快照再刷新摘要基线
+  invalidatePluginDirSnapshot(key);
   // info 显式热重载允许清单/资源更新：先刷新摘要基线再按新清单激活
   refreshInstalledPluginIntegrityLock(key);
   deactivatePlugin(key);

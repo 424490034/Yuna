@@ -161,7 +161,7 @@ IDE（`src/renderer/packages/ide`）是独立的多入口渲染层应用，AI �
 
 ### 环境要求
 
-- Node.js >= 24.15.0
+- Node.js ^24.22.3 || >=26.13.1
 - pnpm >= 10.28.2
 
 ### 安装与运行

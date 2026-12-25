@@ -166,6 +166,7 @@ describe('CUA 客户端 bundle 激活', () => {
         'tool.call.toolview',
         'conversation.composer',
         'plugins.item',
+        'plugins.item.preview',
         'plugins.item.control',
         'shell.overlay',
         'conversation.session.panel.activity.icon',
@@ -173,9 +174,10 @@ describe('CUA 客户端 bundle 激活', () => {
     );
     await settle();
 
-    // info 审批链注册：select 以 elect 保存，仅 CUA 审批问题认领
+    // info 审批链与首次说明两个 composer 链项都已注册
     const composer = pluginSlotRegistry.list('conversation.composer');
-    expect(composer).toHaveLength(1);
+    expect(composer).toHaveLength(2);
+    expect(composer.every((entry) => typeof entry.component === 'function')).toBe(true);
     expect(composer[0].kind).toBe('chain');
     expect(composer[0].pluginId).toBe('bundle:ui-cua');
     expect(typeof composer[0].elect).toBe('function');
@@ -258,6 +260,26 @@ describe('CUA 客户端 bundle 激活', () => {
     for (const key of requiredKeys) {
       expect(dshPrimitivesModule[key]).toBeDefined();
     }
+  });
+
+  it('plugins.item.preview 通过宿主图片工厂显示官方预览资产', async () => {
+    const result = await activateDshClientModule('bundle:ui-cua', 'http://127.0.0.1:7008/client.js');
+    expect(result.ok).toBe(true);
+    await settle();
+    const view = render(
+      createElement(PluginSlotOutlet, {
+        slotId: 'plugins.item.preview',
+        context: { threadId: 'session-1', workspaceRoot: null, activeWorkflowId: null, t: (key: string) => key },
+        entryKey: 'ui-cua',
+      }),
+    );
+    await waitFor(() => {
+      const image = view.container.querySelector('img');
+      expect(image).toBeTruthy();
+      expect(image?.getAttribute('src')).toMatch(/preview(\.zh)?-[^/]+\.svg$/);
+      expect(image?.getAttribute('alt')).toBeTruthy();
+    });
+    view.unmount();
   });
 
   it('行配置 enabled=false 时不挂载会话活动，但权限面板槽位照常登记', async () => {

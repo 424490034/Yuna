@@ -3,7 +3,7 @@
  *
  * 官方组合行（如 ui-cua 开关与偏好）由宿主 overlay 追加，没有插件安装目录，
  * 不能走插件安装目录键的配置存储。本模块按行 id 持久化配置：
- *   - 默认值：官方 schema 缺省值（ui-cua 四项开关默认关闭/拦截）
+ *   - 默认值：CUA 默认开启，系统输入不永久拦截，预览与动画保持开启
  *   - 读取：默认值合并持久化值（非法历史值回落默认值）
  *   - 保存：逐字段类型校验通过后落盘，并返回普通值（不含 volatile 活引用）
  */
@@ -22,11 +22,11 @@ type HostRowMigrationMap = Record<string, boolean>;
 /** 旧电脑操作开关迁移标记 id（只执行一次，避免用户关闭 CUA 后被旧键反复开启） */
 const LEGACY_COMPUTER_ENABLED_MIGRATION_ID = 'computerEnabled-to-ui-cua';
 
-/** 宿主行缺省配置表（与官方行 schema 的 default 保持一致） */
+/** 宿主行缺省配置表（CUA 默认开启，系统输入由会话级开关控制） */
 const HOST_ROW_CONFIG_DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   'ui-cua': {
-    enabled: false,
-    blockSystemInput: true,
+    enabled: true,
+    blockSystemInput: false,
     blockPreview: false,
     blockAnimations: false,
   },
@@ -88,7 +88,7 @@ function readLegacyComputerEnabledSetting(): boolean {
 /**
  * 一次性迁移旧版「电脑操作」开关到 CUA 开关。
  * - 旧值 true：把 ui-cua.enabled 只升不降地置为 true（已有 ui-cua 配置也强制开启）
- * - 旧值 false 或缺省：不写入 ui-cua，保持默认关闭
+ * - 旧值 false 或缺省：不写入 ui-cua，保持默认开启
  * - 无论是否命中都写入迁移标记，保证幂等且用户关闭 CUA 后不会被旧键重新开启
  * - 旧键保留在设置存储中不再读取
  */

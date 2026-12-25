@@ -15,6 +15,7 @@ internal static class Win32
     internal const int SM_CXVIRTUALSCREEN = 78;
     internal const int SM_CYVIRTUALSCREEN = 79;
 
+    internal const uint GA_ROOT = 2;
     internal const int GCL_STYLE = -26;
     internal const uint CS_DBLCLKS = 0x0008;
 
@@ -24,15 +25,17 @@ internal static class Win32
 
     internal const uint WM_MOUSEMOVE = 0x0200;
 
-    internal const uint ASFW_ANY = 0xFFFFFFFF;
-    internal const byte VK_MENU = 0x12;
-    internal const uint KEYEVENTF_KEYUP = 0x0002;
-    internal const nint HWND_TOP = 0;
-    internal const uint SWP_NOSIZE = 0x0001;
-    internal const uint SWP_NOMOVE = 0x0002;
-    internal const uint SWP_SHOWWINDOW = 0x0040;
-    internal const uint GW_OWNER = 4;
-
+    internal const uint MOUSEEVENTF_MOVE = 0x0001;
+    internal const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    internal const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    internal const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    internal const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    internal const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+    internal const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+    internal const uint MOUSEEVENTF_WHEEL = 0x0800;
+    internal const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    internal const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    internal const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     internal const uint MK_LBUTTON = 0x0001;
     internal const uint MK_RBUTTON = 0x0002;
     internal const uint MK_SHIFT = 0x0004;
@@ -45,12 +48,27 @@ internal static class Win32
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GetCursorPos(out Point point);
     internal delegate bool WindowVisitor(nint window, nint parameter);
 
-    [StructLayout(LayoutKind.Sequential)] internal struct Point { internal int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Point
+    {
+        internal int X, Y;
+
+        internal Point AtDpi(uint from, uint to) => new()
+        {
+            X = (int)Math.Round((double)X * to / from),
+            Y = (int)Math.Round((double)Y * to / from),
+        };
+    }
     [StructLayout(LayoutKind.Sequential)] internal struct Rect
     {
         internal int Left, Top, Right, Bottom;
         internal int Width => Right - Left;
         internal int Height => Bottom - Top;
+
+        internal Point FromCenter(int dx, int dy) => new()
+        {
+            X = (int)Math.Max(Left, Math.Min(Right - 1L, Left + Width / 2L + dx)),
+            Y = (int)Math.Max(Top, Math.Min(Bottom - 1L, Top + Height / 2L + dy)),
+        };
     }
     [StructLayout(LayoutKind.Sequential)] internal struct GuiThreadInfo
     {
@@ -92,13 +110,8 @@ internal static class Win32
     [DllImport("dwmapi.dll")] internal static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
     [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")] internal static extern nint SetThreadDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")] internal static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool SetForegroundWindow(nint window);
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool AllowSetForegroundWindow(uint processId);
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool BringWindowToTop(nint window);
-    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool SwitchToThisWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool altTab);
-    [DllImport("user32.dll")] internal static extern nint GetWindow(nint window, uint command);
-    [DllImport("user32.dll", SetLastError = true)] internal static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, nuint extraInfo);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool ShowWindowAsync(nint window, int command);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
@@ -114,7 +127,10 @@ internal static class Win32
     [DllImport("user32.dll")] internal static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] internal static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")] internal static extern nint ChildWindowFromPointEx(nint parent, Point point, uint flags);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool GetClientRect(nint window, out Rect rectangle);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool ClientToScreen(nint window, ref Point point);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool ScreenToClient(nint window, ref Point point);
+
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool IsChild(nint parent, nint window);
     [DllImport("user32.dll")] internal static extern uint GetDoubleClickTime();
     [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] internal static extern nuint GetClassLongPtr(nint window, int index);
@@ -168,28 +184,4 @@ internal static class Win32
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    internal static extern nint CreateToolhelp32Snapshot(uint flags, uint processId);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool Process32First(nint snapshot, ref ProcessEntry32 entry);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool Process32Next(nint snapshot, ref ProcessEntry32 entry);
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    internal struct ProcessEntry32
-    {
-        internal uint Size;
-        internal uint Usage;
-        internal uint ProcessId;
-        internal nint DefaultHeapId;
-        internal uint ModuleId;
-        internal uint ThreadCount;
-        internal uint ParentProcessId;
-        internal int BasePriority;
-        internal uint Flags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        internal string ExecutableFile;
-    }
 }

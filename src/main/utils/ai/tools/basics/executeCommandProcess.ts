@@ -19,6 +19,7 @@ import {
   getShellConfig,
   resolveChildProcessInvocation,
   translateCommandForShell,
+  withPowerShellStartupEnvironment,
 } from './executeCommandShell';
 
 /** 默认输出最大字节数（16 MB） */
@@ -50,6 +51,8 @@ export type SpawnResult = {
   killed: boolean;
   /** 终止原因 */
   termination: 'exit' | 'timeout' | 'signal';
+  /** 命令执行结束时的实际工作目录（会话型执行返回） */
+  cwd?: string;
 };
 
 /** 命令执行选项 */
@@ -69,7 +72,7 @@ export type CommandOptions = {
 };
 
 /** 输出缓冲区累积状态 */
-type CapturedOutputBuffers = {
+export type CapturedOutputBuffers = {
   /** 已捕获的 chunk 列表 */
   chunks: Buffer[];
   /** 已捕获的字节数 */
@@ -83,7 +86,7 @@ type CapturedOutputBuffers = {
  * @param value - 输入值
  * @returns 规范化后的字节数（至少 1）
  */
-function normalizeMaxOutputBytes(value: number | undefined): number {
+export function normalizeMaxOutputBytes(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return DEFAULT_COMMAND_OUTPUT_MAX_BYTES;
   }
@@ -97,7 +100,7 @@ function normalizeMaxOutputBytes(value: number | undefined): number {
  * @param chunk - 新增 chunk
  * @param maxBytes - 最大字节数
  */
-function appendCapturedOutput(
+export function appendCapturedOutput(
   capture: CapturedOutputBuffers,
   chunk: Buffer | string,
   maxBytes: number,
@@ -242,9 +245,10 @@ export async function runCommandWithTimeout(
   // info npm.cmd/npx.cmd 内部通过 PATH 自动找到正确的 node
   const miseNodeDir = getMiseNodeDir();
   const baseEnv = env ?? process.env;
-  const finalEnv = miseNodeDir
+  const envWithNode = miseNodeDir
     ? injectDirToPath(baseEnv, miseNodeDir, resolveMiseNodePathPosition())
     : baseEnv;
+  const finalEnv = withPowerShellStartupEnvironment(envWithNode, argv[0] ?? '');
 
   const child = spawn(invocation.command, invocation.args, {
     stdio: hasInput ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],

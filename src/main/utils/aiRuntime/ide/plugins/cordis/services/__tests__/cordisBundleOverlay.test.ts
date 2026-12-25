@@ -29,7 +29,9 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
   it('宿主等价实现覆盖的行被禁用（如 approval / jobs）；commands/skills 官方行启用', () => {
     const ids = new Set(rows.map((row) => row.id));
     expect(ids.has('approval')).toBe(false);
-    expect(ids.has('jobs')).toBe(false);
+    // info 新版组合默认启用官方 tasks 注册表，由 jobs-local 行直接提供 ctx.jobs
+    expect(rows.find((row) => row.id === 'jobs')?.name).toBe('@deepseek-ai/dsh-jobs-local');
+    expect(rows.find((row) => row.id === 'jobs')?.disabled).not.toBe(true);
     // info commands 交官方 CommandRuntime（scope 分层遮蔽），宿主不再禁用官方行
     expect(ids.has('commands')).toBe(true);
     // info skills 交官方 SkillRegistry（preset 子行消费官方 snapshot 契约），根面 filesystem/tool 行仍禁用
@@ -146,6 +148,9 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     // info provider 技能配置不得写入 ui-cua 开关行（四项开关契约保持独立）
     const uiCuaConfig = uiCua?.config as Record<string, unknown> | undefined;
     expect(uiCuaConfig?.offerSkill).toBeUndefined();
+    // info 默认启用 CUA，同时系统键鼠免逐会话审批
+    expect(uiCuaConfig?.enabled).toBe(true);
+    expect(uiCuaConfig?.blockSystemInput).toBe(false);
   });
 
   it('追加行位于官方行之后（官方行顺序不变）', () => {
@@ -153,6 +158,14 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const uiCuaIndex = rows.findIndex((row) => row.id === 'ui-cua');
     expect(lastBase).toBeGreaterThan(-1);
     expect(uiCuaIndex).toBeGreaterThan(lastBase);
+  });
+
+  it('宿主追加模型设置客户端行，官方 auxiliary-model 行保持存在', () => {
+    const settingsModels = rows.find((row) => row.id === 'ui-settings-models');
+    expect(settingsModels?.name).toBe('@deepseek-ai/dsh-client-ui-settings-models');
+    // info 官方 base 行已包含辅助模型服务与槽位，无需宿主重复追加
+    expect(rows.find((row) => row.id === 'auxiliary-model')?.name).toBe('@deepseek-ai/dsh-auxiliary-model');
+    expect(rows.some((row) => row.id === 'auxiliary-model-session-title')).toBe(true);
   });
 
 

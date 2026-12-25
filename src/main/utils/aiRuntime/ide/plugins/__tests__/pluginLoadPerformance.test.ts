@@ -181,7 +181,7 @@ describe('扫描缓存', () => {
     writePlugin(path.join(userRoot, 'two'), 'two');
     const cached = await scanInstalledPlugins();
     expect(cached.map((item) => item.pluginName)).toEqual(['one']);
-    expect(getPluginDirSnapshotStats()).toEqual({ misses: 0, hits: 0, diskReads: 0 });
+    expect(getPluginDirSnapshotStats()).toEqual({ misses: 0, hits: 0, diskReads: 0, fingerprintReads: 0 });
 
     bumpPluginDiscoveryVersion();
     const refreshed = await scanInstalledPlugins();

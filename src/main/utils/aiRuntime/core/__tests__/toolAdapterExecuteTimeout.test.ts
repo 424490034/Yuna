@@ -67,4 +67,29 @@ describe('createToolAdapter 执行超时接线', () => {
       getExecutable(tool).execute({}, { toolCallId: 't-ok' }),
     ).resolves.toBe('done');
   });
+
+  it('把对话标识注入工具执行上下文作为会话键', async () => {
+    let toolSessionKey = '';
+    const tool: AnyAgentTool = {
+      name: 'session_tool',
+      description: 'session',
+      parameters: {},
+      execute: async () => 'unused',
+      executeWithContext: async (_input, context) => {
+        toolSessionKey = context.sessionKey;
+        return 'done';
+      },
+    };
+    const set = createToolAdapter(
+      [tool],
+      undefined,
+      undefined,
+      'conversation-adapter',
+    );
+    const executable = set[tool.name] as unknown as ExecutableTool;
+    await expect(
+      executable.execute({}, { toolCallId: 't-session' }),
+    ).resolves.toBe('done');
+    expect(toolSessionKey).toBe('conversation-adapter');
+  });
 });

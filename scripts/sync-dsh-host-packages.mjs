@@ -1,35 +1,36 @@
 /**
- * sync-dsh-host-packages — 宿主供包清单同步（对齐官方 dsh 发行闭包）
+ * sync-dsh-host-packages — 宿主供包清单同步。
  *
- * 背景：Yuna 作为 dsh 插件宿主，安装闸门要求插件 peerDependencies 的
- * `@deepseek-ai/*` 在宿主 node_modules 根部可解析（打包后 = app 根）。
- * 开发环境靠 shamefully-hoist 掩盖了声明缺失，生产打包只带生产依赖闭包，
- * 未显式声明的宿主供包在打包后不可解析 → 插件安装报错。
+ * 以 dsh 发行包的生产依赖闭包为口径，重建宿主供包清单，并把缺少的
+ * @deepseek-ai 包补齐到根 dependencies。升级 dsh 版本线后必须重跑。
  *
- * 本脚本以官方 dsh 发行包（@deepseek-ai/dsh@<dshLine>）的生产依赖闭包为
- * 唯一口径，重新生成 scripts/dsh-host-runtime-packages.json（宿主供包清单）
- * 并把缺失包补进 root package.json dependencies。升级 dsh 版本线后必须重跑。
- *
- * 用法: node scripts/sync-dsh-host-packages.mjs [--dsh-line 0.3.0-rc.2]
- * 退出码: 0=已同步（可能有改动），1=失败
+ * 用法: node scripts/sync-dsh-host-packages.mjs [--dsh-line 0.4.0-alpha.1]
+ * 退出码: 0=已更新，1=失败
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+// 仓库根目录
 const rootDir = process.cwd();
-const REG = 'https://registry.npmmirror.com';
+// 允许通过环境变量切换镜像源，默认走 npm 官方源
+const REG = (process.env.DSH_NPM_REGISTRY ?? 'https://registry.npmjs.org').replace(/\/$/, '');
+// 元数据缓存目录
 const CACHE = join(rootDir, 'node_modules', '.cache', 'dsh-host-sync');
-const DEFAULT_DSH_LINE = '0.3.0-rc.2';
+// 默认 dsh 发行版本
+const DEFAULT_DSH_LINE = '0.4.0-alpha.1';
+// 不跟随 dsh 版本线的独立包
+const INDEPENDENT_PACKAGES = new Set(['@deepseek-ai/node-addon-system']);
 
 // ── 参数 ──────────────────────────────────────────────────────────
 let dshLine = DEFAULT_DSH_LINE;
 const lineArg = process.argv.indexOf('--dsh-line');
 if (lineArg > 0 && process.argv[lineArg + 1]) dshLine = process.argv[lineArg + 1];
 
-// ── npm 元数据抓取（npmmirror，带本地缓存） ────────────────────────
+// ── npm 元数据抓取（带本地缓存） ──────────────────────────────────
 mkdirSync(CACHE, { recursive: true });
 
+/** 获取单个包版本的完整 manifest。 */
 function fetchManifest(name, version) {
   const fp = join(CACHE, `${name.replace('/', '_')}@${version}.json`);
   if (existsSync(fp)) return JSON.parse(readFileSync(fp, 'utf-8'));
@@ -37,23 +38,27 @@ function fetchManifest(name, version) {
     version === 'latest'
       ? `${REG}/${encodeURIComponent(name)}/latest`
       : `${REG}/${encodeURIComponent(name)}/${version}`;
-  const data = JSON.parse(execFileSync('curl.exe', ['-s', '--max-time', '30', url], { encoding: 'utf-8' }));
-  if (!data || data.error) throw new Error(`registry error ${name}@${version}`);
+  let data;
+  try {
+    data = JSON.parse(execFileSync('curl.exe', ['-sS', '-L', '--max-time', '45', url], { encoding: 'utf-8' }));
+  } catch (error) {
+    throw new Error(`registry request failed ${name}@${version}: ${error.message}`);
+  }
+  if (!data || data.error) throw new Error(`registry error ${name}@${version}: ${data?.error ?? 'invalid response'}`);
   writeFileSync(fp, JSON.stringify(data));
   return data;
 }
 
-/** 按区间解析具体版本：prerelease 区间取基线（~4.2.0-alpha.2 → 4.2.0-alpha.2），其余近似取值 */
+/** 将 dsh 依赖声明的精确或近似版本转成可抓取的版本号。 */
 function resolveVersion(range, dshLineLocal) {
-  const m = /^\^?~?(\d+\.\d+\.\d+-(?:alpha|rc|beta)\.\d+)/.exec(range);
-  if (m) return m[1];
-  if (/^[\^~]?0\.2\.3-alpha/.test(range) || range.includes('workspace:')) return dshLineLocal;
-  if (/^\d/.test(range)) return range;
-  if (/^\^?\d+\.\d+\.\d+/.test(range)) return range.replace(/^[\^~]/, '');
+  const text = String(range).trim();
+  if (text.startsWith('workspace:')) return dshLineLocal;
+  const exact = /^[\^~]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(text);
+  if (exact) return exact[1];
   return 'latest';
 }
 
-// ── BFS 官方发行生产依赖闭包（dependencies + optionalDependencies） ─
+// ── BFS 发行生产依赖闭包（dependencies + optional + peer） ────────
 const visited = new Map();
 const queue = [['@deepseek-ai/dsh', dshLine]];
 while (queue.length > 0) {
@@ -62,22 +67,22 @@ while (queue.length > 0) {
   for (const [name, version] of batch) {
     try {
       manifests.push({ name, manifest: fetchManifest(name, version) });
-    } catch {
-      // 个别三方包版本解析失败（如镜像缺版本）：跳过该子树，不影响 @deepseek-ai 集
+    } catch (error) {
+      // dsh 命名空间的包缺失会改变宿主供包面，必须显式失败
+      if (name.startsWith('@deepseek-ai/')) throw error;
     }
   }
-  for (const { name, manifest } of manifests) {
-    if (visited.has(name)) continue;
-    visited.set(name, manifest.version);
-    // 生产闭包含 dependencies + optionalDependencies + peerDependencies
-    // （pnpm auto-install-peers 默认开启，官方发行环境实际可解析面包含 peer）
+  for (const { manifest } of manifests) {
+    if (visited.has(manifest.name)) continue;
+    visited.set(manifest.name, manifest.version);
     const deps = {
       ...(manifest.dependencies || {}),
       ...(manifest.optionalDependencies || {}),
       ...(manifest.peerDependencies || {}),
     };
     for (const [dep, range] of Object.entries(deps)) {
-      if (visited.has(dep)) continue;
+      // 仅遍历 dsh 命名空间，第三方包的依赖不会进入宿主供包清单
+      if (!dep.startsWith('@deepseek-ai/') || visited.has(dep)) continue;
       queue.push([dep, resolveVersion(range, dshLine)]);
     }
   }
@@ -88,31 +93,18 @@ const pkgPath = join(rootDir, 'package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
 const rootDeps = pkg.dependencies ?? {};
 
-// 平台原生包不在清单：包装器（node-addon-system / libreoffice-kit）的
-// optionalDependencies 已按 os/cpu 自动装对应平台
+// 平台原生包不在清单：包装器的 optionalDependencies 会按 os/cpu 自动选择
 const NATIVE_SUFFIX = /-(darwin|linux|win32)-(x64|arm64|arm|ia32)(-glibc|-musl)?$/;
 
-// ── 排除口径：CLI 应用特性包非插件 peer 面，裁剪以控制打包体积 ─────
-// （若某插件确需其中的包，安装闸门会点名，届时加入 ALLOW 后重新 sync）
-const CLIENT_UI_KEEP = new Set(['primitives', 'renderer', 'settings', 'slots', 'plugin-manager']);
+// 仅排除与桌面 IDE 无关且会引入大体积原生资产的应用特性包
 const EXCLUDE = [
-  // CLI Web 前端与应用形态（Yuna 自带 IDE UI，不内嵌官方 Web 壳）
-  // dsh-cmdline 为 cua-mcp 独立入口的必需依赖，不得排除
   /^@deepseek-ai\/dsh-(web|web-app|web-frontend|headless|hmr)$/,
-  // 终端/tmux：CLI 应用终端特性
   /^@deepseek-ai\/dsh-(terminal|tmux-context)/,
-  // 实验特性全家（inspector/forge/liveshare/ralph/voice/speech bundle 等）
   /^@deepseek-ai\/dsh-experimental-/,
-  // 语音栈：拖入 sherpa-onnx 多平台原生与 espeak-ng（数百 MB）
   /^@deepseek-ai\/dsh-(speech-to-text|text-to-speech|read-aloud)/,
-  // office 全家：libreoffice-kit 全平台原生 ≈1.15GB，是本次打包膨胀主因
   /^@deepseek-ai\/dsh-office-kit$/,
   /^@deepseek-ai\/libreoffice-kit/,
-  // forge（GitHub/GitLab 实验通道）
   /^@deepseek-ai\/dsh-forge/,
-  // client-ui 全家仅保留插件 peer 过的 5 个（其余为官方 Web 壳组件）
-  // 注意：用 RegExp 构造插值（正则字面量内 ${} 不生效）
-  new RegExp(`^@deepseek-ai/dsh-client-ui-(?!(${[...CLIENT_UI_KEEP].join('|')})$)`),
 ];
 const isExcluded = (name) => EXCLUDE.some((re) => re.test(name));
 
@@ -120,41 +112,46 @@ const packages = {};
 for (const name of [...visited.keys()].sort()) {
   if (!name.startsWith('@deepseek-ai/') || name === '@deepseek-ai/dsh') continue;
   if (NATIVE_SUFFIX.test(name) || isExcluded(name)) continue;
-  // 版本钉值以 root 现值为准（保持版本线一致，避免闭包重算把已钉版本拉走）
-  packages[name] = rootDeps[name] ?? visited.get(name);
+  packages[name] = visited.get(name);
 }
 
-const manifestPath = join(rootDir, 'scripts', 'dsh-host-runtime-packages.json');
-const existing = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf-8')) : null;
-
-// 清单累积性：既有清单条目并入（curated 包如 connector 家族可能不在闭包内，
-// 或三方口径包手动登记过），避免重算时丢失；排除口径优先于累积
-if (existing?.packages) {
-  for (const [name, version] of Object.entries(existing.packages)) {
-    if (!(name in packages) && !isExcluded(name)) packages[name] = rootDeps[name] ?? version;
+// 根直接依赖但不在 dsh 闭包内的 @deepseek-ai 包（独立版本线或连接器）
+// 仍发布当前版本线时保留；已下线的历史包从供包清单中移除。
+for (const [name, currentVersion] of Object.entries(rootDeps)) {
+  if (!name.startsWith('@deepseek-ai/') || name in packages || name === '@deepseek-ai/dsh') continue;
+  if (NATIVE_SUFFIX.test(name) || isExcluded(name)) continue;
+  if (INDEPENDENT_PACKAGES.has(name)) {
+    packages[name] = currentVersion;
+    continue;
+  }
+  try {
+    const manifest = fetchManifest(name, dshLine);
+    if (manifest.version === dshLine) packages[name] = manifest.version;
+  } catch {
+    // 该包已不在当前发行线，交由下方根依赖清理流程移除
   }
 }
 
-// root dependencies 与清单同步裁剪：排除口径命中的已声明条目一并移除
-let removed = 0;
-for (const name of Object.keys(rootDeps)) {
-  if (name in packages) continue;
-  if (!name.startsWith('@deepseek-ai/')) continue;
-  if (NATIVE_SUFFIX.test(name) || isExcluded(name)) {
-    delete rootDeps[name];
-    removed += 1;
-  }
-}
-
-// ── 补进 root dependencies ────────────────────────────────────────
+// ── 同步 root dependencies 版本、补充与移除 ───────────────────────
 let added = 0;
+let updated = 0;
+let removed = 0;
 for (const [name, version] of Object.entries(packages)) {
   if (!(name in rootDeps)) {
     rootDeps[name] = version;
     added += 1;
+  } else if (rootDeps[name] !== version) {
+    rootDeps[name] = version;
+    updated += 1;
   }
 }
-if (added > 0 || removed > 0) {
+for (const name of Object.keys(rootDeps)) {
+  if (!name.startsWith('@deepseek-ai/') || name in packages) continue;
+  if (name === '@deepseek-ai/node-addon-system') continue;
+  delete rootDeps[name];
+  removed += 1;
+}
+if (added > 0 || updated > 0 || removed > 0) {
   pkg.dependencies = Object.fromEntries(Object.entries(rootDeps).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8');
 }
@@ -162,11 +159,12 @@ if (added > 0 || removed > 0) {
 const sortedPackages = Object.fromEntries(Object.entries(packages).sort(([a], [b]) => a.localeCompare(b)));
 const out = {
   $schema: '生成器：scripts/sync-dsh-host-packages.mjs（勿手工编辑）',
-  口径: `官方 dsh 发行（@deepseek-ai/dsh@${dshLine}）生产闭包（含 peer）∪ 既有清单；CLI 本体与平台原生包除外`,
+  口径: `@deepseek-ai/dsh@${dshLine} 生产闭包（含 peer）∪ 仍在当前线发布的直接依赖；应用特性与平台原生包除外`,
   packages: sortedPackages,
 };
+const manifestPath = join(rootDir, 'scripts', 'dsh-host-runtime-packages.json');
 writeFileSync(manifestPath, JSON.stringify(out, null, 2) + '\n', 'utf-8');
 
-console.log(`✓ 宿主供包清单已同步（${Object.keys(sortedPackages).length} 包）`);
-console.log(`  口径: @deepseek-ai/dsh@${dshLine} 生产闭包（含 peer）∪ 既有清单 − CLI 应用特性`);
-console.log(`  root dependencies 新增: ${added}，按排除口径移除: ${removed}`);
+console.log(`✓ 宿主供包清单已更新（${Object.keys(sortedPackages).length} 包）`);
+console.log(`  口径: @deepseek-ai/dsh@${dshLine} 生产闭包（含 peer）∪ 当前线直接依赖`);
+console.log(`  root dependencies 新增 ${added}、更新 ${updated}、移除 ${removed}`);

@@ -36568,6 +36568,23 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   }
 }
 
+/* 插件详情预览：官方预览工厂的宿主图片壳，颜色与节奏跟随 Yuna 主题 */
+.ref-plugin-detail-preview {
+  width: 100%;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-2);
+}
+
+.ref-plugin-detail-preview-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
 .ref-settings-panel--bots {
   max-width: 920px;
 }
@@ -49695,6 +49712,7 @@ div[data-dsh-market-portal] {
   --dsw-focus-ring-color: var(--void-ring);
   --dsw-focus-ring-width: 2px;
   --dsw-elevation-prominent: var(--void-shadow-card);
+  --dsw-shadow-lv2: var(--void-shadow-card);
   /* info 桌面控制与预览流客户端消费的其余语义别名（开关滑块/扫光/骨架/浮层） */
   --dsw-alias-switch-thumb: var(--void-bg-0);
   --dsw-alias-label-shimmer: var(--void-fg-0);
@@ -52605,4 +52623,100 @@ button.ref-session-activity-row-body {
 
 .ref-settings-provider-copy-notice {
   margin-bottom: 6px;
+}
+
+/* info 插件任务模型设置卡（plugins.bundle.settings 的等价实现，仅使用 --void-* 令牌） */
+.ref-task-models-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+}
+
+.ref-task-models-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-task-models-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--void-fg-0);
+}
+
+.ref-task-models-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--void-fg-3);
+}
+
+.ref-task-models-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.2fr) minmax(140px, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.ref-task-models-name {
+  padding-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--void-fg-1);
+}
+
+.ref-task-models-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-task-models-label {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--void-fg-2);
+}
+
+.ref-task-models-status {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--void-fg-2);
+}
+
+.ref-task-models-error {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--void-status-danger);
+}
+
+.ref-task-models-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+@media (max-width: 720px) {
+  .ref-task-models-row {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+
+  .ref-task-models-name {
+    padding-bottom: 0;
+  }
+
+  .ref-task-models-status,
+  .ref-task-models-error {
+    grid-column: 1;
+  }
 }

@@ -11,10 +11,12 @@ import path from 'node:path';
 import { writeJsonAtomic } from '../pluginFs';
 import {
   getPluginDirSnapshotStats,
+  readPluginDirSnapshotForDiscovery,
   readPluginDirSnapshotSync,
   resetPluginDirSnapshotCacheForTest,
 } from '../pluginDirSnapshot';
 import { resetPluginIntegrityCacheForTest } from '../pluginIntegrityCore';
+import { bumpPluginDiscoveryVersion } from '../pluginDiscoveryVersion';
 
 /** 临时根目录 */
 let root: string;
@@ -102,5 +104,36 @@ describe('pluginDirSnapshot', () => {
       readPluginDirSnapshotSync(dir);
     }
     expect(getPluginDirSnapshotStats()).toMatchObject({ misses: 200, hits: 200, diskReads: 200 });
+  });
+
+  it('同一发现版本内按发现代际复用快照，不重复计算目录指纹', () => {
+    const pluginDir = writePlugin('generation-hit', { name: 'generation-hit', version: '1.0.0' });
+    const first = readPluginDirSnapshotForDiscovery(pluginDir);
+    const before = getPluginDirSnapshotStats();
+    const second = readPluginDirSnapshotForDiscovery(pluginDir);
+    const after = getPluginDirSnapshotStats();
+    expect(second).toBe(first);
+    expect(after.hits).toBe(before.hits + 1);
+    expect(after.fingerprintReads).toBe(before.fingerprintReads);
+  });
+
+  it('发现版本递增后重新校验指纹并读取最新清单', () => {
+    const pluginDir = writePlugin('generation-bump', {
+      name: 'generation-bump',
+      version: '1.0.0',
+      description: 'before',
+    });
+    expect(readPluginDirSnapshotForDiscovery(pluginDir).rawManifest).toMatchObject({ description: 'before' });
+    bumpPluginDiscoveryVersion();
+    writeJsonAtomic(path.join(pluginDir, 'plugin.json'), {
+      name: 'generation-bump',
+      version: '1.1.0',
+      description: 'after',
+    });
+    const before = getPluginDirSnapshotStats();
+    const updated = readPluginDirSnapshotForDiscovery(pluginDir);
+    const after = getPluginDirSnapshotStats();
+    expect(updated.rawManifest).toMatchObject({ version: '1.1.0', description: 'after' });
+    expect(after.fingerprintReads).toBe(before.fingerprintReads + 1);
   });
 });

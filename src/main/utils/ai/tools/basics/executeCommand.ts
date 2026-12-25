@@ -4,12 +4,22 @@ import os from 'node:os';
 import path from 'node:path';
 // info 命令执行输出可能含敏感信息（token/密钥/环境变量），toModelOutput 控制模型视图
 // info 参考 openclaw 实现：PowerShell、Windows 编码处理、taskkill 进程树、字节级截断
-import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
+import type {
+  AnyAgentTool,
+  ToolExecutionContext,
+  ToolModelOutput,
+} from '../_shared/toolTypes';
 import { requestConfirmation } from '../../utils/interaction';
 import { toolError, toolOk } from '../_shared/toolResult';
-import { getShellConfig } from './executeCommandShell';
+import {
+  getShellConfig,
+  translateCommandForShell,
+  withPowerShellStartupEnvironment,
+} from './executeCommandShell';
 import windowClass from '../../../nodeServer/mainWindow';
 import { runCommandWithTimeout } from './executeCommandProcess';
+import { runPersistentPowerShellCommand } from './executeCommandPowerShellSession';
+import { getRequestContextValue } from '../../../aiRuntime/core/requestContext';
 
 /** 默认超时时间（5分钟） */
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -30,6 +40,14 @@ type ExecuteCommandParams = {
   needConfirm?: boolean;
   /** stdout/stderr 最大返回字符数（默认 200000） */
   maxOutputChars?: number;
+};
+
+/** executeCommand 单次执行的会话上下文 */
+type CommandSessionContext = {
+  /** 会话隔离键 */
+  sessionKey?: string;
+  /** 外部取消信号 */
+  signal?: AbortSignal;
 };
 
 /** 工具参数定义 */
@@ -65,6 +83,31 @@ export async function resolveExecuteCommandCwd(): Promise<string> {
     // info 解析失败走兜底目录
   }
   return os.homedir();
+}
+
+/**
+ * 解析命令执行所属会话键
+ * @param context - 工具执行上下文
+ * @returns 会话键；无法确定时返回 undefined
+ */
+function resolveCommandSessionKey(
+  context?: ToolExecutionContext,
+): string | undefined {
+  const directKey = context?.sessionKey?.trim();
+  if (directKey) {
+    return directKey;
+  }
+  const metadata = context?.metadata as
+    | { requestContext?: Record<string, unknown> }
+    | undefined;
+  const metadataKey = metadata?.requestContext?.conversationId;
+  if (typeof metadataKey === 'string' && metadataKey.trim()) {
+    return metadataKey;
+  }
+  const requestKey = getRequestContextValue<unknown>('conversationId');
+  return typeof requestKey === 'string' && requestKey.trim()
+    ? requestKey
+    : undefined;
 }
 
 // info D5: 命令执行成功输出 Schema — 结构化 stdout/stderr/exitCode
@@ -141,6 +184,7 @@ export const executeCommand: AnyAgentTool<ExecuteCommandParams> = {
   description:
     '在宿主机器上执行命令。该工具能力极强，默认会请求用户确认；返回结构化 stdout/stderr/exitCode，并对输出做预算截断。' +
     'Windows 上命令通过 PowerShell 执行（结果 details.shell 可确认具体 shell）；' +
+    '在可识别会话的 Windows 环境中，命令复用同一 PowerShell 会话，变量、函数、当前目录与环境变量会保留；会话超时或退出后自动重建。' +
     'PowerShell 7 之前的版本不支持 && / ||，cmd 语法的 cd /d 也不可用，这些常见写法会自动转换，其余请使用 PowerShell 语法（如用 ; 分隔、Set-Location 切换目录）。',
   parameters,
   // info D5: 输出 schema 约束 — 让 provider 做结构化输出
@@ -149,68 +193,108 @@ export const executeCommand: AnyAgentTool<ExecuteCommandParams> = {
   strict: true,
   // info D5: 模型可见内容转换 — 错误降级文案、成功透传结构化 json
   toModelOutput: ({ output }) => executeCommandModelOutput(output),
-  execute: async (params) => {
-    const { command, timeoutMs, needConfirm, maxOutputChars } = params;
-    const cwd = await resolveExecuteCommandCwd();
-    const shellName = path.basename(getShellConfig().shell);
-
-    try {
-      // 检查是否需要用户确认
-      if (needConfirm ?? true) {
-        const confirmed = await requestConfirmation(
-          '是否确认执行命令？',
-          { command, cwd, timeoutMs },
-          { timeoutMs: 10000, defaultValue: false },
-        );
-        if (!confirmed) {
-          return toolError({ message: '用户拒绝执行命令' });
-        }
-      }
-
-      // 设置输出字符预算和超时时间
-      const outputCharBudget = maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
-      const effectiveTimeout = timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-      const result = await runCommandWithTimeout(command!, {
-        timeoutMs: effectiveTimeout,
-        cwd,
-        maxOutputBytes: DEFAULT_SPAWN_MAX_OUTPUT_BYTES,
-        env: process.env as Record<string, string>,
-      });
-
-      // 处理超时情况
-      let stderrText = result.stderr;
-      if (result.termination === 'timeout') {
-        stderrText += `\n命令执行超时（${effectiveTimeout}ms），已强制终止`;
-      }
-
-      const details = {
-        command,
-        cwd,
-        shell: shellName,
-        timeoutMs: effectiveTimeout,
-        exitCode: result.code,
-        signal: result.signal,
-        stdout: result.stdout,
-        stderr: stderrText,
-        stdoutTruncated: Boolean(result.stdoutTruncatedBytes),
-        stderrTruncated: Boolean(result.stderrTruncatedBytes),
-      };
-
-      return toolOk({
-        details,
-        summary:
-          result.termination === 'timeout'
-            ? '命令执行超时'
-            : result.termination === 'signal'
-              ? '命令被信号终止'
-              : '命令执行完成',
-        maxTextChars: outputCharBudget,
-      });
-    } catch (error) {
-      // info D5: 返回原始 error（不含前缀），由 toModelOutput 统一加前缀避免双重前缀
-      const message = error instanceof Error ? error.message : String(error);
-      return toolError({ message });
-    }
+  execute: async (params) => await executeCommandInternal(params, {}),
+  executeWithContext: async (params, context) => {
+    const sessionKey = resolveCommandSessionKey(context);
+    return await executeCommandInternal(params, {
+      ...(sessionKey ? { sessionKey } : {}),
+      ...(context.signal ? { signal: context.signal } : {}),
+    });
   },
 };
+
+/**
+ * 执行命令并返回结构化结果
+ * @param params - 工具入参
+ * @param context - 会话与取消上下文
+ * @returns 工具结果
+ */
+async function executeCommandInternal(
+  params: ExecuteCommandParams,
+  context: CommandSessionContext,
+): Promise<unknown> {
+  const { command, timeoutMs, needConfirm, maxOutputChars } = params;
+  const cwd = await resolveExecuteCommandCwd();
+  const shellConfig = getShellConfig();
+  const shellName = path.basename(shellConfig.shell);
+
+  try {
+    // 检查是否需要用户确认
+    if (needConfirm ?? true) {
+      const confirmed = await requestConfirmation(
+        '是否确认执行命令？',
+        { command, cwd, timeoutMs },
+        { timeoutMs: 10000, defaultValue: false },
+      );
+      if (!confirmed) {
+        return toolError({ message: '用户拒绝执行命令' });
+      }
+    }
+
+    // 设置输出字符预算和超时时间
+    const outputCharBudget = maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+    const effectiveTimeout = timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const sessionKey = context.sessionKey ?? resolveCommandSessionKey();
+    const shellEnv = withPowerShellStartupEnvironment(
+      process.env,
+      shellConfig.shell,
+    );
+    const isPowerShell =
+      process.platform === 'win32' &&
+      /^(pwsh|powershell)/i.test(shellName);
+
+    const result =
+      isPowerShell && sessionKey
+        ? await runPersistentPowerShellCommand({
+            sessionKey,
+            command: translateCommandForShell(command!, shellConfig.shell),
+            shellPath: shellConfig.shell,
+            cwd,
+            timeoutMs: effectiveTimeout,
+            maxOutputBytes: DEFAULT_SPAWN_MAX_OUTPUT_BYTES,
+            env: shellEnv,
+            ...(context.signal ? { signal: context.signal } : {}),
+          })
+        : await runCommandWithTimeout(command!, {
+            timeoutMs: effectiveTimeout,
+            cwd,
+            maxOutputBytes: DEFAULT_SPAWN_MAX_OUTPUT_BYTES,
+            env: shellEnv,
+            ...(context.signal ? { signal: context.signal } : {}),
+          });
+
+    // 处理超时情况
+    let stderrText = result.stderr;
+    if (result.termination === 'timeout') {
+      stderrText += `\n命令执行超时（${effectiveTimeout}ms），已强制终止`;
+    }
+
+    const details = {
+      command,
+      cwd: result.cwd ?? cwd,
+      shell: shellName,
+      timeoutMs: effectiveTimeout,
+      exitCode: result.code,
+      signal: result.signal,
+      stdout: result.stdout,
+      stderr: stderrText,
+      stdoutTruncated: Boolean(result.stdoutTruncatedBytes),
+      stderrTruncated: Boolean(result.stderrTruncatedBytes),
+    };
+
+    return toolOk({
+      details,
+      summary:
+        result.termination === 'timeout'
+          ? '命令执行超时'
+          : result.termination === 'signal'
+            ? '命令被信号终止'
+            : '命令执行完成',
+      maxTextChars: outputCharBudget,
+    });
+  } catch (error) {
+    // info D5: 返回原始 error（不含前缀），由 toModelOutput 统一加前缀避免双重前缀
+    const message = error instanceof Error ? error.message : String(error);
+    return toolError({ message });
+  }
+}

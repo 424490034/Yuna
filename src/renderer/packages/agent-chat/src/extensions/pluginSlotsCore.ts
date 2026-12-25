@@ -1492,6 +1492,8 @@ export const HOST_SLOT_IDS: readonly string[] = [
   'plugins.add.actions',
   'plugins.item',
   'plugins.item.control',
+  'plugins.item.preview',
+  'plugins.bundle.settings',
   'plugins.bundle.activation',
   'plugins.detail.badge',
   'plugins.detail.section',

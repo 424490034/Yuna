@@ -134,37 +134,10 @@ internal static class NativeServer
                 await Write(pipe, writer, new { type = "ready", protocol = 1, runtimeKey = runtime, pid = Environment.ProcessId, instanceId = instance }, 8192, config.GraceMs, lifetime.Token);
                 while ((line = await reader.ReadAsync(config.MaxRequestBytes, lifetime.Token)) is not null)
                 {
-                    JsonElement value;
-                    try
-                    {
-                        value = WireJson.Parse(line);
-                    }
-                    catch (NativeFailure error)
-                    {
-                        // Malformed frames are refused in place: the connection stays open for later operations.
-                        await Write(pipe, writer, Failure(WireJson.TryReadFrameId(line), error.Code, error.Message),
-                            config.MaxResponseBytes, config.GraceMs, lifetime.Token);
-                        continue;
-                    }
-                    catch (JsonException)
-                    {
-                        await Write(pipe, writer, Failure(WireJson.TryReadFrameId(line), "INVALID_REQUEST", "The native frame is not valid JSON"),
-                            config.MaxResponseBytes, config.GraceMs, lifetime.Token);
-                        continue;
-                    }
+                    var value = WireJson.Parse(line);
                     if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("type", out _))
                     {
-                        NativeControl control;
-                        try
-                        {
-                            control = NativeControlFrame.Parse(value, latestRequest.Id, active?.IsCompleted != false);
-                        }
-                        catch (NativeFailure error)
-                        {
-                            await Write(pipe, writer, Failure(WireJson.TryReadFrameId(value), error.Code, error.Message),
-                                config.MaxResponseBytes, config.GraceMs, lifetime.Token);
-                            continue;
-                        }
+                        var control = NativeControlFrame.Parse(value, latestRequest.Id, active?.IsCompleted != false);
                         if (control == NativeControl.Close) { closeRequested = true; break; }
                         if (control == NativeControl.Dispatch) { state.OperationPrepare?.Dispatch(); continue; }
                         // The client discards the matching reply even when it has already been written.
@@ -172,18 +145,7 @@ internal static class NativeServer
                         if (control == NativeControl.Cancel) cancellation!.Cancel();
                         continue;
                     }
-                    NativeRequest request;
-                    try
-                    {
-                        request = NativeRequest.Parse(value);
-                    }
-                    catch (NativeFailure error)
-                    {
-                        // Schema refusals carry the request id back without tearing down the shared connection.
-                        await Write(pipe, writer, Failure(WireJson.TryReadFrameId(value), error.Code, error.Message),
-                            config.MaxResponseBytes, config.GraceMs, lifetime.Token);
-                        continue;
-                    }
+                    var request = NativeRequest.Parse(value);
                     if (active is { IsCompleted: false } && replying?.Task.IsCompleted != true)
                     {
                         await Write(pipe, writer, Failure(request.Id, "NATIVE_BUSY", "The previous native operation has not stopped; do not send further input until it finishes"),
@@ -276,7 +238,7 @@ internal static class NativeServer
         await Write(pipe, writer, response, config.MaxResponseBytes, config.GraceMs, connection);
     }
 
-    private static object Failure(string? id, string code, string message) => new { id, error = new { code, message } };
+    private static object Failure(string id, string code, string message) => new { id, error = new { code, message } };
 
     private static async Task<object> WatchOperation(Task<object> operation, Task<NativeFailure> failure,
         CancellationToken cancellation, int graceMs)

@@ -42,6 +42,29 @@ export function AgentGrepResultCard({ lines, onOpenFile }: Props) {
 	const [highlighted, setHighlighted] = useState<readonly (string | null)[] | null>(null);
 	/** 上一次切换时间戳（节流用） */
 	const lastToggleRef = useRef(0);
+	/** 卡片根元素，用于观察是否进入视口 */
+	const containerRef = useRef<HTMLDivElement>(null);
+	/** 是否已进入视口或接近视口 */
+	const [inView, setInView] = useState(
+		() => typeof window === 'undefined' || typeof IntersectionObserver === 'undefined',
+	);
+
+	// info 卡片在会话长列表中可能远离视口，进入视口后才启动 Monaco 着色
+	useEffect(() => {
+		const root = containerRef.current;
+		if (!root || typeof IntersectionObserver === 'undefined') {
+			setInView(true);
+			return;
+		}
+		const observer = new IntersectionObserver(
+			(entries) => {
+				setInView(entries.some((entry) => entry.isIntersecting));
+			},
+			{ root: null, rootMargin: '280px 0px', threshold: 0.01 },
+		);
+		observer.observe(root);
+		return () => observer.disconnect();
+	}, []);
 
 	/** 需着色的匹配行快照 */
 	const matchTargets = useMemo(
@@ -57,6 +80,11 @@ export function AgentGrepResultCard({ lines, onOpenFile }: Props) {
 	// info 匹配行按文件语言着色：失败时保留纯文本，不影响结果展示
 	useEffect(() => {
 		let cancelled = false;
+		if (!inView) {
+			return () => {
+				cancelled = true;
+			};
+		}
 		setHighlighted(null);
 		if (matchTargets.length === 0) {
 			return () => {
@@ -72,7 +100,7 @@ export function AgentGrepResultCard({ lines, onOpenFile }: Props) {
 		return () => {
 			cancelled = true;
 		};
-	}, [matchTargets]);
+	}, [matchTargets, inView]);
 
 	/** 折叠切换节流：极短时间内重复点击直接忽略 */
 	const guardToggle = useCallback((action: () => void) => {
@@ -205,14 +233,14 @@ export function AgentGrepResultCard({ lines, onOpenFile }: Props) {
 	// info 空结果：给出明确文案，避免空白区域
 	if (groups.length === 0) {
 		return (
-			<div className="ref-result-card ref-grep-card ref-grep-card--empty">
+			<div ref={containerRef} className="ref-result-card ref-grep-card ref-grep-card--empty">
 				<span className="ref-grep-empty">{t('agent.result.grep.empty')}</span>
 			</div>
 		);
 	}
 
 	return (
-		<div className="ref-result-card ref-grep-card" data-testid="agent-grep-result">
+		<div ref={containerRef} className="ref-result-card ref-grep-card" data-testid="agent-grep-result">
 			{groupView.visibleGroups.map((group) => renderGroup(group, groups.length > 1))}
 			{groupView.hiddenFileCount > 0 ? (
 				<button

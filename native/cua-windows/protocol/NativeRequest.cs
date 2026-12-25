@@ -29,28 +29,6 @@ public static class WireJson
         return document.RootElement.Clone();
     }
 
-    /// <summary>Extracts the request id from an already parsed frame so a refusal keeps its correlation.</summary>
-    public static string? TryReadFrameId(JsonElement value) =>
-        value.ValueKind == JsonValueKind.Object
-        && value.TryGetProperty("id", out var id)
-        && id.ValueKind == JsonValueKind.String
-            ? id.GetString()
-            : null;
-
-    /// <summary>Extracts the request id from raw frame text even when the frame fails schema admission.</summary>
-    public static string? TryReadFrameId(string text)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(text);
-            return TryReadFrameId(document.RootElement);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     private static void RejectDuplicates(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.Object)

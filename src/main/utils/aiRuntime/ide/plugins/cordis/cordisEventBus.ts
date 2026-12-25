@@ -618,8 +618,85 @@ export async function emitCordisAgentPreStep(params: {
   return params.messages;
 }
 
+/** 新版 `agent/request-finish` 的决策结果 */
+export interface CordisAgentRequestFinishDecision {
+  /** 认领重试 */
+  kind: 'retry';
+  /** 重发前要执行的会话变更（如压缩） */
+  beforeResend?: () => void | Promise<void>;
+}
+
+/** 新版 `agent/request-finish` 的派发参数 */
+export interface CordisAgentRequestFinishParams {
+  /** 线程 id */
+  threadId: string;
+  /** 工作区根 */
+  cwd?: string;
+  /** 轮次 */
+  turn: number;
+  /** 步号 */
+  step: number;
+  /** 模型尝试 id */
+  attemptId: string;
+  /** 供应方标识 */
+  provider: string;
+  /** 模型标识 */
+  model: string;
+  /** 结束原因（官方 FinishReason 形状） */
+  reason: Record<string, unknown> & { kind: string };
+  /** 用量（可得时提供） */
+  usage?: Record<string, unknown>;
+  /** 请求开始时间（毫秒） */
+  startTime: number;
+  /** 请求结束时间（毫秒） */
+  endTime: number;
+  /** 重试策略（宿主未解析时缺省） */
+  retryPolicy?: unknown;
+  /** 取消信号 */
+  signal: AbortSignal;
+}
+
 /**
- * 派发 `agent/request-error`（waterfall：插件可认领重试）
+ * 派发 `agent/request-finish`（waterfall：每次模型请求结束后的后续决策）
+ *
+ * @param params 尝试身份、配置、结束原因、时间与取消信号
+ * @returns 插件认领重试时返回其决策，否则 undefined
+ */
+export async function emitCordisAgentRequestFinish(
+  params: CordisAgentRequestFinishParams,
+): Promise<CordisAgentRequestFinishDecision | undefined> {
+  // info 官方载荷：agent 由作用域载体注入，config 为 provider/model 加可选控制项
+  const payload: Record<string, unknown> = {
+    agent: getDshAgentFacade(params.threadId, params.cwd ?? null),
+    turn: params.turn,
+    step: params.step,
+    attemptId: params.attemptId,
+    config: { provider: params.provider, model: params.model },
+    reason: params.reason,
+    ...(params.usage !== undefined ? { usage: params.usage } : {}),
+    startTime: params.startTime,
+    endTime: params.endTime,
+    retryPolicy: params.retryPolicy,
+    signal: params.signal,
+  };
+  const decision = await waterfallCordisEvent(
+    'agent/request-finish',
+    payload,
+    // info 官方默认决策：不认领重试，交由宿主按既有失败链处理
+    async (): Promise<undefined> => undefined,
+  );
+  if (
+    decision !== null &&
+    typeof decision === 'object' &&
+    (decision as { kind?: unknown }).kind === 'retry'
+  ) {
+    return decision as CordisAgentRequestFinishDecision;
+  }
+  return undefined;
+}
+
+/**
+ * 派发旧版 `agent/request-error`（waterfall：旧插件可认领重试）
  *
  * @param params 线程 id、工作区根、轮次、步号、供应方、失败原因、重试策略与取消信号
  * @returns 是否有插件认领重试（`{ kind: 'retry' }`）

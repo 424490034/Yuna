@@ -13,10 +13,6 @@ public static class KeyChord
         return modifiers;
     }
 
-    /// <summary>A key name that can be pressed on its own as a modifier key.</summary>
-    public static bool IsModifierName(string value)
-        => value.ToLowerInvariant() is "shift" or "ctrl" or "control" or "alt" or "win" or "fn";
-
     public static string NormalizeModifier(string value) => value.ToLowerInvariant() switch
     {
         "ctrl" or "control" => "ctrl",
