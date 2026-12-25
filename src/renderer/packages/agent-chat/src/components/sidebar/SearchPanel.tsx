@@ -15,12 +15,16 @@ import {
 	type SearchSettings,
 } from '../../utils/searchSettings';
 import { SearchResultsList, type SearchResultsListHandle } from './SearchResultsList';
-import { startExtHostBootstrap } from '../../extensions/extHostBoot';
 
-// info 替换预览含 Monaco DiffEditor：懒加载，且先等扩展服务编排完成再求值 Monaco
+// info 替换预览含 Monaco DiffEditor：懒加载分包与守卫并行 await，守卫只在创建编辑器前把关，
+// 不串行阻塞分包传输，避免拉长 Suspense hydration 暴露窗口
 const SearchReplacePreview = lazy(async () => {
-	await startExtHostBootstrap();
-	const m = await import('./SearchReplacePreview');
+	const [, m] = await Promise.all([
+		import('../../../../ide/src/features/yuna/extensions/monacoServiceGraphReady').then((g) =>
+			g.ensureMonacoServiceGraphReady(),
+		),
+		import('./SearchReplacePreview'),
+	]);
 	return { default: m.SearchReplacePreview };
 });
 import type { SettingsNavId } from '../../types/settingsNav';

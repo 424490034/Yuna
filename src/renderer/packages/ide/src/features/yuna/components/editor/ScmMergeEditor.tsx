@@ -1,4 +1,4 @@
-﻿/**
+/**
  * SCM 合并编辑器（冲突解决）：Base / Current / Incoming 三栏只读输入上方，
  * 可编辑 Result 栏下方承载最终内容；接受操作按三方冲突区块生成结果。
  *
@@ -54,10 +54,12 @@ export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 	const [resultText, setResultText] = useState('');
 	const [saving, setSaving] = useState(false);
 	const [resolving, setResolving] = useState(false);
+	// info 官方服务图终态标记：未落定前不创建模型与编辑器
+	const [serviceGraphReady, setServiceGraphReady] = useState(false);
 
 	// info 会话就绪后创建四份进程内模型与编辑器；卸载或重载时统一销毁
 	useEffect(() => {
-		if (!session) {
+		if (!session || !serviceGraphReady) {
 			return;
 		}
 		const language = languageForPath(relPath);
@@ -96,7 +98,23 @@ export const ScmMergeEditor: React.FC<ScmMergeEditorProps> = ({
 			}
 			modelsRef.current = [];
 		};
-	}, [session, relPath]);
+	}, [session, relPath, serviceGraphReady]);
+
+	// info 等官方 initialize 终态后再创建编辑器；订阅语义保证 failed 迟到落定后仍会放行
+	useEffect(() => {
+		let unsubscribe: (() => void) | null = null;
+		let disposed = false;
+		void import('../../extensions/monacoServiceGraphReady').then((mod) => {
+			if (disposed) {
+				return;
+			}
+			unsubscribe = mod.subscribeMonacoServiceGraphReady((ok) => setServiceGraphReady(ok));
+		});
+		return () => {
+			disposed = true;
+			unsubscribe?.();
+		};
+	}, []);
 	/** 用整段替换写入结果模型（保留撤销栈） */
 	const applyResult = useCallback((text: string) => {
 		const model = resultEditorRef.current?.getModel();

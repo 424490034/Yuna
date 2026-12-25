@@ -1,6 +1,6 @@
 // info 可编辑 Monaco 编辑器（受控组件，用于 raw 配置文件编辑）
 // info 复用 ide 侧 monaco worker 环境（utils/monacoEnvironment），主题跟随窗口亮暗（useDomColorScheme）
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 // info ide 侧 worker 环境按 label 分发编辑器/json/ts worker（幂等安装，见 utils/monacoEnvironment）
@@ -78,6 +78,8 @@ export function CodeEditor({
 
   // info 解析语言（显式 language > extension 推断）
   const resolvedLanguage = language ?? resolveLanguageByExt(extension);
+  // info 官方服务图终态标记：未落定前不创建编辑器
+  const [serviceGraphReady, setServiceGraphReady] = useState(false);
 
   // info 初始化编辑器
   const createEditor = useCallback(() => {
@@ -117,13 +119,32 @@ export function CodeEditor({
 
   // info 创建/销毁生命周期（延后一帧确保容器完成布局）
   useEffect(() => {
+    if (!serviceGraphReady) {
+      return;
+    }
     // info 延迟创建计时器
     const timer = setTimeout(() => createEditor(), 0);
     return () => {
       clearTimeout(timer);
       disposeEditor();
     };
-  }, [createEditor, disposeEditor]);
+  }, [createEditor, disposeEditor, serviceGraphReady]);
+
+  // info 等官方 initialize 终态后再创建编辑器；订阅语义保证 failed 迟到落定后仍会放行
+  useEffect(() => {
+    let unsubscribe: (() => void) | null = null;
+    let disposed = false;
+    void import('../../../../../../ide/src/features/yuna/extensions/monacoServiceGraphReady').then((mod) => {
+      if (disposed) {
+        return;
+      }
+      unsubscribe = mod.subscribeMonacoServiceGraphReady((ok) => setServiceGraphReady(ok));
+    });
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, []);
 
   // info 语言切换时重建模型语言（保留当前内容）
   useEffect(() => {

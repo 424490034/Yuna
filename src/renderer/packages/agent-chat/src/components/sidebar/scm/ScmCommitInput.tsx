@@ -143,6 +143,8 @@ export function ScmCommitInput({
 	const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
 	// Monaco 创建失败（服务覆盖未就绪）时降级为原生文本框，避免整页白屏
 	const [editorFailed, setEditorFailed] = useState(false);
+	// info 官方服务图终态标记：未落定前不创建编辑器（防服务集合被桩冻结）
+	const [serviceGraphReady, setServiceGraphReady] = useState(false);
 	// 行高（随字号变化）
 	const lineHeight = useMemo(() => Math.round(fontSize * 1.5), [fontSize]);
 	// 是否 macOS
@@ -196,7 +198,7 @@ export function ScmCommitInput({
 	/** 创建编辑器并绑定内容、键盘与尺寸监听（仅执行一次） */
 	useEffect(() => {
 		const host = hostRef.current;
-		if (!host || editorFailed) {
+		if (!host || editorFailed || !serviceGraphReady) {
 			return;
 		}
 		const initial = layoutRef.current;
@@ -350,7 +352,23 @@ export function ScmCommitInput({
 			editor.dispose();
 			editorRef.current = null;
 		};
-	}, [applyHeight, editorFailed]);
+	}, [applyHeight, editorFailed, serviceGraphReady]);
+
+	// info 等官方 initialize 终态后再创建编辑器；订阅语义保证 failed 迟到落定后仍会放行
+	useEffect(() => {
+		let unsubscribe: (() => void) | null = null;
+		let disposed = false;
+    void import('../../../../../ide/src/features/yuna/extensions/monacoServiceGraphReady').then((mod) => {
+			if (disposed) {
+				return;
+			}
+			unsubscribe = mod.subscribeMonacoServiceGraphReady((ok) => setServiceGraphReady(ok));
+		});
+		return () => {
+			disposed = true;
+			unsubscribe?.();
+		};
+	}, []);
 
 	/** 同步字号、行高与只读状态 */
 	useEffect(() => {

@@ -279,6 +279,14 @@ let initializeRun: Promise<boolean> | null = null;
 /** 底层初始化是否已成功完成（成功即永久就绪，超时后迟到的成功同样可观测） */
 let initializedOk = false;
 
+/** 底层官方 initialize 是否已到达终态（成功/失败均算；超时放弃等待时仍为 false） */
+let initializeSettled = false;
+
+/** 读取官方 initialize 终态标记（服务图守卫用：failed 可能只是包装超时，initialize 仍在后台） */
+export function isExtHostInitializeSettled(): boolean {
+	return initializeSettled;
+}
+
 /** 宿主初始化可选配置 */
 export interface EnsureExtHostOptions {
 	/** 初始化超时上限（毫秒；缺省不设超时，仅正整数生效） */
@@ -648,6 +656,8 @@ export function ensureExtHostInitialized(
 				if (ok) {
 					initializedOk = true;
 				}
+				// info 官方 initialize 已落定（成功/失败均算）：服务图守卫按终态放行编辑器创建
+				initializeSettled = true;
 				return ok;
 			});
 		initializeRun = run;
