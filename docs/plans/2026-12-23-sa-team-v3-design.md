@@ -186,3 +186,13 @@
   8. 重启（结束 Electron 后重拉、重新从桌面图标打开 SA、进入群）：团队任务 tab 仍展示 task-2（共 1 项），task-1 仍隐藏，画像 100% / 0% 与最近任务不变 → 持久化与重启恢复通过。
 - 本轮未发现新的代码缺陷；上述启动时序（等 `built in` 再拉 Electron）已记入实机操作注意。
 - 清理：验收 electron/vite/osa-server 进程树已停，18771/19776/19777 端口已释放；临时脚本、日志、sav4 userData 与验收工作区已删（另有旧 sav3 残目录一并清理）。
+
+### 996day 实机验收记录（2026-12-25 上午 · 群聊定时任务补验轮）
+
+- 环境：996day profile 再镜像为隔离 userData `node_modules/.cache/yuna-debug-userdata-sav5`（验收后已删）；PORT=18771 / CDP=19776 / Inspector=19777；群共享工作区经群设置改为临时目录 `node_modules/.cache/sa-routine-ws-20261225`（验收后已删）；vite 走 `pnpm start:debug`，Electron 手工直启（NODE_ENV=development）。两个定时任务都经右栏「定时」页的真实 UI 新建，触发设为 1–2 分钟后的 `once`，等到调度器 `tick` 真正到点触发（`source=schedule`），不是点「测试」按钮。
+- 直接执行模式（`验收·定时直跑`，结果发到群「996团队验收」，不勾「交调度员安排」）：09:03 调度器触发 → `routine_runs`：`source=schedule` / `status=done` / `task_id=4` / `detail=定时直跑验收通过`；群里出现后台任务卡「Yuna 的后台任务 #4」（1 步）、结果「定时直跑验收通过」与终态记录「[定时] 验收·定时直跑 完成：定时直跑验收通过」。
+- 议程模式（`验收·定时议程`，同群 + 勾选「交调度员安排」）：09:06 调度器触发 → `source=schedule` / `status=delivered` / `task_id=null` / `agenda_chat_id=4`，不派后台任务（群里没有新任务卡，Team Core 任务板仍 0 项）；lead 在群里回复「议程验收收到（AG-2-2）」。
+- 锚点：议程文本末尾带「（议程编号 AG-2-2）」，lead 回复里带回 `AG-2-2`（prompt 引导生效）；本轮 lead 没有拆卡，「拆任务时自动携带锚点」仍未验证，与 R2.2 注记一致。
+- 实机发现并修复：议程模式 `fire()` 的 delivered 分支没有释放 `RUNNING` 占位 → 运行记录已 delivered，右栏列表却一直显示「运行中」，下一次触发会被 `is_running` 跳过。修复：新增 `settle()` 统一「落终态 + 释放 `RUNNING`」，议程失败 / 议程送达 / on_done 共用；`fire_agenda_wakes_lead_and_records` 补断言（`!is_running(rid)`、`list_for` 的 `running=false`）。重编 osa-server 并重启实例后，09:16 经「测试」按钮连点两次：第一次后列表为「上次 09:16 议程已送达」而非「运行中」，第二次无报错并新增 delivered 记录（run 3、4），群里收到两条 lead 回复（AG-2-3 / AG-2-4）。
+- 测试：`cargo test -p osa -- --test-threads=1 team routines worker audit` 31 passed（含新增断言）；本次只改 Rust routine 逻辑，未重跑前端测试。
+- 清理：验收 electron/vite/osa-server 进程树已停，18771/19776/19777 端口已释放；sav5 userData、临时工作区与临时脚本/截图已删；未触碰其他 worktree 实例。
