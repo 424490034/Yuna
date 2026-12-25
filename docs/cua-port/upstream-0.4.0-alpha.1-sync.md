@@ -91,6 +91,14 @@ CUA 动画零权重跳过、帧转发与预览的包内优化随 `0.4.0-alpha.1`
 - grep 结果卡的 Monaco 着色增加 280px 视口观察，远离视口的卡片进入视口后才发起着色；已有 read 结果卡和聊天大代码块已具备视口/空闲延迟，未重复改造。
 - 批量探测与按名查询复核后未新增实现：目标插件面板已在同一请求内复用安装扫描结果，扫描与目录快照均有代际缓存和在途去重；`searchPlugins` 需要用完整已安装集合同时检索并标注市场结果，按名称裁剪会改变语义，因此保留现有路径。
 
+### 6.6 隔离实例实机复核（2026-12-25）
+
+- 环境：以独立端口 `PORT=5327`、`YUNA_DEBUG_CDP_PORT=9323`、`YUNA_DEBUG_INSPECT_PORT=9324`、`YUNA_DEBUG_SERVE_PORT=13527` 启动 `start:debug:ide`；userData 为从本机已有配置复制的临时目录（不含生产会话历史，测试后删除）。本机调试壳继承 `ELECTRON_RUN_AS_NODE=1`，启动包装器显式移除该变量并用 Node 24.22.3 的 PATH 拉起 Electron。
+- 启动与界面：真实应用创建 1200×800 IDE 窗口，加载隔离工作区，欢迎页、项目树、会话列表与 composer 均正常渲染，无空白或重复标题。已保存[工作区截图](evidence/2026-12-25-live-workspace.png)。
+- 真实模型与 PowerShell：配置的订阅模型 `plm-trae:glm-5.3-flash` 首次返回 HTTP 401；切换到本机已配置的 `996-ai` 网关 `glm-5.3-flash` 后完成真实对话。首轮默认智能体走 `run_command` 并在外层 shell 中再次启动 `powershell.exe`，两次调用未共享变量；追问改用产品原生 PowerShell 基础能力后，模型通过终端设备建立常驻原生 PowerShell 会话（PID 8116），两次独立调用分别设置并读取 `$global:YUNA_LIVE_42`，第二次返回 `value=persist-42` 且 `PID=8116`，确认同一会话内变量与进程保持。界面正常显示流式思考、工具进度与结果代码块，见[终端会话结果截图](evidence/2026-12-25-live-powershell-session.png)。
+- 真实搜索请求：模型多次调用项目搜索并最终返回文件与行号汇总，流式更新与最终 Markdown 渲染正常，见[实机回复截图](evidence/2026-12-25-live-real-model-reply.png)。
+- **覆盖边界**：默认 IDE 智能体使用 `run_command` 与终端工具，未调用延迟注册的旧版 `executeCommand`；本轮实机未触发 `executeCommandPowerShellSession`、`DshConversationRuntime` 或 `AgentGrepResultCard`。这三条兼容路径由真实 PowerShell 子进程集成测试、会话装配回归与组件测试覆盖，未将其表述为实机 UI 已验证；后续如产品提供旧版兼容 agent 入口，应再补对应实机路径。
+
 ## 七、验证记录
 
 - `scripts/check-dependency-placement.mjs`：通过（依赖放置正确）。
