@@ -40,13 +40,14 @@ src/
 - pnpm run lint # ESLint 检查（全量走分片低内存执行；只查改动文件用 lint:changed）
 - pnpm run typecheck # TypeScript 类型检查（默认串行；--parallel 显式并行）
 
-### dev 调试实例 worktree 隔离（强制）
+### dev 调试实例工作区原则（强制）
 
 - **背景**：dev 模式下应用生命周期由 vite 驱动，监视的是本仓库源码树——任何会话对 `src/main/**` / `src/main/preload.ts` 依赖图的改动（含 git checkout/merge/pull 等批量触碰文件的操作）都会触发 dev 实例主进程重建并重启整个应用（所有窗口、所有工作区），preload 变动则触发全部窗口 reload。其他并行任务/工作区窗口只是受害者，不是监视对象
-- **规则**：长时调试（实机测试、CDP 驱动测试、多窗口测试等需要实例持续存活的场景）必须在独立 git worktree 中启动 dev 实例，与本会话源码编辑物理隔离；仅在主仓库直接启动调试实例时，须确保调试期间无并行会话编辑本仓库
-- **操作**：`git worktree add <path> <branch>` → 在 worktree 内 `pnpm install`（或复用主仓 node_modules 时需确认无路径冲突）→ 在 worktree 目录内执行 `pnpm start:debug*` 系列脚本；调试结束及时 `git worktree remove` 清理
-- **多实例端口隔离**：并行运行多个 worktree 实例时，必须为每个实例分配独立 `PORT` / `YUNA_DEBUG_CDP_PORT` / `YUNA_DEBUG_INSPECT_PORT` / `YUNA_DEBUG_USER_DATA`（`PORT` 为 vite + nodeServer 代理 + 页面 URL 的唯一权威端口，`strictPort` 冲突显式失败）；`scripts/start-debug.mjs` 支持外部 env 覆盖，细则见 `docs/rules/development.md` §三·2
-- **注意**：worktree 内无 husky（提交用 `--no-verify`，pre-push 门禁全量把关等效）；worktree 路径不在 electronmon/vite 监视树内的只有独立路径实例，同一仓库主目录实例仍受本会话编辑影响
+- **规则**：实机验收/调试实例跟随「当前代码所在工作区」启动：当前代码在主仓就在主仓直接启动 dev 实例，当前代码在独立 git worktree 就在该 worktree 启动；不要求为实机验收另建 worktree。启动前确认实例运行的就是待验证的工作区与代码状态
+- **操作**：在目标工作区根目录执行 `pnpm start:debug*` 系列脚本；当前代码在 worktree 且需要安装依赖时，在 worktree 内执行 `pnpm install`（或复用主仓 node_modules 时确认无路径冲突）；调试结束清理临时实例与 worktree
+- **并行编辑注意**：dev 实例会监视其启动工作区的源码树；同一工作区若还有其他会话同时编辑，先协调/暂停，避免他方修改触发本实例重建而干扰验收。确需隔离时再临时使用独立 worktree
+- **多实例端口隔离**：同一机器并行运行多个调试实例时（主仓或 worktree），必须为每个实例分配独立 `PORT` / `YUNA_DEBUG_CDP_PORT` / `YUNA_DEBUG_INSPECT_PORT` / `YUNA_DEBUG_USER_DATA`（`PORT` 为 vite + nodeServer 代理 + 页面 URL 的唯一权威端口，`strictPort` 冲突显式失败）；`scripts/start-debug.mjs` 支持外部 env 覆盖，细则见 `docs/rules/development.md` §三·2
+- **注意**：worktree 内无 husky（提交用 `--no-verify`，pre-push 门禁全量把关等效）；worktree 路径不在 electronmon/vite 监视树内的只有独立路径实例，同一工作区内的并行编辑会触发该实例重建
 
 ## Coding Style
 
@@ -161,12 +162,12 @@ src/
 
 **实机验收测试**
 
-- IDE 实机验收统一使用 `pnpm run start:debug:ide`；长时调试按 worktree 隔离规则执行
+- IDE 实机验收统一使用 `pnpm run start:debug:ide`；按「dev 调试实例工作区原则」在当前代码所在工作区启动
 - 优先通过实际页面与 composer 调用已配置的 996ai 模型完成验收，禁止用接口直调、内部 RPC 或脚本模拟替代用户页面操作
 - 对话提示必须模拟真实用户：不得指定工具名、参数、内部协议、路由或调用方式，由模型自行理解并选择工具与交互
 - 必须同时覆盖正向与反向/破坏性场景：流式输出中途停止、停止后继续/重试/反转、生成一半切换模型或会话、关闭重开、重复点击/并发提交、取消确认、空输入/超长输入/特殊字符、网络或权限异常等
 - 每轮验收记录操作路径、真实模型请求、UI 状态与异常；测试数据、临时文件、后台进程和调试实例须清理
-- 默认同一时刻只允许一个调试实例：启动前必须检查并清理目标 CDP/Inspector 端口与旧 electron/node 进程树；如需并行多个 worktree 实例，必须按「多实例端口隔离」为每个实例分配独立 `PORT`/`YUNA_DEBUG_*`，禁止共享端口导致代理/CDP/userData 串台
+- 默认同一时刻只允许一个调试实例：启动前必须检查并清理目标 CDP/Inspector 端口与旧 electron/node 进程树；如需并行多个调试实例（主仓 / worktree），必须按「多实例端口隔离」为每个实例分配独立 `PORT`/`YUNA_DEBUG_*`，禁止共享端口导致代理/CDP/userData 串台
 - 启停必须登记 PID、端口与进程数，结束按进程树清理并确认端口释放；除 codegraph/MCP 等既有常驻进程外，不得遗留任何 node/electron 后台程序
 
 ### dsh 插件实机测试规则（强制，历史事故）
