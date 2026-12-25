@@ -19546,6 +19546,38 @@ body.is-resizing-browser-capture-dock {
   color: var(--void-fg-1, #d0d0d0);
 }
 
+.ref-app-error-boundary-confirm {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--void-border, rgba(255, 255, 255, 0.12));
+  border-radius: 8px;
+  background: var(--void-bg-2, rgba(255, 255, 255, 0.04));
+}
+
+.ref-app-error-boundary-confirm-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--void-fg-0, #e8e8e8);
+  margin: 0 0 6px;
+}
+
+.ref-app-error-boundary-confirm-body {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--void-fg-2, #b8b8b8);
+  margin: 0 0 12px;
+}
+
+.ref-app-error-boundary-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ref-app-error-boundary-btn.is-danger {
+  border-color: var(--void-danger, #e5484d);
+  color: var(--void-danger, #e5484d);
+}
+
 .ref-app-error-boundary-details {
   font-size: 12px;
   color: var(--void-fg-3, #888);

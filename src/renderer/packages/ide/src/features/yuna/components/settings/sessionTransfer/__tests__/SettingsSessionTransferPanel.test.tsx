@@ -37,8 +37,8 @@ describe('SettingsSessionTransferPanel', () => {
     const titles = [...container.querySelectorAll('.ref-settings-agent-card-title')].map(
       (node) => node.textContent,
     );
-    expect(titles).toEqual(['会话包导出', '导入会话包', '外部会话']);
-    expect(container.querySelectorAll('.ref-settings-agent-card')).toHaveLength(3);
+    expect(titles).toEqual(['会话包导出', '导入会话包', '外部会话', '从磁盘恢复会话']);
+    expect(container.querySelectorAll('.ref-settings-agent-card')).toHaveLength(4);
     expect(container.querySelector('.ref-settings-panel--session-transfer')).not.toBeNull();
   });
 
@@ -136,5 +136,34 @@ describe('SettingsSessionTransferPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '导入会话包' }));
     expect(request).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('请先填写工作区键');
+  });
+
+  it('恢复按钮调用 threads:recoverFromDisk 并展示恢复数量', async () => {
+    const invoke = jest.fn().mockResolvedValue({ ok: true, recoveredCount: 3 });
+    render(
+      <I18nProvider>
+        <SettingsSessionTransferPanel
+          threadId="thread-a"
+          threadTitle="会话标题"
+          workspaceRoot={'D:\\ws'}
+          shell={{ invoke }}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '扫描并恢复会话' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    expect(invoke).toHaveBeenCalledWith('threads:recoverFromDisk');
+    expect(await screen.findByText('已恢复 3 个历史会话')).toBeInTheDocument();
+  });
+
+  it('恢复失败时展示可读错误', async () => {
+    const invoke = jest.fn().mockResolvedValue({ ok: false, error: 'session-root-unavailable' });
+    render(
+      <I18nProvider>
+        <SettingsSessionTransferPanel threadId="thread-a" threadTitle="会话标题" shell={{ invoke }} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '扫描并恢复会话' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('session-root-unavailable');
   });
 });

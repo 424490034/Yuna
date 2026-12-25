@@ -12326,6 +12326,65 @@ async function executeChatRpcAction(
         .catch(() => undefined);
       return { ok: true };
     }
+    // info 从磁盘 JSONL 恢复丢失的线程注册表（重置/清理后历史消息仍在磁盘时使用）：
+    // info 扫描会话根 → 跳过已登记 id → 登记线程摘要 → 广播侧栏 → 异步 JSONL 装载消息
+    case 'threads:recoverFromDisk': {
+      const root = sessionStoreRoot();
+      if (!root) {
+        return { ok: false, error: 'session-root-unavailable' };
+      }
+      const snapshot = readSnapshot();
+      const existingIds = new Set(snapshot.threads.map((t) => t.id));
+      const { collectRecoveredThreads } = await import(
+        '../../../aiRuntime/ide/session/threadRegistryRecoveryCore'
+      );
+      const recovered = await collectRecoveredThreads(root, existingIds);
+      if (recovered.length === 0) {
+        return { ok: true, recoveredCount: 0 };
+      }
+      const affectedRoots = new Set<string | null>();
+      for (const item of recovered) {
+        // info workspaceRoot 保持 header 原文：磁盘 JSONL 桶名按该键派生，归一改键会让装载
+        // info 找不到文件（旧桶孤儿化）；身份键形态与存量裸路径均可被 workspaceRootsEqual 双向匹配
+        const workspaceRoot: string | null = item.workspaceKey ? item.workspaceKey : null;
+        snapshot.threads.unshift({
+          id: item.id,
+          title: item.title,
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+          previewCount: item.previewCount,
+          hasUserMessages: item.previewCount > 0,
+          workspaceRoot,
+        });
+        affectedRoots.add(workspaceRoot);
+      }
+      writeSnapshot(snapshot);
+      // info 重新装载：hydrate 遍历快照线程读 JSONL 视图，恢复登记后需复位一次性标志重跑装载链；
+      // info 在途首次装载先收敛再重跑，避免两次并发 hydrate；广播需等装载完成，
+      // info 否则恢复行按空消息计算被侧栏过滤（恢复不可见）
+      const inFlightHydration = sessionHydrationPromise;
+      sessionHydrated = false;
+      if (inFlightHydration) {
+        await inFlightHydration;
+      }
+      await startSessionHydration();
+      // info 恢复后广播：所有窗口侧栏按归属工作区刷新（多根逐个广播，缺省 root 全量刷新一次）；
+      // info 发起窗口是设置面板无自身刷新链，广播不带 sourceWinId 保证含发起窗口在内的全部窗口刷新
+      if (affectedRoots.size <= 1) {
+        broadcastThreadsChanged({
+          reason: 'created',
+          workspaceRoot: affectedRoots.values().next().value ?? null,
+        });
+      } else {
+        for (const rootKey of affectedRoots) {
+          broadcastThreadsChanged({
+            reason: 'created',
+            workspaceRoot: rootKey,
+          });
+        }
+      }
+      return { ok: true, recoveredCount: recovered.length };
+    }
     // info 读取线程分支图投影（回退面板 / 会话分叉树；POST 入参 threadId）
     case 'threads:sessionGraph': {
       const threadId = asString(argAt(args, 0));

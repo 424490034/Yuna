@@ -168,6 +168,8 @@ export const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'workspace:appendAttachmentUpload',
   'workspace:finishAttachmentUpload',
   'workspace:cancelAttachmentUpload',
+  // info 磁盘会话恢复：设置面板触发，未注册会落 default 分支返回 null 导致恢复永远失败
+  'threads:recoverFromDisk',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */

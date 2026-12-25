@@ -11,6 +11,8 @@ it.each([
   'workspace:appendAttachmentUpload',
   'workspace:finishAttachmentUpload',
   'workspace:cancelAttachmentUpload',
+  // info 磁盘会话恢复：设置面板触发，白名单缺失会落 mock 默认分支返回 null
+  'threads:recoverFromDisk',
 ])('DSH channel %s 不落入 mock 默认分支', channel => {
   expect(IDE_CHAT_RPC_CHANNELS.has(channel)).toBe(true);
 });

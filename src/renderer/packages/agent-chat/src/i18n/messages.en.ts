@@ -6194,6 +6194,13 @@ export const messagesEn: Record<string, string> = {
   'settings.sessionTransfer.foreignListFailed': 'Failed to read foreign sessions',
   'settings.sessionTransfer.foreignImportFailed': 'Failed to import foreign session',
   'settings.sessionTransfer.foreignWorkspaceMissing': 'Fill in the workspace key first',
+  'settings.sessionTransfer.recoverTitle': 'Recover sessions from disk',
+  'settings.sessionTransfer.recoverDesc':
+    'When the session list is lost but the history files are still on disk (for example after an accidental reset), scan the local session store and re-register untracked history sessions into the sidebar; existing sessions are unaffected.',
+  'settings.sessionTransfer.recover': 'Scan and recover sessions',
+  'settings.sessionTransfer.recoverDone': 'Recovered {{count}} history sessions',
+  'settings.sessionTransfer.recoverFailed': 'Recovery failed',
+  'settings.sessionTransfer.recoverNoShell': 'Recovery channel is unavailable in this environment',
   'settings.capabilities.lead': 'Rules, skills, hooks, MCP servers and commands grouped by source; toggle a whole source on or off.',
   'settings.capabilities.refresh': 'Refresh',
   'settings.capabilities.loading': 'Loading…',

@@ -23,6 +23,8 @@ interface Props {
   threadTitle?: string | null;
   /** 当前工作区根路径 */
   workspaceRoot?: string | null;
+  /** 平台壳通道（缺省回落浏览器 mock；测试可注入桩） */
+  shell?: { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> } | null;
 }
 
 /** 读取响应错误文案 */
@@ -34,9 +36,14 @@ function responseError(result: SessionPackRpcResult | undefined, fallback: strin
 }
 
 /** 会话包与外部会话设置面板 */
-export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceRoot }: Props) {
+export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceRoot, shell }: Props) {
   const { t } = useI18n();
   const [, request] = useSessionPackRpc();
+  // info 平台壳（恢复动作走 chat RPC 的 threads:recoverFromDisk 通道）
+  const shellRef = useMemo(
+    () => shell ?? (typeof window !== 'undefined' ? window.yunaShell ?? null : null),
+    [shell],
+  );
 
   // info 导出字段默认带出当前会话身份
   const [exportThreadId, setExportThreadId] = useState(threadId ?? '');
@@ -53,6 +60,10 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState('');
   const [importSummary, setImportSummary] = useState('');
+  // info 磁盘恢复状态
+  const [recoverBusy, setRecoverBusy] = useState(false);
+  const [recoverError, setRecoverError] = useState('');
+  const [recoverSummary, setRecoverSummary] = useState('');
 
   /** 当前工作区键（优先输入框，回退工作区根） */
   const workspaceKey = useMemo(
@@ -138,6 +149,35 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
       setImportBusy(false);
     }
   }, [importFileName, request, t, workspaceKey]);
+
+  /** 从磁盘 JSONL 恢复丢失的线程注册表（历史会话登记回侧栏） */
+  const handleRecover = useCallback(async () => {
+    if (!shellRef) {
+      setRecoverError(t('settings.sessionTransfer.recoverNoShell'));
+      return;
+    }
+    setRecoverBusy(true);
+    setRecoverError('');
+    setRecoverSummary('');
+    try {
+      const result = (await shellRef.invoke('threads:recoverFromDisk')) as {
+        ok?: boolean;
+        error?: string;
+        recoveredCount?: number;
+      };
+      if (!result?.ok) {
+        setRecoverError(result?.error || t('settings.sessionTransfer.recoverFailed'));
+        return;
+      }
+      setRecoverSummary(
+        t('settings.sessionTransfer.recoverDone', { count: result.recoveredCount ?? 0 }),
+      );
+    } catch (error) {
+      setRecoverError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRecoverBusy(false);
+    }
+  }, [shellRef, t]);
 
   return (
     <div className="ref-settings-panel ref-settings-panel--session-transfer" data-testid="settings-session-transfer-panel">
@@ -236,6 +276,24 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
         </div>
 
         <SettingsSessionTransferForeignCard workspaceKey={workspaceKey} />
+
+        <div className="ref-settings-agent-card">
+          <div className="ref-settings-agent-card-title">{t('settings.sessionTransfer.recoverTitle')}</div>
+          <p className="ref-settings-agent-card-desc">{t('settings.sessionTransfer.recoverDesc')}</p>
+          {recoverError ? (
+            <p className="ref-settings-session-transfer-error" role="alert">
+              {recoverError}
+            </p>
+          ) : null}
+          {recoverSummary ? (
+            <p className="ref-settings-session-transfer-summary" role="status">
+              {recoverSummary}
+            </p>
+          ) : null}
+          <Button loading={recoverBusy} onClick={() => void handleRecover()}>
+            {t('settings.sessionTransfer.recover')}
+          </Button>
+        </div>
       </section>
     </div>
   );

@@ -5,7 +5,7 @@
  * - discoverProviderModels：调用宿主 listModels 拉取 provider 模型列表
  * - importBotSkillFolder：选目录并解析 SKILL.md
  * - workspaceAgent get/set：项目级 agent 配置切片持久化（.yuna/agent.json）
- * - resetYunaDir：重置 IDE 数据目录（备份后清空）
+ * - resetYunaDir：重置当前工作区 .yuna/ 目录（备份后清空，不触碰全局数据）
  */
 import { app, dialog } from 'electron';
 import path from 'node:path';
@@ -42,7 +42,7 @@ import {
 import { handlePersonaAction } from './personaRpc';
 import { aiLogger } from '../../../logger';
 import { invalidateJsonFileCache } from './settingsDiskCache';
-import { clearProviderModelCatalogData } from '../../../aiHelper/ai/provider/providerModelCatalogStorage';
+import { backupAndClearYunaDir } from './resetYunaDirCore';
 
 export type IdeSettingsActionsReq = {
   action?: string;
@@ -661,53 +661,18 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true, terminal: writeTerminalSettings(payload.terminal) };
     }
 
-    // info 重置 IDE 数据目录（备份 .yuna 后清空：目录 + 全部 IDE_YUNA store + 运行态联动中止）
+    // info 重置当前工作区 .yuna 目录（备份后清空；仅目录本身，不触碰全局设置/会话/工作区数据）
     case 'workspaceAgent:resetYunaDir': {
-      // info 重置目标按调用窗口生效根解析
+      // info 重置目标按调用窗口生效根解析（跨窗口各自独立）
       const root = readIdeRootForWindow(yunaWinId);
       const dataDir = root ? path.join(root, '.yuna') : null;
-      let backupPath: string | null = null;
       try {
         if (dataDir) {
-          const exists = await fs
-            .stat(dataDir)
-            .then(() => true)
-            .catch(() => false);
-          if (exists) {
-            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-            backupPath = `${dataDir}.backup-${stamp}`;
-            await fs.cp(dataDir, backupPath, { recursive: true });
-            await fs.rm(dataDir, { recursive: true, force: true });
-          }
+          const backupPath = await backupAndClearYunaDir(dataDir);
+          return { ok: true, backupPath };
         }
-        // info 清空 settings store 中全部 IDE_YUNA 键（模型/用量开关等配置）
-        const { settingsStore } = await import('./settingsRpc');
-        const { StoreStorageKey } = await import('../../../../consts');
-        for (const key of Object.values(StoreStorageKey)) {
-          if (typeof key === 'string' && key.startsWith('IDE_YUNA')) {
-            settingsStore.delete(key);
-          }
-        }
-        // info 设置快照已清空，失效磁盘读取缓存
-        invalidateJsonFileCache();
-        // info 模型目录已拆到独立存储，重置时同步清空，避免旧目录残留
-        clearProviderModelCatalogData();
-        // info 跨 store 清理（各独立存储文件 + 运行态中止：会话/工作区/快照/用量/插件/团队）
-        const { clearIdeChatStore } = await import('./chatRpc');
-        const { clearIdeWorkspaceStore } = await import('./workspaceRpc');
-        const { clearIdeAgentSnapshotStore } = await import(
-          '../../../aiRuntime/ide/chat/agentSnapshotService'
-        );
-        const { clearIdeUsageStore } = await import('../../../aiRuntime/ide/chat/ideChatService');
-        const { clearIdePluginStore } = await import('../../../aiRuntime/ide/plugins/PluginManagerService');
-        const { clearIdeTeamStore } = await import('../../../aiRuntime/ide/team/ideTeamOrchestrator');
-        clearIdeChatStore();
-        clearIdeWorkspaceStore();
-        clearIdeAgentSnapshotStore();
-        clearIdeUsageStore();
-        clearIdePluginStore();
-        clearIdeTeamStore();
-        return { ok: true, backupPath };
+        // info 无窗口生效根或目录缺失：无重置对象，按成功返回
+        return { ok: true, backupPath: null };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

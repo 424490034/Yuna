@@ -6077,6 +6077,13 @@ export const messagesZhCN: Record<string, string> = {
   'settings.sessionTransfer.foreignListFailed': '读取外部会话失败',
   'settings.sessionTransfer.foreignImportFailed': '导入外部会话失败',
   'settings.sessionTransfer.foreignWorkspaceMissing': '请先填写工作区键',
+  'settings.sessionTransfer.recoverTitle': '从磁盘恢复会话',
+  'settings.sessionTransfer.recoverDesc':
+    '会话列表丢失但历史记录文件仍在磁盘时（例如重置操作误清），扫描本机会话存储并把未登记的历史会话重新登记回侧栏；已存在的会话不受影响。',
+  'settings.sessionTransfer.recover': '扫描并恢复会话',
+  'settings.sessionTransfer.recoverDone': '已恢复 {{count}} 个历史会话',
+  'settings.sessionTransfer.recoverFailed': '恢复失败',
+  'settings.sessionTransfer.recoverNoShell': '当前环境不可用恢复通道',
   'settings.capabilities.lead': '按来源汇总规则、技能、钩子、MCP 与命令，可按来源整体启停。',
   'settings.capabilities.refresh': '刷新',
   'settings.capabilities.loading': '加载中…',

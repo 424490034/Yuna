@@ -135,7 +135,7 @@ import { MessagesScrollSync, UpdateReadyToast } from './AppMainWorkspace.parts';
 import { CodiconFontGlobal } from '../../../../../agent-chat/src/styles/codiconFont';
 
 const EditorMainPanel = lazy(async () => {
-  // info 编辑器分包与扩展宿主引导并行下载：面板挂载由 editorInfrastructureReady 门禁把守
+  // info 编辑器分包与扩展宿主引导并行下载：面板挂载由 editorMountAllowed 门禁把守
   // info（引导有 20s 超时降级），分包本身不等引导——避免冷启动时编辑区长时间空 div
   const m = await import('./editor/EditorMainPanel');
   return { default: m.EditorMainPanel };
@@ -143,12 +143,12 @@ const EditorMainPanel = lazy(async () => {
 
 // info 编辑器面板/合并编辑器含 Monaco：懒加载，让壳体在 Monaco 分包下载前先渲染
 const EditorPane = lazy(async () => {
-  // info 同上：分包并行下载，挂载门禁在面板层（editorInfrastructureReady）
+  // info 同上：分包并行下载，挂载门禁在面板层（editorMountAllowed）
   const m = await import('./editor/EditorPane');
   return { default: m.EditorPane };
 });
 const ScmMergeEditor = lazy(async () => {
-  // info 同上：分包并行下载，挂载门禁在面板层（editorInfrastructureReady）
+  // info 同上：分包并行下载，挂载门禁在面板层（editorMountAllowed）
   const m = await import('./editor/ScmMergeEditor');
   return { default: m.ScmMergeEditor };
 });
@@ -2128,8 +2128,33 @@ function AppMainWorkspaceInner() {
     dockExtWorkbench();
   }, [isEditorLayout, settingsPageOpen, settingsOpenPending]);
   // 服务就绪或失败降级后允许挂载编辑器；加载中显示占位，避免 Monaco 抢先初始化服务
-  const editorInfrastructureReady =
-    !isEditorLayout || extHostBootStatus === 'ready' || extHostBootStatus === 'failed';
+  // info 门禁语义：服务图到达终态（官方 initialize 成功/失败落定）才放行编辑器挂载；
+  // info 引导「failed」可能只是包装超时（initialize 仍在后台），由守卫模块轮询真实落定
+  const [editorMountReady, setEditorMountReady] = useState(false);
+  useEffect(() => {
+    if (!isEditorLayout || extHostBootStatus === 'loading') {
+      return undefined;
+    }
+    // info 订阅终态：落定即放行；悬挂超限保持骨架屏（创建编辑器有服务集合被桩冻结的风险）
+    let unsubscribe: (() => void) | null = null;
+    let disposed = false;
+    void import('../extensions/monacoServiceGraphReady').then((mod) => {
+      if (disposed) {
+        return;
+      }
+      unsubscribe = mod.subscribeMonacoServiceGraphReady((ok) => {
+        if (!disposed && ok) {
+          setEditorMountReady(true);
+        }
+      });
+    });
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, [isEditorLayout, extHostBootStatus]);
+  // info 非 editor 布局（agent 主窗口等）不涉及编辑器挂载，直接视为就绪
+  const editorMountAllowed = !isEditorLayout || editorMountReady;
 
   // 外观变化时在 Monaco 已加载后注册派生主题（壳体只算主题名，defineTheme 必须留给 Monaco 模块）
   // info 未加载时不主动 import，保持首屏不拉 Monaco；加载时 monacoSetup 会按当前快照注册主题
@@ -10557,7 +10582,7 @@ function AppMainWorkspaceInner() {
           const isFocused = groupId === editorGroupsApi.activeGroupId;
           const mediaPreviewActive = isMediaPreviewActive(tab);
           // info 扩展服务 initialize 完成前不挂 Monaco 面板；媒体预览不依赖扩展，可直接显示
-          if (!mediaPreviewActive && !editorInfrastructureReady) {
+          if (!mediaPreviewActive && !editorMountAllowed) {
             // info 引导骨架屏：阶段进度文案 + 已等待时长（替换历史无信息空 div，
             // 消除冷启动数秒等待被感知为「页面卡死」的问题）
             return <EditorPaneBoot timeoutMs={EXT_HOST_BOOT_TIMEOUT_MS} />;
@@ -10758,7 +10783,7 @@ function AppMainWorkspaceInner() {
       loadTabContent,
       mediaReloadVersions,
       toggleTabMediaAsText,
-      editorInfrastructureReady,
+      editorMountAllowed,
       onGroupEditorValueChange,
       onGroupMonacoMount,
       monacoEditorRef,
