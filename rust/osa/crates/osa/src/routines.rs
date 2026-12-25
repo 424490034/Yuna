@@ -431,6 +431,12 @@ fn finish(run_id: i64, status: &str, detail: &str) {
     db::exec("update routine_runs set status=?, detail=?, finished=? where id=?", params![status, py::head(detail, 300), py::now(), run_id]);
 }
 
+/// 落终态并释放运行占位：所有终止分支都走这里，避免议程等不经过 on_done 的路径一直显示「运行中」
+fn settle(rid: i64, run_id: i64, status: &str, detail: &str) {
+    finish(run_id, status, detail);
+    RUNNING.lock().remove(&rid);
+}
+
 pub fn changed(r: &Value) {
     server::broadcast(json!({"type": "routines_changed", "bot_id": r["bot_id"]}));
 }
@@ -555,19 +561,17 @@ pub async fn fire(r: Value, source: &str, event: String) -> Value {
     let chat_id = r["chat_id"].as_i64().filter(|c| *c != 0);
     if let Some(cid) = chat_id.filter(|_| py::truthy(&r["lead_agenda"])) {
         let Some(chat) = bots::chat(cid).filter(|c| c["kind"] == "group" && crate::team::enabled(&c)) else {
-            RUNNING.lock().remove(&rid);
-            finish(run_id, "failed", &t!("汇报群不存在或未开启团队模式"));
+            settle(rid, run_id, "failed", &t!("汇报群不存在或未开启团队模式"));
             changed(&r);
             return json!({"accepted": false, "reason": t!("汇报群不存在或未开启团队模式")});
         };
         let lead_id = chat["lead"].as_i64().unwrap_or(0);
         if lead_id == 0 || !bots::ids_of(&chat).contains(&lead_id) {
-            RUNNING.lock().remove(&rid);
-            finish(run_id, "failed", &t!("群里没有调度员"));
+            settle(rid, run_id, "failed", &t!("群里没有调度员"));
             changed(&r);
             return json!({"accepted": false, "reason": t!("群里没有调度员")});
         }
-        finish(run_id, "delivered", &t!("已作为议程交给调度员"));
+        settle(rid, run_id, "delivered", &t!("已作为议程交给调度员"));
         // 议程送达的群写进运行记录：方便查「这次议程发给了哪个群」
         db::exec("update routine_runs set agenda_chat_id=? where id=?", params![cid, run_id]);
         changed(&r);
@@ -581,15 +585,14 @@ pub async fn fire(r: Value, source: &str, event: String) -> Value {
     let r3 = r.clone();
     let done: crate::task::OnDone = Box::new(move |task: Arc<Task>| {
         Box::pin(async move {
-            RUNNING.lock().remove(&rid);
             let (q, status, result) = {
                 let s = task.st.lock();
                 (s.quiet, s.status.clone(), s.result.clone())
             };
             if q {
-                finish(run_id, "quiet", &t!("没有新内容"));
+                settle(rid, run_id, "quiet", &t!("没有新内容"));
             } else {
-                finish(run_id, &status, &py::head(&result, 300));
+                settle(rid, run_id, &status, &py::head(&result, 300));
             }
             // 群汇报地：终态在群里落一条可见记录（仅终态；开始由标准任务卡承载）
             if let Some(cid) = chat_id {
@@ -1343,6 +1346,10 @@ mod tests {
         let runs = runs(rid);
         assert_eq!(runs[0]["status"], "delivered");
         assert_eq!(runs[0]["agendaChatId"], gid);
+        // 议程是终态：送完即释放运行占位，否则列表一直「运行中」且后续触发被跳过
+        assert!(!is_running(rid), "议程送达后应释放运行占位");
+        let listed = list_for(Some(lead)).into_iter().find(|x| x["id"] == rid).unwrap();
+        assert_eq!(listed["running"], false);
         // 议程文本末尾带 AG-<routine_id>-<run_id> 锚点
         let run_id = runs[0]["id"].as_i64().unwrap();
         let anchor = format!("（议程编号 AG-{rid}-{run_id}）");
