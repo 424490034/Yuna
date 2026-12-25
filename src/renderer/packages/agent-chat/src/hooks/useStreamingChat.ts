@@ -1516,6 +1516,15 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				);
 				return;
 			}
+			if (payload.type === 'knowledge_writeback_update') {
+				// info 知识回写任务/候选状态变化：广播到页面事件，消息下方状态行按需刷新（不拉取知识正文）
+				if (typeof window !== 'undefined') {
+					window.dispatchEvent(
+						new CustomEvent('yuna:knowledge-writeback-update', { detail: payload })
+					);
+				}
+				return;
+			}
 			if (payload.type === 'agent_pause_state') {
 				// info 进程级暂停状态提示（无 threadId：暂停作用于全部会话）
 				const text =

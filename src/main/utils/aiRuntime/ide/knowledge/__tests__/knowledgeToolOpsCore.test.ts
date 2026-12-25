@@ -10,7 +10,7 @@ import {
   readStringArg,
   truncateText,
 } from '../knowledgeToolOpsCore';
-import type { AIKnowledgeItem } from '../../../../../nodeServer/types/ai/knowledgeType';
+import type { AIKnowledgeItem } from '../../../../nodeServer/types/ai/knowledgeType';
 
 // info 构造知识项
 function makeItem(overrides: Partial<AIKnowledgeItem>): AIKnowledgeItem {

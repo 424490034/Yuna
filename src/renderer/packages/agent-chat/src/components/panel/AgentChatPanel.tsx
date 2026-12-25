@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentErrorBanner } from './AgentErrorBanner';
+import { KnowledgeWritebackStatus } from './KnowledgeWritebackStatus';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
 import { GoalStatusBar } from './GoalStatusBar';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
@@ -2768,6 +2769,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
+						{m.role === 'assistant' && m.id && (messagesThreadId ?? currentId) ? (
+							<KnowledgeWritebackStatus
+								threadId={messagesThreadId ?? currentId ?? ''}
+								messageId={m.id}
+							/>
+						) : null}
 						{canSpeak || i === reviewBarAnchorIndex || m.id || sessionInfoData || canOpenAsyncJob ? (
 							<div className="ref-msg-actions-row">
 								{/* info 官方 conversation.chat.text-interaction 槽（第四轮 P1）：助手消息文本交互前置插件面 */}

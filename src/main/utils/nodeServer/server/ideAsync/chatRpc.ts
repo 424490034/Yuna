@@ -762,6 +762,19 @@ import {
   readWorkspaceSnapshotV2,
   resolveWorkspaceIdentityPreference,
 } from './workspaceSnapshot';
+// info 知识回写：回答完成后入队独立提取任务，并推送状态更新事件
+import {
+  enqueueTurnWriteback,
+  initKnowledgeWritebackWorker,
+} from '../../../aiRuntime/ide/knowledge/knowledgeWritebackService';
+import { setKnowledgeWritebackEventSink } from '../../../aiRuntime/ide/knowledge/knowledgeWritebackEvents';
+
+// info 注册回写状态事件接收器：向全部 IDE 窗口广播状态更新（不含知识正文与凭据）
+setKnowledgeWritebackEventSink((payload) => {
+  pushIdeChatEvent('', { type: 'knowledge_writeback_update', ...payload });
+});
+// info 启动时延迟恢复未完成的回写任务（幂等；定时器 unref 不阻止退出）
+initKnowledgeWritebackWorker();
 
 /**
  * 线程归属工作区身份键（参考根/只读白名单与线程作用域同口径）：
@@ -8076,8 +8089,9 @@ function dispatchTurn(
         const assistantMessages = next.messages[threadId] ?? [];
         // info 本轮思考（流事件累积于结构化载荷 reasoning；无思考轮不写字段）
         const turnThinking = extractTurnThinking(structuredContent);
+        const assistantMessageId = createIdeChatMessageId('assistant');
         assistantMessages.push({
-          id: createIdeChatMessageId('assistant'),
+          id: assistantMessageId,
           role: 'assistant',
           content: structuredContent,
           ...(turnThinking ? { thinking: turnThinking } : {}),
@@ -8130,6 +8144,24 @@ function dispatchTurn(
         } catch (error) {
           persistStage?.fail(error);
           throw error;
+        }
+        // info 知识回写：仅正常直接回答轮且存在可写挂载时入队独立提取任务（fire-and-forget，不阻塞收尾）
+        if (!turnStartedByDelivery && flattenedText.trim()) {
+          const lastUserMessage = [...history].reverse().find((item) => item.role === 'user');
+          const userText =
+            lastUserMessage && typeof lastUserMessage.content === 'string'
+              ? lastUserMessage.content
+              : '';
+          void enqueueTurnWriteback({
+            threadId,
+            workspaceRoot,
+            assistantMessageId,
+            userMessageId: lastUserMessage?.id ?? '',
+            userText,
+            assistantText: flattenedText,
+            provider: '',
+            modelId: effectiveTurnModelId ?? '',
+          }).catch(() => undefined);
         }
       }
     },

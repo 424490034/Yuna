@@ -41,6 +41,7 @@ import {
 } from '../knowledgeWritebackRunnerHelpers';
 import { executeWritebackJob } from '../knowledgeWritebackRunner';
 import type { AIKnowledgeWritebackJob } from '../../../../nodeServer/types/ai/knowledgeType';
+import type { WritableBaseInternal } from '../knowledgeWritebackExtract';
 
 const findMock = KnowledgeWritebackCandidateStore.findWritebackCandidateByDedupe as jest.Mock;
 const createCandidateMock = KnowledgeWritebackCandidateStore.createWritebackCandidate as jest.Mock;
@@ -68,7 +69,7 @@ const baseInternal = {
   baseId: 1, name: '库1', description: '', extractionInstructions: '',
   writeMode: 'direct', writebackPolicy: 'conservative',
   base: { id: 1, name: '库1', rootPath: 'D:/kb/1' },
-} as never;
+} as unknown as WritableBaseInternal;
 
 // info 已准备候选夹具
 function makePrepared(overrides: Record<string, unknown> = {}) {
@@ -136,7 +137,7 @@ describe('executeWritebackJob', () => {
   });
 
   it('audit 模式与冲突候选进入待审核，不直接写入', async () => {
-    const auditBase = { ...baseInternal, writeMode: 'audit' } as never;
+    const auditBase: WritableBaseInternal = { ...baseInternal, writeMode: 'audit' };
     const preparedAudit = makePrepared({ base: auditBase });
     extractMock.mockResolvedValue({ candidates: [{ candidate: preparedAudit.candidate, routeKey: 'k' }], skipped: [], rejectedSensitive: 0 });
     prepareMock.mockResolvedValue({ prepared: [preparedAudit], skipped: [] });

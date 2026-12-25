@@ -36,6 +36,14 @@ import AIKnowledgeProgressFunc from '../../server/ai/knowledge/progress';
 import AIKnowledgeItemProgressFunc from '../../server/ai/knowledge/itemProgress';
 import AIKnowledgeOcrFunc from '../../server/ai/knowledge/ocr';
 import AIKnowledgeHealthFunc from '../../server/ai/knowledge/health';
+import AIKnowledgeMountListFunc from '../../server/ai/knowledge/mountList';
+import AIKnowledgeMountSaveFunc from '../../server/ai/knowledge/mountSave';
+import AIKnowledgeMountDeleteFunc from '../../server/ai/knowledge/mountDelete';
+import AIKnowledgeSettingsFunc from '../../server/ai/knowledge/settings';
+import AIKnowledgeWritebackCandidateListFunc from '../../server/ai/knowledge/writebackCandidateList';
+import AIKnowledgeWritebackCandidateReviewFunc from '../../server/ai/knowledge/writebackCandidateReview';
+import AIKnowledgeWritebackJobListFunc from '../../server/ai/knowledge/writebackJobList';
+import AIKnowledgeWritebackJobRetryFunc from '../../server/ai/knowledge/writebackJobRetry';
 import * as AIKnowledgeGroupFunc from '../../server/ai/knowledge/group';
 
 import AIKnowledgeVectorModelListFunc from '../../server/ai/knowledge/vectorModel/list';
@@ -135,6 +143,14 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeItemProgress]: AIKnowledgeItemProgressFunc,
   [NodeIPCServerUrl.AIKnowledgeOcr]: AIKnowledgeOcrFunc,
   [NodeIPCServerUrl.AIKnowledgeHealth]: AIKnowledgeHealthFunc,
+  [NodeIPCServerUrl.AIKnowledgeMountList]: AIKnowledgeMountListFunc,
+  [NodeIPCServerUrl.AIKnowledgeMountSave]: AIKnowledgeMountSaveFunc,
+  [NodeIPCServerUrl.AIKnowledgeMountDelete]: AIKnowledgeMountDeleteFunc,
+  [NodeIPCServerUrl.AIKnowledgeSettings]: AIKnowledgeSettingsFunc,
+  [NodeIPCServerUrl.AIKnowledgeWritebackCandidateList]: AIKnowledgeWritebackCandidateListFunc,
+  [NodeIPCServerUrl.AIKnowledgeWritebackCandidateReview]: AIKnowledgeWritebackCandidateReviewFunc,
+  [NodeIPCServerUrl.AIKnowledgeWritebackJobList]: AIKnowledgeWritebackJobListFunc,
+  [NodeIPCServerUrl.AIKnowledgeWritebackJobRetry]: AIKnowledgeWritebackJobRetryFunc,
   [NodeIPCServerUrl.AIKnowledgeGroupCreate]: AIKnowledgeGroupFunc.createGroup,
   [NodeIPCServerUrl.AIKnowledgeGroupList]: AIKnowledgeGroupFunc.listGroup,
   [NodeIPCServerUrl.AIKnowledgeGroupRename]: AIKnowledgeGroupFunc.renameGroup,

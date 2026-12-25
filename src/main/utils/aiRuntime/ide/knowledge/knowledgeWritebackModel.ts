@@ -69,7 +69,7 @@ export async function callWritebackExtractionModel(
   // info 先验证专用路由（未配置专用模型时跳过）
   const entryId = resolveDedicatedModelEntryId(request.route);
   // info 延迟加载重依赖主对话模块，避免纯单测加载 Electron 链
-  const ideChatModule = await import('../../chat/ideChatService');
+  const ideChatModule = await import('../chat/ideChatService');
   // info 解析当前生效模型运行时配置（缺省回退默认模型）
   const resolution = ideChatModule.resolveIdeModelRuntimeConfig(
     entryId || undefined,

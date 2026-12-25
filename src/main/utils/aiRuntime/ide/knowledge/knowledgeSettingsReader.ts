@@ -84,3 +84,105 @@ export function resolveKnowledgeWritebackSettings(
 export function readKnowledgeWritebackSettings(): KnowledgeWritebackSettings {
   return resolveKnowledgeWritebackSettings(readKnowledgeSettingsRootSnapshot());
 }
+
+// info 设置更新补丁（仅显式提供的字段生效）
+export interface KnowledgeSettingsPatchInput {
+  /** 自动召回最大条数 0–10 */
+  autoRecallLimit?: unknown;
+  /** 最低归一相关性 0–1 */
+  autoRecallMinScore?: unknown;
+  /** 召回字符预算 500–20000 */
+  recallMaxChars?: unknown;
+  /** 回写策略 conservative/proactive */
+  writebackPolicy?: unknown;
+  /** 回写模型模式 base-first/session-only */
+  writebackModelMode?: unknown;
+}
+
+// info 归一后的设置视图
+export interface KnowledgeSettingsView {
+  /** 召回参数 */
+  recall: KnowledgeRecallSettings;
+  /** 回写设置 */
+  writeback: KnowledgeWritebackSettings;
+}
+
+/**
+ * 读取归一后的知识库设置视图（召回 + 回写）
+ * @returns 设置视图
+ */
+export function readKnowledgeSettingsView(): KnowledgeSettingsView {
+  const raw = readKnowledgeSettingsRootSnapshot();
+  return {
+    recall: resolveKnowledgeRecallSettings(raw),
+    writeback: resolveKnowledgeWritebackSettings(raw),
+  };
+}
+
+/**
+ * 校验并写入知识库设置补丁（平铺点分键持久化到 IDE 设置根快照）
+ * @param patch 设置补丁
+ * @returns 写入后归一设置视图
+ * @throws 字段类型非法时抛出中文错误
+ */
+export function persistKnowledgeSettingsPatch(
+  patch: KnowledgeSettingsPatchInput,
+): KnowledgeSettingsView {
+  // info 逐字段校验类型
+  if (patch.autoRecallLimit !== undefined) {
+    if (typeof patch.autoRecallLimit !== 'number' || !Number.isFinite(patch.autoRecallLimit)) {
+      throw new Error('自动召回条数必须为数字');
+    }
+  }
+  if (patch.autoRecallMinScore !== undefined) {
+    if (typeof patch.autoRecallMinScore !== 'number' || !Number.isFinite(patch.autoRecallMinScore)) {
+      throw new Error('最低相关性必须为数字');
+    }
+  }
+  if (patch.recallMaxChars !== undefined) {
+    if (typeof patch.recallMaxChars !== 'number' || !Number.isFinite(patch.recallMaxChars)) {
+      throw new Error('召回字符预算必须为数字');
+    }
+  }
+  if (
+    patch.writebackPolicy !== undefined &&
+    patch.writebackPolicy !== 'conservative' &&
+    patch.writebackPolicy !== 'proactive'
+  ) {
+    throw new Error('回写策略非法');
+  }
+  if (
+    patch.writebackModelMode !== undefined &&
+    patch.writebackModelMode !== 'base-first' &&
+    patch.writebackModelMode !== 'session-only'
+  ) {
+    throw new Error('回写模型模式非法');
+  }
+  const store = getIdeYunaSettingsStore();
+  const currentRaw = store.get(StoreStorageKey.IdeYunaSettingsStore);
+  const current: Record<string, unknown> =
+    currentRaw && typeof currentRaw === 'object' && !Array.isArray(currentRaw)
+      ? (currentRaw as Record<string, unknown>)
+      : {};
+  // info 合并后按核心归一函数得到规范值
+  const merged: Record<string, unknown> = {
+    ...current,
+    ...(patch.autoRecallLimit !== undefined ? { 'knowledge.autoRecallLimit': patch.autoRecallLimit } : {}),
+    ...(patch.autoRecallMinScore !== undefined ? { 'knowledge.autoRecallMinScore': patch.autoRecallMinScore } : {}),
+    ...(patch.recallMaxChars !== undefined ? { 'knowledge.recallMaxChars': patch.recallMaxChars } : {}),
+    ...(patch.writebackPolicy !== undefined ? { 'knowledge.writebackPolicy': patch.writebackPolicy } : {}),
+    ...(patch.writebackModelMode !== undefined ? { 'knowledge.writebackModelMode': patch.writebackModelMode } : {}),
+  };
+  const recall = resolveKnowledgeRecallSettings(merged);
+  const writeback = resolveKnowledgeWritebackSettings(merged);
+  const next: Record<string, unknown> = {
+    ...merged,
+    'knowledge.autoRecallLimit': recall.autoRecallLimit,
+    'knowledge.autoRecallMinScore': recall.autoRecallMinScore,
+    'knowledge.recallMaxChars': recall.recallMaxChars,
+    'knowledge.writebackPolicy': writeback.writebackPolicy,
+    'knowledge.writebackModelMode': writeback.writebackModelMode,
+  };
+  store.set(StoreStorageKey.IdeYunaSettingsStore, next);
+  return { recall, writeback };
+}

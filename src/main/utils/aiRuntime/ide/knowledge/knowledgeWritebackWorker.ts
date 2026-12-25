@@ -5,10 +5,8 @@ import { KnowledgeWritebackJobStore } from '../../../nodeServer/store/ai/knowled
 import type { AIKnowledgeWritebackJob } from '../../../nodeServer/types/ai/knowledgeType';
 import { emitKnowledgeWritebackEvent } from './knowledgeWritebackEvents';
 import { executeWritebackJob } from './knowledgeWritebackRunner';
-import {
-  computeNextRetryDelayMs,
-  WRITEBACK_LEASE_MS,
-} from './knowledgeWritebackSummaryCore';
+import { computeNextRetryDelayMs } from './knowledgeWritebackSummaryCore';
+import { WRITEBACK_LEASE_MS } from './knowledgeWritebackPolicyCore';
 
 // info 单次调度最多处理任务数
 const WORKER_BATCH_LIMIT = 8;

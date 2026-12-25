@@ -784,7 +784,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 
 							{!activePluginSection && nav === 'knowledge' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoKnowledgeSettingsPanel />
+									<MemoKnowledgeSettingsPanel threadId={threadId} workspaceRoot={workspaceRoot} />
 								</Suspense>
 							) : null}
 

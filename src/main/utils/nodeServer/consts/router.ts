@@ -72,6 +72,17 @@ export enum NodeIPCServerUrl {
   AIKnowledgeSearch = '/ai/knowledge/search',
   AIKnowledgeProgress = '/ai/knowledge/progress',
   AIKnowledgeItemProgress = '/ai/knowledge/progress/item',
+  // info 知识库挂载（项目/会话级）
+  AIKnowledgeMountList = '/ai/knowledge/mount/list',
+  AIKnowledgeMountSave = '/ai/knowledge/mount/save',
+  AIKnowledgeMountDelete = '/ai/knowledge/mount/delete',
+  // info 知识库召回/回写设置
+  AIKnowledgeSettings = '/ai/knowledge/settings',
+  // info 知识回写候选审核与任务
+  AIKnowledgeWritebackCandidateList = '/ai/knowledge/writeback/candidate/list',
+  AIKnowledgeWritebackCandidateReview = '/ai/knowledge/writeback/candidate/review',
+  AIKnowledgeWritebackJobList = '/ai/knowledge/writeback/job/list',
+  AIKnowledgeWritebackJobRetry = '/ai/knowledge/writeback/job/retry',
   // info 向量模型配置管理
   AIKnowledgeVectorModelList = '/ai/knowledge/vector-model/list',
   AIKnowledgeVectorModelCreate = '/ai/knowledge/vector-model/create',

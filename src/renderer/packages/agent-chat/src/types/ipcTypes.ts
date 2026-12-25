@@ -430,6 +430,17 @@ type ChatStreamPayloadCore =
 			reason: string;
 	  }
 	| {
+			type: 'knowledge_writeback_update';
+			/** 关联线程 */
+			threadId: string;
+			/** 来源助手消息 */
+			assistantMessageId: string;
+			/** 关联任务（候选审核可缺省） */
+			jobId?: string;
+			/** 事件类型 */
+			kind: 'job' | 'candidate';
+	  }
+	| {
 			type: 'agent_pause_state';
 			/** 关联线程（进程级事件缺省为空） */
 			threadId?: string;

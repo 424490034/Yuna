@@ -1,7 +1,7 @@
 // info 知识库设置面板（分组导航 + 列表 + 新建/编辑/恢复/向量模型/详情）
 import { useCallback, useState } from 'react';
 import { Button, Input, Pagination, Select, message } from 'antd';
-import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
+import { BookOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import {
   useKnowledgeBaseDelete,
@@ -17,9 +17,19 @@ import { KnowledgeList } from './KnowledgeList';
 import { KnowledgeFormDialog } from './KnowledgeFormDialog';
 import { KnowledgeDetailDrawer } from './KnowledgeDetailDrawer';
 import { VectorModelManager } from './VectorModelManager';
+import { KnowledgeMountRecallModal } from './mountRecall/KnowledgeMountRecallModal';
+
+// info 面板可选入参（当前会话/工作区，用于挂载快捷选择）
+export interface KnowledgeSettingsPanelProps {
+  /** 当前会话 ID */
+  threadId?: string | null;
+  /** 当前工作区根路径 */
+  workspaceRoot?: string | null;
+}
 
 /** 知识库设置面板 */
-export function KnowledgeSettingsPanel() {
+export function KnowledgeSettingsPanel(props: KnowledgeSettingsPanelProps = {}) {
+  const { threadId, workspaceRoot } = props;
   const listController = useKnowledgeBaseList();
   const groupController = useKnowledgeGroups();
   const [formOpen, setFormOpen] = useState(false);
@@ -33,6 +43,7 @@ export function KnowledgeSettingsPanel() {
   const [, deleteBase] = useKnowledgeBaseDelete();
   const [, editBase] = useKnowledgeBaseEdit();
   const [, restoreBase] = useKnowledgeBaseRestore();
+  const [mountRecallOpen, setMountRecallOpen] = useState(false);
 
   /** 打开新建 */
   const openCreate = useCallback((groupId?: string) => {
@@ -116,6 +127,9 @@ export function KnowledgeSettingsPanel() {
           管理知识库、文档索引与向量模型；知识库将在 AI 对话中作为可检索的上下文来源。
         </p>
         <div className="ref-kb-lead-actions">
+          <Button icon={<BookOutlined />} onClick={() => setMountRecallOpen(true)}>
+            挂载与召回
+          </Button>
           <Button onClick={() => setRestoreOpen(true)}>恢复知识库</Button>
           <Button icon={<SettingOutlined />} onClick={() => setVectorOpen(true)}>
             向量模型管理
@@ -187,6 +201,13 @@ export function KnowledgeSettingsPanel() {
       />
 
       <VectorModelManager open={vectorOpen} onClose={() => setVectorOpen(false)} />
+
+      <KnowledgeMountRecallModal
+        open={mountRecallOpen}
+        threadId={threadId}
+        workspaceRoot={workspaceRoot}
+        onClose={() => setMountRecallOpen(false)}
+      />
 
       <EditorThemeModal
         title="恢复知识库"

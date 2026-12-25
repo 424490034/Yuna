@@ -13,7 +13,7 @@ import {
 import type {
   AIKnowledgeModel,
   AIKnowledgeMount,
-} from '../../../../../nodeServer/types/ai/knowledgeType';
+} from '../../../../nodeServer/types/ai/knowledgeType';
 
 // info 构造知识库
 function makeBase(id: number, overrides: Partial<AIKnowledgeModel> = {}): AIKnowledgeModel {
