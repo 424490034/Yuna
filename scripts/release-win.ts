@@ -1,15 +1,18 @@
-// Windows 发版入口：升级版本号 → 提交 package.json 并创建 tag → 打包 exe → 上传 GitHub Release。
+// Windows 发版入口：升级版本号 → 提交 package.json 并创建 tag → 打包 exe → 构建增值模块 → 上传 GitHub Release。
 //
 // 用法：
 //   pnpm run release:win
 //   pnpm run release:win -- --version 0.1.0
 //   pnpm run release:win -- --bump minor
 //   pnpm run release:win -- --resume --skip-build [--overwrite]
+//   pnpm run release:win -- --skip-rust
 //
 // 需要环境变量 GH_TOKEN 或 GITHUB_TOKEN（具备目标仓库 Contents 写权限）。
+// 增值模块签名私钥路径（--skip-rust 时可省）：YUNA_SUPER_AGENT_KEY、YUNA_LOCAL_LLM_KEY。
 import { spawnSync } from 'node:child_process';
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { createGitHubReleaseClient } from './lib/github-release-client';
@@ -28,6 +31,12 @@ import {
   type GitHubRepository,
   type ReleaseFile,
 } from './lib/release-win-core';
+import {
+  parseRustModuleManifest,
+  planRustModuleZipFiles,
+  rustModuleZipName,
+  verifyRustModuleFiles,
+} from './lib/rust-module-release-core';
 
 // 当前脚本所在目录与仓库根目录
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -66,11 +75,17 @@ const HELP_TEXT = [
   '  --bump <patch|minor|major>  版本升级档位，默认 patch',
   '  --resume                    续跑：HEAD 已带 v<当前版本> tag 时跳过升级与提交，重新打包并上传',
   '  --skip-build                跳过打包，复用 release/build 下已有产物（仅与 --resume 一起使用）',
+  '  --skip-rust                 跳过增值模块构建与上传（默认构建 superAgent 与 local-llm 模块）',
   '  --overwrite                 覆盖 release 上同名资产（默认冲突时报错）',
   '  --remote <name>             推送 tag 的 git remote；默认自动选择 GitHub 远端',
   '  --help, -h                  显示本帮助',
   '',
   '环境变量: GH_TOKEN 或 GITHUB_TOKEN（需要目标仓库 Contents 写权限）。',
+  '  YUNA_SUPER_AGENT_KEY   Super Agent 模块 Ed25519 签名私钥 PEM 路径',
+  '  YUNA_LOCAL_LLM_KEY     本地 LLM 模块 Ed25519 签名私钥 PEM 路径',
+  '  YUNA_RUST_REPO         Rust 仓库路径，默认取同级 yuna-platform-rust 目录',
+  '  YUNA_LOCAL_LLM_MODULE_VERSION  本地 LLM 模块版本，默认 0.1.0',
+  '  YUNA_LOCAL_LLM_KEY_ID  本地 LLM 模块签名 keyId，默认 yuna-local-llm-release-win-20261220',
 ].join('\n');
 
 // 读取 package.json 中必填的非空字符串字段
@@ -216,6 +231,199 @@ function buildWindowsPackage(root: string): void {
   }
 }
 
+// 增值模块构建输入
+interface RustModuleBuildInput {
+  // Rust 仓库根目录
+  rustRepo: string;
+  // 主仓库根目录
+  root: string;
+  // Super Agent 模块签名私钥路径
+  superAgentKey: string;
+  // 本地 LLM 模块签名私钥路径
+  localLlmKey: string;
+  // 本地 LLM 模块版本
+  localLlmVersion: string;
+  // 本地 LLM 模块签名 keyId
+  localLlmKeyId: string;
+}
+
+// 计算文件原始字节的 SHA-256 十六进制摘要
+function readFileSha256(absolutePath: string): string {
+  return createHash('sha256').update(readFileSync(absolutePath)).digest('hex');
+}
+
+// 确保 open-agent-docs.exe 已就位；缺失时调用主仓库脚本从官方产物或源码准备
+function ensureOpenAgentDocs(root: string): string {
+  const oadPath = join(root, 'resources', 'vendor', 'open-agent-docs', 'win32-x64', 'open-agent-docs.exe');
+  if (existsSync(oadPath)) {
+    return oadPath;
+  }
+  console.log('[release] open-agent-docs 缺失，开始准备（首次可能较慢）...');
+  const result = spawnSync(
+    process.execPath,
+    ['scripts/build-open-agent-docs.mjs', '--platform', 'win', '--arch', 'x64'],
+    { cwd: root, stdio: 'inherit' },
+  );
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(`open-agent-docs 准备失败（退出码 ${result.status ?? 'unknown'}）`);
+  }
+  if (!existsSync(oadPath)) {
+    throw new Error(`open-agent-docs 准备后仍缺失：${oadPath}`);
+  }
+  return oadPath;
+}
+
+// 构建并签名两个增值模块：superAgent 由其脚本完成 cargo 构建与签名，localModels 先 cargo 构建再用主仓库工具签名
+function buildRustModules(input: RustModuleBuildInput): void {
+  const { rustRepo, root } = input;
+  if (!existsSync(rustRepo)) {
+    throw new Error(`Rust 仓库不存在：${rustRepo}（可用 YUNA_RUST_REPO 指定路径）`);
+  }
+
+  console.log('[release] 构建 Super Agent 增值模块...');
+  const oadPath = ensureOpenAgentDocs(root);
+  const superAgentBuild = spawnSync(
+    process.execPath,
+    ['scripts/build-module.mjs', '--key', input.superAgentKey, '--oad', oadPath],
+    { cwd: join(rustRepo, 'superAgent'), stdio: 'inherit' },
+  );
+  if (superAgentBuild.error) {
+    throw superAgentBuild.error;
+  }
+  if (superAgentBuild.status !== 0) {
+    throw new Error(`Super Agent 模块构建失败（退出码 ${superAgentBuild.status ?? 'unknown'}）`);
+  }
+
+  console.log('[release] 构建本地 LLM 引擎（cargo release）...');
+  const cargo = spawnSync(
+    'cargo',
+    ['build', '--release', '-p', 'local-llm-server'],
+    { cwd: join(rustRepo, 'localModels'), stdio: 'inherit', shell: process.platform === 'win32' },
+  );
+  if (cargo.error) {
+    throw cargo.error;
+  }
+  if (cargo.status !== 0) {
+    throw new Error(`本地 LLM 引擎构建失败（退出码 ${cargo.status ?? 'unknown'}）`);
+  }
+  const builtExe = join(rustRepo, 'localModels', 'target', 'release', 'yuna-local-llm.exe');
+  if (!existsSync(builtExe)) {
+    throw new Error(`未找到引擎构建产物：${builtExe}`);
+  }
+  const moduleBinDir = join(rustRepo, 'build', 'localModels', 'bin');
+  mkdirSync(moduleBinDir, { recursive: true });
+  copyFileSync(builtExe, join(moduleBinDir, 'yuna-local-llm.exe'));
+
+  console.log('[release] 签名本地 LLM 模块...');
+  const sign = spawnSync(
+    process.execPath,
+    [
+      'scripts/local-llm/sign-module.mjs',
+      '--module-dir', join(rustRepo, 'build', 'localModels'),
+      '--module-id', 'dev.yuna.local-llm',
+      '--module-version', input.localLlmVersion,
+      '--platform', 'win32',
+      '--arch', 'x64',
+      '--entrypoint', 'bin/yuna-local-llm.exe',
+      '--models-dir', 'models',
+      '--logs-dir', 'logs',
+      '--key-id', input.localLlmKeyId,
+      '--private-key', input.localLlmKey,
+    ],
+    { cwd: root, stdio: 'inherit' },
+  );
+  if (sign.error) {
+    throw sign.error;
+  }
+  if (sign.status !== 0) {
+    throw new Error(`本地 LLM 模块签名失败（退出码 ${sign.status ?? 'unknown'}）`);
+  }
+}
+
+// 增值模块 zip 收集输入
+interface CollectRustModuleInput {
+  // Rust 仓库根目录
+  rustRepo: string;
+  // zip 输出目录（主仓库 release/build）
+  outputDir: string;
+}
+
+// 校验两个增值模块完整性，并把模块目录按签名清单范围压成 zip
+function collectRustModuleZips(input: CollectRustModuleInput): ReleaseFile[] {
+  const modules = [
+    { dir: join(input.rustRepo, 'build', 'superAgent') },
+    { dir: join(input.rustRepo, 'build', 'localModels') },
+  ];
+  const files: ReleaseFile[] = [];
+  for (const module of modules) {
+    const manifestPath = existsSync(join(module.dir, 'super-agent-module.json'))
+      ? join(module.dir, 'super-agent-module.json')
+      : join(module.dir, 'local-llm-module.json');
+    if (!existsSync(manifestPath)) {
+      throw new Error(`未找到模块清单：${module.dir}`);
+    }
+    const manifest = parseRustModuleManifest(JSON.parse(readFileSync(manifestPath, 'utf8')));
+    const faults = verifyRustModuleFiles({
+      manifest,
+      moduleDir: module.dir,
+      readFileHash: readFileSha256,
+    });
+    if (faults.length > 0) {
+      throw new Error(`增值模块完整性校验失败（${manifest.moduleId}）：\n${faults.join('\n')}`);
+    }
+    const zipName = rustModuleZipName({
+      moduleId: manifest.moduleId,
+      moduleVersion: manifest.moduleVersion,
+      platform: manifest.platform,
+      arch: manifest.arch,
+    });
+    const zipPath = resolve(input.outputDir, zipName);
+    const zipEntries = planRustModuleZipFiles(manifest);
+    console.log(`[release] 打包增值模块 ${manifest.moduleId}@${manifest.moduleVersion} → ${zipName}`);
+    const tar = spawnSync(
+      'tar',
+      ['-a', '-cf', zipPath, '-C', module.dir, ...zipEntries],
+      { stdio: 'inherit', shell: process.platform === 'win32' },
+    );
+    if (tar.error) {
+      throw tar.error;
+    }
+    if (tar.status !== 0) {
+      throw new Error(`增值模块打包失败：${zipName}（退出码 ${tar.status ?? 'unknown'}）`);
+    }
+    files.push({ name: zipName, path: zipPath });
+  }
+  return files;
+}
+
+// 解析增值模块构建所需环境变量；未配置私钥路径时报错提示
+function readRustModuleEnv(env: NodeJS.ProcessEnv): {
+  rustRepo: string;
+  superAgentKey: string;
+  localLlmKey: string;
+  localLlmVersion: string;
+  localLlmKeyId: string;
+} {
+  const superAgentKey = (env.YUNA_SUPER_AGENT_KEY ?? '').trim();
+  const localLlmKey = (env.YUNA_LOCAL_LLM_KEY ?? '').trim();
+  if (!superAgentKey) {
+    throw new Error('缺少增值模块签名私钥：请设置环境变量 YUNA_SUPER_AGENT_KEY（Super Agent 私钥 PEM 路径），或加 --skip-rust 跳过');
+  }
+  if (!localLlmKey) {
+    throw new Error('缺少增值模块签名私钥：请设置环境变量 YUNA_LOCAL_LLM_KEY（本地 LLM 私钥 PEM 路径），或加 --skip-rust 跳过');
+  }
+  return {
+    rustRepo: resolve(ROOT, (env.YUNA_RUST_REPO ?? '../yuna-platform-rust').trim()),
+    superAgentKey,
+    localLlmKey,
+    localLlmVersion: (env.YUNA_LOCAL_LLM_MODULE_VERSION ?? '0.1.0').trim(),
+    localLlmKeyId: (env.YUNA_LOCAL_LLM_KEY_ID ?? 'yuna-local-llm-release-win-20261220').trim(),
+  };
+}
+
 // 校验并收集本次发布要上传的三个产物
 function collectReleaseFiles(input: {
   outputDir: string;
@@ -340,6 +548,14 @@ async function main(): Promise<void> {
     productName: packageInfo.productName,
     version: prepared.version,
   });
+
+  if (!options.skipRust) {
+    const rustEnv = readRustModuleEnv(process.env);
+    buildRustModules({ root: ROOT, ...rustEnv });
+    files.push(...collectRustModuleZips({ rustRepo: rustEnv.rustRepo, outputDir: packageInfo.outputDir }));
+  } else {
+    console.log('[release] 已跳过增值模块构建与上传');
+  }
 
   // 保存当前发布提交对应的远端 tag，保证新建 release 时 tag 已指向本次提交
   console.log(`[release] 推送 tag ${prepared.tag} 到远端「${remoteName}」...`);

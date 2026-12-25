@@ -18,6 +18,8 @@ export interface ReleaseWinOptions {
   resume: boolean;
   /** 是否跳过 exe 打包，复用 release/build 产物 */
   skipBuild: boolean;
+  /** 是否跳过增值模块构建与上传 */
+  skipRust: boolean;
   /** 推送 tag 的 git remote 名称，缺省自动选择 GitHub 远端 */
   remote: string | null;
   /** 是否仅显示帮助 */
@@ -212,6 +214,7 @@ export function parseReleaseArgs(argv: readonly string[]): ReleaseWinOptions {
     overwrite: false,
     resume: false,
     skipBuild: false,
+    skipRust: false,
     remote: null,
     help: false,
   };
@@ -232,6 +235,9 @@ export function parseReleaseArgs(argv: readonly string[]): ReleaseWinOptions {
         break;
       case '--skip-build':
         options.skipBuild = true;
+        break;
+      case '--skip-rust':
+        options.skipRust = true;
         break;
       case '--version':
         options.version = readOptionValue(argv, index, '--version');

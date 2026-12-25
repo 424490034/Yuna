@@ -5,12 +5,13 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
 
 # Yuna Windows 发版
 
-把本仓库的 Windows 发版固定为两步：先 `install:all` 准备依赖，再 `release:win` 一条命令完成版本升级、打包与 GitHub Release 上传。
+把本仓库的 Windows 发版固定为两步：先 `install:all` 准备依赖，再 `release:win` 一条命令完成版本升级、打包、增值模块构建与 GitHub Release 上传。
 
 ## 适用与前置
 
 - 在仓库根目录执行；优先在 `vite` 分支操作，非 `vite` 分支先向用户确认。
 - 仅支持 Windows；需要环境变量 `GH_TOKEN` 或 `GITHUB_TOKEN`（目标仓库 Contents 写权限）。
+- 增值模块（默认构建并上传）：需要 `YUNA_SUPER_AGENT_KEY`（Super Agent 签名私钥 PEM 路径）与 `YUNA_LOCAL_LLM_KEY`（本地 LLM 签名私钥 PEM 路径）两个环境变量；Rust 仓库默认取主仓库同级 `yuna-platform-rust`，可用 `YUNA_RUST_REPO` 覆盖。任一变量缺失时脚本报错，确认后可加 `--skip-rust` 跳过增值包。
 - 工作区必须干净；有未提交改动时先停下，让用户提交或清理（仅暂存不够）。
 - 不打印、不写入任何 token，不把 token 放进命令参数。
 
@@ -33,7 +34,8 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
    # 升 minor / major
    pnpm run release:win -- --bump minor
    ```
-   该命令内部依次完成：升级 `package.json` 版本 → 提交 `chore(release): 发布 vX.Y.Z` 并创建本地 tag → 调用 Windows x64 打包 → 校验并上传 exe、`latest.yml`、`.blockmap` → 推送 tag → 创建或复用 release。
+  该命令内部依次完成：升级 `package.json` 版本 → 提交 `chore(release): 发布 vX.Y.Z` 并创建本地 tag → 调用 Windows x64 打包 → 校验并上传 exe、`latest.yml`、`.blockmap` → 推送 tag → 创建或复用 release。
+   默认还会：在 Rust 仓库执行 cargo 构建并用受控私钥签名 superAgent（osa-server + open-agent-docs）与 local-llm（yuna-local-llm）模块 → 校验模块文件哈希与签名清单一致 → 按模块清单版本打包 zip（如 `yuna-super-agent-module-19.4.1-win32-x64.zip`）→ 一并上传到同一 release。zip 内容范围与签名清单完全一致，不包含 models/logs 等运行期数据。
 4. 验证并汇报
    - 只有退出码为 0 且日志出现 `上传资产：` 与三个文件名、release URL 时才能报告成功。
    - 用 `git log -1 --oneline` 和 `git tag --points-at HEAD` 核对版本提交与 tag。
@@ -62,5 +64,6 @@ pnpm run release:win                            # 默认 patch 升级、打包�
 pnpm run release:win -- --version 0.1.0         # 指定更高版本
 pnpm run release:win -- --bump minor            # 指定升级档位
 pnpm run release:win -- --resume                # 续跑已提交的同版本发版
+pnpm run release:win -- --skip-rust             # 跳过增值模块，仅发主程序
 pnpm run release:win -- --help                  # 全部参数
 ```

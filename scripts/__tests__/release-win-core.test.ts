@@ -130,6 +130,7 @@ describe('release-win 参数解析', () => {
       overwrite: false,
       resume: false,
       skipBuild: false,
+      skipRust: false,
       remote: null,
       help: false,
     });
@@ -148,6 +149,7 @@ describe('release-win 参数解析', () => {
       overwrite: true,
       resume: false,
       skipBuild: false,
+      skipRust: false,
       remote: null,
       help: false,
     });
@@ -159,6 +161,7 @@ describe('release-win 参数解析', () => {
       overwrite: false,
       resume: false,
       skipBuild: false,
+      skipRust: false,
       remote: 'github',
       help: false,
     });
@@ -168,6 +171,7 @@ describe('release-win 参数解析', () => {
       overwrite: true,
       resume: true,
       skipBuild: true,
+      skipRust: false,
       remote: null,
       help: false,
     });
