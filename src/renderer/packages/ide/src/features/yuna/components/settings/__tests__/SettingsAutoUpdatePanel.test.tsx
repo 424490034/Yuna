@@ -99,8 +99,8 @@ describe('SettingsAutoUpdatePanel', () => {
 	});
 
 	it('切换自动更新开关只写入 autoUpdate 域，保存中禁用重复点击', async () => {
-		/** 挂起的设置写入结果 */
-		let resolveSave: ((value: { ok: boolean }) => void) | null = null;
+		/** 挂起的设置写入结果（闭包内赋值，声明处不给初值以避免类型收窄为 null） */
+		let resolveSave: ((value: { ok: boolean }) => void) | undefined;
 		const { shell, invoke } = makeShell();
 		const pendingSave = new Promise<{ ok: boolean }>((resolve) => {
 			resolveSave = resolve;
