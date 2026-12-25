@@ -1,50 +1,43 @@
 /**
- * 云模型共享逻辑测试：id、金额格式、错误判断与采样支持。
+ * 云端模型共享逻辑测试：IDE 复合键、勾选过滤与失效状态。
  */
 import {
-  cloudModelId,
-  formatPerMillion,
-  formatUsd,
+  decodeIdeCloudModelKey,
+  encodeIdeCloudModelKey,
+  IDE_CLOUD_MODEL_PREFIX,
   isCloudModelId,
-  isFatalCloudError,
-  isLocalInstance,
-  isLocalModel,
-  samplerSupport,
+  selectIdeCloudModels,
 } from '../cloud';
 
-describe('cloud', () => {
-  it('云模型 id 与本地判断', () => {
-    expect(cloudModelId('a/b')).toBe('openrouter/a/b');
-    expect(isCloudModelId('openrouter/a/b')).toBe(true);
-    expect(isCloudModelId('openrouter/a.gguf')).toBe(false);
-    expect(isLocalInstance({})).toBe(true);
-    expect(isLocalInstance({ host: 'x' })).toBe(false);
-    expect(isLocalModel({})).toBe(true);
-    expect(isLocalModel({ cloud: {} })).toBe(false);
+describe('IDE 云端模型引用', () => {
+  it('编码后能还原提供商与模型条目', () => {
+    const key = encodeIdeCloudModelKey({ providerId: 'prov/a', entryId: 'entry b' });
+
+    expect(key).toBe(`${IDE_CLOUD_MODEL_PREFIX}prov%2Fa/entry%20b`);
+    expect(decodeIdeCloudModelKey(key)).toEqual({ providerId: 'prov/a', entryId: 'entry b' });
+    expect(isCloudModelId(key)).toBe(true);
   });
 
-  it('金额格式与错误判断', () => {
-    expect(formatUsd(0)).toBe('$0.00');
-    expect(formatUsd(10)).toBe('<$0.0001');
-    expect(formatUsd(310_000)).toBe('$0.31');
-    expect(formatUsd(12_500_000)).toBe('$12.50');
-    expect(formatPerMillion(0)).toBe('Free');
-    expect(isFatalCloudError('cloud_key')).toBe(true);
-    expect(isFatalCloudError('cloud_error')).toBe(false);
+  it('拒绝旧 OpenRouter 引用与结构不完整的引用', () => {
+    expect(isCloudModelId('openrouter/a/b')).toBe(false);
+    expect(decodeIdeCloudModelKey('ide-cloud/a')).toBeNull();
+    expect(decodeIdeCloudModelKey('ide-cloud/a/b/c')).toBeNull();
+    expect(decodeIdeCloudModelKey('ide-cloud/%20/b')).toBeNull();
+    expect(decodeIdeCloudModelKey('ide-cloud/a/%E0%A4%A')).toBeNull();
   });
+});
 
-  it('采样支持判断', () => {
-    const support = samplerSupport({ supported: ['temperature', 'top_p', 'seed'], reasoning: null });
-    expect(support.temperature).toBe(true);
-    expect(support.topK).toBe(false);
-    expect(support.thinking).toBe(false);
-    const thinking = samplerSupport({
-      supported: ['reasoning_effort'],
-      reasoning: { mandatory: false, efforts: ['low'], supportsMaxTokens: true },
-    });
-    expect(thinking.thinking).toBe(true);
-    expect(thinking.thinkingOff).toBe(true);
-    expect(thinking.reasoningEffort).toBe(true);
-    expect(thinking.thinkingBudget).toBe(true);
+describe('IDE 云端模型勾选', () => {
+  it('只保留可用且仍存在的勾选项，并保持模型顺序', () => {
+    const selected = selectIdeCloudModels(
+      [
+        { key: 'k2', available: true },
+        { key: 'k1', available: false },
+        { key: 'k3', available: true },
+      ],
+      ['k3', 'missing', 'k2', 'k3', 'k1'],
+    );
+
+    expect(selected).toEqual(['k2', 'k3']);
   });
 });
