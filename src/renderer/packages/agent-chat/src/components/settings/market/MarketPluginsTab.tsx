@@ -16,7 +16,7 @@ import type { MarketChipOption } from './MarketGridCard';
 import { MarketFeaturedSection } from './MarketFeaturedSection';
 import type { MarketPanelTabBaseProps } from './marketTabTypes';
 import { PluginInstallProgressCard } from '../plugins/PluginInstallProgressCard';
-import { usePluginInstallJob } from '../plugins/usePluginInstallJob';
+import { usePluginInstallJob, type PluginInstallStartParams } from '../plugins/usePluginInstallJob';
 import { invokeRevealAbsolutePath, resolveRevealErrorText } from '../utils/revealAbsolutePath';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -165,9 +165,28 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		},
 	});
 
-	// info 稳定发起引用（供 effect 使用，避免依赖每次渲染变化的回调）
-	const startInstallRef = useRef(installJob.start);
-	startInstallRef.current = installJob.start;
+	// info 安装前风险确认：插件代码将在主进程与渲染进程执行，用户确认后才发起安装任务
+	const { start: startInstall, running: installRunning } = installJob;
+	const confirmInstall = useCallback(
+		(params: PluginInstallStartParams): void => {
+			if (!shell || installRunning) {
+				return;
+			}
+			settingsOverlayConfirm({
+				title: t('settings.plugins.installTrustTitle'),
+				content: t('settings.plugins.installTrustContent'),
+				okText: t('settings.plugins.installTrustConfirm'),
+				cancelText: t('common.cancel'),
+				onOk: async () => {
+					await startInstall(params);
+				},
+			});
+		},
+		[installRunning, shell, startInstall, t],
+	);
+	// info 稳定确认引用（供 effect 使用，避免依赖每次渲染变化的回调）
+	const confirmInstallRef = useRef(confirmInstall);
+	confirmInstallRef.current = confirmInstall;
 
 	// info 市场来源管理（自生态页迁入）：通用动作 + 添加/单市场刷新/移除/定位
 	const invokeMarketAction = useCallback(
@@ -332,7 +351,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		if (!dropDir || !shell) {
 			return;
 		}
-		void startInstallRef.current({ pluginName: dropDir, scope: 'user' });
+		confirmInstallRef.current({ pluginName: dropDir, scope: 'user' });
 		onClearDropDir();
 	}, [dropDir, shell, onClearDropDir]);
 
@@ -352,7 +371,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				if (!picked?.ok || !picked.path) {
 					return;
 				}
-				await startInstallRef.current({ pluginName: picked.path, scope: 'user' });
+				confirmInstallRef.current({ pluginName: picked.path, scope: 'user' });
 			} catch {
 				// info 用户取消或通道失败：静默
 			} finally {
@@ -423,15 +442,15 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		[filter, t],
 	);
 
-	/** 安装插件（任务式：进度/取消/失败原因由进度卡片承担） */
+	/** 安装插件（先风险确认；任务进度/取消/失败原因由进度卡片承担） */
 	const handleInstall = useCallback(
 		async (marketplaceName: string, pluginName: string) => {
-			if (!shell || installJob.running) {
+			if (!shell || installRunning) {
 				return;
 			}
-			await installJob.start({ marketplaceName, pluginName, scope: installScope });
+			confirmInstall({ marketplaceName, pluginName, scope: installScope });
 		},
-		[installJob, installScope, shell],
+		[confirmInstall, installRunning, installScope, shell],
 	);
 
 	/** 刷新全部可刷新市场（plugins:refreshMarketplace 串行） */
