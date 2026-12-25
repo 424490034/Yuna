@@ -208,21 +208,20 @@ jest.mock('monaco-editor', () => {
 	};
 }, { virtual: true });
 
+// info 服务图终态守卫：测试环境伪 Monaco 立即放行（真实链路见 monacoServiceGraphReady）
+jest.mock('../../../../extensions/monacoServiceGraphReady', () => ({
+	ensureMonacoServiceGraphReady: async () => true,
+	subscribeMonacoServiceGraphReady: (onReady: (ok: boolean) => void) => {
+		onReady(true);
+		return () => undefined;
+	},
+}));
+
 /** 伪 Monaco 访问入口 */
 const fakeMonaco = monacoModule as unknown as FakeMonaco;
 
-/** 取最近创建的伪编辑器 */
-function latestEditor(): FakeEditor {
-	const list = fakeMonaco.__fake.editors;
-	const editor = list[list.length - 1];
-	if (!editor) {
-		throw new Error('编辑器尚未创建');
-	}
-	return editor;
-}
-
-/** 渲染组件并返回属性与伪编辑器 */
-function renderInput(overrides: Partial<ScmCommitInputProps> = {}) {
+/** 渲染组件并返回属性与伪编辑器（等待服务图守卫放行后再取编辑器实例） */
+async function renderInput(overrides: Partial<ScmCommitInputProps> = {}) {
 	// 输入变化回调
 	const onChange = jest.fn();
 	// 提交回调
@@ -243,7 +242,21 @@ function renderInput(overrides: Partial<ScmCommitInputProps> = {}) {
 			<ScmCommitInput {...props} />
 		</I18nProvider>,
 	);
-	return { ...result, props, onChange, onCommit, editor: latestEditor() };
+	// info 守卫放行 + 编辑器创建均为异步链：以挂载前数量为基线，等待本实例的编辑器就绪
+	const baseline = fakeMonaco.__fake.editors.length;
+	await act(async () => {
+		const deadline = Date.now() + 2000;
+		while (fakeMonaco.__fake.editors.length <= baseline && Date.now() < deadline) {
+			// info 让出事件循环（守卫 promise 链在微任务中落地 setState）
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+	});
+	// info 返回本次挂载新建的编辑器（列表可能已有先前实例）
+	const editor = fakeMonaco.__fake.editors[baseline] as FakeEditor | undefined;
+	if (!editor) {
+		throw new Error('编辑器尚未创建');
+	}
+	return { ...result, props, onChange, onCommit, editor };
 }
 
 describe('ScmCommitInput', () => {
@@ -252,8 +265,8 @@ describe('ScmCommitInput', () => {
 		fakeMonaco.__fake.createOptions.length = 0;
 	});
 
-	it('空值时渲染编辑器宿主与占位，生成按钮仅在传入 onGenerate 时出现', () => {
-		const first = renderInput();
+	it('空值时渲染编辑器宿主与占位，生成按钮仅在传入 onGenerate 时出现', async () => {
+		const first = await renderInput();
 		expect(document.querySelector('.ref-scmv-input-row')).not.toBeNull();
 		expect(document.querySelector('.ref-scmv-input')).not.toBeNull();
 		const options = fakeMonaco.__fake.createOptions[0] ?? {};
@@ -266,20 +279,20 @@ describe('ScmCommitInput', () => {
 		expect(screen.queryByRole('button', { name: '生成提交信息' })).toBeNull();
 		first.unmount();
 
-		renderInput({ onGenerate: jest.fn() });
+		await renderInput({ onGenerate: jest.fn() });
 		expect(screen.getByRole('button', { name: '生成提交信息' })).toBeInTheDocument();
 	});
 
-	it('编辑器内容变化时回传 onChange', () => {
-		const { editor, onChange } = renderInput();
+	it('编辑器内容变化时回传 onChange', async () => {
+		const { editor, onChange } = await renderInput();
 		act(() => {
 			editor.setValue('feat: 新增提交输入框');
 		});
 		expect(onChange).toHaveBeenCalledWith('feat: 新增提交输入框');
 	});
 
-	it('Ctrl/Cmd+Enter 触发 onCommit', () => {
-		const { editor, onCommit } = renderInput();
+	it('Ctrl/Cmd+Enter 触发 onCommit', async () => {
+		const { editor, onCommit } = await renderInput();
 		const keybinding = fakeMonaco.KeyMod.CtrlCmd | fakeMonaco.KeyCode.Enter;
 		const command = editor.commands.find((item) => item.keybinding === keybinding);
 		expect(command).toBeDefined();
@@ -287,9 +300,9 @@ describe('ScmCommitInput', () => {
 		expect(onCommit).toHaveBeenCalledTimes(1);
 	});
 
-	it('无校验时 Escape 清空内容，有校验时仅清除校验', () => {
+	it('无校验时 Escape 清空内容，有校验时仅清除校验', async () => {
 		const onClearValidation = jest.fn();
-		const withValidation = renderInput({
+		const withValidation = await renderInput({
 			value: 'abc',
 			validation: { severity: 'error', message: '不可提交' },
 			onClearValidation,
@@ -301,17 +314,17 @@ describe('ScmCommitInput', () => {
 		expect(withValidation.onChange).not.toHaveBeenCalled();
 		withValidation.unmount();
 
-		const plain = renderInput({ value: 'abc' });
+		const plain = await renderInput({ value: 'abc' });
 		act(() => {
 			plain.editor.fireKeyDown({ keyCode: fakeMonaco.KeyCode.Escape });
 		});
 		expect(plain.onChange).toHaveBeenCalledWith('');
 	});
 
-	it('Alt+ArrowUp/Down 触发历史浏览回调', () => {
+	it('Alt+ArrowUp/Down 触发历史浏览回调', async () => {
 		const onHistoryPrevious = jest.fn();
 		const onHistoryNext = jest.fn();
-		const { editor } = renderInput({ onHistoryPrevious, onHistoryNext });
+		const { editor } = await renderInput({ onHistoryPrevious, onHistoryNext });
 		act(() => {
 			editor.fireKeyDown({ keyCode: fakeMonaco.KeyCode.UpArrow, altKey: true });
 			editor.fireKeyDown({ keyCode: fakeMonaco.KeyCode.DownArrow, altKey: true });
@@ -320,8 +333,8 @@ describe('ScmCommitInput', () => {
 		expect(onHistoryNext).toHaveBeenCalledTimes(1);
 	});
 
-	it('高度按行数夹在最小与最大行数之间', () => {
-		const { editor } = renderInput({ value: '提交信息', fontSize: 10, minLineCount: 1, maxLineCount: 10 });
+	it('高度按行数夹在最小与最大行数之间', async () => {
+		const { editor } = await renderInput({ value: '提交信息', fontSize: 10, minLineCount: 1, maxLineCount: 10 });
 		const host = document.querySelector('.ref-scmv-input') as HTMLElement;
 		const lineHeight = Math.round(10 * 1.5);
 		expect(host.style.height).toBe(`${lineHeight + 4}px`);
@@ -334,18 +347,18 @@ describe('ScmCommitInput', () => {
 		expect(editor.layout).toHaveBeenLastCalledWith(expect.objectContaining({ height: 10 * lineHeight + 4 }));
 	});
 
-	it('编辑器字体取自主题界面字体令牌', () => {
+	it('编辑器字体取自主题界面字体令牌', async () => {
 		document.documentElement.style.setProperty('--void-ui-font-family', 'Test UI Sans');
 		try {
-			renderInput();
+			await renderInput();
 			expect(fakeMonaco.__fake.createOptions[0]?.fontFamily).toBe('Test UI Sans');
 		} finally {
 			document.documentElement.style.removeProperty('--void-ui-font-family');
 		}
 	});
 
-	it('卸载时销毁编辑器并清理监听', () => {
-		const { editor, unmount } = renderInput();
+	it('卸载时销毁编辑器并清理监听', async () => {
+		const { editor, unmount } = await renderInput();
 		unmount();
 		expect(editor.dispose).toHaveBeenCalledTimes(1);
 		expect(editor.contentHandlers).toHaveLength(0);
