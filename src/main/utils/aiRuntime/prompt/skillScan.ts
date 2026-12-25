@@ -42,6 +42,26 @@ export interface ScanSkillsFromDirOptions {
   pluginName?: string;
 }
 
+/** 单文件技能解析选项（已读取的 SKILL.md 内容复用） */
+export interface ParseScannedSkillOptions {
+  /** SKILL.md 已读取的原文 */
+  content: string;
+  /** SKILL.md 绝对路径 */
+  skillPath: string;
+  /** 来源 provider 标识 */
+  providerId: string;
+  /** 来源层级 */
+  level: 'user' | 'project';
+  /** true 时缺 description 的技能跳过 */
+  requireDescription?: boolean;
+  /** 插件根来源标识（透传 _source.origin） */
+  origin?: string;
+  /** 提供方插件名（透传 _source.pluginName） */
+  pluginName?: string;
+  /** 警告回收（可选） */
+  warnings?: string[];
+}
+
 /** 目录扫描结果（items 确定性排序） */
 export interface ScanResult {
   /** 扫描到的技能条目 */
@@ -66,14 +86,44 @@ export function compareSkillOrder(aName: string, aPath: string, bName: string, b
   return cmp(aPath, bPath);
 }
 
-/** 构造来源元数据 */
-function createSourceMeta(options: ScanSkillsFromDirOptions, skillPath: string): SourceMeta {
+/**
+ * 解析已读取的单个 SKILL.md（与目录扫描共用 frontmatter 与命名规则）。
+ *
+ * 调用方已持有文件内容时直接复用，避免为了解析一个技能再次 readdir/access 整棵子目录。
+ * @param options 原文与来源元数据
+ * @returns 规范扫描条目；空内容、禁用或裸名非法时返回 null
+ */
+export function parseScannedSkill(options: ParseScannedSkillOptions): ScannedSkill | null {
+  const { content, skillPath, providerId, level, requireDescription = false } = options;
+  if (!content) return null;
+  const { meta, body } = parseMarkdownFrontmatter(content);
+  if (meta.enabled === 'false') {
+    return null;
+  }
+  if (requireDescription && !meta.description) {
+    return null;
+  }
+  const skillDirName = path.basename(path.dirname(skillPath));
+  const rawName = meta.name;
+  const name = typeof rawName === 'string' ? rawName.trim() || skillDirName : skillDirName;
+  // info `/` 保留给碰撞命名空间与 skill:// 路径解析：裸名不得侵占
+  if (/[\\/]/.test(name)) {
+    options.warnings?.push(`Skill name "${name}" contains a path separator, skipping: ${skillPath}`);
+    return null;
+  }
   return {
-    provider: options.providerId,
+    name,
     path: skillPath,
-    ...(options.level ? { level: options.level } : {}),
-    ...(options.origin !== undefined ? { origin: options.origin } : {}),
-    ...(options.pluginName !== undefined ? { pluginName: options.pluginName } : {}),
+    content: body,
+    frontmatter: meta,
+    level,
+    _source: {
+      provider: providerId,
+      path: skillPath,
+      ...(level ? { level } : {}),
+      ...(options.origin !== undefined ? { origin: options.origin } : {}),
+      ...(options.pluginName !== undefined ? { pluginName: options.pluginName } : {}),
+    },
   };
 }
 
@@ -88,7 +138,7 @@ function createSourceMeta(options: ScanSkillsFromDirOptions, skillPath: string):
 export async function scanSkillsFromDir(options: ScanSkillsFromDirOptions): Promise<ScanResult> {
   const items: ScannedSkill[] = [];
   const warnings: string[] = [];
-  const { dir, level, requireDescription = false } = options;
+  const { dir, requireDescription = false } = options;
 
   let entries: Dirent[];
   try {
@@ -105,30 +155,19 @@ export async function scanSkillsFromDir(options: ScanSkillsFromDirOptions): Prom
   const loadSkill = async (skillPath: string): Promise<void> => {
     try {
       const content = await fs.readFile(skillPath, 'utf8');
-      if (!content) return;
-      const { meta, body } = parseMarkdownFrontmatter(content);
-      if (meta.enabled === 'false') {
-        return;
-      }
-      if (requireDescription && !meta.description) {
-        return;
-      }
-      const skillDirName = path.basename(path.dirname(skillPath));
-      const rawName = meta.name;
-      const name = typeof rawName === 'string' ? rawName.trim() || skillDirName : skillDirName;
-      // info `/` 保留给碰撞命名空间与 skill:// 路径解析：裸名不得侵占
-      if (/[\\/]/.test(name)) {
-        warnings.push(`Skill name "${name}" contains a path separator, skipping: ${skillPath}`);
-        return;
-      }
-      items.push({
-        name,
-        path: skillPath,
-        content: body,
-        frontmatter: meta,
-        level,
-        _source: createSourceMeta(options, skillPath),
+      const item = parseScannedSkill({
+        content,
+        skillPath,
+        providerId: options.providerId,
+        level: options.level,
+        requireDescription,
+        origin: options.origin,
+        pluginName: options.pluginName,
+        warnings,
       });
+      if (item) {
+        items.push(item);
+      }
     } catch {
       warnings.push(`Failed to read skill file: ${skillPath}`);
     }

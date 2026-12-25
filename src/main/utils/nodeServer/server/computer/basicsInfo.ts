@@ -1,5 +1,6 @@
 import si from 'systeminformation';
 import { LogicFuncProps } from '../../router';
+import { getCachedSystemInfo } from './systemInfoCache';
 
 // info 默认的si.get查询配置
 const DEFAULT_SI_CONFIG = {
@@ -73,7 +74,11 @@ export default async (requestData?: ComputerBasicsInfoProps) => {
   const siConfig =
     requestData?.requestBody?.body?.siConfig ?? DEFAULT_SI_CONFIG;
 
-  const getAllData = await si.get(siConfig);
+  const getAllData = await getCachedSystemInfo({
+    key: `computer:basics:${JSON.stringify(siConfig)}`,
+    ttlMs: 5 * 60 * 1000,
+    loader: () => si.get(siConfig),
+  });
 
   return getAllData;
 };

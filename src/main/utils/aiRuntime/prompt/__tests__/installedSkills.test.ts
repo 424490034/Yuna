@@ -131,6 +131,19 @@ describe('loadInstalledSkills 项目技能装载器', () => {
     expect(skills.find((s) => s.slug === 'own')?.source).toBe('installed');
   });
 
+  it('只解析技能根 SKILL.md：子目录中的技能不会覆盖根技能', async () => {
+    const userSkills = path.join(userHome, '.openclaw', 'skills');
+    await writeSkill(userSkills, 'root', { name: 'root', description: '根技能' }, '根正文');
+    // info 子目录里再放一个名字排序更靠前的技能：旧实现会把它当成根技能返回
+    await writeSkill(path.join(userSkills, 'root'), 'aaa', { name: 'aaa', description: '嵌套技能' }, '嵌套正文');
+    const { loadInstalledSkills } = await loadModule();
+    const skills = await loadInstalledSkills();
+    const root = skills.find((s) => s.slug === 'root');
+    expect(root?.name).toBe('root');
+    expect(root?.systemPromptFragment).toBe('根正文');
+    expect(skills.some((s) => s.slug === 'aaa')).toBe(false);
+  });
+
   it('inline_body=true 解析为 inlineBody；缺 name 回退目录名；checksum 为 8 位 hex', async () => {
     const userSkills = path.join(userHome, '.openclaw', 'skills');
     await writeSkill(userSkills, 'dyn', { name: 'dyn', description: 'D', inline_body: 'true' }, '契约正文');

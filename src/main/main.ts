@@ -820,6 +820,18 @@ const startOsaServerTask = async (): Promise<void> => {
   log.info('[super-agent-host] 模块加载器初始化完成（未配置时不会启动后端）');
 };
 
+/** 预热系统信息查询：WMI 耗时秒级，提前填充缓存避免首屏等待 */
+const warmupSystemInfoTask = async (): Promise<void> => {
+  const [{ default: getBasicsInfo }, { default: getBatteryInfo }, { default: getSystemInfo }] =
+    await Promise.all([
+      import('./utils/nodeServer/server/computer/basicsInfo'),
+      import('./utils/nodeServer/server/computer/battery/info'),
+      import('./utils/nodeServer/server/computer/system/info'),
+    ]);
+  // info 单项失败不影响其他预热项，失败结果不缓存
+  await Promise.allSettled([getBasicsInfo(), getBatteryInfo(), getSystemInfo()]);
+};
+
 /**
  * 构建主进程通用延后任务：daemon/Gateway/LSP/依赖扫描与预热统一在首帧后执行。
  * 顺序保证网络预热先于 Gateway、二进制依赖扫描先于 Gateway。
@@ -869,6 +881,11 @@ const createSharedDeferredTasks = (
     phase: 'deferred',
     run: scanDesktopLnkTrayTask,
     retry: DEFERRED_TASK_RETRY,
+  },
+  {
+    name: 'warmup-system-info',
+    phase: 'deferred',
+    run: warmupSystemInfoTask,
   },
 ];
 

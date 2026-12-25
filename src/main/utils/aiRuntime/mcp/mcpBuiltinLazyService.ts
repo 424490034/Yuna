@@ -63,6 +63,9 @@ const managedBuiltinIds = new Set<BuiltinId>();
 // info 工具列表变更监听是否已安装
 let listenerInstalled = false;
 
+// info 按需连接服务是否已初始化（避免每次 ensure 重复写启动日志）
+let serviceInitialized = false;
+
 // info 连接失败统一失效工具快照，避免继续暴露旧工具
 function failBuiltinConnect(serverId: string, error: string): BuiltinLazyConnectOutcome {
   invalidateBuiltinToolCatalog(serverId);
@@ -203,6 +206,10 @@ function installToolListListener(): void {
 
 // info 初始化按需连接服务（只安装监听，不连接任何内置 server）
 export function initMcpBuiltinLazyService(): void {
+  if (serviceInitialized) {
+    return;
+  }
+  serviceInitialized = true;
   installToolListListener();
   aiLogger.info('[MCPBuiltinLazy] 按需连接服务已初始化（启动期不预连接）');
 }

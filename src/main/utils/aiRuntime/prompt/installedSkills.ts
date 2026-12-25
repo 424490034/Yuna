@@ -16,7 +16,7 @@ import { getOpenClawResolvedDir } from '../../openclaw/utils/paths';
 import { SkillManagerStore } from '../../nodeServer/store/ai/skillManager';
 import { aiLogger } from '../../logger';
 import type { OpenClawSkill } from '../core/types';
-import { scanSkillsFromDir } from './skillScan';
+import { parseScannedSkill } from './skillScan';
 
 /** 用户 Skills 目录路径（优先级最高，包含 YuanX 预装 + 用户自装） */
 const SKILLS_DIR = nodePath.join(
@@ -47,23 +47,23 @@ async function loadSkillFromDir(
   defaultSource: OpenClawSkill['source'],
 ): Promise<OpenClawSkill | null> {
   const skillMdPath = nodePath.join(dirPath, 'SKILL.md');
-  if (!fs.existsSync(skillMdPath)) {
-    return null;
-  }
   let content: string;
   try {
     content = await nodeFs.readFile(skillMdPath, 'utf8');
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
     aiLogger.warn(`[installedSkills] SKILL.md 读取失败: ${skillMdPath} - ${String(error)}`);
     return null;
   }
-  const result = await scanSkillsFromDir({
-    dir: nodePath.dirname(skillMdPath),
+  // info 已持有 SKILL.md 原文：直接解析当前技能，避免再次递归扫描技能目录
+  const scanned = parseScannedSkill({
+    content,
+    skillPath: skillMdPath,
     providerId: defaultSource === 'bundled' ? 'bundled' : 'openclaw',
     level: defaultSource === 'bundled' ? 'project' : 'user',
-    includeSelf: true,
   });
-  const scanned = result.items[0];
   // info 目录根扫描按 includeSelf 收录本目录 SKILL.md；无条目视为无有效技能
   if (!scanned) {
     return null;
@@ -154,16 +154,17 @@ export async function loadInstalledSkills(): Promise<OpenClawSkill[]> {
     } catch (error) {
       throw new Error(`无法读取 Skills 目录: ${SKILLS_DIR} - ${String(error)}`);
     }
-    for (const entry of userEntries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      const skill = await loadSkillFromDir(nodePath.join(SKILLS_DIR, entry.name), 'installed');
-      if (!skill) {
-        continue;
-      }
-      applyPreferenceChain(skill, sqlitePrefs, configs);
-      mergedMap.set(skill.slug, skill);
+    const loaded = await Promise.all(
+      userEntries.map(async (entry) => {
+        if (!entry.isDirectory()) return null;
+        const skill = await loadSkillFromDir(nodePath.join(SKILLS_DIR, entry.name), 'installed');
+        if (!skill) return null;
+        applyPreferenceChain(skill, sqlitePrefs, configs);
+        return skill;
+      }),
+    );
+    for (const skill of loaded) {
+      if (skill) mergedMap.set(skill.slug, skill);
     }
   } else {
     aiLogger.info('[installedSkills] 用户 Skills 目录不存在，跳过用户源扫描');
@@ -179,24 +180,23 @@ export async function loadInstalledSkills(): Promise<OpenClawSkill[]> {
       aiLogger.warn(`[installedSkills] 无法读取内置 Skills 目录: ${bundledDir} - ${String(error)}`);
       bundledEntries = [];
     }
-    for (const entry of bundledEntries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      const slug = entry.name;
-      if (mergedMap.has(slug)) {
-        continue;
-      }
-      const skill = await loadSkillFromDir(nodePath.join(bundledDir, slug), 'bundled');
-      if (!skill) {
-        continue;
-      }
-      if (inheritOpenclaw) {
-        applyPreferenceChain(skill, sqlitePrefs, configs);
-      } else {
-        skill.enabled = false;
-      }
-      mergedMap.set(slug, skill);
+    const loaded = await Promise.all(
+      bundledEntries.map(async (entry) => {
+        if (!entry.isDirectory()) return null;
+        const slug = entry.name;
+        if (mergedMap.has(slug)) return null;
+        const skill = await loadSkillFromDir(nodePath.join(bundledDir, slug), 'bundled');
+        if (!skill) return null;
+        if (inheritOpenclaw) {
+          applyPreferenceChain(skill, sqlitePrefs, configs);
+        } else {
+          skill.enabled = false;
+        }
+        return { slug, skill };
+      }),
+    );
+    for (const item of loaded) {
+      if (item) mergedMap.set(item.slug, item.skill);
     }
   } else {
     aiLogger.info('[installedSkills] 内置 Skills 目录不存在，跳过内置源扫描');

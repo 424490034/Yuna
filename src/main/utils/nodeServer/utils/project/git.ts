@@ -1,4 +1,5 @@
 import { executeOrder } from '../../../xlOrder';
+import { readGitBranchRefs } from './gitRefs';
 
 /**
  * @function git相关操作函数
@@ -15,10 +16,26 @@ export function getGitName(gitPath: string) {
  * @function git对应分支逻辑获取
  * @param localPath 本地项目地址
  */
-export function getGitList(localPath: string) {
+export async function getGitList(localPath: string): Promise<string[]> {
   if (!localPath) {
-    return Promise.resolve([] as string[]);
+    return [];
   }
+  // info 先直接读 refs：项目列表会按项目并发调用，子进程冷启动才是 P95 的根因
+  try {
+    const refs = await readGitBranchRefs(localPath);
+    if (refs) {
+      return [...refs.locals, ...refs.remotes.map((name) => `remotes/${name}`)];
+    }
+    // info 没有 .git 的普通目录无需再 spawn git，直接返回空分支列表
+    return [];
+  } catch {
+    // info 读取异常时回退命令行，兼容特殊 gitdir 形态
+  }
+  return getGitListByCommand(localPath);
+}
+
+/** 命令行兜底：仅用于 refs 读取无法识别的仓库 */
+function getGitListByCommand(localPath: string): Promise<string[]> {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (list: string[]) => {
