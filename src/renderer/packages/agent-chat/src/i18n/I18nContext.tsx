@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type Context, 
 import type { AppLocale, TFunction } from './types';
 import { createTranslate, isMessagesEnLoaded, loadMessagesEn, normalizeLocale } from './createTranslate';
 import { dispatchAntdLocaleChange } from '../utils/antdLocale';
-import { setDshHostLocale } from '../extensions/dshRuntime/dshLocaleBridge';
+import { registerDshHostLocaleChangeHandler, setDshHostLocale } from '../extensions/dshRuntime/dshLocaleBridge';
 
 type I18nContextValue = {
 	locale: AppLocale;
@@ -63,6 +63,18 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 				dispatchAntdLocaleChange(next);
 			},
 		[],
+	);
+	// 注册宿主语言切换执行器：插件经 ctx.locale.setLocale 请求切换时委托宿主状态
+	useEffect(
+		() =>
+			registerDshHostLocaleChangeHandler((next) => {
+				if (next !== 'zh' && next !== 'en') {
+					return false;
+				}
+				setLocale(next === 'en' ? 'en' : 'zh-CN');
+				return true;
+			}),
+		[setLocale],
 	);
 	const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
 	return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

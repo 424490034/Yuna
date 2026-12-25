@@ -61,6 +61,7 @@ import {
   bumpDshLocaleRevision,
   dshLocaleLookupOrder,
   getDshHostLocaleSnapshot,
+  requestDshHostLocaleChange,
   resolveDshLocalizedText,
   subscribeDshHostLocale,
 } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshLocaleBridge';
@@ -2280,6 +2281,29 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       return t;
     },
     getSnapshot: () => getDshHostLocaleSnapshot(),
+    // info 官方 LocaleFace.getLocale：返回完整快照 { active, locales, revision }；
+    //      插件渲染期以 getLocale().active 取当前语言（缺失会让渲染直接抛 TypeError）
+    getLocale: () => {
+      const snapshot = getDshHostLocaleSnapshot();
+      const builtins = [
+        { id: 'zh', label: '中文', fallback: 'en' },
+        { id: 'en', label: 'English' },
+      ];
+      const custom = Array.from(registeredLanguages.values())
+        .filter((language) => language.id !== 'zh' && language.id !== 'en')
+        .map((language) => ({
+          id: language.id,
+          label: language.label ?? language.id,
+          ...(language.fallback ? { fallback: language.fallback } : {}),
+        }));
+      return { active: snapshot.active, locales: [...builtins, ...custom], revision: snapshot.revision };
+    },
+    // info 官方 LocaleFace.setLocale：委托宿主界面语言切换；未知语言或宿主未就绪时抛错
+    setLocale: (locale: string): void => {
+      if (typeof locale !== 'string' || !requestDshHostLocaleChange(locale)) {
+        throw new Error(`Unsupported locale "${String(locale)}"`);
+      }
+    },
     subscribe: (listener: () => void): (() => void) => subscribeDshHostLocale(listener),
     resolveText: (text: unknown): string => resolveDshLocalizedText(text),
     },
@@ -2433,6 +2457,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       }
       if (name === 'remote') {
         return ctxTarget.remote;
+      }
+      // info remoteAccess 同时作为 ctx 属性与 ctx.get 服务键（官方 inject(['remoteAccess']) 依赖判定走 get）
+      if (name === 'remoteAccess') {
+        return ctx.remoteAccess;
       }
       const fixedHostService = resolveFixedHostService(name);
       if (fixedHostService !== undefined) {

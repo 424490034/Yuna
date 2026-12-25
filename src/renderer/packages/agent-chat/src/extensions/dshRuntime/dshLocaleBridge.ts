@@ -100,6 +100,38 @@ export function subscribeDshHostLocale(listener: () => void): () => void {
   };
 }
 
+/** 宿主界面语言切换执行器（I18nProvider 挂载时登记，插件 locale.setLocale 委托调用） */
+let hostLocaleChangeHandler: ((locale: string) => boolean) | null = null;
+
+/**
+ * 登记宿主界面语言切换执行器（返回注销函数）
+ *
+ * @param handler 执行切换；成功返回 true，未知语言返回 false
+ * @returns 注销函数
+ */
+export function registerDshHostLocaleChangeHandler(handler: (locale: string) => boolean): () => void {
+  hostLocaleChangeHandler = handler;
+  return () => {
+    if (hostLocaleChangeHandler === handler) {
+      hostLocaleChangeHandler = null;
+    }
+  };
+}
+
+/**
+ * 请求宿主切换界面语言（插件 ctx.locale.setLocale 委托入口）
+ *
+ * @param locale 目标语言标识（zh-CN / en-US 等归一为 zh / en）
+ * @returns 是否成功切换
+ */
+export function requestDshHostLocaleChange(locale: string): boolean {
+  const normalized = normalizeLocale(locale);
+  if (!normalized || !hostLocaleChangeHandler) {
+    return false;
+  }
+  return hostLocaleChangeHandler(normalized);
+}
+
 /**
  * 推进一次语言修订号（插件语言包登记/注销时调用）
  *
