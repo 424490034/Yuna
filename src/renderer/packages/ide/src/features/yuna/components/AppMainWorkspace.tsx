@@ -498,7 +498,7 @@ import '../styles/editor-layout.css';
 type LayoutMode = ShellLayoutMode;
 /** 右侧栏视图类型 */
 type AgentRightSidebarView =
-  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes' | 'jobs' | 'plugin-tab';
+  'git' | 'plan' | 'file' | 'team' | 'browser' | 'agents' | 'ai-changes' | 'jobs' | 'session' | 'plugin-tab';
 /** 编辑器左侧栏视图类型 */
 type EditorLeftSidebarView = 'explorer' | 'search' | 'git' | 'extensions' | 'problems';
 
@@ -9046,6 +9046,12 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  /** 会话总览面板上下文计量：与输入框胶囊同口径（空草稿，仅统计历史与权威用量） */
+  const sessionOverviewContextMeter = useMemo(
+    () => (currentId ? computeComposerContextMeter([]) : null),
+    [currentId, computeComposerContextMeter],
+  );
+
   const agentRightSidebarProps = useAgentRightSidebarProps({
     open: agentRightSidebarOpen,
     view: agentRightSidebarView,
@@ -9053,6 +9059,8 @@ function AppMainWorkspaceInner() {
     setAgentRightSidebarOpen,
     openAgentRightSidebarView,
     pluginTabPluginId,
+    sessionModelLabel: effectiveModelPillLabel,
+    sessionContextMeter: sessionOverviewContextMeter,
     onOpenBrowserSettings: openBrowserSettingsPage,
     onExplorerOpenFile,
     planPreviewTitle: agentPlanPreviewTitle ?? '',

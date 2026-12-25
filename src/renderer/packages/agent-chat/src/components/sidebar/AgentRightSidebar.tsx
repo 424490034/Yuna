@@ -21,6 +21,8 @@ import { useAppShellChromeCore, useAppShellSettings } from '../shell/appShellCon
 import type { TeamSessionState } from '../../hooks/teamSessionTypes';
 import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
 import { AgentSessionPanel } from '../panel/AgentSessionPanel';
+import { AgentSessionOverviewPanel } from '../panel/AgentSessionOverviewPanel';
+import type { ComposerContextMeterState } from '../panel/ComposerGitBranchRow';
 import { AsyncJobsPanel } from '../asyncJobs/AsyncJobsPanel';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { AgentUserInputSubmission } from '../../types/agentSessionTypes';
@@ -119,6 +121,10 @@ export type AgentRightSidebarProps = {
 	onRevertTurnEdits: (relPaths: string[]) => Promise<number>;
 	/** info 选中插件 tab 的插件 id（null/未传回落首个 sidebar.right.tab 注册项） */
 	pluginTabPluginId?: string | null;
+	/** 会话总览面板：当前模型展示名（缺失不显示模型行） */
+	sessionModelLabel?: string | null;
+	/** 会话总览面板：上下文计量状态（缺失时上下文分区显示空态或事件内权威值） */
+	sessionContextMeter?: ComposerContextMeterState | null;
 	/** info 右侧栏宽度拖拽入口（plugin-tab 面板左缘可见拖拽条复用同一 rail 宽度体系） */
 	onResizeStart?: (e: React.MouseEvent) => void;
 	/** info 右侧栏宽度双击重置入口（与主分隔条双击重置行为一致） */
@@ -656,6 +662,8 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	onKeepTurnEdits,
 	onRevertTurnEdits,
 	pluginTabPluginId,
+	sessionModelLabel = null,
+	sessionContextMeter = null,
 	onResizeStart,
 	onResizeReset,
 }: AgentRightSidebarProps) {
@@ -818,6 +826,22 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				)}
 			</div>
 		);
+	} else if (view === 'session') {
+		// info 会话总览：仅展开时挂载，收起后卸载以停止事件订阅与后台任务轮询
+		content = open ? (
+			<AgentSessionOverviewPanel
+				t={t}
+				threadId={currentThreadId}
+				workspaceRoot={workspaceRoot}
+				modelLabel={sessionModelLabel}
+				contextMeter={sessionContextMeter}
+				agentSession={agentSession}
+				onSelectAgent={onSelectAgent}
+				onOpenAgentsView={() => openView('agents')}
+				onOpenJobsView={() => openView('jobs')}
+				onClose={closeSidebar}
+			/>
+		) : null;
 	} else if (view === 'plugin-tab') {
 		// info 选中插件：优先取宿主传入的 pluginTabPluginId，未选中/找不到时回落首个注册项
 		const selectedPluginTab =

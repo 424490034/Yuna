@@ -1,6 +1,6 @@
 import { isValidElement, memo, useMemo, type KeyboardEvent, type ReactNode } from 'react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../panel/AgentChatPanel';
-import { IconDoc, IconGitSCM, IconGlobe, IconHistory, IconPlugin, IconTeam } from '../common/icons';
+import { IconDoc, IconGitSCM, IconGlobe, IconHistory, IconPlugin, IconSessionOverview, IconTeam } from '../common/icons';
 import type { TFunction } from '../../i18n';
 import { AgentWorkspaceLauncher } from './AgentWorkspaceLauncher';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
@@ -27,6 +27,8 @@ export type AgentRightSidebarView =
 	| 'agents'
 	| 'ai-changes'
 	| 'jobs'
+	/** 会话总览标签页 */
+	| 'session'
 	/** 插件右侧栏 tab（sidebar.right.tab 槽位贡献） */
 	| 'plugin-tab';
 
@@ -235,6 +237,17 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 						aria-controls="agent-right-sidebar"
 					>
 						<IconTeam />
+					</button>
+					<button
+						type="button"
+						className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'session' ? 'is-open' : ''}`}
+						onClick={() => toggleAgentRightSidebarView('session')}
+						title={t('agent.sessionOverview.title')}
+						aria-label={t('agent.sessionOverview.title')}
+						aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'session'}
+						aria-controls="agent-right-sidebar"
+					>
+						<IconSessionOverview />
 					</button>
 					<button
 						type="button"

@@ -654,6 +654,17 @@ export function IconTeam({ className }: { className?: string }) {
 	);
 }
 
+/** 会话总览（右侧栏入口，面板分栏图标） */
+export function IconSessionOverview({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+			<rect x="3" y="4" width="18" height="16" rx="2" />
+			<path d="M3 9h18" />
+			<path d="M9 9v11" />
+		</svg>
+	);
+}
+
 export function IconImageOutline({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

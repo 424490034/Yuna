@@ -85,6 +85,8 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			onKeepTurnEdits: rest.onKeepTurnEdits,
 			onRevertTurnEdits: rest.onRevertTurnEdits,
 			pluginTabPluginId: rest.pluginTabPluginId,
+			sessionModelLabel: rest.sessionModelLabel,
+			sessionContextMeter: rest.sessionContextMeter,
 		}),
 		[
 			closeSidebar,
@@ -148,6 +150,8 @@ export function useAgentRightSidebarProps(p: UseAgentRightSidebarPropsParams): A
 			rest.onKeepTurnEdits,
 			rest.onRevertTurnEdits,
 			rest.pluginTabPluginId,
+			rest.sessionModelLabel,
+			rest.sessionContextMeter,
 		]
 	);
 }
