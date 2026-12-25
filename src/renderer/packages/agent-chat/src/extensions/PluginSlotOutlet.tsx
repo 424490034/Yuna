@@ -452,6 +452,9 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
       .list(slotId)
       .filter(isRenderablePluginSlotRegistration)
       .filter((registration) => {
+        if (context.excludePluginIds?.includes(registration.pluginId)) {
+          return false;
+        }
         if (pluginId !== undefined && registration.pluginId !== pluginId) {
           return false;
         }
@@ -481,7 +484,11 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
     if (kind === 'single') {
       // info single shadowing：listSingle 取同 priority 后到者；仍过 elect 门槛与插件过滤
       const winner = pluginSlotRegistry.listSingle(slotId);
-      if (!winner || (pluginId !== undefined && winner.pluginId !== pluginId)) {
+      if (
+        !winner
+        || (pluginId !== undefined && winner.pluginId !== pluginId)
+        || context.excludePluginIds?.includes(winner.pluginId)
+      ) {
         return fallback !== undefined ? fallback : null;
       }
       if (only !== undefined && (winner.entryId ?? winner.cellKey) !== only) {
@@ -631,6 +638,7 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
         : undefined;
       const hocRegistrations = pluginSlotRegistry.listHoc(slotId).filter((registration) =>
         (pluginId === undefined || registration.pluginId === pluginId)
+        && !context.excludePluginIds?.includes(registration.pluginId)
         && (registration.hocKey === undefined || registration.hocKey === hocSelectionKey),
       );
       if (hocRegistrations.length === 0) {
@@ -692,7 +700,11 @@ export function PluginSlotOutlet(props: PluginSlotOutletProps): ReactNode {
       }
       const winner = pluginSlotRegistry.listKeyed(slotId, cellKey);
       renderableRegistrations =
-        winner && (pluginId === undefined || winner.pluginId === pluginId) ? [winner] : [];
+        winner
+        && (pluginId === undefined || winner.pluginId === pluginId)
+        && !context.excludePluginIds?.includes(winner.pluginId)
+          ? [winner]
+          : [];
       if (renderableRegistrations.length === 0) {
         return fallback !== undefined ? fallback : null;
       }

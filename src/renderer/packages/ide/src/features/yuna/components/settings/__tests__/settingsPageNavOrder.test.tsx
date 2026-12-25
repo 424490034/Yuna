@@ -3,6 +3,7 @@
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { createElement } from 'react';
 import type { SettingsPageProps } from '../../../../../../../agent-chat/src/types/settingsNav';
 import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import { SETTINGS_NAV_ORDER } from '../../../../../../../agent-chat/src/components/settings/settingsSectionOrder';
@@ -105,12 +106,64 @@ describe('设置页导航顺序', () => {
 		});
 	});
 
-	it('搜索结果跳转仍按 id 切换导航', async () => {
+  it('搜索结果跳转仍按 id 切换导航', async () => {
 		const { container } = renderContent('general');
 		fireEvent.click(screen.getByTestId('global-search-nav'));
 		await waitFor(() => {
 			const active = container.querySelector('.ref-settings-nav-row.is-active');
 			expect(active?.getAttribute('data-settings-nav-id')).toBe('models');
-		});
-	});
+    });
+  });
+
+  it('插件分区与宿主导航同 id 时由宿主页面承接，不追加重复/空白导航', () => {
+    const { container } = renderContent('general');
+    act(() => {
+      pluginSlotRegistry.register({
+        slotId: 'settings.section',
+        pluginId: 'bundle:ui-settings-models',
+        entryId: 'models',
+        renderer: () => null,
+      });
+      pluginSlotRegistry.register({
+        slotId: 'settings.section',
+        pluginId: 'user:plugin-settings',
+        entryId: 'plugin-settings',
+        renderer: () => null,
+      });
+    });
+    const pluginRows = Array.from(container.querySelectorAll('[data-settings-nav-plugin-section]')).map(
+      (element) => element.getAttribute('data-settings-nav-plugin-section'),
+    );
+    expect(pluginRows).toEqual(['plugin-settings']);
+    expect(readNavOrder(container)).toEqual([...SETTINGS_NAV_ORDER]);
+    act(() => {
+      pluginSlotRegistry.dispose('bundle:ui-settings-models');
+      pluginSlotRegistry.dispose('user:plugin-settings');
+    });
+  });
+
+  it('通用页屏蔽宿主已自有的 DSH 主题设置行，其他插件通用项保留', () => {
+    const { container } = renderContent('general');
+    act(() => {
+      pluginSlotRegistry.register({
+        slotId: 'settings.general.item',
+        pluginId: 'bundle:ui-theme',
+        entryId: 'appearance',
+        renderer: () => createElement('div', { 'data-testid': 'dsh-theme-row' }, 'THEME_ROW'),
+      });
+      pluginSlotRegistry.register({
+        slotId: 'settings.general.item',
+        pluginId: 'user:plugin-general',
+        entryId: 'plugin-general',
+        renderer: () => createElement('div', { 'data-testid': 'plugin-general-row' }, 'PLUGIN_ROW'),
+      });
+    });
+    expect(screen.queryByTestId('dsh-theme-row')).not.toBeInTheDocument();
+    expect(screen.getByTestId('plugin-general-row')).toBeInTheDocument();
+    expect(container.querySelector('[data-plugin-id="bundle:ui-theme"]')).toBeNull();
+    act(() => {
+      pluginSlotRegistry.dispose('bundle:ui-theme');
+      pluginSlotRegistry.dispose('user:plugin-general');
+    });
+  });
 });

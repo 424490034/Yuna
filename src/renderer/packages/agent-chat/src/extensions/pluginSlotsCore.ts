@@ -76,6 +76,8 @@ export interface PluginSlotContext {
   slotKey?: string;
   /** chain/hoc 渲染期产出：选举/层叠注入的 owner 载荷（official matched/fallback 面） */
   slotOwner?: unknown;
+  /** 宿主壳层屏蔽的插件贡献归属 id（如官方主题设置行由宿主外观面板统一承接） */
+  excludePluginIds?: readonly string[];
 }
 
 /** store seat 声明面（官方 StoreDeclaration 消费子集） */

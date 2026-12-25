@@ -154,6 +154,8 @@ function resolveSettingsSectionTitle(registration: PluginSlotRegistration): stri
 const SETTINGS_SIDEBAR_DEFAULT = 260;
 const SETTINGS_SIDEBAR_MIN = 200;
 const SETTINGS_SIDEBAR_MAX = 480;
+/** 通用页已由宿主承接的 DSH 内置设置贡献（外观/字号统一走宿主外观 tab） */
+const HOST_OWNED_GENERAL_PLUGIN_IDS = ['bundle:ui-theme'] as const;
 
 /** 读取持久化的侧栏宽度（越界/缺失回落默认值） */
 function readSettingsSidebarWidth(): number {
@@ -418,10 +420,12 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 	const pluginSections = useMemo<PluginSettingsSection[]>(() => {
 		void pluginSlotVersion;
 		const seen = new Set<string>();
+		const nativeNavIds = new Set<string>(ALL_SETTINGS_NAV_IDS);
 		const sections: PluginSettingsSection[] = [];
 		for (const entry of pluginSlotRegistry.list('settings.section')) {
 			const sectionId = entry.entryId ?? entry.cellKey ?? entry.options?.id ?? entry.pluginId;
-			if (!sectionId || seen.has(sectionId)) {
+			// info 插件分区与宿主一级导航同 id 时由宿主页面承接，避免出现重复/空白分区
+			if (!sectionId || seen.has(sectionId) || nativeNavIds.has(sectionId)) {
 				continue;
 			}
 			seen.add(sectionId);
@@ -491,6 +495,11 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 			t,
 		}),
 		[t, workspaceRoot],
+	);
+	// info 通用页的插件贡献上下文：屏蔽宿主已自有外观/字号面板的内置主题设置行
+	const generalSettingsSlotContext = useMemo<PluginSlotContext>(
+		() => ({ ...settingsSlotContext, excludePluginIds: HOST_OWNED_GENERAL_PLUGIN_IDS }),
+		[settingsSlotContext],
 	);
 	const [nav, setNav] = useState<SettingsNavId>(resolvedInitial.nav);
 	// info 当前分组导语键；未配置的导航不渲染导语
@@ -754,7 +763,8 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 									<PluginSlotGroup
 										slotIds={[
 											'settings.general.group',
-											// DSH 官方主题插件的外观与字号项已并入 Yuna「外观」Tab，这里不再平铺渲染，避免两套外观设置并存
+											'settings.general.item',
+											// DSH 官方主题插件的外观与字号项已并入 Yuna「外观」Tab，这里按插件归属屏蔽，避免两套外观设置并存
 											'settings.general.group.display.item',
 											'settings.general.group.interaction.item',
 											'settings.general.group.notifications.item',
@@ -764,7 +774,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 											'settings.remoteConnection.extensions',
 											'configuration',
 										]}
-										context={settingsSlotContext}
+										context={generalSettingsSlotContext}
 									/>
 									<GeneralPanelHost
 										initialTab={initialTab === 'preferences' || initialTab === 'appearance' || initialTab === 'editor' || initialTab === 'autoUpdate' ? initialTab : undefined}
