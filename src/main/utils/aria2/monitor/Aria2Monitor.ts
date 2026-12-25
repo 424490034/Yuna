@@ -170,6 +170,8 @@ class Aria2MonitorClass {
   private lastTaskStatePersistAt = 0;
   /** 是否存在覆盖率缺口 */
   private coverageGapActive = false;
+  /** 上一次 stats-updated 广播是否为空闲态（空闲静默去重用） */
+  private lastStatsBroadcastIdle = false;
   /** 活动事件节流器 */
   private activityThrottle: MonitorEventThrottle<Aria2ActivityUpdatedPayload> | null =
     null;
@@ -443,6 +445,8 @@ class Aria2MonitorClass {
     this.transferAccumulator.reset();
     this.coverageGapActive = false;
     this.lastTaskStatePersistAt = 0;
+    // info 重启监控即视为新周期：空闲静默基线复位，首个统计周期照常广播终态
+    this.lastStatsBroadcastIdle = false;
     if (this.timer) {
       return;
     }
@@ -1301,6 +1305,14 @@ class Aria2MonitorClass {
       createTime: now,
     });
 
+    // info 空闲静默：全零统计（无任务无速率）对窗口渲染零价值，
+    // info 但每个窗口 2s 收到一次无意义 IPC 事件；仅状态从活跃翻转为空闲时补发一次终态，
+    // info 此后持续空闲期间跳过广播，消除渲染端事件处理链的常驻压力
+    const idle = downloadSpeed === 0 && uploadSpeed === 0 && activeCount === 0;
+    if (idle && this.lastStatsBroadcastIdle) {
+      return;
+    }
+    this.lastStatsBroadcastIdle = idle;
     this.emit('stats-updated', {
       downloadSpeed,
       uploadSpeed,

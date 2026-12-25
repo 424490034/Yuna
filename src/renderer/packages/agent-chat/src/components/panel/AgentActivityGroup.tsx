@@ -37,6 +37,8 @@ import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 const AgentResultCard = lazy(() =>
 	import('./AgentResultCard').then((mod) => ({ default: mod.AgentResultCard })),
 );
+// info 模块级预热：与 ChatMarkdown 同理，避免流式期间 Suspense 边界长时间挂起
+void import('./AgentResultCard');
 
 /** 活动结果卡默认可见行数，超出部分折叠到展开入口 */
 const ACTIVITY_RESULT_MAX_VISIBLE_LINES = 8;

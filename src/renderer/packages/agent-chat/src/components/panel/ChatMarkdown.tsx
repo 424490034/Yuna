@@ -61,6 +61,10 @@ import { ComposerThoughtBlock } from './ComposerThoughtBlock';
 const AgentResultCard = lazy(() =>
 	import('./AgentResultCard').then((mod) => ({ default: mod.AgentResultCard })),
 );
+// info 模块级预热：ChatMarkdown 求值即预取 AgentResultCard 分包（不 await，不阻塞首帧）。
+// info 流式高频重渲染期间工具卡到达时 lazy 已解析完毕，Suspense 边界不再长时间挂起，
+// info 消除 hydration 重试循环被同步更新反复打断的暴露面
+void import('./AgentResultCard');
 import {
 	buildStreamingToolSegments,
 	fileEditChangeKey,
