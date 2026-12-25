@@ -3,6 +3,7 @@
 
 import {
   createPanelChatBridgeCore,
+  buildPanelModelsFromSettings,
   type PanelChatBridgeCore,
   type PanelChatModel,
   type PanelChatPorts,
@@ -13,6 +14,8 @@ import {
   type PanelSendInput,
 } from './panelChatBridgeCore';
 import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   createPanelChatThread,
@@ -20,15 +23,13 @@ import {
   startChatSend,
 } from '../../../nodeServer/server/ideAsync/chatRpc';
 import { abortIdeChat, addIdeChatEventObserver } from '../chat/ideChatService';
-import { readModelsCatalog } from '../../../nodeServer/server/openclaw/models/catalog';
-import { listRegisteredWindowRoots } from '../../../nodeServer/server/ideAsync/workspaceWindowRootRegistry';
 import {
   getYunaAttachmentDir,
   writeYunaAttachmentBuffer,
 } from '../../../nodeServer/server/ideAsync/yunaImageAttachmentCore';
 import { buildImageRefPart, type ImageRefPart } from './panelImageParts';
 import { createHash } from 'node:crypto';
-import { nativeTheme } from 'electron';
+import { app, nativeTheme } from 'electron';
 import { resolvePanelTheme, type PanelTheme } from './panelTheme';
 import { subscribePanelTheme } from './panelThemeBus';
 import { readIdeSettingsFromDisk } from '../../../nodeServer/server/ideAsync/settingsRpc';
@@ -49,25 +50,15 @@ export interface PanelChatBridgeOptions {
   yunaWinId?: string;
 }
 
-/**
- * 把目录条目映射为面板模型（key 取 provider/id，id 去 provider 前缀）
- * @param item 目录条目
- * @returns 面板模型；缺 provider 时返回 null
- */
-function toPanelModel(item: { id: string; provider?: string; name?: string }): PanelChatModel | null {
-  const provider = typeof item.provider === 'string' ? item.provider : '';
-  if (!provider) {
-    return null;
-  }
-  const id = item.id.startsWith(`${provider}/`) ? item.id.slice(provider.length + 1) : item.id;
-  return { id, provider, name: item.name ?? id, key: item.id };
-}
-
 /** 侧栏对话专属工作区根（进程内固定，首次解析后不再变化） */
 let dedicatedWorkspaceRoot: string | null = null;
 
+/** 侧栏对话专属工作区目录名（userData 下，与任何 IDE 窗口工作区隔离） */
+const PANEL_WORKSPACE_DIR_NAME = 'browser-panel-workspace';
+
 /**
- * 解析侧栏对话专属工作区根：优先环境变量，其次最近登记的工作区，最后用户主目录
+ * 解析侧栏对话专属工作区根：固定为 userData 下独立目录（不存在则创建），
+ * 仅环境变量显式覆盖；不再借用最近登记的 IDE 窗口根，避免历史会话跨工作区串台
  * @returns 工作区根绝对路径
  */
 function resolvePanelWorkspaceRoot(): string {
@@ -82,29 +73,21 @@ function resolvePanelWorkspaceRoot(): string {
     dedicatedWorkspaceRoot = envRoot;
     return dedicatedWorkspaceRoot;
   }
-  const roots = listRegisteredWindowRoots();
-  const picked = roots.length > 0 ? roots[roots.length - 1]?.root ?? '' : '';
-  dedicatedWorkspaceRoot = picked || os.homedir();
+  let baseDir = '';
+  try {
+    baseDir = app.getPath('userData');
+  } catch {
+    // info app 未就绪（如测试环境）时回落用户主目录
+    baseDir = os.homedir();
+  }
+  const root = path.join(baseDir, PANEL_WORKSPACE_DIR_NAME);
+  try {
+    fs.mkdirSync(root, { recursive: true });
+  } catch {
+    // info 目录创建失败不阻断建会（线程按根路径登记，落盘由消息写入时兜底）
+  }
+  dedicatedWorkspaceRoot = root;
   return dedicatedWorkspaceRoot;
-}
-
-/**
- * 解析面板传入的工作区：支持 ~ 前缀，空值回落专属工作区
- * @param requested 面板传入的 cwd
- * @returns 工作区绝对路径
- */
-function resolveRequestedCwd(requested: string | undefined): string {
-  const raw = typeof requested === 'string' ? requested.trim() : '';
-  if (!raw) {
-    return resolvePanelWorkspaceRoot();
-  }
-  if (raw === '~') {
-    return os.homedir();
-  }
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
-    return os.homedir() + raw.slice(1);
-  }
-  return raw;
 }
 
 /**
@@ -212,8 +195,8 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
   const yunaWinId = options.yunaWinId ?? 'browser-panel';
   const ports: PanelChatPorts = {
     async createThread(input: PanelOpenInput): Promise<{ sessionKey: string; workspaceRoot: string }> {
-      // info 面板传入的 cwd 优先，缺省回落专属工作区
-      const workspaceRoot = resolveRequestedCwd(input.cwd);
+      // info 侧栏恒用插件专属工作区（面板传入 cwd 忽略），保证建会与历史列表同一根
+      const workspaceRoot = resolvePanelWorkspaceRoot();
       const created = await createPanelChatThread({
         cwd: workspaceRoot,
         title: input.title,
@@ -241,21 +224,14 @@ export function createPanelChatBridge(options: PanelChatBridgeOptions): PanelCha
       abortIdeChat(sessionKey);
     },
     async listModels(): Promise<PanelChatModel[]> {
-      const items = await readModelsCatalog({});
-      const out: PanelChatModel[] = [];
-      for (const item of items) {
-        const model = toPanelModel(item);
-        if (model) {
-          out.push(model);
-        }
-      }
-      return out;
+      // info 读设置快照模型域（含平台落库 ocm- 条目），与 IDE 面板选择器使用同一数据；
+      // info key 取条目 id，发送链 resolveIdeModelRuntimeConfig 可直接解析
+      return buildPanelModelsFromSettings(readIdeSettingsFromDisk());
     },
-    async listPastSessions(input: { cwds: string[] }): Promise<PanelPastSession[]> {
-      // info 历史会话取自 Yuna 自身线程（专属工作区），不依赖外部 relay
+    async listPastSessions(): Promise<PanelPastSession[]> {
+      // info 历史会话仅取插件专属工作区线程（与建会同一根，忽略面板传入 cwds）
       const root = resolvePanelWorkspaceRoot();
-      const cwd = input.cwds[0] ?? root;
-      const items = listPanelThreads(cwd);
+      const items = listPanelThreads(root);
       return items.map((item) => ({
         id: item.id,
         cwd: root,

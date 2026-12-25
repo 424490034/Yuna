@@ -182,16 +182,7 @@ export function SettingsSheet(props: SettingsSheetProps): ReactNode {
             onChange={(newChat) => update({ newChat })}
           />
         </div>
-        <label className="relay-form-row">
-          <span className="relay-form-label">默认工作目录</span>
-          <input
-            className="relay-field relay-field-mono"
-            defaultValue={settings.defaultCwd}
-            key={settings.defaultCwd}
-            spellCheck={false}
-            onBlur={(event) => update({ defaultCwd: event.target.value.trim() || '~' })}
-          />
-        </label>
+        {/* info 工作区由主进程固定为浏览器插件专属目录，历史会话仅展示该工作区 */}
       </Section>
       <Section title="外观">
         <div className="relay-set-row relay-set-row-stack">

@@ -69,6 +69,12 @@
           return await context.teachCollector.take();
         }
         case 'models': {
+          // info Yuna 面板通道：经 postPanel 转发主进程取 IDE 模型目录，结果以 models 帧回推
+          if (typeof context.postPanel === 'function') {
+            context.postPanel(request);
+            return null;
+          }
+          // info 旧链路回退：读本地缓存的模型目录
           var stored = await chrome.storage.local.get(root.YunaRelay.protocol.PANEL_STORAGE.models);
           var models = stored[root.YunaRelay.protocol.PANEL_STORAGE.models];
           return Array.isArray(models) ? models : [];

@@ -4,6 +4,7 @@
 // info 面板对话桥纯核心单测：入站校验、op 派发、事件映射、生命周期
 
 import {
+  buildPanelModelsFromSettings,
   createPanelChatBridgeCore,
   mapChatEventToOutbound,
   parsePanelInboundFrame,
@@ -332,5 +333,52 @@ describe('createPanelChatBridgeCore', () => {
     await core.handleInboundFrame({ op: 'models' });
     expect(out).toEqual([]);
     expect(core.hasSession('t1')).toBe(false);
+  });
+});
+
+describe('buildPanelModelsFromSettings', () => {
+  it('非对象快照返回空列表', () => {
+    expect(buildPanelModelsFromSettings(null)).toEqual([]);
+    expect(buildPanelModelsFromSettings('x')).toEqual([]);
+    expect(buildPanelModelsFromSettings(undefined)).toEqual([]);
+  });
+
+  it('按条目与提供商构建面板模型（key=id，provider 取展示名）', () => {
+    const settings = {
+      models: {
+        providers: [
+          { id: 'local-a', displayName: '本地A' },
+          { id: 'ocp-996', displayName: '996-ai' },
+        ],
+        entries: [
+          { id: 'e1', providerId: 'local-a', displayName: '模型一', requestName: 'm-one' },
+          { id: 'ocm-996-deepseek', providerId: 'ocp-996', displayName: '', requestName: 'deepseek' },
+        ],
+      },
+    };
+    expect(buildPanelModelsFromSettings(settings)).toEqual([
+      { id: 'e1', key: 'e1', name: '模型一', provider: '本地A' },
+      { id: 'ocm-996-deepseek', key: 'ocm-996-deepseek', name: 'deepseek', provider: '996-ai' },
+    ]);
+  });
+
+  it('跳过展示名与请求名均为空的脏条目与重复 id', () => {
+    const settings = {
+      models: {
+        providers: [],
+        entries: [
+          { id: 'e1', providerId: 'p', displayName: '', requestName: '' },
+          { id: 'e2', providerId: 'p', displayName: 'E2', requestName: 'e2' },
+          { id: 'e2', providerId: 'p', displayName: 'E2 重复', requestName: 'e2' },
+        ],
+      },
+    };
+    expect(buildPanelModelsFromSettings(settings)).toEqual([
+      { id: 'e2', key: 'e2', name: 'E2', provider: '' },
+    ]);
+  });
+
+  it('models 域缺失返回空列表', () => {
+    expect(buildPanelModelsFromSettings({ ui: {} })).toEqual([]);
   });
 });
