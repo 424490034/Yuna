@@ -63,6 +63,11 @@ pub const DIRECT_PC: [&str; 13] = [    "computer_screenshot",
     "browser_read",
 ];
 
+/// 当前群聊是否开启团队模式（团队任务板工具只在开启后提供）
+fn team_group_env() -> Value {
+    json!({"scope": "router", "team": true})
+}
+
 fn router_env() -> Value {
     json!({"scope": "router"})
 }
@@ -103,6 +108,31 @@ pub fn runtime(bot_id: i64) -> Arc<Router> {
     RUNTIMES.lock().entry(bot_id).or_insert_with(|| Arc::new(Router { bot_id, lock: tokio::sync::Mutex::new(()) })).clone()
 }
 
+/// 团队中断：给某群里的某成员当前轮次打中断标记（router 在每次工具调用前检查后自行收尾）
+pub fn interrupt_task(chat_id: i64, bot_id: i64) -> bool {
+    INTERRUPTS.lock().insert((chat_id, bot_id))
+}
+
+/// 团队中断标记表（(chat_id, bot_id) 对应成员当前轮次；消费一次后清除）
+static INTERRUPTS: LazyLock<Mutex<std::collections::HashSet<(i64, i64)>>> = LazyLock::new(Default::default);
+
+/// 标记某成员本轮改过任务板（任务编号写入该成员当前轮次 Ctx 的 team_progress_task）
+/// 通过线程本地/成员表暂存，respond 收尾时读取并清掉。
+static TEAM_PROGRESS: LazyLock<Mutex<HashMap<(i64, i64), String>>> = LazyLock::new(Default::default);
+
+/// 记下本轮任务板变更（供轮末自动汇报；同一轮多次更新只记最近一次）
+pub fn mark_team_progress(chat_id: i64, bot_id: i64, task_id: Option<String>) {
+    TEAM_PROGRESS.lock().insert((chat_id, bot_id), task_id.unwrap_or_default());
+}
+
+/// 取走并清除某成员本轮的任务板变更标记
+pub fn take_team_progress(chat_id: i64, bot_id: i64) -> Option<String> {
+    TEAM_PROGRESS.lock().remove(&(chat_id, bot_id))
+}
+/// 取走某成员的中断标记（true = 它应停止当前轮次）
+fn take_interrupt(chat_id: i64, bot_id: i64) -> bool {
+    INTERRUPTS.lock().remove(&(chat_id, bot_id))
+}
 pub fn forget_runtime(bot_id: i64) {
     RUNTIMES.lock().remove(&bot_id);
 }
@@ -133,6 +163,8 @@ pub struct Ctx {
     pub board_need: Option<i64>,
     /// 这一轮第一个任务归的卡：同一轮里派的几个任务归同一张
     pub turn_need: Option<i64>,
+    /// 团队模式：本轮调用过 team_task_update 时的任务编号（用于轮末自动汇报进度）
+    pub team_progress_task: Option<String>,
 }
 
 /// 这一轮是不是用户的消息引起的：(那条消息, 从看板开始的卡)
@@ -299,9 +331,18 @@ impl Router {
                     user_msg,
                     board_need,
                     turn_need: None,
+                    team_progress_task: None,
                 };
+                // info 进入新一轮前清掉上一轮遗留的团队中断标记，避免误伤本轮第一个工具调用
+                take_interrupt(chat_id, me.bot_id);
                 match me.think(&mut ctx).await {
                     Ok(shown) => {
+                        // 团队模式：本轮改过任务板就自动往群里汇报一条进度（不靠模型复述）
+                        let team_on = crate::team::enabled(&ctx.chat);
+                        if team_on {
+                            let changed = take_team_progress(chat_id, me.bot_id);
+                            crate::team::report_progress_after_turn(&ctx.chat, me.bot_id, changed.as_deref().filter(|s| !s.is_empty())).await;
+                        }
                         if let Some(o) = &owed
                             && ctx.turn_tasks.is_empty()
                             && ctx.turn_dms == 0
@@ -395,7 +436,13 @@ impl Router {
             let mut usage: Option<Value> = None;
             let mut first: Option<Instant> = None;
             let mut finish: Option<String> = None;
+            let mut team_interrupted = false;
             loop {
+                // 团队中断：协调者 interrupt_agent 后，正在流的这一轮在下个 chunk 边界立即收尾
+                if take_interrupt(cid.unwrap_or(0), self.bot_id) {
+                    team_interrupted = true;
+                    break;
+                }
                 let chunk = match stream.next().await {
                     None => break,
                     Some(Ok(c)) => c,
@@ -448,6 +495,13 @@ impl Router {
             // 去掉图片后整段回复都收完了，才算这个模型不收图片。400 也可能是别的原因，而记下来以后不会自己恢复，要重新点“测试”
             if let Some((p, m)) = blind {
                 media::remember_test(&p, &m, "no");
+            }
+            if team_interrupted {
+                // 丢弃半截工具调用，只保留已经流出的文本，终止本轮模型循环
+                calls.clear();
+                let outcome = stream_guard::clean_reply(&attempt_raw, dialect);
+                content.push_str(&outcome.clean);
+                break;
             }
             memory::record_usage(
                 "router",
@@ -519,7 +573,9 @@ impl Router {
 
     pub fn tools(&self, ctx: &Ctx) -> Vec<Value> {
         let mut out = assets::router_tools();
-        out.extend(registry::schemas(ROUTER, &router_env()));
+        let group_team = ctx.chat["kind"] == "group" && crate::team::enabled(&ctx.chat);
+        let env = if group_team { team_group_env() } else { router_env() };
+        out.extend(registry::schemas(ROUTER, &env));
         out.extend(ctools::desk_schemas());
         if ctx.chat["kind"] == "group" {
             out.push(assets::schemas()["handoff"].clone());
@@ -564,6 +620,10 @@ impl Router {
 
     fn turn_block(&self, turn: &Turn) -> String {
         let Some(woke) = &turn.woke else { return String::new() };
+        // 团队巡检 / 定时议程：系统输入，不是用户消息，也不是成员交接
+        if woke.kind == "patrol" || woke.kind == "agenda" {
+            return format!("\n\n{}", woke.text);
+        }
         if woke.kind == "botadmin" {
             let o = turn.reply.as_ref().and_then(|r| bots::get(r.bot));
             let mut s = BOTADMIN_TURN.to_string();
@@ -645,7 +705,7 @@ impl Router {
                 ("routines", &self.routine_list()),
                 ("capabilities", &self.capabilities()),
                 ("memories", &memories::prompt_block(self.bot_id)),
-                ("group", &self.group_block(&ctx.chat)),
+                ("group", &{ let gb = self.group_block(&ctx.chat); let tb = crate::team::policy_block(&ctx.chat); if tb.is_empty() { gb } else { format!("{gb}`n{tb}") } }),
                 ("others", &self.others()),
                 ("bot_rule", &bot_rule),
                 ("attach_rule", if see { ATTACH_SEE } else { ATTACH_BLIND }),
@@ -735,6 +795,12 @@ impl Router {
                 for (id, name, args) in &calls {
                     let a: Value = serde_json::from_str(if args.is_empty() { "{}" } else { args }).unwrap_or(json!({}));
                     let a = if a.is_object() { a } else { json!({}) };
+                    // 团队中断：协调者 interrupt_agent 后，本成员当前轮次在下一个工具调用前收尾
+                    let current_chat = ctx.chat["id"].as_i64().unwrap_or(0);
+                    if take_interrupt(current_chat, self.bot_id) {
+                        msgs.push(json!({"role": "user", "content": "（系统：协调者中止了你这一轮。请简短说明当前进展后停止，不要再调用别的工具。）"}));
+                        break;
+                    }
                     let out = self.call_tool(ctx, name, a).await;
                     let text = match out {
                         Out::Text(s) => s,
@@ -979,7 +1045,7 @@ impl Router {
             }
             "look_at_screen" => crate::computer::look_for_router().await,
             n if DIRECT_PC.contains(&n) || ctools::is_desktop(n) => self.direct(n, &args).await,
-            n => match registry::available(n, ROUTER, &router_env()) {
+            n => match registry::available(n, ROUTER, &{ if ctx.chat["kind"] == "group" && crate::team::enabled(&ctx.chat) { team_group_env() } else { router_env() } }) {
                 Some(tool) => {
                     let call = Call {
                         scope: ROUTER,
@@ -991,7 +1057,11 @@ impl Router {
                         post: Some(self.post_fn()),
                         files: ctx.files.clone(),
                         apps: Arc::new(Mutex::new(vec![])),
-                        env: router_env(),
+                        env: if ctx.chat["kind"] == "group" && crate::team::enabled(&ctx.chat) {
+                            team_group_env()
+                        } else {
+                            router_env()
+                        },
                     };
                     use futures::FutureExt;
                     match std::panic::AssertUnwindSafe((tool.run)(call)).catch_unwind().await {
@@ -1124,6 +1194,9 @@ impl Router {
     pub async fn dispatch(self: &Arc<Self>, d: Dispatch) -> Arc<Task> {
         let cid = d.chat_id.unwrap_or_else(|| self.chat_id());
         let mut meta = json!({"kind": "dispatch", "mode": d.mode, "status": "running"});
+        if let Some(actor) = &d.team_actor {
+            meta["team_actor"] = json!(actor);
+        }
         if let Some(h) = &d.handoff {
             meta["handoff_to"] = json!(h.to);
         }
@@ -1164,6 +1237,7 @@ impl Router {
             mac_name: d.mac.as_ref().map(|m| py::str_of(&m["name"])).unwrap_or_default(),
             round: 1,
             store,
+            team_actor: d.team_actor,
             ..Default::default()
         });
         if let Some(f) = d.on_done {
@@ -1352,7 +1426,32 @@ impl Router {
         }
         // 在讨论串里回复过这个任务的，结果发进讨论串
         let result_chat = task.st.lock().result_chat.unwrap_or(task.chat_id);
-        self.add("task", &format!("[任务 #{} 结果]\n{result}", task.id), Some(result_chat), meta);
+        // 群审批策略「总是执行」的汇总：本任务被自动放行的操作次数，随结果卡一并可见（R3.3）
+        let auto_ok = approvals::take_auto_approved(&task.id_value());
+        // 任务成本（R3.2）：本次任务累计的模型花费；团队群在花费超阈值时多一条提醒
+        let cost = memory::task_cost(task.id);
+        let cost_note = if cost > 0.01 { format!("（模型花费 {cost:.2}）") } else { String::new() };
+        self.add("task", &format!("[任务 #{} 结果]{cost_note}\n{result}", task.id), Some(result_chat), meta);
+        if let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c)) {
+            let warn_at = config::get_f64("limits.team_task_cost_warn", 5.0);
+            if cost >= warn_at {
+                groups::note(
+                    task.chat_id,
+                    &t!("💰 任务 #{id} 已消耗模型花费 {cost:.2}（超过提醒阈值 {warn:.2}），继续加任务前请留意预算。", id = task.id, cost = cost, warn = warn_at),
+                );
+            }
+            let _ = chat;
+        }
+        if auto_ok > 0
+            && let Some(chat) = bots::chat(task.chat_id).filter(|c| c["kind"] == "group" && crate::team::enabled(c))
+        {
+            let line = if status == "done" {
+                t!("本任务按群策略「总是执行」自动放行了 {n} 项需要确认的操作。", n = auto_ok)
+            } else {
+                t!("本任务按群策略「总是执行」自动放行过 {n} 项操作后失败/中止。", n = auto_ok)
+            };
+            groups::note(task.chat_id, &line);
+        }
         self.emit(json!({"type": "task", "task": task.public()}), Some(task.chat_id));
         registry::fire("task_done", json!({"task": task.public(), "bot": self.bot(), "result": result}));
         let (h, reply) = {
@@ -1423,6 +1522,8 @@ pub struct Dispatch {
     pub mac: Option<Value>,
     /// 归到哪张卡（看板）：None 是不归卡（不是用户提的事）
     pub need: Option<board::NeedReq>,
+    /// 团队子代理身份（sub:<成员 id>/sub-N）；普通派发为空
+    pub team_actor: Option<String>,
 }
 
 /// dispatch 的 mac：按名字找用户登记过的 Mac

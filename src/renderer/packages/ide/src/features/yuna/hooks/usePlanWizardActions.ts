@@ -13,8 +13,8 @@ import type { ChatPlanExecutePayload } from '../../../../../agent-chat/src/types
 import type { ComposerMode } from '../../../../../agent-chat/src/components/menus/ComposerPlusMenu';
 import type { ShellLayoutMode } from '../../../../../agent-chat/src/components/shell/shellLayoutStorage';
 import type { AgentUserInputRequest, AgentUserInputSubmission } from '../../../../../agent-chat/src/types/agentSessionTypes';
-import type { TeamSessionState } from '../../../../../agent-chat/src/hooks/useTeamSession';
-import type { AgentRightSidebarView } from '../../../../../agent-chat/src/hooks/useTeamSessionActions';
+import type { TeamSessionState } from '../../../../../agent-chat/src/hooks/teamSessionTypes';
+import type { AgentRightSidebarView } from '../../../../../agent-chat/src/hooks/agentRightSidebarView';
 
 /** 与 App.tsx 内 onSendRef 的局部 OnSendOptions 等价（保持既有行为一致） */
 type OnSendOptions = {

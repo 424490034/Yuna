@@ -7,14 +7,47 @@ export type Bot = {
   is_primary: boolean; created: number; chat_id: number
   workspaces?: BotWorkspace[]   // 绑定的工作区；旧版服务没有这一项
 }
+export type TeamTaskStatus = 'pending' | 'in_progress' | 'completed'
+// 团队任务板上的任务视图（owner 为成员展示名或成员 id；任务板由 IDE Team Core 托管）
+export type TeamTaskView = {
+  id: string; title: string; detail: string; status: TeamTaskStatus
+  // 负责人：成员 / sub 子代理路径，或 Bot id / 真实名字；为空串或 undefined 表示未认领
+  owner?: string; dependsOn: string[]; writeScopes?: string[]
+  // 版本号；每次变更 +1
+  revision: number; updatedAt: number
+  // 创建时间（ms）；旧版服务可能没有
+  createdAt?: number
+  // 父任务编号；顶层任务没有
+  parentTaskId?: string
+  // 创建者身份（lead / member-N / sub:...）
+  createdBy?: string
+  // 是否已删除（墓碑）；任务板应过滤
+  deleted?: boolean
+}
 export type Chat = {
   id: number; kind: 'direct' | 'group'; title: string; bot_ids: number[]
   // pinned：置顶的时间（侧栏上面那排按它排，先置顶的在前），0 是没置顶。lead：群聊的协调者
   pinned: number; updated: number; preview: string; lead: number | null
   image: string | null   // 群聊自己的头像图片；没有就用成员的头像拼
+  team_enabled?: boolean | number   // 群聊团队协作开关（任务板由 IDE Team Core 托管）
+  team_workspace?: string   // 群级共享工作区（启用时默认取协调者当前工作区）
+  team_approval_mode?: string   // 群审批策略：ask（每次询问）/ always（总是执行）/ never（总是拒绝）
   threads?: number       // 下面有几个讨论串：有的话对话顶上显示“讨论串”按钮
   unread?: number        // 你还没看过的 Bot 消息数（服务端算的，不含讨论串里的）；页面里用 store 的 unread
 }
+// 调度员巡检的最新结果（team_patrol 事件帧）：alerts 是人可读的告警列表，胶囊据此显示计数与明细
+export type TeamPatrolState = {
+  alerts: string[]
+  checkedAt: number
+  // 任务板三态计数：待认领/进行中/已完成（巡检帧携带）
+  counts?: TeamPatrolCounts
+  // 任务摘要（编号/状态/负责人/标题）：悬浮明细展开任务段用
+  tasks?: TeamPatrolTaskLine[]
+}
+// 任务板三态计数
+export type TeamPatrolCounts = { pending: number; inProgress: number; completed: number }
+// 巡检帧里的单行任务摘要
+export type TeamPatrolTaskLine = { id: string; status: TeamTaskStatus; owner?: string; title: string }
 // 消息的附件（meta.attachments，见 server 的 media.rs）：path 是电脑里的文件，media 是存在服务端的图片（缩略图、给模型看）
 // mac：path 在你的哪台 Mac 上（派到 Mac 上的任务发的文件），没有就在共用电脑里
 export type Attachment = { name: string; size?: number; path?: string; media?: string; mime?: string; w?: number; h?: number; mac?: number }
@@ -248,6 +281,8 @@ export type Routine = {
   next_run: number | null; running: boolean; last_run: RoutineRun | null
   category: 'schedule' | 'event'; event?: EventState; note?: string
   describe?: string   // 触发方式的一句话（服务端按界面语言写好；事件的来源说明只有服务端知道）
+  chat_id?: number | null   // 汇报地群聊（null/缺省 = 结果发 Bot 私聊）
+  lead_agenda?: boolean     // 团队群「交调度员安排」：到点唤醒群调度员拆任务，不派后台任务
 }
 export type SourceField = {
   key: string; label: string; type: 'text' | 'textarea' | 'url' | 'number' | 'select' | 'multi' | 'bool' | 'secret' | 'list'

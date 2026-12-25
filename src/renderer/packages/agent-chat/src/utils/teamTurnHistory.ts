@@ -7,7 +7,7 @@ import type {
 	TeamSessionState,
 	TeamTask,
 	TeamTaskStatus,
-} from '../hooks/useTeamSession';
+} from '../hooks/teamSessionTypes';
 import type { TeamRoleType } from '../types/agentSettingsTypes';
 import type { ChatMessage } from '../types/threadTypes';
 import { extractAssistantTextForDisplay } from './agentStructuredMessage';

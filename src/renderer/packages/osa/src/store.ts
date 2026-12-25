@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { syncLang, t } from './i18n'
-import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, IdeDelegation, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState } from './types'
+import type { App, Approval, Attachment, Bot, CatalogItem, Chat, ComputerState, IdeDelegation, Message, MessageMeta, OpenThread, Settings, Skill, Stream, Task, TaskInfo, TaskStep, Teach, TeachDraft, ThreadInfo, ThreadSummary, MacState, TeamPatrolState, TeamPatrolTaskLine } from './types'
 import { notice } from './components/Dialog'
 import { desktop } from './desktop'
 
@@ -35,6 +35,10 @@ type WsEvent = {
   append?: string
   at?: number
   ide_task?: IdeDelegation
+  alerts?: unknown
+  checkedAt?: number
+  counts?: unknown
+  tasks?: unknown
 }
 
 // 任务过程事件（task_step）：过程队列里先排着，加载回来后按顺序补上
@@ -86,6 +90,7 @@ type State = {
   streams: Record<number, Stream | undefined>
   tasks: Record<number, Task>
   ideTasks: Record<string, IdeDelegation>   // 活跃的 IDE 委派（线程号 → 委派）：服务端登记，完成/失败/超时都会推送终态
+  teamPatrol: Record<number, TeamPatrolState>   // 各群调度员巡检的最新状态（群号 → 告警列表）：胶囊显示，不进对话流
   taskSteps: Record<number, TaskStep[]>   // 打开着的任务详情的过程，边做边更新
   openTask: number | null            // 右栏“任务”里打开的是哪个任务
   taskFocus: number | null           // 打开时要把光标放进输入框的任务（结果卡片上的“接着说”），放好就清掉
@@ -113,7 +118,7 @@ type State = {
 
 let state: State = {
   ready: false, connected: false, bots: [], chats: [], settings: null, shapes: [], colors: [],
-  active: null, thread: null, threads: {}, messageTarget: null, visible: document.visibilityState === 'visible', messages: {}, hasMore: {}, streams: {}, tasks: {}, ideTasks: {}, taskSteps: {}, openTask: null, taskFocus: null, approvals: {}, unread: {}, errors: {}, computers: {}, macs: null, apps: [], catalog: [], categories: [], oauthCallback: '', skills: {},
+  active: null, thread: null, threads: {}, messageTarget: null, visible: document.visibilityState === 'visible', messages: {}, hasMore: {}, streams: {}, tasks: {}, ideTasks: {}, teamPatrol: {}, taskSteps: {}, openTask: null, taskFocus: null, approvals: {}, unread: {}, errors: {}, computers: {}, macs: null, apps: [], catalog: [], categories: [], oauthCallback: '', skills: {},
   view: 'chat', needOpen: null, backTo: null, libraryPage: null, teach: null, teachDraft: null, auth: false, onboarding: false, newBuild: false, appUpdate: null,
 }
 const subs = new Set<() => void>()
@@ -584,6 +589,10 @@ export function approve(id: number, ok: boolean, note = '', always = false, edit
   ws?.send(JSON.stringify({ type: 'approve', id, ok, note, always, ...(edits ? { edits } : {}), ...(scope ? { scope } : {}), ...(prefix ? { prefix } : {}) }))
 }
 
+// 乐观更新一张审批卡（巡检胶囊待审批列表的允许 / 拒绝用）：先改本地让它立即从聚合消失，权威结果仍以服务端 approval 帧为准
+export const optimisticApproval = (id: number, patch: Partial<Approval>) =>
+  set(s => (s.approvals[id] ? { approvals: { ...s.approvals, [id]: { ...s.approvals[id], ...patch } } } : {}))
+
 // 别的模块（需求看板）直接看收到的 WebSocket 事件；返回取消订阅的函数
 const eventSubs = new Set<(d: WsEvent) => void>()
 export function onEvent(f: (d: WsEvent) => void) { eventSubs.add(f); return () => { eventSubs.delete(f) } }
@@ -658,6 +667,21 @@ function handle(d: WsEvent) {
       const it = d.ide_task as IdeDelegation
       if (it.status === 'running') set(s => ({ ideTasks: { ...s.ideTasks, [it.thread]: it } }))
       else set(s => { const rest = { ...s.ideTasks }; delete rest[it.thread]; return { ideTasks: rest } })
+      break
+    }
+    case 'team_patrol': {
+      // info 调度员巡检结果帧：更新群聊巡检胶囊的告警列表与任务状态计数（不产生对话流消息）
+      const alerts = Array.isArray(d.alerts) ? d.alerts.filter((x): x is string => typeof x === 'string') : []
+      const rawCounts = (d as { counts?: unknown }).counts as { pending?: unknown; inProgress?: unknown; completed?: unknown } | undefined
+      const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0)
+      const counts = rawCounts ? { pending: num(rawCounts.pending), inProgress: num(rawCounts.inProgress), completed: num(rawCounts.completed) } : undefined
+      const rawTasks = (d as { tasks?: unknown }).tasks
+      const tasks = Array.isArray(rawTasks)
+        ? rawTasks.filter((x): x is { id: string; status: string; owner?: string; title: string } =>
+            Boolean(x) && typeof (x as { id?: unknown }).id === 'string' && typeof (x as { status?: unknown }).status === 'string' && typeof (x as { title?: unknown }).title === 'string')
+            .map((x) => ({ id: x.id, status: x.status as TeamPatrolTaskLine['status'], owner: typeof x.owner === 'string' ? x.owner : undefined, title: x.title }))
+        : undefined
+      set(s => ({ teamPatrol: { ...s.teamPatrol, [cid]: { alerts, checkedAt: d.checkedAt ?? Date.now(), ...(counts ? { counts } : {}), ...(tasks ? { tasks } : {}) } } }))
       break
     }
     case 'task_step': {

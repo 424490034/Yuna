@@ -3,7 +3,7 @@ import type {
 	TeamPlanRevisionState,
 	TeamSessionState,
 	TeamTimelineEntry,
-} from '../hooks/useTeamSession';
+} from '../hooks/teamSessionTypes';
 import type { ChatMessage } from '../types/threadTypes';
 import type { TeamWorkflowListItem } from './teamWorkflowItems';
 import { buildTeamWorkflowItems } from './teamWorkflowItems';

@@ -70,6 +70,12 @@ export default function App() {
     window.addEventListener('osa-open-task', h)
     return () => window.removeEventListener('osa-open-task', h)
   }, [])
+  // 巡检胶囊上点“查看任务板”：打开右栏并切到团队任务标签
+  useEffect(() => {
+    const h = () => { closeThread(); setDetails(true); setTab('team') }
+    window.addEventListener('osa-open-team-board', h)
+    return () => window.removeEventListener('osa-open-team-board', h)
+  }, [])
 
   // 演示一遍：开始录制时打开这个 Bot 的电脑画面；录完有草稿时打开它的技能面板
   const teach = useStore(s => s.teach)

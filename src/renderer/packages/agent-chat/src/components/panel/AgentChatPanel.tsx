@@ -67,6 +67,7 @@ import { useDiscussionRemove } from '../../voice-discussion/hooks/useDiscussionR
 import type { DesignBrief } from '../../vendor/shared/ide/discussionSettings';
 // info 面板内 Composer 浮层（+/@/斜杠/URL）：仅在嵌入宿主开启时挂载，IDE 仍由 AppShellOverlays 承载
 import { ComposerOverlaysMount, type ComposerOverlaysApi } from './ComposerOverlaysMount';
+import { TeamBoardStrip } from './TeamBoardStrip';
 import type { ComposerOverlaysCapability } from './ComposerOverlays';
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
@@ -88,9 +89,6 @@ import { SubAgentTaskTally } from './SubAgentTaskTally';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
-import { TeamPlanReviewPanel } from './TeamPlanReviewPanel';
-import { TeamPlanRevisionCard } from './TeamPlanRevisionCard';
-import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
 import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
 import { UserMessageBubble } from '../conversation-shared/UserMessageBubble';
 import { TurnTimeline, TURN_TIMELINE_MIN_TURNS, type TurnTimelineTurn } from './TurnTimeline';
@@ -160,7 +158,7 @@ import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, isSystemNoticeMessage, resolveBranchSummaryMeta, type ChatMessage } from '../../types/threadTypes';
-import type { TeamSessionSnapshot, TeamSessionState } from '../../hooks/useTeamSession';
+import type { TeamRoleType, TeamSessionSnapshot, TeamSessionState } from '../../hooks/teamSessionTypes';
 import type {
 	AgentLifecycleStatus,
 	AgentUserInputRequest,
@@ -583,8 +581,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onSelectTeamExpert,
 	agentSession,
 	onSelectAgentSession,
-	onTeamPlanApprove,
-	onTeamPlanReject,
 	onChatPanelDropFiles,
 }: AgentChatPanelProps) {
 	// info live 助手是否可见：仅返回布尔，delta 期间保持不变，父级不随 chunk 重渲染
@@ -595,8 +591,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const settledRequestNote = useSettledRequestNoteText(currentId, t);
 	// info 过程区壳头承接状态行：这两种布局才有独立过程区，其余布局继续用连接线行
 	const preflightCarriesRequestStatus = composerMode === 'agent' || composerMode === 'plan';
-	// info team 模式实时回复由团队快照渲染，不挂 live 助手尾部
-	const hasLiveTail = composerMode !== 'team' && liveAssistantActive;
+	// info 旧 team 模式实时回复由团队快照渲染，不挂 live 助手尾部；v2（无 teamSession）走单代理对话，仍需 live 尾部
+	const hasLiveTail = (composerMode !== 'team' || !teamSession) && liveAssistantActive;
 	// info 实时 TODO：从 live blocks 派生，仅在 TODO 变化时返回新引用
 	const liveAssistantTodos = useLiveAssistantTodos();
 	// info 压缩展示开关（AC5）：settings 缺失时按缺省开渲染（分隔线与节省徽标可见）
@@ -1680,16 +1676,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			})
 			.filter((row): row is MeasuredTurnFocusRow => row != null);
 	}, [messagesTrackRef, messagesViewportRef]);
-	const notifyTeamCardLayoutChange = useCallback(() => {
-		setLayoutMeasureVersion((version) => version + 1);
-		scheduleMessagesScrollToBottom();
-		window.requestAnimationFrame(() => {
-			scheduleMessagesScrollToBottom();
-			window.requestAnimationFrame(() => {
-				scheduleMessagesScrollToBottom();
-			});
-		});
-	}, [scheduleMessagesScrollToBottom]);
 	const notifyPreflightLayoutChange = useCallback(() => {
 		setLayoutMeasureVersion((version) => version + 1);
 		if (!pinnedToBottomRef.current) {
@@ -2974,7 +2960,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	): ChatRenderRow | null => {
 		const m = displayMessages[assistantIdx];
 		if (!m || m.role !== 'assistant') return null;
-		if (composerMode === 'team' || composerMode === 'ask' || composerMode === 'debug') return null;
+		// 旧 team 流程走独立时间线；v2 team 模式（无 teamSession）按 agent 过程区渲染；
+		if ((composerMode === 'team' && teamSession) || composerMode === 'ask' || composerMode === 'debug') return null;
 		if (isChatAssistantErrorLine(m.content, t)) return null;
 		const useAgentSplit =
 			composerMode === 'plan' ||
@@ -3151,10 +3138,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					dataContentBottom: true,
 					content: (
 						<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-plan">
-							<TeamPlanRevisionCard
-								revision={entry.revision}
-								onHeightMayChange={notifyTeamCardLayoutChange}
-							/>
+							null
 						</div>
 					),
 				});
@@ -3364,7 +3348,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		turnOwnerUserIndex: number | null,
 		item: {
 			id: string;
-			roleType: Parameters<typeof TeamRoleAvatar>[0]['roleType'];
+			roleType: TeamRoleType;
 			expertAssignmentKey?: string;
 			expertId?: string;
 			roleKind: 'specialist' | 'reviewer';
@@ -3393,10 +3377,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						className={`ref-team-timeline-item ${activeTaskId === item.id ? 'is-active' : ''}`}
 						onClick={() => onSelectTeamExpert(item.id)}
 					>
-						<TeamRoleAvatar
-							roleType={item.roleType}
-							assignmentKey={item.expertAssignmentKey ?? item.expertId}
-						/>
+						null
 						<span className="ref-team-timeline-item-copy">
 							<span className="ref-team-timeline-item-meta">{t(`team.timeline.role.${item.roleKind}`)}</span>
 							<span className="ref-team-timeline-item-title">{item.expertName}</span>
@@ -3444,13 +3425,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						dataContentBottom: true,
 						content: (
 							<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-plan">
-								<TeamPlanReviewPanel
-									proposal={entry.proposal}
-									hideSummary={entry.hideSummary}
-									onApprove={(fb) => onTeamPlanApprove(entry.proposal.proposalId, fb)}
-									onReject={(fb) => onTeamPlanReject(entry.proposal.proposalId, fb)}
-									onHeightMayChange={notifyTeamCardLayoutChange}
-								/>
+								null
 							</div>
 						),
 					}
@@ -3470,10 +3445,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						dataContentBottom: true,
 						content: (
 							<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--team-plan">
-								<TeamPlanRevisionCard
-									revision={entry.revision}
-									onHeightMayChange={notifyTeamCardLayoutChange}
-								/>
+								null
 							</div>
 						),
 					}
@@ -3824,6 +3796,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					/>
 				) : null}
 				{renderTurnContainers()}
+				{composerMode === 'team' && messagesThreadId ? (
+					<TeamBoardStrip threadId={messagesThreadId} refreshKey={displayMessages.length} />
+				) : null}
 				{/* info 官方 conversation.chat.flow 槽（第四轮 P1）：消息流容器尾部插件扩展面（hoc 语义层叠） */}
 				<PluginSlotOutlet slotId="conversation.chat.flow" context={chatSlotContext} />
 				{/* info 编码 CLI ACP 流式区（T22：内部订阅 acpStreamStore，无草稿时整块不渲染） */}

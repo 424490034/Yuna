@@ -29,9 +29,6 @@ jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', (
 }));
 jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
-jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
-jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../../../../../../agent-chat/src/components/common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',

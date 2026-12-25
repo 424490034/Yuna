@@ -1,4 +1,4 @@
-﻿/**
+/**
  * chatRpc /loop 与 /cleanse 接线测试（点位级）
  * 覆盖：/loop 命令拦截分支受理（启动/停止/状态/非法参数）、/cleanse 拦截分支受理、
  * cleanse:start/cleanse:status RPC 入口注册与入参校验。
@@ -52,14 +52,6 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   invalidateTurnWorkspaceFileList: jest.fn(),
   clearThreadWorkspaceContextCache: jest.fn(),
   registerTeamGateObserver: jest.fn(),
-}));
-jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
-  getIdeTeamSessionSnapshot: jest.fn(() => null),
-  startTeamTurn: jest.fn(),
-  respondTeamPlanApproval: jest.fn(),
-  abortTeamSessionIfRunning: jest.fn(),
-  isTeamSessionRunning: jest.fn(() => false),
-  removeIdeTeamSessionRecord: jest.fn(),
 }));
 jest.mock('../../../../aiRuntime/ide/chat/agentSnapshotService', () => ({
   acceptFileHunkInWorkspace: jest.fn(),

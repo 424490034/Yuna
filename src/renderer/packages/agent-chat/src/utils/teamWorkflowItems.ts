@@ -3,7 +3,7 @@ import type {
 	TeamRoleWorkflowState,
 	TeamSessionState,
 	TeamTaskStatus,
-} from '../hooks/useTeamSession';
+} from '../hooks/teamSessionTypes';
 
 export type TeamWorkflowListItem = {
 	id: string;

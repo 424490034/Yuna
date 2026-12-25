@@ -325,7 +325,7 @@ fn delete_chat(chat_id: i64) {
     }
 }
 
-const CHAT_COLS: &str = "id, kind, title, bot_ids, pinned, updated, lead, parent, root, image";
+const CHAT_COLS: &str = "id, kind, title, bot_ids, pinned, updated, lead, parent, root, image, team_enabled, team_workspace, team_approval_mode";
 
 fn chat_out(r: &[Value]) -> Value {
     let r = r.to_vec();
@@ -335,8 +335,13 @@ fn chat_out(r: &[Value]) -> Value {
     let threads =
         if kind == "thread" { 0 } else { db::scalar_i64("select count(*) from chats where kind='thread' and parent=?", params![i]) };
     let ids: Value = serde_json::from_str(&if r.s(3).is_empty() { "[]".into() } else { r.s(3) }).unwrap_or(json!([]));
+    let team_enabled = py::truthy(&r[10]);
+    let team_workspace = r.s(11);
+    let team_approval_mode = if r.s(12).is_empty() { "ask".to_string() } else { r.s(12) };
     json!({"id": i, "kind": kind, "title": r[2], "bot_ids": ids, "pinned": if py::truthy(&r[4]) { r[4].clone() } else { json!(0) },
            "updated": r[5], "preview": last.map(|l| py::head(&l.s(0), 80)).unwrap_or_default(), "lead": r[6], "image": r[9],
+           "team_enabled": team_enabled, "team_workspace": team_workspace,
+           "team_approval_mode": team_approval_mode,
            "threads": threads, "unread": unread(i)})
 }
 
@@ -565,6 +570,7 @@ pub fn create_group(bot_ids: &Value, title: &str, lead: &Value) -> Result<Value,
 
 pub fn update_group(chat_id: i64, title: Option<&str>, bot_ids: &Value, lead: &Value, image: Option<&str>) -> Result<Value, String> {
     let g = chat(chat_id).filter(|g| g["kind"] == "group" && !py::truthy(&g["parent"])).ok_or_else(|| t!("没有这个群聊"))?;
+
     let ids = if bot_ids.is_null() { ids_of(&g) } else { members(bot_ids)? };
     if let Some(title) = title {
         let t = py::head(title.trim(), 60);

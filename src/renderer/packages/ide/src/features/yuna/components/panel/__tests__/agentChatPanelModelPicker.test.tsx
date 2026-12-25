@@ -26,9 +26,6 @@ jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', (
 jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/panel/ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
 // info 团队/文件图标依赖资源清单或 react-dom/server，与模型浮层无关
-jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
-jest.mock('../../../../../../../agent-chat/src/components/panel/TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
-jest.mock('../../../../../../../agent-chat/src/components/common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/common/fileTypeIcons', () => ({
 	FileTypeIcon: () => null,
 	fileTypeIconHtmlForRelPath: () => '',
@@ -307,4 +304,3 @@ describe('AgentChatPanel 模型选择浮层', () => {
 		expect(screen.queryByTestId('model-picker-popover')).toBeNull();
 	});
 });
-

@@ -383,6 +383,13 @@ if (!gotTheLock) {
     registerFileeTaskNotifier();
     // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
     initializeWebViewListener();
+    // info SA 群聊团队任务板 IPC（Team Core 唯一权威在 IDE 侧；只走 IPC 推送，不建 HTTP 长连接）
+    try {
+      const { registerSaTeamIpc } = await import('./utils/osa/serverHost/teamIpc');
+      registerSaTeamIpc();
+    } catch (e) {
+      console.warn('[sa-team] register IPC failed:', e);
+    }
     // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）
     installGoogleLoginWebviewPolicy();
     // info 注册下载中心 CLI 集成 IPC（CLI 状态、系统协议、扩展目录）

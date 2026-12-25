@@ -5,7 +5,7 @@ import { ExtWorkbenchDock } from './ExtWorkbenchDock';
 import { EditorBottomPanel } from './debugPanel/EditorBottomPanel';
 import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 import type { EditorPtySession } from '../../../../../../agent-chat/src/hooks/useEditorTabs';
-import type { TeamSessionState } from '../../../../../../agent-chat/src/hooks/useTeamSession';
+import type { TeamSessionState } from '../../../../../../agent-chat/src/hooks/teamSessionTypes';
 import type { YunaFolder } from '../../../../../../agent-chat/src/utils/workspaceFolders';
 import { EditorEmptyStateOverlay } from './EditorEmptyStateOverlay';
 

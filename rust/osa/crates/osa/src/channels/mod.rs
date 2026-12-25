@@ -1,4 +1,4 @@
-﻿//! 聊天软件接入：在 Telegram、飞书、钉钉、企业微信、Discord 里和 Bot 对话。
+//! 聊天软件接入：在 Telegram、飞书、钉钉、企业微信、Discord 里和 Bot 对话。
 //!
 //! 一个连接 = 聊天软件里的一个机器人账号，绑定这边的一个对话。只和配对过的那个人说话。
 //! 出去的消息按顺序排队（outbox）；确认请求变成带按钮的卡片，在哪边处理的都会把卡片改成结果。
@@ -1370,6 +1370,11 @@ fn word_cmd(text: &str) -> Option<(&'static str, i64)> {
     let w = c[1].to_lowercase();
     let act = WORDS.iter().find(|(x, _)| *x == w).map(|(_, a)| *a)?;
     Some((act, c[2].parse().ok()?))
+}
+
+/// 群聊直通审批用：同一条解析规则（允许/拒绝 #编号），供 team 模块调用
+pub fn word_cmd_public(text: &str) -> Option<(&'static str, i64)> {
+    word_cmd(&text.replace('’', "'"))
 }
 
 /// “回答 #12 北京”“Answer #12: Beijing” → (确认请求 id, 回答)

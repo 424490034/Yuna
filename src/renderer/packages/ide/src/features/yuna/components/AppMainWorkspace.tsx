@@ -37,7 +37,6 @@ import { useLoopRunStatus } from '../../../../../agent-chat/src/hooks/loopRunSto
 import { useAutoRetryStatus } from '../../../../../agent-chat/src/hooks/autoRetryStore';
 import { clearCleanseRunState, useCleanseRunStatus } from '../../../../../agent-chat/src/hooks/cleanseRunStore';
 import { AgentSessionPanel } from '../../../../../agent-chat/src/components/panel/AgentSessionPanel';
-import { TeamRoleWorkflowPanel } from '../../../../../agent-chat/src/components/panel/TeamRoleWorkflowPanel';
 import { useComposerSlashExtras } from '../../../../../agent-chat/src/components/panel/useComposerSlashExtras';
 import { AppWorkspaceWelcome } from './shell/AppWorkspaceWelcome';
 import { AgentAgentCenterColumn } from '../../../../../agent-chat/src/components/shell/AgentAgentCenterColumn';
@@ -457,12 +456,11 @@ import { useExplorerCommandsWiring } from '../hooks/useExplorerCommandsWiring';
 import { useEditorDropExplorerWiring } from '../hooks/useEditorDropExplorerWiring';
 import { useEditorSidebarProps } from '../hooks/useEditorSidebarProps';
 import { useAppShellSlices } from '../hooks/useAppShellSlices';
-import { useTeamSessionActions } from '../../../../../agent-chat/src/hooks/useTeamSessionActions';
+import type { TeamSessionSnapshot, TeamSessionState } from '../../../../../agent-chat/src/hooks/teamSessionTypes';
 import { useAgentSessionActions } from '../hooks/useAgentSessionActions';
 import { useEditorCenterDerived } from '../hooks/useEditorCenterDerived';
 import { usePlanWizardActions } from '../hooks/usePlanWizardActions';
 import { useAgentSidebarFilePreview } from '../hooks/useAgentSidebarFilePreview';
-import { useTeamSession } from '../../../../../agent-chat/src/hooks/useTeamSession';
 import { useAgentSession } from '../../../../../agent-chat/src/hooks/useAgentSession';
 import { normalizeLocale } from '../../../../../agent-chat/src/i18n';
 import {
@@ -1300,23 +1298,20 @@ function AppMainWorkspaceInner() {
     window.addEventListener(WORKSPACE_BINDING_BLOCKED_EVENT, onBlocked);
     return () => window.removeEventListener(WORKSPACE_BINDING_BLOCKED_EVENT, onBlocked);
   }, [showTransientToast, t]);
-  const {
-    applyTeamPayload,
-    getTeamSession,
-    setSelectedTask,
-    clearTeamSession,
-    clearPendingQuestion: clearTeamPendingQuestion,
-    clearPendingUserInput: clearTeamPendingUserInput,
-    abortTeamSession,
-    startTeamSession,
-    dismissTeamTaskPanel,
-    getTeamTurns,
-    restoreTeamSession,
-    restoreTeamTurns,
-    restoreTeamLiveTurn,
-    syncTeamSessionIfDrifted,
-    markTeamPlanProposalDecided,
-  } = useTeamSession();
+  // LEGACY-v2：旧 Team UI 已下线，这里保留同名空操作占位以满足旧 props 类型（不再做任何团队状态操作）
+  const applyTeamPayload = (..._args: unknown[]): void => undefined;
+  const getTeamSession = (..._args: unknown[]): TeamSessionState | null => null;
+  const clearTeamSession = (..._args: unknown[]): void => undefined;
+  const clearTeamPendingQuestion = (..._args: unknown[]): void => undefined;
+  const clearTeamPendingUserInput = (..._args: unknown[]): void => undefined;
+  const abortTeamSession = (..._args: unknown[]): void => undefined;
+  const startTeamSession = (..._args: unknown[]): void => undefined;
+  const dismissTeamTaskPanel = (..._args: unknown[]): void => undefined;
+  const getTeamTurns = (..._args: unknown[]): TeamSessionSnapshot[] => [];
+  const restoreTeamSession = (..._args: unknown[]): void => undefined;
+  const restoreTeamTurns = (..._args: unknown[]): void => undefined;
+  const restoreTeamLiveTurn = (..._args: unknown[]): void => undefined;
+  const syncTeamSessionIfDrifted = (..._args: unknown[]): boolean => false;
 
   const {
     agentReviewPendingByThread,
@@ -3746,14 +3741,14 @@ function AppMainWorkspaceInner() {
       if (extra?.teamSession && typeof extra.teamSession === 'object') {
         restoreTeamSession(
           threadId,
-          extra.teamSession as import('../../../../../agent-chat/src/hooks/useTeamSession').TeamSessionSnapshot,
+          extra.teamSession as import('../../../../../agent-chat/src/hooks/teamSessionTypes').TeamSessionSnapshot,
         );
       }
       // info 全部团队轮次快照：历史时间线按轮次锚定混排（跨 composerMode 保留）
       if (Array.isArray(extra?.teamTurns)) {
         restoreTeamTurns(
           threadId,
-          extra.teamTurns as import('../../../../../agent-chat/src/hooks/useTeamSession').TeamSessionSnapshot[],
+          extra.teamTurns as import('../../../../../agent-chat/src/hooks/teamSessionTypes').TeamSessionSnapshot[],
         );
       }
       if (extra?.agentSession && typeof extra.agentSession === 'object') {
@@ -7840,35 +7835,10 @@ function AppMainWorkspaceInner() {
     },
     [setComposerModePersist, onNewThread],
   );
-
-  // info 审批打空自愈：拉取主进程最新团队快照并按漂移检测刷新本地会话（陈旧审批卡场景）
-  const syncTeamSessionSnapshot = useCallback(
-    async (threadId: string) => {
-      if (!shell) return;
-      const msgs = (await shell.invoke('threads:messages', threadId)) as {
-        teamSession?: import('../../../../../agent-chat/src/hooks/useTeamSession').TeamSessionSnapshot;
-      };
-      if (msgs?.teamSession) {
-        syncTeamSessionIfDrifted(threadId, msgs.teamSession);
-      }
-    },
-    [shell, syncTeamSessionIfDrifted],
-  );
-
-  const { onSelectTeamTask, onTeamPlanApprove, onTeamPlanReject } =
-    useTeamSessionActions({
-      shell,
-      currentId,
-      layoutMode,
-      composerMode,
-      setSelectedTask,
-      markTeamPlanProposalDecided,
-      syncTeamSessionSnapshot,
-      showTransientToast,
-      t,
-      setAgentRightSidebarView,
-      setAgentRightSidebarOpen,
-    });
+  // LEGACY-v2：旧 Team UI 已下线，保留同名空操作占位（不再挂载旧 Team 协作/审批交互）
+  const onSelectTeamTask = (..._args: unknown[]): void => undefined;
+  const onTeamPlanApprove = (..._args: unknown[]): void => undefined;
+  const onTeamPlanReject = (..._args: unknown[]): void => undefined;
 
   const {
     onSelectAgentSession,
@@ -9130,19 +9100,7 @@ function AppMainWorkspaceInner() {
     if (showEditorTeamWorkflowInCenter) {
       return (
         <div className="ref-editor-canvas ref-editor-canvas--team-workflow">
-          <TeamRoleWorkflowPanel
-            t={t}
-            session={teamSession}
-            selectedTaskId={teamSession?.selectedTaskId ?? null}
-            onSelectTask={onSelectTeamTask}
-            onClose={handleCloseTeamWorkflowPanel}
-            layout="editor-center"
-            workspaceRoot={workspace}
-            onOpenAgentFile={onAgentConversationOpenFile}
-            revertedPaths={revertedFiles}
-            revertedChangeKeys={revertedChangeKeys}
-            allowAgentFileActions
-          />
+          null
         </div>
       );
     }
@@ -11947,19 +11905,7 @@ function AppMainWorkspaceInner() {
               ) : buildTeamWorkflowItems(teamSession).length ? (
                 <div className="ref-team-sidebar-shell">
                   <div className="ref-team-right-sidebar-layout">
-                    <TeamRoleWorkflowPanel
-                      t={t}
-                      session={teamSession}
-                      selectedTaskId={teamSession?.selectedTaskId ?? null}
-                      onSelectTask={onSelectTeamTask}
-                      layout="agent-sidebar"
-                      isVisible
-                      workspaceRoot={workspace}
-                      onOpenAgentFile={onAgentConversationOpenFile}
-                      revertedPaths={revertedFiles}
-                      revertedChangeKeys={revertedChangeKeys}
-                      allowAgentFileActions
-                    />
+                    null
                   </div>
                 </div>
               ) : (

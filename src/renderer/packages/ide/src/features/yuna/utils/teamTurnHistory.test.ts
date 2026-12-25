@@ -8,7 +8,7 @@ import {
   buildTeamTurnAnchors,
   createEmptyTeamTurnAnchors,
 } from '../../../../../agent-chat/src/utils/teamTurnHistory';
-import type { TeamSessionSnapshot } from '../../../../../agent-chat/src/hooks/useTeamSession';
+import type { TeamSessionSnapshot } from '../../../../../agent-chat/src/hooks/teamSessionTypes';
 import type { ChatMessage } from '../../../../../agent-chat/src/types/threadTypes';
 
 /** 构造最小团队轮次快照 */

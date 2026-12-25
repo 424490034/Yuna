@@ -7,11 +7,14 @@ import { AUDIO, VIDEO, canPreview, openImage } from './Media'
 import { LinkEmbed, MAX_EMBEDS, isMedia, parseEmbed } from './Embeds'
 import { PageEmbed } from './Applet'
 import { OSA_BASE } from '../store'
+import { linkTaskRefs } from '../utils/taskRef'
+import { rememberTeamTaskFocus } from '../utils/teamTaskFocus'
 
 // react-markdown 传进来的富文本 AST 节点：只声明这里用到的字段
 type AstNode = {
   type: string
   value?: string
+  url?: string
   tagName?: string
   properties?: Record<string, unknown>
   children?: AstNode[]
@@ -40,8 +43,28 @@ function brTags() {
 // 站内的资料库链接（/library/pages/12）在应用里打开；电脑里文件的链接，浏览器看不了的直接下载
 // （App 里开新窗口去下载只会弹出空白窗口，见 Media.tsx）；其余链接开新标签页
 const FILE_LINK = /^\/(api\/)?files\/download$/
+// 任务编号的内部链接（#task-N）：界面里渲染成可点徽标，点击后打开团队任务板并定位
+const TASK_REF_HREF = /^#(task-[1-9]\d{0,3})$/
 function Link({ node: _node, href, ...p }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { node?: AstNode }) {
   const h = href || ''
+  const taskRef = TASK_REF_HREF.exec(h)
+  if (taskRef) {
+    // 任务编号：先记下待定位编号，再通知打开任务板（任务板可能还没挂载）
+    const taskId = taskRef[1]
+    return (
+      <button
+        type="button"
+        className="msg-task-ref"
+        title={t('在团队任务板中查看 {task}', { task: taskId })}
+        onClick={() => {
+          rememberTeamTaskFocus(taskId)
+          window.dispatchEvent(new CustomEvent('osa-open-team-board', { detail: { taskId } }))
+        }}
+      >
+        {p.children}
+      </button>
+    )
+  }
   const page = h.match(/^\/library\/pages\/(\d+)$/)
   const doc = h.match(/^(?:https?:\/\/[^/]+)?\/(?:osa\/)?p\/([\w-]+)$/)   // 文档（Open Agent Docs 的页面地址；可能带 /osa 反代前缀）
   // 站内文档：相对地址，或指向 nodeServer（OSA_BASE）的绝对地址；页面自身跑在 vite/file origin 上，不能用 location.origin 判断
@@ -134,6 +157,13 @@ function Para({ node, children, ...p }: React.HTMLAttributes<HTMLParagraphElemen
   return <p {...p}>{children}</p>
 }
 
+// 把纯文本里的任务编号（task-N）转成内部链接；代码与已有链接里的编号不处理
+function taskRefs() {
+  return (tree: AstNode) => {
+    linkTaskRefs(tree)
+  }
+}
+
 // 表格比正文宽时横向滑动。还有没露出来的列，就把那一侧渐隐（styles.css 的 .md-table），不然看不出能滑
 function Table({ node: _node, ...p }: React.TableHTMLAttributes<HTMLTableElement> & { node?: AstNode }) {
   const box = useRef<HTMLDivElement>(null)
@@ -158,7 +188,7 @@ function Table({ node: _node, ...p }: React.TableHTMLAttributes<HTMLTableElement
 const Markdown = memo(function Markdown({ text, embeds }: { text: string; embeds?: boolean }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }], brTags]} rehypePlugins={[[rehypeHighlight, { ignoreMissing: true }], ...(embeds ? [markEmbeds] : [])]}
+      <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }], brTags, ...(embeds ? [taskRefs] : [])]} rehypePlugins={[[rehypeHighlight, { ignoreMissing: true }], ...(embeds ? [markEmbeds] : [])]}
         components={{ pre: CodeBlock, a: Link, img: Img, p: Para, table: Table }}>
         {text}
       </ReactMarkdown>

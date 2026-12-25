@@ -1,4 +1,4 @@
-﻿//! ide_bridge — Super Agent 调 IDE 内核的桥客户端（委派模式）
+//! ide_bridge — Super Agent 调 IDE 内核的桥客户端（委派模式）
 //!
 //! 链路：osa-server → 宿主 nodeServer 的 `/osa-bridge`（token 鉴权）→ IDE chat RPC。
 //! 宿主 spawn osa-server 时经 OSA_IDE_BRIDGE_URL / OSA_IDE_BRIDGE_TOKEN 注入地址与令牌；
@@ -169,7 +169,7 @@ fn thread_gone(err: &str) -> bool {
 }
 
 /// 建委派线程 + 把任务发进去，返回线程号。桥连不上时先尽力拉起 IDE 再重试一次。
-async fn create_and_send(workspace: &str, goal: &str) -> Result<String, String> {
+async fn create_and_send(workspace: &str, goal: &str, team_mode: bool) -> Result<String, String> {
     let made = match call("chat.createThread", json!([{"workspacePath": workspace}])).await {
         Ok(x) => x,
         Err(first_err) => {
@@ -195,7 +195,12 @@ async fn create_and_send(workspace: &str, goal: &str) -> Result<String, String> 
         return Err(t!("IDE 里建不了委派线程（{why}）", why = py::str_of(&made["error"])));
     }
     let thread = py::str_of(&made["id"]);
-    let sent = call("chat.send", json!([{"threadId": thread.clone(), "text": goal}])).await?;
+    // 团队群（有共享工作区）的委派以 IDE team 模式执行：IDE 侧 Lead 可派生 subagent 树协作
+    let mut payload = json!({"threadId": thread.clone(), "text": goal});
+    if team_mode {
+        payload["mode"] = json!("team");
+    }
+    let sent = call("chat.send", json!([payload])).await?;
     if !py::truthy(&sent["ok"]) {
         return Err(t!("任务发不进 IDE（{why}）", why = py::str_of(&sent["error"])));
     }
@@ -260,7 +265,15 @@ pub async fn tool_delegate(c: Call) -> Out {
         crate::groups::note(c.chat_id, &t!("⚠️ {name} 的委派被拦截：{why}", name = name, why = why));
         Out::Text(why)
     };
-    let ws = crate::bots::workspaces_of(bot_id);
+    // 团队模式：群级共享工作区优先（团队所有委派落在同一目录，覆盖成员个人绑定）
+    let team_ws = crate::bots::chat(c.chat_id)
+        .filter(|chat| chat["kind"] == "group" && crate::team::enabled(chat))
+        .map(|chat| crate::team::workspace(&chat))
+        .filter(|w| !w.is_empty());
+    let ws = match &team_ws {
+        Some(w) => vec![json!({"path": w, "name": w.rsplit(['\\', '/']).next().unwrap_or(w.as_str())})],
+        None => crate::bots::workspaces_of(bot_id),
+    };
     if ws.is_empty() {
         return blocked(t!("这个助手没有绑定工作区（在助手详情的「工作区」里绑定后才能委派）"));
     }
@@ -272,7 +285,16 @@ pub async fn tool_delegate(c: Call) -> Out {
         return blocked(t!("这个助手绑了多个工作区，要用 workspace 参数指定一个：{names}", names = names.join("、")));
     } else {
         let wn = norm_path(&want);
-        match ws.iter().find(|w| w["path"].as_str().map(|p| norm_path(p) == wn).unwrap_or(false)) {
+        // info 按完整路径匹配；目录名（name）也接受——错误提示里列的就是 name，
+        // info 团队群里成员常拿任务板详情里的共享工作区目录名当 workspace，只比 path 会误拦
+        let wanted = wn.to_lowercase();
+        match ws
+            .iter()
+            .find(|w| {
+                w["path"].as_str().map(|p| norm_path(p) == wn).unwrap_or(false)
+                    || w["name"].as_str().map(|n| norm_path(n).to_lowercase() == wanted).unwrap_or(false)
+            })
+        {
             Some(w) => w["path"].as_str().unwrap_or_default().to_string(),
             None => {
                 let names: Vec<String> = ws.iter().map(|w| py::str_of(&w["name"]).clone()).collect();
@@ -305,6 +327,14 @@ pub async fn tool_delegate(c: Call) -> Out {
         return blocked("没写 task（要做什么）。写清楚任务再委派".to_string());
     }
     // 1. 启动基线：工作区指纹（建线程前取一次，握手时用它判断「IDE 是不是真的在干活」）
+    // 团队模式群（有群共享工作区）：IDE 委派用 team 模式，让 IDE Lead 承担 subagent 树
+    let team_mode = crate::bots::chat(c.chat_id)
+        .map(|chat| {
+            chat["kind"] == "group"
+                && crate::team::enabled(&chat)
+                && !crate::team::workspace(&chat).is_empty()
+        })
+        .unwrap_or(false);
     let base_fp = match call("chat.activity", json!([{"workspacePath": chosen}])).await {
         Ok(x) => py::str_of(&x["fp"]),
         Err(_) => String::new(),
@@ -315,7 +345,7 @@ pub async fn tool_delegate(c: Call) -> Out {
     let mut restarts: u32 = 0;
     let mut thread = String::new();
     loop {
-        match create_and_send(&chosen, &goal).await {
+    match create_and_send(&chosen, &goal, team_mode).await {
             Ok(t) => thread = t,
             Err(e) => return blocked(e),
         }
@@ -567,6 +597,11 @@ fn parse_browser_relay_status(v: &Value) -> Result<Value, String> {
         return Ok(v["status"].clone());
     }
     Err(py::str_of(&v["error"]))
+}
+
+/// 通用桥动作：供团队任务板等直接透传（args 为 JSON 数组，与 call 同形）
+pub async fn bridge_action(action: &str, args: Value) -> Result<Value, String> {
+    call(action, args).await
 }
 
 /// 查询常用浏览器 relay 状态（ensure=true 时由宿主按需拉起中继与升级扩展）

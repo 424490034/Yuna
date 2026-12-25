@@ -4,6 +4,8 @@ import type { Bot, Chat } from '../types'
 import { lang, t, tc } from '../i18n'
 import { Icon } from '../icons'
 import BotAvatar from './BotAvatar'
+import { TeamSettings } from './TeamSettings'
+import TeamTaskBoard from './TeamTaskBoard'
 import { ComputerPanel } from './Computer'
 import { TasksPanel } from './Tasks'
 import { ask } from './Dialog'
@@ -74,17 +76,22 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
 }
 
 export function GroupPanel({ chat, onClose, tab, setTab }: { chat: Chat; onClose: () => void; tab: string; setTab: (tab: string) => void }) {
-  const cur = tab === 'computer' || tab === 'tasks' ? tab : 'group'
+  // 团队任务标签只在开启团队协作的群聊出现
+  const teamEnabled = Boolean(chat.team_enabled)
+  const cur = tab === 'computer' || tab === 'tasks' || (tab === 'team' && teamEnabled) ? tab : 'group'
+  // 右栏标签：群聊 / 任务 / 电脑，团队开启时追加只读团队任务
+  const tabs: [string, string][] = [['group', tc('tab', '群聊')], ['tasks', tc('tab', '任务')], ['computer', t('电脑')]]
+  if (teamEnabled) tabs.push(['team', t('团队任务')])
   const root = useRef<HTMLElement>(null)
   useBack(onClose, root)
   return (
     <aside className="panel" ref={root}>
       <div className="panel-head">
-        <PanelTabs cur={cur} onPick={setTab} tabs={[['group', tc('tab', '群聊')], ['tasks', tc('tab', '任务')], ['computer', t('电脑')]]} />
+        <PanelTabs cur={cur} onPick={setTab} tabs={tabs} />
         <button className="icon-btn" onClick={onClose} title={t('关闭')} aria-label={t('关闭')}><Icon name="x" size={18} /></button>
       </div>
-      {cur === 'tasks' ? <TasksPanel key={chat.id} chatId={chat.id} /> : <div className="panel-body">
-        {cur === 'computer' ? <ComputerPanel key={chat.id} botId={chat.lead ?? chat.bot_ids[0]} /> : <GroupSettings key={chat.id} chat={chat} onClose={onClose} />}
+      {cur === 'tasks' ? <TasksPanel key={chat.id} chatId={chat.id} /> : cur === 'team' ? <TeamTaskBoard key={chat.id} chat={chat} /> : <div className="panel-body">
+        {cur === 'computer' ? <ComputerPanel key={chat.id} botId={chat.lead ?? chat.bot_ids[0]} /> : <><GroupSettings key={chat.id} chat={chat} onClose={onClose} /></>}
       </div>}
     </aside>
   )
@@ -160,6 +167,8 @@ function GroupSettings({ chat, onClose }: { chat: Chat; onClose: () => void }) {
           <div key={x.thread} className="mini-task"><span className="dot" />{bots.find(b => b.id === x.bot_id)?.name || t('小助手')} 委派 IDE（{x.thread}）{x.goal.slice(0, 50)}</div>
         ))}
       </> : <div className="muted small">{t('没有正在进行的任务')}</div>}
+      <h4>{t('团队协作')}</h4>
+      <TeamSettings chat={chat} onErr={setErr} />
       <h4>{t('管理')}</h4>
       <button className="btn danger" onClick={del}>{t('删除这个群聊')}</button>
     </>

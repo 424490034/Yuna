@@ -18,7 +18,6 @@ jest.mock('../../../../../../../agent-chat/src/components/panel/ChatMarkdown', (
 jest.mock('../../../../../../../agent-chat/src/components/sidebar/AgentFilePreviewPanel', () => ({ AgentFilePreviewPanel: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/sidebar/AgentAiChangesPanel', () => ({ AgentAiChangesPanel: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/panel/AgentSessionPanel', () => ({ AgentSessionPanel: () => null }));
-jest.mock('../../../../../../../agent-chat/src/components/panel/TeamRoleWorkflowPanel', () => ({ TeamRoleWorkflowPanel: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/asyncJobs/AsyncJobsPanel', () => ({ AsyncJobsPanel: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/sidebar/EditorLeftSidebar', () => ({ EditorLeftSidebarGitPane: () => null }));
 jest.mock('../../../../../../../agent-chat/src/components/common/VoidSelect', () => ({ VoidSelect: () => null }));

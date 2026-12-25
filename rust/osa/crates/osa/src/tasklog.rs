@@ -15,7 +15,6 @@ use crate::db::{self, RowExt};
 use crate::task::Task;
 use crate::{config, py, server};
 use parking_lot::Mutex;
-use regex::Regex;
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -266,6 +265,19 @@ fn task_out(r: &[Value]) -> Value {
 
 pub const DISPATCH: &str = "role='task' and (json_extract(meta, '$.kind')='dispatch' or content like '[任务已派发]%')";
 
+/// 去掉结果消息开头的「[任务 #N 结果]」标记，留下正文；不是这个标记的正文原样返回（i18n-ignore：标记存在消息里）
+pub fn strip_result_prefix(content: &str) -> String {
+    let Some((head, rest)) = content.strip_prefix('[').and_then(|s| s.split_once(']')) else {
+        return content.to_string();
+    };
+    let num = head.strip_prefix("任务 #").and_then(|s| s.strip_suffix(" 结果")).unwrap_or("");
+    if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+        rest.strip_prefix('\n').unwrap_or(rest).to_string()
+    } else {
+        content.to_string()
+    }
+}
+
 pub fn list_tasks(bot_id: Option<i64>, chat_id: Option<i64>, before: Option<i64>, limit: i64) -> Vec<Value> {
     let mut wh = vec![DISPATCH.to_string(), "id < ?".into()];
     let mut args: Vec<Value> = vec![json!(before.filter(|b| *b != 0).unwrap_or(crate::memory::BIG))];
@@ -293,8 +305,7 @@ pub fn detail(task_id: i64) -> Option<Value> {
         params![task_id, task_id],
     );
     if let Some(res) = res {
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[任务 #\d+ 结果\]\n?").unwrap());
-        t["result"] = json!(RE.replace(&res.s(0), "").into_owned());
+        t["result"] = json!(strip_result_prefix(&res.s(0)));
         t["finished"] = res[2].clone();
         if !py::truthy(&t["elapsed"]) {
             t["elapsed"] = res.j(1).get("elapsed").cloned().unwrap_or(Value::Null);

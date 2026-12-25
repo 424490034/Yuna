@@ -7,7 +7,7 @@
  * - reply_to_peer 在同步语义下退化为 request 的答案文本（无需独立工具）
  */
 
-import type { IdeTeamExpert } from './ideTeamOrchestrator';
+import type { IdeTeamExpert } from './teamExpertTypes';
 
 /** 同步专家 completion 抽象（由编排器注入，避免 Core 层依赖 Service） */
 export type PeerCompletionFn = (expert: IdeTeamExpert, prompt: string) => Promise<string | null>;

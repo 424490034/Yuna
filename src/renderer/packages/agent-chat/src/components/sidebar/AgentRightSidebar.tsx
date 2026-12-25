@@ -18,8 +18,7 @@ import type { PlanTodoItem, ParsedPlan } from '../../utils/planParser';
 import type { AgentFilePreviewState } from '../../hooks/useAgentFileReview';
 import { useAgentFileRangePreview } from '../../hooks/useAgentFileRangePreview';
 import { useAppShellChromeCore, useAppShellSettings } from '../shell/appShellContexts';
-import type { TeamSessionState } from '../../hooks/useTeamSession';
-import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
+import type { TeamSessionState } from '../../hooks/teamSessionTypes';
 import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
 import { AgentSessionPanel } from '../panel/AgentSessionPanel';
 import { AsyncJobsPanel } from '../asyncJobs/AsyncJobsPanel';
@@ -29,7 +28,7 @@ import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftS
 import { AgentAiChangesPanel } from './AgentAiChangesPanel';
 import { DSH_FORGE_OPEN_CHANGES_EVENT } from '../../extensions/dshRuntime/dshForgeCompatibility';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
-import type { AgentRightSidebarView } from '../../hooks/useTeamSessionActions';
+import type { AgentRightSidebarView } from '../../hooks/agentRightSidebarView';
 // info 插件槽位：右侧栏插件 tab 面板（sidebar.right.tab 槽位的标题与贡献渲染）
 import { PluginSlotOutlet } from '../../extensions/PluginSlotOutlet';
 import { usePluginSlotRegistrations } from '../../extensions/usePluginSlotRegistrations';
@@ -631,7 +630,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 	onRevertAgentFilePreviewHunk,
 	agentFilePreviewBusyPatch,
 	teamSession,
-	onSelectTeamExpert,
+	onSelectTeamExpert: _onSelectTeamExpert,
 	workspaceRoot,
 	onOpenTeamAgentFile,
 	revertedPaths,
@@ -807,19 +806,7 @@ export const AgentRightSidebar = memo(function AgentRightSidebar({
 				</button>
 				{workflowItems.length ? (
 					<div className="ref-team-right-sidebar-layout">
-						<TeamRoleWorkflowPanel
-							t={t}
-							session={teamSession}
-							selectedTaskId={teamSession?.selectedTaskId ?? null}
-							onSelectTask={onSelectTeamExpert}
-							layout="agent-sidebar"
-							isVisible={open && view === 'team'}
-							workspaceRoot={workspaceRoot}
-							onOpenAgentFile={onOpenTeamAgentFile}
-							revertedPaths={revertedPaths}
-							revertedChangeKeys={revertedChangeKeys}
-							allowAgentFileActions
-						/>
+						null
 					</div>
 				) : (
 					<div className="ref-team-sidebar-empty">

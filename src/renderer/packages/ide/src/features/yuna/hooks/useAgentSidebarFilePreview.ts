@@ -12,7 +12,7 @@ import type {
 	AgentFilePreviewState,
 	AgentFilePreviewUnsupportedReason,
 } from '../../../../../agent-chat/src/hooks/useAgentFileReview';
-import type { AgentRightSidebarView } from '../../../../../agent-chat/src/hooks/useTeamSessionActions';
+import type { AgentRightSidebarView } from '../../../../../agent-chat/src/hooks/agentRightSidebarView';
 
 type DiffPreview = {
 	diff: string;

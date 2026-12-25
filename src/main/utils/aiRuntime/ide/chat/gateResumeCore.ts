@@ -289,15 +289,8 @@ export function reconcilePendingInteractions(
 					interruptedReason: '恢复失败：子任务交互门暂不支持跨重启续跑，请重新发起子任务',
 				};
 			}
-			// info 团队门恢复无意义（状态机已终止）：直接灰态并给出原因，防死端可点击卡片
-			if (r.turnMeta.mode === 'team') {
-				return {
-					...r,
-					interrupted: true,
-					interruptedReason: '团队会话已随重启结束，无法自动续跑',
-				};
-			}
 			return { ...r, interrupted: true };
+
 		});
 	}
 }

@@ -3,6 +3,7 @@
 use crate::web::{ApiError, Body, Q, Res, int, ok, qi, todo};
 use crate::{
     approvals, auth, bots, config, groups, i18n, mcp_hub, media, memories, memory, providers, py, router, routines, settings, tasklog,
+    team,
 };
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -68,6 +69,12 @@ pub async fn safe_handle(chat: Value, text: String, via: String, attachments: Ve
     if let Some((_, running)) = crate::board::mention(&text)
         && running.len() == 1
         && crate::taskstore::tell_from(running[0], &text, cid)
+    {
+        return;
+    }
+    // 群聊里回复「允许/拒绝 #编号」：直通审批（群成员均可），Bot 不被叫醒
+    if chat["kind"] == "group"
+        && crate::team::approval_direct(&text, cid)
     {
         return;
     }
@@ -297,6 +304,19 @@ async fn create_group(Body(d): Body) -> Res {
 }
 
 async fn update_group(Path(chat_id): Path<i64>, Body(d): Body) -> Res {
+    // 团队开关/共享工作区：请求里出现这两个字段就先走 set_team（校验工作区目录、默认工作区继承）
+    let team_has = d.get("team_enabled").is_some() || d.get("team_workspace").is_some();
+    if team_has {
+        let cur = bots::chat(chat_id).ok_or_else(|| ApiError::not_found(t!("没有这个群聊")))?;
+        // 只改工作区（没带团队开关）时沿用当前开关；team_enabled 是布尔值，不能按整数取
+        let enabled = team::enabled_from_patch(&d, &cur);
+        let ws_arg = d.get("team_workspace").and_then(|v| v.as_str());
+        team::set_team(chat_id, enabled, ws_arg).map_err(ApiError::bad)?;
+    }
+    // 群审批策略：请求里出现该字段就更新（ask/always/never）
+    if let Some(m) = d.get("team_approval_mode").and_then(|v| v.as_str()) {
+        team::set_approval_mode(chat_id, m).map_err(ApiError::bad)?;
+    }
     let g = bots::update_group(chat_id, d["title"].as_str(), &d["bot_ids"], &d["lead"], d["image"].as_str())?;
     broadcast(json!({"type": "bots_changed"}));
     ok(g)
@@ -324,6 +344,7 @@ async fn delete_group(Path(chat_id): Path<i64>) -> Res {
     for i in &inside {
         groups::forget(*i);
     }
+    crate::team::forget(chat_id);
     crate::channels::chat_removed(chat_id);
     broadcast(json!({"type": "bots_changed"}));
     ok(json!({"ok": true}))
@@ -368,8 +389,25 @@ async fn task_detail(Path(task_id): Path<i64>) -> Res {
     ok(json!({"task": live(t), "steps": tasklog::steps(task_id)}))
 }
 
+/// 子代理映射查询：Team Core 子任务编号（task-1）→ 派去执行的 osa 数字任务 id。
+/// 没派过子代理是常态，返回 404，前端静默处理
+async fn team_task_map(Path(team_task): Path<String>) -> Res {
+    team::osa_task_of(&team_task)
+        .map(|id| ok(json!({"osaTask": id})))
+        .unwrap_or_else(|| Err(ApiError::not_found(t!("没有这个子代理映射"))))
+}
+
 async fn cancel_task(Path(task_id): Path<i64>) -> Res {
     ok(json!({"result": router::cancel(task_id, &t!("用户在界面上取消"))}))
+}
+
+/// 用户请求改派失败任务（群聊结果卡上的「请调度员改派」）：校验后落留言并异步唤醒 lead，
+/// groups::wake 会拿群锁，放后台执行避免 HTTP 响应被卡住
+async fn reassign_task(Path((chat_id, task_id)): Path<(i64, i64)>) -> Res {
+    match team::reassign(chat_id, task_id) {
+        Ok(v) => ok(v),
+        Err(e) => Err(ApiError::bad(e)),
+    }
 }
 
 /// 活跃的 IDE 委派（群设置「正在进行」看板用；?chat_id= 按对话过滤）
@@ -577,11 +615,14 @@ pub fn app() -> Router {
         .route("/api/chats/{chat_id}/threads/{root}", get(get_thread))
         .route("/api/groups", post(create_group))
         .route("/api/chats/{chat_id}", patch(update_group).delete(delete_group))
-        .route("/api/chats/{chat_id}/pin", post(pin_chat))
+.route("/api/chats/{chat_id}/pin", post(pin_chat))
+.route("/api/team/audit", get(|| async { ok(json!({"audit": crate::audit::recent()})) }))
         .route("/api/chats/{chat_id}/reset", post(new_topic))
         .route("/api/tasks", get(list_tasks))
         .route("/api/tasks/{task_id}", get(task_detail))
         .route("/api/tasks/{task_id}/cancel", post(cancel_task))
+        .route("/api/chats/{chat_id}/tasks/{task_id}/reassign", post(reassign_task))
+        .route("/api/team/map/{team_task}", get(team_task_map))
         .route("/api/delegations", get(delegations))
         .route("/api/bots/{bot_id}/memories", get(list_memories).post(add_memory))
         .route("/api/bots/{bot_id}/memories/import", post(import_memories))
@@ -615,6 +656,7 @@ pub async fn startup() {
     tasklog::startup();
     settings::apply();
     crate::builtin::load(); // 内置的事件来源要先登记好，导入旧版触发器时要用
+    crate::install_modules();
     if let Some(p) = bots::primary() {
         routines::import_legacy(p["id"].as_i64().unwrap_or(0));
     }

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * osaConfigBridge — IDE 模型设置 → osa-server config.yaml 桥（54 号设计 §三）
  *
  * 职责：
@@ -132,6 +132,15 @@ limits:
   shutdown_wait_s: 30
   # 同一工作区并行委派上限（IDE 开发助手：同一目录同时最多几条委派线程；超出会提示等前一个完成）
   parallel_delegations_per_workspace: 2
+  # 团队调度员巡检：每隔多少秒检查一次任务板（默认 60）；进行中任务多久没更新算停滞（默认 300 秒）
+  team_patrol_interval_s: 60
+  team_patrol_stall_s: 300
+  # 团队子代理单次最长执行时间（秒）
+  team_subagent_timeout_s: 1800
+  # 团队留言超过多少小时未投递时提醒调度员（默认 2 小时）
+  team_inbox_stale_hours: 2
+  # 团队任务模型花费超过多少时在群里提醒（货币单位同价格配置，默认 5）
+  team_task_cost_warn: 5
 
 memory:
   db: data/osa.db
