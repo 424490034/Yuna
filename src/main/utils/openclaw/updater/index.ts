@@ -8,9 +8,26 @@ import { BrowserWindow, app, session } from 'electron';
 import log from 'electron-log';
 import { resolveDownloadProxy } from '../../aiRuntime/core/downloadProxyStore';
 import { shouldPromptForUpdate } from './updateVersionPromptCore';
+import { readAutoUpdateSettings } from './autoUpdateSettings';
+import {
+  AUTO_UPDATE_GITHUB_REPO,
+  resolveDisableDifferentialDownload,
+  shouldRunStartupAutoCheck,
+} from './autoUpdateSettingsCore';
 
 /** electron-updater 独立 session 分区名 */
 const UPDATER_SESSION_PARTITION = 'electron-updater';
+
+/** 启动自动检查延迟（毫秒）：避开首屏加载与后台初始化高峰 */
+const STARTUP_CHECK_DELAY_MS = 10_000;
+
+/** 进程内是否已安排启动自动检查（重复初始化主窗口时不再安排第二次） */
+let startupCheckScheduled = false;
+
+/** 重置启动自动检查安排标记（测试用） */
+export function resetStartupAutoCheckForTests(): void {
+  startupCheckScheduled = false;
+}
 
 /** 转换为 Chromium 代理绕过规则（.suffix 语义转成 *.suffix） */
 function toChromiumBypassRules(rules: string[]): string {
@@ -62,6 +79,9 @@ export class AppUpdater {
   /** 自动安装倒计时定时器 */
   private _autoInstallTimer: ReturnType<typeof setInterval> | null = null;
 
+  /** 启动自动检查定时器 */
+  private _startupCheckTimer: ReturnType<typeof setTimeout> | null = null;
+
   /** 自动安装倒计时剩余秒数 */
   private _autoInstallCountdown = 0;
 
@@ -71,6 +91,12 @@ export class AppUpdater {
   constructor() {
     log.transports.file.level = 'info';
     autoUpdater.logger = log;
+    /* 更新检查固定读取 Yuna 仓库的 GitHub Release，不依赖打包配置中的上传仓库 */
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: AUTO_UPDATE_GITHUB_REPO.owner,
+      repo: AUTO_UPDATE_GITHUB_REPO.repo,
+    });
 
     /* 默认不自动下载，退出时自动安装 */
     autoUpdater.autoDownload = false;
@@ -100,6 +126,36 @@ export class AppUpdater {
   /** 获取当前应用版本号 */
   getCurrentVersion(): string {
     return app.getVersion();
+  }
+
+  /**
+   * 安排启动时自动检查更新：仅在已打包且启用自动更新时执行一次；
+   * 只检查并进入可用状态，下载仍由用户手动触发。
+   */
+  scheduleStartupAutoCheck(): void {
+    if (startupCheckScheduled) {
+      return;
+    }
+    const initialSettings = readAutoUpdateSettings();
+    if (!shouldRunStartupAutoCheck({ settings: initialSettings, isPackaged: app.isPackaged })) {
+      return;
+    }
+    startupCheckScheduled = true;
+    this._startupCheckTimer = setTimeout(() => {
+      this._startupCheckTimer = null;
+      const currentSettings = readAutoUpdateSettings();
+      if (!currentSettings.enabled) {
+        return;
+      }
+      /* 用户已在延迟窗口内手动检查或进入其他状态时，不再覆盖现状 */
+      if (this._status.status !== 'idle') {
+        return;
+      }
+      void this.checkForUpdates().catch(() => {
+        /* 失败已由状态事件记录，启动期不抛未处理拒绝 */
+      });
+    }, STARTUP_CHECK_DELAY_MS);
+    this._startupCheckTimer.unref?.();
   }
 
   /** 注册 autoUpdater 事件监听器 */
@@ -218,6 +274,10 @@ export class AppUpdater {
   /** 下载更新 */
   async downloadUpdate(): Promise<void> {
     await applyDownloadProxyToUpdaterSession();
+    /* 下载前按最新设置决定是否禁用差分下载（切换开关后无需重启） */
+    autoUpdater.disableDifferentialDownload = resolveDisableDifferentialDownload(
+      readAutoUpdateSettings(),
+    );
     try {
       await autoUpdater.downloadUpdate();
     } catch (error) {

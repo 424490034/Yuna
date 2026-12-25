@@ -1,63 +1,59 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AutoUpdateStatus } from '../../types/ipcTypes';
 import { settingsOverlayConfirm } from './SettingsOverlayShells';
+import { useAutoUpdateSettings } from './useAutoUpdateSettings';
+import { formatBytes } from './utils/autoUpdateFormat';
 
 type SettingsAutoUpdatePanelProps = {
 	shell: NonNullable<Window['yunaShell']> | null;
 };
-
-/** settings:get 响应中与本面板相关的设置形状（其余键随 settings:set 原样透传） */
-type AppSettings = {
-	autoUpdate?: {
-		enabled?: boolean;
-		allowDifferential?: boolean;
-	};
-} & Record<string, unknown>;
 
 /** app:getVersion 响应形状 */
 type AppVersionInfo = {
 	version?: string;
 };
 
+/** 自动更新设置面板 */
 export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps) {
 	const { t } = useI18n();
 	const [updateStatus, setUpdateStatus] = useState<AutoUpdateStatus>({ state: 'idle' });
 	const [checking, setChecking] = useState(false);
 	const [downloading, setDownloading] = useState(false);
-	const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(true);
-	const [allowDifferential, setAllowDifferential] = useState(true);
+	const [installing, setInstalling] = useState(false);
 	const [currentVersion, setCurrentVersion] = useState('');
+	const {
+		enabled: autoUpdateEnabled,
+		allowDifferential,
+		savingField,
+		saveError,
+		toggleEnabled,
+		toggleDifferential,
+	} = useAutoUpdateSettings(shell);
 
-	// 加载设置
+	/** 检查更新在途标记（防重复触发） */
+	const checkingRef = useRef(false);
+	/** 下载更新在途标记（防重复触发） */
+	const downloadingRef = useRef(false);
+	/** 安装在途标记（防重复触发） */
+	const installingRef = useRef(false);
+
+	/** 获取当前应用版本 */
 	useEffect(() => {
 		if (!shell) return;
-		
-		shell.invoke('settings:get').then((r) => {
-			const settings = r as AppSettings;
-			setAutoUpdateEnabled(settings.autoUpdate?.enabled !== false);
-			setAllowDifferential(settings.autoUpdate?.allowDifferential !== false);
-		}).catch(() => {
-			// 忽略错误
-		});
-	}, [shell]);
-
-	// 获取当前应用版本
-	useEffect(() => {
-		if (!shell) return;
-		shell.invoke('app:getVersion')
+		shell
+			.invoke('app:getVersion')
 			.then((r) => {
-				setCurrentVersion((r as AppVersionInfo)?.version ?? '');
+				setCurrentVersion((r as AppVersionInfo | null)?.version ?? '');
 			})
 			.catch(() => {
-				// 忽略错误
+				/* 版本读取失败不阻断更新操作 */
 			});
 	}, [shell]);
 
-	// 监听自动更新状态变化
+	/** 订阅自动更新状态推送并同步加载态 */
 	useEffect(() => {
 		if (!shell) return;
-		
 		const unsubscribe = shell.subscribeAutoUpdateStatus?.((status) => {
 			setUpdateStatus(status);
 			if (status.state !== 'checking') {
@@ -70,238 +66,238 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 		return () => unsubscribe?.();
 	}, [shell]);
 
-	// 获取初始状态
+	/** 拉取初始更新状态 */
 	useEffect(() => {
 		if (!shell) return;
-		
-		shell.invoke('auto-update:get-status')
+		shell
+			.invoke('auto-update:get-status')
 			.then((r) => {
-				setUpdateStatus(r as AutoUpdateStatus);
+				const status = r as AutoUpdateStatus | null;
+				if (status && typeof status === 'object' && typeof status.state === 'string') {
+					setUpdateStatus(status);
+				}
 			})
 			.catch(() => {
-				// 忽略错误
+				/* 初始状态读取失败时保持 idle，手动检查可重试 */
 			});
 	}, [shell]);
 
+	/** 检查更新（在途禁用，结果按状态渲染） */
 	const handleCheckForUpdates = useCallback(async () => {
-		if (!shell) return;
+		if (!shell || checkingRef.current) return;
+		checkingRef.current = true;
 		setChecking(true);
 		try {
-			const status = await shell.invoke('auto-update:check');
-			setUpdateStatus(status as AutoUpdateStatus);
+			const status = (await shell.invoke('auto-update:check')) as AutoUpdateStatus | null;
+			if (status && typeof status === 'object' && typeof status.state === 'string') {
+				setUpdateStatus(status);
+			}
 		} catch (e) {
-			setUpdateStatus({ state: 'error', message: String(e) });
+			setUpdateStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });
 		} finally {
+			checkingRef.current = false;
 			setChecking(false);
 		}
 	}, [shell]);
 
+	/** 下载更新（在途禁用，失败展示错误卡片） */
 	const handleDownloadUpdate = useCallback(async () => {
-		if (!shell) return;
+		if (!shell || downloadingRef.current) return;
+		downloadingRef.current = true;
 		setDownloading(true);
 		try {
-			const result = await shell.invoke('auto-update:download') as { ok: boolean; error?: string };
-			if (!result.ok) {
-				setUpdateStatus({ state: 'error', message: result.error || 'Download failed' });
+			const result = (await shell.invoke('auto-update:download')) as {
+				ok?: boolean;
+				error?: string;
+			} | null;
+			if (result && result.ok === false) {
+				setUpdateStatus({ state: 'error', message: result.error || t('settings.autoUpdate.error') });
 			}
 		} catch (e) {
-			setUpdateStatus({ state: 'error', message: String(e) });
+			setUpdateStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });
 		} finally {
+			downloadingRef.current = false;
 			setDownloading(false);
 		}
-	}, [shell]);
+	}, [shell, t]);
 
+	/** 安装已下载更新并重启（在途禁用） */
 	const handleInstallUpdate = useCallback(async () => {
-		if (!shell) return;
+		if (!shell || installingRef.current) return;
+		installingRef.current = true;
+		setInstalling(true);
 		try {
-			await shell.invoke('auto-update:install');
+			const result = (await shell.invoke('auto-update:install')) as {
+				ok?: boolean;
+				error?: string;
+			} | null;
+			if (result && result.ok === false) {
+				setUpdateStatus({ state: 'error', message: result.error || t('settings.autoUpdate.error') });
+			}
 		} catch (e) {
-			console.error('Failed to install update:', e);
+			setUpdateStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });
+		} finally {
+			installingRef.current = false;
+			setInstalling(false);
 		}
-	}, [shell]);
+	}, [shell, t]);
 
-	const handleToggleAutoUpdate = useCallback(async () => {
-		if (!shell) return;
-		const newValue = !autoUpdateEnabled;
-		setAutoUpdateEnabled(newValue);
-		
-		try {
-			const settings = await shell.invoke('settings:get') as AppSettings;
-			await shell.invoke('settings:set', {
-				...settings,
-				autoUpdate: {
-					...settings.autoUpdate,
-					enabled: newValue,
-				},
-			});
-		} catch (e) {
-			console.error('Failed to save autoUpdate setting:', e);
+	/** 二次确认后安装已下载更新 */
+	const handleConfirmInstall = useCallback(() => {
+		// info 安装更新会重启应用，先二次确认
+		settingsOverlayConfirm({
+			title: t('settings.autoUpdate.restartNow'),
+			danger: true,
+			onOk: handleInstallUpdate,
+		});
+	}, [handleInstallUpdate, t]);
+
+	/** 版本卡片状态描述（区分「不支持自动更新」与「已是最新版本」） */
+	const statusSummary = useMemo(() => {
+		switch (updateStatus.state) {
+			case 'checking':
+				return t('settings.autoUpdate.checking');
+			case 'not-available':
+				return updateStatus.reason === 'unsupported'
+					? t('settings.autoUpdate.notAvailable')
+					: t('settings.autoUpdate.upToDate');
+			/* 详情卡片已展示完整状态，版本卡片不再重复文案 */
+			case 'available':
+			case 'downloading':
+			case 'downloaded':
+			case 'error':
+				return '';
+			default:
+				return t('settings.autoUpdate.lastCheck');
 		}
-	}, [shell, autoUpdateEnabled]);
+	}, [t, updateStatus]);
 
-	const handleToggleDifferential = useCallback(async () => {
-		if (!shell) return;
-		const newValue = !allowDifferential;
-		setAllowDifferential(newValue);
-		
-		try {
-			const settings = await shell.invoke('settings:get') as AppSettings;
-			await shell.invoke('settings:set', {
-				...settings,
-				autoUpdate: {
-					...settings.autoUpdate,
-					allowDifferential: newValue,
-				},
-			});
-		} catch (e) {
-			console.error('Failed to save differential setting:', e);
-		}
-	}, [shell, allowDifferential]);
-
-	const formatBytes = (bytes: number): string => {
-		if (bytes === 0) return '0 B';
-		const k = 1024;
-		const sizes = ['B', 'KB', 'MB', 'GB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(k));
-		return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
-	};
+	/** 设置保存在途时禁用开关 */
+	const settingsBusy = savingField !== null;
 
 	return (
 		<div className="ref-settings-panel">
-			<p className="ref-settings-lead">
-				{t('settings.autoUpdate.lead')}
-			</p>
+			<p className="ref-settings-lead">{t('settings.autoUpdate.lead')}</p>
 
 			{/* 版本信息 */}
 			<h2 className="ref-settings-subhead">{t('settings.autoUpdate.currentVersion')}</h2>
 			<div className="ref-settings-agent-card">
 				<div className="ref-settings-agent-card-row">
 					<div>
-						<div className="ref-settings-agent-card-title">
-							coding agent v{currentVersion}
-						</div>
-						<p className="ref-settings-agent-card-desc">
-							{updateStatus.state === 'not-available'
-								? t('settings.autoUpdate.notAvailable')
-								: updateStatus.state === 'available'
-									? `新版本 v${updateStatus.info.version} 可用`
-									: t('settings.autoUpdate.checkForUpdates')}
-						</p>
+						<div className="ref-settings-agent-card-title">coding agent v{currentVersion}</div>
+						{statusSummary && <p className="ref-settings-agent-card-desc">{statusSummary}</p>}
 					</div>
 					<button
 						type="button"
 						className="ref-settings-add-model"
 						onClick={handleCheckForUpdates}
-						disabled={checking || !autoUpdateEnabled || updateStatus.state === 'not-available'}
+						disabled={checking || !autoUpdateEnabled || settingsBusy}
+						aria-busy={checking}
 					>
-						{checking ? '检查中...' : '检查更新'}
+						{checking ? t('settings.autoUpdate.checking') : t('settings.autoUpdate.checkForUpdates')}
 					</button>
 				</div>
 			</div>
 
-			{/* 更新状态 */}
-			{updateStatus.state !== 'idle' && updateStatus.state !== 'not-available' && (
+			{/* 更新状态详情 */}
+			{updateStatus.state === 'available' && (
 				<div className="ref-settings-agent-card ref-settings-b1b-row-gap-lg">
-					{updateStatus.state === 'checking' && (
-						<div className="ref-settings-agent-card-row">
-							<div>
-								<div className="ref-settings-agent-card-title">正在检查更新...</div>
-								<p className="ref-settings-agent-card-desc">请稍候</p>
+					<div className="ref-settings-agent-card-row">
+						<div className="ref-settings-b1b-flex-col">
+							<div className="ref-settings-agent-card-title">
+								{t('settings.autoUpdate.availableVersion', { version: updateStatus.info.version })}
 							</div>
-						</div>
-					)}
-
-					{updateStatus.state === 'available' && (
-						<div className="ref-settings-agent-card-row">
-							<div className="ref-settings-b1b-flex-col">
-								<div className="ref-settings-agent-card-title">
-									发现新版本 v{updateStatus.info.version}
-								</div>
-								{updateStatus.info.releaseNotes && (
-									<p className="ref-settings-agent-card-desc ref-settings-b1b-release-notes">
-										{updateStatus.info.releaseNotes}
-									</p>
-								)}
-								<div className="ref-settings-b1b-actions">
-									<button
-										type="button"
-										className="ref-settings-add-model"
-										onClick={handleDownloadUpdate}
-										disabled={downloading}
-									>
-										{downloading ? '下载中...' : '立即下载'}
-									</button>
-								</div>
-							</div>
-						</div>
-					)}
-
-					{updateStatus.state === 'downloading' && (
-						<div className="ref-settings-agent-card-row">
-							<div className="ref-settings-b1b-flex-col">
-								<div className="ref-settings-agent-card-title">
-									正在下载更新... {updateStatus.progress.percent.toFixed(1)}%
-								</div>
-								<div className="ref-settings-b1b-progress">
-									<div className="ref-settings-b1b-progress-track">
-										<div
-											className="ref-settings-b1b-progress-bar"
-											style={{ width: `${updateStatus.progress.percent}%` }}
-										/>
-									</div>
-								</div>
-								<p className="ref-settings-agent-card-desc">
-									{formatBytes(updateStatus.progress.transferred)} / {formatBytes(updateStatus.progress.total)}
-									{updateStatus.progress.bytesPerSecond > 0 && (
-										<span className="ref-settings-b1b-rate">
-											({formatBytes(updateStatus.progress.bytesPerSecond)}/s)
-										</span>
-									)}
+							{updateStatus.info.releaseNotes && (
+								<p className="ref-settings-agent-card-desc ref-settings-b1b-release-notes">
+									{updateStatus.info.releaseNotes}
 								</p>
+							)}
+							<div className="ref-settings-b1b-actions">
+								<button
+									type="button"
+									className="ref-settings-add-model"
+									onClick={handleDownloadUpdate}
+									disabled={downloading || settingsBusy}
+									aria-busy={downloading}
+								>
+									{downloading ? t('settings.autoUpdate.downloading') : t('settings.autoUpdate.downloadNow')}
+								</button>
 							</div>
 						</div>
-					)}
+					</div>
+				</div>
+			)}
 
-					{updateStatus.state === 'downloaded' && (
-						<div className="ref-settings-agent-card-row">
-							<div>
-								<div className="ref-settings-agent-card-title">更新已下载完成</div>
-								<p className="ref-settings-agent-card-desc">重启应用以应用更新</p>
-								<div className="ref-settings-b1b-actions">
-									<button
-										type="button"
-										className="ref-settings-add-model"
-										onClick={() => {
-											// info 安装更新会重启应用，先二次确认
-											settingsOverlayConfirm({
-												title: t('settings.autoUpdate.restartNow'),
-												danger: true,
-												onOk: handleInstallUpdate,
-											});
-										}}
-									>
-										立即重启
-									</button>
+			{updateStatus.state === 'downloading' && (
+				<div className="ref-settings-agent-card ref-settings-b1b-row-gap-lg">
+					<div className="ref-settings-agent-card-row">
+						<div className="ref-settings-b1b-flex-col">
+							<div className="ref-settings-agent-card-title">
+								{t('settings.autoUpdate.downloading')} {updateStatus.progress.percent.toFixed(1)}%
+							</div>
+							<div className="ref-settings-b1b-progress">
+								<div className="ref-settings-b1b-progress-track">
+									<div
+										className="ref-settings-b1b-progress-bar"
+										style={{ width: `${updateStatus.progress.percent}%` }}
+									/>
 								</div>
 							</div>
+							<p className="ref-settings-agent-card-desc">
+								{formatBytes(updateStatus.progress.transferred)} / {formatBytes(updateStatus.progress.total)}
+								{updateStatus.progress.bytesPerSecond > 0 && (
+									<span className="ref-settings-b1b-rate">
+										({formatBytes(updateStatus.progress.bytesPerSecond)}/s)
+									</span>
+								)}
+							</p>
 						</div>
-					)}
+					</div>
+				</div>
+			)}
 
-					{updateStatus.state === 'error' && (
-						<div className="ref-settings-agent-card-row">
-							<div>
-								<div className="ref-settings-agent-card-title ref-settings-b1b-error-title">
-									更新错误
-								</div>
-								<p className="ref-settings-agent-card-desc">{updateStatus.message}</p>
+			{updateStatus.state === 'downloaded' && (
+				<div className="ref-settings-agent-card ref-settings-b1b-row-gap-lg">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('settings.autoUpdate.downloaded')}</div>
+							<p className="ref-settings-agent-card-desc">{t('settings.autoUpdate.restartHint')}</p>
+							<div className="ref-settings-b1b-actions">
+								<button
+									type="button"
+									className="ref-settings-add-model"
+									onClick={handleConfirmInstall}
+									disabled={installing}
+									aria-busy={installing}
+								>
+									{installing ? t('settings.autoUpdate.restarting') : t('settings.autoUpdate.restartNow')}
+								</button>
 							</div>
 						</div>
-					)}
+					</div>
+				</div>
+			)}
+
+			{updateStatus.state === 'error' && (
+				<div className="ref-settings-agent-card ref-settings-b1b-row-gap-lg">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title ref-settings-b1b-error-title">
+								{t('settings.autoUpdate.error')}
+							</div>
+							<p className="ref-settings-agent-card-desc">{updateStatus.message}</p>
+						</div>
+					</div>
 				</div>
 			)}
 
 			{/* 更新设置 */}
-			<h2 className="ref-settings-subhead">更新设置</h2>
+			<h2 className="ref-settings-subhead">{t('settings.autoUpdate.updateSettings')}</h2>
+			{saveError && (
+				<p className="ref-settings-agent-card-desc ref-settings-b1b-error-title" role="alert">
+					{saveError}
+				</p>
+			)}
 			<div className="ref-settings-agent-card">
 				<div className="ref-settings-agent-card-row">
 					<div>
@@ -314,10 +310,15 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 					</div>
 					<button
 						type="button"
-						className={`ref-settings-toggle ${autoUpdateEnabled ? 'is-on' : ''}`}
+						className={`ref-settings-toggle ${autoUpdateEnabled ? 'is-on' : ''} ${
+							settingsBusy ? 'ref-settings-b1b-toggle-dim' : ''
+						}`}
 						role="switch"
 						aria-checked={autoUpdateEnabled}
-						onClick={handleToggleAutoUpdate}
+						aria-busy={savingField === 'enabled'}
+						aria-label={t('settings.autoUpdate.enableAutoUpdate')}
+						onClick={toggleEnabled}
+						disabled={settingsBusy}
 					>
 						<span className="ref-settings-toggle-knob" />
 					</button>
@@ -339,8 +340,10 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 						}`}
 						role="switch"
 						aria-checked={allowDifferential}
-						onClick={handleToggleDifferential}
-						disabled={!autoUpdateEnabled}
+						aria-busy={savingField === 'allowDifferential'}
+						aria-label={t('settings.autoUpdate.allowDifferential')}
+						onClick={toggleDifferential}
+						disabled={!autoUpdateEnabled || settingsBusy}
 					>
 						<span className="ref-settings-toggle-knob" />
 					</button>

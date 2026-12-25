@@ -17,7 +17,7 @@ export type IdeAutoUpdateStatus =
   | { state: 'idle' }
   | { state: 'checking' }
   | { state: 'available'; info: { version: string; releaseDate?: string; releaseNotes?: string } }
-  | { state: 'not-available' }
+  | { state: 'not-available'; reason?: 'unsupported' }
   | { state: 'downloading'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
   | { state: 'downloaded'; platform: string; isSigned: boolean; downloadPath?: string }
   | { state: 'error'; message: string };
@@ -110,7 +110,7 @@ function mapStatus(host: HostUpdaterStatus, currentVersion: string): IdeAutoUpda
 function currentStatus(): IdeAutoUpdateStatus {
   const instance = ensureUpdater();
   if (!instance) {
-    return { state: 'not-available' };
+    return { state: 'not-available', reason: 'unsupported' };
   }
   return mapStatus(instance.getStatus() as HostUpdaterStatus, instance.getCurrentVersion());
 }
@@ -143,7 +143,11 @@ export default async function (
     // info 检查更新（dev 模式 AppUpdater 会报 skipped，映射为 error 态）
     case 'auto-update:check': {
       if (!instance) {
-        return { ok: true, state: 'not-available' } as { ok: true; state: 'not-available' };
+        return {
+          ok: true,
+          state: 'not-available',
+          reason: 'unsupported',
+        } as { ok: true; state: 'not-available'; reason: 'unsupported' };
       }
       try {
         await instance.checkForUpdates();

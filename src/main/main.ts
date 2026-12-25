@@ -1392,6 +1392,8 @@ const createWindow = async () => {
     const { createAppUpdater } = await mainLazyModules.openclawUpdater.load();
     const updater = createAppUpdater();
     updater.setMainWindow(win);
+    /* 启动后按 autoUpdate 设置自动检查一次（已打包且启用时），下载仍由用户确认 */
+    updater.scheduleStartupAutoCheck();
     Store.initRenderer();
   });
 
