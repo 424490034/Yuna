@@ -78,9 +78,10 @@ describe('启动路径静态导入约束', () => {
     expect(mainSource).toContain('start-express');
   });
 
-  it('osa-server 在主进程延后任务中主动启动，不依赖窗口', () => {
+  it('Super Agent 模块加载器在主进程延后任务中初始化，不依赖窗口', () => {
     expect(mainSource).toContain("name: 'start-osa-server'");
-    expect(mainSource).toContain('ensureOsaServer()');
+    expect(mainSource).toContain('startSuperAgentService()');
+    expect(mainSource).toContain('./utils/superAgent/SuperAgentServiceRuntime');
     expect(hasStaticImport(mainSource, './utils/osa/serverHost/osaServerHost')).toBe(
       false,
     );

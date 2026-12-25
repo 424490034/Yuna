@@ -1,5 +1,5 @@
 import { desktop } from './desktop'
-import { OSA_BASE } from './store'
+import { postIde } from './ideRpc'
 
 // 明亮 / 夜间：默认跟随系统，也可以在设置里固定一种。选择记在这台设备上（localStorage），不同设备各管各的。
 // 页面上实际用哪种写在 <html data-theme="light|dark">，CSS 按它取颜色；index.html 里有一小段在页面画出来之前先设好，免得闪一下。
@@ -40,10 +40,9 @@ export function setThemePref(pref: ThemePref, fromIde = false) {
 function syncColorModeToIde(pref: ThemePref) {
   const electron = (window as unknown as { electron?: { osa?: unknown } }).electron
   if (!electron?.osa) return
-  void fetch(OSA_BASE() + '/api/ide/settings/rpc', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ action: 'set', settings: { ui: { colorMode: pref } } }),
+  void postIde('/api/ide/settings/rpc', {
+    action: 'set',
+    settings: { ui: { colorMode: pref } },
   }).catch(() => { /* 主进程没起来就算了，本地已经生效 */ })
 }
 

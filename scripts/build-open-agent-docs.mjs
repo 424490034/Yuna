@@ -5,15 +5,14 @@
  *
  * 准备文档服务 Open Agent Docs（OAD）的可执行文件。
  *
- * 背景：资料库的「文档」分区要 osa-server 在**同目录**找到 `open-agent-docs` 程序
- * （见 rust/osa/crates/osa/src/docs.rs 的 find_bin）。上游只给 macOS / Linux 发官方产物，
+ * 背景：资料库的「文档」分区要 Super Agent 在**同目录**找到 `open-agent-docs` 程序。
+ * 上游只给 macOS / Linux 发官方产物，
  * Windows 从来没有二进制，所以这里：有官方产物就下载并校验 SHA256，没有就从固定 tag 的源码编译。
  *
  * 产物：resources/vendor/open-agent-docs/<platformId>-<arch>/open-agent-docs[.exe]
- * - build-osa-server.mjs 会把它复制进 resources/binaries/<platformId>-<arch>/osa-server/，随安装包分发
- * - dev 环境另外复制一份到 rust/osa/target/debug/，`npm run start:debug` 起的 osa-server 直接能用
+ * - 独立 Super Agent 模块构建时经 --oad 传入本脚本产物（在 yuna-platform-rust 仓库完成签名打包）
  *
- * 版本必须和 rust/osa/crates/osa/Cargo.toml 里的 open-agent-docs 一致，升级时三处一起改：
+ * 版本必须和独立 Super Agent 仓库 superAgent/crates/osa/Cargo.toml 里的 open-agent-docs 一致，升级时一起改：
  * Cargo.toml、这里、.gitignore 不受影响但 resources/vendor 要重新生成。
  *
  * 用法：
@@ -132,7 +131,7 @@ function run(cmd, args, cwd) {
   }
 }
 
-/** cargo 不在 PATH 时用 rustup 默认位置（和 build-osa-server.mjs 一致） */
+/** cargo 不在 PATH 时用 rustup 默认位置（与独立 Super Agent 仓库的构建脚本一致） */
 function resolveCargo() {
   if (process.env.CARGO) {
     return process.env.CARGO;
@@ -199,7 +198,7 @@ async function useOfficial() {
   copyFileSync(bin, outBin);
 }
 
-/** dev 的 osa-server 从 rust/osa/target/debug 起来，同目录放一份就能直接找到 */
+/** 兼容旧的本地调试目录：目录存在时放一份，便于已构建的本地 Super Agent 直接找到 */
 function copyToDev() {
   const devDir = join(ROOT, 'rust', 'osa', 'target', 'debug');
   if (!existsSync(devDir)) {

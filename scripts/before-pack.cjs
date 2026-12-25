@@ -37,29 +37,6 @@ function ensureBuiltinTeamCatalog() {
   execFileSync(process.execPath, [scriptPath, '--ensure'], { stdio: 'inherit' });
 }
 
-/**
- * 准备文档服务 open-agent-docs（资料库-文档）：osa-server 启动时按「同目录」找它，
- * 所以必须和 osa-server 放在一起随包分发。
- * 缺失时按目标平台准备：macOS/Linux 下载官方产物并校验 SHA256，Windows 从固定 tag 源码编译；
- * 失败中断打包（打完了才发现缺文档服务，代价更高）。
- */
-function ensureOpenAgentDocs(platform, arch) {
-  const root = join(__dirname, '..');
-  const platformKey = platform === 'win32' ? 'win' : platform === 'darwin' ? 'mac' : 'linux';
-  const exeName = platformKey === 'win' ? 'open-agent-docs.exe' : 'open-agent-docs';
-  const vendorBin = join(root, 'resources', 'vendor', 'open-agent-docs', `${platform}-${arch}`, exeName);
-  if (!existsSync(vendorBin)) {
-    console.log(`[before-pack] open-agent-docs 缺失（${platform}-${arch}），开始准备 …`);
-    execFileSync(process.execPath, [join(__dirname, 'build-open-agent-docs.mjs'), '--platform', platformKey, '--arch', arch], {
-      stdio: 'inherit',
-    });
-  }
-  const destDir = join(root, 'resources', 'binaries', `${platform}-${arch}`, 'osa-server');
-  mkdirSync(destDir, { recursive: true });
-  copyFileSync(vendorBin, join(destDir, exeName));
-  console.log(`[before-pack] ✅ open-agent-docs 已就位: ${join(destDir, exeName)}`);
-}
-
 // 所有支持的预构建平台包列表
 // 添加新的预构建包时，在此数组中添加即可
 const PACKAGES = [
@@ -452,23 +429,20 @@ exports.default = async function (context) {
     }
   }
 
-  // 2. 准备文档服务 open-agent-docs（缺失时按目标平台下载或源码构建）
-  ensureOpenAgentDocs(platform, arch);
-
-  // 3. 校验内置团队专家目录完整性（缺失时自动从上游拉取）
+  // 2. 校验内置团队专家目录完整性（缺失时自动从上游拉取）
   ensureBuiltinTeamCatalog();
 
-  // 4. 断言当前平台所需的包已安装
+  // 3. 断言当前平台所需的包已安装
   assertPrebuiltPackages(platform, arch);
 
-  // 5. 计算需要保留的包
+  // 4. 计算需要保留的包
   const currentKeepPackages = keepPackages(platform, arch);
   console.log(`[before-pack] 保留 ${currentKeepPackages.length}/${PACKAGES.length} 个平台包:`);
   for (const pkg of currentKeepPackages) {
     console.log(`  ✅ ${pkg}`);
   }
 
-  // 6. 生成排除规则：静态已知包与依赖清单动态检测结果合并，覆盖新增的 DSH 原生包
+  // 5. 生成排除规则：静态已知包与依赖清单动态检测结果合并，覆盖新增的 DSH 原生包
   const excludePackages = PACKAGES.filter((p) => !currentKeepPackages.includes(p));
   // 使用 **/node_modules/ 前缀匹配任意深度的嵌套 node_modules
   // 例如部分依赖内部嵌套了全部平台变体作为 optionalDependencies
@@ -483,7 +457,7 @@ exports.default = async function (context) {
     `[before-pack] 动态检测到 ${nativeFilter.incompatiblePackageNames.length} 个不兼容平台包`,
   );
 
-  // 7. 将排除规则注入 electron-builder 配置
+  // 6. 将排除规则注入 electron-builder 配置
   // 使用 context.packager.config 直接修改运行时的打包配置
   const files = context.packager.config.files;
   if (Array.isArray(files)) {

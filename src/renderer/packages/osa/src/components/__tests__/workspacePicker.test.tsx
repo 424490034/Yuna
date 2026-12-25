@@ -8,12 +8,12 @@ jest.mock('../../store', () => ({
 type NodeRpcBody = { action: string; args: unknown[] };
 type FetchReply = { ok: boolean; data: unknown };
 
-/** 构造 nodeServer 统一成功响应 */
+/** 构造 nodeServer 成功响应（workspace RPC 直接返回 { ok, ... }，没有 success/data 信封） */
 function reply(data: unknown): Response {
 	return {
 		ok: true,
 		status: 200,
-		json: async () => ({ success: true, data }),
+		json: async () => data,
 	} as Response;
 }
 

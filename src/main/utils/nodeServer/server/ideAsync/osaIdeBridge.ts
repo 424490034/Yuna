@@ -259,6 +259,24 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
   'team.stats': (body) => handleTeamCoreBridge('team.stats', body),
   'team.archive': (body) => handleTeamCoreBridge('team.archive', body),
   'team.report': (body) => handleTeamCoreBridge('team.report', body),
+  /** IDE 内置联网搜索：args[0] = {query}；复用宿主已配置的搜索链，供 SA 的 web_search 使用 */
+  'web.search': async (body) => {
+    const payload = (body.args?.[0] ?? {}) as Record<string, unknown>;
+    const query = String(payload.query ?? '').trim();
+    if (!query) {
+      return { ok: false, error: 'invalid-payload' };
+    }
+    return runBuiltinWebTool('web__search', { query });
+  },
+  /** IDE 内置读网页：args[0] = {url}；供 SA 的 fetch_url 使用 */
+  'web.fetch': async (body) => {
+    const payload = (body.args?.[0] ?? {}) as Record<string, unknown>;
+    const url = String(payload.url ?? '').trim();
+    if (!url) {
+      return { ok: false, error: 'invalid-payload' };
+    }
+    return runBuiltinWebTool('web__fetch', { urls: [url] });
+  },
   /** 桥健康/能力声明 */
   'bridge.info': async () => ({ ok: true, bridge: 'osa-ide', version: 1 }),
   /** 查询常用浏览器 relay 状态：args[0] = {ensure?: boolean}；ensure 时按需拉起中继与升级扩展 */
@@ -311,6 +329,27 @@ const handlers: Record<string, (body: BridgeBody) => Promise<unknown>> = {
     }
   },
 };
+
+/**
+ * 调 IDE 主进程已注册的内置工具：返回 { ok, text }，文本原样转交 SA 模型。
+ * 只在桥请求线程里懒加载工具注册表，避免桥模块加载期就拉起全部内置依赖。
+ */
+async function runBuiltinWebTool(
+  name: string,
+  input: Record<string, unknown>,
+): Promise<unknown> {
+  try {
+    const { getToolRegistry } = await import('../../../aiRuntime/core/tools');
+    const entry = getToolRegistry().getByName(name);
+    if (!entry || typeof entry.tool?.execute !== 'function') {
+      return { ok: false, error: 'tool-unavailable' };
+    }
+    const result: unknown = await entry.tool.execute(input);
+    return { ok: true, text: typeof result === 'string' ? result : JSON.stringify(result) };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
 
 /** 注册桥路由（挂在 /osa-bridge 下；独立于 /api 的 localNetworkCheck） */
 export function osaIdeBridgeMiddleware(): express.RequestHandler {

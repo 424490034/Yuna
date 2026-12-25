@@ -14,6 +14,7 @@ import http from 'node:http';
 import type { Express, Request, Response } from 'express';
 
 import { ensureOsaServer, osaServerPort } from '../serverHost/osaServerHost';
+import { getOrCreateSuperAgentService } from '../../superAgent/SuperAgentServiceRuntime';
 
 /** 代理命中前缀（与渲染层 OSA_BASE 一致） */
 const PROXY_PREFIX = '/osa';
@@ -69,7 +70,14 @@ export function registerOsaProxyUpgrade(server: import('node:http').Server): voi
 		// info osa-server 的 same_origin 检查比对 Origin 与 Host 头；页面 Origin 是 nodeServer/vite 的
 		// info 端口，直接透传会被判跨域拒绝（WS 一直 CONNECTING、发送按钮失效）。改写 Origin 与
 		// info Host 一致后上游视为同域（反代是 osa 部署形态的标准用法，语义等同浏览器直连）。
-		const headers = { ...req.headers, host: `127.0.0.1:${port}` };
+		const headers: Record<string, string | string[] | undefined> = {
+			...req.headers,
+			host: `127.0.0.1:${port}`,
+		};
+		const hostToken = getOrCreateSuperAgentService().getHostToken();
+		if (hostToken) {
+			headers['x-yuna-host-token'] = hostToken;
+		}
 		if (headers.origin) {
 			headers.origin = `http://127.0.0.1:${port}`;
 		}
@@ -119,6 +127,10 @@ async function proxyOnce(req: Request, res: Response): Promise<void> {
 	}
 	// info 同 WS：HTTP 写请求也过 osa 的 same_origin 检查（POST/PUT/PATCH/DELETE），Origin 需与 Host 一致
 	const headers: Record<string, unknown> = { ...req.headers, host: `127.0.0.1:${port}` };
+	const hostToken = getOrCreateSuperAgentService().getHostToken();
+	if (hostToken) {
+		headers['x-yuna-host-token'] = hostToken;
+	}
 	if (headers.origin) {
 		headers.origin = `http://127.0.0.1:${port}`;
 	}

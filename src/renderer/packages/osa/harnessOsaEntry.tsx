@@ -27,6 +27,7 @@ import './src/page.css';
 import './src/components/DocHistory.css';
 // info 挂载 OSA App（内部相对 import 路径保持不变）
 import OsaApp from './src/App';
+import { SuperAgentModuleGate } from './src/components/SuperAgentModuleGate';
 
 // info 只有当前文档确实是 OSA 页面（osa.html）时才执行入口副作用。
 // info 该入口 bundle 可能因拆包被其它窗口（桌宠/IDE/桌面）import；一旦被 import 即会执行下面
@@ -143,7 +144,9 @@ void (async () => {
 	handleExternalLinks();
 	root.render(
 		<AppErrorBoundary>
-			<OsaApp />
+			<SuperAgentModuleGate>
+				<OsaApp />
+			</SuperAgentModuleGate>
 		</AppErrorBoundary>,
 	);
 

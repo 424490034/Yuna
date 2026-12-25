@@ -1,21 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { BotWorkspace } from '../types'
-import { OSA_BASE } from '../store'
+import { postIde } from '../ideRpc'
 import { t } from '../i18n'
 import { Icon } from '../icons'
-
-// nodeServer 直连调用（裸 /api，POST 直连，不使用统一请求封装）：
-// /osa 前缀会被反代给 osa-server，工作区 RPC 只在 nodeServer 上
-const nodePost = async <T,>(path: string, body: unknown): Promise<T> => {
-  const r = await fetch(OSA_BASE() + path, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  const j = await r.json().catch(() => null)
-  if (!r.ok || !j || j.success !== true) throw new Error((j && j.error) || `HTTP ${r.status}`)
-  return j.data as T
-}
 
 const base_name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p
 
@@ -28,7 +15,7 @@ export default function WorkspacePicker({ value, onChange, extraCandidates = [] 
 
   useEffect(() => {
     let live = true
-    nodePost<{ paths?: string[]; recents?: { path: string; kind: string }[] }>('/api/ide/workspace/rpc', {
+    postIde<{ paths?: string[]; recents?: { path: string; kind: string }[] }>('/api/ide/workspace/rpc', {
       action: 'workspace:listRecents', args: [],
     })
       .then(d => {
@@ -52,7 +39,7 @@ export default function WorkspacePicker({ value, onChange, extraCandidates = [] 
     setPicking(true)
     setErr('')
     try {
-      const picked = await nodePost<{ ok?: boolean; canceled?: boolean; path?: string }>('/api/ide/workspace/rpc', {
+      const picked = await postIde<{ ok?: boolean; canceled?: boolean; path?: string }>('/api/ide/workspace/rpc', {
         action: 'workspace:pickDirectory', args: [],
       })
       if (!picked.ok || !picked.path) return   // 用户取消选择

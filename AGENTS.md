@@ -74,6 +74,7 @@ src/
   - 视觉规格沿用既有共享类定义：卡片 `1px solid var(--void-border-soft)` + `var(--void-bg-1)`，标题/描述/标签字号取既有类（卡片标题 14px/600、列表行标题 13px/600、描述 12px/`var(--void-fg-3)`、行内标签 12px/`var(--void-fg-2)`），字段行间距 6px、区块间距 12px；
   - 对话框优先沿用 `ThemeModal` 范式；确需 Drawer 时必须使用同一套 `--void-*` 令牌与卡片排版，禁止 antd 默认外观直接裸用；
   - 交付前必须在明暗两套主题下实机核对视觉与文字间距（字间/行间不得粘连）。
+- **表单选择行（全局 UI 规则）**：字段行里的 checkbox、radio、switch 必须与说明文字横排（控件在左、文字在右、垂直居中），不得继承纵向 `.field` 的 `flex-direction: column` 而让控件独占一行；新增选择行沿用 SA 的 `.field:has(> input[type='checkbox'], > input[type='radio'], > .switch)` 兜底规则，不能只写 `display: flex` 而不覆盖 `flex-direction`。
 
 **路径别名**
 

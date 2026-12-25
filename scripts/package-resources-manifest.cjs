@@ -78,17 +78,6 @@ const REQUIRED_RESOURCE_LAYOUT = [
     requiredFiles: ['agent/system-base.md', 'tool/browser.md'],
   },
   {
-    // info vendored OSA 服务端：build-osa-server.mjs 产出，生产 osaServerHost 唯一解析来源。
-    // info 文件名随平台不同（win 为 osa-server.exe），先按平台各自登记。
-    id: 'osa.server',
-    category: 'osa',
-    platforms: ['win'],
-    from: 'resources/binaries/win32-x64/osa-server',
-    to: 'binaries/osa-server',
-    sourceKind: 'build',
-    requiredFiles: ['osa-server.exe'],
-  },
-  {
     // info CUA Windows 平台产物：共享纹理插件、Windows provider helper、动画 helper、应用捕获 helper 与 MCP 启动入口。
     id: 'cua.win-artifacts',
     category: 'cua',

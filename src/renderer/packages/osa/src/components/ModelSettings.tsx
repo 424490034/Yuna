@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { api, OSA_BASE, setSettings, useStore } from '../store'
+import { IdeRpcError, postIde } from '../ideRpc'
 import { Icon } from '../icons'
 import { lang, locale, t, tc, tn } from '../i18n'
 import type { ModelItem, ModelList, Preset, Provider, Role, Settings as S } from '../types'
@@ -31,9 +32,7 @@ const ideLocalBaseUrl = () => `${OSA_BASE()}${IDE_LOCAL_PATH}/v1`
 const isIdeLocalUrl = (url?: string) => !!url && url.replace(/\/$/, '').endsWith(`${IDE_LOCAL_PATH}/v1`)
 const fetchIdeLocalEmbedding = async (): Promise<IdeLocalEmbedding | null> => {
   try {
-    const r = await fetch(OSA_BASE() + IDE_LOCAL_PATH + '/status', { method: 'POST' })
-    const j = await r.json().catch(() => null)
-    if (j?.success && j.data) return j.data as IdeLocalEmbedding
+    return await postIde<IdeLocalEmbedding>(IDE_LOCAL_PATH + '/status', {})
   } catch { /* IDE 接口不可用时按不可用处理 */ }
   return null
 }
@@ -151,13 +150,15 @@ function keyText(p: Provider) {
 // 断开从 IDE 导入的服务：宿主侧治本（清网关标记/投影排除 + 重写 config + 重启 osa-server），
 // 返回是否断开成功。account-not-found = 该 config 来源不是导入链路的（默认模板投影），删了也会回来
 async function ideImportRemove(name: string) {
-  const r = await fetch(`${OSA_BASE()}/api/ide/osa-import/remove`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ providerName: name }),
-  }).then(r => r.json()).catch(() => null)
-  if (r?.ok) return true
-  if (r?.error === 'account-not-found') throw new Error(t('这个服务来自默认模板，不是从 IDE 导入的，删了也会自动回来'))
-  throw new Error(r?.error || t('断开失败'))
+  try {
+    await postIde('/api/ide/osa-import/remove', { providerName: name })
+    return true
+  } catch (e) {
+    if (e instanceof IdeRpcError && e.code === 'account-not-found') {
+      throw new Error(t('这个服务来自默认模板，不是从 IDE 导入的，删了也会自动回来'))
+    }
+    throw e instanceof Error ? e : new Error(t('断开失败'))
+  }
 }
 
 function ProviderRow({ p, onEdit, onRemoved }: { p: Provider; onEdit: () => void; onRemoved?: () => void }) {

@@ -28,6 +28,17 @@ jest.mock('../../../aiRuntime/ide/browser/browserRelayCore', () => ({
 	readBrowserRelayStatus: mockReadBrowserRelayStatus,
 	resolveBrowserRelayEngineBuild: jest.fn(() => '2.4.0+test'),
 }));
+/** IDE 内置联网工具的执行替身 */
+const mockToolExecute = jest.fn(async (..._args: unknown[]) => '{"results":[]}');
+/** 只暴露 web__search / web__fetch 两个内置工具条目 */
+jest.mock('../../../aiRuntime/core/tools', () => ({
+	getToolRegistry: () => ({
+		getByName: (name: string) =>
+			name === 'web__search' || name === 'web__fetch'
+				? { tool: { execute: mockToolExecute } }
+				: undefined,
+	}),
+}));
 
 import { runChatRpcAction } from './chatRpc';
 import { getIdeWin, openIdeWin } from '../../../routerWin/ide/win';
@@ -291,4 +302,43 @@ it('team.update 未知动作/缺信封返回 ok:false 且带错误码（不崩�
 	const payload = (res as unknown as { payload?: { ok?: boolean; code?: string } }).payload;
 	expect(payload?.ok).toBe(false);
 	expect(payload?.code).toBe('TEAM_TASK_INVALID');
+});
+
+it('web.search 调 IDE 内置 web__search 并把文本带回桥响应', async () => {
+	mockToolExecute.mockResolvedValueOnce('{"results":[{"title":"A"}]}');
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, {
+		action: 'web.search',
+		args: [{ query: '今天的 AI 新闻' }],
+	});
+	await MIDDLEWARE(req, res, () => undefined);
+	expect(mockToolExecute).toHaveBeenCalledWith({ query: '今天的 AI 新闻' });
+	expect((res as unknown as { payload?: unknown }).payload).toEqual({
+		ok: true,
+		text: '{"results":[{"title":"A"}]}',
+	});
+});
+
+it('web.fetch 调 IDE 内置 web__fetch（单链接包装成 urls）', async () => {
+	mockToolExecute.mockResolvedValueOnce('# 正文');
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, {
+		action: 'web.fetch',
+		args: [{ url: 'https://example.com/a' }],
+	});
+	await MIDDLEWARE(req, res, () => undefined);
+	expect(mockToolExecute).toHaveBeenCalledWith({ urls: ['https://example.com/a'] });
+	expect((res as unknown as { payload?: unknown }).payload).toEqual({ ok: true, text: '# 正文' });
+});
+
+it('web.search 缺 query 时拒绝且不调内置工具', async () => {
+	mockToolExecute.mockClear();
+	const token = newIdeBridgeToken();
+	const { req, res } = makeReqRes(token, { action: 'web.search', args: [{}] });
+	await MIDDLEWARE(req, res, () => undefined);
+	expect(mockToolExecute).not.toHaveBeenCalled();
+	expect((res as unknown as { payload?: unknown }).payload).toEqual({
+		ok: false,
+		error: 'invalid-payload',
+	});
 });

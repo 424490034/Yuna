@@ -8,7 +8,8 @@
 // IDE 提供商各一张卡（直连——密钥一起带过去存进 OSA 保险库），不再用复选框切换。
 import { useEffect, useState, type ReactNode } from 'react'
 import type { LocalModelGatewayView } from '../../../../../shared/ide/localModelGateway'
-import { api, OSA_BASE, setSettings, useStore } from '../store'
+import { api, setSettings, useStore } from '../store'
+import { postIde } from '../ideRpc'
 import { t } from '../i18n'
 import type { Settings as S } from '../types'
 import { ProviderBadge } from './ModelSettings'
@@ -50,12 +51,7 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
     ;(async () => {
       try {
         // 直连 nodeServer（裸 /api）：/osa 前缀会被反代给 osa-server，那边没有这个路由
-        const r = await fetch(OSA_BASE() + '/api/ide/osa-import/sources', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
-        })
-        const data = await r.json().catch(() => null)
+        const data = await postIde<SourcesResp>('/api/ide/osa-import/sources', {})
         if (live) setSnap(data)
       } catch (e) {
         if (live) setSnap({ ok: false, error: (e as Error).message })
@@ -71,26 +67,12 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
   const prov = providers.find(x => `accountId:${x.accountId}` === pick)
   const models = prov?.models || []
 
-  // nodeServer 管理接口直连调用（/api 前缀裸 payload；信封 {success, data}）
-  const nodePost = async <T,>(path: string, body: unknown): Promise<T> => {
-    const r = await fetch(OSA_BASE() + path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    const j = await r.json().catch(() => null)
-    if (!r.ok || !j || j.success !== true) {
-      throw new Error((j && j.error) || `HTTP ${r.status}`)
-    }
-    return j.data as T
-  }
-
   // 网关导入：复用/快捷生成绑定该账户的本地模型网关，SA provider 指向 127.0.0.1:<端口>/v1，
   // api_key 用网关自己的 key（不出本机）。模型名原样传给网关，网关按模型名路由到底层供应商。
   // 绑定的 providerId 用上游真实账户 id（与本 RPC 同口径），网关按地址路由时必然解析得到。
   // 账户选定：网关绑定了多个账户时用导入时选的模型名反查所属账户，选不了取第一个。
   const importViaGateway = async (): Promise<string> => {
-    const list = await nodePost<{ gateways?: LocalModelGatewayView[] }>('/api/ai/local-model-gateway/list', {})
+    const list = await postIde<{ gateways?: LocalModelGatewayView[] }>('/api/ai/local-model-gateway/list', {})
     const accounts = providers.map(p => p.accountId)
     // 复用规则：已启用且绑定含任一可导入账户的最早网关（未运行就顺手拉起，start 幂等）
     let target = (list.gateways || [])
@@ -106,7 +88,7 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
     }
     if (!target) {
       bound = bound || providers.find(p => p.isDefault) || providers[0]
-      target = await nodePost<LocalModelGatewayView>('/api/ai/local-model-gateway/create', {
+      target = await postIde<LocalModelGatewayView>('/api/ai/local-model-gateway/create', {
         name: 'SA·' + (bound.label || bound.accountId),
         mode: 'single',
         providers: [{
@@ -125,7 +107,7 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
       })
     }
     if (!target.status?.running) {
-      const after = await nodePost<{ gateways?: LocalModelGatewayView[] }>('/api/ai/local-model-gateway/start', { id: target.id })
+      const after = await postIde<{ gateways?: LocalModelGatewayView[] }>('/api/ai/local-model-gateway/start', { id: target.id })
       target = (after.gateways || []).find(g => g.id === target!.id) || target
       if (!target.status?.running) throw new Error(t('本地模型网关启动失败'))
     }
@@ -149,13 +131,9 @@ export default function IdeImport({ onBack, onDone }: { onBack: () => void; onDo
       })
     }
     // 写标记：宿主桥接据此在 osa-server 重启时继续投影网关（不读全局密钥）
-    await fetch(OSA_BASE() + '/api/ide/settings/rpc', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        action: 'set',
-        settings: { superAgentGateway: { gatewayId: target.id, gatewayName: target.name, providerName: name, model } },
-      }),
+    await postIde('/api/ide/settings/rpc', {
+      action: 'set',
+      settings: { superAgentGateway: { gatewayId: target.id, gatewayName: target.name, providerName: name, model } },
     })
     return name
   }
