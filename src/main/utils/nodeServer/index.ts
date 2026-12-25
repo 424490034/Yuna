@@ -26,7 +26,10 @@ import { registerPageRouter } from './utils/registerPageRouter';
 import { appPath, isDevelopment } from '../../config/config';
 import { registerManageRoutes } from './shareHtml';
 // info 插件扩展路由（cordis ctx.connection.fetch.register 的 Express 承载）
-import { installCordisConnectionRoutes } from './utils/cordisConnectionRoutes';
+import {
+  installCordisConnectionRoutes,
+  installCordisPluginPageApiAlias,
+} from './utils/cordisConnectionRoutes';
 import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
@@ -202,6 +205,9 @@ export async function openServe(mainWindow: BrowserWindow) {
   if (!isDevelopment) {
     app.use(express.static(path.join(appPath, 'dist-electron', 'renderer')));
   }
+
+  // info 先改写页面相对插件 API（/packages/ide/api/... → /plugin-api/api/...），再进入插件路由反代
+  installCordisPluginPageApiAlias(app);
 
   // info 插件路由反代：把页面 origin 的插件路由（/plugins/... 与插件运行时注册前缀）转发到 cordis webServer
   //      （必须在 dev 的 vite 反代之前注册，避免被当回页面路由打回 vite 造成回环）
