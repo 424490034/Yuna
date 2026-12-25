@@ -171,3 +171,18 @@
 - 测试：Rust `cargo test -p osa -- --test-threads=1 team routines worker audit` 31 passed；Jest OSA 10 套件 66 例、main team 12 套件 106 例、osaIdeBridge 15 例全过；typecheck:changed / lint:changed / rules:check 通过。
 - 清理：验收实例 electron 进程树、vite、osa-server、browser-relay 原生宿主已停；CDP 端口 19774 / Inspector 19775 / PORT 18770 已释放；隔离 userData 副本、验收工作区与临时脚本/日志已删。测试期间未触碰其他 worktree 的 electron 实例。
 - 未覆盖：审批拒绝/恢复、网络失败、超长输入等破坏性场景本轮未重跑（前序轮已有单测/部分实机）；本轮聚焦 R2.3 / R3.5 / R3.6 新面与团队开关回归。
+
+### 996day 实机验收记录（2026-12-25 上午 · 复验轮）
+
+- 环境：996day profile 再镜像为隔离 userData `node_modules/.cache/yuna-debug-userdata-sav4`（验收后已删）；PORT=18771 / CDP=19776 / Inspector=19777；群共享工作区经群设置改为临时目录 `node_modules/.cache/sa-accept-ws-1225b`（验收后已删）；vite 走 `pnpm start:debug`，Electron 手工直启（NODE_ENV=development）。注意：手工直启必须等 vite 日志出现 `built in`（主进程产物构建完成）后再拉起 Electron；本次首启因端口刚监听就启动 Electron，窗口停在 about:blank（title Yuna、URL 空），等构建完成后重启即正常。
+- 复验结果（真实模型，页面输入框/按钮操作）：
+  1. 只改群共享工作区后团队开关保持勾选，DB team_enabled=1，Team Core workspace 同步为临时目录（72dcf7f70 修复在实机生效）。
+  2. 首条消息明确「直接建卡、不派生后台任务」后，lead 单轮用团队工具建出 task-1「验收·文案：80字新年活动文案」（member-1/成员B）与 task-2「验收·校对：校对新年文案错别字并给修改意见」（member-2/成员C，依赖 task-1），回复里带出任务编号。
+  3. 消息任务编号渲染出 4 个 `.msg-task-ref` 徽标；从「群聊」tab 点 task-2 → 任务板挂载并展开 task-2（aria-expanded=true）；切回「群聊」卸载任务板后点 task-1 → 自动切到「团队任务」并展开 task-1。
+  4. @成员B 认领并完成任务（真实模型 claim→complete）→ 画像显示 member-1（成员B）100% / member-2（成员C）0%，最近任务行正确；详情区显示创建者/创建时间/写范围。
+  5. 点「归档已完成任务」→ 提示「已归档 1 个已完成任务」，任务板只剩 task-2，归档按钮随无已完成任务而禁用；sa-group_4.json 中 task-1 archivedAt=true、revision 4。
+  6. 点「导出本周周报」→ 下载 `team-weekly-2026-12-21.md`；内容核对：概览（本周完成 1 / 本周新建 2 / 当前待认领 1）、成员产出表、本周完成含已归档 task-1、本周新建 2 条、仍未完成 task-2。
+  7. 边界：点已归档 task-1 的徽标 → 任务板节点 1→1、无 alert、不渲染 task-1（静默忽略）；空输入回车 → `.msg` 8→8、不发送、输入框仍可见。
+  8. 重启（结束 Electron 后重拉、重新从桌面图标打开 SA、进入群）：团队任务 tab 仍展示 task-2（共 1 项），task-1 仍隐藏，画像 100% / 0% 与最近任务不变 → 持久化与重启恢复通过。
+- 本轮未发现新的代码缺陷；上述启动时序（等 `built in` 再拉 Electron）已记入实机操作注意。
+- 清理：验收 electron/vite/osa-server 进程树已停，18771/19776/19777 端口已释放；临时脚本、日志、sav4 userData 与验收工作区已删（另有旧 sav3 残目录一并清理）。
