@@ -26,6 +26,16 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(ids.has('session-telemetry-otel')).toBe(false);
   });
 
+  it('官方 web 注册表服务行启用，默认 provider 与工具行保持禁用', () => {
+    const ids = new Set(rows.map((row) => row.id));
+    expect(ids.has('web')).toBe(true);
+    expect(rows.find((row) => row.id === 'web')?.name).toBe('@deepseek-ai/dsh-web');
+    expect(ids.has('web-search-deepseek')).toBe(false);
+    expect(ids.has('web-deepseek-api')).toBe(false);
+    expect(ids.has('web-fetch-http')).toBe(false);
+    expect(ids.has('tool-web')).toBe(false);
+  });
+
   it('宿主等价实现覆盖的行被禁用（如 approval / jobs）；commands/skills 官方行启用', () => {
     const ids = new Set(rows.map((row) => row.id));
     expect(ids.has('approval')).toBe(false);

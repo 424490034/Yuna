@@ -112,8 +112,8 @@ function buildHostOverlay(): CordisBundleOverlay {
     'tool-subagent-control': { disabled: true },
     'command-goal': { disabled: true },
     'plan-mode': { disabled: true },
-    // info 官方 web 搜索族：网络检索能力，暂不启用
-    'web': { disabled: true },
+    // info 官方 web 注册表服务行保留启用：第三方插件经 ctx.web.registerSearchProvider/registerFetchProvider
+    //      注册自己的网络能力并注入 ['web']；默认 DeepSeek/HTTP provider 与 tool-web 工具面仍禁用
     'web-search-deepseek': { disabled: true },
     'web-deepseek-api': { disabled: true },
     'web-fetch-http': { disabled: true },

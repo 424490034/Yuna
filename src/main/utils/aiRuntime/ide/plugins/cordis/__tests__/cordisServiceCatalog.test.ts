@@ -38,6 +38,8 @@ describe('cordisServiceCatalog', () => {
     }
     expect(isClientUiServiceKey('sessionPanelActivities')).toBe(true);
     expect(listServiceCatalog().some((entry) => entry.key === 'sessionPanelActivities')).toBe(false);
+    // info 官方 web 注册表服务行启用：web 进入 L1 声明集（工具与默认 provider 仍禁用）
+    expect(declared).toContain('web');
   });
 
   it('登记后目录正确反映已提供状态', () => {

@@ -63,7 +63,7 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'execHostPolicy', level: 'L3', providedBy: 'exec-host/exec-host', summary: '执行主机策略' },
   { key: 'execHosts', level: 'L3', providedBy: 'exec-host/exec-host', summary: '执行主机注册与控制面' },
   // info 网络与连接
-  { key: 'web', level: 'L2', providedBy: 'web/web', summary: '网络请求能力（宿主网络栈可桥接）' },
+  { key: 'web', level: 'L1', providedBy: '@deepseek-ai/dsh-web（bundle 行 web，仅注册表；默认 provider 与工具行保持禁用）', summary: '网络能力提供方注册表（生态插件可注册 search/fetch provider）' },
   { key: 'webServer', level: 'L1', providedBy: '@deepseek-ai/dsh-host-webserver', summary: '插件 Web 服务器（官方包承载插件 HTTP 面板与静态资源）' },
   { key: 'webApp', level: 'L3', providedBy: 'bundle/web-app', summary: 'Web 应用装配' },
   { key: 'webhookRuntime', level: 'L2', providedBy: 'experimental/webhook', summary: 'Webhook 运行时' },
