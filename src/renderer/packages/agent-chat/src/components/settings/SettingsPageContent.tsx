@@ -754,7 +754,7 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 									<PluginSlotGroup
 										slotIds={[
 											'settings.general.group',
-											'settings.general.item',
+											// DSH 官方主题插件的外观与字号项已并入 Yuna「外观」Tab，这里不再平铺渲染，避免两套外观设置并存
 											'settings.general.group.display.item',
 											'settings.general.group.interaction.item',
 											'settings.general.group.notifications.item',

@@ -20,6 +20,8 @@ import {
 import { useI18n } from '../../i18n';
 import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import { VoidSelect } from '../common/VoidSelect';
+import { ThemeField } from './AppearanceThemeField';
+import { SessionContentFontSizeField } from './SessionContentFontSizeField';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import { settingsOverlayConfirm } from './SettingsOverlayShells';
 import {
@@ -322,26 +324,6 @@ type Props = {
 	/** shell（开机动画偏好经 settings:set ui 域落盘；缺省时仅写本地缓存） */
 	shell?: ShellLike;
 };
-
-function ThemeField({
-	label,
-	description,
-	children,
-}: {
-	label: string;
-	description?: string;
-	children: ReactNode;
-}) {
-	return (
-		<div className="ref-appearance-theme-row">
-			<div className="ref-appearance-theme-row-copy">
-				<div className="ref-appearance-theme-row-label">{label}</div>
-				{description ? <p className="ref-appearance-theme-row-desc">{description}</p> : null}
-			</div>
-			<div className="ref-appearance-theme-row-control">{children}</div>
-		</div>
-	);
-}
 
 /** 预设项类型（ThemePresetPicker 数据源） */
 type ThemePresetOption = {
@@ -806,6 +788,7 @@ export function SettingsAppearancePanel({ value, onChange, effectiveColorScheme,
 							<span>px</span>
 						</div>
 					</ThemeField>
+					<SessionContentFontSizeField shell={shell} />
 				</div>
 			</section>
 		</div>

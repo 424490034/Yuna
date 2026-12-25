@@ -13,6 +13,7 @@ export type YunaWindowManageAction =
   | 'close'
   | 'minimize'
   | 'toggleMaximize'
+  | 'move'
   | 'toggleDevTools'
   | 'getState'
   | 'surfaceStatus'
@@ -28,6 +29,10 @@ export type YunaWindowManageReq = {
   surface?: string;
   /** setUnreadBadge 目标未读数（应用级徽标 / win32 任务栏角标） */
   count?: number;
+  /** move 动作的横向位移（CSS px） */
+  dx?: number;
+  /** move 动作的纵向位移（CSS px） */
+  dy?: number;
 };
 
 export type YunaWindowManageResp = {
@@ -38,6 +43,32 @@ export type YunaWindowManageResp = {
   exists?: boolean;
   error?: string;
 };
+
+/** 窗口边界（与 Electron Rectangle 同形） */
+export interface YunaWindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 计算窗口平移后的新边界（保留宽高，位移取整）
+ *
+ * @param bounds 当前窗口边界
+ * @param dx 横向位移
+ * @param dy 纵向位移
+ * @returns 平移后的窗口边界
+ */
+export const computeMovedWindowBounds = (
+  bounds: YunaWindowBounds,
+  dx: number,
+  dy: number,
+): YunaWindowBounds => ({
+  ...bounds,
+  x: Math.round(bounds.x + dx),
+  y: Math.round(bounds.y + dy),
+});
 
 type Props = LogicFuncProps<YunaWindowManageReq, YunaWindowManageResp>;
 
@@ -129,6 +160,21 @@ export default async function (props: Props): Promise<YunaWindowManageResp> {
         win.maximize();
       }
       return { ok: true, maximized: !maximized };
+    }
+    case 'move': {
+      // info 最大化 / 全屏态不响应拖动：保持系统窗口管理的既有语义，避免把铺满的窗口挪出屏幕
+      if (win.isMaximized() || win.isFullScreen()) {
+        return { ok: false, error: 'window-not-movable' };
+      }
+      const dx = Number(body.dx);
+      const dy = Number(body.dy);
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+        return { ok: false, error: 'invalid-offset' };
+      }
+      const boundedX = Math.max(-100000, Math.min(100000, dx));
+      const boundedY = Math.max(-100000, Math.min(100000, dy));
+      win.setBounds(computeMovedWindowBounds(win.getBounds(), boundedX, boundedY));
+      return { ok: true };
     }
     case 'getState':
       return { ok: true, maximized: win.isMaximized() };

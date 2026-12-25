@@ -49,6 +49,7 @@ export const RailBrand = styled.div`
   justify-content: center;
   margin-bottom: 10px;
   flex: none;
+  -webkit-app-region: drag;
 `;
 
 // 品牌徽标：本地模型 logo 图
@@ -141,6 +142,7 @@ export const TopBar = styled.header`
   gap: 10px;
   padding: 12px 22px 0;
   flex-shrink: 0;
+  -webkit-app-region: drag;
 `;
 
 // 顶栏右侧操作区
@@ -149,6 +151,7 @@ export const TopActions = styled.div`
   display: flex;
   align-items: center;
   gap: 6px;
+  -webkit-app-region: no-drag;
 `;
 
 // 状态胶囊：圆点 + 文案

@@ -32,6 +32,7 @@ import {
   RailFoot,
   RailItem,
 } from '../../theme/plinthShell.styles';
+import { WindowActionsMenu } from './WindowActionsMenu';
 
 // 导航模式
 export type RailMode =
@@ -168,7 +169,7 @@ export function RailNav({ mode, onMode }: RailNavProps): ReactElement {
 
   return (
     <Rail aria-label="本地模型功能导航">
-      <RailBrand>
+      <RailBrand data-local-llm-drag-region>
         <Emblem>
           <img src={localLlmLogo} alt="" width={34} height={34} draggable={false} />
         </Emblem>
@@ -187,6 +188,7 @@ export function RailNav({ mode, onMode }: RailNavProps): ReactElement {
           <span>更多</span>
         </RailItem>
         {foot.map(renderItem)}
+        <WindowActionsMenu />
       </RailFoot>
       {moreOpen ? (
         <MorePanel ref={panelRef} $left={pos.left} $top={pos.top} role="menu" aria-label="更多功能菜单">

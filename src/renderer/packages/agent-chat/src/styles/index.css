@@ -25559,9 +25559,20 @@ button.ref-scm-section-head--toggle:hover {
 
 .ref-appearance-color-control,
 .ref-appearance-number-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.ref-appearance-content-font-status {
+	font-size: 12px;
+	color: var(--void-fg-2);
+}
+
+.ref-appearance-content-font-status.is-error {
+	color: var(--void-danger, #ef4444);
 }
 
 .ref-appearance-color-control input[type='color'] {

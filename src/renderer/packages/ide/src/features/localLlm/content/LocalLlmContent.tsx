@@ -47,7 +47,10 @@ import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
 import { useIdeThemeSync } from '../hooks/useIdeThemeSync';
+import { useLocalLlmWindowDrag } from '../hooks/useLocalLlmWindowDrag';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
+import { LocalLlmGateChrome } from '../components/plinth/LocalLlmGateChrome';
+import { resolveLocalLlmGateStatus } from '../utils/gate';
 
 // 模型页列容器（含顶部页签）
 const LibraryHubWrap = styled.div`
@@ -101,7 +104,7 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
     <AppShell>
       <RailNav mode={mode} onMode={setMode} />
       <MainCol>
-        <TopBar>
+        <TopBar data-local-llm-drag-region>
           <TopStatusPill snapshot={snapshot} />
           <TopActions>
             <DownloadBadge />
@@ -204,10 +207,15 @@ export function LocalLlmContent(): ReactElement {
   const controller = useLocalLlmControllerContext();
   // 本地模型窗口主题始终跟随 IDE 外观设置
   useIdeThemeSync();
+  // 顶栏拖动（原生 app-region + pointer 兜底）
+  useLocalLlmWindowDrag();
+  // 门控状态没有工作区外壳，补窗口拖动条与窗口操作菜单
+  const gateReady = resolveLocalLlmGateStatus(controller.snapshot, controller.booting) === 'ready';
   return (
     <PageRoot>
       <LocalLlmModalSkin />
       <SlabSkin />
+      {gateReady ? null : <LocalLlmGateChrome />}
       <ModuleGate controller={controller}>
         <ReadyWorkspace controller={controller} />
       </ModuleGate>
