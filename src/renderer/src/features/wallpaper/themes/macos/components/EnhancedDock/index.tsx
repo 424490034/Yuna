@@ -26,6 +26,7 @@ import {
   IconSize,
   SystemDockType,
   isHorizontalDockPosition,
+  isStandaloneDockApp,
 } from '../../consts/dock';
 import {
   MacContextMenuConfigs,
@@ -961,12 +962,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                           : undefined
                       }
                       onOpen={(_filePath, rect) => {
-                        // info Edge浏览器/Yuna IDE/Super Agent 使用独立Electron窗口打开
-                        if (
-                          item.id === DockInitMenuNames.EdgeBrowser ||
-                          item.id === DockInitMenuNames.IdeApp ||
-                          item.id === DockInitMenuNames.OsaApp
-                        ) {
+                        // info Edge浏览器/Yuna IDE/Super Agent/本地模型 使用独立Electron窗口打开
+                        if (isStandaloneDockApp(item.id)) {
                           launchApp(item.id);
                           return;
                         }

@@ -48,6 +48,7 @@ export enum DockInitMenuNames {
   EdgeBrowser = 'EDGE-BROWSER',
   IdeApp = 'IDE-APP',
   OsaApp = 'OSA-APP',
+  LocalLlm = 'LOCAL-LLM',
   ImagePrewApp = 'IMAGE-PREW-APP',
 }
 
@@ -85,6 +86,7 @@ export const DockInitMenuNameDict = {
   [DockInitMenuNames.EdgeBrowser]: '浏览器',
   [DockInitMenuNames.IdeApp]: 'coding agent',
   [DockInitMenuNames.OsaApp]: 'Super Agent',
+  [DockInitMenuNames.LocalLlm]: '本地模型',
   [DockInitMenuNames.ScreenSetting]: '屏幕设置',
   [DockInitMenuNames.ImagePrewApp]: '乐享美图',
 };
@@ -103,8 +105,16 @@ export const DockInitMenuLogo = {
   [DockInitMenuNames.EdgeBrowser]: 'browser',
   [DockInitMenuNames.IdeApp]: 'win/yuna-code',
   [DockInitMenuNames.OsaApp]: 'superagent',
+  [DockInitMenuNames.LocalLlm]: 'local-llm',
   [DockInitMenuNames.ImagePrewApp]: 'imageAndVideo',
 };
+
+/** 是否属于用独立 Electron 窗口打开的内置 Dock 应用 */
+export const isStandaloneDockApp = (appId: string): boolean =>
+  appId === DockInitMenuNames.EdgeBrowser ||
+  appId === DockInitMenuNames.IdeApp ||
+  appId === DockInitMenuNames.OsaApp ||
+  appId === DockInitMenuNames.LocalLlm;
 
 export const DockInitMenuOptions = [
   {
@@ -141,6 +151,15 @@ export const DockInitMenuOptions = [
     isRunning: false,
     isMinimized: false,
     windowPosition: { x: 720, y: 380 },
+    type: SystemDockType.YuanApp,
+  },
+  {
+    id: DockInitMenuNames.LocalLlm,
+    name: DockInitMenuNameDict[DockInitMenuNames.LocalLlm],
+    icon: DockInitMenuLogo[DockInitMenuNames.LocalLlm],
+    isRunning: false,
+    isMinimized: false,
+    windowPosition: { x: 760, y: 390 },
     type: SystemDockType.YuanApp,
   },
   {
