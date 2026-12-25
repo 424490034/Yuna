@@ -10,6 +10,24 @@ const mockMonaco = {
 	languages: {},
 };
 
+/** 服务图守卫闸门（默认保持 pending，测试按需放行） */
+let guardReady: Promise<boolean> | null = null;
+/** 放行服务图守卫的 resolve 句柄 */
+let resolveGuardReady: ((ready: boolean) => void) | null = null;
+/** 服务图守卫调用计数替身 */
+const mockEnsureMonacoServiceGraphReady = jest.fn(() => {
+	if (!guardReady) {
+		guardReady = new Promise<boolean>((resolve) => {
+			resolveGuardReady = resolve;
+		});
+	}
+	return guardReady;
+});
+
+jest.mock('../../extensions/monacoServiceGraphReady', () => ({
+	ensureMonacoServiceGraphReady: () => mockEnsureMonacoServiceGraphReady(),
+}));
+
 /** 全局守卫键类型 */
 type MonacoGlobals = typeof globalThis & {
 	__yunaMonacoLoaderConfigured?: boolean;
@@ -34,6 +52,11 @@ function loadMonacoSetup(): void {
 
 beforeEach(() => {
 	mockLoaderConfig.mockClear();
+	mockEnsureMonacoServiceGraphReady.mockClear();
+	mockMonaco.editor.defineTheme.mockClear();
+	mockMonaco.editor.setTheme.mockClear();
+	guardReady = null;
+	resolveGuardReady = null;
 	resetMonacoGlobals();
 });
 
@@ -117,5 +140,29 @@ describe('monaco 全局注册幂等', () => {
 		);
 		envModule.installMonacoEnvironment();
 		expect((globalThis as MonacoGlobals).MonacoEnvironment).toBeUndefined();
+	});
+
+	it('服务图就绪前不调用 Monaco 服务 API，放行后才登记运行时与主题', async () => {
+		/** 隔离模块注册表中的运行时访问器（验证 monacoSetup 的登记时机） */
+		const isolated = { runtime: null as { getMonacoRuntime: () => unknown } | null };
+		jest.isolateModules(() => {
+			jest.requireActual('../../../../../../agent-chat/src/utils/monacoSetup');
+			isolated.runtime = jest.requireActual('../../../../../../agent-chat/src/utils/monacoRuntime');
+		});
+		// info 守卫返回 pending 时，只允许完成 loader.config，不得触达 Monaco 服务
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(mockEnsureMonacoServiceGraphReady).toHaveBeenCalledTimes(1);
+		expect(mockMonaco.editor.defineTheme).not.toHaveBeenCalled();
+		expect(mockMonaco.editor.setTheme).not.toHaveBeenCalled();
+		expect(isolated.runtime?.getMonacoRuntime()).toBeNull();
+		resolveGuardReady?.(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(mockMonaco.editor.defineTheme).toHaveBeenCalledWith('void-dark', {});
+		expect(mockMonaco.editor.defineTheme).toHaveBeenCalledWith('void-light', {});
+		expect(mockMonaco.editor.setTheme).toHaveBeenCalled();
+		expect(isolated.runtime?.getMonacoRuntime()).not.toBeNull();
+		expect(
+			(isolated.runtime?.getMonacoRuntime() as { editor?: unknown } | null)?.editor,
+		).toBe(mockMonaco.editor);
 	});
 });

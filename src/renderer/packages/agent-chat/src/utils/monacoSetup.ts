@@ -20,12 +20,29 @@ type MonacoLoaderGlobal = typeof globalThis & {
 	__yunaMonacoLoaderConfigured?: boolean;
 };
 
+/** 待服务图就绪后应用的外观设置 */
+type PendingEditorAppearance = {
+	/** 外观设置 */
+	appearance: AppAppearanceSettings;
+	/** 当前明暗方案 */
+	scheme: 'light' | 'dark';
+};
+
 /* 重复加载本模块时只向 @monaco-editor/react 配置一次 loader */
 const monacoLoaderGlobal = globalThis as MonacoLoaderGlobal;
 if (!monacoLoaderGlobal.__yunaMonacoLoaderConfigured) {
 	loader.config({ monaco });
 	monacoLoaderGlobal.__yunaMonacoLoaderConfigured = true;
 }
+
+/** Monaco 运行时是否已激活（只有官方服务图完成后才注册，避免提前冻结服务集合） */
+let monacoRuntimeActivated = false;
+
+/** 服务图激活任务是否已发起（模块可被重复求值，只允许排队一次） */
+let monacoRuntimeActivationQueued = false;
+
+/** 服务图就绪前收到的外观设置（激活时补应用，保证主题与当前外观一致） */
+let pendingEditorAppearance: PendingEditorAppearance | null = null;
 
 /** 导出 monaco 实例（调试探针与跨模块复用；与 loader.config 同一实例） */
 export { monaco };
@@ -115,23 +132,66 @@ export function ensureTsLanguageDefaults(): void {
 	});
 }
 
-// info 主题数据单一来源在 editorThemeData.ts；此处仅负责向 Monaco 注册
-monaco.editor.defineTheme('void-dark', buildVoidThemeData('dark'));
-monaco.editor.defineTheme('void-light', buildVoidThemeData('light'));
-
-// info 登记延迟访问器：壳体模块在 Monaco 加载后才能读取 markers/模型
-setMonacoRuntime(monaco);
-
-// info 外观派生主题定义：壳体只计算主题名，真实 defineTheme 必须在此（Monaco 已加载）执行
-{
-	const snapshot = readInitialWindowThemeSnapshot(readWindowThemeSearchString());
-	const scheme = document.documentElement.getAttribute('data-color-scheme') === 'light' ? 'light' : 'dark';
-	if (snapshot) {
-		ensureEditorThemeForAppearance(snapshot.appearanceSettings, snapshot.effectiveScheme);
-	} else {
-		monaco.editor.setTheme(scheme === 'light' ? 'void-light' : 'void-dark');
-	}
+/**
+ * 注册并应用出厂 void 主题（调用方须确保官方服务图已就绪）。
+ * 官方 initialize 完成前调用 editor.defineTheme 会触发 StandaloneServices
+ * 以空 override 初始化，导致后续正式 initialize 报 Services are already initialized。
+ */
+function applyFactoryEditorTheme(scheme: 'light' | 'dark'): void {
+	// info 主题数据单一来源在 editorThemeData.ts；此处仅负责向 Monaco 注册
+	monaco.editor.defineTheme('void-dark', buildVoidThemeData('dark'));
+	monaco.editor.defineTheme('void-light', buildVoidThemeData('light'));
+	monaco.editor.setTheme(scheme === 'light' ? 'void-light' : 'void-dark');
 }
+
+/**
+ * 激活 Monaco 运行时：注册主题并登记运行时访问器。
+ * 只在官方服务图确认初始化成功后执行；重复调用幂等。
+ */
+function activateMonacoRuntime(): void {
+	if (monacoRuntimeActivated) {
+		return;
+	}
+	monacoRuntimeActivated = true;
+	const scheme = document.documentElement.getAttribute('data-color-scheme') === 'light' ? 'light' : 'dark';
+	const snapshot = readInitialWindowThemeSnapshot(readWindowThemeSearchString());
+	// info 先保证出厂主题存在，再按当前/待应用外观补注册派生主题并切换
+	applyFactoryEditorTheme(scheme);
+	const appearance = pendingEditorAppearance?.appearance ?? snapshot?.appearanceSettings;
+	if (appearance) {
+		const appearanceScheme =
+			pendingEditorAppearance?.scheme ?? snapshot?.effectiveScheme ?? scheme;
+		monaco.editor.setTheme(ensureEditorThemeForAppearance(appearance, appearanceScheme));
+	}
+	// info 登记延迟访问器：壳体模块在 Monaco 加载后才能读取 markers/模型
+	setMonacoRuntime(monaco);
+}
+
+/**
+ * 排队等待服务图就绪后激活 Monaco 运行时。
+ * 本模块可在任意窗口被静态导入，禁止在模块求值期调用 Monaco 服务 API；
+ * 引导状态 idle 时由守卫主动发起幂等引导，保证非编辑器窗口的 Monaco 功能也可用。
+ */
+function queueMonacoRuntimeActivation(): void {
+	if (monacoRuntimeActivated || monacoRuntimeActivationQueued) {
+		return;
+	}
+	monacoRuntimeActivationQueued = true;
+	void import('../../../ide/src/features/yuna/extensions/monacoServiceGraphReady')
+		.then(({ ensureMonacoServiceGraphReady }) => ensureMonacoServiceGraphReady())
+		.then((ready) => {
+			monacoRuntimeActivationQueued = false;
+			if (ready) {
+				activateMonacoRuntime();
+			}
+		})
+		.catch((error: unknown) => {
+			monacoRuntimeActivationQueued = false;
+			console.warn('[monacoSetup] 服务图终态守卫加载失败，Monaco 运行时保持未激活:', error);
+		});
+}
+
+queueMonacoRuntimeActivation();
 
 /**
  * 重放出厂主题：按 DOM 当前亮暗态重注册并切换出厂 void 主题（扩展宿主引导期调用）。
@@ -140,14 +200,12 @@ setMonacoRuntime(monaco);
  * 会把注册表默认紫（statusBar.noFolderBackground = #68217A）内联写在部件容器上；
  * 且官方 setTheme 对未注册主题名静默回落，故这里「先 defineTheme 再 setTheme」，
  * 保证 setTheme 的主题名必然已定义，事件驱动部件按 void 主题重涂。
- * monacoSetup 本模块被 App 依赖图静态导入，重复调用幂等（重复 define 同名主题无害）。
+ * 重复调用幂等（重复 define 同名主题无害）。
  */
 export function replayEditorTheme(): void {
 	// info DOM 亮暗态由入口脚本在引导前写入（data-color-scheme），此处直接读取
 	const scheme = document.documentElement.getAttribute('data-color-scheme') === 'light' ? 'light' : 'dark';
-	monaco.editor.defineTheme('void-dark', buildVoidThemeData('dark'));
-	monaco.editor.defineTheme('void-light', buildVoidThemeData('light'));
-	monaco.editor.setTheme(scheme === 'light' ? 'void-light' : 'void-dark');
+	applyFactoryEditorTheme(scheme);
 }
 
 /**
@@ -160,9 +218,14 @@ export function ensureEditorThemeForAppearance(
 	scheme: 'light' | 'dark'
 ): 'void-light' | 'void-dark' | string {
 	const resolved = resolveEditorThemeForAppearance(appearance, scheme);
-	if (!resolved) {
-		return scheme === 'light' ? 'void-light' : 'void-dark';
+	const themeName = resolved?.name ?? (scheme === 'light' ? 'void-light' : 'void-dark');
+	// info 服务图未就绪时只记录外观，不调用 Monaco 服务 API（调用会抢先冻结服务集合）
+	if (!monacoRuntimeActivated) {
+		pendingEditorAppearance = { appearance, scheme };
+		return themeName;
 	}
-	monaco.editor.defineTheme(resolved.name, resolved.theme);
-	return resolved.name;
+	if (resolved) {
+		monaco.editor.defineTheme(resolved.name, resolved.theme);
+	}
+	return themeName;
 }

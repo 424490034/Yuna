@@ -406,7 +406,7 @@ import {
 	clearEditorDiskBaseline,
 	setEditorDiskBaseline,
 } from '../../../../../agent-chat/src/utils/editorDiskBaseline';
-import { getMonacoRuntime } from '../../../../../agent-chat/src/utils/monacoRuntime';
+import { getMonacoRuntime, subscribeMonacoRuntime } from '../../../../../agent-chat/src/utils/monacoRuntime';
 import { EditorEmptyStateOverlay } from './editor/EditorEmptyStateOverlay';
 import { getDiffEditorInstance } from './editor/diffEditorRegistry';
 import { EditorTitleActions } from './editor/groups/EditorTitleActions';
@@ -2151,8 +2151,15 @@ function AppMainWorkspaceInner() {
   // info 非 editor 布局（agent 主窗口等）不涉及编辑器挂载，直接视为就绪
   const editorMountAllowed = !isEditorLayout || editorMountReady;
 
-  // 外观变化时在 Monaco 已加载后注册派生主题（壳体只算主题名，defineTheme 必须留给 Monaco 模块）
-  // info 未加载时不主动 import，保持首屏不拉 Monaco；加载时 monacoSetup 会按当前快照注册主题
+  // info Monaco 运行时激活版本：monacoSetup 在官方服务图就绪后登记运行时，激活后重新应用当前外观主题
+  const [monacoRuntimeVersion, setMonacoRuntimeVersion] = useState(0);
+  useEffect(
+    () => subscribeMonacoRuntime(() => setMonacoRuntimeVersion((value) => value + 1)),
+    [],
+  );
+
+  // 外观变化时在 Monaco 运行时激活后注册派生主题（壳体只算主题名，defineTheme 必须留给 Monaco 模块）
+  // info 未激活时不主动 import，保持首屏不拉 Monaco；激活后按当前外观补注册主题
   useEffect(() => {
     if (!getMonacoRuntime()) {
       return undefined;
@@ -2167,7 +2174,7 @@ function AppMainWorkspaceInner() {
     return () => {
       cancelled = true;
     };
-  }, [appearanceSettings, effectiveScheme]);
+  }, [appearanceSettings, effectiveScheme, monacoRuntimeVersion]);
   /** 双窗口布局可用性（agent/editor 布局窗口是否存在） */
   const [layoutWindowAvailability, setLayoutWindowAvailability] = useState<
     Record<LayoutMode, boolean>

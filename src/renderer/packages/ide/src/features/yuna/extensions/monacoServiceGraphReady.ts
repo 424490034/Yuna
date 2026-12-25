@@ -7,9 +7,9 @@
  * 等真实现永远落到 unsupported 桩上（首个带 Markdown 服务的编辑器构造即抛错）。
  *
  * 终态判定（两路）：
- * - 引导 ready：官方 initialize 必已完成（真服务集合就绪）——立即放行；
- * - 引导 failed：只是包装超时放弃等待（官方 initialize 仍在后台），须轮询
- *   isExtHostInitializeSettled() 直到底层任务真正落定，才可放行。
+ * - 引导 ready 或官方 initialize 成功：真服务集合就绪——立即放行；
+ * - 引导 failed：只是包装超时放弃等待（官方 initialize 仍在后台），须轮询底层任务；
+ *   只有底层成功才放行，底层初始化失败落定后必须返回 false（失败的服务图不可用于建编辑器）。
  *
  * idle 兜底：非编辑器布局窗口（设置面板 raw 配置对话框等）没有既有引导链，
  * 引导状态恒为 idle 时终态永不到达；等待前主动发起幂等引导（为服务图有效性
@@ -25,11 +25,17 @@ const SETTLE_POLL_MS = 250;
 /** 默认等待上限（毫秒）：覆盖引导 20s 包装超时后 initialize 的余量 */
 const DEFAULT_SETTLE_TIMEOUT_MS = 120_000;
 
+/** 读取官方 initialize 是否已以失败落定（失败的服务图不可再创建编辑器） */
+async function isExtHostInitializeFailed(): Promise<boolean> {
+	const runtime = await import('../../../../../agent-chat/src/extensions/extHostEntry');
+	return runtime.isExtHostInitializeSettled() && !runtime.isExtHostInitializeSuccessful();
+}
+
 /**
  * 等待官方服务图到达终态（幂等：并发调用共享同一任务）。
  *
  * @param timeoutMs 等待上限（毫秒）；超限返回 false
- * @returns 可安全创建编辑器时 true；超限未落定返回 false
+ * @returns 可安全创建编辑器时 true；官方初始化失败或超限未落定返回 false
  */
 export async function ensureMonacoServiceGraphReady(
 	timeoutMs = DEFAULT_SETTLE_TIMEOUT_MS,
@@ -59,14 +65,21 @@ export async function ensureMonacoServiceGraphReady(
 	const runtime = await import('../../../../../agent-chat/src/extensions/extHostEntry');
 	const initialStatus = boot.getExtHostBootStatus();
 	// info ready 路径：官方 initialize 必已完成——立即放行（不依赖 settled 标记的一致性）
-	if (initialStatus === 'ready' || runtime.isExtHostInitializeSettled()) {
+	if (initialStatus === 'ready' || runtime.isExtHostInitializeSuccessful()) {
 		return true;
+	}
+	// info 底层 initialize 已失败落定：服务集合可能已冻结为空 override，绝不能再创建编辑器
+	if (runtime.isExtHostInitializeSettled()) {
+		return false;
 	}
 	// info failed（超时放弃）路径：轮询等官方 initialize 真正落定，落定前创建编辑器仍会抢跑
 	while (Date.now() < deadline) {
 		const status = boot.getExtHostBootStatus();
-		if (status === 'ready' || runtime.isExtHostInitializeSettled()) {
+		if (status === 'ready' || runtime.isExtHostInitializeSuccessful()) {
 			return true;
+		}
+		if (runtime.isExtHostInitializeSettled()) {
+			return false;
 		}
 		await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
 	}
@@ -101,6 +114,13 @@ export function subscribeMonacoServiceGraphReady(
 			}
 			if (ok) {
 				onReady(true);
+				return;
+			}
+			// info 官方初始化已失败落定：立即按失败收敛，不进入无意义的轮询/重试循环
+			if (await isExtHostInitializeFailed()) {
+				if (!disposed) {
+					onReady(false);
+				}
 				return;
 			}
 			if (Date.now() >= deadline) {

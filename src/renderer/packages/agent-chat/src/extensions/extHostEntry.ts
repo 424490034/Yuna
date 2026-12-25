@@ -287,6 +287,11 @@ export function isExtHostInitializeSettled(): boolean {
 	return initializeSettled;
 }
 
+/** 读取官方 initialize 是否已成功完成（服务图可用的唯一判定） */
+export function isExtHostInitializeSuccessful(): boolean {
+	return initializedOk;
+}
+
 /** 宿主初始化可选配置 */
 export interface EnsureExtHostOptions {
 	/** 初始化超时上限（毫秒；缺省不设超时，仅正整数生效） */
@@ -1029,6 +1034,7 @@ export function resetExtHostStateForTest(): void {
 	initializePromise = null;
 	initializeRun = null;
 	initializedOk = false;
+	initializeSettled = false;
 	extensionServicePromise = null;
 	nodeProcessHostOverride = null;
 	desktopKindPickerInstalled = false;

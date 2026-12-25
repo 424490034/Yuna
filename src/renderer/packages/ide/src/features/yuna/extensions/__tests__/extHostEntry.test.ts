@@ -5,6 +5,8 @@
 import {
 	bootstrapExtHost,
 	ensureExtHostInitialized,
+	isExtHostInitializeSettled,
+	isExtHostInitializeSuccessful,
 	listRegisteredExtensions,
 	resetExtHostStateForTest,
 	setNodeProcessHostForTest,
@@ -259,6 +261,8 @@ describe('ensureExtHostInitialized', () => {
 		expect(first).toBe(true);
 		expect(second).toBe(true);
 		expect(initializeCalls).toHaveLength(1);
+		expect(isExtHostInitializeSettled()).toBe(true);
+		expect(isExtHostInitializeSuccessful()).toBe(true);
 	});
 
 	it('初始化失败返回 false 且不抛出（不拖垮 IDE 启动）', async () => {
@@ -271,6 +275,8 @@ describe('ensureExtHostInitialized', () => {
 		const mod = await import('../../../../../../agent-chat/src/extensions/extHostEntry');
 		mod.resetExtHostStateForTest();
 		await expect(mod.ensureExtHostInitialized()).resolves.toBe(false);
+		expect(mod.isExtHostInitializeSettled()).toBe(true);
+		expect(mod.isExtHostInitializeSuccessful()).toBe(false);
 		jest.dontMock('@codingame/monaco-vscode-api');
 	});
 
