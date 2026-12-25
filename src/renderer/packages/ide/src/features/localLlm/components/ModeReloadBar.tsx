@@ -13,6 +13,7 @@ import type {
 import { LOCAL_LLM_MODE_LABELS, sameLoadPreset } from '../../../../../../../shared/localLlm/modes';
 import { localLlmApi } from '../apis/localLlmApi';
 import { useLocalLlmControllerContext } from '../context/LocalLlmControllerContext';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
 // 提示条
@@ -43,6 +44,7 @@ interface ModeReloadBarProps {
 
 // 模式重新加载提示条
 export function ModeReloadBar(props: ModeReloadBarProps): ReactElement | null {
+  const t = useLocalLlmT();
   const controller = useLocalLlmControllerContext();
   const snapshot = controller.snapshot;
   // 按模式覆盖设置
@@ -123,7 +125,9 @@ export function ModeReloadBar(props: ModeReloadBarProps): ReactElement | null {
   return (
     <Bar role="status">
       <Text>
-        当前模型加载设置与 {LOCAL_LLM_MODE_LABELS[props.mode]} 模式的加载设置不一致。
+        {t('llm.当前模型加载设置与 {{p0}} 模式的加载设置不一致。', {
+          p0: LOCAL_LLM_MODE_LABELS[props.mode],
+        })}
       </Text>
       <Button
         size="small"
@@ -133,7 +137,7 @@ export function ModeReloadBar(props: ModeReloadBarProps): ReactElement | null {
           void reload();
         }}
       >
-        按模式设置重新加载
+        {t('llm.按模式设置重新加载')}
       </Button>
     </Bar>
   );

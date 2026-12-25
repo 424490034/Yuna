@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { localLlmApi } from '../apis/localLlmApi';
 import type { RemoteOpState } from '../../../../../../../shared/localLlm/remoteOps';
 import type { RemoteTunnelInfo } from '../../../../../../../shared/localLlm/remoteTunnels';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // hook 依赖
 interface VastRemoteOpsDeps {
@@ -14,6 +15,8 @@ interface VastRemoteOpsDeps {
 // 实例远程操作状态与动作
 export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
   const { setMessage } = deps;
+  // 翻译函数
+  const t = useLocalLlmT();
   // 操作目标实例
   const [opInstanceId, setOpInstanceId] = useState<number | null>(null);
   // 模型路径
@@ -36,12 +39,12 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
     try {
       setOps(await localLlmApi.remoteOpsStart(body));
     } catch {
-      setMessage('操作未能启动（检查密钥与实例状态）');
+      setMessage(t('llm.操作未能启动（检查密钥与实例状态）'));
     } finally {
       startingRef.current = false;
       setStarting(false);
     }
-  }, [ops?.running, setMessage]);
+  }, [ops?.running, setMessage, t]);
   // 隧道列表
   const [tunnels, setTunnels] = useState<RemoteTunnelInfo[]>([]);
   // 隧道操作中
@@ -68,11 +71,11 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
       if ('files' in result) setModelFiles(result.files);
       else setMessage(result.error);
     } catch {
-      setMessage('读取模型文件失败');
+      setMessage(t('llm.读取模型文件失败'));
     } finally {
       setFilesBusy(false);
     }
-  }, [filesBusy, opInstanceId, setMessage]);
+  }, [filesBusy, opInstanceId, setMessage, t]);
 
   // 在实例上下载模型仓库
   const downloadModel = useCallback(async () => {
@@ -96,13 +99,13 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
     try {
       const tunnel = await localLlmApi.remoteTunnelOpen(opInstanceId, opPort);
       setTunnels((previous) => [...previous.filter((item) => item.key !== tunnel.key), tunnel]);
-      if (tunnel.status !== 'ready') setMessage('隧道未能探活，可稍后重试');
+      if (tunnel.status !== 'ready') setMessage(t('llm.隧道未能探活，可稍后重试'));
     } catch {
-      setMessage('隧道打开失败（检查 ssh 可用性与实例状态）');
+      setMessage(t('llm.隧道打开失败（检查 ssh 可用性与实例状态）'));
     } finally {
       setTunnelBusy(false);
     }
-  }, [opInstanceId, opPort, setMessage, tunnelBusy]);
+  }, [opInstanceId, opPort, setMessage, t, tunnelBusy]);
 
   // 关闭隧道
   const closeTunnel = useCallback(
@@ -113,12 +116,12 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
         await localLlmApi.remoteTunnelClose(key);
         setTunnels((previous) => previous.filter((item) => item.key !== key));
       } catch {
-        setMessage('关闭隧道失败');
+        setMessage(t('llm.关闭隧道失败'));
       } finally {
         setTunnelBusy(false);
       }
     },
-    [setMessage, tunnelBusy],
+    [setMessage, t, tunnelBusy],
   );
 
   // 启动一个后台操作
@@ -164,12 +167,18 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
         const result = await localLlmApi.remoteProbe(instanceId);
         if (result.ok) {
           const { gpus, diskFreeGb, os, hasLlama } = result.probe;
+          // 探测结果文本
+          const probeText = t('llm.GPU {{p0}} × {{p1}} · 剩余 {{p2}}GB · {{p3}} · llama.cpp {{p4}}', {
+            p0: gpus.length,
+            p1: gpus[0]?.name ?? '?',
+            p2: diskFreeGb,
+            p3: os,
+            p4: hasLlama ? t('llm.已装') : t('llm.未装'),
+          });
           setProbes((previous) => ({
             ...previous,
             [instanceId]: {
-              text: `GPU ${gpus.length} × ${gpus[0]?.name ?? '?'} · 剩余 ${diskFreeGb}GB · ${os} · llama.cpp ${
-                hasLlama ? '已装' : '未装'
-              }${result.note ? ` · ${result.note}` : ''}`,
+              text: result.note ? `${probeText} · ${result.note}` : probeText,
             },
           }));
         } else {
@@ -179,12 +188,12 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
           }));
         }
       } catch {
-        setProbes((previous) => ({ ...previous, [instanceId]: { text: '探测失败' } }));
+        setProbes((previous) => ({ ...previous, [instanceId]: { text: t('llm.探测失败') } }));
       } finally {
         setProbing(null);
       }
     },
-    [probing],
+    [probing, t],
   );
 
   // 遗忘主机密钥，之后可重新探测
@@ -192,12 +201,15 @@ export function useVastRemoteOps(deps: VastRemoteOpsDeps) {
     async (instanceId: number) => {
       try {
         await localLlmApi.remoteForgetHostkey(instanceId);
-        setProbes((previous) => ({ ...previous, [instanceId]: { text: '已遗忘主机密钥，可重新探测' } }));
+        setProbes((previous) => ({
+          ...previous,
+          [instanceId]: { text: t('llm.已遗忘主机密钥，可重新探测') },
+        }));
       } catch {
-        setMessage('清除主机密钥失败');
+        setMessage(t('llm.清除主机密钥失败'));
       }
     },
-    [setMessage],
+    [setMessage, t],
   );
 
   return {

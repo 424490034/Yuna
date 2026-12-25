@@ -15,6 +15,7 @@ import {
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { FieldRow, StatusText, Notice, ActionRow } from './quantizeDialogStyled';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 量化窗口属性
 interface QuantizeDialogProps {
@@ -28,6 +29,8 @@ interface QuantizeDialogProps {
 
 // 量化任务窗口
 export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
+  // 界面翻译
+  const t = useLocalLlmT();
   // 可量化模型选项
   const modelOptions = useMemo(
     () =>
@@ -131,7 +134,7 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="量化 GGUF 模型"
+      title={t('llm.量化 GGUF 模型')}
       footer={null}
       width={640}
       destroyOnHidden
@@ -139,11 +142,11 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
       getContainer={getYunaRootPopupContainer}
     >
       {modelOptions.length === 0 ? (
-        <Notice>当前没有可量化的模型。</Notice>
+        <Notice>{t('llm.当前没有可量化的模型。')}</Notice>
       ) : (
         <>
           <FieldRow>
-            <span>源模型</span>
+            <span>{t('llm.源模型')}</span>
             <Select
               value={selectedModelId}
               options={modelOptions}
@@ -152,7 +155,7 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
-            <span>目标量化类型</span>
+            <span>{t('llm.目标量化类型')}</span>
             <Select
               value={type}
               options={LOCAL_LLM_QUANTIZATION_TYPES.map((value) => ({ value, label: value }))}
@@ -166,20 +169,20 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
               disabled={loading || running}
               onChange={(event) => setAllowRequantize(event.target.checked)}
             >
-              允许重新量化已量化模型（--allow-requantize）
+              {t('llm.允许重新量化已量化模型（--allow-requantize）')}
             </Checkbox>
           </FieldRow>
           <FieldRow>
-            <span>imatrix 文件路径（可选）</span>
+            <span>{t('llm.imatrix 文件路径（可选）')}</span>
             <Input
               value={imatrixPath}
-              placeholder="例如 C:\\path\\imatrix.gguf；留空不使用"
+              placeholder={t('llm.例如 C:\\\\path\\\\imatrix.gguf；留空不使用')}
               disabled={loading || running}
               onChange={(event) => setImatrixPath(event.target.value)}
             />
           </FieldRow>
           <FieldRow>
-            <span>线程数（留空使用工具默认）</span>
+            <span>{t('llm.线程数（留空使用工具默认）')}</span>
             <InputNumber
               min={1}
               max={128}
@@ -197,7 +200,7 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
                 void handleStart();
               }}
             >
-              开始量化
+              {t('llm.开始量化')}
             </Button>
             {running ? (
               <Button
@@ -208,20 +211,22 @@ export function QuantizeDialog(props: QuantizeDialogProps): ReactElement {
                   void handleCancel();
                 }}
               >
-                取消量化
+                {t('llm.取消量化')}
               </Button>
             ) : null}
           </ActionRow>
-          {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
+          {failed ? <StatusText>{t('llm.' + LOCAL_LLM_UNAVAILABLE_MESSAGE)}</StatusText> : null}
           {task ? (
             <StatusText>
               {task.state === 'running'
-                ? `正在量化：${task.type}…`
+                ? t('llm.正在量化：{{p0}}…', { p0: task.type })
                 : task.state === 'done'
-                  ? `量化完成：${task.outputFileName ?? '输出文件'}，模型目录会自动重扫。`
+                  ? t('llm.量化完成：{{p0}}，模型目录会自动重扫。', {
+                      p0: task.outputFileName ?? t('llm.输出文件'),
+                    })
                   : task.state === 'cancelled'
-                    ? '量化已取消。'
-                    : `量化失败：${task.error ?? '未知错误'}`}
+                    ? t('llm.量化已取消。')
+                    : t('llm.量化失败：{{p0}}', { p0: task.error ?? t('llm.未知错误') })}
             </StatusText>
           ) : null}
         </>

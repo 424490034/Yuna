@@ -114,13 +114,7 @@ import type {
   ApiServerSettings,
   ApiServerStatus,
 } from '../../../../../../../shared/localLlm/apiServer';
-import type {
-  CloudCatalog,
-  CloudErrorKind,
-  CloudModelPatch,
-  CloudOptions,
-  CloudState,
-} from '../../../../../../../shared/localLlm/cloud';
+import type { CloudState } from '../../../../../../../shared/localLlm/cloud';
 import type {
   VoiceGet,
   VoiceSettings,
@@ -549,18 +543,9 @@ export interface LocalLlmApi {
   apiServerSettingsSave: (settings: ApiServerSettings) => Promise<ApiServerSettings>;
   apiServerStart: () => Promise<ApiServerStatus>;
   apiServerStop: () => Promise<ApiServerStatus>;
-  // OpenRouter 云模型
+  // IDE 云端模型
   cloudState: () => Promise<CloudState>;
-  cloudSetKey: (key: string) => Promise<CloudState>;
-  cloudCheckKey: () => Promise<CloudState>;
-  cloudCatalog: (refresh: boolean) => Promise<CloudCatalog>;
-  cloudAddModel: (slug: string) => Promise<CloudState>;
-  cloudUpdateModel: (slug: string, patch: CloudModelPatch) => Promise<CloudState>;
-  cloudRemoveModel: (slug: string) => Promise<CloudState>;
-  cloudSetOptions: (patch: Partial<CloudOptions>) => Promise<CloudState>;
-  cloudChat: (
-    request: Record<string, unknown>,
-  ) => Promise<{ ok: true; value: unknown; cost: number } | { ok: false; error: string; kind: CloudErrorKind }>;
+  cloudSetSelection: (selected: string[]) => Promise<CloudState>;
   // 语音
   voiceStatus: () => Promise<VoiceStatus>;
   voiceTranscribe: (wavBase64: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
@@ -2015,31 +2000,10 @@ export const localLlmApi: LocalLlmApi = {
   async cloudState() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudState.path, {})) as CloudState;
   },
-  async cloudSetKey(key) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudSetKey.path, { key })) as CloudState;
-  },
-  async cloudCheckKey() {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudCheckKey.path, {})) as CloudState;
-  },
-  async cloudCatalog(refresh) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudCatalog.path, { refresh })) as CloudCatalog;
-  },
-  async cloudAddModel(slug) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudAddModel.path, { slug })) as CloudState;
-  },
-  async cloudUpdateModel(slug, patch) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudUpdateModel.path, { slug, patch })) as CloudState;
-  },
-  async cloudRemoveModel(slug) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudRemoveModel.path, { slug })) as CloudState;
-  },
-  async cloudSetOptions(patch) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudSetOptions.path, { patch })) as CloudState;
-  },
-  async cloudChat(request) {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudChat.path, { request })) as
-      | { ok: true; value: unknown; cost: number }
-      | { ok: false; error: string; kind: CloudErrorKind };
+  async cloudSetSelection(selected) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.cloudSetSelection.path, {
+      selected,
+    })) as CloudState;
   },
   async voiceStatus() {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.voiceStatus.path, {})) as VoiceStatus;

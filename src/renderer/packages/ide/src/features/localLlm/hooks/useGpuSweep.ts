@@ -10,6 +10,7 @@ import {
   type LocalLlmSnapshot,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { buildLoadPreset, createLoadPresetForm } from '../utils/loadPreset';
 import { readSavedLoadForm, writeSavedLoadForm } from '../utils/localLlmPreferences';
 import { buildVramCalibrationKey, writeVramCalibration } from '../utils/localLlmCalibration';
@@ -30,6 +31,7 @@ interface GpuSweepDeps {
 // 扫描调度状态
 export function useGpuSweep(deps: GpuSweepDeps) {
   const { open, snapshot } = deps;
+  const t = useLocalLlmT();
   // 可选模型
   const modelOptions = useMemo(
     () => snapshot.models.map((model) => ({ value: model.id, label: model.displayName })),
@@ -120,22 +122,30 @@ export function useGpuSweep(deps: GpuSweepDeps) {
     }
     const candidates = parseCandidates(draft.candidatesText);
     if (!candidates) {
-      setMessage('请输入 1–8 个 0–200 的整数层数，用逗号或空格分隔');
+      setMessage(t('llm.请输入 1–8 个 0–200 的整数层数，用逗号或空格分隔'));
       return;
     }
     const kvCacheTypes = parseKvCacheTypes(draft.kvTypesText);
     if (!kvCacheTypes) {
-      setMessage(`KV 缓存类型只能使用：${LOCAL_LLM_KV_CACHE_TYPES.join(', ')}`);
+      setMessage(
+        t('llm.KV 缓存类型只能使用：{{p0}}', {
+          p0: LOCAL_LLM_KV_CACHE_TYPES.join(', '),
+        }),
+      );
       return;
     }
     const batchSizes = parseBatchSizes(draft.batchSizesText);
     if (!batchSizes) {
-      setMessage('批次大小必须是 1–65536 的整数，用逗号或空格分隔');
+      setMessage(t('llm.批次大小必须是 1–65536 的整数，用逗号或空格分隔'));
       return;
     }
     const cpuMoeModes = parseCpuMoeModes(draft.moeModesText);
     if (!cpuMoeModes) {
-      setMessage(`CPU MoE 模式只能使用：${LOCAL_LLM_CPU_MOE_MODES.join(', ')}`);
+      setMessage(
+        t('llm.CPU MoE 模式只能使用：{{p0}}', {
+          p0: LOCAL_LLM_CPU_MOE_MODES.join(', '),
+        }),
+      );
       return;
     }
     if (
@@ -145,12 +155,12 @@ export function useGpuSweep(deps: GpuSweepDeps) {
         Math.max(1, cpuMoeModes.length) >
       8
     ) {
-      setMessage('GPU 层数、KV 缓存类型、批次大小与 MoE 模式组合总数不能超过 8 个');
+      setMessage(t('llm.GPU 层数、KV 缓存类型、批次大小与 MoE 模式组合总数不能超过 8 个'));
       return;
     }
     const model = snapshot.models.find((item) => item.id === selectedModelId);
     if (!model || !snapshot.capabilities) {
-      setMessage('当前模型能力信息不可用');
+      setMessage(t('llm.当前模型能力信息不可用'));
       return;
     }
     const form = {
@@ -172,11 +182,11 @@ export function useGpuSweep(deps: GpuSweepDeps) {
       });
       setTask(resp);
     } catch {
-      setMessage(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      setMessage(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
     } finally {
       setLoading(false);
     }
-  }, [draft, loading, running, selectedModelId, snapshot]);
+  }, [draft, loading, running, selectedModelId, snapshot, t]);
 
   // 把某行结果设为该模型的默认加载设置
   const useRow = useCallback(
@@ -195,12 +205,20 @@ export function useGpuSweep(deps: GpuSweepDeps) {
       };
       writeSavedLoadForm(model.id, form);
       setMessage(
-        `已把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` / KV ${row.kvCacheType}` : ''}${
-          row.batchSize !== null ? ` / batch ${row.batchSize}` : ''
-        }${row.cpuMoeMode ? ` / MoE ${row.cpuMoeMode}` : ''} 保存为 ${model.displayName} 的默认加载设置`,
+        t('llm.已把 GPU 层数 {{p0}}{{p1}}{{p2}}{{p3}} 保存为 {{p4}} 的默认加载设置', {
+          p0: row.gpuLayers,
+          p1: row.kvCacheType
+            ? t('llm. / KV {{p0}}', { p0: row.kvCacheType })
+            : '',
+          p2: row.batchSize !== null
+            ? t('llm. / batch {{p0}}', { p0: row.batchSize })
+            : '',
+          p3: row.cpuMoeMode ? t('llm. / MoE {{p0}}', { p0: row.cpuMoeMode }) : '',
+          p4: model.displayName,
+        }),
       );
     },
-    [selectedModelId, snapshot.models],
+    [selectedModelId, snapshot.models, t],
   );
 
   return { draft, patchDraft, modelOptions, selectedModelId, running, loading, message, task, start, useRow };

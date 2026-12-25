@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { Button, Input, InputNumber, Switch } from 'antd';
 import type { VoiceSettings } from '../../../../../../../../shared/localLlm/voice';
 import { Card, Field, Row } from './voiceWorkspaceStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 设置卡属性
 interface VoiceSettingsCardProps {
@@ -16,36 +17,38 @@ interface VoiceSettingsCardProps {
 
 // 语音设置卡
 export function VoiceSettingsCard(props: VoiceSettingsCardProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   const { settings } = props;
   return (
     <Card>
-      <strong>语音设置</strong>
+      <strong>{t('llm.语音设置')}</strong>
       <Field>
-        <span>whisper-server 路径（留空 = 使用下载的那份）</span>
+        <span>{t('llm.whisper-server 路径（留空 = 使用下载的那份）')}</span>
         <Input value={settings.whisperServer} onChange={(event) => props.onPatch({ whisperServer: event.target.value })} />
       </Field>
       <Field>
-        <span>语音识别模型路径（.bin；留空 = 使用下载的那份）</span>
+        <span>{t('llm.语音识别模型路径（.bin；留空 = 使用下载的那份）')}</span>
         <Input value={settings.whisperModel} onChange={(event) => props.onPatch({ whisperModel: event.target.value })} />
       </Field>
       <Field>
-        <span>语言（auto 或 en / de / zh 等）</span>
+        <span>{t('llm.语言（auto 或 en / de / zh 等）')}</span>
         <Input value={settings.language} onChange={(event) => props.onPatch({ language: event.target.value })} />
       </Field>
       <Row>
-        <span>让 whisper 使用 GPU</span>
+        <span>{t('llm.让 whisper 使用 GPU')}</span>
         <Switch checked={settings.whisperGpu} onChange={(checked) => props.onPatch({ whisperGpu: checked })} />
       </Row>
       <Field>
-        <span>TTS 模型路径（.gguf）</span>
+        <span>{t('llm.TTS 模型路径（.gguf）')}</span>
         <Input value={settings.ttsModel} onChange={(event) => props.onPatch({ ttsModel: event.target.value })} />
       </Field>
       <Field>
-        <span>声学投影 mmproj 路径（.gguf）</span>
+        <span>{t('llm.声学投影 mmproj 路径（.gguf）')}</span>
         <Input value={settings.ttsVocoder} onChange={(event) => props.onPatch({ ttsVocoder: event.target.value })} />
       </Field>
       <Field>
-        <span>朗读 GPU 层数（0 = CPU）</span>
+        <span>{t('llm.朗读 GPU 层数（0 = CPU）')}</span>
         <InputNumber
           min={0}
           max={999}
@@ -54,12 +57,12 @@ export function VoiceSettingsCard(props: VoiceSettingsCardProps): ReactElement {
         />
       </Field>
       <Row>
-        <span>新的回复完成后自动朗读</span>
+        <span>{t('llm.新的回复完成后自动朗读')}</span>
         <Switch checked={settings.autoRead} onChange={(checked) => props.onPatch({ autoRead: checked })} />
       </Row>
       <Row>
         <Button type="primary" size="small" loading={props.busy} disabled={props.busy} onClick={props.onSave}>
-          保存语音设置
+          {t('llm.保存语音设置')}
         </Button>
       </Row>
     </Card>

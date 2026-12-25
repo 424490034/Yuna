@@ -40,6 +40,7 @@ import { TermHint } from './TermHint';
 import { PanelWrap, ToggleRow, Footer, ActionHint, TitleGroup } from './modelLoadPanelStyled';
 import { LoadProfileBar } from './LoadProfileBar';
 import { EngineDiagnosticsCard } from './EngineDiagnosticsCard';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 模型加载面板属性
 interface ModelLoadPanelProps {
@@ -71,6 +72,8 @@ const BUSY_STATES: LocalLlmInstanceSnapshot['state'][] = [
 
 // 模型加载面板
 export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
+  // 界面翻译
+  const t = useLocalLlmT();
   // 解构模型、实例、能力与回调
   const { model, instances, activities, capabilities, pending, onLoad, onUnload } = props;
   // 加载预设表单状态；若该模型有保存过的表单则合并覆盖默认值
@@ -145,17 +148,22 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
       const preset = buildLoadPreset(form, capabilities);
       const result = await localLlmApi.autoGpuLayers({ modelId: model.id, preset });
       if (result.gpuLayers === null) {
-        setAutoGpuLayersMessage('当前显存与内存预算下连 0 层都放不下');
+        setAutoGpuLayersMessage(t('llm.当前显存与内存预算下连 0 层都放不下'));
       } else {
         patchForm({ gpuLayers: result.gpuLayers });
-        setAutoGpuLayersMessage(`已自动选择 ${result.gpuLayers} 层（探测 ${result.probes} 次）`);
+        setAutoGpuLayersMessage(
+          t('llm.已自动选择 {{p0}} 层（探测 {{p1}} 次）', {
+            p0: result.gpuLayers,
+            p1: result.probes,
+          }),
+        );
       }
     } catch {
-      setAutoGpuLayersMessage('自动查找失败，请稍后重试');
+      setAutoGpuLayersMessage(t('llm.自动查找失败，请稍后重试'));
     } finally {
       setAutoGpuLayersLoading(false);
     }
-  }, [autoGpuLayersLoading, capabilities, form, model.id, patchForm]);
+  }, [autoGpuLayersLoading, capabilities, form, model.id, patchForm, t]);
 
   // 当前主要实例（优先展示非未加载实例）
   const primary = useMemo(
@@ -187,33 +195,35 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
     pending.has('loadInstance');
 
   // 加载按钮提示
-  let loadTitle = '加载模型';
+  let loadTitle = t('llm.加载模型');
   if (!model.loadable) {
-    loadTitle = '当前模型不可加载';
+    loadTitle = t('llm.当前模型不可加载');
   } else if (!capabilities) {
-    loadTitle = '模块能力信息尚不可用';
+    loadTitle = t('llm.模块能力信息尚不可用');
   } else if (hasBusyInstance) {
-    loadTitle = '模型已加载或正在加载';
+    loadTitle = t('llm.模型已加载或正在加载');
   }
   // 卸载按钮提示
-  let unloadTitle = '卸载模型实例';
+  let unloadTitle = t('llm.卸载模型实例');
   if (!primary || primary.state === 'unloaded') {
-    unloadTitle = '当前没有可卸载的实例';
+    unloadTitle = t('llm.当前没有可卸载的实例');
   } else if (!primary.canUnload) {
-    unloadTitle = '实例存在活跃请求，暂不可卸载';
+    unloadTitle = t('llm.实例存在活跃请求，暂不可卸载');
   }
 
   // 使用当前表单与能力生成预设并请求加载
   const handleLoad = useCallback(() => {
     // 张量切分比例填写了但格式非法时明确提示并阻止加载，避免静默丢字段
     if (form.tensorSplit.trim() && !parseTensorSplit(form.tensorSplit)) {
-      message.warning('GPU 分配比例（张量切分）格式无效：请填写正数并用英文逗号分隔，或清空该项');
+      message.warning(
+        t('llm.GPU 分配比例（张量切分）格式无效：请填写正数并用英文逗号分隔，或清空该项'),
+      );
       return;
     }
     const preset = buildLoadPreset(form, capabilities);
     writeSavedLoadForm(model.id, form);
     void onLoad(model.id, preset);
-  }, [capabilities, form, model.id, onLoad]);
+  }, [capabilities, form, model.id, onLoad, t]);
   // 请求卸载主实例
   const handleUnload = useCallback(() => {
     if (primary) {
@@ -233,7 +243,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
       <SectionBlock>
         <ToggleRow>
           <TitleGroup>
-            <SectionTitle>加载参数</SectionTitle>
+            <SectionTitle>{t('llm.加载参数')}</SectionTitle>
             <TermHint termId="kv-cache" />
           </TitleGroup>
           <Button
@@ -243,7 +253,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
             aria-expanded={advancedOpen}
             onClick={() => setAdvancedOpen((open) => !open)}
           >
-            {advancedOpen ? '收起高级参数' : '高级参数'}
+            {advancedOpen ? t('llm.收起高级参数') : t('llm.高级参数')}
           </Button>
         </ToggleRow>
         <LoadProfileBar modelId={model.id} form={form} onApply={patchForm} />
@@ -263,7 +273,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
       <InstanceStatusList model={model} instances={instances} activities={activities} />
       <EngineDiagnosticsCard />
       <Footer>
-        <ActionHint>{primary && !primary.canUnload ? '存在活跃请求，暂不可卸载' : ''}</ActionHint>
+        <ActionHint>{primary && !primary.canUnload ? t('llm.存在活跃请求，暂不可卸载') : ''}</ActionHint>
         <Button
           icon={<PoweroffOutlined />}
           danger
@@ -273,7 +283,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
           aria-label={unloadTitle}
           onClick={handleUnload}
         >
-          卸载实例
+          {t('llm.卸载实例')}
         </Button>
         <Button
           type="primary"
@@ -284,7 +294,7 @@ export function ModelLoadPanel(props: ModelLoadPanelProps): ReactElement {
           aria-label={loadTitle}
           onClick={handleLoad}
         >
-          加载模型
+          {t('llm.加载模型')}
         </Button>
       </Footer>
     </PanelWrap>

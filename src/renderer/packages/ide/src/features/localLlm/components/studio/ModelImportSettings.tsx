@@ -7,11 +7,14 @@ import { Button, Input, Select, message } from 'antd';
 import { FolderOpenOutlined, ImportOutlined } from '@ant-design/icons';
 import type { LocalLlmImportPreviewInfo } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { formatBytes } from '../../utils/modelFormat';
 import { CardTitle, FieldRow, FieldText, SettingsCard } from './settingsStyled';
 
 // 本地模型导入卡
 export function ModelImportSettings(): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 导入方式
   const [strategy, setStrategy] = useState<'hardlink' | 'copy'>('hardlink');
   // 手填目录
@@ -36,12 +39,12 @@ export function ModelImportSettings(): ReactElement {
         setPreview(res.preview);
         setDirDraft(res.preview.sourceDir);
       } catch {
-        message.error('无法读取该文件夹：请确认路径存在且第一层直接包含 .gguf 文件');
+        message.error(t('llm.无法读取该文件夹：请确认路径存在且第一层直接包含 .gguf 文件'));
       } finally {
         setPreviewing(false);
       }
     },
-    [previewing],
+    [previewing, t],
   );
 
   // 执行导入
@@ -56,51 +59,67 @@ export function ModelImportSettings(): ReactElement {
       });
       if (res.applied) {
         const r = res.applied;
-        void message.success(`已入库 ${r.imported.length} 个文件（跳过 ${r.skipped.length} 个，失败 ${r.failed.length} 个）`);
+        void message.success(
+          t('llm.已入库 {{p0}} 个文件（跳过 {{p1}} 个，失败 {{p2}} 个）', {
+            p0: r.imported.length,
+            p1: r.skipped.length,
+            p2: r.failed.length,
+          }),
+        );
         setPreview(null);
       }
     } catch {
-      void message.error('导入失败，请检查磁盘空间与目录权限');
+      void message.error(t('llm.导入失败，请检查磁盘空间与目录权限'));
     } finally {
       setApplying(false);
     }
-  }, [applying, preview, strategy]);
+  }, [applying, preview, strategy, t]);
 
   return (
     <SettingsCard>
-      <CardTitle>导入本地模型文件夹</CardTitle>
+      <CardTitle>{t('llm.导入本地模型文件夹')}</CardTitle>
       <FieldRow>
         <FieldText>
-          <strong>从已有文件夹接入模型</strong>
-          <span>原文件不会被移动或修改；硬链接不占额外磁盘（跨盘自动改为复制）</span>
+          <strong>{t('llm.从已有文件夹接入模型')}</strong>
+          <span>{t('llm.原文件不会被移动或修改；硬链接不占额外磁盘（跨盘自动改为复制）')}</span>
         </FieldText>
         <Select
           value={strategy}
           options={[
-            { value: 'hardlink', label: '硬链接优先（推荐）' },
-            { value: 'copy', label: '完整复制' },
+            { value: 'hardlink', label: t('llm.硬链接优先（推荐）') },
+            { value: 'copy', label: t('llm.完整复制') },
           ]}
           onChange={(v: 'hardlink' | 'copy') => setStrategy(v)}
         />
       </FieldRow>
       <FieldRow>
         <Input
-          placeholder="直接包含 .gguf 文件的文件夹路径"
+          placeholder={t('llm.直接包含 .gguf 文件的文件夹路径')}
           value={dirDraft}
           onChange={(e) => setDirDraft(e.target.value)}
         />
         <Button loading={previewing} disabled={previewing} onClick={() => void runPreview(dirDraft)}>
-          预览路径
+          {t('llm.预览路径')}
         </Button>
         <Button icon={<FolderOpenOutlined />} loading={previewing} disabled={previewing} onClick={() => void runPreview()}>
-          选择文件夹
+          {t('llm.选择文件夹')}
         </Button>
       </FieldRow>
       {preview ? (
         <>
           <FieldText>
-            <strong>预览：{preview.files.length} 个 GGUF（共 {formatBytes(preview.totalBytes)}）</strong>
-            <span>目标位置：{preview.targetDir} · {preview.canHardlink ? '同一磁盘，可硬链接' : '跨磁盘，将复制文件'}</span>
+            <strong>
+              {t('llm.预览：{{p0}} 个 GGUF（共 {{p1}}）', {
+                p0: preview.files.length,
+                p1: formatBytes(preview.totalBytes),
+              })}
+            </strong>
+            <span>
+              {t('llm.目标位置：{{p0}} · {{p1}}', {
+                p0: preview.targetDir,
+                p1: preview.canHardlink ? t('llm.同一磁盘，可硬链接') : t('llm.跨磁盘，将复制文件'),
+              })}
+            </span>
           </FieldText>
           {preview.files.map((f) => (
             <FieldRow key={f.name}>
@@ -116,7 +135,7 @@ export function ModelImportSettings(): ReactElement {
               disabled={applying}
               onClick={() => void runApply()}
             >
-              导入并扫描
+              {t('llm.导入并扫描')}
             </Button>
           </div>
         </>

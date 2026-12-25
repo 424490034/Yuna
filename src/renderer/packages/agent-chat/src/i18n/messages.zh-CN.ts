@@ -4,11 +4,13 @@
 import { scmMessagesZhCN } from './scmMessages';
 import { settingsProvenanceMessagesZhCN } from './settingsProvenanceMessages';
 import { settingsFieldAuxMessagesZhCN } from './settingsFieldAuxMessages';
+import { localLlmMessagesZhCN } from './localLlmMessages';
 
 export const messagesZhCN: Record<string, string> = {
   ...scmMessagesZhCN,
   ...settingsProvenanceMessagesZhCN,
   ...settingsFieldAuxMessagesZhCN,
+  ...localLlmMessagesZhCN,
   // common
   'common.truncatedSuffix': '\n…（已截断）',
   'common.soon': '即将推出',

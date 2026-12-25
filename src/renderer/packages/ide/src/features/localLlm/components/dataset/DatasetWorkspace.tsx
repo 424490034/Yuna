@@ -17,9 +17,12 @@ import { localLlmApi } from '../../apis/localLlmApi';
 import { DatasetNewRun, type DatasetModelOption } from './DatasetNewRun';
 import { DatasetRunView } from './DatasetRunView';
 import { SideHead, SideTitle, List, ListItem, ListMeta, Main, Hint } from './datasetWorkspaceStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // Dataset 工作区
 export function DatasetWorkspace(): ReactElement {
+  // 当前语言的翻译函数
+  const t = useLocalLlmT();
   // 运行列表
   const [list, setList] = useState<DatasetSummary[]>([]);
   // 当前运行
@@ -31,14 +34,14 @@ export function DatasetWorkspace(): ReactElement {
   // 错误
   const [error, setError] = useState<string | null>(null);
   // 导出结果
-  const [exportResult, setExportResult] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<{ train: number; pairs: number; outDir: string } | null>(null);
 
   // 刷新列表
   const refreshList = useCallback(async () => {
     try {
       setList(await localLlmApi.datasetList());
     } catch {
-      setError('无法读取数据集列表');
+      setError('llm.无法读取数据集列表');
     }
   }, []);
 
@@ -71,7 +74,7 @@ export function DatasetWorkspace(): ReactElement {
       setExportResult(null);
       setError(null);
     } catch {
-      setError('无法读取这次运行');
+      setError('llm.无法读取这次运行');
     }
   }, []);
 
@@ -85,7 +88,7 @@ export function DatasetWorkspace(): ReactElement {
         setRun(await localLlmApi.datasetStart(created.id));
         await refreshList();
       } catch {
-        setError('创建运行失败（检查名称、输入、模板与模型）');
+        setError('llm.创建运行失败（检查名称、输入、模板与模型）');
       } finally {
         setBusy(false);
       }
@@ -100,7 +103,7 @@ export function DatasetWorkspace(): ReactElement {
     try {
       setRun(await localLlmApi.datasetStart(run.id));
     } catch {
-      setError('无法开始运行');
+      setError('llm.无法开始运行');
     } finally {
       setBusy(false);
     }
@@ -113,7 +116,7 @@ export function DatasetWorkspace(): ReactElement {
       try {
         await localLlmApi.datasetStop(run.id, now);
       } catch {
-        setError('无法停止运行');
+        setError('llm.无法停止运行');
       }
     },
     [run],
@@ -134,7 +137,7 @@ export function DatasetWorkspace(): ReactElement {
         await refreshList();
         return true;
       } catch {
-        setError('无法保存评审');
+        setError('llm.无法保存评审');
         return false;
       }
     },
@@ -148,7 +151,7 @@ export function DatasetWorkspace(): ReactElement {
       try {
         setRun(await localLlmApi.datasetRetry(run.id, itemIds));
       } catch {
-        setError('无法重试');
+        setError('llm.无法重试');
       }
     },
     [run],
@@ -162,10 +165,10 @@ export function DatasetWorkspace(): ReactElement {
       try {
         const result = await localLlmApi.datasetExport(run.id, undecided);
         setExportResult(
-          `已导出 ${result.train} 条训练样本、${result.pairs} 对偏好到 ${result.outDir}`,
+          { train: result.train, pairs: result.pairs, outDir: result.outDir },
         );
       } catch {
-        setError('导出失败');
+        setError('llm.导出失败');
       } finally {
         setBusy(false);
       }
@@ -182,7 +185,7 @@ export function DatasetWorkspace(): ReactElement {
       setRun(null);
       await refreshList();
     } catch {
-      setError('无法删除这次运行');
+      setError('llm.无法删除这次运行');
     } finally {
       setBusy(false);
     }
@@ -192,25 +195,25 @@ export function DatasetWorkspace(): ReactElement {
     <PageCanvas>
       <PageHeader>
         <HeadTitleBox>
-          <Eyebrow>数据工坊 · 样本生成与评审</Eyebrow>
-          <ViewTitle>数据集</ViewTitle>
-          <MetaLine>生成候选问答与偏好样本，评审保留或拒绝后导出训练数据。</MetaLine>
+          <Eyebrow>{t('llm.数据工坊 · 样本生成与评审')}</Eyebrow>
+          <ViewTitle>{t('llm.数据集')}</ViewTitle>
+          <MetaLine>{t('llm.生成候选问答与偏好样本，评审保留或拒绝后导出训练数据。')}</MetaLine>
         </HeadTitleBox>
         <HeadActions>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => {
             setRun(null);
             setExportResult(null);
-          }}>新建运行</Button>
+          }}>{t('llm.新建运行')}</Button>
         </HeadActions>
       </PageHeader>
       <CardGrid $template="310px minmax(0, 1fr)">
         <PlinthCard>
           <SideHead>
-            <SideTitle>Datasets</SideTitle>
+            <SideTitle>{t('llm.Datasets')}</SideTitle>
           </SideHead>
           <List>
 
-          {list.length === 0 ? <Hint>还没有运行。</Hint> : null}
+          {list.length === 0 ? <Hint>{t('llm.还没有运行。')}</Hint> : null}
           {list.map((item) => (
             <ListItem
               key={item.id}
@@ -220,7 +223,12 @@ export function DatasetWorkspace(): ReactElement {
             >
               <span>{item.title}</span>
               <ListMeta>
-                {item.done}/{item.total} 条 · 保留 {item.kept} · 拒绝 {item.rejected}
+                {t('llm.{{p0}}/{{p1}} 条 · 保留 {{p2}} · 拒绝 {{p3}}', {
+                  p0: item.done,
+                  p1: item.total,
+                  p2: item.kept,
+                  p3: item.rejected,
+                })}
               </ListMeta>
             </ListItem>
           ))}
@@ -228,12 +236,20 @@ export function DatasetWorkspace(): ReactElement {
         </PlinthCard>
         <Main>
 
-        {error ? <Hint>{error}</Hint> : null}
+        {error ? <Hint>{t(error)}</Hint> : null}
         {run ? (
           <DatasetRunView
             run={run}
             busy={busy}
-            exportResult={exportResult}
+            exportResult={
+              exportResult
+                ? t('llm.已导出 {{p0}} 条训练样本、{{p1}} 对偏好到 {{p2}}', {
+                    p0: exportResult.train,
+                    p1: exportResult.pairs,
+                    p2: exportResult.outDir,
+                  })
+                : null
+            }
             onStart={() => void start()}
             onStop={(now) => void stop(now)}
             onMark={(itemId, patch) => mark(itemId, patch)}

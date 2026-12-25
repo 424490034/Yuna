@@ -22,8 +22,14 @@ import {
   removeFavorite,
   removeIgnored,
 } from './vastMachines';
-import type { SafeStorageLike } from './openRouterService';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
+
+// 加密存储端口
+export interface SafeStorageLike {
+  isEncryptionAvailable(): boolean;
+  encryptString(text: string): Buffer;
+  decryptString(data: Buffer): string;
+}
 
 // 本机记录的租用名单
 export interface RentalsFile {

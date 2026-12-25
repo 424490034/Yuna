@@ -7,6 +7,7 @@ import { Button } from 'antd';
 import { MedicineBoxOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { LocalLlmDiagnoseFaultResponse } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { ChipPill } from '../theme/plinthShell.styles';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
@@ -49,6 +50,7 @@ interface EngineDiagnosticsCardProps {
 
 // 诊断卡组件
 export function EngineDiagnosticsCard({ standalone = false }: EngineDiagnosticsCardProps): ReactElement {
+  const t = useLocalLlmT();
   // 诊断结果
   const [result, setResult] = useState<LocalLlmDiagnoseFaultResponse | null>(null);
   // 查询中
@@ -77,24 +79,28 @@ export function EngineDiagnosticsCard({ standalone = false }: EngineDiagnosticsC
           disabled={loading}
           onClick={() => void run()}
         >
-          {result ? '重新诊断' : '诊断最近启动故障'}
+          {result ? t('llm.重新诊断') : t('llm.诊断最近启动故障')}
         </Button>
       </div>
       {result ? (
         result.hasFault && result.diagnosis ? (
           <>
-            <Title>{result.diagnosis.title}</Title>
+            <Title>{t(`llm.${result.diagnosis.title}`)}</Title>
             <div>
-              <ChipPill $tone="warning">故障码：{result.faultCode ?? '未知'}</ChipPill>
+              <ChipPill $tone="warning">
+                {t('llm.故障码：{{p0}}', { p0: result.faultCode ?? t('llm.未知') })}
+              </ChipPill>
             </div>
             <Steps>
               {result.diagnosis.steps.map((step) => (
-                <li key={step}>{step}</li>
+                <li key={step}>{t(`llm.${step}`)}</li>
               ))}
             </Steps>
           </>
         ) : (
-          <span>最近没有引擎启动故障记录（或快照已被清理），运行状态正常。</span>
+          <span>
+            {t('llm.最近没有引擎启动故障记录（或快照已被清理），运行状态正常。')}
+          </span>
         )
       ) : null}
     </>
@@ -103,7 +109,7 @@ export function EngineDiagnosticsCard({ standalone = false }: EngineDiagnosticsC
   if (standalone) {
     return (
       <Box>
-        <Title>引擎启动故障智能诊断</Title>
+        <Title>{t('llm.引擎启动故障智能诊断')}</Title>
         {inner}
       </Box>
     );

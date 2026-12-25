@@ -83,11 +83,18 @@ export const Main = styled.div`
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border: 1px solid ${theme.border};
+  border-radius: 24px;
+  background: ${theme.panel};
 `;
 
 // 提示
 export const Hint = styled.div`
   color: ${theme.textMuted};
   font-size: var(--void-font-size-xs);
+  line-height: 1.6;
 `;

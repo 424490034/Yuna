@@ -45,6 +45,7 @@ import {
   SectionBlock,
   SectionTitle,
 } from './localLlmDetail.styles';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 详情头部主体
 const DetailHeaderMain = styled.div`
@@ -107,6 +108,8 @@ interface ModelDetailPanelProps {
 export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
   // 解构当前模型及其关联数据
   const { model, instances, activities, capabilities, pending } = props;
+  // 界面翻译函数
+  const t = useLocalLlmT();
 
   // 模型信息行在模型变化时重新生成
   const rows = useMemo(() => {
@@ -116,34 +119,34 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
     // 配对资源文案
     const resources: string[] = [];
     if (model.resources.hasPrimary) {
-      resources.push('主权重');
+      resources.push(t('llm.主权重'));
     }
     if (model.resources.hasMmproj) {
-      resources.push('视觉投影器');
+      resources.push(t('llm.视觉投影器'));
     }
     if (model.resources.hasDraft) {
-      resources.push('草稿模型');
+      resources.push(t('llm.草稿模型'));
     }
     if (model.resources.loraCount > 0) {
       resources.push(`LoRA × ${model.resources.loraCount}`);
     }
     // 当前实例状态文案
     const statusText = model.instanceState
-      ? INSTANCE_STATE_LABELS[model.instanceState]
+      ? t(`llm.${INSTANCE_STATE_LABELS[model.instanceState]}`)
       : model.loadable
-        ? '未加载'
-        : '不可加载';
+        ? t('llm.未加载')
+        : t('llm.不可加载');
     return [
-      { label: '系列', value: model.family ?? '—' },
-      { label: '量化', value: model.quantization ?? '—' },
-      { label: '参数量', value: formatParameters(model.parameterCount) },
-      { label: '上下文', value: formatContextLength(model.contextLength) },
-      { label: '主权重', value: formatBytes(model.sizeBytes) },
-      { label: '显存估算', value: formatBytes(model.estimatedMemoryBytes) },
-      { label: '状态', value: statusText },
-      { label: '配对资源', value: resources.length > 0 ? resources.join('、') : '—' },
+      { label: t('llm.系列'), value: model.family ?? '—' },
+      { label: t('llm.量化'), value: model.quantization ?? '—' },
+      { label: t('llm.参数量'), value: formatParameters(model.parameterCount) },
+      { label: t('llm.上下文'), value: formatContextLength(model.contextLength) },
+      { label: t('llm.主权重'), value: formatBytes(model.sizeBytes) },
+      { label: t('llm.显存估算'), value: formatBytes(model.estimatedMemoryBytes) },
+      { label: t('llm.状态'), value: statusText },
+      { label: t('llm.配对资源'), value: resources.length > 0 ? resources.join(t('llm.、')) : '—' },
     ];
-  }, [model]);
+  }, [model, t]);
 
   // 当前模型开启的能力标签
   const capabilityLabels = useMemo(
@@ -154,18 +157,18 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
   // 未选择模型时展示居中引导卡
   if (!model) {
     return (
-      <DetailColumn aria-label="模型详情">
+      <DetailColumn aria-label={t('llm.模型详情')}>
         <EmptyState $card>
           <InfoCircleOutlined />
-          <EmptyTitle>选择一个模型</EmptyTitle>
-          <span>在左侧选择模型后，这里会显示详情与加载参数。</span>
+          <EmptyTitle>{t('llm.选择一个模型')}</EmptyTitle>
+          <span>{t('llm.在左侧选择模型后，这里会显示详情与加载参数。')}</span>
         </EmptyState>
       </DetailColumn>
     );
   }
 
   return (
-    <DetailColumn aria-label="模型详情">
+    <DetailColumn aria-label={t('llm.模型详情')}>
       <DetailHeader>
         <DetailThumb>
           {model.capabilities.vision ? <EyeOutlined /> : <DatabaseOutlined />}
@@ -179,8 +182,8 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
                 key={model.id}
                 size="small"
                 defaultValue={props.label ?? ''}
-                placeholder={`显示名称：${model.displayName}`}
-                aria-label="模型标签"
+                placeholder={t('llm.显示名称：{{p0}}', { p0: model.displayName })}
+                aria-label={t('llm.模型标签')}
                 onChange={(event) => props.onRenameModel?.(model.id, event.target.value)}
               />
             </LabelEditor>
@@ -191,14 +194,14 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
           shape="circle"
           size="small"
           icon={<CloseOutlined />}
-          title="关闭模型详情"
-          aria-label="关闭模型详情"
+          title={t('llm.关闭模型详情')}
+          aria-label={t('llm.关闭模型详情')}
           onClick={props.onClose}
         />
       </DetailHeader>
       <DetailBody>
         <SectionBlock>
-          <SectionTitle>模型信息</SectionTitle>
+          <SectionTitle>{t('llm.模型信息')}</SectionTitle>
           <InfoGrid>
             {rows.map((row) => (
               <InfoCell key={row.label}>
@@ -209,12 +212,12 @@ export function ModelDetailPanel(props: ModelDetailPanelProps): ReactElement {
           </InfoGrid>
         </SectionBlock>
         <SectionBlock>
-          <SectionTitle>模型能力</SectionTitle>
+          <SectionTitle>{t('llm.模型能力')}</SectionTitle>
           <ChipRow>
             {capabilityLabels.length > 0 ? (
-              capabilityLabels.map((label) => <Chip key={label}>{label}</Chip>)
+              capabilityLabels.map((label) => <Chip key={label}>{t(`llm.${label}`)}</Chip>)
             ) : (
-              <MutedText>暂无能力信息</MutedText>
+              <MutedText>{t('llm.暂无能力信息')}</MutedText>
             )}
           </ChipRow>
         </SectionBlock>

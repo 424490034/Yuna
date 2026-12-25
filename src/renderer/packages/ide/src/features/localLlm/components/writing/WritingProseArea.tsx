@@ -3,6 +3,7 @@
  */
 import type { ReactElement } from 'react';
 import { Prose, ProseInput } from './writingEditorStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 正文区属性
 interface WritingProseAreaProps {
@@ -12,11 +13,13 @@ interface WritingProseAreaProps {
 
 // 正文编辑区
 export function WritingProseArea(props: WritingProseAreaProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   return (
     <Prose>
       <ProseInput
         value={props.text}
-        placeholder="在这里写正文，或用上方按钮让模型起草、续写与改写……"
+        placeholder={t('llm.在这里写正文，或用上方按钮让模型起草、续写与改写……')}
         onChange={(event) => props.onChange(event.target.value)}
       />
     </Prose>

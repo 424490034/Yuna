@@ -8,6 +8,18 @@ import styled from 'styled-components';
 import { findTermEntry } from '../utils/termGlossary';
 import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
+import type { TFunction } from '../../../../../agent-chat/src/i18n';
+
+// 翻译词条中的中文，纯英文术语保持原样
+function translateTermText(text: string, t: TFunction): string {
+  if (!/[\u4e00-\u9fff]/.test(text)) {
+    return text;
+  }
+  const key = `llm.${text}`;
+  const translated = t(key);
+  return translated === key ? text : translated;
+}
 
 // 气泡内容容器
 const TipBody = styled.div`
@@ -37,24 +49,33 @@ interface TermHintProps {
 
 // 术语问号按钮
 export function TermHint({ termId }: TermHintProps): ReactElement | null {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   const entry = findTermEntry(termId);
   if (!entry) {
     return null;
   }
+  // 当前语言下的术语名称
+  const term = translateTermText(entry.term, t);
   return (
     <Popover
       trigger={['hover', 'click']}
       getPopupContainer={getYunaRootPopupContainer}
-      title={entry.term}
-      content={<TipBody><p>{entry.short}</p><p>{entry.detail}</p></TipBody>}
+      title={term}
+      content={
+        <TipBody>
+          <p>{translateTermText(entry.short, t)}</p>
+          <p>{translateTermText(entry.detail, t)}</p>
+        </TipBody>
+      }
     >
       <Button
         type="text"
         size="small"
         shape="circle"
         icon={<QuestionCircleOutlined />}
-        aria-label={`术语说明：${entry.term}`}
-        title={`什么是${entry.term}？`}
+        aria-label={t('llm.术语说明：{{p0}}', { p0: term })}
+        title={t('llm.什么是{{p0}}？', { p0: term })}
       />
     </Popover>
   );

@@ -13,6 +13,8 @@ import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/util
 import { Layout, List, ListItem, Form, Hint } from './writingBibleDialogStyled';
 import { BibleEntryForm } from './BibleEntryForm';
 import { BibleCreateRow } from './BibleCreateRow';
+import { KIND_OPTIONS } from './writingBibleDialogHelpers';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 设定集窗口属性
 interface WritingBibleDialogProps {
@@ -30,6 +32,8 @@ interface WritingBibleDialogProps {
 
 // 写作设定集窗口
 export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 条目列表
   const [entries, setEntries] = useState<WritingBibleEntry[]>([]);
   // 选中条目 id
@@ -117,11 +121,11 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
       setNewName('');
       props.onChanged();
     } catch {
-      setMessage('新建条目失败，请重试');
+      setMessage(t('llm.新建条目失败，请重试'));
     } finally {
       setBusy(false);
     }
-  }, [busy, newKind, newName, props]);
+  }, [busy, newKind, newName, props, t]);
 
   // 保存选中条目
   const handleSave = useCallback(async () => {
@@ -147,14 +151,14 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
       setEntries((previous) =>
         previous.map((entry) => (entry.id === saved.id ? saved : entry)),
       );
-      setMessage('已保存');
+      setMessage(t('llm.已保存'));
       props.onChanged();
     } catch {
-      setMessage('保存失败，请重试');
+      setMessage(t('llm.保存失败，请重试'));
     } finally {
       setBusy(false);
     }
-  }, [aliases, always, body, busy, kind, name, priority, props, selected, triggers]);
+  }, [aliases, always, body, busy, kind, name, priority, props, selected, t, triggers]);
 
   // 删除选中条目
   const handleDelete = useCallback(async () => {
@@ -169,11 +173,11 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
       );
       props.onChanged();
     } catch {
-      setMessage('删除条目失败，请重试');
+      setMessage(t('llm.删除条目失败，请重试'));
     } finally {
       setBusy(false);
     }
-  }, [busy, entries, props, selected]);
+  }, [busy, entries, props, selected, t]);
 
   // 生成三种描述备选
   const handleOptions = useCallback(async () => {
@@ -186,13 +190,13 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
         entryId: selected.id,
       });
       setOptions(result.options ?? []);
-      if ((result.options ?? []).length === 0) setMessage('模型没有给出可用的备选');
+      if ((result.options ?? []).length === 0) setMessage(t('llm.模型没有给出可用的备选'));
     } catch {
-      setMessage('辅助生成失败');
+      setMessage(t('llm.辅助生成失败'));
     } finally {
       setAssistBusy(false);
     }
-  }, [assistBusy, props.projectId, selected]);
+  }, [assistBusy, props.projectId, selected, t]);
 
   // 按故事建议新条目
   const handleSuggest = useCallback(async () => {
@@ -205,13 +209,13 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
         entryKind: newKind,
       });
       setCards(result.cards ?? []);
-      if ((result.cards ?? []).length === 0) setMessage('模型没有给出建议条目');
+      if ((result.cards ?? []).length === 0) setMessage(t('llm.模型没有给出建议条目'));
     } catch {
-      setMessage('辅助生成失败');
+      setMessage(t('llm.辅助生成失败'));
     } finally {
       setAssistBusy(false);
     }
-  }, [assistBusy, newKind, props.projectId]);
+  }, [assistBusy, newKind, props.projectId, t]);
 
   // 按建议新建条目并带上说明
   const addCard = useCallback(
@@ -226,19 +230,19 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
         setCards((previous) => (previous ?? []).filter((item) => item.name !== card.name));
         props.onChanged();
       } catch {
-        setMessage('加入失败');
+        setMessage(t('llm.加入失败'));
       } finally {
         setBusy(false);
       }
     },
-    [busy, newKind, props],
+    [busy, newKind, props, t],
   );
 
   return (
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="设定集"
+      title={t('llm.设定集')}
       footer={null}
       width={760}
       destroyOnHidden
@@ -259,16 +263,20 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
       />
       <Layout>
         <List>
-          {entries.map((entry) => (
-            <ListItem
-              key={entry.id}
-              type="button"
-              $active={entry.id === selectedId}
-              onClick={() => setSelectedId(entry.id)}
-            >
-              {entry.name}（{entry.kind}）
-            </ListItem>
-          ))}
+          {entries.map((entry) => {
+            // 条目类型标签
+            const kindLabel = KIND_OPTIONS.find((option) => option.value === entry.kind)?.label;
+            return (
+              <ListItem
+                key={entry.id}
+                type="button"
+                $active={entry.id === selectedId}
+                onClick={() => setSelectedId(entry.id)}
+              >
+                {entry.name}（{kindLabel ? t('llm.' + kindLabel) : entry.kind}）
+              </ListItem>
+            );
+          })}
         </List>
         {selected ? (
           <Form>
@@ -298,7 +306,7 @@ export function WritingBibleDialog(props: WritingBibleDialogProps): ReactElement
             />
           </Form>
         ) : (
-          <Hint>还没有设定条目。输入名称新建一个。</Hint>
+          <Hint>{t('llm.还没有设定条目。输入名称新建一个。')}</Hint>
         )}
       </Layout>
     </Modal>

@@ -13,7 +13,7 @@ import { ReWorkspace } from '../components/re/ReWorkspace';
 import { DatasetWorkspace } from '../components/dataset/DatasetWorkspace';
 import { WbenchWorkspace } from '../components/wbench/WbenchWorkspace';
 import { DeveloperWorkspace } from '../components/developer/DeveloperWorkspace';
-import { OpenRouterWorkspace } from '../components/cloud/OpenRouterWorkspace';
+import { CloudModelsWorkspace } from '../components/cloud/CloudModelsWorkspace';
 import { VoiceWorkspace } from '../components/voice/VoiceWorkspace';
 import { RagWorkspace } from '../components/rag/RagWorkspace';
 import { VastWorkspace } from '../components/vast/VastWorkspace';
@@ -51,6 +51,7 @@ import { useLocalLlmWindowDrag } from '../hooks/useLocalLlmWindowDrag';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 import { LocalLlmGateChrome } from '../components/plinth/LocalLlmGateChrome';
 import { resolveLocalLlmGateStatus } from '../utils/gate';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 模型页列容器（含顶部页签）
 const LibraryHubWrap = styled.div`
@@ -77,6 +78,8 @@ interface ReadyWorkspaceProps {
 
 // 就绪后的工作区：左导航骨架 + 统一失败提示 + 当前功能页
 function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | null {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 当前工作区模式
   const [mode, setMode] = useState<RailMode>('studio');
   // 模型页内的页签：我的模型 / 找模型
@@ -112,8 +115,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
               type="text"
               shape="circle"
               icon={<ReloadOutlined />}
-              title="刷新状态"
-              aria-label="刷新状态"
+              title={t('llm.刷新状态')}
+              aria-label={t('llm.刷新状态')}
               onClick={() => void controller.refresh()}
             />
           </TopActions>
@@ -127,8 +130,8 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
                 shape="circle"
                 size="small"
                 icon={<CloseOutlined />}
-                title="关闭提示"
-                aria-label="关闭提示"
+                title={t('llm.关闭提示')}
+                aria-label={t('llm.关闭提示')}
                 onClick={controller.dismissFailure}
               />
             </FailureBanner>
@@ -143,10 +146,10 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
             <LibraryHubWrap>
               <HubTabs>
                 <TabPill type="button" $active={hubTab === 'mine'} onClick={() => setHubTab('mine')}>
-                  我的模型
+                  {t('llm.我的模型')}
                 </TabPill>
                 <TabPill type="button" $active={hubTab === 'find'} onClick={() => setHubTab('find')}>
-                  找模型
+                  {t('llm.找模型')}
                 </TabPill>
               </HubTabs>
               {hubTab === 'mine' ? (
@@ -170,7 +173,6 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
               onScan={() => void controller.scanModels()}
               scanning={controller.pending.has('scanModels')}
               onGoDeveloper={() => setMode('developer')}
-              onGoVoice={() => setMode('voice')}
             />
           ) : mode === 'vast' ? (
             <VastWorkspace />
@@ -179,7 +181,7 @@ function ReadyWorkspace({ controller }: ReadyWorkspaceProps): ReactElement | nul
           ) : mode === 'voice' ? (
             <VoiceWorkspace />
           ) : mode === 'openrouter' ? (
-            <OpenRouterWorkspace />
+            <CloudModelsWorkspace />
           ) : mode === 'developer' ? (
             <DeveloperWorkspace />
           ) : mode === 'wbench' ? (

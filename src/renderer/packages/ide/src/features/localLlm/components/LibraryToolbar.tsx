@@ -16,6 +16,7 @@ import type {
   ModelSortKey,
   ModelStatusFilter,
 } from '../utils/modelLibrary';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 工具栏容器
 const Toolbar = styled.div`
@@ -45,21 +46,21 @@ const ResultCount = styled.span`
 `;
 
 // 排序字段选项
-const SORT_OPTIONS: Array<{ value: ModelSortKey; label: string }> = [
-  { value: 'name', label: '按名称' },
-  { value: 'parameters', label: '按参数量' },
-  { value: 'context', label: '按上下文' },
-  { value: 'memory', label: '按显存估算' },
-  { value: 'status', label: '按状态' },
+const SORT_OPTIONS: Array<{ value: ModelSortKey; labelKey: string }> = [
+  { value: 'name', labelKey: 'llm.按名称' },
+  { value: 'parameters', labelKey: 'llm.按参数量' },
+  { value: 'context', labelKey: 'llm.按上下文' },
+  { value: 'memory', labelKey: 'llm.按显存估算' },
+  { value: 'status', labelKey: 'llm.按状态' },
 ];
 
 // 状态筛选选项
-const STATUS_OPTIONS: Array<{ value: ModelStatusFilter; label: string }> = [
-  { value: 'all', label: '全部状态' },
-  { value: 'ready', label: '已就绪' },
-  { value: 'loading', label: '加载中' },
-  { value: 'idle', label: '未加载' },
-  { value: 'unavailable', label: '不可加载' },
+const STATUS_OPTIONS: Array<{ value: ModelStatusFilter; labelKey: string }> = [
+  { value: 'all', labelKey: 'llm.全部状态' },
+  { value: 'ready', labelKey: 'llm.已就绪' },
+  { value: 'loading', labelKey: 'llm.加载中' },
+  { value: 'idle', labelKey: 'llm.未加载' },
+  { value: 'unavailable', labelKey: 'llm.不可加载' },
 ];
 
 // 模型库工具栏属性
@@ -102,18 +103,23 @@ interface LibraryToolbarProps {
 
 // 模型库工具栏
 export function LibraryToolbar(props: LibraryToolbarProps): ReactElement {
+  // 界面翻译函数
+  const t = useLocalLlmT();
   // 合并“全部”与动态选项
   const familyOptions = [
-    { value: 'all', label: '全部系列' },
+    { value: 'all', label: t('llm.全部系列') },
     ...props.familyOptions.map((value) => ({ value, label: value })),
   ];
   // 合并“全部”与动态量化选项
   const quantizationOptions = [
-    { value: 'all', label: '全部量化' },
+    { value: 'all', label: t('llm.全部量化') },
     ...props.quantizationOptions.map((value) => ({ value, label: value })),
   ];
   // 方向切换按钮的提示
-  const directionLabel = props.sort.direction === 'asc' ? '当前升序，点击切换为降序' : '当前降序，点击切换为升序';
+  const directionLabel =
+    props.sort.direction === 'asc'
+      ? t('llm.当前升序，点击切换为降序')
+      : t('llm.当前降序，点击切换为升序');
 
   return (
     <Toolbar>
@@ -121,8 +127,8 @@ export function LibraryToolbar(props: LibraryToolbarProps): ReactElement {
         <Input
           allowClear
           prefix={<SearchOutlined />}
-          placeholder="搜索模型名称、系列或量化"
-          aria-label="搜索模型"
+          placeholder={t('llm.搜索模型名称、系列或量化')}
+          aria-label={t('llm.搜索模型')}
           value={props.query}
           onChange={(event) => props.onChangeQuery(event.target.value)}
         />
@@ -130,28 +136,28 @@ export function LibraryToolbar(props: LibraryToolbarProps): ReactElement {
       <Select<string>
         value={props.family}
         options={familyOptions}
-        aria-label="按系列筛选"
+        aria-label={t('llm.按系列筛选')}
         onChange={props.onChangeFamily}
       />
       <Select<string>
         value={props.quantization}
         options={quantizationOptions}
-        aria-label="按量化筛选"
+        aria-label={t('llm.按量化筛选')}
         onChange={props.onChangeQuantization}
       />
       <Select<ModelStatusFilter>
         value={props.status}
-        options={STATUS_OPTIONS}
-        aria-label="按状态筛选"
+        options={STATUS_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
+        aria-label={t('llm.按状态筛选')}
         onChange={props.onChangeStatus}
       />
       <ResultCount>
-        {props.visibleCount} / {props.totalCount} 个模型
+        {t('llm.{{p0}} / {{p1}} 个模型', { p0: props.visibleCount, p1: props.totalCount })}
       </ResultCount>
       <Select<ModelSortKey>
         value={props.sort.key}
-        options={SORT_OPTIONS}
-        aria-label="排序字段"
+        options={SORT_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
+        aria-label={t('llm.排序字段')}
         onChange={(key) => props.onChangeSort({ ...props.sort, key })}
       />
       <Button
@@ -169,13 +175,13 @@ export function LibraryToolbar(props: LibraryToolbarProps): ReactElement {
       />
       <Button
         icon={<ReloadOutlined />}
-        title="重新扫描模型目录"
-        aria-label="重新扫描模型目录"
+        title={t('llm.重新扫描模型目录')}
+        aria-label={t('llm.重新扫描模型目录')}
         loading={props.scanning}
         disabled={!props.canScan || props.scanning}
         onClick={props.onScan}
       >
-        重新扫描
+        {t('llm.重新扫描')}
       </Button>
     </Toolbar>
   );

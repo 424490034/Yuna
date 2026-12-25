@@ -20,6 +20,7 @@ import {
   type BenchmarkHistoryItem,
 } from '../utils/benchmarkHistoryStore';
 import { TermHint } from './TermHint';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 表单行
 const FieldRow = styled.div`
@@ -77,6 +78,8 @@ interface BenchmarkDialogProps {
 
 // 本地模型简短速度测试窗口
 export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
+  // 界面翻译
+  const t = useLocalLlmT();
   // 已加载模型选项
   const loadedOptions = useMemo(() => {
     const ids = [
@@ -156,7 +159,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
       open={props.open}
       title={
         <span>
-          运行速度测试 <TermHint termId="context" />
+          {t('llm.运行速度测试')} <TermHint termId="context" />
         </span>
       }
       footer={null}
@@ -166,11 +169,11 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
       getContainer={getYunaRootPopupContainer}
     >
       {loadedOptions.length === 0 ? (
-        <Notice>请先加载一个本地模型，再进行速度测试。</Notice>
+        <Notice>{t('llm.请先加载一个本地模型，再进行速度测试。')}</Notice>
       ) : (
         <>
           <FieldRow>
-            <span>模型</span>
+            <span>{t('llm.模型')}</span>
             <Select
               value={selectedModelId}
               options={loadedOptions}
@@ -179,7 +182,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
-            <span>提示词（留空使用默认）</span>
+            <span>{t('llm.提示词（留空使用默认）')}</span>
             <Input.TextArea
               value={prompt}
               autoSize={{ minRows: 2, maxRows: 6 }}
@@ -188,7 +191,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
-            <span>最多生成 token</span>
+            <span>{t('llm.最多生成 token')}</span>
             <InputNumber
               min={1}
               max={512}
@@ -198,7 +201,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
-            <span>重复次数（1–5）</span>
+            <span>{t('llm.重复次数（1–5）')}</span>
             <InputNumber
               min={1}
               max={5}
@@ -215,21 +218,27 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
               void handleRun();
             }}
           >
-            开始测试
+            {t('llm.开始测试')}
           </Button>
-          {failed ? <ResultText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</ResultText> : null}
+          {failed ? <ResultText>{t('llm.' + LOCAL_LLM_UNAVAILABLE_MESSAGE)}</ResultText> : null}
           {result ? (
             <ResultText>
-              {result.runs} 次中位：耗时 {result.medianElapsedMs} ms · 输出{' '}
-              {result.completionTokens ?? '未知'} tokens · 速度{' '}
-              {result.medianTokensPerSecond ?? '未知'} token/s · 输入{' '}
-              {result.promptTokens ?? '未知'} tokens
+              {t(
+                'llm.{{p0}} 次中位：耗时 {{p1}} ms · 输出 {{p2}} tokens · 速度 {{p3}} token/s · 输入 {{p4}} tokens',
+                {
+                  p0: result.runs,
+                  p1: result.medianElapsedMs,
+                  p2: result.completionTokens ?? t('llm.未知'),
+                  p3: result.medianTokensPerSecond ?? t('llm.未知'),
+                  p4: result.promptTokens ?? t('llm.未知'),
+                },
+              )}
             </ResultText>
           ) : null}
           {history.length > 0 ? (
             <HistoryBox>
               <div>
-                <strong>历史测速（最近 {history.length} 次）</strong>{' '}
+                <strong>{t('llm.历史测速（最近 {{p0}} 次）', { p0: history.length })}</strong>{' '}
                 <Button
                   type="link"
                   size="small"
@@ -238,7 +247,7 @@ export function BenchmarkDialog(props: BenchmarkDialogProps): ReactElement {
                     setHistory([]);
                   }}
                 >
-                  清空
+                  {t('llm.清空')}
                 </Button>
               </div>
               {history.slice(0, 8).map((item) => {

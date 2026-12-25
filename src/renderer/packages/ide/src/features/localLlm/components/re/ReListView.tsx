@@ -11,6 +11,7 @@ import {
   SettingOutlined,
 } from '@ant-design/icons';
 import type { ReOverview, ReSessionSummary } from '../../../../../../../../shared/localLlm/re';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { OUTCOME_OPTIONS } from './reWorkspaceHelpers';
 import {
   Wrap,
@@ -54,20 +55,30 @@ interface ReListViewProps {
 
 // 会话列表视图
 export function ReListView(props: ReListViewProps): ReactElement {
+  // 本地模型窗口翻译函数
+  const t = useLocalLlmT();
   return (
     <Wrap>
       <Scroll>
         <Column>
           <PageHead>
-            <PageTitle>逆向</PageTitle>
+            <PageTitle>{t('llm.逆向')}</PageTitle>
             <PageDesc>
-              用本地模型和 REA 工具分析程序。会话会被记录；完成后可评定结果，并导出轨迹作为训练数据。
+              {t(
+                'llm.用本地模型和 REA 工具分析程序。会话会被记录；完成后可评定结果，并导出轨迹作为训练数据。',
+              )}
             </PageDesc>
             {props.overview ? (
               <PageDesc>
-                共 {props.overview.counts.total} 个会话 · 已解决 {props.overview.counts.solved} · 克隆{' '}
-                {props.overview.counts.clone} · 工具轮 {props.overview.counts.toolRounds}
-                {props.overview.models.length ? ` · 常用模型 ${props.overview.models[0].model}` : ''}
+                {t('llm.共 {{p0}} 个会话 · 已解决 {{p1}} · 克隆 {{p2}} · 工具轮 {{p3}}', {
+                  p0: props.overview.counts.total,
+                  p1: props.overview.counts.solved,
+                  p2: props.overview.counts.clone,
+                  p3: props.overview.counts.toolRounds,
+                })}
+                {props.overview.models.length
+                  ? ` · ${t('llm.常用模型 {{p0}}', { p0: props.overview.models[0].model })}`
+                  : ''}
               </PageDesc>
             ) : null}
           </PageHead>
@@ -75,61 +86,66 @@ export function ReListView(props: ReListViewProps): ReactElement {
             <Dot $ok={props.toolCount !== null && props.toolCount > 0} />
             <span>
               {props.toolCount === null
-                ? '正在读取 REA MCP 工具…'
+                ? t('llm.正在读取 REA MCP 工具…')
                 : props.toolCount > 0
-                  ? `REA 工具：${props.toolCount} 个可用`
-                  : '未检测到 REA MCP 工具：请在 MCP 设置中配置 REA 服务器（工具名以 rea__ 开头）。'}
+                  ? t('llm.REA 工具：{{p0}} 个可用', { p0: props.toolCount })
+                  : t(
+                      'llm.未检测到 REA MCP 工具：请在 MCP 设置中配置 REA 服务器（工具名以 rea__ 开头）。',
+                    )}
             </span>
           </ToolRow>
           <Row>
             <Button type="primary" icon={<PlusOutlined />} onClick={props.onNew}>
-              新建会话
+              {t('llm.新建会话')}
             </Button>
             <Button icon={<ExperimentOutlined />} onClick={props.onPractice}>
-              练习
+              {t('llm.练习')}
             </Button>
             <Button
               icon={<DownloadOutlined />}
-              title="导出全部轨迹为 JSONL"
-              aria-label="导出轨迹"
+              title={t('llm.导出全部轨迹为 JSONL')}
+              aria-label={t('llm.导出轨迹')}
               loading={props.exporting}
               disabled={props.exporting}
               onClick={props.onExport}
             >
-              导出轨迹
+              {t('llm.导出轨迹')}
             </Button>
             <Button icon={<SettingOutlined />} onClick={props.onSettings}>
-              设置
+              {t('llm.设置')}
             </Button>
           </Row>
           {props.error ? <ErrorText>{props.error}</ErrorText> : null}
           {props.exportMessage ? <Hint>{props.exportMessage}</Hint> : null}
           <Card>
             <CardHead>
-              <CardTitle>会话</CardTitle>
-              <CardMeta>{props.sessions.length} 个</CardMeta>
+              <CardTitle>{t('llm.会话')}</CardTitle>
+              <CardMeta>{t('llm.{{p0}} 个', { p0: props.sessions.length })}</CardMeta>
             </CardHead>
             {props.sessions.length === 0 ? (
-              <Empty>还没有逆向会话。点击“新建会话”开始。</Empty>
+              <Empty>{t('llm.还没有逆向会话。点击“新建会话”开始。')}</Empty>
             ) : (
               props.sessions.map((item) => (
                 <SessionRow key={item.id}>
                   <SessionMain>
                     <SessionTitle>{item.title}</SessionTitle>
                     <SessionMeta>
-                      {item.messageCount} 条消息 ·{' '}
-                      {OUTCOME_OPTIONS.find((option) => option.value === item.outcome)?.label ??
-                        '未评定'}
+                      {t('llm.{{p0}} 条消息', { p0: item.messageCount })} ·{' '}
+                      {t(
+                        'llm.' +
+                          (OUTCOME_OPTIONS.find((option) => option.value === item.outcome)?.label ??
+                            '未评定'),
+                      )}
                       {item.target ? ` · ${item.target}` : ''}
                     </SessionMeta>
                   </SessionMain>
                   <Button size="small" loading={props.opening} disabled={props.opening} onClick={() => props.onOpen(item.id)}>
-                    打开
+                    {t('llm.打开')}
                   </Button>
                   <Popconfirm
-                    title="删除这个会话？"
-                    okText="删除"
-                    cancelText="取消"
+                    title={t('llm.删除这个会话？')}
+                    okText={t('llm.删除')}
+                    cancelText={t('llm.取消')}
                     onConfirm={() => props.onDelete(item.id)}
                   >
                     <Button
@@ -137,8 +153,8 @@ export function ReListView(props: ReListViewProps): ReactElement {
                       shape="circle"
                       size="small"
                       icon={<DeleteOutlined />}
-                      title="删除会话"
-                      aria-label={`删除会话 ${item.title}`}
+                      title={t('llm.删除会话')}
+                      aria-label={t('llm.删除会话 {{p0}}', { p0: item.title })}
                     />
                   </Popconfirm>
                 </SessionRow>

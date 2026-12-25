@@ -3524,21 +3524,38 @@ function AppMainWorkspaceInner() {
     if (!shell?.subscribeSettingsChanged) {
       return;
     }
-    return shell.subscribeSettingsChanged((payload) => {
+    // info 旧响应按序号丢弃，避免连续设置广播时早期快照覆盖最新语言
+    let active = true;
+    let requestSeq = 0;
+    const unsubscribe = shell.subscribeSettingsChanged((payload) => {
       const path = typeof payload?.path === 'string' ? payload.path : '';
       if (path === 'models') {
         setPlatformModelsSyncTick((tick) => tick + 1);
       }
+      const mySeq = ++requestSeq;
       void (async () => {
         try {
-          const st = (await shell.invoke('settings:get')) as Parameters<typeof applyLoadedSettings>[0];
+          const st = (await shell.invoke('settings:get')) as Parameters<typeof applyLoadedSettings>[0] & {
+            language?: unknown;
+          };
+          if (!active || mySeq !== requestSeq) {
+            return;
+          }
           applyLoadedSettings(st);
+          // info 语言域变更即时同步到本窗口（本地模型等独立窗口切换语言后主窗口跟随）
+          if (typeof st.language === 'string') {
+            setLocale(normalizeLocale(st.language));
+          }
         } catch {
           /* 重取失败保持现状，下次广播再试 */
         }
       })();
     });
-  }, [shell, applyLoadedSettings]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [shell, applyLoadedSettings, setLocale]);
 
   /**
    * 会话变更跨窗口广播订阅：删除/新建/重命名/置顶/模型覆盖写后由主进程广播，

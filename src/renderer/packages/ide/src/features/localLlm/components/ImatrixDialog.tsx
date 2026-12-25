@@ -14,6 +14,7 @@ import {
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 表单行
 const FieldRow = styled.div`
@@ -59,6 +60,8 @@ interface ImatrixDialogProps {
 
 // imatrix 生成窗口
 export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
+  // 界面翻译
+  const t = useLocalLlmT();
   // 可选模型
   const modelOptions = useMemo(
     () =>
@@ -159,7 +162,7 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="生成 imatrix"
+      title={t('llm.生成 imatrix')}
       footer={null}
       width={640}
       destroyOnHidden
@@ -167,11 +170,11 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
       getContainer={getYunaRootPopupContainer}
     >
       {modelOptions.length === 0 ? (
-        <Notice>当前没有可用的模型。</Notice>
+        <Notice>{t('llm.当前没有可用的模型。')}</Notice>
       ) : (
         <>
           <FieldRow>
-            <span>源模型</span>
+            <span>{t('llm.源模型')}</span>
             <Select
               value={selectedModelId}
               options={modelOptions}
@@ -180,16 +183,16 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
-            <span>校准文本文件路径</span>
+            <span>{t('llm.校准文本文件路径')}</span>
             <Input
               value={textPath}
-              placeholder="例如 C:\\path\\calibration.txt"
+              placeholder={t('llm.例如 C:\\\\path\\\\calibration.txt')}
               disabled={loading || running}
               onChange={(event) => setTextPath(event.target.value)}
             />
           </FieldRow>
           <FieldRow>
-            <span>线程数（留空使用工具默认）</span>
+            <span>{t('llm.线程数（留空使用工具默认）')}</span>
             <InputNumber
               min={1}
               max={128}
@@ -199,7 +202,7 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
             />
           </FieldRow>
           <FieldRow>
-            <span>最多处理 chunk 数（留空不限）</span>
+            <span>{t('llm.最多处理 chunk 数（留空不限）')}</span>
             <InputNumber
               min={1}
               max={10000}
@@ -217,7 +220,7 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
                 void handleStart();
               }}
             >
-              开始生成
+              {t('llm.开始生成')}
             </Button>
             {running ? (
               <Button
@@ -228,20 +231,20 @@ export function ImatrixDialog(props: ImatrixDialogProps): ReactElement {
                   void handleCancel();
                 }}
               >
-                取消生成
+                {t('llm.取消生成')}
               </Button>
             ) : null}
           </ActionRow>
-          {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
+          {failed ? <StatusText>{t('llm.' + LOCAL_LLM_UNAVAILABLE_MESSAGE)}</StatusText> : null}
           {task ? (
             <StatusText>
               {task.state === 'running'
-                ? '正在生成 imatrix…'
+                ? t('llm.正在生成 imatrix…')
                 : task.state === 'done'
-                  ? `生成完成：${task.outputPath ?? '输出文件'}`
+                  ? t('llm.生成完成：{{p0}}', { p0: task.outputPath ?? t('llm.输出文件') })
                   : task.state === 'cancelled'
-                    ? 'imatrix 生成已取消。'
-                    : `生成失败：${task.error ?? '未知错误'}`}
+                    ? t('llm.imatrix 生成已取消。')
+                    : t('llm.生成失败：{{p0}}', { p0: task.error ?? t('llm.未知错误') })}
             </StatusText>
           ) : null}
         </>

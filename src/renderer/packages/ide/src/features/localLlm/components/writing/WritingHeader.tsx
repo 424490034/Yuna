@@ -13,6 +13,7 @@ import {
   MessageOutlined,
 } from '@ant-design/icons';
 import { Header, HeaderSpacer, TitleInput } from './writingEditorStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 标题栏属性
 interface WritingHeaderProps {
@@ -33,6 +34,8 @@ interface WritingHeaderProps {
 
 // 编辑器标题栏
 export function WritingHeader(props: WritingHeaderProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   return (
     <Header>
       <Button
@@ -40,14 +43,14 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         shape="circle"
         size="small"
         icon={<ArrowLeftOutlined />}
-        title="返回项目列表"
-        aria-label="返回项目列表"
+        title={t('llm.返回项目列表')}
+        aria-label={t('llm.返回项目列表')}
         onClick={props.onBack}
       />
       <TitleInput
         size="small"
         value={props.title}
-        aria-label="项目标题"
+        aria-label={t('llm.项目标题')}
         onChange={(event) => props.onTitle(event.target.value)}
         onBlur={props.onTitleCommit}
         onPressEnter={props.onTitleCommit}
@@ -56,10 +59,10 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         size="small"
         value={props.modelId ?? ''}
         options={[
-          { value: '', label: '使用当前已加载的模型' },
+          { value: '', label: t('llm.使用当前已加载的模型') },
           ...props.models.map((item) => ({
             value: item.id,
-            label: `${item.name}${item.loaded ? '（已加载）' : ''}`,
+            label: item.loaded ? t('llm.{{p0}}（已加载）', { p0: item.name }) : item.name,
           })),
         ]}
         onChange={(value: string) => props.onModel(value || null)}
@@ -70,8 +73,8 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         shape="circle"
         size="small"
         icon={<BookOutlined />}
-        title="设定集"
-        aria-label="设定集"
+        title={t('llm.设定集')}
+        aria-label={t('llm.设定集')}
         onClick={props.onOpenBible}
       />
       <Button
@@ -79,8 +82,8 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         shape="circle"
         size="small"
         icon={<DatabaseOutlined />}
-        title="状态追踪"
-        aria-label="状态追踪"
+        title={t('llm.状态追踪')}
+        aria-label={t('llm.状态追踪')}
         onClick={props.onOpenState}
       />
       <Button
@@ -88,8 +91,8 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         shape="circle"
         size="small"
         icon={<HistoryOutlined />}
-        title="历史版本"
-        aria-label="历史版本"
+        title={t('llm.历史版本')}
+        aria-label={t('llm.历史版本')}
         onClick={props.onOpenHistory}
       />
       <Button
@@ -97,8 +100,8 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         shape="circle"
         size="small"
         icon={<CompassOutlined />}
-        title="写作向导"
-        aria-label="写作向导"
+        title={t('llm.写作向导')}
+        aria-label={t('llm.写作向导')}
         onClick={props.onOpenGuided}
       />
       <Button
@@ -106,8 +109,8 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         shape="circle"
         size="small"
         icon={<BgColorsOutlined />}
-        title="风格说明"
-        aria-label="风格说明"
+        title={t('llm.风格说明')}
+        aria-label={t('llm.风格说明')}
         onClick={props.onOpenStyle}
       />
       <Button
@@ -115,8 +118,8 @@ export function WritingHeader(props: WritingHeaderProps): ReactElement {
         shape="circle"
         size="small"
         icon={<MessageOutlined />}
-        title="角色访谈"
-        aria-label="角色访谈"
+        title={t('llm.角色访谈')}
+        aria-label={t('llm.角色访谈')}
         onClick={props.onOpenInterview}
       />
     </Header>

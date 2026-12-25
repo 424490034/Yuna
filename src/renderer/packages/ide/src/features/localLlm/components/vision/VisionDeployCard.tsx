@@ -9,6 +9,7 @@ import { VISION_RECOMMENDED_REPOS, type VisionSource } from '../../../../../../.
 import type { LocalLlmSnapshot } from '../../../../../../../../shared/localLlm/contracts';
 import type { LocalLlmController } from '../../hooks/useLocalLlmController';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { NoticeBar, MetaLine, PlinthCard, CardHead } from '../plinth/plinthPage.styles';
 import { DeployRow } from './visionStyled';
 
@@ -24,6 +25,8 @@ interface VisionDeployCardProps {
 
 // 视觉模型一键部署卡
 export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDeployCardProps): ReactElement {
+  // 读取界面翻译函数
+  const t = useLocalLlmT();
   // 预置项键
   const [presetKey, setPresetKey] = useState(VISION_RECOMMENDED_REPOS[0].key);
   // 自定义仓库 ID（留空用预置）
@@ -55,14 +58,14 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
     const repoId = customRepo.trim() || preset?.repoId || '';
     const useSource: VisionSource = customRepo.trim() ? source : preset?.source ?? source;
     try {
-      setStage('正在解析仓库主权重与 mmproj 投影文件…');
+      setStage(t('llm.正在解析仓库主权重与 mmproj 投影文件…'));
       const pair = await localLlmApi.visionResolveRepo({ repoId, source: useSource });
       if (!pair.mainFile || !pair.mmprojFile) {
-        throw new Error(pair.message || '未找到完整的主权重或 mmproj 投影文件');
+        throw new Error(pair.message || t('llm.未找到完整的主权重或 mmproj 投影文件'));
       }
 
       // 尚未下载的文件并行启动下载（mmproj 与主权重同目录落盘便于自动配对）
-      setStage('正在下载模型与视觉投影（可在顶栏下载管理中查看或暂停）…');
+      setStage(t('llm.正在下载模型与视觉投影（可在顶栏下载管理中查看或暂停）…'));
       const targets = [pair.mainFile, pair.mmprojFile].filter((f) => !f.downloaded);
       const tasks = await Promise.all(
         targets.map((f) =>
@@ -88,17 +91,17 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
           total += st.totalBytes || 0;
           if (st.state === 'done') pendingIds.delete(tid);
           if (st.state === 'failed' || st.state === 'cancelled') {
-            throw new Error(`文件 ${st.fileName} 下载未完成：${st.error ?? st.state}`);
+            throw new Error(t('llm.文件 {{p0}} 下载未完成：{{p1}}', { p0: st.fileName, p1: st.error ?? st.state }));
           }
         }
         if (total > 0) {
-          setStage(`正在下载主模型与视觉投影（${Math.round((loaded / total) * 100)}%）…`);
+          setStage(t('llm.正在下载主模型与视觉投影（{{p0}}%）…', { p0: Math.round((loaded / total) * 100) }));
         }
       }
       if (!mountedRef.current) return;
-      if (pendingIds.size > 0) throw new Error('模型下载超时，请稍后重试');
+      if (pendingIds.size > 0) throw new Error(t('llm.模型下载超时，请稍后重试'));
 
-      setStage('正在扫描模型库并配对视觉投影…');
+      setStage(t('llm.正在扫描模型库并配对视觉投影…'));
       await controller.scanModels();
       await new Promise((r) => setTimeout(r, 1500));
       const freshSnap = await localLlmApi.readSnapshot();
@@ -110,10 +113,10 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
         visionModels.find((m) => m.id.toLowerCase().includes(repoName)) ??
         visionModels[0];
       if (!target) {
-        throw new Error('已下载文件但未识别到带 mmproj 的视觉模型，请检查模型目录');
+        throw new Error(t('llm.已下载文件但未识别到带 mmproj 的视觉模型，请检查模型目录'));
       }
 
-      setStage('正在加载视觉模型到显卡…');
+      setStage(t('llm.正在加载视觉模型到显卡…'));
       await controller.loadInstance(target.id, { contextSize: 16384, gpuLayers: 999, useMmproj: true });
       const readyDeadline = Date.now() + 120_000;
       let ready = false;
@@ -125,31 +128,31 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
           break;
         }
       }
-      if (!ready) throw new Error('视觉模型加载超时，请检查显存与加载日志');
+      if (!ready) throw new Error(t('llm.视觉模型加载超时，请检查显存与加载日志'));
       onDeployed(target.id);
-      setStage(`部署完成：${target.displayName} 已就绪，可以直接导入图片或视频提问。`);
-      void message.success('视觉模型部署并加载完成');
+      setStage(t('llm.部署完成：{{p0}} 已就绪，可以直接导入图片或视频提问。', { p0: target.displayName }));
+      void message.success(t('llm.视觉模型部署并加载完成'));
     } catch (e) {
-      const text = e instanceof Error ? e.message : '部署失败';
+      const text = e instanceof Error ? e.message : t('llm.部署失败');
       setError(text);
       setStage(null);
     } finally {
       lockRef.current = false;
       setBusy(false);
     }
-  }, [controller, customRepo, onDeployed, presetKey, snapshot.models, source]);
+  }, [controller, customRepo, onDeployed, presetKey, snapshot.models, source, t]);
 
   const activePreset = VISION_RECOMMENDED_REPOS.find((p) => p.key === presetKey);
   return (
     <PlinthCard>
       <CardHead>
-        <h2>部署本地视觉模型</h2>
+        <h2>{t('llm.部署本地视觉模型')}</h2>
       </CardHead>
-      <MetaLine>自动下载主模型 GGUF 与配套 mmproj 视觉投影器并完成配对加载；选择预置仓库或直接填仓库 ID。</MetaLine>
+      <MetaLine>{t('llm.自动下载主模型 GGUF 与配套 mmproj 视觉投影器并完成配对加载；选择预置仓库或直接填仓库 ID。')}</MetaLine>
       <DeployRow>
         <Select
           value={presetKey}
-          options={VISION_RECOMMENDED_REPOS.map((p) => ({ value: p.key, label: p.label }))}
+          options={VISION_RECOMMENDED_REPOS.map((p) => ({ value: p.key, label: t('llm.' + p.label) }))}
           onChange={(v: string) => {
             setPresetKey(v);
             setCustomRepo('');
@@ -160,26 +163,26 @@ export function VisionDeployCard({ controller, snapshot, onDeployed }: VisionDep
         />
         <Input
           value={customRepo}
-          placeholder="或输入仓库 ID，如 ggml-org/xxx-GGUF"
+          placeholder={t('llm.或输入仓库 ID，如 ggml-org/xxx-GGUF')}
           onChange={(e) => setCustomRepo(e.target.value)}
           disabled={busy}
         />
         <Select
           value={source}
           options={[
-            { value: 'modelscope', label: 'ModelScope 源' },
-            { value: 'huggingface', label: 'Hugging Face 源' },
+            { value: 'modelscope', label: t('llm.ModelScope 源') },
+            { value: 'huggingface', label: t('llm.Hugging Face 源') },
           ]}
           onChange={(v: VisionSource) => setSource(v)}
           disabled={busy}
         />
         <Button type="primary" shape="round" icon={<RocketOutlined />} loading={busy} disabled={busy} onClick={() => void deploy()}>
-          {busy ? '部署进行中…' : '一键部署视觉模型'}
+          {busy ? t('llm.部署进行中…') : t('llm.一键部署视觉模型')}
         </Button>
       </DeployRow>
-      {activePreset && !customRepo ? <MetaLine>{activePreset.note}</MetaLine> : null}
+      {activePreset && !customRepo ? <MetaLine>{t('llm.' + activePreset.note)}</MetaLine> : null}
       {stage ? <NoticeBar>{stage}</NoticeBar> : null}
-      {error ? <NoticeBar>部署失败：{error}</NoticeBar> : null}
+      {error ? <NoticeBar>{t('llm.部署失败：{{p0}}', { p0: error })}</NoticeBar> : null}
     </PlinthCard>
   );
 }

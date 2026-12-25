@@ -13,6 +13,7 @@ import {
 } from '@ant-design/icons';
 import type { LocalLlmModelDownloadStatus } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { formatBytes } from '../../utils/modelFormat';
 import { formatDownloadEta } from '../../utils/downloadFormat';
 import { ChipPill } from '../../theme/plinthShell.styles';
@@ -29,14 +30,15 @@ import {
 } from './downloadCenterStyled';
 
 // 状态标签映射
-const STATE_LABEL: Record<LocalLlmModelDownloadStatus['state'], string> = {
-  queued: '排队中',
-  downloading: '下载中',
-  paused: '已暂停',
-  verifying: '校验中',
-  done: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
+// 状态标签翻译键（渲染时按当前语言翻译）
+const STATE_LABEL_KEY: Record<LocalLlmModelDownloadStatus['state'], string> = {
+  queued: 'llm.排队中',
+  downloading: 'llm.下载中',
+  paused: 'llm.已暂停',
+  verifying: 'llm.校验中',
+  done: 'llm.已完成',
+  failed: 'llm.失败',
+  cancelled: 'llm.已取消',
 };
 
 // 任务属性
@@ -49,6 +51,8 @@ interface DownloadManagerDialogProps {
 
 // 下载管理弹窗
 export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogProps): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 任务列表
   const [tasks, setTasks] = useState<LocalLlmModelDownloadStatus[]>([]);
   // 正在执行控制动作的任务 ID
@@ -118,8 +122,8 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
             type="text"
             size="small"
             icon={<PauseOutlined />}
-            title="暂停下载（保留断点）"
-            aria-label={`暂停下载 ${task.fileName}`}
+            title={t('llm.暂停下载（保留断点）')}
+            aria-label={t('llm.暂停下载 {{p0}}', { p0: task.fileName })}
             loading={busy}
             disabled={disableAll}
             onClick={() => void runAction(task.taskId, 'pause')}
@@ -130,8 +134,12 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
             type="text"
             size="small"
             icon={task.state === 'paused' ? <CaretRightOutlined /> : <ReloadOutlined />}
-            title={task.state === 'paused' ? '继续下载（断点续传）' : '重试下载（优先断点续传）'}
-            aria-label={`继续下载 ${task.fileName}`}
+            title={
+              task.state === 'paused'
+                ? t('llm.继续下载（断点续传）')
+                : t('llm.重试下载（优先断点续传）')
+            }
+            aria-label={t('llm.继续下载 {{p0}}', { p0: task.fileName })}
             loading={busy}
             disabled={disableAll}
             onClick={() => void runAction(task.taskId, 'resume')}
@@ -143,8 +151,8 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
             size="small"
             danger
             icon={<CloseOutlined />}
-            title="取消下载（保留已下载部分，可稍后断点续传）"
-            aria-label={`取消下载 ${task.fileName}`}
+            title={t('llm.取消下载（保留已下载部分，可稍后断点续传）')}
+            aria-label={t('llm.取消下载 {{p0}}', { p0: task.fileName })}
             loading={busy}
             disabled={disableAll}
             onClick={() => void runAction(task.taskId, 'cancel')}
@@ -157,7 +165,7 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
 
   return (
     <Modal
-      title="下载管理"
+      title={t('llm.下载管理')}
       open={open}
       onCancel={onClose}
       footer={null}
@@ -167,7 +175,7 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
     >
       <TaskList>
         {tasks.length === 0 ? (
-          <EmptyNote>暂无下载任务；到「模型库 › 找模型」挑选模型文件下载后会出现在这里。</EmptyNote>
+          <EmptyNote>{t('llm.暂无下载任务；到「模型库 › 找模型」挑选模型文件下载后会出现在这里。')}</EmptyNote>
         ) : (
           tasks.map((task) => {
             const percent =
@@ -186,7 +194,7 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
               <TaskCard key={task.taskId}>
                 <TaskHead>
                   <strong>{task.fileName}</strong>
-                  <ChipPill $tone={stateTone}>{STATE_LABEL[task.state]}</ChipPill>
+                  <ChipPill $tone={stateTone}>{t(STATE_LABEL_KEY[task.state])}</ChipPill>
                 </TaskHead>
                 <ProgressTrack>
                   <ProgressFill $percent={percent} />
@@ -194,15 +202,16 @@ export function DownloadManagerDialog({ open, onClose }: DownloadManagerDialogPr
                 <TaskMeta>
                   <span>{task.repoId}</span>
                   <span>
-                    {formatBytes(task.loadedBytes)} / {task.totalBytes ? formatBytes(task.totalBytes) : '未知'}
+                    {formatBytes(task.loadedBytes)} /{' '}
+                    {task.totalBytes ? formatBytes(task.totalBytes) : t('llm.未知')}
                   </span>
                   {task.state === 'downloading' ? (
                     <>
-                      <span>速度 {formatBytes(task.bytesPerSecond ?? 0)}/s</span>
-                      <span>剩余 {formatDownloadEta(task.etaSeconds)}</span>
+                      <span>{t('llm.速度 {{p0}}/s', { p0: formatBytes(task.bytesPerSecond ?? 0) })}</span>
+                      <span>{t('llm.剩余 {{p0}}', { p0: formatDownloadEta(task.etaSeconds, t) })}</span>
                     </>
                   ) : null}
-                  {task.error ? <span>原因：{task.error}</span> : null}
+                  {task.error ? <span>{t('llm.原因：{{p0}}', { p0: task.error })}</span> : null}
                 </TaskMeta>
                 {renderActions(task)}
               </TaskCard>

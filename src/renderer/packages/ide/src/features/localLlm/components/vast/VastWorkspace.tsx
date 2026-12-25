@@ -12,9 +12,12 @@ import { Card, Row, Hint } from './vastWorkspaceStyled';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { VastInstancesCard } from './VastInstancesCard';
 import { VastOffersCard } from './VastOffersCard';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // vast.ai 面板
 export function VastWorkspace(): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 提示
   const [message, setMessage] = useState<string | null>(null);
   // 账户数据（状态 / 实例 / 租用 / 优惠 / 名单）
@@ -88,25 +91,44 @@ export function VastWorkspace(): ReactElement {
     <PageCanvas>
       <PageHeader>
         <HeadTitleBox>
-          <Eyebrow>云端算力 · vast.ai 实例管理</Eyebrow>
-          <ViewTitle>GPU 租用</ViewTitle>
-          <MetaLine>左边管理已租用实例与模型同步，右边筛选可租机器；实例需自行配置运行环境。</MetaLine>
+          <Eyebrow>{t('llm.云端算力 · vast.ai 实例管理')}</Eyebrow>
+          <ViewTitle>{t('llm.GPU 租用')}</ViewTitle>
+          <MetaLine>{t('llm.左边管理已租用实例与模型同步，右边筛选可租机器；实例需自行配置运行环境。')}</MetaLine>
         </HeadTitleBox>
         <HeadActions>
-          <ChipPill $tone={status?.keySaved ? 'success' : 'neutral'}>{status?.keySaved ? '已配置密钥' : '未配置密钥'}</ChipPill>
-          <Button loading={pageLoading} disabled={pageLoading} onClick={() => void refresh()}>刷新</Button>
+          <ChipPill $tone={status?.keySaved ? 'success' : 'neutral'}>
+            {status?.keySaved ? t('llm.已配置密钥') : t('llm.未配置密钥')}
+          </ChipPill>
+          <Button loading={pageLoading} disabled={pageLoading} onClick={() => void refresh()}>
+            {t('llm.刷新')}
+          </Button>
         </HeadActions>
       </PageHeader>
       {message ? <NoticeBar>{message}</NoticeBar> : null}
       <Card>
         <Row>
-          <strong>API 密钥</strong>
-          <Hint>{status?.keySaved ? `已配置（${status.keySource ?? ''}）${status.credit !== null ? ` · 余额 $${status.credit}` : ''}` : '未配置'}</Hint>
+          <strong>{t('llm.API 密钥')}</strong>
+          <Hint>
+            {status?.keySaved
+              ? status.credit !== null
+                ? t('llm.已配置（{{p0}}） · 余额 ${{p1}}', {
+                    p0: status.keySource ?? '',
+                    p1: status.credit,
+                  })
+                : t('llm.已配置（{{p0}}）', { p0: status.keySource ?? '' })
+              : t('llm.未配置')}
+          </Hint>
         </Row>
         {status?.error ? <NoticeBar>{status.error}</NoticeBar> : null}
         <Row>
-          <Input.Password value={keyInput} placeholder="vast.ai API key（留空保存 = 清除应用内密钥）" onChange={(event) => setKeyInput(event.target.value)} />
-          <Button type="primary" loading={busy} disabled={busy} onClick={() => void saveKey()}>保存密钥</Button>
+          <Input.Password
+            value={keyInput}
+            placeholder={t('llm.vast.ai API key（留空保存 = 清除应用内密钥）')}
+            onChange={(event) => setKeyInput(event.target.value)}
+          />
+          <Button type="primary" loading={busy} disabled={busy} onClick={() => void saveKey()}>
+            {t('llm.保存密钥')}
+          </Button>
         </Row>
       </Card>
       <CardGrid>

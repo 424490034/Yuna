@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { Button, Switch } from 'antd';
 import type { LocalLlmModelSummary, LocalLlmSnapshot } from '../../../../../../../shared/localLlm/contracts';
 import type { LoadPresetFormState } from '../utils/loadPreset';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { LoadPresetFields } from './LoadPresetFields';
 import { SwitchRow } from './modeDefaultsDialogStyled';
 
@@ -23,11 +24,12 @@ interface ModeLoadSectionProps {
 
 // 加载设置区
 export function ModeLoadSection(props: ModeLoadSectionProps): ReactElement {
+  const t = useLocalLlmT();
   const { model } = props;
   return (
     <>
       <SwitchRow>
-        <span>自定义加载设置（不开启时沿用该模型默认加载设置）</span>
+        <span>{t('llm.自定义加载设置（不开启时沿用该模型默认加载设置）')}</span>
         <Switch checked={props.ownLoad} disabled={props.disabled || !props.form} onChange={props.onToggle} />
       </SwitchRow>
       {props.ownLoad && props.form ? (
@@ -42,7 +44,7 @@ export function ModeLoadSection(props: ModeLoadSectionProps): ReactElement {
             onChange={props.onChange}
           />
           <Button type="link" size="small" onClick={props.onToggleAdvanced}>
-            {props.advancedOpen ? '收起高级参数' : '展开高级参数'}
+            {props.advancedOpen ? t('llm.收起高级参数') : t('llm.展开高级参数')}
           </Button>
         </>
       ) : null}

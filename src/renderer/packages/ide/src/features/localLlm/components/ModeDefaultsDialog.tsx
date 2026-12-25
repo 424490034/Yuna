@@ -30,6 +30,7 @@ import { readSavedLoadForm } from '../utils/localLlmPreferences';
 import { ModeLoadSection } from './ModeLoadSection';
 import { ModeSamplingSection } from './ModeSamplingSection';
 import { FieldRow, SectionDivider, Hint, StatusText, ActionRow } from './modeDefaultsDialogStyled';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 模式设置窗口属性
 interface ModeDefaultsDialogProps {
@@ -43,6 +44,8 @@ interface ModeDefaultsDialogProps {
 
 // 按模式设置窗口
 export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement {
+  // 界面翻译
+  const t = useLocalLlmT();
   // 全部模型的模式覆盖配置
   const [all, setAll] = useState<LocalLlmAllModeDefaults>({});
   // 当前选中的模型 ID
@@ -164,15 +167,21 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
       });
       setMessage(
         value === null
-          ? `已清除 ${model.displayName} 的 ${LOCAL_LLM_MODE_LABELS[mode]} 模式设置`
-          : `已保存 ${model.displayName} 的 ${LOCAL_LLM_MODE_LABELS[mode]} 模式设置`,
+          ? t('llm.已清除 {{p0}} 的 {{p1}} 模式设置', {
+              p0: model.displayName,
+              p1: LOCAL_LLM_MODE_LABELS[mode],
+            })
+          : t('llm.已保存 {{p0}} 的 {{p1}} 模式设置', {
+              p0: model.displayName,
+              p1: LOCAL_LLM_MODE_LABELS[mode],
+            }),
       );
     } catch {
       setFailed(true);
     } finally {
       setSaving(false);
     }
-  }, [form, mode, model, ownLoad, ownSampling, prompt, props.snapshot.capabilities, sampling, saving]);
+  }, [form, mode, model, ownLoad, ownSampling, prompt, props.snapshot.capabilities, sampling, saving, t]);
 
   // 清除当前模型当前模式的覆盖设置
   const handleClear = useCallback(async () => {
@@ -194,13 +203,18 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
         }
         return copy;
       });
-      setMessage(`已清除 ${model.displayName} 的 ${LOCAL_LLM_MODE_LABELS[mode]} 模式设置`);
+      setMessage(
+        t('llm.已清除 {{p0}} 的 {{p1}} 模式设置', {
+          p0: model.displayName,
+          p1: LOCAL_LLM_MODE_LABELS[mode],
+        }),
+      );
     } catch {
       setFailed(true);
     } finally {
       setSaving(false);
     }
-  }, [mode, model, saving]);
+  }, [mode, model, saving, t]);
 
   // 内置采样摘要
   const builtIn = useMemo(() => builtInModeSampling(mode), [mode]);
@@ -209,7 +223,7 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="按模式设置"
+      title={t('llm.按模式设置')}
       footer={null}
       width={760}
       destroyOnHidden
@@ -217,11 +231,11 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
       getContainer={getYunaRootPopupContainer}
     >
       {loading ? (
-        <Hint>正在读取按模式设置…</Hint>
+        <Hint>{t('llm.正在读取按模式设置…')}</Hint>
       ) : (
         <>
           <FieldRow>
-            <span>模型</span>
+            <span>{t('llm.模型')}</span>
             <Select
               value={activeModelId || undefined}
               options={modelOptions}
@@ -230,7 +244,7 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
             />
           </FieldRow>
           <FieldRow>
-            <span>模式（仅非 Chat 模式）</span>
+            <span>{t('llm.模式（仅非 Chat 模式）')}</span>
             <Select
               value={mode}
               options={LOCAL_LLM_APP_MODES.map((item) => ({
@@ -277,12 +291,12 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
           />
           <SectionDivider />
           <FieldRow>
-            <span>附加系统提示词（追加在内置提示词之后）</span>
+            <span>{t('llm.附加系统提示词（追加在内置提示词之后）')}</span>
             <Input.TextArea
               rows={3}
               value={prompt}
               disabled={saving}
-              placeholder="留空表示不追加"
+              placeholder={t('llm.留空表示不追加')}
               onChange={(event) => setPrompt(event.target.value)}
             />
           </FieldRow>
@@ -295,7 +309,7 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
                 void handleSave();
               }}
             >
-              保存设置
+              {t('llm.保存设置')}
             </Button>
             <Button
               loading={saving}
@@ -304,10 +318,10 @@ export function ModeDefaultsDialog(props: ModeDefaultsDialogProps): ReactElement
                 void handleClear();
               }}
             >
-              清除该模式设置
+              {t('llm.清除该模式设置')}
             </Button>
           </ActionRow>
-          {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
+          {failed ? <StatusText>{t('llm.' + LOCAL_LLM_UNAVAILABLE_MESSAGE)}</StatusText> : null}
           {message ? <StatusText>{message}</StatusText> : null}
         </>
       )}

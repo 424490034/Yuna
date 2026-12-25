@@ -9,6 +9,7 @@ import type { WritingHistoryItem } from '../../../../../../../../shared/localLlm
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 行
 const Row = styled.div`
@@ -79,6 +80,8 @@ function stampLabel(stamp: string): string {
 
 // 写作历史版本窗口
 export function WritingHistoryDialog(props: WritingHistoryDialogProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 快照列表
   const [items, setItems] = useState<WritingHistoryItem[]>([]);
   // 预览内容
@@ -136,28 +139,31 @@ export function WritingHistoryDialog(props: WritingHistoryDialogProps): ReactEle
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="历史版本"
+      title={t('llm.历史版本')}
       footer={null}
       width={720}
       destroyOnHidden
       onCancel={props.onClose}
       getContainer={getYunaRootPopupContainer}
     >
-      <Hint>恢复旧版本时，当前正文会先保存为新的历史快照，不会丢失。</Hint>
+      <Hint>{t('llm.恢复旧版本时，当前正文会先保存为新的历史快照，不会丢失。')}</Hint>
       {items.length === 0 ? (
-        <Hint>这个场景还没有历史版本（保存正文时会自动为旧文本建立快照）。</Hint>
+        <Hint>{t('llm.这个场景还没有历史版本（保存正文时会自动为旧文本建立快照）。')}</Hint>
       ) : (
         <List>
           {items.map((item) => (
             <Row key={item.stamp}>
               <span title={item.stamp}>
-                {stampLabel(item.stamp)} · {item.bytes} 字节
+                {t('llm.{{p0}} · {{p1}} 字节', {
+                  p0: stampLabel(item.stamp),
+                  p1: item.bytes,
+                })}
               </span>
               <Button size="small" onClick={() => void handlePreview(item)}>
-                预览
+                {t('llm.预览')}
               </Button>
               <Button size="small" loading={busy} disabled={busy} onClick={() => void handleRestore(item)}>
-                恢复
+                {t('llm.恢复')}
               </Button>
             </Row>
           ))}

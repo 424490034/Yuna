@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { Button } from 'antd';
 import type { WritingJob } from '../../../../../../../../shared/localLlm/writing';
 import { ErrorText, Hint, ResultArea, ResultBox, Row } from './writingEditorStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 结果面板属性
 interface WritingResultPanelProps {
@@ -20,19 +21,21 @@ interface WritingResultPanelProps {
 
 // 生成结果面板
 export function WritingResultPanel(props: WritingResultPanelProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   const { job } = props;
   return (
     <ResultArea>
       {job ? (
         <Hint>
-          任务状态：{job.status}
+          {t('llm.任务状态：{{p0}}', { p0: job.status })}
           {job.error ? ` · ${job.error}` : ''}
           {job.warnings.length ? ` · ${job.warnings.join(' ')}` : ''}
         </Hint>
       ) : null}
       {job?.status === 'done' && job.text ? (
         <>
-          <ResultBox aria-label="模型生成的正文">{job.text}</ResultBox>
+          <ResultBox aria-label={t('llm.模型生成的正文')}>{job.text}</ResultBox>
           {job.kind === 'summarizeScene' || job.kind === 'summarizeChapter' ? (
             <Row>
               <Button
@@ -42,10 +45,10 @@ export function WritingResultPanel(props: WritingResultPanelProps): ReactElement
                 disabled={props.applying}
                 onClick={props.onApplySummary}
               >
-                {job.kind === 'summarizeScene' ? '写入场景概要' : '写入章节概要'}
+                {job.kind === 'summarizeScene' ? t('llm.写入场景概要') : t('llm.写入章节概要')}
               </Button>
               <Button size="small" onClick={props.onClearJob}>
-                放弃
+                {t('llm.放弃')}
               </Button>
             </Row>
           ) : (
@@ -57,7 +60,7 @@ export function WritingResultPanel(props: WritingResultPanelProps): ReactElement
                 disabled={props.applyingText}
                 onClick={() => props.onApplyResult('append')}
               >
-                追加到正文
+                {t('llm.追加到正文')}
               </Button>
               <Button
                 size="small"
@@ -65,10 +68,10 @@ export function WritingResultPanel(props: WritingResultPanelProps): ReactElement
                 disabled={props.applyingText}
                 onClick={() => props.onApplyResult('replace')}
               >
-                替换正文
+                {t('llm.替换正文')}
               </Button>
               <Button size="small" onClick={props.onClearJob}>
-                放弃
+                {t('llm.放弃')}
               </Button>
             </Row>
           )}

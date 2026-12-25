@@ -11,6 +11,7 @@ import type {
   WritingSceneProposal,
 } from '../../../../../../../shared/localLlm/writing';
 import { localLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // hook 依赖
 interface GuidedFlowDeps {
@@ -24,6 +25,8 @@ interface GuidedFlowDeps {
 // 向导流程状态与动作
 export function useGuidedFlow(deps: GuidedFlowDeps) {
   const { open, projectId, state } = deps;
+  // 翻译函数
+  const t = useLocalLlmT();
   // 向导状态
   const [guided, setGuided] = useState<WritingGuidedState>(state.guided);
   // 章节提案
@@ -36,7 +39,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
   const [busy, setBusy] = useState(false);
   // 提示
   const [message, setMessage] = useState<string | null>(null);
-  // 可选规划模型（本地 + OpenRouter + 租用隧道）
+  // 可选规划模型（本地 + IDE 云端 + 租用隧道）
   const [modelChoices, setModelChoices] = useState<{ id: string; name: string }[]>([]);
 
   // 打开时读取模型列表
@@ -47,10 +50,14 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
       localLlmApi
         .cloudState()
         .then((cloud) =>
-          cloud.models.map((model) => ({
-            id: `openrouter/${model.slug}`,
-            name: `${model.info.name || model.slug}（OpenRouter）`,
-          })),
+          cloud.providers.flatMap((provider) =>
+            provider.models
+              .filter((model) => model.selected && model.available)
+              .map((model) => ({
+                id: model.key,
+                name: `${model.displayName}（${provider.name}）`,
+              })),
+          ),
         )
         .catch(() => []),
       localLlmApi
@@ -60,7 +67,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
             .filter((tunnel) => tunnel.status === 'ready')
             .map((tunnel) => ({
               id: `vast/${tunnel.name}`,
-              name: `${tunnel.name}（租用实例）`,
+              name: t('llm.{{p0}}（租用实例）', { p0: tunnel.name }),
             })),
         )
         .catch(() => []),
@@ -71,7 +78,7 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
         ...remote,
       ]),
     );
-  }, [open]);
+  }, [open, t]);
 
   // 打开瞬间复制一次向导状态；引用变化（活动推送）不得清空在途提案
   const prevOpenRef = useRef(false);
@@ -104,13 +111,13 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
       try {
         return await persistGuided(next);
       } catch {
-        setMessage('无法保存向导状态');
+        setMessage(t('llm.无法保存向导状态'));
         return guided;
       } finally {
         setBusy(false);
       }
     },
-    [busy, guided, persistGuided],
+    [busy, guided, persistGuided, t],
   );
 
   // 更新设定字段
@@ -132,11 +139,11 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
       setChapters(proposals);
       setGuided({ ...saved, step: 'chapters' });
     } catch {
-      setMessage('无法生成章节规划');
+      setMessage(t('llm.无法生成章节规划'));
     } finally {
       setBusy(false);
     }
-  }, [busy, guided, persistGuided, projectId]);
+  }, [busy, guided, persistGuided, projectId, t]);
 
   // 先生成幕规划并保存
   const planActs = useCallback(async () => {
@@ -149,13 +156,13 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
       setChapters(null);
       const saved = await persistGuided({ ...guided, acts: proposals });
       setGuided(saved);
-      if (proposals.length === 0) setMessage('模型没有给出幕规划');
+      if (proposals.length === 0) setMessage(t('llm.模型没有给出幕规划'));
     } catch {
-      setMessage('无法生成幕规划');
+      setMessage(t('llm.无法生成幕规划'));
     } finally {
       setBusy(false);
     }
-  }, [busy, guided, persistGuided, projectId]);
+  }, [busy, guided, persistGuided, projectId, t]);
 
   // 清除幕规划
   const clearActs = useCallback(async () => {
@@ -209,11 +216,11 @@ export function useGuidedFlow(deps: GuidedFlowDeps) {
         await localLlmApi.writingGuidedPlanScenes(projectId, guided.planningChapterId),
       );
     } catch {
-      setMessage('无法生成场景规划');
+      setMessage(t('llm.无法生成场景规划'));
     } finally {
       setBusy(false);
     }
-  }, [busy, guided.planningChapterId, projectId]);
+  }, [busy, guided.planningChapterId, projectId, t]);
 
   // 采用场景规划
   const adoptScenes = useCallback(async () => {

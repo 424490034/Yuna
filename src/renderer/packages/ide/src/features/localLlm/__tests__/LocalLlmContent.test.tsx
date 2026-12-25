@@ -58,15 +58,12 @@ jest.mock('../apis/localLlmApi', () => ({
     })),
     cloudState: jest.fn(async () => ({
       rev: 1,
-      keySaved: false,
-      key: null,
-      error: null,
-      options: { dailyLimitUsd: 1, allowTraining: false },
-      models: [],
-      spend: { day: '2026-12-22', spent: 0, reserved: 0, models: {}, days: [] },
-      spendError: null,
+      providers: [],
+      enabledCount: 0,
+      availableCount: 0,
+      selectedCount: 0,
+      refreshedAt: 1,
     })),
-    cloudCatalog: jest.fn(async () => ({ models: [], at: 1 })),
     voiceStatus: jest.fn(async () => ({
       whisperServer: null,
       whisperModel: null,
@@ -163,10 +160,8 @@ describe('LocalLlmPage 模式切换', () => {
     await waitFor(() => expect(localLlmApi.cloudState).toHaveBeenCalled());
 
     fireEvent.click(within(nav).getByText('更多'));
-    fireEvent.click(within(nav).getByText('语音'));
-    await waitFor(() => expect(localLlmApi.voiceStatus).toHaveBeenCalled());
-
-    fireEvent.click(within(nav).getByText('更多'));
+    expect(within(nav).queryByText('语音')).not.toBeInTheDocument();
+    expect(screen.queryByText('语音与播报')).not.toBeInTheDocument();
     fireEvent.click(within(nav).getByText('文档'));
     await waitFor(() => expect(localLlmApi.ragList).toHaveBeenCalled());
 

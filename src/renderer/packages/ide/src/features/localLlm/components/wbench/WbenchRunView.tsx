@@ -12,14 +12,21 @@ import type {
 } from '../../../../../../../../shared/localLlm/writingBench';
 import { scores } from '../../../../../../../../shared/localLlm/writingBench';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 行
 const Row = styled.div`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 12px;
+`;
+
+// 运行详情纵向区块
+const RunStack = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 `;
 
 // 提示
@@ -34,11 +41,10 @@ const Card = styled.div`
   border: 1px solid ${theme.borderSoft};
   border-radius: var(--void-radius-sm);
   background: ${theme.panel};
-  padding: 8px 10px;
-  margin-bottom: 8px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
 `;
 
 // 输出文本
@@ -58,7 +64,6 @@ const Table = styled.table`
   border-collapse: collapse;
   font-size: var(--void-font-size-xs);
   color: ${theme.textPrimary};
-  margin-bottom: 8px;
 
   th,
   td {
@@ -104,6 +109,8 @@ interface WbenchRunViewProps {
 // 运行详情
 export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
   const { run } = props;
+  // 翻译函数
+  const t = useLocalLlmT();
   const done = run.outputs.filter((o) => o.status === 'done' || o.status === 'failed').length;
   const running = run.status === 'running';
   const byKey = new Map(run.outputs.map((output) => [output.key, output]));
@@ -121,37 +128,39 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
   // 正反各问一次
   const [bothOrders, setBothOrders] = useState(true);
   const outputLabel = (output: BenchOutput | undefined): string =>
-    output ? `${promptOf(output.promptId)} · ${candidateOf(output.candidateId)} · 种子 ${output.seed}` : '';
+    output
+      ? `${promptOf(output.promptId)} · ${candidateOf(output.candidateId)} · ${t('llm.种子 {{p0}}', { p0: output.seed })}`
+      : '';
 
   return (
-    <div>
+    <RunStack>
       <Row>
         <strong>{run.label}</strong>
         <Hint>
-          {running ? '运行中' : run.status === 'done' ? '已完成' : run.status === 'stopped' ? '已停止' : '待开始'} · {done}/
-          {run.outputs.length} 条输出 · {run.pairs.length} 对
+          {running ? t('llm.运行中') : run.status === 'done' ? t('llm.已完成') : run.status === 'stopped' ? t('llm.已停止') : t('llm.待开始')} ·{' '}
+          {t('llm.{{p0}}/{{p1}} 条输出 · {{p2}} 对', { p0: done, p1: run.outputs.length, p2: run.pairs.length })}
         </Hint>
         {running ? (
           <Button size="small" danger onClick={props.onStop}>
-            停止
+            {t('llm.停止')}
           </Button>
         ) : (
           <Button size="small" type="primary" loading={props.busy} onClick={props.onStart}>
-            开始 / 继续
+            {t('llm.开始 / 继续')}
           </Button>
         )}
         <Button size="small" danger loading={props.busy} onClick={props.onDelete}>
-          删除运行
+          {t('llm.删除运行')}
         </Button>
       </Row>
       <Table>
         <thead>
           <tr>
-            <th>候选</th>
+            <th>{t('llm.候选')}</th>
             <th>Elo</th>
-            <th>评审 Elo</th>
-            <th>胜 / 负 / 平</th>
-            <th>票数</th>
+            <th>{t('llm.评审 Elo')}</th>
+            <th>{t('llm.胜 / 负 / 平')}</th>
+            <th>{t('llm.票数')}</th>
           </tr>
         </thead>
         <tbody>
@@ -169,16 +178,16 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
         </tbody>
       </Table>
       <Card>
-        <strong>评审模型裁决</strong>
+        <strong>{t('llm.评审模型裁决')}</strong>
         <Hint>
-          让一个模型读同一任务的两个回答并判断哪个更好（可正反各问一次，不一致按平局）。评审结果与你的投票分开保存。
+          {t('llm.让一个模型读同一任务的两个回答并判断哪个更好（可正反各问一次，不一致按平局）。评审结果与你的投票分开保存。')}
         </Hint>
         <Row>
           <JudgeModelBox>
             <Select
               size="small"
               value={judgeModel || undefined}
-              placeholder="评审模型"
+              placeholder={t('llm.评审模型')}
               options={props.models.map((model) => ({ value: model.id, label: model.name }))}
               onChange={(value: string) => setJudgeModel(value)}
             />
@@ -187,11 +196,11 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
             <Input
               size="small"
               value={criteria}
-              placeholder="评审标准（留空 = 默认）"
+              placeholder={t('llm.评审标准（留空 = 默认）')}
               onChange={(event) => setCriteria(event.target.value)}
             />
           </CriteriaBox>
-          <Hint>正反两次</Hint>
+          <Hint>{t('llm.正反两次')}</Hint>
           <Switch size="small" checked={bothOrders} onChange={setBothOrders} />
           <Button
             size="small"
@@ -200,31 +209,31 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
             disabled={!judgeModel || props.judgeProgress !== null || props.judgeStarting}
             onClick={() => props.onJudge(judgeModel, criteria, bothOrders)}
           >
-            开始评审
+            {t('llm.开始评审')}
           </Button>
           {props.judgeProgress ? (
             <Button size="small" danger onClick={props.onStopJudge}>
-              停止评审
+              {t('llm.停止评审')}
             </Button>
           ) : null}
         </Row>
         {props.judgeProgress ? (
           <Hint>
-            评审中 {props.judgeProgress.done}/{props.judgeProgress.total}
+            {t('llm.评审中 {{p0}}/{{p1}}', { p0: props.judgeProgress.done, p1: props.judgeProgress.total })}
             {props.judgeProgress.note ? ` · ${props.judgeProgress.note}` : ''}
           </Hint>
         ) : null}
       </Card>
-      {run.pairs.length > 0 ? <Hint>成对投票（同提示词、同种子）：</Hint> : null}
+      {run.pairs.length > 0 ? <Hint>{t('llm.成对投票（同提示词、同种子）：')}</Hint> : null}
       {run.pairs.map((pair) => (
         <Card key={pair.id}>
           <Hint>
-            {promptOf(pair.promptId)} · 种子 {pair.seed}
+            {promptOf(pair.promptId)} · {t('llm.种子 {{p0}}', { p0: pair.seed })}
           </Hint>
-          <Hint>A：{outputLabel(byKey.get(pair.a))}</Hint>
-          <Prose>{byKey.get(pair.a)?.text || '（无输出）'}</Prose>
-          <Hint>B：{outputLabel(byKey.get(pair.b))}</Hint>
-          <Prose>{byKey.get(pair.b)?.text || '（无输出）'}</Prose>
+          <Hint>{t('llm.A：{{p0}}', { p0: outputLabel(byKey.get(pair.a)) })}</Hint>
+          <Prose>{byKey.get(pair.a)?.text || t('llm.（无输出）')}</Prose>
+          <Hint>{t('llm.B：{{p0}}', { p0: outputLabel(byKey.get(pair.b)) })}</Hint>
+          <Prose>{byKey.get(pair.b)?.text || t('llm.（无输出）')}</Prose>
           <Row>
             {(['a', 'b', 'tie', 'skip'] as BenchVote[]).map((vote) => (
               <Button
@@ -233,31 +242,43 @@ export function WbenchRunView(props: WbenchRunViewProps): ReactElement {
                 type={pair.vote === vote ? 'primary' : 'default'}
                 onClick={() => props.onVote(pair.id, vote)}
               >
-                {vote === 'a' ? 'A 更好' : vote === 'b' ? 'B 更好' : vote === 'tie' ? '平局' : '跳过'}
+                {vote === 'a'
+                  ? t('llm.A 更好')
+                  : vote === 'b'
+                    ? t('llm.B 更好')
+                    : vote === 'tie'
+                      ? t('llm.平局')
+                      : t('llm.跳过')}
               </Button>
             ))}
           </Row>
           {pair.judge ? (
             <Hint>
-              评审：{pair.judge.winner === 'a' ? 'A 更好' : pair.judge.winner === 'b' ? 'B 更好' : '平局'}
+              {t('llm.评审：{{p0}}', {
+                p0: pair.judge.winner === 'a'
+                  ? t('llm.A 更好')
+                  : pair.judge.winner === 'b'
+                    ? t('llm.B 更好')
+                    : t('llm.平局'),
+              })}
               {pair.judge.reason ? ` — ${pair.judge.reason}` : ''}
-              {pair.judge.consistent === false ? '（正反不一致，按平局）' : ''}
+              {pair.judge.consistent === false ? t('llm.（正反不一致，按平局）') : ''}
             </Hint>
           ) : null}
         </Card>
       ))}
-      <Hint>输出：</Hint>
+      <Hint>{t('llm.输出：')}</Hint>
       {run.outputs.map((output) => (
         <Card key={output.key}>
           <Hint>
-            {promptOf(output.promptId)} · {candidateOf(output.candidateId)} · 种子 {output.seed} ·{' '}
-            {output.status === 'done' ? '完成' : output.status === 'failed' ? '失败' : output.status === 'running' ? '生成中' : '等待'}
+            {promptOf(output.promptId)} · {candidateOf(output.candidateId)} · {t('llm.种子 {{p0}}', { p0: output.seed })} ·{' '}
+            {output.status === 'done' ? t('llm.完成') : output.status === 'failed' ? t('llm.失败') : output.status === 'running' ? t('llm.生成中') : t('llm.等待')}
             {output.ms !== null ? ` · ${output.ms}ms` : ''}
           </Hint>
           {output.error ? <Hint>{output.error}</Hint> : null}
-          <Prose>{output.text || '（尚无文本）'}</Prose>
+          <Prose>{output.text || t('llm.（尚无文本）')}</Prose>
         </Card>
       ))}
-    </div>
+    </RunStack>
   );
 }

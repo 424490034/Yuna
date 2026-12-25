@@ -11,12 +11,12 @@ import type {
 } from '../../../shared/localLlm/apiServer';
 import { resolveModeLoad } from '../../../shared/localLlm/modes';
 import type { CodingChatService } from './codingChat';
-import { CLOUD_ID_PREFIX } from '../../../shared/localLlm/cloud';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
 
 // 服务器依赖
 export interface LocalApiServerDeps {
   service: CodingChatService;
-  // 云模型适配（提供时 openrouter/ 前缀的请求走云端）
+  // 云模型适配（提供时 IDE 云端模型引用的请求走云端）
   cloud?: LocalApiCloudAdapter;
   // 租用实例适配（提供时 vast/ 前缀的请求走隧道）
   remote?: LocalApiRemoteAdapter;
@@ -375,8 +375,8 @@ export class LocalApiServer {
         this.respond(res, 404, { error: { message: `The model ${requestedModel} is not available.` } });
         return;
       }
-      // 云模型：经 OpenRouter 适配，不加载本地实例
-      if (requestedModel.startsWith(CLOUD_ID_PREFIX)) {
+      // 云模型：经 IDE 云端适配，不加载本地实例
+      if (isCloudModelId(requestedModel)) {
         if (!this.deps.cloud) {
           log.status = 404;
           log.error = 'Unknown model.';
@@ -385,7 +385,7 @@ export class LocalApiServer {
         }
         const cloudBody: Record<string, unknown> = {
           ...body,
-          model: requestedModel.slice(CLOUD_ID_PREFIX.length),
+          model: requestedModel,
         };
         log.model = requestedModel;
         const stream = body.stream === true;

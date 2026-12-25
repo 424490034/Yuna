@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { Button } from 'antd';
 import type { LocalLlmGpuSweepStatus } from '../../../../../../../shared/localLlm/contracts';
 import { formatBytes } from '../utils/modelFormat';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { ResultHead, ResultRow, ResultTable } from './gpuSweepDialogStyled';
 
 // 结果表属性
@@ -15,19 +16,20 @@ interface GpuSweepResultTableProps {
 
 // 扫描结果表
 export function GpuSweepResultTable(props: GpuSweepResultTableProps): ReactElement {
+  const t = useLocalLlmT();
   return (
-    <ResultTable aria-label="GPU 层数扫描结果">
+    <ResultTable aria-label={t('llm.GPU 层数扫描结果')}>
       <ResultHead>
-        <span>GPU 层</span>
-        <span>KV 缓存</span>
-        <span>批次</span>
-        <span>MoE</span>
-        <span>状态</span>
-        <span>耗时(ms)</span>
-        <span>token/s</span>
-        <span>显存</span>
-        <span>错误</span>
-        <span>操作</span>
+        <span>{t('llm.GPU 层')}</span>
+        <span>{t('llm.KV 缓存')}</span>
+        <span>{t('llm.批次')}</span>
+        <span>{t('llm.MoE')}</span>
+        <span>{t('llm.状态')}</span>
+        <span>{t('llm.耗时(ms)')}</span>
+        <span>{t('llm.token/s')}</span>
+        <span>{t('llm.显存')}</span>
+        <span>{t('llm.错误')}</span>
+        <span>{t('llm.操作')}</span>
       </ResultHead>
       {props.task.rows.map((row) => (
         <ResultRow
@@ -47,11 +49,18 @@ export function GpuSweepResultTable(props: GpuSweepResultTableProps): ReactEleme
               <Button
                 type="text"
                 size="small"
-                title="设为默认 GPU 层数"
-                aria-label={`把 GPU 层数 ${row.gpuLayers}${row.kvCacheType ? ` 和 KV ${row.kvCacheType}` : ''} 设为默认`}
+                title={t('llm.设为默认 GPU 层数')}
+                aria-label={
+                  row.kvCacheType
+                    ? t('llm.把 GPU 层数 {{p0}} 和 KV {{p1}} 设为默认', {
+                        p0: row.gpuLayers,
+                        p1: row.kvCacheType,
+                      })
+                    : t('llm.把 GPU 层数 {{p0}} 设为默认', { p0: row.gpuLayers })
+                }
                 onClick={() => props.onUseRow(row)}
               >
-                设为默认
+                {t('llm.设为默认')}
               </Button>
             ) : null}
           </span>

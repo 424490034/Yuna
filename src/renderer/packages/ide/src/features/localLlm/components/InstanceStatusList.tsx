@@ -10,6 +10,7 @@ import type {
   LocalLlmModelSummary,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import {
   ACTIVITY_LABELS,
   BACKEND_LABELS,
@@ -72,6 +73,7 @@ interface InstanceStatusListProps {
 export function InstanceStatusList(
   props: InstanceStatusListProps,
 ): ReactElement {
+  const t = useLocalLlmT();
   // 解构模型、实例与派生操作
   const { model, instances, activities } = props;
 
@@ -95,23 +97,26 @@ export function InstanceStatusList(
 
   return (
     <SectionBlock>
-      <SectionTitle>实例状态</SectionTitle>
-      {instances.length === 0 ? <MutedText>尚未创建实例</MutedText> : null}
+      <SectionTitle>{t('llm.实例状态')}</SectionTitle>
+      {instances.length === 0 ? <MutedText>{t('llm.尚未创建实例')}</MutedText> : null}
       {instances.map((instance) => (
         <InstanceRow key={instance.id}>
           <InstanceHead>
             <Chip $tone={INSTANCE_STATE_TONES[instance.state]}>
-              {INSTANCE_STATE_LABELS[instance.state]}
+              {t(`llm.${INSTANCE_STATE_LABELS[instance.state]}`)}
             </Chip>
             {instance.backend ? <Chip>{BACKEND_LABELS[instance.backend]}</Chip> : null}
             <MutedText>
-              活跃 {instance.activeRequests} · 排队 {instance.queuedRequests}
+              {t('llm.活跃 {{p0}} · 排队 {{p1}}', {
+                p0: instance.activeRequests,
+                p1: instance.queuedRequests,
+              })}
             </MutedText>
           </InstanceHead>
           {instance.progress ? (
             <>
               <ProgressRow>
-                <span>{LOAD_PHASE_LABELS[instance.progress.phase]}</span>
+                <span>{t(`llm.${LOAD_PHASE_LABELS[instance.progress.phase]}`)}</span>
                 <span>{formatPercent(instance.progress.percent)}</span>
               </ProgressRow>
               {instance.progress.percent !== null ? (
@@ -122,13 +127,13 @@ export function InstanceStatusList(
             </>
           ) : null}
           {!instance.canUnload ? (
-            <MutedText>实例存在活跃请求，暂不可卸载。</MutedText>
+            <MutedText>{t('llm.实例存在活跃请求，暂不可卸载。')}</MutedText>
           ) : null}
         </InstanceRow>
       ))}
       {!primary?.progress && loadActivity ? (
         <ProgressRow>
-          <span>{ACTIVITY_LABELS[loadActivity.kind]}</span>
+          <span>{t(`llm.${ACTIVITY_LABELS[loadActivity.kind]}`)}</span>
           <span>{formatPercent(fallbackPercent)}</span>
         </ProgressRow>
       ) : null}

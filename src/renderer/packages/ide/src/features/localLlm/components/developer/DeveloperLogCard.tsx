@@ -4,6 +4,7 @@
 import type { ReactElement } from 'react';
 import { Card, Hint, Table } from './developerWorkspaceStyled';
 import type { ApiRequestLog } from '../../../../../../../../shared/localLlm/apiServer';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 日志卡属性
 interface DeveloperLogCardProps {
@@ -12,18 +13,20 @@ interface DeveloperLogCardProps {
 
 // 请求日志卡
 export function DeveloperLogCard(props: DeveloperLogCardProps): ReactElement {
+  // 当前语言翻译函数
+  const t = useLocalLlmT();
   return (
     <Card>
-      <Hint>请求日志（最近 {props.logs.length} 条）</Hint>
+      <Hint>{t('llm.请求日志（最近 {{p0}} 条）', { p0: props.logs.length })}</Hint>
       <Table>
         <thead>
           <tr>
-            <th>时间</th>
-            <th>路径</th>
-            <th>模型</th>
-            <th>状态</th>
-            <th>耗时</th>
-            <th>流式</th>
+            <th>{t('llm.时间')}</th>
+            <th>{t('llm.路径')}</th>
+            <th>{t('llm.模型')}</th>
+            <th>{t('llm.状态')}</th>
+            <th>{t('llm.耗时')}</th>
+            <th>{t('llm.流式')}</th>
           </tr>
         </thead>
         <tbody>
@@ -34,7 +37,7 @@ export function DeveloperLogCard(props: DeveloperLogCardProps): ReactElement {
               <td>{log.model ?? log.requestedModel ?? ''}</td>
               <td>{log.status ?? ''}</td>
               <td>{log.durationMs !== undefined ? `${log.durationMs}ms` : ''}</td>
-              <td>{log.stream ? '是' : ''}</td>
+              <td>{log.stream ? t('llm.是') : ''}</td>
             </tr>
           ))}
         </tbody>

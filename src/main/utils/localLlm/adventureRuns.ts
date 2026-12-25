@@ -35,8 +35,8 @@ import type {
 } from '../../../shared/localLlm/contracts';
 import type { LocalLlmHttpClient } from './LocalLlmHttpClient';
 import { checkAdventureId, type AdventureStore } from './adventureStore';
-import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
-import { getOpenRouterRuntime } from './openRouterRuntime';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
 import { getRemoteRuntime } from './remoteRuntime';
 
@@ -46,7 +46,7 @@ export interface AdventureRunsService {
   refreshInstances(): Promise<unknown>;
   loadInstance(request: LocalLlmLoadRequest): Promise<{ fault: unknown }>;
   getSupervisor(): { getHttpClient(): LocalLlmHttpClient | null };
-  // 配置目录（用于 OpenRouter 等服务）；测试假服务可缺省
+  // 配置目录（用于云端模型等服务）；测试假服务可缺省
   getConfigFilePath?: () => string;
 }
 
@@ -429,28 +429,24 @@ export class AdventureRuns {
     rec: JobRec,
     request: LocalLlmChatRequest,
   ): Promise<{ text: string; finishReason: string | null }> {
-    // 云模型：经 OpenRouter 网关
+    // 云模型：经 IDE 云端运行时
     if (isCloudModelId(request.model)) {
-      const router = getOpenRouterRuntime(this.deps.service);
-      if (!router) throw new Error('OpenRouter 服务不可用。');
+      const runtime = getIdeCloudRuntime(this.deps.service);
       const controller = new AbortController();
       rec.controller = controller;
       try {
         const body: Record<string, unknown> = {
-          model: request.model.slice(CLOUD_ID_PREFIX.length),
+          model: request.model,
           messages: request.messages,
         };
         if (request.temperature !== undefined) body.temperature = request.temperature;
         if (request.top_p !== undefined) body.top_p = request.top_p;
         if (request.max_tokens !== undefined) body.max_tokens = request.max_tokens;
         if (request.response_format !== undefined) body.response_format = request.response_format;
-        const result = await router.chat(body);
+        const result = await runtime.chat(body);
         if (!result.ok) throw new Error(`模型调用失败：${result.error}`);
-        const value = result.value as {
-          choices?: { message?: { content?: string }; finish_reason?: string }[];
-        };
-        const choice = value.choices?.[0];
-        return { text: choice?.message?.content ?? '', finishReason: choice?.finish_reason ?? null };
+        const choice = result.value.choices[0];
+        return { text: choice?.message.content ?? '', finishReason: choice?.finish_reason ?? null };
       } finally {
         rec.controller = null;
       }

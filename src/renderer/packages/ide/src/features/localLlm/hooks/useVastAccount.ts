@@ -11,6 +11,7 @@ import type {
 } from '../../../../../../../shared/localLlm/remote';
 import { DEFAULT_OFFER_FILTER } from '../../../../../../../shared/localLlm/remote';
 import { localLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // hook 依赖
 interface VastAccountDeps {
@@ -20,6 +21,8 @@ interface VastAccountDeps {
 // vast.ai 账户状态与动作
 export function useVastAccount(deps: VastAccountDeps) {
   const { setMessage } = deps;
+  // 翻译函数
+  const t = useLocalLlmT();
   // 状态
   const [status, setStatus] = useState<VastStatus | null>(null);
   // 密钥输入
@@ -59,12 +62,12 @@ export function useVastAccount(deps: VastAccountDeps) {
       setMachines(await localLlmApi.vastMachines());
       setRentals(await localLlmApi.vastRentals());
     } catch {
-      setMessage('无法读取 vast.ai 状态');
+      setMessage(t('llm.无法读取 vast.ai 状态'));
     } finally {
       pageLoadingRef.current = false;
       setPageLoading(false);
     }
-  }, [setMessage]);
+  }, [setMessage, t]);
 
   // 保存密钥
   const saveKey = useCallback(async () => {
@@ -73,13 +76,13 @@ export function useVastAccount(deps: VastAccountDeps) {
     try {
       setStatus(await localLlmApi.vastSetKey(keyInput.trim()));
       setKeyInput('');
-      setMessage('密钥已保存');
+      setMessage(t('llm.密钥已保存'));
     } catch {
-      setMessage('密钥无效或无法连接 vast.ai');
+      setMessage(t('llm.密钥无效或无法连接 vast.ai'));
     } finally {
       setBusy(false);
     }
-  }, [busy, keyInput, setMessage]);
+  }, [busy, keyInput, setMessage, t]);
 
   // 读取实例
   const loadInstances = useCallback(async () => {
@@ -89,11 +92,11 @@ export function useVastAccount(deps: VastAccountDeps) {
       setInstances(await localLlmApi.vastInstances());
       setMessage(null);
     } catch {
-      setMessage('读取实例失败');
+      setMessage(t('llm.读取实例失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy, setMessage]);
+  }, [busy, setMessage, t]);
 
   // 实例操作
   const act = useCallback(
@@ -104,12 +107,12 @@ export function useVastAccount(deps: VastAccountDeps) {
         await localLlmApi.vastInstanceAction(id, action);
         setInstances(await localLlmApi.vastInstances());
       } catch {
-        setMessage('操作失败');
+        setMessage(t('llm.操作失败'));
       } finally {
         setBusy(false);
       }
     },
-    [busy, setMessage],
+    [busy, setMessage, t],
   );
 
   // 租下一台优惠实例
@@ -119,16 +122,16 @@ export function useVastAccount(deps: VastAccountDeps) {
       setRenting(offerId);
       try {
         const result = await localLlmApi.vastRent(offerId, filter.diskGb, `yuna-${Date.now().toString(36)}`);
-        setMessage(`已租下实例 ${result.contractId}（需自行配置运行环境）`);
+        setMessage(t('llm.已租下实例 {{p0}}（需自行配置运行环境）', { p0: result.contractId }));
         setRentals(await localLlmApi.vastRentals());
         setInstances(await localLlmApi.vastInstances());
       } catch {
-        setMessage('租用失败（检查余额与优惠是否仍在）');
+        setMessage(t('llm.租用失败（检查余额与优惠是否仍在）'));
       } finally {
         setRenting(null);
       }
     },
-    [filter.diskGb, renting, setMessage],
+    [filter.diskGb, renting, setMessage, t],
   );
 
   // 附着 / 停止使用实例
@@ -143,12 +146,12 @@ export function useVastAccount(deps: VastAccountDeps) {
             : await localLlmApi.vastDetach(instanceId),
         );
       } catch {
-        setMessage('操作失败');
+        setMessage(t('llm.操作失败'));
       } finally {
         setAttaching(false);
       }
     },
-    [attaching, setMessage],
+    [attaching, setMessage, t],
   );
 
   // 搜索优惠
@@ -161,11 +164,11 @@ export function useVastAccount(deps: VastAccountDeps) {
       setHiddenCount(result.hidden.length);
       setMessage(result.ignoreError ?? null);
     } catch {
-      setMessage('搜索失败（检查 API key）');
+      setMessage(t('llm.搜索失败（检查 API key）'));
     } finally {
       setBusy(false);
     }
-  }, [busy, filter, setMessage]);
+  }, [busy, filter, setMessage, t]);
 
   // 标记 / 取消机器
   const mark = useCallback(
@@ -184,12 +187,12 @@ export function useVastAccount(deps: VastAccountDeps) {
             });
         setMachines(next);
       } catch {
-        setMessage('标记失败');
+        setMessage(t('llm.标记失败'));
       } finally {
         setMarking(null);
       }
     },
-    [marking, setMessage],
+    [marking, setMessage, t],
   );
 
   // 首次挂载读取

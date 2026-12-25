@@ -11,6 +11,7 @@ import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { PlinthCard } from '../plinth/plinthPage.styles';
 import type { WritingWorkspaceController } from '../../hooks/useWritingWorkspace';
 import { WritingTrashDialog } from './WritingTrashDialog';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 容器
 const Wrap = styled.div`
@@ -38,11 +39,18 @@ const Intro = styled.p`
   line-height: 1.6;
 `;
 
-// 新建行
+// 新建区：标题输入独占一行
 const CreateRow = styled.div`
   display: flex;
-  gap: 8px;
-  max-width: 520px;
+  flex-direction: column;
+  gap: 12px;
+`;
+
+// 新建区操作行
+const CreateActions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 `;
 
 // 列表
@@ -71,22 +79,45 @@ const ProjectCard = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 12px 14px 12px 12px;
   border: 1px solid ${theme.borderSoft};
   border-radius: 22px;
   background: ${theme.background};
-  cursor: pointer;
   transition:
     border-color 0.15s ease,
-    background 0.15s ease,
-    transform 0.15s ease;
+    background 0.15s ease;
 
   &:hover,
-  &:focus-visible {
+  &:focus-within {
     border-color: ${theme.accent};
     background: ${theme.hover};
-    transform: translateY(-1px);
   }
+`;
+
+// 项目打开区：与删除操作同级，避免确认框点击冒泡到打开行为
+const ProjectOpenArea = styled.button`
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+`;
+
+// 项目操作区：删除按钮的确认框不再位于打开按钮内部
+const ProjectActions = styled.div`
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
 `;
 
 // 项目图标底座
@@ -105,19 +136,24 @@ const ProjectIcon = styled.span`
 `;
 
 // 右侧计数
-const Count = styled.div`
+const Count = styled.span`
+  display: block;
   flex-shrink: 0;
   text-align: right;
 `;
 
 // 项目信息
-const Info = styled.div`
+const Info = styled.span`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   flex: 1;
   min-width: 0;
 `;
 
 // 项目标题
-const RowTitle = styled.div`
+const RowTitle = styled.span`
+  display: block;
   color: ${theme.textPrimary};
   font-size: var(--void-font-size-md);
   font-weight: var(--void-font-weight-semibold);
@@ -125,13 +161,15 @@ const RowTitle = styled.div`
 `;
 
 // 次要信息
-const Meta = styled.div`
+const Meta = styled.span`
+  display: block;
   color: ${theme.textMuted};
   font-size: var(--void-font-size-xs);
 `;
 
 // 右侧计数：等宽数字
-const CountNumber = styled.div`
+const CountNumber = styled.span`
+  display: block;
   color: ${theme.textPrimary};
   font-variant-numeric: tabular-nums;
   font-size: var(--void-font-size-sm);
@@ -156,6 +194,8 @@ interface WritingProjectListProps {
 
 // Writing 项目列表
 export function WritingProjectList(props: WritingProjectListProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   const { state } = props;
   // 新项目标题
   const [title, setTitle] = useState('');
@@ -166,101 +206,104 @@ export function WritingProjectList(props: WritingProjectListProps): ReactElement
     <Wrap>
       <Column>
         <div>
-          <Eyebrow>小说工坊 · Markdown 项目</Eyebrow>
-          <ViewTitle>写作</ViewTitle>
+          <Eyebrow>{t('llm.小说工坊 · Markdown 项目')}</Eyebrow>
+          <ViewTitle>{t('llm.写作')}</ViewTitle>
           <Intro>
-            用本地模型写小说。一个项目就是一个纯 Markdown 文件夹：正文、设定集与大纲；可以让模型起草、续写、改写与检查。
+            {t('llm.用本地模型写小说。一个项目就是一个纯 Markdown 文件夹：正文、设定集与大纲；可以让模型起草、续写、改写与检查。')}
           </Intro>
         </div>
         <NewPanel>
-          <strong>开一个新故事</strong>
-        <CreateRow>
-          <Input
-            value={title}
-            placeholder="新小说标题"
-            disabled={state.busy}
-            onChange={(event) => setTitle(event.target.value)}
-            onPressEnter={() => {
-              if (title.trim()) {
-                void state.createProject(title.trim()).then((ok) => {
-                  if (ok) setTitle('');
-                });
-              }
-            }}
-          />
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            loading={state.busy}
-            disabled={state.busy || !title.trim()}
-            onClick={() => {
-              void state.createProject(title.trim()).then((ok) => {
-                if (ok) setTitle('');
-              });
-            }}
-          >
-            新建项目
-          </Button>
-          <Button icon={<DeleteOutlined />} onClick={() => setTrashOpen(true)}>
-            回收站
-          </Button>
-        </CreateRow>
+          <strong>{t('llm.开一个新故事')}</strong>
+          <CreateRow>
+            <Input
+              value={title}
+              placeholder={t('llm.新小说标题')}
+              disabled={state.busy}
+              onChange={(event) => setTitle(event.target.value)}
+              onPressEnter={() => {
+                if (title.trim()) {
+                  void state.createProject(title.trim()).then((ok) => {
+                    if (ok) setTitle('');
+                  });
+                }
+              }}
+            />
+            <CreateActions>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                loading={state.busy}
+                disabled={state.busy || !title.trim()}
+                onClick={() => {
+                  void state.createProject(title.trim()).then((ok) => {
+                    if (ok) setTitle('');
+                  });
+                }}
+              >
+                {t('llm.新建项目')}
+              </Button>
+              <Button icon={<DeleteOutlined />} onClick={() => setTrashOpen(true)}>
+                {t('llm.回收站')}
+              </Button>
+            </CreateActions>
+          </CreateRow>
         </NewPanel>
         <PlinthCard>
-          <SectionTitle>你的写作项目</SectionTitle>
+          <SectionTitle>{t('llm.你的写作项目')}</SectionTitle>
           {!state.loaded ? (
-            <Meta>正在读取…</Meta>
+            <Meta>{t('llm.正在读取…')}</Meta>
           ) : state.list.length === 0 ? (
-            <Empty>还没有写作项目。输入标题新建一个。</Empty>
+            <Empty>{t('llm.还没有写作项目。输入标题新建一个。')}</Empty>
           ) : (
             <List>
               {state.list.map((item) => (
-                <ProjectCard
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (!state.busy) void state.openProject(item.id);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
+                <ProjectCard key={item.id}>
+                  <ProjectOpenArea
+                    type="button"
+                    disabled={state.busy}
+                    onClick={() => {
                       if (!state.busy) void state.openProject(item.id);
-                    }
-                  }}
-                >
-                  <ProjectIcon>
-                    <BookOutlined />
-                  </ProjectIcon>
-                  <Info>
-                    <RowTitle>{item.title}</RowTitle>
-                    <Meta>
-                      {item.chapterCount} 章 · {item.sceneCount} 个场景
-                    </Meta>
-                  </Info>
-                  <Count>
-                    <CountNumber>{item.wordCount.toLocaleString('en-US')} 字</CountNumber>
-                    <Meta>{formatDate(item.updatedAt)}</Meta>
-                  </Count>
-                  <Popconfirm
-                    title="删除这个写作项目？"
-                    description="项目会移入回收站，可随时恢复。"
-                    okText="移入回收站"
-                    cancelText="取消"
-                    onConfirm={() => {
-                      void state.deleteProject(item.id);
                     }}
                   >
-                    <Button
-                      type="text"
-                      shape="circle"
-                      size="small"
-                      icon={<DeleteOutlined />}
-                      title="删除项目"
-                      aria-label={`删除项目 ${item.title}`}
-                      onClick={(event) => event.stopPropagation()}
-                    />
-                  </Popconfirm>
+                    <ProjectIcon>
+                      <BookOutlined />
+                    </ProjectIcon>
+                    <Info>
+                      <RowTitle>{item.title}</RowTitle>
+                      <Meta>
+                        {t('llm.{{p0}} 章 · {{p1}} 个场景', {
+                          p0: item.chapterCount,
+                          p1: item.sceneCount,
+                        })}
+                      </Meta>
+                    </Info>
+                    <Count>
+                      <CountNumber>
+                        {t('llm.{{p0}} 字', { p0: item.wordCount.toLocaleString('en-US') })}
+                      </CountNumber>
+                      <Meta>{formatDate(item.updatedAt)}</Meta>
+                    </Count>
+                  </ProjectOpenArea>
+                  <ProjectActions>
+                    <Popconfirm
+                      title={t('llm.删除这个写作项目？')}
+                      description={t('llm.项目会移入回收站，可随时恢复。')}
+                      okText={t('llm.移入回收站')}
+                      cancelText={t('llm.取消')}
+                      onConfirm={() => {
+                        void state.deleteProject(item.id);
+                      }}
+                    >
+                      <Button
+                        type="text"
+                        shape="circle"
+                        size="small"
+                        icon={<DeleteOutlined />}
+                        title={t('llm.删除项目')}
+                        aria-label={t('llm.删除项目 {{p0}}', { p0: item.title })}
+                      />
+                    </Popconfirm>
+                  </ProjectActions>
                 </ProjectCard>
               ))}
             </List>

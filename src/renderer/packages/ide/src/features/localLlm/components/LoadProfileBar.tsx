@@ -12,6 +12,7 @@ import {
   saveLoadProfile,
   type LoadProfile,
 } from '../utils/loadProfileStore';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import {
   ProfileBarWrap,
   ProfileRow,
@@ -30,6 +31,7 @@ interface LoadProfileBarProps {
 
 // 参数档位栏
 export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps): ReactElement {
+  const t = useLocalLlmT();
   // 当前模型档位列表
   const [profiles, setProfiles] = useState<LoadProfile[]>(() => readLoadProfiles(modelId));
   // 当前选中档位 ID
@@ -57,10 +59,10 @@ export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps):
       const target = profiles.find((item) => item.id === id);
       if (target) {
         onApply(target.values);
-        setHint(`已载入档位「${target.name}」`);
+        setHint(t('llm.已载入档位「{{p0}}」', { p0: target.name }));
       }
     },
-    [onApply, profiles],
+    [onApply, profiles, t],
   );
 
   // 另存为当前档位
@@ -71,11 +73,11 @@ export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps):
       const saved = next.find((item) => item.name === nameDraft.trim());
       setSelectedId(saved?.id ?? '');
       setNameDraft('');
-      setHint('档位已保存，下次可直接选用');
+      setHint(t('llm.档位已保存，下次可直接选用'));
     } catch {
-      setHint('保存失败：名称不能为空，且单个模型最多 16 个档位');
+      setHint(t('llm.保存失败：名称不能为空，且单个模型最多 16 个档位'));
     }
-  }, [form, modelId, nameDraft]);
+  }, [form, modelId, nameDraft, t]);
 
   // 删除选中档位
   const handleDelete = useCallback(() => {
@@ -84,8 +86,8 @@ export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps):
     }
     setProfiles(deleteLoadProfile(modelId, selectedId));
     setSelectedId('');
-    setHint('档位已删除');
-  }, [modelId, selectedId]);
+    setHint(t('llm.档位已删除'));
+  }, [modelId, selectedId, t]);
 
   return (
     <ProfileBarWrap>
@@ -93,24 +95,24 @@ export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps):
         <Select
           size="small"
           value={selectedId}
-          placeholder="参数档位"
+          placeholder={t('llm.参数档位')}
           options={[
-            { value: '', label: '选择启动档位…' },
+            { value: '', label: t('llm.选择启动档位…') },
             ...profiles.map((item) => ({ value: item.id, label: item.name })),
           ]}
           onSelect={(value: string) => handleSelect(value)}
         />
         <Popconfirm
-          title="删除这个参数档位？"
-          okText="删除"
-          cancelText="取消"
+          title={t('llm.删除这个参数档位？')}
+          okText={t('llm.删除')}
+          cancelText={t('llm.取消')}
           onConfirm={handleDelete}
         >
           <Button
             size="small"
             icon={<DeleteOutlined />}
-            title="删除当前档位"
-            aria-label="删除当前档位"
+            title={t('llm.删除当前档位')}
+            aria-label={t('llm.删除当前档位')}
             disabled={!selectedId}
           />
         </Popconfirm>
@@ -119,7 +121,7 @@ export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps):
         <Input
           size="small"
           value={nameDraft}
-          placeholder="档位名，如 长文 8K / 纯 GPU"
+          placeholder={t('llm.档位名，如 长文 8K / 纯 GPU')}
           maxLength={24}
           onChange={(event) => setNameDraft(event.target.value)}
           onPressEnter={() => {
@@ -134,7 +136,7 @@ export function LoadProfileBar({ modelId, form, onApply }: LoadProfileBarProps):
           disabled={!nameDraft.trim()}
           onClick={handleSave}
         >
-          另存为
+          {t('llm.另存为')}
         </Button>
       </ProfileSaveRow>
       {hint ? <span className="profile-hint">{hint}</span> : null}

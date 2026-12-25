@@ -17,6 +17,7 @@ import {
   SceneButton,
   SceneRow,
 } from './writingEditorStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 大纲面板属性
 interface WritingOutlinePanelProps {
@@ -36,6 +37,8 @@ interface WritingOutlinePanelProps {
 
 // 大纲面板
 export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   const { outline } = props;
   return (
     <>
@@ -52,8 +55,8 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
               shape="circle"
               size="small"
               icon={<ArrowUpOutlined />}
-              title="上移章节"
-              aria-label={`上移章节 ${chapter.title || ''}`}
+              title={t('llm.上移章节')}
+              aria-label={t('llm.上移章节 {{p0}}', { p0: chapter.title || '' })}
               disabled={outline.chapters[0]?.id === chapter.id}
               onClick={() => props.onMoveChapter(chapter.id, -1)}
             />
@@ -62,16 +65,16 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
               shape="circle"
               size="small"
               icon={<ArrowDownOutlined />}
-              title="下移章节"
-              aria-label={`下移章节 ${chapter.title || ''}`}
+              title={t('llm.下移章节')}
+              aria-label={t('llm.下移章节 {{p0}}', { p0: chapter.title || '' })}
               disabled={outline.chapters[outline.chapters.length - 1]?.id === chapter.id}
               onClick={() => props.onMoveChapter(chapter.id, 1)}
             />
             <Popconfirm
-              title="删除这一章？"
-              description="章节里的场景会一起从大纲中移除。"
-              okText="删除"
-              cancelText="取消"
+              title={t('llm.删除这一章？')}
+              description={t('llm.章节里的场景会一起从大纲中移除。')}
+              okText={t('llm.删除')}
+              cancelText={t('llm.取消')}
               onConfirm={() => props.onDeleteChapter(chapter.id)}
             >
               <Button
@@ -79,8 +82,8 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
                 shape="circle"
                 size="small"
                 icon={<DeleteOutlined />}
-                title="删除章节"
-                aria-label={`删除章节 ${chapter.title || ''}`}
+                title={t('llm.删除章节')}
+                aria-label={t('llm.删除章节 {{p0}}', { p0: chapter.title || '' })}
               />
             </Popconfirm>
           </ChapterHead>
@@ -91,15 +94,15 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
                 $active={scene.id === props.selectedSceneId}
                 onClick={() => props.onSelectScene(scene.id)}
               >
-                {scene.title || '未命名场景'}
+                {scene.title || t('llm.未命名场景')}
               </SceneButton>
               <Button
                 type="text"
                 shape="circle"
                 size="small"
                 icon={<ArrowUpOutlined />}
-                title="上移场景"
-                aria-label={`上移场景 ${scene.title || ''}`}
+                title={t('llm.上移场景')}
+                aria-label={t('llm.上移场景 {{p0}}', { p0: scene.title || '' })}
                 disabled={outline.chapters[0]?.id === chapter.id && sceneIndex === 0}
                 onClick={() => props.onMoveScene(chapter.id, scene.id, -1)}
               />
@@ -108,8 +111,8 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
                 shape="circle"
                 size="small"
                 icon={<ArrowDownOutlined />}
-                title="下移场景"
-                aria-label={`下移场景 ${scene.title || ''}`}
+                title={t('llm.下移场景')}
+                aria-label={t('llm.下移场景 {{p0}}', { p0: scene.title || '' })}
                 disabled={
                   outline.chapters[outline.chapters.length - 1]?.id === chapter.id &&
                   sceneIndex === chapter.scenes.length - 1
@@ -117,10 +120,10 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
                 onClick={() => props.onMoveScene(chapter.id, scene.id, 1)}
               />
               <Popconfirm
-                title="删除这个场景？"
-                description="场景正文文件会保留，但不再出现在大纲中。"
-                okText="删除"
-                cancelText="取消"
+                title={t('llm.删除这个场景？')}
+                description={t('llm.场景正文文件会保留，但不再出现在大纲中。')}
+                okText={t('llm.删除')}
+                cancelText={t('llm.取消')}
                 onConfirm={() => props.onDeleteScene(chapter.id, scene.id)}
               >
                 <Button
@@ -128,8 +131,8 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
                   shape="circle"
                   size="small"
                   icon={<DeleteOutlined />}
-                  title="删除场景"
-                  aria-label={`删除场景 ${scene.title || ''}`}
+                  title={t('llm.删除场景')}
+                  aria-label={t('llm.删除场景 {{p0}}', { p0: scene.title || '' })}
                 />
               </Popconfirm>
             </SceneRow>
@@ -140,12 +143,12 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
             icon={<PlusOutlined />}
             onClick={() => props.onAddScene(chapter.id)}
           >
-            添加场景
+            {t('llm.添加场景')}
           </Button>
         </ChapterCard>
       ))}
       <Button size="small" icon={<PlusOutlined />} onClick={props.onAddChapter}>
-        添加章节
+        {t('llm.添加章节')}
       </Button>
       <Button
         size="small"
@@ -154,7 +157,7 @@ export function WritingOutlinePanel(props: WritingOutlinePanelProps): ReactEleme
         disabled={props.saving}
         onClick={props.onSaveOutline}
       >
-        保存大纲
+        {t('llm.保存大纲')}
       </Button>
     </>
   );

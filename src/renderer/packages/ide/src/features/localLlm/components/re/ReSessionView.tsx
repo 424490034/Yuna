@@ -6,6 +6,7 @@ import type { ReactElement } from 'react';
 import { Button, Input } from 'antd';
 import { SendOutlined } from '@ant-design/icons';
 import type { ReSession } from '../../../../../../../../shared/localLlm/re';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { ReMessages } from './ReMessages';
 import { ReSessionHeader } from './ReSessionHeader';
 import { Wrap, Composer, ComposerColumn, ErrorText, ChatCardFrame } from './reWorkspaceStyled';
@@ -32,6 +33,8 @@ interface ReSessionViewProps {
 
 // 会话视图
 export function ReSessionView(props: ReSessionViewProps): ReactElement {
+  // 本地模型窗口翻译函数
+  const t = useLocalLlmT();
   return (
     <Wrap>
       <ReSessionHeader
@@ -56,7 +59,7 @@ export function ReSessionView(props: ReSessionViewProps): ReactElement {
           <Input.TextArea
             rows={3}
             value={props.input}
-            placeholder="输入问题或要分析的目标…（Ctrl+Enter 发送）"
+            placeholder={t('llm.输入问题或要分析的目标…（Ctrl+Enter 发送）')}
             disabled={props.sending}
             onChange={(event) => props.onInput(event.target.value)}
             onKeyDown={(event) => {
@@ -73,7 +76,7 @@ export function ReSessionView(props: ReSessionViewProps): ReactElement {
             disabled={props.sending || !props.input.trim()}
             onClick={props.onSend}
           >
-            发送
+            {t('llm.发送')}
           </Button>
         </ComposerColumn>
       </Composer>

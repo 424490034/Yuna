@@ -8,17 +8,23 @@ import { ThunderboltOutlined } from '@ant-design/icons';
 import type { LocalLlmSnapshot } from '../../../../../../../../shared/localLlm/contracts';
 import type { LocalLlmController } from '../../hooks/useLocalLlmController';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { pickRecommendedFile } from '../discoverHelpers';
 import { CardHint, PebbleCard, StepHead, StepTitle } from './studioStyled';
 import { ChipPill } from '../../theme/plinthShell.styles';
 
-// 体验阶段文案
+// 体验阶段文案键（渲染时按当前语言翻译）
 const STAGE_LABEL: Record<string, string> = {
-  finding: '正在挑选适合本机的小模型…',
-  downloading: '本地无可用模型，正在自动下载推荐小模型…',
-  loading: '正在加载模型到显卡…',
-  benching: '正在跑一次真实测速…',
+  finding: 'llm.正在挑选适合本机的小模型…',
+  downloading: 'llm.本地无可用模型，正在自动下载推荐小模型…',
+  loading: 'llm.正在加载模型到显卡…',
+  benching: 'llm.正在跑一次真实测速…',
 };
+
+// 一键体验结果（只存数据，文案渲染时翻译）
+type QuickstartResult =
+  | { kind: 'done'; speed: number | null; elapsedMs: number }
+  | { kind: 'error' };
 
 // 属性
 interface QuickstartCardProps {
@@ -48,6 +54,8 @@ async function waitModelReady(modelId: string, timeoutMs: number): Promise<boole
 
 // 一键快速体验卡
 export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): ReactElement {
+  // 读取当前界面语言的翻译函数
+  const t = useLocalLlmT();
   // 当前阶段
   const [stage, setStage] = useState<string>('idle');
   // 运行中互斥 ref
@@ -58,8 +66,8 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  // 结果文案
-  const [resultText, setResultText] = useState<string | null>(null);
+  // 结果数据
+  const [result, setResult] = useState<QuickstartResult | null>(null);
   // 完成后目标模型名
   const [doneModel, setDoneModel] = useState<string | null>(null);
 
@@ -68,7 +76,7 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
     if (runningRef.current) return;
     runningRef.current = true;
     setStage('finding');
-    setResultText(null);
+    setResult(null);
     setDoneModel(null);
     try {
       const initial = await fetchSnapshot();
@@ -142,41 +150,54 @@ export function QuickstartCard({ controller, onGoChat }: QuickstartCardProps): R
       const bench = await localLlmApi.benchmarkModel({ modelId: targetModelId, maxTokens: 32, runs: 1 });
       const modelName = afterLoad.models.find((m) => m.id === targetModelId)?.displayName ?? targetModelId;
       setDoneModel(modelName);
-      setResultText(`已就绪！实测速度 ${bench.medianTokensPerSecond ?? '—'} token/s（中位耗时 ${bench.medianElapsedMs} ms）`);
+      setResult({
+        kind: 'done',
+        speed: bench.medianTokensPerSecond ?? null,
+        elapsedMs: bench.medianElapsedMs,
+      });
       setStage('done');
-      void message.success('一键跑通完成，可以直接对话了');
+      void message.success(t('llm.一键跑通完成，可以直接对话了'));
     } catch {
       if (mountedRef.current) {
-        setResultText('自动流程未完成（可能是下载源或显存受限），可手动去模型库或找模型操作。');
+        setResult({ kind: 'error' });
         setStage('error');
       }
     } finally {
       runningRef.current = false;
     }
-  }, [controller]);
+  }, [controller, t]);
 
   const running = stage === 'finding' || stage === 'downloading' || stage === 'loading' || stage === 'benching';
 
   return (
     <PebbleCard>
       <StepHead>
-        <StepTitle>一键快速跑通</StepTitle>
+        <StepTitle>{t('llm.一键快速跑通')}</StepTitle>
       </StepHead>
-      <CardHint>自动完成选模型（必要时下载）→ 显卡加载 → 真实测速，跑通即可对话。</CardHint>
+      <CardHint>{t('llm.自动完成选模型（必要时下载）→ 显卡加载 → 真实测速，跑通即可对话。')}</CardHint>
       <div>
         <Button type="primary" shape="round" icon={<ThunderboltOutlined />} loading={running} disabled={running} onClick={() => void run()}>
-          {running ? '跑通中…' : '一键跑通'}
+          {running ? t('llm.跑通中…') : t('llm.一键跑通')}
         </Button>
       </div>
       {running ? (
-        <ChipPill $tone="accent">{STAGE_LABEL[stage] ?? ''}</ChipPill>
+        <ChipPill $tone="accent">{STAGE_LABEL[stage] ? t(STAGE_LABEL[stage]) : ''}</ChipPill>
       ) : null}
-      {resultText ? (
-        <CardHint>{resultText}</CardHint>
+      {result ? (
+        <CardHint>
+          {result.kind === 'done'
+            ? t('llm.已就绪！实测速度 {{p0}} token/s（中位耗时 {{p1}} ms）', {
+                p0: result.speed ?? '—',
+                p1: result.elapsedMs,
+              })
+            : t('llm.自动流程未完成（可能是下载源或显存受限），可手动去模型库或找模型操作。')}
+        </CardHint>
       ) : null}
       {stage === 'done' && doneModel ? (
         <div>
-          <Button shape="round" onClick={onGoChat}>去和 {doneModel} 对话</Button>
+          <Button shape="round" onClick={onGoChat}>
+            {t('llm.去和 {{p0}} 对话', { p0: doneModel })}
+          </Button>
         </div>
       ) : null}
     </PebbleCard>

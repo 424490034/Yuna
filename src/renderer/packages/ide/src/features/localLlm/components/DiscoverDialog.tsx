@@ -20,6 +20,7 @@ import {
   pickRecommendedFile,
   repoFitBadge,
 } from './discoverHelpers';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 自动探测详情的前 N 个仓库
 const PROBE_TOP_N = 6;
@@ -34,6 +35,8 @@ interface DiscoverDialogProps {
 
 // Hugging Face 模型发现窗口
 export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
+  // 界面翻译函数
+  const t = useLocalLlmT();
   // 搜索关键词
   const [query, setQuery] = useState('');
   // 搜索结果
@@ -305,7 +308,7 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="发现 GGUF 模型"
+      title={t('llm.发现 GGUF 模型')}
       footer={null}
       width={760}
       destroyOnHidden
@@ -314,9 +317,9 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
     >
       <Input.Search
         value={query}
-        placeholder="搜索 Hugging Face GGUF 仓库，例如 qwen2.5"
+        placeholder={t('llm.搜索 Hugging Face GGUF 仓库，例如 qwen2.5')}
         allowClear
-        enterButton="搜索"
+        enterButton={t('llm.搜索')}
         loading={loading}
         disabled={loading}
         onChange={(event) => setQuery(event.target.value)}
@@ -342,7 +345,7 @@ export function DiscoverDialog(props: DiscoverDialogProps): ReactElement {
         tierGb={tierGb}
         onTier={setTierGb}
         recommendedOf={(model) => pickRecommendedFile(probeMap[model.id] ?? [], tierGb * 1024 * 1024 * 1024)}
-        badgeOf={(model) => repoFitBadge(probeMap[model.id] ?? [], tierGb * 1024 * 1024 * 1024)}
+        badgeOf={(model) => repoFitBadge(probeMap[model.id] ?? [], tierGb * 1024 * 1024 * 1024, t)}
         filesLoadingId={filesLoadingId}
         detailId={detailId}
         detailFiles={detailFiles}

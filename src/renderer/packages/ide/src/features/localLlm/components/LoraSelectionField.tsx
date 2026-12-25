@@ -7,6 +7,7 @@ import { Checkbox, InputNumber } from 'antd';
 import styled from 'styled-components';
 import type { ReactElement } from 'react';
 import type { LocalLlmLoraSelection } from '../../../../../../../shared/localLlm/contracts';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { Field, FieldHint, FieldLabel } from './PresetField';
 
 // 单个 LoRA 选择行
@@ -40,19 +41,20 @@ interface LoraSelectionFieldProps {
 
 // LoRA 多选字段
 export function LoraSelectionField(props: LoraSelectionFieldProps): ReactElement | null {
+  const t = useLocalLlmT();
   if (props.files.length === 0) {
     return null;
   }
   return (
     <Field>
-      <FieldLabel>LoRA 适配器</FieldLabel>
+      <FieldLabel>{t('llm.LoRA 适配器')}</FieldLabel>
       {props.files.map((file) => {
         const selected = props.value.find((item) => item.file === file);
         return (
           <LoraRow key={file}>
             <Checkbox
               checked={Boolean(selected)}
-              aria-label={`启用 LoRA ${file}`}
+              aria-label={t('llm.启用 LoRA {{p0}}', { p0: file })}
               onChange={(event) => {
                 if (event.target.checked) {
                   props.onChange([...props.value, { file }]);
@@ -70,7 +72,7 @@ export function LoraSelectionField(props: LoraSelectionFieldProps): ReactElement
               precision={2}
               placeholder="1"
               disabled={!selected}
-              aria-label={`LoRA 缩放 ${file}`}
+              aria-label={t('llm.LoRA 缩放 {{p0}}', { p0: file })}
               value={selected?.scale ?? null}
               onChange={(scale) => {
                 props.onChange(
@@ -88,7 +90,7 @@ export function LoraSelectionField(props: LoraSelectionFieldProps): ReactElement
           </LoraRow>
         );
       })}
-      <FieldHint>勾选后随加载预设发送；缩放留空时使用默认值。</FieldHint>
+      <FieldHint>{t('llm.勾选后随加载预设发送；缩放留空时使用默认值。')}</FieldHint>
     </Field>
   );
 }

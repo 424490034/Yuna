@@ -8,6 +8,7 @@ import type { ReSession } from '../../../../../../../../shared/localLlm/re';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { useReSessions } from '../../hooks/useReSessions';
 import { useVoiceAutoRead } from '../../hooks/useVoiceAutoRead';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { ReCreateDialog } from './ReCreateDialog';
 import { ReListView } from './ReListView';
 import { RePracticeDialog } from './RePracticeDialog';
@@ -16,6 +17,8 @@ import { ReSettingsDialog } from './ReSettingsDialog';
 
 // Reverse engineering 工作区
 export function ReWorkspace(): ReactElement {
+  // 本地模型窗口翻译函数
+  const t = useLocalLlmT();
   // 当前会话
   const [session, setSession] = useState<ReSession | null>(null);
   // 输入
@@ -61,10 +64,10 @@ export function ReWorkspace(): ReactElement {
         if (updated) setSession(updated);
         await re.refresh();
       } catch {
-        re.setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+        re.setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
       }
     },
-    [re, session],
+    [re, session, t],
   );
 
   // 发送消息
@@ -81,11 +84,11 @@ export function ReWorkspace(): ReactElement {
       if (last && last.role === 'assistant') autoSpeak(last.content);
       await re.refresh();
     } catch {
-      re.setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      re.setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
     } finally {
       setSending(false);
     }
-  }, [autoSpeak, input, re, sending, session]);
+  }, [autoSpeak, input, re, sending, session, t]);
 
   if (!session) {
     return (

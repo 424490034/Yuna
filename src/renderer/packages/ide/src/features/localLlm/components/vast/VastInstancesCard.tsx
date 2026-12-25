@@ -7,6 +7,7 @@ import type { VastInstance } from '../../../../../../../../shared/localLlm/remot
 import type { RemoteOpState } from '../../../../../../../../shared/localLlm/remoteOps';
 import type { RemoteTunnelInfo } from '../../../../../../../../shared/localLlm/remoteTunnels';
 import { Card, Hint, ItemRow, Name, OpsOutput, Row, SelectWidth } from './vastWorkspaceStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 实例卡属性
 interface VastInstancesCardProps {
@@ -51,19 +52,21 @@ interface VastInstancesCardProps {
 
 // 实例操作卡
 export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   const runningOp = Boolean(props.ops?.running) || Boolean(props.opsStarting);
   return (
     <Card>
       <Row>
-        <strong>实例（{props.instances.length}）</strong>
+        <strong>{t('llm.实例（{{p0}}）', { p0: props.instances.length })}</strong>
         <Button size="small" loading={props.busy} disabled={props.busy} onClick={props.onLoadInstances}>
-          读取实例
+          {t('llm.读取实例')}
         </Button>
       </Row>
       <Row>
         <SelectWidth>
           <Select
-            placeholder="操作实例"
+            placeholder={t('llm.操作实例')}
             value={props.opInstanceId ?? undefined}
             options={props.instances.map((instance) => ({
               value: instance.id,
@@ -73,12 +76,12 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           />
         </SelectWidth>
         <Input
-          placeholder="实例上的模型文件绝对路径"
+          placeholder={t('llm.实例上的模型文件绝对路径')}
           value={props.modelPath}
           onChange={(event) => props.onSetModelPath(event.target.value)}
         />
         <Input
-          placeholder="可选：视觉投影 mmproj 远端路径（视觉模型填此启用多模态）"
+          placeholder={t('llm.可选：视觉投影 mmproj 远端路径（视觉模型填此启用多模态）')}
           value={props.mmprojPath ?? ''}
           onChange={(event) => props.onSetMmprojPath?.(event.target.value)}
         />
@@ -89,12 +92,8 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           value={props.opPort}
           onChange={(value) => props.onSetOpPort(typeof value === 'number' ? value : 8080)}
         />
-        <Button
-          size="small"
-          disabled={props.opInstanceId === null || runningOp}
-          onClick={() => props.onRunOp('install')}
-        >
-          安装环境
+        <Button size="small" disabled={props.opInstanceId === null || runningOp} onClick={() => props.onRunOp('install')}>
+          {t('llm.安装环境')}
         </Button>
         <Button
           size="small"
@@ -102,22 +101,13 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           disabled={props.opInstanceId === null || runningOp || !props.modelPath.trim()}
           onClick={() => props.onRunOp('start')}
         >
-          启动服务
+          {t('llm.启动服务')}
         </Button>
-        <Button
-          size="small"
-          disabled={props.opInstanceId === null || runningOp}
-          onClick={() => props.onRunOp('status')}
-        >
-          查询状态
+        <Button size="small" disabled={props.opInstanceId === null || runningOp} onClick={() => props.onRunOp('status')}>
+          {t('llm.查询状态')}
         </Button>
-        <Button
-          size="small"
-          danger
-          disabled={props.opInstanceId === null || runningOp}
-          onClick={() => props.onRunOp('stop')}
-        >
-          停止服务
+        <Button size="small" danger disabled={props.opInstanceId === null || runningOp} onClick={() => props.onRunOp('stop')}>
+          {t('llm.停止服务')}
         </Button>
         <Button
           size="small"
@@ -125,12 +115,12 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           disabled={props.opInstanceId === null || props.tunnelBusy}
           onClick={props.onOpenTunnel}
         >
-          暴露到本地
+          {t('llm.暴露到本地')}
         </Button>
       </Row>
       <Row>
         <Input
-          placeholder="模型仓库 org/name（下载 GGUF 到实例）"
+          placeholder={t('llm.模型仓库 org/name（下载 GGUF 到实例）')}
           value={props.repo}
           onChange={(event) => props.onSetRepo(event.target.value)}
         />
@@ -139,7 +129,7 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           disabled={props.opInstanceId === null || runningOp || !props.repo.trim()}
           onClick={props.onDownload}
         >
-          下载模型
+          {t('llm.下载模型')}
         </Button>
         <Button
           size="small"
@@ -147,12 +137,12 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           disabled={props.opInstanceId === null || props.filesBusy}
           onClick={props.onListFiles}
         >
-          列出模型文件
+          {t('llm.列出模型文件')}
         </Button>
       </Row>
       <Row>
         <Input
-          placeholder="本机模型文件绝对路径（上传，≤32GB）"
+          placeholder={t('llm.本机模型文件绝对路径（上传，≤32GB）')}
           value={props.localPath}
           onChange={(event) => props.onSetLocalPath(event.target.value)}
         />
@@ -161,21 +151,23 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
           disabled={props.opInstanceId === null || runningOp || !props.localPath.trim()}
           onClick={props.onUpload}
         >
-          上传到实例
+          {t('llm.上传到实例')}
         </Button>
       </Row>
       {props.modelFiles.map((file) => (
         <Row key={file.path}>
           <Hint>{`${file.name} · ${Math.round(file.size / 1024 / 1024)}MB · ${file.path}`}</Hint>
           <Button size="small" onClick={() => props.onSetModelPath(file.path)}>
-            用作启动路径
+            {t('llm.用作启动路径')}
           </Button>
         </Row>
       ))}
       {props.ops ? (
-        <OpsOutput aria-label="远程操作输出">
-          {props.ops.running ? `执行中（${props.ops.kind} · 实例 ${props.ops.instanceId}）\n` : ''}
-          {props.ops.error ? `错误：${props.ops.error}\n` : ''}
+        <OpsOutput aria-label={t('llm.远程操作输出')}>
+          {props.ops.running
+            ? `${t('llm.执行中（{{p0}} · 实例 {{p1}}）', { p0: props.ops.kind ?? '', p1: props.ops.instanceId ?? '' })}\n`
+            : ''}
+          {props.ops.error ? `${t('llm.错误：{{p0}}', { p0: props.ops.error })}\n` : ''}
           {props.ops.lines.slice(-12).join('\n')}
         </OpsOutput>
       ) : null}
@@ -183,16 +175,18 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
         <Row>
           {props.tunnels.map((tunnel) => (
             <Hint key={tunnel.key}>
-              {`vast/${tunnel.name} → 127.0.0.1:${tunnel.localPort}（${
-                tunnel.status === 'ready' ? '就绪' : tunnel.status === 'opening' ? '连接中' : '已断开'
-              }）`}
+              {t('llm.vast/{{p0}} → 127.0.0.1:{{p1}}（{{p2}}）', {
+                p0: tunnel.name,
+                p1: tunnel.localPort,
+                p2: tunnel.status === 'ready' ? t('llm.就绪') : tunnel.status === 'opening' ? t('llm.连接中') : t('llm.已断开'),
+              })}
               <Button
                 size="small"
                 loading={props.tunnelBusy}
                 disabled={props.tunnelBusy}
                 onClick={() => props.onCloseTunnel(tunnel.key)}
               >
-                关闭
+                {t('llm.关闭隧道')}
               </Button>
             </Hint>
           ))}
@@ -204,15 +198,15 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
             #{instance.id} {instance.label || instance.gpuName} · {instance.numGpus}×{instance.gpuRamMiB}MiB
           </Name>
           <Hint>{`${instance.status} · $${instance.dollarsPerHour.toFixed(3)}/h`}</Hint>
-          {props.rentals.app.includes(instance.id) ? <Hint>本应用租的</Hint> : null}
-          {props.rentals.attached.includes(instance.id) ? <Hint>已附着</Hint> : null}
+          {props.rentals.app.includes(instance.id) ? <Hint>{t('llm.本应用租的')}</Hint> : null}
+          {props.rentals.attached.includes(instance.id) ? <Hint>{t('llm.已附着')}</Hint> : null}
           <Button
             size="small"
             loading={props.probing === instance.id}
             disabled={props.probing !== null}
             onClick={() => props.onProbe(instance.id)}
           >
-            探测
+            {t('llm.探测')}
           </Button>
           <Button
             size="small"
@@ -220,26 +214,26 @@ export function VastInstancesCard(props: VastInstancesCardProps): ReactElement {
             disabled={props.attaching}
             onClick={() => props.onToggleAttach(instance.id, !props.rentals.attached.includes(instance.id))}
           >
-            {props.rentals.attached.includes(instance.id) ? '停止使用' : '附着使用'}
+            {props.rentals.attached.includes(instance.id) ? t('llm.停止使用') : t('llm.附着使用')}
           </Button>
           {props.probes[instance.id] ? (
             <Hint>
               {props.probes[instance.id].text}
               {props.probes[instance.id].hostkey ? (
                 <Button size="small" onClick={() => props.onForgetHostkey(instance.id)}>
-                  遗忘主机密钥
+                  {t('llm.遗忘主机密钥')}
                 </Button>
               ) : null}
             </Hint>
           ) : null}
           <Button size="small" disabled={props.busy} onClick={() => props.onAct(instance.id, 'start')}>
-            启动
+            {t('llm.启动')}
           </Button>
           <Button size="small" disabled={props.busy} onClick={() => props.onAct(instance.id, 'stop')}>
-            停止
+            {t('llm.停止')}
           </Button>
           <Button size="small" danger disabled={props.busy} onClick={() => props.onAct(instance.id, 'destroy')}>
-            销毁
+            {t('llm.销毁')}
           </Button>
         </ItemRow>
       ))}

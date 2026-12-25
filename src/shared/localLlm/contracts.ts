@@ -1714,16 +1714,9 @@ export const LOCAL_LLM_MANAGEMENT_ROUTES = {
   apiServerSettingsSave: { name: 'LocalLlmApiServerSettingsSave', path: '/local-llm/api-server/settings-save' },
   apiServerStart: { name: 'LocalLlmApiServerStart', path: '/local-llm/api-server/start' },
   apiServerStop: { name: 'LocalLlmApiServerStop', path: '/local-llm/api-server/stop' },
-  // OpenRouter 云模型
+  // IDE 云端模型
   cloudState: { name: 'LocalLlmCloudState', path: '/local-llm/cloud/state' },
-  cloudSetKey: { name: 'LocalLlmCloudSetKey', path: '/local-llm/cloud/set-key' },
-  cloudCheckKey: { name: 'LocalLlmCloudCheckKey', path: '/local-llm/cloud/check-key' },
-  cloudCatalog: { name: 'LocalLlmCloudCatalog', path: '/local-llm/cloud/catalog' },
-  cloudAddModel: { name: 'LocalLlmCloudAddModel', path: '/local-llm/cloud/add-model' },
-  cloudUpdateModel: { name: 'LocalLlmCloudUpdateModel', path: '/local-llm/cloud/update-model' },
-  cloudRemoveModel: { name: 'LocalLlmCloudRemoveModel', path: '/local-llm/cloud/remove-model' },
-  cloudSetOptions: { name: 'LocalLlmCloudSetOptions', path: '/local-llm/cloud/set-options' },
-  cloudChat: { name: 'LocalLlmCloudChat', path: '/local-llm/cloud/chat' },
+  cloudSetSelection: { name: 'LocalLlmCloudSetSelection', path: '/local-llm/cloud/set-selection' },
   // 语音
   voiceStatus: { name: 'LocalLlmVoiceStatus', path: '/local-llm/voice/status' },
   voiceTranscribe: { name: 'LocalLlmVoiceTranscribe', path: '/local-llm/voice/transcribe' },

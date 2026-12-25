@@ -12,6 +12,7 @@ import {
 } from '../../../../../../../shared/localLlm/contracts';
 import type { LocalLlmController } from '../hooks/useLocalLlmController';
 import { resolveLocalLlmGateStatus } from '../utils/gate';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { ModulePicker } from './ModulePicker';
 import { DistributionInstallList } from './DistributionInstallList';
 import {
@@ -38,12 +39,13 @@ function resolveGateMessage(snapshot: LocalLlmSnapshot | null): string {
 
 // 检查中状态
 function CheckingView(): ReactElement {
+  const t = useLocalLlmT();
   return (
     <CenterFill>
       <GateCard role="status" aria-live="polite">
         <Spin size="large" />
-        <GateTitle>正在检查本地模型模块</GateTitle>
-        <MutedText>请稍候…</MutedText>
+        <GateTitle>{t('llm.正在检查本地模型模块')}</GateTitle>
+        <MutedText>{t('llm.请稍候…')}</MutedText>
       </GateCard>
     </CenterFill>
   );
@@ -62,6 +64,7 @@ function BlockedView(props: {
   // 页面控制器
   controller: LocalLlmController;
 }): ReactElement {
+  const t = useLocalLlmT();
   // 选择器是否可用
   const canSelect = props.controller.snapshot?.canSelectModule ?? true;
   return (
@@ -72,7 +75,11 @@ function BlockedView(props: {
         <BodyText>{props.message}</BodyText>
         {props.showPicker ? (
           <>
-            <MutedText>{canSelect ? '请选择模块来源：' : '当前暂不可选择模块来源。'}</MutedText>
+            <MutedText>
+              {canSelect
+                ? t('llm.请选择模块来源：')
+                : t('llm.当前暂不可选择模块来源。')}
+            </MutedText>
             <ModulePicker
               pending={props.controller.pending}
               canSelect={canSelect}
@@ -93,6 +100,7 @@ function BlockedView(props: {
 
 // 模块门控组件
 export function ModuleGate({ controller, children }: ModuleGateProps): ReactElement {
+  const t = useLocalLlmT();
   // 当前门控状态
   const status = resolveLocalLlmGateStatus(controller.snapshot, controller.booting);
 
@@ -106,8 +114,8 @@ export function ModuleGate({ controller, children }: ModuleGateProps): ReactElem
       {status === 'checking' ? <CheckingView /> : null}
       {status === 'unconfigured' ? (
         <BlockedView
-          title="尚未配置本地模型模块"
-          message={resolveGateMessage(controller.snapshot)}
+          title={t('llm.尚未配置本地模型模块')}
+          message={t(`llm.${resolveGateMessage(controller.snapshot)}`)}
           icon={<FolderOpenOutlined />}
           showPicker
           controller={controller}
@@ -115,8 +123,8 @@ export function ModuleGate({ controller, children }: ModuleGateProps): ReactElem
       ) : null}
       {status === 'unavailable' ? (
         <BlockedView
-          title="本地模型暂不可用"
-          message={resolveGateMessage(controller.snapshot)}
+          title={t('llm.本地模型暂不可用')}
+          message={t(`llm.${resolveGateMessage(controller.snapshot)}`)}
           icon={<WarningOutlined />}
           showPicker={controller.snapshot?.canSelectModule === true}
           controller={controller}

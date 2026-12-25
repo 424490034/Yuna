@@ -15,9 +15,12 @@ import type {
 import { localLlmApi } from '../apis/localLlmApi';
 import { formatBytes } from '../utils/modelFormat';
 import { Section, Title, Hint, Row, RecordRow, Log, ErrorText } from './llamaBuildUpdateSectionStyled';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 构建更新区块
 export function LlamaBuildUpdateSection(): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 检查结果
   const [check, setCheck] = useState<LocalLlmBuildUpdateCheck | null>(null);
   // 更新状态
@@ -114,13 +117,15 @@ export function LlamaBuildUpdateSection(): ReactElement {
       setMessage(null);
       try {
         const result = await localLlmApi.buildUpdateSwitch(dir);
-        setMessage(result.ok ? '已切换到该构建，引擎会按需重启。' : (result.error ?? '切换失败'));
+        setMessage(
+          result.ok ? t('llm.已切换到该构建，引擎会按需重启。') : (result.error ?? t('llm.切换失败')),
+        );
         if (!result.ok) setFailed(true);
       } catch {
         setFailed(true);
       }
     },
-    [],
+    [t],
   );
 
   // 读取可清理旧构建
@@ -146,9 +151,9 @@ export function LlamaBuildUpdateSection(): ReactElement {
       try {
         const result = await localLlmApi.buildUpdateCleanup([dir]);
         if (result.failed.length > 0) {
-          setMessage(`清理失败：${result.failed[0].error}`);
+          setMessage(t('llm.清理失败：{{p0}}', { p0: result.failed[0].error }));
         } else {
-          setMessage('已清理旧构建。');
+          setMessage(t('llm.已清理旧构建。'));
         }
         setCleanup((items) => (items ?? []).filter((item) => item.dir !== dir));
       } catch {
@@ -157,15 +162,14 @@ export function LlamaBuildUpdateSection(): ReactElement {
         setCleaning(false);
       }
     },
-    [cleaning],
+    [cleaning, t],
   );
 
   return (
     <Section>
-      <Title>自动更新 llama.cpp 构建</Title>
+      <Title>{t('llm.自动更新 llama.cpp 构建')}</Title>
       <Hint>
-        从 GitHub 的 ggml-org/llama.cpp releases 获取最新 b&lt;N&gt;：fast-forward 本地源码，按当前构建的
-        CMake 选项编译到新的 build-cuda-b&lt;N&gt; 目录，并通过版本与设备数冒烟测试。正在使用的构建不会被修改。
+        {t('llm.从 GitHub 的 ggml-org/llama.cpp releases 获取最新 b<N>：fast-forward 本地源码，按当前构建的 CMake 选项编译到新的 build-cuda-b<N> 目录，并通过版本与设备数冒烟测试。正在使用的构建不会被修改。')}
       </Hint>
       <Row>
         <Button
@@ -176,7 +180,7 @@ export function LlamaBuildUpdateSection(): ReactElement {
             void handleCheck();
           }}
         >
-          检查更新
+          {t('llm.检查更新')}
         </Button>
         {check?.updateAvailable && check.newest ? (
           <Button
@@ -188,40 +192,46 @@ export function LlamaBuildUpdateSection(): ReactElement {
               void handleStart();
             }}
           >
-            更新到 {check.newest.tag}
+            {t('llm.更新到 {{p0}}', { p0: check.newest.tag })}
           </Button>
         ) : null}
         {running ? (
           <Button size="small" loading={acting} disabled={acting} onClick={() => void handleCancel()}>
-            取消更新
+            {t('llm.取消更新')}
           </Button>
         ) : null}
         <Button size="small" loading={acting} disabled={acting} onClick={() => void handleCleanupList()}>
-          查看可清理的旧构建
+          {t('llm.查看可清理的旧构建')}
         </Button>
       </Row>
       {check ? (
         <Hint>
           {check.installedBuild !== null
-            ? `当前构建：b${check.installedBuild}`
-            : '当前构建编号未知'}
-          {check.newest ? ` · 最新发布：${check.newest.tag}` : ''}
-          {check.problem ? ` · ${check.problem}` : check.updateAvailable ? ' · 有可用更新' : ' · 已是最新'}
+            ? t('llm.当前构建：b{{p0}}', { p0: check.installedBuild })
+            : t('llm.当前构建编号未知')}
+          {check.newest ? ` · ${t('llm.最新发布：{{p0}}', { p0: check.newest.tag })}` : ''}
+          {check.problem
+            ? ` · ${check.problem}`
+            : check.updateAvailable
+              ? ` · ${t('llm.有可用更新')}`
+              : ` · ${t('llm.已是最新')}`}
         </Hint>
       ) : null}
-      {status?.step ? <Hint>{`正在执行：${status.step}`}</Hint> : null}
+      {status?.step ? <Hint>{t('llm.正在执行：{{p0}}', { p0: status.step })}</Hint> : null}
       {status?.outcome ? (
         <Hint>
           {status.outcome.message}
-          {status.outcome.warnings.length > 0 ? ` 注意：${status.outcome.warnings.join(' ')}` : ''}
+          {status.outcome.warnings.length > 0
+            ? ` ${t('llm.注意：{{p0}}', { p0: status.outcome.warnings.join(' ') })}`
+            : ''}
         </Hint>
       ) : null}
       {status && status.log.length > 0 ? (
-        <Log aria-label="构建更新日志">{status.log.slice(-12).join('\n')}</Log>
+        <Log aria-label={t('llm.构建更新日志')}>{status.log.slice(-12).join('\n')}</Log>
       ) : null}
       {status && status.records.length > 0 ? (
         <>
-          <Title>构建记录</Title>
+          <Title>{t('llm.构建记录')}</Title>
           {status.records.map((record) => (
             <RecordRow key={record.dir}>
               <span>
@@ -235,7 +245,7 @@ export function LlamaBuildUpdateSection(): ReactElement {
                     void handleSwitch(record.dir);
                   }}
                 >
-                  切换到此构建
+                  {t('llm.切换到此构建')}
                 </Button>
               ) : null}
             </RecordRow>
@@ -244,7 +254,7 @@ export function LlamaBuildUpdateSection(): ReactElement {
       ) : null}
       {cleanup ? (
         cleanup.length === 0 ? (
-          <Hint>没有可清理的旧构建。</Hint>
+          <Hint>{t('llm.没有可清理的旧构建。')}</Hint>
         ) : (
           cleanup.map((item) => (
             <RecordRow key={item.dir}>
@@ -260,13 +270,13 @@ export function LlamaBuildUpdateSection(): ReactElement {
                   void handleCleanup(item.dir);
                 }}
               >
-                清理
+                {t('llm.清理')}
               </Button>
             </RecordRow>
           ))
         )
       ) : null}
-      {failed ? <ErrorText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</ErrorText> : null}
+      {failed ? <ErrorText>{t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`)}</ErrorText> : null}
       {message ? <Hint>{message}</Hint> : null}
     </Section>
   );

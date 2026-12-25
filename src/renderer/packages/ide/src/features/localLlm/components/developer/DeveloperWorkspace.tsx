@@ -22,9 +22,12 @@ import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { DeveloperLogCard } from './DeveloperLogCard';
 import { DeveloperPhoneCard } from './DeveloperPhoneCard';
 import { DeveloperSettingsCard } from './DeveloperSettingsCard';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 开发者工作区
 export function DeveloperWorkspace(): ReactElement {
+  // 当前语言翻译函数
+  const t = useLocalLlmT();
   // 设置
   const [settings, setSettings] = useState<ApiServerSettings>(DEFAULT_API_SERVER_SETTINGS);
   // 状态
@@ -62,13 +65,13 @@ export function DeveloperWorkspace(): ReactElement {
     setOpsBusy(true);
     try {
       const result = await localLlmApi.writingRecordsExport();
-      setExported(`${result.file}（${result.count} 条）`);
+      setExported(t('llm.{{p0}}（{{p1}} 条）', { p0: result.file, p1: result.count }));
     } catch {
-      setMessage('导出失败');
+      setMessage(t('llm.导出失败'));
     } finally {
       setOpsBusy(false);
     }
-  }, [opsBusy]);
+  }, [opsBusy, t]);
 
   // 清空训练记录
   const clearRecords = useCallback(async () => {
@@ -78,13 +81,13 @@ export function DeveloperWorkspace(): ReactElement {
       await localLlmApi.writingRecordsClear();
       setRecords(await localLlmApi.writingRecordsInfo());
       setExported(null);
-      setMessage('已清空训练记录');
+      setMessage(t('llm.已清空训练记录'));
     } catch {
-      setMessage('清空失败');
+      setMessage(t('llm.清空失败'));
     } finally {
       setOpsBusy(false);
     }
-  }, [opsBusy]);
+  }, [opsBusy, t]);
 
   // 读取状态与日志
   const refresh = useCallback(async () => {
@@ -97,12 +100,12 @@ export function DeveloperWorkspace(): ReactElement {
       setPhone(await localLlmApi.phoneStatus());
       setRecords(await localLlmApi.writingRecordsInfo());
     } catch {
-      setMessage('无法读取服务器状态');
+      setMessage(t('llm.无法读取服务器状态'));
     } finally {
       opsLockRef.current = false;
       setOpsBusy(false);
     }
-  }, []);
+  }, [t]);
 
   // 切换手机访问
   const setPhoneEnabled = useCallback(async (enabled: boolean) => {
@@ -112,11 +115,11 @@ export function DeveloperWorkspace(): ReactElement {
       setPhone(await localLlmApi.phoneSetEnabled(enabled));
       setPairing(null);
     } catch {
-      setMessage('无法切换手机访问');
+      setMessage(t('llm.无法切换手机访问'));
     } finally {
       setPhoneBusy(false);
     }
-  }, [phoneBusy]);
+  }, [phoneBusy, t]);
 
   // 读取配对链接
   const loadPairing = useCallback(async () => {
@@ -125,11 +128,11 @@ export function DeveloperWorkspace(): ReactElement {
     try {
       setPairing(await localLlmApi.phonePairing());
     } catch {
-      setMessage('手机访问未就绪，无法生成配对链接');
+      setMessage(t('llm.手机访问未就绪，无法生成配对链接'));
     } finally {
       setPhoneBusy(false);
     }
-  }, [phoneBusy]);
+  }, [phoneBusy, t]);
 
   // 轮换配对码
   const rotateToken = useCallback(async () => {
@@ -139,11 +142,11 @@ export function DeveloperWorkspace(): ReactElement {
       setPairing(await localLlmApi.phoneNewToken());
       setPhone(await localLlmApi.phoneStatus());
     } catch {
-      setMessage('无法生成新的配对码');
+      setMessage(t('llm.无法生成新的配对码'));
     } finally {
       setPhoneBusy(false);
     }
-  }, [phoneBusy]);
+  }, [phoneBusy, t]);
 
   // 断开一个手机
   const disconnectPhone = useCallback(async (clientId: string) => {
@@ -153,11 +156,11 @@ export function DeveloperWorkspace(): ReactElement {
       await localLlmApi.phoneDisconnect(clientId);
       setPhone(await localLlmApi.phoneStatus());
     } catch {
-      setMessage('断开失败');
+      setMessage(t('llm.断开失败'));
     } finally {
       setOpsBusy(false);
     }
-  }, [opsBusy]);
+  }, [opsBusy, t]);
 
   // 打开时读取
   useEffect(() => {
@@ -174,13 +177,13 @@ export function DeveloperWorkspace(): ReactElement {
     setBusy(true);
     try {
       setSettings(await localLlmApi.apiServerSettingsSave(settings));
-      setMessage('设置已保存');
+      setMessage(t('llm.设置已保存'));
     } catch {
-      setMessage('保存失败');
+      setMessage(t('llm.保存失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy, settings]);
+  }, [busy, settings, t]);
 
   // 启动
   const start = useCallback(async () => {
@@ -190,13 +193,13 @@ export function DeveloperWorkspace(): ReactElement {
       const saved = await localLlmApi.apiServerSettingsSave(settings);
       setSettings(saved);
       setStatus(await localLlmApi.apiServerStart());
-      setMessage('服务器已启动');
+      setMessage(t('llm.服务器已启动'));
     } catch {
-      setMessage('启动失败（端口可能被占用）');
+      setMessage(t('llm.启动失败（端口可能被占用）'));
     } finally {
       setBusy(false);
     }
-  }, [busy, settings]);
+  }, [busy, settings, t]);
 
   // 停止
   const stop = useCallback(async () => {
@@ -204,39 +207,39 @@ export function DeveloperWorkspace(): ReactElement {
     setBusy(true);
     try {
       setStatus(await localLlmApi.apiServerStop());
-      setMessage('服务器已停止');
+      setMessage(t('llm.服务器已停止'));
     } catch {
-      setMessage('停止失败');
+      setMessage(t('llm.停止失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy]);
+  }, [busy, t]);
 
   return (
     <PageCanvas>
       <PageHeader>
         <HeadTitleBox>
-          <Eyebrow>本机接口 · OpenAI 与 Anthropic 兼容</Eyebrow>
-          <ViewTitle>开发者</ViewTitle>
-          <MetaLine>为第三方客户端提供 OpenAI 与 Anthropic 兼容接口，支持自动加载、API Key 鉴权与局域网访问。</MetaLine>
+          <Eyebrow>{t('llm.本机接口 · OpenAI 与 Anthropic 兼容')}</Eyebrow>
+          <ViewTitle>{t('llm.开发者')}</ViewTitle>
+          <MetaLine>{t('llm.为第三方客户端提供 OpenAI 与 Anthropic 兼容接口，支持自动加载、API Key 鉴权与局域网访问。')}</MetaLine>
         </HeadTitleBox>
         <HeadActions>
-          <ChipPill $tone={status.running ? 'success' : 'neutral'}>{status.running ? '接口运行中' : '接口未运行'}</ChipPill>
-          <Button loading={opsBusy} disabled={opsBusy} onClick={() => void refresh()}>刷新日志</Button>
+          <ChipPill $tone={status.running ? 'success' : 'neutral'}>{status.running ? t('llm.接口运行中') : t('llm.接口未运行')}</ChipPill>
+          <Button loading={opsBusy} disabled={opsBusy} onClick={() => void refresh()}>{t('llm.刷新日志')}</Button>
         </HeadActions>
       </PageHeader>
       <Card>
         <Row>
-          <strong>本地 API 服务器</strong>
-          <Hint>{status.running ? `运行中 · ${status.address}` : '未运行'}</Hint>
+          <strong>{t('llm.本地 API 服务器')}</strong>
+          <Hint>{status.running ? t('llm.运行中 · {{p0}}', { p0: status.address ?? '' }) : t('llm.未运行')}</Hint>
           {status.running ? (
-            <Button size="small" danger loading={busy} disabled={busy} onClick={() => void stop()}>停止</Button>
+            <Button size="small" danger loading={busy} disabled={busy} onClick={() => void stop()}>{t('llm.停止')}</Button>
           ) : (
-            <Button size="small" type="primary" loading={busy} disabled={busy} onClick={() => void start()}>启动</Button>
+            <Button size="small" type="primary" loading={busy} disabled={busy} onClick={() => void start()}>{t('llm.启动')}</Button>
           )}
-          <Button size="small" loading={busy} disabled={busy} onClick={() => void save()}>保存设置</Button>
+          <Button size="small" loading={busy} disabled={busy} onClick={() => void save()}>{t('llm.保存设置')}</Button>
         </Row>
-        <NoticeBar>OpenAI 兼容：GET /v1/models、POST /v1/chat/completions 与 /v1/completions；Anthropic 兼容：POST /v1/messages 与 /v1/messages/count_tokens（均支持流式）。</NoticeBar>
+        <NoticeBar>{t('llm.OpenAI 兼容：GET /v1/models、POST /v1/chat/completions 与 /v1/completions；Anthropic 兼容：POST /v1/messages 与 /v1/messages/count_tokens（均支持流式）。')}</NoticeBar>
         {message ? <Hint>{message}</Hint> : null}
       </Card>
       <CardGrid>
@@ -248,18 +251,18 @@ export function DeveloperWorkspace(): ReactElement {
             onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))}
           />
           <Card>
-            <strong>写作训练记录</strong>
+            <strong>{t('llm.写作训练记录')}</strong>
             <Hint>
               {records
-                ? `${records.count} 条 · ${Math.round(records.bytes / 1024)} KB${records.lastAt ? ` · 最近 ${new Date(records.lastAt).toLocaleString()}` : ''}${records.journal ? ` · 流水 ${records.journal.lines} 行` : ''}`
-                : '未读取'}
+                ? `${t('llm.{{p0}} 条 · {{p1}} KB', { p0: records.count, p1: Math.round(records.bytes / 1024) })}${records.lastAt ? t('llm. · 最近 {{p0}}', { p0: new Date(records.lastAt).toLocaleString() }) : ''}${records.journal ? t('llm. · 流水 {{p0}} 行', { p0: records.journal.lines }) : ''}`
+                : t('llm.未读取')}
             </Hint>
             <Row>
-              <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void exportRecords()}>导出 JSONL</Button>
-              <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void clearRecords()}>清空</Button>
+              <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void exportRecords()}>{t('llm.导出 JSONL')}</Button>
+              <Button size="small" loading={opsBusy} disabled={opsBusy} onClick={() => void clearRecords()}>{t('llm.清空')}</Button>
             </Row>
-            {exported ? <Hint>已导出：{exported}</Hint> : null}
-            <Hint>每次成功的写作请求（提示词与输出）都会记在这里，可用于整理训练数据。</Hint>
+            {exported ? <Hint>{t('llm.已导出：{{p0}}', { p0: exported })}</Hint> : null}
+            <Hint>{t('llm.每次成功的写作请求（提示词与输出）都会记在这里，可用于整理训练数据。')}</Hint>
           </Card>
         </SideStack>
         <SideStack>

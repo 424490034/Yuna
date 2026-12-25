@@ -144,7 +144,8 @@ export const Composer = styled.div`
 export const ComposerColumn = styled.div`
   width: 100%;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: stretch;
   gap: 10px;
 
   .ant-btn {
@@ -153,6 +154,36 @@ export const ComposerColumn = styled.div`
     padding: 0 22px;
     font-weight: 600;
   }
+`;
+
+// 输入框下方工具条：左侧工具、右侧固定发送
+export const ComposerFooter = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+`;
+
+// 工具条左侧操作组
+export const ComposerTools = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: ${theme.textSecondary};
+    font-size: var(--void-font-size-xs);
+    cursor: pointer;
+  }
+`;
+
+// 工具条右侧发送区，始终贴右
+export const ComposerSend = styled.div`
+  margin-left: auto;
 `;
 
 // 提示词匹配列表

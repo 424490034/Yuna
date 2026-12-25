@@ -29,6 +29,7 @@ import {
 import { MetricValue } from './localLlm.styles';
 import { EmptyState, EmptyTitle } from './localLlmDetail.styles';
 import { ListShell } from './ModelTable.styles';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 列表属性
 interface ModelTableProps {
@@ -49,6 +50,7 @@ export function ModelTable({
   loading,
   onSelect,
 }: ModelTableProps): ReactElement {
+  const t = useLocalLlmT();
   // 键盘选中：Enter 或空格
   const handleKey = useCallback(
     (modelId: string) => (event: React.KeyboardEvent<HTMLElement>) => {
@@ -64,8 +66,8 @@ export function ModelTable({
     return (
       <ListShell>
         <EmptyState>
-          <EmptyTitle>没有可展示的模型</EmptyTitle>
-          <span>调整搜索或筛选条件，或重新扫描模型目录。</span>
+          <EmptyTitle>{t('llm.没有可展示的模型')}</EmptyTitle>
+          <span>{t('llm.调整搜索或筛选条件，或重新扫描模型目录。')}</span>
         </EmptyState>
       </ListShell>
     );
@@ -86,7 +88,7 @@ export function ModelTable({
             key={model.id}
             role="button"
             tabIndex={0}
-            aria-label={`查看 ${model.displayName} 的详情`}
+            aria-label={t('llm.查看 {{p0}} 的详情', { p0: model.displayName })}
             $active={model.id === selectedId}
             onClick={() => onSelect(model.id)}
             onKeyDown={handleKey(model.id)}
@@ -97,8 +99,8 @@ export function ModelTable({
             <RowBody>
               <RowName title={model.displayName}>{model.displayName}</RowName>
               <RowMeta title={model.id}>
-                {model.family ?? '未知系列'} · {formatParameters(model.parameterCount)} ·{' '}
-                {formatContextLength(model.contextLength)} 上下文 ·{' '}
+                {model.family ?? t('llm.未知系列')} · {formatParameters(model.parameterCount)} ·{' '}
+                {t('llm.{{p0}} 上下文', { p0: formatContextLength(model.contextLength) })} ·{' '}
                 {formatBytes(model.sizeBytes)}
               </RowMeta>
             </RowBody>
@@ -106,8 +108,10 @@ export function ModelTable({
               {model.quantization ? (
                 <ChipPill $tone="neutral">{model.quantization}</ChipPill>
               ) : null}
-              <ChipPill $tone={tone}>{label}</ChipPill>
-              <MetricValue>显存约 {formatBytes(model.estimatedMemoryBytes)}</MetricValue>
+              <ChipPill $tone={tone}>{t(`llm.${label}`)}</ChipPill>
+              <MetricValue>
+                {t('llm.显存约 {{p0}}', { p0: formatBytes(model.estimatedMemoryBytes) })}
+              </MetricValue>
             </RowTail>
           </RowCard>
         );

@@ -11,6 +11,7 @@ import type {
   WritingProjectSummary,
 } from '../../../../../../../shared/localLlm/writing';
 import { localLlmApi, type LocalLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 运行中的任务状态
 const RUNNING: WritingJob['status'][] = ['queued', 'preparing', 'writing'];
@@ -72,6 +73,8 @@ function isRunning(job: WritingJob | null): boolean {
 
 // Writing 窗口状态钩子
 export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWorkspaceController {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 项目列表
   const [list, setList] = useState<WritingProjectSummary[]>([]);
   // 列表已读取
@@ -102,11 +105,11 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
     try {
       setList(await api.writingList());
     } catch {
-      setError('无法读取写作项目列表');
+      setError(t('llm.无法读取写作项目列表'));
     } finally {
       setLoaded(true);
     }
-  }, [api]);
+  }, [api, t]);
 
   // 打开项目
   const openProject = useCallback(
@@ -120,12 +123,12 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         setSelectedSceneId(firstScene);
         setJob(null);
       } catch {
-        setError('无法打开这个写作项目');
+        setError(t('llm.无法打开这个写作项目'));
       } finally {
         setBusy(false);
       }
     },
-    [api],
+    [api, t],
   );
 
   // 关闭项目
@@ -144,9 +147,9 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
       const fresh = await api.writingGet(current.project.id);
       setState(fresh);
     } catch {
-      setError('无法读取写作项目');
+      setError(t('llm.无法读取写作项目'));
     }
-  }, [api]);
+  }, [api, t]);
 
   // 创建项目
   const createProject = useCallback(
@@ -159,13 +162,13 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         await openProject(project.id);
         return true;
       } catch {
-        setError('无法创建写作项目');
+        setError(t('llm.无法创建写作项目'));
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [api, openProject, refreshList],
+    [api, openProject, refreshList, t],
   );
 
   // 更新项目
@@ -177,10 +180,10 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         const project = await api.writingUpdate(current.project.id, patch);
         setState((previous) => (previous ? { ...previous, project } : previous));
       } catch {
-        setError('无法更新项目设置');
+        setError(t('llm.无法更新项目设置'));
       }
     },
-    [api],
+    [api, t],
   );
 
   // 保存大纲
@@ -193,11 +196,11 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         setState((previous) => (previous ? { ...previous, outline: saved } : previous));
         return true;
       } catch {
-        setError('无法保存大纲');
+        setError(t('llm.无法保存大纲'));
         return false;
       }
     },
-    [api],
+    [api, t],
   );
 
   // 保存场景正文
@@ -213,7 +216,7 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
           checkTextHash(current.texts[sceneId] ?? ''),
         );
         if (!result.saved) {
-          setError('场景正文在别处被改动，本次保存已跳过；请刷新项目后再编辑。');
+          setError(t('llm.场景正文在别处被改动，本次保存已跳过；请刷新项目后再编辑。'));
           return false;
         }
         setState((previous) =>
@@ -223,11 +226,11 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         );
         return true;
       } catch {
-        setError('无法保存场景正文');
+        setError(t('llm.无法保存场景正文'));
         return false;
       }
     },
-    [api],
+    [api, t],
   );
 
   // 删除项目
@@ -242,10 +245,10 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
         }
         await refreshList();
       } catch {
-        setError('无法删除这个写作项目');
+        setError(t('llm.无法删除这个写作项目'));
       }
     },
-    [api, refreshList],
+    [api, refreshList, t],
   );
 
   // 选中场景
@@ -261,13 +264,13 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
       try {
         setJob(await api.writingStart(current.project.id, selectedSceneId, kind, webSearch));
       } catch {
-        setError('无法开始生成');
+        setError(t('llm.无法开始生成'));
       } finally {
         startingRef.current = false;
         setStarting(false);
       }
     },
-    [api, selectedSceneId],
+    [api, selectedSceneId, t],
   );
 
   // 中止任务
@@ -277,9 +280,9 @@ export function useWritingWorkspace(api: LocalLlmApi = localLlmApi): WritingWork
     try {
       await api.writingAbort(current.id);
     } catch {
-      setError('无法中止任务');
+      setError(t('llm.无法中止任务'));
     }
-  }, [api]);
+  }, [api, t]);
 
   // 把任务结果写入正文
   const applyJobResult = useCallback(

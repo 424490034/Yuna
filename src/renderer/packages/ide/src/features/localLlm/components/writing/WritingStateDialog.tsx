@@ -20,6 +20,7 @@ import { Row, Hint } from './writingStateDialogStyled';
 import { StateProposals } from './StateProposals';
 import { StateFactsList } from './StateFactsList';
 import { StateAddForm } from './StateAddForm';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 状态追踪窗口属性
 interface WritingStateDialogProps {
@@ -35,6 +36,8 @@ interface WritingStateDialogProps {
 
 // 写作状态追踪窗口
 export function WritingStateDialog(props: WritingStateDialogProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   const [facts, setFacts] = useState<WritingStateFact[]>([]);
   const [entity, setEntity] = useState('');
   const [kind, setKind] = useState<WritingStateKind>('location');
@@ -97,11 +100,11 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
       setValue('');
       props.onChanged();
     } catch {
-      void message.error('新增事实失败，请重试');
+      void message.error(t('llm.新增事实失败，请重试'));
     } finally {
       setBusy(false);
     }
-  }, [about, busy, entity, kind, props, value]);
+  }, [about, busy, entity, kind, props, t, value]);
 
   // 结束事实
   const handleEnd = useCallback(
@@ -242,14 +245,16 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="状态追踪"
+      title={t('llm.状态追踪')}
       footer={null}
       width={760}
       destroyOnHidden
       onCancel={props.onClose}
       getContainer={getYunaRootPopupContainer}
     >
-      <Hint>状态事实按场景生效：从某个场景开始为真，可以结束于某个场景。写作提示词会带上当前场景生效的事实。</Hint>
+      <Hint>
+        {t('llm.状态事实按场景生效：从某个场景开始为真，可以结束于某个场景。写作提示词会带上当前场景生效的事实。')}
+      </Hint>
       <Row>
         <Button
           size="small"
@@ -257,7 +262,7 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
           disabled={suggesting || busy || !props.currentSceneId}
           onClick={() => void suggest()}
         >
-          从本场景提取状态变化
+          {t('llm.从本场景提取状态变化')}
         </Button>
       </Row>
       {proposals.length > 0 ? (
@@ -289,7 +294,7 @@ export function WritingStateDialog(props: WritingStateDialogProps): ReactElement
         }}
         onAdd={() => void handleAdd()}
       />
-      {!props.currentSceneId ? <Hint>请先选择一个场景。</Hint> : null}
+      {!props.currentSceneId ? <Hint>{t('llm.请先选择一个场景。')}</Hint> : null}
     </Modal>
   );
 }

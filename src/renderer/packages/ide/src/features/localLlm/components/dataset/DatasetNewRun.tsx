@@ -18,6 +18,8 @@ import {
 } from '../../../../../../../../shared/localLlm/dataset';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
+import type { TFunction } from '../../../../../../agent-chat/src/i18n';
 
 // 字段：分组面板化（Plinth field 形态）
 const Field = styled.label`
@@ -33,12 +35,19 @@ const Field = styled.label`
   font-weight: var(--void-font-weight-medium);
 `;
 
+// 表单纵向区块
+const FormStack = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+`;
+
 // 行
 const Row = styled.div`
   display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 `;
 
 // 提示
@@ -93,8 +102,43 @@ const KIND_OPTIONS = [
   { value: 'csv', label: 'CSV（首行列名）' },
 ];
 
+// 共享层固定校验提示到翻译键的映射
+const FIXED_PROBLEM_KEYS: Record<string, string> = {
+  '给这次运行起个名字。': 'llm.给这次运行起个名字。',
+  '添加一些输入。': 'llm.添加一些输入。',
+  '写提示词模板。': 'llm.写提示词模板。',
+  '至少选一个模型。': 'llm.至少选一个模型。',
+};
+
+// 翻译共享层返回的校验与解析提示
+function translateDatasetMessage(message: string, t: TFunction): string {
+  // 固定提示直接按原文取键
+  const fixedKey = FIXED_PROBLEM_KEYS[message];
+  if (fixedKey) return t(fixedKey);
+  // 缺少模板列
+  if (message.startsWith('输入里没有列 ') && message.endsWith('。')) {
+    return t('llm.输入里没有列 {{p0}}。', { p0: message.slice('输入里没有列 '.length, -1) });
+  }
+  // 模板未使用任何字段
+  if (message.startsWith('模板里没有 {{field}}')) {
+    return t('llm.模板里没有 {{p0}}，所有输入会得到同一个提示词。请加 {{p1}}（或某个列名）。', {
+      p0: '{{field}}',
+      p1: '{{input}}',
+    });
+  }
+  // JSONL 行解析失败
+  const jsonLine = /^第 (\d+) 行不是 JSON。$/.exec(message);
+  if (jsonLine) return t('llm.第 {{p0}} 行不是 JSON。', { p0: jsonLine[1] });
+  // 输入条数超过上限
+  const maxInputs = /^每次运行最多 (.+) 条输入。$/.exec(message);
+  if (maxInputs) return t('llm.每次运行最多 {{p0}} 条输入。', { p0: maxInputs[1] });
+  return message;
+}
+
 // 新建运行表单
 export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
+  // 当前语言的翻译函数
+  const t = useLocalLlmT();
   // 标题
   const [title, setTitle] = useState('');
   // 输入文本
@@ -132,7 +176,7 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
       const lower = picked.file.toLowerCase();
       setKind(lower.endsWith('.jsonl') ? 'jsonl' : lower.endsWith('.csv') ? 'csv' : 'lines');
     } catch {
-      setImportError('无法读取这个文件');
+      setImportError('llm.无法读取这个文件');
     } finally {
       setImporting(false);
     }
@@ -173,53 +217,75 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
   const blocked = props.busy || problems.length > 0 || parsed.error !== null;
 
   return (
-    <div>
+    <FormStack>
       <Field>
-        <span>运行名称</span>
-        <Input value={title} placeholder="例如：摘要生成" onChange={(event) => setTitle(event.target.value)} />
+        <span>{t('llm.运行名称')}</span>
+        <Input
+          value={title}
+          placeholder={t('llm.例如：摘要生成')}
+          onChange={(event) => setTitle(event.target.value)}
+        />
       </Field>
       <Field>
-        <span>输入</span>
+        <span>{t('llm.输入')}</span>
         <KindSelect>
           <Select
             value={kind}
-            options={KIND_OPTIONS}
+            options={KIND_OPTIONS.map((option) => ({ value: option.value, label: t('llm.' + option.label) }))}
             onChange={(value: 'jsonl' | 'csv' | 'lines') => setKind(value)}
           />
         </KindSelect>
         <Button loading={importing} disabled={importing} onClick={() => void importFile()}>
-          从文件导入
+          {t('llm.从文件导入')}
         </Button>
-        {importError ? <ErrorText>{importError}</ErrorText> : null}
+        {importError ? <ErrorText>{t(importError)}</ErrorText> : null}
         <Input.TextArea
           rows={4}
           value={inputText}
-          placeholder={kind === 'lines' ? '每行一条输入' : kind === 'csv' ? 'name,text\nA,hello' : '{"name":"A","text":"hello"}'}
+          placeholder={
+            kind === 'lines'
+              ? t('llm.每行一条输入')
+              : kind === 'csv'
+                ? 'name,text\nA,hello'
+                : '{"name":"A","text":"hello"}'
+          }
           onChange={(event) => setInputText(event.target.value)}
         />
       </Field>
-      {parsed.error ? <ErrorText>{parsed.error}</ErrorText> : null}
+      {parsed.error ? <ErrorText>{translateDatasetMessage(parsed.error, t)}</ErrorText> : null}
       <Hint>
-        已解析 {parsed.inputs.length} 条输入{columns.length > 0 ? `，列：${columns.join(', ')}` : ''}
+        {columns.length > 0
+          ? t('llm.已解析 {{p0}} 条输入，列：{{p1}}', {
+              p0: parsed.inputs.length,
+              p1: columns.join(', '),
+            })
+          : t('llm.已解析 {{p0}} 条输入', { p0: parsed.inputs.length })}
       </Hint>
       <Field>
-        <span>提示词模板（用 {'{{列名}}'} 引用输入，例如 {'{{input}}'}）</span>
+        <span>
+          {t('llm.提示词模板（用 {{p0}} 引用输入，例如 {{p1}}）', {
+            p0: `{{${t('llm.列名')}}}`,
+            p1: '{{input}}',
+          })}
+        </span>
         <Input.TextArea
           rows={4}
           value={template}
-          placeholder="把下面的内容翻译成英文：{{input}}"
+          placeholder={t('llm.把下面的内容翻译成英文：{{p0}}', { p0: '{{input}}' })}
           onChange={(event) => setTemplate(event.target.value)}
         />
       </Field>
-      {fields.length > 0 ? <Hint>模板字段：{fields.join(', ')}</Hint> : null}
+      {fields.length > 0 ? (
+        <Hint>{t('llm.模板字段：{{p0}}', { p0: fields.join(', ') })}</Hint>
+      ) : null}
       {preview ? (
         <>
-          <Hint>首条提示词预览</Hint>
+          <Hint>{t('llm.首条提示词预览')}</Hint>
           <Preview>{preview}</Preview>
         </>
       ) : null}
       <Field>
-        <span>系统提示（可选）</span>
+        <span>{t('llm.系统提示（可选）')}</span>
         <Input.TextArea
           rows={2}
           value={systemPrompt}
@@ -227,44 +293,44 @@ export function DatasetNewRun(props: DatasetNewRunProps): ReactElement {
         />
       </Field>
       <Field>
-        <span>模型（可多选）</span>
+        <span>{t('llm.模型（可多选）')}</span>
         <Select
           mode="multiple"
           value={modelIds}
-          placeholder="选择模型"
+          placeholder={t('llm.选择模型')}
           options={props.models.map((model) => ({ value: model.id, label: model.name }))}
           onChange={(value: string[]) => setModelIds(value)}
         />
       </Field>
       <Row>
         <Field>
-          <span>每个模型 × 输入的采样数</span>
+          <span>{t('llm.每个模型 × 输入的采样数')}</span>
           <InputNumber min={1} max={4} value={samples} onChange={(value) => setSamples(typeof value === 'number' ? value : 1)} />
         </Field>
         <Field>
-          <span>温度</span>
+          <span>{t('llm.温度')}</span>
           <InputNumber min={0} max={2} step={0.1} value={temperature} onChange={(value) => setTemperature(typeof value === 'number' ? value : 0.8)} />
         </Field>
         <Field>
-          <span>最大 token</span>
+          <span>{t('llm.最大 token')}</span>
           <InputNumber min={16} max={32768} value={maxTokens} onChange={(value) => setMaxTokens(typeof value === 'number' ? value : 1024)} />
         </Field>
         <Field>
-          <span>关闭思考输出</span>
+          <span>{t('llm.关闭思考输出')}</span>
           <Switch checked={thinkingOff} onChange={setThinkingOff} />
         </Field>
       </Row>
       {problems.length > 0 ? (
         <Hint>
           {problems.map((problem) => (
-            <div key={problem}>{problem}</div>
+            <div key={problem}>{translateDatasetMessage(problem, t)}</div>
           ))}
         </Hint>
       ) : null}
       {props.error ? <ErrorText>{props.error}</ErrorText> : null}
       <Button type="primary" loading={props.busy} disabled={blocked} onClick={() => props.onCreate(req)}>
-        创建并开始
+        {t('llm.创建并开始')}
       </Button>
-    </div>
+    </FormStack>
   );
 }

@@ -7,6 +7,7 @@ import { Modal } from 'antd';
 import styled from 'styled-components';
 import type { LocalLlmModelSummary } from '../../../../../../../shared/localLlm/contracts';
 import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
 // 列表容器
@@ -61,6 +62,7 @@ interface AdaptersDialogProps {
 
 // LoRA 适配器列表窗口
 export function AdaptersDialog(props: AdaptersDialogProps): ReactElement {
+  const t = useLocalLlmT();
   // 汇总每个适配器及其关联模型
   const adapters = useMemo(() => {
     const byPath = new Map<
@@ -98,34 +100,44 @@ export function AdaptersDialog(props: AdaptersDialogProps): ReactElement {
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="LoRA 适配器"
+      title={t('llm.LoRA 适配器')}
       footer={null}
       width={680}
       destroyOnHidden
       onCancel={props.onClose}
       getContainer={getYunaRootPopupContainer}
     >
-      <AdapterModels>共 {adapters.length} 个已配对适配器，点击模型加载表单中的 LoRA 选择可使用。</AdapterModels>
+      <AdapterModels>
+        {t('llm.共 {{p0}} 个已配对适配器，点击模型加载表单中的 LoRA 选择可使用。', {
+          p0: adapters.length,
+        })}
+      </AdapterModels>
       {adapters.length > 0 ? (
-        <AdapterList aria-label="LoRA 适配器列表">
+        <AdapterList aria-label={t('llm.LoRA 适配器列表')}>
           {adapters.map((adapter) => (
             <AdapterItem key={adapter.path}>
               <AdapterPath>{adapter.path}</AdapterPath>
               <AdapterModels>
                 {[
-                  adapter.architecture ? `架构：${adapter.architecture}` : null,
-                  adapter.loraAlpha !== null ? `alpha：${adapter.loraAlpha}` : null,
-                  adapter.baseModel ? `基础模型：${adapter.baseModel}` : null,
+                  adapter.architecture
+                    ? t('llm.架构：{{p0}}', { p0: adapter.architecture })
+                    : null,
+                  adapter.loraAlpha !== null
+                    ? t('llm.alpha：{{p0}}', { p0: adapter.loraAlpha })
+                    : null,
+                  adapter.baseModel ? t('llm.基础模型：{{p0}}', { p0: adapter.baseModel }) : null,
                 ]
                   .filter(Boolean)
-                  .join(' · ') || '元数据未知'}
+                  .join(' · ') || t('llm.元数据未知')}
               </AdapterModels>
-              <AdapterModels>兼容模型：{adapter.models.join('、')}</AdapterModels>
+              <AdapterModels>
+                {t('llm.兼容模型：{{p0}}', { p0: adapter.models.join(', ') })}
+              </AdapterModels>
             </AdapterItem>
           ))}
         </AdapterList>
       ) : (
-        <AdapterEmpty>当前扫描结果中没有已配对的 LoRA 适配器。</AdapterEmpty>
+        <AdapterEmpty>{t('llm.当前扫描结果中没有已配对的 LoRA 适配器。')}</AdapterEmpty>
       )}
     </Modal>
   );

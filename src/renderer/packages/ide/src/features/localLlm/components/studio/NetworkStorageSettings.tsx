@@ -11,6 +11,7 @@ import type {
   LocalLlmNetworkProbeResult,
 } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { formatBytes } from '../../utils/modelFormat';
 import { ChipPill } from '../../theme/plinthShell.styles';
 import {
@@ -22,6 +23,8 @@ import {
 
 // 网络与存储卡片组
 export function NetworkStorageSettings(): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 当前源顺序模式
   const [orderMode, setOrderMode] = useState<LocalLlmNetworkOrderMode>('auto');
   // 体检结果
@@ -55,11 +58,11 @@ export function NetworkStorageSettings(): ReactElement {
       const report = await localLlmApi.networkProbe();
       setProbe(report);
     } catch {
-      void message.error('网络体检失败');
+      void message.error(t('llm.网络体检失败'));
     } finally {
       setProbing(false);
     }
-  }, [probing]);
+  }, [probing, t]);
 
   // 应用下载源优先顺序
   const applyOrder = useCallback(
@@ -69,14 +72,14 @@ export function NetworkStorageSettings(): ReactElement {
       try {
         const res = await localLlmApi.networkOrder(mode);
         setOrderMode(res.order);
-        void message.success('下载源优先顺序已更新');
+        void message.success(t('llm.下载源优先顺序已更新'));
       } catch {
-        void message.error('设置源顺序失败');
+        void message.error(t('llm.设置源顺序失败'));
       } finally {
         setOrderBusy(false);
       }
     },
-    [orderBusy],
+    [orderBusy, t],
   );
 
   // 应用体检建议顺序
@@ -95,11 +98,11 @@ export function NetworkStorageSettings(): ReactElement {
       setScan(result);
       setSelected(result.items.map((item) => item.relativePath));
     } catch {
-      void message.error('残留扫描失败（请确认已选择模块）');
+      void message.error(t('llm.残留扫描失败（请确认已选择模块）'));
     } finally {
       setScanning(false);
     }
-  }, [scanning]);
+  }, [scanning, t]);
 
   // 清理勾选残留
   const runClean = useCallback(async () => {
@@ -107,14 +110,19 @@ export function NetworkStorageSettings(): ReactElement {
     setCleaning(true);
     try {
       const res = await localLlmApi.cacheClean(selected);
-      void message.success(`已清理 ${res.removed.length} 个残留文件，释放 ${formatBytes(res.freedBytes)}`);
+      void message.success(
+        t('llm.已清理 {{p0}} 个残留文件，释放 {{p1}}', {
+          p0: res.removed.length,
+          p1: formatBytes(res.freedBytes),
+        }),
+      );
       await runScan();
     } catch {
-      void message.error('清理失败');
+      void message.error(t('llm.清理失败'));
     } finally {
       setCleaning(false);
     }
-  }, [cleaning, runScan, selected]);
+  }, [cleaning, runScan, selected, t]);
 
   // 切换勾选某项
   const toggleItem = useCallback((rel: string, checked: boolean) => {
@@ -122,19 +130,23 @@ export function NetworkStorageSettings(): ReactElement {
   }, []);
 
   const orderLabel =
-    orderMode === 'mirror-first' ? '镜像站优先' : orderMode === 'hf-first' ? '主站优先' : '自动（主站优先，失败回退镜像）';
+    orderMode === 'mirror-first'
+      ? t('llm.镜像站优先')
+      : orderMode === 'hf-first'
+        ? t('llm.主站优先')
+        : t('llm.自动（主站优先，失败回退镜像）');
 
   return (
     <>
       <SettingsCard>
-        <CardTitle>网络源体检</CardTitle>
+        <CardTitle>{t('llm.网络源体检')}</CardTitle>
         <FieldRow>
           <FieldText>
-            <strong>模型下载源优先顺序</strong>
-            <span>当前：{orderLabel}；体检只发极小请求，不会下载模型权重</span>
+            <strong>{t('llm.模型下载源优先顺序')}</strong>
+            <span>{t('llm.当前：{{p0}}；体检只发极小请求，不会下载模型权重', { p0: orderLabel })}</span>
           </FieldText>
           <Button type="primary" icon={<ReloadOutlined />} loading={probing} disabled={probing} onClick={() => void runProbe()}>
-            开始体检
+            {t('llm.开始体检')}
           </Button>
         </FieldRow>
         {probe ? (
@@ -146,16 +158,23 @@ export function NetworkStorageSettings(): ReactElement {
                   <span>{s.url}</span>
                 </FieldText>
                 <ChipPill $tone={s.ok ? 'success' : 'danger'}>
-                  {s.ok ? `可用 · ${s.latencyMs} ms` : `不可达${s.error ? `（${s.error}）` : ''}`}
+                  {s.ok
+                    ? t('llm.可用 · {{p0}} ms', { p0: s.latencyMs })
+                    : s.error
+                      ? t('llm.不可达（{{p0}}）', { p0: s.error })
+                      : t('llm.不可达')}
                 </ChipPill>
               </FieldRow>
             ))}
             <div>
               <Button size="small" shape="round" loading={orderBusy} disabled={orderBusy} onClick={() => void applySuggested()}>
-                应用建议顺序（{probe.suggestedModelOrder[0] === 'hf-mirror' ? '镜像优先' : '主站优先'}）
+                {t('llm.应用建议顺序（{{p0}}）', {
+                  p0:
+                    probe.suggestedModelOrder[0] === 'hf-mirror' ? t('llm.镜像优先') : t('llm.主站优先'),
+                })}
               </Button>{' '}
               <Button size="small" shape="round" disabled={orderBusy} onClick={() => void applyOrder('auto')}>
-                恢复自动
+                {t('llm.恢复自动')}
               </Button>
             </div>
           </>
@@ -163,20 +182,20 @@ export function NetworkStorageSettings(): ReactElement {
       </SettingsCard>
 
       <SettingsCard>
-        <CardTitle>磁盘残留清理</CardTitle>
+        <CardTitle>{t('llm.磁盘残留清理')}</CardTitle>
         <FieldRow>
           <FieldText>
-            <strong>清理下载中断残留与旧备份</strong>
-            <span>只识别 .aria2、.part 未完成文件与 .backup 备份；绝不触碰 .gguf 模型权重</span>
+            <strong>{t('llm.清理下载中断残留与旧备份')}</strong>
+            <span>{t('llm.只识别 .aria2、.part 未完成文件与 .backup 备份；绝不触碰 .gguf 模型权重')}</span>
           </FieldText>
           <Button loading={scanning} disabled={scanning} onClick={() => void runScan()}>
-            扫描残留
+            {t('llm.扫描残留')}
           </Button>
         </FieldRow>
         {scan ? (
           scan.items.length === 0 ? (
             <FieldText>
-              <span>没有发现可清理的残留文件，模型目录很干净。</span>
+              <span>{t('llm.没有发现可清理的残留文件，模型目录很干净。')}</span>
             </FieldText>
           ) : (
             <>
@@ -193,13 +212,13 @@ export function NetworkStorageSettings(): ReactElement {
               ))}
               <div>
                 <Popconfirm
-                  title={`确认删除勾选的 ${selected.length} 个残留文件？`}
-                  okText="清理"
-                  cancelText="取消"
+                  title={t('llm.确认删除勾选的 {{p0}} 个残留文件？', { p0: selected.length })}
+                  okText={t('llm.清理')}
+                  cancelText={t('llm.取消')}
                   onConfirm={() => void runClean()}
                 >
                   <Button danger icon={<DeleteOutlined />} loading={cleaning} disabled={cleaning || selected.length === 0}>
-                    清理选中（{selected.length}）
+                    {t('llm.清理选中（{{p0}}）', { p0: selected.length })}
                   </Button>
                 </Popconfirm>
               </div>

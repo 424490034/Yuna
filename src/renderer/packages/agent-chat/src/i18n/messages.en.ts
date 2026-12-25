@@ -2,11 +2,13 @@
 import { scmMessagesEn } from './scmMessages';
 import { settingsProvenanceMessagesEn } from './settingsProvenanceMessages';
 import { settingsFieldAuxMessagesEn } from './settingsFieldAuxMessages';
+import { localLlmMessagesEn } from './localLlmMessages';
 
 export const messagesEn: Record<string, string> = {
   ...scmMessagesEn,
   ...settingsProvenanceMessagesEn,
   ...settingsFieldAuxMessagesEn,
+  ...localLlmMessagesEn,
   'common.truncatedSuffix': '\n… (truncated)',
   'common.soon': 'Soon',
   'common.always': 'Always',

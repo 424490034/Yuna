@@ -10,6 +10,7 @@ import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { PlinthCard, PageHeader, HeadActions } from '../plinth/plinthPage.styles';
 import type { AdventureWorkspaceController } from '../../hooks/useAdventureWorkspace';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { NewAdventureDialog } from './NewAdventureDialog';
 
 // 容器
@@ -129,6 +130,8 @@ interface AdventureListProps {
 
 // 冒险列表
 export function AdventureList(props: AdventureListProps): ReactElement {
+  // 界面翻译函数
+  const t = useLocalLlmT();
   // 新建窗口是否打开
   const [creating, setCreating] = useState(false);
   const { state } = props;
@@ -138,24 +141,24 @@ export function AdventureList(props: AdventureListProps): ReactElement {
       <Column>
         <PageHeader>
           <div>
-            <Eyebrow>互动小说 · 分支保留</Eyebrow>
-            <ViewTitle>冒险</ViewTitle>
+            <Eyebrow>{t('llm.互动小说 · 分支保留')}</Eyebrow>
+            <ViewTitle>{t('llm.冒险')}</ViewTitle>
             <Intro>
-              用本地模型玩选择你自己的冒险。模型写一段故事并给出选项，你也可以输入自己的行动。每条分支都会保留，可以随时回头尝试另一种选择。
+              {t('llm.用本地模型玩选择你自己的冒险。模型写一段故事并给出选项，你也可以输入自己的行动。每条分支都会保留，可以随时回头尝试另一种选择。')}
             </Intro>
           </div>
           <HeadActions>
             <Button type="primary" shape="round" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-              新建冒险
+              {t('llm.新建冒险')}
             </Button>
           </HeadActions>
         </PageHeader>
         <PlinthCard>
-          <SectionLabel>你的冒险</SectionLabel>
+          <SectionLabel>{t('llm.你的冒险')}</SectionLabel>
           {!state.loaded ? (
-            <Meta>正在读取…</Meta>
+            <Meta>{t('llm.正在读取…')}</Meta>
           ) : state.list.length === 0 ? (
-            <Empty>还没有冒险。点击“新建冒险”开始一个。</Empty>
+            <Empty>{t('llm.还没有冒险。点击“新建冒险”开始一个。')}</Empty>
           ) : (
             <ListStack>
               {state.list.map((item) => (
@@ -179,19 +182,19 @@ export function AdventureList(props: AdventureListProps): ReactElement {
                   <Info>
                     <RowTitle>
                       {item.title}
-                      {item.ended ? '（已完结）' : ''}
+                      {item.ended ? t('llm.（已完结）') : ''}
                     </RowTitle>
                     <Meta>
-                      {[item.genre, `${item.nodeCount} 段`, `深度 ${item.depth}`]
+                      {[item.genre, t('llm.{{p0}} 段', { p0: item.nodeCount }), t('llm.深度 {{p0}}', { p0: item.depth })]
                         .filter(Boolean)
                         .join(' · ')}
                     </Meta>
                   </Info>
                   <Popconfirm
-                    title="删除这个冒险？"
-                    description="它的所有分支都会一起删除。"
-                    okText="删除"
-                    cancelText="取消"
+                    title={t('llm.删除这个冒险？')}
+                    description={t('llm.它的所有分支都会一起删除。')}
+                    okText={t('llm.删除')}
+                    cancelText={t('llm.取消')}
                     onConfirm={() => {
                       void state.remove(item.id);
                     }}
@@ -201,8 +204,8 @@ export function AdventureList(props: AdventureListProps): ReactElement {
                       shape="circle"
                       size="small"
                       icon={<DeleteOutlined />}
-                      title="删除冒险"
-                      aria-label={`删除冒险 ${item.title}`}
+                      title={t('llm.删除冒险')}
+                      aria-label={t('llm.删除冒险 {{p0}}', { p0: item.title })}
                       onClick={(event) => event.stopPropagation()}
                     />
                   </Popconfirm>

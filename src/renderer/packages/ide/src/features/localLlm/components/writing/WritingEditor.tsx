@@ -22,6 +22,7 @@ import { WritingToolbar } from './WritingToolbar';
 import { WritingResultPanel } from './WritingResultPanel';
 import { WritingProseArea } from './WritingProseArea';
 import { Wrap, Body, Side, Main, EmptyHint, StatusBar, StatusSpacer } from './writingEditorStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // Writing 编辑器属性
 interface WritingEditorProps {
@@ -32,6 +33,8 @@ interface WritingEditorProps {
 // Writing 编辑器
 export function WritingEditor(props: WritingEditorProps): ReactElement {
   const { state } = props;
+  // 翻译函数
+  const t = useLocalLlmT();
   // 提示
   const [message, setMessage] = useState<string | null>(null);
   // 联网资料开关
@@ -68,6 +71,13 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
   }
   const projectState = editor.projectState;
   const outline = editor.outline;
+  // 外部改动项标签
+  const changedLabels: string[] = [];
+  if (projectState.changed?.project) changedLabels.push(t('llm.项目信息'));
+  if (projectState.changed?.outline) changedLabels.push(t('llm.大纲'));
+  if (projectState.changed?.scenes.length) {
+    changedLabels.push(t('llm.{{p0}} 个场景正文', { p0: projectState.changed.scenes.length }));
+  }
 
   return (
     <Wrap>
@@ -88,13 +98,11 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
       />
       <ModeReloadBar mode="writing" modelId={projectState.project.modelId} />
       {projectState.changed ? (
-        <StatusBar role="alert" aria-label="外部改动提示">
+        <StatusBar role="alert" aria-label={t('llm.外部改动提示')}>
           <span>
-            检测到外部改动：
-            {projectState.changed.project ? '项目信息 ' : ''}
-            {projectState.changed.outline ? '大纲 ' : ''}
-            {projectState.changed.scenes.length ? `${projectState.changed.scenes.length} 个场景正文 ` : ''}
-            ，以上显示的是磁盘上的最新内容。
+            {t('llm.检测到外部改动：{{p0}}，以上显示的是磁盘上的最新内容。', {
+              p0: changedLabels.join(', '),
+            })}
           </span>
         </StatusBar>
       ) : null}
@@ -132,7 +140,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
                 saving={editor.saving}
                 onSaveText={() => void editor.saveText()}
               />
-              <label><Switch size="small" checked={webSearch} onChange={setWebSearch} /> 联网检索资料辅助写作</label>
+              <label><Switch size="small" checked={webSearch} onChange={setWebSearch} /> {t('llm.联网检索资料辅助写作')}</label>
               <WritingToolbar
                 running={editor.running}
                 checking={editor.checking}
@@ -154,7 +162,7 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
               <WritingProseArea text={editor.text} onChange={(value) => editor.setText(value)} />
             </>
           ) : (
-            <EmptyHint>在左侧选择或添加一个场景。</EmptyHint>
+            <EmptyHint>{t('llm.在左侧选择或添加一个场景。')}</EmptyHint>
           )}
         </Main>
         <WritingSidePanel
@@ -183,12 +191,12 @@ export function WritingEditor(props: WritingEditorProps): ReactElement {
           onOpenExport={() => setExportOpen(true)}
         />
       </Body>
-      <StatusBar role="status" aria-label="写作状态栏">
-        <span>本场景 {editor.stats.scene.toLocaleString('en-US')} 字</span>
-        <span>本章 {editor.stats.chapter.toLocaleString('en-US')} 字</span>
-        <span>全书 {editor.stats.book.toLocaleString('en-US')} 字</span>
+      <StatusBar role="status" aria-label={t('llm.写作状态栏')}>
+        <span>{t('llm.本场景 {{p0}} 字', { p0: editor.stats.scene.toLocaleString('en-US') })}</span>
+        <span>{t('llm.本章 {{p0}} 字', { p0: editor.stats.chapter.toLocaleString('en-US') })}</span>
+        <span>{t('llm.全书 {{p0}} 字', { p0: editor.stats.book.toLocaleString('en-US') })}</span>
         <StatusSpacer />
-        <span>{editor.saving ? '保存中…' : message ? message : '已保存'}</span>
+        <span>{editor.saving ? t('llm.保存中…') : message ? message : t('llm.已保存')}</span>
       </StatusBar>
       <WritingBibleDialog
         open={bibleOpen}

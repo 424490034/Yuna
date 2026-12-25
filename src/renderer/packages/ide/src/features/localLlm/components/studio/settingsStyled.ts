@@ -105,3 +105,12 @@ export const FieldText = styled.div`
     color: ${theme.textMuted};
   }
 `;
+
+// 界面语言选择控件容器
+export const LanguageSelectControl = styled.div`
+  width: 180px;
+
+  .ant-select {
+    width: 100%;
+  }
+`;

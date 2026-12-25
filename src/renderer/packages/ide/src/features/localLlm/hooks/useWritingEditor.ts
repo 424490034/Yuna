@@ -11,6 +11,7 @@ import type { WritingWorkspaceController } from './useWritingWorkspace';
 import { useModelOptions } from './useModelOptions';
 import { useWritingOutlineActions } from './useWritingOutlineActions';
 import type { ScenePatch } from './useWritingOutlineActions';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 编辑器状态依赖
 export interface WritingEditorDeps {
@@ -21,16 +22,18 @@ export interface WritingEditorDeps {
 }
 
 // 场景状态选项
-export const WRITING_STATUS_OPTIONS: { value: WritingSceneStatus; label: string }[] = [
-  { value: 'idea', label: '构思' },
-  { value: 'beats', label: '节拍' },
-  { value: 'draft', label: '草稿' },
-  { value: 'revised', label: '修订' },
+export const WRITING_STATUS_OPTIONS: { value: WritingSceneStatus; labelKey: string }[] = [
+  { value: 'idea', labelKey: 'llm.构思' },
+  { value: 'beats', labelKey: 'llm.节拍' },
+  { value: 'draft', labelKey: 'llm.草稿' },
+  { value: 'revised', labelKey: 'llm.修订' },
 ];
 
 // 编辑器视图状态
 export function useWritingEditor(deps: WritingEditorDeps) {
   const { state, setMessage } = deps;
+  // 翻译函数
+  const t = useLocalLlmT();
   // 项目状态
   const projectState = state.state;
   // 本地大纲副本
@@ -126,8 +129,8 @@ export function useWritingEditor(deps: WritingEditorDeps) {
     setMessage(null);
     const ok = await state.saveOutline(outline);
     setSaving(false);
-    setMessage(ok ? '大纲已保存' : '大纲未保存成功');
-  }, [outline, setMessage, state]);
+    setMessage(ok ? t('llm.大纲已保存') : t('llm.大纲未保存成功'));
+  }, [outline, setMessage, state, t]);
 
   // 保存正文
   const saveText = useCallback(async () => {
@@ -136,8 +139,8 @@ export function useWritingEditor(deps: WritingEditorDeps) {
     setMessage(null);
     const ok = await state.saveScene(state.selectedSceneId, text);
     setSaving(false);
-    setMessage(ok ? '正文已保存' : '正文未保存成功，请查看错误提示');
-  }, [setMessage, state, text]);
+    setMessage(ok ? t('llm.正文已保存') : t('llm.正文未保存成功，请查看错误提示'));
+  }, [setMessage, state, t, text]);
 
   // 检查当前场景
   const runCheck = useCallback(async () => {
@@ -150,11 +153,11 @@ export function useWritingEditor(deps: WritingEditorDeps) {
       );
       setChecks((previous) => ({ ...previous, [result.sceneId]: result }));
     } catch {
-      setMessage('检查失败');
+      setMessage(t('llm.检查失败'));
     } finally {
       setChecking(false);
     }
-  }, [checking, projectState, setMessage, state.selectedSceneId]);
+  }, [checking, projectState, setMessage, state.selectedSceneId, t]);
 
   // 把总结结果写入场景或章节概要
   const applySummary = useCallback(async () => {
@@ -191,9 +194,9 @@ export function useWritingEditor(deps: WritingEditorDeps) {
     setOutline(next);
     const ok = await state.saveOutline(next);
     if (ok) state.clearJob();
-    else setMessage('概要未保存成功，结果已为您保留');
+    else setMessage(t('llm.概要未保存成功，结果已为您保留'));
     setApplying(false);
-  }, [applying, current, outline, setMessage, state]);
+  }, [applying, current, outline, setMessage, state, t]);
 
   // 应用任务结果（追加 / 替换），带进行中保护
   const applyResult = useCallback(
@@ -232,10 +235,10 @@ export function useWritingEditor(deps: WritingEditorDeps) {
         );
         if (next) setChecks((previous) => ({ ...previous, [next.sceneId]: next }));
       } catch {
-        setMessage('忽略失败');
+        setMessage(t('llm.忽略失败'));
       }
     },
-    [projectState, setMessage, state.selectedSceneId],
+    [projectState, setMessage, state.selectedSceneId, t],
   );
 
   // 保存项目标题
@@ -293,9 +296,10 @@ export function useWritingEditor(deps: WritingEditorDeps) {
   // 当前场景检查结果
   const checkResult = state.selectedSceneId ? (checks[state.selectedSceneId] ?? null) : null;
   // 场景状态文案
-  const statusLabel = current
-    ? (WRITING_STATUS_OPTIONS.find((item) => item.value === current.scene.status)?.label ?? '')
+  const statusKey = current
+    ? (WRITING_STATUS_OPTIONS.find((item) => item.value === current.scene.status)?.labelKey ?? '')
     : '';
+  const statusLabel = statusKey ? t(statusKey) : '';
 
   return {
     projectState,

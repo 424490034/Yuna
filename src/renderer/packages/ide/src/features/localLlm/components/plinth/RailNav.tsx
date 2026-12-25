@@ -18,7 +18,6 @@ import {
   HomeOutlined,
   HddOutlined,
   LineChartOutlined,
-  SoundOutlined,
   SettingOutlined,
   DashboardOutlined,
 } from '@ant-design/icons';
@@ -33,6 +32,7 @@ import {
   RailItem,
 } from '../../theme/plinthShell.styles';
 import { WindowActionsMenu } from './WindowActionsMenu';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 导航模式
 export type RailMode =
@@ -43,7 +43,8 @@ export type RailMode =
 interface RailEntry {
   id: RailMode;
   icon: ReactElement;
-  label: string;
+  // 导航文案的翻译键
+  labelKey: string;
   // 固定在底部区域
   foot?: boolean;
   // 收纳进「更多」面板
@@ -52,22 +53,21 @@ interface RailEntry {
 
 // 主栏 7 项 + 更多收纳 5 项 + 底部固定 4 项
 const ENTRIES: RailEntry[] = [
-  { id: 'studio', icon: <HomeOutlined />, label: '工作台' },
-  { id: 'library', icon: <HddOutlined />, label: '模型库' },
-  { id: 'vision', icon: <EyeOutlined />, label: '视觉理解' },
-  { id: 'coding', icon: <CodeOutlined />, label: '编码' },
-  { id: 'writing', icon: <BookOutlined />, label: '写作' },
-  { id: 'adventure', icon: <CompassOutlined />, label: '冒险' },
-  { id: 'monitor', icon: <DashboardOutlined />, label: '监控' },
-  { id: 're', icon: <BugOutlined />, label: '逆向', more: true },
-  { id: 'dataset', icon: <FileSearchOutlined />, label: '数据集', more: true },
-  { id: 'wbench', icon: <ExperimentOutlined />, label: '基准', more: true },
-  { id: 'rag', icon: <DatabaseOutlined />, label: '文档', more: true },
-  { id: 'voice', icon: <SoundOutlined />, label: '语音', more: true },
-  { id: 'developer', icon: <ApiOutlined />, label: '开发者', foot: true },
-  { id: 'openrouter', icon: <LineChartOutlined />, label: '云端', foot: true },
-  { id: 'vast', icon: <CloudServerOutlined />, label: '租卡', foot: true },
-  { id: 'settings', icon: <SettingOutlined />, label: '设置', foot: true },
+  { id: 'studio', icon: <HomeOutlined />, labelKey: 'llm.工作台' },
+  { id: 'library', icon: <HddOutlined />, labelKey: 'llm.模型库' },
+  { id: 'vision', icon: <EyeOutlined />, labelKey: 'llm.视觉理解' },
+  { id: 'coding', icon: <CodeOutlined />, labelKey: 'llm.编码' },
+  { id: 'writing', icon: <BookOutlined />, labelKey: 'llm.写作' },
+  { id: 'adventure', icon: <CompassOutlined />, labelKey: 'llm.冒险' },
+  { id: 'monitor', icon: <DashboardOutlined />, labelKey: 'llm.监控' },
+  { id: 're', icon: <BugOutlined />, labelKey: 'llm.逆向', more: true },
+  { id: 'dataset', icon: <FileSearchOutlined />, labelKey: 'llm.数据集', more: true },
+  { id: 'wbench', icon: <ExperimentOutlined />, labelKey: 'llm.基准', more: true },
+  { id: 'rag', icon: <DatabaseOutlined />, labelKey: 'llm.文档', more: true },
+  { id: 'developer', icon: <ApiOutlined />, labelKey: 'llm.开发者', foot: true },
+  { id: 'openrouter', icon: <LineChartOutlined />, labelKey: 'llm.云端', foot: true },
+  { id: 'vast', icon: <CloudServerOutlined />, labelKey: 'llm.租卡', foot: true },
+  { id: 'settings', icon: <SettingOutlined />, labelKey: 'llm.设置', foot: true },
 ];
 
 // 「更多」弹出面板（固定定位避免被 Rail 滚动容器裁剪）
@@ -114,6 +114,8 @@ interface RailNavProps {
 
 // 左侧导航栏
 export function RailNav({ mode, onMode }: RailNavProps): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 「更多」面板开关
   const [moreOpen, setMoreOpen] = useState(false);
   // 面板弹出位置
@@ -158,17 +160,17 @@ export function RailNav({ mode, onMode }: RailNavProps): ReactElement {
       key={entry.id}
       type="button"
       $active={mode === entry.id}
-      title={entry.label}
+      title={t(entry.labelKey)}
       aria-current={mode === entry.id ? 'page' : undefined}
       onClick={() => onMode(entry.id)}
     >
       {entry.icon}
-      <span>{entry.label}</span>
+      <span>{t(entry.labelKey)}</span>
     </RailItem>
   );
 
   return (
-    <Rail aria-label="本地模型功能导航">
+    <Rail aria-label={t('llm.本地模型功能导航')}>
       <RailBrand data-local-llm-drag-region>
         <Emblem>
           <img src={localLlmLogo} alt="" width={34} height={34} draggable={false} />
@@ -180,18 +182,18 @@ export function RailNav({ mode, onMode }: RailNavProps): ReactElement {
           ref={moreBtnRef}
           type="button"
           $active={moreActive || moreOpen}
-          title="更多功能"
+          title={t('llm.更多功能')}
           aria-expanded={moreOpen}
           onClick={toggleMore}
         >
           <AppstoreOutlined />
-          <span>更多</span>
+          <span>{t('llm.更多')}</span>
         </RailItem>
         {foot.map(renderItem)}
         <WindowActionsMenu />
       </RailFoot>
       {moreOpen ? (
-        <MorePanel ref={panelRef} $left={pos.left} $top={pos.top} role="menu" aria-label="更多功能菜单">
+        <MorePanel ref={panelRef} $left={pos.left} $top={pos.top} role="menu" aria-label={t('llm.更多功能菜单')}>
           {moreItems.map((entry) => (
             <MoreMenuItem
               key={entry.id}
@@ -203,7 +205,7 @@ export function RailNav({ mode, onMode }: RailNavProps): ReactElement {
               }}
             >
               {entry.icon}
-              <span>{entry.label}</span>
+              <span>{t(entry.labelKey)}</span>
             </MoreMenuItem>
           ))}
         </MorePanel>

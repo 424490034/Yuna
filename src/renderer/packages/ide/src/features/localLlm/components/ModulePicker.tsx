@@ -8,6 +8,7 @@ import { FileOutlined, FolderOpenOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import type { ReactElement } from 'react';
 import type { LocalLlmAction } from '../hooks/useLocalLlmController';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 选择器外层布局
 const PickerGroup = styled.div`
@@ -38,6 +39,7 @@ export function ModulePicker({
   onSelectFile,
   size = 'middle',
 }: ModulePickerProps): ReactElement {
+  const t = useLocalLlmT();
   // 文件夹选择是否进行中
   const folderBusy = pending.has('selectFolder');
   // 文件选择是否进行中
@@ -46,14 +48,14 @@ export function ModulePicker({
   const blocked = !canSelect || folderBusy || fileBusy;
 
   return (
-    <PickerGroup role="group" aria-label="选择本地模型模块">
+    <PickerGroup role="group" aria-label={t('llm.选择本地模型模块')}>
       <Button
         type="text"
         shape="circle"
         size={size}
         icon={<FolderOpenOutlined />}
-        title="选择模块文件夹"
-        aria-label="选择模块文件夹"
+        title={t('llm.选择模块文件夹')}
+        aria-label={t('llm.选择模块文件夹')}
         loading={folderBusy}
         disabled={blocked}
         onClick={() => {
@@ -65,8 +67,8 @@ export function ModulePicker({
         shape="circle"
         size={size}
         icon={<FileOutlined />}
-        title="选择模块文件"
-        aria-label="选择模块文件"
+        title={t('llm.选择模块文件')}
+        aria-label={t('llm.选择模块文件')}
         loading={fileBusy}
         disabled={blocked}
         onClick={() => {

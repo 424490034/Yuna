@@ -9,6 +9,7 @@ import type { WritingBibleEntry } from '../../../../../../../../shared/localLlm/
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 消息
 interface InterviewMessage {
@@ -69,6 +70,8 @@ interface WritingInterviewDialogProps {
 
 // 角色访谈窗口
 export function WritingInterviewDialog(props: WritingInterviewDialogProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 选中的条目
   const [entryId, setEntryId] = useState('');
   // 消息
@@ -115,7 +118,7 @@ export function WritingInterviewDialog(props: WritingInterviewDialogProps): Reac
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="角色访谈"
+      title={t('llm.角色访谈')}
       footer={null}
       width={720}
       destroyOnHidden
@@ -123,11 +126,11 @@ export function WritingInterviewDialog(props: WritingInterviewDialogProps): Reac
       getContainer={getYunaRootPopupContainer}
     >
       <Row>
-        <Hint>访谈对象</Hint>
+        <Hint>{t('llm.访谈对象')}</Hint>
         <SelectWidth>
           <Select
             value={entryId || undefined}
-            placeholder="选择一个设定条目"
+            placeholder={t('llm.选择一个设定条目')}
             options={props.bible.map((entry) => ({ value: entry.id, label: entry.name }))}
             onChange={(value: string) => {
               setEntryId(value);
@@ -137,10 +140,10 @@ export function WritingInterviewDialog(props: WritingInterviewDialogProps): Reac
         </SelectWidth>
       </Row>
       {props.bible.length === 0 ? (
-        <Hint>还没有设定条目。先在“设定集”中创建角色。</Hint>
+        <Hint>{t('llm.还没有设定条目。先在“设定集”中创建角色。')}</Hint>
       ) : (
         <>
-          <Messages aria-label="角色访谈对话">
+          <Messages aria-label={t('llm.角色访谈对话')}>
             {messages.map((message, index) => (
               <Bubble key={`${message.role}-${index}`} $role={message.role}>
                 {message.content}
@@ -153,12 +156,12 @@ export function WritingInterviewDialog(props: WritingInterviewDialogProps): Reac
             <Input.TextArea
               rows={2}
               value={input}
-              placeholder="问这个角色一些问题（例如：你对灯塔那晚发生了什么怎么看？）"
+              placeholder={t('llm.问这个角色一些问题（例如：你对灯塔那晚发生了什么怎么看？）')}
               disabled={sending}
               onChange={(event) => setInput(event.target.value)}
             />
             <Button type="primary" loading={sending} disabled={sending || !input.trim()} onClick={() => void send()}>
-              发送
+              {t('llm.发送')}
             </Button>
           </Row>
         </>

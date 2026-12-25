@@ -318,13 +318,9 @@ import type {
   RagChatSource,
   RagSettings,
 } from '../../../../../shared/localLlm/rag';
-import { OpenRouterService } from '../../../localLlm/openRouterService';
-import type {
-  CloudCatalog,
-  CloudModelPatch,
-  CloudOptions,
-  CloudState,
-} from '../../../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from '../../../localLlm/ideCloudRuntime';
+import type { CloudState } from '../../../../../shared/localLlm/cloud';
+import { isCloudModelId } from '../../../../../shared/localLlm/cloud';
 import { extractAnswer, ReBatchManager } from '../../../localLlm/reBatch';
 import { DatasetService } from '../../../localLlm/datasetService';
 import type {
@@ -876,25 +872,11 @@ export interface LocalLlmRouteHandlers {
   ) => Promise<ApiServerSettings>;
   apiServerStart: () => Promise<ApiServerStatus>;
   apiServerStop: () => Promise<ApiServerStatus>;
-  // OpenRouter 云模型
+  // IDE 云端模型
   cloudState: () => Promise<CloudState>;
-  cloudSetKey: (context?: LocalLlmHandlerContext<{ key: string }>) => Promise<CloudState>;
-  cloudCheckKey: () => Promise<CloudState>;
-  cloudCatalog: (context?: LocalLlmHandlerContext<{ refresh: boolean }>) => Promise<CloudCatalog>;
-  cloudAddModel: (context?: LocalLlmHandlerContext<{ slug: string }>) => Promise<CloudState>;
-  cloudUpdateModel: (
-    context?: LocalLlmHandlerContext<{ slug: string; patch: CloudModelPatch }>,
+  cloudSetSelection: (
+    context?: LocalLlmHandlerContext<{ selected: string[] }>,
   ) => Promise<CloudState>;
-  cloudRemoveModel: (context?: LocalLlmHandlerContext<{ slug: string }>) => Promise<CloudState>;
-  cloudSetOptions: (
-    context?: LocalLlmHandlerContext<{ patch: Partial<CloudOptions> }>,
-  ) => Promise<CloudState>;
-  cloudChat: (
-    context?: LocalLlmHandlerContext<{ request: Record<string, unknown> }>,
-  ) => Promise<
-    | { ok: true; value: unknown; cost: number }
-    | { ok: false; error: string; kind: import('../../../../../shared/localLlm/cloud').CloudErrorKind }
-  >;
   // 语音
   voiceStatus: () => Promise<VoiceStatus>;
   voiceTranscribe: (
@@ -1459,7 +1441,6 @@ export function createLocalLlmHandlers(
       ...(phoneError ? { error: phoneError } : {}),
     };
   };
-  let openRouterService: OpenRouterService | null = null;
   let voiceService: VoiceService | null = null;
   let voiceSettingsCache: VoiceSettings | null = null;
   let voiceAudioSink: { part: number; wav: Uint8Array; last: boolean }[] | null = null;
@@ -1527,45 +1508,19 @@ export function createLocalLlmHandlers(
     voiceSettingsCache = await readVoiceSettings(path.join(path.dirname(service.getConfigFilePath()), 'voice'));
     return voiceSettingsCache;
   };
-  // 延迟创建 OpenRouter 服务
-  const getOpenRouter = (service: LocalLlmService): OpenRouterService => {
-    if (!openRouterService) {
-      openRouterService = new OpenRouterService({
-        dir: path.join(path.dirname(service.getConfigFilePath()), 'openrouter'),
-        safeStorage,
-      });
-    }
-    return openRouterService;
-  };
   // 延迟创建本地 API 服务器
   const getApiServer = (service: LocalLlmService): LocalApiServer => {
     if (!apiServer) {
       apiServer = new LocalApiServer({
         service,
-        // openrouter/ 模型经云网关
+        // IDE 云端模型经统一运行时
         cloud: {
-          listModels: async () => {
-            const state = await getOpenRouter(service).getState();
-            return state.models
-              .filter((model) => model.allowApps)
-              .map((model) => ({ id: `openrouter/${model.slug}` }));
-          },
+          listModels: async () => getIdeCloudRuntime(service).listModels(),
           chat: async (body) => {
-            const slug = typeof body.model === 'string' ? body.model : '';
-            const st = await getOpenRouter(service).getState();
-            const def = st.models.find((m) => m.slug === slug);
-            if (def && !def.allowApps) return { ok: false, error: '该模型未开启允许其他程序调用' };
-            const result = await getOpenRouter(service).chat(body);
+            const result = await getIdeCloudRuntime(service).chat(body);
             return result.ok ? { ok: true, value: result.value } : { ok: false, error: result.error };
           },
-          chatStream: async (body, onChunk) => {
-            const slug = typeof body.model === 'string' ? body.model : '';
-            const st = await getOpenRouter(service).getState();
-            const def = st.models.find((m) => m.slug === slug);
-            if (def && !def.allowApps) return { ok: false, error: '该模型未开启允许其他程序调用' };
-            const result = await getOpenRouter(service).chatStream(body, onChunk);
-            return result.ok ? { ok: true } : { ok: false, error: result.error };
-          },
+          chatStream: (body, onChunk) => getIdeCloudRuntime(service).chatStream(body, onChunk),
         },
         // vast/ 模型经 ssh 隧道访问租用实例上的 llama-server
         remote: {
@@ -4315,86 +4270,15 @@ export function createLocalLlmHandlers(
     },
     async cloudState() {
       const service = requireService(getService);
-      return getOpenRouter(service).getState();
+      return getIdeCloudRuntime(service).getState();
     },
-    async cloudSetKey(context) {
+    async cloudSetSelection(context) {
       const service = requireService(getService);
       const body = context?.requestBody?.body;
-      if (!isRecord(body) || typeof body.key !== 'string') throw unavailable();
+      if (!isRecord(body) || !Array.isArray(body.selected)) throw unavailable();
       try {
-        return await getOpenRouter(service).setKey(body.key);
-      } catch {
-        throw unavailable();
-      }
-    },
-    async cloudCheckKey() {
-      const service = requireService(getService);
-      try {
-        return await getOpenRouter(service).checkKey();
-      } catch {
-        throw unavailable();
-      }
-    },
-    async cloudCatalog(context) {
-      const service = requireService(getService);
-      const body = context?.requestBody?.body;
-      try {
-        return await getOpenRouter(service).catalog(isRecord(body) && body.refresh === true);
-      } catch {
-        throw unavailable();
-      }
-    },
-    async cloudAddModel(context) {
-      const service = requireService(getService);
-      const body = context?.requestBody?.body;
-      if (!isRecord(body) || typeof body.slug !== 'string') throw unavailable();
-      try {
-        return await getOpenRouter(service).addModel(body.slug);
-      } catch {
-        throw unavailable();
-      }
-    },
-    async cloudUpdateModel(context) {
-      const service = requireService(getService);
-      const body = context?.requestBody?.body;
-      if (!isRecord(body) || typeof body.slug !== 'string' || !isRecord(body.patch)) {
-        throw unavailable();
-      }
-      try {
-        return await getOpenRouter(service).updateModel(
-          body.slug,
-          body.patch as unknown as CloudModelPatch,
-        );
-      } catch {
-        throw unavailable();
-      }
-    },
-    async cloudRemoveModel(context) {
-      const service = requireService(getService);
-      const body = context?.requestBody?.body;
-      if (!isRecord(body) || typeof body.slug !== 'string') throw unavailable();
-      try {
-        return await getOpenRouter(service).removeModel(body.slug);
-      } catch {
-        throw unavailable();
-      }
-    },
-    async cloudSetOptions(context) {
-      const service = requireService(getService);
-      const body = context?.requestBody?.body;
-      if (!isRecord(body) || !isRecord(body.patch)) throw unavailable();
-      try {
-        return await getOpenRouter(service).setOptions(body.patch as unknown as Partial<CloudOptions>);
-      } catch {
-        throw unavailable();
-      }
-    },
-    async cloudChat(context) {
-      const service = requireService(getService);
-      const body = context?.requestBody?.body;
-      if (!isRecord(body) || !isRecord(body.request)) throw unavailable();
-      try {
-        return await getOpenRouter(service).chat(body.request);
+        const selected = body.selected.filter((item): item is string => typeof item === 'string');
+        return await getIdeCloudRuntime(service).setSelected(selected);
       } catch {
         throw unavailable();
       }
@@ -5486,8 +5370,7 @@ export function createLocalLlmHandlers(
             const settings = await loadRagSettings(service);
             // 隐私开关：关闭「允许加入云端对话」时，云端模型请求不注入本地文档块
             const reqModelId = typeof body.modelId === 'string' ? body.modelId : '';
-            const isCloudTarget =
-              reqModelId.startsWith('openrouter/') || reqModelId.startsWith('cloud/');
+            const isCloudTarget = isCloudModelId(reqModelId);
             if (!settings.allowCloud && isCloudTarget) {
               // 跳过检索与拼接，保留原始用户消息
             } else {

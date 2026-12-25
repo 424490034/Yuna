@@ -15,6 +15,7 @@ import {
   type LocalLlmModelDownloadStatus,
 } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { formatBytes } from '../../utils/modelFormat';
 import { ChipPill, TabPill } from '../../theme/plinthShell.styles';
 import {
@@ -52,8 +53,17 @@ type ModelSource = 'huggingface' | 'modelscope';
 // 自动探测文件详情的仓库数
 const PROBE_COUNT = 9;
 
+// 链接直达提示（只存键与参数，渲染时翻译）
+interface DirectHint {
+  key: string;
+  p0?: string;
+  p1?: string;
+}
+
 // 找模型整页视图
 export function FindModelsView(): ReactElement {
+  // 读取当前界面语言的翻译函数
+  const t = useLocalLlmT();
   // 搜索关键词
   const [query, setQuery] = useState('');
   // 搜索结果
@@ -68,8 +78,8 @@ export function FindModelsView(): ReactElement {
   const [openId, setOpenId] = useState<string | null>(null);
   // 显存档位 GB
   const [tierGb, setTierGb] = useState(12);
-  // 显卡描述
-  const [gpuLabel, setGpuLabel] = useState('本机');
+  // 显卡信息（名称与显存容量）
+  const [gpuInfo, setGpuInfo] = useState<{ name: string; memoryGb: number } | null>(null);
   // 排序模式
   const [sortMode, setSortMode] = useState<SortMode>('recommend');
   // 当前下载任务
@@ -78,7 +88,7 @@ export function FindModelsView(): ReactElement {
   // 当前选择的模型源
   const [source, setSource] = useState<ModelSource>('huggingface');
   // 链接直达解析提示
-  const [directHint, setDirectHint] = useState<string | null>(null);
+  const [directHint, setDirectHint] = useState<DirectHint | null>(null);
 
   // 初始化本机显存档位
   useEffect(() => {
@@ -90,7 +100,7 @@ export function FindModelsView(): ReactElement {
         const gpus = snap.capabilities?.hardware?.gpus ?? [];
         const top = [...gpus].sort((a, b) => b.memoryBytes - a.memoryBytes)[0] ?? null;
         if (top) {
-          setGpuLabel(`${top.name} · ${Math.round(top.memoryBytes / 1024 ** 3)} GB 显存`);
+          setGpuInfo({ name: top.name, memoryGb: Math.round(top.memoryBytes / 1024 ** 3) });
           setTierGb(defaultTierGb(top.memoryBytes));
         }
       })
@@ -141,10 +151,14 @@ export function FindModelsView(): ReactElement {
               },
             ]);
             setOpenId(repoId);
-            setDirectHint(`已直接定位仓库：${repoId}（来源：${res.source === 'modelscope' ? 'ModelScope' : 'Hugging Face'}），可直接挑选下载。`);
+            setDirectHint({
+              key: 'llm.已直接定位仓库：{{p0}}（来源：{{p1}}），可直接挑选下载。',
+              p0: repoId,
+              p1: res.source === 'modelscope' ? 'ModelScope' : 'Hugging Face',
+            });
             return;
           }
-          setDirectHint('该链接暂时无法读取文件列表，已按关键词尝试搜索。');
+          setDirectHint({ key: 'llm.该链接暂时无法读取文件列表，已按关键词尝试搜索。' });
         } catch {
           // 解析失败回落普通关键词搜索
         } finally {
@@ -243,49 +257,69 @@ export function FindModelsView(): ReactElement {
       <SearchRow>
         <Input
           value={query}
-          placeholder="输入关键词搜索，或直接粘贴 HF / ModelScope 链接、owner/repo"
+          placeholder={t('llm.输入关键词搜索，或直接粘贴 HF / ModelScope 链接、owner/repo')}
           prefix={<SearchOutlined />}
           allowClear
           onChange={(event) => setQuery(event.target.value)}
           onPressEnter={() => void runSearch(query)}
         />
         <Button type="primary" loading={loading} disabled={loading || !query.trim()} onClick={() => void runSearch(query)}>
-          搜索
+          {t('llm.搜索')}
         </Button>
       </SearchRow>
 
       <SortRow>
         <TabPill type="button" $active={sortMode === 'recommend'} onClick={() => setSortMode('recommend')}>
-          为这台电脑推荐
+          {t('llm.为这台电脑推荐')}
         </TabPill>
         <TabPill type="button" $active={sortMode === 'trend'} onClick={() => setSortMode('trend')}>
-          热门趋势
+          {t('llm.热门趋势')}
         </TabPill>
         <TabPill type="button" $active={sortMode === 'downloads'} onClick={() => setSortMode('downloads')}>
-          下载最多
+          {t('llm.下载最多')}
         </TabPill>
       </SortRow>
-      {directHint ? <HardwareLine>{directHint}</HardwareLine> : null}
+      {directHint ? (
+        <HardwareLine>{t(directHint.key, { p0: directHint.p0, p1: directHint.p1 })}</HardwareLine>
+      ) : null}
 
       <HardwareLine>
-        <span>这台电脑：{gpuLabel} ?</span>
-        <span>换个显存档位看看：</span>
+        <span>
+          {t('llm.这台电脑：{{p0}} ?', {
+            p0: gpuInfo
+              ? t('llm.{{p0}} · {{p1}} GB 显存', { p0: gpuInfo.name, p1: gpuInfo.memoryGb })
+              : t('llm.本机'),
+          })}
+        </span>
+        <span>{t('llm.换个显存档位看看：')}</span>
         {VRAM_TIERS_GB.map((gb) => (
           <TabPill key={gb} type="button" $active={gb === tierGb} onClick={() => setTierGb(gb)}>
-            {gb >= 24 ? '24 GB 以上' : `${gb} GB`}
+            {gb >= 24 ? t('llm.{{p0}} GB 以上', { p0: gb }) : `${gb} GB`}
           </TabPill>
         ))}
-        <ChipPill>已选 {tierGb} GB 档位</ChipPill>
+        <ChipPill>{t('llm.已选 {{p0}} GB 档位', { p0: tierGb })}</ChipPill>
       </HardwareLine>
 
       {task ? (
         <HardwareLine>
           <span>
-            {task.fileName}：{task.state === 'done' ? '下载完成（模型库已可加载）' : task.state === 'failed' ? `下载失败 ${task.error ?? ''}` : `下载中 ${task.totalBytes ? Math.round((task.loadedBytes / task.totalBytes) * 100) : 0}%`}
+            {t('llm.{{p0}}：{{p1}}', {
+              p0: task.fileName,
+              p1:
+                task.state === 'done'
+                  ? t('llm.下载完成（模型库已可加载）')
+                  : task.state === 'failed'
+                    ? t('llm.下载失败 {{p0}}', { p0: task.error ?? '' })
+                    : t('llm.下载中 {{p0}}%', {
+                        p0: task.totalBytes
+                          ? Math.round((task.loadedBytes / task.totalBytes) * 100)
+                          : 0,
+                      }),
+            })}
           </span>
           {isActiveDownload(task.state) ? (
             <Button size="small" shape="round" loading={cancelBusy} disabled={cancelBusy} onClick={() => { setCancelBusy(true); void localLlmApi.cancelDiscoverDownload(task.taskId).then(setTask).finally(() => setCancelBusy(false)); }}>
-              取消下载
+              {t('llm.取消下载')}
             </Button>
           ) : null}
         </HardwareLine>
@@ -293,45 +327,60 @@ export function FindModelsView(): ReactElement {
 
       {loading ? (
         <HintBox>
-          <Spin size="small" /> 正在搜索仓库并判断本机适配…
+          <Spin size="small" /> {t('llm.正在搜索仓库并判断本机适配…')}
         </HintBox>
       ) : failed ? (
-        <HintBox>搜索失败：主源与镜像暂时都无法访问，稍后重试。</HintBox>
+        <HintBox>{t('llm.搜索失败：主源与镜像暂时都无法访问，稍后重试。')}</HintBox>
       ) : models === null ? (
-        <HintBox>输入关键词搜索 Hugging Face GGUF 模型；也可以试试 qwen2.5、smollm2、llama-3.2。</HintBox>
+        <HintBox>{t('llm.输入关键词搜索 Hugging Face GGUF 模型；也可以试试 qwen2.5、smollm2、llama-3.2。')}</HintBox>
       ) : ordered.length === 0 ? (
-        <HintBox>没有找到匹配的 GGUF 仓库。</HintBox>
+        <HintBox>{t('llm.没有找到匹配的 GGUF 仓库。')}</HintBox>
       ) : (
         <CardGrid>
           {ordered.slice(0, 12).map((model) => {
             const tierBytes = tierGb * 1024 ** 3;
             const files = probeMap[model.id] ?? [];
             const rec = pickRecommendedFile(files, tierBytes);
-            const badge = repoFitBadge(files, tierBytes);
+            const badge = repoFitBadge(files, tierBytes, t);
             const quants = [...new Set(files.map((f) => f.quantization).filter(Boolean))].slice(0, 3).join(' / ');
             const isDone = rec ? downloadedOf(model.id, rec.name) : false;
             return (
               <RepoCard key={model.id}>
-                <CardEyebrow>GGUF · {model.ggufFiles.length} 个文件{quants ? ` · ${quants}` : ''}</CardEyebrow>
+                <CardEyebrow>
+                  {t('llm.GGUF · {{p0}} 个文件{{p1}}', {
+                    p0: model.ggufFiles.length,
+                    p1: quants ? ` · ${quants}` : '',
+                  })}
+                </CardEyebrow>
                 <CardTitle>{model.id}</CardTitle>
                 <div>
-                  {badge ? <ChipPill $tone={badge.tone}>{badge.label}</ChipPill> : <ChipPill>适配判断中</ChipPill>}
+                  {badge ? (
+                    <ChipPill $tone={badge.tone}>{badge.label}</ChipPill>
+                  ) : (
+                    <ChipPill>{t('llm.适配判断中')}</ChipPill>
+                  )}
                 </div>
                 <KvGrid>
-                  <dt>推荐权重</dt>
-                  <dd>{rec ? `${rec.quantization ?? ''} · ${formatBytes(rec.sizeBytes)}` : '查看详情挑选'}</dd>
-                  <dt>下载次数</dt>
+                  <dt>{t('llm.推荐权重')}</dt>
+                  <dd>
+                    {rec
+                      ? `${rec.quantization ?? ''} · ${formatBytes(rec.sizeBytes)}`
+                      : t('llm.查看详情挑选')}
+                  </dd>
+                  <dt>{t('llm.下载次数')}</dt>
                   <dd>{formatCount(model.downloads)}</dd>
-                  <dt>点赞</dt>
-                  <dd>{formatCount(model.likes)} · {model.gated ? '需授权' : '公开'}</dd>
+                  <dt>{t('llm.点赞')}</dt>
+                  <dd>
+                    {formatCount(model.likes)} · {model.gated ? t('llm.需授权') : t('llm.公开')}
+                  </dd>
                 </KvGrid>
                 <CardActions>
                   <Button size="small" onClick={() => setOpenId(openId === model.id ? null : model.id)}>
-                    {openId === model.id ? '收起详情' : '详情和文件'}
+                    {openId === model.id ? t('llm.收起详情') : t('llm.详情和文件')}
                   </Button>
                   {isDone ? (
                     <Button type="primary" size="small" icon={<CheckCircleOutlined />}>
-                      已下载
+                      {t('llm.已下载')}
                     </Button>
                   ) : (
                     <Button
@@ -342,24 +391,24 @@ export function FindModelsView(): ReactElement {
                       loading={task?.repoId === model.id && rec ? task.fileName === rec.name && isActiveDownload(task.state) : false}
                       onClick={() => rec && void startDownload(model.id, rec)}
                     >
-                      {rec?.downloaded || isDone ? '已在模型库' : '下载这个'}
+                      {rec?.downloaded || isDone ? t('llm.已在模型库') : t('llm.下载这个')}
                     </Button>
                   )}
                 </CardActions>
                 {openId === model.id ? (
                   <FileBox>
                     {files.length === 0 ? (
-                      <FileLine>未读取到文件列表，或仓库暂无 GGUF</FileLine>
+                      <FileLine>{t('llm.未读取到文件列表，或仓库暂无 GGUF')}</FileLine>
                     ) : (
                       files.slice(0, 8).map((f) => (
-                        <FileLine key={f.name} title={fitLabel(f.fit)}>
+                        <FileLine key={f.name} title={fitLabel(f.fit, t)}>
                           <FileName>{f.name}</FileName>
                           <span>{f.sizeBytes ? formatBytes(f.sizeBytes) : '?'}</span>
                           <Button
                             size="small"
                             type="text"
                             icon={<DownloadOutlined />}
-                            aria-label={`下载 ${f.name}`}
+                            aria-label={t('llm.下载 {{p0}}', { p0: f.name })}
                             disabled={f.downloaded || isActiveDownload(task?.state)}
                             onClick={() => void startDownload(model.id, f)}
                           />

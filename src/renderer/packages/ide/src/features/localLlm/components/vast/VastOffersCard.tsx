@@ -11,6 +11,7 @@ import type {
 } from '../../../../../../../../shared/localLlm/remote';
 import { OFFER_SORTS } from '../../../../../../../../shared/localLlm/remote';
 import { Card, Hint, ItemRow, Name, Row } from './vastWorkspaceStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 排序选项文案
 export const SORT_LABELS: Record<OfferSort, string> = {
@@ -40,12 +41,14 @@ interface VastOffersCardProps {
 
 // 优惠搜索与名单卡
 export function VastOffersCard(props: VastOffersCardProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   return (
     <>
       <Card>
-        <strong>优惠搜索</strong>
+        <strong>{t('llm.优惠搜索')}</strong>
         <Row>
-          <Hint>显存 ≥ GB</Hint>
+          <Hint>{t('llm.显存 ≥ GB')}</Hint>
           <InputNumber
             size="small"
             min={1}
@@ -55,7 +58,7 @@ export function VastOffersCard(props: VastOffersCardProps): ReactElement {
               props.onFilter({ minVramGb: typeof value === 'number' ? value : props.filter.minVramGb })
             }
           />
-          <Hint>$/时 ≤</Hint>
+          <Hint>{t('llm.$/时 ≤')}</Hint>
           <InputNumber
             size="small"
             min={0.01}
@@ -68,27 +71,36 @@ export function VastOffersCard(props: VastOffersCardProps): ReactElement {
           <Input
             size="small"
             value={props.filter.gpuName}
-            placeholder="显卡型号（可空）"
+            placeholder={t('llm.显卡型号（可空）')}
             onChange={(event) => props.onFilter({ gpuName: event.target.value })}
           />
           <Select
             size="small"
             value={props.filter.sort}
-            options={OFFER_SORTS.map((s) => ({ value: s, label: SORT_LABELS[s] }))}
+            options={OFFER_SORTS.map((s) => ({ value: s, label: t('llm.' + SORT_LABELS[s]) }))}
             onChange={(value: OfferSort) => props.onFilter({ sort: value })}
           />
           <Button size="small" type="primary" loading={props.busy} disabled={props.busy} onClick={props.onSearch}>
-            搜索
+            {t('llm.搜索')}
           </Button>
         </Row>
-        {props.offers ? <Hint>返回 {props.offers.length} 条（忽略名单隐藏 {props.hiddenCount} 条）</Hint> : null}
+        {props.offers ? (
+          <Hint>
+            {t('llm.返回 {{p0}} 条（忽略名单隐藏 {{p1}} 条）', {
+              p0: props.offers.length,
+              p1: props.hiddenCount,
+            })}
+          </Hint>
+        ) : null}
         {(props.offers ?? []).slice(0, 20).map((offer) => (
           <ItemRow key={offer.id}>
             <Name>
-              {offer.gpuName} ×{offer.numGpus} · {offer.geolocation} · 机器 {offer.machineId}
+              {offer.gpuName} ×{offer.numGpus} · {offer.geolocation} ·{' '}
+              {t('llm.机器 {{p0}}', { p0: offer.machineId })}
             </Name>
             <Hint>
-              ${offer.dollarsPerHour.toFixed(3)}/h · 可靠性 {Math.round(offer.reliability * 100)}%
+              ${offer.dollarsPerHour.toFixed(3)}/h ·{' '}
+              {t('llm.可靠性 {{p0}}%', { p0: Math.round(offer.reliability * 100) })}
             </Hint>
             <Button
               size="small"
@@ -97,7 +109,7 @@ export function VastOffersCard(props: VastOffersCardProps): ReactElement {
               disabled={props.renting !== null}
               onClick={() => props.onRent(offer.id)}
             >
-              租用
+              {t('llm.租用')}
             </Button>
             <Button
               size="small"
@@ -105,7 +117,7 @@ export function VastOffersCard(props: VastOffersCardProps): ReactElement {
               disabled={props.marking !== null}
               onClick={() => props.onMark('favorite', offer.machineId, props.favorites.has(offer.machineId))}
             >
-              {props.favorites.has(offer.machineId) ? '取消收藏' : '收藏'}
+              {props.favorites.has(offer.machineId) ? t('llm.取消收藏') : t('llm.收藏')}
             </Button>
             <Button
               size="small"
@@ -113,19 +125,24 @@ export function VastOffersCard(props: VastOffersCardProps): ReactElement {
               disabled={props.marking !== null}
               onClick={() => props.onMark('ignore', offer.machineId, props.ignored.has(offer.machineId))}
             >
-              {props.ignored.has(offer.machineId) ? '取消忽略' : '忽略'}
+              {props.ignored.has(offer.machineId)
+                ? t('llm.取消忽略机器')
+                : t('llm.忽略机器')}
             </Button>
           </ItemRow>
         ))}
       </Card>
       <Card>
         <strong>
-          忽略 {props.machines?.ignored.length ?? 0} · 收藏 {props.machines?.favorites.length ?? 0}
+          {t('llm.忽略 {{p0}} · 收藏 {{p1}}', {
+            p0: props.machines?.ignored.length ?? 0,
+            p1: props.machines?.favorites.length ?? 0,
+          })}
         </strong>
         {(props.machines?.favorites ?? []).map((favorite) => (
           <ItemRow key={`f-${favorite.machineId}`}>
             <Name>
-              机器 {favorite.machineId} · {favorite.gpu}
+              {t('llm.机器 {{p0}}', { p0: favorite.machineId })} · {favorite.gpu}
             </Name>
             <Hint>{favorite.note}</Hint>
             <Button
@@ -134,14 +151,14 @@ export function VastOffersCard(props: VastOffersCardProps): ReactElement {
               disabled={props.marking !== null}
               onClick={() => props.onMark('favorite', favorite.machineId, true)}
             >
-              取消收藏
+              {t('llm.取消收藏')}
             </Button>
           </ItemRow>
         ))}
         {(props.machines?.ignored ?? []).map((ignoredMachine) => (
           <ItemRow key={`i-${ignoredMachine.machineId}`}>
             <Name>
-              机器 {ignoredMachine.machineId} · {ignoredMachine.gpu}
+              {t('llm.机器 {{p0}}', { p0: ignoredMachine.machineId })} · {ignoredMachine.gpu}
             </Name>
             <Hint>{ignoredMachine.note}</Hint>
             <Button
@@ -150,7 +167,7 @@ export function VastOffersCard(props: VastOffersCardProps): ReactElement {
               disabled={props.marking !== null}
               onClick={() => props.onMark('ignore', ignoredMachine.machineId, true)}
             >
-              取消忽略
+              {t('llm.取消忽略机器')}
             </Button>
           </ItemRow>
         ))}

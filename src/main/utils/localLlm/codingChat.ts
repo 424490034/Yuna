@@ -11,8 +11,8 @@ import type {
   LocalLlmSnapshot,
 } from '../../../shared/localLlm/contracts';
 import type { LocalLlmHttpClient } from './LocalLlmHttpClient';
-import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
-import { getOpenRouterRuntime } from './openRouterRuntime';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
 import { getRemoteRuntime } from './remoteRuntime';
 
@@ -23,7 +23,7 @@ export interface CodingChatService {
   loadInstance(request: LocalLlmLoadRequest): Promise<{ fault: unknown }>;
   unloadInstance?(request: { instanceId: string; force?: boolean }): Promise<unknown>;
   getSupervisor(): { getHttpClient(): LocalLlmHttpClient | null };
-  // 配置目录（用于 OpenRouter 等服务）；测试假服务可缺省
+  // 配置目录（用于云端模型等服务）；测试假服务可缺省
   getConfigFilePath?: () => string;
 }
 
@@ -115,15 +115,14 @@ export async function runModeChat(
   if (!Array.isArray(input.messages) || input.messages.length === 0) {
     throw new Error('消息不能为空。');
   }
-  // 云模型：经 OpenRouter 网关（不加载本地实例）
+  // 云模型：经 IDE 云端运行时（不加载本地实例）
   if (input.modelId && isCloudModelId(input.modelId)) {
-    const router = getOpenRouterRuntime(service);
-    if (!router) throw new Error('OpenRouter 服务不可用。');
+    const runtime = getIdeCloudRuntime(service);
     const modes = modeDefaults(input.modelId);
     const sampling = resolveModeSampling(modes, input.mode);
     const system = withPromptExtra(input.systemPrompt, modePromptExtra(modes, input.mode));
-    const result = await router.chat({
-      model: input.modelId.slice(CLOUD_ID_PREFIX.length),
+    const result = await runtime.chat({
+      model: input.modelId,
       messages: [
         { role: 'system', content: system },
         ...input.messages.map((message) => ({ role: message.role, content: message.content })),
@@ -131,8 +130,7 @@ export async function runModeChat(
       ...modeSamplingRequestFields(sampling),
     });
     if (!result.ok) throw new Error(result.error);
-    const value = result.value as { choices?: { message?: { content?: string } }[] };
-    return { text: value.choices?.[0]?.message?.content ?? '' };
+    return { text: result.value.choices[0]?.message.content ?? '' };
   }
   // 租用实例模型：经隧道直连实例上的 llama-server
   if (input.modelId && isRemoteModelId(input.modelId)) {

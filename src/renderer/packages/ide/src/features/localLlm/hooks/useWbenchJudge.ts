@@ -6,6 +6,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { WritingBenchRun } from '../../../../../../../shared/localLlm/writingBench';
 import type { JudgeVerdict } from '../../../../../../../shared/localLlm/judge';
 import { localLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 评审任务状态
 export interface JudgeJob {
@@ -26,6 +27,8 @@ interface WbenchJudgeDeps {
 // 评审任务状态与轮询
 export function useWbenchJudge(deps: WbenchJudgeDeps) {
   const { run, setError, setRun } = deps;
+  // 翻译函数
+  const t = useLocalLlmT();
   // 当前评审任务
   const [judgeJob, setJudgeJob] = useState<JudgeJob | null>(null);
   // 启动请求在途状态与同步锁
@@ -51,7 +54,7 @@ export function useWbenchJudge(deps: WbenchJudgeDeps) {
         ];
       });
       if (items.length === 0) {
-        setError('没有可评审的配对（需要两个候选的输出都已完成）。');
+        setError(t('llm.没有可评审的配对（需要两个候选的输出都已完成）。'));
         return;
       }
       startingRef.current = true;
@@ -81,14 +84,14 @@ export function useWbenchJudge(deps: WbenchJudgeDeps) {
           });
           setError(null);
         } else {
-          setError('无法开始评审');
+          setError(t('llm.无法开始评审'));
         }
       } finally {
         startingRef.current = false;
         setStarting(false);
       }
     },
-    [judgeJob, run, setError],
+    [judgeJob, run, setError, t],
   );
 
   // 停止评审（停止请求失败时保持跟踪与停止入口）
@@ -98,9 +101,9 @@ export function useWbenchJudge(deps: WbenchJudgeDeps) {
       await localLlmApi.judgeStop(judgeJob.jobId);
       setJudgeJob(null);
     } catch {
-      setError('无法停止评审，请稍后重试');
+      setError(t('llm.无法停止评审，请稍后重试'));
     }
-  }, [judgeJob, setError]);
+  }, [judgeJob, setError, t]);
 
   // 挂载或切回当前运行页时，若后端仍有本运行的评审在跑则自动恢复跟踪
   useEffect(() => {
@@ -174,7 +177,7 @@ export function useWbenchJudge(deps: WbenchJudgeDeps) {
           failCountRef.current += 1;
           if (failCountRef.current >= 3) {
             setJudgeJob(null);
-            setError('连续多次读取评审进度失败，已停止界面跟踪；可重新打开运行页重连');
+            setError(t('llm.连续多次读取评审进度失败，已停止界面跟踪；可重新打开运行页重连'));
           }
         }
       })();
@@ -183,7 +186,7 @@ export function useWbenchJudge(deps: WbenchJudgeDeps) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [activeJobId, activeRunId, setError, setRun]);
+  }, [activeJobId, activeRunId, setError, setRun, t]);
 
   return { judgeJob, starting, startJudge, stopJudge };
 }

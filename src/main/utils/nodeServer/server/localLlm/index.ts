@@ -352,18 +352,9 @@ export const localLlmApiServerSettingsSaveHandler = handlers.apiServerSettingsSa
 export const localLlmApiServerStartHandler = handlers.apiServerStart;
 export const localLlmApiServerStopHandler = handlers.apiServerStop;
 
-// OpenRouter 云模型
+// IDE 云端模型
 export const localLlmCloudStateHandler = handlers.cloudState;
-export const localLlmCloudSetKeyHandler = handlers.cloudSetKey;
-export const localLlmCloudCheckKeyHandler = handlers.cloudCheckKey;
-export const localLlmCloudCatalogHandler = handlers.cloudCatalog;
-export const localLlmCloudAddModelHandler = handlers.cloudAddModel;
-export const localLlmCloudUpdateModelHandler = handlers.cloudUpdateModel;
-export const localLlmCloudRemoveModelHandler = handlers.cloudRemoveModel;
-export const localLlmCloudSetOptionsHandler = handlers.cloudSetOptions;
-
-// OpenRouter 云模型对话
-export const localLlmCloudChatHandler = handlers.cloudChat;
+export const localLlmCloudSetSelectionHandler = handlers.cloudSetSelection;
 
 // 语音
 export const localLlmVoiceStatusHandler = handlers.voiceStatus;

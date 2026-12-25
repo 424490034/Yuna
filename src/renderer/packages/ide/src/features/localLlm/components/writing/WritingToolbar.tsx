@@ -17,6 +17,7 @@ import {
 } from '@ant-design/icons';
 import type { WritingJobKind } from '../../../../../../../../shared/localLlm/writing';
 import { Toolbar, ToolDivider, ToolGroup } from './writingEditorStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 工具条属性
 interface WritingToolbarProps {
@@ -30,10 +31,12 @@ interface WritingToolbarProps {
 
 // 写作动作工具条
 export function WritingToolbar(props: WritingToolbarProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   const { running } = props;
   return (
-    <Toolbar role="toolbar" aria-label="写作动作">
-      <ToolGroup role="group" aria-label="写作">
+    <Toolbar role="toolbar" aria-label={t('llm.写作动作')}>
+      <ToolGroup role="group" aria-label={t('llm.写作')}>
         <Button
           size="small"
           icon={<EditOutlined />}
@@ -41,18 +44,18 @@ export function WritingToolbar(props: WritingToolbarProps): ReactElement {
           disabled={running}
           onClick={() => props.onWrite('draft')}
         >
-          起草
+          {t('llm.起草')}
         </Button>
         <Button
           size="small"
           icon={<ThunderboltOutlined />}
           loading={running}
           disabled={running}
-          title="先计划后成稿，两次模型调用"
-          aria-label="一键成稿"
+          title={t('llm.先计划后成稿，两次模型调用')}
+          aria-label={t('llm.一键成稿')}
           onClick={() => props.onWrite('scene')}
         >
-          一键成稿
+          {t('llm.一键成稿')}
         </Button>
         <Button
           size="small"
@@ -60,7 +63,7 @@ export function WritingToolbar(props: WritingToolbarProps): ReactElement {
           disabled={running}
           onClick={() => props.onWrite('continue')}
         >
-          续写
+          {t('llm.续写')}
         </Button>
         <Button
           size="small"
@@ -68,30 +71,30 @@ export function WritingToolbar(props: WritingToolbarProps): ReactElement {
           disabled={running}
           onClick={() => props.onWrite('dialogue')}
         >
-          对话
+          {t('llm.对话')}
         </Button>
       </ToolGroup>
       <ToolDivider />
-      <ToolGroup role="group" aria-label="改写">
+      <ToolGroup role="group" aria-label={t('llm.改写')}>
         <Button size="small" icon={<EditOutlined />} disabled={running} onClick={() => props.onWrite('rewrite')}>
-          改写
+          {t('llm.改写')}
         </Button>
         <Button size="small" icon={<ExpandOutlined />} disabled={running} onClick={() => props.onWrite('expand')}>
-          扩写
+          {t('llm.扩写')}
         </Button>
         <Button size="small" icon={<CompressOutlined />} disabled={running} onClick={() => props.onWrite('condense')}>
-          压缩
+          {t('llm.压缩')}
         </Button>
       </ToolGroup>
       <ToolDivider />
-      <ToolGroup role="group" aria-label="总结">
+      <ToolGroup role="group" aria-label={t('llm.总结')}>
         <Button
           size="small"
           icon={<FileTextOutlined />}
           disabled={running}
           onClick={() => props.onWrite('summarizeScene')}
         >
-          总结场景
+          {t('llm.总结场景')}
         </Button>
         <Button
           size="small"
@@ -99,7 +102,7 @@ export function WritingToolbar(props: WritingToolbarProps): ReactElement {
           disabled={running}
           onClick={() => props.onWrite('summarizeChapter')}
         >
-          总结章节
+          {t('llm.总结章节')}
         </Button>
       </ToolGroup>
       <ToolDivider />
@@ -110,19 +113,19 @@ export function WritingToolbar(props: WritingToolbarProps): ReactElement {
         disabled={props.checking || running}
         onClick={props.onCheck}
       >
-        检查连续性
+        {t('llm.检查连续性')}
       </Button>
       {running ? (
         <Button
           size="small"
           danger
           icon={<StopOutlined />}
-          title="停止当前生成"
-          aria-label="停止生成"
+          title={t('llm.停止当前生成')}
+          aria-label={t('llm.停止生成')}
           disabled={props.aborting}
           onClick={props.onAbort}
         >
-          停止
+          {t('llm.停止')}
         </Button>
       ) : null}
     </Toolbar>

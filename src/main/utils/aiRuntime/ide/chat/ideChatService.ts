@@ -5610,6 +5610,8 @@ export interface IdeModelSettingsSnapshot {
   models?: {
     providers?: IdeLlmProviderSnapshot[];
     entries?: IdeModelEntrySnapshot[];
+    /** 模型选择器中已启用的条目 id（缺省按旧口径视作全部启用） */
+    enabledIds?: string[];
     /** 模型条目思考档位（渲染层模型选择器写入；key=entry.id，值 'off'|'low'|'medium'|'high'|'max'） */
     thinkingByModelId?: Record<string, unknown>;
     /** 模型条目"更大上下文"开关（渲染层模型选择器写入；开启后上下文窗口扩展至不低于 1M） */
@@ -20936,6 +20938,38 @@ export function resolveIdeModelRuntimeConfig(
   return outcome.ok
     ? outcome.value
     : { ok: false, error: outcome.error, failureKind: 'credential-missing' };
+}
+
+/**
+ * 精确解析 IDE 云端模型：提供商与条目必须同时匹配且条目已在 IDE 启用，
+ * 不执行默认模型或凭据降级回退，避免把请求发到用户没有选择的提供商。
+ */
+export function resolveIdeCloudModelRuntimeConfig(
+  providerId: string,
+  entryId: string,
+): IdeModelResolution {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  const entries = snapshot?.models?.entries ?? [];
+  const entry = entries.find((item) => item.id === entryId);
+  if (!entry || entry.providerId !== providerId) {
+    return {
+      ok: false,
+      error: '所选模型不存在，或提供商标识不匹配。',
+      failureKind: 'no-entry',
+    };
+  }
+  const enabledIds = snapshot?.models?.enabledIds;
+  const enabled = Array.isArray(enabledIds) ? enabledIds.includes(entryId) : true;
+  if (!enabled) {
+    return {
+      ok: false,
+      error: `模型「${entry.displayName || entryId}」未在 IDE 设置中启用。`,
+      failureKind: 'no-entry',
+    };
+  }
+  return resolveIdeEntryRuntimeConfig(entry);
 }
 
 /**

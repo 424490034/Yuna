@@ -6,6 +6,7 @@ import type { LocalLlmSnapshot } from '../../../../../../../shared/localLlm/cont
 import type { VisionInputImage } from '../../../../../../../shared/localLlm/vision';
 import { isRemoteModelId } from '../../../../../../../shared/localLlm/remote';
 import { localLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 一条视觉对话记录
 export interface VisionTurnItem {
@@ -22,6 +23,8 @@ interface UseVisionWorkspaceInput {
 
 // 视觉工作台状态与操作
 export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
+  // 读取界面翻译函数
+  const t = useLocalLlmT();
   // 本地可用视觉模型列表
   const visionModels = useMemo(
     () => snapshot.models.filter((m) => m.loadable && m.resources?.hasMmproj),
@@ -95,14 +98,14 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
           }
           // 若实例进入故障态立即报错返回，不再空等 120 秒
           if (s.instances.some((i) => i.modelId === targetId && i.state === 'faulted')) {
-            setError('模型加载失败（引擎报告故障），请检查显存或查看运行日志');
+            setError(t('llm.模型加载失败（引擎报告故障），请检查显存或查看运行日志'));
             return false;
           }
         }
-        setError('模型加载超时，请检查显存占用后重试');
+        setError(t('llm.模型加载超时，请检查显存占用后重试'));
         return false;
       } catch {
-        setError('模型加载失败，请查看运行日志确认模型与 mmproj 文件是否完整');
+        setError(t('llm.模型加载失败，请查看运行日志确认模型与 mmproj 文件是否完整'));
         return false;
       } finally {
         setLoadingModel(false);
@@ -116,7 +119,7 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
     };
     loadPromiseRef.current = entry;
     return entry.promise;
-  }, []);
+  }, [t]);
 
   // 手动点击加载模型按钮
   const handleLoadModel = useCallback(() => {
@@ -139,11 +142,11 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
         if (res.message) setError(res.message);
       }
     } catch {
-      setError('读取图片失败，请确认文件未被占用且格式正确');
+      setError(t('llm.读取图片失败，请确认文件未被占用且格式正确'));
     } finally {
       setMediaBusy(null);
     }
-  }, [mediaBusy]);
+  }, [mediaBusy, t]);
 
   // 选择本地视频并抽帧
   const pickVideo = useCallback(async () => {
@@ -153,27 +156,27 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
     try {
       const res = await localLlmApi.visionPickMedia({ kind: 'video' });
       if (res.canceled || !res.videoPath) return;
-      setVideoNote(`正在抽取 ${frameCount} 帧画面…`);
+      setVideoNote(t('llm.正在抽取 {{p0}} 帧画面…', { p0: frameCount }));
       const out = await localLlmApi.visionExtractFrames({ videoPath: res.videoPath, frameCount });
       if (out.error || out.frames.length === 0) {
-        throw new Error(out.error || '未抽取到视频画面帧');
+        throw new Error(out.error || t('llm.未抽取到视频画面帧'));
       }
       setImages(out.frames.map((f) => ({ dataUrl: f.dataUrl, label: f.timeLabel })));
-      setVideoNote(`${out.videoName} · 时长 ${out.durationSec}s · 已抽 ${out.frames.length} 帧`);
+      setVideoNote(t('llm.{{p0}} · 时长 {{p1}}s · 已抽 {{p2}} 帧', { p0: out.videoName, p1: out.durationSec, p2: out.frames.length }));
     } catch (e) {
       setVideoNote(null);
-      setError(`视频抽帧失败：${e instanceof Error ? e.message : '请确认视频格式受支持'}`);
+      setError(t('llm.视频抽帧失败：{{p0}}', { p0: e instanceof Error ? e.message : t('llm.请确认视频格式受支持') }));
     } finally {
       setMediaBusy(null);
     }
-  }, [frameCount, mediaBusy]);
+  }, [frameCount, mediaBusy, t]);
 
   // 粘贴图片入附件（过滤单张超过 10MB 的文件）
   const pasteImages = useCallback((files: File[]) => {
     const big = files.filter((f) => f.size > 10 * 1024 * 1024);
     const okFiles = files.filter((f) => f.size <= 10 * 1024 * 1024).slice(0, 16);
     if (big.length) {
-      setError(`已跳过 ${big.length} 张超过 10MB 的大图，请压缩后再粘贴`);
+      setError(t('llm.已跳过 {{p0}} 张超过 10MB 的大图，请压缩后再粘贴', { p0: big.length }));
     }
     for (const file of okFiles) {
       const reader = new FileReader();
@@ -185,7 +188,7 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
       };
       reader.readAsDataURL(file);
     }
-  }, []);
+  }, [t]);
 
   // 清除当前附加素材
   const clearImages = useCallback(() => {
@@ -198,11 +201,11 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
     const text = prompt.trim();
     if (!text || sending || loadingModel || busyRef.current) return;
     if (!modelId) {
-      setError('请先在上方部署或选择本地视觉模型');
+      setError(t('llm.请先在上方部署或选择本地视觉模型'));
       return;
     }
     if (images.length === 0 && turns.length === 0) {
-      setError('请先选择图片或视频抽帧后再提问');
+      setError(t('llm.请先选择图片或视频抽帧后再提问'));
       return;
     }
     busyRef.current = true;
@@ -217,19 +220,19 @@ export function useVisionWorkspace({ snapshot }: UseVisionWorkspaceInput) {
       const history = turns.slice(-8).map((t) => ({ role: t.role, text: t.text }));
       const result = await localLlmApi.visionChat({ modelId, prompt: text, images, maxTokens: 1024, history });
       if (!result.ok || !result.text) {
-        setError(result.error || '视觉理解请求失败');
+        setError(result.error || t('llm.视觉理解请求失败'));
         return;
       }
       setTurns((prev) => [...prev, { role: 'user', text, thumbs }, { role: 'assistant', text: result.text as string }]);
       setPrompt('');
       // 保留参考素材供继续追问（可在界面点击清除附件移除）
     } catch {
-      setError('视觉理解请求超时或网络中断，请稍后重试');
+      setError(t('llm.视觉理解请求超时或网络中断，请稍后重试'));
     } finally {
       busyRef.current = false;
       setSending(false);
     }
-  }, [ensureLoaded, images, isReady, loadingModel, modelId, prompt, sending, turns]);
+  }, [ensureLoaded, images, isReady, loadingModel, modelId, prompt, sending, t, turns]);
 
   return {
     visionModels, modelId, setChosenId, prompt, setPrompt, images, videoNote, turns, frameCount, setFrameCount,

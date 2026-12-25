@@ -13,6 +13,7 @@ import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { RailItem } from '../../theme/plinthShell.styles';
 import { useLocalLlmWindowActions } from '../../hooks/useLocalLlmWindowActions';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 /** 菜单锚点容器 */
 const Wrap = styled.div`
@@ -68,6 +69,8 @@ const DangerItem = styled(Item)`
 
 /** 本地模型窗口「窗口操作」菜单 */
 export function WindowActionsMenu(): ReactElement {
+	/** 界面文案翻译函数 */
+	const t = useLocalLlmT();
 	/** 窗口操作状态 */
 	const { maximized, busy, refresh, minimize, toggleMaximize, close } = useLocalLlmWindowActions();
 	/** 菜单是否展开 */
@@ -132,14 +135,14 @@ export function WindowActionsMenu(): ReactElement {
 				ref={buttonRef}
 				type="button"
 				$active={open}
-				title="窗口操作"
-				aria-label="窗口操作"
+				title={t('llm.窗口操作')}
+				aria-label={t('llm.窗口操作')}
 				aria-haspopup="menu"
 				aria-expanded={open}
 				onClick={toggle}
 			>
 				<MoreOutlined />
-				<span>窗口</span>
+				<span>{t('llm.窗口')}</span>
 			</RailItem>
 			{open ? (
 				<Panel
@@ -147,19 +150,19 @@ export function WindowActionsMenu(): ReactElement {
 					$left={pos.left}
 					$top={pos.top}
 					role="menu"
-					aria-label="窗口操作菜单"
+					aria-label={t('llm.窗口操作菜单')}
 				>
 					<Item type="button" role="menuitem" disabled={busy} onClick={() => runAndClose(minimize)}>
 						<MinusOutlined />
-						<span>最小化</span>
+						<span>{t('llm.最小化')}</span>
 					</Item>
 					<Item type="button" role="menuitem" disabled={busy} onClick={() => runAndClose(toggleMaximize)}>
 						{maximized ? <BlockOutlined /> : <BorderOutlined />}
-						<span>{maximized ? '还原窗口' : '最大化'}</span>
+						<span>{maximized ? t('llm.还原窗口') : t('llm.最大化')}</span>
 					</Item>
 					<DangerItem type="button" role="menuitem" disabled={busy} onClick={() => runAndClose(close)}>
 						<CloseOutlined />
-						<span>关闭窗口</span>
+						<span>{t('llm.关闭窗口')}</span>
 					</DangerItem>
 				</Panel>
 			) : null}

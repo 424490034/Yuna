@@ -11,7 +11,6 @@ import {
   StopOutlined,
 } from '@ant-design/icons';
 import {
-  LOCAL_LLM_UNAVAILABLE_MESSAGE,
   type LocalLlmDiscoverFile,
   type LocalLlmDiscoverModel,
   type LocalLlmModelDownloadStatus,
@@ -36,6 +35,7 @@ import {
   RecommendRow,
   RecommendText,
 } from './discoverDialogStyled';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 是否运行中的下载
 function isActive(task: LocalLlmModelDownloadStatus | null): boolean {
@@ -79,6 +79,8 @@ interface DiscoverResultsProps {
 // 搜索结果列表
 export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
   const { downloadTask, models, recommendedOf } = props;
+  // 界面翻译函数
+  const t = useLocalLlmT();
   // 按本机可运行判断排序：有推荐 fits 文件的仓库优先
   const ordered = useMemo(() => {
     if (!models) {
@@ -96,35 +98,35 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
   if (props.loading) {
     return (
       <Notice>
-        <Spin size="small" /> 正在搜索…
+        <Spin size="small" /> {t('llm.正在搜索…')}
       </Notice>
     );
   }
   if (props.failed) {
-    return <Notice>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</Notice>;
+    return <Notice>{t('llm.此功能为增值功能，请联系开发者开通或获取支持。')}</Notice>;
   }
   if (props.models === null) {
-    return <Notice>输入关键词后搜索 Hugging Face 上的 GGUF 仓库。</Notice>;
+    return <Notice>{t('llm.输入关键词后搜索 Hugging Face 上的 GGUF 仓库。')}</Notice>;
   }
   if (props.models.length === 0) {
-    return <Notice>没有找到匹配的 GGUF 仓库。</Notice>;
+    return <Notice>{t('llm.没有找到匹配的 GGUF 仓库。')}</Notice>;
   }
   return (
     <>
       <TierRow>
-        <TierLabel>换个显存档位看看：</TierLabel>
+        <TierLabel>{t('llm.换个显存档位看看：')}</TierLabel>
         {VRAM_TIERS_GB.map((tier) => (
           <TabPill key={tier} type="button" $active={tier === props.tierGb} onClick={() => props.onTier(tier)}>
-            {tier >= 24 ? '24 GB 以上' : `${tier} GB`}
+            {tier >= 24 ? t('llm.24 GB 以上') : `${tier} GB`}
           </TabPill>
         ))}
         {props.probing ? (
           <span>
-            <Spin size="small" /> 正在判断本机可运行性…
+            <Spin size="small" /> {t('llm.正在判断本机可运行性…')}
           </span>
         ) : null}
       </TierRow>
-      <ResultList aria-label="Hugging Face GGUF 搜索结果">
+      <ResultList aria-label={t('llm.Hugging Face GGUF 搜索结果')}>
       {ordered.map((model) => {
         const badge = props.badgeOf(model);
         const recommended = props.recommendedOf(model);
@@ -139,26 +141,34 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
               type="text"
               size="small"
               icon={<FileSearchOutlined />}
-              title="查看 GGUF 文件"
-              aria-label={`查看 ${model.id} 的 GGUF 文件`}
+              title={t('llm.查看 GGUF 文件')}
+              aria-label={t('llm.查看 {{p0}} 的 GGUF 文件', { p0: model.id })}
               loading={props.filesLoadingId === model.id}
               disabled={props.filesLoadingId !== null && props.filesLoadingId !== model.id}
               onClick={() => props.onOpenFiles(model.id)}
             />
           </RepoHeader>
           <RepoMeta>
-            下载 {formatCount(model.downloads)} · 点赞 {formatCount(model.likes)} ·{' '}
-            {model.gated ? '需要授权' : '公开'} · {model.ggufFiles.length} 个 GGUF 文件
+            {t('llm.下载 {{p0}} · 点赞 {{p1}} · {{p2}} · {{p3}} 个 GGUF 文件', {
+              p0: formatCount(model.downloads),
+              p1: formatCount(model.likes),
+              p2: model.gated ? t('llm.需要授权') : t('llm.公开'),
+              p3: model.ggufFiles.length,
+            })}
           </RepoMeta>
           {model.ggufFiles.length > 0 ? (
-            <RepoMeta>{model.ggufFiles.slice(0, 4).join('、')}</RepoMeta>
+            <RepoMeta>{model.ggufFiles.slice(0, 4).join(t('llm.、'))}</RepoMeta>
           ) : null}
           {recommended ? (
             <RecommendRow>
               <RecommendText>
-                推荐文件：{recommended.quantization ?? recommended.name}（约{' '}
-                {recommended.sizeBytes === null ? '未知' : formatBytes(recommended.sizeBytes)}
-                ），这台电脑可以跑起来
+                {t('llm.推荐文件：{{p0}}（约 {{p1}}），这台电脑可以跑起来', {
+                  p0: recommended.quantization ?? recommended.name,
+                  p1:
+                    recommended.sizeBytes === null
+                      ? t('llm.未知')
+                      : formatBytes(recommended.sizeBytes),
+                })}
               </RecommendText>
               <Button
                 type="primary"
@@ -173,23 +183,23 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
                 disabled={recommended.downloaded || isActive(downloadTask)}
                 onClick={() => props.onDownload(model.id, recommended)}
               >
-                下载这个
+                {t('llm.下载这个')}
               </Button>
             </RecommendRow>
           ) : null}
           {props.detailId === model.id ? (
-            <FileList aria-label={`${model.id} 的 GGUF 文件`}>
+            <FileList aria-label={t('llm.{{p0}} 的 GGUF 文件', { p0: model.id })}>
               {props.detailFailed
-                ? LOCAL_LLM_UNAVAILABLE_MESSAGE
+                ? t('llm.此功能为增值功能，请联系开发者开通或获取支持。')
                 : props.detailFiles.length === 0
-                  ? '没有可用的 GGUF 文件详情。'
+                  ? t('llm.没有可用的 GGUF 文件详情。')
                   : props.detailFiles.map((file) => (
                       <FileRow key={file.name}>
                         <FileInfo>
                           {file.name} ·{' '}
-                          {file.sizeBytes === null ? '大小未知' : formatBytes(file.sizeBytes)} ·{' '}
-                          {file.quantization ?? '未知量化'}
-                          {file.downloaded ? ' · 已下载' : ''}
+                          {file.sizeBytes === null ? t('llm.大小未知') : formatBytes(file.sizeBytes)} ·{' '}
+                          {file.quantization ?? t('llm.未知量化')}
+                          {file.downloaded ? ` · ${t('llm.已下载')}` : ''}
                         </FileInfo>
                         <ChipPill
                           $tone={
@@ -201,9 +211,9 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
                                   ? 'danger'
                                   : 'neutral'
                           }
-                          title={fitLabel(file.fit)}
+                          title={fitLabel(file.fit, t)}
                         >
-                          {fitLabel(file.fit)}
+                          {fitLabel(file.fit, t)}
                         </ChipPill>
                         <Button
                           type="text"
@@ -217,8 +227,8 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
                               <DownloadOutlined />
                             )
                           }
-                          title="下载此 GGUF 文件"
-                          aria-label={`下载 ${file.name}`}
+                          title={t('llm.下载此 GGUF 文件')}
+                          aria-label={t('llm.下载 {{p0}}', { p0: file.name })}
                           loading={
                             downloadTask?.repoId === model.id &&
                             downloadTask.fileName === file.name &&
@@ -243,27 +253,38 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
                 <DownloadMeta>
                   <span>
                     {downloadTask.state === 'done'
-                      ? `${downloadTask.fileName} 下载完成，模型目录会自动重扫。`
+                      ? t('llm.{{p0}} 下载完成，模型目录会自动重扫。', {
+                          p0: downloadTask.fileName,
+                        })
                       : downloadTask.state === 'cancelled'
-                        ? `${downloadTask.fileName} 已取消下载，可重新点击下载继续（保留断点）。`
+                        ? t('llm.{{p0}} 已取消下载，可重新点击下载继续（保留断点）。', {
+                            p0: downloadTask.fileName,
+                          })
                         : downloadTask.state === 'failed'
-                          ? `${downloadTask.fileName} 下载失败：${downloadTask.error ?? '未知错误'}`
-                          : `${downloadTask.fileName}：${downloadTask.state} · ${
-                              downloadTask.totalBytes
+                          ? t('llm.{{p0}} 下载失败：{{p1}}', {
+                              p0: downloadTask.fileName,
+                              p1: downloadTask.error ?? t('llm.未知错误'),
+                            })
+                          : t('llm.{{p0}}：{{p1}} · {{p2}}', {
+                              p0: downloadTask.fileName,
+                              p1: downloadTask.state,
+                              p2: downloadTask.totalBytes
                                 ? `${Math.min(
                                     100,
-                                    Math.round((downloadTask.loadedBytes / downloadTask.totalBytes) * 100),
+                                    Math.round(
+                                      (downloadTask.loadedBytes / downloadTask.totalBytes) * 100,
+                                    ),
                                   )}%`
-                                : `${downloadTask.loadedBytes} 字节`
-                            }`}
+                                : t('llm.{{p0}} 字节', { p0: downloadTask.loadedBytes }),
+                            })}
                   </span>
                   {isActive(downloadTask) ? (
                     <Button
                       type="text"
                       size="small"
                       icon={<StopOutlined />}
-                      title="取消下载"
-                      aria-label="取消下载"
+                      title={t('llm.取消下载')}
+                      aria-label={t('llm.取消下载')}
                       loading={props.cancelLoading}
                       disabled={props.cancelLoading}
                       onClick={props.onCancel}
@@ -272,7 +293,7 @@ export function DiscoverResults(props: DiscoverResultsProps): ReactElement {
                 </DownloadMeta>
               ) : null}
               {props.downloadRequestFailed ? (
-                <DownloadMeta>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</DownloadMeta>
+                <DownloadMeta>{t('llm.此功能为增值功能，请联系开发者开通或获取支持。')}</DownloadMeta>
               ) : null}
             </FileList>
           ) : null}

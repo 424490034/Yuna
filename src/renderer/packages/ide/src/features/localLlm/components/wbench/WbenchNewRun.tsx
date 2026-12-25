@@ -12,15 +12,22 @@ import type {
 } from '../../../../../../../../shared/localLlm/writingBench';
 import { BUILTIN_PROMPTS, randomSeeds } from '../../../../../../../../shared/localLlm/writingBench';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 字段
 const Field = styled.label`
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: 10px;
+  gap: 8px;
   color: ${theme.textMuted};
   font-size: var(--void-font-size-xs);
+`;
+
+// 表单纵向区块
+const FormStack = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 `;
 
 // 行
@@ -28,7 +35,7 @@ const Row = styled.div`
   display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 `;
 
 // 提示
@@ -58,6 +65,8 @@ interface WbenchNewRunProps {
 
 // 新建运行表单
 export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 标签
   const [label, setLabel] = useState('');
   // 选中的提示词 id
@@ -115,9 +124,9 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
   const promptOptions = useMemo(
     () => [...BUILTIN_PROMPTS, ...customPrompts].map((prompt) => ({
       value: prompt.id,
-      label: prompt.builtin ? prompt.title : `${prompt.title}（自定义）`,
+      label: prompt.builtin ? prompt.title : t('llm.{{p0}}（自定义）', { p0: prompt.title }),
     })),
-    [customPrompts],
+    [customPrompts, t],
   );
 
   // 提交
@@ -132,7 +141,7 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
       load: null,
     }));
     props.onCreate({
-      label: label.trim() || '写作基准',
+      label: label.trim() || t('llm.写作基准'),
       prompts,
       candidates,
       seeds: randomSeeds(seedCount, Math.random),
@@ -141,13 +150,13 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
   };
 
   return (
-    <div>
+    <FormStack>
       <Field>
-        <span>运行名称</span>
+        <span>{t('llm.运行名称')}</span>
         <Input value={label} onChange={(event) => setLabel(event.target.value)} />
       </Field>
       <Field>
-        <span>提示词（内置场景 + 自定义）</span>
+        <span>{t('llm.提示词（内置场景 + 自定义）')}</span>
         <Select
           mode="multiple"
           value={promptIds}
@@ -156,15 +165,15 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
         />
       </Field>
       <Field>
-        <span>添加自定义提示词（持久化保存）</span>
+        <span>{t('llm.添加自定义提示词（持久化保存）')}</span>
         <Input
-          placeholder="提示词名称"
+          placeholder={t('llm.提示词名称')}
           value={newPromptTitle}
           onChange={(e) => setNewPromptTitle(e.target.value)}
         />
         <Input.TextArea
           rows={3}
-          placeholder="场景说明与写作要求（模型将按此提示写作）"
+          placeholder={t('llm.场景说明与写作要求（模型将按此提示写作）')}
           value={newPromptText}
           onChange={(e) => setNewPromptText(e.target.value)}
         />
@@ -175,7 +184,7 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
             disabled={savingPrompt || !newPromptTitle.trim() || !newPromptText.trim()}
             onClick={() => void addCustomPrompt()}
           >
-            保存并选用这条提示词
+            {t('llm.保存并选用这条提示词')}
           </Button>
         </div>
       </Field>
@@ -199,14 +208,14 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
                     .finally(() => setSavingPrompt(false));
                 }}
               >
-                删除
+                {t('llm.删除')}
               </Button>
             </div>
           ))}
         </Hint>
       ) : null}
       <Field>
-        <span>候选模型（每个模型一个候选）</span>
+        <span>{t('llm.候选模型（每个模型一个候选）')}</span>
         <Select
           mode="multiple"
           value={candidateModelIds}
@@ -216,20 +225,20 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
       </Field>
       <Row>
         <Field>
-          <span>温度</span>
+          <span>{t('llm.温度')}</span>
           <InputNumber min={0} max={2} step={0.1} value={temperature} onChange={(value) => setTemperature(typeof value === 'number' ? value : 0.8)} />
         </Field>
         <Field>
-          <span>种子数</span>
+          <span>{t('llm.种子数')}</span>
           <InputNumber min={1} max={5} value={seedCount} onChange={(value) => setSeedCount(typeof value === 'number' ? value : 1)} />
         </Field>
         <Field>
-          <span>最大 token</span>
+          <span>{t('llm.最大 token')}</span>
           <InputNumber min={32} max={8192} value={maxTokens} onChange={(value) => setMaxTokens(typeof value === 'number' ? value : 600)} />
         </Field>
       </Row>
       <Hint>
-        输出数 = 提示词 × 候选 × 种子。运行后为同提示词、同种子的不同候选自动配对，由你投票（或让评审模型裁决）。
+        {t('llm.输出数 = 提示词 × 候选 × 种子。运行后为同提示词、同种子的不同候选自动配对，由你投票（或让评审模型裁决）。')}
       </Hint>
       <Button
         type="primary"
@@ -237,8 +246,8 @@ export function WbenchNewRun(props: WbenchNewRunProps): ReactElement {
         disabled={props.busy || promptIds.length === 0 || candidateModelIds.length === 0}
         onClick={submit}
       >
-        创建并开始
+        {t('llm.创建并开始')}
       </Button>
-    </div>
+    </FormStack>
   );
 }

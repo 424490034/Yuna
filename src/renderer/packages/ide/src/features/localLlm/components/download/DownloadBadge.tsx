@@ -6,11 +6,14 @@ import type { ReactElement } from 'react';
 import { DownloadOutlined } from '@ant-design/icons';
 import type { LocalLlmModelDownloadStatus } from '../../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { DownloadManagerDialog } from './DownloadManagerDialog';
 import { BadgeButton } from './downloadCenterStyled';
 
 // 顶栏下载胶囊
 export function DownloadBadge(): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 弹窗开关
   const [open, setOpen] = useState(false);
   // 当前任务列表
@@ -47,8 +50,8 @@ export function DownloadBadge(): ReactElement {
       <BadgeButton
         type="button"
         $active={pendingCount > 0}
-        title="打开下载管理（查看进度、暂停与断点续传）"
-        aria-label="打开下载管理"
+        title={t('llm.打开下载管理（查看进度、暂停与断点续传）')}
+        aria-label={t('llm.打开下载管理')}
         onClick={() => setOpen(true)}
       >
         <DownloadOutlined />

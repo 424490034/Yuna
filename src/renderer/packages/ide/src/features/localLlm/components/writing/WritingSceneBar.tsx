@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { Button } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import { Chip, SceneBar, SceneHeading, SceneMeta, SceneName } from './writingEditorStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 场景栏属性
 interface WritingSceneBarProps {
@@ -17,14 +18,16 @@ interface WritingSceneBarProps {
 
 // 场景标题栏
 export function WritingSceneBar(props: WritingSceneBarProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   return (
     <SceneBar>
       <SceneHeading>
-        <SceneName>{props.title || '未命名场景'}</SceneName>
+        <SceneName>{props.title || t('llm.未命名场景')}</SceneName>
         <Chip>{props.statusLabel}</Chip>
       </SceneHeading>
       <SceneMeta>
-        <span>{props.wordCount} 字</span>
+        <span>{t('llm.{{p0}} 字', { p0: props.wordCount })}</span>
         <Button
           type="primary"
           size="small"
@@ -33,7 +36,7 @@ export function WritingSceneBar(props: WritingSceneBarProps): ReactElement {
           disabled={props.saving}
           onClick={props.onSaveText}
         >
-          保存正文
+          {t('llm.保存正文')}
         </Button>
       </SceneMeta>
     </SceneBar>

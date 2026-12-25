@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { Button, Select } from 'antd';
 import { WHISPER_MODELS, type VoiceGet } from '../../../../../../../../shared/localLlm/voice';
 import { Card, Row } from './voiceWorkspaceStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 下载卡属性
 interface VoiceDownloadCardProps {
@@ -17,25 +18,27 @@ interface VoiceDownloadCardProps {
 
 // 资源下载卡
 export function VoiceDownloadCard(props: VoiceDownloadCardProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   return (
     <Card>
-      <strong>下载</strong>
+      <strong>{t('llm.下载')}</strong>
       <Row>
         <Button
           size="small"
           loading={props.busy}
           disabled={props.busy}
-          onClick={() => props.onDownload({ kind: 'whisper-build', gpu: false }, 'whisper.cpp（CPU）')}
+          onClick={() => props.onDownload({ kind: 'whisper-build', gpu: false }, t('llm.whisper.cpp（CPU）'))}
         >
-          下载 whisper.cpp（CPU）
+          {t('llm.下载 whisper.cpp（CPU）')}
         </Button>
         <Button
           size="small"
           loading={props.busy}
           disabled={props.busy}
-          onClick={() => props.onDownload({ kind: 'whisper-build', gpu: true }, 'whisper.cpp（CUDA）')}
+          onClick={() => props.onDownload({ kind: 'whisper-build', gpu: true }, t('llm.whisper.cpp（CUDA）'))}
         >
-          下载 whisper.cpp（CUDA）
+          {t('llm.下载 whisper.cpp（CUDA）')}
         </Button>
       </Row>
       <Row>
@@ -49,9 +52,9 @@ export function VoiceDownloadCard(props: VoiceDownloadCardProps): ReactElement {
           size="small"
           loading={props.busy}
           disabled={props.busy}
-          onClick={() => props.onDownload({ kind: 'whisper-model', file: props.whisperFile }, '语音识别模型')}
+          onClick={() => props.onDownload({ kind: 'whisper-model', file: props.whisperFile }, t('llm.语音识别模型'))}
         >
-          下载语音识别模型
+          {t('llm.下载语音识别模型')}
         </Button>
       </Row>
       <Row>
@@ -59,14 +62,14 @@ export function VoiceDownloadCard(props: VoiceDownloadCardProps): ReactElement {
           size="small"
           loading={props.busy}
           disabled={props.busy}
-          onClick={() => props.onDownload({ kind: 'tts' }, '朗读模型')}
+          onClick={() => props.onDownload({ kind: 'tts' }, t('llm.朗读模型'))}
         >
-          下载朗读模型（Soprano + 声学投影）
+          {t('llm.下载朗读模型（Soprano + 声学投影）')}
         </Button>
       </Row>
       {props.busy && props.onCancel ? (
         <Row>
-          <Button size="small" danger onClick={props.onCancel}>取消下载</Button>
+          <Button size="small" danger onClick={props.onCancel}>{t('llm.取消下载')}</Button>
         </Row>
       ) : null}
     </Card>

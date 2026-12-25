@@ -9,6 +9,7 @@ import { Button } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import type { LocalLlmInstallableModule } from '../../../../../../../shared/localLlm/contracts';
 import type { LocalLlmAction } from '../hooks/useLocalLlmController';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import {
   DistributionLabel,
   DistributionRow,
@@ -29,13 +30,14 @@ interface DistributionInstallListProps {
 export function DistributionInstallList(
   props: DistributionInstallListProps,
 ): ReactElement | null {
+  const t = useLocalLlmT();
   if (props.modules.length === 0) {
     return null;
   }
   const busy = props.pending.has('installModule');
   return (
-    <DistributionSection role="group" aria-label="可安装的模块版本">
-      <DistributionLabel>可安装版本：</DistributionLabel>
+    <DistributionSection role="group" aria-label={t('llm.可安装的模块版本')}>
+      <DistributionLabel>{t('llm.可安装版本：')}</DistributionLabel>
       {props.modules.map((item) => (
         <DistributionRow key={`${item.moduleId}@${item.moduleVersion}`}>
           <DistributionLabel>
@@ -46,8 +48,8 @@ export function DistributionInstallList(
             shape="circle"
             size="small"
             icon={<DownloadOutlined />}
-            title={`下载并安装 ${item.moduleVersion}`}
-            aria-label={`下载并安装 ${item.moduleVersion}`}
+            title={t('llm.下载并安装 {{p0}}', { p0: item.moduleVersion })}
+            aria-label={t('llm.下载并安装 {{p0}}', { p0: item.moduleVersion })}
             loading={busy}
             disabled={busy}
             onClick={() => {

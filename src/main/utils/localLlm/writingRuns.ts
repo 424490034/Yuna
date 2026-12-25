@@ -17,8 +17,8 @@ import { WRITING_JOB_KINDS } from '../../../shared/localLlm/writing';
 import type { AdventureRunsService } from './adventureRuns';
 import { checkWritingId, type WritingStore } from './writingStore';
 import type { LocalLlmModeSampling } from '../../../shared/localLlm/contracts';
-import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
-import { getOpenRouterRuntime } from './openRouterRuntime';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
 import { getRemoteRuntime } from './remoteRuntime';
 
@@ -289,10 +289,9 @@ ${rec.webContext}` : '');
         return value.choices?.[0]?.message?.content ?? '';
       }
       if (cloudModel) {
-        const router = getOpenRouterRuntime(this.deps.service);
-        if (!router) throw new Error('OpenRouter 服务不可用。');
-        const result = await router.chat({
-          model: model.modelId.slice(CLOUD_ID_PREFIX.length),
+        const runtime = getIdeCloudRuntime(this.deps.service);
+        const result = await runtime.chat({
+          model: model.modelId,
           messages: [
             { role: 'system', content: system },
             { role: 'user', content: userText },
@@ -300,8 +299,7 @@ ${rec.webContext}` : '');
           ...modeSamplingRequestFields(sampling, { maxTokens: 1024 }),
         });
         if (!result.ok) throw new Error(result.error);
-        const value = result.value as { choices?: { message?: { content?: string } }[] };
-        return value.choices?.[0]?.message?.content ?? '';
+        return result.value.choices[0]?.message.content ?? '';
       }
       if (!client) throw new Error('本地模型引擎尚未就绪。');
       const result = await client.chatCompletions(

@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 import type { ReactElement } from 'react';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { buildAreaPoints, buildCurvePoints } from '../../utils/downloadFormat';
 import { CardHint, PanelCard } from './monitorStyled';
 
@@ -58,6 +59,8 @@ interface HistoryCurveProps {
 
 // 历史曲线卡
 export function HistoryCurve({ title, unit, values, maxScale, formatValue }: HistoryCurveProps): ReactElement {
+  // 读取当前界面语言的翻译函数
+  const t = useLocalLlmT();
   // 折线与面积坐标（memo 避免每次轮询重复计算）
   const { linePoints, areaPoints, summary } = useMemo(() => {
     const line = buildCurvePoints(values, VIEW_W, VIEW_H, maxScale);
@@ -80,15 +83,25 @@ export function HistoryCurve({ title, unit, values, maxScale, formatValue }: His
         {summary.current !== null ? formatValue(summary.current) : '—'} {summary.current !== null ? unit : ''}
       </CurrentValue>
       {linePoints ? (
-        <CurveSvg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} preserveAspectRatio="none" aria-label={`${title}历史曲线`}>
+        <CurveSvg
+          viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+          preserveAspectRatio="none"
+          aria-label={t('llm.{{p0}}曲线', { p0: title })}
+        >
           {areaPoints ? <CurveArea points={areaPoints} /> : null}
           <CurveLine points={linePoints} />
         </CurveSvg>
       ) : (
-        <CardHint>采样器刚启动，等待积累时间序列点…</CardHint>
+        <CardHint>{t('llm.采样器刚启动，等待积累时间序列点…')}</CardHint>
       )}
       <CardHint>
-        {summary.peak !== null ? `窗口峰值 ${formatValue(summary.peak)} ${unit} · 共 ${values.length} 个采样点` : '每秒采样一次，最多保留最近 60 秒曲线'}
+        {summary.peak !== null
+          ? t('llm.窗口峰值 {{p0}} {{p1}} · 共 {{p2}} 个采样点', {
+              p0: formatValue(summary.peak),
+              p1: unit,
+              p2: values.length,
+            })
+          : t('llm.每秒采样一次，最多保留最近 60 秒曲线')}
       </CardHint>
     </PanelCard>
   );

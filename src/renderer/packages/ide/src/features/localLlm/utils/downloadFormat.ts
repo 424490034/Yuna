@@ -1,19 +1,22 @@
 /**
  * 下载速度 / 剩余时间与曲线几何纯计算工具。
  */
+import { defaultT, type TFunction } from '../../../../../agent-chat/src/i18n';
 
 // 格式化下载剩余时间为简短中文文案
-export function formatDownloadEta(seconds: number | null | undefined): string {
+export function formatDownloadEta(seconds: number | null | undefined, t: TFunction = defaultT): string {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
-    return '估算中';
+    return t('llm.估算中');
   }
   const total = Math.ceil(seconds);
   if (total < 60) {
-    return `${total} 秒`;
+    return t('llm.{{p0}} 秒', { p0: total });
   }
   const minutes = Math.floor(total / 60);
   const rest = total % 60;
-  return rest === 0 ? `${minutes} 分钟` : `${minutes} 分 ${rest} 秒`;
+  return rest === 0
+    ? t('llm.{{p0}} 分钟', { p0: minutes })
+    : t('llm.{{p0}} 分 {{p1}} 秒', { p0: minutes, p1: rest });
 }
 
 // 计算 SVG 折线 points 属性字符串（viewBox 尺寸由参数给出）

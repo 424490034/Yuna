@@ -1,10 +1,12 @@
 /**
  * 加载预设的可复用字段控件与字段布局。
  */
+import { useMemo } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { InputNumber, Select } from 'antd';
 import styled from 'styled-components';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 字段网格
 export const FieldGrid = styled.div`
@@ -51,10 +53,10 @@ export const FieldHint = styled.span`
 `;
 
 // 布尔开关选项
-const BOOLEAN_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: '', label: '引擎默认' },
-  { value: 'true', label: '开启' },
-  { value: 'false', label: '关闭' },
+const BOOLEAN_OPTIONS: Array<{ value: string; labelKey: string }> = [
+  { value: '', labelKey: 'llm.引擎默认' },
+  { value: 'true', labelKey: 'llm.开启' },
+  { value: 'false', labelKey: 'llm.关闭' },
 ];
 
 // 数值字段属性
@@ -81,6 +83,8 @@ interface NumberFieldProps {
 
 // 数值输入字段
 export function NumberField(props: NumberFieldProps): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   return (
     <Field>
       {props.action ? (
@@ -97,7 +101,7 @@ export function NumberField(props: NumberFieldProps): ReactElement {
         max={props.max}
         step={props.step}
         precision={props.precision}
-        placeholder="引擎默认"
+        placeholder={t('llm.引擎默认')}
         aria-label={props.label}
         controls
         onChange={(value) => props.onChange(value)}
@@ -123,6 +127,8 @@ interface SelectFieldProps<T extends string | number> {
 export function SelectField<T extends string | number>(
   props: SelectFieldProps<T>,
 ): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   return (
     <Field>
       <FieldLabel>{props.label}</FieldLabel>
@@ -130,7 +136,7 @@ export function SelectField<T extends string | number>(
         allowClear
         value={props.value}
         options={props.options}
-        placeholder="引擎默认"
+        placeholder={t('llm.引擎默认')}
         aria-label={props.label}
         onChange={(value) => props.onChange(value)}
       />
@@ -150,6 +156,13 @@ interface BooleanFieldProps {
 
 // 三态布尔开关字段，空值表示使用引擎默认
 export function BooleanField(props: BooleanFieldProps): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
+  // 当前语言下的布尔开关选项
+  const booleanOptions = useMemo(
+    () => BOOLEAN_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) })),
+    [t],
+  );
   // 把布尔值转换为下拉字符串值
   const current = props.value === undefined ? '' : props.value ? 'true' : 'false';
   return (
@@ -157,7 +170,7 @@ export function BooleanField(props: BooleanFieldProps): ReactElement {
       <FieldLabel>{props.label}</FieldLabel>
       <Select<string>
         value={current}
-        options={BOOLEAN_OPTIONS}
+        options={booleanOptions}
         aria-label={props.label}
         onChange={(next) =>
           props.onChange(next === '' ? undefined : next === 'true')

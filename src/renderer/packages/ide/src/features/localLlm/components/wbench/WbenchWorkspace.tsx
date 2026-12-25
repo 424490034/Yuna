@@ -19,10 +19,13 @@ import { localLlmApi } from '../../apis/localLlmApi';
 import { WbenchNewRun } from './WbenchNewRun';
 import { WbenchRunView } from './WbenchRunView';
 import { useWbenchJudge } from '../../hooks/useWbenchJudge';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { SideHead, SideTitle, List, ListItem, ListMeta, Main, Hint } from './wbenchWorkspaceStyled';
 
 // 写作基准工作区
 export function WbenchWorkspace(): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 运行列表
   const [list, setList] = useState<BenchRunEntry[]>([]);
   // 当前运行
@@ -41,9 +44,9 @@ export function WbenchWorkspace(): ReactElement {
     try {
       setList(await localLlmApi.wbenchList());
     } catch {
-      setError('无法读取写作基准列表');
+      setError(t('llm.无法读取写作基准列表'));
     }
-  }, []);
+  }, [t]);
 
   // 打开时读取列表与模型
   useEffect(() => {
@@ -73,9 +76,9 @@ export function WbenchWorkspace(): ReactElement {
       setRun(await localLlmApi.wbenchGet(id));
       setError(null);
     } catch {
-      setError('无法读取这次运行');
+      setError(t('llm.无法读取这次运行'));
     }
-  }, []);
+  }, [t]);
 
   // 新建并开始
   const create = useCallback(
@@ -98,12 +101,12 @@ export function WbenchWorkspace(): ReactElement {
         setRun(await localLlmApi.wbenchStart(saved.id));
         await refreshList();
       } catch {
-        setError('创建写作基准失败');
+        setError(t('llm.创建写作基准失败'));
       } finally {
         setBusy(false);
       }
     },
-    [refreshList],
+    [refreshList, t],
   );
 
   // 开始 / 继续
@@ -113,11 +116,11 @@ export function WbenchWorkspace(): ReactElement {
     try {
       setRun(await localLlmApi.wbenchStart(run.id));
     } catch {
-      setError('无法开始运行');
+      setError(t('llm.无法开始运行'));
     } finally {
       setBusy(false);
     }
-  }, [run]);
+  }, [run, t]);
 
   // 停止
   const stop = useCallback(async () => {
@@ -125,9 +128,9 @@ export function WbenchWorkspace(): ReactElement {
     try {
       await localLlmApi.wbenchStop(run.id);
     } catch {
-      setError('无法停止运行');
+      setError(t('llm.无法停止运行'));
     }
-  }, [run]);
+  }, [run, t]);
 
   // 删除
   const remove = useCallback(async () => {
@@ -138,11 +141,11 @@ export function WbenchWorkspace(): ReactElement {
       setRun(null);
       await refreshList();
     } catch {
-      setError('无法删除这次运行');
+      setError(t('llm.无法删除这次运行'));
     } finally {
       setBusy(false);
     }
-  }, [refreshList, run]);
+  }, [refreshList, run, t]);
 
   // 投票
   const vote = useCallback(
@@ -159,10 +162,10 @@ export function WbenchWorkspace(): ReactElement {
       try {
         setRun(await localLlmApi.wbenchSave(next));
       } catch {
-        setError('无法保存投票');
+        setError(t('llm.无法保存投票'));
       }
     },
-    [run],
+    [run, t],
   );
 
 
@@ -170,24 +173,24 @@ export function WbenchWorkspace(): ReactElement {
     <PageCanvas>
       <PageHeader>
         <HeadTitleBox>
-          <Eyebrow>基准对比 · 盲测投票</Eyebrow>
-          <ViewTitle>写作基准</ViewTitle>
-          <MetaLine>横向比较不同模型或参数写作输出，支持盲测投票与裁判模型评审。</MetaLine>
+          <Eyebrow>{t('llm.基准对比 · 盲测投票')}</Eyebrow>
+          <ViewTitle>{t('llm.写作基准')}</ViewTitle>
+          <MetaLine>{t('llm.横向比较不同模型或参数写作输出，支持盲测投票与裁判模型评审。')}</MetaLine>
         </HeadTitleBox>
         <HeadActions>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => {
             setRun(null);
-          }}>新建运行</Button>
+          }}>{t('llm.新建运行')}</Button>
         </HeadActions>
       </PageHeader>
       <CardGrid $template="310px minmax(0, 1fr)">
         <PlinthCard>
           <SideHead>
-            <SideTitle>写作基准</SideTitle>
+            <SideTitle>{t('llm.写作基准')}</SideTitle>
           </SideHead>
           <List>
 
-          {list.length === 0 ? <Hint>还没有运行。</Hint> : null}
+          {list.length === 0 ? <Hint>{t('llm.还没有运行。')}</Hint> : null}
           {list.map((entry) =>
             entry.ok ? (
               <ListItem
@@ -198,7 +201,7 @@ export function WbenchWorkspace(): ReactElement {
               >
                 <span>{entry.run.label}</span>
                 <ListMeta>
-                  {entry.run.outputs.length} 条输出 · {entry.run.pairs.length} 对
+                  {t('llm.{{p0}} 条输出 · {{p1}} 对', { p0: entry.run.outputs.length, p1: entry.run.pairs.length })}
                 </ListMeta>
               </ListItem>
             ) : (
@@ -218,14 +221,14 @@ export function WbenchWorkspace(): ReactElement {
                         await localLlmApi.wbenchDelete(entry.id);
                         await refreshList();
                       } catch {
-                        setError('删除损坏记录失败');
+                        setError(t('llm.删除损坏记录失败'));
                       } finally {
                         setBusy(false);
                       }
                     })()
                   }
                 >
-                  删除
+                  {t('llm.删除')}
                 </Button>
               </ListItem>
             ),

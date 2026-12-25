@@ -7,6 +7,7 @@ import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from '../../../../../../../shared/local
 import { localLlmApi } from '../apis/localLlmApi';
 import type { ReCreateDraft } from '../components/re/ReCreateDialog';
 import type { RePracticeTask } from '../../../../../../../shared/localLlm/rePractice';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // hook 依赖
 interface ReSessionsDeps {
@@ -30,6 +31,8 @@ const EMPTY_DRAFT: ReCreateDraft = {
 // 会话管理状态与动作
 export function useReSessions(deps: ReSessionsDeps) {
   const { onCloneInput, onSessionChange } = deps;
+  // 本地模型窗口翻译函数
+  const t = useLocalLlmT();
   // 会话列表
   const [sessions, setSessions] = useState<ReSessionSummary[]>([]);
   // RE 总览
@@ -57,14 +60,14 @@ export function useReSessions(deps: ReSessionsDeps) {
       setSessions(await localLlmApi.reSessions());
       setOverview(await localLlmApi.reOverview());
     } catch {
-      setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
     }
     try {
       setToolCount((await localLlmApi.reTools()).length);
     } catch {
       setToolCount(null);
     }
-  }, []);
+  }, [t]);
 
   // 首次挂载读取
   useEffect(() => {
@@ -85,12 +88,12 @@ export function useReSessions(deps: ReSessionsDeps) {
         onSessionChange(await localLlmApi.reSessionGet(id));
         setError(null);
       } catch {
-        setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+        setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
       } finally {
         setOpening(false);
       }
     },
-    [onSessionChange, opening],
+    [onSessionChange, opening, t],
   );
 
   // 新建会话（可选先克隆目标）
@@ -108,7 +111,7 @@ export function useReSessions(deps: ReSessionsDeps) {
             }
           : null;
       let created = await localLlmApi.reSessionCreate(
-        draft.title.trim() || (clone ? '新的克隆会话' : '新的逆向会话'),
+        draft.title.trim() || (clone ? t('llm.新的克隆会话') : t('llm.新的逆向会话')),
         undefined,
         clone,
       );
@@ -124,11 +127,11 @@ export function useReSessions(deps: ReSessionsDeps) {
       onSessionChange(created);
       await refresh();
     } catch {
-      setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
     } finally {
       setSubmitting(false);
     }
-  }, [draft, onCloneInput, onSessionChange, refresh, submitting]);
+  }, [draft, onCloneInput, onSessionChange, refresh, submitting, t]);
 
   // 删除会话
   const remove = useCallback(
@@ -138,10 +141,10 @@ export function useReSessions(deps: ReSessionsDeps) {
         onSessionChange(null);
         await refresh();
       } catch {
-        setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+        setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
       }
     },
-    [onSessionChange, refresh],
+    [onSessionChange, refresh, t],
   );
 
   // 从练习任务开始会话
@@ -160,13 +163,13 @@ export function useReSessions(deps: ReSessionsDeps) {
         await refresh();
         return true;
       } catch {
-        setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+        setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
         return false;
       } finally {
         startingTaskRef.current = false;
       }
     },
-    [onSessionChange, refresh],
+    [onSessionChange, refresh, t],
   );
 
   // 导出轨迹
@@ -175,13 +178,15 @@ export function useReSessions(deps: ReSessionsDeps) {
     setExporting(true);
     try {
       const result = await localLlmApi.reTracesExport();
-      setExportMessage(`已导出 ${result.count} 个会话到 ${result.path}`);
+      setExportMessage(
+        t('llm.已导出 {{p0}} 个会话到 {{p1}}', { p0: result.count, p1: result.path }),
+      );
     } catch {
-      setError(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      setError(t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`));
     } finally {
       setExporting(false);
     }
-  }, [exporting]);
+  }, [exporting, t]);
 
   return {
     sessions,

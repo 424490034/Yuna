@@ -3,7 +3,11 @@
  * @jest-environment node
  */
 import type { LocalLlmSnapshot } from '../../../../shared/localLlm/contracts';
+import { encodeIdeCloudModelKey } from '../../../../shared/localLlm/cloud';
 import { CODING_SYSTEM_PROMPT, runCodingChat, runModeChat } from '../codingChat';
+import { getIdeCloudRuntime } from '../ideCloudRuntime';
+
+jest.mock('../ideCloudRuntime', () => ({ getIdeCloudRuntime: jest.fn() }));
 
 describe('runCodingChat', () => {
   it('构造 system 提示与对话消息并返回模型文本', async () => {
@@ -43,20 +47,26 @@ describe('runCodingChat', () => {
     expect(CODING_SYSTEM_PROMPT).toContain('coding assistant');
   });
 
-  it('云模型 id 走 OpenRouter 分支（缺少配置路径时报错）', async () => {
+  it('IDE 云端复合引用原样交给云端运行时，不截断提供商', async () => {
+    const key = encodeIdeCloudModelKey({ providerId: 'prov-a', entryId: 'entry-b' });
+    const chat = jest.fn(async () => ({
+      ok: true as const,
+      value: { choices: [{ message: { content: 'cloud answer' }, finish_reason: 'stop' }] },
+    }));
+    (getIdeCloudRuntime as jest.Mock).mockReturnValue({ chat });
     const service = {
       getSnapshot: () => ({ instances: [], models: [] }) as unknown as LocalLlmSnapshot,
       refreshInstances: async () => undefined,
       loadInstance: async () => ({ fault: null }),
       getSupervisor: () => ({ getHttpClient: () => null }),
     };
-    await expect(
-      runModeChat(service, () => undefined, {
-        mode: 'coding',
-        systemPrompt: 'sys',
-        modelId: 'openrouter/a/b',
-        messages: [{ role: 'user', content: 'hi' }],
-      }),
-    ).rejects.toThrow('OpenRouter 服务不可用');
+    const result = await runModeChat(service, () => undefined, {
+      mode: 'coding',
+      systemPrompt: 'sys',
+      modelId: key,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(result.text).toBe('cloud answer');
+    expect(chat).toHaveBeenCalledWith(expect.objectContaining({ model: key }));
   });
 });

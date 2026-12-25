@@ -13,6 +13,7 @@ import {
 import { localLlmApi } from '../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 表单行
 const FieldRow = styled.div`
@@ -49,6 +50,8 @@ interface HfConvertDialogProps {
 
 // HF 转 GGUF 窗口
 export function HfConvertDialog(props: HfConvertDialogProps): ReactElement {
+  // 界面翻译
+  const t = useLocalLlmT();
   // HF 模型目录
   const [inputDir, setInputDir] = useState('');
   // 转换脚本路径（可选）
@@ -134,7 +137,7 @@ export function HfConvertDialog(props: HfConvertDialogProps): ReactElement {
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="HF 模型转为 GGUF"
+      title={t('llm.HF 模型转为 GGUF')}
       footer={null}
       width={640}
       destroyOnHidden
@@ -142,25 +145,25 @@ export function HfConvertDialog(props: HfConvertDialogProps): ReactElement {
       getContainer={getYunaRootPopupContainer}
     >
       <FieldRow>
-        <span>Hugging Face 模型目录（包含 config.json）</span>
+        <span>{t('llm.Hugging Face 模型目录（包含 config.json）')}</span>
         <Input
           value={inputDir}
-          placeholder="例如 C:\\models\\my-hf-model"
+          placeholder={t('llm.例如 C:\\\\models\\\\my-hf-model')}
           disabled={loading || running}
           onChange={(event) => setInputDir(event.target.value)}
         />
       </FieldRow>
       <FieldRow>
-        <span>convert_hf_to_gguf.py 脚本路径（可选，默认在运行时查找）</span>
+        <span>{t('llm.convert_hf_to_gguf.py 脚本路径（可选，默认在运行时查找）')}</span>
         <Input
           value={scriptPath}
-          placeholder="例如 C:\\llama.cpp\\convert_hf_to_gguf.py"
+          placeholder={t('llm.例如 C:\\\\llama.cpp\\\\convert_hf_to_gguf.py')}
           disabled={loading || running}
           onChange={(event) => setScriptPath(event.target.value)}
         />
       </FieldRow>
       <FieldRow>
-        <span>输出类型</span>
+        <span>{t('llm.输出类型')}</span>
         <Select
           value={outType}
           options={[
@@ -182,7 +185,7 @@ export function HfConvertDialog(props: HfConvertDialogProps): ReactElement {
             void handleStart();
           }}
         >
-          开始转换
+          {t('llm.开始转换')}
         </Button>
         {running ? (
           <Button
@@ -193,20 +196,22 @@ export function HfConvertDialog(props: HfConvertDialogProps): ReactElement {
               void handleCancel();
             }}
           >
-            取消转换
+            {t('llm.取消转换')}
           </Button>
         ) : null}
       </ActionRow>
-      {failed ? <StatusText>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</StatusText> : null}
+      {failed ? <StatusText>{t('llm.' + LOCAL_LLM_UNAVAILABLE_MESSAGE)}</StatusText> : null}
       {task ? (
         <StatusText>
           {task.state === 'running'
-            ? `正在转换：${task.modelName} → ${task.outType}…`
+            ? t('llm.正在转换：{{p0}} → {{p1}}…', { p0: task.modelName, p1: task.outType })
             : task.state === 'done'
-              ? `转换完成：${task.outputFileName ?? '输出文件'}，模型目录会自动重扫。`
+              ? t('llm.转换完成：{{p0}}，模型目录会自动重扫。', {
+                  p0: task.outputFileName ?? t('llm.输出文件'),
+                })
               : task.state === 'cancelled'
-                ? '转换已取消。'
-                : `转换失败：${task.error ?? '未知错误'}`}
+                ? t('llm.转换已取消。')
+                : t('llm.转换失败：{{p0}}', { p0: task.error ?? t('llm.未知错误') })}
         </StatusText>
       ) : null}
     </Modal>

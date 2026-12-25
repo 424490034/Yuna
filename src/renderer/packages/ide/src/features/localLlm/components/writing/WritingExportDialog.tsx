@@ -8,6 +8,7 @@ import styled from 'styled-components';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 字段
 const Field = styled.label`
@@ -55,6 +56,8 @@ interface WritingExportDialogProps {
 
 // 写作导出窗口
 export function WritingExportDialog(props: WritingExportDialogProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 导出格式
   const [format, setFormat] = useState<'markdown' | 'text'>('markdown');
   // 导出中
@@ -79,17 +82,17 @@ export function WritingExportDialog(props: WritingExportDialogProps): ReactEleme
     try {
       setResult(await localLlmApi.writingExport(props.projectId, format));
     } catch {
-      setError('导出失败');
+      setError(t('llm.导出失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy, format, props.projectId]);
+  }, [busy, format, props.projectId, t]);
 
   return (
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="导出全书"
+      title={t('llm.导出全书')}
       footer={null}
       width={560}
       destroyOnHidden
@@ -97,25 +100,28 @@ export function WritingExportDialog(props: WritingExportDialogProps): ReactEleme
       getContainer={getYunaRootPopupContainer}
     >
       <Field>
-        <span>格式</span>
+        <span>{t('llm.格式')}</span>
         <Select
           value={format}
           options={[
-            { value: 'markdown', label: 'Markdown（.md，带章节 / 场景标题）' },
-            { value: 'text', label: '纯文本（.txt）' },
+            { value: 'markdown', label: t('llm.Markdown（.md，带章节 / 场景标题）') },
+            { value: 'text', label: t('llm.纯文本（.txt）') },
           ]}
           onChange={(value: 'markdown' | 'text') => setFormat(value)}
         />
       </Field>
       <Row>
-        <Button onClick={props.onClose}>关闭</Button>
+        <Button onClick={props.onClose}>{t('llm.关闭对话框')}</Button>
         <Button type="primary" loading={busy} disabled={busy} onClick={() => void run()}>
-          导出
+          {t('llm.导出')}
         </Button>
       </Row>
       {result ? (
         <Result>
-          已导出 {result.words.toLocaleString('en-US')} 字到：{result.path}
+          {t('llm.已导出 {{p0}} 字到：{{p1}}', {
+            p0: result.words.toLocaleString('en-US'),
+            p1: result.path,
+          })}
         </Result>
       ) : null}
       {error ? <ErrorText>{error}</ErrorText> : null}

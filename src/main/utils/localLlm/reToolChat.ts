@@ -17,8 +17,8 @@ import type {
   ReToolInfo,
 } from '../../../shared/localLlm/re';
 import type { CodingChatService } from './codingChat';
-import { CLOUD_ID_PREFIX, isCloudModelId } from '../../../shared/localLlm/cloud';
-import { getOpenRouterRuntime } from './openRouterRuntime';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 import { REMOTE_MODEL_PREFIX, isRemoteModelId } from '../../../shared/localLlm/remote';
 import { getRemoteRuntime } from './remoteRuntime';
 
@@ -189,17 +189,13 @@ export async function runReChatTurn(
     };
     let message: { content?: string | null; tool_calls?: LocalLlmToolCall[] } | undefined;
     if (cloudModel) {
-      const router = getOpenRouterRuntime(deps.service);
-      if (!router) throw new Error('OpenRouter 服务不可用。');
-      const result = await router.chat({
+      const runtime = getIdeCloudRuntime(deps.service);
+      const result = await runtime.chat({
         ...request,
-        model: modelId.slice(CLOUD_ID_PREFIX.length),
+        model: modelId,
       });
       if (!result.ok) throw new Error(`模型调用失败：${result.error}`);
-      const value = result.value as {
-        choices?: { message?: { content?: string | null; tool_calls?: LocalLlmToolCall[] } }[];
-      };
-      message = value.choices?.[0]?.message;
+      message = result.value.choices[0]?.message;
     } else if (remoteModel) {
       // 租用实例：经隧道直连，工具调用按 OpenAI 形状透传
       const runtime = getRemoteRuntime(deps.service);

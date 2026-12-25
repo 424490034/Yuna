@@ -18,26 +18,27 @@ import { Panel, Tabs, TabButton, Body, Row, Hint, Card, CardTitle, StatRow } fro
 import { SideContextTab } from './SideContextTab';
 import { SideSceneTab } from './SideSceneTab';
 import { SideChecksTab } from './SideChecksTab';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 分页
 type PanelTab = 'scene' | 'context' | 'checks' | 'state' | 'bible' | 'project';
 
 // 分页定义
-const TABS: { id: PanelTab; label: string }[] = [
-  { id: 'scene', label: '场景' },
-  { id: 'context', label: '上下文' },
-  { id: 'checks', label: '检查' },
-  { id: 'state', label: '状态' },
-  { id: 'bible', label: '设定' },
-  { id: 'project', label: '项目' },
+const TABS: { id: PanelTab; labelKey: string }[] = [
+  { id: 'scene', labelKey: 'llm.场景' },
+  { id: 'context', labelKey: 'llm.上下文' },
+  { id: 'checks', labelKey: 'llm.检查' },
+  { id: 'state', labelKey: 'llm.状态' },
+  { id: 'bible', labelKey: 'llm.设定' },
+  { id: 'project', labelKey: 'llm.项目' },
 ];
 
 // 设定条目类型标签
 const BIBLE_KIND_LABELS: Record<WritingBibleEntry['kind'], string> = {
-  character: '角色',
-  place: '地点',
-  lore: '设定',
-  other: '其他',
+  character: 'llm.角色',
+  place: 'llm.地点',
+  lore: 'llm.设定',
+  other: 'llm.其他',
 };
 
 // 侧栏属性
@@ -73,6 +74,8 @@ interface WritingSidePanelProps {
 
 // Writing 右侧面板
 export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 当前分页
   const [tab, setTab] = useState<PanelTab>('scene');
 
@@ -102,7 +105,7 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
 
   return (
     <Panel>
-      <Tabs role="tablist" aria-label="写作侧栏">
+      <Tabs role="tablist" aria-label={t('llm.写作侧栏')}>
         {TABS.map((item) => (
           <TabButton
             key={item.id}
@@ -112,7 +115,7 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
             $active={tab === item.id}
             onClick={() => setTab(item.id)}
           >
-            {item.label}
+            {t(item.labelKey)}
             {item.id === 'checks' && props.checkResult?.findings.length
               ? ` (${props.checkResult.findings.length})`
               : ''}
@@ -146,16 +149,16 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
           <>
             <Row>
               <Button size="small" onClick={props.onOpenState}>
-                打开状态追踪
+                {t('llm.打开状态追踪')}
               </Button>
             </Row>
             {activeFacts.length === 0 ? (
-              <Hint>还没有生效中的状态事实。</Hint>
+              <Hint>{t('llm.还没有生效中的状态事实。')}</Hint>
             ) : (
               activeFacts.map((fact) => (
                 <Card key={fact.id}>
                   <CardTitle>
-                    {names.get(fact.entity) ?? fact.entity} · {WRITING_STATE_KIND_LABELS[fact.kind]}
+                    {names.get(fact.entity) ?? fact.entity} · {t(`llm.${WRITING_STATE_KIND_LABELS[fact.kind]}`)}
                   </CardTitle>
                   <Hint>{fact.value}</Hint>
                 </Card>
@@ -167,18 +170,18 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
           <>
             <Row>
               <Button size="small" onClick={props.onOpenBible}>
-                打开设定集
+                {t('llm.打开设定集')}
               </Button>
             </Row>
             {props.bible.length === 0 ? (
-              <Hint>还没有设定条目。</Hint>
+              <Hint>{t('llm.还没有设定条目。')}</Hint>
             ) : (
               props.bible.map((entry) => (
                 <Card key={entry.id}>
                   <CardTitle>{entry.name}</CardTitle>
                   <Hint>
-                    {BIBLE_KIND_LABELS[entry.kind]}
-                    {entry.always ? ' · 常驻' : ''}
+                    {t(BIBLE_KIND_LABELS[entry.kind])}
+                    {entry.always ? ` · ${t('llm.常驻')}` : ''}
                   </Hint>
                 </Card>
               ))
@@ -189,36 +192,36 @@ export function WritingSidePanel(props: WritingSidePanelProps): ReactElement {
           <>
             <Card>
               <StatRow>
-                <span>章节</span>
+                <span>{t('llm.章节')}</span>
                 <span>{props.outline.chapters.length}</span>
               </StatRow>
               <StatRow>
-                <span>场景</span>
+                <span>{t('llm.场景')}</span>
                 <span>{props.outline.chapters.reduce((sum, chapter) => sum + chapter.scenes.length, 0)}</span>
               </StatRow>
               <StatRow>
-                <span>当前场景字数</span>
+                <span>{t('llm.当前场景字数')}</span>
                 <span>{props.wordCount}</span>
               </StatRow>
             </Card>
             <Row>
               <Button size="small" onClick={props.onOpenGuided}>
-                写作向导
+                {t('llm.写作向导')}
               </Button>
               <Button size="small" onClick={props.onOpenStyle}>
-                风格说明
+                {t('llm.风格说明')}
               </Button>
               <Button size="small" onClick={props.onOpenInterview}>
-                角色访谈
+                {t('llm.角色访谈')}
               </Button>
               <Button size="small" onClick={props.onOpenHistory}>
-                历史版本
+                {t('llm.历史版本')}
               </Button>
               <Button size="small" onClick={props.onOpenExport}>
-                导出全书
+                {t('llm.导出全书')}
               </Button>
             </Row>
-            <Hint>写作提示词会带上设定集（按触发 / 常驻）、生效中的状态事实与风格说明。</Hint>
+            <Hint>{t('llm.写作提示词会带上设定集（按触发 / 常驻）、生效中的状态事实与风格说明。')}</Hint>
           </>
         ) : null}
       </Body>

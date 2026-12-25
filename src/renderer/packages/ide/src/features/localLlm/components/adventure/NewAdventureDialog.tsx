@@ -7,6 +7,7 @@ import { Button, Input, InputNumber, Modal, Select, Segmented } from 'antd';
 import type { AdventureSetup, AdventureStarter } from '../../../../../../../../shared/localLlm/adventure';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { FieldRow, TwoColumn, StarterRow, Hint } from './newAdventureDialogStyled';
 
 // 新建冒险窗口属性
@@ -21,6 +22,8 @@ interface NewAdventureDialogProps {
 
 // 新建冒险窗口
 export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement {
+  // 界面翻译函数
+  const t = useLocalLlmT();
   // 标题
   const [title, setTitle] = useState('');
   // 题材
@@ -127,7 +130,7 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="新建冒险"
+      title={t('llm.新建冒险')}
       footer={null}
       width={680}
       destroyOnHidden
@@ -136,7 +139,7 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
     >
       {starters.length > 0 ? (
         <>
-          <Hint>预设开局（点击填入表单，可再修改）</Hint>
+          <Hint>{t('llm.预设开局（点击填入表单，可再修改）')}</Hint>
           <StarterRow>
             {starters.map((starter) => (
               <Button
@@ -153,32 +156,32 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
       ) : null}
       <TwoColumn>
         <FieldRow>
-          <span>标题</span>
+          <span>{t('llm.标题')}</span>
           <Input value={title} disabled={busy} onChange={(event) => setTitle(event.target.value)} />
         </FieldRow>
         <FieldRow>
-          <span>题材</span>
+          <span>{t('llm.题材')}</span>
           <Input
             value={genre}
-            placeholder="Fantasy、noir mystery…"
+            placeholder={t('llm.Fantasy、noir mystery…')}
             disabled={busy}
             onChange={(event) => setGenre(event.target.value)}
           />
         </FieldRow>
       </TwoColumn>
       <FieldRow>
-        <span>前提（必填）</span>
+        <span>{t('llm.前提（必填）')}</span>
         <Input.TextArea
           rows={3}
           value={premise}
-          placeholder="故事讲什么、从哪里开始"
+          placeholder={t('llm.故事讲什么、从哪里开始')}
           disabled={busy}
           onChange={(event) => setPremise(event.target.value)}
         />
       </FieldRow>
       <TwoColumn>
         <FieldRow>
-          <span>你的角色（可选）</span>
+          <span>{t('llm.你的角色（可选）')}</span>
           <Input
             value={character}
             disabled={busy}
@@ -186,10 +189,10 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
           />
         </FieldRow>
         <FieldRow>
-          <span>基调（可选）</span>
+          <span>{t('llm.基调（可选）')}</span>
           <Input
             value={tone}
-            placeholder="轻松幽默、阴郁、温馨…"
+            placeholder={t('llm.轻松幽默、阴郁、温馨…')}
             disabled={busy}
             onChange={(event) => setTone(event.target.value)}
           />
@@ -197,20 +200,20 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
       </TwoColumn>
       <TwoColumn>
         <FieldRow>
-          <span>段落长度</span>
+          <span>{t('llm.段落长度')}</span>
           <Segmented
             value={length}
             disabled={busy}
             options={[
-              { value: 'short', label: '短' },
-              { value: 'medium', label: '中' },
-              { value: 'long', label: '长' },
+              { value: 'short', label: t('llm.短') },
+              { value: 'medium', label: t('llm.中') },
+              { value: 'long', label: t('llm.长') },
             ]}
             onChange={(value) => setLength(value as 'short' | 'medium' | 'long')}
           />
         </FieldRow>
         <FieldRow>
-          <span>每段选项数</span>
+          <span>{t('llm.每段选项数')}</span>
           <Segmented
             value={choiceCount}
             disabled={busy}
@@ -221,22 +224,22 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
       </TwoColumn>
       <TwoColumn>
         <FieldRow>
-          <span>模型</span>
+          <span>{t('llm.模型')}</span>
           <Select
             value={modelId ?? ''}
             disabled={busy}
             options={[
-              { value: '', label: '使用当前已加载的模型' },
+              { value: '', label: t('llm.使用当前已加载的模型') },
               ...models.map((item) => ({
                 value: item.id,
-                label: `${item.name}${item.loaded ? '（已加载）' : ''}`,
+                label: `${item.name}${item.loaded ? t('llm.（已加载）') : ''}`,
               })),
             ]}
             onChange={(value: string) => setModelId(value || null)}
           />
         </FieldRow>
         <FieldRow>
-          <span>温度（可选）</span>
+          <span>{t('llm.温度（可选）')}</span>
           <InputNumber
             value={temperature}
             min={0}
@@ -247,7 +250,7 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
           />
         </FieldRow>
       </TwoColumn>
-      {failed ? <Hint>无法创建冒险，请稍后重试。</Hint> : null}
+      {failed ? <Hint>{t('llm.无法创建冒险，请稍后重试。')}</Hint> : null}
       <Button
         type="primary"
         loading={busy}
@@ -256,7 +259,7 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
           void handleStart();
         }}
       >
-        开始冒险
+        {t('llm.开始冒险')}
       </Button>
     </Modal>
   );

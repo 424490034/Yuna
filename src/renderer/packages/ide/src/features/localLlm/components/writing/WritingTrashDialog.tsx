@@ -9,6 +9,7 @@ import type { WritingTrashItem } from '../../../../../../../../shared/localLlm/w
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 列表
 const List = styled.div`
@@ -63,6 +64,8 @@ function formatTime(value: number): string {
 
 // 写作回收站窗口
 export function WritingTrashDialog(props: WritingTrashDialogProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 回收站条目
   const [items, setItems] = useState<WritingTrashItem[]>([]);
   // 忙碌
@@ -123,7 +126,7 @@ export function WritingTrashDialog(props: WritingTrashDialogProps): ReactElement
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="回收站"
+      title={t('llm.回收站')}
       footer={null}
       width={640}
       destroyOnHidden
@@ -131,28 +134,28 @@ export function WritingTrashDialog(props: WritingTrashDialogProps): ReactElement
       getContainer={getYunaRootPopupContainer}
     >
       {!loaded ? (
-        <Hint>正在读取…</Hint>
+        <Hint>{t('llm.正在读取…')}</Hint>
       ) : items.length === 0 ? (
-        <Hint>回收站是空的。</Hint>
+        <Hint>{t('llm.回收站是空的。')}</Hint>
       ) : (
         <List>
           {items.map((item) => (
             <Row key={item.id}>
               <Title>
-                {item.title} · 删除于 {formatTime(item.deletedAt)}
+                {item.title} · {t('llm.删除于 {{p0}}', { p0: formatTime(item.deletedAt) })}
               </Title>
               <Button size="small" loading={busy} disabled={busy} onClick={() => void restore(item)}>
-                恢复
+                {t('llm.恢复')}
               </Button>
               <Popconfirm
-                title="彻底删除这个项目？"
-                description="删除后无法恢复。"
-                okText="彻底删除"
-                cancelText="取消"
+                title={t('llm.彻底删除这个项目？')}
+                description={t('llm.删除后无法恢复。')}
+                okText={t('llm.彻底删除')}
+                cancelText={t('llm.取消')}
                 onConfirm={() => void purge(item)}
               >
                 <Button size="small" danger loading={busy} disabled={busy}>
-                  彻底删除
+                  {t('llm.彻底删除')}
                 </Button>
               </Popconfirm>
             </Row>

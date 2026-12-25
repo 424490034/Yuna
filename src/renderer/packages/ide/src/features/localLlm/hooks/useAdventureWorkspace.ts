@@ -10,6 +10,7 @@ import type {
   NodeInput,
 } from '../../../../../../../shared/localLlm/adventure';
 import { localLlmApi, type LocalLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 运行中的任务状态
 const RUNNING: AdventureJob['status'][] = ['queued', 'preparing', 'waiting', 'writing', 'choosing'];
@@ -68,6 +69,8 @@ function isRunning(job: AdventureJob | null): boolean {
 
 // Adventure 窗口状态钩子
 export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): AdventureWorkspaceController {
+  // 界面翻译函数
+  const t = useLocalLlmT();
   // 冒险列表
   const [list, setList] = useState<AdventureMeta[]>([]);
   // 列表已读取
@@ -99,11 +102,11 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
       const items = await api.adventureList();
       setList(items);
     } catch {
-      setError('无法读取冒险列表');
+      setError(t('llm.无法读取冒险列表'));
     } finally {
       setLoaded(true);
     }
-  }, [api]);
+  }, [api, t]);
 
   // 读取任务列表并选出当前任务
   const readJob = useCallback(
@@ -130,12 +133,12 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
         finishedRef.current = latest && !isRunning(latest) ? latest.id : null;
         setJob(latest);
       } catch {
-        setError('无法打开这个冒险');
+        setError(t('llm.无法打开这个冒险'));
       } finally {
         setBusy(false);
       }
     },
-    [api, readJob],
+    [api, readJob, t],
   );
 
   // 关闭冒险
@@ -157,13 +160,13 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
         setJob(started);
         finishedRef.current = null;
       } catch {
-        setError('无法开始生成');
+        setError(t('llm.无法开始生成'));
       } finally {
         startingRef.current = false;
         setBusy(false);
       }
     },
-    [api],
+    [api, t],
   );
 
   // 新建冒险并开始开篇
@@ -180,13 +183,13 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
         await startPlay(created.id, null, { kind: 'start' });
         return true;
       } catch {
-        setError('无法创建冒险');
+        setError(t('llm.无法创建冒险'));
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [api, startPlay],
+    [api, startPlay, t],
   );
 
   // 开始一局
@@ -219,13 +222,13 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
         setJob(started);
         finishedRef.current = null;
       } catch {
-        setError('无法重试');
+        setError(t('llm.无法重试'));
       } finally {
         startingRef.current = false;
         setBusy(false);
       }
     },
-    [api],
+    [api, t],
   );
 
   // 中止任务
@@ -235,9 +238,9 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
     try {
       await api.adventureAbort(current.id);
     } catch {
-      setError('无法中止任务');
+      setError(t('llm.无法中止任务'));
     }
-  }, [api]);
+  }, [api, t]);
 
   // 切换位置
   const go = useCallback(
@@ -262,10 +265,10 @@ export function useAdventureWorkspace(api: LocalLlmApi = localLlmApi): Adventure
         }
         await refreshList();
       } catch {
-        setError('无法删除这个冒险');
+        setError(t('llm.无法删除这个冒险'));
       }
     },
-    [api, refreshList],
+    [api, refreshList, t],
   );
 
   // 清除错误

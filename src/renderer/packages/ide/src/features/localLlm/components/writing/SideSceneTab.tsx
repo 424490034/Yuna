@@ -7,6 +7,7 @@ import type { WritingChapter, WritingScene, WritingSceneStatus } from '../../../
 import { Field } from './writingSidePanelStyled';
 import { STATUS_OPTIONS } from './writingSidePanelHelpers';
 import type { SceneFieldPatch } from './writingSidePanelHelpers';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 场景页属性
 interface SideSceneTabProps {
@@ -21,22 +22,24 @@ interface SideSceneTabProps {
 // 场景信息页
 export function SideSceneTab(props: SideSceneTabProps): ReactElement {
   const { scene, chapter } = props;
+  // 翻译函数
+  const t = useLocalLlmT();
   return (
     <>
       <Field>
-        <span>场景标题</span>
+        <span>{t('llm.场景标题')}</span>
         <Input value={scene.title} onChange={(event) => props.onPatchScene({ title: event.target.value })} />
       </Field>
       <Field>
-        <span>状态</span>
+        <span>{t('llm.状态')}</span>
         <Select
           value={scene.status}
-          options={STATUS_OPTIONS}
+          options={STATUS_OPTIONS.map((item) => ({ value: item.value, label: t(item.labelKey) }))}
           onChange={(status: WritingSceneStatus) => props.onPatchScene({ status })}
         />
       </Field>
       <Field>
-        <span>目标字数</span>
+        <span>{t('llm.目标字数')}</span>
         <InputNumber
           value={scene.targetWords}
           min={0}
@@ -44,43 +47,43 @@ export function SideSceneTab(props: SideSceneTabProps): ReactElement {
         />
       </Field>
       <Field>
-        <span>视角人物（POV）</span>
+        <span>{t('llm.视角人物（POV）')}</span>
         <Select
           allowClear
           value={scene.pov ?? undefined}
-          placeholder="不指定"
+          placeholder={t('llm.不指定')}
           options={props.characterOptions}
           onChange={(value?: string) => props.onPatchScene({ pov: value ?? null })}
         />
       </Field>
       <Field>
-        <span>在场人物</span>
+        <span>{t('llm.在场人物')}</span>
         <Select
           mode="multiple"
           allowClear
           value={scene.present ?? []}
-          placeholder="选择在场人物"
+          placeholder={t('llm.选择在场人物')}
           options={props.characterOptions}
           onChange={(value: string[]) => props.onPatchScene({ present: value })}
         />
       </Field>
       <Field>
-        <span>固定带入的设定</span>
+        <span>{t('llm.固定带入的设定')}</span>
         <Select
           mode="multiple"
           allowClear
           value={scene.sticky ?? []}
-          placeholder="选择总是带入提示词的条目"
+          placeholder={t('llm.选择总是带入提示词的条目')}
           options={props.bibleOptions}
           onChange={(value: string[]) => props.onPatchScene({ sticky: value })}
         />
       </Field>
       <Field>
-        <span>场景计划 / 节拍</span>
+        <span>{t('llm.场景计划 / 节拍')}</span>
         <Input.TextArea rows={4} value={scene.beats} onChange={(event) => props.onPatchScene({ beats: event.target.value })} />
       </Field>
       <Field>
-        <span>已写内容摘要</span>
+        <span>{t('llm.已写内容摘要')}</span>
         <Input.TextArea
           rows={3}
           value={scene.summary}
@@ -88,11 +91,11 @@ export function SideSceneTab(props: SideSceneTabProps): ReactElement {
         />
       </Field>
       <Field>
-        <span>章节分组（如「第一幕」）</span>
+        <span>{t('llm.章节分组（如「第一幕」）')}</span>
         <Input value={chapter.act ?? ''} onChange={(event) => props.onPatchChapter({ act: event.target.value })} />
       </Field>
       <Field>
-        <span>章节摘要（{chapter.title || '未命名章节'}）</span>
+        <span>{t('llm.章节摘要（{{p0}}）', { p0: chapter.title || t('llm.未命名章节') })}</span>
         <Input.TextArea
           rows={3}
           value={chapter.summary}

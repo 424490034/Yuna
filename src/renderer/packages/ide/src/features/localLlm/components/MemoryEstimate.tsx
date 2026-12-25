@@ -22,6 +22,7 @@ import {
   SectionBlock,
   SectionTitle,
 } from './localLlmDetail.styles';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 显存数值
 const MemoryValue = styled.span`
@@ -46,6 +47,8 @@ interface MemoryEstimateProps {
 
 // 显存估算区块
 export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 按所选后端估算可用内存上限
   const capacityBytes = props.estimate
     ? props.estimate.memoryBudgetBytes
@@ -61,19 +64,19 @@ export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
 
   return (
     <SectionBlock>
-      <SectionTitle>显存估算</SectionTitle>
+      <SectionTitle>{t('llm.显存估算')}</SectionTitle>
       <div>
         <MemoryValue>{formatBytes(estimatedBytes)}</MemoryValue>
         <MutedText>
           {capacityBytes !== null
-            ? ` / 可用 ${formatBytes(capacityBytes)}`
-            : ' / 可用容量未知'}
+            ? ` / ${t('llm.可用 {{p0}}', { p0: formatBytes(capacityBytes) })}`
+            : ` / ${t('llm.可用容量未知')}`}
         </MutedText>
       </div>
       {usagePercent !== null ? (
         <MeterTrack
           role="progressbar"
-          aria-label="显存占用估算"
+          aria-label={t('llm.显存占用估算')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(usagePercent)}
@@ -92,16 +95,21 @@ export function MemoryEstimate(props: MemoryEstimateProps): ReactElement {
       ) : null}
       {props.estimate ? (
         <MutedText>
-          {props.estimate.fits ? '按当前预设可放入内存预算' : '按当前预设超出内存预算'}
-          {` · 显存 ${formatBytes(props.estimate.vramBytes)} · 内存 ${formatBytes(props.estimate.ramBytes)}`}
+          {props.estimate.fits ? t('llm.按当前预设可放入内存预算') : t('llm.按当前预设超出内存预算')}
+          {` · ${t('llm.显存 {{p0}} · 内存 {{p1}}', {
+            p0: formatBytes(props.estimate.vramBytes),
+            p1: formatBytes(props.estimate.ramBytes),
+          })}`}
         </MutedText>
       ) : null}
       {props.measuredVramBytes !== null && props.measuredVramBytes !== undefined ? (
         <MutedText>
-          本机实测显存增量 {formatBytes(props.measuredVramBytes)}（来自 GPU 层数扫描，已用于校准上方估算）
+          {t('llm.本机实测显存增量 {{p0}}（来自 GPU 层数扫描，已用于校准上方估算）', {
+            p0: formatBytes(props.measuredVramBytes),
+          })}
         </MutedText>
       ) : null}
-      <MutedText>主权重 {formatBytes(props.model.sizeBytes)}</MutedText>
+      <MutedText>{t('llm.主权重 {{p0}}', { p0: formatBytes(props.model.sizeBytes) })}</MutedText>
     </SectionBlock>
   );
 }

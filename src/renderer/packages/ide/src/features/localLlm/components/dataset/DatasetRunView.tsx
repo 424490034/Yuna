@@ -12,6 +12,7 @@ import type {
 } from '../../../../../../../../shared/localLlm/dataset';
 import { itemText } from '../../../../../../../../shared/localLlm/dataset';
 import { localLlmTheme as theme } from '../../theme/localLlmTheme';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 行
 const Row = styled.div`
@@ -33,10 +34,17 @@ const Card = styled.div`
   border: 1px solid ${theme.borderSoft};
   border-radius: var(--void-radius-sm);
   background: ${theme.panel};
-  padding: 8px 10px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
+`;
+
+// 运行详情纵向区块
+const RunStack = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 `;
 
 // 卡片头
@@ -81,6 +89,8 @@ interface DatasetRunViewProps {
 
 // 运行详情
 export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
+  // 当前语言的翻译函数
+  const t = useLocalLlmT();
   // 编辑中的文本
   const [editing, setEditing] = useState<Record<string, string>>({});
   const { run } = props;
@@ -92,49 +102,49 @@ export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
   const valueOf = (item: DatasetItem): string => editing[item.id] ?? item.edited ?? item.output;
 
   return (
-    <div>
+    <RunStack>
       <Row>
         <strong>{run.title}</strong>
         <Hint>
           {run.status === 'running'
-            ? '运行中'
+            ? t('llm.运行中')
             : run.status === 'waiting'
-              ? '等待中'
+              ? t('llm.等待中')
               : run.status === 'done'
-                ? '已完成'
-                : '空闲'}{' '}
-          · {done}/{run.items.length} 条
+                ? t('llm.已完成')
+                : t('llm.空闲')}{' '}
+          · {t('llm.{{p0}}/{{p1}} 条', { p0: done, p1: run.items.length })}
           {run.note ? ` · ${run.note}` : ''}
         </Hint>
         {running ? (
           <>
             <Button size="small" onClick={() => props.onStop(false)}>
-              写完当前条后停止
+              {t('llm.写完当前条后停止')}
             </Button>
             <Button size="small" danger onClick={() => props.onStop(true)}>
-              立即停止
+              {t('llm.立即停止')}
             </Button>
           </>
         ) : (
           <Button size="small" type="primary" loading={props.busy} disabled={!hasPending} onClick={props.onStart}>
-            开始 / 继续
+            {t('llm.开始 / 继续')}
           </Button>
         )}
         <Button size="small" loading={props.busy} disabled={props.busy} onClick={() => props.onExport(false)}>
-          导出保留项
+          {t('llm.导出保留项')}
         </Button>
         <Button size="small" loading={props.busy} disabled={props.busy} onClick={() => props.onExport(true)}>
-          导出保留 + 未决
+          {t('llm.导出保留 + 未决')}
         </Button>
         <Popconfirm
-          title="删除这次运行？"
-          description="运行记录与输出会一起删除。"
-          okText="删除"
-          cancelText="取消"
+          title={t('llm.删除这次运行？')}
+          description={t('llm.运行记录与输出会一起删除。')}
+          okText={t('llm.删除')}
+          cancelText={t('llm.取消')}
           onConfirm={props.onDelete}
         >
           <Button size="small" danger loading={props.busy} disabled={props.busy}>
-            删除运行
+            {t('llm.删除运行')}
           </Button>
         </Popconfirm>
       </Row>
@@ -143,12 +153,16 @@ export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
         <Card key={item.id}>
           <CardHead>
             <StateChip $tone={item.state === 'done' ? 'ok' : item.state === 'error' ? 'bad' : 'muted'}>
-              {STATE_LABELS[item.state]}
+              {t('llm.' + STATE_LABELS[item.state])}
             </StateChip>
             <span>
-              输入 #{item.input + 1} · {item.modelId} · 采样 {item.sample + 1}
+              {t('llm.输入 #{{p0}} · {{p1}} · 采样 {{p2}}', {
+                p0: item.input + 1,
+                p1: item.modelId,
+                p2: item.sample + 1,
+              })}
             </span>
-            {item.verdict ? <span>{item.verdict === 'keep' ? '已保留' : '已拒绝'}</span> : null}
+            {item.verdict ? <span>{item.verdict === 'keep' ? t('llm.已保留') : t('llm.已拒绝')}</span> : null}
           </CardHead>
           {item.error ? <Hint>{item.error}</Hint> : null}
           {item.state === 'done' || item.edited !== null ? (
@@ -173,7 +187,7 @@ export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
               }}
             />
           ) : (
-            <Hint>{item.state === 'running' ? '正在生成…' : '尚无输出'}</Hint>
+            <Hint>{item.state === 'running' ? t('llm.正在生成…') : t('llm.尚无输出')}</Hint>
           )}
           <Row>
             <Button
@@ -182,7 +196,7 @@ export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
               disabled={item.state !== 'done'}
               onClick={() => props.onMark(item.id, { verdict: item.verdict === 'keep' ? null : 'keep' })}
             >
-              保留
+              {t('llm.保留')}
             </Button>
             <Button
               size="small"
@@ -190,19 +204,21 @@ export function DatasetRunView(props: DatasetRunViewProps): ReactElement {
               disabled={item.state !== 'done'}
               onClick={() => props.onMark(item.id, { verdict: item.verdict === 'reject' ? null : 'reject' })}
             >
-              拒绝
+              {t('llm.拒绝')}
             </Button>
             <Button
               size="small"
               disabled={item.state === 'running' || running}
               onClick={() => props.onRetry([item.id])}
             >
-              重试
+              {t('llm.重试')}
             </Button>
-            <Hint>有效文本：{itemText(item) ? '有' : '无'}</Hint>
+            <Hint>
+              {t('llm.有效文本：{{p0}}', { p0: itemText(item) ? t('llm.有') : t('llm.无') })}
+            </Hint>
           </Row>
         </Card>
       ))}
-    </div>
+    </RunStack>
   );
 }

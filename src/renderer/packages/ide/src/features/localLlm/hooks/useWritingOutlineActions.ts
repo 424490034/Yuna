@@ -4,6 +4,7 @@
 import { useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { WritingOutline, WritingSceneStatus } from '../../../../../../../shared/localLlm/writing';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 场景字段补丁
 export interface ScenePatch {
@@ -34,6 +35,8 @@ function newId(): string {
 // 大纲操作集合
 export function useWritingOutlineActions(deps: OutlineActionsDeps) {
   const { outline, setOutline, selectedSceneId, selectScene, current } = deps;
+  // 翻译函数
+  const t = useLocalLlmT();
 
   // 更新当前场景
   const patchScene = useCallback(
@@ -85,7 +88,7 @@ export function useWritingOutlineActions(deps: OutlineActionsDeps) {
                   ...chapter.scenes,
                   {
                     id: sceneId,
-                    title: `场景 ${chapter.scenes.length + 1}`,
+                    title: t('llm.场景 {{p0}}', { p0: chapter.scenes.length + 1 }),
                     beats: '',
                     summary: '',
                     status: 'idea',
@@ -98,7 +101,7 @@ export function useWritingOutlineActions(deps: OutlineActionsDeps) {
       });
       selectScene(sceneId);
     },
-    [outline, selectScene, setOutline],
+    [outline, selectScene, setOutline, t],
   );
 
   // 添加章节（带一个默认场景）
@@ -112,13 +115,13 @@ export function useWritingOutlineActions(deps: OutlineActionsDeps) {
         ...outline.chapters,
         {
           id: chapterId,
-          title: `第 ${outline.chapters.length + 1} 章`,
+          title: t('llm.第 {{p0}} 章', { p0: outline.chapters.length + 1 }),
           act: '',
           summary: '',
           scenes: [
             {
               id: sceneId,
-              title: '场景 1',
+              title: t('llm.场景 {{p0}}', { p0: 1 }),
               beats: '',
               summary: '',
               status: 'idea',
@@ -129,7 +132,7 @@ export function useWritingOutlineActions(deps: OutlineActionsDeps) {
       ],
     });
     selectScene(sceneId);
-  }, [outline, selectScene, setOutline]);
+  }, [outline, selectScene, setOutline, t]);
 
   // 删除场景
   const deleteScene = useCallback(

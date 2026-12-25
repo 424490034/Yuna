@@ -7,6 +7,7 @@ import { Button, Input, Modal } from 'antd';
 import type { SavedPrompt } from '../../../../../../../../shared/localLlm/prompts';
 import { promptFields } from '../../../../../../../../shared/localLlm/prompts';
 import { localLlmApi } from '../../apis/localLlmApi';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { Layout, List, ListItem, Form, Field, Row, Hint } from './promptLibraryDialogStyled';
 
@@ -18,6 +19,8 @@ interface PromptLibraryDialogProps {
 
 // 提示词库窗口
 export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactElement {
+  // 界面文案翻译函数
+  const t = useLocalLlmT();
   // 列表
   const [list, setList] = useState<SavedPrompt[]>([]);
   // 选中 id
@@ -80,13 +83,13 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
       setList(next);
       const saved = next.find((p) => p.title === title.trim());
       if (saved) setSelectedId(saved.id);
-      setMessage('已保存');
+      setMessage(t('llm.已保存'));
     } catch {
-      setMessage('保存失败（标题与正文不能为空）');
+      setMessage(t('llm.保存失败（标题与正文不能为空）'));
     } finally {
       setBusy(false);
     }
-  }, [busy, selectedId, text, title]);
+  }, [busy, selectedId, t, text, title]);
 
   // 删除
   const remove = useCallback(async () => {
@@ -98,11 +101,11 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
       setTitle('');
       setText('');
     } catch {
-      setMessage('删除失败');
+      setMessage(t('llm.删除失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy, selectedId]);
+  }, [busy, selectedId, t]);
 
   // 导入
   const doImport = useCallback(async () => {
@@ -111,13 +114,13 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
     try {
       const result = await localLlmApi.promptsImport(importText);
       setList(result.list);
-      setMessage(`已导入 ${result.added} 条，跳过 ${result.skipped} 条`);
+      setMessage(t('llm.已导入 {{p0}} 条，跳过 {{p1}} 条', { p0: result.added, p1: result.skipped }));
     } catch {
-      setMessage('导入失败：不是有效的提示词 JSON');
+      setMessage(t('llm.导入失败：不是有效的提示词 JSON'));
     } finally {
       setBusy(false);
     }
-  }, [busy, importText]);
+  }, [busy, importText, t]);
 
   // 导出
   const doExport = useCallback(async () => {
@@ -126,13 +129,13 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
     try {
       const result = await localLlmApi.promptsExport();
       setExportText(result.json);
-      setMessage(`已导出 ${result.count} 条`);
+      setMessage(t('llm.已导出 {{p0}} 条', { p0: result.count }));
     } catch {
-      setMessage('导出失败');
+      setMessage(t('llm.导出失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy]);
+  }, [busy, t]);
 
   const fields = promptFields(text);
 
@@ -140,7 +143,7 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="提示词库"
+      title={t('llm.提示词库')}
       footer={null}
       width={760}
       destroyOnHidden
@@ -157,7 +160,7 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
               setText('');
             }}
           >
-            新建提示词
+            {t('llm.新建提示词')}
           </Button>
           {list.map((prompt) => (
             <ListItem
@@ -167,41 +170,43 @@ export function PromptLibraryDialog(props: PromptLibraryDialogProps): ReactEleme
               onClick={() => select(prompt)}
             >
               <span>{prompt.title}</span>
-              <span>使用 {prompt.uses} 次</span>
+              <span>{t('llm.使用 {{p0}} 次', { p0: prompt.uses })}</span>
             </ListItem>
           ))}
         </List>
         <Form>
           <Field>
-            <span>标题</span>
+            <span>{t('llm.标题')}</span>
             <Input value={title} onChange={(event) => setTitle(event.target.value)} />
           </Field>
           <Field>
-            <span>正文（用 {'{{字段}}'} 或 {'{{字段|默认值}}'} 留空，如 {'{{input}}'}</span>
+            <span>{t('llm.正文（用 {{字段}} 或 {{字段|默认值}} 留空，如 {{input}}')}</span>
             <Input.TextArea rows={6} value={text} onChange={(event) => setText(event.target.value)} />
           </Field>
-          {fields.length > 0 ? <Hint>字段：{fields.map((f) => f.name).join(', ')}</Hint> : null}
+          {fields.length > 0 ? (
+            <Hint>{t('llm.字段：{{p0}}', { p0: fields.map((f) => f.name).join(', ') })}</Hint>
+          ) : null}
           <Row>
             <Button type="primary" loading={busy} disabled={busy} onClick={() => void save()}>
-              保存
+              {t('llm.保存')}
             </Button>
             <Button danger disabled={busy || !selectedId} onClick={() => void remove()}>
-              删除
+              {t('llm.删除')}
             </Button>
             <Button loading={busy} disabled={busy} onClick={() => void doExport()}>
-              导出 JSON
+              {t('llm.导出 JSON')}
             </Button>
           </Row>
           {message ? <Hint>{message}</Hint> : null}
           <Field>
-            <span>导入 JSON（粘贴后点“导入”）</span>
+            <span>{t('llm.导入 JSON（粘贴后点“导入”）')}</span>
             <Input.TextArea rows={2} value={importText} onChange={(event) => setImportText(event.target.value)} />
           </Field>
           <Button loading={busy} disabled={busy || !importText.trim()} onClick={() => void doImport()}>
-            导入
+            {t('llm.导入')}
           </Button>
           {exportText ? (
-            <Input.TextArea rows={3} readOnly value={exportText} aria-label="导出的提示词 JSON" />
+            <Input.TextArea rows={3} readOnly value={exportText} aria-label={t('llm.导出的提示词 JSON')} />
           ) : null}
         </Form>
       </Layout>

@@ -18,6 +18,7 @@ import { Card, Row, Hint } from './voiceWorkspaceStyled';
 import { Eyebrow, ViewTitle } from '../../theme/plinthShell.styles';
 import { VoiceDownloadCard } from './VoiceDownloadCard';
 import { VoiceSettingsCard } from './VoiceSettingsCard';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
 // 把浏览器录制的音频转成 16 kHz 单声道 WAV 的 base64
 async function blobToWavBase64(blob: Blob): Promise<string> {
@@ -36,6 +37,8 @@ async function blobToWavBase64(blob: Blob): Promise<string> {
 
 // 语音页
 export function VoiceWorkspace(): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 设置
   const [settings, setSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   // 状态
@@ -73,11 +76,11 @@ export function VoiceWorkspace(): ReactElement {
     try {
       setStatus(await localLlmApi.voiceStatus());
     } catch {
-      setMessage('无法读取语音状态');
+      setMessage(t('llm.无法读取语音状态'));
     } finally {
       setRefreshBusy(false);
     }
-  }, []);
+  }, [t]);
 
   // 打开时读取
   useEffect(() => {
@@ -94,56 +97,56 @@ export function VoiceWorkspace(): ReactElement {
     setBusy(true);
     try {
       setSettings(await localLlmApi.voiceSettingsSave(settings));
-      setMessage('语音设置已保存');
+      setMessage(t('llm.语音设置已保存'));
       await refresh();
     } catch {
-      setMessage('保存失败');
+      setMessage(t('llm.保存失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy, refresh, settings]);
+  }, [busy, refresh, settings, t]);
 
   // 下载资源
   const download = useCallback(
     async (what: Parameters<typeof localLlmApi.voiceGet>[0], label: string) => {
       if (busy) return;
       setBusy(true);
-      setMessage(`正在下载 ${label}…`);
+      setMessage(t('llm.正在下载 {{p0}}…', { p0: label }));
       try {
         const result = await localLlmApi.voiceGet(what);
-        setMessage(result.ok ? `${label} 下载完成` : result.error);
+        setMessage(result.ok ? t('llm.{{p0}} 下载完成', { p0: label }) : result.error);
         await refresh();
       } catch {
-        setMessage(`${label} 下载失败`);
+        setMessage(t('llm.{{p0}} 下载失败', { p0: label }));
       } finally {
         setBusy(false);
       }
     },
-    [busy, refresh],
+    [busy, refresh, t],
   );
 
   // 取消正在进行的语音资源下载
   const cancelDownload = useCallback(async () => {
     try {
       await localLlmApi.voiceCancelGet();
-      setMessage('已请求取消下载');
+      setMessage(t('llm.已请求取消下载'));
     } catch {
-      setMessage('取消下载失败');
+      setMessage(t('llm.取消下载失败'));
     }
-  }, []);
+  }, [t]);
 
   // 朗读测试
   const speak = useCallback(async () => {
     if (busy || !speakText.trim()) return;
     setBusy(true);
-    setMessage('正在生成语音…');
+    setMessage(t('llm.正在生成语音…'));
     try {
       const result = await localLlmApi.voiceSpeak(`test-${Date.now()}`, speakText);
       if (!result.ok) {
         setMessage(result.error);
         return;
       }
-      setMessage(`已生成 ${result.parts.length} 段语音`);
+      setMessage(t('llm.已生成 {{p0}} 段语音', { p0: result.parts.length }));
       // 顺序播放各段
       const play = (index: number): void => {
         const part = result.parts[index];
@@ -155,11 +158,11 @@ export function VoiceWorkspace(): ReactElement {
       };
       play(0);
     } catch {
-      setMessage('朗读失败');
+      setMessage(t('llm.朗读失败'));
     } finally {
       setBusy(false);
     }
-  }, [busy, speakText]);
+  }, [busy, speakText, t]);
 
   // 停止朗读
   const stopSpeaking = useCallback(async () => {
@@ -188,7 +191,7 @@ export function VoiceWorkspace(): ReactElement {
         stream.getTracks().forEach((track) => track.stop());
         void (async () => {
           setTranscribing(true);
-          setMessage('正在识别…');
+          setMessage(t('llm.正在识别…'));
           try {
             const wavBase64 = await blobToWavBase64(
               new Blob(chunksRef.current, { type: recorder.mimeType }),
@@ -196,12 +199,12 @@ export function VoiceWorkspace(): ReactElement {
             const result = await localLlmApi.voiceTranscribe(wavBase64);
             if (result.ok) {
               setTranscript(result.text);
-              setMessage('识别完成');
+              setMessage(t('llm.识别完成'));
             } else {
               setMessage(result.error);
             }
           } catch {
-            setMessage('语音识别失败');
+            setMessage(t('llm.语音识别失败'));
           } finally {
             setTranscribing(false);
           }
@@ -211,11 +214,11 @@ export function VoiceWorkspace(): ReactElement {
       setRecording(true);
       setTranscript('');
     } catch {
-      setMessage('无法访问麦克风');
+      setMessage(t('llm.无法访问麦克风'));
     } finally {
       setStarting(false);
     }
-  }, [recording, starting]);
+  }, [recording, starting, t]);
 
   // 停止录音并识别
   const stopRecording = useCallback(() => {
@@ -227,44 +230,44 @@ export function VoiceWorkspace(): ReactElement {
     <PageCanvas>
       <PageHeader>
         <HeadTitleBox>
-          <Eyebrow>本机转写与朗读 · whisper.cpp + Soprano</Eyebrow>
-          <ViewTitle>语音</ViewTitle>
-          <MetaLine>语音转写（whisper.cpp）与朗读（llama-tts + Soprano）都在本机运行，左侧试转写、右侧试朗读。</MetaLine>
+          <Eyebrow>{t('llm.本机转写与朗读 · whisper.cpp + Soprano')}</Eyebrow>
+          <ViewTitle>{t('llm.语音')}</ViewTitle>
+          <MetaLine>{t('llm.语音转写（whisper.cpp）与朗读（llama-tts + Soprano）都在本机运行，左侧试转写、右侧试朗读。')}</MetaLine>
         </HeadTitleBox>
         <HeadActions>
           <ChipPill $tone={recording ? 'danger' : transcribing || busy ? 'warning' : 'neutral'}>
-            {recording ? '正在录音' : transcribing ? '正在识别' : '就绪'}
+            {recording ? t('llm.正在录音') : transcribing ? t('llm.正在识别') : t('llm.就绪')}
           </ChipPill>
-          <Button loading={refreshBusy} disabled={refreshBusy} onClick={() => void refresh()}>刷新状态</Button>
+          <Button loading={refreshBusy} disabled={refreshBusy} onClick={() => void refresh()}>{t('llm.刷新状态')}</Button>
         </HeadActions>
       </PageHeader>
       {message ? <NoticeBar>{message}</NoticeBar> : null}
       <Card>
-        <strong>资源状态</strong>
+        <strong>{t('llm.资源状态')}</strong>
         <StatGrid>
-          <div><dt>whisper-server</dt><dd>{status?.whisperServer ?? '未安装'}</dd></div>
-          <div><dt>语音识别模型</dt><dd>{status?.whisperModel ?? '未安装'}</dd></div>
-          <div><dt>llama-tts</dt><dd>{status?.ttsTool ?? '未找到'}</dd></div>
-          <div><dt>TTS 模型</dt><dd>{status?.ttsModel ?? '未安装'}</dd></div>
-          <div><dt>声学投影 mmproj</dt><dd>{status?.ttsVocoder ?? '未安装'}</dd></div>
+          <div><dt>whisper-server</dt><dd>{status?.whisperServer ?? t('llm.未安装')}</dd></div>
+          <div><dt>{t('llm.语音识别模型')}</dt><dd>{status?.whisperModel ?? t('llm.未安装')}</dd></div>
+          <div><dt>llama-tts</dt><dd>{status?.ttsTool ?? t('llm.未找到')}</dd></div>
+          <div><dt>{t('llm.TTS 模型')}</dt><dd>{status?.ttsModel ?? t('llm.未安装')}</dd></div>
+          <div><dt>{t('llm.声学投影 mmproj')}</dt><dd>{status?.ttsVocoder ?? t('llm.未安装')}</dd></div>
         </StatGrid>
       </Card>
       <CardGrid>
         <SideStack>
           <Card>
-            <strong>语音识别测试（转写）</strong>
-            <Hint>用麦克风录一段话，停止后由本机 whisper-server 转写为文字。</Hint>
+            <strong>{t('llm.语音识别测试（转写）')}</strong>
+            <Hint>{t('llm.用麦克风录一段话，停止后由本机 whisper-server 转写为文字。')}</Hint>
             <Row>
               {recording ? (
-                <Button danger disabled={transcribing} onClick={stopRecording}>停止并识别</Button>
+                <Button danger disabled={transcribing} onClick={stopRecording}>{t('llm.停止并识别')}</Button>
               ) : (
-                <Button type="primary" loading={starting} disabled={starting} onClick={() => void startRecording()}>开始录音</Button>
+                <Button type="primary" loading={starting} disabled={starting} onClick={() => void startRecording()}>{t('llm.开始录音')}</Button>
               )}
             </Row>
             {transcript ? (
               <NoticeBar>
-                识别结果：{transcript}
-                <Button size="small" onClick={() => setSpeakText(transcript)}>填入朗读文本</Button>
+                {t('llm.识别结果：')} {transcript}
+                <Button size="small" onClick={() => setSpeakText(transcript)}>{t('llm.填入朗读文本')}</Button>
               </NoticeBar>
             ) : null}
           </Card>
@@ -278,11 +281,11 @@ export function VoiceWorkspace(): ReactElement {
         </SideStack>
         <SideStack>
           <Card>
-            <strong>朗读测试（TTS）</strong>
-            <Input.TextArea rows={3} value={speakText} onChange={(event) => setSpeakText(event.target.value)} placeholder="输入要朗读的文本" />
+            <strong>{t('llm.朗读测试（TTS）')}</strong>
+            <Input.TextArea rows={3} value={speakText} onChange={(event) => setSpeakText(event.target.value)} placeholder={t('llm.输入要朗读的文本')} />
             <Row>
-              <Button type="primary" loading={busy} disabled={busy || !speakText.trim()} onClick={() => void speak()}>朗读</Button>
-              <Button loading={stoppingSpeak} disabled={stoppingSpeak} onClick={() => void stopSpeaking()}>停止</Button>
+              <Button type="primary" loading={busy} disabled={busy || !speakText.trim()} onClick={() => void speak()}>{t('llm.朗读')}</Button>
+              <Button loading={stoppingSpeak} disabled={stoppingSpeak} onClick={() => void stopSpeaking()}>{t('llm.停止')}</Button>
             </Row>
           </Card>
           <VoiceSettingsCard settings={settings} busy={busy} onPatch={(patch) => setSettings((previous) => ({ ...previous, ...patch }))} onSave={() => void save()} />

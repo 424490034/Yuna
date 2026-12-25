@@ -10,6 +10,7 @@ import {
   type LocalLlmGatewayRequestLogEntry,
 } from '../../../../../../../shared/localLlm/contracts';
 import { localLlmApi } from '../apis/localLlmApi';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 import { getYunaRootPopupContainer } from '../../../../../agent-chat/src/utils/yunaPopupContainer';
 import { localLlmTheme as theme } from '../theme/localLlmTheme';
 
@@ -57,6 +58,7 @@ interface ModelLogDialogProps {
 
 // 本地 LLM 运行日志窗口
 export function ModelLogDialog(props: ModelLogDialogProps): ReactElement {
+  const t = useLocalLlmT();
   // 当前日志文件名
   const [file, setFile] = useState<string | null>(null);
   // 当前日志行
@@ -111,7 +113,7 @@ export function ModelLogDialog(props: ModelLogDialogProps): ReactElement {
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="运行日志"
+      title={t('llm.运行日志')}
       footer={null}
       width={820}
       destroyOnHidden
@@ -119,27 +121,33 @@ export function ModelLogDialog(props: ModelLogDialogProps): ReactElement {
       getContainer={getYunaRootPopupContainer}
     >
       <LogMeta>
-        {file ? <span>{file}</span> : <span>暂无日志文件</span>}
+        {file ? <span>{file}</span> : <span>{t('llm.暂无日志文件')}</span>}
         {loading ? <Spin size="small" /> : null}
-        {failed ? <span>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</span> : null}
+        {failed ? <span>{t(`llm.${LOCAL_LLM_UNAVAILABLE_MESSAGE}`)}</span> : null}
       </LogMeta>
       {gatewayRequests.length > 0 ? (
         <>
-          <LogMeta>网关请求用量（最近 {gatewayRequests.length} 条）</LogMeta>
-          <LogView aria-label="网关请求用量">
+          <LogMeta>
+            {t('llm.网关请求用量（最近 {{p0}} 条）', { p0: gatewayRequests.length })}
+          </LogMeta>
+          <LogView aria-label={t('llm.网关请求用量')}>
             {gatewayRequests
               .map(
                 (entry) =>
-                  `${new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false })}  ${entry.gatewayName}  ${entry.modelId}  输入 ${entry.inputTokens} / 输出 ${entry.outputTokens} / 合计 ${entry.totalTokens}`,
+                  `${new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false })}  ${entry.gatewayName}  ${entry.modelId}  ${t('llm.输入 {{p0}} / 输出 {{p1}} / 合计 {{p2}}', {
+                    p0: entry.inputTokens,
+                    p1: entry.outputTokens,
+                    p2: entry.totalTokens,
+                  })}`,
               )
               .join('\n')}
           </LogView>
         </>
       ) : null}
       {lines.length > 0 ? (
-        <LogView aria-label="运行日志内容">{lines.join('\n')}</LogView>
+        <LogView aria-label={t('llm.运行日志内容')}>{lines.join('\n')}</LogView>
       ) : (
-        <LogEmpty>{loading ? '正在读取…' : '暂无运行日志。'}</LogEmpty>
+        <LogEmpty>{loading ? t('llm.正在读取…') : t('llm.暂无运行日志。')}</LogEmpty>
       )}
     </Modal>
   );

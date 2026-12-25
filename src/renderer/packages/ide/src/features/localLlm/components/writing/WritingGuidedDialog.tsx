@@ -14,14 +14,15 @@ import { GuidedSettingsStep } from './GuidedSettingsStep';
 import { GuidedChaptersStep } from './GuidedChaptersStep';
 import { GuidedScenesStep, GuidedWriteStep, GuidedDoneStep } from './GuidedPlanSteps';
 import { Steps, StepActive, Hint } from './writingGuidedDialogStyled';
+import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 
-// 步骤标签
-const STEP_LABELS: Record<WritingGuidedState['step'], string> = {
-  settings: '设定',
-  chapters: '章节',
-  scenes: '场景',
-  write: '写作',
-  done: '完成',
+// 步骤标签 key
+const STEP_LABEL_KEYS: Record<WritingGuidedState['step'], string> = {
+  settings: 'llm.故事设定',
+  chapters: 'llm.章节',
+  scenes: 'llm.场景',
+  write: 'llm.写作',
+  done: 'llm.完成',
 };
 
 // guided 窗口属性
@@ -37,6 +38,8 @@ interface WritingGuidedDialogProps {
 
 // Writing guided 向导窗口
 export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactElement {
+  // 翻译函数
+  const t = useLocalLlmT();
   // 向导流程状态与动作
   const {
     guided,
@@ -70,7 +73,7 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
     <Modal
       rootClassName="local-llm-modal"
       open={props.open}
-      title="写作向导"
+      title={t('llm.写作向导')}
       footer={null}
       width={760}
       destroyOnHidden
@@ -81,9 +84,9 @@ export function WritingGuidedDialog(props: WritingGuidedDialogProps): ReactEleme
         {order.map((step, index) => (
           <span key={step}>
             {index === stepIndex ? (
-              <StepActive>{STEP_LABELS[step]}</StepActive>
+              <StepActive>{t(STEP_LABEL_KEYS[step])}</StepActive>
             ) : (
-              STEP_LABELS[step]
+              t(STEP_LABEL_KEYS[step])
             )}
           </span>
         ))}

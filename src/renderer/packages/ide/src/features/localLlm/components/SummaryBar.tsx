@@ -38,6 +38,7 @@ import {
 } from './localLlm.styles';
 import { ChipPill, Eyebrow, ViewTitle } from '../theme/plinthShell.styles';
 import { HardwareChip } from './summaryBarStyled';
+import { useLocalLlmT } from '../i18n/useLocalLlmT';
 
 // 摘要栏属性
 interface SummaryBarProps {
@@ -82,6 +83,8 @@ interface SummaryBarProps {
 export function SummaryBar(props: SummaryBarProps): ReactElement {
   // 解构快照与待用数据
   const { snapshot, pending } = props;
+  // 界面翻译函数
+  const t = useLocalLlmT();
   // 已加载的实例数量
   const loadedCount = snapshot.instances.filter(
     (instance) => instance.state !== 'unloaded',
@@ -98,35 +101,39 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
   return (
     <TopBar>
       <TopBarMain>
-        <Eyebrow>本地推理 · 模块 {moduleVersion ?? '未配置'}</Eyebrow>
-        <ViewTitle>本地模型</ViewTitle>
+        <Eyebrow>{t('llm.本地推理 · 模块 {{p0}}', { p0: moduleVersion ?? t('llm.未配置') })}</Eyebrow>
+        <ViewTitle>{t('llm.本地模型')}</ViewTitle>
         <SummaryLine>
           <StatBlock>
             <StatNumber>{snapshot.models.length}</StatNumber>
-            <StatLabel>模型</StatLabel>
+            <StatLabel>{t('llm.模型')}</StatLabel>
           </StatBlock>
           <StatBlock>
             <StatNumber>{snapshot.instances.length}</StatNumber>
-            <StatLabel>实例</StatLabel>
+            <StatLabel>{t('llm.实例')}</StatLabel>
           </StatBlock>
           <StatBlock>
             <StatNumber>{loadedCount}</StatNumber>
-            <StatLabel>已加载</StatLabel>
+            <StatLabel>{t('llm.已加载')}</StatLabel>
           </StatBlock>
           {hardware ? <HardwareChip title={hardware}>{hardware}</HardwareChip> : null}
-          {activities.map((activity, index) => (
-            <ChipPill
-              key={`${activity.kind}-${activity.targetId ?? 'global'}-${index}`}
-              $tone="accent"
-              title={`${ACTIVITY_LABELS[activity.kind]}${activity.percent !== null ? ` ${formatPercent(activity.percent)}` : ''}`}
-            >
-              {ACTIVITY_LABELS[activity.kind]}
-              {resolveActivityTarget(activity, snapshot.models, snapshot)
-                ? ` · ${resolveActivityTarget(activity, snapshot.models, snapshot)}`
-                : ''}
-              {activity.percent !== null ? ` · ${formatPercent(activity.percent)}` : ''}
-            </ChipPill>
-          ))}
+          {activities.map((activity, index) => {
+            // 当前语言的派生操作文案
+            const activityLabel = t(`llm.${ACTIVITY_LABELS[activity.kind]}`);
+            return (
+              <ChipPill
+                key={`${activity.kind}-${activity.targetId ?? 'global'}-${index}`}
+                $tone="accent"
+                title={`${activityLabel}${activity.percent !== null ? ` ${formatPercent(activity.percent)}` : ''}`}
+              >
+                {activityLabel}
+                {resolveActivityTarget(activity, snapshot.models, snapshot)
+                  ? ` · ${resolveActivityTarget(activity, snapshot.models, snapshot)}`
+                  : ''}
+                {activity.percent !== null ? ` · ${formatPercent(activity.percent)}` : ''}
+              </ChipPill>
+            );
+          })}
         </SummaryLine>
       </TopBarMain>
       <TopBarActions>
@@ -142,8 +149,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<SlidersOutlined />}
-          title="按模式设置"
-          aria-label="按模式设置"
+          title={t('llm.按模式设置')}
+          aria-label={t('llm.按模式设置')}
           onClick={props.onOpenModeDefaults}
         />
         <Button
@@ -151,8 +158,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<ShareAltOutlined />}
-          title="PEFT LoRA 转为 GGUF"
-          aria-label="PEFT LoRA 转为 GGUF"
+          title={t('llm.PEFT LoRA 转为 GGUF')}
+          aria-label={t('llm.PEFT LoRA 转为 GGUF')}
           onClick={props.onOpenLoraConvert}
         />
         <Button
@@ -160,8 +167,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<LineChartOutlined />}
-          title="GPU 层数扫描"
-          aria-label="GPU 层数扫描"
+          title={t('llm.GPU 层数扫描')}
+          aria-label={t('llm.GPU 层数扫描')}
           onClick={props.onOpenGpuSweep}
         />
         <Button
@@ -169,8 +176,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<ToolOutlined />}
-          title="llama.cpp 构建目录"
-          aria-label="llama.cpp 构建目录"
+          title={t('llm.llama.cpp 构建目录')}
+          aria-label={t('llm.llama.cpp 构建目录')}
           onClick={props.onOpenLlamaBuild}
         />
         <Button
@@ -178,8 +185,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<ImportOutlined />}
-          title="HF 模型转为 GGUF"
-          aria-label="HF 模型转为 GGUF"
+          title={t('llm.HF 模型转为 GGUF')}
+          aria-label={t('llm.HF 模型转为 GGUF')}
           onClick={props.onOpenHfConvert}
         />
         <Button
@@ -187,8 +194,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<PartitionOutlined />}
-          title="生成 imatrix"
-          aria-label="生成 imatrix"
+          title={t('llm.生成 imatrix')}
+          aria-label={t('llm.生成 imatrix')}
           onClick={props.onOpenImatrix}
         />
         <Button
@@ -196,8 +203,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<ExperimentOutlined />}
-          title="量化 GGUF 模型"
-          aria-label="量化 GGUF 模型"
+          title={t('llm.量化 GGUF 模型')}
+          aria-label={t('llm.量化 GGUF 模型')}
           onClick={props.onOpenQuantize}
         />
         <Button
@@ -205,8 +212,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<ThunderboltOutlined />}
-          title="运行速度测试"
-          aria-label="运行速度测试"
+          title={t('llm.运行速度测试')}
+          aria-label={t('llm.运行速度测试')}
           onClick={props.onOpenBenchmark}
         />
         <Button
@@ -214,8 +221,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<CompassOutlined />}
-          title="发现 GGUF 模型"
-          aria-label="发现 GGUF 模型"
+          title={t('llm.发现 GGUF 模型')}
+          aria-label={t('llm.发现 GGUF 模型')}
           onClick={props.onOpenDiscover}
         />
         <Button
@@ -223,8 +230,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<AppstoreOutlined />}
-          title="查看 LoRA 适配器"
-          aria-label="查看 LoRA 适配器"
+          title={t('llm.查看 LoRA 适配器')}
+          aria-label={t('llm.查看 LoRA 适配器')}
           onClick={props.onOpenAdapters}
         />
         <Button
@@ -232,8 +239,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<FileTextOutlined />}
-          title="查看运行日志"
-          aria-label="查看运行日志"
+          title={t('llm.查看运行日志')}
+          aria-label={t('llm.查看运行日志')}
           onClick={props.onOpenLogs}
         />
         <Button
@@ -241,8 +248,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           shape="circle"
           size="small"
           icon={<ReloadOutlined />}
-          title="刷新状态"
-          aria-label="刷新状态"
+          title={t('llm.刷新状态')}
+          aria-label={t('llm.刷新状态')}
           loading={pending.has('refresh')}
           disabled={pending.has('refresh')}
           onClick={() => {
@@ -250,10 +257,10 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
           }}
         />
         <Popconfirm
-          title="清除当前模块配置？"
-          description="清除后需要重新选择模块文件夹或文件。"
-          okText="清除"
-          cancelText="取消"
+          title={t('llm.清除当前模块配置？')}
+          description={t('llm.清除后需要重新选择模块文件夹或文件。')}
+          okText={t('llm.清除')}
+          cancelText={t('llm.取消')}
           okButtonProps={{ danger: true }}
           getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           onConfirm={() => {
@@ -265,8 +272,8 @@ export function SummaryBar(props: SummaryBarProps): ReactElement {
             shape="circle"
             size="small"
             icon={<DeleteOutlined />}
-            title="清除模块配置"
-            aria-label="清除模块配置"
+            title={t('llm.清除模块配置')}
+            aria-label={t('llm.清除模块配置')}
             loading={pending.has('clearModule')}
             disabled={
               !snapshot.configured ||
