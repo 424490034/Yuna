@@ -48,10 +48,27 @@ export function DatasetWorkspace(): ReactElement {
   // 打开时读取列表与模型
   useEffect(() => {
     void refreshList();
-    void localLlmApi
-      .adventureModels()
-      .then((items) => setModels(items.map((item) => ({ id: item.id, name: item.name }))))
-      .catch(() => undefined);
+    void Promise.all([
+      localLlmApi.adventureModels().catch(() => []),
+      localLlmApi
+        .cloudState()
+        .then((state) =>
+          state.providers.flatMap((provider) =>
+            provider.models
+              .filter((model) => model.selected && model.available)
+              .map((model) => ({
+                id: model.key,
+                name: `${model.displayName}（${provider.name}）`,
+              })),
+          ),
+        )
+        .catch(() => []),
+    ]).then(([local, cloud]) =>
+      setModels([
+        ...local.map((item) => ({ id: item.id, name: item.name })),
+        ...cloud.filter((item) => !local.some((entry) => entry.id === item.id)),
+      ]),
+    );
   }, [refreshList]);
 
   // 运行中轮询

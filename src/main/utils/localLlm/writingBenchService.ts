@@ -20,6 +20,8 @@ import { resolveModeLoad, modeSamplingRequestFields } from '../../../shared/loca
 import type { LocalLlmAppMode, LocalLlmModeDefaults } from '../../../shared/localLlm/contracts';
 import { readJson, writeJsonAtomic } from './adventureJsonFile';
 import type { CodingChatService } from './codingChat';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 
 // 服务依赖
 export interface WritingBenchServiceDeps {
@@ -186,24 +188,29 @@ export class WritingBenchService {
     output.status = 'running';
     const started = Date.now();
     try {
-      const client = this.deps.service.getSupervisor().getHttpClient();
-      if (!client) throw new Error('本地模型引擎尚未就绪。');
       const controller = new AbortController();
       active.controller = controller;
-      const result = await client.chatCompletions(
-        {
+      const body = {
           model: candidate.modelId,
           messages: benchMessages(prompt),
           ...modeSamplingRequestFields(candidate.sampling, {
             maxTokens: run.maxTokens,
             seed: output.seed,
           }),
-        },
-        { signal: controller.signal },
-      );
+      };
+      let choice: { message?: { content?: string | null }; finish_reason?: string | null } | undefined;
+      if (isCloudModelId(candidate.modelId)) {
+        const result = await getIdeCloudRuntime(this.deps.service).chat(body);
+        if (!result.ok) throw new Error(result.error || '模型调用失败。');
+        choice = result.value.choices[0];
+      } else {
+        const client = this.deps.service.getSupervisor().getHttpClient();
+        if (!client) throw new Error('本地模型引擎尚未就绪。');
+        const result = await client.chatCompletions(body, { signal: controller.signal });
+        if (!result.ok) throw new Error('模型调用失败。');
+        choice = result.value.choices[0];
+      }
       active.controller = null;
-      if (!result.ok) throw new Error('模型调用失败。');
-      const choice = result.value.choices[0];
       output.text = (choice?.message?.content ?? '').trim();
       output.finish = choice?.finish_reason === 'length' ? 'length' : 'stop';
       output.ms = Date.now() - started;
@@ -221,6 +228,7 @@ export class WritingBenchService {
   private async ensureModels(run: WritingBenchRun): Promise<void> {
     const snapshot = this.deps.service.getSnapshot();
     for (const candidate of run.candidates) {
+      if (isCloudModelId(candidate.modelId)) continue;
       const ready = snapshot.instances.find(
         (item) =>
           item.modelId === candidate.modelId &&

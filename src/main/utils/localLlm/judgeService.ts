@@ -17,6 +17,8 @@ import {
 import { resolveModeLoad } from '../../../shared/localLlm/modes';
 import type { LocalLlmAppMode, LocalLlmModeDefaults } from '../../../shared/localLlm/contracts';
 import type { CodingChatService } from './codingChat';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 
 // 评审服务依赖
 export interface JudgeServiceDeps {
@@ -68,7 +70,7 @@ export class JudgeService {
   start(raw: JudgeJob): string {
     const job = cleanJob(raw);
     const snapshot = this.deps.service.getSnapshot();
-    if (!snapshot.models.some((m) => m.id === job.modelId)) {
+    if (!isCloudModelId(job.modelId) && !snapshot.models.some((m) => m.id === job.modelId)) {
       throw new Error('评审模型不在模型库中。');
     }
     for (const r of this.jobs.values()) {
@@ -115,7 +117,7 @@ export class JudgeService {
   // 评审循环
   private async loop(r: Running): Promise<void> {
     try {
-      await this.ensureModel(r.job.modelId);
+      if (!isCloudModelId(r.job.modelId)) await this.ensureModel(r.job.modelId);
       for (const item of r.job.items) {
         if (r.stop) break;
         try {
@@ -184,22 +186,35 @@ export class JudgeService {
     first: string,
     second: string,
   ): Promise<{ pick: '1' | '2' | 'tie'; reason: string } | null> {
-    const client = this.deps.service.getSupervisor().getHttpClient();
-    if (!client) throw new Error('本地模型引擎尚未就绪。');
     const controller = new AbortController();
     r.controller = controller;
     try {
-      const result = await client.chatCompletions(
-        {
+      let content = '';
+      if (isCloudModelId(r.job.modelId)) {
+        const result = await getIdeCloudRuntime(this.deps.service).chat({
           model: r.job.modelId,
           messages: judgeMessages(task, first, second, r.job.criteria),
           max_tokens: JUDGE_MAX_TOKENS,
           temperature: 0.2,
-        },
-        { signal: controller.signal },
-      );
-      if (!result.ok) throw new Error('评审模型调用失败。');
-      return parseJudgeAnswer(result.value.choices[0]?.message?.content ?? '');
+        });
+        if (!result.ok) throw new Error('评审模型调用失败。');
+        content = result.value.choices[0]?.message.content ?? '';
+      } else {
+        const client = this.deps.service.getSupervisor().getHttpClient();
+        if (!client) throw new Error('本地模型引擎尚未就绪。');
+        const result = await client.chatCompletions(
+          {
+            model: r.job.modelId,
+            messages: judgeMessages(task, first, second, r.job.criteria),
+            max_tokens: JUDGE_MAX_TOKENS,
+            temperature: 0.2,
+          },
+          { signal: controller.signal },
+        );
+        if (!result.ok) throw new Error('评审模型调用失败。');
+        content = result.value.choices[0]?.message?.content ?? '';
+      }
+      return parseJudgeAnswer(content);
     } finally {
       r.controller = null;
     }

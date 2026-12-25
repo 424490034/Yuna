@@ -15,6 +15,8 @@ import {
 } from '../../../shared/localLlm/writingState';
 import { writingSystemMessage, writingUpdateStateUserMessage } from '../../../shared/localLlm/writingPrompts';
 import type { CodingChatService } from './codingChat';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 
 // 等待指定毫秒
 function sleep(ms: number): Promise<void> {
@@ -65,9 +67,10 @@ export async function runWritingStateUpdate(
   state: WritingProjectState,
   sceneId: string,
 ): Promise<WritingStateChange[]> {
-  const modelId = await resolveModel(service, state.project.modelId, modeDefaults);
-  const client = service.getSupervisor().getHttpClient();
-  if (!client) throw new Error('本地模型引擎尚未就绪。');
+  const cloudModel = Boolean(state.project.modelId && isCloudModelId(state.project.modelId));
+  const modelId = cloudModel
+    ? (state.project.modelId as string)
+    : await resolveModel(service, state.project.modelId, modeDefaults);
   const modes = modeDefaults(modelId);
   const sampling = resolveModeSampling(modes, 'writing');
   const system = withPromptExtra(writingSystemMessage(state.project), modePromptExtra(modes, 'writing'));
@@ -87,8 +90,17 @@ export async function runWritingStateUpdate(
   };
   if (sampling.temperature !== undefined) request.temperature = sampling.temperature;
   if (sampling.top_p !== undefined) request.top_p = sampling.top_p;
-  const result = await client.chatCompletions(request as never);
-  if (!result.ok) throw new Error('模型调用失败。');
-  const text = result.value.choices[0]?.message?.content ?? '';
+  let text = '';
+  if (cloudModel) {
+    const result = await getIdeCloudRuntime(service).chat(request);
+    if (!result.ok) throw new Error(result.error || '模型调用失败。');
+    text = result.value.choices[0]?.message.content ?? '';
+  } else {
+    const client = service.getSupervisor().getHttpClient();
+    if (!client) throw new Error('本地模型引擎尚未就绪。');
+    const result = await client.chatCompletions(request as never);
+    if (!result.ok) throw new Error('模型调用失败。');
+    text = result.value.choices[0]?.message?.content ?? '';
+  }
   return parseUpdateStateReply(text);
 }

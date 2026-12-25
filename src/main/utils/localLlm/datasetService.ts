@@ -24,6 +24,8 @@ import { readJson, writeJsonAtomic } from './adventureJsonFile';
 import type { CodingChatService } from './codingChat';
 import { resolveModeLoad } from '../../../shared/localLlm/modes';
 import type { LocalLlmAppMode, LocalLlmModeDefaults } from '../../../shared/localLlm/contracts';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 
 // 数据集服务依赖
 export interface DatasetServiceDeps {
@@ -116,7 +118,9 @@ export class DatasetService {
     if (problems.length > 0) throw new Error(problems.join(' '));
     const snapshot = this.deps.service.getSnapshot();
     const known = new Set(snapshot.models.map((m) => m.id));
-    const unknown = req.config.models.find((m) => !known.has(m.modelId));
+      const unknown = req.config.models.find(
+        (m) => !known.has(m.modelId) && !isCloudModelId(m.modelId),
+      );
     if (unknown) throw new Error(`模型 ${unknown.modelId} 不在模型库中。`);
     const t = this.now();
     const id = this.newId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
@@ -272,13 +276,12 @@ export class DatasetService {
     item.error = null;
     await this.save(run);
     try {
-      const modelId = await this.ensureModel(item.modelId);
+      const cloudModel = isCloudModelId(item.modelId);
+      const modelId = cloudModel ? item.modelId : await this.ensureModel(item.modelId);
       if (stoppedNow()) {
         item.state = 'stopped';
         return;
       }
-      const client = this.deps.service.getSupervisor().getHttpClient();
-      if (!client) throw new Error('本地模型引擎尚未就绪。');
       const messages: { role: 'system' | 'user'; content: string }[] = [
         ...(run.config.systemPrompt.trim()
           ? [{ role: 'system' as const, content: run.config.systemPrompt }]
@@ -296,16 +299,30 @@ export class DatasetService {
       };
       if (config?.topP !== null && config?.topP !== undefined) request.top_p = config.topP;
       if (run.config.thinkingOff) request.chat_template_kwargs = { enable_thinking: false };
-      const result = await client.chatCompletions(request as never, { signal: controller.signal });
-      active.controller = null;
-      if (stoppedNow() || !result.ok) {
-        if (!result.ok && !stoppedNow()) throw new Error('模型调用失败。');
+      let text = '';
+      let finishReason: string | null = null;
+      if (cloudModel) {
+        const result = await getIdeCloudRuntime(this.deps.service).chat(request);
+        if (!result.ok) throw new Error(result.error || '模型调用失败。');
+        const choice = result.value.choices[0];
+        text = choice?.message.content ?? '';
+        finishReason = choice?.finish_reason ?? null;
+      } else {
+        const client = this.deps.service.getSupervisor().getHttpClient();
+        if (!client) throw new Error('本地模型引擎尚未就绪。');
+        const result = await client.chatCompletions(request as never, { signal: controller.signal });
+        active.controller = null;
+        if (!result.ok) throw new Error('模型调用失败。');
+        const choice = result.value.choices[0];
+        text = choice?.message.content ?? '';
+        finishReason = choice?.finish_reason ?? null;
+      }
+      if (stoppedNow()) {
         item.state = 'stopped';
         return;
       }
-      const text = result.value.choices[0]?.message?.content ?? '';
       item.output = text.trim();
-      item.stopReason = result.value.choices[0]?.finish_reason ?? null;
+      item.stopReason = finishReason;
       item.state = 'done';
     } catch (error) {
       active.controller = null;

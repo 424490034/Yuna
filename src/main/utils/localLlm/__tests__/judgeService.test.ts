@@ -5,6 +5,9 @@
 import type { LocalLlmSnapshot } from '../../../../shared/localLlm/contracts';
 import type { JudgeJob } from '../../../../shared/localLlm/judge';
 import { JudgeService } from '../judgeService';
+import { getIdeCloudRuntime } from '../ideCloudRuntime';
+
+jest.mock('../ideCloudRuntime', () => ({ getIdeCloudRuntime: jest.fn() }));
 
 // 等待任务结束
 async function waitDone(service: JudgeService, jobId: string): Promise<void> {
@@ -85,5 +88,24 @@ describe('JudgeService', () => {
     const verdicts = service.getVerdicts(jobId);
     expect(verdicts[0].verdict).toMatchObject({ winner: 'tie', consistent: false });
     expect(chatCompletions).toHaveBeenCalledTimes(2);
+  });
+
+  it('云端评审模型走 IDE 运行时', async () => {
+    const key = 'ide-cloud/prov-a/entry-b';
+    const chat = jest.fn(async () => ({
+      ok: true as const,
+      value: {
+        choices: [
+          { message: { role: 'assistant', content: '{"winner":"1","reason":"better"}' }, finish_reason: 'stop' },
+        ],
+      },
+    }));
+    (getIdeCloudRuntime as jest.Mock).mockReturnValue({ chat });
+    const service = new JudgeService({ service: { getSnapshot: () => ({ instances: [], models: [] }) } as never });
+    const job = { ...makeJob(false), modelId: key };
+    const jobId = service.start(job);
+    await waitDone(service, jobId);
+    expect(service.getVerdicts(jobId)[0].verdict).toMatchObject({ winner: 'a' });
+    expect(chat).toHaveBeenCalledWith(expect.objectContaining({ model: key }));
   });
 });

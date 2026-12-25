@@ -11,6 +11,8 @@ import type { WritingCheckFinding, WritingProjectState } from '../../../shared/l
 import { CHECK_SCHEMA, parseWritingCheckReply } from '../../../shared/localLlm/writingChecks';
 import { writingCheckUserMessage, writingSystemMessage } from '../../../shared/localLlm/writingPrompts';
 import type { CodingChatService } from './codingChat';
+import { isCloudModelId } from '../../../shared/localLlm/cloud';
+import { getIdeCloudRuntime } from './ideCloudRuntime';
 
 // 等待指定毫秒
 function sleep(ms: number): Promise<void> {
@@ -62,16 +64,17 @@ export async function runWritingCheck(
   state: WritingProjectState,
   sceneId: string,
 ): Promise<WritingCheckFinding[]> {
-  const model = await resolveModel(service, state.project.modelId, modeDefaults);
-  const client = service.getSupervisor().getHttpClient();
-  if (!client) throw new Error('本地模型引擎尚未就绪。');
-  const modes = modeDefaults(model.modelId);
+  const cloudModel = Boolean(state.project.modelId && isCloudModelId(state.project.modelId));
+  const modelId = cloudModel
+    ? (state.project.modelId as string)
+    : (await resolveModel(service, state.project.modelId, modeDefaults)).modelId;
+  const modes = modeDefaults(modelId);
   const sampling = resolveModeSampling(modes, 'writing');
   const system = withPromptExtra(writingSystemMessage(state.project), modePromptExtra(modes, 'writing'));
   const user = writingCheckUserMessage(state, sceneId);
   if (!user) throw new Error('没有找到这个场景。');
   const request: Record<string, unknown> = {
-    model: model.modelId,
+    model: modelId,
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: user },
@@ -84,8 +87,17 @@ export async function runWritingCheck(
   };
   if (sampling.temperature !== undefined) request.temperature = sampling.temperature;
   if (sampling.top_p !== undefined) request.top_p = sampling.top_p;
-  const result = await client.chatCompletions(request as never);
-  if (!result.ok) throw new Error('模型调用失败。');
-  const text = result.value.choices[0]?.message?.content ?? '';
+  let text = '';
+  if (cloudModel) {
+    const result = await getIdeCloudRuntime(service).chat(request);
+    if (!result.ok) throw new Error(result.error || '模型调用失败。');
+    text = result.value.choices[0]?.message.content ?? '';
+  } else {
+    const client = service.getSupervisor().getHttpClient();
+    if (!client) throw new Error('本地模型引擎尚未就绪。');
+    const result = await client.chatCompletions(request as never);
+    if (!result.ok) throw new Error('模型调用失败。');
+    text = result.value.choices[0]?.message?.content ?? '';
+  }
   return parseWritingCheckReply(text);
 }
