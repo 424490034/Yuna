@@ -34,6 +34,34 @@ FunctionEnd
 
 !ifndef BUILD_UNINSTALLER
 !insertmacro yuanCheckProductInstallDir YuanCheckProductInstallDir
+
+; 判断目录是否为空：返回 1 表示空或目录不存在，0 表示非空。
+; 不能用 IfFileExists "$dir\*.*" 判空：FindFirstFile 会命中 "." 和 ".."，
+; 任何已存在的空目录都会被当成非空，继而被当作旧安装去做完整性校验而失败。
+Function YuanIsDirectoryEmpty
+    Exch $R5
+    Push $R6
+    Push $R7
+    Push $R8
+    StrCpy $R6 1
+    FindFirst $R7 $R8 "$R5\*.*"
+    _yuan_is_empty_loop:
+        StrCmp $R8 "" _yuan_is_empty_done
+        StrCmp $R8 "." _yuan_is_empty_next
+        StrCmp $R8 ".." _yuan_is_empty_next
+        StrCpy $R6 0
+        Goto _yuan_is_empty_done
+    _yuan_is_empty_next:
+        FindNext $R7 $R8
+        Goto _yuan_is_empty_loop
+    _yuan_is_empty_done:
+        FindClose $R7
+        StrCpy $R5 $R6
+        Pop $R8
+        Pop $R7
+        Pop $R6
+        Exch $R5
+FunctionEnd
 !else
 !insertmacro yuanCheckProductInstallDir un.YuanCheckProductInstallDir
 !endif
@@ -122,7 +150,7 @@ Function YuanMoveLegacyInstallDir
         StrCpy $R8 0
 
     _yuan_legacy_find_free_stale:
-        IfFileExists "$R6._stale_$R8\*.*" 0 _yuan_legacy_found_free_stale
+        IfFileExists "$R6._stale_$R8" 0 _yuan_legacy_found_free_stale
         IntOp $R8 $R8 + 1
         Goto _yuan_legacy_find_free_stale
 
@@ -138,10 +166,7 @@ Function YuanMoveLegacyInstallDir
             ClearErrors
             Rename "$R6" "$R6._stale_$R8"
             IfErrors 0 _yuan_legacy_stale_moved
-            DetailPrint "Removing previous Yuan installation at $R6..."
-            nsExec::ExecToStack 'cmd.exe /c rd /s /q "$R6"'
-            Pop $0
-            Pop $1
+            DetailPrint "Legacy installation at $R6 is still in use; leaving it unchanged."
             Goto _yuan_legacy_move_done
     _yuan_legacy_stale_moved:
         ExecShell "" "cmd.exe" `/c ping -n 61 127.0.0.1 >nul & rd /s /q "$R6._stale_$R8"` SW_HIDE
@@ -254,47 +279,55 @@ FunctionEnd
         ReadRegStr $yuanLegacyMachineDir HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
         SetOutPath $TEMP
 
-        IfFileExists "$INSTDIR\*.*" 0 _instdir_clean
+        Push $INSTDIR
+        Call YuanIsDirectoryEmpty
+        Pop $R4
+        ${if} $R4 == 1
+            Goto _instdir_clean
+        ${endIf}
             Push $INSTDIR
             Call YuanCheckProductInstallDir
             ${if} $R4 != 1
-                DetailPrint "Existing install directory is not a Yuan installation; aborting to avoid replacing unrelated files."
-                MessageBox MB_OK|MB_ICONEXCLAMATION "The selected installation directory is not a ${PRODUCT_NAME} installation. Please choose an empty directory or the existing ${PRODUCT_NAME} directory." /SD IDOK
+                DetailPrint "Existing install directory is not a Yuan installation; aborting to avoid replacing unrelated files: $INSTDIR"
+                MessageBox MB_OK|MB_ICONEXCLAMATION "The selected folder is not empty and is not a complete ${PRODUCT_NAME} installation. Please choose an empty folder or an existing ${PRODUCT_NAME} folder.$\n$\nIf the folder is left over from an interrupted installation, delete it (or choose a new empty folder), then run the installer again." /SD IDOK
                 SetErrorLevel 2
                 Quit
             ${endIf}
             DetailPrint "Moving previous installation out of the way..."
             StrCpy $R8 0
         _find_free_stale:
-            IfFileExists "$INSTDIR._stale_$R8\*.*" 0 _found_free_stale
+            IfFileExists "$INSTDIR._stale_$R8" 0 _found_free_stale
             IntOp $R8 $R8 + 1
             Goto _find_free_stale
 
         _found_free_stale:
+            StrCpy $R7 0
+        _yuan_retry_rename_install_dir:
             ClearErrors
             Rename "$INSTDIR" "$INSTDIR._stale_$R8"
             IfErrors 0 _stale_moved
-                DetailPrint "Waiting for file locks to clear, then removing old files..."
-                nsExec::ExecToStack 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
-                Pop $0
-                Pop $1
-                nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
-                Pop $0
-                Pop $1
-                Sleep 3000
-                nsExec::ExecToStack 'cmd.exe /c rd /s /q "$INSTDIR"'
-                Pop $0
-                Pop $1
-                Sleep 2000
-                RMDir "$INSTDIR"
-                IfFileExists "$INSTDIR\*.*" 0 _recreate_clean_instdir
-                    DetailPrint "Failed to remove previous installation directory; aborting to avoid leaving the old version installed."
-                    MessageBox MB_OK|MB_ICONEXCLAMATION "Unable to replace the previous ${PRODUCT_NAME} installation because files are still locked. Please close ${PRODUCT_NAME} and retry installation." /SD IDOK
-                    SetErrorLevel 2
-                    Quit
-                _recreate_clean_instdir:
-                CreateDirectory "$INSTDIR"
-                Goto _instdir_clean
+            IntOp $R7 $R7 + 1
+            ${if} $R7 > 2
+                Goto _yuan_install_dir_locked
+            ${endIf}
+            DetailPrint "Previous installation directory is still in use; waiting for locks to clear and retrying (attempt $R7)..."
+            nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith('$INSTDIR', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+            Pop $0
+            Pop $1
+            nsExec::ExecToStack 'taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+            Pop $0
+            Pop $1
+            nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
+            Pop $0
+            Pop $1
+            Sleep 2000
+            Goto _yuan_retry_rename_install_dir
+
+        _yuan_install_dir_locked:
+            DetailPrint "Unable to move previous installation; existing files were left unchanged: $INSTDIR"
+            MessageBox MB_OK|MB_ICONEXCLAMATION "Unable to replace the previous ${PRODUCT_NAME} installation because files in the installation folder are still in use.$\n$\nThe existing installation was left unchanged. Close any program that may be using files in $\"$INSTDIR$\" (including terminals, editors, debuggers or helper scripts), or restart Windows, then run the installer again." /SD IDOK
+            SetErrorLevel 2
+            Quit
         _stale_moved:
             StrCpy $yuanRollbackDir "$INSTDIR._stale_$R8"
             CreateDirectory "$INSTDIR"
