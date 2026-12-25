@@ -2,6 +2,7 @@
 // the prose cleaner, the Markdown export, the world digest and the starters. Pure functions, no model.
 import { ADVENTURE_FORMAT, noChanges, emptyState, type Adventure, type AdventureNode, type AdventureSetup, type NodeInput } from '../adventure'
 import {
+  ADVENTURE_STARTERS_ZH,
   ADVENTURE_STARTERS,
   BEGIN_MESSAGE,
   LEFT_OUT_LINE,
@@ -11,6 +12,7 @@ import {
   exportFileName,
   exportMarkdown,
   fitStory,
+  getAdventureStarters,
   parseChoosing,
   passageFinal,
   stepLine,
@@ -366,5 +368,18 @@ describe('starters', () => {
     for (const s of ADVENTURE_STARTERS) {
       for (const v of [s.id, s.title, s.genre, s.premise, s.character, s.tone]) expect(v.trim().length).toBeGreaterThan(2)
     }
+  })
+
+  it('中文与英文预设使用同一组 id，并按当前语言返回对应文案', () => {
+    expect(ADVENTURE_STARTERS_ZH).toHaveLength(ADVENTURE_STARTERS.length)
+    expect(ADVENTURE_STARTERS_ZH.map((s) => s.id)).toEqual(ADVENTURE_STARTERS.map((s) => s.id))
+
+    const zh = getAdventureStarters('zh-CN')
+    expect(zh.map((s) => s.title)).toContain('提灯之路')
+    expect(zh.every((s) => /[\u4e00-\u9fff]/.test(`${s.title}${s.premise}`))).toBe(true)
+
+    const en = getAdventureStarters('en')
+    expect(en).toBe(ADVENTURE_STARTERS)
+    expect(en[0].title).toBe('The Lantern Road')
   })
 })

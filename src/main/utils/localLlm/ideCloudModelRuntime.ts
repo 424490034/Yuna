@@ -8,7 +8,11 @@ import {
   decodeIdeCloudModelKey,
   type IdeCloudModelKey,
 } from '../../../shared/localLlm/cloud';
-import { generationOptions, toIdeCloudModelMessages } from './ideCloudMessageCore';
+import {
+  generationOptions,
+  toIdeCloudModelMessages,
+  withJsonSchemaInstruction,
+} from './ideCloudMessageCore';
 
 // 模型解析结果
 export type IdeCloudResolveConfig =
@@ -61,11 +65,12 @@ export class IdeCloudModelRuntime {
     if (!resolved.ok) return { ok: false, error: resolved.error };
     const messages = toIdeCloudModelMessages(body.messages);
     if (!messages) return { ok: false, error: '当前云端调用只支持文本消息与配对完整的工具消息。' };
+    const instructed = withJsonSchemaInstruction(messages, body);
     try {
       const model = (this.deps.createModel ?? createLanguageModel)(resolved.config);
       const generate = this.deps.generate ?? generateText;
       const result = await generate(
-        generationOptions(body, model, messages) as Parameters<typeof generateText>[0],
+        generationOptions(body, model, instructed) as Parameters<typeof generateText>[0],
       );
       const toolCalls = Array.isArray(result.toolCalls)
         ? result.toolCalls.map((call) => ({
@@ -112,6 +117,7 @@ export class IdeCloudModelRuntime {
     if (!resolved.ok) return { ok: false, error: resolved.error };
     const messages = toIdeCloudModelMessages(body.messages);
     if (!messages) return { ok: false, error: '当前云端调用只支持文本消息与配对完整的工具消息。' };
+    const instructed = withJsonSchemaInstruction(messages, body);
     const encoder = new TextEncoder();
     const send = (payload: unknown): void => {
       onChunk(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
@@ -119,7 +125,7 @@ export class IdeCloudModelRuntime {
     try {
       const model = (this.deps.createModel ?? createLanguageModel)(resolved.config);
       const stream = this.deps.stream ?? streamText;
-      const options = generationOptions(body, model, messages);
+      const options = generationOptions(body, model, instructed);
       if (signal) options.abortSignal = signal;
       const result = await stream(options as Parameters<typeof streamText>[0]);
       const id = `chatcmpl-${Date.now()}`;

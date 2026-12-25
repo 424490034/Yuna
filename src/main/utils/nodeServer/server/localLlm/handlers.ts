@@ -128,7 +128,7 @@ import type {
   RetryRequest,
 } from '../../../../../shared/localLlm/adventure';
 import {
-  ADVENTURE_STARTERS,
+  getAdventureStarters,
   exportFileName,
   exportMarkdown,
 } from '../../../../../shared/localLlm/adventurePrompts';
@@ -625,7 +625,9 @@ export interface LocalLlmRouteHandlers {
   // 忘掉任务
   adventureDismiss: (context?: LocalLlmHandlerContext<{ jobId: string }>) => Promise<{ ok: true }>;
   // 读取预设开局
-  adventureStarters: () => Promise<AdventureStarter[]>;
+  adventureStarters: (
+    context?: LocalLlmHandlerContext<{ locale?: string }>,
+  ) => Promise<AdventureStarter[]>;
   // 读取可用模型列表
   adventureModels: (
     context?: LocalLlmHandlerContext<{ includeRemote?: boolean }>,
@@ -3199,8 +3201,9 @@ export function createLocalLlmHandlers(
       getAdventure(service).runs.dismiss(body.jobId);
       return { ok: true as const };
     },
-    async adventureStarters() {
-      return ADVENTURE_STARTERS;
+    async adventureStarters(context) {
+      const body = context?.requestBody?.body;
+      return getAdventureStarters(isRecord(body) && typeof body.locale === 'string' ? body.locale : undefined);
     },
     async adventureModels(context) {
       const service = requireService(getService);

@@ -97,4 +97,31 @@ describe('IdeCloudModelRuntime', () => {
       function: { name: 'lookup', arguments: '{"q":"x"}' },
     });
   });
+
+  it('JSON Schema 请求通过系统提示约束 JSON，不启用会触发解析失败的 Output.object', async () => {
+    const key = encodeIdeCloudModelKey({ providerId: 'p1', entryId: 'e1' });
+    const { runtime, generate } = makeRuntime();
+    const result = await runtime.chat({
+      model: key,
+      messages: [{ role: 'user', content: '给出选项' }],
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          schema: {
+            type: 'object',
+            properties: { choices: { type: 'array' } },
+            required: ['choices'],
+          },
+        },
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    const call = (generate.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    expect(call.output).toBeUndefined();
+    const messages = call.messages as Array<{ role: string; content: unknown }>;
+    expect(messages[0].role).toBe('system');
+    expect(JSON.stringify(messages[0].content)).toContain('choices');
+    expect(JSON.stringify(messages[0].content)).toContain('JSON');
+  });
 });

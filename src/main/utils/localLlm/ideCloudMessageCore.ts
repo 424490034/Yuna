@@ -3,7 +3,6 @@
  */
 import {
   jsonSchema,
-  Output,
   tool,
   type ModelMessage,
   type ToolSet,
@@ -165,18 +164,29 @@ export function generationOptions(
     if (stops.length > 0) options.stopSequences = stops;
   }
   if (tools) options.tools = tools;
-  // 冒险选项生成等调用依赖 JSON Schema；交给 IDE 语言模型的结构化输出通道
+  return options;
+}
+
+// 为 JSON Schema 请求追加系统指令：IDE 语言模型通道对部分提供商的 Output.object 解析不稳定，
+// 由调用方现有的容错 JSON 解析器解析模型文本中的 JSON。
+export function withJsonSchemaInstruction(
+  messages: ModelMessage[],
+  body: Record<string, unknown>,
+): ModelMessage[] {
   const responseFormat = body.response_format as
     | { type?: unknown; json_schema?: { schema?: unknown } }
     | undefined;
   if (
-    responseFormat?.type === 'json_schema' &&
-    responseFormat.json_schema?.schema &&
-    typeof responseFormat.json_schema.schema === 'object'
+    responseFormat?.type !== 'json_schema' ||
+    !responseFormat.json_schema?.schema ||
+    typeof responseFormat.json_schema.schema !== 'object'
   ) {
-    options.output = Output.object({
-      schema: jsonSchema(responseFormat.json_schema.schema as Record<string, unknown>),
-    });
+    return messages;
   }
-  return options;
+  const instruction = [
+    'Return only a single JSON value that conforms to this JSON Schema.',
+    'Do not wrap it in markdown fences and do not add commentary.',
+    JSON.stringify(responseFormat.json_schema.schema),
+  ].join('\n');
+  return [{ role: 'system', content: instruction }, ...messages];
 }

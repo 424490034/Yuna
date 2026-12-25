@@ -645,3 +645,84 @@ export const ADVENTURE_STARTERS: AdventureStarter[] = [
     tone: 'Slick, clever, a little tongue-in-cheek',
   },
 ];
+
+// 中文预设开局：与英文预设保持相同 id，切换语言时只替换文案
+export const ADVENTURE_STARTERS_ZH: AdventureStarter[] = [
+  {
+    id: 'starter-fantasy',
+    title: '提灯之路',
+    genre: '奇幻',
+    premise:
+      '沉没王国最后的灯塔看守人发现了一张地图，地图指向一盏传说中能升起海床的灯。三个行会都想得到它，某个更古老的存在也一样。',
+    character: '蕾恩，倔强的年轻点灯人，从未离开过海岸',
+    tone: '充满冒险，带一点冷幽默',
+  },
+  {
+    id: 'starter-scifi',
+    title: '寂静号',
+    genre: '科幻',
+    premise:
+      '你在殖民舰的冬眠中醒来，距离着陆本应还有一个世纪。走廊空无一人，日志已被抹去，货舱里有什么东西正在敲击。',
+    character: '伊兰·沃斯，舰上的初级工程师',
+    tone: '紧张而富有思辨',
+  },
+  {
+    id: 'starter-noir',
+    title: '蓝色信封',
+    genre: '悬疑 / 黑色',
+    premise:
+      '雨夜的港口城市。一名陌生人把蓝色信封留在你的桌上，里面写着已故搭档笔迹的名字。到天亮时，读过它的两个人都死了。',
+    character: '达娜·马什，疲惫的私家侦探，膝盖不好但记性极佳',
+    tone: '冷硬、忧郁',
+  },
+  {
+    id: 'starter-horror',
+    title: '客房',
+    genre: '恐怖',
+    premise:
+      '你继承了祖母在乡下的房子，那里的村庄没有路牌。客房已经为今晚要来的人铺好，祖母留下纸条，说千万不要给那个人开门。',
+    character: '萨姆，务实的护士，不相信鬼魂',
+    tone: '缓慢累积的不安',
+  },
+  {
+    id: 'starter-cosy',
+    title: '巷尾面包店',
+    genre: '温馨奇幻',
+    premise:
+      '你刚接手小村里的一间面包店，这里的烤炉据说有点魔法。今天的第一位客人是一条感冒的礼貌小龙，而村子集市三天后就要开始。',
+    character: '波比·奎尔，新来的面包师，做面包比保守秘密更在行',
+    tone: '温暖、轻柔又幽默',
+  },
+  {
+    id: 'starter-pirate',
+    title: '盐蚀王冠',
+    genre: '海盗冒险',
+    premise:
+      '船长死了，留给你一艘漏水的船、一群什么都爱争执的船员，以及一张只有退潮时才看得懂的地图。海军护卫舰已经出现在地平线上。',
+    character: '玛拉·“快刀”·德尔加多，从大副变成不太情愿的船长',
+    tone: '热血、轻快',
+  },
+  {
+    id: 'starter-apocalypse',
+    title: '绿线之外',
+    genre: '末世',
+    premise:
+      '崩溃后的第三十年，定居点的最后一口井快要干了。一名商人说，绿线之外的山谷里仍有清澈的水，只要你能穿过守卫那里的人。',
+    character: '乔斯，拾荒者，两天脚程内的每一处废墟都认得',
+    tone: '粗粝但仍怀希望',
+  },
+  {
+    id: 'starter-heist',
+    title: '玻璃金库',
+    genre: '劫案',
+    premise:
+      '一座从未失窃的博物馆即将开放新展厅，有人雇你去偷一幅画。你的团队只有一个晚上、一张有错误的蓝图，以及一个身份不明的人。',
+    character: '尼科·弗雷，团队策划者，总留有第二套方案',
+    tone: '利落、狡黠，带点玩世不恭',
+  },
+];
+
+// 按当前界面语言返回预设：中文环境用中文，其余语言默认英文
+export function getAdventureStarters(locale: string | null | undefined): AdventureStarter[] {
+  return (locale ?? '').toLowerCase().startsWith('zh') ? ADVENTURE_STARTERS_ZH : ADVENTURE_STARTERS;
+}

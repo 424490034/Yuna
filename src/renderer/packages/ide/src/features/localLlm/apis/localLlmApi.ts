@@ -364,7 +364,7 @@ export interface LocalLlmApi {
   // 忘掉任务
   adventureDismiss: (jobId: string) => Promise<void>;
   // 读取预设开局
-  adventureStarters: () => Promise<AdventureStarter[]>;
+  adventureStarters: (locale?: string) => Promise<AdventureStarter[]>;
   // 读取可用模型列表
   adventureModels: (input?: { includeRemote?: boolean }) => Promise<{ id: string; name: string; loaded: boolean }[]>;
   // 导出 Markdown
@@ -1714,8 +1714,10 @@ export const localLlmApi: LocalLlmApi = {
   async adventureDismiss(jobId) {
     await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureDismiss.path, { jobId });
   },
-  async adventureStarters() {
-    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureStarters.path, {})) as AdventureStarter[];
+  async adventureStarters(locale) {
+    return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureStarters.path, {
+      ...(locale ? { locale } : {}),
+    })) as AdventureStarter[];
   },
   async adventureModels(input?: { includeRemote?: boolean }) {
     return (await postManagementRaw(LOCAL_LLM_MANAGEMENT_ROUTES.adventureModels.path, input ?? {})) as {

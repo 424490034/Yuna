@@ -7,6 +7,7 @@ import { Button, Input, InputNumber, Modal, Select, Segmented } from 'antd';
 import type { AdventureSetup, AdventureStarter } from '../../../../../../../../shared/localLlm/adventure';
 import { localLlmApi } from '../../apis/localLlmApi';
 import { getYunaRootPopupContainer } from '../../../../../../agent-chat/src/utils/yunaPopupContainer';
+import { useI18n } from '../../../../../../agent-chat/src/i18n';
 import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 import { FieldRow, TwoColumn, StarterRow, Hint } from './newAdventureDialogStyled';
 
@@ -24,6 +25,8 @@ interface NewAdventureDialogProps {
 export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement {
   // 界面翻译函数
   const t = useLocalLlmT();
+  // 当前界面语言：冒险预设按语言取对应文案
+  const { locale } = useI18n();
   // 标题
   const [title, setTitle] = useState('');
   // 题材
@@ -51,7 +54,7 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
   // 失败提示
   const [failed, setFailed] = useState(false);
 
-  // 打开时读取预设开局与模型列表并重置表单
+  // 打开时重置表单，并读取本地与已选云端模型
   useEffect(() => {
     if (!props.open) {
       return;
@@ -66,15 +69,35 @@ export function NewAdventureDialog(props: NewAdventureDialogProps): ReactElement
     setModelId(null);
     setTemperature(null);
     setFailed(false);
+    void Promise.all([
+      localLlmApi.adventureModels({ includeRemote: true }).catch(() => []),
+      localLlmApi
+        .cloudState()
+        .then((state) =>
+          state.providers.flatMap((provider) =>
+            provider.models
+              .filter((model) => model.selected && model.available)
+              .map((model) => ({
+                id: model.key,
+                name: `${model.displayName}（${provider.name}）`,
+                loaded: true,
+              })),
+          ),
+        )
+        .catch(() => []),
+    ]).then(([local, cloud]) =>
+      setModels([...local, ...cloud.filter((item) => !local.some((entry) => entry.id === item.id))]),
+    );
+  }, [props.open]);
+
+  // 语言切换时重新读取对应语言的预设开局
+  useEffect(() => {
+    if (!props.open) return;
     void localLlmApi
-      .adventureStarters()
+      .adventureStarters(locale)
       .then(setStarters)
       .catch(() => undefined);
-    void localLlmApi
-      .adventureModels({ includeRemote: true })
-      .then(setModels)
-      .catch(() => undefined);
-  }, [props.open]);
+  }, [locale, props.open]);
 
   // 套用预设开局
   const applyStarter = useCallback((starter: AdventureStarter) => {
