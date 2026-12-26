@@ -2,6 +2,7 @@ import {
 	Fragment,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -13,6 +14,13 @@ import { IconChevron } from '../../common/icons';
 import { FileTypeIcon } from '../../common/fileTypeIcons';
 import { buildScmTree, sortScmPaths, type ScmTreeNode } from '../../../utils/scmResourceTree';
 import { moveFocus } from '../../../utils/scmSelection';
+import {
+	computeScmTreeVirtualWindow,
+	createInitialScmTreeVirtualWindow,
+	SCM_TREE_ROW_HEIGHT,
+	SCM_TREE_VIRTUALIZE_THRESHOLD,
+	type ScmTreeVirtualWindow,
+} from './scmTreeVirtualWindow';
 import type { ScmGroup, ScmResource, ScmSortKey, ScmViewMode } from './types';
 
 /** 树选择上下文 */
@@ -254,6 +262,93 @@ export function ScmResourceTree({
 			};
 		});
 	}, [isList, visibleNodes, sortedResources]);
+	// 最新导航序列引用：自动定位的 rAF 中需要读取展开目录后的新序列
+	const navNodesRef = useRef(navNodes);
+	navNodesRef.current = navNodes;
+	// 当前可见行数（树模式为折叠后的节点，列表模式为排序后的资源）
+	const rowCount = isList ? sortedResources.length : visibleNodes.length;
+	// 虚拟窗口状态：首帧只渲染有限行，避免第一次 render 即挂载全量变更行
+	const [virtualWindow, setVirtualWindow] = useState<ScmTreeVirtualWindow>(() =>
+		createInitialScmTreeVirtualWindow(rowCount),
+	);
+	// 最近一次虚拟窗口引用，避免同一窗口重复 setState
+	const virtualWindowRef = useRef(virtualWindow);
+	virtualWindowRef.current = virtualWindow;
+
+	/** 按滚动容器当前位置重算虚拟窗口（不在标准滚动容器内时保持全量） */
+	const updateVirtualWindow = useCallback(() => {
+		const treeEl = treeRef.current;
+		const count = isList ? sortedResources.length : visibleNodes.length;
+		if (!treeEl) {
+			return;
+		}
+		const scrollEl = treeEl.closest('.ref-scm-changes-body') as HTMLElement | null;
+		let next: ScmTreeVirtualWindow;
+		if (!scrollEl) {
+			next = computeScmTreeVirtualWindow({
+				itemCount: count,
+				viewportTop: 0,
+				viewportHeight: 0,
+				treeTop: 0,
+			});
+		} else {
+			// info 视图隐藏时滚动容器高度为 0：保留上一次窗口，不能退化为全量渲染
+			if (scrollEl.clientHeight <= 0) {
+				return;
+			}
+			const scrollRect = scrollEl.getBoundingClientRect();
+			const treeRect = treeEl.getBoundingClientRect();
+			next = computeScmTreeVirtualWindow({
+				itemCount: count,
+				viewportTop: scrollEl.scrollTop,
+				viewportHeight: scrollEl.clientHeight,
+				treeTop: treeRect.top - scrollRect.top + scrollEl.scrollTop,
+			});
+		}
+		const prev = virtualWindowRef.current;
+		if (
+			prev.start === next.start &&
+			prev.end === next.end &&
+			prev.virtualized === next.virtualized &&
+			prev.topSpacer === next.topSpacer &&
+			prev.bottomSpacer === next.bottomSpacer
+		) {
+			return;
+		}
+		virtualWindowRef.current = next;
+		setVirtualWindow(next);
+	}, [isList, sortedResources.length, visibleNodes.length]);
+	// 自动定位 effect 的稳定引用：目录展开导致行数变化时不能重跑并取消已排队的 rAF
+	const updateVirtualWindowRef = useRef(updateVirtualWindow);
+	updateVirtualWindowRef.current = updateVirtualWindow;
+
+	// 滚动/尺寸变化时更新窗口；卸载时释放监听
+	useLayoutEffect(() => {
+		const treeEl = treeRef.current;
+		if (!treeEl) {
+			return undefined;
+		}
+		const scrollEl = treeEl.closest('.ref-scm-changes-body') as HTMLElement | null;
+		updateVirtualWindow();
+		if (!scrollEl) {
+			return undefined;
+		}
+		const handleScroll = (): void => {
+			updateVirtualWindow();
+		};
+		scrollEl.addEventListener('scroll', handleScroll, { passive: true });
+		const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleScroll) : null;
+		observer?.observe(scrollEl);
+		return () => {
+			scrollEl.removeEventListener('scroll', handleScroll);
+			observer?.disconnect();
+		};
+	}, [updateVirtualWindow]);
+
+	// 每次渲染后同步树偏移（上方分组展开/收起会移动树的位置）；窗口不变时不会触发重渲染
+	useLayoutEffect(() => {
+		updateVirtualWindow();
+	});
 
 	// 自动定位：展开祖先目录后滚动并聚焦目标行（目标不在本组时不做任何事）
 	useEffect(() => {
@@ -291,16 +386,45 @@ export function ScmResourceTree({
 			}
 		}
 		const frame = window.requestAnimationFrame(() => {
-			const rows = treeRef.current?.querySelectorAll<HTMLElement>('.ref-scmv-row');
-			if (!rows) {
-				return;
+			/** 查找并定位目标行（虚拟窗口更新后再尝试） */
+			const focusTargetRow = (): void => {
+				const rows = treeRef.current?.querySelectorAll<HTMLElement>('.ref-scmv-row');
+				if (!rows) {
+					return;
+				}
+				const row = Array.from(rows).find((item) => normalizeRel(item.dataset.rel ?? '') === target);
+				if (!row) {
+					return;
+				}
+				row.scrollIntoView({ block: 'nearest' });
+				moveFocusRef.current(target);
+			};
+			const treeEl = treeRef.current;
+			const scrollEl = treeEl?.closest('.ref-scm-changes-body') as HTMLElement | null;
+			const latestNodes = navNodesRef.current;
+			if (treeEl && scrollEl && latestNodes.length > SCM_TREE_VIRTUALIZE_THRESHOLD) {
+				const index = latestNodes.findIndex((node) => node.rel === target);
+				if (index >= 0) {
+					const scrollRect = scrollEl.getBoundingClientRect();
+					const treeRect = treeEl.getBoundingClientRect();
+					const treeTop = treeRect.top - scrollRect.top + scrollEl.scrollTop;
+					const rowTop = treeTop + index * SCM_TREE_ROW_HEIGHT;
+					const rowBottom = rowTop + SCM_TREE_ROW_HEIGHT;
+					const viewTop = scrollEl.scrollTop;
+					const viewBottom = viewTop + scrollEl.clientHeight;
+					if (rowTop < viewTop || rowBottom > viewBottom) {
+						scrollEl.scrollTop = Math.max(
+							0,
+							rowTop - Math.max(0, (scrollEl.clientHeight - SCM_TREE_ROW_HEIGHT) / 2),
+						);
+						updateVirtualWindowRef.current();
+						// info 等虚拟窗口渲染出目标行后再聚焦
+						window.requestAnimationFrame(focusTargetRow);
+						return;
+					}
+				}
 			}
-			const row = Array.from(rows).find((item) => normalizeRel(item.dataset.rel ?? '') === target);
-			if (!row) {
-				return;
-			}
-			row.scrollIntoView({ block: 'nearest' });
-			moveFocusRef.current(target);
+			focusTargetRow();
 		});
 		return () => window.cancelAnimationFrame(frame);
 	}, [revealRel, revealToken, isList, resourcesByRel]);
@@ -463,6 +587,26 @@ export function ScmResourceTree({
 	);
 
 	const isEmpty = group.resources.length === 0;
+	// 数据量在本帧刚跨过阈值时先用安全窗口，不等布局 effect，避免瞬时全量挂载
+	let effectiveWindow = virtualWindow;
+	if (rowCount <= SCM_TREE_VIRTUALIZE_THRESHOLD) {
+		effectiveWindow = { start: 0, end: rowCount, virtualized: false, topSpacer: 0, bottomSpacer: 0 };
+	} else if (!virtualWindow.virtualized) {
+		effectiveWindow = createInitialScmTreeVirtualWindow(rowCount);
+	}
+	// 虚拟窗口仅对超大分组生效：渲染区间与上下占位保持滚动总高度不变
+	const listStart = effectiveWindow.virtualized ? Math.min(effectiveWindow.start, sortedResources.length) : 0;
+	const listEnd = effectiveWindow.virtualized
+		? Math.min(Math.max(effectiveWindow.end, listStart), sortedResources.length)
+		: sortedResources.length;
+	const nodeStart = effectiveWindow.virtualized ? Math.min(effectiveWindow.start, visibleNodes.length) : 0;
+	const nodeEnd = effectiveWindow.virtualized
+		? Math.min(Math.max(effectiveWindow.end, nodeStart), visibleNodes.length)
+		: visibleNodes.length;
+	const virtualPadding =
+		effectiveWindow.virtualized && (effectiveWindow.topSpacer > 0 || effectiveWindow.bottomSpacer > 0)
+			? { paddingTop: `${effectiveWindow.topSpacer}px`, paddingBottom: `${effectiveWindow.bottomSpacer}px` }
+			: undefined;
 
 	return (
 		<div
@@ -471,16 +615,17 @@ export function ScmResourceTree({
 			role="tree"
 			aria-multiselectable
 			data-group={group.id}
+			style={virtualPadding}
 			onKeyDown={handleKeyDown}
 		>
 			{isEmpty ? <div className="ref-scmv-group-empty">{emptyLabel}</div> : null}
 			{!isEmpty && isList
-				? sortedResources.map((resource) => (
+				? sortedResources.slice(listStart, listEnd).map((resource) => (
 						<Fragment key={resource.rel}>{renderRow(resource, -1, true)}</Fragment>
 					))
 				: null}
 			{!isEmpty && !isList
-				? visibleNodes.map((node) => {
+				? visibleNodes.slice(nodeStart, nodeEnd).map((node) => {
 						if (!node.isDirectory) {
 							if (!node.resource) {
 								return null;
