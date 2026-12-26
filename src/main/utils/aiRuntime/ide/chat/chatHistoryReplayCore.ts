@@ -146,7 +146,9 @@ function toolResultOutput(
   part: AgentAssistantToolPart,
   options?: AssistantReplayOptions,
 ): ToolResultOutput {
-  if (part.result === '') {
+  // info 只有未成功（或缺失成功标记）的空结果才是中断；成功的空结果必须回放为空文本，
+  // 与 live 出站 content="" 同字节，否则下一轮前缀在此处断裂、后续整段缓存失效
+  if (part.result === '' && part.success !== true) {
     return { type: 'error-text', value: INTERRUPTED_TOOL_RESULT };
   }
   // info 失败工具回放 error-text：让模型把历史失败识别为错误结果而非成功文本

@@ -7874,6 +7874,7 @@ function dispatchTurn(
     }
   }
   const historyItems = modelHistory.map((m, index) => ({
+    ...(m.id ? { id: m.id } : {}),
     role: m.role,
     // info 末条用户消息：modelText 存在时模型只看该文本，气泡/标题仍用可见文本
     content:

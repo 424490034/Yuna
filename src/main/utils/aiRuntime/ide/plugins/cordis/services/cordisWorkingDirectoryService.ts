@@ -126,6 +126,33 @@ function sessionOf(agent: unknown): object | undefined {
 }
 
 /**
+ * 从会话门面 header.cwd 读取该会话的工作区根
+ *
+ * pre-step 等事件派发不在工具交互作用域内，不能依赖临时目录解析器；
+ * 会话 header 自带线程工作区根，可作为无状态兜底，避免回落到应用 cwd。
+ */
+function readSessionHeaderDirectory(session: object | undefined): string | null {
+  if (!session) {
+    return null;
+  }
+  const header = (session as { header?: { cwd?: unknown } }).header;
+  if (typeof header?.cwd !== 'string' || !header.cwd.trim()) {
+    return null;
+  }
+  const raw = header.cwd.trim();
+  // info 兼容历史门面缓存：folder:<path> 是工作区身份键，不是真实目录，需还原后再解析
+  if (/^folder:/i.test(raw)) {
+    const stripped = raw.slice('folder:'.length);
+    if (!stripped) {
+      return null;
+    }
+    const windowsDrive = /^[a-zA-Z]:[\\/]/.test(stripped) || stripped.startsWith('\\\\');
+    return windowsDrive ? path.win32.resolve(stripped) : path.posix.resolve(stripped);
+  }
+  return raw;
+}
+
+/**
  * 判断路径是否为已存在目录
  *
  * @param target 绝对路径
@@ -174,8 +201,11 @@ export function createCordisWorkingDirectoryService(
       return registered;
     }
     // info 宿主会话目录优先于部署缺省：插件读到的应是当前工作区根
+    // info pre-step 等非工具交互阶段无临时解析器时，回落到会话 header.cwd
     const fromHost =
-      options.resolveSessionDirectory?.(session) ?? workingDirectoryState.sessionDirectoryResolver(session);
+      options.resolveSessionDirectory?.(session)
+      ?? (session ? readSessionHeaderDirectory(session) : null)
+      ?? workingDirectoryState.sessionDirectoryResolver(session);
     if (typeof fromHost === 'string' && fromHost.trim()) {
       return path.resolve(fromHost);
     }

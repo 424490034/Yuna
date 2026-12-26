@@ -8,6 +8,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 
 import { aiLogger } from '../../../../../logger';
 import {
@@ -696,12 +697,17 @@ function createFacadeSession(
   let batchPublication: DshSessionRecordedEvent | undefined;
   /** 来源分类仅接受官方枚举值 */
   const validOrigin = normalizeDshSessionOrigin(origin);
+  /** 会话工作目录：folder 身份键还原为真实文件系统路径 */
+  const normalizedCwd = normalizeFacadeCwdPath(cwd);
   /** 会话头（缺失字段不伪造） */
   const header: { id?: string; cwd?: string; origin?: DshSessionOrigin } = {
     ...(threadId ? { id: threadId } : {}),
-    ...(cwd ? { cwd } : {}),
+    ...(normalizedCwd ? { cwd: normalizedCwd } : {}),
     ...(validOrigin ? { origin: validOrigin } : {}),
   };
+  if (typeof cwd === 'string' && /^folder:/i.test(cwd.trim()) && normalizedCwd) {
+    facadeHeadersFromFolderIdentity.add(header);
+  }
 
   /**
    * 记录一条事件：序号由 IDE 线程日志统一分配，校验通过后同步提交。
@@ -1073,6 +1079,9 @@ const agentFacades: Map<string, DshAgentFacade> = (() => {
   }
   return container[DSH_AGENT_FACADES_GLOBAL_KEY]!;
 })();
+
+/** 缓存时 header.cwd 由 folder 身份键还原的会话头集合（后续真实路径到达时允许升级一次） */
+const facadeHeadersFromFolderIdentity = new WeakSet<object>();
 
 /** agent 作用域事件注册表（事件名 → 监听器列表；派发侧按 facade 过滤；跨 chunk 单例） */
 const agentScopedListeners: Map<string, AgentScopedListener[]> = (() => {
@@ -2677,6 +2686,31 @@ function createDshAgentFacade(
 }
 
 /**
+ * 规范化门面会话工作目录
+ *
+ * 兼容工作区身份键形态：folder:<path> 还原为真实目录路径；
+ * 其余裸路径保持原样（含分隔符风格），避免无谓改写既有调用期望。
+ *
+ * @param cwd 传入的工作区根或身份键
+ * @returns 规范化后的目录路径；缺失返回 undefined
+ */
+function normalizeFacadeCwdPath(cwd?: string | null): string | undefined {
+  if (typeof cwd !== 'string' || !cwd.trim()) {
+    return undefined;
+  }
+  const raw = cwd.trim();
+  if (/^folder:/i.test(raw)) {
+    const stripped = raw.slice('folder:'.length);
+    if (!stripped) {
+      return undefined;
+    }
+    const windowsDrive = /^[a-zA-Z]:[\\/]/.test(stripped) || stripped.startsWith('\\\\');
+    return windowsDrive ? path.win32.resolve(stripped) : path.posix.resolve(stripped);
+  }
+  return raw;
+}
+
+/**
  * 取会话对应的稳定代理门面（同一 threadId 返回同一对象）
  *
  * @param threadId 会话线程 id
@@ -2691,9 +2725,17 @@ export function getDshAgentFacade(
 ): DshAgentFacade {
   const cached = agentFacades.get(threadId);
   if (cached) {
-    // info 工作区根可能在门面创建后才确定：补齐一次，已有值不覆盖
-    if (cwd && !cached.session.header.cwd) {
-      cached.session.header.cwd = cwd;
+    // info 工作区根可能在门面创建后才确定：补齐真实路径；若缓存的是 folder 身份键则升级为真实路径
+    const normalizedCwd = normalizeFacadeCwdPath(cwd);
+    if (normalizedCwd) {
+      const existingCwd = cached.session.header.cwd;
+      if (
+        !existingCwd
+        || (facadeHeadersFromFolderIdentity.has(cached.session.header) && existingCwd !== normalizedCwd)
+      ) {
+        cached.session.header.cwd = normalizedCwd;
+        facadeHeadersFromFolderIdentity.delete(cached.session.header);
+      }
     }
     const validOrigin = normalizeDshSessionOrigin(origin);
     if (validOrigin && !cached.session.header.origin) {

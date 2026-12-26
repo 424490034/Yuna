@@ -493,6 +493,8 @@ import {
   mountDshAgentGuiPreset,
   runWithDshSessionScope,
 } from '../plugins/cordis/services/dshSessionCompat';
+// info DSH 持久会话日志读取：回放带 source 的 pre-step 注入消息（剥离前）
+import { readDshHostSessionEvents } from '../plugins/cordis/services/dshSessionEventAuthority';
 // info 官方工具服务适配（按会话作用域列工具与经官方 execute 执行）
 import {
   listOfficialAgentTools,
@@ -533,6 +535,7 @@ import {
   emitCordisAgentTurnStopping,
   emitCordisAssistantStream,
   emitCordisSessionCreated,
+  emitCordisSessionEvent,
   emitCordisSessionStepEnd,
   emitCordisSessionStepStart,
   emitCordisSessionTurnEnd,
@@ -757,6 +760,18 @@ import {
   stripPreStepMessageSource,
   type PreStepPreservedMessage,
 } from './contextEntries/preStepLedgerCore';
+// info pre-step 注入消息持久化/回放：避免 sourced 消息只活在单轮尾部、下轮丢失重插
+import {
+  buildDurablePreStepEvents,
+  buildDurablePreStepPreservedMap,
+  extractDurablePreStepMessages,
+  indexDurablePreStepMessages,
+  insertDurableAfterToolResults,
+  resolveDurablePreStepAnchor,
+  takeDurablePreStepEntries,
+  toDurablePreStepModelMessage,
+  type DurablePreStepMessage,
+} from './contextEntries/preStepDurableCore';
 // info 每 step 账本追加：本步产出与 steer 增量写入，条目路径只读账本派生请求
 import {
   appendPendingSteer,
@@ -20087,6 +20102,8 @@ export interface IdeChatAsyncNotifyMeta {
 
 /** 对话历史条目（content 为可见文本；parts/blocks 可选承载结构化内容，blocks 优先消费） */
 export interface IdeChatHistoryItem {
+  /** 持久消息 id（用于 pre-step 注入消息按锚点回放；展示/构建不消费） */
+  id?: string;
   role: 'user' | 'assistant';
   content: string;
   parts?: unknown[];
@@ -25460,6 +25477,41 @@ export async function runIdeChatTurn(
     ) {
       options.onModelUserMessage(goalInjectedHistory[lastUserIdx].content);
     }
+    // info 读取本线程持久化的 sourced pre-step 注入消息（如工作区指令基线）：
+    // info 按锚点回放到历史模型消息，下一轮 request 前缀与上一轮完全一致，插件也不再重插尾部
+    let durablePreStepMessages: DurablePreStepMessage[] = [];
+    try {
+      durablePreStepMessages = extractDurablePreStepMessages(readDshHostSessionEvents(threadId));
+    } catch {
+      // info 宿主日志未接线或不可读时不回放，不阻断本轮请求
+      durablePreStepMessages = [];
+    }
+    const durablePreStepIndex = indexDurablePreStepMessages(durablePreStepMessages);
+    const durablePreStepPreserved =
+      buildDurablePreStepPreservedMap(durablePreStepMessages);
+    /** 构建按已持久消息 id 插入 durable pre-step 消息的追加器（同内容/source 每轮只插一次） */
+    const createDurableAppender = (seen: Set<string>) => {
+      let firstUserHandled = false;
+      return (target: ModelMessage[], item: IdeChatHistoryItem): void => {
+        if (item.id) {
+          for (const entry of takeDurablePreStepEntries(
+            durablePreStepIndex.byMessageId.get(item.id),
+            seen,
+          )) {
+            target.push(toDurablePreStepModelMessage(entry));
+          }
+        }
+        if (!firstUserHandled && item.role === 'user') {
+          firstUserHandled = true;
+          for (const entry of takeDurablePreStepEntries(
+            durablePreStepIndex.afterFirstUser,
+            seen,
+          )) {
+            target.push(toDurablePreStepModelMessage(entry));
+          }
+        }
+      };
+    };
     // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     // info 外置图片回放两阶段：第一阶段以无 IO 占位形态构建基线消息并记录全部外置引用出现顺序；
     // info 按 provider 预算从最新向最旧筛选后，第二阶段仅对选中引用读盘并复核实际载荷预算
@@ -25479,6 +25531,8 @@ export async function runIdeChatTurn(
       return null;
     };
     const baselineSeenToolCallIds = new Set<string>();
+    const durableBaselineSeen = new Set<string>();
+    const appendDurableBaseline = createDurableAppender(durableBaselineSeen);
     for (let i = 0; i < goalInjectedHistory.length; i += 1) {
       const item =
         i === lastUserIdx
@@ -25510,11 +25564,17 @@ export async function runIdeChatTurn(
       }
       if (item.role === 'assistant') {
         const refStart = replayRefs.length;
-        const builtBaseline = buildAssistantModelMessages(item.content, baselineSeenToolCallIds, {
+        let builtBaseline = buildAssistantModelMessages(item.content, baselineSeenToolCallIds, {
           resolveExternalizedImage: recordExternalizedRef,
         });
+        builtBaseline = insertDurableAfterToolResults(
+          builtBaseline,
+          durablePreStepIndex,
+          durableBaselineSeen,
+        );
         replayRefRangeByAssistant.set(i, { start: refStart, count: replayRefs.length - refStart });
         baselineMessages.push(...builtBaseline);
+        appendDurableBaseline(baselineMessages, item);
         continue;
       }
       const builtUser = await buildModelMessage(item, {
@@ -25522,6 +25582,7 @@ export async function runIdeChatTurn(
       });
       userMessageByIndex.set(i, builtUser);
       baselineMessages.push(builtUser);
+      appendDurableBaseline(baselineMessages, item);
     }
     // info 预算预扫描：仅在有工作区可读盘时解析选中集合；无工作区全部回退文本占位
     const replayImagePlan = workspaceRoot
@@ -25538,6 +25599,8 @@ export async function runIdeChatTurn(
     let promptUsageAnchor: { index: number; tokens: number } | undefined;
     // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
     const seenToolCallIds = new Set<string>();
+    const durableFinalSeen = new Set<string>();
+    const appendDurableFinal = createDurableAppender(durableFinalSeen);
     for (let i = 0; i < goalInjectedHistory.length; i += 1) {
       const compactionReplay = compactionMessageByIndex.get(i);
       if (compactionReplay) {
@@ -25583,12 +25646,18 @@ export async function runIdeChatTurn(
                 },
               }
             : undefined;
-        const builtAssistant = buildAssistantModelMessages(
+        let builtAssistant = buildAssistantModelMessages(
           item.content,
           seenToolCallIds,
           replayOptions,
         );
+        builtAssistant = insertDurableAfterToolResults(
+          builtAssistant,
+          durablePreStepIndex,
+          durableFinalSeen,
+        );
         messages.push(...builtAssistant);
+        appendDurableFinal(messages, item);
         // info 记录 usage 锚：输出预算用「锚 + 尾部计数」替代全量重算
         const anchorUsage = (item as unknown as { usage?: { inputTokens?: number } }).usage;
         if (anchorUsage && typeof anchorUsage.inputTokens === 'number' && anchorUsage.inputTokens > 0) {
@@ -25604,6 +25673,7 @@ export async function runIdeChatTurn(
             providerIdentity: imageBudgetIdentity,
           })),
       );
+      appendDurableFinal(messages, item);
     }
     // info 运行期 secrets 占位脱敏：provider 可见内容中的密钥值替换为稳定占位符
     // info （防密钥经消息正文回显泄漏；同一密钥恒映射同一占位，前缀缓存不受影响）
@@ -25963,7 +26033,10 @@ export async function runIdeChatTurn(
     // info 中途待办校准提醒累积（写操作堆积触发一次；同 steer 须逐 step 重注入避免单步丢失）
     const consumedMidRunNudgeTexts: string[] = [];
     // info 预步插件消息 source 登记表（指纹 → 官方 source），供后续 step 还原并触发插件去重
-    const preStepPreservedByFingerprint = new Map<string, PreStepPreservedMessage>();
+    // info 先放入上一轮持久回放的插件消息原始 content/source，预步还原时才不会再次误判为新增
+    const preStepPreservedByFingerprint = new Map<string, PreStepPreservedMessage>(
+      durablePreStepPreserved,
+    );
     // info 每 step 最终消息规范化：
     // info 1) tool-result 归一到调用序（AI SDK 并行工具按完成序回填，与回放调用序不一致会分叉前缀缓存）；
     // info 2) 滚动缓存断点（每请求重算）：断点选择在轮启动只算一次会让尾断点随工具结果追加沦为中段断点，
@@ -26445,7 +26518,42 @@ export async function runIdeChatTurn(
             ...preStepAddedMessages.map((message) => stripPreStepMessageSource(message)),
           ];
         } else if (cordisPreStepMessages !== stepMessages) {
+          preStepAddedMessages = collectPreStepAddedMessages(
+            stepMessages,
+            cordisPreStepMessages,
+            preStepPreservedByFingerprint,
+          );
           stepMessages = cordisPreStepMessages as ModelMessage[];
+        }
+        // info 带 source 的 pre-step 新增消息（如工作区指令基线）按官方语义持久化：
+        // info 写入会话事件日志与锚点，后续轮次从历史原位置回放，插件据可见历史去重不再每轮重插
+        if (preStepAddedMessages.length > 0) {
+          const lastPreStepInput =
+            preStepInput.length > 0 ? preStepInput[preStepInput.length - 1] : undefined;
+          const lastUserHistoryItem = lastUserIdx >= 0 ? goalInjectedHistory[lastUserIdx] : undefined;
+          const lastUserMessageId =
+            lastUserHistoryItem && typeof lastUserHistoryItem.id === 'string'
+              ? lastUserHistoryItem.id
+              : undefined;
+          const durableAnchor = resolveDurablePreStepAnchor({
+            lastInputMessage: lastPreStepInput,
+            ...(lastUserMessageId ? { lastUserMessageId } : {}),
+          });
+          for (const draft of buildDurablePreStepEvents(preStepAddedMessages, durableAnchor)) {
+            try {
+              emitCordisSessionEvent({
+                threadId,
+                ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+                event: draft,
+              });
+            } catch (error) {
+              aiLogger.warn(
+                `[ide-agent] pre-step 注入消息持久化失败: threadId=${threadId}, step=${stepIndex}, error=${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+              );
+            }
+          }
         }
         // info edit diff 围栏 / 渲染尾注先剥离再参与估算与入账比对：与账本落库、出站同字节
         stepMessages = stripEditDiffFenceFromModelMessages(stepMessages);

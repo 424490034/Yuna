@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 // info DSH 会话兼容层测试：事件只入日志/广播不注入模型上下文、作用域隔离与门面契约。
+import path from 'node:path';
 import {
   appendDshSessionLogEvent,
   configureDshNativeRegistryPluginLoader,
@@ -199,6 +200,18 @@ describe('dshSessionCompat', () => {
     expect(normal.session.header).toEqual({ id: 'thread-origin-normal', cwd: 'D:/ws' });
     const invalid = getDshAgentFacade('thread-origin-invalid', null, 'bogus' as never);
     expect(invalid.session.header.origin).toBeUndefined();
+  });
+
+  it('门面 header.cwd 将 folder 身份键还原为真实路径，并在后续调用时升级真实路径', () => {
+    resetDshAgentFacades();
+    const facade = getDshAgentFacade('thread-cwd-upgrade', 'folder:d:/work/ws');
+    expect(facade.session.header.cwd).toBe(path.win32.resolve('d:/work/ws'));
+    const upgraded = getDshAgentFacade('thread-cwd-upgrade', 'D:/real-ws');
+    expect(upgraded).toBe(facade);
+    expect(upgraded.session.header.cwd).toBe('D:/real-ws');
+    // info 已有真实路径不会被后续其他值覆盖
+    getDshAgentFacade('thread-cwd-upgrade', 'D:/other-ws');
+    expect(upgraded.session.header.cwd).toBe('D:/real-ws');
   });
 
   it('子代理会话 header.origin 标记为 subagent 且重复获取保持稳定', () => {

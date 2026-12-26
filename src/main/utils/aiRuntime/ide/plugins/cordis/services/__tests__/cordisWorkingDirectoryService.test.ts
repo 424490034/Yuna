@@ -56,6 +56,35 @@ describe('createCordisWorkingDirectoryService', () => {
     expect(service.get({})).toBe(path.resolve(tempDir));
   });
 
+  it('无临时解析器时按会话 header.cwd 解析工作目录（pre-step 阶段不回落到应用 cwd）', async () => {
+    const service = createCordisWorkingDirectoryService(buildCtx(), {
+      defaultDirectory: tempDir,
+    });
+    const session = { header: { id: 'thread-x', cwd: otherDir } };
+    expect(service.get(session)).toBe(path.resolve(otherDir));
+    await expect(service.ensure({ session })).resolves.toBe(path.resolve(otherDir));
+    // info 会话登记过的目录优先于 header
+    await service.set({ session }, tempDir);
+    expect(service.get(session)).toBe(path.resolve(tempDir));
+  });
+
+  it('header.cwd 为 folder 身份键时还原真实目录而不是回落应用 cwd', async () => {
+    const service = createCordisWorkingDirectoryService(buildCtx(), {
+      defaultDirectory: tempDir,
+    });
+    const identity = `folder:${otherDir.replace(/\\/g, '/').toLowerCase()}`;
+    const session = { header: { id: 'thread-folder', cwd: identity } };
+    expect(service.get(session).toLowerCase()).toBe(path.resolve(otherDir).toLowerCase());
+    await expect(service.ensure({ session })).resolves.toBe(service.get(session));
+  });
+
+  it('header 缺失 cwd 时回落部署缺省目录', () => {
+    const service = createCordisWorkingDirectoryService(buildCtx(), {
+      defaultDirectory: tempDir,
+    });
+    expect(service.get({ header: { id: 'thread-y' } })).toBe(path.resolve(tempDir));
+  });
+
   it('set 后 get 读回已提交目录', async () => {
     const service = createCordisWorkingDirectoryService(buildCtx(), {
       defaultDirectory: tempDir,

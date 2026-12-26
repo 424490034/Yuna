@@ -55,6 +55,47 @@ describe('edit 回执 diff 围栏回放剥离', () => {
     expect(toolOutputText(buildContent(result))).toBe(result);
   });
 
+  it('成功但空结果的工具回放为空 text（不冒充中断），未成功空结果仍为中断错误', () => {
+    const messages = buildAssistantModelMessages(buildContent(''));
+    const toolMessage = messages.find((message) => message.role === 'tool');
+    if (!toolMessage || typeof toolMessage.content === 'string') {
+      throw new Error('tool 消息形态不符');
+    }
+    const resultBlock = (toolMessage.content as Array<Record<string, unknown>>).find(
+      (block) => block.type === 'tool-result',
+    );
+    const output = resultBlock?.output as { type?: string; value?: string } | undefined;
+    expect(output).toEqual({ type: 'text', value: '' });
+    // info 未成功/中断的空结果保留错误占位
+    const interrupted = buildAssistantModelMessages(
+      JSON.stringify({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: [
+          {
+            type: 'tool',
+            toolUseId: 'call-int',
+            name: 'read',
+            args: {},
+            result: '',
+            success: false,
+          },
+        ],
+      }),
+    );
+    const interruptedTool = interrupted.find((message) => message.role === 'tool');
+    if (!interruptedTool || typeof interruptedTool.content === 'string') {
+      throw new Error('中断 tool 消息形态不符');
+    }
+    const interruptedOutput = (
+      interruptedTool.content as Array<Record<string, unknown>>
+    ).find((block) => block.type === 'tool-result')?.output as
+      | { type?: string; value?: string }
+      | undefined;
+    expect(interruptedOutput?.type).toBe('error-text');
+    expect(interruptedOutput?.value).toContain('工具调用被中断');
+  });
+
   it('仅围栏未闭合（截断形态）：剥离围栏起点后的残余', () => {
     const result = ['Updated f.ts', '```yuna-edit-diff', 'diff --git a/f.ts'].join('\n');
     const text = toolOutputText(buildContent(result));
