@@ -115,6 +115,12 @@ const OFFICIAL_CLIENT_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-cua',
   '@deepseek-ai/dsh-cua-animations',
   '@deepseek-ai/dsh-client-ui-cordis',
+  // info SettingsFormModel 等价实现接入后纳入的官方设置类子包
+  '@deepseek-ai/dsh-client-ui-settings-shell',
+  '@deepseek-ai/dsh-client-ui-settings-agent-loop',
+  '@deepseek-ai/dsh-client-ui-settings-subagent',
+  '@deepseek-ai/dsh-client-ui-settings-web-search',
+  '@deepseek-ai/dsh-client-ui-worktree',
 ];
 
 /** IDE 未承接的官方槽（可激活但忽略的贡献）；其余客户端包应保持为空。 */

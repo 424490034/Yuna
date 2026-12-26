@@ -19,6 +19,12 @@ import {
 } from '@ant-design/icons';
 import { useEffect, type ComponentType, type CSSProperties, type ReactNode, type ReactElement } from 'react';
 import styled from 'styled-components';
+// info 设置表单模型：官方 settings 类子包消费（宿主 createSnapshotStore 等价实现）
+import {
+  SettingsFormModel,
+  settingsNumberField,
+  settingsTextField,
+} from './dshSettingsFormModel';
 
 import {
   DshIconQueueOutlineRegular,
@@ -655,6 +661,9 @@ const dshPrimitivesBase: Record<string, unknown> = {
   IconWarningOutlineMedium: DshIconWarningOutlineMedium,
   IconWarningTriangleOutlineRegular: DshIconWarningTriangleOutlineRegular,
   CODE_HIGHLIGHT_EXTENSIONS,
+  SettingsFormModel,
+  settingsNumberField,
+  settingsTextField,
 };
 
 /** 诊断占位组件的 props 形状（React 元素节点，渲染 null） */
