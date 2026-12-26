@@ -137,7 +137,14 @@ export function useScmGraphActions({
 				return;
 			}
 			try {
-				await shell.invoke('clipboard:writeText', text);
+				const result = (await shell.invoke('clipboard:writeText', text)) as
+					| { ok?: boolean; error?: string }
+					| undefined;
+				// info 剪贴板不可用时不能谎报已复制
+				if (result?.ok === false) {
+					onActionError(result.error || t('scm.errAction'));
+					return;
+				}
 				onActionInfo(/^[0-9a-f]{7,40}$/i.test(text) ? t('scm.copiedId') : t('scm.copiedMessage'));
 			} catch {
 				onActionError(t('scm.errAction'));

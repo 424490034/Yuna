@@ -198,6 +198,48 @@ const getPlatformElectron = (): PlatformElectronApi | null => {
   );
 };
 
+/**
+ * 写入剪贴板：优先平台桥，桥方法缺失或抛错时回退浏览器 Clipboard API。
+ * 平台桥的上下文隔离对象在部分 Electron 版本中无法访问 clipboard 模块，
+ * 不能因为一次桥调用异常就把整个复制动作判为失败。
+ */
+async function writeClipboardText(text: string): Promise<{ ok: boolean; error?: string }> {
+  const electron = getPlatformElectron();
+  if (electron?.clipboard?.writeText) {
+    try {
+      electron.clipboard.writeText(text);
+      return { ok: true };
+    } catch {
+      // info 平台桥不可用时继续走 navigator.clipboard 兜底
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * 读取剪贴板：优先平台桥，桥方法缺失或抛错时回退浏览器 Clipboard API。
+ */
+async function readClipboardText(): Promise<string> {
+  const electron = getPlatformElectron();
+  if (electron?.clipboard?.getLatestText) {
+    try {
+      return String((await electron.clipboard.getLatestText()) ?? '');
+    } catch {
+      // info 平台桥不可用时继续走 navigator.clipboard 兜底
+    }
+  }
+  try {
+    return (await navigator.clipboard.readText()) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /** 浏览器配置内存兜底（浏览器 mock 模式无后端持久化） */
 let browserConfigMemory: Partial<BrowserSidebarSettingsConfig> = {};
 
@@ -2640,30 +2682,12 @@ const invokeHandler = async (
       return { ok: true };
     }
     case channel === 'clipboard:readText': {
-      // info 平台桥接系统剪贴板（preload 暴露 getLatestText）；浏览器模式回落 navigator.clipboard
-      const electron = getPlatformElectron();
-      if (electron?.clipboard?.getLatestText) {
-        return String((await electron.clipboard.getLatestText()) ?? '');
-      }
-      try {
-        return (await navigator.clipboard.readText()) ?? '';
-      } catch {
-        return '';
-      }
+      // info 平台桥接系统剪贴板；桥不可用时由辅助函数回退 navigator.clipboard
+      return readClipboardText();
     }
     case channel === 'clipboard:writeText': {
       const text = typeof args[0] === 'string' ? args[0] : '';
-      const electron = getPlatformElectron();
-      if (electron?.clipboard?.writeText) {
-        electron.clipboard.writeText(text);
-        return { ok: true };
-      }
-      try {
-        await navigator.clipboard.writeText(text);
-      } catch {
-        /* ignore */
-      }
-      return { ok: true };
+      return writeClipboardText(text);
     }
 
     // info 浏览器窗口（独立浏览器 surface）

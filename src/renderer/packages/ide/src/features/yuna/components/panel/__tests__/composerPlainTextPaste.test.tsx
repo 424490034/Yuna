@@ -127,3 +127,16 @@ it('粘贴文件走附件通道且不落文本', () => {
 	expect(onSegmentsChange).not.toHaveBeenCalled();
 	expect(root.textContent).toBe('');
 });
+
+it('大段多行文本粘贴转粘贴附件 chip，不把全文塞进输入框', () => {
+	const big = Array.from({ length: 200 }, (_, i) => `draft line ${i} ` + 'x'.repeat(80)).join('\n');
+	const { root, onSegmentsChange } = renderComposer();
+	fireEvent.paste(root, {
+		clipboardData: makeClipboard({ 'text/plain': big }),
+	});
+	const chip = root.querySelector('.ref-inline-paste-chip') as HTMLElement | null;
+	expect(chip).not.toBeNull();
+	expect(root.textContent).not.toContain('draft line 0');
+	const last = (onSegmentsChange.mock.calls[onSegmentsChange.mock.calls.length - 1]?.[0] ?? []) as ComposerSegment[];
+	expect(last).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'paste', text: big })]));
+});
