@@ -4,6 +4,10 @@
 
 Beyond coding agent, Super Agent, and the Local Models workbench, Yuna is also a complete desktop environment and a general-purpose AI assistant. This layer is the foundation for the other capabilities and the entry point used most often day to day.
 
+![Yuna desktop: desktop icons, widgets, and windows](../assets/软件主界面演示图.png)
+
+*Yuna's desktop environment: apps, file entry points, and everyday widgets sit together in one usable workspace.*
+
 ## Desktop environment
 
 ### A desktop inside one application
@@ -13,6 +17,10 @@ Yuna offers a Windows 11-style desktop experience: desktop icons, wallpaper, a S
 The "desktop" here is an operating environment inside the app; it does not replace the Windows shell. Its value is concentrating files, app entry points, AI windows, and status panels in one place, reducing switching among many windows and browser tabs.
 
 App windows support dragging, resizing, and snapping; desktop icons correspond to the file system and support everyday operations such as drag-and-drop, right-click, and rename. With multiple windows, each window can have its own task and context.
+
+![Dynamic desktop wallpaper](../assets/桌面壁纸演示图.png)
+
+*A dynamic wallpaper sits beneath desktop icons without blocking icons or normal interaction.*
 
 ### Dynamic wallpaper
 
@@ -31,6 +39,10 @@ AI Assistant is the general assistant you can open at any time on the desktop:
 - Call tools, retrieve knowledge, or switch models and modes when needed.
 - Different agents have their own roles, Skills, and tool configurations.
 - The session list is separate from the main view, so history can be kept and work resumed.
+
+![AI Assistant interface](../assets/自研运行时ai演示图.png)
+
+*AI Assistant: model conversation is the entry point; Skills, MCP, agents, channels, and the gateway can be configured and used in one place.*
 
 ### Configurable capabilities
 
@@ -61,6 +73,10 @@ OpenClaw is the AI gateway layer embedded in Yuna, bringing model capabilities t
 - **Agent**: decide who responds to a message and how.
 
 The gateway has explicit runtime states and can be started, stopped, and inspected through runtime metrics. Each window is connected to the gateway through live state, so configuration is not merely "saved on a settings page" but has real running behavior and observability.
+
+![OpenClaw gateway interface](../assets/内置openclaw操作界面演示图.png)
+
+*OpenClaw gateway: manage providers, channels, and agents in one place and observe gateway status.*
 
 ### Why a gateway is needed
 
@@ -94,6 +110,10 @@ The organizing principle for tools is "can be done in one desktop," rather than 
 ## Terminal: a real, long-running command line
 
 Yuna's terminal is backed by a real pseudo-terminal, not simulated output. It serves both the desktop terminal and the terminal experience in coding agent.
+
+![Yuna integrated terminal](../assets/集成终端演示图.png)
+
+*Integrated terminal: the desktop terminal and coding agent share real command-line session capability.*
 
 The design focuses on three things:
 

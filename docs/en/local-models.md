@@ -8,6 +8,10 @@
 
 "Local" does not mean local only: the same entry point also lets you select cloud models and rent compute. But it starts from local inference: the models, sessions, creative content, and logs are in your hands first.
 
+![Local Models workbench: model launch, hardware overview, unified API, and next steps](../assets/local-models-workbench.png)
+
+*The Local Models workbench brings model selection, resource estimates, hardware overview, the unified API address, and first-use steps into one place.*
+
 ## Before you start
 
 ### A separate engine module

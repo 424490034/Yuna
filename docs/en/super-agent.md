@@ -8,6 +8,14 @@
 
 An ordinary assistant optimizes "the quality of this round's answer." Super Agent goes further and optimizes "whether a piece of work can continue from request to completion across conversations, days, and projects."
 
+![Super Agent workbench: sidebar, current assistant, and suggested tasks](../assets/super-agent-home.png)
+
+*The Super Agent workbench: requirements, knowledge base, apps, observability, and assistants on the left; the current assistant and example tasks in the main area.*
+
+![Super Agent requirements board](../assets/super-agent-board.png)
+
+*The requirements board: capture things to follow up as cards, filter by project and time, and create, archive, or search requirements.*
+
 ## What problem it solves
 
 If AI is only used for instant Q&A, much work breaks off when the conversation ends:

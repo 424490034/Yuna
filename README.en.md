@@ -62,6 +62,8 @@ coding agent is not "a chat window with syntax highlighting." What opens is an a
 
 **It connects five design themes into one working chain.** Intent recognition decides what is needed; task orchestration assigns agents and subtasks; conversation management keeps the process revisitable; knowledge bases supply the basis for judgment; and workflow tools carry actions through to verification.
 
+**Knowledge bases mount first, then work proactively within their granted scope.** Once a knowledge base is mounted to a project or conversation and enabled for recall, each question automatically brings in a few relevant passages within your relevance and budget settings. After an answer ends, reusable conclusions can be submitted for review or written straight back according to the mount's write mode.
+
 **It acts under the permissions you set.** Confirmation for commands and file writes is configurable under "Execution & safety"; new agents default to "Always run" and can be changed to "Allow within rules" or "Ask every time". Rules, tool permissions, and restricted folders still apply, so it is worth reviewing the settings before you start.
 
 > Good for: completing development tasks in one or more local directories and reviewing the results yourself.

@@ -2,6 +2,10 @@
 
 [Back to Yuna README](../../README.en.md) · [Documentation index](README.md) · [简体中文](../zh/faq.md)
 
+![Yuna desktop main screen](../assets/软件主界面演示图.png)
+
+*Not sure where to start? Yuna's desktop brings AI Assistant, coding agent, Super Agent, and Local Models into one environment.*
+
 ## Getting started and choosing
 
 ### What exactly is Yuna?
@@ -49,6 +53,14 @@ The "Cloud" page of the Local Models workbench reuses models already configured 
 ### Can I use local, cloud, and rented models at the same time?
 
 Yes. They can appear in the same model selector for different tasks. When a model is unavailable, it is reported explicitly and another is not quietly substituted, so cost, privacy, or the source of a result does not change without your knowledge.
+
+### When does a knowledge base join an answer automatically?
+
+In coding agent, a knowledge base must first be mounted to a project or conversation and enabled for recall. On a new direct question, the system automatically brings a small number of relevant passages into the current turn according to your minimum relevance, snippet count, and character budget. Setting the count to 0 turns off automatic recall, but the agent can still search mounted knowledge bases deliberately. Knowledge bases and documents selected temporarily affect only the current turn. Unmounted knowledge bases are neither recalled nor read.
+
+### Will it write to the knowledge base after an answer ends?
+
+Only if the mount allows writeback. Each mount can choose "Recall only," "Review before write," or "Direct write." Review before write creates candidates that need approval, editing before approval, or rejection; direct write happens automatically only when confidence reaches the policy threshold. Writeback only stores AI notes and does not modify source material. Updates have version-conflict protection, failed jobs can be retried, and writeback status and results do not enter the main conversation context.
 
 ## Modules and installation
 

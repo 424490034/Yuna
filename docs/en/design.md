@@ -12,6 +12,10 @@ Yuna is not building a chat tool that can answer anything; it wants to turn AI i
 
 Yuna therefore splits into different entry points by the nature of the work, rather than cramming every feature into one input box.
 
+![Yuna desktop main screen: several entry points share one desktop](../assets/软件主界面演示图.png)
+
+*Entry points are divided by the work object, but share one desktop, local data, and the same model and tool capabilities.*
+
 ## A conceptual diagram
 
 ```mermaid
