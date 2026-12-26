@@ -8,6 +8,8 @@ import type {
   LocalModelGatewayView,
 } from '../../../../../../../../../agent-chat/src/vendor/shared/ide/localModelGateway';
 import { I18nProvider } from '../../../../../../../../../agent-chat/src/i18n';
+import { messagesEn } from '../../../../../../../../../agent-chat/src/i18n/messages.en';
+import { messagesZhCN } from '../../../../../../../../../agent-chat/src/i18n/messages.zh-CN';
 import { LocalModelGatewayContent } from '../../../../../../../../../agent-chat/src/components/settings/models/localGateway/LocalModelGatewayContent';
 
 // info 可编辑网关视图
@@ -101,5 +103,24 @@ describe('LocalModelGatewayContent', () => {
     expect(screen.getByTitle('新增网关')).toBeInTheDocument();
     expect(screen.getByTitle('刷新')).toBeInTheDocument();
     expect(screen.getAllByTitle('复制').length).toBeGreaterThan(0);
+    // info 本地 LLM 管理入口的文案键必须被词典收录，不能原样露出键名
+    expect(screen.getByText('本地 LLM 管理')).toBeInTheDocument();
+    expect(screen.getByText('管理本地模型模块、模型库与实例加载。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开本地 LLM 管理' })).toBeInTheDocument();
+    expect(screen.queryByText('settings.localLlmManage.title')).not.toBeInTheDocument();
+    expect(screen.queryByText('settings.localLlmManage.description')).not.toBeInTheDocument();
+  });
+
+  it('本地 LLM 管理入口在中英文词典中都有文案', () => {
+    // info 入口卡片的全部文案键
+    const keys = [
+      'settings.localLlmManage.title',
+      'settings.localLlmManage.description',
+      'settings.localLlmManage.open',
+    ];
+    for (const key of keys) {
+      expect(messagesZhCN[key]).toBeTruthy();
+      expect(messagesEn[key]).toBeTruthy();
+    }
   });
 });

@@ -3991,6 +3991,9 @@ export const messagesEn: Record<string, string> = {
   'settings.modelsHint':
   	'Add a provider first (Base URL, API key, and HTTP proxy for OpenAI-compatible). Put every model that shares that connection under the same provider. Models only need display name, request name, and optional output cap.',
   'settings.modelsProviderLead': 'Deleting a provider removes all of its models.',
+'settings.localLlmManage.title': 'Local LLM Management',
+'settings.localLlmManage.description': 'Manage local model modules, the model library, and instance loading.',
+'settings.localLlmManage.open': 'Open local LLM management',
 'settings.localModelGateway.hint':
 	'After adding a local model gateway, external clients can connect with an address plus API key. A gateway can bind multiple providers and models; models with the same name are called by provider priority, and fail over automatically after consecutive errors reach the threshold.',
 'settings.localModelGateway.count': '{{count}} gateway(s)',
