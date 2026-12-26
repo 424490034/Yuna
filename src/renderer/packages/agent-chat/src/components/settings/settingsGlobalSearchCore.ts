@@ -76,6 +76,7 @@ export const SETTINGS_SEARCH_PAGES: readonly SettingsSearchPageEntry[] = [
 	{ nav: 'knowledge', titleKey: 'settings.title.knowledge', descKey: 'settings.globalSearch.desc.knowledge', keywords: ['knowledge', 'rag', 'docs'] },
 	{ nav: 'models', titleKey: 'settings.title.models', descKey: 'settings.globalSearch.desc.models', keywords: ['models', 'providers'] },
 	{ nav: 'agents', titleKey: 'settings.title.agents', descKey: 'settings.globalSearch.desc.agents', keywords: ['agents', 'safety', 'execution'] },
+	{ nav: 'agentPresets', titleKey: 'settings.title.agentPresets', descKey: 'settings.globalSearch.desc.agentPresets', keywords: ['agentPresets', 'ptc', 'preset', 'default'] },
 	{ nav: 'scheduler', titleKey: 'settings.title.scheduler', descKey: 'settings.globalSearch.desc.scheduler', keywords: ['scheduler', 'autonomous', 'cron', 'task'] },
 	{ nav: 'search', titleKey: 'settings.title.search', descKey: 'settings.globalSearch.desc.search', keywords: ['search', 'web', 'engine'] },
 	{ nav: 'marketplace', titleKey: 'settings.title.marketplace', descKey: 'settings.globalSearch.desc.marketplace', keywords: ['marketplace', 'market', 'store'] },

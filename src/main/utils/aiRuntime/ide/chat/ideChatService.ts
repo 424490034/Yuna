@@ -104,6 +104,7 @@ import { buildPersonaPromptSection } from '../persona/personaPrompt';
 import { insertLorebookDepthEntries } from '../persona/personaLorebookCore';
 import { buildEffectivePersonaLorebookTurn } from '../persona/personaLorebookService';
 import { collectStreamResult } from '../../core/streamCollector';
+import { createPtcToolMode } from './ptcToolMode';
 // info 步级 usage 提取 + 轮级累计（失败/中止轮落账源）
 import { extractStepUsage, mergeUsage, type AccumulatedUsage } from '../../core/usageObserver';
 // info 思考回放护栏观测：轮首快照、轮尾按增量汇总（静默降级可观测）
@@ -21394,6 +21395,8 @@ export interface IdeChatTurnOptions {
   onAutoThinkingPinChange?: (pin: AutoThinkingPin | null) => void;
   /** 对话模式（plan=计划模式：只读工具 + 澄清/草稿工作流；ask=问答模式；debug=调试模式；缺省 agent） */
   mode?: IdeComposerMode;
+  /** 会话创建时固定的 Agent 预设（ptc 走编程式工具调用，缺省标准模式） */
+  agentPreset?: 'standard' | 'ptc';
   /** 本轮特性归属（chatRpc 信封解析透传；缺省 app，且无上下文时不注入） */
   featureType?: FeatureType;
   /** 本轮特性上下文（终端快照/浏览器标签页等白名单字段；存在时注入轮次上下文） */
@@ -24602,6 +24605,22 @@ export async function runIdeChatTurn(
       .join('\n\n');
     // info 工具集先于 system 构建完成：提示词按本轮真实工具门控，不再使用静态超集
     const turnToolNames = Object.keys(turnTools as Record<string, unknown>).sort();
+    // info PTC 会话：在最终权限/只读/无头门控之后把本轮可见工具适配为程序内绑定，模型只暴露 run_code
+    const ptcMode =
+      options.agentPreset === 'ptc'
+        ? await createPtcToolMode({
+            tools: turnTools,
+            threadId,
+            ...(workspaceRoot ? { workspaceRoot } : {}),
+          })
+        : null;
+    if (ptcMode?.sdkSection) {
+      stableAppendForHead = [stableAppendForHead, ptcMode.sdkSection]
+        .filter(Boolean)
+        .join('\n\n');
+    }
+    // info 实际发给模型的工具集：PTC 模式仅 run_code；提示词工具门控仍按完整能力集判定
+    const modelTurnTools: ToolSet = ptcMode ? ptcMode.toolSet : turnTools;
     // info 生效人设参与缓存指纹：切换人设或编辑人设文件后新轮重建 system
     let personaFingerprint = 'unavailable';
     try {
@@ -24651,6 +24670,8 @@ export async function runIdeChatTurn(
       interaction?.subagent === true ? 'subagent' : 'main',
       // info 工具集变更即重建提示词：工具门控与实际可用面保持一致
       turnToolNames.join(','),
+      // info PTC 开关参与前缀指纹，避免标准会话缓存缺少编程入口说明
+      options.agentPreset ?? 'standard',
       // info CUA 开关或 provider 就绪变化即重建提示词，避免复用旧条件段
       cuaPromptEnabled ? 'cua-on' : 'cua-off',
       // info 模型轴提示规则：只包含实际命中的模板/档位，默认模型与无关配置不破坏前缀
@@ -24791,7 +24812,7 @@ export async function runIdeChatTurn(
     );
     if (inlineToolEnabled) {
       const section = buildDialectSystemSection(
-        toDialectToolDefinitions(turnTools as unknown as Record<string, unknown>),
+        toDialectToolDefinitions(modelTurnTools as unknown as Record<string, unknown>),
         inlineDialectId,
       );
       if (section) {
@@ -24849,9 +24870,9 @@ export async function runIdeChatTurn(
     );
     // info 工具线序归一：按稳定排序（静态段字典序 + 动态段贴尾）重建 record，
     // info 使断点锚定位置与真实 wire 序一致（此前按插入序，MCP 动态段可能把锚点挤到尾部）
-    const orderedTurnToolNames = orderedToolNamesForWire(Object.keys(turnTools));
+    const orderedTurnToolNames = orderedToolNamesForWire(Object.keys(modelTurnTools));
     const orderedTurnTools = Object.fromEntries(
-      orderedTurnToolNames.map((name) => [name, (turnTools as Record<string, unknown>)[name]]),
+      orderedTurnToolNames.map((name) => [name, (modelTurnTools as Record<string, unknown>)[name]]),
     ) as ToolSet;
     // info system 头部断点：合并为 1 个（挂在最后一个稳定块上，前缀缓存覆盖其前全部内容），
     // info 释放断点预算给消息锚点（否则 messageBudget 恒为 1，decimation/stable-prefix 永不生效）
@@ -24876,7 +24897,7 @@ export async function runIdeChatTurn(
           promptCacheTtl,
           orderedTurnToolNames,
         ) as ToolSet)
-      : turnTools;
+      : modelTurnTools;
     lastSendToolsView = sendTools;
     const systemHeadProviderOptions =
       systemHeadBreakpoint !== null

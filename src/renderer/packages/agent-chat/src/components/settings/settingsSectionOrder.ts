@@ -16,7 +16,7 @@ export interface SettingsNavSection {
 
 // 侧栏分区配置：按分区顺序拼接即为完整侧栏顺序
 export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSection[] = [
-	{ id: 'core', items: ['general', 'knowledge', 'models', 'agents'] },
+	{ id: 'core', items: ['general', 'knowledge', 'models', 'agents', 'agentPresets'] },
 	{ id: 'runtime', items: ['scheduler', 'search'] },
 	{ id: 'extensions', items: ['marketplace', 'ecosystem', 'externalCalls'] },
 	{ id: 'capabilities', items: ['tools', 'localModels'] },
@@ -85,4 +85,3 @@ export function orderSettingsNavIds(ids: readonly SettingsNavId[]): SettingsNavI
 		ids.map((id) => ({ id })),
 	).map((item) => item.id);
 }
-

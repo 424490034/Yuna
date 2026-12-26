@@ -24,6 +24,7 @@ import {
   encryptDiscussionVoiceKeysInSettings,
 } from '../ai/discussion/discussionVoiceSecrets';
 import { normalizeWaitWindowMs } from '../../../../../shared/ide/waitWindowSetting';
+import { normalizeAgentPresetSettings } from '../../../../../shared/ide/agentPresetSettings';
 import { normalizeIdeAuxiliaryModelPolicy } from '../../../../../shared/ide/auxiliaryModelPolicy';
 import { normalizeMcpStartupTimeoutSettings } from '../../../aiRuntime/mcp/mcpStartupSettings';
 import { readScopedSettingsLayers } from '../../../aiRuntime/ide/settings/settingsScopedBackend';
@@ -907,7 +908,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           }
         : withWaitPatch;
     const modelPromptPatch = normalizeModelPromptSettingsFields(withAuxiliaryPatch.agent);
-    const settingsPatch =
+    const rawSettingsPatch =
       modelPromptPatch &&
       withAuxiliaryPatch.agent &&
       typeof withAuxiliaryPatch.agent === 'object' &&
@@ -920,6 +921,10 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
             },
           }
         : withAuxiliaryPatch;
+    // info Agent 预设域写入前归一，非法模式回落标准模式，防坏数据进入新会话创建链路
+    const settingsPatch = Object.hasOwn(rawSettingsPatch, 'agentPresets')
+      ? { ...rawSettingsPatch, agentPresets: normalizeAgentPresetSettings(rawSettingsPatch.agentPresets) }
+      : rawSettingsPatch;
     // info workspace 层同样归一 MCP 启动窗口字段
     normalizeMcpStartupTimeoutSettings(withWaitPatch);
     // info workspace 层写入：按当前身份键存补丁；无挂载身份直接拒绝（渲染层应先挂载再写覆盖）

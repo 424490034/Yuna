@@ -19,6 +19,7 @@ const SETTINGS_NAV_WHITELIST = new Set([
   'knowledge',
   'models',
   'agents',
+  'agentPresets',
   'scheduler',
   'search',
   'marketplace',
