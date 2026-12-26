@@ -1,7 +1,7 @@
 // info 知识库设置面板（分组导航 + 列表 + 新建/编辑/恢复/向量模型/详情）
 import { useCallback, useState } from 'react';
 import { Button, Input, Pagination, Select, message } from 'antd';
-import { BookOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
+import { BookOutlined, HistoryOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import {
   useKnowledgeBaseDelete,
@@ -127,16 +127,31 @@ export function KnowledgeSettingsPanel(props: KnowledgeSettingsPanelProps = {}) 
           管理知识库、文档索引与向量模型；知识库将在 AI 对话中作为可检索的上下文来源。
         </p>
         <div className="ref-kb-lead-actions">
-          <Button icon={<BookOutlined />} onClick={() => setMountRecallOpen(true)}>
-            挂载与召回
-          </Button>
-          <Button onClick={() => setRestoreOpen(true)}>恢复知识库</Button>
-          <Button icon={<SettingOutlined />} onClick={() => setVectorOpen(true)}>
-            向量模型管理
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
-            新建知识库
-          </Button>
+          <Button
+            icon={<BookOutlined />}
+            title="挂载与召回"
+            aria-label="挂载与召回"
+            onClick={() => setMountRecallOpen(true)}
+          />
+          <Button
+            icon={<HistoryOutlined />}
+            title="恢复知识库"
+            aria-label="恢复知识库"
+            onClick={() => setRestoreOpen(true)}
+          />
+          <Button
+            icon={<SettingOutlined />}
+            title="向量模型管理"
+            aria-label="向量模型管理"
+            onClick={() => setVectorOpen(true)}
+          />
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            title="新建知识库"
+            aria-label="新建知识库"
+            onClick={() => openCreate()}
+          />
         </div>
       </div>
 
