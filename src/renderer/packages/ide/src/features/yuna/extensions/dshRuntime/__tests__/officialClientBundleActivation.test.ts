@@ -114,6 +114,7 @@ const OFFICIAL_CLIENT_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-workspace',
   '@deepseek-ai/dsh-cua',
   '@deepseek-ai/dsh-cua-animations',
+  '@deepseek-ai/dsh-client-ui-cordis',
 ];
 
 /** IDE 未承接的官方槽（可激活但忽略的贡献）；其余客户端包应保持为空。 */
