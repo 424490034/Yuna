@@ -195,6 +195,24 @@ describe('buildAutoRecallForTurn', () => {
     expect(await buildAutoRecallForTurn({ threadId: 't1', rawUserText: '部署端口' })).toBe('');
   });
 
+  it('排序类命中缺少标题关键词但含 P0 强锚点时放行自动召回', async () => {
+    searchMock.mockResolvedValue([
+      makeSearchItem({
+        score: 1,
+        scoreKind: 'ranking',
+        content: '发现 P0 后必须在 5 分钟内通知 SRE 值班，并在 15 分钟内拉起应急会议桥。',
+        itemName: 'oncall-handbook',
+        itemPath: 'oncall-handbook.md',
+      }),
+    ]);
+    const text = await buildAutoRecallForTurn({
+      threadId: 't1',
+      rawUserText: '对了，线上要是突然出了 P0 故障，该先联系谁？升级流程有什么硬性时限？',
+    });
+    expect(text).toContain('P0');
+    expect(text).toContain('oncall-handbook');
+  });
+
   it('排序类无关片段被词面覆盖闸门过滤，不注入自动召回块', async () => {
     searchMock.mockResolvedValue([
       makeSearchItem({

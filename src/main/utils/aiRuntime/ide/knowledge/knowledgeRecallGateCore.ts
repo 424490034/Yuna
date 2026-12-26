@@ -17,6 +17,28 @@ export const RECALL_LEXICAL_SMALL_QUERY_MAX_UNITS = 2;
 // info 超过该单元数时要求至少命中两个有效单元
 export const RECALL_LEXICAL_MULTI_MATCH_MIN_UNITS = 4;
 
+/**
+ * 判断命中的查询单元是否为稀有强锚点
+ *
+ * 含数字的技术标识（P0、3081、HTTP2 等）或长度足够的英文词，本身就是很强的相关性信号，
+ * 即使片段里缺少中文虚词之外的其它查询词也可独立放行，避免「P0 故障」这类精准问题被覆盖率误杀。
+ */
+function isStrongRecallAnchor(unit: string): boolean {
+  const hasHan = /\p{Script=Han}/u.test(unit);
+  if (hasHan) {
+    return false;
+  }
+  const hasLetter = /[a-z]/i.test(unit);
+  const hasDigit = /\d/.test(unit);
+  if (hasLetter && hasDigit) {
+    return true;
+  }
+  if (!hasLetter && /^\d{3,}$/.test(unit)) {
+    return true;
+  }
+  return hasLetter && unit.length >= 4;
+}
+
 // info 中文虚词/高频功能字（含该字的二元组不参与覆盖判定）
 const CHINESE_STOP_CHARS = new Set(
   Array.from(
@@ -74,6 +96,8 @@ export interface RecallLexicalGateResult {
   unitCount: number;
   /** 覆盖率（matchedUnits / unitCount） */
   coverage: number;
+  /** 是否命中稀有强锚点（含数字技术标识或足够长的英文词） */
+  hasStrongAnchor: boolean;
 }
 
 // info 归一化文本（NFKC + 小写 + 折叠空白）
@@ -136,11 +160,15 @@ export function evaluateRecallLexicalGate(
   if (units.length === 0 || normalizedText.length === 0) {
     return { pass: false, matchedUnits: 0, unitCount: units.length, coverage: 0 };
   }
-  // info 统计在命中文本中出现的有效查询单元
+  // info 统计在命中文本中出现的有效查询单元，并识别稀有强锚点
   let matchedUnits = 0;
+  let hasStrongAnchor = false;
   for (const unit of units) {
     if (normalizedText.includes(unit)) {
       matchedUnits += 1;
+      if (isStrongRecallAnchor(unit)) {
+        hasStrongAnchor = true;
+      }
     }
   }
   const coverage = matchedUnits / units.length;
@@ -151,6 +179,9 @@ export function evaluateRecallLexicalGate(
       : RECALL_LEXICAL_MIN_COVERAGE;
   const enoughMatches =
     units.length > RECALL_LEXICAL_MULTI_MATCH_MIN_UNITS ? matchedUnits >= 2 : matchedUnits >= 1;
-  const pass = matchedUnits >= 1 && enoughMatches && coverage >= minCoverage;
-  return { pass, matchedUnits, unitCount: units.length, coverage };
+  // info 命中稀有强锚点（P0/3081 等）时单锚点即可放行；否则按覆盖率和有效单元数量判定
+  const pass =
+    hasStrongAnchor
+    || (matchedUnits >= 1 && enoughMatches && coverage >= minCoverage);
+  return { pass, matchedUnits, unitCount: units.length, coverage, hasStrongAnchor };
 }

@@ -71,6 +71,32 @@ describe('evaluateRecallLexicalGate', () => {
     expect(evaluateRecallLexicalGate('deploy docker', 'deploy docker compose').pass).toBe(true);
   });
 
+  it('仅详情片段缺少标题关键词时，P0 等稀有技术锚点可独立放行', () => {
+    const query = '对了，线上要是突然出了 P0 故障，该先联系谁？升级流程有什么硬性时限？';
+    const detailChunk = '发现 P0 后必须在 5 分钟内通知 SRE 值班，并在 15 分钟内拉起应急会议桥。';
+    const result = evaluateRecallLexicalGate(query, detailChunk);
+    expect(result.hasStrongAnchor).toBe(true);
+    expect(result.matchedUnits).toBe(1);
+    expect(result.pass).toBe(true);
+    // info 无关片段仍拒绝：算术题中的 17/23 并非强锚点且未命中正文
+    const unrelated = evaluateRecallLexicalGate(
+      '帮我算个小事：17 × 23 等于多少？另外用一句话解释什么是幂等。',
+      detailChunk,
+    );
+    expect(unrelated.hasStrongAnchor).toBe(false);
+    expect(unrelated.pass).toBe(false);
+  });
+
+  it('数字端口/长英文词属于强锚点，纯中文二元组不属于', () => {
+    expect(evaluateRecallLexicalGate('检查 3081 监听配置', '生产环境监听 3081。').pass).toBe(true);
+    expect(
+      evaluateRecallLexicalGate('how does idempotent work here', '幂等 idempotent 的说明。').pass,
+    ).toBe(true);
+    const chineseOnly = evaluateRecallLexicalGate('发布流程', '今天的天气很好，适合散步。');
+    expect(chineseOnly.hasStrongAnchor).toBe(false);
+    expect(chineseOnly.pass).toBe(false);
+  });
+
   it('空查询或空文本不放行', () => {
     expect(evaluateRecallLexicalGate('', DEPLOY_DOC).pass).toBe(false);
     expect(evaluateRecallLexicalGate('发布端口', '   ').pass).toBe(false);
