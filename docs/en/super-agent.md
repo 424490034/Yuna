@@ -32,7 +32,7 @@ Super Agent's answer is not "make the conversation longer" but to introduce a se
 
 | Object | What it is | Why it is needed |
 | --- | --- | --- |
-| **Bot (assistant)** | An AI assistant with a name, avatar, responsibilities, workspace, and long-term memory | Keeps collaborators stable; knows "who should do it" and "what is remembered" |
+| **Bot (assistant)** | An AI persona with a name, avatar, responsibilities, workspace, and long-term memory | Keeps collaborators stable; knows "who should do it" and "what is remembered" |
 | **Group chat** | Multiple Bots collaborating in the same conversation; can have team settings and a task board | Complex work is not single-point Q&A; it needs division of labor and shared, visible context |
 | **Requirement card** | A piece of work that can belong to a project and has a number, status, description, and activity log | Gives work a single entry point, so progress does not require digging through chat history |
 | **Project** | A group of requirement cards with a description, directory, repository, and project memory | Keeps different goals separate; supplies background to that project's tasks rather than to every task |
@@ -189,7 +189,6 @@ The more assistants there are and the longer they run, the more you need to know
 
 | Scenario | Recommended entry point |
 | --- | --- |
-| One-off Q&A, writing a piece of copy | AI Assistant |
 | Editing code in a project and running tests | coding agent |
 | An assistant that remembers rules, follows up on multiple requirements, and checks things on a schedule | Super Agent |
 | Running models on your own computer for private creative work or analysis | Local Models |

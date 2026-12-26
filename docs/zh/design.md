@@ -20,12 +20,11 @@ Yuna 不是在做一个「什么都能问」的聊天工具，而是想把 AI �
 
 ```mermaid
 flowchart TB
-    U["用户"] --> A["AI 助手<br/>日常问答与工具调用"]
     U --> C["coding agent<br/>工作区中的工程任务"]
     U --> S["Super Agent<br/>持续事务与助手协作"]
     U --> L["本地模型<br/>本地与可选远程模型工作台"]
 
-    A --> SH["共享能力<br/>模型 · 工具 · 技能 · 记忆 · 权限"]
+    SH["共享能力<br/>模型 · 工具 · 技能 · 记忆 · 权限"]
     C --> SH
     S --> SH
     L --> SH
@@ -53,7 +52,6 @@ flowchart TB
 
 | 工作对象 | 入口 | 主要交互 |
 | --- | --- | --- |
-| 一次问题与讨论 | AI 助手 | 对话、工具调用、结果 |
 | 一个本地代码项目 | coding agent | 工作区、编辑器、Agent、终端与差异 |
 | 需要持续跟进的一件事 | Super Agent | 需求卡、任务、项目、记忆与等待人处理 |
 | 一个模型及其实验 | 本地模型 | 模型库、预设、应用、数据集、基准与 API |
@@ -170,4 +168,4 @@ Yuna 支持本地模型，但不暗示云端模型一定不可信。真正的目
 
 Yuna 不试图替代所有人的所有工具。如果你只需要快速问一句、不需要项目上下文、权限控制与长期记录，普通聊天工具可能更轻。Yuna 面向的是**要把 AI 用成一套可持续工作方式**的场景。
 
-继续阅读：[coding agent](coding-agent.md) · [Super Agent](super-agent.md) · [本地模型](local-models.md) · [AI 助手与桌面](desktop-and-assistant.md)
+继续阅读：[coding agent](coding-agent.md) · [Super Agent](super-agent.md) · [本地模型](local-models.md) · [桌面、终端与随行 AI](desktop-and-assistant.md)

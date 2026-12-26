@@ -20,12 +20,11 @@ Yuna therefore splits into different entry points by the nature of the work, rat
 
 ```mermaid
 flowchart TB
-    U["User"] --> A["AI Assistant<br/>Everyday Q&A and tool calls"]
     U --> C["coding agent<br/>Engineering tasks in the workspace"]
     U --> S["Super Agent<br/>Ongoing affairs and assistant collaboration"]
     U --> L["Local Models<br/>Local and optional remote model workbench"]
 
-    A --> SH["Shared capabilities<br/>Models · Tools · Skills · Memory · Permissions"]
+    SH["Shared capabilities<br/>Models · Tools · Skills · Memory · Permissions"]
     C --> SH
     S --> SH
     L --> SH
@@ -53,7 +52,6 @@ So Yuna lets **the work object determine the interface**:
 
 | Work object | Entry point | Main interaction |
 | --- | --- | --- |
-| A question and discussion | AI Assistant | Conversation, tool calls, results |
 | A local code project | coding agent | Workspace, editor, agent, terminal, and diffs |
 | A matter that needs ongoing follow-up | Super Agent | Requirement cards, tasks, projects, memory, and waiting for a person |
 | A model and its experiments | Local Models | Model library, presets, applications, datasets, benchmarks, and API |
@@ -170,4 +168,4 @@ These principles are implemented differently in different entry points, but the 
 
 Yuna does not try to replace every tool for everyone. If you only need a quick question, without project context, permission control, or long-term records, an ordinary chat tool may be lighter. Yuna is for scenarios where **AI is to be used as a sustainable way of working**.
 
-Continue reading: [coding agent](coding-agent.md) · [Super Agent](super-agent.md) · [Local Models](local-models.md) · [AI Assistant and Desktop](desktop-and-assistant.md)
+Continue reading: [coding agent](coding-agent.md) · [Super Agent](super-agent.md) · [Local Models](local-models.md) · [Desktop, Terminal, and Ambient AI](desktop-and-assistant.md)

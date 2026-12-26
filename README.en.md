@@ -12,9 +12,9 @@ Coding, long-running assistants, and local models sit on one desktop and draw on
 
 ![Yuna desktop main interface](docs/assets/软件主界面演示图.png)
 
-Yuna is a local-first AI desktop environment. It does not confine AI to a single chat box: when you need a quick lookup or some copywriting, there is AI Assistant; when you need to read code, change a project, or run tests, there is coding agent; when you want an assistant to keep following multiple projects, remember your preferences, and wait for your decisions, there is Super Agent; and when you want the model to stay entirely on your own computer, there is the Local Models workbench.
+Yuna is a local-first AI desktop environment. It does not confine AI to a single chat box: when you need to read code, change a project, or run tests, there is coding agent; when you want an assistant to keep following multiple projects, remember your preferences, and wait for your decisions, there is Super Agent; and when you want the model to stay entirely on your own computer, there is the Local Models workbench.
 
-They are not four unrelated applications. They share one desktop, model and tool capabilities, and your local workspace; each is simply designed around a different kind of work. Permissions, memory, and data boundaries still depend on the particular entry point.
+They are not three unrelated applications. They share one desktop, model and tool capabilities, and your local workspace; each is simply designed around a different kind of work. Permissions, memory, and data boundaries still depend on the particular entry point.
 
 ## What Yuna sets out to solve
 
@@ -29,16 +29,17 @@ Using AI through a chat window alone usually runs into four breaks:
 
 Of course, local-first does not mean local-only. Yuna also does not ask you to choose between privacy and capability: local models offer control, offline use, and no per-call inference fees; cloud models add more capable options; and renting compute adds a flexible middle ground between the two.
 
-## Four entry points, four ways to work
+## Three entry points, three ways to work
 
 | Entry point | What it is | When it fits | Learn more |
 | --- | --- | --- | --- |
-| **AI Assistant** | A general-purpose AI assistant you can open at any time on the desktop, connecting models, agents, Skills, MCP, and external channels | Q&A, content generation, organizing information, calling tools, and bringing AI capabilities into everyday communication | [AI Assistant and Desktop Capabilities](docs/en/desktop-and-assistant.md) |
 | **coding agent** | An AI development environment built around local code repositories, with an editor, agent conversation, terminal, and Git | Understanding code, implementing features, troubleshooting, reviewing changes, and completing engineering tasks that need tools and verification | [coding agent](docs/en/coding-agent.md) |
 | **Super Agent** | An assistant platform where Bots, group chats, a requirements board, tasks, memory, and automation collaborate over the long term | Driving work across projects, assigning and following up on tasks, handing decisions to people, and handling repetitive work | [Super Agent](docs/en/super-agent.md) |
 | **Local Models** | A workbench for downloading, loading, evaluating, and using local models, with vertical applications such as writing and a compatible API | Local inference, private document Q&A, creative work and research, tuning models to your hardware, and serving models to other tools | [Local Models](docs/en/local-models.md) |
 
 If you want to see how they fit together first, read [Design Overview](docs/en/design.md); if you are eager to get started, jump to [Quick Start](#quick-start).
+
+The integrated terminal, browser, and wallpaper window also have an **ambient AI sidebar** on the right. They share the same conversation and tool capabilities, but take the terminal output, current page, or wallpaper actions as their on-site context; they can also analyze code within the permissions granted. See [Ambient AI sidebars](docs/en/sidebar-ai.md).
 
 ---
 
@@ -74,7 +75,7 @@ coding agent is not "a chat window with syntax highlighting." What opens is an a
 
 ## Super Agent: Keeping assistants working instead of starting over
 
-AI Assistant solves "help me figure this out this time." Super Agent goes one step further: **it turns what needs to be done into persistent work objects and lets assistants advance them.**
+A single conversation solves "help me figure this out this time." Super Agent goes one step further: **it turns what needs to be done into persistent work objects and lets assistants advance them.**
 
 You can create Bots with a name, responsibilities, an avatar, and a workspace, or place them in a group chat to collaborate. Things to be done can go onto the **requirements board**: cards have a status, a project, and a number, and you can see whom a card is waiting on and where it is stuck. Each Bot also has a set of ever-accumulating work panels on its right side:
 
@@ -112,18 +113,7 @@ The Local Models entry is not simply an "offline chat mode"; it is a complete mo
 >
 > Read more: [Local Models features and design](docs/en/local-models.md)
 
-## AI Assistant, gateway, and desktop capabilities
-
-<table>
-<tr>
-<td width="50%"><strong>AI Assistant</strong><br/>Multi-model chat, agents, Skills, MCP, Features, and structured capability configuration. Common AI capabilities become reusable tools, not just a series of prompts.</td>
-<td width="50%"><strong>OpenClaw Gateway</strong><br/>A unified gateway for managing model providers, external channels, and agents, so messages from instant messaging channels reach the right agent.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/自研运行时ai演示图.png" alt="AI Assistant interface"/></td>
-<td><img src="docs/assets/内置openclaw操作界面演示图.png" alt="OpenClaw Gateway interface"/></td>
-</tr>
-</table>
+## Desktop and terminal
 
 <table>
 <tr>
@@ -140,13 +130,13 @@ Everyday tools also include a browser, file explorer, downloads, screen capture 
 
 ![Integrated terminal](docs/assets/集成终端演示图.png)
 
-For the full list and design notes, see [AI Assistant and Desktop Capabilities](docs/en/desktop-and-assistant.md).
+For the full list and design notes, see [Desktop, Terminal, and Ambient AI](docs/en/desktop-and-assistant.md).
 
 ## Design principles
 
 Yuna's product design follows a few stable principles:
 
-1. **Different entry points, one foundation.** A daily assistant, coding, long-running work, and local models share models, tools, and local data, but are not forced into a single chat box.
+1. **Different entry points, one foundation.** Coding, long-running work, and local models share models, tools, and local data, but are not forced into a single chat box.
 2. **The workspace is the source of truth.** Code, documents, and task results come from real local files, not from what the model remembers "should" be there.
 3. **Agents advance the work; people make the decisions.** Important operations are visible, pausable, confirmable, and recoverable; automation can be adjusted per project and remains subject to rules and permission boundaries.
 4. **Local first, cloud when needed.** Capabilities that can stay on the machine are not uploaded by default; cloud models or remote compute are enabled explicitly when needed.
@@ -164,7 +154,7 @@ For how these principles shape the architecture and key trade-offs, see [Design 
 The Yuna desktop experience currently primarily targets Windows 11. Once you have obtained and launched the app through official channels, you can start like this:
 
 1. **Configure a model.** Open model settings and add an available model service and model. If you are using cloud models only, you are ready to start at this point.
-2. **Choose an entry point.** Open AI Assistant for everyday questions; open coding agent to work on a project; to have an assistant follow work over time, prepare the Super Agent runtime module before using Super Agent.
+2. **Choose an entry point.** Open coding agent to work on a project; to have an assistant follow work over time, prepare the Super Agent runtime module before using Super Agent.
 3. **Prepare optional runtimes.** For offline use, install the trusted local model engine module separately and select it on first open. Super Agent is also loaded through the app's module entry point. Neither runtime is bundled with the installer.
 4. **Start with a real task.** Ask coding agent to explain a piece of code, or create a small card in Super Agent. Use concrete work to become familiar with permissions, tasks, and results before expanding your use.
 
@@ -173,10 +163,16 @@ The Yuna desktop experience currently primarily targets Windows 11. Once you hav
 | Document | Why read it first |
 | --- | --- |
 | [coding agent: An AI development environment in your workspace](docs/en/coding-agent.md) | Starts with a single code task and explains how agents, teams, tools, permissions, and change review work together |
+| [coding agent: Conversations, branches, and context](docs/en/coding-agent-conversation.md) | Modes, conversation branches, rewind, and compaction — what the model can see this turn |
+| [coding agent: Teams, subtasks, and background tasks](docs/en/coding-agent-collaboration.md) | When to form a team, assign tasks, wait on long commands, and review delivery |
+| [coding agent: Skills, plugins, MCP, and rules](docs/en/coding-agent-extensions.md) | Distinguish reusable methods, tool extensions, external connections, and project constraints |
+| [coding agent: Permissions, rules, and execution boundaries](docs/en/coding-agent-security.md) | Three confirmation levels, rule priority, restricted directories, and cost budgets |
+| [coding agent: Knowledge bases, recall, and writeback](docs/en/coding-agent-knowledge.md) | Mounting, automatic recall, writeback review, and separate read/write authorization |
 | [Super Agent: A platform for assistants that keep working](docs/en/super-agent.md) | Understand how Bots, group chats, requirement cards, projects, tasks, and automation fit together |
 | [Local Models: A model workbench and inference infrastructure](docs/en/local-models.md) | The complete path from acquiring models and fitting them to your hardware to creative work, evaluation, and a compatible API |
-| [AI Assistant and Desktop Capabilities](docs/en/desktop-and-assistant.md) | A full tour of the desktop, assistant, gateway, terminal, wallpaper, and everyday tools |
-| [Design Overview](docs/en/design.md) | The shared design language, boundaries, and trade-offs behind the three new entry points |
+| [Desktop, Terminal, and Ambient AI](docs/en/desktop-and-assistant.md) | A full tour of the desktop environment, dynamic wallpaper, integrated terminal, ambient AI, and everyday tools |
+| [Ambient AI: Sidebars in the terminal, browser, and wallpaper window](docs/en/sidebar-ai.md) | What context each of the three sidebars receives, how they analyze code and manage wallpapers, and the shared permission boundaries |
+| [Design Overview](docs/en/design.md) | The shared design language, boundaries, and trade-offs behind the three entry points |
 | [Frequently Asked Questions](docs/en/faq.md) | Choosing an entry point, models, modules, privacy, and common questions |
 
 English documentation: [Documentation index for English readers](docs/en/README.md).

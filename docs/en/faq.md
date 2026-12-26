@@ -4,33 +4,35 @@
 
 ![Yuna desktop main screen](../assets/软件主界面演示图.png)
 
-*Not sure where to start? Yuna's desktop brings AI Assistant, coding agent, Super Agent, and Local Models into one environment.*
+*Not sure where to start? Yuna's desktop brings coding agent, Super Agent, and Local Models into one environment.*
 
 ## Getting started and choosing
 
 ### What exactly is Yuna?
 
-A local-first AI desktop. It brings together a general AI assistant, coding agent, Super Agent, the Local Models workbench, and a set of desktop tools. The four AI entry points serve different kinds of work; they are not four unrelated pieces of software.
+A local-first AI desktop. It brings together coding agent, Super Agent, the Local Models workbench, and a set of desktop tools. The three AI entry points serve different kinds of work; they are not three unrelated pieces of software.
 
-### What is the difference between AI Assistant, coding agent, and Super Agent?
+### What is the difference between coding agent, Super Agent, and Local Models?
 
-- **AI Assistant**: everyday Q&A, content generation, and tool calling.
 - **coding agent**: open a local project and complete engineering tasks with an editor, terminal, Git, and an agent.
 - **Super Agent**: manage and advance ongoing work with Bots, a board, tasks, memory, and scheduled events; suited to long-running, cross-project work that needs collaboration among several people or assistants.
 - **Local Models**: manage models themselves and use them for conversations, writing, evaluation, or other programs.
 
-In short: for chat, use AI Assistant; to edit code, use coding agent; for ongoing follow-up, use Super Agent; to run models locally, use Local Models.
+In short: to edit code, use coding agent; for ongoing follow-up, use Super Agent; to run models locally, use Local Models.
 
 ### I am new. Which entry point should I start with?
 
 Configure a working model first, then:
 
-- To try AI: open AI Assistant and start chatting.
 - To have it take part in development: open coding agent, choose a test project, and have it explain the code or make a small change.
 - To try a long-running assistant: prepare the Super Agent module, create a Bot and a requirement card.
 - To use local models: install the engine module first, then download a model suited to your hardware from the model library.
 
 You do not have to enable every capability at once. Starting with the real task at hand works best.
+
+### What are the AI sidebars in the integrated terminal, browser, and wallpaper window?
+
+They are ambient assistants embedded in the current window. They share conversation, tool, and permission capabilities with coding agent, but carry the context of their setting: the terminal sidebar refers to current output and working directory, the browser sidebar to the active tab plus page elements you select, and the wallpaper sidebar can manage wallpapers and related settings. They can also analyze code within authorized workspaces and tools; use coding agent when you need multi-file edits, tests, and diff review. See [Ambient AI sidebars](sidebar-ai.md).
 
 ## Models and hardware
 
