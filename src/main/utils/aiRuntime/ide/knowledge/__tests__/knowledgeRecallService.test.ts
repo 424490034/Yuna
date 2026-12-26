@@ -194,4 +194,21 @@ describe('buildAutoRecallForTurn', () => {
     resolveMock.mockRejectedValue(new Error('mount fail'));
     expect(await buildAutoRecallForTurn({ threadId: 't1', rawUserText: '部署端口' })).toBe('');
   });
+
+  it('排序类无关片段被词面覆盖闸门过滤，不注入自动召回块', async () => {
+    searchMock.mockResolvedValue([
+      makeSearchItem({
+        score: 1,
+        scoreKind: 'ranking',
+        content: '今天天气很好，适合去公园散步，和算术、幂等都没有关系。',
+        itemName: 'weather.md',
+        itemPath: 'life/weather.md',
+      }),
+    ]);
+    const text = await buildAutoRecallForTurn({
+      threadId: 't1',
+      rawUserText: '帮我算个小事：17 × 23 等于多少？另外用一句话解释什么是幂等。',
+    });
+    expect(text).toBe('');
+  });
 });

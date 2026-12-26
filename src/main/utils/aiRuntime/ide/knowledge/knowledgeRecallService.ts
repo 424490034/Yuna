@@ -27,6 +27,7 @@ import {
   type KnowledgeCatalogMount,
 } from './knowledgeRecallSettingsCore';
 import { selectAutoRecallHits } from './knowledgeRecallCore';
+import { evaluateRecallLexicalGate } from './knowledgeRecallGateCore';
 import { readKnowledgeRecallSettings } from './knowledgeSettingsReader';
 
 // info 自动召回并发上限
@@ -188,9 +189,18 @@ export async function buildAutoRecallForTurn(params: {
       searchOneMount(mount, query, perMountTopK),
     );
     const allCandidates = batches.flat();
+    // info 排序类命中先过词面覆盖闸门：避免关键词/FTS 仅命中虚词时注入无关片段
+    const gatedCandidates = allCandidates.filter(
+      (candidate) =>
+        candidate.scoreKind === 'relevance' ||
+        evaluateRecallLexicalGate(
+          query,
+          `${candidate.itemName}\n${candidate.itemPath}\n${candidate.snippet}`,
+        ).pass,
+    );
     // info 阈值/去重/排序/条数筛选
     const selected = selectAutoRecallHits(
-      allCandidates,
+      gatedCandidates,
       settings.autoRecallLimit,
       settings.autoRecallMinScore,
     );
