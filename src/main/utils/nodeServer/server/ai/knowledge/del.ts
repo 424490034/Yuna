@@ -15,9 +15,9 @@ export default async function (requestData: AIKnowledgeDelProps) {
 
   await AIKnowledgeStore.deleteKnowledge(id);
 
+  // info 先关闭缓存中的索引连接，再删除文件，避免 Windows 下数据库句柄占用导致目录删除失败
+  await knowledgeIndexStoreCache.invalidate(String(id));
+
   // info 清理该知识库的独立向量索引文件
   KnowledgeIndexStore.deleteIndex(String(id));
-
-  // info 失效缓存中的 KnowledgeIndexStore 实例
-  await knowledgeIndexStoreCache.invalidate(String(id));
 }

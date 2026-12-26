@@ -31,7 +31,8 @@ export default async function (requestData: AIKnowledgeScanDirectoryProps) {
     'scan',
     baseId,
     undefined,
-    `scan-${baseId}-${Date.now()}`,
+    // info 首扫与手动扫描共用一个活跃任务幂等键，排队/运行期间重复入队直接复用原任务
+    `scan-${baseId}`,
   );
 
   return { jobId: job.id };

@@ -22,7 +22,8 @@ import { sqliteFileIdentity } from './sqliteSchemaCore';
 const dbBaseName = isDevelopment ? 'dev_database.sqlite' : 'database.sqlite';
 
 // info 主库 schema 版本：结构变更时递增，未递增则沿用上次已应用的迁移
-const DATABASE_SCHEMA_VERSION = 1;
+// info v2：补齐知识库挂载、回写任务/候选与知识项版本表
+const DATABASE_SCHEMA_VERSION = 2;
 
 type KnexCloseProps = {
   onOk?: () => void;

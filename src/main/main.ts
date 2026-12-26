@@ -1539,6 +1539,22 @@ const createIdeDebugSession = async () => {
         await initGoalFrameworkOnBoot();
       },
     },
+    {
+      // info IDE 同样运行知识库恢复与索引任务队列，避免 IDE 设置中的扫描/重建任务滞留
+      name: 'knowledge-startup-recovery',
+      phase: 'deferred',
+      run: runKnowledgeStartupRecovery,
+    },
+    {
+      name: 'recover-knowledge-jobs',
+      phase: 'deferred',
+      run: recoverKnowledgeJobs,
+    },
+    {
+      name: 'init-knowledge-search-service',
+      phase: 'deferred',
+      run: initializeKnowledgeSearchService,
+    },
     // info daemon/Gateway/LSP/依赖扫描与预热统一延后到首帧后执行
     ...createSharedDeferredTasks(null),
   ];

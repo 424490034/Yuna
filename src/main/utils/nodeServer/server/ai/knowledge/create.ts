@@ -41,11 +41,12 @@ export default async function (requestData: AIKnowledgeCreateProps) {
 
   // info 建库成功后自动触发一次目录首扫（异步，默认开启；先统计文件数再推进度）
   try {
+    // info 与手动扫描复用同一个活跃任务幂等键，首扫未完成时再次点击扫描不会重复入队
     await jobManager.enqueueJob(
       'scan',
       result.id,
       undefined,
-      `scan-first-${result.id}`,
+      `scan-${result.id}`,
     );
   } catch (scanErr) {
     // info 首扫入队失败不影响建库结果
