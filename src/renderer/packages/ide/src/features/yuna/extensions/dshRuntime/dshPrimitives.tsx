@@ -529,6 +529,21 @@ export function isBehindModal(anchor: HTMLElement | null): boolean {
   return top !== undefined && !top.contains(anchor);
 }
 
+/**
+ * 代码预览可识别的高亮扩展名（官方 primitives 的 CODE_HIGHLIGHT_EXTENSIONS 等价面）
+ *
+ * 官方文档预览插件按该数组匹配代码文件；IDE 代码查看器以文本方式渲染，覆盖常见语言。
+ */
+export const CODE_HIGHLIGHT_EXTENSIONS: readonly string[] = [
+  'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'json', 'jsonc',
+  'css', 'scss', 'sass', 'less', 'py', 'pyi', 'rb', 'go', 'rs', 'java',
+  'kt', 'kts', 'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hh', 'cs', 'php',
+  'swift', 'm', 'mm', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'psm1', 'bat', 'cmd',
+  'sql', 'yaml', 'yml', 'toml', 'ini', 'conf', 'xml', 'graphql', 'gql',
+  'vue', 'svelte', 'astro', 'dart', 'lua', 'pl', 'pm', 'r', 'scala',
+  'clj', 'cljs', 'ex', 'exs', 'erl', 'hrl', 'hs', 'lhs', 'zig', 'nim', 'v', 'sol', 'proto',
+];
+
 /** primitives 模块基础导出（已实现的等价组件与图标） */
 const dshPrimitivesBase: Record<string, unknown> = {
   Modal: DshModal,
@@ -639,6 +654,7 @@ const dshPrimitivesBase: Record<string, unknown> = {
   IconUserOutlineRegular: DshIconUserOutlineRegular,
   IconWarningOutlineMedium: DshIconWarningOutlineMedium,
   IconWarningTriangleOutlineRegular: DshIconWarningTriangleOutlineRegular,
+  CODE_HIGHLIGHT_EXTENSIONS,
 };
 
 /** 诊断占位组件的 props 形状（React 元素节点，渲染 null） */

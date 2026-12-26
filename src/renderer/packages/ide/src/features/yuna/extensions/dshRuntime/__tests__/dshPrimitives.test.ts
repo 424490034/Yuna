@@ -96,6 +96,12 @@ describe('dshPrimitivesModule', () => {
     expect(String((primitives.IconQueueOutlineRegular as { displayName?: string }).displayName ?? '')).not.toContain('placeholder');
   });
 
+  it('CODE_HIGHLIGHT_EXTENSIONS 为代码预览扩展名数组（非诊断占位函数）', () => {
+    const extensions = primitives.CODE_HIGHLIGHT_EXTENSIONS;
+    expect(Array.isArray(extensions)).toBe(true);
+    expect(extensions as readonly string[]).toEqual(expect.arrayContaining(['ts', 'py', 'go', 'rs', 'sql']));
+  });
+
   it('Pill 暴露 active 状态并响应点击', () => {
     const onPick = jest.fn();
     const view = render(createElement(DshPill, { active: true, onClick: onPick }, '全部'));

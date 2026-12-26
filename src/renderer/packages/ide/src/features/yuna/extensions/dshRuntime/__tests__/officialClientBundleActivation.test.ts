@@ -26,6 +26,7 @@ const OFFICIAL_CLIENT_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-plugin-recommendations',
   '@deepseek-ai/dsh-client-ui-creation-recommendations',
   '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
+  '@deepseek-ai/dsh-client-ui-sidebar-documentpreview',
   '@deepseek-ai/dsh-client-locale',
   '@deepseek-ai/dsh-client-shortcuts',
   '@deepseek-ai/dsh-client-resources',
