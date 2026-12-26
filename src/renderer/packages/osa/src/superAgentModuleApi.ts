@@ -23,7 +23,8 @@ function servePort(): number {
 
 // 调用加载器管理接口
 async function post<T>(path: string, body: unknown = {}): Promise<T> {
-  const response = await fetch(`http://127.0.0.1:${servePort()}${path}`, {
+  // nodeServer 的宿主路由统一挂在 /api 下（/super-agent/... 裸路径会 404）
+  const response = await fetch(`http://127.0.0.1:${servePort()}/api${path}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
