@@ -10,6 +10,11 @@ import { IpcMainKey } from '../../../../../consts';
 import { getRootCtx } from './cordisRuntime';
 import { resolveDshRemoteMethod } from './cordisTypertFastPath';
 import { hydrateDshRemoteCallArgs } from './services/dshActionCardBridge';
+import {
+  attachSharedRemoteStream,
+  detachSharedRemoteStream,
+  isSharedRemoteStreamEndpoint,
+} from './dshSharedRemoteStream';
 
 /** 渲染层 attach 请求 */
 interface DshRemoteStreamAttachRequest {
@@ -120,6 +125,35 @@ export function registerDshRemoteStreamIpc(): void {
       if (!resolvedMethod) {
         return false;
       }
+      if (isSharedRemoteStreamEndpoint(namespace, method)) {
+        void (async () => {
+          try {
+            const hydratedArgs = await hydrateDshRemoteCallArgs(
+              namespace,
+              method,
+              args,
+              resolvedMethod.service ?? service,
+            );
+            attachSharedRemoteStream({
+              sender,
+              streamId,
+              namespace,
+              method,
+              resolvedMethod,
+              hydratedArgs,
+            });
+          } catch (error) {
+            if (!sender.isDestroyed()) {
+              sendFrame(sender, {
+                streamId,
+                done: true,
+                error: wireError(error, 'gateway/remote-threw'),
+              });
+            }
+          }
+        })();
+        return true;
+      }
       const senderId = sender.id;
       const controllers = getSenderControllers(senderId);
       const controller = new AbortController();
@@ -182,6 +216,9 @@ export function registerDshRemoteStreamIpc(): void {
     const sender = event.sender;
     if (!sender) {
       return false;
+    }
+    if (detachSharedRemoteStream(sender.id, streamId)) {
+      return true;
     }
     const controller = streamControllers.get(sender.id)?.get(streamId);
     if (!controller) {
