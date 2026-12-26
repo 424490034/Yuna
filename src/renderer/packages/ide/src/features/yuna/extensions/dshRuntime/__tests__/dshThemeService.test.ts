@@ -274,3 +274,12 @@ describe('ctx.theme 集成', () => {
     expect(readOverrideCss()).toContain('--void-bg-0: rgb(239, 248, 241) !important;');
   });
 });
+
+it('主题快照暴露 fontSizes/fontFamilies（官方布局 ThemePresenter 消费）', () => {
+  const service = createDshThemeService(jest.fn(), createDshThemePresenter(document));
+  const snapshot = service.getTheme();
+  expect(snapshot.fontSizes).toEqual({ text: 13, code: 12, terminal: 12 });
+  expect(snapshot.fontFamilies.text).toContain('sans-serif');
+  expect(snapshot.fontFamilies.code).toContain('monospace');
+  expect(snapshot.fontFamilies.terminal).toContain('monospace');
+});

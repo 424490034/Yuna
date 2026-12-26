@@ -28,6 +28,10 @@ export interface DshThemeSnapshot {
   themes: readonly DshThemeDefinition[];
   /** 每次变更自增的版本号 */
   revision: number;
+  /** 内容字号（像素）：官方布局主题呈现器消费 */
+  fontSizes: Readonly<Record<'text' | 'code' | 'terminal', number>>;
+  /** 字体族（CSS font-family）：官方布局主题呈现器消费 */
+  fontFamilies: Readonly<Record<'text' | 'code' | 'terminal', string>>;
 }
 
 /** 令牌覆盖层的单令牌取值（按明暗各一份） */

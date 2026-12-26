@@ -121,12 +121,15 @@ const OFFICIAL_CLIENT_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-settings-subagent',
   '@deepseek-ai/dsh-client-ui-settings-web-search',
   '@deepseek-ai/dsh-client-ui-worktree',
+  '@deepseek-ai/dsh-client-ui-layout',
 ];
 
 /** IDE 未承接的官方槽（可激活但忽略的贡献）；其余客户端包应保持为空。 */
 const EXPECTED_UNSUPPORTED: Readonly<Record<string, readonly string[]>> = {
 	// info 官方 CUA 动画覆盖层槽尚未在宿主表面映射（app-cast.overlay）
 	'@deepseek-ai/dsh-cua-animations': ['app-cast.overlay'],
+	// info 官方布局根槽（root）尚未在 IDE 表面映射；其余槽位可正常收编
+	'@deepseek-ai/dsh-client-ui-layout': ['root'],
 };
 
 /** url → 包名（source fetcher 按 URL 定位当前激活的 bundle 源码） */

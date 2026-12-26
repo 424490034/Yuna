@@ -92,6 +92,13 @@ export function createDshThemeService(
       active: composeActive(resolveActive()),
       themes: Object.freeze([...themes]),
       revision,
+      // info 官方 ui-layout ThemePresenter 读取 fontSizes/fontFamilies；取 IDE 常用内容字号与系统字体栈
+      fontSizes: Object.freeze({ text: 13, code: 12, terminal: 12 }),
+      fontFamilies: Object.freeze({
+        text: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+        code: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        terminal: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      }),
     });
 
   /** 当前快照引用（变更前保持稳定） */
