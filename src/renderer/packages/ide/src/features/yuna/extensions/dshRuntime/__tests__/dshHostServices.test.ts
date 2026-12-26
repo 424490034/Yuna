@@ -441,4 +441,20 @@ describe('ctx.inject / ctx.plugin 子作用域', () => {
     await fiber2.dispose();
     expect(cleanedObj).toHaveBeenCalledTimes(1);
   });
+
+  it('ctx.plugin 支持 ES class 插件（Cordis Service 子类）并按名称提供服务', async () => {
+    const bundle = createDshPluginContext('test:plugin-class');
+    const plugin = bundle.ctx.plugin as (input: unknown) => { dispose: () => Promise<void> };
+    class DemoService {
+      readonly marker = 'class-plugin';
+      constructor(ctx: { reflect: { provide: (name: string, value: unknown) => () => void } }) {
+        ctx.reflect.provide('demoClassService', this);
+      }
+    }
+    const fiber = plugin(DemoService);
+    const ctx = bundle.ctx as unknown as { get: (name: string) => unknown };
+    expect(ctx.get('demoClassService')).toBeInstanceOf(DemoService);
+    expect((ctx.get('demoClassService') as { marker?: string }).marker).toBe('class-plugin');
+    await fiber.dispose();
+  });
 });

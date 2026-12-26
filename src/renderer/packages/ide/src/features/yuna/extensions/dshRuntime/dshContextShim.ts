@@ -1680,9 +1680,14 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
 
   /** 子作用域插件装配：函数或 { apply } 形态统一协程执行，返回 Fiber 句柄 */
   const runChildPlugin = (parentBag: DshDisposerEntry[], plugin: unknown): DshFiberHandle => {
+    // info 官方 ctx.plugin(Class) 支持 Cordis Service 子类：ES class 需 new 构造（直接调用会抛 cannot be invoked without new）
+    const isClassPlugin = (value: unknown): boolean =>
+      typeof value === 'function' && /^\s*class[\s{]/.test(Function.prototype.toString.call(value));
     const setup =
       typeof plugin === 'function'
-        ? (plugin as (scope: unknown) => unknown)
+        ? isClassPlugin(plugin)
+          ? (scope: unknown): unknown => new (plugin as new (scope: unknown) => unknown)(scope)
+          : (plugin as (scope: unknown) => unknown)
         : plugin && typeof plugin === 'object' && typeof (plugin as { apply?: unknown }).apply === 'function'
           ? (plugin as { apply: (scope: unknown) => unknown }).apply.bind(plugin)
           : undefined;
