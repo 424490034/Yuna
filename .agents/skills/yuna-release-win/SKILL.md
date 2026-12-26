@@ -7,10 +7,17 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
 
 把本仓库的 Windows 发版固定为两步：先 `install:all` 准备依赖，再 `release:win` 一条命令完成版本升级、打包、增值模块构建与 GitHub Release 上传。
 
+## 发版目标
+
+- 目标仓库固定为 `https://github.com/424490034/Yuna`（`424490034/Yuna`）。
+- 发版 tag 与 GitHub Release 资产（安装包、更新元数据、增值模块）都推送到该仓库，不得使用原 `yuan-platform` 仓库。
+
 ## 适用与前置
 
 - 在仓库根目录执行；优先在 `vite` 分支操作，非 `vite` 分支先向用户确认。
 - 仅支持 Windows；需要环境变量 `GH_TOKEN` 或 `GITHUB_TOKEN`（目标仓库 Contents 写权限）。
+- 发版前确认 `package.json` 的 `repository.url` 指向 `https://github.com/424490034/Yuna.git`，且 `build.publish` 的 `owner`/`repo` 为 `424490034`/`Yuna`。
+- 确认至少一个 git remote 的 push 地址指向 `https://github.com/424490034/Yuna.git`；脚本默认按 `package.json` 自动选择匹配的远端。只有确认 `--remote` 指定远端的 push 地址也指向该仓库时，才能手动传 `--remote`。
 - 增值模块（默认构建并上传）：需要 `YUNA_SUPER_AGENT_KEY`（Super Agent 签名私钥 PEM 路径）与 `YUNA_LOCAL_LLM_KEY`（本地 LLM 签名私钥 PEM 路径）两个环境变量；Rust 仓库默认取主仓库同级 `yuna-platform-rust`，可用 `YUNA_RUST_REPO` 覆盖。任一变量缺失时脚本报错，确认后可加 `--skip-rust` 跳过增值包。
 - 工作区必须干净；有未提交改动时先停下，让用户提交或清理（仅暂存不够）。
 - 不打印、不写入任何 token，不把 token 放进命令参数。
@@ -19,6 +26,7 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
 
 1. 预检
    - `git status --short --branch`：确认工作区干净、分支正确。
+   - `git remote -v`：确认存在 push 地址指向 `https://github.com/424490034/Yuna.git` 的远端；没有则停止并向用户说明，不要改用指向其他仓库的远端。
    - 检查 token 是否存在（只判断有无，不输出值）：PowerShell 用 `[bool]($env:GH_TOKEN -or $env:GITHUB_TOKEN)`。
    - 读取 `package.json` 的 `version`。用户未指定版本时，明确告知将按默认 patch 升级（如 `0.0.5 → 0.0.6`，release tag 为 `v0.0.6`）。
 2. 安装依赖（必须执行）
@@ -38,13 +46,15 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
    默认还会：在 Rust 仓库执行 cargo 构建并用受控私钥签名 superAgent（osa-server + open-agent-docs）与 local-llm（yuna-local-llm）模块 → 校验模块文件哈希与签名清单一致 → 按模块清单版本打包 zip（如 `yuna-super-agent-module-19.4.1-win32-x64.zip`）→ 一并上传到同一 release。zip 内容范围与签名清单完全一致，不包含 models/logs 等运行期数据。
 4. 验证并汇报
    - 只有退出码为 0 且日志出现 `上传资产：` 与三个文件名、release URL 时才能报告成功。
+   - 核对 release URL 属于目标仓库（`https://github.com/424490034/Yuna/releases/tag/vX.Y.Z`）。
    - 用 `git log -1 --oneline` 和 `git tag --points-at HEAD` 核对版本提交与 tag。
-   - 向用户报告：新版本、release 链接、上传资产；说明分支没有自动 push、tag 已推送到 GitHub 远端。
+   - 向用户报告：新版本、release 链接、上传资产；说明分支没有自动 push、tag 已推送到 `https://github.com/424490034/Yuna`。
 
 ## 必须遵守
 
 - **只打包一次**：不要先运行 `pnpm run package`、`pnpm run package:win*` 或 `pnpm run package:win:x64`；`release:win` 内已执行 Windows x64 打包，重复执行会多花约 40 分钟。
 - **只升版本**：不要手改 `package.json`；不要回填低于当前版本的旧 tag（例如当前 `0.0.5` 时不要发 `v0.0.2`）。tag 始终由新版本推导为 `v<version>`。
+- **推送目标固定为 Yuna**：`tag` 与 release 只允许发布到 `https://github.com/424490034/Yuna`。若 `package.json` 与 remote 指向的仓库不一致，先停止并修复；禁止用 `--remote` 指向旧仓库或直接向其他仓库推送。
 - **不改写历史**：禁止 `--force`、`--force-with-lease`、强推；新建版本时远端已有同名 tag 或 release 就停止并选择更高版本，只有 `--resume` 续跑同一 tag 才复用既有 release。
 - **不自动 push 分支**：`release:win` 只推 tag；分支由用户自行 push，除非用户明确要求。
 - **失败不连点**：每步失败先读错误、说明原因；不要反复重试同一命令。
@@ -54,7 +64,7 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
 - 版本提交或 tag 已生成，但打包/上传失败：在同一个 HEAD 上执行 `pnpm run release:win -- --resume`。
 - 同一版本已有构建产物时，可在 `--resume` 基础上加 `--skip-build` 复用 `release/build`（`--skip-build` 只能与 `--resume` 一起使用）。
 - release 上已有同名资产：先告知用户，经同意才加 `--overwrite` 覆盖，例如 `pnpm run release:win -- --resume --skip-build --overwrite`。
-- 远端 tag 已存在，或 `--resume` 时 HEAD 没有对应 tag：停止并说明，不要强推或移动 tag。
+- Yuna 仓库已有同名 tag/release，或 `--resume` 时 HEAD 没有对应 tag：停止并说明，不要强推或移动 tag。
 
 ## 命令速查
 
