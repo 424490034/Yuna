@@ -158,7 +158,13 @@ export function evaluateRecallLexicalGate(
   const normalizedText = normalizeGateText(haystack);
   const units = extractRecallGateUnits(normalizedQuery);
   if (units.length === 0 || normalizedText.length === 0) {
-    return { pass: false, matchedUnits: 0, unitCount: units.length, coverage: 0 };
+    return {
+      pass: false,
+      matchedUnits: 0,
+      unitCount: units.length,
+      coverage: 0,
+      hasStrongAnchor: false,
+    };
   }
   // info 统计在命中文本中出现的有效查询单元，并识别稀有强锚点
   let matchedUnits = 0;
