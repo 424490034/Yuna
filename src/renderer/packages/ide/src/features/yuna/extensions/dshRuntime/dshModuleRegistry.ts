@@ -18,6 +18,7 @@ import * as ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';
 import { jsx, jsxs, Fragment } from 'react/jsx-runtime';
 import * as zodModule from 'zod';
+import * as tanstackReactVirtual from '@tanstack/react-virtual';
 
 import { dshPrimitivesModule } from './dshPrimitives';
 import * as dshClientStoreModule from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
@@ -355,6 +356,8 @@ const sharedModules: Record<string, unknown> = {
   '@deepseek-ai/dsh-client-store': dshClientStoreModule,
   // info 桌面控制客户端 bundle 的校验器依赖（与官方同主版本 4.x）
   zod: zodModule,
+  // info 官方 chat 客户端虚拟列表依赖（宿主已安装同主版本 3.x，直接复用真实实现）
+  '@tanstack/react-virtual': tanstackReactVirtual,
   // info 官方 client runtime 的宿主等价实现：dsh 插件 client bundle 经
   //      `<runtime>/client` 子路径消费 createSnapshotStore 等引擎面（实机 dsh-at-file
   //      激活实证；空占位会让 import_client.createSnapshotStore 抛 not a function）

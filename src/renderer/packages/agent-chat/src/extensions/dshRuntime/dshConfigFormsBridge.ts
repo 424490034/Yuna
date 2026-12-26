@@ -130,7 +130,23 @@ export interface DshConfigFormsService {
     namespaces: readonly string[],
     register: (served: ReadonlySet<string>) => () => void,
   ): () => void;
+  /** 官方 ConfigForms.developerTools 偏好快照面（enabled 状态存储） */
+  developerTools: {
+    /** 启用状态快照源（getSnapshot/subscribe，useSyncExternalStore 契约） */
+    enabled: {
+      getSnapshot(): boolean;
+      subscribe(listener: () => void): () => void;
+    };
+  };
 }
+
+/** 开发者工具偏好（IDE 未暴露同名 DSH 开关时取保守默认值 false，只读快照源） */
+const dshDeveloperToolsPreference = {
+  enabled: {
+    getSnapshot: (): boolean => false,
+    subscribe: (_listener: () => void): (() => void) => () => undefined,
+  },
+};
 
 /**
  * 基于 describe 镜像生成官方 whileServed 语义：
@@ -943,6 +959,7 @@ function createDshConfigFormsFallbackService(): DshConfigFormsService {
   return {
     ...base,
     whileServed: createConfigFormsWhileServed(base),
+    developerTools: dshDeveloperToolsPreference,
   };
 }
 
@@ -1028,6 +1045,7 @@ export function getDshConfigFormsService(
   return {
     ...service,
     whileServed: createConfigFormsWhileServed(service),
+    developerTools: dshDeveloperToolsPreference,
   };
 }
 

@@ -2556,7 +2556,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (name === 'uiWorkspace') {
         return getDshUiWorkspaceService();
       }
-      if (name === 'uiSession.sessionStatus') {
+      // info 官方 inject 声明兼容点号/冒号两种写法（dsh-client-ui-conversation 用 uiSession:sessionStatus）
+      if (name === 'uiSession.sessionStatus' || name === 'uiSession:sessionStatus') {
         return dshSessionStatusService;
       }
       if (name === 'uiSession') {
