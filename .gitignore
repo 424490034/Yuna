@@ -160,3 +160,6 @@ assets/video.exe
 /cache/
 /attachments/
 /rust/ide/packages/natives/native/*.node
+
+# Rust OSA 构建产物（不入库）
+rust/osa/target/
