@@ -114,6 +114,9 @@ export const DSH_THEME_TOKEN_ALIASES: ReadonlyArray<readonly [string, string]> =
   ['--dsw-font-xxs-12', '--void-font-size-sm'],
   ['--dsw-font-s-14', '--void-font-size-lg'],
   ['--dsw-font-markdown-code-block-small', '--void-font-size-xs'],
+  // 外观选择态令牌追加在表尾，避免抢占宿主令牌（--void-accent 等）的既有反向映射
+  ['--dsw-alias-appearance-selected-fill', '--void-accent-soft'],
+  ['--dsw-alias-appearance-selected-border', '--void-accent'],
 ];
 
 /** 反向映射表（宿主令牌 → 首个语义令牌名），模块级建一次 */
