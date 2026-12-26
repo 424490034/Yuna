@@ -81,10 +81,46 @@ const OFFICIAL_CLIENT_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-context-menu',
   '@deepseek-ai/dsh-client-ui-code-viewer',
   '@deepseek-ai/dsh-client-ui-message-feedback',
+  // info 全量 105 个含 client.js 的官方包扫描后，再纳入其余 32 个可激活包（剩余 14 个失败包见兼容计划）
+  '@deepseek-ai/dsh-api-remotes',
+  '@deepseek-ai/dsh-client-ui-account-notifications',
+  '@deepseek-ai/dsh-client-ui-brand-official',
+  '@deepseek-ai/dsh-client-ui-connector-account',
+  '@deepseek-ai/dsh-client-ui-device-info',
+  '@deepseek-ai/dsh-client-ui-directory-picker-browse',
+  '@deepseek-ai/dsh-client-ui-directory-picker-native',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+  '@deepseek-ai/dsh-client-ui-entry-customization',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+  '@deepseek-ai/dsh-client-ui-file-drag',
+  '@deepseek-ai/dsh-client-ui-open-in-app',
+  '@deepseek-ai/dsh-client-ui-plugin-market',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-renderer',
+  '@deepseek-ai/dsh-client-ui-responsive',
+  '@deepseek-ai/dsh-client-ui-secret-mask',
+  '@deepseek-ai/dsh-client-ui-session-panel',
+  '@deepseek-ai/dsh-client-ui-session-status',
+  '@deepseek-ai/dsh-client-ui-settings-session-log',
+  '@deepseek-ai/dsh-client-ui-shortcuts',
+  '@deepseek-ai/dsh-client-ui-sidebar-browser',
+  '@deepseek-ai/dsh-client-ui-sidebar-files',
+  '@deepseek-ai/dsh-client-ui-sidebar-terminal',
+  '@deepseek-ai/dsh-client-ui-skill',
+  '@deepseek-ai/dsh-client-ui-subagent',
+  '@deepseek-ai/dsh-client-ui-theme',
+  '@deepseek-ai/dsh-client-ui-tool',
+  '@deepseek-ai/dsh-client-ui-user-questions',
+  '@deepseek-ai/dsh-client-ui-workspace',
+  '@deepseek-ai/dsh-cua',
+  '@deepseek-ai/dsh-cua-animations',
 ];
 
-/** IDE 未承接的官方槽；当前已消费的客户端包应保持为空。 */
-const EXPECTED_UNSUPPORTED: Readonly<Record<string, readonly string[]>> = {};
+/** IDE 未承接的官方槽（可激活但忽略的贡献）；其余客户端包应保持为空。 */
+const EXPECTED_UNSUPPORTED: Readonly<Record<string, readonly string[]>> = {
+	// info 官方 CUA 动画覆盖层槽尚未在宿主表面映射（app-cast.overlay）
+	'@deepseek-ai/dsh-cua-animations': ['app-cast.overlay'],
+};
 
 /** url → 包名（source fetcher 按 URL 定位当前激活的 bundle 源码） */
 const packageByUrl = new Map<string, string>();
