@@ -768,6 +768,8 @@ import {
   initKnowledgeWritebackWorker,
 } from '../../../aiRuntime/ide/knowledge/knowledgeWritebackService';
 import { setKnowledgeWritebackEventSink } from '../../../aiRuntime/ide/knowledge/knowledgeWritebackEvents';
+// info auto-thinking 线程固定档位记录（会话级选择持久化到线程快照）
+import type { AutoThinkingPin } from '../../../aiRuntime/ide/chat/autoThinkingPinCore';
 
 // info 注册回写状态事件接收器：向全部 IDE 窗口广播状态更新（不含知识正文与凭据）
 setKnowledgeWritebackEventSink((payload) => {
@@ -1175,6 +1177,8 @@ interface IdeChatThread {
   dshAgentPreset?: string;
   /** 进入计划模式前的会话模型（退出时恢复；非计划态缺省） */
   planPreviousModelId?: string;
+  /** 线程固定的 auto-thinking 档位（auto 首次解析后固定；同路由复用） */
+  autoThinkingPin?: AutoThinkingPin;
   /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
   workspaceRoot?: string | null;
   /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
@@ -3185,6 +3189,7 @@ async function forkThreadFromMessage(
     hasUserMessages: copied.some((message) => message.role === 'user'),
     workspaceRoot: source.workspaceRoot,
     ...(source.dshAgentPreset ? { dshAgentPreset: source.dshAgentPreset } : {}),
+    ...(source.autoThinkingPin ? { autoThinkingPin: source.autoThinkingPin } : {}),
     ...(source.originKind ? { originKind: source.originKind } : {}),
     parentSessionId: threadId,
     forkedFromEntryId: plan.anchorEntryId,
@@ -7948,6 +7953,31 @@ function dispatchTurn(
     ...(threadRecord?.planPreviousModelId
       ? { planPreviousModelId: threadRecord.planPreviousModelId }
       : {}),
+    // info auto-thinking 线程固定档位（会话级选择；同路由后续轮不再改 effort）
+    ...(threadRecord?.autoThinkingPin
+      ? { autoThinkingPin: threadRecord.autoThinkingPin }
+      : {}),
+    onAutoThinkingPinChange: (pin) => {
+      const snap = readSnapshot();
+      const targetThread = snap.threads.find((item) => item.id === threadId);
+      if (!targetThread) {
+        return;
+      }
+      if (!pin) {
+        if (!targetThread.autoThinkingPin) {
+          return;
+        }
+        delete targetThread.autoThinkingPin;
+        writeSnapshot(snap);
+        return;
+      }
+      const prevPin = targetThread.autoThinkingPin;
+      if (prevPin?.level === pin.level && prevPin?.routeKey === pin.routeKey) {
+        return;
+      }
+      targetThread.autoThinkingPin = { level: pin.level, routeKey: pin.routeKey };
+      writeSnapshot(snap);
+    },
     // info 模型回退落盘：写入会话 custom 条目，重启后仍可读出 trigger/reason
     onModelFallback: (info) => persistModelFallbackEntry(threadId, info),
     // info 计划模型迁移结果回写线程模型状态（进入记录回退目标，退出恢复后清空）

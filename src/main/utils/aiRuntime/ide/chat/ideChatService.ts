@@ -1340,6 +1340,13 @@ import {
   resolveAutoThinkingFallback,
   type AutoThinkingDifficulty,
 } from './autoThinkingCore';
+// info 线程级 auto-thinking 固定档位：会话内 effort 不随轮漂移，避免请求头变化破坏前缀缓存
+import {
+  buildAutoThinkingRouteKey,
+  normalizeAutoThinkingPin,
+  shouldReuseAutoThinkingPin,
+  type AutoThinkingPin,
+} from './autoThinkingPinCore';
 // info 策略钩子总线：观测发射与决策派发（Phase1/2 挂点，off-热路径）
 import { dispatchDecision, emitObserve } from '../../core/strategy-events/strategyEventBus';
 import {
@@ -21381,6 +21388,10 @@ export interface IdeChatTurnOptions {
   planPreviousModelId?: string;
   /** 计划模型迁移结果回调（存储层据此持久化线程模型与回退目标） */
   onPlanModelChange?: (info: PlanModelChangeInfo) => void;
+  /** 线程已固定的 auto-thinking 档位（DSH 会话级选择语义；同路由后续轮直接复用） */
+  autoThinkingPin?: AutoThinkingPin;
+  /** 本轮 auto-thinking 固定档位变化回调（首次解析/路由变化写入，显式档位或清除时传 null） */
+  onAutoThinkingPinChange?: (pin: AutoThinkingPin | null) => void;
   /** 对话模式（plan=计划模式：只读工具 + 澄清/草稿工作流；ask=问答模式；debug=调试模式；缺省 agent） */
   mode?: IdeComposerMode;
   /** 本轮特性归属（chatRpc 信封解析透传；缺省 app，且无上下文时不注入） */
@@ -24216,8 +24227,24 @@ export async function runIdeChatTurn(
       level: resolution.thinkingLevel,
       keywords: detectMagicKeywords(lastUserText),
     });
+    // info auto-thinking 线程固定档位：同路由命中固定值时跳过分类器，保持请求头 reasoning_effort 稳定
+    const autoThinkingRouteKey = buildAutoThinkingRouteKey({
+      providerKey: resolution.config.providerKey,
+      modelId: resolution.config.modelId,
+      apiProtocol: resolution.config.apiProtocol,
+    });
+    const requestedAutoThinkingPin = normalizeAutoThinkingPin(options.autoThinkingPin);
+    const pinnedAutoThinkingLevel = shouldReuseAutoThinkingPin({
+      pin: requestedAutoThinkingPin,
+      routeKey: autoThinkingRouteKey,
+      configuredLevel: resolution.thinkingLevel,
+      lastUserText,
+      chillaxApplied: magicThinkingEarly.chillaxApplied,
+    });
     const autoThinkingClassifyPromise =
-      magicThinkingEarly.level === 'auto' && lastUserText.trim()
+      magicThinkingEarly.level === 'auto' &&
+      lastUserText.trim() &&
+      pinnedAutoThinkingLevel === undefined
         ? classifyAutoThinkingLevelViaLlm(resolution.config, lastUserText, threadId)
         : null;
     // info 并行挂起防未处理拒绝告警（原 await 点仍会重新等待并按原语义上抛）
@@ -25871,13 +25898,30 @@ export async function runIdeChatTurn(
       );
     }
     if (effectiveThinkingLevel === 'auto' && lastUserText.trim()) {
-      // info 收口轮首并行发起的分类结果（autoThinkingClassifyPromise）；极少数兜底（前置判定被跳过）走原串行路径
-      effectiveThinkingLevel = autoThinkingClassifyPromise
-        ? await autoThinkingClassifyPromise
-        : await classifyAutoThinkingLevelViaLlm(resolution.config, lastUserText, threadId);
-      aiLogger.info(
-        `[ide-agent] auto-thinking 分类: threadId=${threadId}, level=${effectiveThinkingLevel}`,
-      );
+      if (pinnedAutoThinkingLevel !== undefined) {
+        // info 同路由复用线程首次解析的固定档位：不重新分类、不改变 reasoning_effort
+        effectiveThinkingLevel = pinnedAutoThinkingLevel;
+        aiLogger.info(
+          `[ide-agent] auto-thinking 复用线程固定档位: threadId=${threadId}, routeKey=${autoThinkingRouteKey}, level=${effectiveThinkingLevel}`,
+        );
+      } else {
+        // info 收口轮首并行发起的分类结果（autoThinkingClassifyPromise）；极少数兜底（前置判定被跳过）走原串行路径
+        const resolvedAutoLevel = autoThinkingClassifyPromise
+          ? await autoThinkingClassifyPromise
+          : await classifyAutoThinkingLevelViaLlm(resolution.config, lastUserText, threadId);
+        effectiveThinkingLevel = resolvedAutoLevel;
+        aiLogger.info(
+          `[ide-agent] auto-thinking 分类: threadId=${threadId}, level=${effectiveThinkingLevel}`,
+        );
+        // info 首次解析或模型路由变化：固定在线程上，后续同路由轮次不再漂移 effort
+        options.onAutoThinkingPinChange?.({
+          level: resolvedAutoLevel,
+          routeKey: autoThinkingRouteKey,
+        });
+      }
+    } else if (resolution.thinkingLevel !== 'auto' && options.autoThinkingPin) {
+      // info 用户已切换到显式思考档位：清除旧 auto 固定档位，下次切回 auto 时重新解析
+      options.onAutoThinkingPinChange?.(null);
     }
     // info 推理抽取拒答降档：仅当覆写目标仍是本请求模型时，把本次首请求思考档降到该模型下限；
     // info 覆写不写入进程/会话配置，下一次请求自然回到原档位
