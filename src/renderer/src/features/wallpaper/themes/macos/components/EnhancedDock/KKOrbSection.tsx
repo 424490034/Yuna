@@ -1,9 +1,11 @@
 import { motion } from 'framer-motion';
 import React from 'react';
+import styled from 'styled-components';
 import { KKOrb } from '../../../../components/kk';
 import { MacContextMenuKeys } from '../../consts/contextMenu';
 import { DockPosition, IconSize } from '../../consts/dock';
 import { DockSeparator } from './DockSeparator';
+import { DOCK_ORB_BASE_SIZE } from './consts';
 
 type KKOrbSectionProps = {
   // info KK流体球开关
@@ -18,6 +20,8 @@ type KKOrbSectionProps = {
   iconSize: IconSize;
   // info Dock停靠位置
   dockPosition: DockPosition;
+  // info 自适应缩放比例，1 = 基准尺寸
+  fitScale?: number;
 };
 
 // info KK流体球区域组件（含分隔符）
@@ -28,12 +32,22 @@ export const KKOrbSection: React.FC<KKOrbSectionProps> = ({
   setPosition,
   iconSize,
   dockPosition,
+  fitScale = 1,
 }) => {
   if (!enabled) return null;
 
+  // info 流体球基准尺寸
+  const orbBaseSize = DOCK_ORB_BASE_SIZE[iconSize];
+  // info 流体球自适应后的占位尺寸
+  const orbScaledSize = orbBaseSize * fitScale;
+
   return (
     <>
-      <DockSeparator visible={!fixedPosition} dockPosition={dockPosition} />
+      <DockSeparator
+        visible={!fixedPosition}
+        dockPosition={dockPosition}
+        fitScale={fitScale}
+      />
       <motion.div
         key="kkorb"
         layout
@@ -45,18 +59,48 @@ export const KKOrbSection: React.FC<KKOrbSectionProps> = ({
           bounce: 0.3,
           duration: 0.5,
         }}
-        className="flex items-end"
         data-menu={MacContextMenuKeys.KKOrb}
       >
-        <KKOrb
-          iconSize={iconSize}
-          showStatus={false}
-          enableFixedPosition={fixedPosition}
-          position={position}
-          setPosition={setPosition}
-          contextMenuKey={MacContextMenuKeys.KKOrb}
-        />
+        {fixedPosition ? (
+          <KKOrb
+            iconSize={iconSize}
+            showStatus={false}
+            enableFixedPosition={true}
+            position={position}
+            setPosition={setPosition}
+            contextMenuKey={MacContextMenuKeys.KKOrb}
+          />
+        ) : (
+          <OrbFitBox $size={orbScaledSize}>
+            <OrbScaleBox $size={orbBaseSize} $scale={fitScale}>
+              <KKOrb
+                iconSize={iconSize}
+                showStatus={false}
+                enableFixedPosition={false}
+                position={position}
+                setPosition={setPosition}
+                contextMenuKey={MacContextMenuKeys.KKOrb}
+              />
+            </OrbScaleBox>
+          </OrbFitBox>
+        )}
       </motion.div>
     </>
   );
 };
+
+// info 流体球自适应占位容器
+const OrbFitBox = styled.div<{ $size: number }>`
+  width: ${({ $size }) => $size}px;
+  height: ${({ $size }) => $size}px;
+  flex-shrink: 0;
+  overflow: visible;
+`;
+
+// info 流体球按基准尺寸渲染后整体缩放
+const OrbScaleBox = styled.div<{ $size: number; $scale: number }>`
+  width: ${({ $size }) => $size}px;
+  height: ${({ $size }) => $size}px;
+  transform: scale(${({ $scale }) => $scale});
+  transform-origin: top left;
+`;

@@ -6,7 +6,12 @@ import {
   isHorizontalDockPosition,
 } from '../../consts/dock';
 import { DockSeparator } from './DockSeparator';
-import { DOCK_ICON_CONTAINER_WIDTH } from './consts';
+import {
+  DOCK_CONTENT_PADDING,
+  DOCK_ICON_CONTAINER_WIDTH,
+  DOCK_ITEM_GAP,
+  DOCK_ORB_BASE_SIZE,
+} from './consts';
 
 type DockMeasureContentProps = {
   // info Yuan固定应用数量
@@ -21,11 +26,11 @@ type DockMeasureContentProps = {
   dockPosition: DockPosition;
   // info 是否启用KKOrb
   kkOrbEnabled: boolean;
-  // info 测量模式
-  mode: 'full' | 'fixed-with-trigger';
+  // info KKOrb是否固定定位
+  kkOrbFixedPositionEnabled: boolean;
 };
 
-// info Dock隐藏测量内容
+// info Dock隐藏测量内容：与真实Dock保持相同内边距、间距和子项顺序
 export const DockMeasureContent = ({
   yuanDockCount,
   quickDockCount,
@@ -33,29 +38,35 @@ export const DockMeasureContent = ({
   iconSize,
   dockPosition,
   kkOrbEnabled,
-  mode,
+  kkOrbFixedPositionEnabled,
 }: DockMeasureContentProps) => {
-  const shouldShowTrigger = mode === 'fixed-with-trigger';
-  const hasOverflowArea = quickDockCount > 0 || temporaryDockCount > 0 || shouldShowTrigger;
-  const totalMeasureCount = yuanDockCount + quickDockCount + temporaryDockCount;
+  // info 基准图标容器尺寸
+  const tileSize = DOCK_ICON_CONTAINER_WIDTH[iconSize];
+  // info 基准流体球尺寸
+  const orbSize = DOCK_ORB_BASE_SIZE[iconSize];
+  // info 是否存在可收纳应用分组
+  const hasExtraItems = quickDockCount > 0 || temporaryDockCount > 0;
+  // info 首个分隔符显示条件
+  const showFirstSeparator = hasExtraItems || kkOrbEnabled;
+  // info 流体球是否参与Dock文档流
+  const showInlineOrb = kkOrbEnabled && !kkOrbFixedPositionEnabled;
 
   return (
     <MeasureContent $dockPosition={dockPosition}>
-      {Array.from({ length: totalMeasureCount }).map((_, index) => (
-        <MeasureIcon key={index} $iconSize={iconSize} />
+      {Array.from({ length: yuanDockCount }).map((_, index) => (
+        <MeasureBlock key={`yuan-${index}`} $size={tileSize} />
       ))}
 
-      {(hasOverflowArea || kkOrbEnabled) && (
-        <DockSeparator dockPosition={dockPosition} />
+      {showFirstSeparator && <DockSeparator dockPosition={dockPosition} />}
+
+      {Array.from({ length: quickDockCount + temporaryDockCount }).map(
+        (_, index) => (
+          <MeasureBlock key={`extra-${index}`} $size={tileSize} />
+        ),
       )}
 
-      {shouldShowTrigger && <MeasureTrigger $iconSize={iconSize} />}
-
-      {kkOrbEnabled && hasOverflowArea && (
-        <DockSeparator dockPosition={dockPosition} />
-      )}
-
-      {kkOrbEnabled && <MeasureOrb $iconSize={iconSize} />}
+      {showInlineOrb && <DockSeparator dockPosition={dockPosition} />}
+      {showInlineOrb && <MeasureBlock $size={orbSize} />}
     </MeasureContent>
   );
 };
@@ -66,32 +77,22 @@ const MeasureContent = styled.div<{ $dockPosition: DockPosition }>`
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 16px;
-  gap: 8px;
+  box-sizing: border-box;
+  padding: ${DOCK_CONTENT_PADDING}px;
+  gap: ${DOCK_ITEM_GAP}px;
+  flex-shrink: 0;
 
   ${(p) =>
     !isHorizontalDockPosition(p.$dockPosition)
       ? `
     flex-direction: column;
-    padding: 16px 12px;
   `
       : ''}
 `;
 
-// info 测量图标占位
-const MeasureIcon = styled.div<{ $iconSize: IconSize }>`
-  width: ${(props) => DOCK_ICON_CONTAINER_WIDTH[props.$iconSize]}px;
-  height: ${(props) => DOCK_ICON_CONTAINER_WIDTH[props.$iconSize]}px;
-`;
-
-// info 测量触发器占位
-const MeasureTrigger = styled.div<{ $iconSize: IconSize }>`
-  width: ${(props) => DOCK_ICON_CONTAINER_WIDTH[props.$iconSize]}px;
-  height: ${(props) => DOCK_ICON_CONTAINER_WIDTH[props.$iconSize]}px;
-`;
-
-// info KKOrb测量占位
-const MeasureOrb = styled.div<{ $iconSize: IconSize }>`
-  width: ${(props) => DOCK_ICON_CONTAINER_WIDTH[props.$iconSize]}px;
-  height: ${(props) => DOCK_ICON_CONTAINER_WIDTH[props.$iconSize]}px;
+// info 测量占位块
+const MeasureBlock = styled.div<{ $size: number }>`
+  width: ${({ $size }) => $size}px;
+  height: ${({ $size }) => $size}px;
+  flex-shrink: 0;
 `;

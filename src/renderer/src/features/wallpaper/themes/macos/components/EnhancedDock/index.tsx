@@ -37,12 +37,17 @@ import { MacContextActionKeys } from '../../consts/contextMenu/contextMenuKeys';
 import { ReactSortable } from 'react-sortablejs';
 import { DockSeparator } from './DockSeparator';
 import { KKOrbSection } from './KKOrbSection';
-import { DockOverflowTrigger } from './DockOverflowTrigger';
-import { DockOverflowPanel } from './DockOverflowPanel';
 import { DockMeasureContent } from './DockMeasureContent';
 import { DockPoof } from './DockPoof';
-import { DOCK_ICON_CONTAINER_WIDTH, DOCK_SAFE_HORIZONTAL_PADDING } from './consts';
-import { useDockOverflowSplit } from './hooks/useDockOverflowSplit';
+import {
+  DOCK_CONTENT_PADDING,
+  DOCK_ICON_CONTAINER_WIDTH,
+  DOCK_ITEM_GAP,
+  DOCK_MIN_TILE_SIZE,
+  DOCK_PLATE_BASE_RADIUS,
+  DOCK_SAFE_MAIN_INSET,
+} from './consts';
+import { fitDockTileSize } from './utils/dockFit';
 import {
   LAUNCHPAD_APP_DRAG_MIME,
   parseLaunchpadDragPayload,
@@ -65,6 +70,8 @@ type DockButtonProps = {
   menuKey: string;
   // info 图标尺寸
   size: IconSize;
+  // info 当前自适应图标容器尺寸
+  tileSize: number;
   // info 是否支持文件拖放
   enableFileDrop: boolean;
   // info 拖放整包委托处理（IDE 拖放打开项目等场景；命中后不走默认单文件打开）
@@ -85,6 +92,7 @@ const DockButton: React.FC<DockButtonProps> = ({
   onOpen,
   menuKey,
   size,
+  tileSize,
   enableFileDrop,
   onDropFiles,
   runningState = DockRunningState.NotRunning,
@@ -201,6 +209,7 @@ const DockButton: React.FC<DockButtonProps> = ({
       <AppIcon
         app={item.app}
         size={size}
+        tileSize={tileSize}
         runningState={runningState}
         pressed={pressed}
         magnifyScale={magnifyScale}
@@ -227,14 +236,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     height: fullDockHeight,
     ref: fullDockMeasureRef,
   } = useResizeDetector();
-  const {
-    width: fixedDockWidth,
-    height: fixedDockHeight,
-    ref: fixedDockMeasureRef,
-  } = useResizeDetector();
   const { dockPosition, safeArea, setDockMetrics } = useDockMetrics();
-  const overflowAreaRef = useRef<HTMLDivElement>(null);
-  const [overflowExpanded, setOverflowExpanded] = useState(false);
   const [isLaunchpadDragOver, setIsLaunchpadDragOver] = useState(false);
   const dockBottom = bottom + 12;
 
@@ -434,36 +436,34 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     return dockItems.filter((item) => item.type === SystemDockType.YuanApp);
   }, [dockItems]);
 
-  // info 当前Dock主轴安全展示尺寸
+  // info 当前 Dock 主轴可用展示尺寸
   const safeDockMainSize = useMemo(() => {
+    // info 竖排 Dock 需扣除顶部安全区，横排 Dock 使用完整屏宽
     const baseSize = isVerticalDock
-      ? (dockAreaHeight ?? window.innerHeight)
+      ? (dockAreaHeight ?? window.innerHeight) - dockTop
       : (dockAreaWidth ?? window.innerWidth);
 
-    return Math.max(0, baseSize - DOCK_SAFE_HORIZONTAL_PADDING);
-  }, [dockAreaHeight, dockAreaWidth, isVerticalDock]);
+    return Math.max(0, baseSize - DOCK_SAFE_MAIN_INSET);
+  }, [dockAreaHeight, dockAreaWidth, dockTop, isVerticalDock]);
 
-  // info 完整Dock主轴测量尺寸
-  const fullDockMainSize = isVerticalDock ? fullDockHeight : fullDockWidth;
+  // info 基准 Dock 图标尺寸
+  const preferredTileSize = DOCK_ICON_CONTAINER_WIDTH[iconSize];
 
-  // info 固定Dock主轴测量尺寸
-  const fixedDockMainSize = isVerticalDock ? fixedDockHeight : fixedDockWidth;
+  // info 完整 Dock 主轴测量尺寸
+  const fullDockMainSize =
+    (isVerticalDock ? fullDockHeight : fullDockWidth) ?? 0;
 
-  const {
-    visibleQuickDockItems,
-    collapsedQuickDockItems,
-    visibleTemporaryDockItems,
-    collapsedTemporaryDockItems,
-    hasCollapsedItems,
-  } = useDockOverflowSplit({
-    quickDockItems,
-    temporaryDockItems,
-    iconSize,
-    dockPosition: effectiveDockPosition,
-    safeDockMainSize,
-    fullDockMainSize,
-    fixedDockMainSize,
-  });
+  // info 按可用主轴空间计算的自适应 Dock 图标尺寸与缩放比例
+  const { tileSize: dockTileSize, scale: dockFitScale } = useMemo(
+    () =>
+      fitDockTileSize({
+        preferredTileSize,
+        minTileSize: DOCK_MIN_TILE_SIZE,
+        availableMainSize: safeDockMainSize,
+        fullMainSize: fullDockMainSize,
+      }),
+    [fullDockMainSize, preferredTileSize, safeDockMainSize],
+  );
 
   // info dock位置切换动画：检测dockPosition变化，执行收缩→切换→扩展序列
   useEffect(() => {
@@ -494,32 +494,12 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     void animatePositionTransition();
   }, [dockPosition, dockTransitionControls]);
 
-  // info 是否存在可收纳应用区域
-  const hasOverflowArea =
-    visibleQuickDockItems.length > 0 ||
-    visibleTemporaryDockItems.length > 0 ||
-    hasCollapsedItems;
-
-  // info 收纳应用数量
-  const collapsedDockItemCount =
-    collapsedQuickDockItems.length + collapsedTemporaryDockItems.length;
-
-  // info 切换收纳浮框展开状态
-  const handleToggleOverflowExpanded = useCallback(() => {
-    setOverflowExpanded((prev) => !prev);
-  }, []);
-
-  // info 仅允许可见快捷应用排序，收纳中的快捷应用保持原顺序追加在后
-  const handleVisibleQuickReorder = useCallback(
+  // info 快捷应用排序变化后同步应用顺序
+  const handleQuickReorder = useCallback(
     (newList: DockItem[]) => {
-      const newApps = [
-        ...newList.map((item) => item.app),
-        ...collapsedQuickDockItems.map((item) => item.app),
-      ];
-
-      reorderQuickApps(newApps);
+      reorderQuickApps(newList.map((item) => item.app));
     },
-    [collapsedQuickDockItems, reorderQuickApps],
+    [reorderQuickApps],
   );
 
   // info WacOS 拖出 Dock 移除快捷方式（dock.rs:3375-3405：落点超出底板
@@ -534,8 +514,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       if (!original || !dockContentRef.current) return;
 
       const rect = dockContentRef.current.getBoundingClientRect();
-      // 容差：底板外 1.2×tile（tile 48 → ≈58px，dock.rs:3375-3405）
-      const threshold = 58;
+      // info 拖出判定阈值随当前图标尺寸等比变化
+      const threshold = dockTileSize * 1.2;
       const draggedOut = isVerticalDock
         ? original.clientX < rect.left - threshold ||
           original.clientX > rect.right + threshold
@@ -564,34 +544,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
 
       removeQuickDockItem(appId);
     },
-    [isVerticalDock, removeQuickDockItem],
+    [dockTileSize, isVerticalDock, removeQuickDockItem],
   );
-
-  useEffect(() => {
-    if (!hasCollapsedItems) {
-      setOverflowExpanded(false);
-    }
-  }, [hasCollapsedItems]);
-
-  useEffect(() => {
-    const handleDocumentMouseDown = (event: MouseEvent) => {
-      const target = event.target;
-
-      if (!(target instanceof Node)) return;
-
-      if (overflowAreaRef.current?.contains(target)) return;
-
-      setOverflowExpanded(false);
-    };
-
-    if (!overflowExpanded) return undefined;
-
-    document.addEventListener('mousedown', handleDocumentMouseDown);
-
-    return () => {
-      document.removeEventListener('mousedown', handleDocumentMouseDown);
-    };
-  }, [overflowExpanded]);
 
   useEffect(() => {
     setDockMetrics({
@@ -678,7 +632,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       //   自动回落紧容差，远离后稳定归零，不会来回振荡
       // 此前只校验主轴导致另一轴不限，触发蔓延全屏（dock.rs:882-1040
       // 主轴 cos² 曲线不变）
-      const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
+      const tile = dockTileSize;
       const perpPad =
         magAmountRef.current > 0.05 ? tile * 1.5 : 8;
       const inside = isVerticalDockForMag
@@ -689,7 +643,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
         return;
       }
 
-      const slot = tile * 1.0625 + 4; // slot + gap
+      const slot = tile * 1.0625 + DOCK_ITEM_GAP * dockFitScale;
       const reach = 3.5 * slot;
       const mouse = isVerticalDockForMag ? clientY : clientX;
 
@@ -713,7 +667,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       const k = Math.cos(dSlot * (Math.PI / 2));
       magTargetRef.current = k * k;
     },
-    [iconSize, isVerticalDockForMag, shouldReduceMotionMag],
+    [dockFitScale, dockTileSize, isVerticalDockForMag, shouldReduceMotionMag],
   );
 
   // info 全局 mousemove：驱动目标量 + 按需 rAF 指数逼近循环
@@ -796,8 +750,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       if (magAmount <= 0.002 || !element) return 1;
       const mouse = lastMouseRef.current;
       if (!mouse) return 1;
-      const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
-      const slot = tile * 1.0625 + 4;
+      const tile = dockTileSize;
+      const slot = tile * 1.0625 + DOCK_ITEM_GAP * dockFitScale;
       const reach = 3.5 * slot;
       const m = 128 / tile;
       const r = element.getBoundingClientRect();
@@ -810,7 +764,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
       const k = Math.cos(dd * (Math.PI / 2));
       return 1 + (m - 1) * k * k * magAmount;
     },
-    [iconSize, isVerticalDockForMag, magAmount],
+    [dockFitScale, dockTileSize, isVerticalDockForMag, magAmount],
   );
 
   // info 分隔线放大：同 cos² 曲线，倍率上限 40/31（dock.rs:921-927 Tahoe）
@@ -821,8 +775,8 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     if (!el) return 1;
     const mouse = lastMouseRef.current;
     if (!mouse) return 1;
-    const tile = DOCK_ICON_CONTAINER_WIDTH[iconSize];
-    const slot = tile * 1.0625 + 4;
+    const tile = dockTileSize;
+    const slot = tile * 1.0625 + DOCK_ITEM_GAP * dockFitScale;
     const reach = 3.5 * slot;
     const r = el.getBoundingClientRect();
     const center = isVerticalDockForMag
@@ -833,7 +787,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
     if (dd >= 1) return 1;
     const k = Math.cos(dd * (Math.PI / 2));
     return 1 + (40 / 31 - 1) * k * k * magAmount;
-  }, [iconSize, isVerticalDockForMag, magAmount]);
+  }, [dockFitScale, dockTileSize, isVerticalDockForMag, magAmount]);
 
   // info 按压黑罩：mousedown 记录、mouseup/pointercancel 清除（dock.rs:2417-2420）
   const handleDockPress = useCallback((event: React.MouseEvent) => {
@@ -879,19 +833,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
           temporaryDockCount={temporaryDockItems.length}
           iconSize={iconSize}
           kkOrbEnabled={kkOrbEnabled}
-          mode="full"
-          dockPosition={dockPosition}
-        />
-      </DockHiddenMeasure>
-
-      <DockHiddenMeasure ref={fixedDockMeasureRef} $dockPosition={dockPosition}>
-        <DockMeasureContent
-          yuanDockCount={yuanDockItems.length}
-          quickDockCount={0}
-          temporaryDockCount={0}
-          iconSize={iconSize}
-          kkOrbEnabled={kkOrbEnabled}
-          mode="fixed-with-trigger"
+          kkOrbFixedPositionEnabled={macOSKKOrbFixedPositionEnabled}
           dockPosition={dockPosition}
         />
       </DockHiddenMeasure>
@@ -927,16 +869,20 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
         <DockPositionTransition
           animate={dockTransitionControls}
           $overflow={isDockPositionTransitioning ? 'hidden' : 'visible'}
+          $radius={DOCK_PLATE_BASE_RADIUS * dockFitScale}
         >
           <DockBackgroundWrapper>
             {/* info 快捷栏玻璃态背景 */}
-            <DockGlassBackground />
+            <DockGlassBackground
+              $radius={DOCK_PLATE_BASE_RADIUS * dockFitScale}
+            />
             {/* info 反射效果 */}
-            <DockReflection />
+            <DockReflection $radius={DOCK_PLATE_BASE_RADIUS * dockFitScale} />
 
             {/* info 快捷栏内容区域 */}
             <DockContent
               $dockPosition={effectiveDockPosition}
+              $fitScale={dockFitScale}
               ref={dockContentRef}
               onMouseDown={handleDockPress}
             >
@@ -982,6 +928,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                       }}
                       menuKey={MacContextMenuKeys.SystemDock}
                       size={iconSize}
+                      tileSize={dockTileSize}
                       runningState={dockRunningState(item.id)}
                       onTrashFiles={handleTrashFiles}
                       magnifyScale={magnifyScaleOf(
@@ -993,80 +940,39 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                 ))}
               </AnimatePresence>
 
-              {/* info 分隔符 + 可见快捷应用 + 可见临时应用 + 溢出收纳入口 */}
-              {(hasOverflowArea || kkOrbEnabled) && (
+              {/* info 分隔符 + 快捷应用 + 临时应用 */}
+              {(quickDockItems.length > 0 ||
+                temporaryDockItems.length > 0 ||
+                kkOrbEnabled) && (
                 <div ref={sepRef} className="flex items-center self-center">
                   <DockSeparator
                     dockPosition={effectiveDockPosition}
                     magnifyScale={sepScale}
+                    fitScale={dockFitScale}
                   />
                 </div>
               )}
 
-              {hasOverflowArea && (
-                <OverflowArea
-                  ref={overflowAreaRef}
-                  layout
-                  $dockPosition={effectiveDockPosition}
-                  transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] as const }}
-                >
-                  {visibleQuickDockItems.length > 0 && (
-                    <Suspense fallback={null}>
-                      <ReactSortable
-                        list={visibleQuickDockItems}
-                        setList={(newState) =>
-                          handleVisibleQuickReorder(newState as DockItem[])
-                        }
-                        animation={300}
-                        ghostClass="sortable-ghost"
-                        className={
-                          isVerticalDock
-                            ? 'flex flex-col items-center space-y-2'
-                            : 'flex items-end space-x-2'
-                        }
-                        forceFallback={true}
-                        fallbackTolerance={3}
-                        onEnd={handleQuickDockDragEnd}
-                      >
-                        {visibleQuickDockItems.map((item) => (
-                          <div
-                            key={item.id}
-                            data-app-id={item.app.id}
-                            onContextMenu={(e) =>
-                              handleQuickDockContextMenu(e, item)
-                            }
-                          >
-                            <DockButton
-                              item={item}
-                              enableFileDrop={true}
-                              onOpen={(filePath) =>
-                                launchApp(item.app.id, filePath)
-                              }
-                              menuKey={MacContextMenuKeys.Dock}
-                              size={iconSize}
-                              runningState={dockRunningState(item.id)}
-                              onTrashFiles={handleTrashFiles}
-                              magnifyScale={magnifyScaleOf(
-                                document.getElementById(item.id),
-                              )}
-                              pressed={pressedId === item.app.id}
-                            />
-                          </div>
-                        ))}
-                      </ReactSortable>
-                    </Suspense>
-                  )}
-
-                  {/* info 可见临时运行应用 */}
-                  <AnimatePresence mode="popLayout">
-                    {visibleTemporaryDockItems.map((item) => (
-                      <motion.div
+              {/* info 快捷应用列表 */}
+              {quickDockItems.length > 0 && (
+                <Suspense fallback={null}>
+                  <ReactSortable
+                    list={quickDockItems}
+                    setList={(newState) =>
+                      handleQuickReorder(newState as DockItem[])
+                    }
+                    animation={300}
+                    ghostClass="sortable-ghost"
+                    className="dock-quick-list"
+                    forceFallback={true}
+                    fallbackTolerance={3}
+                    onEnd={handleQuickDockDragEnd}
+                  >
+                    {quickDockItems.map((item) => (
+                      <div
                         key={item.id}
-                        layout
-                        initial={{ opacity: 0, scale: 0.8 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.8 }}
-                        transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] as const }}
+                        data-app-id={item.app.id}
+                        onContextMenu={(e) => handleQuickDockContextMenu(e, item)}
                       >
                         <DockButton
                           item={item}
@@ -1076,6 +982,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                           }
                           menuKey={MacContextMenuKeys.Dock}
                           size={iconSize}
+                          tileSize={dockTileSize}
                           runningState={dockRunningState(item.id)}
                           onTrashFiles={handleTrashFiles}
                           magnifyScale={magnifyScaleOf(
@@ -1083,72 +990,40 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                           )}
                           pressed={pressedId === item.app.id}
                         />
-                      </motion.div>
+                      </div>
                     ))}
-                  </AnimatePresence>
-
-                  {hasCollapsedItems && (
-                    <OverflowTriggerWrap $dockPosition={effectiveDockPosition}>
-                      <DockOverflowTrigger
-                        iconSize={iconSize}
-                        dockPosition={effectiveDockPosition}
-                        expanded={overflowExpanded}
-                        onClick={handleToggleOverflowExpanded}
-                        count={collapsedDockItemCount}
-                      />
-
-                      <DockOverflowPanel
-                        open={overflowExpanded}
-                        dockPosition={effectiveDockPosition}
-                      >
-                        {collapsedQuickDockItems.map((item) => (
-                          <div
-                            key={item.id}
-                            onContextMenu={(e) =>
-                              handleQuickDockContextMenu(e, item)
-                            }
-                          >
-                            <DockButton
-                              item={item}
-                              enableFileDrop={true}
-                              onOpen={(filePath) =>
-                                launchApp(item.app.id, filePath)
-                              }
-                              menuKey={MacContextMenuKeys.Dock}
-                              size={iconSize}
-                              runningState={dockRunningState(item.id)}
-                              onTrashFiles={handleTrashFiles}
-                              magnifyScale={magnifyScaleOf(
-                                document.getElementById(item.id),
-                              )}
-                              pressed={pressedId === item.app.id}
-                            />
-                          </div>
-                        ))}
-
-                        {collapsedTemporaryDockItems.map((item) => (
-                          <DockButton
-                            key={item.id}
-                            item={item}
-                            enableFileDrop={true}
-                            onOpen={(filePath) =>
-                              launchApp(item.app.id, filePath)
-                            }
-                            menuKey={MacContextMenuKeys.Dock}
-                            size={iconSize}
-                            runningState={dockRunningState(item.id)}
-                            onTrashFiles={handleTrashFiles}
-                            magnifyScale={magnifyScaleOf(
-                              document.getElementById(item.id),
-                            )}
-                            pressed={pressedId === item.app.id}
-                          />
-                        ))}
-                      </DockOverflowPanel>
-                    </OverflowTriggerWrap>
-                  )}
-                </OverflowArea>
+                  </ReactSortable>
+                </Suspense>
               )}
+
+              {/* info 临时运行应用 */}
+              <AnimatePresence mode="popLayout">
+                {temporaryDockItems.map((item) => (
+                  <motion.div
+                    key={item.id}
+                    layout
+                    initial={{ opacity: 0, scale: 0.8 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.8 }}
+                    transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] as const }}
+                  >
+                    <DockButton
+                      item={item}
+                      enableFileDrop={true}
+                      onOpen={(filePath) => launchApp(item.app.id, filePath)}
+                      menuKey={MacContextMenuKeys.Dock}
+                      size={iconSize}
+                      tileSize={dockTileSize}
+                      runningState={dockRunningState(item.id)}
+                      onTrashFiles={handleTrashFiles}
+                      magnifyScale={magnifyScaleOf(
+                        document.getElementById(item.id),
+                      )}
+                      pressed={pressedId === item.app.id}
+                    />
+                  </motion.div>
+                ))}
+              </AnimatePresence>
 
               {/* info KK流体球（始终在末尾渲染，仅此一处） */}
               <KKOrbSection
@@ -1158,6 +1033,7 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                 setPosition={setMacOSKKOrbPosition}
                 iconSize={iconSize}
                 dockPosition={effectiveDockPosition}
+                fitScale={dockFitScale}
               />
             </DockContent>
           </DockBackgroundWrapper>
@@ -1238,13 +1114,13 @@ const DockBackgroundWrapper = styled.div`
   position: relative;
 `;
 
-// info 快捷栏玻璃态背景（Tahoe：blur32/饱和1.65 + 着色 rgba(71,71,74,.39)暗 / (143,143,145,.39)亮，圆角 = tile×0.40）
-const DockGlassBackground = styled.div`
+// info 快捷栏玻璃态背景（Tahoe：blur32/饱和1.65 + 着色 rgba(71,71,74,.39)暗 / (143,143,145,.39)亮，圆角随图标尺寸缩放）
+const DockGlassBackground = styled.div<{ $radius: number }>`
   position: absolute;
   inset: 0;
   backdrop-filter: blur(32px) saturate(1.65);
   -webkit-backdrop-filter: blur(32px) saturate(1.65);
-  border-radius: var(--wacos-dock-plate-radius, 19px);
+  border-radius: ${({ $radius }) => $radius}px;
   border: 1px solid var(--wacos-rim-outer);
   box-shadow:
     inset 0 0 0 1px var(--wacos-rim-ambient),
@@ -1255,14 +1131,15 @@ const DockGlassBackground = styled.div`
 // info Dock位置切换动画容器（收缩→切换→扩展）
 const DockPositionTransition = styled(motion.div)<{
   $overflow: 'hidden' | 'visible';
+  $radius: number;
 }>`
   overflow: ${(p) => p.$overflow};
-  border-radius: var(--wacos-dock-plate-radius, 19px);
+  border-radius: ${(p) => p.$radius}px;
   transform-origin: center center;
 `;
 
 // info 快捷栏反射渐变效果（顶部光丝：backdrop.rs:475-485）
-const DockReflection = styled.div`
+const DockReflection = styled.div<{ $radius: number }>`
   position: absolute;
   inset: 0;
   background: linear-gradient(
@@ -1271,24 +1148,45 @@ const DockReflection = styled.div`
     rgba(255, 255, 255, 0.04),
     rgba(255, 255, 255, 0.08)
   );
-  border-radius: var(--wacos-dock-plate-radius, 19px);
+  border-radius: ${({ $radius }) => $radius}px;
   pointer-events: none;
 `;
 
-// info 快捷栏内容区域（Tahoe pad：pad_x = tile×0.125 = 6、上下 pad_top/bottom ≈ 7，图标间距 = slot 自然留白）
-const DockContent = styled.div<{ $dockPosition: DockPosition }>`
+// info 快捷栏内容区域：内边距、间距与图标尺寸同步等比缩放
+const DockContent = styled.div<{
+  $dockPosition: DockPosition;
+  $fitScale: number;
+}>`
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 8px;
-  gap: 4px;
+  padding: ${({ $fitScale }) => DOCK_CONTENT_PADDING * $fitScale}px;
+  gap: ${({ $fitScale }) => DOCK_ITEM_GAP * $fitScale}px;
+  transition:
+    padding 0.3s ease,
+    gap 0.3s ease;
 
   ${(p) =>
     !isHorizontalDockPosition(p.$dockPosition)
       ? `
     flex-direction: column;
-    padding: 8px 8px;
+  `
+      : ''}
+
+  .dock-quick-list {
+    display: flex;
+    align-items: flex-end;
+    gap: ${({ $fitScale }) => DOCK_ITEM_GAP * $fitScale}px;
+  }
+
+  ${(p) =>
+    !isHorizontalDockPosition(p.$dockPosition)
+      ? `
+    .dock-quick-list {
+      flex-direction: column;
+      align-items: center;
+    }
   `
       : ''}
 `;
@@ -1322,38 +1220,6 @@ const DockHiddenMeasure = styled.div<{ $dockPosition: DockPosition }>`
     !isHorizontalDockPosition(p.$dockPosition)
       ? `
     display: inline-flex;
-  `
-      : ''}
-`;
-
-// info 可收纳应用区域
-const OverflowArea = styled(motion.div)<{ $dockPosition: DockPosition }>`
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  pointer-events: auto;
-
-  ${(p) =>
-    !isHorizontalDockPosition(p.$dockPosition)
-      ? `
-    flex-direction: column;
-    align-items: center;
-  `
-      : ''}
-`;
-
-// info 收纳入口包裹层
-const OverflowTriggerWrap = styled.div<{ $dockPosition: DockPosition }>`
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-
-  ${(p) =>
-    !isHorizontalDockPosition(p.$dockPosition)
-      ? `
-    flex-direction: column;
-    align-items: center;
   `
       : ''}
 `;
