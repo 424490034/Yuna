@@ -91,7 +91,7 @@ You can create Bots with a name, responsibilities, an avatar, and a workspace, o
 >
 > Limits: Super Agent is a coordinator, not a superpower. Whether it can complete the work depends on the model, tools, workspace binding, and permissions granted.
 >
-> Read more: [Super Agent features and design](docs/en/super-agent.md)
+> Read more: [Super Agent features and design](docs/en/super-agent.md) · [How Super Agent and coding agent work together](docs/en/super-agent-coding-agent.md)
 
 ## Local Models: Your own models, on your own terms
 
@@ -169,6 +169,7 @@ The Yuna desktop experience currently primarily targets Windows 11. Once you hav
 | [coding agent: Permissions, rules, and execution boundaries](docs/en/coding-agent-security.md) | Three confirmation levels, rule priority, restricted directories, and cost budgets |
 | [coding agent: Knowledge bases, recall, and writeback](docs/en/coding-agent-knowledge.md) | Mounting, automatic recall, writeback review, and separate read/write authorization |
 | [Super Agent: A platform for assistants that keep working](docs/en/super-agent.md) | Understand how Bots, group chats, requirement cards, projects, tasks, and automation fit together |
+| [How Super Agent and coding agent work together](docs/en/super-agent-coding-agent.md) | Understand workspace binding, development delegation, state handoff, permission boundaries, and limits |
 | [Local Models: A model workbench and inference infrastructure](docs/en/local-models.md) | The complete path from acquiring models and fitting them to your hardware to creative work, evaluation, and a compatible API |
 | [Desktop, Terminal, and Ambient AI](docs/en/desktop-and-assistant.md) | A full tour of the desktop environment, dynamic wallpaper, integrated terminal, ambient AI, and everyday tools |
 | [Ambient AI: Sidebars in the terminal, browser, and wallpaper window](docs/en/sidebar-ai.md) | What context each of the three sidebars receives, how they analyze code and manage wallpapers, and the shared permission boundaries |

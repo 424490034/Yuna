@@ -13,6 +13,7 @@ Yuna 把 coding agent、Super Agent 与本地模型工作台放进同一个桌�
 | [coding agent：权限、规则与执行边界](coding-agent-security.md) | 三档执行确认、工具权限规则、受限目录、成本预算与人工责任 |
 | [coding agent：知识库、召回与回写](coding-agent-knowledge.md) | 知识库挂载、主动召回、回写审核，以及读写分离的授权方式 |
 | [Super Agent：让助手持续工作](super-agent.md) | Bot、群聊、需求卡、项目、任务、电脑、资料库、技能、定时、事件、记忆与观测的完整工作方式 |
+| [Super Agent 与 coding agent 的联动设计](super-agent-coding-agent.md) | 工作区绑定、开发委派、等待与介入、结果回传、权限与配置边界 |
 | [本地模型：自己的模型，自己决定怎么用](local-models.md) | 模型从下载到上线的一生；编码、写作、冒险、逆向、文档问答、数据集、基准和兼容 API；本地与云端的边界 |
 | [桌面、终端与随行 AI](desktop-and-assistant.md) | 桌面环境、动态壁纸、集成终端、随行 AI 与日常工具 |
 | [随行 AI：终端、浏览器与壁纸窗口的侧栏](sidebar-ai.md) | 三种侧栏各自掌握什么上下文、如何分析代码与管理壁纸，以及共同的权限和边界 |

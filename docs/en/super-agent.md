@@ -102,7 +102,7 @@ Separating projects from cards answers two different questions: **"Where does th
 
 ### Tasks and computer
 
-Super Agent does more than chat. It can have assistants execute multi-step tasks and record the process in a task. The task panel answers "how much was done, what was used, how long it took, and whether anything failed."
+Super Agent does more than chat. It can have assistants execute multi-step tasks and record the process in a task. The task panel answers "how much was done, what was used, how long it took, and whether anything failed." When work has to happen in a real code workspace, Super Agent hands it to a bound coding agent conversation: the board keeps requirement status, while coding agent owns edits and verification.
 
 The computer panel shows the desktop the assistant is operating and what it is doing. It mainly serves tasks that need to look at an interface, click, or type, as well as operations in the browser. You can take over the computer when needed and have it hand a particular step to you.
 
@@ -196,6 +196,8 @@ The more assistants there are and the longer they run, the more you need to know
 Super Agent is a **coordination layer**. It can organize assistants, call tools, and schedule time around a requirement, but actually editing a local project still requires a bound workspace and the engineering capabilities of coding agent; complex coding tasks are then split across agent teams inside coding agent.
 
 This is not duplicated effort but different responsibilities: Super Agent cares about "why it should be done, how far along it is, and who we are waiting for"; coding agent cares about "how to get it right in real code."
+
+For the handoff contract, workspace binding, status returns, and permission boundaries, see [How Super Agent and coding agent work together](super-agent-coding-agent.md).
 
 ## Recommendations
 

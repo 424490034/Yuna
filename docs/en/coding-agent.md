@@ -138,6 +138,8 @@ Complex tasks cannot be handled merely by writing longer prompts. coding agent u
 - **Agent teams.** When a task needs design, implementation, testing, and review at the same time, a team can divide the work by role. A team has member configuration, task assignments, and a timeline, so you can see who owns what, which work is waiting on someone else, and where a dissenting view was raised. The coordinator organizes and integrates; members own their tasks; the review role stays independent of the implementation role.
 - **Hand off to Super Agent.** When work extends beyond a single workspace or needs long-term follow-up or scheduled progress, [Super Agent](super-agent.md) manages the higher-level requirements and tasks and uses coding agent's engineering capability through a bound workspace.
 
+For how Super Agent and coding agent bind workspaces, hand off goals, return verification, and handle waiting, see [How Super Agent and coding agent work together](super-agent-coding-agent.md).
+
 Good orchestration is a matter of trade-offs, not quantity. Every task should have a clear owner, inputs, outputs, and acceptance criteria; only genuinely independent parts should run in parallel; review should keep an independent perspective. Splitting a tiny edit into a multi-role process only increases lost context and handoff cost. Authorization, stopping, and follow-up questions should apply throughout the whole task tree and not stop applying because a task was reassigned.
 
 ### 3. Conversation management: a session is a workspace you can revisit

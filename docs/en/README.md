@@ -13,6 +13,7 @@ Yuna brings coding agent, Super Agent, and the Local Models workbench into one d
 | [coding agent: Permissions, rules, and execution boundaries](coding-agent-security.md) | Three confirmation levels, tool permission rules, restricted directories, cost budgets, and human responsibility |
 | [coding agent: Knowledge bases, recall, and writeback](coding-agent-knowledge.md) | Mounting, proactive recall, writeback review, and separate authorization for reading and writing |
 | [Super Agent: Keeping assistants working](super-agent.md) | How Bots, group chats, requirement cards, projects, tasks, computer, knowledge base, Skills, schedules, events, memory, and observability work together |
+| [How Super Agent and coding agent work together](super-agent-coding-agent.md) | Workspace binding, development delegation, waiting and intervention, result handoff, and permission and configuration boundaries |
 | [Local Models: Your own models, on your own terms](local-models.md) | The full life of a model from download to serving; coding, writing, adventure, reverse-engineering exercises, document Q&A, datasets, benchmarks, and compatible API; the boundary between local and cloud |
 | [Desktop, Terminal, and Ambient AI](desktop-and-assistant.md) | Desktop environment, dynamic wallpaper, integrated terminal, ambient AI, and everyday tools |
 | [Ambient AI: sidebars in the terminal, browser, and wallpaper window](sidebar-ai.md) | What context each sidebar receives, how they analyze code and manage wallpapers, and the shared permission boundaries |
