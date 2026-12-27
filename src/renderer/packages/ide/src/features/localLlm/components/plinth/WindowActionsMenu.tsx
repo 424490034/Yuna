@@ -18,6 +18,9 @@ import { useLocalLlmT } from '../../i18n/useLocalLlmT';
 /** 菜单锚点容器 */
 const Wrap = styled.div`
 	width: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
 `;
 
 /** 弹出菜单（固定定位，避免被 Rail 滚动容器裁剪） */
