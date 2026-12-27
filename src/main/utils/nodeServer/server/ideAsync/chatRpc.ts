@@ -390,6 +390,8 @@ import {
   uploadYunaDshFileRequest,
 } from '../../../aiRuntime/ide/plugins/cordis/services/dshFileUploadBridge';
 import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
+import { readNewSessionAgentPreset } from '../../../aiRuntime/ide/settings/agentPresetSettingsCore';
+import { releasePtcThreadState } from '../../../aiRuntime/ide/chat/ptcToolMode';
 // info history:// 数据源接线（会话快照 → internal-URL 历史提供方）
 import { createHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideXdevProvidersCore';
 import { setHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideHistoryUrlCore';
@@ -1175,6 +1177,8 @@ interface IdeChatThread {
   modelId?: string;
   /** DSH sessions 的 agentPreset 摘要投影（只记录宿主接受的预设 id）。 */
   dshAgentPreset?: string;
+  /** Yuna 会话创建时固定的工具模式（standard 直连工具 / ptc 编程式调用）。 */
+  yunaAgentPreset?: 'standard' | 'ptc';
   /** 进入计划模式前的会话模型（退出时恢复；非计划态缺省） */
   planPreviousModelId?: string;
   /** 线程固定的 auto-thinking 档位（auto 首次解析后固定；同路由复用） */
@@ -3189,6 +3193,7 @@ async function forkThreadFromMessage(
     hasUserMessages: copied.some((message) => message.role === 'user'),
     workspaceRoot: source.workspaceRoot,
     ...(source.dshAgentPreset ? { dshAgentPreset: source.dshAgentPreset } : {}),
+    ...(source.yunaAgentPreset ? { yunaAgentPreset: source.yunaAgentPreset } : {}),
     ...(source.autoThinkingPin ? { autoThinkingPin: source.autoThinkingPin } : {}),
     ...(source.originKind ? { originKind: source.originKind } : {}),
     parentSessionId: threadId,
@@ -7957,6 +7962,8 @@ function dispatchTurn(
     ...(threadRecord?.autoThinkingPin
       ? { autoThinkingPin: threadRecord.autoThinkingPin }
       : {}),
+    // info 会话创建时固定的 Agent 预设：PTC 会话走编程式工具调用，旧会话缺省为标准模式
+    agentPreset: threadRecord?.yunaAgentPreset === 'ptc' ? 'ptc' : 'standard',
     onAutoThinkingPinChange: (pin) => {
       const snap = readSnapshot();
       const targetThread = snap.threads.find((item) => item.id === threadId);
@@ -11718,6 +11725,11 @@ async function executeChatRpcAction(
         : undefined;
       const requestedRoot = (typeof createInput === 'string' ? createInput : asString(createOptions?.root)).trim();
       const dshAgentPreset = asString(createOptions?.agentPreset).trim();
+      // info 未显式指定时采用设置页的新会话默认工具模式，显式参数优先
+      const yunaAgentPreset =
+        dshAgentPreset === 'ptc' || dshAgentPreset === 'standard'
+          ? dshAgentPreset
+          : readNewSessionAgentPreset();
       if (requestedRoot) {
         registerWindowRootIfVacant(yunaWinId, requestedRoot);
       }
@@ -11733,6 +11745,7 @@ async function executeChatRpcAction(
         // info 工作区调用窗口进行区分，editor 窗口建线程归属其项目，agent 窗口以窗口作用域为准
         workspaceRoot: readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId),
         ...(dshAgentPreset ? { dshAgentPreset } : {}),
+        yunaAgentPreset,
       };
       // info 新建前记录原焦点线程：新建即切换，切换前的旧会话维护须立即作废
       const previousThreadId = readCurrentId(snapshot, yunaWinId);
@@ -11768,6 +11781,7 @@ async function executeChatRpcAction(
         updatedAt: now,
         previewCount: 0,
         hasUserMessages: false,
+        yunaAgentPreset: readNewSessionAgentPreset(),
         workspaceRoot: identityKeyForExplicitRoot(scopeRoot),
         ...(originKind ? { originKind } : {}),
       };
@@ -11813,6 +11827,7 @@ async function executeChatRpcAction(
         updatedAt: now,
         previewCount: 0,
         hasUserMessages: false,
+        yunaAgentPreset: readNewSessionAgentPreset(),
         // info 侧边对话归属父线程工作区，列表出口统一按 parentThreadId 过滤
         workspaceRoot: parent.workspaceRoot,
         parentThreadId,
@@ -12046,6 +12061,8 @@ async function executeChatRpcAction(
       clearLiveTurnSnapshot(threadId);
       // info 插件事件：会话销毁广播（官方 `session/disposed` `[session]` 载荷；有监听时零开销派发）
       emitCordisSessionDisposed({ threadId });
+      // info 回收该会话的 PTC 保留环境，避免线程删除后运行时仍持有状态
+      void releasePtcThreadState(threadId);
       // info 侧路问答联动取消并清理侧路历史（防删除线程后仍在途推送）
       cancelBtwQuestion(threadId);
       clearBtwHistory(threadId);

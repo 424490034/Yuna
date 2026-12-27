@@ -38,6 +38,9 @@ const KnowledgeSettingsPanel = lazy(() =>
 const SettingsDiagnosticsPanel = lazy(() =>
 	import('./SettingsDiagnosticsPanel').then((m) => ({ default: m.SettingsDiagnosticsPanel })),
 );
+const AgentPresetSettingsPanel = lazy(() =>
+	import('./agentPreset/AgentPresetSettingsPanel').then((m) => ({ default: m.AgentPresetSettingsPanel })),
+);
 const SchedulerSettingsPanel = lazy(() =>
 	import('./scheduler/SchedulerSettingsPanel').then((m) => ({ default: m.SchedulerSettingsPanel })),
 );
@@ -82,6 +85,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	knowledge: 'settings.title.knowledge',
 	models: 'settings.title.models',
 	agents: 'settings.title.agents',
+	agentPresets: 'settings.title.agentPresets',
 	scheduler: 'settings.title.scheduler',
 	search: 'settings.title.search',
 	marketplace: 'settings.title.marketplace',
@@ -103,6 +107,7 @@ const NAV_LEAD_KEY: Partial<Record<SettingsNavId, string>> = {
 	knowledge: 'settings.lead.knowledge',
 	models: 'settings.lead.models',
 	agents: 'settings.lead.agents',
+	agentPresets: 'settings.lead.agentPresets',
 	scheduler: 'settings.lead.scheduler',
 	search: 'settings.lead.search',
 	ecosystem: 'settings.lead.ecosystem',
@@ -359,6 +364,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconChip />;
 		case 'agents':
 			return <IconShieldNav />;
+		case 'agentPresets':
+			return <IconTerminalNav />;
 		case 'scheduler':
 			return <IconClockNav />;
 		case 'search':
@@ -814,6 +821,12 @@ export const SettingsPageContent = memo(function SettingsPageContent(props: Sett
 									initialTab={initialTab === 'agents' || initialTab === 'prompts' || initialTab === 'team' || initialTab === 'bots' ? initialTab : undefined}
 									threadId={threadId ?? undefined}
 								/>
+							) : null}
+
+							{!activePluginSection && nav === 'agentPresets' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<AgentPresetSettingsPanel shell={shell} />
+								</Suspense>
 							) : null}
 
 							{!activePluginSection && nav === 'scheduler' ? (

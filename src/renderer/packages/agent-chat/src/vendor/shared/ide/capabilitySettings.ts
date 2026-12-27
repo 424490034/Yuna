@@ -7,7 +7,7 @@ import {
 } from './capabilityPhase7Settings';
 import { normalizePhase7CapabilitySettings } from './capabilityPhase7Normalize';
 
-/** 浏览器引擎兼容字段：运行时统一外置优先，保留字段用于读取旧设置 */
+/** 浏览器引擎：内置（IDE 自带浏览器窗口）/ 外置（独立浏览器实例） */
 export type BrowserEngineMode = 'builtin' | 'external';
 
 /** 外置浏览器登录态兼容字段：由专用资料目录开关派生 */
@@ -19,9 +19,9 @@ export type RelayBrowserId = 'chrome' | 'chromium' | 'edge' | 'brave' | 'helium'
 /** 中继目标浏览器偏好：auto 自动识别 / 指定某个已安装浏览器 */
 export type RelayBrowserPreference = 'auto' | RelayBrowserId;
 
-/** 工具能力设置（浏览器偏好 + 专用资料目录开关） */
+/** 工具能力设置（浏览器引擎 + 外置登录态偏好） */
 export type CapabilitySettings = {
-  /** 浏览器引擎兼容字段：始终归一化为外置优先 */
+  /** 浏览器引擎模式（决定注册外置浏览器工具还是使用内置浏览器工具） */
   browserEngine: BrowserEngineMode;
   /** 外置浏览器登录态兼容字段：由专用资料目录开关派生 */
   externalBrowserMode: ExternalBrowserMode;
@@ -35,7 +35,7 @@ export type CapabilitySettings = {
 
 /** 工具能力设置默认值 */
 export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
-  browserEngine: 'external',
+  browserEngine: 'builtin',
   externalBrowserMode: 'auto',
   useDedicatedProfile: false,
   relayBrowser: 'auto',
@@ -92,7 +92,7 @@ function normalizeUseDedicatedProfile(obj: Record<string, unknown>): boolean {
   return normalizeExternalBrowserMode(obj.externalBrowserMode) === 'dedicated';
 }
 
-/** 归一化工具能力设置：旧入口迁移到外置优先与常用资料目录 */
+/** 归一化工具能力设置：保留用户选择的浏览器引擎，旧登录态字段迁到专用资料目录开关 */
 export function normalizeCapabilitySettings(raw?: unknown): CapabilitySettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
@@ -103,7 +103,7 @@ export function normalizeCapabilitySettings(raw?: unknown): CapabilitySettings {
   const obj = raw as Record<string, unknown>;
   const useDedicatedProfile = normalizeUseDedicatedProfile(obj);
   return {
-    browserEngine: 'external',
+    browserEngine: normalizeBrowserEngineMode(obj.browserEngine),
     externalBrowserMode: useDedicatedProfile ? 'dedicated' : 'auto',
     useDedicatedProfile,
     relayBrowser: normalizeRelayBrowserPreference(obj.relayBrowser),

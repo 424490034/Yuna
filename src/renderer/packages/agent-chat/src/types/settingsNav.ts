@@ -19,6 +19,7 @@ export type SettingsNavId =
   | 'knowledge'
   | 'models'
   | 'agents'
+  | 'agentPresets'
   | 'scheduler'
   | 'search'
   | 'marketplace'
@@ -38,6 +39,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'knowledge',
   'models',
   'agents',
+  'agentPresets',
   'scheduler',
   'search',
   'marketplace',

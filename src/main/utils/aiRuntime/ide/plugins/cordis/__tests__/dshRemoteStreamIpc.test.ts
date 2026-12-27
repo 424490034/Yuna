@@ -380,4 +380,135 @@ describe('dshRemoteStreamIpc', () => {
     expect(abortedB).toBe(true);
     expect(senderB.frames).toHaveLength(1);
   });
+
+  it('帧转发事件流多窗口共享上游且后加入窗口收到当前快照', async () => {
+    const senderA = makeSender();
+    const senderB = makeSender();
+    let upstreamCalls = 0;
+    let upstreamAborted = false;
+    type Subscription = {
+      ended: boolean;
+      queue: unknown[];
+      wake?: () => void;
+    };
+    let active: Subscription | undefined;
+    const service = {
+      async *events(signal: AbortSignal): AsyncGenerator<unknown> {
+        upstreamCalls += 1;
+        if (active) {
+          active.ended = true;
+          active.wake?.();
+        }
+        const current: Subscription = {
+          ended: false,
+          queue: [{ kind: 'snapshot', channels: [] }],
+        };
+        active = current;
+        const abort = (): void => {
+          upstreamAborted = true;
+          current.wake?.();
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        try {
+          while (!signal.aborted && !current.ended) {
+            const next = current.queue.shift();
+            if (next !== undefined) {
+              yield next;
+              continue;
+            }
+            await new Promise<void>((resolve) => {
+              current.wake = resolve;
+            });
+            current.wake = undefined;
+          }
+        } finally {
+          signal.removeEventListener('abort', abort);
+        }
+      },
+    };
+    const pushEvent = (event: unknown): void => {
+      active?.queue.push(event);
+      active?.wake?.();
+    };
+    mockRootCtx.current = {
+      get: (name) => (name === 'frameForwarding' ? service : undefined),
+    };
+
+    expect(
+      await attach(senderA, {
+        streamId: 'ff-a',
+        namespace: 'frameForwarding',
+        method: 'events',
+        args: [],
+      }),
+    ).toBe(true);
+    await flush(12);
+    expect(upstreamCalls).toBe(1);
+    expect(senderA.frames).toEqual([
+      {
+        streamId: 'ff-a',
+        seq: 0,
+        value: { kind: 'snapshot', channels: [] },
+      },
+    ]);
+
+    const stateOne = {
+      kind: 'state',
+      rx: 'rx-1',
+      sequence: 1,
+      channel: { state: 'connected' },
+    };
+    pushEvent(stateOne);
+    await flush(12);
+    expect(senderA.frames).toHaveLength(2);
+
+    expect(
+      await attach(senderB, {
+        streamId: 'ff-b',
+        namespace: 'frameForwarding',
+        method: 'events',
+        args: [],
+      }),
+    ).toBe(true);
+    await flush(12);
+    // 后加入窗口先收到当前通道快照；先前窗口不应收到 done 或被替换结束。
+    expect(upstreamCalls).toBe(1);
+    expect(senderB.frames[0]).toEqual({
+      streamId: 'ff-b',
+      seq: 0,
+      value: { kind: 'snapshot', channels: [stateOne.channel] },
+    });
+    expect(senderA.frames.some((frame) => (frame as { done?: unknown }).done === true)).toBe(false);
+
+    const stateTwo = {
+      kind: 'state',
+      rx: 'rx-1',
+      sequence: 2,
+      channel: { state: 'connected', active: true },
+    };
+    pushEvent(stateTwo);
+    await flush(12);
+    expect(senderA.frames.at(-1)).toEqual({
+      streamId: 'ff-a',
+      seq: 2,
+      value: stateTwo,
+    });
+    expect(senderB.frames.at(-1)).toEqual({
+      streamId: 'ff-b',
+      seq: 1,
+      value: stateTwo,
+    });
+
+    expect(await detach('ff-a', senderA)).toBe(true);
+    await flush();
+    expect(upstreamAborted).toBe(false);
+    pushEvent({ ...stateTwo, sequence: 3 });
+    await flush(12);
+    expect(senderA.frames).toHaveLength(3);
+    expect(senderB.frames).toHaveLength(3);
+
+    expect(await detach('ff-b', senderB)).toBe(true);
+    await flush(12);
+    expect(upstreamAborted).toBe(true);
+  });
 });
