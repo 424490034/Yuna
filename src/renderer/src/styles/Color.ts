@@ -197,6 +197,26 @@ export const WhiteColor = {
   StampApprovedBg: 'rgba(33, 201, 144, 0.10)',
   // info 涉密档案柜 · 待签发橙印章底色（浅色）
   StampPendingBg: 'rgba(249, 192, 71, 0.12)',
+  // info 设置页统一卡片表面（浅色）
+  SettingsSurface: '#FFFFFF',
+  // info 设置页弱化表面（浅色：输入框、悬停行、计数标签）
+  SettingsSurfaceMuted: '#F4F6FA',
+  // info 设置页边框（浅色）
+  SettingsBorder: '#E2E6ED',
+  // info 设置页次级文字（浅色）
+  SettingsTextSecondary: '#5E6675',
+  // info 设置页辅助文字（浅色）
+  SettingsTextMuted: '#8A92A0',
+  // info 设置页成功状态前景（浅色）
+  SettingsSuccess: '#138A66',
+  // info 设置页成功状态底色（浅色）
+  SettingsSuccessBg: 'rgba(33, 201, 144, 0.12)',
+  // info 设置页待处理状态前景（浅色）
+  SettingsWarning: '#B26A00',
+  // info 设置页待处理状态底色（浅色）
+  SettingsWarningBg: 'rgba(249, 192, 71, 0.18)',
+  // info 设置页主色浅底（浅色）
+  SettingsPrimaryTint: '#EEF3FF',
 };
 
 export const DarkColor: Record<keyof typeof WhiteColor, string> = {
@@ -390,6 +410,26 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   StampApprovedBg: 'rgba(33, 201, 144, 0.16)',
   // info 涉密档案柜 · 待签发橙印章底色（深色）
   StampPendingBg: 'rgba(249, 192, 71, 0.18)',
+  // info 设置页统一卡片表面（深色）
+  SettingsSurface: '#292B31',
+  // info 设置页弱化表面（深色：输入框、悬停行、计数标签）
+  SettingsSurfaceMuted: '#34373F',
+  // info 设置页边框（深色）
+  SettingsBorder: 'rgba(255, 255, 255, 0.12)',
+  // info 设置页次级文字（深色）
+  SettingsTextSecondary: '#B6BDCB',
+  // info 设置页辅助文字（深色）
+  SettingsTextMuted: '#8E96A5',
+  // info 设置页成功状态前景（深色）
+  SettingsSuccess: '#3DD6A3',
+  // info 设置页成功状态底色（深色）
+  SettingsSuccessBg: 'rgba(61, 214, 163, 0.16)',
+  // info 设置页待处理状态前景（深色）
+  SettingsWarning: '#F3C355',
+  // info 设置页待处理状态底色（深色）
+  SettingsWarningBg: 'rgba(243, 195, 85, 0.16)',
+  // info 设置页主色浅底（深色）
+  SettingsPrimaryTint: 'rgba(79, 140, 255, 0.18)',
   // info 欢迎屏渐变三件套（半透明洗底，深浅色底通用同值）
   WelcomePanelBackground:
     'linear-gradient(135deg, rgba(44, 104, 255, 0.10) 0%, rgba(124, 58, 237, 0.08) 48%, rgba(59, 130, 246, 0.05) 100%)',
@@ -603,6 +643,26 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   StampApprovedBg: 'var(--stamp-approved-bg)',
   // info 涉密档案柜 · 待签发橙印章底色（主题感知 CSS 变量）
   StampPendingBg: 'var(--stamp-pending-bg)',
+  // info 设置页统一卡片表面（主题感知 CSS 变量）
+  SettingsSurface: 'hsl(var(--card))',
+  // info 设置页弱化表面（主题感知 CSS 变量）
+  SettingsSurfaceMuted: 'hsl(var(--muted))',
+  // info 设置页边框（主题感知 CSS 变量）
+  SettingsBorder: 'hsl(var(--border))',
+  // info 设置页次级文字（主题感知 CSS 变量）
+  SettingsTextSecondary: 'hsl(var(--muted-foreground))',
+  // info 设置页辅助文字（主题感知 CSS 变量）
+  SettingsTextMuted: 'hsl(var(--muted-foreground))',
+  // info 设置页成功状态前景（主题感知 CSS 变量）
+  SettingsSuccess: 'hsl(var(--success))',
+  // info 设置页成功状态底色（主题感知 CSS 变量）
+  SettingsSuccessBg: 'hsl(var(--success) / 0.12)',
+  // info 设置页待处理状态前景（主题感知 CSS 变量）
+  SettingsWarning: '#f9c047',
+  // info 设置页待处理状态底色（主题感知 CSS 变量）
+  SettingsWarningBg: 'hsl(var(--warning) / 0.18)',
+  // info 设置页主色浅底（主题感知 CSS 变量）
+  SettingsPrimaryTint: 'hsl(var(--primary) / 0.1)',
   // info 欢迎屏渐变三件套（半透明洗底，主题切换下同样成立）
   WelcomePanelBackground:
     'linear-gradient(135deg, rgba(44, 104, 255, 0.10) 0%, rgba(124, 58, 237, 0.08) 48%, rgba(59, 130, 246, 0.05) 100%)',
@@ -618,7 +678,7 @@ export function colorFormat(): Record<keyof typeof WhiteColor, string> {
       ...pre,
       [cur]: `var(${convertString(cur, '--')})`,
     }),
-    {}
+    {},
   ) as Record<keyof typeof WhiteColor, string>;
 }
 

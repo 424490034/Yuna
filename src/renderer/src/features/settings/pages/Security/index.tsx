@@ -1,4 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
+import {
+  ClockCircleOutlined,
+  SafetyCertificateOutlined,
+} from '@ant-design/icons';
 import { useTotpBinds } from '../../../../apis/totp';
 import { TotpBindList } from './components/TotpBindList';
 import { TotpBindPopover } from './components/TotpBindPopover';
@@ -7,13 +11,17 @@ import {
   Wrapper,
   Header,
   HeaderText,
+  HeaderAction,
   Title,
   SubTitle,
-  SummaryBar,
-  SummaryItem,
+  SummaryGrid,
+  SummaryCard,
+  SummaryIcon,
+  SummaryBody,
+  SummaryLabel,
+  SummaryValueRow,
   SummaryCount,
-  SummaryDivider,
-  StatusDot,
+  SummaryUnit,
 } from './styles';
 import type { TotpBind } from './components/types';
 
@@ -56,7 +64,7 @@ export const SecurityPage = () => {
   }, []);
 
   return (
-    <Wrapper size={8} orientation="vertical">
+    <Wrapper>
       <Header>
         <HeaderText>
           <Title>外部访问安全</Title>
@@ -64,19 +72,36 @@ export const SecurityPage = () => {
             管理外部局域网访问的 TOTP 二次验证绑定，为远程连接提供安全保护
           </SubTitle>
         </HeaderText>
-        <TotpBindPopover onBound={handleRefresh} />
+        <HeaderAction>
+          <TotpBindPopover onBound={handleRefresh} />
+        </HeaderAction>
       </Header>
-      <SummaryBar>
-        <SummaryItem>
-          <StatusDot $active />
-          已签发 <SummaryCount>{activeCount}</SummaryCount> 份档案
-        </SummaryItem>
-        <SummaryDivider />
-        <SummaryItem>
-          <StatusDot $active={false} />
-          待签发 <SummaryCount>{pendingCount}</SummaryCount> 份档案
-        </SummaryItem>
-      </SummaryBar>
+      <SummaryGrid aria-label="TOTP 档案统计">
+        <SummaryCard>
+          <SummaryIcon $active aria-hidden="true">
+            <SafetyCertificateOutlined />
+          </SummaryIcon>
+          <SummaryBody>
+            <SummaryLabel>已签发</SummaryLabel>
+            <SummaryValueRow>
+              <SummaryCount>{activeCount}</SummaryCount>
+              <SummaryUnit>份档案</SummaryUnit>
+            </SummaryValueRow>
+          </SummaryBody>
+        </SummaryCard>
+        <SummaryCard>
+          <SummaryIcon $active={false} aria-hidden="true">
+            <ClockCircleOutlined />
+          </SummaryIcon>
+          <SummaryBody>
+            <SummaryLabel>待签发</SummaryLabel>
+            <SummaryValueRow>
+              <SummaryCount>{pendingCount}</SummaryCount>
+              <SummaryUnit>份档案</SummaryUnit>
+            </SummaryValueRow>
+          </SummaryBody>
+        </SummaryCard>
+      </SummaryGrid>
       <TotpBindList
         binds={binds}
         loading={loading}

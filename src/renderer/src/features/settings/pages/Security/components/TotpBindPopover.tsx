@@ -67,6 +67,9 @@ export const TotpBindPopover = ({ onBound }: TotpBindPopoverProps) => {
 
   /** 第一步：创建绑定生成二维码 */
   const handleCreate = useCallback(async () => {
+    if (createLoading) {
+      return;
+    }
     if (!label.trim()) {
       error('请输入档案标签');
       return;
@@ -79,10 +82,13 @@ export const TotpBindPopover = ({ onBound }: TotpBindPopoverProps) => {
     } catch {
       error('生成二维码失败');
     }
-  }, [createFetch, error, label]);
+  }, [createFetch, createLoading, error, label]);
 
   /** 第二步：输入验证码完成签发，进入盖章完成态后延迟关闭并刷新 */
   const handleConfirm = useCallback(async () => {
+    if (verifyLoading) {
+      return;
+    }
     if (code.length !== 6) {
       error('请输入 6 位验证码');
       return;
@@ -100,7 +106,17 @@ export const TotpBindPopover = ({ onBound }: TotpBindPopoverProps) => {
     } catch {
       error('验证码无效，请重试');
     }
-  }, [bindId, code, clearCloseTimer, error, handleClose, onBound, success, verifyFetch]);
+  }, [
+    bindId,
+    code,
+    clearCloseTimer,
+    error,
+    handleClose,
+    onBound,
+    success,
+    verifyFetch,
+    verifyLoading,
+  ]);
 
   return (
     <Popover
@@ -127,8 +143,11 @@ export const TotpBindPopover = ({ onBound }: TotpBindPopoverProps) => {
         }
       }}
       placement="bottomLeft"
-      getPopupContainer={() => document.getElementById(containerId) ?? document.body}
+      getPopupContainer={() =>
+        document.getElementById(containerId) ?? document.body
+      }
       destroyOnHidden
+      styles={{ content: { padding: 0 } }}
     >
       <Button type="primary" icon={<PlusOutlined />}>
         签发新档案

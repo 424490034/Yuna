@@ -2,10 +2,9 @@ import { Button } from 'antd';
 import styled from 'styled-components';
 import { CheckCircleFilled } from '@ant-design/icons';
 import { Input } from '../../../../../components/Form/Input';
-import { ThemeColor } from '../../../../../styles/Color';
+import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
-import { FontFamily } from '../../../../../styles/FontFamily';
 
 /** 签发流程步骤 */
 export type IssueStep = 'label' | 'qr' | 'verify';
@@ -34,7 +33,7 @@ const STEP_NAME: Record<IssueStep, string> = {
   verify: '签发完成',
 };
 
-/** 签发向导内容 — 按当前步骤渲染 标签 / 二维码 / 完成盖章 */
+/** 签发向导内容 — 按当前步骤渲染 标签 / 二维码 / 完成态 */
 export const IssueStepContent = ({
   step,
   label,
@@ -49,28 +48,43 @@ export const IssueStepContent = ({
 }: IssueStepContentProps) => {
   return (
     <ContentWrapper>
-      <StepHeader>步骤 {STEP_INDEX[step]}/3 · {STEP_NAME[step]}</StepHeader>
+      <StepHeader>
+        <StepBadge>步骤 {STEP_INDEX[step]}/3</StepBadge>
+        <StepTitle>{STEP_NAME[step]}</StepTitle>
+      </StepHeader>
       {step === 'label' && (
         <>
-          <StepText>请输入该档案的标签（如&ldquo;手机远程访问&rdquo;、&ldquo;办公电脑&rdquo;）</StepText>
+          <StepText>
+            请输入该档案的标签（如“手机远程访问”、“办公电脑”）
+          </StepText>
           <StyledInput
             placeholder="档案标签"
+            aria-label="档案标签"
             value={label}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) => onLabelChange(e.target.value)}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              onLabelChange(e.target.value)
+            }
             onPressEnter={onCreate}
           />
-          <Button type="primary" block loading={createLoading} onClick={onCreate}>
+          <Button
+            type="primary"
+            block
+            loading={createLoading}
+            disabled={createLoading}
+            onClick={onCreate}
+          >
             生成二维码
           </Button>
         </>
       )}
       {step === 'qr' && (
         <>
-          <StepText>请使用 Google Authenticator 扫描以下二维码贴纸</StepText>
+          <StepText>请使用 Google Authenticator 扫描以下二维码</StepText>
           <QrSticker src={qrCode} alt="TOTP 档案二维码" />
           <StepText>扫码后输入 6 位验证码完成签发（档案：{label}）</StepText>
           <StyledInput
             placeholder="6 位验证码"
+            aria-label="6 位验证码"
             maxLength={6}
             inputMode="numeric"
             value={code}
@@ -83,7 +97,7 @@ export const IssueStepContent = ({
             type="primary"
             block
             loading={verifyLoading}
-            disabled={code.length !== 6}
+            disabled={code.length !== 6 || verifyLoading}
             onClick={onConfirm}
           >
             确认签发
@@ -92,11 +106,9 @@ export const IssueStepContent = ({
       )}
       {step === 'verify' && (
         <VerifyWrap>
-          <StampSeal>
-            <SealIcon />
-            已批准
-          </StampSeal>
-          <StepText>档案 {label} 签发完成</StepText>
+          <SuccessIcon aria-hidden="true" />
+          <VerifyTitle>签发完成</VerifyTitle>
+          <VerifyDesc>档案 {label} 已成功签发</VerifyDesc>
         </VerifyWrap>
       )}
     </ContentWrapper>
@@ -107,71 +119,103 @@ export const IssueStepContent = ({
 const ContentWrapper = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: 280px;
-  padding: 12px 16px;
+  gap: 14px;
+  width: 320px;
+  padding: 20px;
 `;
 
-/** 步骤头 — 等宽档案签发进度 */
+/** 步骤标题行 */
 const StepHeader = styled.div`
-  font-family: ${FontFamily.Mono};
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+/** 步骤进度标识 */
+const StepBadge = styled.span`
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: ${Color.SettingsPrimaryTint};
+  color: ${Color.Primary};
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.SemiBold};
-  color: ${ThemeColor.DossierInk};
-  letter-spacing: 0.5px;
+  line-height: 1.5;
+`;
+
+/** 当前步骤名称 */
+const StepTitle = styled.span`
+  font-size: ${FontSize.Medium};
+  font-weight: ${FontWeight.SemiBold};
+  color: ${Color.TextPrimary};
 `;
 
 /** 步骤说明文本 */
 const StepText = styled.div`
   font-size: ${FontSize.Small};
-  color: ${ThemeColor.TextDesc};
-  line-height: 1.5;
+  color: ${Color.SettingsTextSecondary};
+  line-height: 1.65;
 `;
 
-/** 表单输入 */
+/** 表单输入 — 覆盖通用输入底色以适配设置页主题 */
 const StyledInput = styled(Input)`
   width: 100%;
+
+  && {
+    color: ${Color.TextPrimary};
+    background: ${Color.SettingsSurfaceMuted};
+    border-color: ${Color.SettingsBorder};
+  }
+
+  &&:hover,
+  &&:focus,
+  &&.ant-input-focused {
+    background: ${Color.SettingsSurfaceMuted};
+    border-color: ${Color.Primary};
+  }
+
+  &&::placeholder {
+    color: ${Color.SettingsTextSecondary};
+  }
 `;
 
-/** 二维码贴纸 — 纸面贴纸感（边框 + 轻微旋转） */
+/** 二维码贴纸 — 中性纸面与轻阴影 */
 const QrSticker = styled.img`
-  width: 180px;
-  height: 180px;
+  width: 184px;
+  height: 184px;
   margin: 0 auto;
-  padding: 6px;
-  border-radius: 4px;
-  border: 1px solid ${ThemeColor.DossierBorder};
-  background: ${ThemeColor.DossierBackground};
-  transform: rotate(-1deg);
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid ${Color.SettingsBorder};
+  background: ${Color.SettingsSurface};
+  box-shadow: 0 1px 2px ${Color.CardShadow};
 `;
 
-/** 盖章完成态容器 */
+/** 签发完成态容器 */
 const VerifyWrap = styled.div`
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 12px 0;
+  gap: 8px;
+  padding: 16px 0 8px;
+  text-align: center;
 `;
 
-/** 完成印章 — 已批准绿章 */
-const StampSeal = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 3px;
-  border: 1.5px solid ${ThemeColor.Success};
-  background: ${ThemeColor.StampApprovedBg};
-  color: ${ThemeColor.Success};
-  font-family: ${FontFamily.Mono};
-  font-size: ${FontSize.Medium};
-  font-weight: ${FontWeight.Bold};
-  letter-spacing: 1px;
-  transform: rotate(-3deg);
+/** 签发完成图标 */
+const SuccessIcon = styled(CheckCircleFilled)`
+  font-size: 44px;
+  color: ${Color.SettingsSuccess};
 `;
 
-/** 完成印章图标 — 继承印章文字色 */
-const SealIcon = styled(CheckCircleFilled)`
-  font-size: ${FontSize.XLarge};
+/** 签发完成标题 */
+const VerifyTitle = styled.div`
+  font-size: ${FontSize.Large};
+  font-weight: ${FontWeight.SemiBold};
+  color: ${Color.TextPrimary};
+`;
+
+/** 签发完成说明 */
+const VerifyDesc = styled.div`
+  font-size: ${FontSize.Small};
+  color: ${Color.SettingsTextSecondary};
+  line-height: 1.6;
 `;

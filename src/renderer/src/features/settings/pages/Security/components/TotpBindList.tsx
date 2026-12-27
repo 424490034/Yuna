@@ -1,21 +1,34 @@
-import { useCallback, useMemo, useState } from 'react';
-import styled from 'styled-components';
+import { useCallback, useState } from 'react';
 import { Button, Tooltip, Popconfirm } from 'antd';
-import { SafetyCertificateOutlined, DeleteOutlined } from '@ant-design/icons';
+import {
+  SafetyCertificateOutlined,
+  DeleteOutlined,
+  ClockCircleOutlined,
+  LoadingOutlined,
+  SafetyOutlined,
+} from '@ant-design/icons';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { useTotpDeleteBind } from '../../../../../apis/totp';
 import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
 import {
-  BindCard,
+  BindRow,
   BindIcon,
   BindInfo,
+  BindTitleRow,
   BindName,
   BindMeta,
   BindDate,
   CardActions,
   StatusTag,
-  EmptyText,
-  ListArea,
+  EmptyState,
+  EmptyIcon,
+  EmptyTitle,
+  EmptyDescription,
+  Panel,
+  PanelHeader,
+  PanelTitle,
+  PanelCount,
+  RowList,
 } from '../styles';
 import type { TotpBind } from './types';
 
@@ -27,7 +40,7 @@ type TotpBindListProps = {
   onChanged: () => void;
 };
 
-/** 格式化创建时间为归档日期 */
+/** 格式化创建时间为日期 */
 const formatCreatedAt = (createdAt: string): string => {
   const date = new Date(createdAt);
   if (Number.isNaN(date.getTime())) {
@@ -36,12 +49,13 @@ const formatCreatedAt = (createdAt: string): string => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
-/** 由数组位置生成档案编号（TOTP-001） */
-const formatDossierNo = (index: number): string =>
-  `TOTP-${String(index + 1).padStart(3, '0')}`;
-
-/** 绑定列表 — 以档案形式展示已绑定项，提供核验/销毁操作 */
-export const TotpBindList = ({ binds, loading, onVerify, onChanged }: TotpBindListProps) => {
+/** 绑定列表 — 以清晰列表展示已绑定项，提供核验/销毁操作 */
+export const TotpBindList = ({
+  binds,
+  loading,
+  onVerify,
+  onChanged,
+}: TotpBindListProps) => {
   const { success, error } = useMessage();
 
   /** 当前窗口容器 id，用于 Popconfirm 挂载 */
@@ -75,89 +89,102 @@ export const TotpBindList = ({ binds, loading, onVerify, onChanged }: TotpBindLi
     [deleteFetch, error, onChanged, success],
   );
 
-  /** 空状态与加载状态文案 */
-  const emptyText = useMemo(
-    () => (loading ? '加载中...' : '暂无档案，点击右上角"签发新档案"创建第一份 TOTP 档案'),
-    [loading],
-  );
-
-  /** 空状态展示 */
-  if (binds.length === 0) {
-    return (
-      <ListArea>
-        <EmptyText>{emptyText}</EmptyText>
-      </ListArea>
-    );
-  }
-
   return (
-    <ListArea>
-      <CardList>
-        {binds.map((bind, index) => {
-          /** 档案激活状态 */
-          const isActive = bind.status === 'active';
-          /** 当前档案销毁中 */
-          const isDeleting = deletingId === bind.id;
-          /** 归档日期文本 */
-          const createdAt = formatCreatedAt(bind.createdAt);
-          return (
-            <BindCard key={bind.id} className="tile">
-              <BindIcon>{formatDossierNo(index)}</BindIcon>
-              <BindInfo>
-                <BindName>{bind.label}</BindName>
-                <BindMeta>
-                  <StatusTag $active={isActive}>
-                    {isActive ? '已批准' : '待签发'}
-                  </StatusTag>
-                  {createdAt && <BindDate>归档于 {createdAt}</BindDate>}
-                </BindMeta>
-              </BindInfo>
-              <CardActions>
-                <Tooltip title="核验工具">
-                  <span>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<SafetyCertificateOutlined />}
-                      disabled={!isActive}
-                      onClick={() => onVerify(bind)}
-                    />
-                  </span>
-                </Tooltip>
-                <Popconfirm
-                  title="确认销毁该档案？"
-                  description={`销毁后 ${bind.label} 将无法通过验证访问`}
-                  okText="销毁"
-                  cancelText="取消"
-                  okButtonProps={{ danger: true }}
-                  getPopupContainer={popContainer}
-                  onConfirm={() => void handleDelete(bind)}
-                >
-                  <Tooltip title="销毁档案">
-                    <Button
-                      size="small"
-                      type="text"
-                      danger
-                      icon={<DeleteOutlined />}
-                      loading={isDeleting}
-                      disabled={isDeleting}
-                    />
+    <Panel aria-busy={loading}>
+      <PanelHeader>
+        <PanelTitle>TOTP 档案</PanelTitle>
+        <PanelCount>共 {binds.length} 份</PanelCount>
+      </PanelHeader>
+      {binds.length === 0 ? (
+        loading ? (
+          <EmptyState>
+            <EmptyIcon aria-hidden="true">
+              <LoadingOutlined spin />
+            </EmptyIcon>
+            <EmptyTitle>正在加载档案...</EmptyTitle>
+          </EmptyState>
+        ) : (
+          <EmptyState>
+            <EmptyIcon aria-hidden="true">
+              <SafetyOutlined />
+            </EmptyIcon>
+            <EmptyTitle>暂无 TOTP 档案</EmptyTitle>
+            <EmptyDescription>
+              点击右上角“签发新档案”，使用认证器保护远程访问。
+            </EmptyDescription>
+          </EmptyState>
+        )
+      ) : (
+        <RowList>
+          {binds.map((bind) => {
+            /** 档案激活状态 */
+            const isActive = bind.status === 'active';
+            /** 当前档案销毁中 */
+            const isDeleting = deletingId === bind.id;
+            /** 归档日期文本 */
+            const createdAt = formatCreatedAt(bind.createdAt);
+            return (
+              <BindRow key={bind.id}>
+                <BindIcon $active={isActive} aria-hidden="true">
+                  {isActive ? (
+                    <SafetyCertificateOutlined />
+                  ) : (
+                    <ClockCircleOutlined />
+                  )}
+                </BindIcon>
+                <BindInfo>
+                  <BindTitleRow>
+                    <BindName>{bind.label}</BindName>
+                    <StatusTag $active={isActive}>
+                      {isActive ? '已签发' : '待签发'}
+                    </StatusTag>
+                  </BindTitleRow>
+                  <BindMeta>
+                    {createdAt && <BindDate>创建于 {createdAt}</BindDate>}
+                  </BindMeta>
+                </BindInfo>
+                <CardActions>
+                  <Tooltip title="核验工具">
+                    <span>
+                      <Button
+                        type="text"
+                        shape="circle"
+                        icon={<SafetyCertificateOutlined />}
+                        title="核验工具"
+                        aria-label="核验工具"
+                        disabled={!isActive}
+                        onClick={() => onVerify(bind)}
+                      />
+                    </span>
                   </Tooltip>
-                </Popconfirm>
-              </CardActions>
-            </BindCard>
-          );
-        })}
-      </CardList>
-    </ListArea>
+                  <Popconfirm
+                    title="确认销毁该档案？"
+                    description={`销毁后 ${bind.label} 将无法通过验证访问`}
+                    okText="销毁"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    getPopupContainer={popContainer}
+                    onConfirm={() => void handleDelete(bind)}
+                  >
+                    <Tooltip title="销毁档案">
+                      <Button
+                        type="text"
+                        shape="circle"
+                        danger
+                        icon={<DeleteOutlined />}
+                        title="销毁档案"
+                        aria-label="销毁档案"
+                        loading={isDeleting}
+                        disabled={isDeleting}
+                      />
+                    </Tooltip>
+                  </Popconfirm>
+                </CardActions>
+              </BindRow>
+            );
+          })}
+        </RowList>
+      )}
+    </Panel>
   );
 };
-
-/** 卡片列表容器 */
-const CardList = styled.div`
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`;
-
