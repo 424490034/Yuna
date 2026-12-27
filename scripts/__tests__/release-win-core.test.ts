@@ -1,10 +1,12 @@
 // Windows 发版核心逻辑测试：版本计算、参数解析、远端选择与 GitHub release 资产同步
 import {
+  buildReleaseNotes,
   bumpVersion,
   chooseGitHubRemote,
   compareVersions,
   expectedReleaseAssetNames,
   normalizeVersion,
+  parseReleaseCommitLog,
   parseGitHubRepository,
   parseGitRemoteVerbose,
   parseReleaseArgs,
@@ -14,11 +16,15 @@ import {
   replacePackageVersion,
   resolveGitHubToken,
   resolveNextVersion,
+  selectPreviousReleaseTag,
   syncReleaseAssets,
   type GitHubReleaseInfo,
   type ReleaseApi,
   type ReleaseFile,
 } from '../lib/release-win-core';
+
+// 测试使用的发版文档正文
+const RELEASE_BODY = '## 更新内容\n\n- 全部改动（abc123456）\n';
 
 /** 克隆 release，避免测试替身与断言共享可变引用 */
 function cloneRelease(release: GitHubReleaseInfo): GitHubReleaseInfo {
@@ -31,7 +37,8 @@ function createFakeApi(initialRelease: GitHubReleaseInfo | null = null): {
   state: {
     tag: string;
     release: GitHubReleaseInfo | null;
-    created: Array<{ tag: string; targetCommitish: string }>;
+    created: Array<{ tag: string; targetCommitish: string; body: string }>;
+    updated: Array<{ releaseId: number; body: string }>;
     deleted: number[];
     uploaded: Array<{ releaseId: number; name: string; path: string }>;
   };
@@ -40,7 +47,8 @@ function createFakeApi(initialRelease: GitHubReleaseInfo | null = null): {
   const state = {
     tag: 'v0.0.6',
     release: initialRelease ? cloneRelease(initialRelease) : null,
-    created: [] as Array<{ tag: string; targetCommitish: string }>,
+    created: [] as Array<{ tag: string; targetCommitish: string; body: string }>,
+    updated: [] as Array<{ releaseId: number; body: string }>,
     deleted: [] as number[],
     uploaded: [] as Array<{ releaseId: number; name: string; path: string }>,
   };
@@ -51,13 +59,26 @@ function createFakeApi(initialRelease: GitHubReleaseInfo | null = null): {
       }
       return null;
     },
-    async createRelease(input: { tag: string; targetCommitish: string }): Promise<GitHubReleaseInfo> {
+    async createRelease(input: {
+      tag: string;
+      targetCommitish: string;
+      body: string;
+    }): Promise<GitHubReleaseInfo> {
       state.created.push(input);
       state.release = {
         id: 77,
         htmlUrl: `https://github.com/424490034/yuan-platform/releases/tag/${input.tag}`,
+        body: input.body,
         assets: [],
       };
+      return cloneRelease(state.release);
+    },
+    async updateRelease(input: { releaseId: number; body: string }): Promise<GitHubReleaseInfo> {
+      state.updated.push(input);
+      if (!state.release) {
+        throw new Error('更新前 release 不存在');
+      }
+      state.release = { ...state.release, body: input.body };
       return cloneRelease(state.release);
     },
     async deleteAsset(assetId: number): Promise<void> {
@@ -351,11 +372,15 @@ describe('release-win 资产同步策略', () => {
       api,
       tag: 'v0.0.6',
       targetCommitish: 'abc123',
+      body: RELEASE_BODY,
       files: makeFiles(),
       overwrite: false,
       log: (message) => logs.push(message),
     });
-    expect(state.created).toEqual([{ tag: 'v0.0.6', targetCommitish: 'abc123' }]);
+    expect(state.created).toEqual([
+      { tag: 'v0.0.6', targetCommitish: 'abc123', body: RELEASE_BODY },
+    ]);
+    expect(result.release.body).toBe(RELEASE_BODY);
     expect(result.created).toBe(true);
     expect(state.uploaded.map((item) => item.name)).toEqual([
       'Yuna_Setup_0.0.6.exe',
@@ -371,18 +396,22 @@ describe('release-win 资产同步策略', () => {
     const { api, state } = createFakeApi({
       id: 77,
       htmlUrl: 'https://github.com/424490034/yuan-platform/releases/tag/v0.0.6',
+      body: '',
       assets: [{ id: 2, name: 'old-notes.txt' }],
     });
     const result = await syncReleaseAssets({
       api,
       tag: 'v0.0.6',
       targetCommitish: 'abc123',
+      body: RELEASE_BODY,
       files: makeFiles(),
       overwrite: false,
     });
     expect(state.created).toEqual([]);
     expect(state.deleted).toEqual([]);
+    expect(state.updated).toEqual([{ releaseId: 77, body: RELEASE_BODY }]);
     expect(result.created).toBe(false);
+    expect(result.release.body).toBe(RELEASE_BODY);
     expect(result.release.assets.map((asset) => asset.name)).toContain('old-notes.txt');
     expect(state.uploaded).toHaveLength(3);
   });
@@ -391,6 +420,7 @@ describe('release-win 资产同步策略', () => {
     const { api, state } = createFakeApi({
       id: 77,
       htmlUrl: 'https://github.com/424490034/yuan-platform/releases/tag/v0.0.6',
+      body: '',
       assets: [
         { id: 1, name: 'Yuna_Setup_0.0.6.exe' },
         { id: 3, name: 'latest.yml' },
@@ -401,18 +431,21 @@ describe('release-win 资产同步策略', () => {
         api,
         tag: 'v0.0.6',
         targetCommitish: 'abc123',
+        body: RELEASE_BODY,
         files: makeFiles(),
         overwrite: false,
       }),
     ).rejects.toThrow(/已存在同名资产/);
     expect(state.deleted).toEqual([]);
     expect(state.uploaded).toEqual([]);
+    expect(state.updated).toEqual([]);
   });
 
   test('覆盖模式先删除同名资产再上传，并存留无关资产', async () => {
     const { api, state } = createFakeApi({
       id: 77,
       htmlUrl: 'https://github.com/424490034/yuan-platform/releases/tag/v0.0.6',
+      body: '',
       assets: [
         { id: 1, name: 'Yuna_Setup_0.0.6.exe' },
         { id: 3, name: 'latest.yml' },
@@ -423,12 +456,111 @@ describe('release-win 资产同步策略', () => {
       api,
       tag: 'v0.0.6',
       targetCommitish: 'abc123',
+      body: RELEASE_BODY,
       files: makeFiles(),
       overwrite: true,
     });
     expect(state.deleted).toEqual([1, 3]);
+    expect(state.updated).toEqual([{ releaseId: 77, body: RELEASE_BODY }]);
     expect(result.removed).toEqual(['Yuna_Setup_0.0.6.exe', 'latest.yml']);
     expect(state.uploaded).toHaveLength(3);
     expect(result.release.assets.map((asset) => asset.name)).toContain('old-notes.txt');
+  });
+
+  test('已有 release 的发版文档一致时不重复更新正文', async () => {
+    const { api, state } = createFakeApi({
+      id: 77,
+      htmlUrl: 'https://github.com/424490034/yuan-platform/releases/tag/v0.0.6',
+      body: RELEASE_BODY,
+      assets: [],
+    });
+    const result = await syncReleaseAssets({
+      api,
+      tag: 'v0.0.6',
+      targetCommitish: 'abc123',
+      body: RELEASE_BODY,
+      files: makeFiles(),
+      overwrite: false,
+    });
+    expect(state.updated).toEqual([]);
+    expect(result.release.body).toBe(RELEASE_BODY);
+  });
+});
+
+describe('release-win 发版文档', () => {
+  test('选择低于新版本的最高有效版本 tag 作为上一版本', () => {
+    expect(
+      selectPreviousReleaseTag(
+        ['v0.0.7', 'v0.0.6', 'v0.0.2-1', 'v0.0.8', 'not-a-tag', 'v0.1.0'],
+        '0.0.8',
+      ),
+    ).toBe('v0.0.7');
+    expect(selectPreviousReleaseTag(['v0.0.7', 'v0.0.6'], '0.0.7')).toBe('v0.0.6');
+    expect(selectPreviousReleaseTag(['v0.0.2-1'], '0.0.8')).toBeNull();
+    expect(selectPreviousReleaseTag([], '0.0.8')).toBeNull();
+  });
+
+  test('解析 git log 的提交记录并忽略记录间换行', () => {
+    const output = `${'a'.repeat(40)}\x1ffeat(ide): 新增 Agent 预设\x1e\n${'b'.repeat(40)}\x1ffix(ide): 修复浏览器选择错位\x1e\n`;
+    expect(parseReleaseCommitLog(output)).toEqual([
+      { sha: 'a'.repeat(40), subject: 'feat(ide): 新增 Agent 预设' },
+      { sha: 'b'.repeat(40), subject: 'fix(ide): 修复浏览器选择错位' },
+    ]);
+    expect(parseReleaseCommitLog('')).toEqual([]);
+    expect(() => parseReleaseCommitLog('缺少字段分隔符')).toThrow(/git log 输出格式非法/);
+  });
+
+  test('发版文档收录上一版本以来的全部改动并按类型分组', () => {
+    const notes = buildReleaseNotes({
+      tag: 'v0.0.8',
+      previousTag: 'v0.0.7',
+      repository: { owner: '424490034', repo: 'Yuna' },
+      commits: [
+        { sha: 'a'.repeat(40), subject: 'feat(ide): 新增 Agent 预设' },
+        { sha: 'b'.repeat(40), subject: 'fix(ide): 修复浏览器选择错位' },
+        { sha: 'c'.repeat(40), subject: 'style(settings): 重设计安全设置页' },
+        { sha: 'd'.repeat(40), subject: 'refactor(settings): 精简桌面设置入口' },
+        { sha: 'e'.repeat(40), subject: 'merge(ide): 合并发布改动' },
+        { sha: 'f'.repeat(40), subject: 'docs: 补充发版说明' },
+      ],
+    });
+    expect(notes).toContain('上一版本 **v0.0.7**');
+    expect(notes).toContain('共 6 项');
+    for (const subject of [
+      'feat(ide): 新增 Agent 预设',
+      'fix(ide): 修复浏览器选择错位',
+      'style(settings): 重设计安全设置页',
+      'refactor(settings): 精简桌面设置入口',
+      'merge(ide): 合并发布改动',
+      'docs: 补充发版说明',
+    ]) {
+      expect(notes).toContain(subject);
+    }
+    expect(notes).toContain('aaaaaaaaa');
+    expect(notes).toContain('fffffffff');
+    expect(notes.indexOf('### 新增功能')).toBeLessThan(notes.indexOf('### 问题修复'));
+    expect(notes.indexOf('### 问题修复')).toBeLessThan(notes.indexOf('### 重构优化'));
+    expect(notes).toContain('https://github.com/424490034/Yuna/compare/v0.0.7...v0.0.8');
+  });
+
+  test('无上一版本或无改动时仍生成可展示的发版文档', () => {
+    const firstRelease = buildReleaseNotes({
+      tag: 'v0.0.8',
+      previousTag: null,
+      repository: { owner: '424490034', repo: 'Yuna' },
+      commits: [{ sha: 'a'.repeat(40), subject: 'feat: 首次发布' }],
+    });
+    expect(firstRelease).toContain('未找到上一版本 tag');
+    expect(firstRelease).toContain('https://github.com/424490034/Yuna/releases/tag/v0.0.8');
+
+    const emptyRelease = buildReleaseNotes({
+      tag: 'v0.0.9',
+      previousTag: 'v0.0.8',
+      repository: { owner: '424490034', repo: 'Yuna' },
+      commits: [],
+    });
+    expect(emptyRelease).toContain('共 0 项');
+    expect(emptyRelease).toContain('本次发布仅包含版本更新');
+    expect(emptyRelease).toContain('https://github.com/424490034/Yuna/compare/v0.0.8...v0.0.9');
   });
 });

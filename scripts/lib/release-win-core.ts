@@ -48,6 +48,8 @@ export interface GitHubReleaseInfo {
   id: number;
   /** Release 页面地址 */
   htmlUrl: string;
+  /** Release 页面正文（发版文档） */
+  body: string;
   /** 已有资产列表 */
   assets: GitHubReleaseAsset[];
 }
@@ -60,12 +62,26 @@ export interface ReleaseFile {
   path: string;
 }
 
+/** 发版文档中的单条提交摘要 */
+export interface ReleaseCommit {
+  /** 提交完整 SHA */
+  sha: string;
+  /** 提交标题 */
+  subject: string;
+}
+
 /** GitHub release 资产同步能力（由真实 API 客户端实现，测试可注入替身） */
 export interface ReleaseApi {
   /** 按 tag 查询 release，不存在返回 null */
   getReleaseByTag(tag: string): Promise<GitHubReleaseInfo | null>;
   /** 创建 release */
-  createRelease(input: { tag: string; targetCommitish: string }): Promise<GitHubReleaseInfo>;
+  createRelease(input: {
+    tag: string;
+    targetCommitish: string;
+    body: string;
+  }): Promise<GitHubReleaseInfo>;
+  /** 更新已有 release 的发版文档 */
+  updateRelease(input: { releaseId: number; body: string }): Promise<GitHubReleaseInfo>;
   /** 删除单个资产 */
   deleteAsset(assetId: number): Promise<void>;
   /** 上传单个资产 */
@@ -80,6 +96,8 @@ export interface SyncReleaseAssetsInput {
   tag: string;
   /** 新建 release 时使用的提交 */
   targetCommitish: string;
+  /** 写入 release 页面正文的发版文档 */
+  body: string;
   /** 待上传产物，按数组顺序上传 */
   files: ReleaseFile[];
   /** 是否覆盖同名资产 */
@@ -427,6 +445,7 @@ export async function syncReleaseAssets(
     release = await input.api.createRelease({
       tag: input.tag,
       targetCommitish: input.targetCommitish,
+      body: input.body,
     });
     created = true;
   } else {
@@ -439,6 +458,14 @@ export async function syncReleaseAssets(
     existingAssets: release.assets,
     overwrite: input.overwrite,
   });
+
+  if (!created && release.body !== input.body) {
+    log(`更新 GitHub release ${input.tag} 的发版文档`);
+    release = await input.api.updateRelease({
+      releaseId: release.id,
+      body: input.body,
+    });
+  }
 
   const removed: string[] = [];
   const uploadedAssets: GitHubReleaseAsset[] = [];
@@ -475,4 +502,137 @@ export async function syncReleaseAssets(
     uploaded,
     removed,
   };
+}
+
+/** 发版文档默认分组顺序 */
+const RELEASE_NOTE_GROUP_ORDER = [
+  '新增功能',
+  '问题修复',
+  '性能优化',
+  '重构优化',
+  '界面与样式',
+  '文档',
+  '其他改动',
+] as const;
+
+/** 解析 git log 的 %H%x1f%s%x1e 输出为提交摘要列表 */
+export function parseReleaseCommitLog(output: string): ReleaseCommit[] {
+  const commits: ReleaseCommit[] = [];
+  for (const rawRecord of output.split('\x1e')) {
+    const record = rawRecord.replace(/^[\r\n]+/, '');
+    if (record.trim().length === 0) {
+      continue;
+    }
+    const separator = record.indexOf('\x1f');
+    if (separator < 0) {
+      throw new Error(`git log 输出格式非法：缺少字段分隔符（${record.slice(0, 40)}）`);
+    }
+    const sha = record.slice(0, separator).trim();
+    const subject = record.slice(separator + 1).trim();
+    if (sha.length === 0) {
+      throw new Error('git log 输出格式非法：缺少提交 SHA');
+    }
+    commits.push({ sha, subject });
+  }
+  return commits;
+}
+
+/** 从已有 tag 中选出低于当前发布版本的最高版本 tag 作为上一版本 */
+export function selectPreviousReleaseTag(
+  tags: readonly string[],
+  version: string,
+): string | null {
+  const nextVersion = normalizeVersion(version);
+  let previous: string | null = null;
+  for (const rawTag of tags) {
+    const tag = rawTag.trim();
+    if (!tag.startsWith('v')) {
+      continue;
+    }
+    let candidate: string;
+    try {
+      candidate = normalizeVersion(tag);
+    } catch {
+      continue;
+    }
+    if (compareVersions(candidate, nextVersion) >= 0) {
+      continue;
+    }
+    if (previous === null || compareVersions(candidate, previous) > 0) {
+      previous = tag;
+    }
+  }
+  return previous;
+}
+
+/** 根据提交标题的 conventional 类型归入发版文档分组 */
+function releaseNoteGroup(subject: string): string {
+  const matched = /^([a-zA-Z]+)(?:\([^)]*\))?!?:/.exec(subject.trim());
+  const type = matched ? matched[1].toLowerCase() : '';
+  switch (type) {
+    case 'feat':
+      return '新增功能';
+    case 'fix':
+      return '问题修复';
+    case 'perf':
+      return '性能优化';
+    case 'refactor':
+      return '重构优化';
+    case 'style':
+      return '界面与样式';
+    case 'docs':
+      return '文档';
+    default:
+      return '其他改动';
+  }
+}
+
+/** 生成写入 GitHub Release 正文的完整发版文档 */
+export function buildReleaseNotes(input: {
+  tag: string;
+  previousTag: string | null;
+  repository: GitHubRepository;
+  commits: readonly ReleaseCommit[];
+}): string {
+  const lines: string[] = ['## 更新内容', ''];
+  if (input.previousTag) {
+    lines.push(
+      `本版本 **${input.tag}** 汇总了自上一版本 **${input.previousTag}** 以来的全部改动，共 ${input.commits.length} 项：`,
+      '',
+    );
+  } else {
+    lines.push(
+      `本版本 **${input.tag}** 未找到上一版本 tag，以下为本次发布的全部改动，共 ${input.commits.length} 项：`,
+      '',
+    );
+  }
+
+  if (input.commits.length === 0) {
+    lines.push('- 本次发布仅包含版本更新，无其他改动。', '');
+  } else {
+    for (const title of RELEASE_NOTE_GROUP_ORDER) {
+      const commits = input.commits.filter(
+        (commit) => releaseNoteGroup(commit.subject) === title,
+      );
+      if (commits.length === 0) {
+        continue;
+      }
+      lines.push(`### ${title}`, '');
+      for (const commit of commits) {
+        lines.push(`- ${commit.subject}（${commit.sha.slice(0, 9)}）`);
+      }
+      lines.push('');
+    }
+  }
+
+  const repoPath = `${encodeURIComponent(input.repository.owner)}/${encodeURIComponent(input.repository.repo)}`;
+  const tagPath = encodeURIComponent(input.tag);
+  lines.push('### 变更对比', '');
+  if (input.previousTag) {
+    const previousPath = encodeURIComponent(input.previousTag);
+    lines.push(`https://github.com/${repoPath}/compare/${previousPath}...${tagPath}`, '');
+  } else {
+    lines.push(`https://github.com/${repoPath}/releases/tag/${tagPath}`, '');
+  }
+  return lines.join('\n');
 }

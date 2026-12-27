@@ -80,6 +80,7 @@ function parseRelease(payload: unknown): GitHubReleaseInfo {
   return {
     id: record.id,
     htmlUrl: record.html_url,
+    body: typeof record.body === 'string' ? record.body : '',
     assets: record.assets.map((asset) => parseAsset(asset)),
   };
 }
@@ -87,7 +88,7 @@ function parseRelease(payload: unknown): GitHubReleaseInfo {
 /** 发送 JSON 请求；网络异常向上抛出，HTTP 错误留给调用方判定 */
 async function requestJson(input: {
   token: string;
-  method: 'GET' | 'POST' | 'DELETE';
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   path: string;
   body?: unknown;
 }): Promise<GitHubJsonResult> {
@@ -168,6 +169,7 @@ export function createGitHubReleaseClient(input: {
     async createRelease(inputRelease: {
       tag: string;
       targetCommitish: string;
+      body: string;
     }): Promise<GitHubReleaseInfo> {
       const payload = requireSuccess(
         await requestJson({
@@ -178,11 +180,30 @@ export function createGitHubReleaseClient(input: {
             tag_name: inputRelease.tag,
             target_commitish: inputRelease.targetCommitish,
             name: inputRelease.tag,
+            body: inputRelease.body,
             draft: false,
             prerelease: false,
           },
         }),
         `创建 release ${inputRelease.tag} `,
+      );
+      return parseRelease(payload);
+    },
+
+    async updateRelease(inputRelease: {
+      releaseId: number;
+      body: string;
+    }): Promise<GitHubReleaseInfo> {
+      const payload = requireSuccess(
+        await requestJson({
+          token,
+          method: 'PATCH',
+          path: `${repositoryPath}/releases/${inputRelease.releaseId}`,
+          body: {
+            body: inputRelease.body,
+          },
+        }),
+        `更新 release ${inputRelease.releaseId} 的发版文档`,
       );
       return parseRelease(payload);
     },

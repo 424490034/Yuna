@@ -1,4 +1,4 @@
-// Windows 发版入口：升级版本号 → 提交 package.json 并创建 tag → 打包 exe → 构建增值模块 → 上传 GitHub Release。
+// Windows 发版入口：升级版本号 → 提交 package.json 并创建 tag → 生成发版文档 → 打包 exe → 构建增值模块 → 上传 GitHub Release。
 //
 // 用法：
 //   pnpm run release:win
@@ -17,9 +17,11 @@ import { fileURLToPath } from 'node:url';
 
 import { createGitHubReleaseClient } from './lib/github-release-client';
 import {
+  buildReleaseNotes,
   chooseGitHubRemote,
   expectedReleaseAssetNames,
   normalizeVersion,
+  parseReleaseCommitLog,
   parseGitHubRepository,
   parseGitRemoteVerbose,
   parseReleaseArgs,
@@ -27,8 +29,10 @@ import {
   replacePackageVersion,
   resolveGitHubToken,
   resolveNextVersion,
+  selectPreviousReleaseTag,
   syncReleaseAssets,
   type GitHubRepository,
+  type ReleaseCommit,
   type ReleaseFile,
 } from './lib/release-win-core';
 import {
@@ -63,11 +67,22 @@ interface PackageInfo {
   outputDir: string;
 }
 
+// 本次发布生成的发版文档信息
+interface ReleaseNotesResult {
+  // 上一版本 tag；找不到时为 null
+  previousTag: string | null;
+  // 本次发布包含的改动提交
+  commits: ReleaseCommit[];
+  // 写入 GitHub Release 正文的 Markdown 文档
+  body: string;
+}
+
 // 命令行帮助
 const HELP_TEXT = [
   '用法: pnpm run release:win -- [选项]',
   '',
   '默认行为：升级补丁版本号 → 提交 package.json 并创建 tag → 打包 Windows x64 exe → 上传 GitHub Release。',
+  '发版文档：自动汇总上一版本 tag 以来的全部改动，写入 GitHub Release 页面正文。',
   'release tag 固定为 v<版本号>；只推送 tag 到 GitHub 远端，分支不自动推送。',
   '',
   '选项:',
@@ -492,7 +507,47 @@ function prepareResume(input: {
   return { version, tag, headSha };
 }
 
-// 主流程：参数解析 → 预检 → 版本提交 → 打包 → 推送 tag → 上传 release 资产
+// 读取当前发布相对上一版本包含的全部提交，并排除本次版本发布提交
+function collectReleaseCommits(input: {
+  root: string;
+  previousTag: string | null;
+  tag: string;
+  excludeSha: string;
+}): ReleaseCommit[] {
+  const range = input.previousTag ? `${input.previousTag}..${input.tag}` : input.tag;
+  const output = git(input.root, ['log', '--format=%H%x1f%s%x1e', range]);
+  return parseReleaseCommitLog(output).filter((commit) => commit.sha !== input.excludeSha);
+}
+
+// 生成写入 GitHub Release 正文的发版文档，覆盖上一版本以来的全部改动
+function createReleaseNotes(input: {
+  root: string;
+  packageInfo: PackageInfo;
+  version: string;
+  tag: string;
+  headSha: string;
+}): ReleaseNotesResult {
+  const tags = git(input.root, ['tag', '--list'])
+    .split(/\r?\n/)
+    .map((tag) => tag.trim())
+    .filter((tag) => tag.length > 0);
+  const previousTag = selectPreviousReleaseTag(tags, input.version);
+  const commits = collectReleaseCommits({
+    root: input.root,
+    previousTag,
+    tag: input.tag,
+    excludeSha: input.headSha,
+  });
+  const body = buildReleaseNotes({
+    tag: input.tag,
+    previousTag,
+    repository: input.packageInfo.repository,
+    commits,
+  });
+  return { previousTag, commits, body };
+}
+
+// 主流程：参数解析 → 预检 → 版本提交 → 生成发版文档 → 打包 → 推送 tag → 上传 release 资产与发版文档
 async function main(): Promise<void> {
   const options = parseReleaseArgs(process.argv.slice(2));
   if (options.help) {
@@ -537,6 +592,17 @@ async function main(): Promise<void> {
     prepared = prepareNewVersion({ root: ROOT, packageInfo, version: nextVersion });
   }
 
+  const releaseNotes = createReleaseNotes({
+    root: ROOT,
+    packageInfo,
+    version: prepared.version,
+    tag: prepared.tag,
+    headSha: prepared.headSha,
+  });
+  console.log(
+    `[release] 发版文档：自 ${releaseNotes.previousTag ?? '上一版本'} 以来共 ${releaseNotes.commits.length} 项改动`,
+  );
+
   if (!options.skipBuild) {
     buildWindowsPackage(ROOT);
   } else {
@@ -565,16 +631,24 @@ async function main(): Promise<void> {
     api: client,
     tag: prepared.tag,
     targetCommitish: prepared.headSha,
+    body: releaseNotes.body,
     files,
     overwrite: options.overwrite,
     log: (message) => console.log(`[release] ${message}`),
   });
+
+  if (result.release.body.replace(/\r\n/g, '\n').trim() !== releaseNotes.body.trim()) {
+    throw new Error('GitHub release 发版文档写入校验失败：远端正文与本次生成内容不一致');
+  }
 
   console.log(`\n✅ GitHub release ${prepared.tag} 已就绪：${result.release.htmlUrl}`);
   console.log(`   上传资产：${result.uploaded.join('、')}`);
   if (result.removed.length > 0) {
     console.log(`   覆盖删除：${result.removed.join('、')}`);
   }
+  console.log(
+    `   发版文档：已写入 release 页面正文（自 ${releaseNotes.previousTag ?? '上一版本'} 以来 ${releaseNotes.commits.length} 项改动）`,
+  );
   console.log('   tag 已推送至 GitHub 远端；分支与版本提交未自动推送，请按需自行 push。');
 }
 
