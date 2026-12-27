@@ -104,4 +104,44 @@ describe('sessionContextTimeline', () => {
 		});
 		expect(buildSessionContextUsage({ latestUsage: null, estimateTokens: 250, maxTokens: null })).toBeNull();
 	});
+
+	it('保留每个步骤的完整 usage 明细、开始时间与测量时间', () => {
+		const events: DshSessionEvent[] = [
+			stepStart(1, 1, 0, 500),
+			assistantEvent(2, 1, 0, {
+				inputTokens: 100,
+				outputTokens: 20,
+				cacheReadTokens: 30,
+				cacheWriteTokens: 5,
+				reasoningTokens: 7,
+				totalTokens: 162,
+			}),
+		];
+		const result = foldSessionContextTimeline(events);
+		expect(result.timeline[0]?.startedAt).toBe(500);
+		expect(result.timeline[0]?.measuredAt).toBe(1002);
+		expect(result.timeline[0]?.usage).toEqual({
+			inputTokens: 100,
+			cacheReadTokens: 30,
+			cacheWriteTokens: 5,
+			outputTokens: 20,
+			reasoningTokens: 7,
+			totalTokens: 162,
+		});
+		expect(result.startedAt).toBe(500);
+		expect(result.endedAt).toBe(1002);
+	});
+
+	it('可选 usage 字段缺失保留 null，并取事件序列首末有效时间', () => {
+		const events: DshSessionEvent[] = [
+			assistantEvent(1, 1, 0, { inputTokens: 10, outputTokens: 2 }),
+			{ type: 'step/start', seq: 2, time: 1500, data: { turn: 1, step: 1 } },
+		];
+		const result = foldSessionContextTimeline(events);
+		expect(result.timeline[0]?.usage.reasoningTokens).toBeNull();
+		expect(result.timeline[0]?.usage.totalTokens).toBeNull();
+		expect(result.startedAt).toBe(1001);
+		expect(result.endedAt).toBe(1500);
+		expect(foldSessionContextTimeline([]).startedAt).toBeNull();
+	});
 });

@@ -26,6 +26,22 @@ export interface SessionContextUsageView {
 	readonly segments: readonly SessionContextSegment[];
 }
 
+/** 单个已测量步骤的用量明细 */
+export interface SessionContextStepUsage {
+	/** 非缓存输入 token */
+	readonly inputTokens: number;
+	/** 缓存读取 token */
+	readonly cacheReadTokens: number;
+	/** 缓存写入 token */
+	readonly cacheWriteTokens: number;
+	/** 输出 token */
+	readonly outputTokens: number;
+	/** 推理 token（未上报为 null） */
+	readonly reasoningTokens: number | null;
+	/** 总量（未上报为 null） */
+	readonly totalTokens: number | null;
+}
+
 /** 时间线单点（一个已测量步骤） */
 export interface SessionContextTimelinePoint {
 	/** 轮次 */
@@ -38,6 +54,10 @@ export interface SessionContextTimelinePoint {
 	readonly deltaTokens: number | null;
 	/** 步骤开始时间（取 step/start；缺失为 null） */
 	readonly startedAt: number | null;
+	/** 测量完成时间（取 assistant/message 事件时间；缺失为 null） */
+	readonly measuredAt: number | null;
+	/** 该步骤的完整用量明细 */
+	readonly usage: SessionContextStepUsage;
 	/** 压缩前后标记 */
 	readonly compaction?: { readonly beforeTokens: number | null; readonly afterTokens: number | null };
 }
@@ -48,6 +68,10 @@ export interface SessionContextFoldResult {
 	readonly timeline: readonly SessionContextTimelinePoint[];
 	/** 最近一次权威 usage */
 	readonly latestUsage: DshTokenUsage | null;
+	/** 事件序列最早有效时间（无有效时间为 null） */
+	readonly startedAt: number | null;
+	/** 事件序列最晚有效时间（无有效时间为 null） */
+	readonly endedAt: number | null;
 }
 
 /** 构造用量视图的入参 */
@@ -94,6 +118,18 @@ function parseUsage(value: unknown): DshTokenUsage | null {
 	return parsed;
 }
 
+/** 将权威 usage 归一为步骤明细（缺失可选字段保留 null） */
+export function parseStepUsage(usage: DshTokenUsage): SessionContextStepUsage {
+	return {
+		inputTokens: isCount(usage.inputTokens) ? usage.inputTokens : 0,
+		cacheReadTokens: isCount(usage.cacheReadTokens) ? usage.cacheReadTokens : 0,
+		cacheWriteTokens: isCount(usage.cacheWriteTokens) ? usage.cacheWriteTokens : 0,
+		outputTokens: isCount(usage.outputTokens) ? usage.outputTokens : 0,
+		reasoningTokens: isCount(usage.reasoningTokens) ? usage.reasoningTokens : null,
+		totalTokens: isCount(usage.totalTokens) ? usage.totalTokens : null,
+	};
+}
+
 /** 提示词总占用（未缓存输入 + 缓存读 + 缓存写） */
 export function promptTokensOfUsage(usage: DshTokenUsage): number {
 	return (
@@ -117,6 +153,10 @@ export function foldSessionContextTimeline(events: readonly DshSessionEvent[]): 
 	let lastPrompt: number | null = null;
 	/** 最近一次权威 usage */
 	let latestUsage: DshTokenUsage | null = null;
+	/** 最早有效事件时间 */
+	let startedAt: number | null = null;
+	/** 最晚有效事件时间 */
+	let endedAt: number | null = null;
 	/** 最近处理的事件顺序号（跳过重复或乱序旧事件） */
 	let lastSeq = -1;
 
@@ -125,6 +165,10 @@ export function foldSessionContextTimeline(events: readonly DshSessionEvent[]): 
 			continue;
 		}
 		lastSeq = event.seq;
+		if (Number.isFinite(event.time)) {
+			startedAt = startedAt === null ? event.time : Math.min(startedAt, event.time);
+			endedAt = endedAt === null ? event.time : Math.max(endedAt, event.time);
+		}
 		const data = asRecord(event.data);
 		if (!data) {
 			continue;
@@ -166,6 +210,8 @@ export function foldSessionContextTimeline(events: readonly DshSessionEvent[]): 
 			promptTokens,
 			deltaTokens: prevInTurn === undefined ? null : promptTokens - prevInTurn,
 			startedAt: stepStarts.get(`${turn}:${step}`) ?? null,
+			measuredAt: Number.isFinite(event.time) ? event.time : null,
+			usage: parseStepUsage(usage),
 			...(pendingCompaction
 				? { compaction: { beforeTokens: pendingCompaction.beforeTokens, afterTokens: promptTokens } }
 				: {}),
@@ -183,7 +229,7 @@ export function foldSessionContextTimeline(events: readonly DshSessionEvent[]): 
 		latestUsage = usage;
 	}
 
-	return { timeline: points, latestUsage };
+	return { timeline: points, latestUsage, startedAt, endedAt };
 }
 
 /** 按权威优先口径生成上下文用量视图 */

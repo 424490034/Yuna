@@ -11,6 +11,8 @@ export interface SessionOverviewEnvironmentSectionProps {
 	readonly workspaceRoot: string | null;
 	/** 当前模型展示名 */
 	readonly modelLabel: string | null;
+	/** 紧凑侧栏或完整抽屉变体 */
+	readonly variant?: 'compact' | 'full';
 }
 
 /** 环境分区：仅渲染真实存在的字段，全部缺失时显示空态。 */
@@ -19,6 +21,7 @@ export function SessionOverviewEnvironmentSection({
 	threadId,
 	workspaceRoot,
 	modelLabel,
+	variant = 'compact',
 }: SessionOverviewEnvironmentSectionProps) {
 	/** 可用字段行（label 文案 key + 原始值） */
 	const rows: { readonly key: string; readonly label: string; readonly value: string }[] = [];
@@ -35,7 +38,7 @@ export function SessionOverviewEnvironmentSection({
 		return <div className="ref-session-overview-empty">{t('agent.sessionOverview.environment.empty')}</div>;
 	}
 	return (
-		<>
+		<div className={`ref-session-overview-environment is-${variant}`}>
 			{rows.map((row) => (
 				<div key={row.key} className="ref-session-overview-field">
 					<span className="ref-session-overview-label">{row.label}</span>
@@ -44,6 +47,6 @@ export function SessionOverviewEnvironmentSection({
 					</span>
 				</div>
 			))}
-		</>
+		</div>
 	);
 }

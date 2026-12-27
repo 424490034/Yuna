@@ -1,4 +1,13 @@
-import { asyncJobStatusKey, formatCompactDuration, subagentStatusKey } from '../sessionOverviewFormat';
+import {
+	asyncJobStatusKey,
+	formatCompactDuration,
+	formatExactTokens,
+	formatRatioPercent,
+	formatSessionTime,
+	formatSignedTokens,
+	formatTokenValue,
+	subagentStatusKey,
+} from '../sessionOverviewFormat';
 
 describe('sessionOverviewFormat', () => {
 	it('子智能体状态映射到既有文案 key', () => {
@@ -25,5 +34,21 @@ describe('sessionOverviewFormat', () => {
 		expect(formatCompactDuration(-5)).toBe('');
 		expect(formatCompactDuration(Number.NaN)).toBe('');
 		expect(formatCompactDuration(Number.POSITIVE_INFINITY)).toBe('');
+	});
+
+	it('时间、比例与 token 明细格式化对无效值返回 —', () => {
+		expect(formatSessionTime(new Date(2026, 0, 1, 9, 5, 7).getTime())).toBe('09:05:07');
+		expect(formatSessionTime(null)).toBe('—');
+		expect(formatRatioPercent(0.125)).toBe('12.5%');
+		expect(formatRatioPercent(null)).toBe('—');
+		expect(formatTokenValue(0)).toBe('0');
+		expect(formatTokenValue(200000)).toBe('200K');
+		expect(formatTokenValue(null)).toBe('—');
+		expect(formatExactTokens(200000)).toBe('200,000');
+		expect(formatExactTokens(Number.NaN)).toBe('—');
+		expect(formatSignedTokens(0)).toBe('0');
+		expect(formatSignedTokens(1500)).toBe('+1.5K');
+		expect(formatSignedTokens(-1500)).toBe('-1.5K');
+		expect(formatSignedTokens(null)).toBe('—');
 	});
 });
