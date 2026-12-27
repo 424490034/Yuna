@@ -124,7 +124,7 @@
 | [ ] | DC-MIG-102 | 性能与规模基准 | `bench:download-center` 已扩展桌面共享逻辑指标（虚拟窗口、滚动定位、1 万任务筛选排序、5000 文件与 1000 节点切片），支持 `--peers`、`--max-desktop-ms` 与 `--strict`；任务列表固定行高虚拟化，检查器文件/节点各首屏 100 行、每次追加 100 行；Jest 覆盖窗口计算、滚动/定位、选择保持、空态/少数据与检查器上限。真实 5000 条历史预置后，Headless 查询首页 484ms、末页 20ms、30 天活动 9ms、传输统计 1ms，`total=5000` 且分页正确。50,000 分片、逻辑 819,200,000 字节的大 torrent（1,000,133 字节）经真实 Headless + aria2 上传 42ms，任务 `isBt=true`、`metadataReady=true`、文件长度正确；暂停态 `totalLength=0`，需调用方按文件列表汇总容量。边界：千级 Peer、1 万真实桌面任务滚动/筛选与明暗主题视觉仍未覆盖，因此保留 `[ ]` | 1 万任务、千级 Peer、大种子、长历史下滚动/筛选/检查器无明显卡顿；内存与 CPU 有基线；虚拟列表生效 |
 | [x] | DC-MIG-103 | 全量安全审计 | 已收口设备令牌越权、桥接管理面、NAS 路径大小写绕过、媒体凭据落盘、ZIP 实际解压总量与日志敏感头；`docs/download-center-security.md` 记录权限矩阵、网络出站、插件信任与接受风险；直接依赖与传递 overrides 升级后，2026-11-17 官方 registry 快照为 critical 0 / high 0 / moderate 23 / low 2，中危按发布节奏继续升级 | 高危为 0；中危有修复或书面接受；安全回归用例入库；第三方依赖扫描无高危 |
 | [ ] | DC-MIG-104 | 发布物料与合规 | 已有第三方声明、npm SPDX SBOM、发布物料校验脚本与构建可复现边界；`docs/download-center-privacy.md` 覆盖数据类别、路径、保留期与删除；镜像构建时 `deploy/nas/generate-sbom.mjs` 生成 npm SBOM，并在 Debian 环境额外生成 `system-packages.spdx.json` 与系统包许可证名称；固定 `SOURCE_DATE_EPOCH` 可复现；`release:manifest` 从真实产物生成 SHA-256 清单；新增 SBOM 覆盖矩阵、镜像 digest 占位、签名/公证占位与发布归档步骤。桌面 Electron/随包二进制仍无独立 SPDX 条目，镜像 digest 未推送，签名/公证未配置，Docker 与归档未实机执行，因此保留 `[ ]` | 安装包/镜像附 SBOM 与校验和；许可证与第三方声明完整；隐私说明与数据路径一致 |
-| [x] | DC-MIG-105 | CI 交付门禁 | `.github/workflows/download-server.yml` 已覆盖 `server:typecheck`、`server:build`、服务端 Jest、CLI 测试、OpenAPI 契约、Docker 构建、扩展/CLI/媒体 E2E 与 `package:preflight`；首次真实 CI 运行与产物留存仍待触发 | CI 执行 `server:typecheck`、`server:build`、`docker build`、Jest、`test:e2e:extension`、`test:e2e:cli`、`test:e2e:media`、`package:preflight` |
+| [ ] | DC-MIG-105 | CI 交付门禁 | 原 `.github/workflows/download-server.yml` 已删除，GitHub Actions 不再执行服务端、Docker、扩展/CLI/媒体 E2E 与打包预检门禁；对应检查仅保留为本地脚本，真实 CI 运行与产物留存仍待重新接入 | CI 执行 `server:typecheck`、`server:build`、`docker build`、Jest、`test:e2e:extension`、`test:e2e:cli`、`test:e2e:media`、`package:preflight` |
 | [ ] | DC-MIG-106 | 安装、部署与运维手册 | 已补齐桌面安装、Headless Docker、NAS、备份恢复、TLS、权限、故障排查、日志导出与版本边界，并统一 README、FAQ、发布、安全、隐私与 API 版本入口和交叉链接；命令已与当前脚本、环境变量和 API 核对。仍待实机验证：Docker 实机构建与健康检查、群晖 DSM/fnOS 网关与 ACL、桌面签名/公证安装与卸载 | 新用户按文档可完成安装/部署/排障；文档命令可复制执行；与实现一致。实机项未完成前保留 `[ ]` |
 
 ---
@@ -230,7 +230,7 @@
 - `DC-MIG-097`：关闭编排已覆盖 HTTP/SSE/WS、定时器、aria2 RPC、桥接、插件、媒体 FFmpeg、SQLite 与 NAS socket，重复信号幂等，8 秒超时强制终止登记子进程；媒体中断任务自动重排队并清理旧输出，暂停与终态任务不误恢复，恢复失败保留明确错误；关闭前完成最后一次历史采集与终态 journal `fsync`。已补 shutdown/mediaRecovery/terminalJournal 定向 Jest、server typecheck 与定向 lint。当前环境未执行真实进程崩溃/重启 E2E，台账保留 `[ ]`。
 - `DC-MIG-098`：结构化 JSON 日志、请求 ID、脱敏与 `/api/health/live`、`/api/health/ready` 已落地；诊断包导出、日志轮转与指标接口仍待补齐。
 - `DC-MIG-099`：新增 OpenAPI 3.1 契约（120 操作）与 `pnpm run docs:openapi:check`，并补入 health live/ready、tasks SSE 与分页 total；错误码矩阵、分页/限流/幂等契约测试与版本兼容策略仍待补齐。
-- `DC-MIG-105`：新增 `.github/workflows/download-server.yml`，覆盖 server/Docker/extension/CLI/media/package preflight；尚未在真实 CI 首跑。
+- `DC-MIG-105`：原 GitHub Actions 交付门禁 workflow 已删除，尚未在真实 CI 首跑；对应检查改为仅本地脚本，CI 门禁待重新接入。
 - `DC-MIG-052`：通知偏好已支持启用、完成、失败、静默四项并持久化；系统/插件分类开关、静默时段与未读策略仍待补齐。
 - `DC-MIG-091`：可复现扩展打包与 `verify:extension` 已完成；真实 Chrome for Testing/Edge/Firefox Nightly 完成源码与打包产物加载、配对下载、重启重连、撤销重配、双 profile 隔离及原生主机安装/卸载，15 个场景 PASS。商店签名/上架仍未执行，发布包与侧载产物已可复现。
 - `DC-MIG-104`：发布清单补齐 SBOM 覆盖矩阵、系统包 SBOM 生成、镜像 digest/签名/公证占位、发布归档步骤与桌面二进制未覆盖边界；npm SBOM 与物料清单脚本可执行，系统包 SBOM 依赖镜像内 `dpkg-query`。实际 Docker 构建、镜像 digest、代码签名、公证与归档仍未执行，台账保留 `[ ]`。

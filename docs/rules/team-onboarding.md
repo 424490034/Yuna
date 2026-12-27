@@ -37,13 +37,12 @@
 - **Gitee 由 Husky 本地强制**：通过 `.husky/pre-commit` 在提交前自动执行 `check:gate`（指纹一致跳过，否则 `check:fast` 增量校验），未通过则阻止提交
 - `.github/` 目录配置在 Gitee 虽不生效，但保留不删除（便于平台切换与未来 GitHub 优先策略）
 
-### 1.4 服务端镜像（GitHub → Gitee，保险层）
+### 1.4 服务端镜像已移除
 
-`pnpm push` 的本地同步只覆盖本机推送。为避免**其他机器 / 网页端直接推送到 GitHub 而 Gitee 未同步**，配置了 GitHub Actions 镜像 workflow（`.github/workflows/sync-gitee.yml`）：
+原 GitHub Actions 服务端镜像 workflow 已删除，GitHub 收到 push 后不再自动将分支与标签镜像到 Gitee。
 
-- 触发条件：GitHub 收到任意分支 push 后，自动将全部分支与标签镜像到 Gitee
-- 前置条件：在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中添加 `GITEE_TOKEN`（Gitee 私人令牌，需 `projects` 写入权限）
-- 未配置 `GITEE_TOKEN` 时该 job 会跳过并给出 warning，不影响其他 CI
+- 本机同步仍由 `pnpm push`（`scripts/smart-push.mjs`）负责：推送目标分支（或显式 `--tags`）时同时推 GitHub 与 Gitee，并校验目标分支双端一致
+- 本地同步不覆盖其他机器或网页端直接推送到 GitHub 的变更；此类变更需要手动推送到 Gitee
 
 ## 二、团队协作指南
 
@@ -149,4 +148,4 @@ git push gitee            # 仅推 Gitee
 git push all --tags       # 推送标签
 ```
 
-> ⚠️ 原生 `git push`（未走 `pnpm push`）**不执行双向同步与一致性校验**，单侧推送可能导致双端分叉。日常请优先使用 `git push all` 或 `pnpm push`；若必须单侧推送，建议随后补一次 `pnpm push` 恢复双端一致（GitHub 侧也会由服务端镜像自动补齐）。
+> ⚠️ 原生 `git push`（未走 `pnpm push`）**不执行双向同步与一致性校验**，单侧推送可能导致双端分叉。日常请优先使用 `git push all` 或 `pnpm push`；若必须单侧推送，建议随后补一次 `pnpm push` 恢复双端一致；服务端不再自动镜像，其他机器或网页端单独推送到 GitHub 的变更需要手动补推到 Gitee。

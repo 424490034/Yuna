@@ -560,7 +560,7 @@ docker image inspect yuna-headless-server:0.0.3 --format '{{json .RepoDigests}}'
 
 补充：
 
-- 扩展、CLI、媒体链路 E2E 在 `.github/workflows/download-server.yml` 中定义；该工作流尚未在真实 CI 首次运行，本地执行不能替代 CI 结果。
+- 扩展、CLI、媒体链路 E2E 由本地脚本提供；原 GitHub Actions 交付 workflow 已删除，当前没有自动 CI 执行，本地执行不能替代 CI 结果。
 - `docker compose up` 需要可用的 `.env`，且 `ARIA2_SECRET`、`YUNA_AUTH_TOKEN` 必须为强随机值；不得使用示例值。
 - 归档至少包含：安装包、镜像归档或 digest、桌面 `build/legal/`、镜像导出的 `legal/`（含系统包 SBOM）、物料清单、`SHA256SUMS.txt`、校验报告、签名状态说明与测试日志；目录结构与命令见 4.7。
 - `verify-download-release.mjs` 只校验清单中列出的文件；未列入清单的 SBOM、digest 或签名不得视为已校验。
@@ -614,4 +614,4 @@ docker image inspect yuna-headless-server:0.0.3 --format '{{json .RepoDigests}}'
 - 无干净系统：未执行真实安装包安装、协议唤起、升级/卸载残留检查，也未执行 Windows 签名、macOS 公证；`DC-MIG-090` 仍以实机结果为准。
 - 插件桌面安装 E2E 未执行；当前仅验证脚手架、签名、打包与 Headless 读包链路。
 - 桌面 SBOM 仍不含 Electron 运行时与随包二进制的独立 SPDX 条目。
-- `.github/workflows/download-server.yml` 尚未在真实 CI 首跑。
+- GitHub Actions 交付 workflow 已删除，真实 CI 自动验证当前仍为空白。
