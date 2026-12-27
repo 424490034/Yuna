@@ -58,6 +58,8 @@ The most important step in this loop is not "generate" but **returning to the pl
 - After a file changes, review the diff directly before deciding to keep it, keep editing, or discard it.
 - You can let the agent work while opening files to check them yourself; you do not have to just watch the conversation.
 
+For workspace layout, editor navigation, project search, and Problems, see [Workspace, editor, and project navigation](coding-agent-workbench.md).
+
 ### Conversation and agents
 
 - Manage multiple sessions side by side, each with its own context and history.
@@ -93,6 +95,15 @@ They suit engineering tasks that need multiple rounds of discussion, cross-domai
 - The agent can execute commands in the terminal; commands and output stay in the task record.
 - Git status, diffs, branches, and commits form the entry point for change management. Before committing, you can see where the changes came from.
 - Closing the UI does not immediately end every background terminal. When you reopen it, you can keep viewing tasks that are still running and their output.
+
+For reviewing, rolling back, and committing changes layer by layer, see [Change review, rollback, and Git](coding-agent-review.md).
+
+### Built-in browser and capture
+
+- A separate browser window provides tabs, page navigation, and local preview so the agent and user can inspect pages and interact with real rendering.
+- The capture panel records network requests, JS hooks, and site storage; requests can be filtered, copied, exported, or handed to the agent for analysis.
+
+For page preview, environment settings, capture, and authorization boundaries, see [Built-in browser, page preview, and traffic capture](coding-agent-browser.md).
 
 ### Permissions and execution policy
 

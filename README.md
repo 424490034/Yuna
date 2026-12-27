@@ -168,8 +168,11 @@ Yuna 的桌面端目前以 Windows 11 为主要体验平台。通过正式渠道
 | [coding agent：技能、插件、MCP 与规则](docs/zh/coding-agent-extensions.md) | 分清可复用的方法、扩展工具、外部连接与项目约束 |
 | [coding agent：权限、规则与执行边界](docs/zh/coding-agent-security.md) | 理解三档执行策略、规则优先级、受限目录与成本预算 |
 | [coding agent：知识库、召回与回写](docs/zh/coding-agent-knowledge.md) | 挂载、自动召回、回写审核与读写的授权边界 |
+| [coding agent：工作区、编辑器与项目导航](docs/zh/coding-agent-workbench.md) | 多目录工作区、资源管理、标签页与拆分、快速打开、搜索与问题面板 |
+| [coding agent：变更审阅、回退与 Git](docs/zh/coding-agent-review.md) | 差异审阅、待应用补丁、按块保留/撤销、暂存提交与三层回退的区别 |
+| [coding agent：内置浏览器、页面预览与抓包](docs/zh/coding-agent-browser.md) | 页面预览与 Agent 交互、请求与 Hook 抓包、浏览器环境与授权边界 |
 | [Super Agent：持续工作的助手平台](docs/zh/super-agent.md) | 理解 Bot、群聊、需求卡、项目、任务与自动化的关系 |
-| [Super Agent 与 coding agent 的联动设计](docs/zh/super-agent-coding-agent.md) | 理解工作区绑定、开发委派、状态回传、权限分工与边界 |
+| [Super Agent 与 coding agent 的联动设计](docs/zh/super-agent-coding-agent.md) | 工作区绑定、开发委派、交付证据、并发冲突、断线重试与人工审批状态 |
 | [本地模型：模型工作台与推理基础设施](docs/zh/local-models.md) | 从获取模型、适配硬件到创作、评测与兼容 API 的完整路径 |
 | [桌面、终端与随行 AI](docs/zh/desktop-and-assistant.md) | 桌面环境、动态壁纸、集成终端、随行 AI 与日常工具的全景说明 |
 | [随行 AI：终端、浏览器与壁纸窗口的侧栏](docs/zh/sidebar-ai.md) | 三种侧栏各自掌握什么上下文、如何做代码分析与壁纸操作，以及共同的权限和边界 |

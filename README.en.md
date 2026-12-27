@@ -168,8 +168,11 @@ The Yuna desktop experience currently primarily targets Windows 11. Once you hav
 | [coding agent: Skills, plugins, MCP, and rules](docs/en/coding-agent-extensions.md) | Distinguish reusable methods, tool extensions, external connections, and project constraints |
 | [coding agent: Permissions, rules, and execution boundaries](docs/en/coding-agent-security.md) | Three confirmation levels, rule priority, restricted directories, and cost budgets |
 | [coding agent: Knowledge bases, recall, and writeback](docs/en/coding-agent-knowledge.md) | Mounting, automatic recall, writeback review, and separate read/write authorization |
+| [coding agent: Workspace, editor, and project navigation](docs/en/coding-agent-workbench.md) | Multi-folder workspaces, explorer, tabs and splits, quick open, search, and Problems |
+| [coding agent: Change review, rollback, and Git](docs/en/coding-agent-review.md) | Diffs, pending patches, keep/undo by block, staging and commits, and three layers of rollback |
+| [coding agent: Built-in browser, page preview, and traffic capture](docs/en/coding-agent-browser.md) | Page preview and agent interaction, request and hook capture, browser environment, and authorization boundaries |
 | [Super Agent: A platform for assistants that keep working](docs/en/super-agent.md) | Understand how Bots, group chats, requirement cards, projects, tasks, and automation fit together |
-| [How Super Agent and coding agent work together](docs/en/super-agent-coding-agent.md) | Understand workspace binding, development delegation, state handoff, permission boundaries, and limits |
+| [How Super Agent and coding agent work together](docs/en/super-agent-coding-agent.md) | Workspace binding, development delegation, delivery evidence, concurrency, recovery, and approval states |
 | [Local Models: A model workbench and inference infrastructure](docs/en/local-models.md) | The complete path from acquiring models and fitting them to your hardware to creative work, evaluation, and a compatible API |
 | [Desktop, Terminal, and Ambient AI](docs/en/desktop-and-assistant.md) | A full tour of the desktop environment, dynamic wallpaper, integrated terminal, ambient AI, and everyday tools |
 | [Ambient AI: Sidebars in the terminal, browser, and wallpaper window](docs/en/sidebar-ai.md) | What context each of the three sidebars receives, how they analyze code and manage wallpapers, and the shared permission boundaries |

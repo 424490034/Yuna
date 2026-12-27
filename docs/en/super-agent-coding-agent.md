@@ -103,6 +103,65 @@ So a Bot being able to take work on a project does not mean it may run anything 
 - **Workspace rules and Skills take effect on the executing side.** coding agent reads project rules, Skills, and tool configuration in the conversation; Super Agent's Bot responsibilities, requirements, and long-term memory stay on the Super Agent side and are passed selectively as delegation context.
 - **Ordinary conversations do not link automatically.** Only an explicitly established development delegation connects the two sides; coding agent conversations with no delegation are not automatically treated as Super Agent tasks, and private Super Agent conversations are not automatically exposed to every workspace.
 
+## Delivery evidence and completion criteria
+
+Super Agent can track tasks, but neither "a conversation was created" nor "the agent says it is done" substitutes for delivery. A development result should carry at least three kinds of evidence:
+
+| Evidence | Minimum content | How to judge it |
+| --- | --- | --- |
+| **Changes** | Which files changed; if no code change is needed, the basis and reason | Use the real diff; no code edit in an investigation is not a failure |
+| **Verification** | Tests, builds, or checks actually run and their results; explicitly mark checks not run | Passed, failed, and not run must not be conflated, and plans are not results |
+| **Remaining work and risks** | Blockers, unfinished work, unverified assumptions, and points for a human decision | Blocked work is not deliverable; stop when a person must decide |
+
+- **Keep summary and evidence separate.** Requirement cards and task records retain the conclusion, state, and next steps for tracking; full diffs, command output, and test logs stay in the coding agent conversation and workspace, ready to open and check.
+- **Started is not passed.** A reply, tool call, or "tests started" only shows work is advancing; passing tests, complete edits, and a visibly satisfied goal are what bring work close to delivery.
+- **No change can be the right answer.** For investigation, reproduction, or audit tasks, if evidence shows code should not change, delivering the conclusion, basis, and limits is more reliable than editing code just to have a diff.
+- **Final acceptance belongs to a person.** The system can organize work for acceptance, but whether it is acceptable in the business sense still belongs to a human; neither models, tests, nor status labels can make that commitment for them.
+
+## Concurrency and conflicts
+
+Super Agent can have several Bots serve one workspace, but a workspace binding is neither a file lock nor an isolated sandbox. With several tasks at once, distinguish "observation that can run in parallel" from "writes that may overwrite each other":
+
+- **Read-only tasks can run in parallel.** Several investigations, explanations, or test plans can work in one workspace; they share the source of truth, but reading old content does not mean files have not changed since.
+- **Divide scope before writing.** Assign different directories, modules, or files to different tasks, and run dependent steps one after another. Avoid concurrent edits to the same file rather than leaving automatic merging for later.
+- **A binding is not exclusive.** Several Bots may bind the same workspace, and people may edit it at the same time; the system does not therefore resolve conflicts automatically.
+- **Conflicts stop explicitly.** Before writing, committing, or returning results, if a target file was changed by another task or a person, stop and show the affected paths, diffs, and unfinished reasons so a human can merge, discard one change, or repartition the work.
+- **Re-read after takeover.** If a person has taken over editing, reread relevant files and latest diffs before resuming automated work; do not overwrite human edits based on assumptions from before the pause.
+- **Task records prevent duplicate delivery.** Tasks split from one requirement should show each scope and output; when several report the same fix, a person should confirm what to keep and which commit owns it.
+
+## Disconnects and retries
+
+The link spans multiple windows and runtime stages: a window may close, a connection may break, a model service may fail, or a backend may restart. Recovery cannot assume every step happens exactly once:
+
+| Where it happens | Possible state | Safe approach |
+| --- | --- | --- |
+| **Before dispatch** | Workspace unbound, path invalid, or permission missing | Reject before starting and state why; dispatch again after fixing |
+| **At startup** | Conversation exists, but no reply, tool activity, or pending item yet | Treat as not truly started; abort this attempt before redispatching, and keep the reason |
+| **During execution** | Files read, code edited, or commands run | Inspect existing workspace and conversation results first, then decide whether to continue in the same conversation, correct scope, or undo by human decision; do not silently replay another round of writes |
+| **Result return failed** | coding agent has produced results, but Super Agent did not receive them | Reread that task's conversation, diffs, and task record; recover the result before rerunning the whole job |
+| **Disconnect while waiting for approval** | Turn stopped where a person must allow or decide | Keep the waiting state and show the original request; after reconnection a person still handles it, never auto-approval |
+
+- **Judge read-only and write retries differently.** Read-only actions such as fetching and searching can be retried safely; writing files, running commands, committing, pushing, or sending outward may already have taken effect, so verify whether the previous attempt left a result before retrying.
+- **Bound retries.** Automatic retry should have a count and delay; after repeated failures, return the last error, attempted actions, and current evidence to "Waiting for you" instead of looping forever.
+- **State follows evidence.** After recovery, show the last confirmed step, known edits, pending questions, and next action; do not keep showing a stale "in progress" or treat lost contact as "completed".
+- **Cancellation also converges.** When the user cancels or stops, confirm whether coding agent still has a running turn or background task; edits already made stay in the workspace and diffs for a person to keep or undo.
+
+## What "waiting for you" means
+
+"Waiting for you" is not an ordinary message but an explicit task signal: who is waiting, for what, what it affects, and where to respond. Different situations call for different next steps:
+
+| Trigger | What the person does | How work continues |
+| --- | --- | --- |
+| **A tool or command needs approval** | Review the concrete action, arguments, and risk; allow or deny | Allowed returns to execution; denial prevents that action's side effect and keeps the reason |
+| **More information or a choice is needed** | Answer the question or choose among options | Continue from the current point with the new information, without losing what was already read |
+| **Workspace or authorization is invalid** | Bind a valid directory again, fix permissions, or adjust restricted policy | Redispatch or retry from a safe point after fixing |
+| **Tests fail or delivery evidence is insufficient** | The agent keeps fixing, or a person decides to accept remaining risk, narrow scope, or stop | Do not pass "committed" off as complete; keep the failure reasons and remaining items |
+| **A person cancels or takes over** | Abort this delegation or edit directly in coding agent | Record the terminal state; keep existing edits and reread files before resuming automation |
+
+- **Approval scope must be explicit.** An approval may allow one request only, or—when the user explicitly chooses—apply to similar operations for this session, or be written into rules so similar operations pass automatically later; permission never widens silently. New commands, directories, external actions, or other sessions still follow the applicable rules, and the interface should show what this allowance covers.
+- **Closing the interface is not consent.** Without an interactive surface, actions requiring a question do not pass automatically; an approval wait timing out must not be written as success.
+- **Waiting must be locatable.** A task should point to the corresponding coding agent conversation and specific pending item; after an answer or action, both sides update together so the needed decision is not buried in chat history.
+
 ## Why it is designed this way
 
 ### Separate responsibilities so results stay clear
