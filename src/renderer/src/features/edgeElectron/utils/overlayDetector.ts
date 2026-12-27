@@ -70,6 +70,40 @@ const isExcludedFromHitTest = (element: Element): boolean => {
   );
 };
 
+/** 遮挡采样点：容器边缘内缩多档 + 内部 3×3 网格（坐标均为视口坐标） */
+const collectOverlayProbePoints = (rect: DOMRect): Array<[number, number]> => {
+  const points: Array<[number, number]> = [];
+  const { left, top, right, bottom, width, height } = rect;
+  if (width < 1 || height < 1) {
+    return points;
+  }
+  // info 边缘内缩档位：从侧边探入的弹层只需覆盖其中一档即可命中
+  const edgeOffsets = [1, 16];
+  const verticalFractions = [0.06, 0.28, 0.5, 0.72, 0.94];
+  const horizontalFractions = [0.15, 0.5, 0.85];
+  for (const offset of edgeOffsets) {
+    const inset = Math.min(offset, Math.floor(width / 4), Math.floor(height / 4));
+    if (inset <= 0) {
+      continue;
+    }
+    for (const fraction of verticalFractions) {
+      const y = top + height * fraction;
+      points.push([left + inset, y], [right - inset, y]);
+    }
+    for (const fraction of horizontalFractions) {
+      const x = left + width * fraction;
+      points.push([x, top + inset], [x, bottom - inset]);
+    }
+  }
+  // info 内部 3×3：兜底覆盖大半个页面的弹层
+  for (const fx of [0.25, 0.5, 0.75]) {
+    for (const fy of [0.25, 0.5, 0.75]) {
+      points.push([left + width * fx, top + height * fy]);
+    }
+  }
+  return points;
+};
+
 // info 遮挡消失去抖时长（ms）：退场动画/React 重渲染会瞬时移除再重建浮层节点，
 // info 若立即通知恢复会触发"隐藏→恢复→再隐藏"的截图风暴与视觉抖动，
 // info 恢复通知延迟确认（遮挡出现仍立即通知，保证浮层尽快可见）
@@ -99,6 +133,8 @@ export class OverlayDetector {
   private falseDebounceTimer: number | null = null;
   // info 最近一次遮挡判定细节（诊断用）
   private lastHits: OverlayHit[] = [];
+  // info 判定调度标记：合并同一帧内的高频结构变化，避免流式输出反复触发命中测试
+  private evaluateScheduled = false;
 
   /** 遮挡状态变化事件（obscured=true 浮层出现 / false 全部关闭） */
   readonly onDidChange = (listener: (obscured: boolean) => void) => {
@@ -153,14 +189,14 @@ export class OverlayDetector {
       return;
     }
     // info 结构监听：浮层挂载/卸载触发重判定（subtree 监听 body，覆盖 portal 挂载）
-    this.structuralObserver = new MutationObserver(() => this.evaluate());
+    this.structuralObserver = new MutationObserver(() => this.scheduleEvaluate());
     this.structuralObserver.observe(document.body, {
       childList: true,
       subtree: true,
     });
     // info 容器几何监听：容器移动/缩放后与浮层的相对关系变化，需重判定
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => this.evaluate());
+      this.resizeObserver = new ResizeObserver(() => this.scheduleEvaluate());
       this.resizeObserver.observe(container);
     }
     // info 滚动监听：页面坐标变化影响相交计算（本项目布局固定，兜底）
@@ -191,9 +227,30 @@ export class OverlayDetector {
     ) {
       this.lastScrollX = window.scrollX;
       this.lastScrollY = window.scrollY;
-      this.evaluate();
+      this.scheduleEvaluate();
     }
   };
+
+  /** 合并同一帧内的高频重判定请求（流式输出/滚动期间只做一次命中测试） */
+  private scheduleEvaluate(): void {
+    if (this.destroyed || this.evaluateScheduled) {
+      return;
+    }
+    this.evaluateScheduled = true;
+    const run = (): void => {
+      this.evaluateScheduled = false;
+      // info 已销毁或已解绑时丢弃过期回调
+      if (!this.destroyed && this.container) {
+        this.evaluate();
+      }
+    };
+    // info 优先跟随渲染帧；无 rAF 环境（测试/旧内核）退回宏任务
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(run);
+      return;
+    }
+    window.setTimeout(run, 0);
+  }
 
   /** 核心：重新扫描浮层并判定是否与容器相交遮挡 */
   private evaluate(): void {
@@ -216,7 +273,7 @@ export class OverlayDetector {
     for (const element of elements) {
       seen.add(element);
       if (!this.elementObservers.has(element)) {
-        const observer = new MutationObserver(() => this.evaluate());
+        const observer = new MutationObserver(() => this.scheduleEvaluate());
         observer.observe(element, {
           attributes: true,
           attributeFilter: ['style', 'class'],
@@ -259,6 +316,13 @@ export class OverlayDetector {
           kind: element.dataset.edgeOverlay ?? '',
           rect,
         });
+      }
+    }
+    // info 3.5 兜底：按真实命中层级采样，任何绘制在占位区上方的外部 DOM 元素都算遮挡
+    // info （AI 侧栏的历史会话/模型选择等自定义浮层没有 data-edge-overlay，不能只认类名清单）
+    for (const hit of this.probeOverlayHits()) {
+      if (!hits.some((item) => item.element === hit.element)) {
+        hits.push(hit);
       }
     }
     this.lastHits = hits;
@@ -306,6 +370,64 @@ export class OverlayDetector {
     for (const listener of this.listeners) {
       listener(this.lastObscured);
     }
+  }
+
+  /** 真实命中采样：返回绘制在视图占位区之上的外部浮层集合（不依赖类名标记） */
+  private probeOverlayHits(): OverlayHit[] {
+    const container = this.container;
+    if (!container) {
+      return [];
+    }
+    const rect = container.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) {
+      return [];
+    }
+    const hits: OverlayHit[] = [];
+    const seen = new Set<HTMLElement>();
+    for (const [clientX, clientY] of collectOverlayProbePoints(rect)) {
+      const element = this.findExternalOverlayAt(clientX, clientY);
+      if (!element || seen.has(element)) {
+        continue;
+      }
+      seen.add(element);
+      const elementRect = element.getBoundingClientRect();
+      hits.push({
+        element,
+        kind: element.dataset.edgeOverlay || 'hit-tested',
+        rect: {
+          x: elementRect.x + window.scrollX,
+          y: elementRect.y + window.scrollY,
+          width: elementRect.width,
+          height: elementRect.height,
+        },
+      });
+    }
+    return hits;
+  }
+
+  /** 指定视口坐标处最上层的外部浮层元素；命中视图自身占位层时返回 null */
+  private findExternalOverlayAt(clientX: number, clientY: number): HTMLElement | null {
+    const container = this.container;
+    if (!container) {
+      return null;
+    }
+    for (const element of document.elementsFromPoint(clientX, clientY)) {
+      // info 透明捕获层不参与判定，继续向下寻找其下方真实浮层
+      if (isExcludedFromHitTest(element)) {
+        continue;
+      }
+      // info 命中容器自身/内部节点 = 该采样点仍是视图占位区，没有浮层
+      if (container.contains(element)) {
+        return null;
+      }
+      // info 容器宿主（WebView 外层壳）及其铺底层属于视图自身，不算外部遮挡
+      const host = container.parentElement;
+      if (host && host.contains(element)) {
+        return null;
+      }
+      return element instanceof HTMLElement ? element : null;
+    }
+    return null;
   }
 
   /** 取消判定挂起的微任务（宿主 detach 时防过期回调） */
