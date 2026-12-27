@@ -1,6 +1,4 @@
 import React, { useCallback, useState } from 'react';
-import { useSelector } from 'react-redux';
-import { AllReducers } from '../../../../reducers';
 import { MenuDict } from '../../consts/menuDict';
 import { SettingsMenu } from '../../types';
 import SettingsData from '../../../../consts/settingsData';
@@ -21,10 +19,6 @@ export const SettingNav = ({
   onSystemSearch,
 }: NavProps) => {
   const [menu, setMenu] = useState<SettingsMenu>(SettingsData);
-
-  const userName = useSelector(
-    (state: AllReducers) => state.setting.person.name
-  );
 
   const handleSearch = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -51,24 +45,12 @@ export const SettingNav = ({
       onSystemSearch(value);
       setMenu(newMenu as SettingsMenu);
     },
-    [onSystemSearch]
+    [onSystemSearch],
   );
 
   return (
     <nav className={nav}>
       <div className="nav_top">
-        <div className="account" onClick={() => onSetPage('Accounts')}>
-          <img
-            src="img/settings/defAccount.webp"
-            alt=""
-            height={60}
-            width={60}
-          />
-          <div>
-            <p>{userName}</p>
-            <p>本地账户</p>
-          </div>
-        </div>
         <input
           value={systemSearch}
           type="text"

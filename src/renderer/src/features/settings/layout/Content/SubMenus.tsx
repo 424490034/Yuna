@@ -15,11 +15,7 @@ import { SwitchTransition } from '../../../../components/SwitchTransition';
 
 type SubMenusProps = {
   menuKey: keyof typeof MenuDict;
-  updating: boolean;
-  upModalOpen: boolean;
-  onSetUpdating: (data: boolean) => void;
   onSetPage: (data: string) => void;
-  onSetupModalOpen: (data: boolean) => void;
   onWallAndTheme: (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => void;
   onSetNav: (data: string) => void;
 };
@@ -27,10 +23,7 @@ type SubMenusProps = {
 export const SubMenus = ({
   menuKey,
   onSetPage,
-  updating,
   onWallAndTheme,
-  onSetUpdating,
-  onSetupModalOpen,
   onSetNav,
 }: SubMenusProps) => {
   const [childMenu, setChildMenu] = useState<SettingSubChildMenu>({
@@ -58,7 +51,7 @@ export const SubMenus = ({
         });
       }
     },
-    []
+    [],
   );
 
   const menuJoinKey = useMemo(() => {
@@ -79,7 +72,7 @@ export const SubMenus = ({
   const findMenuByKey = useCallback(
     (
       tree: SettingSubMenuType[],
-      targetKey: string
+      targetKey: string,
     ): SettingSubMenuType | null => {
       for (const item of tree) {
         if (item.menuKey === targetKey) {
@@ -94,14 +87,14 @@ export const SubMenus = ({
       }
       return null; // 如果未找到，返回 null
     },
-    []
+    [],
   );
 
   const findMenuPath = useCallback(
     (
       tree: SettingSubMenuType[],
       targetKey: string,
-      path: SettingSubMenuType[] = []
+      path: SettingSubMenuType[] = [],
     ): SettingSubMenuType[] => {
       for (const item of tree) {
         const currentPath = [...path, item]; // 将当前节点加入路径
@@ -117,7 +110,7 @@ export const SubMenus = ({
       }
       return []; // 未找到返回空数组
     },
-    []
+    [],
   );
 
   const handleToCustomMenus = useCallback(
@@ -133,7 +126,7 @@ export const SubMenus = ({
             names: string[];
             menuKeys: SettingsMenuKeys[];
           },
-          pur: SettingSubMenuType
+          pur: SettingSubMenuType,
         ) => {
           const nameList: string[] = [];
           const menuKeyList: SettingsMenuKeys[] = [];
@@ -152,7 +145,7 @@ export const SubMenus = ({
         {
           names: [],
           menuKeys: [],
-        }
+        },
       );
 
       if (names.length > 0 && menuKeys.length > 0) {
@@ -163,7 +156,7 @@ export const SubMenus = ({
         });
       }
     },
-    [findMenuPath]
+    [findMenuPath],
   );
   return (
     <main
@@ -190,7 +183,10 @@ export const SubMenus = ({
                   index !== childMenu.name.length - 1 ? 'disabled_color' : ''
                 }
                 onClick={() => {
-                  if (index !== childMenu.name.length && childMenu.menuKey[index]) {
+                  if (
+                    index !== childMenu.name.length &&
+                    childMenu.menuKey[index]
+                  ) {
                     handleToCustomMenus(childMenu.menuKey[index]);
                   }
                 }}
@@ -202,11 +198,8 @@ export const SubMenus = ({
           })}
       </MenuTitle>
       <SettingConfigProvider
-        updating={updating}
         onSetPage={onSetPage}
         onWallAndTheme={onWallAndTheme}
-        onSetUpdating={onSetUpdating}
-        onSetupModalOpen={onSetupModalOpen}
         onToChildMenu={handleToChildMenu}
         childMenu={childMenu}
       >

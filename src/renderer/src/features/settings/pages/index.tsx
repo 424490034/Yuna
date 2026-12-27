@@ -3,7 +3,6 @@ import { SettingsMenuKeys } from '../../../consts/settingsData/SettingsMenuKeys'
 import { SettingSubChildMenu, SettingSubMenuType } from '../types';
 import { YuanPlatformShortcut } from './YuanPlatformShortcut';
 import { DesktopAppShortcut } from './DesktopAppShortcut';
-import { AIAgentAppConfig } from './AIAgentAppConfig';
 import { SecurityPage } from './Security';
 import { ApplicationSettingsPage } from './ApplicationSettings';
 import { SystemUpdatePage } from './SystemUpdate';
@@ -26,7 +25,6 @@ export const SettingsPagesComp = (props: SettingsPagesCompProps) => {
         <YuanPlatformShortcut {...props} />
       ),
       [SettingsMenuKeys.DesktopAppShortcut]: <DesktopAppShortcut {...props} />,
-      [SettingsMenuKeys.YuanPlatformAIAgentConfig]: <AIAgentAppConfig />,
       [SettingsMenuKeys.Security]: <SecurityPage />,
       [SettingsMenuKeys.ApplicationSettings]: <ApplicationSettingsPage />,
       [SettingsMenuKeys.SystemUpdate]: <SystemUpdatePage />,

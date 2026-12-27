@@ -5,36 +5,27 @@ import { SettingSubChildMenu, SettingSubMenuType } from '../types';
 type SettingConfigProviderProps = {
   childMenu: SettingSubChildMenu;
   children: ReactNode;
-  updating: boolean;
   onSetPage: (data: string) => void;
   onWallAndTheme: (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => void;
-  onSetUpdating: (data: boolean) => void;
-  onSetupModalOpen: (data: boolean) => void;
   onToChildMenu: (
     childMenu: SettingSubChildMenu,
-    menu: SettingSubMenuType
+    menu: SettingSubMenuType,
   ) => void;
 };
 
 type SettingConfig = {
-  updating: boolean;
   childMenu: SettingSubChildMenu;
   onSetPage: (data: string) => void;
   onWallAndTheme: (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => void;
-  onSetUpdating: (data: boolean) => void;
-  onSetupModalOpen: (data: boolean) => void;
   onToChildMenu: (
     childMenu: SettingSubChildMenu,
-    menu: SettingSubMenuType
+    menu: SettingSubMenuType,
   ) => void;
 };
 
 const InitialUseSettingConfig: SettingConfig = {
-  updating: false,
   childMenu: {} as SettingSubChildMenu,
   onToChildMenu: () => undefined,
-  onSetupModalOpen: () => undefined,
-  onSetUpdating: () => undefined,
   onWallAndTheme: () => undefined,
   onSetPage: () => undefined,
 };

@@ -11,8 +11,6 @@ export enum SettingsMenuKeys {
   WallpaperShortcutConfig = 'WALLPAPER_SHORTCUT_CONFIG',
   // info 应用快捷方式 => 快捷方式配置页 => 系统自带应用快捷键配置
   YuanSystemShortcutConfig = 'YUAN_SYSTEM_SHORTCUT_CONFIG',
-  // info 乐享AI => 密钥配置页
-  YuanPlatformAIAgentConfig = 'YUAN_PLATFORM_AI_AGENT_CONFIG',
   // info 外部访问安全 => TOTP 绑定管理页
   Security = 'SECURITY',
   // info 应用设置 => 启动、关闭、托盘与任务栏行为

@@ -235,9 +235,12 @@ export const SettingMainWrapper = styled.div`
           align-items: center;
 
           .device_img {
-            height: 70px;
-            border: 4px solid black;
-            border-radius: 4px;
+            width: 64px;
+            height: 64px;
+            object-fit: contain;
+            border-radius: 12px;
+            background: ${Color.SettingsPrimaryTint};
+            padding: 10px;
           }
           .column_device {
             margin-left: 16px;
@@ -248,9 +251,6 @@ export const SettingMainWrapper = styled.div`
             }
             .device_model {
               color: rgb(var(--txt_clr-rgb) / 90%);
-            }
-            .device_rename {
-              color: var(--clrPrm);
             }
           }
         }
@@ -263,6 +263,11 @@ export const SettingMainWrapper = styled.div`
             align-items: center;
             border-radius: 4px;
             padding: 8px;
+            border: none;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
             &:hover {
               background: rgb(var(--txt_clr-rgb) / 5%);
             }
@@ -270,12 +275,6 @@ export const SettingMainWrapper = styled.div`
             p {
               font-weight: 500;
               padding: 0 12px;
-
-              .column_lower {
-                color: rgb(var(--txt_clr-rgb) / 60%);
-                font-size: 13px;
-                font-weight: 400;
-              }
             }
           }
         }
@@ -353,7 +352,9 @@ export const SettingMainWrapper = styled.div`
             }
 
             .selected {
-              box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--clrPrm);
+              box-shadow:
+                0 0 0 2px var(--bg),
+                0 0 0 4px var(--clrPrm);
               border-radius: 2px;
             }
           }
