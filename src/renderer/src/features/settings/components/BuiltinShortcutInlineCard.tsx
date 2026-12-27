@@ -4,8 +4,8 @@ import { SettingsPagesCompProps } from '../pages';
 import { Icon } from '../../../components/General';
 import { IconPack } from '../../../components/Icon';
 import { IIconProps } from '@icon-park/react/lib/runtime';
-import { Power, Send, Up, Workbench } from '@icon-park/react';
-import { BasicsCSSTransition } from '../../../components/basicsCSSTransition';
+import { Down, Power, Send, Workbench } from '@icon-park/react';
+import { AutoHeightTransition } from './AutoHeightTransition';
 import { FontSize } from '../../../styles/FontSize';
 import { Switch } from '../../../components/Form/Switch';
 import { Button, Space, Tooltip } from 'antd';
@@ -235,11 +235,11 @@ export const BuiltinShortcutInlineCard = ({ menu }: ShortcutCardProps) => {
             <p className="tile_desc">{menu.desc}</p>
           </div>
           <TopIconWrapper className={showInfo ? 'showInfo' : undefined}>
-            <IconPack Comp={Up} size={20} />
+            <IconPack Comp={Down} size={20} />
           </TopIconWrapper>
         </div>
       </ShortcutTile>
-      <BasicsCSSTransition model="bottom" appear show={showInfo}>
+      <AutoHeightTransition appear show={showInfo}>
         <InfoWrapper className={showInfo ? 'show' : undefined}>
           <div style={{ paddingRight: 16, marginBottom: 7 }} className="tile">
             <span className="settingsIcon">
@@ -351,7 +351,7 @@ export const BuiltinShortcutInlineCard = ({ menu }: ShortcutCardProps) => {
             </Space.Compact>
           </div>
         </InfoWrapper>
-      </BasicsCSSTransition>
+      </AutoHeightTransition>
     </>
   );
 };
