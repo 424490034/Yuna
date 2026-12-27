@@ -15,6 +15,8 @@ import type { YunaShellAPI } from '../types/yunaShell';
 const ASYNC_WINDOW_OPEN_URL = '/yuna/window/open';
 const ASYNC_WINDOW_MANAGE_URL = '/yuna/window/manage';
 const ASYNC_WINDOW_SIGNAL_URL = '/yuna/window/signal';
+/** IDE 自动更新 RPC（检查、下载、安装、状态与下载目录） */
+const IDE_UPDATE_RPC_URL = '/ide/update/rpc';
 
 /** 走平台真壳的窗口类 channel 集合 */
 const PLATFORM_WINDOW_CHANNELS = new Set<string>([
@@ -93,6 +95,19 @@ export const createPlatformYunaShell = (): YunaShellAPI => {
   const mockShell = createYunaShellMock() as unknown as YunaShellAPI;
 
   const invoke = async (channel: string, ...args: unknown[]): Promise<unknown> => {
+    // info 自动更新走主进程真实更新器，不再回落到浏览器演示 mock
+    if (channel.startsWith('auto-update:')) {
+      try {
+        const payload = (args[0] ?? {}) as Record<string, unknown>;
+        const response = await axiosInstance.post(IDE_UPDATE_RPC_URL, {
+          ...payload,
+          action: channel,
+        });
+        return response.data;
+      } catch {
+        return { ok: false, error: 'update-service-unreachable' };
+      }
+    }
     // info 非窗口类 channel 一律委托 mock（含终端/工作区/线程等既有链路）
     if (!PLATFORM_WINDOW_CHANNELS.has(channel)) {
       return mockShell.invoke(channel, ...args);

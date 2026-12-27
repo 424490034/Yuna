@@ -14,6 +14,11 @@ import {
   resolveDisableDifferentialDownload,
   shouldRunStartupAutoCheck,
 } from './autoUpdateSettingsCore';
+import {
+  cleanupInstalledUpdateInstaller,
+  recordPendingInstallerCleanup,
+} from './appUpdateCleanup';
+import { downloadFullUpdateViaCenter } from './appUpdateDownloadTransport';
 
 /** electron-updater 独立 session 分区名 */
 const UPDATER_SESSION_PARTITION = 'electron-updater';
@@ -56,7 +61,7 @@ async function applyDownloadProxyToUpdaterSession(): Promise<void> {
 }
 
 /** 更新状态类型 */
-type UpdaterStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+type UpdaterStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'paused' | 'downloaded' | 'error';
 
 /** 更新状态信息接口 */
 export interface UpdaterStatusInfo {
@@ -84,6 +89,9 @@ export class AppUpdater {
 
   /** 自动安装倒计时剩余秒数 */
   private _autoInstallCountdown = 0;
+
+  /** 当前更新下载任务（并发调用复用，避免重复覆盖下载器） */
+  private _downloadPromise: Promise<void> | null = null;
 
   /** 自动安装倒计时延迟（秒） */
   private static readonly AUTO_INSTALL_DELAY_SECONDS = 5;
@@ -271,15 +279,50 @@ export class AppUpdater {
     }
   }
 
-  /** 下载更新 */
-  async downloadUpdate(): Promise<void> {
+  /** 下载更新（同一时刻只执行一轮） */
+  downloadUpdate(): Promise<void> {
+    if (this._downloadPromise) return this._downloadPromise;
+    const run = this._runDownloadUpdate();
+    this._downloadPromise = run;
+    const clear = (): void => {
+      if (this._downloadPromise === run) this._downloadPromise = null;
+    };
+    run.then(clear, clear);
+    return run;
+  }
+
+  /** 执行一轮更新下载并按最终结果上报错误 */
+  private async _runDownloadUpdate(): Promise<void> {
     await applyDownloadProxyToUpdaterSession();
     /* 下载前按最新设置决定是否禁用差分下载（切换开关后无需重启） */
-    autoUpdater.disableDifferentialDownload = resolveDisableDifferentialDownload(
-      readAutoUpdateSettings(),
-    );
+    const disableDifferential = resolveDisableDifferentialDownload(readAutoUpdateSettings());
+    autoUpdater.disableDifferentialDownload = disableDifferential;
     try {
-      await autoUpdater.downloadUpdate();
+      if (!disableDifferential) {
+        await autoUpdater.downloadUpdate();
+        return;
+      }
+      const version =
+        typeof this._status.info?.version === 'string' ? this._status.info.version : 'unknown';
+      const files = await downloadFullUpdateViaCenter({
+        version,
+        onPaused: (progress) => {
+          this._updateStatus({ status: 'paused', progress: { ...progress } });
+        },
+        onTaskError: (message) => {
+          this._updateStatus({
+            status: 'error',
+            error: `下载失败：${message}。可在下载中心重试或取消该任务`,
+          });
+        },
+      });
+      if (files.length > 0) {
+        try {
+          await recordPendingInstallerCleanup(files, version);
+        } catch (error) {
+          log.warn('[AppUpdater] 登记更新安装包清理记录失败', error);
+        }
+      }
     } catch (error) {
       this._updateStatus({ status: 'error', error: (error as Error).message || String(error) });
       throw error;
@@ -345,5 +388,8 @@ export function getAppUpdater(): AppUpdater | null {
 /** 创建并保存全局 AppUpdater 实例 */
 export function createAppUpdater(): AppUpdater {
   appUpdaterInstance = new AppUpdater();
+  void cleanupInstalledUpdateInstaller().catch((error: unknown) => {
+    log.warn('[AppUpdater] 启动清理更新安装包失败', error);
+  });
   return appUpdaterInstance;
 }

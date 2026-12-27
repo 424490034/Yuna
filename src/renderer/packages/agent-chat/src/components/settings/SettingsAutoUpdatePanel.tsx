@@ -14,6 +14,15 @@ type AppVersionInfo = {
 	version?: string;
 };
 
+/** 自动更新 RPC 失败响应 */
+type AutoUpdateFailure = {
+	ok?: boolean;
+	error?: string;
+};
+
+/** 自动更新 RPC 响应 */
+type AutoUpdateResponse = AutoUpdateStatus | AutoUpdateFailure;
+
 /** 自动更新设置面板 */
 export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps) {
 	const { t } = useI18n();
@@ -37,6 +46,20 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 	const downloadingRef = useRef(false);
 	/** 安装在途标记（防重复触发） */
 	const installingRef = useRef(false);
+
+	/** 将更新 RPC 错误转为本地化可读文案 */
+	const describeUpdateError = useCallback(
+		(error?: string): string => {
+			if (error === 'update-service-unreachable') {
+				return t('settings.autoUpdate.serviceUnreachable');
+			}
+			if (error === 'update-not-ready') {
+				return t('settings.autoUpdate.notReady');
+			}
+			return error || t('settings.autoUpdate.error');
+		},
+		[t],
+	);
 
 	/** 获取当前应用版本 */
 	useEffect(() => {
@@ -62,6 +85,9 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 			if (status.state !== 'downloading') {
 				setDownloading(false);
 			}
+			if (status.state === 'error') {
+				setInstalling(false);
+			}
 		});
 		return () => unsubscribe?.();
 	}, [shell]);
@@ -72,15 +98,23 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 		shell
 			.invoke('auto-update:get-status')
 			.then((r) => {
-				const status = r as AutoUpdateStatus | null;
-				if (status && typeof status === 'object' && typeof status.state === 'string') {
+				const status = r as AutoUpdateResponse | null;
+				if (status && 'state' in status && typeof status.state === 'string') {
 					setUpdateStatus(status);
+				} else {
+					setUpdateStatus({
+						state: 'error',
+						message: describeUpdateError(status && 'error' in status ? status.error : undefined),
+					});
 				}
 			})
-			.catch(() => {
-				/* 初始状态读取失败时保持 idle，手动检查可重试 */
+			.catch((error: unknown) => {
+				setUpdateStatus({
+					state: 'error',
+					message: describeUpdateError(error instanceof Error ? error.message : undefined),
+				});
 			});
-	}, [shell]);
+	}, [describeUpdateError, shell]);
 
 	/** 检查更新（在途禁用，结果按状态渲染） */
 	const handleCheckForUpdates = useCallback(async () => {
@@ -88,17 +122,25 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 		checkingRef.current = true;
 		setChecking(true);
 		try {
-			const status = (await shell.invoke('auto-update:check')) as AutoUpdateStatus | null;
-			if (status && typeof status === 'object' && typeof status.state === 'string') {
+			const status = (await shell.invoke('auto-update:check')) as AutoUpdateResponse | null;
+			if (status && 'state' in status && typeof status.state === 'string') {
 				setUpdateStatus(status);
+			} else {
+				setUpdateStatus({
+					state: 'error',
+					message: describeUpdateError(status && 'error' in status ? status.error : undefined),
+				});
 			}
 		} catch (e) {
-			setUpdateStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });
+			setUpdateStatus({
+				state: 'error',
+				message: describeUpdateError(e instanceof Error ? e.message : undefined),
+			});
 		} finally {
 			checkingRef.current = false;
 			setChecking(false);
 		}
-	}, [shell]);
+	}, [describeUpdateError, shell]);
 
 	/** 下载更新（在途禁用，失败展示错误卡片） */
 	const handleDownloadUpdate = useCallback(async () => {
@@ -111,15 +153,18 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 				error?: string;
 			} | null;
 			if (result && result.ok === false) {
-				setUpdateStatus({ state: 'error', message: result.error || t('settings.autoUpdate.error') });
+				setUpdateStatus({ state: 'error', message: describeUpdateError(result.error) });
 			}
 		} catch (e) {
-			setUpdateStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });
+			setUpdateStatus({
+				state: 'error',
+				message: describeUpdateError(e instanceof Error ? e.message : undefined),
+			});
 		} finally {
 			downloadingRef.current = false;
 			setDownloading(false);
 		}
-	}, [shell, t]);
+	}, [describeUpdateError, shell]);
 
 	/** 安装已下载更新并重启（在途禁用） */
 	const handleInstallUpdate = useCallback(async () => {
@@ -132,15 +177,18 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 				error?: string;
 			} | null;
 			if (result && result.ok === false) {
-				setUpdateStatus({ state: 'error', message: result.error || t('settings.autoUpdate.error') });
+				setUpdateStatus({ state: 'error', message: describeUpdateError(result.error) });
 			}
 		} catch (e) {
-			setUpdateStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });
+			setUpdateStatus({
+				state: 'error',
+				message: describeUpdateError(e instanceof Error ? e.message : undefined),
+			});
 		} finally {
 			installingRef.current = false;
 			setInstalling(false);
 		}
-	}, [shell, t]);
+	}, [describeUpdateError, shell]);
 
 	/** 二次确认后安装已下载更新 */
 	const handleConfirmInstall = useCallback(() => {
@@ -164,6 +212,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 			/* 详情卡片已展示完整状态，版本卡片不再重复文案 */
 			case 'available':
 			case 'downloading':
+			case 'paused':
 			case 'downloaded':
 			case 'error':
 				return '';
@@ -184,7 +233,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 			<div className="ref-settings-agent-card">
 				<div className="ref-settings-agent-card-row">
 					<div>
-						<div className="ref-settings-agent-card-title">coding agent v{currentVersion}</div>
+						<div className="ref-settings-agent-card-title">Yuna v{currentVersion}</div>
 						{statusSummary && <p className="ref-settings-agent-card-desc">{statusSummary}</p>}
 					</div>
 					<button
@@ -250,6 +299,21 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 										({formatBytes(updateStatus.progress.bytesPerSecond)}/s)
 									</span>
 								)}
+							</p>
+						</div>
+					</div>
+				</div>
+			)}
+
+			{updateStatus.state === 'paused' && (
+				<div className="ref-settings-agent-card ref-settings-b1b-row-gap-lg">
+					<div className="ref-settings-agent-card-row">
+						<div className="ref-settings-b1b-flex-col">
+							<div className="ref-settings-agent-card-title">
+								{t('settings.autoUpdate.paused')} {updateStatus.progress.percent.toFixed(1)}%
+							</div>
+							<p className="ref-settings-agent-card-desc">
+								{t('settings.autoUpdate.pausedHint')}
 							</p>
 						</div>
 					</div>

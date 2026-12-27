@@ -9,8 +9,12 @@ import { app } from 'electron';
 import * as path from 'node:path';
 import type { LogicFuncProps } from '../../router';
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
+import { broadcastToAllWindows } from '../../utils/ipcBroadcast';
 import { getAppUpdater, type AppUpdater } from '../../../openclaw/updater';
 import { shouldPromptForUpdate } from '../../../openclaw/updater/updateVersionPromptCore';
+
+/** 自动更新状态推送通道（IDE 窗口与桌面主窗口共用） */
+const AUTO_UPDATE_STATUS_CHANNEL = 'yuna-shell:autoUpdateStatusChanged';
 
 /** 渲染层 AutoUpdateStatus 契约（ipcTypes.ts 同构） */
 export type IdeAutoUpdateStatus =
@@ -19,6 +23,7 @@ export type IdeAutoUpdateStatus =
   | { state: 'available'; info: { version: string; releaseDate?: string; releaseNotes?: string } }
   | { state: 'not-available'; reason?: 'unsupported' }
   | { state: 'downloading'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
+  | { state: 'paused'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
   | { state: 'downloaded'; platform: string; isSigned: boolean; downloadPath?: string }
   | { state: 'error'; message: string };
 
@@ -90,6 +95,16 @@ function mapStatus(host: HostUpdaterStatus, currentVersion: string): IdeAutoUpda
           transferred: Number(progress.transferred ?? 0),
         },
       };
+    case 'paused':
+      return {
+        state: 'paused',
+        progress: {
+          percent: Number(progress.percent ?? 0),
+          bytesPerSecond: Number(progress.bytesPerSecond ?? 0),
+          total: Number(progress.total ?? 0),
+          transferred: Number(progress.transferred ?? 0),
+        },
+      };
     case 'downloaded':
       return {
         state: 'downloaded',
@@ -115,7 +130,7 @@ function currentStatus(): IdeAutoUpdateStatus {
   return mapStatus(instance.getStatus() as HostUpdaterStatus, instance.getCurrentVersion());
 }
 
-/** 状态变化推送到全部 IDE 窗口（去重） */
+/** 状态变化推送到 IDE 窗口与桌面窗口（去重） */
 function pushStatusIfChanged(): void {
   const status = currentStatus();
   const key = JSON.stringify(status);
@@ -123,7 +138,9 @@ function pushStatusIfChanged(): void {
     return;
   }
   lastPushedState = key;
-  broadcastToYunaWindows('yuna-shell:autoUpdateStatusChanged', status);
+  broadcastToYunaWindows(AUTO_UPDATE_STATUS_CHANNEL, status);
+  // info 桌面设置窗口与壁纸窗口同样订阅同一状态契约，避免各窗口重复推导更新阶段
+  broadcastToAllWindows(null, AUTO_UPDATE_STATUS_CHANNEL, status);
 }
 
 /** /ide/update/rpc 入口 */
@@ -163,6 +180,9 @@ export default async function (
       if (!instance) {
         return { ok: false, error: 'updater-unavailable' };
       }
+      if (instance.getStatus().status !== 'available') {
+        return { ok: false, error: 'update-not-ready' };
+      }
       try {
         await instance.downloadUpdate();
         return { ok: true };
@@ -174,6 +194,9 @@ export default async function (
     case 'auto-update:install': {
       if (!instance) {
         return { ok: false, error: 'updater-unavailable' };
+      }
+      if (instance.getStatus().status !== 'downloaded') {
+        return { ok: false, error: 'update-not-ready' };
       }
       instance.quitAndInstall();
       return { ok: true };

@@ -16,6 +16,7 @@ export type DownloadTaskSourceId =
   | 'ide.filee.metadata'
   | 'ide.filee.engine'
   | 'ide.pet-pack.market'
+  | 'app.update'
 
 /** 全部来源，用于运行时校验 */
 export const DOWNLOAD_TASK_SOURCE_IDS: readonly DownloadTaskSourceId[] = [
@@ -32,6 +33,7 @@ export const DOWNLOAD_TASK_SOURCE_IDS: readonly DownloadTaskSourceId[] = [
   'ide.filee.metadata',
   'ide.filee.engine',
   'ide.pet-pack.market',
+  'app.update',
 ]
 
 /**
@@ -50,9 +52,10 @@ export function isDownloadTaskSourceId(value: unknown): value is DownloadTaskSou
  */
 export function downloadTaskSourceGroup(
   source: DownloadTaskSourceId,
-): 'local-model' | 'gptsovits' | 'filee' | 'pet-pack' {
+): 'local-model' | 'gptsovits' | 'filee' | 'pet-pack' | 'app-update' {
   if (source.startsWith('ide.local-model.')) return 'local-model'
   if (source.startsWith('ide.gptsovits.')) return 'gptsovits'
   if (source.startsWith('ide.pet-pack.')) return 'pet-pack'
+  if (source === 'app.update') return 'app-update'
   return 'filee'
 }

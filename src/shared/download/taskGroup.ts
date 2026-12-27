@@ -8,6 +8,7 @@ export type DownloadTaskGroupKind =
   | 'gptsovits.engine'
   | 'local-model'
   | 'pet-pack'
+  | 'app-update'
 
 /** 下载批次元数据 */
 export interface DownloadTaskGroupMeta {

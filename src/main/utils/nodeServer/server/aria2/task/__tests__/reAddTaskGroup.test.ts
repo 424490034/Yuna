@@ -5,6 +5,10 @@ import {
   getTaskSourceRegistry,
   registerTaskSource,
 } from '../../../../../aria2/taskSourceRegistry';
+import {
+  subscribeTaskSourceReplacement,
+  type TaskSourceReplacementEvent,
+} from '../../../../../aria2/taskSourceEvents';
 import { reAddTaskCore } from '../reAddTask';
 
 /** 旧任务批次 */
@@ -108,5 +112,23 @@ describe('reAddTaskCore 批次', () => {
         title: expect.stringContaining('重试'),
       }),
     );
+  });
+
+  it('重试成功后通知调用方新任务 gid', async () => {
+    const events: TaskSourceReplacementEvent[] = [];
+    const unsubscribe = subscribeTaskSourceReplacement((event) => events.push(event));
+    try {
+      await reAddTaskCore({ gid: 'gid-1', mode: 'retry' });
+    } finally {
+      unsubscribe();
+    }
+    expect(events).toEqual([
+      {
+        previousGid: 'gid-1',
+        nextGid: 'new-gid',
+        source: 'ide.filee.engine',
+        group,
+      },
+    ]);
   });
 });

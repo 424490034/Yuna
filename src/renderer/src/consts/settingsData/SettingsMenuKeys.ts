@@ -17,5 +17,7 @@ export enum SettingsMenuKeys {
   Security = 'SECURITY',
   // info 应用设置 => 启动、关闭、托盘与任务栏行为
   ApplicationSettings = 'APPLICATION_SETTINGS',
+  // info 系统更新 => Yuna 软件更新与自动更新偏好
+  SystemUpdate = 'SYSTEM_UPDATE',
   Init = 'INIT',
 }

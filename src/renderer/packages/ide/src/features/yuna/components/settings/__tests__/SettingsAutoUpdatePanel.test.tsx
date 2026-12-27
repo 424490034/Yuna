@@ -67,7 +67,7 @@ describe('SettingsAutoUpdatePanel', () => {
 	it('展示当前版本并区分「不支持」与「已是最新版本」，且检查按钮可重试', async () => {
 		const unsupported = makeShell({ state: 'not-available', reason: 'unsupported' });
 		const view = renderPanel(unsupported.shell);
-		expect(await screen.findByText('coding agent v0.0.6')).toBeInTheDocument();
+		expect(await screen.findByText('Yuna v0.0.6')).toBeInTheDocument();
 		expect(await screen.findByText('当前环境不支持自动更新（开发模式）')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled();
 		view.unmount();
@@ -84,7 +84,7 @@ describe('SettingsAutoUpdatePanel', () => {
 			{ checkResult: { state: 'available', info: { version: '0.1.0' } } },
 		);
 		renderPanel(shell);
-		await screen.findByText('coding agent v0.0.6');
+		await screen.findByText('Yuna v0.0.6');
 
 		fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
 
@@ -96,6 +96,28 @@ describe('SettingsAutoUpdatePanel', () => {
 		await waitFor(() =>
 			expect(invoke).toHaveBeenCalledWith('auto-update:download'),
 		);
+	});
+
+	it('更新服务不可达时展示本地化错误并允许重新检查', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (channel: string) => {
+			if (channel === 'settings:get') {
+				return { autoUpdate: { enabled: true, allowDifferential: true } };
+			}
+			if (channel === 'app:getVersion') return { version: '0.0.6' };
+			if (channel === 'auto-update:get-status' || channel === 'auto-update:check') {
+				return { ok: false, error: 'update-service-unreachable' };
+			}
+			return { ok: true };
+		});
+		renderPanel(shell);
+
+		expect(await screen.findByText('无法连接更新服务，请稍后重试')).toBeInTheDocument();
+		fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
+
+		await waitFor(() => expect(invoke).toHaveBeenCalledWith('auto-update:check'));
+		expect(screen.getByText('无法连接更新服务，请稍后重试')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled();
 	});
 
 	it('切换自动更新开关只写入 autoUpdate 域，保存中禁用重复点击', async () => {

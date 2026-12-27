@@ -972,6 +972,7 @@ export type AutoUpdateStatus =
 	| { state: 'available'; info: { version: string; releaseDate?: string; releaseNotes?: string } }
 	| { state: 'not-available'; reason?: 'unsupported' }
 	| { state: 'downloading'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
+	| { state: 'paused'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
 	| { state: 'downloaded'; platform: string; isSigned: boolean; downloadPath?: string }
 	| { state: 'error'; message: string };
 

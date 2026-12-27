@@ -134,13 +134,14 @@ const ProgressText = styled.span`
 
 /** 来源分组文案 */
 const SOURCE_LABEL_KEYS: Record<
-  'local-model' | 'gptsovits' | 'filee' | 'pet-pack',
+  'local-model' | 'gptsovits' | 'filee' | 'pet-pack' | 'app-update',
   string
 > = {
   'local-model': 'Local models',
   gptsovits: 'GPT-SoVITS',
   filee: 'Conversion engine',
   'pet-pack': 'Pet packs',
+  'app-update': 'App update',
 };
 
 /**

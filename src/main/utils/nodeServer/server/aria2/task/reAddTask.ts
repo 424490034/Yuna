@@ -10,6 +10,7 @@ import {
   getTaskSourceRegistry,
   registerTaskSource,
 } from '../../../../aria2/taskSourceRegistry';
+import { notifyTaskSourceReplacement } from '../../../../aria2/taskSourceEvents';
 import type { DownloadTaskGroupMeta } from '../../../../../../shared/download/taskGroup';
 import { formatOptionsForEngine } from '../../../../aria2/utils';
 import { findBtOutputConflict } from '../../../../aria2/task/btOutputConflict';
@@ -599,6 +600,12 @@ export async function reAddTaskCore({
   // 新任务继承原来源与批次
   if (sourceEntry?.source) {
     registerTaskSource(newGid, sourceEntry.source, group);
+    notifyTaskSourceReplacement({
+      previousGid: gid,
+      nextGid: newGid,
+      source: sourceEntry.source,
+      ...(group ? { group } : {}),
+    });
   }
 
   // 新任务添加成功后再移除旧任务，移除失败不影响返回

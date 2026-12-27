@@ -32,5 +32,8 @@ describe('coding agent 展示文案', () => {
     expect(ideHtml).toContain('class="boot-splash-title">coding agent</span>');
     expect(ideHtml).not.toContain('Yuna IDE');
     expect(messagesZhCN['app.help.about']).toBe('关于 coding agent');
-    expect(messagesEn['settings.autoUpdate.lead']).toContain('coding agent');
+    expect(messagesZhCN['settings.autoUpdate.lead']).toContain('Yuna');
+    expect(messagesEn['settings.autoUpdate.lead']).toContain('Yuna');
+    expect(messagesZhCN['settings.autoUpdate.lead']).not.toContain('coding agent');
+    expect(messagesEn['settings.autoUpdate.lead']).not.toContain('coding agent');
   });
