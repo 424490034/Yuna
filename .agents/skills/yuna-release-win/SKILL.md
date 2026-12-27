@@ -14,7 +14,7 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
 
 ## 适用与前置
 
-- 在仓库根目录执行；优先在 `vite` 分支操作，非 `vite` 分支先向用户确认。
+- 在仓库根目录执行；主仓后续开发与发版默认在 `main` 分支操作，`vite` 分支与 `main` 保持同一提交；非 `main` 分支先向用户确认。
 - 仅支持 Windows；需要环境变量 `GH_TOKEN` 或 `GITHUB_TOKEN`（目标仓库 Contents 写权限）。
 - 发版前确认 `package.json` 的 `repository.url` 指向 `https://github.com/424490034/Yuna.git`，且 `build.publish` 的 `owner`/`repo` 为 `424490034`/`Yuna`。
 - 确认至少一个 git remote 的 push 地址指向 `https://github.com/424490034/Yuna.git`；脚本默认按 `package.json` 自动选择匹配的远端。只有确认 `--remote` 指定远端的 push 地址也指向该仓库时，才能手动传 `--remote`。
