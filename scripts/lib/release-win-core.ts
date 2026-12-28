@@ -313,6 +313,98 @@ export function expectedReleaseAssetNames(input: { productName: string; version:
   return [installer, 'latest.yml', `${installer}.blockmap`];
 }
 
+/** latest.yml 中安装包条目的最小字段 */
+export interface LatestYmlInstallerInfo {
+  /** 安装包文件名 */
+  installerName: string;
+  /** 安装包字节数 */
+  size: number;
+  /** 安装包 sha512 Base64 摘要 */
+  sha512: string;
+}
+
+/** 从 latest.yml 原文解析安装包条目（文件名、大小、sha512）；缺失字段时抛出可读错误 */
+export function parseLatestYmlInstallerInfo(raw: string): LatestYmlInstallerInfo {
+  const urlMatched = /^\s*-\s+url:\s*(\S+)\s*$/m.exec(raw);
+  if (!urlMatched) {
+    throw new Error('latest.yml 解析失败：未找到 files 安装包条目');
+  }
+  const sizeMatched = /^\s*size:\s*(\d+)\s*$/m.exec(raw);
+  if (!sizeMatched) {
+    throw new Error('latest.yml 解析失败：未找到安装包大小 size');
+  }
+  const shaMatched = /sha512:\s*([A-Za-z0-9+/=]+)/.exec(raw);
+  if (!shaMatched) {
+    throw new Error('latest.yml 解析失败：未找到 sha512 校验和');
+  }
+  return {
+    installerName: urlMatched[1],
+    size: Number(sizeMatched[1]),
+    sha512: shaMatched[1],
+  };
+}
+
+/** 从 blockmap 原文解析全部块大小之和（即安装包字节数）；结构非法时抛出可读错误 */
+export function parseBlockmapInstallerSize(raw: string): number {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    throw new Error('blockmap 解析失败：不是合法 JSON');
+  }
+  const record =
+    typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+  const files = record && Array.isArray(record.files) ? record.files : null;
+  const entry =
+    files && files.length > 0 && typeof files[0] === 'object' && files[0] !== null
+      ? (files[0] as Record<string, unknown>)
+      : null;
+  const sizes = entry && Array.isArray(entry.sizes) ? entry.sizes : null;
+  if (!sizes || sizes.length === 0) {
+    throw new Error('blockmap 解析失败：未找到 files[0].sizes 块大小列表');
+  }
+  let total = 0;
+  for (const size of sizes) {
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) {
+      throw new Error('blockmap 解析失败：sizes 存在非法块大小');
+    }
+    total += size;
+  }
+  return total;
+}
+
+/** 校验 exe / latest.yml / blockmap 三者来自同一次构建；任一对不上即抛错阻断发版 */
+export function verifyReleaseArtifactCoherence(input: {
+  installerName: string;
+  installerSize: number;
+  installerSha512: string;
+  latestYmlRaw: string;
+  blockmapRaw: string;
+}): void {
+  const ymlInfo = parseLatestYmlInstallerInfo(input.latestYmlRaw);
+  if (ymlInfo.installerName !== input.installerName) {
+    throw new Error(
+      `发版产物校验失败：latest.yml 指向 ${ymlInfo.installerName}，与待上传安装包 ${input.installerName} 不一致，产物可能来自不同构建`,
+    );
+  }
+  if (ymlInfo.size !== input.installerSize) {
+    throw new Error(
+      `发版产物校验失败：latest.yml 声明大小 ${ymlInfo.size} 与安装包实际大小 ${input.installerSize} 不一致，latest.yml 可能来自旧构建`,
+    );
+  }
+  if (ymlInfo.sha512 !== input.installerSha512) {
+    throw new Error(
+      '发版产物校验失败：latest.yml sha512 与安装包实际校验和不一致，latest.yml 与 exe 来自不同构建；请重新完整打包后重试，禁止只重传部分资产',
+    );
+  }
+  const blockmapSize = parseBlockmapInstallerSize(input.blockmapRaw);
+  if (blockmapSize !== input.installerSize) {
+    throw new Error(
+      `发版产物校验失败：blockmap 描述大小 ${blockmapSize} 与安装包实际大小 ${input.installerSize} 不一致，blockmap 可能来自旧构建`,
+    );
+  }
+}
+
 /** 解析 GitHub 仓库地址为 owner/repo；仅接受 github.com 地址 */
 export function parseGitHubRepository(repository: unknown): GitHubRepository {
   let url: string | null = null;

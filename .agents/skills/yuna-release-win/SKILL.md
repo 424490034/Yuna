@@ -63,6 +63,7 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
 ## 必须遵守
 
 - **只打包一次**：不要先运行 `pnpm run package`、`pnpm run package:win*` 或 `pnpm run package:win:x64`；`release:win` 内已执行 Windows x64 打包，重复执行会多花约 40 分钟。
+- **三件套同源（强制）**：exe、`latest.yml`、`.blockmap` 必须来自同一次构建；`release:win` 在上传前自动校验（sha512 与块总大小），不一致直接终止发版。禁止对 release 单独手工覆盖其中一份资产；曾单独重跑过打包的产物目录禁止再用 `--skip-build` 复用。
 - **只升版本**：不要手改 `package.json`；不要回填低于当前版本的旧 tag（例如当前 `0.0.5` 时不要发 `v0.0.2`）。tag 始终由新版本推导为 `v<version>`。
 - **发版文档随版本发布**：每次发版都必须生成并发布覆盖上一版本全部改动的发版文档，写入 GitHub Release 页面正文；不得只推安装包而不写发版文档。
 - **推送目标固定为 Yuna**：`tag` 与 release 只允许发布到 `https://github.com/424490034/Yuna`。若 `package.json` 与 remote 指向的仓库不一致，先停止并修复；禁止用 `--remote` 指向旧仓库或直接向其他仓库推送。
@@ -74,6 +75,7 @@ description: Use when the user asks to release Yuna's Windows installer, bump th
 
 - 版本提交或 tag 已生成，但打包/上传失败：在同一个 HEAD 上执行 `pnpm run release:win -- --resume`；续跑会重新生成发版文档并更新到 release 正文。
 - 同一版本已有构建产物时，可在 `--resume` 基础上加 `--skip-build` 复用 `release/build`（`--skip-build` 只能与 `--resume` 一起使用）。
+- `--skip-build` 复用前脚本会先校验三件套同源；若因「latest.yml/blockmap 与 exe 来自不同构建」报错，去掉 `--skip-build` 重新完整打包，禁止只重传部分资产。
 - release 上已有同名资产：先告知用户，经同意才加 `--overwrite` 覆盖，例如 `pnpm run release:win -- --resume --skip-build --overwrite`。
 - Yuna 仓库已有同名 tag/release，或 `--resume` 时 HEAD 没有对应 tag：停止并说明，不要强推或移动 tag。
 

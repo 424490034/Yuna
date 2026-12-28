@@ -10,7 +10,15 @@
 // 需要环境变量 GH_TOKEN 或 GITHUB_TOKEN（具备目标仓库 Contents 写权限）。
 // 增值模块签名私钥路径（--skip-rust 时可省）：YUNA_SUPER_AGENT_KEY、YUNA_LOCAL_LLM_KEY。
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -25,12 +33,15 @@ import {
   parseGitHubRepository,
   parseGitRemoteVerbose,
   parseReleaseArgs,
+  parseBlockmapInstallerSize,
+  parseLatestYmlInstallerInfo,
   releaseTagForVersion,
   replacePackageVersion,
   resolveGitHubToken,
   resolveNextVersion,
   selectPreviousReleaseTag,
   syncReleaseAssets,
+  verifyReleaseArtifactCoherence,
   type GitHubRepository,
   type ReleaseCommit,
   type ReleaseFile,
@@ -84,6 +95,7 @@ const HELP_TEXT = [
   '默认行为：升级补丁版本号 → 提交 package.json 并创建 tag → 打包 Windows x64 exe → 上传 GitHub Release。',
   '发版文档：自动汇总上一版本 tag 以来的全部改动，写入 GitHub Release 页面正文。',
   'release tag 固定为 v<版本号>；只推送 tag 到 GitHub 远端，分支不自动推送。',
+  '产物校验：上传前自动校验 exe、latest.yml 与 blockmap 来自同一次构建，不一致直接终止发版。',
   '',
   '选项:',
   '  --version <x.y.z>           指定新版本（必须高于 package.json 当前版本）',
@@ -265,6 +277,41 @@ interface RustModuleBuildInput {
 // 计算文件原始字节的 SHA-256 十六进制摘要
 function readFileSha256(absolutePath: string): string {
   return createHash('sha256').update(readFileSync(absolutePath)).digest('hex');
+}
+
+// 流式计算文件 sha512 并输出 Base64，避免 GB 级安装包整读进内存
+function hashFileSha512Base64(filePath: string): Promise<string> {
+  return new Promise((resolveHash, rejectHash) => {
+    const hash = createHash('sha512');
+    const stream = createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', rejectHash);
+    stream.on('end', () => resolveHash(hash.digest('base64')));
+  });
+}
+
+// 发版产物同源校验：latest.yml 与 blockmap 必须与本次待上传的 exe 来自同一次构建
+async function verifyReleaseArtifacts(input: {
+  files: ReleaseFile[];
+  log: (message: string) => void;
+}): Promise<void> {
+  const installer = input.files.find((file) => file.name.toLowerCase().endsWith('.exe'));
+  const latestYml = input.files.find((file) => file.name === 'latest.yml');
+  const blockmap = input.files.find((file) => file.name.toLowerCase().endsWith('.blockmap'));
+  if (!installer || !latestYml || !blockmap) {
+    throw new Error('发版产物校验失败：缺少 exe、latest.yml 或 blockmap，无法执行同源校验');
+  }
+  const installerSha512 = await hashFileSha512Base64(installer.path);
+  verifyReleaseArtifactCoherence({
+    installerName: installer.name,
+    installerSize: statSync(installer.path).size,
+    installerSha512,
+    latestYmlRaw: readFileSync(latestYml.path, 'utf8'),
+    blockmapRaw: readFileSync(blockmap.path, 'utf8'),
+  });
+  input.log(
+    `发版产物校验一致：${installer.name} / latest.yml / ${blockmap.name} 来自同一次构建`,
+  );
 }
 
 // 确保 open-agent-docs.exe 已就位；缺失时调用主仓库脚本从官方产物或源码准备
@@ -614,6 +661,8 @@ async function main(): Promise<void> {
     productName: packageInfo.productName,
     version: prepared.version,
   });
+
+  await verifyReleaseArtifacts({ files, log: (message) => console.log(`[release] ${message}`) });
 
   if (!options.skipRust) {
     const rustEnv = readRustModuleEnv(process.env);
