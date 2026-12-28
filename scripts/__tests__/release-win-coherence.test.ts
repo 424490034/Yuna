@@ -1,5 +1,6 @@
 // 发版产物同源校验测试：latest.yml 与 blockmap 必须描述同一个 exe
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 
 import {
   parseBlockmapInstallerSize,
@@ -39,7 +40,7 @@ function makeCoherenceInput(overrides?: {
   installerSha512?: string;
   installerSize?: number;
   latestYmlRaw?: string;
-  blockmapRaw?: string;
+  blockmapRaw?: string | Uint8Array;
 }): Parameters<typeof verifyReleaseArtifactCoherence>[0] {
   return {
     installerName: 'Yuna_Setup_9.9.9.exe',
@@ -102,5 +103,14 @@ describe('发版产物同源校验', () => {
     expect(() =>
       parseBlockmapInstallerSize('{"files": [{"sizes": [10, -2]}]}'),
     ).toThrow(/非法块大小/);
+  });
+
+  test('gzip 压缩的 blockmap 同样能解析并完成同源校验', () => {
+    const gzipped = gzipSync(Buffer.from(makeCoherentBlockmap(), 'utf8'));
+
+    expect(parseBlockmapInstallerSize(gzipped)).toBe(INSTALLER_BYTES.length);
+    expect(() =>
+      verifyReleaseArtifactCoherence(makeCoherenceInput({ blockmapRaw: gzipped })),
+    ).not.toThrow();
   });
 });

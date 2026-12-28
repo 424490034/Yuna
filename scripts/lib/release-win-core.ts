@@ -2,6 +2,7 @@
  * Windows 发版命令纯逻辑：
  * 版本号计算、参数解析、发布产物命名、git remote 选择与 GitHub Release 资产同步策略。
  */
+import { gunzipSync } from 'node:zlib';
 
 /** 支持的版本升级档位 */
 export type ReleaseBump = 'patch' | 'minor' | 'major';
@@ -344,11 +345,32 @@ export function parseLatestYmlInstallerInfo(raw: string): LatestYmlInstallerInfo
   };
 }
 
+/**
+ * 解出 blockmap 的 JSON 文本
+ * info electron-builder 26 起 .blockmap 改为 gzip 压缩；旧版产物仍是明文 JSON，两种都兼容
+ * @param raw blockmap 原文（字符串或字节）
+ * @returns JSON 文本
+ */
+export function decodeBlockmapRaw(raw: string | Uint8Array): string {
+  if (typeof raw === 'string') {
+    return raw;
+  }
+  const buffer = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b) {
+    try {
+      return gunzipSync(buffer).toString('utf8');
+    } catch {
+      throw new Error('blockmap 解析失败：gzip 解压失败');
+    }
+  }
+  return buffer.toString('utf8');
+}
+
 /** 从 blockmap 原文解析全部块大小之和（即安装包字节数）；结构非法时抛出可读错误 */
-export function parseBlockmapInstallerSize(raw: string): number {
+export function parseBlockmapInstallerSize(raw: string | Uint8Array): number {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as unknown;
+    parsed = JSON.parse(decodeBlockmapRaw(raw)) as unknown;
   } catch {
     throw new Error('blockmap 解析失败：不是合法 JSON');
   }
@@ -379,7 +401,7 @@ export function verifyReleaseArtifactCoherence(input: {
   installerSize: number;
   installerSha512: string;
   latestYmlRaw: string;
-  blockmapRaw: string;
+  blockmapRaw: string | Uint8Array;
 }): void {
   const ymlInfo = parseLatestYmlInstallerInfo(input.latestYmlRaw);
   if (ymlInfo.installerName !== input.installerName) {

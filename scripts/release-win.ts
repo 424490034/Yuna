@@ -307,7 +307,7 @@ async function verifyReleaseArtifacts(input: {
     installerSize: statSync(installer.path).size,
     installerSha512,
     latestYmlRaw: readFileSync(latestYml.path, 'utf8'),
-    blockmapRaw: readFileSync(blockmap.path, 'utf8'),
+    blockmapRaw: readFileSync(blockmap.path),
   });
   input.log(
     `发版产物校验一致：${installer.name} / latest.yml / ${blockmap.name} 来自同一次构建`,
