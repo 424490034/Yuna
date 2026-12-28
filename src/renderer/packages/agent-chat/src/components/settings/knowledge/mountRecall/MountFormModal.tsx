@@ -1,7 +1,6 @@
 // info 挂载新增/编辑弹窗（目标类型/目标/知识库/开关/写入模式/补充要求）
 import { useEffect } from 'react';
 import { Button, Form, Input, Select, Switch } from 'antd';
-import type { FormInstance } from 'antd';
 import { EditorThemeModal } from '../../../common/editorThemeModal.styles';
 import type { KnowledgeBaseSummary } from '../../../../apis/knowledgeBase';
 import type {
@@ -42,15 +41,13 @@ interface MountFormValues {
   extractionInstructions?: string;
 }
 
-// info 横排开关行（控件在左，说明文字在右）
-function SwitchRow(props: { form: FormInstance<MountFormValues>; name: 'enabled' | 'recallEnabled'; text: string }) {
-  const value = Form.useWatch(props.name, props.form);
+// info 横排开关行（Form.Item 注册字段，控件在左，说明文字在右）
+function SwitchRow(props: { name: 'enabled' | 'recallEnabled'; text: string }) {
   return (
     <div className="ref-kb-switch-row">
-      <Switch
-        checked={Boolean(value)}
-        onChange={(checked) => props.form.setFieldValue(props.name, checked)}
-      />
+      <Form.Item name={props.name} valuePropName="checked" noStyle>
+        <Switch aria-label={props.text} />
+      </Form.Item>
       <span className="ref-kb-switch-text">{props.text}</span>
     </div>
   );
@@ -153,8 +150,8 @@ export function MountFormModal(props: MountFormModalProps) {
           />
         </Form.Item>
         <div className="ref-kb-switch-group">
-          <SwitchRow form={form} name="enabled" text="启用挂载（关闭会话挂载将阻断项目继承）" />
-          <SwitchRow form={form} name="recallEnabled" text="参与挂载库地图与自动召回" />
+          <SwitchRow name="enabled" text="启用挂载（关闭会话挂载将阻断项目继承）" />
+          <SwitchRow name="recallEnabled" text="参与挂载库地图与自动召回" />
         </div>
         <Form.Item label="写入模式" name="writeMode" rules={[{ required: true, message: '请选择写入模式' }]}>
           <Select
