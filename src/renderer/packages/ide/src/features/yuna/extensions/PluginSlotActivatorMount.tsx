@@ -60,11 +60,16 @@ export const PluginSlotActivatorMount = (): null => {
 
   // info HMR-lite（U6-lite）：轮询对比 entryUrl（含 rev=artifactRevision），变化即重装配。
   //      主进程按 mtime+ctime+size 三元组哈希出 rev（官方 artifactRevision 口径）；文件更新 → URL 变 → 快照失配
+  // info 窗口隐藏（最小化/被完全遮挡）时跳过本轮检测：待机窗口不再发轮询请求，
+  //      恢复可见后下一轮照常执行（8s 内恢复检测，插件文件更新检测延迟可接受）
   useEffect(() => {
     if (!shell) {
       return;
     }
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       void (async () => {
         try {
           const result = (await shell.invoke('plugins:getClientEntries', {

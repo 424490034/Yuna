@@ -9,6 +9,7 @@
 
 import { aiLogger } from '../../logger';
 import type { PerfSampleDimensions } from './perfDimensions';
+import { readEventLoopDelayMs, startEventLoopMonitor, stopEventLoopMonitor } from './perfEventLoopMonitor';
 import {
   PerfWatchdog,
   type PerfAlert,
@@ -23,6 +24,8 @@ import {
 let watchdogInstance: PerfWatchdog | null = null;
 /** 启动耗时是否已记录 */
 let startupRecorded = false;
+/** 事件循环监视是否已随看门狗启动 */
+let eventLoopMonitorStarted = false;
 
 /** 统一告警日志出口 */
 const runtimeLogger: PerfAlertLogger = {
@@ -32,7 +35,11 @@ const runtimeLogger: PerfAlertLogger = {
 /** 获取看门狗单例（首次调用创建） */
 export function getPerfWatchdog(): PerfWatchdog {
   if (!watchdogInstance) {
-    watchdogInstance = new PerfWatchdog({ logger: runtimeLogger });
+    watchdogInstance = new PerfWatchdog({
+      logger: runtimeLogger,
+      // info 周期采样 tick 并入事件循环延迟（监视器未启动时返回 undefined，指标窗口保持空）
+      sampleEventLoop: readEventLoopDelayMs,
+    });
   }
   return watchdogInstance;
 }
@@ -41,12 +48,20 @@ export function getPerfWatchdog(): PerfWatchdog {
 export function startPerfWatchdog(): PerfWatchdog {
   const watchdog = getPerfWatchdog();
   watchdog.start();
+  // info 随看门狗启动事件循环监视：失败静默降级（eventloop 采样缺省，看门狗其余指标不受影响）
+  if (!eventLoopMonitorStarted) {
+    eventLoopMonitorStarted = startEventLoopMonitor();
+  }
   return watchdog;
 }
 
 /** 停止看门狗并清理定时器 */
 export function stopPerfWatchdog(): void {
   watchdogInstance?.stop();
+  if (eventLoopMonitorStarted) {
+    stopEventLoopMonitor();
+    eventLoopMonitorStarted = false;
+  }
 }
 
 /** 重置单例（测试/关闭流程使用） */
@@ -54,6 +69,10 @@ export function resetPerfWatchdog(): void {
   watchdogInstance?.stop();
   watchdogInstance = null;
   startupRecorded = false;
+  if (eventLoopMonitorStarted) {
+    stopEventLoopMonitor();
+    eventLoopMonitorStarted = false;
+  }
 }
 
 /** 记录一条指标样本（可选维度） */

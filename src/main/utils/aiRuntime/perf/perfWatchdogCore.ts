@@ -17,8 +17,8 @@ import {
 import { PerfSamplingGovernor } from './perfSamplingGovernor';
 import type { PerfSamplingConfig, PerfSamplingStats } from './perfSamplingGovernorTypes';
 
-/** 指标清单 */
-export const PERF_METRIC_NAMES = ['startup', 'rpc', 'index', 'lsp', 'heap', 'handles'] as const;
+/** 指标清单（eventloop=主进程事件循环延迟 P95，定位空闲期周期性阻塞） */
+export const PERF_METRIC_NAMES = ['startup', 'rpc', 'index', 'lsp', 'heap', 'handles', 'eventloop'] as const;
 
 /** 指标名 */
 export type PerfMetricName = (typeof PERF_METRIC_NAMES)[number];
@@ -87,6 +87,8 @@ export const DEFAULT_PERF_THRESHOLDS: PerfThresholdTable = {
   lsp: { limit: 300, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
   heap: { limit: 1_610_612_736, mode: 'latest', severity: 'critical', unit: 'bytes', minSamples: 1 },
   handles: { limit: 2_048, mode: 'latest', severity: 'warn', unit: 'count', minSamples: 1 },
+  // info 事件循环延迟 P95 > 200ms 视为可感阻塞（空闲期应接近 0；7.7s 级阻塞会显著越限）
+  eventloop: { limit: 200, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
 };
 
 /** 单指标阈值判定结果 */
@@ -199,6 +201,8 @@ export interface PerfRuntimeSample {
   heapUsedBytes: number;
   /** 活动句柄数 */
   handleCount: number;
+  /** 事件循环延迟采样（毫秒；监视器未就绪时缺省） */
+  eventLoopDelayMs?: number;
 }
 
 /** 定时器句柄（支持 unref） */
@@ -245,6 +249,8 @@ export interface PerfWatchdogOptions {
   timers?: PerfTimerHost;
   /** 运行时资源采样注入 */
   sampleRuntime?: () => PerfRuntimeSample;
+  /** 事件循环延迟采样注入（周期 tick 并入同一次采样；返回 undefined 跳过本窗） */
+  sampleEventLoop?: () => number | undefined;
   /** 告警回调 */
   onAlert?: (alert: PerfAlert) => void;
   /** 告警日志 */
@@ -364,6 +370,8 @@ export class PerfWatchdog {
   private readonly timers: PerfTimerHost;
   /** 运行时资源采样 */
   private readonly runtimeSampler: () => PerfRuntimeSample;
+  /** 事件循环延迟采样 */
+  private readonly eventLoopSampler: (() => number | undefined) | null;
   /** 告警监听器 */
   private readonly listeners = new Set<(alert: PerfAlert) => void>();
   /** 各判定键最近告警时间 */
@@ -398,6 +406,7 @@ export class PerfWatchdog {
     this.now = options.now ?? Date.now;
     this.timers = options.timers ?? DEFAULT_TIMER_HOST;
     this.runtimeSampler = options.sampleRuntime ?? readProcessRuntimeSample;
+    this.eventLoopSampler = options.sampleEventLoop ?? null;
     this.logger = options.logger;
     for (const metric of PERF_METRIC_NAMES) {
       this.windows.set(metric, new PerfPercentileWindow(this.windowCapacity));
@@ -488,7 +497,9 @@ export class PerfWatchdog {
     return this.windows.get(metric)?.latest() ?? 0;
   }
 
-  /** 记录一次运行时资源采样（heap + handles） */
+  /**
+   * 记录一次运行时资源采样（heap + handles；事件循环延迟由周期 tick 经 eventLoopSampler 并入）。
+   */
   sampleRuntimeStats(): PerfRuntimeSample {
     const sample = this.runtimeSampler();
     this.recordRuntimeSample(sample);
@@ -689,10 +700,13 @@ export class PerfWatchdog {
     return entry;
   }
 
-  /** 写入运行时资源样本（heap + handles） */
+  /** 写入运行时资源样本（heap + handles + eventloop） */
   private recordRuntimeSample(sample: PerfRuntimeSample): void {
     this.record('heap', sample.heapUsedBytes);
     this.record('handles', sample.handleCount);
+    if (sample.eventLoopDelayMs !== undefined) {
+      this.record('eventloop', sample.eventLoopDelayMs);
+    }
   }
 
   /** 执行一次受节流的采样 tick：跳过/丢弃不写窗口，异常只计数不上抛 */
@@ -703,7 +717,9 @@ export class PerfWatchdog {
       return;
     }
     try {
-      this.recordRuntimeSample(this.runtimeSampler());
+      // info 事件循环延迟并入同一次采样（监视器未就绪/窗口样本不足时 undefined 跳过）
+      const delayMs = this.eventLoopSampler ? this.eventLoopSampler() : undefined;
+      this.recordRuntimeSample({ ...this.runtimeSampler(), ...(delayMs !== undefined ? { eventLoopDelayMs: delayMs } : {}) });
       this.samplingGovernor.recordSuccess(now);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

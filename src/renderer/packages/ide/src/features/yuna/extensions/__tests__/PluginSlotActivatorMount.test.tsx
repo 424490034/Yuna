@@ -138,5 +138,27 @@ describe('PluginSlotActivatorMount', () => {
     intervalSpy.mockRestore();
     unmount();
   });
+
+  it('窗口隐藏时跳过本轮轮询，恢复可见后照常执行', async () => {
+    const shell = makeShell([{ pluginId: 'p1', entryUrl: 'http://127.0.0.1:15000/api/ide/plugin/file?x=1&rev=a' }]);
+    (window as unknown as { yunaShell: unknown }).yunaShell = shell;
+    const { unmount } = render(<PluginSlotActivatorMount />);
+    const visDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    // info 桩掉 visibilityState 为 hidden
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    await advancePoll();
+    expect(shell.invoke).not.toHaveBeenCalled();
+    // info 恢复 visible：下一轮照常轮询
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    await advancePoll();
+    expect(shell.invoke).toHaveBeenCalledWith('plugins:getClientEntries', {
+      baseUrl: 'http://127.0.0.1:15000/api',
+    });
+    // info 还原描述符（避免污染其他用例）
+    if (visDesc) {
+      Object.defineProperty(document, 'visibilityState', visDesc);
+    }
+    unmount();
+  });
 });
 

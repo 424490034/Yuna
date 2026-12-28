@@ -90,6 +90,8 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		paramsRef,
 		rootsSig,
 		fsEpoch,
+		dirRefresh: p.dirRefresh,
+		onDirRefreshConsumed: p.onDirRefreshConsumed,
 		bumpVersion,
 		applyExpanded,
 		bumpRestoreEpoch,

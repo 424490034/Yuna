@@ -141,6 +141,8 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 	const [diffLoading, setDiffLoading] = useState(false);
 	const [gitActionError, setGitActionError] = useState<string | null>(null);
 	const [treeEpoch, setTreeEpoch] = useState(0);
+	// info 定向刷新信号（文件监听 paths 精确刷新）：null=无定向请求，走既有全量 fsEpoch 通道
+	const [treeDirRefresh, setTreeDirRefresh] = useState<{ targets: { rootKey: string; rel: string }[] } | null>(null);
 	const [gitBranchPickerOpen, setGitBranchPickerOpen] = useState(false);
 	/** 参考项目只读 git 徽标：rootKey → 该根的 pathStatus（仅驱动树徽标，无任何 git 操作入口） */
 	const [referencePathStatus, setReferencePathStatus] = useState<Record<string, GitPathStatusMap>>({});
@@ -462,6 +464,19 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		setTreeEpoch((n) => n + 1);
 	}, []);
 
+	/**
+	 * 文件监听定向刷新：只重拉受影响的已加载目录（rootKey + rel 列表）。
+	 * 非空 targets 产生新信号对象驱动 explorer 消费；空数组为专用置空语义
+	 * （回 null，不再造新对象——避免消费方「转存→置空→再转存」回环）。
+	 */
+	const refreshTreeDirs = useCallback((targets: readonly { rootKey: string; rel: string }[]) => {
+		if (targets.length === 0) {
+			setTreeDirRefresh(null);
+			return;
+		}
+		setTreeDirRefresh({ targets: [...targets] });
+	}, []);
+
 	// workspace 变化时先刷新轻量 git 状态：延后到空闲再跑，避免与切工作区首帧、大组件提交抢主线程。
 	// info 同时重置快照门禁：不同工作区的状态可能恰好相同，重置保证切区必刷
 	useEffect(() => {
@@ -600,6 +615,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 		treeEpoch,
 		/** 文件监听专用：磁盘变更时递增树 epoch（绕过 refreshGit 快照门禁） */
 		bumpTreeEpoch,
+		/** 文件监听定向刷新：只重拉受影响目录（paths 精确刷新通道） */
+		refreshTreeDirs,
+		/** 定向刷新信号（explorer 按引用变化消费；null=无定向请求） */
+		treeDirRefresh,
 		gitBranchPickerOpen,
 		setGitBranchPickerOpen,
 		diffTotals,

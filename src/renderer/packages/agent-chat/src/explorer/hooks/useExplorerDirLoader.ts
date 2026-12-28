@@ -13,6 +13,9 @@ import type { UseExplorerModelParams } from './useExplorerModelTypes';
 /** 根状态（单一真源：加载失败与根失联共用一张表，各自派生只读集合供渲染） */
 type ExplorerRootStatus = 'failed' | 'missing';
 
+/** 传输失败后的后台补试等待（毫秒；指数退避两轮，总计约 3s 内自愈窗口） */
+const FETCH_RETRY_DELAYS_MS = [1000, 2000] as const;
+
 /** fs:listDir 返回形状守卫（mock 无 ok 字段；真实协议 ok:false 视为失败） */
 function isDirListData(v: unknown): v is DirListData {
 	if (!v || typeof v !== 'object') {
@@ -180,6 +183,12 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 
 	/**
 	 * 拉取目录并合入模型（成功 diff 复用引用；失败不写空态，保持未加载以便后续重试）。
+	 *
+	 * 失败自愈：传输失败（invoke 抛错）时首次立即返回 failed，随后后台按
+	 * 1s/2s 指数退避补试两轮，穷尽才终局上报失败——主进程阻塞或连接抖动时
+	 * 目录自动恢复，不再只能等下一次 fs 事件/手动刷新。
+	 * 协议明确失败（ok:false → not-found）不重试：目录已删除属终局状态。
+	 *
 	 * @returns 加载结果状态（not-found=协议明确失败，供恢复器清理陈旧展开键）
 	 */
 	const fetchDir = useCallback(
@@ -204,8 +213,8 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 			if (pending) {
 				return pending;
 			}
-			/** 本轮目录拉取任务（内部吞掉异常并返回状态，保证不 reject） */
-			const task = (async (): Promise<TreeRestoreLoadStatus> => {
+			/** 单轮拉取（内部吞掉异常并返回状态，保证不 reject） */
+			const attempt = async (): Promise<TreeRestoreLoadStatus> => {
 				try {
 					const data = await shell.invoke('fs:listDir', rel, {
 						rootKey,
@@ -230,17 +239,40 @@ export function useExplorerDirLoader(p: UseExplorerDirLoaderParams): UseExplorer
 					}
 					// 协议返回 ok:false（目录已不存在/越界/不可读）：按 not-found 处理，便于清理陈旧展开键
 					if (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false) {
-						reportLoadFailure(rootKey, rel);
 						return 'not-found';
 					}
-					reportLoadFailure(rootKey, rel);
 					return 'failed';
 				} catch {
 					// 加载失败：不写入空态（已加载目录保留旧 children，未加载目录保持未加载）
 					// 后续展开/fsEpoch/手动刷新均可重新发起加载，不会永久停留在空目录
-					reportLoadFailure(rootKey, rel);
 					return 'failed';
 				}
+			};
+			/** 本轮目录拉取任务：传输失败按指数退避后台补试，穷尽才终局上报 */
+			const task = (async (): Promise<TreeRestoreLoadStatus> => {
+				const first = await attempt();
+				if (first !== 'failed') {
+					if (first === 'not-found') {
+						reportLoadFailure(rootKey, rel);
+					}
+					return first;
+				}
+				// info 传输失败立即上报首败（保持即时反馈），后台退避补试自愈，恢复成功自动清错误标记
+				reportLoadFailure(rootKey, rel);
+				for (let round = 0; round < FETCH_RETRY_DELAYS_MS.length; round += 1) {
+					await new Promise<void>((resolve) => {
+						setTimeout(resolve, FETCH_RETRY_DELAYS_MS[round] ?? 0);
+					});
+					const retry = await attempt();
+					if (retry !== 'failed') {
+						// info 补试成功（含目录已删除的 not-found 终局）：失败标记随之清除/落定
+						if (retry === 'not-found') {
+							reportLoadFailure(rootKey, rel);
+						}
+						return retry;
+					}
+				}
+				return 'failed';
 			})();
 			inflightRef.current.set(key, task);
 			void task.finally(() => {

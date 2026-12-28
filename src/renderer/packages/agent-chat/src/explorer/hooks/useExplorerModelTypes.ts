@@ -17,6 +17,13 @@ export type UseExplorerModelParams = {
 	persistKey?: string;
 	/** 外部刷新信号（useWorkspaceFileWatcher 防抖后的自增 epoch；变化时重拉已加载目录 diff 合并） */
 	fsEpoch: number;
+	/**
+	 * 定向刷新信号（文件监听 paths 精确刷新）：非 null 时仅重拉 targets 内的已加载目录，
+	 * 与全量 fsEpoch 通道并存；消费后由 onDirRefreshConsumed 置空。
+	 */
+	dirRefresh?: { targets: readonly { rootKey: string; rel: string }[] } | null;
+	/** 定向刷新消费完成通知（explorer 侧消费即回调，调用方置空信号避免重复重拉） */
+	onDirRefreshConsumed?: () => void;
 	/** 编辑器激活文件 reveal（编辑器语义：传入时逐级加载定位并选中） */
 	revealTarget: { rootKey: string; rel: string } | null;
 	/** 自动定位排除规则（explorer.autoRevealExclude；缺省用默认值） */

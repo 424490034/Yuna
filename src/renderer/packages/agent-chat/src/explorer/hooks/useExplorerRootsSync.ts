@@ -22,6 +22,13 @@ export type UseExplorerRootsSyncParams = {
 	rootsSig: string;
 	/** 外部刷新信号 */
 	fsEpoch: number;
+	/**
+	 * 定向刷新信号（文件监听 paths 精确刷新）：非 null 时仅重拉 targets 内的已加载目录，
+	 * 不触碰全量 fsEpoch 通道；消费后置 null 由调用方经 onDirRefreshConsumed 通知。
+	 */
+	dirRefresh?: { targets: readonly { rootKey: string; rel: string }[] } | null;
+	/** 定向刷新消费完成通知（消费即置 null，避免同目标重复重拉） */
+	onDirRefreshConsumed?: () => void;
 	/** 树结构版本自增 */
 	bumpVersion: () => void;
 	/** 展开集合统一写入口 */
@@ -182,4 +189,39 @@ export function useExplorerRootsSync(p: UseExplorerRootsSyncParams): void {
 			cancelled = true;
 		};
 	}, [fsEpoch]);
+
+	// 定向刷新信号：仅重拉 targets 内的已加载目录（未加载目录跳过，保持懒加载语义）
+	// info 消费即回调置空（信号对象引用恒变，靠回调清空避免同目标重复重拉）
+	useEffect(() => {
+		const signal = p.dirRefresh;
+		if (!signal) {
+			return;
+		}
+		const { modelRef, fetchDir, onDirRefreshConsumed } = latestRef.current;
+		const model = modelRef.current;
+		if (!model) {
+			onDirRefreshConsumed?.();
+			return;
+		}
+		/** 竞态标记（卸载后停止领取） */
+		let cancelled = false;
+		/** 与全量通道一致的目标清单（仅保留模型内已加载目录） */
+		const targets: RefreshTarget[] = [];
+		for (const t of signal.targets) {
+			const node = model.getNode(t.rootKey, t.rel);
+			if (node && node.kind === 'dir' && node.loaded) {
+				targets.push({ rootKey: t.rootKey, rel: t.rel });
+			}
+		}
+		if (targets.length > 0) {
+			void refreshTargetsBounded(targets, fetchDir, () => cancelled);
+		}
+		// info 有效信号（非空 targets）才回调消费完成；空信号不回调，避免置空接力回环
+		if (signal.targets.length > 0) {
+			onDirRefreshConsumed?.();
+		}
+		return () => {
+			cancelled = true;
+		};
+	}, [p.dirRefresh]);
 }

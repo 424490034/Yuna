@@ -1,5 +1,5 @@
-import { memo, useCallback, useMemo } from 'react';
-import { useAppShellGitFiles, useAppShellGitMeta } from '../shell/appShellContexts';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { useAppShellGitActions, useAppShellGitFiles, useAppShellGitMeta } from '../shell/appShellContexts';
 import { ExplorerTree } from '../../explorer/ExplorerTree';
 import type { EditorTab } from '../editor/EditorTabBar';
 import type { EditorSettings } from '../editor/EditorSettingsPanel';
@@ -80,7 +80,21 @@ export const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorer
 	focusEditor,
 }: EditorWorkspaceExplorerGateProps) {
 	const { gitPathStatus } = useAppShellGitFiles();
-	const { treeEpoch } = useAppShellGitMeta();
+	const { treeEpoch, treeDirRefresh } = useAppShellGitMeta();
+	// info 定向刷新信号本地转存：explorer 消费完成后经 refreshTreeDirs([]) 真置空全局信号（回 null），防同目标重复重拉
+	const { refreshTreeDirs } = useAppShellGitActions();
+	const [dirRefresh, setDirRefresh] = useState<typeof treeDirRefresh>(null);
+	useEffect(() => {
+		// info 仅转存非空 targets 信号：空信号（置空语义）不接力，杜绝「转存→置空→再转存」回环
+		if (treeDirRefresh && treeDirRefresh.targets.length > 0) {
+			setDirRefresh(treeDirRefresh);
+		}
+	}, [treeDirRefresh]);
+	/** 消费完成：置空全局信号并清本地转存（同目标不再重复重拉） */
+	const handleDirRefreshConsumed = useCallback(() => {
+		refreshTreeDirs([]);
+		setDirRefresh(null);
+	}, [refreshTreeDirs]);
 	/** 资源管理器视图设置（compactFolders/openMode/expandMode 等） */
 	const explorerViewSettings = useMemo(
 		() => explorerViewSettingsFromEditorSettings(editorSettings),
@@ -187,6 +201,8 @@ export const EditorWorkspaceExplorerGate = memo(function EditorWorkspaceExplorer
 			selectedRel={editorSidebarRevealTarget?.rel ?? ''}
 			selectedRootKey={editorSidebarRevealTarget?.rootKey}
 			fsEpoch={treeEpoch}
+			dirRefresh={dirRefresh}
+			onDirRefreshConsumed={handleDirRefreshConsumed}
 			onOpenFile={(rel, rootKey, opts) => {
 				if (rootKey && rootKey !== MAIN_ROOT_KEY) {
 					onExplorerReferenceOpenFile(rel, rootKey, opts);

@@ -134,6 +134,10 @@ export type ExplorerTreeProps = {
 	selectedRootKey?: string;
 	/** 外部 fs 刷新 epoch（沿用旧 treeEpoch 传参位） */
 	fsEpoch: number;
+	/** 定向刷新信号（文件监听 paths 精确刷新；null=无定向请求） */
+	dirRefresh?: { targets: readonly { rootKey: string; rel: string }[] } | null;
+	/** 定向刷新消费完成通知（explorer 消费即回调，调用方置空信号） */
+	onDirRefreshConsumed?: () => void;
 	/** 文件行打开回调（rootKey 由树透传：主根/参考根分别路由；opts.pinned=true 双击转正固定打开） */
 	onOpenFile: (rel: string, rootKey?: string, opts?: { pinned?: boolean; preserveFocus?: boolean }) => void;
 	/** 兜底动作集（actionsByRoot 未覆盖该根时使用；单根树直接传当前根动作集） */

@@ -444,6 +444,8 @@ import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, r
 import { useComposerInputHistory } from '../../../../../agent-chat/src/hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
+// info watcher paths → 受影响目录折算（纯函数，与 explorer 定向刷新通道共用语义）
+import { dirsAffectedByPaths } from '../../../../../agent-chat/src/explorer/explorerFsRefreshTargets';
 import { useExplorerSidebarState } from '../hooks/useExplorerSidebarState';
 import { useExplorerFileOpenWiring } from '../hooks/useExplorerFileOpenWiring';
 import { useExplorerReferenceWiring } from '../hooks/useExplorerReferenceWiring';
@@ -850,7 +852,7 @@ function AppMainWorkspaceInner() {
     });
   }, [shell, workspace]);
 
-  const { refreshGit, bumpTreeEpoch, setGitBranchPickerOpen } = useAppShellGitActions();
+  const { refreshGit, bumpTreeEpoch, refreshTreeDirs, setGitBranchPickerOpen } = useAppShellGitActions();
   const { gitStatusOk } = useAppShellGitMeta();
   const { gitChangedPaths, diffPreviews, gitPathStatus, referencePathStatus } =
     useAppShellGitFiles();
@@ -6855,17 +6857,27 @@ function AppMainWorkspaceInner() {
     [],
   );
 
-  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 静默刷新 git + 按路径对账打开 tab
+  // info 文件 watcher：外部变更 → 定向重拉受影响目录（paths 可用时跳过全量与 git 刷新）
+  // info 路径缺失/超界/多根合并 → 回落全量 treeEpoch + 静默刷新 git；tab 对账两路都走（已按路径过滤）
   const onWorkspaceFsChanged = useCallback(
     (payload: { rootKey?: string; paths?: string[] }) => {
-      // info 目录树刷新是后台更新，降为可中断渲染，避免 watcher 连续事件阻塞输入
-      startTransition(() => {
-        bumpTreeEpoch();
-      });
-      scheduleGitRefresh();
+      /** 可精确归属单根且带有效路径清单（防抖层已保证超界时 paths 为空） */
+      const precise = payload.rootKey != null && Array.isArray(payload.paths) && payload.paths.length > 0;
+      if (precise) {
+        // info 目录树定向刷新是后台更新，降为可中断渲染；不触发 git status（徽标等下次全量事件/手动刷新）
+        startTransition(() => {
+          refreshTreeDirs(dirsAffectedByPaths(payload.rootKey as string, payload.paths as string[]));
+        });
+      } else {
+        // info 全量回退：目录树重拉所有已展开目录 + git 聚合状态刷新
+        startTransition(() => {
+          bumpTreeEpoch();
+        });
+        scheduleGitRefresh();
+      }
       void reconcileOpenTabsFromDisk(payload.rootKey, payload.paths);
     },
-    [bumpTreeEpoch, scheduleGitRefresh, reconcileOpenTabsFromDisk],
+    [refreshTreeDirs, bumpTreeEpoch, scheduleGitRefresh, reconcileOpenTabsFromDisk],
   );
   useWorkspaceFileWatcher({
     shell,

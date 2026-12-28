@@ -84,7 +84,7 @@ const TreeHost = styled.div`
 
 /** 树组件（forwardRef 暴露 beginCreate/collapseAll 兼容旧 WorkspaceExplorerHandle 契约） */
 export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProps>(function ExplorerTree(props, ref) {
-	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, selectedRootKey, fsEpoch, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, onCancelCut, rootKey, folderMissing, onFindInFolder, settings, revealFocusNoScroll, visibleRelsByRoot, onReorderRoots, reorderableRootKeys, resolveAbsPath, persistKey, readOnlyRootKeys, referenceRootsEditable, notifyError, isReadonlyRow, isReadonlyRel, isRowDirty, onDontAskDelete, focusEditor } = props;
+	const { shell, roots, pathStatus, pathStatusByRoot, selectedRel, selectedRootKey, fsEpoch, dirRefresh, onDirRefreshConsumed, onOpenFile, explorerActions, actionsByRoot, onRemoveRoot, clipboard, setClipboard, onCancelCut, rootKey, folderMissing, onFindInFolder, settings, revealFocusNoScroll, visibleRelsByRoot, onReorderRoots, reorderableRootKeys, resolveAbsPath, persistKey, readOnlyRootKeys, referenceRootsEditable, notifyError, isReadonlyRow, isReadonlyRel, isRowDirty, onDontAskDelete, focusEditor } = props;
 	const { t } = useI18n();
 	/** 资源管理器视图设置（未注入时用默认值） */
 	const viewSettings = useMemo(() => normalizeExplorerViewSettings(settings), [settings]);
@@ -140,6 +140,8 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		shell,
 		roots,
 		fsEpoch,
+		dirRefresh,
+		onDirRefreshConsumed,
 		sortOrder,
 		viewSettings,
 		visibleRelsByRoot,

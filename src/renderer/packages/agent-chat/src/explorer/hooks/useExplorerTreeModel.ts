@@ -20,6 +20,10 @@ export type UseExplorerTreeModelParams = {
 	roots: { rootKey: string; label: string; exists: boolean }[];
 	/** 外部 fs 刷新 epoch */
 	fsEpoch: number;
+	/** 定向刷新信号（文件监听 paths 精确刷新；null=无定向请求） */
+	dirRefresh?: { targets: readonly { rootKey: string; rel: string }[] } | null;
+	/** 定向刷新消费完成通知（explorer 消费即回调，调用方置空信号） */
+	onDirRefreshConsumed?: () => void;
 	/** 同级排序模式 */
 	sortOrder: ExplorerSortOrder;
 	/** 资源管理器视图设置 */
@@ -68,6 +72,8 @@ export function useExplorerTreeModel(p: UseExplorerTreeModelParams): UseExplorer
 		shell: p.shell,
 		roots: p.roots,
 		fsEpoch: p.fsEpoch,
+		dirRefresh: p.dirRefresh,
+		onDirRefreshConsumed: p.onDirRefreshConsumed,
 		sortOrder: p.sortOrder,
 		sortReverse: p.viewSettings.sortOrderReverse,
 		compactFolders: p.viewSettings.compactFolders,

@@ -2803,6 +2803,7 @@ export const messagesEn: Record<string, string> = {
   'settings.diagnostics.perfMetric.lsp': 'LSP',
   'settings.diagnostics.perfMetric.heap': 'Heap',
   'settings.diagnostics.perfMetric.handles': 'Handles',
+  'settings.diagnostics.perfMetric.eventloop': 'Event loop',
   'settings.appearance.lead': 'Use a light or dark interface, or match your system. Theme changes animate smoothly.',
   'settings.appearance.light': 'Light',
   'settings.appearance.dark': 'Dark',

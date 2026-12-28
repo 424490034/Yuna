@@ -13,6 +13,7 @@ export const METRIC_LABEL_KEYS: Record<string, string> = {
 	lsp: 'settings.diagnostics.perfMetric.lsp',
 	heap: 'settings.diagnostics.perfMetric.heap',
 	handles: 'settings.diagnostics.perfMetric.handles',
+	eventloop: 'settings.diagnostics.perfMetric.eventloop',
 };
 
 /** 字节量人性化展示 */
