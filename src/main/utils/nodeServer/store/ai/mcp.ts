@@ -23,6 +23,12 @@ import {
   type PluginStoreMcpServerConfig,
 } from '../../../aiRuntime/ide/plugins/pluginRuntimeService';
 import { getUserPluginsRoot } from '../../../aiRuntime/ide/plugins/PluginManagerService';
+import {
+  discoverWorkspaceMcpServerConfigs,
+  getRegisteredWorkspaceMcpConfig,
+  mergeWorkspaceMcpConfigs,
+  registerWorkspaceMcpConfigs,
+} from '../../../aiRuntime/mcp/workspaceEffectiveMcp';
 
 /** 判断 server id 是否为插件托管贡献（plugin-mcp: 前缀约定） */
 function isPluginManagedServerId(serverId: string): boolean {
@@ -235,31 +241,49 @@ class McpServerStoreClass extends ListModel {
     };
   }
 
-  // info 获取所有 server 配置（SQLite 持久行 + 插件贡献只读 server 追加）
-  async getAll(): Promise<McpServerConfig[]> {
+  // info 获取所有 server 配置（SQLite 持久行 + 插件贡献 + 指定工作区的直连发现条目）
+  // info 传 workspaceRoot 时按窗口/线程工作区解析；缺省仅返回已保存配置与用户级插件贡献
+  async getAll(workspaceRoot?: string | null): Promise<McpServerConfig[]> {
     const result = await this.querySql<McpServerRow>({
       name: this.modelKey,
       orderBy: ['sortOrder', 'asc'],
       page: 1,
       pageSize: 10000,
     });
-    const pluginServers = await this.getPluginContributedConfigs();
-    return [...result.list.map((row) => this.rowToConfig(row)), ...pluginServers];
+    // info 旧导入制遗留的 workspace 行不再作为全局配置返回：工作区 MCP 一律由直连发现按根供给
+    const storedServers = result.list
+      .map((row) => this.rowToConfig(row))
+      .filter((config) => config.source !== 'workspace');
+    const pluginServers = await this.getPluginContributedConfigs(workspaceRoot ?? null);
+    const savedConfigs = [...storedServers, ...pluginServers];
+    let workspaceConfigs: McpServerConfig[] = [];
+    if (workspaceRoot && workspaceRoot.trim()) {
+      try {
+        workspaceConfigs = await discoverWorkspaceMcpServerConfigs(workspaceRoot);
+      } catch {
+        workspaceConfigs = [];
+      }
+    }
+    // info 运行态按 id 解析：插件贡献（当前工作区）与工作区发现条目登记到进程内注册表
+    registerWorkspaceMcpConfigs([...pluginServers, ...workspaceConfigs]);
+    return mergeWorkspaceMcpConfigs(savedConfigs, workspaceConfigs);
   }
 
   // info 读取插件贡献的 MCP server（已应用 override 门控与缓存；失败降级为空列表）
-  private async getPluginContributedConfigs(): Promise<PluginStoreMcpServerConfig[]> {
+  private async getPluginContributedConfigs(
+    workspaceRoot: string | null = null,
+  ): Promise<PluginStoreMcpServerConfig[]> {
     try {
       // info 触发用户根/overrides Provider（幂等）
       void getUserPluginsRoot();
-      return await collectPluginMcpServerConfigs(null);
+      return await collectPluginMcpServerConfigs(workspaceRoot);
     } catch {
       return [];
     }
   }
 
   // info 获取单个 server 配置（SQLite 未命中时回落插件贡献）
-  async getById(serverId: string): Promise<McpServerConfig | null> {
+  async getById(serverId: string, workspaceRoot?: string | null): Promise<McpServerConfig | null> {
     const result = await this.querySql<McpServerRow>({
       name: this.modelKey,
       where: ['serverId', serverId],
@@ -269,8 +293,13 @@ class McpServerStoreClass extends ListModel {
     if (result.list.length > 0) {
       return this.rowToConfig(result.list[0]);
     }
+    // info 工作区直连发现/插件贡献的运行时登记优先于落库查询
+    const registered = getRegisteredWorkspaceMcpConfig(serverId);
+    if (registered) {
+      return registered;
+    }
     if (isPluginManagedServerId(serverId)) {
-      const pluginServers = await this.getPluginContributedConfigs();
+      const pluginServers = await this.getPluginContributedConfigs(workspaceRoot ?? null);
       return pluginServers.find((s) => s.id === serverId) ?? null;
     }
     return null;

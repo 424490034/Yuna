@@ -305,6 +305,7 @@ export class SuperAgentService {
     } catch {
       // 配置桥失败不阻塞启动
     }
+    // 常驻子进程沿用用户选择的模块目录，不能继承安装目录的工作目录而阻塞升级
     const port = await freePort();
     const hostToken = randomBytes(24).toString('hex');
     this.hostToken = hostToken;
@@ -326,7 +327,7 @@ export class SuperAgentService {
     const child = spawn(
       resolved.entrypointPath,
       ['--host', '127.0.0.1', '--port', String(port)],
-      { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+      { env, cwd: resolved.moduleRoot, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     this.child = child;
     this.port = port;

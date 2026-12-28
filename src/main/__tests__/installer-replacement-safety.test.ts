@@ -44,7 +44,24 @@ describe('installer.nsh 旧目录替换安全性', () => {
     expect(renameRetryBlock).toContain('ExecutablePath.StartsWith(\'$INSTDIR\'');
     expect(renameRetryBlock).toContain('taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}"');
     expect(renameRetryBlock).toContain('taskkill /F /IM openclaw-gateway.exe');
+    expect(renameRetryBlock).toContain('!insertmacro yuanKillUserModuleProcesses');
     expect(renameRetryBlock).toContain('Sleep 2000');
+  });
+
+  it('按用户选择的模块目录清理其进程，不硬编码模块 exe 名称', () => {
+    expect(INSTALLER_SOURCE).toContain('!macro yuanKillUserModuleProcesses');
+    expect(INSTALLER_SOURCE).toContain('super-agent\\config.json');
+    expect(INSTALLER_SOURCE).toContain('$$cfg.activeModule.selection.path');
+    expect(INSTALLER_SOURCE).toContain('StartsWith($$modulePath');
+    expect(INSTALLER_SOURCE).not.toContain('taskkill /F /IM osa-server.exe');
+    expect(INSTALLER_SOURCE).not.toContain('taskkill /F /IM open-agent-docs.exe');
+    /** 首次清理：安装目录进程杀完后的统一收尾块 */
+    const firstKillBlock = sliceBetween(
+      "    nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'\n",
+      '    Sleep 2000\n',
+    );
+    expect(firstKillBlock).toContain('!insertmacro yuanKillUserModuleProcesses');
+    expect(renameRetryBlock).toContain('!insertmacro yuanKillUserModuleProcesses');
   });
 
   it('非空且不是完整安装的目录直接中止，不提供危险的整目录清空', () => {

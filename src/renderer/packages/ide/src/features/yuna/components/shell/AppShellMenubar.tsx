@@ -631,10 +631,12 @@ export const AppShellMenubar = memo(function AppShellMenubar({
 	);
 });
 
-// info 外部文档/仓库地址暂未开放；菜单项诚实禁用（disabled + 提示），正式仓库上线后补充
-const HELP_DOC_URL = '';
-const HELP_ISSUES_URL = '';
-const HELP_RELEASES_URL = '';
+/** 帮助菜单：文档（仓库主页） */
+const HELP_DOC_URL = 'https://github.com/424490034/Yuna';
+/** 帮助菜单：发布说明 */
+const HELP_RELEASES_URL = 'https://github.com/424490034/Yuna/releases';
+/** 帮助菜单：反馈问题 */
+const HELP_ISSUES_URL = 'https://github.com/424490034/Yuna/issues';
 
 type HelpMenuDropdownProps = {
 	t: TFunction;
@@ -645,8 +647,8 @@ type HelpMenuDropdownProps = {
 	onToggleDevTools: () => void;
 };
 
-function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout, onToggleDevTools }: HelpMenuDropdownProps) {
-	// info 打开外部链接：地址为空时忽略（跳转已临时禁用）
+export function HelpMenuDropdown({ t, shell, onClose, onOpenAutoUpdate, onOpenAbout, onToggleDevTools }: HelpMenuDropdownProps) {
+	// info 打开外部链接：通过系统默认浏览器访问
 	const openExternal = (url: string) => {
 		if (!url) return;
 		if (shell) {
