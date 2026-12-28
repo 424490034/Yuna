@@ -12,6 +12,9 @@ import core from './host-core.js';
 /** 当前脚本目录 */
 const HOST_DIR = path.dirname(fileURLToPath(import.meta.url));
 
+/** 由安装位置推导的 userData 目录（<userData>/browser-relay/native-host → <userData>） */
+const HOST_SHARED_DIR = path.resolve(HOST_DIR, '..', '..');
+
 /** 启动器配置文件名 */
 const LAUNCHER_CONFIG = 'launcher.conf';
 
@@ -78,6 +81,7 @@ function resumeRoots(home) {
   if (process.env.YUNA_USER_DATA_DIR) {
     roots.push(process.env.YUNA_USER_DATA_DIR);
   }
+  roots.push(HOST_SHARED_DIR);
   return roots;
 }
 
@@ -203,7 +207,7 @@ function pump(candidate) {
 /** 持续寻找并连接 relay */
 async function linkLoop() {
   while (!closed) {
-    const discovery = core.readDiscovery({});
+    const discovery = core.readDiscovery({ extraSharedDirs: [HOST_SHARED_DIR] });
     if (!discovery.ok || !discovery.info) {
       notifyUnlinked(discovery.reason || 'discovery-missing');
       await sleep(RECONNECT_MS);
@@ -316,7 +320,7 @@ function pumpPanel(candidate) {
 /** 连接主进程侧栏对话端点并收发 */
 async function panelLinkLoop() {
   while (!closed) {
-    const discovery = core.readPanelChatDiscovery({});
+    const discovery = core.readPanelChatDiscovery({ extraSharedDirs: [HOST_SHARED_DIR] });
     if (!discovery.ok || !discovery.info) {
       await sleep(RECONNECT_MS);
       continue;

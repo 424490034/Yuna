@@ -10,6 +10,7 @@ import {
   addFavorite,
   addIgnored,
   FAVORITE_PRICE_MARGIN,
+  ignoreFilePath,
   pinFavorites,
   pickWithFavorites,
   readMachines,
@@ -77,5 +78,25 @@ describe('vastMachines', () => {
     expect(pickWithFavorites(offers, offers[0], new Set([30]))?.machineId).toBe(10);
     expect(pickWithFavorites(offers, null, new Set([20]))).toBeNull();
     expect(FAVORITE_PRICE_MARGIN).toBeCloseTo(0.15);
+  });
+});
+
+describe('vastMachines 存储路径', () => {
+  it('设置 YUNA_USER_DATA_DIR 时跟随当前 userData 目录', () => {
+    expect(
+      ignoreFilePath({ YUNA_USER_DATA_DIR: 'D:/yuna_database' }, 'win32'),
+    ).toBe(path.join('D:/yuna_database', 'local-llm', 'vast-machines.json'));
+  });
+
+  it('未设置时保持既有 APPDATA 默认路径', () => {
+    expect(
+      ignoreFilePath({ APPDATA: 'C:/Users/demo/AppData/Roaming' }, 'win32'),
+    ).toBe(
+      path.join(
+        'C:/Users/demo/AppData/Roaming',
+        'local-llm',
+        'vast-machines.json',
+      ),
+    );
   });
 });

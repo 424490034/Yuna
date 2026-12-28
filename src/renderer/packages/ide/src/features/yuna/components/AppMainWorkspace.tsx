@@ -997,7 +997,9 @@ function AppMainWorkspaceInner() {
     getAgentSession,
   } = useAgentSession();
   /** IDE 原生线程目录与 DSH sessions 共用公开目录。 */
-  useEffect(() => {
+  // info 必须用 layout effect：子组件 composer 的 useEffect 会先于父级 passive effect 执行并 retain 会话，
+  // info 驱动注册一旦滞后，就会生成无 driver 的代际，随后 getDriverSlot 抛 driver is not registered。
+  useLayoutEffect(() => {
     const cwdByThreadId = new Map<string, string>();
     const catalogThreads = [...threads];
     const seenThreadIds = new Set(catalogThreads.map((thread) => thread.id));
@@ -4270,9 +4272,22 @@ function AppMainWorkspaceInner() {
         await applyWorkspacePath(resolvedPath);
         return;
       }
-      setWorkspacePickerOpen(true);
+      const guardRejected =
+        r.error === 'workspace-in-user-data' || r.error === 'workspace-contains-user-data';
+      showTransientToast(
+        false,
+        r.error === 'workspace-in-user-data'
+          ? t('ws.errInUserData')
+          : r.error === 'workspace-contains-user-data'
+            ? t('ws.errContainsUserData')
+            : (r.error ?? t('ws.openFailed')),
+      );
+      // info 守卫拒绝时只弹提示，不再打开选择器遮盖提示
+      if (!guardRejected) {
+        setWorkspacePickerOpen(true);
+      }
     },
-    [shell, applyWorkspacePath, workspace, setHiddenAgentWorkspacePaths],
+    [shell, applyWorkspacePath, workspace, setHiddenAgentWorkspacePaths, showTransientToast, t],
   );
 
   const openWorkspaceByPath = useCallback(
@@ -4299,6 +4314,7 @@ function AppMainWorkspaceInner() {
   type OpenWorkspaceTargetResp = {
     ok?: boolean;
     action?: 'current' | 'focus' | 'open';
+    error?: string;
   };
 
   /**
@@ -4315,10 +4331,23 @@ function AppMainWorkspaceInner() {
       if (decision?.ok && decision.action === 'open') {
         // info create=true 始终新建：决策已排除持有窗口（current/focus），复用聚焦会丢弃种子
         await shell.invoke('app:newEditorWindow', { projectPath: path, create: true });
+        return true;
+      }
+      if (decision?.ok === false) {
+        const code = decision.error;
+        showTransientToast(
+          false,
+          code === 'workspace-in-user-data'
+            ? t('ws.errInUserData')
+            : code === 'workspace-contains-user-data'
+              ? t('ws.errContainsUserData')
+              : (code ?? t('ws.openFailed')),
+        );
+        return false;
       }
       return true;
     },
-    [isEditorLayout, shell, openWorkspaceByPath],
+    [isEditorLayout, shell, openWorkspaceByPath, showTransientToast, t],
   );
 
   /**

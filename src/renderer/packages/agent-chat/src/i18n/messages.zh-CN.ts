@@ -5518,6 +5518,8 @@ export const messagesZhCN: Record<string, string> = {
   'ws.home': '用户主目录',
   'ws.needDesktop': '请在 Electron 桌面版中使用',
   'ws.openFailed': '无法打开该文件夹',
+  'ws.errInUserData': '该文件夹位于 Yuna 应用数据目录内，不能作为工作区，请选择其他文件夹。',
+  'ws.errContainsUserData': '该文件夹包含 Yuna 应用数据目录，不能作为工作区，请选择其他文件夹。',
 
   // plan
   'plan.q.title': '问题',

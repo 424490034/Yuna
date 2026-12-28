@@ -31,6 +31,7 @@ import { openWorkspaceFileByPath } from './workspaceOpenCore';
 import { notifyWorkspaceRootChanged } from './workspaceRootChangeNotifier';
 import { WORKSPACE_FILE_EXT } from './workspaceFileCore';
 import { prewarmWorkspaceMcpServers } from '../../../aiRuntime/mcp/workspaceMcpWarmup';
+import { guardWorkspaceRoot } from './workspaceRootGuard';
 
 /** 工作区挂载与打开类动作 */
 export const mountHandlers: WorkspaceHandlerMap = {
@@ -128,6 +129,10 @@ export const mountHandlers: WorkspaceHandlerMap = {
     if (!picked.ok || !picked.path) {
       return { ok: false, canceled: picked.canceled === true };
     }
+    const guard = guardWorkspaceRoot(picked.path);
+    if (!guard.ok) {
+      return { ok: false, canceled: false, error: guard.error };
+    }
     // info 窗口级工作区：登记本窗口根；读取侧一律按窗口条目解析，不回落全局
     if (hasWindowScope(yunaWinId)) {
       registerWindowRoot(yunaWinId, picked.path);
@@ -169,6 +174,10 @@ export const mountHandlers: WorkspaceHandlerMap = {
       }
     } catch {
       return { ok: false, error: 'path-not-found' };
+    }
+    const guard = guardWorkspaceRoot(target);
+    if (!guard.ok) {
+      return { ok: false, error: guard.error };
     }
     // info 窗口级工作区：登记本窗口根；读取侧一律按窗口条目解析，不回落全局
     if (hasWindowScope(yunaWinId)) {

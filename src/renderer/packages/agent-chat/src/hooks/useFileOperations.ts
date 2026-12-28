@@ -1461,6 +1461,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			if (decision?.ok && decision.action === 'open') {
 				await shell.invoke('app:newEditorWindow', { projectPath: picked.path, create: true });
 			}
+			if (decision?.ok === false) {
+				// info 工作区根被守卫拒绝（如位于应用数据目录内）：回到选择器重选
+				setWorkspacePickerOpen(true);
+			}
 			return;
 		}
 		const r = (await shell.invoke('workspace:pickFolder')) as { ok?: boolean; canceled?: boolean; path?: string };

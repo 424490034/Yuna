@@ -1,7 +1,7 @@
 /**
  * @file userData 目录决策（纯函数）
  * info 本模块不依赖 electron，也不产生文件系统副作用，便于在 app ready 前独立测试。
- * info 优先级：YUNA_DEBUG_USER_DATA > YUNA_PORTABLE_DIR > --portable[=path] > 开发默认隔离目录。
+ * info 优先级：YUNA_DEBUG_USER_DATA > YUNA_PORTABLE_DIR > --portable[=path] > 打包默认目录（安装目录同级 yuna_database） > 开发默认隔离目录。
  */
 import path from 'node:path';
 
@@ -17,6 +17,9 @@ export const PORTABLE_ARG = '--portable';
 /** 打包形态下默认便携数据目录名（可执行文件同级） */
 export const PACKAGED_PORTABLE_DIR_NAME = 'data';
 
+/** 打包形态下默认数据目录名（安装目录同级） */
+export const PACKAGED_DEFAULT_DIR_NAME = 'yuna_database';
+
 /** 开发形态下默认便携数据目录名（项目根目录） */
 export const DEV_PORTABLE_DIR_NAME = 'portable-data';
 
@@ -26,7 +29,7 @@ export type UserDataDirSource =
   | 'portable-env'
   | 'portable-arg'
   | 'dev-default'
-  | 'unchanged';
+  | 'packaged-default';
 
 /** userData 目录决策输入 */
 export interface UserDataPathInput {
@@ -125,6 +128,16 @@ export const resolveDefaultPortableDir = (
     : path.resolve(input.cwd, DEV_PORTABLE_DIR_NAME);
 
 /**
+ * 计算打包形态默认数据目录
+ * info 位于可执行文件所在目录（安装目录）的同级，避免用户目录不可写时应用无法启动
+ * @param input 决策输入（可执行文件目录）
+ * @returns 安装目录同级的 yuna_database 目录
+ */
+export const resolveDefaultPackagedDir = (
+  input: Pick<UserDataPathInput, 'execDir'>,
+): string => path.join(path.dirname(input.execDir), PACKAGED_DEFAULT_DIR_NAME);
+
+/**
  * 判断是否由便携或调试配置显式接管 userData
  * info 下载中心配置默认落在数据目录，显式接管时需要跟随 userData 才能保持可携带
  * @param decision 目录决策
@@ -186,6 +199,11 @@ export const resolveUserDataDir = (
     };
   }
 
-  // info 打包形态且未启用便携模式时保持 Electron 默认 userData
-  return { dir: null, source: 'unchanged', portable: false };
+  // info 打包形态且未启用便携模式时默认使用安装目录同级的 yuna_database
+  // info 创建失败时由引导层回退 Electron 默认 userData（%APPDATA%\Yuna）
+  return {
+    dir: resolveDefaultPackagedDir(input),
+    source: 'packaged-default',
+    portable: false,
+  };
 };

@@ -5634,6 +5634,8 @@ export const messagesEn: Record<string, string> = {
   'ws.home': 'Home',
   'ws.needDesktop': 'Use the Electron desktop app',
   'ws.openFailed': 'Could not open folder',
+  'ws.errInUserData': "This folder is inside Yuna's application data directory and can't be used as a workspace. Choose another folder.",
+  'ws.errContainsUserData': "This folder contains Yuna's application data directory and can't be used as a workspace. Choose another folder.",
 
   'plan.q.title': 'Questions',
   'plan.q.aria': 'Clarification questions',

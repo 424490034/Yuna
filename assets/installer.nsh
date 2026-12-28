@@ -183,6 +183,13 @@ FunctionEnd
 !macroend
 !endif
 
+; 结束用户所选 Super Agent 模块目录内的进程，避免其继承安装目录工作目录而阻塞整目录替换
+!macro yuanKillUserModuleProcesses
+    nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$configPaths = @((Join-Path $$env:APPDATA 'Yuna\super-agent\config.json'), (Join-Path $$INSTDIR '..\yuna_database\super-agent\config.json')); foreach ($$configPath in $$configPaths) { $$cfg = Get-Content -LiteralPath $$configPath -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue; if ($$cfg -and $$cfg.activeModule -and $$cfg.activeModule.selection -and $$cfg.activeModule.selection.path) { $$modulePath = [System.IO.Path]::GetFullPath([string]$$cfg.activeModule.selection.path).TrimEnd('\') + '\'; Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$modulePath, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } } }"`
+    Pop $0
+    Pop $1
+!macroend
+
 !macro customCheckAppRunning
     SetDetailsPrint both
     DetailPrint "Preparing installation..."
@@ -199,6 +206,7 @@ FunctionEnd
                 nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
                 Pop $0
                 Pop $1
+                !insertmacro yuanKillUserModuleProcesses
                 Goto done_killing
             ${endIf}
         ${endIf}
@@ -224,6 +232,7 @@ FunctionEnd
         nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
         Pop $0
         Pop $1
+        !insertmacro yuanKillUserModuleProcesses
 
         Sleep 5000
         DetailPrint "Processes terminated. Continuing installation..."
@@ -242,6 +251,7 @@ FunctionEnd
     nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
     Pop $0
     Pop $1
+    !insertmacro yuanKillUserModuleProcesses
 
     Sleep 2000
 
@@ -320,6 +330,7 @@ FunctionEnd
             nsExec::ExecToStack 'taskkill /F /IM openclaw-gateway.exe'
             Pop $0
             Pop $1
+            !insertmacro yuanKillUserModuleProcesses
             Sleep 2000
             Goto _yuan_retry_rename_install_dir
 

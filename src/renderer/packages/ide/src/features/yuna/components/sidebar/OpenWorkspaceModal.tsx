@@ -94,6 +94,20 @@ function IconProject({ className }: { className?: string }) {
 
 export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspaceOpened, onBeforeOpen }: Props) {
 	const { t } = useI18n();
+	/** 工作区打开错误码 → 可读提示 */
+	const formatWorkspaceOpenError = useCallback(
+		(code?: string): string => {
+			switch (code) {
+				case 'workspace-in-user-data':
+					return t('ws.errInUserData');
+				case 'workspace-contains-user-data':
+					return t('ws.errContainsUserData');
+				default:
+					return code ?? t('ws.openFailed');
+			}
+		},
+		[t],
+	);
 	const [query, setQuery] = useState('');
 	const [recents, setRecents] = useState<string[]>([]);
 	/** 最近列表中的 .yuna-workspace 文件条目（组合工作区身份） */
@@ -188,11 +202,11 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 				onWorkspaceOpened(r.path);
 				onClose();
 			} else {
-				setFooterHint(r.error ?? t('ws.openFailed'));
+				setFooterHint(formatWorkspaceOpenError(r.error));
 				void reloadRecents();
 			}
 		},
-		[shell, onWorkspaceOpened, onBeforeOpen, onClose, reloadRecents, t]
+		[shell, onWorkspaceOpened, onBeforeOpen, onClose, reloadRecents, formatWorkspaceOpenError, t]
 	);
 
 	const onPickFolder = useCallback(async () => {
@@ -212,8 +226,14 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 					return (await onBeforeOpen(dir.path)) ? { path: dir.path } : { path: null };
 				})()
 			: await (async () => {
-					const r = (await shell.invoke('workspace:pickFolder')) as { ok: boolean; path?: string };
-					return r.ok && r.path ? { path: r.path } : null;
+					const r = (await shell.invoke('workspace:pickFolder')) as { ok: boolean; path?: string; error?: string };
+					if (!r.ok) {
+						if (r.error) {
+							setFooterHint(formatWorkspaceOpenError(r.error));
+						}
+						return null;
+					}
+					return r.path ? { path: r.path } : null;
 				})();
 		if (!picked) {
 			return;
@@ -223,12 +243,14 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 			onClose();
 			return;
 		}
-		const r = (await shell.invoke('workspace:openPath', picked.path)) as { ok: boolean; path?: string };
+		const r = (await shell.invoke('workspace:openPath', picked.path)) as { ok: boolean; path?: string; error?: string };
 		if (r.ok && r.path) {
 			onWorkspaceOpened(r.path);
 			onClose();
+		} else {
+			setFooterHint(formatWorkspaceOpenError(r.error));
 		}
-	}, [shell, onWorkspaceOpened, onBeforeOpen, onClose, t]);
+	}, [shell, onWorkspaceOpened, onBeforeOpen, onClose, t, formatWorkspaceOpenError]);
 
 	useEffect(() => {
 		if (!open) {

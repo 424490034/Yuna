@@ -21,6 +21,7 @@ import { prewarmWorkspaceMcpServers } from '../../../aiRuntime/mcp/workspaceMcpW
 import { buildFolder } from '../../types/ide/workspaceFolders';
 import { parseWorkspaceFileContent } from './workspaceFileCore';
 import { applyWorkspaceFileFolders } from './workspaceReferenceCore';
+import { guardWorkspaceRoot } from './workspaceRootGuard';
 
 /**
  * 读取并挂载 .yuna-workspace 组合工作区文件（openWorkspaceFile 与 openPath 自动路由共用）：
@@ -50,6 +51,10 @@ export async function openWorkspaceFileByPath(
     }
   } catch {
     return { ok: false, error: 'path-not-found' };
+  }
+  const guard = guardWorkspaceRoot(parsed.mainRoot);
+  if (!guard.ok) {
+    return { ok: false, error: guard.error };
   }
   // info 打开 .yuna-workspace 文件 → file 身份：refs 记忆直接挂 file 键（applyFolders 传身份键）
   const identity = workspaceFileIdentityOf(abs);

@@ -29,9 +29,10 @@ Firefox 使用清单中的 `allowed_extensions`，Chrome/Edge 使用 `allowed_or
 
 共享数据目录：
 
-- Windows：`%APPDATA%/Yuna`，开发环境回退 `%APPDATA%/Yuna-dev`
-- macOS：`~/Library/Application Support/Yuna`
-- Linux：`$XDG_CONFIG_HOME/Yuna` 或 `~/.config/Yuna`
+- 打包版默认：安装目录同级 `yuna_database`（如 `D:\yuna_prod\yuna.exe` → `D:\yuna_database`）；创建失败时回退 `%APPDATA%/Yuna`
+- 开发版默认：`%APPDATA%/Yuna-dev`
+- 原生消息主机还会按自身安装位置（`<userData>/browser-relay/native-host`）向上推导 `<userData>` 作为候选
+- 兼容兜底：`%APPDATA%/Yuna`（macOS 为 `~/Library/Application Support/Yuna`；Linux 为 `$XDG_CONFIG_HOME/Yuna` 或 `~/.config/Yuna`）
 
 也支持通过环境变量 `YUNA_USER_DATA_DIR` 指定。
 

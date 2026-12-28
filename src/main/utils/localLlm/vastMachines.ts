@@ -26,6 +26,11 @@ export function ignoreFilePath(
 ): string {
   const own = env.LOCAL_LLM_VAST_MACHINES_FILE;
   if (own && own.trim()) return own;
+  // info 应用运行期会设置 YUNA_USER_DATA_DIR；存在时跟随当前 userData 目录
+  const userDataDir = env.YUNA_USER_DATA_DIR?.trim();
+  if (userDataDir) {
+    return path.join(userDataDir, 'local-llm', FILE_NAME);
+  }
   if (platform === 'win32') {
     return path.join(env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'local-llm', FILE_NAME);
   }

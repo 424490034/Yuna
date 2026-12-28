@@ -558,12 +558,20 @@ function buildSessionLaunchArgs(options) {
  * @param {NodeJS.ProcessEnv} env 环境变量
  * @param {string} platform 平台
  * @param {string} home 用户主目录
+ * @param {string[]} [extraDirs] 调用方补充的候选目录（如主机安装位置推导出的 userData）
  * @returns {string[]} 目录候选
  */
-function sharedDirCandidates(env, platform, home) {
+function sharedDirCandidates(env, platform, home, extraDirs) {
   const candidates = [];
   if (env.YUNA_USER_DATA_DIR) {
     candidates.push(env.YUNA_USER_DATA_DIR);
+  }
+  if (Array.isArray(extraDirs)) {
+    for (const dir of extraDirs) {
+      if (typeof dir === 'string' && dir.length > 0 && !candidates.includes(dir)) {
+        candidates.push(dir);
+      }
+    }
   }
   if (platform === 'win32') {
     const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming');
@@ -585,14 +593,14 @@ function sharedDirCandidates(env, platform, home) {
 
 /**
  * 解析发现文件候选路径
- * @param {{env?: NodeJS.ProcessEnv, platform?: string, home?: string}} options 选项
+ * @param {{env?: NodeJS.ProcessEnv, platform?: string, home?: string, extraSharedDirs?: string[]}} options 选项
  * @returns {string[]} 发现文件路径
  */
 function discoveryFileCandidates(options) {
   const env = (options && options.env) || process.env;
   const platform = (options && options.platform) || process.platform;
   const home = (options && options.home) || os.homedir();
-  const dirs = sharedDirCandidates(env, platform, home);
+  const dirs = sharedDirCandidates(env, platform, home, options && options.extraSharedDirs);
   return dirs.map((dir) => path.join(dir, DISCOVERY_RELATIVE));
 }
 
@@ -695,14 +703,14 @@ function relayWebSocketUrl(info) {
 
 /**
  * 读取侧栏对话端点发现
- * @param {{env?: NodeJS.ProcessEnv, platform?: string, home?: string}} options 选项
+ * @param {{env?: NodeJS.ProcessEnv, platform?: string, home?: string, extraSharedDirs?: string[]}} options 选项
  * @returns {{ok: boolean, info?: {port: number, token: string}, reason?: string, path?: string}} 结果
  */
 function readPanelChatDiscovery(options) {
   const env = (options && options.env) || process.env;
   const platform = (options && options.platform) || process.platform;
   const home = (options && options.home) || os.homedir();
-  const dirs = sharedDirCandidates(env, platform, home);
+  const dirs = sharedDirCandidates(env, platform, home, options && options.extraSharedDirs);
   for (const dir of dirs) {
     const file = path.join(dir, PANEL_CHAT_DISCOVERY_RELATIVE);
     let payload;

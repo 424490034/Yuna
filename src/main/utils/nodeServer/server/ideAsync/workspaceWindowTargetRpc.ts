@@ -25,6 +25,7 @@ import {
 } from './workspaceWindowRoots';
 import { notifyWorkspaceRootChanged } from './workspaceRootChangeNotifier';
 import { bindingBlock } from './osaBindingGuard';
+import { guardWorkspaceRoot } from './workspaceRootGuard';
 
 /** 跨窗口打开决策与关闭工作区动作 */
 export const windowTargetHandlers: WorkspaceHandlerMap = {
@@ -33,6 +34,10 @@ export const windowTargetHandlers: WorkspaceHandlerMap = {
     const target = asString(argAt(args, 0));
     if (!target) {
       return { ok: false, error: 'invalid-open-path' };
+    }
+    const guard = guardWorkspaceRoot(target);
+    if (!guard.ok) {
+      return { ok: false, error: guard.error };
     }
     const decision = resolveWorkspaceOpenTarget({
       targetAbs: target,

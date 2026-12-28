@@ -1,9 +1,11 @@
 import path from 'node:path';
 import {
   DEV_PORTABLE_DIR_NAME,
+  PACKAGED_DEFAULT_DIR_NAME,
   PACKAGED_PORTABLE_DIR_NAME,
   isExplicitUserDataOverride,
   parsePortableArg,
+  resolveDefaultPackagedDir,
   resolveDefaultPortableDir,
   resolveUserDataDir,
   type UserDataPathInput,
@@ -237,12 +239,12 @@ describe('resolveUserDataDir', () => {
     );
   });
 
-  it('未启用便携的打包形态保持 Electron 默认 userData', () => {
+  it('未启用便携的打包形态默认使用安装目录同级的 yuna_database', () => {
     const decision = resolveUserDataDir(createInput({ isPackaged: true }));
 
     expect(decision).toEqual({
-      dir: null,
-      source: 'unchanged',
+      dir: path.join(path.dirname(testExecDir), PACKAGED_DEFAULT_DIR_NAME),
+      source: 'packaged-default',
       portable: false,
     });
   });
@@ -305,5 +307,13 @@ describe('resolveDefaultPortableDir', () => {
         execDir: testExecDir,
       }),
     ).toBe(path.resolve(testCwd, DEV_PORTABLE_DIR_NAME));
+  });
+});
+
+describe('resolveDefaultPackagedDir', () => {
+  it('返回安装目录同级的 yuna_database', () => {
+    expect(resolveDefaultPackagedDir({ execDir: testExecDir })).toBe(
+      path.join(path.dirname(testExecDir), PACKAGED_DEFAULT_DIR_NAME),
+    );
   });
 });

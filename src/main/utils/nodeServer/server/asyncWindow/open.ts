@@ -1,6 +1,7 @@
 import { LogicFuncProps } from '../../router';
 // info 类型仅编译期引入（会被擦除），实现体在 handler 内动态引入，避免 main ↔ nodeServer 模块循环
 import type { YunaWindowSurface } from '../../../routerWin/ide/yunaAppWindow';
+import { guardWorkspaceRoot } from '../ideAsync/workspaceRootGuard';
 
 /** async 窗口打开动作 */
 export type YunaWindowOpenAction =
@@ -69,6 +70,12 @@ export default async function (props: Props): Promise<YunaWindowOpenResp> {
         ...(typeof body.projectPath === 'string' && body.projectPath ? { projectPath: body.projectPath } : {}),
         ...(typeof body.filePath === 'string' && body.filePath ? { filePath: body.filePath } : {}),
       };
+      if (seed.projectPath) {
+        const guard = guardWorkspaceRoot(seed.projectPath);
+        if (!guard.ok) {
+          return { ok: false, error: guard.error };
+        }
+      }
       // info create=true 始终新建：携带种子的打开动作要求种子必达，复用聚焦会丢弃种子
       if (body.create === true) {
         return { ok: true, action: factory.createAsyncEditorWindow(hostWinId, seed) };
