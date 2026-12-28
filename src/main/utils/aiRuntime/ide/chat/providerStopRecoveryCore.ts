@@ -16,6 +16,8 @@ export interface ProviderStopObservation {
   hadToolCalls: boolean;
   /** 本轮 assistant 可见正文 */
   assistantText: string;
+  /** 本轮正文流中是否已检出并剥离协议泄漏（可见正文已无标记时仍可判定） */
+  protocolLeakDetected?: boolean;
 }
 
 /** 续跑预算状态：暂停轮次续跑次数与 DSML 纠正提示次数 */
@@ -73,8 +75,11 @@ export function classifyProviderStop(observation: ProviderStopObservation): Prov
     return 'paused-turn';
   }
 
-  // 无工具调用时才可能把结构标记写成纯文本；引号代码块中的示例不算泄漏
+  // 无工具调用时才可能把结构标记写成纯文本；流式过滤器已剥离的 DSML 块按泄漏处理
   if (!observation.hadToolCalls) {
+    if (observation.protocolLeakDetected === true) {
+      return 'dsml-leak';
+    }
     const visibleText = stripQuotedCode(observation.assistantText);
     if (hasLeak(visibleText) || DSML_STRUCTURE_MARKER.test(visibleText)) {
       return 'dsml-leak';

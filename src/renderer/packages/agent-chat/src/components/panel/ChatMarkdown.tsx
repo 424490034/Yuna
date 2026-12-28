@@ -49,6 +49,7 @@ import { AgentEditCard } from './AgentEditCard';
 import { AgentToolCard } from './AgentToolCard';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { extractMediaPathsFromContent } from '../../utils/toolMediaPreviewCore';
+import { stripProtocolLeaksForDisplay } from '../../utils/protocolLeakDisplay';
 import { resolveReadResultView } from '../../utils/readResultViewCore';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
@@ -1000,7 +1001,7 @@ const TypewriterMd = memo(function TypewriterMd({
 });
 
 const ChatMarkdownImpl = memo(function ChatMarkdown({
-	content,
+	content: rawContent,
 	thinking,
 	agentUi = false,
 	planUi = false,
@@ -1030,6 +1031,8 @@ const ChatMarkdownImpl = memo(function ChatMarkdown({
 	turnFocusFillPx = 0,
 }: Props) {
 	const { t } = useI18n();
+	// info 历史/兜底展示：剥离模型协议泄漏（DSML 调用块、句首控制标记）
+	const content = useMemo(() => stripProtocolLeaksForDisplay(rawContent), [rawContent]);
 
 	const forcePlainMarkdown = assistantBubbleVariant === 'error';
 	const agentMarkdown = agentUi && !forcePlainMarkdown;

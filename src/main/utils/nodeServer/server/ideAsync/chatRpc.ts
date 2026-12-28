@@ -7273,6 +7273,7 @@ async function scheduleGenericContinuationTurn(
     rawFinishReason: signal.rawFinishReason,
     hadToolCalls: signal.hadToolCalls,
     assistantText: signal.assistantText,
+    protocolLeakDetected: signal.protocolLeakDetected === true,
   });
   if (providerDecision.action === 'stop') {
     resetContinuationSagaState(threadId);
@@ -13077,10 +13078,13 @@ async function executeChatRpcAction(
       if (!threadId) {
         return { ok: false, error: 'invalid-thread-id' };
       }
-      const head = (readSnapshot().pendingQueues[threadId] ?? [])[0];
-      // info 无队首或在飞队首：无「待发队首」语义
-      if (!head || head.status === 'dispatching') {
-        return { ok: false, error: 'no-head' };
+      const queue = readSnapshot().pendingQueues[threadId] ?? [];
+      const paused = readSnapshot().pausedQueueThreads?.[threadId] === true;
+      const head = queue[0];
+      // info 队列已空 / 队首已在派发：点击时排空竞态或重复点击，语义上目标消息已在发送，
+      // info 按幂等成功返回当前队列，避免把已生效的出队误报为「队列操作未生效」
+      if (!head || head.status !== 'queued') {
+        return { ok: true, queue, paused };
       }
       rememberThreadWin(threadId, yunaWinId);
       // info 有运行回合：置 keep-head 策略后中止，onSettled 结算保留队列再续发队首；

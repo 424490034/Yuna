@@ -23846,6 +23846,8 @@ export async function runIdeChatTurn(
 
   // info 流式文本累加器（适配器置部维护，done 事件 text 字段沿用）
   const textAcc: TextAccumulator = { text: '' };
+  // info 本轮正文是否检出并剥离协议泄漏（可见正文已干净时仍供轮末 DSML 纠正判定）
+  const protocolLeakState = { detected: false };
   // info 结构化轮次构建器（持久化数据源：text/tool parts）
   // info 多模态图片在落库前外置为产物引用（落库载荷不再携带 base64）
   const turnBuilder = createStructuredTurnBuilder({
@@ -27906,6 +27908,10 @@ export async function runIdeChatTurn(
         {
           signal: controller.signal,
           onRawPart: observeDshRawPart,
+          // info 正文协议泄漏检出（流式过滤器剥离后仍记录，供轮末 DSML 纠正判定）
+          onProtocolLeak: () => {
+            protocolLeakState.detected = true;
+          },
           // info 内层 idle 与 timeoutManager 同口径（默认 900s），消除内置 120s 短看门狗对三级配置的遮蔽
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -28907,6 +28913,10 @@ export async function runIdeChatTurn(
         {
           signal: controller.signal,
           onRawPart: observeDshRawPart,
+          // info 正文协议泄漏检出（流式过滤器剥离后仍记录，供轮末 DSML 纠正判定）
+          onProtocolLeak: () => {
+            protocolLeakState.detected = true;
+          },
           // info idle 同口径（与首轮流一致，消除内置 120s 遮蔽）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -29324,6 +29334,10 @@ export async function runIdeChatTurn(
         {
           signal: controller.signal,
           onRawPart: observeDshRawPart,
+          // info 正文协议泄漏检出（流式过滤器剥离后仍记录，供轮末 DSML 纠正判定）
+          onProtocolLeak: () => {
+            protocolLeakState.detected = true;
+          },
           // info idle 同口径（与首轮流一致）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -29588,6 +29602,10 @@ export async function runIdeChatTurn(
         {
           signal: controller.signal,
           onRawPart: observeDshRawPart,
+          // info 正文协议泄漏检出（流式过滤器剥离后仍记录，供轮末 DSML 纠正判定）
+          onProtocolLeak: () => {
+            protocolLeakState.detected = true;
+          },
           // info 续写轮内层 idle 同口径（与首轮流一致，消除内置 120s 遮蔽）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -29826,6 +29844,10 @@ export async function runIdeChatTurn(
         {
           signal: controller.signal,
           onRawPart: observeDshRawPart,
+          // info 正文协议泄漏检出（流式过滤器剥离后仍记录，供轮末 DSML 纠正判定）
+          onProtocolLeak: () => {
+            protocolLeakState.detected = true;
+          },
           // info 折入轮内层 idle 同口径（与首轮流一致，消除内置 120s 遮蔽）
           idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
             ? streamTimeoutConfig.idleMs
@@ -30811,6 +30833,7 @@ export async function runIdeChatTurn(
         (call) => call.toolName === 'wait' || call.toolName === 'wait_agent',
       ).length,
       assistantText: turnBuilder.flattenText(),
+      protocolLeakDetected: protocolLeakState.detected,
       // info 轮末循环护栏输入：流 stall 次数、思考重复检测；空白轮由调用方丢弃
       stallCount: streamStats.stallCount,
       // info 轮内死路停驻标记：死路状态或阈值压缩预闸阻断时不再自动续跑（由调用方阻断）

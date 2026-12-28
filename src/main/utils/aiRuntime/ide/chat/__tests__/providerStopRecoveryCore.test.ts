@@ -22,6 +22,12 @@ describe('classifyProviderStop', () => {
     expect(classifyProviderStop(observe({ rawFinishReason: 'pause_turn' }))).toBe('paused-turn');
   });
 
+  it('正文已被流式过滤剥离时仍按协议泄漏标记判定', () => {
+    expect(
+      classifyProviderStop(observe({ assistantText: '正常正文', protocolLeakDetected: true })),
+    ).toBe('dsml-leak');
+  });
+
   it('全角竖线 DSML 结构标记识别为泄漏', () => {
     expect(classifyProviderStop(observe({ assistantText: '前缀 <｜DSML｜tool_calls> 后缀' }))).toBe('dsml-leak');
     expect(classifyProviderStop(observe({ assistantText: '调用 ｜DSML｜parameter 参数' }))).toBe('dsml-leak');

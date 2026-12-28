@@ -113,6 +113,8 @@ export const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'queue:pause',
   'queue:resume',
   'queue:terminateAndSendHead',
+  // info DSH 队列动作（edit/remove/steer）：与 enqueue 同走 chatRpc，未登记会落 mock 默认分支返回 null
+  'queue:update',
   'agent:getSession',
   // info DSH 官方文件上传及取消：由主进程读取签发附件并调用真实 Host 上传服务
   'dsh:uploadFile',

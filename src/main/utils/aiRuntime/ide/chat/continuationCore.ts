@@ -42,6 +42,8 @@ export interface TurnCompletionSignal {
   blockingWaitCount?: number;
   /** 末轮 assistant 扁平正文（unexpected-stop judge 输入） */
   assistantText: string;
+  /** 本轮正文流是否检出并剥离了协议泄漏（DSML 纠正判定） */
+  protocolLeakDetected?: boolean;
   /** 本轮流 stall 次数（chunk 间隔超阈值的次数；轮末循环护栏输入） */
   stallCount?: number;
   /** 本轮是否命中思考内容重复检测（轮末循环护栏输入） */

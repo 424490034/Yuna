@@ -23,6 +23,10 @@ import {
 } from './geminiHeaderRunCore';
 import { buildThinkingLoopError } from './thinkingLoopCore';
 import type { ThinkingLoopGuardLevel } from './thinkingLoopGuardLevelCore';
+import {
+  createProtocolLeakFilter,
+  type ProtocolLeakKind,
+} from './dialect/protocolLeakStreamFilter';
 
 // info 默认空闲超时 120 秒 — 防止 Provider 连接僵死导致流永远挂起
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
@@ -73,6 +77,10 @@ export interface ChatStreamAdapterOptions {
   geminiHeaderRunReminder?: boolean;
   // info 只读观察源流事件；回调发生在中止检查、保活过滤和文本变换之前
   onRawPart?: (observation: ChatStreamRawPartObservation) => void;
+  // info 正文协议泄漏过滤开关（默认开启）：剥离 DSML 调用块与控制标记
+  stripProtocolLeaks?: boolean;
+  // info 正文检出协议泄漏时回调（供上层继续执行泄漏纠正判定）
+  onProtocolLeak?: (kind: ProtocolLeakKind) => void;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -233,6 +241,13 @@ export async function* adaptChatStream(
   // info 入站文本变换：缺省恒等；开启脱敏还原时只改模型自产内容
   const transformText = options.transformText ?? ((text: string) => text);
   const transformDeltaText = options.transformDeltaText ?? transformText;
+  // info 正文协议泄漏过滤器：跨增量剥离 DSML 调用块与控制标记，避免协议文本上屏或落库
+  const protocolLeakFilter =
+    options.stripProtocolLeaks === false
+      ? null
+      : createProtocolLeakFilter({
+          ...(options.onProtocolLeak ? { onLeak: options.onProtocolLeak } : {}),
+        });
   // info 心跳续期预算：真实产出后保活帧方可续期空闲截止（预算 = 空闲超时 × 3），防僵死上游无限续命
   const keepaliveBudget = createKeepaliveBudget(idleTimeoutMs);
 
@@ -388,18 +403,31 @@ export async function* adaptChatStream(
       if (part.type === 'text-delta') {
         const rawText = readDeltaText(part);
         const text = rawText ? transformDeltaText(rawText) : '';
+        // info 协议泄漏剥离：过滤后的文本才进入展示、落库与后续判定
+        const visibleText = protocolLeakFilter && text ? protocolLeakFilter.push(text) : text;
         // info 正文死循环检测：命中即停流并产出可重试错误（命中增量不再转发，与思考环同一链路）
-        if (loopGuardEnabled && rawText && textLoopArmed) {
-          const loopReason = textLoopDetector.push(rawText);
+        if (loopGuardEnabled && visibleText && textLoopArmed) {
+          const loopReason = textLoopDetector.push(visibleText);
           if (loopReason) {
             yield emitThinkingLoopEvent(loopReason);
             return;
           }
         }
-        if (text) {
-          textAcc.text += text;
-          accumulator?.appendText(text);
-          yield { type: 'text-delta', content: text };
+        if (visibleText) {
+          textAcc.text += visibleText;
+          accumulator?.appendText(visibleText);
+          yield { type: 'text-delta', content: visibleText };
+        }
+        continue;
+      }
+
+      // info 正文块结束：冲刷过滤器缓存，避免尾部合法文本滞留到下一响应块
+      if (part.type === 'text-end') {
+        const tail = protocolLeakFilter?.flush() ?? '';
+        if (tail) {
+          textAcc.text += tail;
+          accumulator?.appendText(tail);
+          yield { type: 'text-delta', content: tail };
         }
         continue;
       }
@@ -632,6 +660,13 @@ export async function* adaptChatStream(
         };
         return;
       }
+    }
+    // info 流正常收尾：冲刷协议泄漏过滤器尾部（未闭合泄漏块在此丢弃）
+    const protocolTail = protocolLeakFilter?.flush() ?? '';
+    if (protocolTail) {
+      textAcc.text += protocolTail;
+      accumulator?.appendText(protocolTail);
+      yield { type: 'text-delta', content: protocolTail };
     }
     // info 流正常收尾：武装中的正文检测器做收尾扫描（尾段可能补全重复簇，不漏判）
     if (loopGuardEnabled && textLoopArmed) {
