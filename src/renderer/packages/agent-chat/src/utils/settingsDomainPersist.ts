@@ -28,6 +28,27 @@ export interface SettingsDomainPersistOptions {
 	clearTimeoutFn?: typeof clearTimeout;
 }
 
+/** 判定是否为可深度合并的普通对象 */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 深度合并同域连续补丁（数组和标量按后写覆盖） */
+function mergeDomainPayload(
+	previous: SettingsDomainPayload,
+	incoming: SettingsDomainPayload
+): SettingsDomainPayload {
+	const next: SettingsDomainPayload = { ...previous };
+	for (const [key, value] of Object.entries(incoming)) {
+		const oldValue = next[key];
+		next[key] =
+			isPlainRecord(oldValue) && isPlainRecord(value)
+				? mergeDomainPayload(oldValue, value)
+				: value;
+	}
+	return next;
+}
+
 /** 创建设置域落盘调度器 */
 export function createSettingsDomainPersistScheduler(
 	options: SettingsDomainPersistOptions,
@@ -60,7 +81,8 @@ export function createSettingsDomainPersistScheduler(
 
 	/** 记录域变更并重置该域合并窗口 */
 	function schedule(domain: string, payload: SettingsDomainPayload): void {
-		pending.set(domain, payload);
+		const previous = pending.get(domain);
+		pending.set(domain, previous ? mergeDomainPayload(previous, payload) : payload);
 		const prevTimer = timers.get(domain);
 		if (prevTimer !== undefined) {
 			clearTimeoutFn(prevTimer);

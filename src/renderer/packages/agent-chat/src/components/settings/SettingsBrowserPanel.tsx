@@ -68,6 +68,8 @@ export function SettingsBrowserPanel({ shell }: Props) {
 	);
 
 	const lastPersistedSerialized = useRef<string>('');
+	// info 防抖窗口内是否还有未写完的草稿
+	const hasPendingPersistRef = useRef(false);
 
 	const load = useCallback(async () => {
 		if (!shell) {
@@ -162,13 +164,26 @@ export function SettingsBrowserPanel({ shell }: Props) {
 			return;
 		}
 		const debounceMs = 500;
+		hasPendingPersistRef.current = true;
 		const timer = window.setTimeout(() => {
+			hasPendingPersistRef.current = false;
 			void persistIfNeeded();
 		}, debounceMs);
 		return () => {
 			window.clearTimeout(timer);
 		};
 	}, [draft, loaded, persistIfNeeded]);
+
+	// info 关闭设置页/卸载时若仍在防抖窗口，立即补写最后一次草稿
+	useEffect(
+		() => () => {
+			if (hasPendingPersistRef.current) {
+				hasPendingPersistRef.current = false;
+				void persistIfNeeded();
+			}
+		},
+		[persistIfNeeded]
+	);
 
 	if (!loaded) {
 		return (

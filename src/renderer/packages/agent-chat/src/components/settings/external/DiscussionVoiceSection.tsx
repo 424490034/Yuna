@@ -79,17 +79,6 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
     };
   }, [shell]);
 
-  // info 卸载时清理防抖定时器
-  useEffect(
-    () => () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    },
-    [],
-  );
-
   // info 每次渲染同步最新状态到 ref，供 debounce 回调读取
   latestRef.current = { stt, tts };
 
@@ -97,6 +86,18 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
   const attachRoot = useCallback((node: HTMLElement | null) => {
     setContainerEl(node?.closest<HTMLElement>('.ref-settings-backdrop') ?? node);
   }, []);
+
+  /** 立即写出当前域最新快照 */
+  const persistNow = useCallback(() => {
+    if (!shell) {
+      return;
+    }
+    const latest = latestRef.current;
+    const patch = kind === 'stt' ? { stt: latest.stt } : { tts: latest.tts };
+    void shell
+      .invoke('settings:set', { discussionVoice: patch })
+      .catch(() => undefined);
+  }, [shell, kind]);
 
   /** 单域落盘（debounce 400ms；只写本区块 kind 域，settingsRpc 二级合并保留另一域，防 stt/tts 双区块交叉覆盖；shell 缺省时跳过） */
   const schedulePersist = useCallback(() => {
@@ -108,13 +109,21 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
     }
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      const latest = latestRef.current;
-      const patch = kind === 'stt' ? { stt: latest.stt } : { tts: latest.tts };
-      void shell
-        .invoke('settings:set', { discussionVoice: patch })
-        .catch(() => undefined);
+      persistNow();
     }, PERSIST_DEBOUNCE_MS);
-  }, [shell, kind]);
+  }, [shell, persistNow]);
+
+  // info 卸载时仍处于防抖窗口则立即补写，避免切换模式后马上关闭设置页丢失最后选择
+  useEffect(
+    () => () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+        persistNow();
+      }
+    },
+    [persistNow],
+  );
 
   /** stt 模式切换（切到在线时打开配置抽屉，切走时收起） */
   const handleSttMode = useCallback(

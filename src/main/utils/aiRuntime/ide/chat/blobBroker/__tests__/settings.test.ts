@@ -69,6 +69,13 @@ describe('blobBroker settings', () => {
 		expect(parsed.ttlHours).toBe(DEFAULT_BLOB_BROKER_SETTINGS.ttlHours);
 	});
 
+	it('providerFiles 只配置一个提供商时另一个保持默认开启，与设置页口径一致', () => {
+		expect(normalizeBlobBrokerSettings({ providerFiles: { openai: false } }).providerFiles).toEqual({
+			openai: false,
+			anthropic: true,
+		});
+	});
+
 	it('从设置快照读取 agent.blobBroker', () => {
 		const parsed = resolveBlobBrokerSettings({
 			settingsRoot: {

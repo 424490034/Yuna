@@ -13,6 +13,7 @@ import {
 	readHostSettings,
 	setActivateOnStartup,
 	setExtensionConfigurationValue,
+	setExtensionConfigurationValues,
 	setExtensionsEnabled,
 	setProposedApiPolicy,
 	writeHostSettings,
@@ -170,6 +171,31 @@ describe('宿主设置聚合', () => {
 			'other.ext': { 'x.y': 'z' },
 			'demo.demo-ext': { 'demo.enabled': true },
 		});
+	});
+
+	it('批量配置写入一次提交多项且保留同类其他配置', () => {
+		writeSnapshot({
+			editor: { extensions: { configuration: { 'other.ext': { 'x.y': 'z' } } } },
+		});
+		const all = setExtensionConfigurationValues('demo.demo-ext', {
+			'demo.enabled': true,
+			'demo.cfg': { a: 1, b: [2, 3] },
+		});
+		expect(all).toEqual({
+			'other.ext': { 'x.y': 'z' },
+			'demo.demo-ext': { 'demo.enabled': true, 'demo.cfg': { a: 1, b: [2, 3] } },
+		});
+	});
+
+	it('批量配置含非法值时整批拒绝，不留下半批已落盘数据', () => {
+		writeSnapshot({ editor: { extensions: { configuration: { 'demo.demo-ext': { 'demo.a': 1 } } } } });
+		expect(() =>
+			setExtensionConfigurationValues('demo.demo-ext', {
+				'demo.a': 2,
+				'demo.bad': () => 1,
+			})
+		).toThrow(/JSON/);
+		expect(getExtensionConfiguration()).toEqual({ 'demo.demo-ext': { 'demo.a': 1 } });
 	});
 
 	it('writeHostSettings 传入市场源时一并落盘并归一', () => {

@@ -25,6 +25,20 @@ describe('settingsDomainPersist 调度器', () => {
 		expect(write).toHaveBeenCalledWith({ editor: { v: 2 } });
 	});
 
+	it('同域不同子键的连续补丁深度合并，后一个补丁不吞掉前一个', () => {
+		const write = jest.fn();
+		const scheduler = createSettingsDomainPersistScheduler({ write });
+
+		scheduler.schedule('preferences', { preferences: { startupWindow: 'agent' } });
+		scheduler.schedule('preferences', { preferences: { chatAutoScroll: false } });
+		jest.advanceTimersByTime(500);
+
+		expect(write).toHaveBeenCalledTimes(1);
+		expect(write).toHaveBeenCalledWith({
+			preferences: { startupWindow: 'agent', chatAutoScroll: false },
+		});
+	});
+
 	it('不同设置域各自独立落盘', () => {
 		const write = jest.fn();
 		const scheduler = createSettingsDomainPersistScheduler({ write });

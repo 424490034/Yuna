@@ -32,7 +32,7 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
 
 import handler from '../extensionsRpc';
 import type { ExtensionsRpcReq } from '../extensionsRpcCore';
-import { EXTENSIONS_CHANGED_CHANNEL } from '../extensionsRpc';
+import { EXTENSIONS_CHANGED_CHANNEL, EXTENSIONS_SETTINGS_CHANGED_CHANNEL } from '../extensionsRpc';
 
 /** 取窗口推送替身 */
 function broadcastMock(): jest.Mock {
@@ -162,6 +162,60 @@ describe('extensionsRpc 处理器', () => {
 	it('市场安装缺版本号时直接拒绝（不触网）', async () => {
 		const resp = await callHandler({ action: 'extensions:install', payload: { id: 'demo.demo-ext' } });
 		expect(resp).toEqual({ ok: false, error: 'invalid-id-or-version' });
+	});
+
+	it('扩展宿主设置写入成功后广播完整生效值，供编辑器窗口热更新', async () => {
+		const resp = await callHandler({
+			action: 'extensions:setHostSettings',
+			payload: { activateOnStartup: true },
+		});
+
+		expect(resp.ok).toBe(true);
+		expect(resp.settings).toMatchObject({ enabled: true, activateOnStartup: true });
+		expect(broadcastMock()).toHaveBeenCalledWith(EXTENSIONS_SETTINGS_CHANGED_CHANNEL, {
+			scope: 'host',
+			settings: resp.settings,
+		});
+	});
+
+	it('批量扩展配置写入成功后广播完整快照，其他扩展配置不丢失', async () => {
+		await callHandler({
+			action: 'extensions:setConfigurationValues',
+			payload: { extensionId: 'other.ext', values: { 'other.keep': true } },
+		});
+		broadcastMock().mockClear();
+
+		const resp = await callHandler({
+			action: 'extensions:setConfigurationValues',
+			payload: {
+				extensionId: 'demo.demo-ext',
+				values: { 'demo.flag': true, 'demo.obj': { a: 1 } },
+			},
+		});
+
+		expect(resp.ok).toBe(true);
+		expect(broadcastMock()).toHaveBeenCalledWith(EXTENSIONS_SETTINGS_CHANGED_CHANNEL, {
+			scope: 'configuration',
+			values: {
+				'other.ext': { 'other.keep': true },
+				'demo.demo-ext': { 'demo.flag': true, 'demo.obj': { a: 1 } },
+			},
+		});
+	});
+
+	it('批量扩展配置非法时返回失败且不广播', async () => {
+		const empty = await callHandler({
+			action: 'extensions:setConfigurationValues',
+			payload: { extensionId: 'demo.demo-ext', values: {} },
+		});
+		expect(empty.ok).toBe(false);
+		broadcastMock().mockClear();
+		const rejected = await callHandler({
+			action: 'extensions:setConfigurationValues',
+			payload: { extensionId: 'demo.demo-ext', values: [] },
+		});
+		expect(rejected.ok).toBe(false);
+		expect(broadcastMock()).not.toHaveBeenCalled();
 	});
 
 	it('未知动作返回 invalid-action', async () => {

@@ -6,15 +6,20 @@
  * 不做静默降级为文本框（避免把复杂结构写成字符串后丢失语义）。
  */
 
-/** 配置值标量类型（与主进程可落盘范围一致） */
-export type ExtConfigurationValue = boolean | string | number;
+import type { ExtConfigurationScalar } from './extensionsClient';
+
+/** 配置值类型（与主进程可落盘的完整 JSON 范围一致） */
+export type ExtConfigurationValue = ExtConfigurationScalar;
+
+/** 枚举原始值类型（保留下拉选项声明的类型） */
+export type ExtConfigurationEnumValue = string | number | boolean;
 
 /** 可编辑控件种类 */
 export type ExtConfigurationField =
 	| { kind: 'boolean' }
 	| { kind: 'number' }
 	| { kind: 'string' }
-	| { kind: 'enum'; options: Array<{ value: string; label: string }> }
+	| { kind: 'enum'; options: Array<{ value: ExtConfigurationEnumValue; label: string }> }
 	| { kind: 'unsupported'; reason: 'object' | 'array' | 'mixed' };
 
 /** 判定是否为普通对象 */
@@ -40,13 +45,15 @@ function readSingleType(schema: Record<string, unknown>): string | null {
 }
 
 /** 解析枚举项（支持 enum 与 enumDescriptions 配对） */
-function readEnumOptions(schema: Record<string, unknown>): Array<{ value: string; label: string }> | null {
+function readEnumOptions(
+	schema: Record<string, unknown>
+): Array<{ value: ExtConfigurationEnumValue; label: string }> | null {
 	const values = schema.enum;
 	if (!Array.isArray(values) || values.length === 0) {
 		return null;
 	}
 	const descriptions = Array.isArray(schema.enumDescriptions) ? schema.enumDescriptions : [];
-	const options: Array<{ value: string; label: string }> = [];
+	const options: Array<{ value: ExtConfigurationEnumValue; label: string }> = [];
 	for (let index = 0; index < values.length; index += 1) {
 		const value = values[index];
 		if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
@@ -54,7 +61,7 @@ function readEnumOptions(schema: Record<string, unknown>): Array<{ value: string
 		}
 		const description = descriptions[index];
 		options.push({
-			value: String(value),
+			value,
 			label: typeof description === 'string' && description ? description : String(value),
 		});
 	}
@@ -101,16 +108,59 @@ export function configurationFieldOf(schema: unknown): ExtConfigurationField {
 	return { kind: 'string' };
 }
 
-/** 读取 schema 声明的默认值（类型与控件不匹配时返回 undefined，由面板回落空值） */
+/** 判定值是否为可落盘的完整 JSON 值 */
+function isJsonValue(value: unknown): value is ExtConfigurationScalar {
+	if (
+		typeof value === 'boolean' ||
+		typeof value === 'string' ||
+		typeof value === 'number' ||
+		value === null
+	) {
+		return true;
+	}
+	if (Array.isArray(value)) {
+		return value.every(isJsonValue);
+	}
+	return isRecord(value) && Object.values(value).every(isJsonValue);
+}
+
+/** 读取 schema 声明的完整 JSON 默认值（缺失或非法返回 undefined） */
 export function readConfigurationDefault(schema: unknown): ExtConfigurationValue | undefined {
 	if (!isRecord(schema)) {
 		return undefined;
 	}
 	const value = schema.default;
-	if (typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') {
+	if (isJsonValue(value)) {
 		return value;
 	}
 	return undefined;
+}
+
+/** 读取某 schema 未设置时的界面占位值（不用于落盘，仅在用户编辑后进入草稿） */
+export function fallbackConfigurationValue(schema: unknown): ExtConfigurationScalar {
+	const declaredDefault = readConfigurationDefault(schema);
+	if (declaredDefault !== undefined) {
+		return declaredDefault;
+	}
+	const field = configurationFieldOf(schema);
+	if (field.kind === 'enum') {
+		return field.options[0]?.value ?? '';
+	}
+	if (field.kind === 'boolean') {
+		return false;
+	}
+	if (field.kind === 'number') {
+		return 0;
+	}
+	if (field.kind === 'unsupported') {
+		if (field.reason === 'object') {
+			return {};
+		}
+		if (field.reason === 'array') {
+			return [];
+		}
+	}
+	return '';
 }
 
 /** 读取属性标题（缺省回落配置键） */

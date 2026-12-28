@@ -71,6 +71,8 @@ import type { TFunction } from '../i18n';
 import { buildPluginModelPickerItems } from '../utils/modelSelectorIndex';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
+import { buildAgentSettingsPayload } from '../utils/agentSettingsPayload';
+import { nullForUndefined } from '../utils/settingsPayloadNull';
 import { sanitizeAgentNumericFields } from '../utils/agentNumericFieldValidation';
 import {
 	normalizeAccountPoolsSettings,
@@ -510,60 +512,13 @@ export function useSettings(
 			}
 			// info 用户级切片（规则/技能/子代理/命令/权限等）即时落盘，不再依赖关闭设置页时机
 			persistDomainDebounced('agent', {
-				agent: {
-					importThirdPartyConfigs: true,
+				agent: buildAgentSettingsPayload({
+					...cleaned,
 					rules: ur,
 					skills: us,
-					manualSkills: cleaned.manualSkills ?? [],
 					subagents: ua,
 					commands: commandsPersist,
-					shellPermissionMode: cleaned.shellPermissionMode,
-					confirmShellCommands: cleaned.confirmShellCommands,
-					skipSafeShellCommandsConfirm: cleaned.skipSafeShellCommandsConfirm,
-					confirmWritesBeforeExecute: cleaned.confirmWritesBeforeExecute,
-					referencesEditable: cleaned.referencesEditable,
-					maxConsecutiveMistakes: cleaned.maxConsecutiveMistakes,
-					mistakeLimitEnabled: cleaned.mistakeLimitEnabled,
-					backgroundForkAgent: cleaned.backgroundForkAgent,
-					ptyChannelEnabled: cleaned.ptyChannelEnabled,
-					backgroundCommandEnabled: cleaned.backgroundCommandEnabled,
-					serviceChannelEnabled: cleaned.serviceChannelEnabled,
-					serviceRegistryLimit: cleaned.serviceRegistryLimit,
-					maxToolRounds: cleaned.maxToolRounds,
-					roundHardTimeoutMs: cleaned.roundHardTimeoutMs,
-					toolApprovalIdleTimeoutMs: cleaned.toolApprovalIdleTimeoutMs,
-					askTimeoutSeconds: cleaned.askTimeoutSeconds,
-					// info 并发上限数值字段随 agent 域落盘，主进程每轮读取即时生效
-					workpoolMaxConcurrency: cleaned.workpoolMaxConcurrency,
-					providerMaxConcurrency: cleaned.providerMaxConcurrency,
-					askNotifyEnabled: cleaned.askNotifyEnabled,
-					askReadAloud: cleaned.askReadAloud,
-					cacheWarmingMode: cleaned.cacheWarmingMode,
-					toolPermissionRules: dedupeToolPermissionRules(cleaned.toolPermissionRules ?? []),
-					shouldAvoidPermissionPrompts: cleaned.shouldAvoidPermissionPrompts,
-					// info 意外停检测模式随 agent 域落盘，主进程续跑调度即时读取
-					unexpectedStopDetection: cleaned.unexpectedStopDetection,
-					memoryExtraction: cleaned.memoryExtraction,
-					diskSkillEnabledOverrides: cleaned.diskSkillEnabledOverrides,
-					inheritedSkillOverrides: cleaned.inheritedSkillOverrides,
-					capabilitySourceOverrides: cleaned.capabilitySourceOverrides,
-					skillProviderOverrides: cleaned.skillProviderOverrides,
-					costGate: cleaned.costGate,
-					blob: cleaned.blob,
-					blobBroker: cleaned.blobBroker,
-					stableKnowledge: cleaned.stableKnowledge,
-					restrictedFolders: cleaned.restrictedFolders ?? [],
-					compactionModelThresholds: cleaned.compactionModelThresholds,
-					// info 每模型提示配置随 agent 域持久化（无 UI 面板时可由设置文件/接口直接写入）
-					modelPromptTemplates: cleaned.modelPromptTemplates,
-					modelDelegationTiers: cleaned.modelDelegationTiers,
-					// info 传输 / worker / prewalk / 账户池设置随 agent 域落盘，保存后读取点即时生效
-					responsesWebSocket: cleaned.responsesWebSocket,
-					anthropicMessageThreads: cleaned.anthropicMessageThreads,
-					subagentWorker: cleaned.subagentWorker,
-					prewalkImplementation: cleaned.prewalkImplementation,
-					accountPools: cleaned.accountPools,
-				},
+				}),
 			});
 		},
 		[shell, persistDomainDebounced]
@@ -765,7 +720,7 @@ export function useSettings(
 	const onChangeTeamSettings = useCallback(
 		(next: TeamSettings) => {
 			setTeamSettings(next);
-			persistDomainDebounced('team', { team: next });
+			persistDomainDebounced('team', { team: nullForUndefined(next) });
 		},
 		[persistDomainDebounced]
 	);
@@ -774,7 +729,7 @@ export function useSettings(
 	const onChangeRoleModelSettings = useCallback(
 		(next: RoleModelSettings) => {
 			setRoleModelSettings(next);
-			persistDomainDebounced('roleModels', { roleModels: next });
+			persistDomainDebounced('roleModels', { roleModels: nullForUndefined(next) });
 		},
 		[persistDomainDebounced]
 	);

@@ -612,14 +612,28 @@ export async function listConfigurationContributions(
 			if (!manifest) {
 				continue;
 			}
-			const configuration = manifest.contributes.configuration;
-			if (!configuration) {
+			const sections = manifest.contributes.configuration;
+			if (!Array.isArray(sections) || sections.length === 0) {
 				continue;
 			}
-			const properties = configuration.properties;
-			if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+			const properties: Record<string, unknown> = {};
+			for (const section of sections) {
+				if (!section || typeof section !== 'object' || Array.isArray(section)) {
+					continue;
+				}
+				const sectionProperties = (section as Record<string, unknown>).properties;
+				if (sectionProperties && typeof sectionProperties === 'object' && !Array.isArray(sectionProperties)) {
+					Object.assign(properties, sectionProperties as Record<string, unknown>);
+				}
+			}
+			if (Object.keys(properties).length === 0) {
 				continue;
 			}
+			const configuration =
+				sections.find(
+					(section) => typeof (section as Record<string, unknown>).title === 'string' &&
+						String((section as Record<string, unknown>).title).trim()
+				) ?? sections[0];
 			// info 标题/属性/展示名里的 %NLS% 占位符按扩展目录 nls 表解析（键缺失保留原占位符）
 			const [title, resolvedProperties, displayName] = await Promise.all([
 				resolveExtensionNlsString(

@@ -35,9 +35,21 @@ export function SettingsGitAutofetchCard({ workspaceOpen }: SettingsGitAutofetch
 	// 持久化配置（挂载时读取一次）
 	const [config, setConfig] = useState<GitAutofetchConfig>(() => readAutofetchConfig());
 
-	// 面板挂载时重新读取持久化配置，避免与其他窗口的改动不一致
+	// 面板挂载时重新读取，并跟随其他窗口广播，避免显示陈旧配置
 	useEffect(() => {
-		setConfig(readAutofetchConfig());
+		const syncFromPreferences = () => {
+			const next = readAutofetchConfig();
+			setConfig((prev) =>
+				prev.mode === next.mode && prev.intervalSec === next.intervalSec ? prev : next
+			);
+		};
+		syncFromPreferences();
+		window.addEventListener('storage', syncFromPreferences);
+		window.addEventListener('STORAGE', syncFromPreferences);
+		return () => {
+			window.removeEventListener('storage', syncFromPreferences);
+			window.removeEventListener('STORAGE', syncFromPreferences);
+		};
 	}, []);
 
 	/** 更新作用域并立即持久化 */

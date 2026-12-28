@@ -1,5 +1,5 @@
 // info 「语音合成」区块：全局参数 + 三个入口覆盖卡片
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 
@@ -28,5 +28,31 @@ describe('VoiceSynthesisSection', () => {
     expect(screen.getByText('桌宠播报')).toBeInTheDocument();
     expect(screen.getByText('QQ 语音回复')).toBeInTheDocument();
     expect(screen.getAllByText('跟随全局').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('修改避让音量时持久化 voice.duckGain，重开后不回退默认', async () => {
+    const invoke = jest.fn(async (channel: string) => {
+      if (channel === 'settings:get') {
+        return {};
+      }
+      return { ok: true };
+    });
+    render(
+      <I18nProvider>
+        <VoiceSynthesisSection shell={{ invoke } as unknown as NonNullable<Window['yunaShell']>} />
+      </I18nProvider>,
+    );
+
+    const slider = await screen.findByRole('slider', { name: '避让音量' });
+    fireEvent.change(slider, { target: { value: '40' } });
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'settings:set',
+        expect.objectContaining({
+          voice: expect.objectContaining({ duckGain: 40 }),
+        }),
+      ),
+    );
   });
 });

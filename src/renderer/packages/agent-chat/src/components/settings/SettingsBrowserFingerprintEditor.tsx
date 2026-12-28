@@ -1,6 +1,7 @@
 import type { TFunction } from '../../i18n';
 import type { BrowserFingerprintSpoofSettings } from '../../utils/browserSidebarConfig';
 import { BROWSER_FINGERPRINT_PRESETS } from '../../utils/browserFingerprintPresets';
+import { isBrowserFingerprintSpoofEmpty } from '../../utils/browserFingerprintNormalize';
 
 type Patch = Partial<
 	Record<keyof BrowserFingerprintSpoofSettings, string | number | boolean | undefined>
@@ -54,6 +55,8 @@ export function BrowserFingerprintEditorFields({
 								webglRenderer: undefined,
 								webrtcPolicy: undefined,
 								maskWebdriver: undefined,
+								canvasNoiseSeed: undefined,
+								audioNoiseSeed: undefined,
 							})
 						}
 					>
@@ -357,13 +360,13 @@ export function BrowserFingerprintEditorFields({
 					</div>
 					<button
 						type="button"
-						className={`ref-settings-toggle ${fp.maskWebdriver !== false ? 'is-on' : ''}`}
+						className={`ref-settings-toggle ${fp.maskWebdriver === true || (fp.maskWebdriver === undefined && !isBrowserFingerprintSpoofEmpty(fp)) ? 'is-on' : ''}`}
 						role="switch"
-						aria-checked={fp.maskWebdriver !== false}
+						aria-checked={fp.maskWebdriver === true || (fp.maskWebdriver === undefined && !isBrowserFingerprintSpoofEmpty(fp))}
 						aria-label={t('settings.browser.fingerprintMaskWebdriverTitle')}
 						onClick={() =>
 							onPatch({
-								maskWebdriver: fp.maskWebdriver !== false ? false : undefined,
+								maskWebdriver: fp.maskWebdriver === true || (fp.maskWebdriver === undefined && !isBrowserFingerprintSpoofEmpty(fp)) ? false : true,
 							})
 						}
 					>

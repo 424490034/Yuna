@@ -2067,10 +2067,12 @@ import { resolveGatewayIdentityOverride } from './providerIdentityGatewayBridge'
 import { resolveIdeProviderProxy } from './ideProviderProxyStore';
 import type { ResolvedProviderProxy } from '../../../../../shared/ide/proxySettings';
 import {
+  canonicalPolicyToolName,
   resolveToolPermissionFromRules,
   hasMatchingAskRule,
   shouldGateShellCommand,
   shouldGateWriteTool,
+  resolveRestrictedFolderGateAction,
   resolveEffectiveToolPermissionRules,
   resolveCapabilityToolGateDecision,
   isCapabilityGateToolName,
@@ -8151,6 +8153,16 @@ function toGateCallArgs(input: unknown): Record<string, unknown> {
   return {};
 }
 
+/** 只读/目录枚举类工具：受限目录命中同样升级审批 */
+const RESTRICTED_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'read',
+  'read_file',
+  'read_image',
+  'list_dir',
+  'glob',
+  'grep',
+]);
+
 /**
  * 工具执行前统一审批决策（规则引擎 → 默认闸门两级判定）。
  * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段；
@@ -8162,6 +8174,8 @@ export function resolveToolGateDecision(
   args: Record<string, unknown>,
 ): ToolGateDecision {
   const safety = interaction.safety;
+  // info 官方 DSH 短名（write/edit/bash/pwsh 等）与 IDE 规则口径统一，避免另一套工具绕过审批门
+  toolName = canonicalPolicyToolName(toolName);
   // info 能力工具分支：完整入参进一级规则（ruleContent 走 JSON 子串匹配），
   // info 该分支自带规则判定（deny 拒绝 / allow 放行 / ask 询问），不走下方通用规则引擎
   if (isCapabilityGateToolName(toolName)) {
@@ -8172,7 +8186,7 @@ export function resolveToolGateDecision(
     });
   }
   // info 非能力工具保持历史语义：仅抽取 command / path 参与规则匹配
-  const rawPath = args.file_path ?? args.path;
+  const rawPath = args.file_path ?? args.path ?? args.relPath;
   const call = {
     name: toolName,
     arguments: {
@@ -8260,7 +8274,7 @@ export function resolveToolGateDecision(
   ) {
     // info 写类目标路径抽取：单路径取 path；move/copy 同时覆盖源 from 与目标 to，
     // info 任一目标命中受限目录或写确认开关即整次操作需审批（不让源侧绕过）
-    const targetPaths = [args.path, args.to, args.from].filter(
+    const targetPaths = [args.path, args.file_path, args.relPath, args.to, args.from].filter(
       (target): target is string => typeof target === 'string' && target.trim() !== '',
     );
     // info 写类闸门纳入三档（与 run_command 一致）：always 不审阅 / ask_every_time 恒审 / rules 按开关
@@ -8293,6 +8307,22 @@ export function resolveToolGateDecision(
     return safety.shellPermissionMode === 'always'
       ? { action: 'pass' }
       : { action: 'ask', reason: '用户未批准此次 LSP 写操作。' };
+  }
+  // info 受限目录：读取/列目录/搜索同样属于“目录内文件读取”，命中后无论档位均要求确认
+  if (RESTRICTED_READ_TOOL_NAMES.has(toolName)) {
+    const restriction = resolveRestrictedFolderGateAction({
+      restrictedFolders: safety.restrictedFolders ?? [],
+      toolName,
+      args,
+      cwd: interaction.restrictedFolderCwd,
+      interactive: true,
+    });
+    if (restriction) {
+      return {
+        action: restriction.action === 'reject' ? 'reject' : 'ask',
+        reason: restriction.reason,
+      };
+    }
   }
   return { action: 'pass' };
 }
@@ -9230,6 +9260,51 @@ export async function buildIdeToolSet(
                   task,
                 )
               : await task();
+          // info IDE 安全设置统一门：官方短名工具（write/edit/apply_patch/bash/pwsh）同样受规则、三档与写确认约束
+          if (interaction) {
+            const gateArgs = toGateCallArgs(args);
+            const gate = resolveToolGateDecision(interaction, officialTool.name, gateArgs);
+            if (gate.action === 'reject') {
+              throw new Error(gate.reason ?? `工具 "${officialTool.name}" 被权限规则拒绝。`);
+            }
+            if (gate.action === 'ask') {
+              const approvalCommand =
+                typeof gateArgs.command === 'string' ? gateArgs.command : undefined;
+              const approvalPath =
+                typeof gateArgs.file_path === 'string'
+                  ? gateArgs.file_path
+                  : typeof gateArgs.path === 'string'
+                    ? gateArgs.path
+                    : typeof gateArgs.relPath === 'string'
+                      ? gateArgs.relPath
+                      : undefined;
+              const approved =
+                consumeGateResumeApproval(interaction) ??
+                (await waitToolApproval({
+                  threadId: interaction.threadId,
+                  signal,
+                  emit: (req) =>
+                    pushIdeChatEvent(interaction.yunaWinId, {
+                      type: 'tool_approval_request',
+                      threadId: interaction.threadId,
+                      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                      ...req,
+                    }),
+                  toolName: canonicalPolicyToolName(officialTool.name),
+                  ...(approvalCommand !== undefined ? { command: approvalCommand } : {}),
+                  ...(approvalPath !== undefined ? { path: approvalPath } : {}),
+                  ...(approvalCommand === undefined && approvalPath === undefined
+                    ? { detail: `工具 ${officialTool.name} 需要确认` }
+                    : {}),
+                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                }));
+              if (!approved) {
+                interaction.notifyUserRejection?.();
+                throw new Error(gate.reason ?? `用户未批准此次工具调用（${officialTool.name}）。`);
+              }
+            }
+          }
           // info 会话作用域经 ALS 绑定本次官方工具执行：并行工具调用互不覆盖
           // info GUI 任务门面：threadId 用门面 id（附加上下文/会话事件落任务命名空间）
           const outcome = await runWithDshSessionScope(

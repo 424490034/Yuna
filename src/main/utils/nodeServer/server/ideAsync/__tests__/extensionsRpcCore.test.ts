@@ -201,6 +201,14 @@ function createDeps(overrides: Partial<ExtensionsRpcDeps> = {}): {
 			}
 			return { ...(EXTENSION_CONFIGURATION[extensionId] ?? {}), [key]: value };
 		},
+		setExtensionConfigurationValues: (extensionId, values) => {
+			calls.setExtensionConfigurationValues = [extensionId, values];
+			const next = {
+				...EXTENSION_CONFIGURATION,
+				[extensionId]: { ...(EXTENSION_CONFIGURATION[extensionId] ?? {}), ...values },
+			};
+			return next as ReturnType<ExtensionsRpcDeps['setExtensionConfigurationValues']>;
+		},
 		/** 返回宿主支持的 VS Code 引擎版本 */
 		getSupportedVscodeEngine: () => {
 			calls.getSupportedVscodeEngine = [];

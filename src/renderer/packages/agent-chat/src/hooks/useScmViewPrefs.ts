@@ -181,6 +181,25 @@ function loadState(): ScmViewPrefsState {
 let state: ScmViewPrefsState = loadState();
 const listeners = new Set<() => void>();
 
+/** 从本地缓存重读偏好并在内容变化时通知所有订阅者（跨窗口/水合广播） */
+function syncStateFromLocal(): void {
+	const next = loadState();
+	if (JSON.stringify(next) === JSON.stringify(state)) {
+		return;
+	}
+	state = next;
+	for (const listener of listeners) {
+		listener();
+	}
+}
+
+// info 偏好缓存可能先于异步水合落成默认值：监听存储广播与自定义 STORAGE 事件，
+// info 跨窗口修改或启动水合完成后立即重读并通知 SCM 组件，不要求浏览器刷新。
+if (typeof window !== 'undefined') {
+	window.addEventListener('storage', syncStateFromLocal);
+	window.addEventListener('STORAGE', syncStateFromLocal);
+}
+
 /** 更新偏好并持久化（引用替换 + 全量写回） */
 function updateState(patch: Partial<ScmViewPrefsState>): void {
 	state = { ...state, ...patch };

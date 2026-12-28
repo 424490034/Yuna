@@ -51,4 +51,13 @@ describe('AA4 受限目录设置域接线（readIdeInteractionSettings 读取链
     // info 写类多目标聚合：move/copy 的源与目标逐个过闸，任一命中即询问
     expect(block).toContain('shouldGateWriteTool(safety, target, callCwd)');
   });
+
+  it('只读类工具也检查受限目录（官方 read/glob/grep 与旧 read_file）', () => {
+    const block = sliceBetween('const RESTRICTED_READ_TOOL_NAMES', 'async function requestBuiltinWriteApproval');
+    expect(block).toContain("'read'");
+    expect(block).toContain("'read_file'");
+    expect(block).toContain("'glob'");
+    expect(block).toContain("'grep'");
+    expect(block).toContain('resolveRestrictedFolderGateAction');
+  });
 });

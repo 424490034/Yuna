@@ -1245,4 +1245,24 @@ describe('已启用扩展的清单声明读取', () => {
 
 		await expect(listConfigurationContributions({ userDataDir: workDir })).resolves.toEqual([]);
 	});
+
+	it('configuration 数组分节合并全部 properties，不丢弃后续 section', async () => {
+		await installWithManifest({
+			name: 'multi-section',
+			publisher: 'demo',
+			version: '1.0.0',
+			main: './out/extension.js',
+			contributes: {
+				configuration: [
+					{ title: 'First', properties: { 'a.one': { type: 'boolean', default: true } } },
+					{ title: 'Second', properties: { 'b.two': { type: 'number', default: 2 } } },
+				],
+			},
+		});
+
+		const items = await listConfigurationContributions({ userDataDir: workDir });
+		const item = items.find((entry) => entry.extensionId === 'demo.multi-section');
+		expect(item?.title).toBe('First');
+		expect(Object.keys(item?.properties ?? {})).toEqual(['a.one', 'b.two']);
+	});
 });

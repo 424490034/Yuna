@@ -45,6 +45,31 @@ export function SettingsTerminalCard() {
 		};
 	}, []);
 
+	// info 其他窗口写入终端设置后广播刷新本窗卡片，避免显示旧回收档位
+	useEffect(() => {
+		const subscribe = window.yunaShell?.subscribeSettingsChanged;
+		if (!subscribe) {
+			return undefined;
+		}
+		return subscribe((payload) => {
+			if (!payload || typeof payload !== 'object' || payload.path !== 'terminal') {
+				return;
+			}
+			void (async () => {
+				try {
+					const res = (await window.yunaShell?.invoke('settings:terminalGet', {})) as
+						| { ok?: boolean; terminal?: TerminalSettings }
+						| undefined;
+					if (res?.ok && res.terminal) {
+						setMinutes(res.terminal.idleReapMinutes);
+					}
+				} catch {
+					/* 读取失败保留当前显示 */
+				}
+			})();
+		});
+	}, []);
+
 	/** 更新空闲回收档位并立即持久化 */
 	const handleChange = useCallback((value: string) => {
 		const next = Number.parseInt(value, 10);

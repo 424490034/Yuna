@@ -100,9 +100,12 @@ export function SettingsAuxiliaryModelPolicyCard({
     const normalized = normalizeIdeAuxiliaryModelPolicy(policy);
     setSaving(true);
     try {
-      await shell.invoke('settings:set', {
+      const result = (await shell.invoke('settings:set', {
         agent: { auxiliaryModelPolicy: normalized },
-      });
+      })) as { ok?: boolean; error?: string } | undefined;
+      if (result && result.ok === false) {
+        throw new Error(result.error ?? 'settings-set-failed');
+      }
       setPolicy(normalized);
       message.success(t('settings.auxiliaryPolicy.saved'));
       await reload();

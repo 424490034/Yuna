@@ -61,6 +61,28 @@ export function isSafeShellCommandForAutoApprove(cmd: string): boolean {
   return isSafeShellSegmentForAutoApprove(command);
 }
 
+/** 官方 DSH 文件/命令工具名 → IDE 既有安全门的工具名口径 */
+const OFFICIAL_TOOL_POLICY_ALIASES: Readonly<Record<string, string>> = {
+	write: 'write_file',
+	Write: 'write_file',
+	edit: 'edit_file',
+	Edit: 'edit_file',
+	apply_patch: 'write_file',
+	str_replace_editor: 'edit_file',
+	bash: 'run_command',
+	pwsh: 'run_command',
+	powershell: 'run_command',
+	Bash: 'run_command',
+};
+
+/**
+ * 把官方 DSH 工具名归一为 IDE 权限规则/审批门使用的工具名。
+ * 未命中的工具名原样返回。
+ */
+export function canonicalPolicyToolName(toolName: string): string {
+	return OFFICIAL_TOOL_POLICY_ALIASES[toolName] ?? toolName;
+}
+
 /**
  * 携带受限目录配置的安全设置视图（InteractionSafetySettings 扩展）：
  * AA4 设置域接线后由 readIdeInteractionSettings 填充；缺省未配置时各档行为不变。
@@ -89,7 +111,7 @@ function restrictedFolderTargetKey(
   args: Record<string, unknown>,
   cwd?: string,
 ): string | undefined {
-  const raw = args.path ?? args.file_path;
+  const raw = args.path ?? args.file_path ?? args.relPath ?? args.rel_path;
   if (typeof raw !== 'string' || raw.trim() === '') {
     return undefined;
   }
@@ -201,13 +223,11 @@ export function shouldGateWriteTool(
   if (restriction !== undefined) {
     return true;
   }
-  if (settings.shellPermissionMode === 'always') {
-    return false;
-  }
   if (settings.shellPermissionMode === 'ask_every_time') {
     return true;
   }
-  return settings.confirmWrites;
+  // info 写确认是独立开关：即使 Shell 为「总是执行」，用户显式开启写前询问也必须生效
+  return settings.confirmWrites === true;
 }
 
 /** 审批卡片展示语义：shell 显示命令正文，write 显示路径正文 */

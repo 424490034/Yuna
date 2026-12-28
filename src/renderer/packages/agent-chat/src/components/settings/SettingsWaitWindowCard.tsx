@@ -103,7 +103,12 @@ export function SettingsWaitWindowCard({ shell: shellProp }: SettingsWaitWindowC
     const normalized = normalizeWaitWindowMs(Number(value));
     setSaving(true);
     try {
-      await shell.invoke('settings:set', { wait: { windowMs: normalized } });
+      const result = (await shell.invoke('settings:set', { wait: { windowMs: normalized } })) as
+        | { ok?: boolean; error?: string }
+        | undefined;
+      if (result && result.ok === false) {
+        throw new Error(result.error ?? 'settings-set-failed');
+      }
       setValue(String(normalized));
       message.success(t('settings.waitWindow.saved'));
       await reload();

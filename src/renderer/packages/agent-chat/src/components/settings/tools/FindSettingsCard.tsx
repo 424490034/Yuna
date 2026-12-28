@@ -125,13 +125,17 @@ export function FindSettingsCard() {
 				hitThreshold.trim() !== '' && Number.isFinite(thresholdValue) && thresholdValue > 0 && thresholdValue <= 1
 					? Math.round(thresholdValue * 100) / 100
 					: undefined;
-			await shell.invoke('settings:set', {
+			const result = (await shell.invoke('settings:set', {
 				find: {
 					enabled,
-					...(judgeModel.trim() ? { judgeModel: judgeModel.trim() } : {}),
-					...(validThreshold !== undefined ? { hitThreshold: validThreshold } : {}),
+					// info 清空时显式写 null：JSON 丢弃 undefined 会让主进程浅合并保留旧判官/阈值
+					judgeModel: judgeModel.trim() || null,
+					hitThreshold: validThreshold ?? null,
 				},
-			});
+			})) as { ok?: boolean; error?: string } | undefined;
+			if (result && result.ok === false) {
+				throw new Error(result.error ?? 'settings-set-failed');
+			}
 			message.success(t('settings.builtinTools.findSaved'));
 			await reload();
 			setEditOpen(false);

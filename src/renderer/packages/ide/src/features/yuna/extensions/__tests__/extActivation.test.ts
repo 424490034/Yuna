@@ -112,6 +112,17 @@ describe('createExtActivationEngine · 启动激活与总开关', () => {
 		expect(engine.onLanguage('python')).toEqual(['demo.py-ext']);
 		expect(engine.activated()).toEqual(['demo.startup-ext', 'demo.py-ext']);
 	});
+
+	it('设置页切换启动激活总开关后当前引擎立即按新值裁决且不重复激活', () => {
+		const engine = createExtActivationEngine({ index: sampleIndex() });
+		expect(engine.onStartup()).toEqual([]);
+		engine.setActivateOnStartup(true);
+		expect(engine.onStartup()).toEqual(['demo.startup-ext']);
+		engine.setActivateOnStartup(false);
+		expect(engine.onStartup()).toEqual([]);
+		engine.setActivateOnStartup(true);
+		expect(engine.onStartup()).toEqual([]);
+	});
 });
 
 describe('createExtActivationEngine · 状态管理', () => {

@@ -168,6 +168,10 @@ export function hydrateLocalStore(): Promise<void> {
 		removeLegacyPreferenceKeys(removable);
 		subscribePreferenceChanges(cache);
 		hydrated = true;
+		// info 异步水合完成后广播已装入的偏好，订阅中的 hook 自动从启动默认值切到真实值
+		for (const [key, value] of Object.entries(merged)) {
+			dispatchPreferenceChange(key, value);
+		}
 	})().finally(() => {
 		hydrationPromise = null;
 	});

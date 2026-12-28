@@ -17,12 +17,12 @@ import { ExtensionConfigObjectEditor } from './ExtensionConfigObjectEditor';
 import {
 	getExtensionConfiguration,
 	listConfigurationContributions,
-	setExtensionConfigurationValue,
+	setExtensionConfigurationValues,
 } from '../../extensions/extensionsClient';
 import type { ExtConfigurationContribution, ExtConfigurationScalar, ExtConfigurationValues } from '../../extensions/extensionsClient';
-import { applyExtensionConfigurationToHost } from '../../extensions/extConfigurationRuntime';
 import {
 	configurationFieldOf,
+	fallbackConfigurationValue,
 	readConfigurationDefault,
 	readConfigurationTitle,
 } from '../../extensions/extConfigurationFields';
@@ -39,27 +39,6 @@ function extensionAssetUrl(extensionId: string, relative: string): string {
 	return `http://127.0.0.1:${getServePort()}/api/ide/extensions/file?${params.toString()}`;
 }
 
-/** 单条配置项的当前值（已保存值优先，其次声明默认值，最后按控件种类给空值） */
-function currentValueOf(
-	saved: ExtConfigurationScalar | undefined,
-	field: ExtConfigurationField,
-	fallback: ExtConfigurationScalar | undefined
-): ExtConfigurationScalar {
-	if (saved !== undefined) {
-		return saved;
-	}
-	if (fallback !== undefined) {
-		return fallback;
-	}
-	if (field.kind === 'boolean') {
-		return false;
-	}
-	if (field.kind === 'number') {
-		return 0;
-	}
-	return '';
-}
-
 /** 扩展配置归口区块 */
 export function SettingsExtensionConfigurationCard() {
 	const { t } = useI18n();
@@ -72,6 +51,8 @@ export function SettingsExtensionConfigurationCard() {
 	const [openId, setOpenId] = useState<string | null>(null);
 	// info 弹框内草稿（配置键 → 值；打开时按已保存值+默认值初始化，保存时逐键提交）
 	const [draft, setDraft] = useState<Record<string, ExtConfigurationScalar>>({});
+	// info 用户实际编辑过的顶层配置键：只提交这些键，未修改字段不写回空值覆盖扩展默认值
+	const [dirtyKeys, setDirtyKeys] = useState<ReadonlySet<string>>(() => new Set());
 	// info 弹窗挂载容器（上溯到设置浮层根，避免 transform 祖先裁剪 fixed 弹窗）
 	const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
 
@@ -97,15 +78,43 @@ export function SettingsExtensionConfigurationCard() {
 		void refresh();
 	}, [refresh]);
 
+	// info 跨窗口同步：配置写入广播更新已保存值；扩展集合变化时重拉声明与值
+	useEffect(() => {
+		const offSettings = window.yunaShell?.subscribeExtensionsSettingsChanged?.((payload) => {
+			if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+				return;
+			}
+			const message = payload as { scope?: unknown; values?: ExtConfigurationValues };
+			if (message.scope === 'configuration' && message.values) {
+				setValues(message.values);
+			}
+		});
+		const offChanged = window.yunaShell?.subscribeExtensionsChanged?.(() => {
+			void refresh();
+		});
+		return () => {
+			offSettings?.();
+			offChanged?.();
+		};
+	}, [refresh]);
+
 	/** 打开弹框：按该扩展当前值 + 声明默认值初始化草稿 */
 	const openEditor = useCallback(
 		(contribution: ExtConfigurationContribution) => {
 			const next: Record<string, ExtConfigurationScalar> = {};
 			for (const [key, schema] of Object.entries(contribution.properties)) {
-				const field = configurationFieldOf(schema);
-				next[key] = currentValueOf(values[contribution.extensionId]?.[key], field, readConfigurationDefault(schema));
+				const saved = values[contribution.extensionId]?.[key];
+				if (saved !== undefined) {
+					next[key] = saved;
+					continue;
+				}
+				const declaredDefault = readConfigurationDefault(schema);
+				if (declaredDefault !== undefined) {
+					next[key] = declaredDefault;
+				}
 			}
 			setDraft(next);
+			setDirtyKeys(new Set());
 			setOpenId(contribution.extensionId);
 		},
 		[values]
@@ -115,6 +124,20 @@ export function SettingsExtensionConfigurationCard() {
 	const closeEditor = useCallback(() => {
 		setOpenId(null);
 		setDraft({});
+		setDirtyKeys(new Set());
+	}, []);
+
+	/** 记录一道用户编辑（子字段/数组项修改也归属其顶层配置键） */
+	const updateDraftValue = useCallback((key: string, value: ExtConfigurationScalar) => {
+		setDraft((prev) => ({ ...prev, [key]: value }));
+		setDirtyKeys((prev) => {
+			if (prev.has(key)) {
+				return prev;
+			}
+			const next = new Set(prev);
+			next.add(key);
+			return next;
+		});
 	}, []);
 
 	/** 保存进行中屏蔽关闭（Esc / 遮罩 / 关闭按钮），避免提交中途被打断 */
@@ -123,7 +146,7 @@ export function SettingsExtensionConfigurationCard() {
 		closeEditor();
 	}, [closeEditor, saving]);
 
-	/** 保存：逐键提交该扩展草稿 → 回读全量 → 投影到宿主用户配置 */
+	/** 保存：只提交本次编辑过的顶层配置键 → 回读全量；投影由编辑器窗口的广播订阅完成 */
 	const saveDraft = useCallback(async () => {
 		const extensionId = openId;
 		if (!extensionId) {
@@ -132,19 +155,22 @@ export function SettingsExtensionConfigurationCard() {
 		setSaving(true);
 		setError(null);
 		try {
-			for (const [key, value] of Object.entries(draft)) {
-				await setExtensionConfigurationValue(extensionId, key, value);
+			if (dirtyKeys.size > 0) {
+				const patch: Record<string, ExtConfigurationScalar> = {};
+				for (const key of dirtyKeys) {
+					patch[key] = draft[key] ?? null;
+				}
+				await setExtensionConfigurationValues(extensionId, patch);
+				const nextValues = await getExtensionConfiguration();
+				setValues(nextValues);
 			}
-			const nextValues = await getExtensionConfiguration();
-			setValues(nextValues);
-			await applyExtensionConfigurationToHost(nextValues);
 			closeEditor();
 		} catch (err) {
 			setError(errorTextOf(err));
 		} finally {
 			setSaving(false);
 		}
-	}, [openId, draft, closeEditor]);
+	}, [openId, draft, dirtyKeys, closeEditor]);
 
 	/** 弹框挂载容器回调（state 化确保挂载后回填） */
 	const attachRoot = useCallback((node: HTMLDivElement | null) => {
@@ -171,10 +197,19 @@ export function SettingsExtensionConfigurationCard() {
 				);
 			}
 			if (field.kind === 'enum') {
+				const selectedIndex = field.options.findIndex((option) => option.value === value);
 				return (
-					<S.ConfigSelect value={String(value)} onChange={(event) => onChange(event.target.value)}>
-						{field.options.map((option) => (
-							<option key={option.value} value={option.value}>
+					<S.ConfigSelect
+						value={String(selectedIndex >= 0 ? selectedIndex : 0)}
+						onChange={(event) => {
+							const option = field.options[Number(event.target.value)];
+							if (option) {
+								onChange(option.value);
+							}
+						}}
+					>
+						{field.options.map((option, index) => (
+							<option key={`${typeof option.value}:${String(option.value)}`} value={String(index)}>
 								{option.label}
 							</option>
 						))}
@@ -185,13 +220,19 @@ export function SettingsExtensionConfigurationCard() {
 				return (
 					<S.ConfigInput
 						type="number"
-						value={String(value)}
+						value={value === null ? '' : String(value)}
 						onChange={(event) => onChange(Number(event.target.value) || 0)}
 					/>
 				);
 			}
-			if (field.kind === 'string') {
-				return <S.ConfigInput type="text" value={String(value)} onChange={(event) => onChange(event.target.value)} />;
+				if (field.kind === 'string') {
+					return (
+						<S.ConfigInput
+							type="text"
+							value={value === null ? '' : String(value)}
+							onChange={(event) => onChange(event.target.value)}
+						/>
+					);
 			}
 			// info unsupported 形态由上层直接走对象编辑器回落，不在此渲染
 			return <S.Muted>{t('extensions.configuration.unsupported')}</S.Muted>;
@@ -283,7 +324,7 @@ export function SettingsExtensionConfigurationCard() {
 					{activeContribution
 						? Object.entries(activeContribution.properties).map(([key, schema]) => {
 								const field = configurationFieldOf(schema);
-								const current = draft[key] ?? '';
+								const current = draft[key] !== undefined ? draft[key] : fallbackConfigurationValue(schema);
 								const label = readConfigurationTitle(schema, key);
 								return (
 									<S.ConfigItem key={key}>
@@ -295,14 +336,14 @@ export function SettingsExtensionConfigurationCard() {
 											<ExtensionConfigObjectEditor
 												schema={schema}
 												value={current}
-												onChange={(next) => setDraft((prev) => ({ ...prev, [key]: next }))}
+												onChange={(next) => updateDraftValue(key, next)}
 												readonlyJsonText={JSON.stringify(current, null, 2)}
 												fallbackHint={t('extensions.configuration.fallbackHint')}
 												renderScalarControl={renderScalarControl}
 											/>
 										) : (
 											renderScalarControl(field, current, (next) =>
-												setDraft((prev) => ({ ...prev, [key]: next }))
+												updateDraftValue(key, next)
 											)
 										)}
 									</S.ConfigItem>

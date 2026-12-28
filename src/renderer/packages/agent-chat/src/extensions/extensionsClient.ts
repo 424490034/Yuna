@@ -269,6 +269,18 @@ export async function setExtensionConfigurationValue(
 	return resp.values ?? {};
 }
 
+/** 批量写入某扩展的配置修改，返回写入后的完整配置快照（extId → 配置键 → 值） */
+export async function setExtensionConfigurationValues(
+	extensionId: string,
+	values: Record<string, ExtConfigurationScalar>
+): Promise<ExtConfigurationValues> {
+	const resp = await callExtensionsRpc<{ ok?: boolean; values?: ExtConfigurationValues }>({
+		action: 'extensions:setConfigurationValues',
+		payload: { extensionId, values },
+	});
+	return resp.values ?? {};
+}
+
 /** 读取宿主设置 */
 export async function getHostSettings(): Promise<ExtHostSettings> {
 	const resp = await callExtensionsRpc<{ ok?: boolean; settings?: ExtHostSettings }>({

@@ -151,6 +151,7 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 						systemVoice: next.systemVoice,
 						ttsRate: next.rate,
 						ttsVolume: next.volume,
+						duckGain: next.duckGain,
 						streamReadAloud: next.streamReadAloud,
 						ttsOverrides: next.overrides,
 						ttsCacheEnabled: next.ttsCacheEnabled,

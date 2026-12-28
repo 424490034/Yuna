@@ -57,8 +57,8 @@ export interface ExtManifestContributes {
 	languages: ExtContribLanguage[];
 	/** 命令声明 */
 	commands: ExtContribCommand[];
-	/** 配置声明（原样保留，供设置面板消费） */
-	configuration: Record<string, unknown> | null;
+	/** 配置声明分节（VS Code 允许单对象或对象数组；统一归一为数组供设置面板消费） */
+	configuration: Record<string, unknown>[];
 	/** 语法声明 */
 	grammars: ExtContribGrammar[];
 	/** 片段声明 */
@@ -248,13 +248,17 @@ function parseSnippets(value: unknown, extensionDir: string): ExtContribSnippet[
 /** 解析 contributes（只保留白名单字段） */
 function parseContributes(value: unknown, extensionDir: string): ExtManifestContributes {
 	if (!isRecord(value)) {
-		return { languages: [], commands: [], configuration: null, grammars: [], snippets: [] };
+		return { languages: [], commands: [], configuration: [], grammars: [], snippets: [] };
 	}
 	const configuration = value.configuration;
 	return {
 		languages: parseLanguages(value.languages),
 		commands: parseCommands(value.commands),
-		configuration: isRecord(configuration) ? configuration : null,
+		configuration: isRecord(configuration)
+			? [configuration]
+			: Array.isArray(configuration)
+				? configuration.filter(isRecord)
+				: [],
 		grammars: parseGrammars(value.grammars, extensionDir),
 		snippets: parseSnippets(value.snippets, extensionDir),
 	};

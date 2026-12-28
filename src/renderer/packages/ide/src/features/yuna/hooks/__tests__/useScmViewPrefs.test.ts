@@ -126,4 +126,17 @@ describe('useScmViewPrefs（写入持久化）', () => {
 		expect(result.current.inputFontSize).toBe(13);
 		expect(result.current.enableSmartCommit).toBe(false);
 	});
+
+	it('外部偏好广播（其他窗口或启动水合）后立即同步模块状态', () => {
+		const { result } = renderHook(() => useScmViewPrefs());
+		act(() => result.current.setViewMode('tree'));
+		readLocalMock.mockReturnValue({ viewMode: 'list' });
+
+		act(() => {
+			window.dispatchEvent(new StorageEvent('storage', { key: 'yuna.scm.viewPrefs' }));
+		});
+
+		expect(result.current.viewMode).toBe('list');
+		act(() => result.current.setViewMode('tree'));
+	});
 });

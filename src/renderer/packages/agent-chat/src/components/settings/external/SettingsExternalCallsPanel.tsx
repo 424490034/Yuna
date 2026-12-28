@@ -162,7 +162,12 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
   /** 切换登录态策略 */
   const handleModeChange = useCallback(
     (mode: ExternalBrowserMode) => {
-      onChange({ ...value, externalBrowserMode: mode });
+      // info 两个字段互为镜像：同时写入，避免旧 boolean 在归一化时把新选择压回去
+      onChange({
+        ...value,
+        externalBrowserMode: mode,
+        useDedicatedProfile: mode === 'dedicated',
+      });
     },
     [onChange, value],
   );

@@ -90,8 +90,8 @@ function normalizeProviderFiles(value: unknown): BlobBrokerProviderFilesSettings
 		return { ...DEFAULT_PROVIDER_FILES };
 	}
 	return {
-		openai: value.openai === true,
-		anthropic: value.anthropic === true,
+		openai: value.openai !== false,
+		anthropic: value.anthropic !== false,
 	};
 }
 

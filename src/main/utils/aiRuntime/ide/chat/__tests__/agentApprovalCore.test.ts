@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  canonicalPolicyToolName,
   isSafeShellCommandForAutoApprove,
   resolveToolPermissionFromRules,
   shouldGateShellCommand,
@@ -16,6 +17,17 @@ import {
   type InteractionSafetySettings,
   type RestrictedFolderSafetySettings,
 } from '../agentApprovalCore';
+
+describe('canonicalPolicyToolName', () => {
+  it('官方短名工具归一到 IDE 权限门工具名', () => {
+    expect(canonicalPolicyToolName('write')).toBe('write_file');
+    expect(canonicalPolicyToolName('edit')).toBe('edit_file');
+    expect(canonicalPolicyToolName('apply_patch')).toBe('write_file');
+    expect(canonicalPolicyToolName('bash')).toBe('run_command');
+    expect(canonicalPolicyToolName('pwsh')).toBe('run_command');
+    expect(canonicalPolicyToolName('read')).toBe('read');
+  });
+});
 
 /** resolveToolPermissionFromRules：deny > ask > allow 优先级与匹配语义 */
 describe('resolveToolPermissionFromRules', () => {
@@ -328,9 +340,12 @@ describe('shouldGateWriteTool', () => {
     expect(shouldGateWriteTool({ ...base, confirmWrites: true })).toBe(true);
   });
 
-  it('always mode never gates writes (no review needed)', () => {
+  it('always mode still honors explicit write confirmation switch', () => {
     expect(
       shouldGateWriteTool({ ...base, shellPermissionMode: 'always', confirmWrites: true }),
+    ).toBe(true);
+    expect(
+      shouldGateWriteTool({ ...base, shellPermissionMode: 'always', confirmWrites: false }),
     ).toBe(false);
   });
 

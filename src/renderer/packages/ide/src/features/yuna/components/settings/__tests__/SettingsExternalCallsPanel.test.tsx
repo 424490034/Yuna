@@ -4,6 +4,7 @@ import '@testing-library/jest-dom';
 import React from 'react';
 
 import type { CapabilitySettings } from '../../../../../../../agent-chat/src/vendor/shared/ide/capabilitySettings';
+import { normalizeCapabilitySettings } from '../../../../../../../agent-chat/src/vendor/shared/ide/capabilitySettings';
 import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import { SettingsExternalCallsPanel } from '../../../../../../../agent-chat/src/components/settings/external/SettingsExternalCallsPanel';
 
@@ -89,5 +90,28 @@ describe('SettingsExternalCallsPanel', () => {
     });
     await waitFor(() => expect(relayRequest).toHaveBeenCalled());
     expect(screen.queryByText('常用浏览器连接')).not.toBeInTheDocument();
+  });
+
+  it('切换到专用配置同时回写镜像开关，归一后不会弹回常用浏览器', () => {
+    const onChange = jest.fn();
+    renderPanel(
+      {
+        ...DEFAULT_VALUE,
+        browserEngine: 'external',
+        externalBrowserMode: 'auto',
+        useDedicatedProfile: false,
+      },
+      onChange
+    );
+    fireEvent.click(screen.getByRole('radio', { name: /仅 Yuna 专用配置/ }));
+    const next = onChange.mock.calls[0]?.[0] as CapabilitySettings;
+    expect(next).toMatchObject({
+      externalBrowserMode: 'dedicated',
+      useDedicatedProfile: true,
+    });
+    expect(normalizeCapabilitySettings(next)).toMatchObject({
+      externalBrowserMode: 'dedicated',
+      useDedicatedProfile: true,
+    });
   });
 });

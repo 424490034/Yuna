@@ -41,7 +41,7 @@ export async function readUserConfigurationJson(): Promise<string> {
 	}
 }
 
-/** 把已保存配置投影到 vscode 用户配置（服务就绪后调用；失败仅记录，不回滚已落盘值） */
+/** 把已保存配置投影到 vscode 用户配置（服务就绪后调用；失败记录并抛给宿主窗口重试/诊断） */
 export async function applyExtensionConfigurationToHost(values: ExtConfigurationValues): Promise<void> {
 	const flat = flattenExtensionConfiguration(values);
 	try {
@@ -50,5 +50,6 @@ export async function applyExtensionConfigurationToHost(values: ExtConfiguration
 		await updateUserConfiguration(JSON.stringify(flat));
 	} catch (error) {
 		console.warn('[ext-host] 扩展配置投影到宿主失败:', error);
+		throw error instanceof Error ? error : new Error(String(error));
 	}
 }

@@ -9,7 +9,11 @@
 import { useCallback } from 'react';
 import type { ReactElement } from 'react';
 import type { ExtConfigurationScalar } from '../../extensions/extensionsClient';
-import { configurationFieldOf } from '../../extensions/extConfigurationFields';
+import {
+	configurationFieldOf,
+	fallbackConfigurationValue,
+	readConfigurationDefault,
+} from '../../extensions/extConfigurationFields';
 import type { ExtConfigurationField } from '../../extensions/extConfigurationFields';
 
 /** 递归深度上限（超出回落只读 JSON，防失控嵌套） */
@@ -59,8 +63,12 @@ function readProperties(schema: unknown): Record<string, unknown> | null {
 	if (!isRecord(schema)) {
 		return null;
 	}
-	const type = schema.type;
-	if (type !== 'object' || !isRecord(schema.properties)) {
+	const field = configurationFieldOf(schema);
+	if (
+		field.kind !== 'unsupported' ||
+		field.reason !== 'object' ||
+		!isRecord(schema.properties)
+	) {
 		return null;
 	}
 	return schema.properties;
@@ -68,7 +76,8 @@ function readProperties(schema: unknown): Record<string, unknown> | null {
 
 /** 从 schema 读取数组 item 声明（items） */
 function readItems(schema: unknown): unknown {
-	if (isRecord(schema) && schema.type === 'array') {
+	const field = configurationFieldOf(schema);
+	if (isRecord(schema) && field.kind === 'unsupported' && field.reason === 'array') {
 		return schema.items ?? null;
 	}
 	return null;
@@ -88,15 +97,42 @@ interface ItemRowProps {
 	removeText: string;
 	/** 标量控件渲染回调 */
 	renderScalarControl: ExtensionConfigObjectEditorProps['renderScalarControl'];
+	/** 数组项 schema（结构化项用于递归编辑） */
+	itemSchema: unknown;
+	/** 只读 JSON 回退文本 */
+	readonlyJsonText: string;
+	/** 复杂结构回退提示 */
+	fallbackHint: string;
 }
 
 /** 数组单行（标量控件 + 删除按钮） */
-function ItemRow({ value, field, onChange, onRemove, removeText, renderScalarControl }: ItemRowProps) {
+function ItemRow({
+	value,
+	field,
+	onChange,
+	onRemove,
+	removeText,
+	renderScalarControl,
+	itemSchema,
+	readonlyJsonText,
+	fallbackHint,
+}: ItemRowProps) {
 	/** 删除按钮点击（不冒泡触发行内控件） */
 	const handleRemove = useCallback(() => onRemove(), [onRemove]);
 	return (
 		<div className="ref-extcfg-array-row">
-			{renderScalarControl(field, value, onChange)}
+			{field.kind === 'unsupported' && (field.reason === 'object' || field.reason === 'array') ? (
+				<ExtensionConfigObjectEditor
+					schema={itemSchema}
+					value={value}
+					onChange={onChange}
+					readonlyJsonText={readonlyJsonText}
+					fallbackHint={fallbackHint}
+					renderScalarControl={renderScalarControl}
+				/>
+			) : (
+				renderScalarControl(field, value, onChange)
+			)}
 			<button type="button" className="ref-extcfg-array-remove" onClick={handleRemove} aria-label={removeText}>
 				×
 			</button>
@@ -123,6 +159,12 @@ export function ExtensionConfigObjectEditor({
 		);
 	}
 
+	// info 标量叶子直接交给统一标量控件，避免把子属性值渲染成只读 JSON
+	const field = configurationFieldOf(schema);
+	if (field.kind !== 'unsupported') {
+		return <>{renderScalarControl(field, value, onChange)}</>;
+	}
+
 	// info 对象形态：逐属性递归渲染
 	const properties = readProperties(schema);
 	if (properties) {
@@ -138,7 +180,7 @@ export function ExtensionConfigObjectEditor({
 							<span className="ref-extcfg-object-key">{key}</span>
 							<ExtensionConfigObjectEditor
 								schema={childSchema}
-								value={record[key] ?? ''}
+								value={record[key] !== undefined ? record[key] : fallbackConfigurationValue(childSchema)}
 								onChange={handleChild}
 								readonlyJsonText={readonlyJsonText}
 								fallbackHint={fallbackHint}
@@ -158,7 +200,19 @@ export function ExtensionConfigObjectEditor({
 		const itemField = configurationFieldOf(items);
 		/** 追加一行（按 item 控件种类给空值） */
 		const handleAppend = () => {
-			const blank = itemField.kind === 'boolean' ? false : itemField.kind === 'number' ? 0 : '';
+			const declaredDefault = readConfigurationDefault(items);
+			const blank =
+				declaredDefault !== undefined
+					? declaredDefault
+					: itemField.kind === 'boolean'
+						? false
+						: itemField.kind === 'number'
+							? 0
+							: itemField.kind === 'unsupported' && itemField.reason === 'object'
+								? {}
+								: itemField.kind === 'unsupported' && itemField.reason === 'array'
+									? []
+									: '';
 			onChange([...list, blank]);
 		};
 		/** 删除指定行 */
@@ -177,6 +231,9 @@ export function ExtensionConfigObjectEditor({
 						onRemove={() => handleRemoveAt(index)}
 						removeText={fallbackHint}
 						renderScalarControl={renderScalarControl}
+						itemSchema={items}
+						readonlyJsonText={readonlyJsonText}
+						fallbackHint={fallbackHint}
 					/>
 				))}
 				<button type="button" className="ref-extcfg-array-add" onClick={handleAppend}>

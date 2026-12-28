@@ -2638,6 +2638,8 @@ export const messagesEn: Record<string, string> = {
   'extensions.host.marketplaceUrlHint': 'Defaults to the official Open VSX registry; a self-hosted mirror or private registry must use https.',
   'extensions.host.proposedApi': 'Grant extension API proposals',
   'extensions.host.proposedApiHint': 'Off by default: only proposals the extension declares itself (e.g. inline completions) are granted; when off, the host strips all proposals.',
+  'extensions.host.proposedApiReload': 'The API proposal policy was saved. It is read when the extension host starts, so reload the window for it to take effect.',
+  'extensions.host.reloadWindow': 'Reload window',
   'extensions.compat.engineIncompatible': 'Engine incompatible',
   'extensions.compat.noHost': 'No host',
   'extensions.compat.proposedApi': 'Needs API proposal',

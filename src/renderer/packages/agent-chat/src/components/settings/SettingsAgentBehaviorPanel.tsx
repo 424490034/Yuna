@@ -407,25 +407,6 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 				</div>
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
-						<div className="ref-settings-agent-card-title">{t('agentSettings.backgroundForkTitle')}</div>
-						<p className="ref-settings-agent-card-desc">{t('agentSettings.backgroundForkDesc')}</p>
-						<SettingsFieldAuxFromProvenance
-							settingId="agent.backgroundForkAgent"
-							entry={provenanceEntries['agent.backgroundForkAgent']}
-						/>
-					</div>
-					<button
-						type="button"
-						className={`ref-settings-toggle ${v.backgroundForkAgent === true ? 'is-on' : ''}`}
-						role="switch"
-						aria-checked={v.backgroundForkAgent === true}
-						onClick={() => patch({ backgroundForkAgent: v.backgroundForkAgent !== true })}
-					>
-						<span className="ref-settings-toggle-knob" />
-					</button>
-				</div>
-				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
-					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.ptyChannelTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.ptyChannelDesc')}</p>
 						<SettingsFieldAuxFromProvenance

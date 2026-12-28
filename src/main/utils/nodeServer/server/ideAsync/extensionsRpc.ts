@@ -21,6 +21,7 @@ import {
 	getProposedApiPolicy,
 	readHostSettings,
 	setExtensionConfigurationValue,
+	setExtensionConfigurationValues,
 	writeHostSettings,
 } from '../../../aiRuntime/ide/extensions/extHostSettings';
 import {
@@ -62,6 +63,9 @@ export const EXTENSIONS_CHANGED_CHANNEL = 'yuna-shell:extensions:changed';
 /** 扩展安装进度推送通道（渲染层订阅后更新进度条） */
 export const EXTENSIONS_INSTALL_PROGRESS_CHANNEL = 'yuna-shell:extensions:installProgress';
 
+/** 扩展设置变更推送通道（宿主开关与扩展配置写入后通知所有窗口） */
+export const EXTENSIONS_SETTINGS_CHANGED_CHANNEL = 'yuna-shell:extensions:settingsChanged';
+
 type Props = LogicFuncProps<ExtensionsRpcReq, ExtensionsRpcResp>;
 
 /**
@@ -97,6 +101,7 @@ function createDeps(): ExtensionsRpcDeps {
 		setHostSettings: writeHostSettings,
 		getExtensionConfiguration,
 		setExtensionConfigurationValue,
+		setExtensionConfigurationValues,
 		getSupportedVscodeEngine: () => HOST_VSCODE_ENGINE_VERSION,
 		// info proposed API 放行表：按当前策略 + 各已启用扩展清单声明的提案构建（宿主 initialize 前拉取）
 		getProposedApiGrants: async (options) => {
@@ -264,6 +269,23 @@ export default async function (props: Props): Promise<ExtensionsRpcResp> {
 		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { installed: resp.installed });
 	} else if (resp.ok && body.action === 'extensions:importFromVscode') {
 		broadcastToYunaWindows(EXTENSIONS_CHANGED_CHANNEL, { imported: resp.result });
+	}
+	if (resp.ok && body.action === 'extensions:setHostSettings') {
+		broadcastToYunaWindows(EXTENSIONS_SETTINGS_CHANGED_CHANNEL, {
+			scope: 'host',
+			settings: resp.settings,
+		});
+	}
+	if (resp.ok && body.action === 'extensions:setConfigurationValues') {
+		broadcastToYunaWindows(EXTENSIONS_SETTINGS_CHANGED_CHANNEL, {
+			scope: 'configuration',
+			values: resp.values,
+		});
+	} else if (resp.ok && body.action === 'extensions:setConfiguration') {
+		broadcastToYunaWindows(EXTENSIONS_SETTINGS_CHANGED_CHANNEL, {
+			scope: 'configuration',
+			values: getExtensionConfiguration(),
+		});
 	}
 	return resp;
 }

@@ -45,9 +45,9 @@ describe('parseExtensionManifest · 合法清单', () => {
 		expect(manifest.activationEvents).toEqual(['onLanguage:python', 'onCommand:demo.hello']);
 		expect(manifest.contributes.languages).toEqual([{ id: 'python', extensions: ['.py'], aliases: ['Python'] }]);
 		expect(manifest.contributes.commands).toEqual([{ command: 'demo.hello', title: 'Hello' }]);
-		expect(manifest.contributes.configuration).toEqual({
-			properties: { 'demo.enabled': { type: 'boolean' } },
-		});
+		expect(manifest.contributes.configuration).toEqual([
+			{ properties: { 'demo.enabled': { type: 'boolean' } } },
+		]);
 	});
 
 	it('保留原始清单（供宿主 registerExtension 使用，不做裁剪）', () => {
@@ -66,10 +66,29 @@ describe('parseExtensionManifest · 合法清单', () => {
 		expect(manifest.contributes).toEqual({
 			languages: [],
 			commands: [],
-			configuration: null,
+			configuration: [],
 			grammars: [],
 			snippets: [],
 		});
+	});
+
+	it('contributes.configuration 数组形态保留全部合法 section', () => {
+		const manifest = parseExtensionManifest(
+			rawManifest({
+				contributes: {
+					configuration: [
+						{ title: 'A', properties: { 'a.x': { type: 'boolean' } } },
+						'bad',
+						{ title: 'B', properties: { 'b.y': { type: 'string' } } },
+					],
+				},
+			}),
+			EXT_DIR
+		);
+		expect(manifest.contributes.configuration).toEqual([
+			{ title: 'A', properties: { 'a.x': { type: 'boolean' } } },
+			{ title: 'B', properties: { 'b.y': { type: 'string' } } },
+		]);
 	});
 });
 

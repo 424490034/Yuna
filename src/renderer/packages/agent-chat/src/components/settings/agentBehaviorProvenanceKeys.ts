@@ -13,7 +13,6 @@ export const AGENT_BEHAVIOR_PROVENANCE_KEYS: readonly AgentBehaviorProvenanceKey
   { id: 'agent.skipSafeShellCommandsConfirm', labelKey: 'agent.settings.skipSafeShell' },
   { id: 'agent.shouldAvoidPermissionPrompts', labelKey: 'agentBehavior.avoidPromptsTitle' },
   { id: 'agent.hideSecrets', labelKey: 'agentSettings.hideSecretsTitle' },
-  { id: 'agent.backgroundForkAgent', labelKey: 'agentSettings.backgroundForkTitle' },
   { id: 'agent.ptyChannelEnabled', labelKey: 'agentSettings.ptyChannelTitle' },
   { id: 'agent.backgroundCommandEnabled', labelKey: 'agentSettings.backgroundCommandTitle' },
   { id: 'agent.serviceChannelEnabled', labelKey: 'agentSettings.serviceChannelTitle' },

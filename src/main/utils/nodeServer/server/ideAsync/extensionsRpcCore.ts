@@ -102,6 +102,11 @@ export interface ExtensionsRpcDeps {
 		key: string,
 		value: unknown
 	) => Record<string, ExtConfigurationValue>;
+	/** 原子写入某扩展的一组配置修改，返回完整配置快照（extId → 配置键 → 值） */
+	setExtensionConfigurationValues: (
+		extensionId: string,
+		values: Record<string, unknown>
+	) => Record<string, Record<string, ExtConfigurationValue>>;
 	/** 宿主支持的 VS Code 引擎版本（`engines.vscode` 判定基准） */
 	getSupportedVscodeEngine: () => string;
 	/** proposed API 放行表（extensionEnabledApiProposals 形态；按当前策略构建） */
@@ -266,6 +271,24 @@ export async function runExtensionsAction(
 				const key = typeof payload.key === 'string' ? payload.key : '';
 				try {
 					return { ok: true, values: deps.setExtensionConfigurationValue(extensionId, key, payload.value) };
+				} catch (error) {
+					return { ok: false, error: error instanceof Error ? error.message : 'invalid-configuration-value' };
+				}
+			}
+			case 'extensions:setConfigurationValues': {
+				const extensionId = typeof payload.extensionId === 'string' ? payload.extensionId : '';
+				const values = payload.values;
+				if (!extensionId || !values || typeof values !== 'object' || Array.isArray(values)) {
+					return { ok: false, error: 'invalid-configuration-patch' };
+				}
+				try {
+					return {
+						ok: true,
+						values: deps.setExtensionConfigurationValues(
+							extensionId,
+							values as Record<string, unknown>
+						),
+					};
 				} catch (error) {
 					return { ok: false, error: error instanceof Error ? error.message : 'invalid-configuration-value' };
 				}

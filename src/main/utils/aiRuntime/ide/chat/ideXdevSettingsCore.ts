@@ -4,7 +4,8 @@
  * 读取自 IDE Yuna 设置存储（进程级单例，跨 chunk 共享）；默认值取自设置注册表
  * （单一真源，见 defaultSettingsCatalogCore），未注册时回退内联约定。
  */
-import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { StoreStorageKey } from '../../../../consts';
+import { getIdeYunaSettingsStore, readIdeYunaAgentSettings } from './ideYunaSettingsStore';
 import { lookupSetting } from '../settings/settingsRegistryCore';
 import type { XdevDocsMode } from './ideXdevCore';
 
@@ -26,10 +27,11 @@ const DOCS_MODES: ReadonlySet<string> = new Set(['inline', 'builtins', 'catalog'
  * @returns 设置快照
  */
 export function readIdeXdevSettings(): IdeXdevSettings {
-	const store = getIdeYunaSettingsStore();
-	const rawEnabled = store.get('agent.xdevTools');
-	const rawDocsMode = store.get('agent.xdevDocs');
-	const rawInline = store.get('agent.xdevInlineDevices');
+	// info 设置快照挂在 IDE_YUNA_SETTINGS_STORE 根键的 agent 子域，不能按顶层点路径读取
+	const agent = readIdeYunaAgentSettings();
+	const rawEnabled = agent.xdevTools;
+	const rawDocsMode = agent.xdevDocs;
+	const rawInline = agent.xdevInlineDevices;
 	// info 默认值取自注册表（单一真源）；未注册时回退内联约定
 	const defaultEnabled = (lookupSetting('agent.xdevTools')?.default as boolean | undefined) ?? true;
 	const defaultDocsMode = (lookupSetting('agent.xdevDocs')?.default as XdevDocsMode | undefined) ?? 'catalog';
@@ -49,5 +51,19 @@ export function readIdeXdevSettings(): IdeXdevSettings {
  * @param enabled 开关值
  */
 export function writeIdeXdevEnabled(enabled: boolean): void {
-	getIdeYunaSettingsStore().set('agent.xdevTools', enabled);
+	const store = getIdeYunaSettingsStore();
+	const current = store.get(StoreStorageKey.IdeYunaSettingsStore);
+	const snapshot =
+		current && typeof current === 'object' && !Array.isArray(current)
+			? (current as Record<string, unknown>)
+			: {};
+	const currentAgent = snapshot.agent;
+	const agent =
+		currentAgent && typeof currentAgent === 'object' && !Array.isArray(currentAgent)
+			? (currentAgent as Record<string, unknown>)
+			: {};
+	store.set(StoreStorageKey.IdeYunaSettingsStore, {
+		...snapshot,
+		agent: { ...agent, xdevTools: enabled },
+	});
 }

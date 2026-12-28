@@ -23,8 +23,9 @@ import type { ProviderIdentitySettings } from '../../../../../agent-chat/src/uti
 import type { ThinkingLevel } from '../../../../../agent-chat/src/types/ipcTypes';
 import type { ModelSpeedId } from '../../../../../../../shared/ai/modelSpeedCapability';
 import type { StartupWindowPreference } from '../../../../../agent-chat/src/utils/preferencesSettings';
-import { dedupeToolPermissionRules } from '../../../../../agent-chat/src/utils/toolPermissionRules';
 import { sanitizeAgentNumericFields } from '../../../../../agent-chat/src/utils/agentNumericFieldValidation';
+import { buildAgentSettingsPayload } from '../../../../../agent-chat/src/utils/agentSettingsPayload';
+import { nullForUndefined } from '../../../../../agent-chat/src/utils/settingsPayloadNull';
 import { getDshSettingsShellStore } from '../../../../../agent-chat/src/extensions/dshRuntime/dshSettingsShellStore';
 
 export type LayoutWindowAvailability = Record<ShellLayoutMode, boolean>;
@@ -248,77 +249,10 @@ export function useSettingsPersistence(
 					maxContextByModelId,
 					multimodalByModelId,
 				},
-				agent: {
-					importThirdPartyConfigs: true,
-					rules: agentCustomization.rules ?? [],
-					skills: agentCustomization.skills ?? [],
-					manualSkills: agentCustomization.manualSkills ?? [],
-					subagents: agentCustomization.subagents ?? [],
-					commands: agentCustomization.commands ?? [],
-					shellPermissionMode: agentCustomization.shellPermissionMode,
-					confirmShellCommands: agentCustomization.confirmShellCommands,
-					skipSafeShellCommandsConfirm: agentCustomization.skipSafeShellCommandsConfirm,
-					confirmWritesBeforeExecute: agentCustomization.confirmWritesBeforeExecute,
-					referencesEditable: agentCustomization.referencesEditable,
-					maxConsecutiveMistakes: agentCustomization.maxConsecutiveMistakes,
-					mistakeLimitEnabled: agentCustomization.mistakeLimitEnabled,
-					backgroundForkAgent: agentCustomization.backgroundForkAgent,
-					ptyChannelEnabled: agentCustomization.ptyChannelEnabled,
-					backgroundCommandEnabled: agentCustomization.backgroundCommandEnabled,
-					serviceChannelEnabled: agentCustomization.serviceChannelEnabled,
-					serviceRegistryLimit: sanitizedAgent.serviceRegistryLimit,
-					// info xd:// 工具设备面设置（主进程 readIdeXdevSettings 消费）
-					xdevTools: agentCustomization.xdevTools,
-					xdevDocs: agentCustomization.xdevDocs,
-					xdevInlineDevices: agentCustomization.xdevInlineDevices,
-					maxToolRounds: sanitizedAgent.maxToolRounds,
-					roundHardTimeoutMs: sanitizedAgent.roundHardTimeoutMs,
-					cacheWarmingMode: agentCustomization.cacheWarmingMode,
-					// info 提示词缓存 TTL 档位（short=5m / long=1h；主进程 readAgentSettingsSnapshot 消费）
-					promptCacheTtl: agentCustomization.promptCacheTtl,
-					toolPermissionRules: dedupeToolPermissionRules(agentCustomization.toolPermissionRules ?? []),
-					shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
-					hooksEnabled: agentCustomization.hooksEnabled,
-					hideSecrets: agentCustomization.hideSecrets,
-					backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
-					subagentPerCallModel: agentCustomization.subagentPerCallModel,
-					subagentExcludeAgentsMd: agentCustomization.subagentExcludeAgentsMd,
-					memoryExtraction: agentCustomization.memoryExtraction,
-					diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
-					inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
-					capabilitySourceOverrides: agentCustomization.capabilitySourceOverrides,
-					skillProviderOverrides: agentCustomization.skillProviderOverrides,
-					retryFallbackModel: agentCustomization.retryFallbackModel,
-					retryFallbackOn: agentCustomization.retryFallbackOn,
-					// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录
-					costGate: agentCustomization.costGate,
-					blob: agentCustomization.blob,
-					stableKnowledge: agentCustomization.stableKnowledge,
-					restrictedFolders: agentCustomization.restrictedFolders ?? [],
-					// info 压缩展示开关（AC5）：主进程压缩落库臂经 agent 域快照读取（缺省=展示）
-					compactionDisplay: agentCustomization.compactionDisplay,
-					// info 工具审批空闲超时（0=关闭；渲染层审批卡消费）
-					toolApprovalIdleTimeoutMs: sanitizedAgent.toolApprovalIdleTimeoutMs,
-					// info ask 表单超时（秒，0=关闭；非计划模式超时按预选值提交）
-					askTimeoutSeconds: sanitizedAgent.askTimeoutSeconds,
-					// info 并发上限数值字段随全量保存落盘，主进程每轮读取即时生效
-					workpoolMaxConcurrency: sanitizedAgent.workpoolMaxConcurrency,
-					providerMaxConcurrency: sanitizedAgent.providerMaxConcurrency,
-					// info 每模型提示模板与委派档位（缺省空映射 = 不改变默认提示与全局档位）
-					modelPromptTemplates: agentCustomization.modelPromptTemplates,
-					modelDelegationTiers: agentCustomization.modelDelegationTiers,
-					// info 传输 / worker / prewalk / 账户池设置（缺省关闭或空池 = 零行为变化）
-					responsesWebSocket: agentCustomization.responsesWebSocket,
-					anthropicMessageThreads: agentCustomization.anthropicMessageThreads,
-					subagentWorker: agentCustomization.subagentWorker,
-					prewalkImplementation: agentCustomization.prewalkImplementation,
-					// info 意外停检测模式随 agent 域落盘，主进程续跑调度即时读取
-					unexpectedStopDetection: agentCustomization.unexpectedStopDetection,
-					accountPools: agentCustomization.accountPools,
-				},
+				agent: buildAgentSettingsPayload(sanitizedAgent),
 				editor: editorSettings,
-				team: teamSettings,
-				roleModels: roleModelSettings,
+				team: nullForUndefined(teamSettings),
+				roleModels: nullForUndefined(roleModelSettings),
 				bots: { integrations: botIntegrations },
 				// info 洋葱圈 mcp 域：仅写 IDE 专属与覆盖层数据，不再回写宿主全局 server 列表
 				mcp: { ideServers: ideMcpServers, overrides: mcpOverrides },

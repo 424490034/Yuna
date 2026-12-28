@@ -125,6 +125,8 @@ export interface YunaShellAPI {
   subscribeExtensionsChanged?(callback: (payload: unknown) => void): () => void;
   /** 扩展安装进度推送（下载字节数，驱动行内进度条） */
   subscribeExtensionsInstallProgress?(callback: (payload: unknown) => void): () => void;
+  /** 扩展设置变更推送（宿主开关 / 扩展配置写入后跨窗口刷新） */
+  subscribeExtensionsSettingsChanged?(callback: (payload: unknown) => void): () => void;
   subscribeBrowserNewWindow?(callback: (payload: { url: string; disposition?: string }) => void): () => void;
   /** 主进程 Google 登录强拦截通知（外开成功/失败） */
   subscribeGoogleLoginExternal?(

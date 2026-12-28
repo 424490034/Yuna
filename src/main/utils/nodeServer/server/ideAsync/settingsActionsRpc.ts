@@ -43,6 +43,7 @@ import { handlePersonaAction } from './personaRpc';
 import { aiLogger } from '../../../logger';
 import { invalidateJsonFileCache } from './settingsDiskCache';
 import { backupAndClearYunaDir } from './resetYunaDirCore';
+import { broadcastYunaSettingsChanged } from '../../../routerWin/ide/yunaAppWindow';
 
 export type IdeSettingsActionsReq = {
   action?: string;
@@ -658,7 +659,10 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
 
     // info 终端设置写入（归一后落盘；空闲回收扫描按周期即时读取，无需重启）
     case 'settings:terminalSet': {
-      return { ok: true, terminal: writeTerminalSettings(payload.terminal) };
+      const terminal = writeTerminalSettings(payload.terminal);
+      // info 跨窗口卡片随之刷新（该域独立于 settings:set 的域广播）
+      broadcastYunaSettingsChanged('terminal');
+      return { ok: true, terminal };
     }
 
     // info 重置当前工作区 .yuna 目录（备份后清空；仅目录本身，不触碰全局设置/会话/工作区数据）

@@ -9,7 +9,7 @@
  * 另含「同步已安装扩展」区块（P9-1，见 SettingsExtensionsSyncSection）。
  * 已安装扩展的启停/卸载在「扩展」视图内完成，此处不重复列表，只做设置归口。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import * as S from './SettingsLanguageServersPanel.styles';
 import { SettingsExtensionsSyncSection } from './SettingsExtensionsSyncSection';
@@ -28,8 +28,14 @@ export function SettingsExtensionsCard() {
 	const [busy, setBusy] = useState(false);
 	const [saved, setSaved] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	// info 写入中的乐观补丁：RPC 返回前控件先反映用户目标，失败时自动回退到权威快照
+	const [pendingPatch, setPendingPatch] = useState<Partial<ExtHostSettings>>({});
+	// info API 提案放行策略只能在宿主初始化前生效：保存后持续提示需要重载窗口
+	const [reloadRequired, setReloadRequired] = useState(false);
 	// info 市场源输入框草稿（与已保存值分离，便于「保存」按钮语义）
 	const [marketplaceDraft, setMarketplaceDraft] = useState('');
+	// info 最近一次服务端确认的市场源，用于判断多窗口广播是否会覆盖用户正在编辑的草稿
+	const serverMarketplaceUrlRef = useRef('');
 
 	/** 拉取宿主设置（失败保留上次结果并提示） */
 	const refresh = useCallback(async () => {
@@ -38,6 +44,7 @@ export function SettingsExtensionsCard() {
 			const next = await getHostSettings();
 			setSettings(next);
 			setMarketplaceDraft(next.marketplaceUrl);
+			serverMarketplaceUrlRef.current = next.marketplaceUrl;
 			setError(null);
 		} catch (err) {
 			setError(errorTextOf(err));
@@ -52,18 +59,53 @@ export function SettingsExtensionsCard() {
 
 	/** 写入设置补丁并回填生效值 */
 	const apply = useCallback(async (patch: Partial<ExtHostSettings>) => {
+		setPendingPatch((prev) => ({ ...prev, ...patch }));
 		setBusy(true);
 		setError(null);
 		try {
 			const next = await setHostSettings(patch);
 			setSettings(next);
 			setMarketplaceDraft(next.marketplaceUrl);
+			serverMarketplaceUrlRef.current = next.marketplaceUrl;
+			if (patch.proposedApi !== undefined) {
+				setReloadRequired(true);
+			}
 			setSaved(true);
 		} catch (err) {
 			setError(errorTextOf(err));
 		} finally {
+			setPendingPatch((prev) => {
+				const rest = { ...prev };
+				for (const key of Object.keys(patch) as Array<keyof ExtHostSettings>) {
+					delete rest[key];
+				}
+				return rest;
+			});
 			setBusy(false);
 		}
+	}, []);
+
+	// info 跨窗口同步：接收主进程宿主设置广播；其他窗口重载提示保持与本窗一致
+	useEffect(() => {
+		const subscribe = window.yunaShell?.subscribeExtensionsSettingsChanged;
+		if (!subscribe) {
+			return undefined;
+		}
+		return subscribe((payload) => {
+			if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+				return;
+			}
+			const message = payload as { scope?: unknown; settings?: ExtHostSettings };
+			if (message.scope !== 'host' || !message.settings) {
+				return;
+			}
+			const next = message.settings;
+			const previousUrl = serverMarketplaceUrlRef.current;
+			serverMarketplaceUrlRef.current = next.marketplaceUrl;
+			setSettings(next);
+			// info 市场源输入框有未保存草稿时不被远端广播覆盖
+			setMarketplaceDraft((draft) => (draft === previousUrl ? next.marketplaceUrl : draft));
+		});
 	}, []);
 
 	useEffect(() => {
@@ -85,6 +127,16 @@ export function SettingsExtensionsCard() {
 				) : null}
 			</S.CardHead>
 			{error ? <S.ErrorText>{error}</S.ErrorText> : null}
+			{reloadRequired ? (
+				<S.SettingRow data-testid="extensions-reload-notice">
+					<S.Muted>{t('extensions.host.proposedApiReload')}</S.Muted>
+					<S.Actions>
+						<S.Button type="button" onClick={() => window.location.reload()}>
+							{t('extensions.host.reloadWindow')}
+						</S.Button>
+					</S.Actions>
+				</S.SettingRow>
+			) : null}
 			{loading && !settings ? (
 				<S.Muted>{t('extensions.loading')}</S.Muted>
 			) : (
@@ -92,7 +144,7 @@ export function SettingsExtensionsCard() {
 					<S.SwitchRow>
 						<input
 							type="checkbox"
-							checked={settings?.enabled ?? true}
+							checked={(settings ? { ...settings, ...pendingPatch } : null)?.enabled ?? true}
 							disabled={busy || !settings}
 							onChange={(event) => void apply({ enabled: event.target.checked })}
 						/>
@@ -102,7 +154,7 @@ export function SettingsExtensionsCard() {
 					<S.SwitchRow>
 						<input
 							type="checkbox"
-							checked={settings?.activateOnStartup ?? false}
+							checked={(settings ? { ...settings, ...pendingPatch } : null)?.activateOnStartup ?? false}
 							disabled={busy || !settings}
 							onChange={(event) => void apply({ activateOnStartup: event.target.checked })}
 						/>
@@ -112,7 +164,7 @@ export function SettingsExtensionsCard() {
 					<S.SwitchRow>
 						<input
 							type="checkbox"
-							checked={settings?.proposedApi === 'all'}
+							checked={(settings ? { ...settings, ...pendingPatch } : null)?.proposedApi === 'all'}
 							disabled={busy || !settings}
 							onChange={(event) => void apply({ proposedApi: event.target.checked ? 'all' : 'off' })}
 						/>

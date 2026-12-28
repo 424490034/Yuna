@@ -251,7 +251,6 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.maxConsecutiveMistakes', type: 'number', default: 5, description: '最大连续错误数', normalize: normalizeNonNegativeInt },
   { id: 'agent.mistakeLimitEnabled', type: 'boolean', default: true, description: '错误上限启用' },
   // info 后台
-  { id: 'agent.backgroundForkAgent', type: 'boolean', default: false, description: '后台分叉代理' },
   { id: 'agent.workpoolMaxConcurrency', type: 'number', default: 4, description: 'workpool 并发上限', normalize: normalizePositiveInt },
   // info provider 并发上限（0=不限；环境变量优先），与行为设置面板默认值一致
   { id: 'agent.providerMaxConcurrency', type: 'number', default: 4, description: 'provider 并发上限', normalize: normalizeNonNegativeInt },

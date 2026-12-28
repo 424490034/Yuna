@@ -47,14 +47,34 @@ describe('configurationFieldOf', () => {
 			reason: 'mixed',
 		});
 	});
+
+	it('数字与布尔枚举选项保留原始类型，避免保存后类型漂移', () => {
+		expect(configurationFieldOf({ type: 'number', enum: [1, 2] })).toEqual({
+			kind: 'enum',
+			options: [
+				{ value: 1, label: '1' },
+				{ value: 2, label: '2' },
+			],
+		});
+		expect(configurationFieldOf({ type: 'boolean', enum: [true, false] })).toEqual({
+			kind: 'enum',
+			options: [
+				{ value: true, label: 'true' },
+				{ value: false, label: 'false' },
+			],
+		});
+	});
 });
 
 describe('readConfigurationDefault / readConfigurationTitle', () => {
-	it('读取标量默认值，非标量返回 undefined', () => {
+	it('读取完整 JSON 默认值，对象/数组/null 不丢失', () => {
 		expect(readConfigurationDefault({ type: 'boolean', default: false })).toBe(false);
 		expect(readConfigurationDefault({ type: 'number', default: 0 })).toBe(0);
 		expect(readConfigurationDefault({ type: 'string', default: '' })).toBe('');
-		expect(readConfigurationDefault({ type: 'array', default: [1] })).toBeUndefined();
+		expect(readConfigurationDefault({ type: 'array', default: [1] })).toEqual([1]);
+		expect(readConfigurationDefault({ type: 'object', default: { a: 1 } })).toEqual({ a: 1 });
+		expect(readConfigurationDefault({ type: ['string', 'null'], default: null })).toBeNull();
+		expect(readConfigurationDefault({ type: 'string' })).toBeUndefined();
 		expect(readConfigurationDefault('nope')).toBeUndefined();
 	});
 

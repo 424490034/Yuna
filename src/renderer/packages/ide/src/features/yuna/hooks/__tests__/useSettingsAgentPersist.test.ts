@@ -17,30 +17,15 @@ function indexOfOrThrow(anchor: string): number {
 }
 
 describe('设置域即时持久化（agent）', () => {
-	it('即时保存 payload 携带能力源覆盖表', () => {
+	it('即时保存使用统一完整载荷，不再手写易漏字段的白名单', () => {
 		const start = indexOfOrThrow("persistDomainDebounced('agent', {");
 		const end = indexOfOrThrow('const modelPickerItems');
 		const block = settingsSource.slice(start, end);
-		expect(block).toContain('capabilitySourceOverrides: cleaned.capabilitySourceOverrides,');
-	});
-
-	it('即时保存 payload 携带手工技能匹配规则', () => {
-		const start = indexOfOrThrow("persistDomainDebounced('agent', {");
-		const end = indexOfOrThrow('const modelPickerItems');
-		const block = settingsSource.slice(start, end);
-		expect(block).toContain('manualSkills: cleaned.manualSkills ?? [],');
+		expect(block).toContain('buildAgentSettingsPayload({');
 	});
 
 	it('即时保存前整包清洗数值字段', () => {
 		expect(settingsSource).toContain('const cleaned = sanitizeAgentNumericFields(next);');
-	});
-
-	it('即时保存 payload 携带 workpool/provider 并发上限', () => {
-		const start = indexOfOrThrow("persistDomainDebounced('agent', {");
-		const end = indexOfOrThrow('const modelPickerItems');
-		const block = settingsSource.slice(start, end);
-		expect(block).toContain('workpoolMaxConcurrency: cleaned.workpoolMaxConcurrency,');
-		expect(block).toContain('providerMaxConcurrency: cleaned.providerMaxConcurrency,');
 	});
 });
 
@@ -51,18 +36,11 @@ describe('设置加载回填（agent）', () => {
 });
 
 describe('设置全量持久化（agent）', () => {
-	it('全量保存 payload 携带手工技能匹配规则', () => {
-		expect(persistSource).toContain('manualSkills: agentCustomization.manualSkills ?? [],');
+	it('全量保存使用与即时保存相同的完整载荷', () => {
+		expect(persistSource).toContain('buildAgentSettingsPayload(sanitizedAgent)');
 	});
 
 	it('全量保存前整包清洗数值字段', () => {
 		expect(persistSource).toContain('const sanitizedAgent = sanitizeAgentNumericFields(agentCustomization);');
 	});
-
-	it('全量保存 payload 携带 workpool/provider 并发上限', () => {
-		expect(persistSource).toContain('workpoolMaxConcurrency: sanitizedAgent.workpoolMaxConcurrency,');
-		expect(persistSource).toContain('providerMaxConcurrency: sanitizedAgent.providerMaxConcurrency,');
-	});
 });
-
-

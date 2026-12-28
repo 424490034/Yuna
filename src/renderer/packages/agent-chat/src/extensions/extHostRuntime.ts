@@ -24,7 +24,12 @@ import type {
 	ExtHostBootstrapResult,
 	ExtInstalledDescriptor,
 } from './extHostEntry';
-import { reportExtensionCrash as reportCrash, statExtensionPath } from './extensionsClient';
+import {
+	reportExtensionCrash as reportCrash,
+	statExtensionPath,
+	type ExtConfigurationValues,
+	type ExtHostSettings,
+} from './extensionsClient';
 import { resolveDesiredHostIds, resolveUnregisterIds } from './extHostRegistrySync';
 import type { ExtRegisterProgress } from './extHostEntry';
 import { emitExtRegisterProgress } from './extHostNotify';
@@ -32,7 +37,7 @@ import { ensureExtWorkbenchContainer, undockExtWorkbench } from './extWorkbenchD
 import { getExtActivationRuntime, setExtActivationRuntime } from './extActivationRuntime';
 import { createExtActivationEngine, EMPTY_ACTIVATION_INDEX } from './extActivation';
 import type { ExtActivationIndex } from './extActivation';
-import { readUserConfigurationJson } from './extConfigurationRuntime';
+import { applyExtensionConfigurationToHost, readUserConfigurationJson } from './extConfigurationRuntime';
 import { projectWorkspaceFolders } from './workspaceFoldersProjection';
 import type { WorkspaceProjection } from './workspaceFoldersProjection';
 import type { ExtPathInfo } from './extHostFileProvider';
@@ -301,6 +306,95 @@ export interface ExtHostSyncResult {
 	installedCount: number;
 }
 
+/** 当前窗口已应用到运行时的宿主设置快照 */
+interface AppliedExtHostSettings {
+	/** 扩展总开关 */
+	enabled: boolean;
+	/** 启动激活总开关 */
+	activateOnStartup: boolean;
+}
+
+/** 已应用到当前宿主窗口的设置；用于忽略仅市场源变化等无关广播 */
+let appliedHostSettings: AppliedExtHostSettings | null = null;
+
+/** 设置广播退订句柄（只在编辑器宿主窗口持有） */
+let extSettingsUnsubscribe: (() => void) | null = null;
+
+/**
+ * 把最新的宿主设置应用到当前编辑器窗口。
+ *
+ * `enabled` 改变时同步扩展注册集合与会话运行时；`activateOnStartup` 改变时直接更新运行中引擎。
+ * `proposedApi` 无法热更新（官方仅初始化前读取放行表），这里不做伪热更。
+ */
+export async function applyExtHostSettingsChange(settings: ExtHostSettings): Promise<void> {
+	const next: AppliedExtHostSettings = {
+		enabled: settings.enabled !== false,
+		activateOnStartup: settings.activateOnStartup === true,
+	};
+	const previous = appliedHostSettings;
+	appliedHostSettings = next;
+	if (!previous) {
+		if (!next.enabled) {
+			getExtActivationRuntime()?.dispose();
+			setExtActivationRuntime(null);
+		} else {
+			getExtActivationRuntime()?.setActivateOnStartup(next.activateOnStartup);
+		}
+		return;
+	}
+	if (previous.enabled !== next.enabled) {
+		if (!next.enabled) {
+			getExtActivationRuntime()?.dispose();
+			setExtActivationRuntime(null);
+			await syncExtHostWithRegistry();
+			return;
+		}
+		await syncExtHostWithRegistry();
+		if (getExtActivationRuntime()) {
+			getExtActivationRuntime()?.setActivateOnStartup(next.activateOnStartup);
+		} else {
+			setExtActivationRuntime(await startExtActivationRuntime());
+		}
+		return;
+	}
+	if (previous.activateOnStartup !== next.activateOnStartup) {
+		getExtActivationRuntime()?.setActivateOnStartup(next.activateOnStartup);
+	}
+}
+
+/**
+ * 处理主进程广播的扩展设置变更：宿主窗口热更新运行态，非宿主窗口不初始化宿主服务。
+ */
+function handleExtSettingsChanged(payload: unknown): void {
+	if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+		return;
+	}
+	const message = payload as { scope?: unknown; settings?: unknown; values?: unknown };
+	if (message.scope === 'host' && message.settings && typeof message.settings === 'object') {
+		void applyExtHostSettingsChange(message.settings as ExtHostSettings).catch((error: unknown) => {
+			console.warn('[ext-host] 宿主设置热更新失败:', error);
+		});
+		return;
+	}
+	if (message.scope === 'configuration' && message.values && typeof message.values === 'object') {
+		void applyExtensionConfigurationToHost(message.values as ExtConfigurationValues).catch((error: unknown) => {
+			console.warn('[ext-host] 扩展配置投影失败:', error);
+		});
+	}
+}
+
+/** 在当前编辑器窗口建立扩展设置广播订阅（重复调用复用同一订阅） */
+function ensureExtSettingsSubscription(): void {
+	if (extSettingsUnsubscribe || typeof window === 'undefined') {
+		return;
+	}
+	const subscribe = window.yunaShell?.subscribeExtensionsSettingsChanged;
+	if (!subscribe) {
+		return;
+	}
+	extSettingsUnsubscribe = subscribe(handleExtSettingsChanged);
+}
+
 /**
  * 使宿主内的扩展集合与主进程注册表保持一致（面板安装 / 启停 / 卸载后调用，免去重载 IDE）。
  *
@@ -359,6 +453,8 @@ export async function syncExtHostWithRegistry(
 export interface ExtActivationRuntime {
 	/** 通知执行了某命令（命令面板执行扩展命令前调用，返回新激活的扩展 id） */
 	notifyCommand(commandId: string): string[];
+	/** 运行期更新启动激活总开关，并在由关转开时补发声明 `*` 的扩展激活 */
+	setActivateOnStartup(enabled: boolean): void;
 	/** 释放模型事件订阅 */
 	dispose(): void;
 }
@@ -375,7 +471,7 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 	try {
 		const [indexResp, settingsResp] = await Promise.all([
 			callExtensionsRpc<{ ok: boolean; index?: ExtActivationIndex }>({ action: 'extensions:activationIndex' }),
-			callExtensionsRpc<{ ok: boolean; settings?: { activateOnStartup?: boolean } }>({
+			callExtensionsRpc<{ ok: boolean; settings?: { enabled?: boolean; activateOnStartup?: boolean } }>({
 				action: 'extensions:getHostSettings',
 			}),
 		]);
@@ -383,11 +479,16 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 			index = indexResp.index;
 		}
 		activateOnStartup = settingsResp.settings?.activateOnStartup === true;
+		appliedHostSettings = {
+			enabled: settingsResp.settings?.enabled !== false,
+			activateOnStartup,
+		};
 	} catch (error) {
 		console.warn('[ext-host] 激活索引拉取失败，自动激活能力降级:', error);
 	}
 
 	const engine = createExtActivationEngine({ index, activateOnStartup });
+	let startupActivationEnabled = activateOnStartup;
 	/**
 	 * 按激活事件激活（Worker 宿主口径）。
 	 *
@@ -426,10 +527,16 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 	disposables.push(() => createdSub.dispose());
 
 	// info 启动激活（仅总开关开启时索引才有候选）：官方以 `*` 事件表示「启动即激活」
-	const startupCandidates = engine.onStartup();
-	if (startupCandidates.length > 0) {
-		activateEvent('*', startupCandidates);
-	}
+	const activateStartupExtensions = (): void => {
+		if (!startupActivationEnabled) {
+			return;
+		}
+		const startupCandidates = engine.onStartup();
+		if (startupCandidates.length > 0) {
+			activateEvent('*', startupCandidates);
+		}
+	};
+	activateStartupExtensions();
 	// info 启动完成事件：宿主引导发生在编辑器就绪之后，此处即启动完成时机（部分扩展据此做延迟初始化）
 	const startupFinishedCandidates = engine.onEvent('onStartupFinished');
 	if (startupFinishedCandidates.length > 0) {
@@ -443,6 +550,15 @@ export async function startExtActivationRuntime(): Promise<ExtActivationRuntime>
 				activateEvent(`onCommand:${commandId}`, ids);
 			}
 			return ids;
+		},
+		setActivateOnStartup(enabled: boolean): void {
+			const next = enabled === true;
+			if (startupActivationEnabled === next) {
+				return;
+			}
+			startupActivationEnabled = next;
+			engine.setActivateOnStartup(next);
+			activateStartupExtensions();
 		},
 		dispose(): void {
 			for (const dispose of disposables) {
@@ -479,6 +595,9 @@ export async function stopExtHostSession(): Promise<void> {
 		getExtActivationRuntime()?.dispose();
 		setExtActivationRuntime(null);
 		undockExtWorkbench();
+		extSettingsUnsubscribe?.();
+		extSettingsUnsubscribe = null;
+		appliedHostSettings = null;
 		sessionStarted = false;
 		sessionStopPromise = null;
 	})();
@@ -500,6 +619,7 @@ export async function startExtHostSession(): Promise<ExtHostBootstrapResult> {
 		return sessionStartPromise;
 	}
 	sessionStartPromise = (async () => {
+		ensureExtSettingsSubscription();
 		const result = await bootstrapExtHostFromRpc();
 		setExtActivationRuntime(await startExtActivationRuntime());
 		sessionStarted = true;

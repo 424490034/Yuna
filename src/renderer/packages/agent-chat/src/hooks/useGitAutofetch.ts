@@ -98,6 +98,21 @@ export function useGitAutofetch(params: UseGitAutofetchParams): {
 } {
 	const { shell, workspace, activeRootKey, referenceRootKeys, onFetched } = params;
 	const [config, setConfig] = useState<GitAutofetchConfig>(() => readAutofetchConfig());
+	// info 设置页与运行态可能在不同窗口：订阅偏好变更广播，当前 hook 无需重载即可跟随
+	useEffect(() => {
+		const syncFromPreferences = () => {
+			const next = readAutofetchConfig();
+			setConfig((prev) =>
+				prev.mode === next.mode && prev.intervalSec === next.intervalSec ? prev : next
+			);
+		};
+		window.addEventListener('storage', syncFromPreferences);
+		window.addEventListener('STORAGE', syncFromPreferences);
+		return () => {
+			window.removeEventListener('storage', syncFromPreferences);
+			window.removeEventListener('STORAGE', syncFromPreferences);
+		};
+	}, []);
 	// info 抓取进行中的根键集合：避免慢网络下同根周期叠加
 	const inFlightRef = useRef<Set<string>>(new Set());
 	// info 回调引用化，避免每次渲染重排定时器

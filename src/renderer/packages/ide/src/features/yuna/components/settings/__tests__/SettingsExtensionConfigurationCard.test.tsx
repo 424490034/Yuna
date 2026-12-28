@@ -23,24 +23,18 @@ if (typeof globalThis.MessageChannel === 'undefined') {
 // info RPC 客户端 mock（按 action 记录调用）
 const mockListContributions = jest.fn<Promise<ExtConfigurationContribution[]>, []>();
 const mockGetValues = jest.fn<Promise<ExtConfigurationValues>, []>();
-const mockSetValue = jest.fn<
-	Promise<Record<string, ExtConfigurationValues[string][string]>>,
-	[extensionId: string, key: string, value: ExtConfigurationValues[string][string]]
+const mockSetValues = jest.fn<
+	Promise<ExtConfigurationValues>,
+	[extensionId: string, values: ExtConfigurationValues[string]]
 >();
-const mockApplyToHost = jest.fn<Promise<void>, [ExtConfigurationValues]>();
 
 jest.mock('../../../../../../../agent-chat/src/extensions/extensionsClient', () => ({
 	listConfigurationContributions: () => mockListContributions(),
 	getExtensionConfiguration: () => mockGetValues(),
-	setExtensionConfigurationValue: (
+	setExtensionConfigurationValues: (
 		extensionId: string,
-		key: string,
-		value: ExtConfigurationValues[string][string]
-	) => mockSetValue(extensionId, key, value),
-}));
-
-jest.mock('../../../../../../../agent-chat/src/extensions/extConfigurationRuntime', () => ({
-	applyExtensionConfigurationToHost: (values: ExtConfigurationValues) => mockApplyToHost(values),
+		values: ExtConfigurationValues[string]
+	) => mockSetValues(extensionId, values),
 }));
 
 // info getServePort mock（logo URL 构造；jsdom 无真实后端，img 加载失败走 onError 回落）
@@ -69,6 +63,35 @@ const CONTRIBS: ExtConfigurationContribution[] = [
 		version: '2.1.0',
 		properties: { 'plain.name': { type: 'string' } },
 	},
+	{
+		extensionId: 'demo.complex',
+		title: 'Complex',
+		displayName: 'Demo Complex',
+		icon: null,
+		version: '3.0.0',
+		properties: {
+			'demo.cfg': {
+				type: 'object',
+				default: { a: 1, b: 2 },
+				properties: { a: { type: 'number' }, b: { type: 'number' } },
+			},
+		},
+	},
+	{
+		extensionId: 'demo.typed',
+		title: 'Typed',
+		displayName: 'Demo Typed',
+		icon: null,
+		version: '1.1.0',
+		properties: {
+			'demo.level': {
+				type: 'number',
+				enum: [1, 2],
+				enumDescriptions: ['One', 'Two'],
+				default: 1,
+			},
+		},
+	},
 ];
 
 /** 已保存值样例 */
@@ -77,8 +100,7 @@ const SAVED: ExtConfigurationValues = { 'demo.pretty': { 'demo.enabled': false }
 beforeEach(() => {
 	mockListContributions.mockReset().mockResolvedValue(CONTRIBS);
 	mockGetValues.mockReset().mockResolvedValue(SAVED);
-	mockSetValue.mockReset().mockImplementation(async () => ({}));
-	mockApplyToHost.mockReset().mockResolvedValue(undefined);
+	mockSetValues.mockReset().mockImplementation(async () => ({}));
 });
 
 /** 渲染卡片（包 I18nProvider） */
@@ -120,12 +142,12 @@ describe('SettingsExtensionConfigurationCard — 弹框', () => {
 		// info 布尔控件反映已保存值 false（而非默认 true）
 		const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
 		expect(checkbox.checked).toBe(false);
-		// info 枚举控件按默认值选中 medium
+		// info 枚举控件按默认值选中 medium（DOM value 用稳定序号承载，实际选项类型由回调还原）
 		const select = screen.getByRole('combobox') as HTMLSelectElement;
-		expect(select.value).toBe('medium');
+		expect(select.options[select.selectedIndex]?.textContent).toBe('medium');
 	});
 
-	it('修改后点保存：逐键提交并投影宿主，随后关闭弹框', async () => {
+	it('修改后点保存：只提交被修改的键，随后关闭弹框', async () => {
 		renderCard();
 		await waitFor(() => expect(screen.getByTestId('ext-config-row-demo.pretty')).toBeInTheDocument());
 		fireEvent.click(screen.getByTestId('ext-config-row-demo.pretty'));
@@ -135,10 +157,8 @@ describe('SettingsExtensionConfigurationCard — 弹框', () => {
 		fireEvent.click(screen.getByRole('checkbox'));
 		// info 保存
 		fireEvent.click(screen.getByRole('button', { name: '保存' }));
-		await waitFor(() => expect(mockSetValue).toHaveBeenCalledTimes(2));
-		expect(mockSetValue).toHaveBeenCalledWith('demo.pretty', 'demo.enabled', true);
-		expect(mockSetValue).toHaveBeenCalledWith('demo.pretty', 'demo.mode', 'medium');
-		expect(mockApplyToHost).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(mockSetValues).toHaveBeenCalledTimes(1));
+		expect(mockSetValues).toHaveBeenCalledWith('demo.pretty', { 'demo.enabled': true });
 		// info 保存成功后弹框关闭（antd 关闭动画结束后 Modal 从 DOM 卸载）
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
@@ -150,8 +170,45 @@ describe('SettingsExtensionConfigurationCard — 弹框', () => {
 		await waitFor(() => expect(screen.getByRole('checkbox')).toBeInTheDocument());
 		fireEvent.click(screen.getByRole('checkbox'));
 		fireEvent.click(screen.getByRole('button', { name: '取消' }));
-		expect(mockSetValue).not.toHaveBeenCalled();
+		expect(mockSetValues).not.toHaveBeenCalled();
 		// info 弹框关闭（antd 关闭动画结束后 Modal 从 DOM 卸载；写入零发生已在上行断言）
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	it('对象默认值完整回填，修改子字段只提交该对象且保留默认兄弟字段', async () => {
+		renderCard();
+		await waitFor(() => expect(screen.getByTestId('ext-config-row-demo.complex')).toBeInTheDocument());
+		fireEvent.click(screen.getByTestId('ext-config-row-demo.complex'));
+		const inputs = await screen.findAllByRole('spinbutton');
+		expect(inputs.map((input) => (input as HTMLInputElement).value)).toEqual(['1', '2']);
+		fireEvent.change(inputs[0]!, { target: { value: '3' } });
+		fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+		await waitFor(() => expect(mockSetValues).toHaveBeenCalledTimes(1));
+		expect(mockSetValues).toHaveBeenCalledWith('demo.complex', { 'demo.cfg': { a: 3, b: 2 } });
+	});
+
+	it('数字枚举保存为 number，不被 DOM value 字符串化', async () => {
+		renderCard();
+		await waitFor(() => expect(screen.getByTestId('ext-config-row-demo.typed')).toBeInTheDocument());
+		fireEvent.click(screen.getByTestId('ext-config-row-demo.typed'));
+		const select = (await screen.findByRole('combobox')) as HTMLSelectElement;
+		fireEvent.change(select, { target: { value: '1' } });
+		fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+		await waitFor(() => expect(mockSetValues).toHaveBeenCalledTimes(1));
+		expect(mockSetValues).toHaveBeenCalledWith('demo.typed', { 'demo.level': 2 });
+	});
+
+	it('保存失败保留弹框和草稿，便于重试', async () => {
+		mockSetValues.mockRejectedValueOnce(new Error('write-failed'));
+		renderCard();
+		await waitFor(() => expect(screen.getByTestId('ext-config-row-demo.pretty')).toBeInTheDocument());
+		fireEvent.click(screen.getByTestId('ext-config-row-demo.pretty'));
+		fireEvent.click(await screen.findByRole('checkbox'));
+		fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+		await waitFor(() => expect(screen.getByText('write-failed')).toBeInTheDocument());
+		expect(screen.getByRole('dialog')).toBeInTheDocument();
 	});
 });

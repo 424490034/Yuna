@@ -2596,6 +2596,8 @@ export const messagesZhCN: Record<string, string> = {
   'extensions.host.marketplaceUrlHint': '默认使用 Open VSX 官方源，可改为自建镜像或私有源（须为 https）。',
   'extensions.host.proposedApi': '放行扩展 API 提案',
   'extensions.host.proposedApiHint': '默认关闭：仅放行扩展清单自行声明的 API 提案（如内联补全）；关闭时宿主会剥离全部提案。',
+  'extensions.host.proposedApiReload': 'API 提案放行策略已保存；该策略仅在扩展宿主启动时读取，需重新加载窗口后生效。',
+  'extensions.host.reloadWindow': '重新加载窗口',
   'extensions.compat.engineIncompatible': '引擎不兼容',
   'extensions.compat.noHost': '无可用宿主',
   'extensions.compat.proposedApi': '需放行 API 提案',

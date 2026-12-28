@@ -160,16 +160,39 @@ export function setExtensionConfigurationValue(
 	key: string,
 	value: unknown
 ): Record<string, ExtConfigurationValue> {
-	if (!extensionId || !key) {
+	const nextAll = setExtensionConfigurationValues(extensionId, { [key]: value });
+	return nextAll[extensionId] ?? {};
+}
+
+/**
+ * 原子写入某扩展的一组配置修改。
+ *
+ * 整个 patch 先完成校验再一次性写快照，任一项非法时不会留下半批已落盘状态。
+ * 返回写入后的完整配置快照（extId → 配置键 → 值）。
+ */
+export function setExtensionConfigurationValues(
+	extensionId: string,
+	values: Record<string, unknown>
+): Record<string, Record<string, ExtConfigurationValue>> {
+	if (!extensionId) {
 		throw new Error('扩展配置写入缺少扩展 id 或配置键');
 	}
-	if (!isConfigurationValue(value)) {
-		throw new Error('扩展配置值必须是合法 JSON 值');
+	if (!isRecord(values) || Object.keys(values).length === 0) {
+		throw new Error('扩展配置写入缺少配置键');
+	}
+	for (const [key, value] of Object.entries(values)) {
+		if (!key) {
+			throw new Error('扩展配置写入缺少配置键');
+		}
+		if (!isConfigurationValue(value)) {
+			throw new Error('扩展配置值必须是合法 JSON 值');
+		}
 	}
 	const all = getExtensionConfiguration();
-	const nextForExtension = { ...(all[extensionId] ?? {}), [key]: value };
-	writeExtensionSetting('configuration', { ...all, [extensionId]: nextForExtension });
-	return nextForExtension;
+	const nextForExtension = { ...(all[extensionId] ?? {}), ...(values as Record<string, ExtConfigurationValue>) };
+	const nextAll = { ...all, [extensionId]: nextForExtension };
+	writeExtensionSetting('configuration', nextAll);
+	return nextAll;
 }
 
 /** 读取 proposed API 放行策略（未配置或非法值按 off） */

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 源代码管理设置区：视图模式、未跟踪文件归属、提交输入与提交行为偏好。
  * 所有开关即时写入 SCM 视图偏好 store，编辑器左栏与智能体右栏同步生效。
  */
@@ -378,12 +378,6 @@ export function ScmSettingsSection() {
 						desc={t('settings.scm.confirmDiscardDesc')}
 						checked={prefs.confirmDiscard}
 						onChange={prefs.setConfirmDiscard}
-					/>
-					<ToggleField
-						title={t('settings.scm.confirmEmptyCommits')}
-						desc={t('settings.scm.confirmEmptyCommitsDesc')}
-						checked={prefs.confirmEmptyCommits}
-						onChange={prefs.setConfirmEmptyCommits}
 					/>
 					<button
 						type="button"

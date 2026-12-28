@@ -15,7 +15,6 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.xdevInlineDevices')?.default).toEqual([]);
     expect(lookupSetting('agent.shellPermissionMode')?.default).toBe('always');
     expect(lookupSetting('agent.workpoolMaxConcurrency')?.default).toBe(4);
-    expect(lookupSetting('agent.backgroundForkAgent')?.default).toBe(false);
     expect(lookupSetting('agent.subagentPerCallModel')?.default).toBe(false);
     // info 跨实例任务消息缺省开启
     expect(lookupSetting('task.crossInstance')?.type).toBe('boolean');

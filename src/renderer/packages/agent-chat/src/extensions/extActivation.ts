@@ -58,6 +58,8 @@ export interface ExtActivationEngine {
 	onCommand(commandId: string): string[];
 	/** 启动激活：仅在总开关开启时返回声明 `*` 的扩展 id */
 	onStartup(): string[];
+	/** 更新启动激活总开关（运行期设置热更） */
+	setActivateOnStartup(enabled: boolean): void;
 	/** 触发任意完整激活事件（如 `onStartupFinished` / `onView:xxx`）：返回本次新触发激活的扩展 id */
 	onEvent(event: string): string[];
 	/** 已触发过激活的扩展 id（按首次触发顺序） */
@@ -69,7 +71,8 @@ export interface ExtActivationEngine {
 /** 创建激活触发引擎 */
 export function createExtActivationEngine(options: ExtActivationEngineOptions): ExtActivationEngine {
 	const index = options.index;
-	const activateOnStartup = options.activateOnStartup === true;
+	// info 运行期可变：设置页切换启动激活后由同一引擎即时裁决，不重建已激活集合
+	let activateOnStartup = options.activateOnStartup === true;
 	/** 已触发激活的扩展 id（去重） */
 	const activated = new Set<string>();
 
@@ -117,6 +120,9 @@ export function createExtActivationEngine(options: ExtActivationEngineOptions): 
 		},
 		onStartup(): string[] {
 			return activateOnStartup ? takePending(index.startup) : [];
+		},
+		setActivateOnStartup(enabled: boolean): void {
+			activateOnStartup = enabled === true;
 		},
 		onEvent(event: string): string[] {
 			return takePending(index.byEvent[event] ?? []);
