@@ -109,6 +109,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	// info 知识库统一入口常驻顶层，避免主动召回前模型经设备二次发现
 	knowledge: true,
 	web_search: true,
+	// info 外置浏览器最高优先：网页任务的主入口必须常驻顶层，避免被设备发现门槛降权
+	browser: true,
 	// info CUA 主入口：仅在 CUA 开启并注册工具时出现，常驻顶层避免经设备二次发现
 	cua_run_code: true,
 };
@@ -137,8 +139,7 @@ export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	service: true,
 	terminal: true,
 	workpool: true,
-	// info 浏览器：能力域工具，按需发现
-	browser: true,
+	// info 内置浏览器与抓包：外置浏览器主入口 browser 已锁定为 essential 顶层
 	browser_control: true,
 	browserCapture: true,
 	playwright: true,

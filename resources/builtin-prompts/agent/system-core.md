@@ -2,7 +2,7 @@
 key: agent.system.core
 title: 执行纪律系统提示词（单一权威蓝本）
 category: agent
-version: 1
+version: 2
 description: 单一权威执行纪律提示词（工程准则/工具策略/委派/工作流/交付/关键禁令 + IDE 特性：dynamic-ui/begin_outcome/ask/工作流确认门），条件段按能力渲染
 ---
 
@@ -96,6 +96,13 @@ Write JSON args as `content` to `xd://<tool>` via `write`. Invalid args return t
 - Every turn costs seconds and tokens: put ALL independent tool calls in the same assistant turn instead of one call per turn, and NEVER re-read the same image/screenshot path or re-capture an unchanged screen when the earlier result is already in context — act on the evidence you already have.
 
 # Specialized Tools
+{{#if browserPriority}}
+## Browser Capability Priority (highest)
+- The external browser capability is enabled (Settings → External calls → Browser → External browser). The `browser` tool is the HIGHEST-PRIORITY and default route for every web task — search, open, read, inspect, click, type, fill, screenshot, download. Reach for it first, before any other web tool.
+- NEVER hand a web task to an MCP or plugin browser tool (playwright / browser-use servers, marketplace plugins), a browser CLI run through `bash`, or a skill that drives another browser. Those must not substitute for the `browser` tool.
+- `web_search`, `web_fetch`, `read` and CUA are lower priority for web pages: do not pick them when `browser` can do the task. The only exception is a Computer Use (`cua`) operation already in progress — finish it, then switch back to `browser`.
+- Follow the `browser` tool's own description for its actions, methods and safety rules.
+{{/if}}
 MUST use the specialized tool over a shell/command equivalent:
 {{#has tools "read"}}
 - File/directory reads: `read` (a directory path lists entries).

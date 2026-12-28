@@ -19,6 +19,9 @@ export function stableToolOrder(names: Iterable<string>): string[] {
 /** 动态尾部工具名白名单（MCP 资源/发现工具；集合随连接与发现名单变化，位置固定贴尾） */
 const DYNAMIC_TAIL_TOOL_NAMES = new Set(['list_mcp_resources', 'read_mcp_resource']);
 
+/** 置顶工具名：外置浏览器为网页任务最高优先入口，固定排在请求工具数组最前 */
+const PRIORITY_TOOL_NAMES: readonly string[] = ['browser'];
+
 /**
  * 判定动态尾部工具名：mcp__ 前缀映射工具 + MCP 资源/发现工具。
  * 此类工具集合随 server 连接数/发现名单抖动，固定贴尾使静态工具段前缀不被挪动。
@@ -45,5 +48,14 @@ export function orderedToolNamesForWire(names: Iterable<string>): string[] {
       staticNames.push(name);
     }
   }
-  return [...stableToolOrder(staticNames), ...stableToolOrder(dynamicNames)];
+  const priorityNames: string[] = [];
+  const restStaticNames: string[] = [];
+  for (const name of stableToolOrder(staticNames)) {
+    if (PRIORITY_TOOL_NAMES.includes(name)) {
+      priorityNames.push(name);
+    } else {
+      restStaticNames.push(name);
+    }
+  }
+  return [...priorityNames, ...restStaticNames, ...stableToolOrder(dynamicNames)];
 }

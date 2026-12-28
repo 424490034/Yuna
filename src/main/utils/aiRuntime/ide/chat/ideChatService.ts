@@ -17819,8 +17819,8 @@ export async function buildIdeToolSet(
         }
       },
     }), {
-      // info xd:// 设备写按动作分档：只读动作免审批，执行类走审批卡
-      loadMode: 'discoverable',
+      // info 外置浏览器最高优先：网页任务主入口常驻顶层，不做 xd:// 设备发现
+      loadMode: 'essential',
       approvalTier: (args) => (isReadOnlyCapabilityCall('browser', args) ? 'read' : 'exec'),
     });
   }
@@ -19506,12 +19506,15 @@ async function renderMainCoreSystemPrompt(args: {
   const browserEnabled = ['browser', 'playwright', 'browser_control', 'browserCapture'].some((name) =>
     coreToolSet.has(name),
   );
+  // info 仅外置浏览器能力（browser 工具）进入最高优先提示：内置浏览器工具不参与网页任务优先级
+  const browserPriority = coreToolSet.has('browser');
   return renderPromptTemplate(coreTemplate, {
     tools: [...coreToolSet],
     hasSkillUriAccess: coreToolSet.has('read'),
     delegationBias: args.delegationBias,
     cuaEnabled,
     browserEnabled,
+    browserPriority,
     // info 浏览器与桌面运行面均缺失时才视为无 UI 运行时
     noUiRuntime: computeNoUiRuntime(browserEnabled, cuaEnabled),
     securityEnabled: agentGateSettings.securityEnabled === true,

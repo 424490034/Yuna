@@ -73,4 +73,13 @@ describe('orderedToolNamesForWire', () => {
   it('空集合返回空数组', () => {
     expect(orderedToolNamesForWire([])).toEqual([]);
   });
+
+  it('外置浏览器置顶，其余静态段仍按字典序稳定排列', () => {
+    expect(orderedToolNamesForWire(['write', 'browser', 'read', 'mcp__x__y'])).toEqual([
+      'browser',
+      'read',
+      'write',
+      'mcp__x__y',
+    ]);
+  });
 });

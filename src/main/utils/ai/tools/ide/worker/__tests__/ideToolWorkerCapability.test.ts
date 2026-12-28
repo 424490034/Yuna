@@ -141,6 +141,8 @@ describe('IDE worker 能力工具行为', () => {
     };
     expect(browserFrame.result.description).toBe(BROWSER_CAPABILITY_DESCRIPTION);
     expect(browserFrame.result.parameters.required).toEqual(['action']);
+    expect(browserFrame.result.description).toContain('HIGHEST-PRIORITY web tool');
+    expect(browserFrame.result.description).toContain('NEVER substitute an MCP or plugin browser tool');
     // info describe 只取静态契约：不得构造能力处理器（桌面控制器等资源会被遗弃泄漏）
     expect(mockBrowserState().calls).toBe(browserCallsBefore);
   });

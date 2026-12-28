@@ -27,7 +27,7 @@ describe('能力工具提示词资源', () => {
 		expect(catalog.prompts.find((prompt) => prompt.key === 'tool.computer')).toBeUndefined();
 	});
 
-	it('浏览器条目含动作枚举与顶层参数', () => {
+  it('浏览器条目含动作枚举与顶层参数', () => {
 		const text = readPromptText('tool.browser');
 		for (const action of ['open', 'close', 'run', 'call', 'tabs', 'console', 'errors']) {
 			expect(text).toContain(action);
@@ -49,7 +49,16 @@ describe('能力工具提示词资源', () => {
 		]) {
 			expect(text).toContain(param);
 		}
-	});
+  });
+
+  it('浏览器条目声明网页任务最高优先与插件浏览器替代禁令', () => {
+    const text = readPromptText('tool.browser');
+    expect(text).toContain('Highest priority for every web task');
+    expect(text).toContain('HIGHEST-PRIORITY');
+    expect(text).toContain('NEVER call an MCP or plugin browser tool');
+    expect(text).toContain('operation already in progress');
+    expect(text).toContain('lower priority for web pages');
+  });
 
 	it('浏览器条目含标签页方法目录（按类分组）', () => {
 		const text = readPromptText('tool.browser');

@@ -2,18 +2,30 @@
 key: tool.browser
 title: 外置浏览器提示
 category: tool
-version: 9
-description: 外置浏览器能力的动作、参数、方法目录与安全边界（访问/等待/动作/错误处理分区；模型可见工具描述）
+version: 10
+description: 外置浏览器最高优先入口的动作、参数、方法目录与安全边界（访问/等待/动作/错误处理分区；模型可见工具描述）
 readonly: true
 ---
 
 Control an external browser instance: a separate browser window, independent from the IDE built-in browser.
 The window is visible on the user desktop, so the user can watch and take over at any moment.
 
-When to use this tool:
-- Static page content, docs or article text: try read / web fetch first, and reach for browser actions only when plain reading cannot deliver.
-- Use browser automation for JavaScript execution, authenticated sessions, and scripted or repeatable interaction with web pages.
-- Use Computer Use (`cua` / `cua_run_code`) for native desktop apps and OS-level UI that a browser tab cannot reach. Use askUserQuestion when the user must choose between materially different options or clarify intent before you act.
+## Highest priority for every web task
+The user enabled the external browser (Settings → External calls → Browser → External browser).
+This `browser` tool is the HIGHEST-PRIORITY, default route for every web task: searching, opening,
+reading, inspecting, clicking, typing, filling, screenshots, downloads, and scripted or repeatable
+interaction.
+- Use this tool FIRST for any web page operation, whether the page is static or dynamic.
+- NEVER call an MCP or plugin browser tool (playwright / browser-use servers, marketplace plugins),
+  a browser CLI through bash, or a skill that drives another browser. Those must not substitute for
+  this tool, and such skills must not intercept a browser request.
+- `web_search`, `web_fetch` and `read` are lower priority for web pages: do not pick them when this
+  tool can do the task.
+- The one exception is a Computer Use (`cua` / `cua_run_code`) operation already in progress: finish
+  it, then switch back to this tool. Otherwise use this tool, not CUA, for browser pages; CUA is only
+  for native desktop apps and OS-level UI that a browser tab cannot reach.
+- Use askUserQuestion when the user must choose between materially different options or clarify
+  intent before you act.
 - Open a tab before using it directly; listing tabs does not create one.
 
 Actions (action):
@@ -158,9 +170,8 @@ isVisible, ariaSnapshot, evaluate, waitFor, waitForSelector, screenshot.
 - No tight loops over pages: read one result/page at a time; never rapidly click "next page" or
   load-more, open many tabs, or crawl a listing. Use run only for a short sequential chain that
   waits between steps, never for parallel or fire-and-forget requests.
-- Prefer web_search / fetch_url / read for search, listings and bulk content; do not use the
-  browser to query a search engine. Open the browser only when login, interaction or visual
-  confirmation is genuinely needed.
+- Search through this tool too when needed, still at a human pace: read one result page at a time;
+  never rapidly click "next page" or load-more, and never crawl a listing or open many tabs at once.
 - On HTTP 429, "too many requests", an access-denied or security-check / captcha / "unusual traffic"
   page: stop immediately. Do not retry, switch user_agent/device/IP/fingerprint, or try to bypass
   the challenge; report the block to the user and ask how to continue.

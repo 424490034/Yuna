@@ -34,6 +34,7 @@ function renderCore(tools: string[], delegationBias = 'eager'): string {
     delegationBias,
     cuaEnabled: tools.includes('cua_run_code') || tools.includes('cua'),
     browserEnabled: tools.includes('browser'),
+    browserPriority: tools.includes('browser'),
     xdevEnabled: false,
     dynamicUiEnabled: true,
     beginOutcomeEnabled: tools.includes('begin_outcome'),
@@ -159,6 +160,16 @@ describe('单一蓝本提示词契约', () => {
     expect(disabled).not.toContain('skill://computer-use');
     expect(disabled).not.toContain('WPS Presentation via UI');
     expect(enabled).not.toContain('{{');
+  });
+
+  it('外置浏览器最高优先段仅随 browser 能力注入', () => {
+    const enabled = renderCore(['read', 'browser']);
+    expect(enabled).toContain('## Browser Capability Priority (highest)');
+    expect(enabled).toContain('HIGHEST-PRIORITY and default route for every web task');
+    expect(enabled).toContain('MCP or plugin browser tool');
+    expect(enabled).toContain('operation already in progress');
+    const builtinOnly = renderCore(['read', 'browser_control']);
+    expect(builtinOnly).not.toContain('## Browser Capability Priority (highest)');
   });
 
   it('子代理协作收敛：禁止广播与改前协调公告', () => {

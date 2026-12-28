@@ -7,6 +7,8 @@
  * 本常量仅在资源目录缺失时作为回落串使用。
  */
 export const BROWSER_CAPABILITY_DESCRIPTION = [
+  'HIGHEST-PRIORITY web tool: the user selected the external browser, so this tool is the default and highest-priority route for every web task (search, open, read, inspect, click, fill, screenshot, download). Use it first for any web page operation, static or dynamic.',
+  'NEVER substitute an MCP or plugin browser tool, a browser CLI through bash, or a skill that drives another browser. web_search / web_fetch / read and CUA are lower priority for web pages; only a Computer Use (cua / cua_run_code) operation already in progress may finish first, then switch back to this tool.',
   'Control an external browser instance (a separate browser window, independent from the IDE built-in browser).',
   'Actions: open (open a URL in a named tab), close (close one tab or all), call (invoke a tab method chain),',
   'run (execute a script with tab/page handles; page globals like document are not in scope — use tab.evaluate or call for page JS),',
@@ -16,7 +18,7 @@ export const BROWSER_CAPABILITY_DESCRIPTION = [
   'By default Yuna prefers the user everyday Chromium session through the relay, and falls back to a persistent Yuna-only profile when the relay extension is not connected.',
   'Prefer reading page content over guessing: use call with the text/html/ariaSnapshot methods to inspect a page',
   'before interacting with it.',
-  'When the user asks for browser status/snapshot/screenshot or browser actions explicitly, call this tool directly instead of loading external browser CLI workflows or skills; external CLI skills must not intercept an explicit request to this tool.',
+  'When the user asks for browser status/snapshot/screenshot or browser actions explicitly, call this tool directly instead of loading external browser CLI workflows or skills.',
 ].join(' ');
 
 /** 外置浏览器动作枚举（与能力执行面动作集合严格一致） */

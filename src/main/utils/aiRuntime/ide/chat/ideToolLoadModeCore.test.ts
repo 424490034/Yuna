@@ -135,6 +135,14 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 		expect(isMountableUnderXdev({ name: 'cua_run_code' })).toBe(false);
 	});
 
+	/** 外置浏览器最高优先：browser 常驻顶层，不再经 xd:// 设备发现降权 */
+	it('browser 锁定为 essential 顶层', () => {
+		expect('browser' in ESSENTIAL_TOOL_NAMES).toBe(true);
+		expect('browser' in DISCOVERABLE_TOOL_NAMES).toBe(false);
+		expect(defaultLoadModeForToolName('browser')).toBe('essential');
+		expect(isMountableUnderXdev({ name: 'browser' })).toBe(false);
+	});
+
 	/** 知识库统一请求入口常驻顶层：避免主动召回前被 xd:// 设备发现门槛拦住 */
 	it('knowledge 锁定为 essential 顶层', () => {
 		expect('knowledge' in ESSENTIAL_TOOL_NAMES).toBe(true);
