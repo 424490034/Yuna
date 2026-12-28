@@ -27,13 +27,13 @@ export async function syncMcpServersToOpenClaw(): Promise<void> {
   await syncFn();
 }
 
-// info 启动时发现工作区 MCP 配置（无工作区或读取失败时静默跳过）
+// info 启动时按上次工作区预热 MCP（无工作区或读取失败时静默跳过）
 export async function discoverWorkspaceMcpServers(): Promise<void> {
-  const [{ syncWorkspaceDiscoveredMcpServers }, { readIdeWorkspaceRoot }] = await Promise.all([
-    import('../../aiRuntime/mcp/workspaceDiscovery'),
+  const [{ prewarmWorkspaceMcpServers }, { readIdeWorkspaceRoot }] = await Promise.all([
+    import('../../aiRuntime/mcp/workspaceMcpWarmup'),
     import('../server/ideAsync/workspaceSnapshot'),
   ]);
-  await syncWorkspaceDiscoveredMcpServers(readIdeWorkspaceRoot(), { force: true });
+  await prewarmWorkspaceMcpServers(readIdeWorkspaceRoot());
   console.log('[McpDiscovery] 工作区 MCP 配置发现完成');
 }
 

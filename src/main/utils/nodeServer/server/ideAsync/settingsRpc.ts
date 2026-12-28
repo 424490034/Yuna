@@ -55,9 +55,9 @@ const asWinId = (value: unknown): string => (typeof value === 'string' ? value :
 
 /** 设置写入后重新发现工作区 MCP 配置（失败不阻断保存主流程） */
 const triggerWorkspaceMcpDiscovery = (winId: string): void => {
-  void import('../../../aiRuntime/mcp/workspaceDiscovery')
-    .then(({ syncWorkspaceDiscoveredMcpServers }) =>
-      syncWorkspaceDiscoveredMcpServers(readIdeRootForWindow(winId), { force: true }),
+  void import('../../../aiRuntime/mcp/workspaceMcpWarmup')
+    .then(({ prewarmWorkspaceMcpServers }) =>
+      prewarmWorkspaceMcpServers(readIdeRootForWindow(winId)),
     )
     .catch(() => {
       // info 发现失败保持静默

@@ -47,8 +47,8 @@ import { invalidateBuiltinToolCatalog } from './mcpBuiltinToolCatalogService';
 
 // info 获取所有 server（配置 + 运行时状态）
 // info 单向可见:过滤 IDE 专属临时 server(ide. 前缀),平台管理页零感知
-export async function getMcpList(): Promise<McpListResponse> {
-  const servers = await McpServerStore.getAll();
+export async function getMcpList(workspaceRoot?: string | null): Promise<McpListResponse> {
+  const servers = await McpServerStore.getAll(workspaceRoot);
   const runtimes = McpClientRuntime.getAllRuntimeInfos();
   const visibleRuntimes: Record<string, McpServerRuntimeInfo> = {};
   for (const [serverId, info] of Object.entries(runtimes)) {

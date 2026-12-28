@@ -340,12 +340,10 @@ import type { McpServerConfig, McpTool } from '../../mcp/types';
 // info 项目已安装技能装载器（~/.openclaw/skills + 内置；skill:// 数据源补位）
 import {
   loadEnabledInstalledSkills,
-  loadInstalledSkills,
 } from '../../prompt/installedSkills';
 import { buildBuiltinRuleUrlMetas } from '../../prompt/builtinRules';
-import { buildSkillSourceTable, loadSkills, setActiveSkills } from '../../prompt/skills';
-import type { Skill, SkillWarning } from '../../prompt/skillTypes';
-import { getOpenClawResolvedDir } from '../../../openclaw/utils/paths';
+import { loadWorkspaceDiskSkillsShared } from '../skills/workspaceSkillCatalog';
+import type { SkillWarning } from '../../prompt/skillTypes';
 import type { OpenClawSkill } from '../../core/types';
 import {
   MAX_MCP_RESULT_SUMMARY_LENGTH,
@@ -1081,7 +1079,6 @@ import type { AskSubmission } from '../../../../../shared/ide/askForm/types';
 import { resolveAskFormMedia } from './askFormMedia';
 import { readAskSettings } from './askSettings';
 import type { CapabilitySourceId } from '../../../../../shared/ide/capabilitySources';
-import { isSkillProviderId, type SkillProviderId } from '../../../../../shared/ide/skillProviders';
 import {
   readCapabilitySourceOverridesFromSettings,
   readSkillProviderOverridesFromSettings,
@@ -1540,15 +1537,11 @@ import {
 import {
   extractSkillAfterTurn,
   listExistingAutoSkillSlugsForWorkspace,
-  migrateLegacyAutoSkillDirs,
   resolveSkillExtractionSettings,
   shouldRunSkillExtraction,
 } from './extractSkillsCore';
 import { resolveAutolearnSettings } from '../autolearn/autolearnCore';
 import { runAutolearnAfterStop } from '../autolearn/autolearnService';
-import {
-  migrateLegacyManagedSkills,
-} from '../autolearn/managedSkills';
 import { createManageSkillToolEntry } from './manageSkillTool';
 import {
   buildRuleCreatorPrompt,
@@ -6160,88 +6153,6 @@ const RULE_FILE_MAX_CHARS = 120_000;
 /** 技能抽取源窗口消息数（取最后 12 条非系统消息） */
 const SKILL_EXTRACTION_SOURCE_MESSAGES = 12;
 
-/** 用户级技能根目录（相对用户主目录；与 creator 提示词的 user 级落盘引导一致） */
-const USER_SKILLS_DIR = '.yuna/skills';
-
-/** provider → agent 能力源归一表（.yuna 双级独立整源；生态目录归 legacy；openclaw/plugin 归 plugin） */
-const AGENT_SKILL_SOURCE_BY_PROVIDER: Record<SkillProviderId, AgentPrepSkill['source']> = {
-  workspace: 'workspace',
-  managed: 'workspace',
-  user: 'user',
-  claude: 'legacy',
-  cursor: 'legacy',
-  opencode: 'legacy',
-  plugin: 'plugin',
-  openclaw: 'plugin',
-  builtin: 'legacy',
-  codex: 'legacy',
-  agents: 'workspace',
-  github: 'workspace',
-  'claude-plugins': 'legacy',
-  skillshare: 'workspace',
-};
-
-/** 扩展 provider → agent 能力源归一表（来源表新增目录沿用同一整源口径） */
-const AGENT_SKILL_SOURCE_BY_EXTENDED_PROVIDER: Readonly<
-  Record<string, AgentPrepSkill['source']>
-> = Object.freeze({
-  native: 'workspace',
-  custom: 'user',
-  skillshare: 'plugin',
-  codex: 'legacy',
-  agents: 'legacy',
-  github: 'legacy',
-  'claude-plugins': 'plugin',
-});
-
-/**
- * Skill 规范形状 → agent 轮次技能条目（loadSkills 不携带正文，正文按 filePath 回读截断；
- * provider 未登记按 claude 兜底；文件读取失败跳过该条目）。
- */
-async function toAgentPrepSkill(
-  skill: Skill,
-): Promise<AgentPrepSkill | undefined> {
-  const rawProvider = skill._source?.provider;
-  const provider: SkillProviderId = isSkillProviderId(rawProvider) ? rawProvider : 'claude';
-  const source =
-    (isSkillProviderId(rawProvider)
-      ? AGENT_SKILL_SOURCE_BY_PROVIDER[rawProvider]
-      : rawProvider
-        ? AGENT_SKILL_SOURCE_BY_EXTENDED_PROVIDER[rawProvider]
-        : undefined) ?? (provider === 'claude' ? 'legacy' : AGENT_SKILL_SOURCE_BY_PROVIDER[provider]);
-  let content: string;
-  try {
-    // info 插件技能正文占位符按安装根替换（读取期即得最终路径，不依赖后续 shell 展开）
-    const pluginRoot = skill.containRoot;
-    const rawBody = stripFrontmatter(await fs.readFile(skill.filePath, 'utf-8'));
-    content = (pluginRoot ? rawBody.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, pluginRoot) : rawBody).slice(
-      0,
-      SKILL_BODY_MAX_CHARS,
-    );
-  } catch {
-    return undefined;
-  }
-  // info 插件包裹根随条目透传（skill:// 注册的 containRoot 校验依据）
-  const prep: Omit<AgentPrepSkill, 'provider'> & { provider?: string; pluginRootAbs?: string } = {
-    slug: path.basename(skill.baseDir),
-    content,
-    // info 展示名/描述/可见性标记透传发现层结果（name 为碰撞命名空间化后的最终名）
-    ...(skill.name ? { name: skill.name } : {}),
-    ...(skill.description ? { description: skill.description } : {}),
-    skillDir: skill.baseDir,
-    ...(skill.hide ? { hide: true } : {}),
-    ...(skill.inlineBody ? { inlineBody: true } : {}),
-    source,
-    provider,
-    ...(skill.containRoot ? { pluginRootAbs: skill.containRoot } : {}),
-  };
-  // info 扩展 provider 名保留到装配层（装配核心认识这些来源，不降级为 claude 兜底）
-  if (rawProvider && !isSkillProviderId(rawProvider)) {
-    prep.provider = rawProvider;
-  }
-  return prep as AgentPrepSkill;
-}
-
 /**
  * 读取设置域自定义技能目录（agent.skills.customDirectories）。
  * @returns 归一化后的目录列表（非字符串项丢弃）
@@ -6281,61 +6192,16 @@ interface DiskSkillLoadResult {
 async function loadWorkspaceDiskSkills(
   root: string,
 ): Promise<DiskSkillLoadResult> {
-  const home = os.homedir();
-  // info 旧版 .yuna/skills/auto/<slug> 与旧受管位置存量惰性迁移（幂等，失败静默）
-  await migrateLegacyAutoSkillDirs(path.join(root, '.yuna', 'skills'));
-  await migrateLegacyAutoSkillDirs(path.join(home, USER_SKILLS_DIR));
-  await migrateLegacyManagedSkills(root);
-  // info 统一来源表：祖先 walk-up + .agents/.codex/.github + marketplace + 自定义目录
-  const table = await buildSkillSourceTable({
-    root,
-    home,
+  // info 与设置页共用同一扫描器（含进程级技能快照回填与自定义目录）
+  const loaded = await loadWorkspaceDiskSkillsShared(root, {
     customDirectories: readCustomSkillDirectories(),
-    extraSources: [
-      { dir: path.join(home, '.openclaw', 'skills'), provider: 'openclaw', level: 'user' },
-      { dir: path.join(getOpenClawResolvedDir(), 'skills'), provider: 'openclaw', level: 'project' },
-    ],
+    publishActiveSkills: true,
   });
-  const loaded = await loadSkills({
-    sources: table.sources,
-    customDirectories: table.customDirectories,
-    // info 兼容生态默认装载面：启停统一交 provider 装配二道门
-    enableClaudeUser: true,
-    userSourceOptIns: { user: true, cursor: true, opencode: true },
-  });
-  // info 进程级技能快照回填：manage_skill 的手写占名判定依赖此快照
-  setActiveSkills(loaded.skills);
-  const prepSkills = (
-    await Promise.all(loaded.skills.map((skill) => toAgentPrepSkill(skill)))
-  ).filter((skill): skill is AgentPrepSkill => skill !== undefined);
-  // info openclaw 启停收口：installed 偏好链 disabled 的 slug 一律过滤（装载失败降级不过滤）
-  let blockedSlugs: Set<string> | undefined;
-  try {
-    const installed = await loadInstalledSkills();
-    blockedSlugs = new Set(
-      installed.filter((skill) => !skill.enabled).map((skill) => skill.slug.toLowerCase()),
-    );
-  } catch {
-    blockedSlugs = undefined;
-  }
-  const merged = prepSkills.filter(
-    (skill) =>
-      skill.provider !== 'openclaw' ||
-      blockedSlugs === undefined ||
-      !blockedSlugs.has(skill.slug.toLowerCase()),
-  );
-  // info auto-learn 托管产物不登记 provider：装配层按兜底优先级入场，同名手写 workspace 技能恒胜
-  for (const skill of merged) {
-    if (skill.provider === 'workspace' && skill.slug.startsWith('auto-learn-')) {
-      skill.provider = undefined;
-      skill.source = 'legacy';
-    }
-  }
-  const sourceDirs = [
-    ...table.sources.map((source) => source.dir),
-    ...table.customDirectories,
-  ];
-  return { skills: merged, warnings: loaded.warnings, sourceDirs };
+  return {
+    skills: loaded.skills,
+    warnings: loaded.warnings,
+    sourceDirs: loaded.sourceDirs,
+  };
 }
 
 /**
@@ -17963,7 +17829,7 @@ export async function buildIdeToolSet(
     const runtimeInfos = McpClientRuntime.getAllRuntimeInfos();
     // info 连接中 server 的 id/显示名双口径表（模型从工具名
     // 看到的是 name，按 name 传入时需可解析）
-    const allServerConfigs = await McpServerStore.getAll();
+    const allServerConfigs = await McpServerStore.getAll(workspaceRoot);
     const nameById = new Map(allServerConfigs.map((s) => [s.id, s.name]));
     const connectedServers = Object.entries(runtimeInfos)
       .filter(([, info]) => info.status === 'connected')
@@ -18202,6 +18068,7 @@ export async function buildIdeToolSet(
       {
         extraServers: onion.extraServers,
         excludedServerIds: onion.excludedServerIds,
+        workspaceRoot,
       },
     );
     const serverById = new Map(servers.map((s) => [s.id, s]));

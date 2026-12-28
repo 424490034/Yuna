@@ -40,8 +40,7 @@ import {
   updateMcpAdminSettings,
 } from '../../../aiRuntime/mcp/builtins/mcpAdmin/settings';
 import { BUILTIN_SEED } from '../../../aiRuntime/mcp/builtins/seed';
-import { syncWorkspaceDiscoveredMcpServers } from '../../../aiRuntime/mcp/workspaceDiscovery';
-import { readIdeWorkspaceRoot } from '../ideAsync/workspaceSnapshot';
+import { readIdeRootForWindow } from '../ideAsync/workspaceWindowRoots';
 import type {
   CreateMcpServerParams,
   UpdateMcpServerParams,
@@ -59,15 +58,18 @@ import {
 // info 内置 server 名称集合(用于导入时拒绝同名,避免工具命名空间碰撞)
 const BUILTIN_SERVER_NAMES = new Set(BUILTIN_SEED.map((seed) => seed.name));
 
-// info 获取所有 MCP server
-export async function mcpListServersHandler(): Promise<{ data: unknown }> {
-  // info 列表拉取顺带发现工作区配置（节流；导入失败不影响列表返回）
-  await syncWorkspaceDiscoveredMcpServers(readIdeWorkspaceRoot());
+// info 获取所有 MCP server（按调用窗口工作区补充工作区直连发现与项目插件贡献）
+export async function mcpListServersHandler(props?: {
+  requestBody?: { body?: { yunaWinId?: unknown } };
+}): Promise<{ data: unknown }> {
+  const rawWinId = props?.requestBody?.body?.yunaWinId;
+  const yunaWinId = typeof rawWinId === 'string' ? rawWinId : '';
+  const workspaceRoot = readIdeRootForWindow(yunaWinId || undefined);
   // info 打开设置即“需要工具”信号：后台按需连接已启用内置 server，状态随响应/SSE 可观测
   void ensureEnabledBuiltinServers().catch((error: unknown) => {
     aiLogger.warn(`[McpHandler] 内置 server 按需连接失败: ${String(error)}`);
   });
-  const result = await getMcpList();
+  const result = await getMcpList(workspaceRoot);
   return { data: result };
 }
 

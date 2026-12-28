@@ -155,6 +155,16 @@ describe('resolveAssistantMcpTools: resolveAssistantMcpTools', () => {
   });
 
   // info 测试 4: manual 模式仅返回 agent 声明的 server
+  it('传入 workspaceRoot 时按该工作区读取 server 配置', async () => {
+    (McpServerStore.getAll as jest.Mock).mockResolvedValue([]);
+    await resolveAssistantMcpTools(
+      { mcpServerIds: [], mcpMode: 'auto' },
+      { workspaceRoot: 'D:/ws' },
+    );
+    expect(McpServerStore.getAll).toHaveBeenCalledWith('D:/ws');
+  });
+
+  // info 测试 5: manual 模式仅返回 agent 声明的 server
   it('manual 模式仅返回声明的 server 工具', async () => {
     const server1 = makeServer({ id: 'srv-1', name: 'server-1' });
     const server2 = makeServer({ id: 'srv-2', name: 'server-2' });

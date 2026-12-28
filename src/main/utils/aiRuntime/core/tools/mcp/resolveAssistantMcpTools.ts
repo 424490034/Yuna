@@ -33,6 +33,8 @@ export interface ResolveMcpToolsOptions {
   readonly extraServers?: readonly McpServerConfig[];
   // info 需排除的 server ID(auto 模式下生效,如 IDE 级禁用的继承 server)
   readonly excludedServerIds?: ReadonlySet<string>;
+  // info 调用方工作区根：按根补充工作区直连发现与项目插件贡献的 server
+  readonly workspaceRoot?: string | null;
 }
 
 // info 推断 agent 的有效 MCP 选择模式
@@ -171,8 +173,8 @@ export async function resolveAssistantMcpTools(
     return { servers: [], tools: [] };
   }
 
-  // info 拉取所有活跃 server
-  const allServers = await McpServerStore.getAll();
+  // info 拉取所有活跃 server（带工作区根时含该工作区直连发现与项目插件贡献）
+  const allServers = await McpServerStore.getAll(options?.workspaceRoot);
   let activeServers = allServers.filter((s) => s.isActive);
 
   // info auto 模式应用排除名单(如 IDE 级禁用的继承 server)

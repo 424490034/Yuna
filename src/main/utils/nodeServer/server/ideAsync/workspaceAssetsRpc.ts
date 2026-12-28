@@ -9,8 +9,6 @@ import {
 } from './workspaceRpcShared';
 import {
   listDiskSkills,
-  DISK_SKILLS_DIR,
-  USER_DISK_SKILLS_DIR,
 } from './workspaceSkillsCore';
 import {
   listPromptTemplates,
@@ -46,24 +44,24 @@ export const assetsHandlers: WorkspaceHandlerMap = {
     const skillMdRel = asString(
       typeof payload.skillSourceRelPath === 'string' ? payload.skillSourceRelPath : legacyRel,
     ).replace(/\\/g, '/');
-    const skillsRootAbs =
-      origin === 'user'
-        ? path.join(os.homedir(), USER_DISK_SKILLS_DIR)
-        : root
-          ? path.join(root, DISK_SKILLS_DIR)
-          : null;
-    if (
-      !skillsRootAbs ||
-      !skillMdRel.startsWith(
-        `${origin === 'user' ? USER_DISK_SKILLS_DIR : DISK_SKILLS_DIR}/`,
-      )
-    ) {
+    const baseRootAbs = origin === 'user' ? os.homedir() : root;
+    if (!baseRootAbs) {
       return { ok: false, error: 'invalid-skill-path' };
     }
-    // info 二次防越界：解析后必须仍在技能根内
-    const abs = path.resolve(skillsRootAbs, path.basename(path.dirname(skillMdRel)));
-    if (!abs.startsWith(path.resolve(skillsRootAbs) + path.sep)) {
+    // info 磁盘技能来源已统一为多生态目录：按相对基根的技能目录白名单与越界校验删除
+    const abs = path.resolve(baseRootAbs, path.dirname(skillMdRel));
+    const resolvedBase = path.resolve(baseRootAbs);
+    if (!abs.startsWith(resolvedBase + path.sep)) {
       return { ok: false, error: 'path-outside-skills-root' };
+    }
+    const relDir = path.relative(resolvedBase, abs).replace(/\\/g, '/');
+    if (
+      !/^(?:\.yuna\/skills|\.claude\/skills|\.cursor\/skills|\.opencode\/skill|\.opencode\/skills|\.agent\/skills|\.agents\/skills|\.codex\/skills|\.github\/skills)\/[^/]+$/i.test(
+        relDir,
+      ) ||
+      !/\/SKILL\.md$/i.test(skillMdRel)
+    ) {
+      return { ok: false, error: 'invalid-skill-path' };
     }
     try {
       await fs.rm(abs, { recursive: true, force: true });

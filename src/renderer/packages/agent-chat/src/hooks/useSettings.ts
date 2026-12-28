@@ -823,6 +823,26 @@ export function useSettings(
 		setMcpServers(r?.servers ?? []);
 	}, [shell]);
 
+	// info 工作区切换后按新根重拉 MCP 配置与运行态（工作区直连发现 + 项目插件贡献）
+	useEffect(() => {
+		if (!shell) {
+			return;
+		}
+		void onRefreshMcpServers();
+		void onRefreshMcpStatuses();
+	}, [shell, workspace, onRefreshMcpServers, onRefreshMcpStatuses]);
+
+	// info 插件安装/启停/卸载或工作区根变更广播后，同步刷新 MCP 列表与状态
+	useEffect(() => {
+		if (!shell?.subscribePluginsChanged) {
+			return;
+		}
+		return shell.subscribePluginsChanged(() => {
+			void onRefreshMcpServers();
+			void onRefreshMcpStatuses();
+		});
+	}, [shell, onRefreshMcpServers, onRefreshMcpStatuses]);
+
 	const onStartMcpServer = useCallback(async (id: string) => {
 		if (!shell) return;
 		await shell.invoke('mcp:startServer', id);

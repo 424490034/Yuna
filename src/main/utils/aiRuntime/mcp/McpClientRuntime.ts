@@ -106,6 +106,7 @@ import {
   shouldPersistOAuthToConfig,
 } from './mcpOAuthScopeCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
+import { getRegisteredWorkspaceMcpConfig } from './workspaceEffectiveMcp';
 import { resolvePromptArguments } from './promptArgumentsCore';
 import { createMcpToolRefreshBarrier } from './mcpToolRefreshBarrier';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
@@ -763,11 +764,12 @@ class McpClientRuntimeClass {
     return 'config';
   }
 
-  // info 统一配置解析：挂载优先，其次 IDE 临时，最后持久配置
+  // info 统一配置解析：挂载优先，其次 IDE 临时，再工作区/插件登记，最后持久配置
   async resolveServerConfig(serverId: string): Promise<McpServerConfig | null> {
     return (
       this.mountedServers.get(serverId)?.config ??
       this.ephemeralConfigs.get(serverId) ??
+      getRegisteredWorkspaceMcpConfig(serverId) ??
       (await McpServerStore.getById(serverId))
     );
   }
