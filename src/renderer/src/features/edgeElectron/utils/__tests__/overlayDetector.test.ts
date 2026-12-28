@@ -137,6 +137,20 @@ describe('OverlayDetector 命中采样兜底', () => {
     expect(detector.isObscured()).toBe(false);
   });
 
+  it('只存在透明缩放热区等排除层时不判定遮挡', async () => {
+    // info 窗口四周的透明缩放热区（fixed、高 z-index）压住占位区边缘，但不遮挡画面
+    const handle = document.createElement('div');
+    handle.className = 'left edge-overlay-hit-exclude';
+    installRect(handle, 0, 0, 6, 600);
+    document.body.appendChild(handle);
+    hitStack = [handle, container, document.body];
+
+    await flush();
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(detector.isObscured()).toBe(false);
+  });
+
   it('既有的 data-edge-overlay 标记浮层判定保持生效', async () => {
     // info 带标记的权限弹窗仍走原几何相交路径
     const overlay = document.createElement('div');

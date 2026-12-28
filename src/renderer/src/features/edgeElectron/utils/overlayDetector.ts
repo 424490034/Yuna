@@ -57,10 +57,12 @@ const getOverlapCenterPoint = (
   return null;
 };
 
-// info 命中测试排除类名：透明全屏点击捕获层（ z-index 高但非真实浮层，跳过后才能
-// info 找到其下方真实绘制的浮层）
+// info 命中测试排除类名：透明命中层（全屏点击捕获层、窗口 8 向缩放热区，z-index 高但非真实浮层，
+// info 只承接指针事件不遮挡画面；跳过后才能找到其下方真实绘制的浮层）
+export const OVERLAY_HIT_EXCLUDE_CLASS = 'edge-overlay-hit-exclude';
+
 const HIT_TEST_EXCLUDED_CLASSES = [
-  'edge-overlay-hit-exclude',
+  OVERLAY_HIT_EXCLUDE_CLASS,
 ];
 
 // info 元素是否命中测试排除（类名匹配）

@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useRef } from 'react';
 import styled from 'styled-components';
 import type { EdgeWindowBounds } from '../../../../preload';
+import { OVERLAY_HIT_EXCLUDE_CLASS } from '../utils/overlayDetector';
 
 /** Electron 窗口缩放方向 */
 type EdgeResizeDirection =
@@ -155,7 +156,7 @@ export const ElectronResizeHandles = memo(() => {
       {RESIZE_HANDLE_CONFIGS.map((item) => (
         <ResizeHandle
           key={item.direction}
-          className={item.className}
+          className={`${item.className} ${OVERLAY_HIT_EXCLUDE_CLASS}`}
           $cursor={item.cursor}
           onMouseDown={handleResizeStart(item.direction)}
         />
