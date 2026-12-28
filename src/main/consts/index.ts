@@ -357,6 +357,22 @@ export enum IpcMainKey {
   /** 远端流帧推送（主进程 -> 渲染进程；{streamId,seq,value} 或 {streamId,done,error}） */
   DshRemoteStreamFrame = 'dsh-remote-stream-frame',
 
+  // ! 语音讨论事件流 IPC（替代渲染层常驻 SSE 长连接）
+  /** 声明订阅讨论事件流（渲染进程 invoke -> 主进程；首帧回快照，随后逐事件推送） */
+  DiscussionEventsAttach = 'ai-discussion-events-attach',
+  /** 解除讨论事件流订阅（渲染进程 invoke -> 主进程） */
+  DiscussionEventsDetach = 'ai-discussion-events-detach',
+  /** 讨论事件帧推送（主进程 -> 渲染进程；{streamId, event} 或 {streamId, done, error}） */
+  DiscussionEventsFrame = 'ai-discussion-events-frame',
+
+  // ! 协作 guest 事件流 IPC（替代渲染层 fetch 常驻 SSE 流）
+  /** 声明订阅协作事件流（渲染进程 invoke -> 主进程；首帧补快照帧，随后逐帧推送） */
+  CollabEventsAttach = 'ide-collab-events-attach',
+  /** 解除协作事件流订阅（渲染进程 invoke -> 主进程） */
+  CollabEventsDetach = 'ide-collab-events-detach',
+  /** 协作事件帧推送（主进程 -> 渲染进程；{streamId, payload} 或 {streamId, done, error}） */
+  CollabEventsFrame = 'ide-collab-events-frame',
+
   // ! dsh 共享纹理渲染层桥
   /** 主进程向渲染层发送共享纹理传输（主进程 -> 渲染层） */
   SharedTexture = 'dsh-shared-texture',

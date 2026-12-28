@@ -1,8 +1,11 @@
 /**
- * guest 共享会话流订阅：优先 SSE，连续失败后回落轮询；断线按有界退避重连。
+ * guest 共享会话流订阅：优先 IPC 推送流，连续失败后回落轮询；断线按有界退避重连。
+ * 事件流走主进程 webContents.send 推送——attach 声明订阅（首帧补快照帧）、
+ * 逐帧推送、detach 即退订；渲染层不建立按窗口常驻的 HTTP 流式连接
+ * （Chromium same-origin 连接池 6 条且全窗口共享，常驻流会挤占 /api/** 请求）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getServePort } from '../../../vendor/renderer/packages/ide/src/config/setupAxios';
+import { IpcMainKey } from '../../../vendor/main/consts';
 import type { CollabHostFrame, CollabRpcBody, CollabRpcResponse } from '../../../types/collabTypes';
 import {
 	applyCollabFrame,
@@ -16,6 +19,18 @@ export type CollabStreamConnection = 'idle' | 'connecting' | 'connected' | 'reco
 
 /** 协作 RPC 发送函数 */
 export type CollabStreamSend = (body: CollabRpcBody) => Promise<CollabRpcResponse>;
+
+/** IPC 帧载荷（主进程推送，形状与旧 SSE 载荷一致） */
+interface CollabIpcFrame {
+	/** 订阅 id */
+	streamId?: unknown;
+	/** 内容载荷（{type:'frame',frame}） */
+	payload?: unknown;
+	/** 终局标记（订阅异常终止） */
+	done?: unknown;
+	/** 终局错误 */
+	error?: unknown;
+}
 
 /** SSE 帧载荷 */
 interface CollabSseFramePayload {
@@ -47,28 +62,44 @@ const POLL_INTERVAL_MS = 2_000;
 /** 重连最大退避 */
 const RECONNECT_MAX_MS = 15_000;
 
-/** SSE 端点绝对地址 */
-function buildEventsUrl(): string {
-	return `http://127.0.0.1:${getServePort()}/api/ide/collab/events`;
+/** 渲染层 IPC 客户端消费面 */
+interface CollabRendererIpc {
+	/** 订阅主进程推送 */
+	on(channel: string, listener: (...args: unknown[]) => void): (() => void) | undefined;
+	/** 调用主进程处理器 */
+	invokeMessage(channel: string, args?: unknown[]): Promise<unknown>;
+	/** 取消订阅主进程推送 */
+	off(channel: string, listener: (...args: unknown[]) => void): void;
 }
 
-/** 解析 SSE 事件块 */
-function parseSseBlock(block: string): CollabSsePayload | null {
-	const dataLines: string[] = [];
-	for (const rawLine of block.split('\n')) {
-		const line = rawLine.replace(/\r$/, '');
-		if (line.startsWith('data:')) {
-			dataLines.push(line.slice(5).trimStart());
-		}
+/**
+ * 取渲染层 IPC 客户端（非 Electron 环境返回 undefined）
+ *
+ * @returns IPC 客户端
+ */
+function getRendererIpc(): CollabRendererIpc | undefined {
+	if (typeof window === 'undefined') {
+		return undefined;
 	}
-	if (dataLines.length === 0) {
+	return (window as unknown as { electron?: { ipcRenderer?: CollabRendererIpc } }).electron?.ipcRenderer;
+}
+
+/** 订阅 id 自增序号（hook 实例内唯一） */
+let collabStreamSequence = 0;
+
+/** 解析帧载荷为 SSE 形状（IPC 载荷直接复用旧解析分支） */
+function normalizeIpcPayload(payload: unknown): CollabSsePayload | null {
+	if (!payload || typeof payload !== 'object') {
 		return null;
 	}
-	try {
-		return JSON.parse(dataLines.join('\n')) as CollabSsePayload;
-	} catch {
-		return null;
+	const record = payload as { type?: unknown; code?: unknown; message?: unknown; frame?: unknown };
+	if (record.type === 'frame' && record.frame) {
+		return { type: 'frame', frame: record.frame as CollabHostFrame };
 	}
+	if (record.type === 'error' && typeof record.code === 'string' && typeof record.message === 'string') {
+		return { type: 'error', code: record.code, message: record.message };
+	}
+	return null;
 }
 
 /** guest 共享会话流 hook */
@@ -225,61 +256,76 @@ export function useCollabGuestStream(options: {
 			}
 		};
 
-		/** SSE 主循环 */
+		/** IPC 推送流主循环（attach 成功后常驻消费，失败按退避重连并回落轮询） */
 		const streamLoop = async (): Promise<void> => {
 			while (!stopped) {
+				const ipc = getRendererIpc();
+				// info 非 Electron 环境（纯浏览器演示）：直接回落轮询
+				if (!ipc) {
+					await pollLoop();
+					return;
+				}
 				controller = new AbortController();
 				setConnection(failures === 0 ? 'connecting' : 'reconnecting');
-				try {
-					const response = await fetch(buildEventsUrl(), {
-						signal: controller.signal,
-						headers: {
-							Accept: 'text/event-stream',
-							'X-Collab-Token': options.connectionToken,
-							...(stateRef.current.roomId ? { 'X-Collab-Room': stateRef.current.roomId } : {}),
-						},
-					});
-					if (!response.ok || !response.body) {
-						throw new Error(`collab-events-http-${response.status}`);
-					}
-					const contentType = response.headers.get('content-type') ?? '';
-					if (!contentType.includes('text/event-stream')) {
-						throw new Error('collab-events-not-sse');
-					}
-					if (stopped) {
+				collabStreamSequence += 1;
+				const nextStreamId = `collab#${collabStreamSequence}`;
+				let attached = false;
+				let unsubscribe: (() => void) | null = null;
+				/** 等待下一帧或终局（由帧监听唤醒） */
+				let wake: (() => void) | null = null;
+				let streamFailed = false;
+				const frameListener = (...frameArgs: unknown[]): void => {
+					const frame = frameArgs[0] as CollabIpcFrame | undefined;
+					if (!frame || frame.streamId !== nextStreamId) {
 						return;
 					}
-					failures = 0;
-					setConnection('connected');
-					const reader = response.body.getReader();
-					const decoder = new TextDecoder();
-					let buffer = '';
-					for (;;) {
-						const { done, value } = await reader.read();
-						if (done) {
-							break;
-						}
-						buffer += decoder.decode(value, { stream: true });
-						let separator = buffer.indexOf('\n\n');
-						while (separator >= 0) {
-							const block = buffer.slice(0, separator);
-							buffer = buffer.slice(separator + 2);
-							const payload = parseSseBlock(block);
-							if (payload) {
-								handlePayload(payload);
-							}
-							separator = buffer.indexOf('\n\n');
-						}
-					}
-					if (buffer.trim()) {
-						const payload = parseSseBlock(buffer);
+					if (frame.done === true) {
+						streamFailed = true;
+					} else {
+						const payload = normalizeIpcPayload(frame.payload);
 						if (payload) {
 							handlePayload(payload);
 						}
 					}
-				} catch {
-					if (stopped || controller.signal.aborted) {
+					const resolver = wake;
+					wake = null;
+					resolver?.();
+				};
+				try {
+					unsubscribe = ipc.on(IpcMainKey.CollabEventsFrame, frameListener) ?? null;
+					const result = await ipc.invokeMessage(IpcMainKey.CollabEventsAttach, [
+						{ streamId: nextStreamId, token: options.connectionToken, roomId: stateRef.current.roomId },
+					]);
+					const attach = (result ?? {}) as { ok?: unknown; code?: unknown; message?: unknown };
+					attached = attach.ok === true;
+					if (stopped) {
 						return;
+					}
+					if (!attached) {
+						throw new Error(`collab-events-attach-${String(attach.code ?? 'failed')}`);
+					}
+					failures = 0;
+					setConnection('connected');
+					// info 常驻消费：等帧监听唤醒（收到帧或终局）， stopped 由 abort/清理打断
+					for (;;) {
+						if (stopped || controller.signal.aborted) {
+							return;
+						}
+						if (streamFailed) {
+							break;
+						}
+						await new Promise<void>(resolve => {
+							wake = resolve;
+						});
+					}
+				} catch {
+					// info attach 失败计入失败次数，达到阈值后由外层回落轮询
+				} finally {
+					if (unsubscribe) {
+						unsubscribe();
+					}
+					if (attached) {
+						void ipc.invokeMessage(IpcMainKey.CollabEventsDetach, [nextStreamId]).catch(() => undefined);
 					}
 				}
 				if (stopped) {

@@ -18,9 +18,12 @@ const ALLOWED_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
 // 跳过的目录名（构建产物与依赖）
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', 'out', '.git', '__tests__', '__mocks__']);
 
-// 禁用模式：渲染层直接创建 EventSource（浏览器原生 SSE，天然是常驻长连接）
+// 禁用模式：渲染层常驻 HTTP 长连接（EventSource 原生 SSE 与 fetch 流式读循环两种写法）
 const BANNED_PATTERNS = [
   { re: /new\s+EventSource\s*\(/, label: 'EventSource 常驻 SSE 连接（占满 Chromium 同源连接池）' },
+  // info fetch 读流式响应的常驻写法（reader.read 循环 + text/event-stream 判定）与 EventSource 等价占池：
+  //      仅当同一文件同时出现「fetch 流读取 + SSE content-type 判定」时命中，避免误伤普通分块下载/搜索流
+  { re: /getReader\(\)[\s\S]*?text\/event-stream|text\/event-stream[\s\S]*?getReader\(\)/, label: 'fetch 流式读 SSE 常驻连接（绕过 EventSource 校验的等价写法）', multiline: true },
 ];
 
 // 路径豁免名单（相对仓库根的 POSIX 子串匹配；每条必须写明理由）
@@ -31,6 +34,8 @@ const PATH_EXEMPTS = [
   { path: 'voice-discussion/utils/sseClient.ts', reason: '会话期 SSE，开启时连接/结束时断开' },
   // openclaw 宿主服务事件流：目标是外部 host 服务（3210），不是本应用 nodeServer
   { path: 'features/openclaw/lib/host-api.ts', reason: '外部宿主服务事件流，非 nodeServer' },
+  // 全文搜索流：单次请求期流式读取（POST 一次、读完即关），不常驻不占池
+  { path: 'utils/searchStreamClient.ts', reason: '请求期流式读取，非常驻连接' },
 ];
 
 // 递归收集文件
@@ -71,12 +76,28 @@ function scanFile(file) {
   const relPath = relative(process.cwd(), file).split('\\').join('/');
   if (isExempt(relPath)) return [];
   const violations = [];
-  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  const source = readFileSync(file, 'utf8');
+  const lines = source.split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
     // 跳过注释行：注释里的示例说明不应判为违规
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
     for (const pattern of BANNED_PATTERNS) {
+      if (pattern.multiline) {
+        // info 多行模式在全文匹配（fetch 读流与 SSE 判定可能相隔多行），命中行取 getReader 所在行
+        const at = pattern.re.exec(source);
+        if (!at) continue;
+        const upto = source.slice(0, at.index);
+        const lineNo = upto.split(/\r?\n/).length;
+        violations.push({
+          file: relPath,
+          line: lineNo,
+          column: 1,
+          label: pattern.label,
+          text: '（fetch 流式读循环 + SSE content-type 判定，跨行匹配）',
+        });
+        continue;
+      }
       const match = pattern.re.exec(line);
       if (!match) continue;
       violations.push({

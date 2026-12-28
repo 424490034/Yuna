@@ -833,6 +833,18 @@ const warmupSystemInfoTask = async (): Promise<void> => {
 };
 
 /**
+ * 预热宿主 cordis 运行时：应用首帧后即后台启动（加载内置组合行与已装插件）。
+ * 不预热时首次打开生态/插件设置页的 remoteCall 会同步触发全量启动，
+ * 超过渲染层 30s 超时即报 ide-plugin-service-unreachable（冷启动竞态）。
+ */
+const warmupCordisRuntimeTask = async (): Promise<void> => {
+  const { ensureCordisHostRuntimeStarted } = await import(
+    './utils/aiRuntime/ide/plugins/cordis/cordisRuntime'
+  );
+  await ensureCordisHostRuntimeStarted();
+};
+
+/**
  * 构建主进程通用延后任务：daemon/Gateway/LSP/依赖扫描与预热统一在首帧后执行。
  * 顺序保证网络预热先于 Gateway、二进制依赖扫描先于 Gateway。
  */
@@ -840,6 +852,12 @@ const createSharedDeferredTasks = (
   win: BrowserWindow | null,
 ): StartupTask[] => [
   { name: 'warmup-network', phase: 'deferred', run: warmupNetworkTask },
+  {
+    name: 'warmup-cordis-runtime',
+    phase: 'deferred',
+    run: warmupCordisRuntimeTask,
+    retry: DEFERRED_TASK_RETRY,
+  },
   {
     name: 'warmup-chat-tokenizer',
     phase: 'deferred',
@@ -900,17 +918,22 @@ const createLiveStreamIpcTask = (): StartupTask => ({
   phase: 'critical',
   run: async () => {
     // info PCM 流与 MCP 状态改走 IPC 推送，替代每窗口常驻 SSE 长连接
-    const [{ registerPcmStreamIpc }, mcpStatus, dshRemoteStream, sharedTextureRuntime] = await Promise.all([
+    const [{ registerPcmStreamIpc }, mcpStatus, dshRemoteStream, sharedTextureRuntime, discussionEvents, collabEvents] = await Promise.all([
       import('./utils/aiRuntime/ide/voice/pcmStreamIpc'),
       import('./utils/nodeServer/server/ai/mcpStatusEvents'),
       import('./utils/aiRuntime/ide/plugins/cordis/dshRemoteStreamIpc'),
       import('./utils/sharedTexture/runtime'),
+      import('./utils/nodeServer/utils/discussionEventsIpc'),
+      import('./utils/nodeServer/utils/collabEventsIpc'),
     ]);
     registerPcmStreamIpc();
     mcpStatus.registerMcpStatusIpc();
     mcpStatus.initMcpStatusBroadcast();
     // info dsh 插件远端流（Host 服务 async generator）同样走 IPC 推送
     dshRemoteStream.registerDshRemoteStreamIpc();
+    // info 语音讨论事件流与协作 guest 事件流改走 IPC 推送，消除渲染层常驻 SSE 占池
+    discussionEvents.registerDiscussionEventsIpc();
+    collabEvents.registerCollabEventsIpc();
     // info CUA 共享纹理：渲染层导入回执 IPC 与窗口/GPU 生命周期清理
     sharedTextureRuntime.registerSharedTextureRuntime();
   },

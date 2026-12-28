@@ -783,7 +783,26 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'cordis:remoteCall',
 ]);
 
-/** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */
+/** 插件 RPC 瞬态失败重试延迟（毫秒）：冷启动期 nodeServer/运行时就绪窗口 */
+const PLUGIN_RPC_RETRY_DELAY_MS = 2_000;
+
+/** 最近一次插件 RPC 传输失败详情（ECONNREFUSED/ECONNABORTED 等，unreachable 错误码拼排障后缀用） */
+let lastIdePluginRpcErrorDetail = '';
+
+/**
+ * 判定插件 RPC 传输失败是否为瞬态（连接被拒/超时/请求中断）：命中时做一次重试
+ *
+ * @param detail 传输失败详情（axios code）
+ * @returns 是否瞬态失败
+ */
+const isTransientPluginRpcFailure = (detail: string): boolean =>
+  detail === 'ECONNREFUSED' || detail === 'ECONNABORTED' || detail === 'EPIPE' || detail === 'request-failed';
+
+/**
+ * IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload）
+ * 传输失败带错误详情（ECONNREFUSED/ECONNABORTED 等）返回 null；
+ * 冷启动期 nodeServer/cordis 运行时未就绪的场景做一次短延迟重试（首请求多为面板首开扇出）
+ */
 const invokeIdePluginRpc = async (
   channel: string,
   rpcArgs: unknown[],
@@ -791,11 +810,29 @@ const invokeIdePluginRpc = async (
   if (!getPlatformElectron()) {
     return null;
   }
-  return postNodeServer(IDE_PLUGIN_RPC_URL, {
-    action: channel,
-    payload: (rpcArgs[0] ?? {}) as Record<string, unknown>,
-    yunaWinId: readYunaWinId(),
-  });
+  const post = (): Promise<Record<string, unknown> | null> =>
+    postNodeServerDetail(IDE_PLUGIN_RPC_URL, {
+      action: channel,
+      payload: (rpcArgs[0] ?? {}) as Record<string, unknown>,
+      yunaWinId: readYunaWinId(),
+    }).then((detail) => {
+      if (detail.data) {
+        return detail.data;
+      }
+      // info 传输失败详情挂到模块级镜像：unreachable 错误码拼排障后缀（超时 vs 拒绝连接）
+      lastIdePluginRpcErrorDetail = detail.errorDetail;
+      return null;
+    });
+  const first = await post();
+  if (first) {
+    return first;
+  }
+  // info 仅连接被拒/超时类瞬态失败重试一次（2s 后），避免冷启动首开面板整片 unreachable
+  if (isTransientPluginRpcFailure(lastIdePluginRpcErrorDetail)) {
+    await new Promise((resolve) => setTimeout(resolve, PLUGIN_RPC_RETRY_DELAY_MS));
+    return post();
+  }
+  return null;
 };
 
 /** 平台环境下走真实更新 RPC 的通道集合（检查/下载/安装/状态） */
@@ -1074,7 +1111,7 @@ const invokeIdeMcp = async (
     servers: HostMcpRecord[];
     runtimes: Record<string, HostMcpRecord>;
   } | null> => {
-    const resp = await postNodeServer('/mcp/list-servers', {});
+    const resp = await postNodeServer('/mcp/list-servers', { yunaWinId: readYunaWinId() });
     if (!resp || resp.ok === false) {
       return null;
     }
@@ -1794,7 +1831,13 @@ const invokeHandler = async (
       if (pluginResult) {
         return pluginResult;
       }
-      return { ok: false, error: 'ide-plugin-service-unreachable' };
+      // info unreachable 带传输详情后缀（ECONNABORTED=超时排队 / ECONNREFUSED=服务未监听），排障可直接区分
+      return {
+        ok: false,
+        error: lastIdePluginRpcErrorDetail
+          ? `ide-plugin-service-unreachable (${lastIdePluginRpcErrorDetail})`
+          : 'ide-plugin-service-unreachable',
+      };
     }
   }
   // info IDE 自动更新：平台环境更新通道走真实 update RPC
@@ -3477,6 +3520,9 @@ export const createYunaShellMock = () => ({
   // info 扩展安装进度广播（通道名与主进程 extensionsRpc.ts 的 EXTENSIONS_INSTALL_PROGRESS_CHANNEL 一致，改动须同步）
   subscribeExtensionsInstallProgress: (callback: (payload: unknown) => void) =>
     subscribePlatformChannel('yuna-shell:extensions:installProgress', (payload) => callback(payload)),
+  // info 扩展设置变更广播（通道名与主进程 extensionsRpc.ts 的 EXTENSIONS_SETTINGS_CHANGED_CHANNEL 一致）
+  subscribeExtensionsSettingsChanged: (callback: (payload: unknown) => void) =>
+    subscribePlatformChannel('yuna-shell:extensions:settingsChanged', (payload) => callback(payload)),
   subscribeBrowserNewWindow: (
     callback: (payload: { url: string; disposition?: string }) => void,
   ) =>
