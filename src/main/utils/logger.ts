@@ -113,6 +113,13 @@ aiToolsLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'aiTools.log');
 aiToolsLogger.info('[Yuna-aiTools] aiToolsLogger init');
 
+// info 渲染进程内存遥测日志（每窗口周期采样落盘，供渲染进程 OOM 崩溃回溯定位）
+const rendererMemoryLogger = log.create({ logId: 'rendererMemory' });
+applyFileLevel(rendererMemoryLogger);
+rendererMemoryLogger.transports.file.resolvePathFn = () =>
+  path.join(logFolder, 'renderer_memory.log');
+rendererMemoryLogger.info('[Yuna-rendererMemory] rendererMemoryLogger init');
+
 // info 日志出口统一脱敏：凭据形态在写入文件前替换，避免密钥出现在日志明文
 attachCredentialRedaction(log);
 attachCredentialRedaction(aiLogger);
@@ -121,6 +128,7 @@ attachCredentialRedaction(errorLogger);
 attachCredentialRedaction(ffmpegLogger);
 attachCredentialRedaction(aria2Logger);
 attachCredentialRedaction(aiToolsLogger);
+attachCredentialRedaction(rendererMemoryLogger);
 
 const electronLog = log;
 // info error 错误日志打印
@@ -138,6 +146,7 @@ export {
   electronLog,
   aria2Logger,
   aiToolsLogger,
+  rendererMemoryLogger,
 };
 
 // 动态 logger 的对外调用接口

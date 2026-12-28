@@ -14,6 +14,8 @@ export const METRIC_LABEL_KEYS: Record<string, string> = {
 	heap: 'settings.diagnostics.perfMetric.heap',
 	handles: 'settings.diagnostics.perfMetric.handles',
 	eventloop: 'settings.diagnostics.perfMetric.eventloop',
+	rendererHeap: 'settings.diagnostics.perfMetric.rendererHeap',
+	rendererNodes: 'settings.diagnostics.perfMetric.rendererNodes',
 };
 
 /** 字节量人性化展示 */

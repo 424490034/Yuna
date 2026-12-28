@@ -17,8 +17,18 @@ import {
 import { PerfSamplingGovernor } from './perfSamplingGovernor';
 import type { PerfSamplingConfig, PerfSamplingStats } from './perfSamplingGovernorTypes';
 
-/** 指标清单（eventloop=主进程事件循环延迟 P95，定位空闲期周期性阻塞） */
-export const PERF_METRIC_NAMES = ['startup', 'rpc', 'index', 'lsp', 'heap', 'handles', 'eventloop'] as const;
+/** 指标清单（eventloop=主进程事件循环延迟 P95；rendererHeap/rendererNodes=渲染进程内存遥测最新值） */
+export const PERF_METRIC_NAMES = [
+  'startup',
+  'rpc',
+  'index',
+  'lsp',
+  'heap',
+  'handles',
+  'eventloop',
+  'rendererHeap',
+  'rendererNodes',
+] as const;
 
 /** 指标名 */
 export type PerfMetricName = (typeof PERF_METRIC_NAMES)[number];
@@ -89,6 +99,10 @@ export const DEFAULT_PERF_THRESHOLDS: PerfThresholdTable = {
   handles: { limit: 2_048, mode: 'latest', severity: 'warn', unit: 'count', minSamples: 1 },
   // info 事件循环延迟 P95 > 200ms 视为可感阻塞（空闲期应接近 0；7.7s 级阻塞会显著越限）
   eventloop: { limit: 200, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
+  // info 渲染进程 JS 堆（usedJSHeapSize）最新值：1.5GB 预警（渲染进程 max-old-space-size=8192）
+  rendererHeap: { limit: 1_610_612_736, mode: 'latest', severity: 'warn', unit: 'bytes', minSamples: 1 },
+  // info 渲染进程 DOM 节点数最新值：20 万节点预警（有界窗口仅保留最近样本）
+  rendererNodes: { limit: 200_000, mode: 'latest', severity: 'warn', unit: 'count', minSamples: 1 },
 };
 
 /** 单指标阈值判定结果 */

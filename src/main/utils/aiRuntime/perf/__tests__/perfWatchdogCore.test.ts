@@ -227,9 +227,19 @@ describe('PerfWatchdog 运行时采样与定时器', () => {
 });
 
 describe('PerfWatchdog 阈值配置', () => {
-  it('默认阈值覆盖启动/RPC/索引/LSP/heap/handles/eventloop', () => {
+  it('默认阈值覆盖启动/RPC/索引/LSP/heap/handles/eventloop/rendererHeap/rendererNodes', () => {
     const metrics: PerfMetricName[] = [...PERF_METRIC_NAMES];
-    expect(metrics).toEqual(['startup', 'rpc', 'index', 'lsp', 'heap', 'handles', 'eventloop']);
+    expect(metrics).toEqual([
+      'startup',
+      'rpc',
+      'index',
+      'lsp',
+      'heap',
+      'handles',
+      'eventloop',
+      'rendererHeap',
+      'rendererNodes',
+    ]);
     for (const metric of metrics) {
       expect(DEFAULT_PERF_THRESHOLDS[metric].limit).toBeGreaterThan(0);
     }

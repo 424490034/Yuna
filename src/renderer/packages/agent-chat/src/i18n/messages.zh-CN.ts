@@ -2761,6 +2761,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.diagnostics.perfMetric.heap': '堆内存',
   'settings.diagnostics.perfMetric.handles': '句柄',
   'settings.diagnostics.perfMetric.eventloop': '事件循环延迟',
+  'settings.diagnostics.perfMetric.rendererHeap': '渲染进程堆内存',
+  'settings.diagnostics.perfMetric.rendererNodes': '渲染进程 DOM 节点',
   'settings.appearance.lead': '使用浅色、深色界面，或跟随系统设置。切换时会有柔和过渡动画。',
   'settings.appearance.light': '浅色',
   'settings.appearance.dark': '深色',

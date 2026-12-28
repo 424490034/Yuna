@@ -367,6 +367,11 @@ if (!gotTheLock) {
   // 创建主窗口
   app.on('ready', async () => {
     processErrorListen();
+    // info 窗口渲染进程崩溃恢复（结构化日志 + 自动重载 + 反复崩溃提示）：
+    // info 动态引入，避免与 yunaAppWindow（静态依赖 main.ts）形成静态循环依赖
+    void import('./utils/routerWin/ide/rendererCrashRecovery')
+      .then((mod) => mod.registerRendererCrashRecovery())
+      .catch((error) => log.error('[RENDERER_CRASH] 注册失败:', error));
     // info 网络优化、分词表、语言支持、DAP/ACP 预热等非首屏能力改由启动编排器首帧后延后执行
     // info 启动性能看门狗：立即采样 heap/handles，之后低频 unref 定时器持续采样
     const [
@@ -918,13 +923,14 @@ const createLiveStreamIpcTask = (): StartupTask => ({
   phase: 'critical',
   run: async () => {
     // info PCM 流与 MCP 状态改走 IPC 推送，替代每窗口常驻 SSE 长连接
-    const [{ registerPcmStreamIpc }, mcpStatus, dshRemoteStream, sharedTextureRuntime, discussionEvents, collabEvents] = await Promise.all([
+    const [{ registerPcmStreamIpc }, mcpStatus, dshRemoteStream, sharedTextureRuntime, discussionEvents, collabEvents, rendererMemory] = await Promise.all([
       import('./utils/aiRuntime/ide/voice/pcmStreamIpc'),
       import('./utils/nodeServer/server/ai/mcpStatusEvents'),
       import('./utils/aiRuntime/ide/plugins/cordis/dshRemoteStreamIpc'),
       import('./utils/sharedTexture/runtime'),
       import('./utils/nodeServer/utils/discussionEventsIpc'),
       import('./utils/nodeServer/utils/collabEventsIpc'),
+      import('./utils/aiRuntime/perf/rendererMemoryTelemetry'),
     ]);
     registerPcmStreamIpc();
     mcpStatus.registerMcpStatusIpc();
@@ -934,6 +940,8 @@ const createLiveStreamIpcTask = (): StartupTask => ({
     // info 语音讨论事件流与协作 guest 事件流改走 IPC 推送，消除渲染层常驻 SSE 占池
     discussionEvents.registerDiscussionEventsIpc();
     collabEvents.registerCollabEventsIpc();
+    // info 渲染层内存遥测：窗口周期上报 → perf-watchdog 指标 + renderer_memory.log（OOM 崩溃回溯）
+    rendererMemory.registerRendererMemoryIpc();
     // info CUA 共享纹理：渲染层导入回执 IPC 与窗口/GPU 生命周期清理
     sharedTextureRuntime.registerSharedTextureRuntime();
   },

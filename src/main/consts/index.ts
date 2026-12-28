@@ -340,6 +340,8 @@ export enum IpcMainKey {
   McpStatusChanged = 'mcp-status-changed',
   /** 查询 MCP 状态快照（渲染进程 invoke -> 主进程，消除订阅建立前的首帧竞态） */
   McpStatusSnapshot = 'mcp-status-snapshot',
+  /** 渲染进程内存遥测上报（渲染进程 invoke -> 主进程；每窗口周期采样，落盘供崩溃回溯） */
+  RendererMemoryReport = 'renderer-memory-report',
 
   // ! 本地 TTS 连续 PCM 流
   /** PCM 流帧推送（主进程 -> 渲染进程；替代每窗口常驻 SSE 长连接） */

@@ -2804,6 +2804,8 @@ export const messagesEn: Record<string, string> = {
   'settings.diagnostics.perfMetric.heap': 'Heap',
   'settings.diagnostics.perfMetric.handles': 'Handles',
   'settings.diagnostics.perfMetric.eventloop': 'Event loop',
+  'settings.diagnostics.perfMetric.rendererHeap': 'Renderer heap',
+  'settings.diagnostics.perfMetric.rendererNodes': 'Renderer DOM nodes',
   'settings.appearance.lead': 'Use a light or dark interface, or match your system. Theme changes animate smoothly.',
   'settings.appearance.light': 'Light',
   'settings.appearance.dark': 'Dark',

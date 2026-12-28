@@ -7,6 +7,7 @@ import { installPlatformYunaShell } from '../../../../agent-chat/src/shell/platf
 import { I18nProvider } from '../../../../agent-chat/src/i18n';
 import { AppMainWorkspace } from './components/AppMainWorkspace';
 import { usePcmVoiceStream } from './hooks/usePcmVoiceStream';
+import { useRendererMemoryTelemetry } from './hooks/useRendererMemoryTelemetry';
 import { PluginSlotActivatorMount } from './extensions/PluginSlotActivatorMount';
 import { AppOverlayOutlet } from './extensions/AppOverlayOutlet';
 
@@ -19,11 +20,18 @@ const PcmVoiceBridge = (): null => {
   return null;
 };
 
+/** 渲染进程内存遥测桥（仅周期上报，不渲染） */
+const RendererMemoryBridge = (): null => {
+  useRendererMemoryTelemetry();
+  return null;
+};
+
 /** Yuna 主工作区入口组件 */
 export const YunaWorkspace = (): React.ReactElement => {
   return (
     <I18nProvider>
       <PcmVoiceBridge />
+      <RendererMemoryBridge />
       {/* info 插件客户端槽位全局装配（唯一挂载点，设置面板不再重复装配） */}
       <PluginSlotActivatorMount />
       {/* info 插件全屏浮层出口（shell.overlay：dsh 桌宠 overlay 等，窗口根层固定定位） */}
