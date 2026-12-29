@@ -125,11 +125,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
     /* 强制提示优先模式：即使历史设置要求自动下载也保持关闭，改为弹窗提示 */
     await invokeIpc('update:setAutoDownload', false).catch(() => {});
-
-    /* 启动 10 秒后自动检查更新（默认启用） */
-    setTimeout(() => {
-      get().checkForUpdates().catch(() => {});
-    }, 10_000);
     })();
 
     try {

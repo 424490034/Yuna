@@ -75,7 +75,7 @@ export type AutoUpdateSettingField = 'enabled' | 'allowDifferential';
 
 /** 自动更新偏好 */
 export interface AutoUpdateSettings {
-  /** 启动时自动检查更新 */
+  /** 是否允许自动检查更新（打开开关时立即检查一次，之后每次启动检查一次） */
   enabled: boolean;
   /** 允许差分下载 */
   allowDifferential: boolean;

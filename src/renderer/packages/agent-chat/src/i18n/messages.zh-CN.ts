@@ -2483,7 +2483,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.autoUpdate.lead': '管理 Yuna 的软件更新，让软件始终保持最新版本',
   'settings.autoUpdate.title': '自动更新',
   'settings.autoUpdate.enableAutoUpdate': '启用自动更新',
-  'settings.autoUpdate.enableAutoUpdateDesc': '启动时自动检查更新；下载与安装由你确认',
+  'settings.autoUpdate.enableAutoUpdateDesc': '打开后立即检查一次，之后每次启动自动检查；下载与安装由你确认',
   'settings.autoUpdate.allowDifferential': '允许差异化更新',
   'settings.autoUpdate.allowDifferentialDesc': '开启后由更新器下载变更部分；关闭后通过下载中心下载完整安装包，可在下载中心暂停、继续、取消或重试',
   'settings.autoUpdate.updateStatus': '更新状态',
@@ -5520,6 +5520,8 @@ export const messagesZhCN: Record<string, string> = {
   'ws.openFailed': '无法打开该文件夹',
   'ws.errInUserData': '该文件夹位于 Yuna 应用数据目录内，不能作为工作区，请选择其他文件夹。',
   'ws.errContainsUserData': '该文件夹包含 Yuna 应用数据目录，不能作为工作区，请选择其他文件夹。',
+  'ws.errInInstallDir': '该文件夹位于 Yuna 软件安装目录内，不能作为工作区，请选择其他文件夹。',
+  'ws.errContainsInstallDir': '该文件夹包含 Yuna 软件安装目录，不能作为工作区，请选择其他文件夹。',
 
   // plan
   'plan.q.title': '问题',

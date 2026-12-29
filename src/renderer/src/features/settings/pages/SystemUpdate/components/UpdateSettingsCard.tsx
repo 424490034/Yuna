@@ -44,7 +44,7 @@ export const UpdateSettingsCard = ({
           <RowBody>
             <RowTitle>启用自动更新</RowTitle>
             <RowDescription>
-              启动时自动检查更新；下载与安装由你确认
+              打开后立即检查一次，之后每次启动自动检查；下载与安装由你确认
             </RowDescription>
           </RowBody>
           <Switch

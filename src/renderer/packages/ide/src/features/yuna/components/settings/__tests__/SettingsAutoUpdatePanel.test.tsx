@@ -120,6 +120,28 @@ describe('SettingsAutoUpdatePanel', () => {
 		expect(screen.getByRole('button', { name: '检查更新' })).toBeEnabled();
 	});
 
+	it('自动检查开关关闭时仍可手动检查更新', async () => {
+		const { shell, invoke } = makeShell({ state: 'idle' });
+		invoke.mockImplementation(async (channel: string) => {
+			if (channel === 'settings:get') {
+				return { autoUpdate: { enabled: false, allowDifferential: true } };
+			}
+			if (channel === 'app:getVersion') return { version: '0.0.6' };
+			if (channel === 'auto-update:get-status') return { state: 'idle' };
+			if (channel === 'auto-update:check') return { ok: true, state: 'not-available' };
+			return { ok: true };
+		});
+		renderPanel(shell);
+		const toggle = await screen.findByRole('switch', { name: '启用自动更新' });
+		await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
+		expect(screen.getByRole('switch', { name: '允许差异化更新' })).toBeDisabled();
+
+		const checkButton = screen.getByRole('button', { name: '检查更新' });
+		expect(checkButton).toBeEnabled();
+		fireEvent.click(checkButton);
+		await waitFor(() => expect(invoke).toHaveBeenCalledWith('auto-update:check'));
+	});
+
 	it('切换自动更新开关只写入 autoUpdate 域，保存中禁用重复点击', async () => {
 		/** 挂起的设置写入结果（闭包内赋值，声明处不给初值以避免类型收窄为 null） */
 		let resolveSave: ((value: { ok: boolean }) => void) | undefined;

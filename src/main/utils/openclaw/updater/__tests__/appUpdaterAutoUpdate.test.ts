@@ -159,6 +159,61 @@ describe('AppUpdater 自动更新设置接入', () => {
     expect(updater.getStatus().status).toBe('available');
   });
 
+  it('打开开关后立即检查一次（不等启动延迟）', async () => {
+    const updater = new AppUpdater();
+    updater.checkAfterAutoUpdateEnabled();
+    await flushTimers(0);
+    expect(mockUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(mockUpdater.downloadUpdate).not.toHaveBeenCalled();
+    expect(updater.getStatus().status).toBe('available');
+  });
+
+  it('已在检查/已有可用更新/已下载时跳过即时检查', async () => {
+    const updater = new AppUpdater();
+    mockUpdater.emit('checking-for-update');
+    updater.checkAfterAutoUpdateEnabled();
+    await flushTimers(0);
+    expect(mockUpdater.checkForUpdates).not.toHaveBeenCalled();
+
+    mockUpdater.emit('update-available', { version: '0.0.7' });
+    updater.checkAfterAutoUpdateEnabled();
+    await flushTimers(0);
+    expect(mockUpdater.checkForUpdates).not.toHaveBeenCalled();
+
+    mockUpdater.emit('update-downloaded');
+    updater.checkAfterAutoUpdateEnabled();
+    await flushTimers(0);
+    expect(mockUpdater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it('未打包环境不做即时检查', async () => {
+    mockApp.isPackaged = false;
+    const updater = new AppUpdater();
+    updater.checkAfterAutoUpdateEnabled();
+    await flushTimers(0);
+    expect(mockUpdater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it('异步落定前开关已关闭时不做即时检查', async () => {
+    mockReadSettings.mockReturnValue(createSettings({ enabled: false }));
+    const updater = new AppUpdater();
+    updater.checkAfterAutoUpdateEnabled();
+    await flushTimers(0);
+    expect(mockUpdater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it('启动检查尚未触发时，即时检查会取消原定时器避免重复', async () => {
+    const updater = new AppUpdater();
+    updater.scheduleStartupAutoCheck();
+    expect(jest.getTimerCount()).toBe(1);
+    updater.checkAfterAutoUpdateEnabled();
+    await flushTimers(0);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(mockUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+    await flushTimers(10_000);
+    expect(mockUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+  });
+
   it('下载前按最新设置开关差分下载', async () => {
     const updater = new AppUpdater();
     mockReadSettings.mockReturnValue(createSettings({ allowDifferential: false }));

@@ -24,7 +24,7 @@ export const useAutoUpdatePreferences = (): AutoUpdatePreferencesController => {
   const [, fetchSettings] = useGetIdeSettings();
   const [, fetchSetSettings] = useSetIdeAutoUpdateSettings();
   const [settings, setSettings] = useState<AutoUpdateSettings>({
-    enabled: true,
+    enabled: false,
     allowDifferential: true,
   });
   const [savingField, setSavingField] = useState<AutoUpdateSettingField | null>(
@@ -49,7 +49,7 @@ export const useAutoUpdatePreferences = (): AutoUpdatePreferencesController => {
         const stored = payload?.settings?.autoUpdate;
         if (stored) {
           setSettings({
-            enabled: stored.enabled !== false,
+            enabled: stored.enabled === true,
             allowDifferential: stored.allowDifferential !== false,
           });
         }

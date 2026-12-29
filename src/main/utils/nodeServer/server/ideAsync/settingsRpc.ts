@@ -49,6 +49,11 @@ import {
   settingEnvYieldsToConfigured,
 } from '../../../aiRuntime/ide/settings/settingsValueGuardCore';
 import type { SettingsFileLayers } from '../../../aiRuntime/ide/settings/settingsScopeTypes';
+import {
+  AUTO_UPDATE_SETTINGS_VERSION,
+  parseAutoUpdateSettings,
+  resetLegacyAutoUpdateEnabled,
+} from '../../../openclaw/updater/autoUpdateSettingsCore';
 
 /** 将未知值收窄为字符串（非法回退空串） */
 const asWinId = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -837,6 +842,12 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   if (action === 'get') {
     // info 触发存量本地模型配置迁移（幂等，fire-and-forget；本次返回迁移前快照）
     void runYunaProviderMigrationOnce();
+    // info 升级后首次读取设置就把旧的「自动检查已开启」重置为关闭，避免页面在更新器迁移前显示旧开关
+    const storedForRead = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore);
+    const resetAutoUpdate = resetLegacyAutoUpdateEnabled(storedForRead);
+    if (resetAutoUpdate) {
+      writeGlobalSettingsSnapshot(resetAutoUpdate);
+    }
     const settings = await getSettingsSnapshot(asWinId(body.yunaWinId));
     return {
       ok: true,
@@ -1011,6 +1022,19 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       globalWinId,
       prevGlobal?.ui,
     );
+    // info 用户明确保存了开关值即视为完成「默认关闭」迁移，补写结构版本避免下次读取重置其选择
+    const savedAutoUpdate = globalSettingsPatch.autoUpdate;
+    if (
+      savedAutoUpdate &&
+      typeof savedAutoUpdate === 'object' &&
+      !Array.isArray(savedAutoUpdate) &&
+      Object.prototype.hasOwnProperty.call(savedAutoUpdate, 'enabled')
+    ) {
+      globalSettingsPatch.autoUpdate = {
+        ...(savedAutoUpdate as Record<string, unknown>),
+        schemaVersion: AUTO_UPDATE_SETTINGS_VERSION,
+      };
+    }
     // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
     const merged = mergeSettings(prevGlobal, globalSettingsPatch);
     // info 写入前剥离 mock 泄漏条目（防陈旧渲染层状态回灌造成二次污染）
@@ -1093,6 +1117,19 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     triggerWorkspaceMcpDiscovery(globalWinId);
     // info 返回写入后规范化生效的默认模型：泄漏剥离等写入期回退对调用方可见，避免静默回退
     const writtenSettings = next ?? merged;
+    // info 自动检查开关从关拨到开时立即检查一次（启动检查只在下次启动生效）
+    if (
+      !parseAutoUpdateSettings(prevGlobal).enabled &&
+      parseAutoUpdateSettings(writtenSettings).enabled
+    ) {
+      void import('../../../openclaw/updater')
+        .then(({ getAppUpdater }) => {
+          getAppUpdater()?.checkAfterAutoUpdateEnabled();
+        })
+        .catch(() => {
+          // info 更新器尚未创建（无主窗口）时跳过，下次启动仍会按开关检查
+        });
+    }
     return {
       ok: true,
       defaultModel:

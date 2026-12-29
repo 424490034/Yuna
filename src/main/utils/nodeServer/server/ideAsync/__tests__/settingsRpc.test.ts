@@ -18,6 +18,8 @@ jest.mock('../../../../aiRuntime/ide/ecosystem/capabilitySourcesScanCore', () =>
   collectMcpSources: jest.fn(),
   collectRuleSources: jest.fn(),
 }));
+// info 隔离自动更新器：只验证「开关从关到开」时的即时检查触发，不加载 electron-updater
+jest.mock('../../../../openclaw/updater', () => ({ getAppUpdater: jest.fn() }));
 // info 固定 safeStorage 可用性，验证令牌只以密文落盘（不可用时明确拒绝）
 jest.mock('electron', () => ({
   app: {
@@ -56,6 +58,8 @@ import { workspaceStore } from '../workspaceSnapshot';
 import { broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
 import { broadcastSettingsDomainsChanged } from '../settingsChangeBroadcast';
 import { readCapabilitySourceOverridesFromSettings } from '../../../../aiRuntime/ide/ecosystem/capabilitySourcesService';
+import { getAppUpdater } from '../../../../openclaw/updater';
+import { AUTO_UPDATE_SETTINGS_VERSION } from '../../../../openclaw/updater/autoUpdateSettingsCore';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
 
@@ -895,5 +899,84 @@ describe('ideSettingsRpc workspace scope', () => {
       }),
     );
     expect(response.ok).toBe(true);
+  });
+});
+
+/** 等待设置保存触发的动态 import 微任务链落定 */
+async function flushAutoUpdateTrigger(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
+    await Promise.resolve();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('自动检查开关从关拨到开', () => {
+  beforeEach(() => {
+    jest.mocked(getAppUpdater).mockReset();
+  });
+
+  it('保存成功后立即触发一次检查', async () => {
+    const checkAfterAutoUpdateEnabled = jest.fn();
+    jest.mocked(getAppUpdater).mockReturnValue({
+      checkAfterAutoUpdateEnabled,
+    } as unknown as ReturnType<typeof getAppUpdater>);
+
+    const response = await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { autoUpdate: { enabled: true } } }),
+    );
+    expect(response.ok).toBe(true);
+    expect(
+      (settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>)
+        .autoUpdate,
+    ).toEqual({ enabled: true, schemaVersion: 2 });
+    await flushAutoUpdateTrigger();
+    expect(checkAfterAutoUpdateEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  it('已经开启时重复保存或关闭开关都不触发即时检查', async () => {
+    const checkAfterAutoUpdateEnabled = jest.fn();
+    jest.mocked(getAppUpdater).mockReturnValue({
+      checkAfterAutoUpdateEnabled,
+    } as unknown as ReturnType<typeof getAppUpdater>);
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      autoUpdate: { enabled: true, schemaVersion: 2 },
+    });
+
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { autoUpdate: { enabled: true } } }),
+    );
+    await flushAutoUpdateTrigger();
+    expect(checkAfterAutoUpdateEnabled).not.toHaveBeenCalled();
+
+    await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { autoUpdate: { enabled: false } } }),
+    );
+    await flushAutoUpdateTrigger();
+    expect(checkAfterAutoUpdateEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('旧版自动检查开启状态的读取迁移', () => {
+  it('首次 get 就把旧版 enabled=true 重置为关闭并写回结构版本', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      autoUpdate: { enabled: true, allowDifferential: true },
+    });
+    const response = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(response.settings?.autoUpdate).toEqual({
+      enabled: false,
+      allowDifferential: true,
+      schemaVersion: AUTO_UPDATE_SETTINGS_VERSION,
+    });
+    expect(
+      (settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>)
+        .autoUpdate,
+    ).toEqual({ enabled: false, allowDifferential: true, schemaVersion: AUTO_UPDATE_SETTINGS_VERSION });
+  });
+
+  it('无旧版开启状态时不改写快照（空设置仍返回 null）', async () => {
+    workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
+    settingsWorkspaceStore.clear();
+    const empty = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(empty.settings).toBeNull();
   });
 });

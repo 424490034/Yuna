@@ -2525,7 +2525,7 @@ export const messagesEn: Record<string, string> = {
   'settings.autoUpdate.lead': 'Manage Yuna updates to keep the software up to date',
   'settings.autoUpdate.title': 'Auto Update',
   'settings.autoUpdate.enableAutoUpdate': 'Enable Auto Update',
-  'settings.autoUpdate.enableAutoUpdateDesc': 'Check for updates on startup; downloads and installation stay manual',
+  'settings.autoUpdate.enableAutoUpdateDesc': 'Checks immediately when enabled, then once on every startup; downloads and installation stay manual',
   'settings.autoUpdate.allowDifferential': 'Allow Differential Updates',
   'settings.autoUpdate.allowDifferentialDesc': 'When enabled, the updater downloads only changed parts. When disabled, the full installer downloads through Download Center, where you can pause, resume, cancel, or retry it.',
   'settings.autoUpdate.updateStatus': 'Update Status',
@@ -5636,6 +5636,8 @@ export const messagesEn: Record<string, string> = {
   'ws.openFailed': 'Could not open folder',
   'ws.errInUserData': "This folder is inside Yuna's application data directory and can't be used as a workspace. Choose another folder.",
   'ws.errContainsUserData': "This folder contains Yuna's application data directory and can't be used as a workspace. Choose another folder.",
+  'ws.errInInstallDir': "This folder is inside Yuna's installation directory and can't be used as a workspace. Choose another folder.",
+  'ws.errContainsInstallDir': "This folder contains Yuna's installation directory and can't be used as a workspace. Choose another folder.",
 
   'plan.q.title': 'Questions',
   'plan.q.aria': 'Clarification questions',

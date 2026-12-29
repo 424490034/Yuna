@@ -240,7 +240,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 						type="button"
 						className="ref-settings-add-model"
 						onClick={handleCheckForUpdates}
-						disabled={checking || !autoUpdateEnabled || settingsBusy}
+						disabled={checking || settingsBusy}
 						aria-busy={checking}
 					>
 						{checking ? t('settings.autoUpdate.checking') : t('settings.autoUpdate.checkForUpdates')}

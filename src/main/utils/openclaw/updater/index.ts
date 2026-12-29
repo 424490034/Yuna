@@ -166,6 +166,37 @@ export class AppUpdater {
     this._startupCheckTimer.unref?.();
   }
 
+  /**
+   * 用户在设置里把自动检查开关从关拨到开后立即检查一次。
+   * 非打包环境不查；已有可用更新、正在检查/下载或已下载完成时跳过，避免打断现有更新流程。
+   */
+  checkAfterAutoUpdateEnabled(): void {
+    if (!app.isPackaged) {
+      return;
+    }
+    /* 异步触发链路落定时再读一次开关，用户在途中关闭时不再发起检查 */
+    if (!readAutoUpdateSettings().enabled) {
+      return;
+    }
+    const status = this._status.status;
+    if (
+      status === 'checking' ||
+      status === 'available' ||
+      status === 'downloading' ||
+      status === 'paused' ||
+      status === 'downloaded'
+    ) {
+      return;
+    }
+    if (this._startupCheckTimer) {
+      clearTimeout(this._startupCheckTimer);
+      this._startupCheckTimer = null;
+    }
+    void this.checkForUpdates().catch(() => {
+      /* 失败已由状态事件记录，设置保存链路不抛出未处理拒绝 */
+    });
+  }
+
   /** 注册 autoUpdater 事件监听器 */
   private _setupListeners(): void {
     /* 正在检查更新 */

@@ -35,7 +35,7 @@ export function useAutoUpdateSettings(
 	shell: NonNullable<Window['yunaShell']> | null,
 ): AutoUpdateSettingsState {
 	const { t } = useI18n();
-	const [enabled, setEnabled] = useState(true);
+	const [enabled, setEnabled] = useState(false);
 	const [allowDifferential, setAllowDifferential] = useState(true);
 	const [savingField, setSavingField] = useState<AutoUpdateSettingField | null>(null);
 	const [saveError, setSaveError] = useState('');
@@ -50,7 +50,7 @@ export function useAutoUpdateSettings(
 			.then((raw) => {
 				const snapshot = raw as AutoUpdateSettingsSnapshot | null;
 				if (!snapshot || typeof snapshot !== 'object' || snapshot.ok === false) return;
-				setEnabled(snapshot.autoUpdate?.enabled !== false);
+				setEnabled(snapshot.autoUpdate?.enabled === true);
 				setAllowDifferential(snapshot.autoUpdate?.allowDifferential !== false);
 			})
 			.catch(() => {

@@ -39,7 +39,7 @@ export const mockSettings = {
   bots: { integrations: [] },
   /** 自动更新设置（SettingsAutoUpdatePanel 消费） */
   autoUpdate: {
-    enabled: true,
+    enabled: false,
     allowDifferential: true,
   },
 };
