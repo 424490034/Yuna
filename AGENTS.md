@@ -84,6 +84,7 @@ src/
 **数据目录（强制，防安全软件锁定）**
 
 - 打包版默认 `userData` 是安装目录同级的 `yuna_database`（例：`D:\yuna_prod\yuna.exe` → `D:\yuna_database`）；创建或写探测失败才回退 Electron 默认 `%APPDATA%\Yuna`。逻辑在 `src/main/bootstrapUserData.ts` + `src/main/utils/userDataPath.ts` / `userDataDirPrepare.ts`，`vite.config.ts` 的 banner 还有一份同步副本，两处必须一起改。
+- 安装器（`assets/installer.nsh` 的 `customPageAfterChangeDir` 数据目录页）支持三选一：系统默认（`%APPDATA%\Yuna` + 系统 `%TEMP%`）/ 安装目录同级 `yuna_database` / 自定义数据根目录（如 `D:\YunaData`，`userData` = 该目录，`TEMP` = 该目录下的 `temp`）。选择写 `$INSTDIR\yuna-data.ini`（`[data] mode=system|yuna_database|custom`、`root=`，UTF-16LE），升级时回显；bootstrap 与 vite banner 都要读取它（`src/main/utils/installerDataChoice.ts` 解析）。
 - 新增应用数据读写一律走 `app.getPath('userData')`（worker/子进程用注入的 `YUNA_USER_DATA_DIR`）；禁止硬编码 `%APPDATA%\Yuna`、`app.getPath('appData') + Yuna`、`~/.yuna` 作为新数据目录。旧 `%APPDATA%\Yuna` 只允许兼容读取或 fallback。
 - 打包默认目录生效后，宿主会设 `process.env.YUNA_USER_DATA_DIR = userData`，并把 `TEMP`/`TMP` 指到 `<userData>\temp`；依赖 `os.tmpdir()` 的沙箱/worker 随之走新目录，不要再自行拼 `%TEMP%`。
 - 新增独立目录/发现文件/守护进程存储时，必须确认主进程、worker、daemon、原生主机（如 browser relay 的 `relay-endpoint.json`）都跟随 userData；只 `app.setPath('userData')` 不够。

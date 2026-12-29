@@ -75,6 +75,20 @@ function runBootstrap(execDir: string): Array<[string, string]> {
   return calls;
 }
 
+/**
+ * 写入安装器数据目录选择 INI（UTF-16LE 带 BOM，与 NSIS WriteINIStr 一致）
+ * @param execDir 假安装目录
+ * @param mode system / yuna_database / custom
+ * @param root 自定义数据根目录
+ */
+function writeChoice(execDir: string, mode: string, root = ''): void {
+  const text = `[data]\nmode=${mode}\nroot=${root}\n`;
+  fs.writeFileSync(
+    path.join(execDir, 'yuna-data.ini'),
+    Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]),
+  );
+}
+
 describe('bootstrapUserData', () => {
   it('打包默认目录成功后 userData、共享目录 env 与 TEMP/TMP 都指向新目录', () => {
     const candidate = path.join(tempRoot, 'yuna_database');
@@ -97,8 +111,65 @@ describe('bootstrapUserData', () => {
     const calls = runBootstrap(path.join(tempRoot, 'yuna_prod'));
 
     expect(calls).toEqual([]);
-    expect(process.env.YUNA_USER_DATA_DIR).toBeUndefined();
+    expect(process.env.YUNA_USER_DATA_DIR).toBe(tempRoot);
     expect(process.env.TEMP).toBe(path.join(tempRoot, 'os-temp'));
     expect(process.env.TMP).toBe(path.join(tempRoot, 'os-temp'));
+  });
+
+  it('安装器选择 system 时不改 userData 与 TEMP', () => {
+    const execDir = path.join(tempRoot, 'yuna_prod');
+    fs.mkdirSync(execDir, { recursive: true });
+    writeChoice(execDir, 'system');
+    process.env.TEMP = path.join(tempRoot, 'os-temp');
+    process.env.TMP = path.join(tempRoot, 'os-temp');
+
+    const calls = runBootstrap(execDir);
+
+    expect(calls).toEqual([]);
+    expect(process.env.YUNA_USER_DATA_DIR).toBe(tempRoot);
+    expect(process.env.TEMP).toBe(path.join(tempRoot, 'os-temp'));
+    expect(process.env.TMP).toBe(path.join(tempRoot, 'os-temp'));
+  });
+
+  it('安装器选择 custom 时使用自定义数据根目录并重定向 TEMP', () => {
+    const execDir = path.join(tempRoot, 'yuna_prod');
+    fs.mkdirSync(execDir, { recursive: true });
+    const root = path.join(tempRoot, 'custom-root');
+    writeChoice(execDir, 'custom', root);
+
+    const calls = runBootstrap(execDir);
+
+    expect(calls).toContainEqual(['userData', root]);
+    expect(process.env.YUNA_USER_DATA_DIR).toBe(root);
+    expect(process.env.TEMP).toBe(path.join(root, 'temp'));
+    expect(process.env.TMP).toBe(path.join(root, 'temp'));
+  });
+
+  it('安装器选择 custom 但目录不可用时回退系统默认', () => {
+    const execDir = path.join(tempRoot, 'yuna_prod');
+    fs.mkdirSync(execDir, { recursive: true });
+    const blockedRoot = path.join(tempRoot, 'blocked-root');
+    fs.writeFileSync(blockedRoot, 'occupied');
+    writeChoice(execDir, 'custom', blockedRoot);
+    process.env.TEMP = path.join(tempRoot, 'os-temp');
+    process.env.TMP = path.join(tempRoot, 'os-temp');
+
+    const calls = runBootstrap(execDir);
+
+    expect(calls).toEqual([]);
+    expect(process.env.YUNA_USER_DATA_DIR).toBe(tempRoot);
+    expect(process.env.TEMP).toBe(path.join(tempRoot, 'os-temp'));
+  });
+
+  it('安装器选择 yuna_database 时沿用安装目录同级默认目录', () => {
+    const execDir = path.join(tempRoot, 'yuna_prod');
+    fs.mkdirSync(execDir, { recursive: true });
+    writeChoice(execDir, 'yuna_database');
+
+    const calls = runBootstrap(execDir);
+    const candidate = path.join(tempRoot, 'yuna_database');
+
+    expect(calls).toContainEqual(['userData', candidate]);
+    expect(process.env.TEMP).toBe(path.join(candidate, 'temp'));
   });
 });

@@ -120,6 +120,127 @@ FunctionEnd
 !macroend
 
 !ifndef BUILD_UNINSTALLER
+!include "nsDialogs.nsh"
+
+Var YunaDataMode
+Var YunaDataRoot
+Var YunaDataDialog
+Var YunaDataRadioSystem
+Var YunaDataRadioYuna
+Var YunaDataRadioCustom
+Var YunaDataPathEdit
+Var YunaDataBrowseBtn
+
+; 数据目录选择页：系统默认 / 安装目录旁 yuna_database / 自定义数据根目录
+!macro customPageAfterChangeDir
+    Page custom YunaDataPageCreate YunaDataPageLeave
+!macroend
+
+Function YunaDataPageCreate
+    nsDialogs::Create 1018
+    Pop $YunaDataDialog
+    ${If} $YunaDataDialog == error
+        Abort
+    ${EndIf}
+
+    ${NSD_CreateLabel} 0 0 100% 10u "请选择 Yuna 应用数据（userData）与临时文件的存放位置："
+    Pop $0
+    ${NSD_CreateRadioButton} 0 14u 100% 12u "系统默认（%APPDATA%\Yuna，临时文件在系统 %TEMP%）"
+    Pop $YunaDataRadioSystem
+    ${NSD_CreateRadioButton} 0 28u 100% 12u "安装目录旁的 yuna_database（临时文件放在其 temp 子目录）"
+    Pop $YunaDataRadioYuna
+    ${NSD_CreateRadioButton} 0 42u 100% 12u "自定义数据根目录（应用数据放该目录，临时文件放其 temp 子目录）"
+    Pop $YunaDataRadioCustom
+    ${NSD_CreateText} 12u 56u 76% 12u ""
+    Pop $YunaDataPathEdit
+    ${NSD_CreateButton} 90% 56u 10% 12u "浏览..."
+    Pop $YunaDataBrowseBtn
+
+    ${NSD_OnClick} $YunaDataRadioSystem YunaDataRadioChanged
+    ${NSD_OnClick} $YunaDataRadioYuna YunaDataRadioChanged
+    ${NSD_OnClick} $YunaDataRadioCustom YunaDataRadioChanged
+    ${NSD_OnClick} $YunaDataBrowseBtn YunaDataBrowseClicked
+
+    ; 读取上次安装的选择（升级时预填）
+    StrCpy $YunaDataMode "system"
+    StrCpy $YunaDataRoot ""
+    ${If} ${FileExists} "$INSTDIR\yuna-data.ini"
+        ReadINIStr $0 "$INSTDIR\yuna-data.ini" "data" "mode"
+        ${If} $0 == "system"
+        ${OrIf} $0 == "yuna_database"
+        ${OrIf} $0 == "custom"
+            StrCpy $YunaDataMode $0
+        ${EndIf}
+        ReadINIStr $0 "$INSTDIR\yuna-data.ini" "data" "root"
+        StrCpy $YunaDataRoot $0
+    ${EndIf}
+    ${NSD_SetText} $YunaDataPathEdit "$YunaDataRoot"
+
+    ${If} $YunaDataMode == "custom"
+        ${NSD_Check} $YunaDataRadioCustom
+    ${ElseIf} $YunaDataMode == "yuna_database"
+        ${NSD_Check} $YunaDataRadioYuna
+    ${Else}
+        ${NSD_Check} $YunaDataRadioSystem
+    ${EndIf}
+
+    Call YunaDataRadioChanged
+    nsDialogs::Show
+FunctionEnd
+
+Function YunaDataRadioChanged
+    ${NSD_GetState} $YunaDataRadioCustom $0
+    ${If} $0 == ${BST_CHECKED}
+        EnableWindow $YunaDataPathEdit 1
+        EnableWindow $YunaDataBrowseBtn 1
+    ${Else}
+        EnableWindow $YunaDataPathEdit 0
+        EnableWindow $YunaDataBrowseBtn 0
+    ${EndIf}
+FunctionEnd
+
+Function YunaDataBrowseClicked
+    ${NSD_GetText} $YunaDataPathEdit $0
+    ${If} $0 == ""
+        StrCpy $0 "$INSTDIR"
+    ${EndIf}
+    nsDialogs::SelectFolderDialog "选择数据根目录" "$0"
+    Pop $0
+    ${If} $0 != "error"
+        ${NSD_SetText} $YunaDataPathEdit "$0"
+    ${EndIf}
+FunctionEnd
+
+Function YunaDataPageLeave
+    ${NSD_GetState} $YunaDataRadioCustom $0
+    ${If} $0 == ${BST_CHECKED}
+        ${NSD_GetText} $YunaDataPathEdit $YunaDataRoot
+        ${If} $YunaDataRoot == ""
+            MessageBox MB_OK|MB_ICONEXCLAMATION "请填写自定义数据根目录，或改选默认位置。" /SD IDOK
+            Abort
+        ${EndIf}
+        ClearErrors
+        CreateDirectory "$YunaDataRoot"
+        IfErrors 0 YunaDataDirReady
+            MessageBox MB_OK|MB_ICONEXCLAMATION "无法创建数据目录：$YunaDataRoot$\n$\n请选择其他位置，或改选默认位置。" /SD IDOK
+            Abort
+        YunaDataDirReady:
+        ; perMachine 安装以管理员身份创建目录，需要保证普通用户也可写入
+        nsExec::ExecToLog `"$SYSDIR\icacls.exe" "$YunaDataRoot" /grant "*S-1-5-32-545:(OI)(CI)M"`
+        Pop $0
+        StrCpy $YunaDataMode "custom"
+    ${Else}
+        ${NSD_GetState} $YunaDataRadioYuna $0
+        ${If} $0 == ${BST_CHECKED}
+            StrCpy $YunaDataMode "yuna_database"
+        ${Else}
+            StrCpy $YunaDataMode "system"
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+!endif
+
+!ifndef BUILD_UNINSTALLER
 Function YuanMoveLegacyInstallDir
     Exch $R6
 
@@ -370,6 +491,12 @@ FunctionEnd
 
 !macro customInstall
     DetailPrint "Core files extracted. Finalizing system integration..."
+    ; 写入安装器数据目录选择（页面未运行/静默安装时变量为空：不写，保留旧选择）
+    ${If} $YunaDataMode != ""
+        WriteINIStr "$INSTDIR\yuna-data.ini" "data" "mode" "$YunaDataMode"
+        WriteINIStr "$INSTDIR\yuna-data.ini" "data" "root" "$YunaDataRoot"
+        DetailPrint "Data directory mode: $YunaDataMode"
+    ${EndIf}
     ; 文件夹专属====子菜单子菜单项 - 通过项目管理创建
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "" "通过项目管理创建"
     WriteRegStr HKCR "{cffb7935-2e1c-4a4b-98fe-59e9fead6be4}\shell\a项目管理创建" "Icon" "$INSTDIR\resources\assets\icon.ico"
