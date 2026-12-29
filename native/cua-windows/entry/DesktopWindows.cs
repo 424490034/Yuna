@@ -304,7 +304,7 @@ internal static class DesktopWindows
         if (process == 0) return OpenFailure();
         try
         {
-            var processName = ReadProcessName(processId);
+            var processName = ReadProcessName(process, processId, context);
             if (string.IsNullOrEmpty(processName)) return null;
             context.Check();
             var windowAumid = ReadWindowAumid(handle, context);
@@ -369,7 +369,23 @@ internal static class DesktopWindows
         _ => throw Unavailable(),
     };
 
-    private static string? ReadProcessName(int processId)
+    private static string? ReadProcessName(nint process, int processId, RequestContext context)
+    {
+        try
+        {
+            // Reuse the already-open process handle instead of Process.GetProcessById, whose ProcessName
+            // property snapshots every process on net48.
+            var executablePath = ReadExecutablePath(process, context);
+            if (!string.IsNullOrEmpty(executablePath)) return Path.GetFileNameWithoutExtension(executablePath);
+        }
+        catch (NativeFailure error) when (error.Code is "APP_IDENTITY_UNAVAILABLE" or "PERMISSION_DENIED")
+        {
+            // Keep the previous name lookup as a fallback for unusual identities; normal windows never take it.
+        }
+        return ReadProcessNameByProcess(processId);
+    }
+
+    private static string? ReadProcessNameByProcess(int processId)
     {
         try
         {

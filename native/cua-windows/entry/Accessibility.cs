@@ -10,7 +10,8 @@ namespace DeepSeek.Cua.Windows;
 /// <summary>A retained element of a snapshot. <c>ObservedCenter</c> is the center of its bounding rectangle in the
 /// physical pixels of its window when the snapshot was read, or null when it had no bounds.</summary>
 internal sealed record ElementReference(AutomationElement Element, WindowState Window, (double X, double Y)? ObservedCenter);
-internal sealed record Snapshot(string Id, nint Scope, WindowState[] Windows, IReadOnlyDictionary<string, ElementReference> Elements);
+internal sealed record Snapshot(string Id, nint Scope, WindowState[] Windows, IReadOnlyDictionary<string, ElementReference> Elements,
+    bool Complete = false, string? RootRuntimeId = null, WindowGeometry Geometry = default, long ActionGeneration = 0);
 
 internal static class Accessibility
 {
@@ -22,6 +23,7 @@ internal static class Accessibility
         ValuePattern.ValueProperty, ValuePattern.IsReadOnlyProperty,
         RangeValuePattern.ValueProperty, RangeValuePattern.IsReadOnlyProperty, SelectionItemPattern.IsSelectedProperty,
         TogglePattern.ToggleStateProperty, ExpandCollapsePattern.ExpandCollapseStateProperty,
+        AutomationElement.RuntimeIdProperty,
     ];
 
     internal static object State(AppState app, nint selected, int maximumElements, int maximumDepth,
@@ -47,9 +49,12 @@ internal static class Accessibility
             rows.Add(row);
         }
         var geometry = target.Geometry(app, context);
+        var actionGeneration = target.ActionGeneration;
+        string RuntimeIdOf(AutomationElement element) =>
+            WindowNotifications.Id(Property(element, AutomationElement.RuntimeIdProperty) as int[])
+            ?? throw new NativeFailure("STALE_SNAPSHOT", "An element has no RuntimeId; read fresh state");
         var source = new AccessibilitySource<AutomationElement>(
-            element => WindowNotifications.Id(context.Ax(element.GetRuntimeId))
-                ?? throw new NativeFailure("STALE_SNAPSHOT", "An element has no RuntimeId; read fresh state"),
+            RuntimeIdOf,
             element => Read(element, target, geometry, context),
             element => context.Ax(() => TreeWalker.ControlViewWalker.GetFirstChild(element, cache)),
             element => context.Ax(() => TreeWalker.ControlViewWalker.GetNextSibling(element, cache)),
@@ -63,9 +68,11 @@ internal static class Accessibility
                 elements.Add(runtimeId, new(element, target, center));
                 if (eventRows.ContainsKey(runtimeId)) eventRows[runtimeId] = row[2..];
             });
+        string? rootRuntimeId = null;
         try
         {
             var root = context.Ax(() => AutomationElement.FromHandle(target.Handle).GetUpdatedCache(cache));
+            rootRuntimeId = WindowNotifications.Id(context.Ax(root.GetRuntimeId));
             if (showDiff)
             {
                 batch = context.Ax(() => notifications!.Begin(root,
@@ -73,6 +80,38 @@ internal static class Accessibility
                 if (batch?.Notices is { } notices)
                     foreach (var notice in notices)
                         if (notice.Id is { } id) eventRows.TryAdd(id, null);
+                // Empty notifications allow O(1) reuse only after a complete baseline of this exact window and tree
+                // root, with no mutation or recent smooth-scroll/UI settling work. Any gate failure falls back to a full walk.
+                if (previous is { RootRuntimeId: not null } prior
+                    && DiffReuse.CanReuse(showDiff, batch is { Notices.Length: 0 }, prior.Complete,
+                        prior.RootRuntimeId, rootRuntimeId, prior.Scope == selected && prior.Windows.Length == 1
+                        && prior.Windows[0].Id == selected, prior.Geometry == geometry,
+                        prior.ActionGeneration == actionGeneration, target.RecentlyMutated))
+                {
+                    var afterReuse = target.Geometry(app, context);
+                    if (afterReuse == geometry)
+                    {
+                        DesktopSession.RequireInteractive();
+                        var reuseDescriptions = Windows.DescribeAll(app, all, context);
+                        if (reuseDescriptions.Windows.Any(window => window.Id == selected))
+                        {
+                            var reused = new Snapshot(Guid.NewGuid().ToString("N"), selected, targets, prior.Elements,
+                                true, rootRuntimeId, afterReuse, actionGeneration);
+                            var reuseResult = new
+                            {
+                                appHandle = app.Handle, windowId = selected.ToString(CultureInfo.InvariantCulture),
+                                focusedWindowId = Windows.Focused(app, reuseDescriptions.Windows)?.Id.ToString(CultureInfo.InvariantCulture),
+                                snapshotId = reused.Id, tree = "No UIA notifications received.", windows = reuseDescriptions.Values,
+                                truncated = false, hasUnreadableElements = false,
+                            };
+                            context.Check();
+                            app.Snapshots[selected] = reused;
+                            notifications!.LastSnapshot = reused.Id;
+                            target.Observe(afterReuse);
+                            return reuseResult;
+                        }
+                    }
+                }
             }
             traversal.Walk(root);
         }
@@ -89,7 +128,8 @@ internal static class Accessibility
         var descriptions = Windows.DescribeAll(app, all, context);
         if (!descriptions.Windows.Any(window => window.Id == selected))
             throw new NativeFailure("WINDOW_CHANGED", "The selected window disappeared during observation; read fresh application state");
-        var snapshot = new Snapshot(Guid.NewGuid().ToString("N"), selected, targets, elements);
+        var snapshot = new Snapshot(Guid.NewGuid().ToString("N"), selected, targets, elements,
+            complete, rootRuntimeId, geometry, actionGeneration);
         var tree = string.Join('\n', rows);
         if (batch is { } changes)
             tree = changes.Format(eventRows.GetValueOrDefault, id => previous!.Elements.ContainsKey(id), tree, !complete);
@@ -139,7 +179,10 @@ internal static class Accessibility
         var hasSelection = false;
         TextMatch? selection = null;
         string? selectedText = null;
-        if (!password && Flag(element, AutomationElement.IsTextPatternAvailableProperty))
+        // TextPattern on rich-document providers is expensive (full document + selection clones per node) and some
+        // net48 WinForms Edit providers access-violate in TextPatternRange.GetText. Read it only for a Document
+        // control that did not already expose a Value, never for every descendant that advertises the pattern.
+        if (!password && !hasValue && type == ControlType.Document && Flag(element, AutomationElement.IsTextPatternAvailableProperty))
         {
             var text = context.Ax(() => (TextPattern)element.GetCurrentPattern(TextPattern.Pattern));
             var document = context.Ax(() => text.DocumentRange);

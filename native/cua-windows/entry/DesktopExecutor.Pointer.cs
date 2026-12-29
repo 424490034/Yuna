@@ -35,6 +35,7 @@ internal sealed partial class DesktopExecutor
         var system = Flag(parameters, "useSystemInput");
         HoverResult Moved(WindowState receiver, HoverResult result)
         {
+            receiver.MarkMutated();
             activity.Dispatch(state.Connection, app.Handle, receiver.Id, receiver.ProcessId);
             return result;
         }
@@ -103,6 +104,7 @@ internal sealed partial class DesktopExecutor
         // Held clicks and window messages already notified peers on button-down.
         ActionResult Clicked(nint before)
         {
+            window.MarkMutated();
             activity.Dispatch(state.Connection, app.Handle, window.Id, window.ProcessId, notifyPeers: useSystemInput && hold is null);
             return SampleActionResult(before);
         }
@@ -165,6 +167,7 @@ internal sealed partial class DesktopExecutor
             new(app, window, geometry, new(window.Id, fromX, fromY, new PointerGesture.Drag(toX, toY, durationMs)));
         ActionResult Dragged(nint before)
         {
+            window.MarkMutated();
             activity.Dispatch(state.Connection, app.Handle, window.Id, window.ProcessId, notifyPeers: false);
             return SampleActionResult(before);
         }

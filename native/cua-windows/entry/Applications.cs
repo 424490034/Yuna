@@ -45,7 +45,13 @@ internal sealed class AppState(string handle, string appId, string name, Applica
 internal static class Applications
 {
     internal static int SessionId { get; } = CurrentSession();
-    private static int CurrentSession() { using var process = System.Diagnostics.Process.GetCurrentProcess(); return process.SessionId; }
+    private static int CurrentSession()
+    {
+        if (Win32.ProcessIdToSessionId(Win32.GetCurrentProcessId(), out var session)) return (int)session;
+        // Preserve the previous fail-closed session discovery when Windows refuses the direct mapping.
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        return process.SessionId;
+    }
 
     internal static object Icons(JsonElement parameters, RequestContext context)
     {

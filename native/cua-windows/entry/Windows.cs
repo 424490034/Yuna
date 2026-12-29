@@ -1,4 +1,5 @@
 // Window state trusts a valid HWND after its initial application association.
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -39,6 +40,20 @@ internal sealed class WindowState(ResolvedWindow window)
     internal WindowMouseCapture? MouseCapture { get; set; }
     internal WindowMouseDown? LastMouseDown { get; set; }
     private WindowGeometry? observation;
+    private long actionGeneration;
+    private long lastMutationTimestamp;
+
+    internal long ActionGeneration => Interlocked.Read(ref actionGeneration);
+
+    // Keep the diff fast path conservative during smooth scrolling and other delayed UI work.
+    internal bool RecentlyMutated =>
+        Stopwatch.GetTimestamp() - Interlocked.Read(ref lastMutationTimestamp) < Stopwatch.Frequency * 3 / 4;
+
+    internal void MarkMutated()
+    {
+        Interlocked.Increment(ref actionGeneration);
+        Interlocked.Exchange(ref lastMutationTimestamp, Stopwatch.GetTimestamp());
+    }
 
     internal void RequireCurrent(AppState app, RequestContext context)
     {

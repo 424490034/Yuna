@@ -142,6 +142,8 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const windowsConfig = windows?.config as Record<string, unknown> | undefined;
     expect(windowsConfig?.agentPreset).toBe('gui');
     expect(windowsConfig?.offerSkill).toBe(true);
+    expect(windowsConfig?.maxElements).toBe(500);
+    expect(windowsConfig?.maxDepth).toBe(15);
     // info 系统键鼠免每会话审批：授权只由「允许请求使用系统鼠标和键盘」开关控制
     expect(windowsConfig?.requireSystemInputApproval).toBe(false);
     expect(

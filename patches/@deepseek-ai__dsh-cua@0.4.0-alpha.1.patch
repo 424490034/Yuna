@@ -1,5 +1,5 @@
 diff --git a/lib/guidance.js b/lib/guidance.js
-index 507a6cdf5824abcfdd6d07e33c1ee2b5c3e9e73b..5cd03e3bb07918a3d17250eac29dda75326ee6ac 100644
+index 507a6cdf5824abcfdd6d07e33c1ee2b5c3e9e73b..6cbd510dbe2bb948fbb2d1a706d32f182dc56488 100644
 --- a/lib/guidance.js
 +++ b/lib/guidance.js
 @@ -373,7 +373,7 @@ Use the least disruptive action that can complete the task. Start in the backgro
@@ -11,8 +11,12 @@ index 507a6cdf5824abcfdd6d07e33c1ee2b5c3e9e73b..5cd03e3bb07918a3d17250eac29dda75
  
  ${defaultDisruptionGuidance}
  
-@@ -405,9 +405,9 @@ Read getAccessibilityTree explicitly before using element ids. Selection and scr
- - getAccessibilityTree(options?: { includeMenus?: boolean, details?: boolean, showDiff?: boolean, maxElements?: number, maxDepth?: number }) -> string — set the node count or depth for one read. Omitted limits use the provider settings. includeMenus expands menu contents and details adds identifiers, native bounds, and complete action names.
+@@ -402,12 +402,12 @@ Setup and discovery:
+ Available at app or window level depending on the platform.
+ 
+ Read getAccessibilityTree explicitly before using element ids. Selection and screenshots do not read or replace the current accessibility snapshot. Element ids are opaque strings from the latest successful tree; the object facade keeps one current snapshot per app across its repeated app and window objects, a new read replaces it, and a failed read invalidates the previous one. Repeated strings can appear for different elements, so do not reuse an old id blindly, and element operations do not fall back to pointer input or typing.
+-- getAccessibilityTree(options?: { includeMenus?: boolean, details?: boolean, showDiff?: boolean, maxElements?: number, maxDepth?: number }) -> string — set the node count or depth for one read. Omitted limits use the provider settings. includeMenus expands menu contents and details adds identifiers, native bounds, and complete action names.
++- getAccessibilityTree(options?: { includeMenus?: boolean, details?: boolean, showDiff?: boolean, maxElements?: number, maxDepth?: number }) -> string — set the node count or depth for one read. Omitted limits use the provider settings. includeMenus expands menu contents and details adds identifiers, native bounds, and complete action names. On Windows, start from the configured default limits; raising maxDepth above 15 on rich document apps such as WPS can stall the provider for tens of seconds. If a read times out, use a screenshot or a shallower read instead of retrying with larger limits.
  - listActions(elementId: string) -> string[] — list the actions an element advertises.
  - getActionSchema(action: string) -> JSON Schema — query the parameter schema for an action.
 -- invoke(elementId: string) -> ActionResult — invoke the element's default action; dispatched is false when it has none.
@@ -79,7 +83,7 @@ index ad49e56e4c426fd35940edd1f9a76a31182d6f7e..e80d6315b3f5eaa64cb36d0abb7b5807
  	}
  	importLegacy() {
 diff --git a/src/guidance.ts b/src/guidance.ts
-index ebcf4ed0e0e1d16553f0fd12f94db4d7592a8e23..81bf72206da79312bd76f70547d60ade33ad25d9 100644
+index ebcf4ed0e0e1d16553f0fd12f94db4d7592a8e23..5c4260c8f0cd6e24faf980a0e3950aaaa4f13bc5 100644
 --- a/src/guidance.ts
 +++ b/src/guidance.ts
 @@ -25,7 +25,7 @@ Use the least disruptive action that can complete the task. Start in the backgro
@@ -91,8 +95,12 @@ index ebcf4ed0e0e1d16553f0fd12f94db4d7592a8e23..81bf72206da79312bd76f70547d60ade
  
  ${defaultDisruptionGuidance}
  
-@@ -57,9 +57,9 @@ Read getAccessibilityTree explicitly before using element ids. Selection and scr
- - getAccessibilityTree(options?: { includeMenus?: boolean, details?: boolean, showDiff?: boolean, maxElements?: number, maxDepth?: number }) -> string — set the node count or depth for one read. Omitted limits use the provider settings. includeMenus expands menu contents and details adds identifiers, native bounds, and complete action names.
+@@ -54,12 +54,12 @@ Setup and discovery:
+ Available at app or window level depending on the platform.
+ 
+ Read getAccessibilityTree explicitly before using element ids. Selection and screenshots do not read or replace the current accessibility snapshot. Element ids are opaque strings from the latest successful tree; the object facade keeps one current snapshot per app across its repeated app and window objects, a new read replaces it, and a failed read invalidates the previous one. Repeated strings can appear for different elements, so do not reuse an old id blindly, and element operations do not fall back to pointer input or typing.
+-- getAccessibilityTree(options?: { includeMenus?: boolean, details?: boolean, showDiff?: boolean, maxElements?: number, maxDepth?: number }) -> string — set the node count or depth for one read. Omitted limits use the provider settings. includeMenus expands menu contents and details adds identifiers, native bounds, and complete action names.
++- getAccessibilityTree(options?: { includeMenus?: boolean, details?: boolean, showDiff?: boolean, maxElements?: number, maxDepth?: number }) -> string — set the node count or depth for one read. Omitted limits use the provider settings. includeMenus expands menu contents and details adds identifiers, native bounds, and complete action names. On Windows, start from the configured default limits; raising maxDepth above 15 on rich document apps such as WPS can stall the provider for tens of seconds. If a read times out, use a screenshot or a shallower read instead of retrying with larger limits.
  - listActions(elementId: string) -> string[] — list the actions an element advertises.
  - getActionSchema(action: string) -> JSON Schema — query the parameter schema for an action.
 -- invoke(elementId: string) -> ActionResult — invoke the element's default action; dispatched is false when it has none.

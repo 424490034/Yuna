@@ -169,6 +169,10 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       ...guiAgentPreset,
       offerSkill: true,
       screenshotTarget: cuaScreenshotTarget,
+      // Default broad Windows trees include deep rich-document/Chromium subtrees; keep the default read
+      // responsive and let the model raise the limits explicitly for a specific window.
+      maxElements: 500,
+      maxDepth: 15,
       requireSystemInputApproval: false,
       ...(cuaHelperPath !== undefined && process.platform === 'win32' ? { helperPath: cuaHelperPath } : {}),
     },

@@ -173,6 +173,7 @@ internal static class Win32
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint processId);
     [DllImport("kernel32.dll")] internal static extern nint GetCurrentProcess();
+    [DllImport("kernel32.dll")] internal static extern uint GetCurrentProcessId();
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool OpenProcessToken(nint process, uint access, out nint token);

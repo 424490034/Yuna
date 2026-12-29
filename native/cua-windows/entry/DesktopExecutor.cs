@@ -169,8 +169,12 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
         var cancellation = context.Cancellation;
         void Record(WindowState? window)
         {
-            if (window != null) activity.Dispatch(state.Connection, String(request.Params, "appHandle"), window.Id, window.ProcessId,
-                keyboard: request.Method is "pressKey" or "sendKeyEvent" or "paste");
+            if (window != null)
+            {
+                window.MarkMutated();
+                activity.Dispatch(state.Connection, String(request.Params, "appHandle"), window.Id, window.ProcessId,
+                    keyboard: request.Method is "pressKey" or "sendKeyEvent" or "paste");
+            }
         }
         ActionResult ReleaseSystem(string handle, string name, bool keyboard)
         {
@@ -378,7 +382,10 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                 var target = Selected(app, parameters, context);
                 var typing = new object();
                 var type = Input.ResolveType(app, target, String(parameters, "text"), context, () =>
-                    activity.Dispatch(state.Connection, app.Handle, target.Id, target.ProcessId, typing, keyboard: true));
+                {
+                    target.MarkMutated();
+                    activity.Dispatch(state.Connection, app.Handle, target.Id, target.ProcessId, typing, keyboard: true);
+                });
                 return new(async () => { await type(); return SampleActionResult(foreground); });
             }
             case "paste":

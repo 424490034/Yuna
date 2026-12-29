@@ -34,7 +34,7 @@ patchedDependencies:
     hash: 1aab227c4a5dcf67c0774206491aaaddf2caa991291c6d072392b86e42110661
     path: patches/@deepseek-ai__dsh-atomic-write@0.4.0-alpha.1.patch
   '@deepseek-ai/dsh-cua@0.4.0-alpha.1':
-    hash: f3621bbb615a61244529e78c119965fb058621decd785a363aad03038d70d1bf
+    hash: f6bbae34d75d79d5ccc89ee2fc3b0157729f47b877da9295cc3a810ca6d7f741
     path: patches/@deepseek-ai__dsh-cua@0.4.0-alpha.1.patch
   '@deepseek-ai/dsh-sdk-client@0.4.0-alpha.1':
     hash: 76a7a70017bde9c94e6f98d3b96ff6ebd2d414bb3888211b26de31d57a80bfb0
@@ -541,7 +541,7 @@ importers:
         version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-atomic-write@0.4.0-alpha.1(patch_hash=1aab227c4a5dcf67c0774206491aaaddf2caa991291c6d072392b86e42110661)(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))(@deepseek-ai/dsh-credentials@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-launch-environment@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-home-paths@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-launch-environment@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
       '@deepseek-ai/dsh-cua':
         specifier: 0.4.0-alpha.1
-        version: 0.4.0-alpha.1(patch_hash=f3621bbb615a61244529e78c119965fb058621decd785a363aad03038d70d1bf)(bf9ba67cc4889f1f9d119eb857290f53)
+        version: 0.4.0-alpha.1(patch_hash=f6bbae34d75d79d5ccc89ee2fc3b0157729f47b877da9295cc3a810ca6d7f741)(bf9ba67cc4889f1f9d119eb857290f53)
       '@deepseek-ai/dsh-cua-animations':
         specifier: 0.4.0-alpha.1
         version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
@@ -23043,7 +23043,7 @@ snapshots:
       '@deepseek-ai/cordis': 4.2.2-alpha.3(@deepseek-ai/cordis-plugin-include@1.2.2-alpha.3)(@deepseek-ai/cordis-plugin-loader@1.2.2-alpha.3)
       '@deepseek-ai/dsh-agent': 0.4.0-alpha.1(819f84137ece71d5b8a87812df61a351)
       '@deepseek-ai/dsh-computer-use': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
-      '@deepseek-ai/dsh-cua': 0.4.0-alpha.1(patch_hash=f3621bbb615a61244529e78c119965fb058621decd785a363aad03038d70d1bf)(bf9ba67cc4889f1f9d119eb857290f53)
+      '@deepseek-ai/dsh-cua': 0.4.0-alpha.1(patch_hash=f6bbae34d75d79d5ccc89ee2fc3b0157729f47b877da9295cc3a810ca6d7f741)(bf9ba67cc4889f1f9d119eb857290f53)
       '@deepseek-ai/dsh-llm': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
       '@deepseek-ai/dsh-subprocess': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-http-proxy@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
       '@deepseek-ai/dsh-system-prompt': 0.4.0-alpha.1(8000e0922cb58ab0dccfcaf255ae5f8b)
@@ -23073,7 +23073,7 @@ snapshots:
       '@deepseek-ai/dsh-brand': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
       '@deepseek-ai/dsh-cmdline': 0.4.0-alpha.1(@deepseek-ai/cordis-plugin-loader@1.2.2-alpha.3)(@deepseek-ai/cordis@4.2.2-alpha.3)
       '@deepseek-ai/dsh-computer-use': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
-      '@deepseek-ai/dsh-cua': 0.4.0-alpha.1(patch_hash=f3621bbb615a61244529e78c119965fb058621decd785a363aad03038d70d1bf)(bf9ba67cc4889f1f9d119eb857290f53)
+      '@deepseek-ai/dsh-cua': 0.4.0-alpha.1(patch_hash=f6bbae34d75d79d5ccc89ee2fc3b0157729f47b877da9295cc3a810ca6d7f741)(bf9ba67cc4889f1f9d119eb857290f53)
       '@deepseek-ai/dsh-fs-sandbox': 0.4.0-alpha.1(e035604c778c4bfba4811e53e01702f0)
       '@deepseek-ai/dsh-llm': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
       '@deepseek-ai/dsh-sandbox-local': 0.4.0-alpha.1(74e6de93fa726fbb1cb8f56428c91da4)
@@ -23131,7 +23131,7 @@ snapshots:
       '@deepseek-ai/dsh-agent': 0.4.0-alpha.1(819f84137ece71d5b8a87812df61a351)
       '@deepseek-ai/dsh-atomic-write': 0.4.0-alpha.1(patch_hash=1aab227c4a5dcf67c0774206491aaaddf2caa991291c6d072392b86e42110661)(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
       '@deepseek-ai/dsh-computer-use': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
-      '@deepseek-ai/dsh-cua': 0.4.0-alpha.1(patch_hash=f3621bbb615a61244529e78c119965fb058621decd785a363aad03038d70d1bf)(bf9ba67cc4889f1f9d119eb857290f53)
+      '@deepseek-ai/dsh-cua': 0.4.0-alpha.1(patch_hash=f6bbae34d75d79d5ccc89ee2fc3b0157729f47b877da9295cc3a810ca6d7f741)(bf9ba67cc4889f1f9d119eb857290f53)
       '@deepseek-ai/dsh-llm': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
       '@deepseek-ai/dsh-native-command': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
       '@deepseek-ai/dsh-subprocess': 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-http-proxy@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
@@ -23149,7 +23149,7 @@ snapshots:
       - '@deepseek-ai/dsh-storage'
       - '@deepseek-ai/dsh-tool-registry-ptc'
 
-  '@deepseek-ai/dsh-cua@0.4.0-alpha.1(patch_hash=f3621bbb615a61244529e78c119965fb058621decd785a363aad03038d70d1bf)(bf9ba67cc4889f1f9d119eb857290f53)':
+  '@deepseek-ai/dsh-cua@0.4.0-alpha.1(patch_hash=f6bbae34d75d79d5ccc89ee2fc3b0157729f47b877da9295cc3a810ca6d7f741)(bf9ba67cc4889f1f9d119eb857290f53)':
     dependencies:
       '@deepseek-ai/cordis': 4.2.2-alpha.3(@deepseek-ai/cordis-plugin-include@1.2.2-alpha.3)(@deepseek-ai/cordis-plugin-loader@1.2.2-alpha.3)
       '@deepseek-ai/cordis-plugin-loader': 1.2.2-alpha.3(@deepseek-ai/cordis@4.2.2-alpha.3)(node-addon-require-builtin@0.1.10)

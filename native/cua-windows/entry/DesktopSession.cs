@@ -1,5 +1,4 @@
 // Observations stop when the interactive input desktop is unavailable.
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -11,8 +10,8 @@ internal static class DesktopSession
 {
     internal static bool? Locked()
     {
-        using var process = Process.GetCurrentProcess();
-        if (!Win32.WTSQuerySessionInformation(0, process.SessionId, 8, out var state, out var bytes)) return null;
+        // WTS_CURRENT_SESSION avoids Process.SessionId, which on net48 takes a full machine process snapshot.
+        if (!Win32.WTSQuerySessionInformation(0, -1, 8, out var state, out var bytes)) return null;
         try { if (bytes < sizeof(int) || Marshal.ReadInt32(state) != 0) return true; }
         finally { Win32.WTSFreeMemory(state); }
         var desktop = Win32.OpenInputDesktop(0, false, 1);
