@@ -74,7 +74,11 @@ import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { AskFormDialog } from './AskFormDialog';
-import { createPendingQuestionInteraction, isCuaApprovalRequest } from './pendingQuestionInteraction';
+import {
+	createPendingQuestionInteraction,
+	isCuaApprovalRequest,
+	isCuaFirstUseRequest,
+} from './pendingQuestionInteraction';
 // info 宿主注入的输入区动作（发送文本等）：IDE 布局经 Context 注入，未经 sharedComposerProps
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -2417,9 +2421,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		[userInputRequest, onUserInputSubmit]
 	);
 
-	// info 当前待答是否为 Computer Use 审批题（由官方审批卡接管，旧 ask 弹框不重复弹出）
-	const cuaApprovalPending = useMemo(
-		() => isCuaApprovalRequest(userInputRequest),
+	// info 当前待答是否由 Computer Use 专用卡接管（审批卡 / 首次说明），旧 ask 弹框不重复弹出
+	const cuaDedicatedPending = useMemo(
+		() => isCuaApprovalRequest(userInputRequest) || isCuaFirstUseRequest(userInputRequest),
 		[userInputRequest]
 	);
 
@@ -3975,7 +3979,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onSkip={onPlanQuestionSkip}
 				/>
 			) : null}
-			{hasConversation && userInputRequest && !cuaApprovalPending ? (
+			{hasConversation && userInputRequest && !cuaDedicatedPending ? (
 				<AskFormDialog
 					request={userInputRequest}
 					onSubmit={async (submission) => {

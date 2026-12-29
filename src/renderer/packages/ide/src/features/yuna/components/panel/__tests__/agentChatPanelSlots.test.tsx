@@ -9,6 +9,12 @@ import { AgentChatPanel, type AgentChatPanelProps } from '../../../../../../../a
 import { I18nProvider } from '../../../../../../../agent-chat/src/i18n';
 import type { ChatMessage } from '../../../../../../../agent-chat/src/types/threadTypes';
 
+jest.mock('../../../../../../../agent-chat/src/apis/voice', () => ({
+	...jest.requireActual('../../../../../../../agent-chat/src/apis/voice'),
+	useSpeakVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
+	useStopVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
+}));
+
 // 富输入依赖 react-dom/server，与插槽契约无关，替换为空壳
 jest.mock('../../../../../../../agent-chat/src/components/panel/ComposerRichInput', () => ({
 	ComposerRichInput: () => <div data-testid="composer-rich-input" />,
@@ -263,6 +269,38 @@ it('editor-rail 空会话渲染底部控件行', () => {
 it('agent-center 渲染底部控件行', () => {
 	renderPanel({}, 'agent-center');
 	expect(screen.getByTestId('composer-git-branch-row')).not.toBeNull();
+});
+
+it('CUA 首次使用说明不重复渲染通用 ask 表单，普通提问仍保留', () => {
+	const firstUseRequest: NonNullable<AgentChatPanelProps['userInputRequest']> = {
+		requestId: 'req-first-use',
+		agentId: 'ide-agent',
+		agentTitle: 'IDE Agent',
+		html: '',
+		form: { sections: [], fields: [], hidden: [] },
+		createdAt: 1,
+		questions: [
+			{
+				id: 'cua-first-use',
+				question: 'New feature: computer use',
+				detail:
+					'DeepSeek Harness can now operate desktop apps for you. You will be asked to approve any app before the agent accesses it, actions run in the background whenever possible without taking over your mouse or keyboard unless you allow it, and pressing Stop in the conversation stops all operations. In Plugins → Computer use, you can turn this feature on or off and configure app permissions and preferences.',
+				options: [{ label: 'Got it' }],
+			},
+		],
+	};
+	const firstView = renderPanel({ userInputRequest: firstUseRequest });
+	expect(firstView.container.querySelector('.ref-ask-form')).toBeNull();
+	firstView.unmount();
+
+	const regularView = renderPanel({
+		userInputRequest: {
+			...firstUseRequest,
+			requestId: 'req-regular',
+			questions: [{ id: 'cua-first-use', question: '自行输入的问题', options: [{ label: 'Got it' }] }],
+		},
+	});
+	expect(regularView.container.querySelector('.ref-ask-form')).not.toBeNull();
 });
 
 // info 语音讨论集成（Task 14）：入口按钮渲染 + 点击开模态；Brief 就绪后消息流尾部出现 Brief 卡

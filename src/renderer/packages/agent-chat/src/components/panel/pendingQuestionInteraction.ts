@@ -81,6 +81,54 @@ export function isCuaApprovalRequest(request: AgentUserInputRequest | null): boo
 	return item.intent?.kind === 'approval';
 }
 
+/** CUA 首次使用说明的问题 id（与官方 first-use 同口径） */
+const CUA_FIRST_USE_QUESTION_ID = 'cua-first-use';
+
+/** CUA 首次使用说明的固定确认标签 */
+const CUA_FIRST_USE_ACK = 'Got it';
+
+/** CUA 首次使用说明的固定开场文案 */
+const CUA_FIRST_USE_LEAD = 'DeepSeek Harness can now operate desktop apps for you.';
+
+/** CUA 首次使用说明的固定正文 */
+const CUA_FIRST_USE_REST =
+	'You will be asked to approve any app before the agent accesses it, actions run in the background whenever possible without taking over your mouse or keyboard unless you allow it, and pressing Stop in the conversation stops all operations. In Plugins → Computer use, you can turn this feature on or off and configure app permissions and preferences.';
+
+/** 桌面端首次使用说明的固定正文 */
+const CUA_FIRST_USE_DETAIL = `${CUA_FIRST_USE_LEAD} ${CUA_FIRST_USE_REST}`;
+
+/** macOS 首次使用说明的补充权限文案 */
+const CUA_FIRST_USE_MACOS_DETAIL = `${CUA_FIRST_USE_LEAD} Computer use needs the Accessibility and Screen Recording permissions. Open Plugin settings and grant them before you start. ${CUA_FIRST_USE_REST}`;
+
+/**
+ * 判断请求是否为 Computer Use 首次使用说明（与官方 selectFirstUseNotice 同口径）
+ *
+ * 该说明由 CUA 客户端插件的专用卡片接管，不能再渲染通用 ask 表单；
+ * 严格要求固定正文、固定选项与无意图字段，避免模型自造的普通问题被误吞。
+ *
+ * @param request 用户输入请求
+ * @returns 是否为 CUA 首次使用说明
+ */
+export function isCuaFirstUseRequest(request: AgentUserInputRequest | null): boolean {
+	const questions = request?.questions;
+	if (!Array.isArray(questions) || questions.length !== 1) {
+		return false;
+	}
+	const item = questions[0];
+	if (!item) {
+		return false;
+	}
+	return (
+		item.id === CUA_FIRST_USE_QUESTION_ID &&
+		item.intent === undefined &&
+		item.multiSelect !== true &&
+		item.question === 'New feature: computer use' &&
+		(item.detail === CUA_FIRST_USE_DETAIL || item.detail === CUA_FIRST_USE_MACOS_DETAIL) &&
+		item.options?.length === 1 &&
+		item.options[0]?.label === CUA_FIRST_USE_ACK
+	);
+}
+
 /**
  * 把单题答案转换为 ask 表单数据（字段名 = 问题 id，值 = 选中标签或自定义文本）
  *

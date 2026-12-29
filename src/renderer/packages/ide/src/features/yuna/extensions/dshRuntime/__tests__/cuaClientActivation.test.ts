@@ -238,6 +238,46 @@ describe('CUA 客户端 bundle 激活', () => {
     expect(missingAliases).toEqual([]);
   });
 
+  it('官方首次使用说明由专用 composer 链接管，伪造问题不会被匹配', async () => {
+    const result = await activateDshClientModule('bundle:ui-cua', 'http://127.0.0.1:7005/client.js');
+    expect(result.ok).toBe(true);
+    await settle();
+    const composer = pluginSlotRegistry.list('conversation.composer');
+    const firstUsePayload = {
+      pendingInteraction: {
+        kind: 'question',
+        questions: [
+          {
+            id: 'cua-first-use',
+            question: 'New feature: computer use',
+            detail:
+              'DeepSeek Harness can now operate desktop apps for you. You will be asked to approve any app before the agent accesses it, actions run in the background whenever possible without taking over your mouse or keyboard unless you allow it, and pressing Stop in the conversation stops all operations. In Plugins → Computer use, you can turn this feature on or off and configure app permissions and preferences.',
+            options: [{ label: 'Got it' }],
+          },
+        ],
+      },
+    };
+    const matchedEntries = composer.filter((entry) => entry.elect?.(firstUsePayload));
+    expect(matchedEntries).toHaveLength(1);
+    const matched = composer
+      .map((entry) => entry.elect?.(firstUsePayload))
+      .find((value) => value != null) as { item?: { id?: string } } | null | undefined;
+    expect(matched?.item?.id).toBe('cua-first-use');
+
+    const spoofPayload = {
+      pendingInteraction: {
+        kind: 'question',
+        questions: [
+          {
+            ...firstUsePayload.pendingInteraction.questions[0],
+            detail: 'Model supplied lookalike text',
+          },
+        ],
+      },
+    };
+    expect(composer.some((entry) => entry.elect?.(spoofPayload))).toBe(false);
+  });
+
   it('官方 CUA 消费的 primitives 键在宿主共享模块全部可用', async () => {
     await activateDshClientModule('bundle:ui-cua', 'http://127.0.0.1:7002/client.js');
     const requiredKeys = [

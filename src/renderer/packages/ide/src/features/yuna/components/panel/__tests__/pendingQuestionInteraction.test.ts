@@ -5,6 +5,7 @@ import type { AgentUserInputRequest } from '../../../../../../../agent-chat/src/
 import {
 	createPendingQuestionInteraction,
 	isCuaApprovalRequest,
+	isCuaFirstUseRequest,
 } from '../../../../../../../agent-chat/src/components/panel/pendingQuestionInteraction';
 import type { PendingQuestionAnswerInput } from '../../../../../../../agent-chat/src/components/panel/pendingQuestionInteraction';
 
@@ -87,6 +88,76 @@ describe('isCuaApprovalRequest', () => {
 			isCuaApprovalRequest(
 				buildRequest([{ id: 'other', question: 'Q?', intent: cuaApprovalQuestion().intent }]),
 			),
+		).toBe(false);
+	});
+});
+
+/** CUA 首次使用说明的固定正文 */
+const CUA_FIRST_USE_DETAIL =
+	'DeepSeek Harness can now operate desktop apps for you. You will be asked to approve any app before the agent accesses it, actions run in the background whenever possible without taking over your mouse or keyboard unless you allow it, and pressing Stop in the conversation stops all operations. In Plugins → Computer use, you can turn this feature on or off and configure app permissions and preferences.';
+
+/** CUA 首次使用说明的 macOS 固定正文 */
+const CUA_FIRST_USE_MACOS_DETAIL =
+	'DeepSeek Harness can now operate desktop apps for you. Computer use needs the Accessibility and Screen Recording permissions. Open Plugin settings and grant them before you start. You will be asked to approve any app before the agent accesses it, actions run in the background whenever possible without taking over your mouse or keyboard unless you allow it, and pressing Stop in the conversation stops all operations. In Plugins → Computer use, you can turn this feature on or off and configure app permissions and preferences.';
+
+/** 构造 CUA 首次使用说明题 */
+function cuaFirstUseQuestion(): NonNullable<AgentUserInputRequest['questions']>[number] {
+	return {
+		id: 'cua-first-use',
+		question: 'New feature: computer use',
+		detail: CUA_FIRST_USE_DETAIL,
+		options: [{ label: 'Got it' }],
+	};
+}
+
+describe('isCuaFirstUseRequest', () => {
+	it('识别桌面端与 macOS 的官方首次使用说明', () => {
+		expect(isCuaFirstUseRequest(buildRequest([cuaFirstUseQuestion()]))).toBe(true);
+		expect(
+			isCuaFirstUseRequest(
+				buildRequest([{ ...cuaFirstUseQuestion(), detail: CUA_FIRST_USE_MACOS_DETAIL }]),
+			),
+		).toBe(true);
+	});
+
+	it('模型复用的同名问题、错误正文或多题不识别', () => {
+		const question = cuaFirstUseQuestion();
+		expect(isCuaFirstUseRequest(null)).toBe(false);
+		expect(isCuaFirstUseRequest(buildRequest(undefined))).toBe(false);
+		expect(
+			isCuaFirstUseRequest(
+				buildRequest([{ ...question, question: 'New feature: computer use?' }]),
+			),
+		).toBe(false);
+		expect(
+			isCuaFirstUseRequest(
+				buildRequest([{ ...question, detail: 'DeepSeek Harness can now operate desktop apps for you.' }]),
+			),
+		).toBe(false);
+		expect(
+			isCuaFirstUseRequest(
+				buildRequest([{ ...question, options: [{ label: 'Got it' }, { label: 'Other' }] }]),
+			),
+		).toBe(false);
+		expect(
+			isCuaFirstUseRequest(
+				buildRequest([{ ...question, options: [{ label: 'OK' }] }]),
+			),
+		).toBe(false);
+		expect(
+			isCuaFirstUseRequest(
+				buildRequest([{ ...question, multiSelect: true }]),
+			),
+		).toBe(false);
+		expect(
+			isCuaFirstUseRequest(
+				buildRequest([
+					{ ...question, intent: { kind: 'plan-review', approve: 'Got it' } },
+				]),
+			),
+		).toBe(false);
+		expect(
+			isCuaFirstUseRequest(buildRequest([question, { ...question, id: 'other' }])),
 		).toBe(false);
 	});
 });
