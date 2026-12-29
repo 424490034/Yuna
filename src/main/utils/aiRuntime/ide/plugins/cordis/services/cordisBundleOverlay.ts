@@ -220,6 +220,13 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
           ...windowsHelperConfig,
         },
         {
+          // info 批量 UI 流程工具：仅 Windows 程序模式有 cua_run_code；关闭 CUA 时随组卸载
+          id: 'cua-flow',
+          name: 'cordis:cua-flow',
+          inject: ['cuaEnabled'],
+          disabled: { __jsExpr: "process.platform !== 'win32'" },
+        },
+        {
           id: 'frame-forwarding',
           name: '@deepseek-ai/dsh-frame-forwarding',
           inject: ['cuaEnabled'],

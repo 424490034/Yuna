@@ -135,6 +135,14 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 		expect(isMountableUnderXdev({ name: 'cua_run_code' })).toBe(false);
 	});
 
+	/** CUA 批量入口常驻：与 cua_run_code 同层出现，不能因设备发现门槛被隐藏 */
+	it('cua_flow 锁定为 essential 顶层', () => {
+		expect('cua_flow' in ESSENTIAL_TOOL_NAMES).toBe(true);
+		expect('cua_flow' in DISCOVERABLE_TOOL_NAMES).toBe(false);
+		expect(defaultLoadModeForToolName('cua_flow')).toBe('essential');
+		expect(isMountableUnderXdev({ name: 'cua_flow' })).toBe(false);
+	});
+
 	/** 外置浏览器最高优先：browser 常驻顶层，不再经 xd:// 设备发现降权 */
 	it('browser 锁定为 essential 顶层', () => {
 		expect('browser' in ESSENTIAL_TOOL_NAMES).toBe(true);

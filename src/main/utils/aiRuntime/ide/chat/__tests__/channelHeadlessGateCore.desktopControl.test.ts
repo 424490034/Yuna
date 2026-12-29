@@ -24,8 +24,8 @@ describe('无头渠道桌面控制门', () => {
     });
   }
 
-  it('cua_run_code 与 cua 在宽松策略下也一律拒绝', () => {
-    for (const toolName of ['cua_run_code', 'cua']) {
+  it('cua_run_code、cua 与 cua_flow 在宽松策略下也一律拒绝', () => {
+    for (const toolName of ['cua_run_code', 'cua', 'cua_flow']) {
       const decision = decideCua(toolName, { code: 'return 1;' });
       expect(decision.proceed).toBe(false);
       if (!decision.proceed) {

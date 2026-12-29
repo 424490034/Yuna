@@ -130,6 +130,7 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
       'cua-provider-registry',
       'cua-macos',
       'cua-windows',
+      'cua-flow',
       'frame-forwarding',
       'app-cast',
       'cua-animations',
@@ -150,6 +151,10 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
       windowsConfig?.helperPath === undefined || String(windowsConfig.helperPath).endsWith('dsh-cua-windows.exe'),
     ).toBe(true);
     expect(windows?.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" });
+    // info 批量流程工具只在 Windows 启用，并随 CUA 开关整组过滤
+    const cuaFlow = children.find((child) => child.id === 'cua-flow');
+    expect(cuaFlow?.name).toBe('cordis:cua-flow');
+    expect(cuaFlow?.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" });
     const macOS = children.find((child) => child.id === 'cua-macos');
     const macOSConfig = macOS?.config as Record<string, unknown> | undefined;
     expect(macOSConfig?.agentPreset).toBe('gui');

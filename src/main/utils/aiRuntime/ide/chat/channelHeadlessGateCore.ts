@@ -70,7 +70,7 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** 桌面控制类工具：会注入真实输入，无 UI 渠道一律拒绝（含 allow 规则） */
-const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set(['cua_run_code', 'cua']);
+const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set(['cua_run_code', 'cua', 'cua_flow']);
 
 /** 只读白名单（收录明确观察类工具；仅 strict 档产生差异） */
 const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([

@@ -213,6 +213,7 @@ describe('buildIdeToolSet — 只读模式剥离清单', () => {
     expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('browser');
     expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('cua_run_code');
     expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('cua');
+    expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('cua_flow');
     expect(IDE_READONLY_MODE_STRIP_TOOLS).toContain('playwright');
     expect(IDE_READONLY_MODE_STRIP_TOOLS).not.toContain('computer');
   });

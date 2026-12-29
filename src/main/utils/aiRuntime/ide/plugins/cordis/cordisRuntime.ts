@@ -43,6 +43,7 @@ import {
 import { enqueueCordisLifecycle } from './cordisLifecycleQueue';
 import { invalidateClientEntriesResponseCache } from '../pluginClientRuntimeCache';
 import { registerGuiToolsBuiltin, resetGuiToolsBuiltin } from './gui/guiToolsBuiltin';
+import { registerCuaFlowBuiltin } from './cuaFlow/cuaFlowBuiltin';
 // info GuiToolsHost 类型引用（resolveGuiToolsHost 返回契约；type-only 无运行时回路）
 import type { GuiToolsHost } from './gui/guiPlugin';
 import { getSharedPluginState } from '../sharedPluginState';
@@ -335,6 +336,24 @@ function registerGuiToolsBuiltinSafe(ctx: Context): void {
   }
 }
 
+/**
+ * 注册 cua_flow 批处理 builtin（cordis:cua-flow；Loader builtins 就绪后、bundle 行挂载前调用）。
+ *
+ * @param ctx 根 Context（须已挂载 Loader 服务）
+ */
+function registerCuaFlowBuiltinSafe(ctx: Context): void {
+  try {
+    const registered = registerCuaFlowBuiltin(ctx.loader);
+    if (registered) {
+      aiLogger.info('[cordis] cua-flow builtin 已注册');
+    }
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] cua-flow builtin 注册失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /** sharp 截图裁剪（gui_zoom 宿主实现；动态导入失败时 gui_zoom 报 CROP_UNAVAILABLE） */
 type SharpCropModule = (
   input: Buffer,
@@ -477,6 +496,8 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     //      在行挂载期 eager activate，届时 tree.import('cordis:gui-tools') 需查 builtins；
     //      注册失败只告警（fail-closed）
     registerGuiToolsBuiltinSafe(ctx);
+    // info CUA 批量工具 builtin：由 cua-runtime 组行在 Windows 启用时加载
+    registerCuaFlowBuiltinSafe(ctx);
     // info 宿主侧服务面（tools/commands/skills）：插件 inject 后可读写
     // info bundle 行模式由官方 dsh-tools/dsh-commands/dsh-skill 提供对应服务，宿主不重复 provide；旧直挂路径保留旧式适配器
     const bundleRows = options.bundleRowMount !== false;

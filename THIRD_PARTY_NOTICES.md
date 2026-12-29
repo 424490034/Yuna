@@ -140,3 +140,39 @@ IDE 的 TypeScript 语言特性由内置扩展提供（与 VS Code 桌面版同�
 ## 7. 其他开源依赖
 
 本项目通过 npm/pnpm 引入的所有依赖包的版权与许可信息，以各包自身声明的 LICENSE 为准。
+
+---
+
+## 8. CUA 批量执行程序
+
+`src/main/utils/aiRuntime/ide/plugins/cordis/cuaFlow/` 中的内嵌批量 UI 自动化程序
+基于 `dsh-cua-suite` 的 `cua_flow` 执行程序改写，已移除本地 OCR 与磁盘状态读写。
+
+- 来源：https://github.com/Elgwia-dsh/dsh-cua-suite
+- 版权：Copyright (c) 2026 Elgwia-dsh
+- 许可：MIT License
+- 修改：改写成内嵌字符串执行形式，移除 OCR 与跨会话状态持久化，增加本项目的参数收窄与工具接入
+
+```text
+MIT License
+
+Copyright (c) 2026 Elgwia-dsh
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -53,6 +53,7 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   // info 官方桌面控制工具可执行程序并调用系统输入：只读模式一并剥离
   'cua_run_code',
   'cua',
+  'cua_flow',
   // info 内置浏览器引擎两工具：control 可导航/点击/输入（副作用），capture 可武装/停止抓包；
   // info 只读模式（plan/ask/debug）一并剥离，防绕过只读承诺
   'browser_control',

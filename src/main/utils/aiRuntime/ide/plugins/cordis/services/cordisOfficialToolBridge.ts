@@ -112,7 +112,7 @@ function normalizeOfficialToolList(raw: unknown): OfficialToolListItem[] {
 }
 
 /** GUI 预设会话的模型工具面隐藏名单（原生面由结构化 gui_* 工具封装承载） */
-const GUI_PRESET_HIDDEN_TOOL_NAMES = new Set(['cua', 'cua_run_code']);
+const GUI_PRESET_HIDDEN_TOOL_NAMES = new Set(['cua', 'cua_run_code', 'cua_flow']);
 
 /**
  * 判定作用域是否为 GUI 预设代理门面（官方 composedPreset==='gui'）
