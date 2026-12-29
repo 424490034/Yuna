@@ -196,6 +196,12 @@
       "local": true,
       "autoEnable": true,
       "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "yuna-extension-install",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     }
   ]
 }

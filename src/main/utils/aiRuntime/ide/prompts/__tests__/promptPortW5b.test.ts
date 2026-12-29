@@ -180,4 +180,12 @@ describe('单一蓝本提示词契约', () => {
     expect(text).toContain('仅发送会阻塞你的提问或阻塞/决策报告');
     expect(text).toContain('禁止等待同伴或主会话的进度');
   });
+
+  it('技能/MCP/插件安装指引指向内置安装位置技能，且随 read 能力门控', () => {
+    const enabled = renderCore(['read', 'edit', 'grep', 'glob']);
+    expect(enabled).toContain('MUST read `skill://yuna-extension-install` first');
+    expect(enabled).toContain('current workspace vs Yuna global');
+    const disabled = renderCore(['grep', 'glob']);
+    expect(disabled).not.toContain('skill://yuna-extension-install');
+  });
 });
