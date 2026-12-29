@@ -2,11 +2,15 @@
  * 生态设置页：聚合发现清单、技能、插件、MCP、规则与工作区钩子。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useI18n } from '../../../i18n';
 import type { AgentCustomization } from '../../../types/agentSettingsTypes';
 import { useEcosystemRpc } from '../../../apis/ecosystem';
+import {
+  getPendingDshOfficialItem,
+  subscribeDshOfficialItem,
+} from '../../../extensions/dshOfficialItemNavigation';
 import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { SettingsCapabilitySourcesPanel } from '../SettingsCapabilitySourcesPanel';
 import { EcosystemDiscoveryTab } from './EcosystemDiscoveryTab';
@@ -51,7 +55,20 @@ export function EcosystemPanel(props: EcosystemPanelProps) {
 		renderRules,
 	} = props;
 	const { t } = useI18n();
-	const [tab, setTab] = useState<EcosystemTabId>(initialTab ?? 'discovery');
+	// info 官方条目深链：待处理条目落在插件标签，挂载首帧即落到 plugins 避免先闪发现页
+	const pendingOfficialItem = useSyncExternalStore(
+		subscribeDshOfficialItem,
+		getPendingDshOfficialItem,
+		getPendingDshOfficialItem,
+	);
+	const [tab, setTab] = useState<EcosystemTabId>(() =>
+		getPendingDshOfficialItem() ? 'plugins' : initialTab ?? 'discovery',
+	);
+	useEffect(() => {
+		if (pendingOfficialItem) {
+			setTab('plugins');
+		}
+	}, [pendingOfficialItem]);
 	const { data, loading, call } = useEcosystemRpc();
 	const [actionError, setActionError] = useState<string | null>(null);
 	const callRef = useRef(call);

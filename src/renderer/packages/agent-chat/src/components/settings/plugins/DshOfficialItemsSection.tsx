@@ -6,13 +6,19 @@
  *   - 点击进入详情：plugins.item 的 page 视图 + 头部控制项（keyed ui-cua 等）
  *   - 响应 PLUGIN_SETTINGS_OPEN_EVENT（pluginNavigation.openItem）直达对应条目详情
  */
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
 import styled from 'styled-components';
+import { message } from 'antd';
 
 import { useI18n } from '../../../i18n';
 import { PLUGIN_SETTINGS_OPEN_EVENT, pluginSlotRegistry, resolvePluginSlotTitle } from '../../../extensions/pluginSlotsCore';
 import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
 import type { PluginSlotContext } from '../../../extensions/pluginSlotsCore';
+import {
+  consumeDshOfficialItem,
+  getPendingDshOfficialItem,
+  subscribeDshOfficialItem,
+} from '../../../extensions/dshOfficialItemNavigation';
 
 /** 官方条目卡片列表容器 */
 const Section = styled.section`
@@ -155,6 +161,16 @@ export function DshOfficialItemsSection(): ReactElement | null {
   );
   // info 当前打开详情的条目 id（null 表示列表态）
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  // info 详情容器引用：重复定位到当前条目时滚动回详情顶部
+  const detailRef = useRef<HTMLDivElement | null>(null);
+  // info 定位序号：请求被消费后触发一次滚动到详情
+  const [locateToken, setLocateToken] = useState(0);
+  // info 待处理的官方条目深链请求（设置页未开或不在本页时由导航层暂存）
+  const pendingItem = useSyncExternalStore(
+    subscribeDshOfficialItem,
+    getPendingDshOfficialItem,
+    getPendingDshOfficialItem,
+  );
 
   // info 官方条目清单（标题随语言切换重译）
   const items = useMemo<OfficialItemEntry[]>(() => {
@@ -195,6 +211,32 @@ export function DshOfficialItemsSection(): ReactElement | null {
       clearTimeout(timer);
     };
   }, [activeItemId, activeItem]);
+
+  // info 官方条目深链：消费导航请求并切换到对应条目；已在该条目时给出可见反馈
+  useEffect(() => {
+    if (!pendingItem) {
+      return;
+    }
+    const target = items.find((item) => item.id === pendingItem.itemId);
+    if (!target) {
+      return;
+    }
+    const alreadyActive = activeItemId === pendingItem.itemId;
+    setActiveItemId(pendingItem.itemId);
+    setLocateToken(pendingItem.token);
+    consumeDshOfficialItem(pendingItem.token);
+    if (alreadyActive) {
+      void message.info(t('settings.plugins.officialItemAlreadyOpen', { title: target.title }));
+    }
+  }, [activeItemId, items, pendingItem, t]);
+
+  // info 每次官方条目定位请求后把详情滚入视野（详情位于已安装插件列表之后）
+  useEffect(() => {
+    if (!locateToken || !activeItemId) {
+      return;
+    }
+    detailRef.current?.scrollIntoView({ block: 'start' });
+  }, [activeItemId, locateToken]);
 
   // info 监听插件导航打开请求（pluginNavigation.openItem('ui-cua') → 直达详情）
   useEffect(() => {
@@ -241,7 +283,7 @@ export function DshOfficialItemsSection(): ReactElement | null {
   // info 详情态：返回按钮 + 标题 + 头部控制 + page 视图
   if (activeItem) {
     return (
-      <DetailBody data-official-item-detail={activeItem.id}>
+      <DetailBody ref={detailRef} data-official-item-detail={activeItem.id}>
         <DetailHeader>
           <BackButton type="button" onClick={handleBack}>
             {t('common.back')}

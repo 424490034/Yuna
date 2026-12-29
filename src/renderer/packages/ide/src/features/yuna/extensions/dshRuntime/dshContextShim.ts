@@ -31,6 +31,7 @@ import {
   type PluginSlotScope,
   type PluginSlotSpec,
 } from '../../../../../../agent-chat/src/extensions/pluginSlotsCore';
+import { openDshPluginNavigationItem } from '../../../../../../agent-chat/src/extensions/dshOfficialItemNavigation';
 import { createSnapshotStore, type ObservableSnapshot } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshClientStoreBridge';
 import { getDshConfigFormsService } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshConfigFormsBridge';
 import { openDshHostRemoteStream } from './dshHostRemoteStream';
@@ -66,6 +67,7 @@ import {
   subscribeDshHostLocale,
 } from '../../../../../../agent-chat/src/extensions/dshRuntime/dshLocaleBridge';
 import { applyDshCuaLocaleOverrides } from './dshCuaCopyOverrides';
+import { applyDshAppCastLocaleOverrides } from './dshAppCastCopyOverrides';
 import { resolveConfigByPackage } from './syncedConfig';
 import { composerSegmentsActions } from '../../../../../../agent-chat/src/utils/composerStore';
 import { bytesToBase64, randomUUID } from '@deepseek-ai/dsh-util-crypto';
@@ -2258,7 +2260,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       if (!dictsOrLocale || typeof dictsOrLocale !== 'object') {
         return () => undefined;
       }
-      const dicts = applyDshCuaLocaleOverrides(ns, dictsOrLocale as DshLocaleDicts);
+      const dicts = applyDshAppCastLocaleOverrides(
+        ns,
+        applyDshCuaLocaleOverrides(ns, dictsOrLocale as DshLocaleDicts),
+      );
       locales.set(ns, dicts);
       bumpDshLocaleRevision();
       invalidateDshTranslators();
@@ -2740,8 +2745,22 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           return openDshHostRemoteStream(descriptor.namespace, descriptor.method, args, signal);
         };
       } else {
-        service[descriptor.method] = async (...args: unknown[]): Promise<unknown> =>
-          callHostRemoteEndpoint(descriptor.namespace, descriptor.method, args);
+        service[descriptor.method] = async (...args: unknown[]): Promise<unknown> => {
+          const result = await callHostRemoteEndpoint(descriptor.namespace, descriptor.method, args);
+          // info app-cast 重试入口：浮层按钮无 loading/错误反馈，成功后派发事件让宿主给出可见提示
+          if (
+            descriptor.namespace === 'appCast'
+            && descriptor.method === 'retry'
+            && typeof window !== 'undefined'
+          ) {
+            window.dispatchEvent(
+              new CustomEvent('yuna-shell:appCastRetry', {
+                detail: { ok: (result as { ok?: unknown } | undefined)?.ok === true },
+              }),
+            );
+          }
+          return result;
+        };
       }
     }
     // info 远端命名空间挂载后唤醒等待 remote.<ns> 依赖的 inject 回调
@@ -4466,9 +4485,8 @@ const connectionService = {
 /** 宿主侧插件导航服务（打开我插件的 CUA 设置页；含 bundle/list 导航面） */
 const pluginNavigationService = {
   openItem: (itemId: string): void => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(PLUGIN_SETTINGS_OPEN_EVENT, { detail: { sectionId: itemId } }));
-    }
+    // info 插件导航入口：打开设置并定位到设置分区或内置插件条目
+    openDshPluginNavigationItem(itemId);
   },
   // info openBundle：打开插件管理页并直达 bundle 详情（dshmarket 安装卡「管理」入口）；
   //      宿主设置页以 PLUGIN_SETTINGS_OPEN_EVENT 语义复用（bundleId 经 detail 透传）

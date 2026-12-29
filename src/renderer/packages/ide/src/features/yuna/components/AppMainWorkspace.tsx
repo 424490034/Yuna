@@ -18,6 +18,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { message } from 'antd';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
 // info 编码 CLI ACP 会话启动直连 nodeServer（T20；发送分流在 useStreamingChat）
 import { axiosInstance } from '../../../config/setupAxios';
@@ -5270,6 +5271,18 @@ function AppMainWorkspaceInner() {
       window.removeEventListener('yuna-shell:openSettings', handler);
     };
   }, [openSettingsPage]);
+
+  /** 订阅预览重试结果事件（appCast 浮层按钮无 loading，宿主给出可见反馈） */
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const ok = (event as CustomEvent<{ ok?: boolean }>).detail?.ok === true;
+      void message.info(ok ? t('app.appCastRetryStarted') : t('app.appCastRetryFailed'));
+    };
+    window.addEventListener('yuna-shell:appCastRetry', handler);
+    return () => {
+      window.removeEventListener('yuna-shell:appCastRetry', handler);
+    };
+  }, [t]);
 
   /** 订阅打开后台任务抽屉事件（composer `/jobs` 等内嵌入口发起） */
   useEffect(() => {

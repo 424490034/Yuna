@@ -137,6 +137,9 @@ afterEach(() => {
 
 describe('app-cast 预览浮层渲染', () => {
   it('收到窗口快照后在 shell.overlay 渲染真实浮层，关闭与失败重试可用', async () => {
+    // Windows 上 appCast 的失败文案与权限入口由宿主语言包覆盖，固定平台保证断言跨环境一致
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
     // 侧栏已挂载会话：app-cast 跟随该会话订阅窗口快照
     publishDshWorkspaceNavigationSnapshot({ sessionId: 'session-1' });
     // 共享纹理桥
@@ -210,9 +213,16 @@ describe('app-cast 预览浮层渲染', () => {
       await waitFor(() => {
         expect(screen.getByRole('alert')).toBeTruthy();
       });
-      expect(screen.getByText('需要允许「DSH Computer Use」录制屏幕才能显示预览')).toBeTruthy();
+      expect(screen.getByText('Windows 拒绝捕获此窗口，无法显示预览（常见于以管理员身份运行或受系统保护的窗口）')).toBeTruthy();
+      let retryFeedback: unknown;
+      const onRetryFeedback = (event: Event): void => {
+        retryFeedback = (event as CustomEvent).detail;
+      };
+      window.addEventListener('yuna-shell:appCastRetry', onRetryFeedback);
       fireEvent.click(screen.getByText('重试'));
       await settle();
+      window.removeEventListener('yuna-shell:appCastRetry', onRetryFeedback);
+      expect(retryFeedback).toEqual({ ok: true });
       expect(shellInvoke).toHaveBeenCalledWith(
         'cordis:remoteCall',
         expect.objectContaining({
@@ -227,10 +237,11 @@ describe('app-cast 预览浮层渲染', () => {
         settingsDetail = (event as CustomEvent).detail;
       };
       window.addEventListener('yuna:plugin-settings-open', onSettings);
-      fireEvent.click(screen.getByText('打开权限设置'));
+      fireEvent.click(screen.getByText('查看电脑操作设置'));
       window.removeEventListener('yuna:plugin-settings-open', onSettings);
       expect(settingsDetail).toEqual({ sectionId: 'ui-cua' });
     } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
       act(() => {
         publishDshWorkspaceNavigationSnapshot({});
       });
