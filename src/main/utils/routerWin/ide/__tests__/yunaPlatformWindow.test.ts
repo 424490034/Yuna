@@ -1,5 +1,6 @@
 // info yuna 平台窗口登记测试：主窗口/终端集成窗口进入同一窗口表，事件可按 id 投递
 import type { BrowserWindow } from 'electron';
+import path from 'node:path';
 
 // info electron 仅需类型与常量占位，测试不创建真实窗口
 jest.mock('electron', () => ({
@@ -126,6 +127,50 @@ describe('yuna 平台窗口登记', () => {
     win.emitClosed();
     expect(roots.unregisterWindowRoot).toHaveBeenCalledWith(binding.yunaWinId);
     expect(roots.unmarkPlatformWindow).toHaveBeenCalledWith(binding.yunaWinId);
+  });
+
+  it('持久化的安装目录根在启动恢复时被清空并登记为空工作区', () => {
+    const snapshot = jest.requireMock(
+      '../../../nodeServer/server/ideAsync/workspaceSnapshot',
+    ) as {
+      readWorkspaceSnapshotV2: jest.Mock;
+      writeWorkspaceSnapshotV2: jest.Mock;
+    };
+    const roots = jest.requireMock(
+      '../../../nodeServer/server/ideAsync/workspaceWindowRoots',
+    ) as { registerWindowRoot: jest.Mock };
+    const installDir = path.join(process.cwd(), '__fixtures_install__', 'yuna_prod');
+    snapshot.readWorkspaceSnapshotV2.mockReturnValueOnce({
+      root: installDir,
+      recents: [installDir, path.join(process.cwd(), 'src')],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: null,
+      identity: `folder:${installDir}`,
+    });
+    const previous = process.env.YUNA_INSTALL_DIR;
+    process.env.YUNA_INSTALL_DIR = installDir;
+    try {
+      const win = createFakeWindow();
+      const binding = yuna.registerYunaPlatformWindow(
+        asWindow(win),
+        'host',
+        'http://127.0.0.1:3000/index.html',
+      );
+      expect(roots.registerWindowRoot).toHaveBeenCalledWith(binding.yunaWinId, null, null);
+      expect(snapshot.writeWorkspaceSnapshotV2).toHaveBeenCalledWith(
+        expect.objectContaining({
+          root: null,
+          identity: null,
+          untitledConfigPath: null,
+          lastConfigPath: null,
+          recents: [path.join(process.cwd(), 'src')],
+        }),
+      );
+    } finally {
+      if (previous === undefined) delete process.env.YUNA_INSTALL_DIR;
+      else process.env.YUNA_INSTALL_DIR = previous;
+    }
   });
 
   it('布局窗口继承调用方工作区种子（agent 与 editor 同源）', () => {

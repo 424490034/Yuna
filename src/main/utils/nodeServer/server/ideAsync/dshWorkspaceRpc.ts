@@ -23,6 +23,7 @@ import {
 } from './dshWorkspaceRegistry';
 import { argAt, asRecord, asString, type IdeWorkspaceRpcResp, type WorkspaceHandlerMap } from './workspaceRpcShared';
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
+import { guardWorkspaceRoot } from './workspaceRootGuard';
 
 const MAX_DIRECTORY_ENTRIES = 5000;
 
@@ -208,6 +209,10 @@ export const dshWorkspaceHandlers: WorkspaceHandlerMap = {
       const absolute = rawPath.trim() ? path.resolve(rawPath.trim()) : '';
       const canonical = absolute ? await canonicalDirectory(absolute) : null;
       if (!canonical) {
+        return { ok: false, error: 'workspace/invalid-path' };
+      }
+      // info DSH 工作区同样会成为会话工作目录：安装目录/数据目录重叠的根一律按无效路径拒绝
+      if (!guardWorkspaceRoot(canonical).ok) {
         return { ok: false, error: 'workspace/invalid-path' };
       }
       const result = createDshWorkspace(canonical);

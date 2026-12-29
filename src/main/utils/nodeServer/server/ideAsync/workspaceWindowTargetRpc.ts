@@ -62,6 +62,11 @@ export const windowTargetHandlers: WorkspaceHandlerMap = {
     if (!fileAbs) {
       return { ok: false, error: 'invalid-open-path' };
     }
+    // info 新开窗口会以文件所在目录作为工作区根：该目录同样受安装目录/数据目录守卫约束
+    const fileDirGuard = guardWorkspaceRoot(path.dirname(path.resolve(fileAbs)));
+    if (!fileDirGuard.ok) {
+      return { ok: false, error: fileDirGuard.error };
+    }
     const decision = resolveFileOpenTarget({
       fileAbs,
       callerWinId: yunaWinId,

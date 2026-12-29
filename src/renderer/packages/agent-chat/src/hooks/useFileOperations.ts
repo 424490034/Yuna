@@ -48,6 +48,22 @@ import { saveFileCore } from '../explorer/utils/saveFileCore';
 // info 扩展宿主文档保存桥：写盘前触发 onWillSave 参与链、写盘成功后广播官方 didSave（扩展事件数据源）
 import { notifyIdeDocumentSaved, runIdeWillSaveParticipants } from '../extensions/extDocumentSaveBridge';
 
+/** 工作区守卫错误码 → 可读提示（非守卫错误返回 undefined） */
+function workspaceGuardErrorMessage(code: string | undefined, t: TFunction): string | undefined {
+	switch (code) {
+		case 'workspace-in-user-data':
+			return t('ws.errInUserData');
+		case 'workspace-contains-user-data':
+			return t('ws.errContainsUserData');
+		case 'workspace-in-install-dir':
+			return t('ws.errInInstallDir');
+		case 'workspace-contains-install-dir':
+			return t('ws.errContainsInstallDir');
+		default:
+			return undefined;
+	}
+}
+
 /** 读盘响应（fs:readFile）中与对账/写回相关的字段 */
 type ReadFileDiskFields = {
 	ok: boolean;
@@ -1393,6 +1409,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		ok?: boolean;
 		action?: 'current' | 'focused' | 'created';
 		relPath?: string;
+		error?: string;
 	};
 
 	const fileMenuOpenFile = useCallback(async () => {
@@ -1420,6 +1437,11 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				if (target?.ok) {
 					return;
 				}
+				const guardMessage = workspaceGuardErrorMessage(target?.error, t);
+				if (guardMessage) {
+					message.error(guardMessage);
+					return;
+				}
 				// info 决策失败（单窗降级等）：回退应用内工作区选择器给出可见反馈
 				setWorkspacePickerOpen(true);
 				return;
@@ -1431,7 +1453,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (r?.canceled !== true) {
 			setWorkspacePickerOpen(true);
 		}
-	}, [shell, workspace, isEditorLayout, openFileInTab, setWorkspacePickerOpen]);
+	}, [shell, workspace, isEditorLayout, openFileInTab, setWorkspacePickerOpen, t]);
 
 	const fileMenuOpenFolder = useCallback(async () => {
 		if (!shell) {
@@ -1455,6 +1477,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const decision = (await shell.invoke('workspace:openWorkspaceTarget', picked.path)) as {
 				ok?: boolean;
 				action?: 'current' | 'focus' | 'open';
+				error?: string;
 			};
 			// info open 分支始终新开 editor 窗口承载所选目录（create=true 保证种子必达，不被复用聚焦丢弃）：
 			// info 文件菜单「打开文件夹」不占用当前窗口工作区
@@ -1462,21 +1485,35 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				await shell.invoke('app:newEditorWindow', { projectPath: picked.path, create: true });
 			}
 			if (decision?.ok === false) {
-				// info 工作区根被守卫拒绝（如位于应用数据目录内）：回到选择器重选
-				setWorkspacePickerOpen(true);
+				// info 工作区根被守卫拒绝（数据/安装目录）：给出原因并回到选择器重选
+				const guardMessage = workspaceGuardErrorMessage(decision.error, t);
+				if (guardMessage) {
+					message.error(guardMessage);
+				} else {
+					setWorkspacePickerOpen(true);
+				}
 			}
 			return;
 		}
-		const r = (await shell.invoke('workspace:pickFolder')) as { ok?: boolean; canceled?: boolean; path?: string };
+		const r = (await shell.invoke('workspace:pickFolder')) as {
+			ok?: boolean;
+			canceled?: boolean;
+			path?: string;
+			error?: string;
+		};
 		if (r?.ok && r.path) {
 			await applyWorkspacePath(r.path);
 			return;
 		}
 		// info 非 用户取消 的失败不再静默：回退打开应用内工作区选择器（可见反馈 + 可重试）
 		if (r?.canceled !== true) {
+			const guardMessage = workspaceGuardErrorMessage(r?.error, t);
+			if (guardMessage) {
+				message.error(guardMessage);
+			}
 			setWorkspacePickerOpen(true);
 		}
-	}, [shell, isEditorLayout, applyWorkspacePath, setWorkspacePickerOpen]);
+	}, [shell, isEditorLayout, applyWorkspacePath, setWorkspacePickerOpen, t]);
 
 	const fileMenuSaveAs = useCallback(async () => {
 		if (!shell || !workspace) {

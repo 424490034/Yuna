@@ -1,4 +1,8 @@
 /** DSH 工作区写操作跨窗口刷新回归。 */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 const broadcast = jest.fn();
 const deleteWorkspace = jest.fn();
 const archiveSession = jest.fn();
@@ -83,5 +87,29 @@ describe('dshWorkspaceRpc broadcasts', () => {
 
     expect(result).toEqual({ ok: false, error: 'workspace/sessions-active', details: { sessions } });
     expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it('软件安装目录不能被登记为 DSH 工作区', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-workspace-guard-'));
+    const installDir = path.join(base, 'yuna_prod');
+    fs.mkdirSync(installDir);
+    const registry = jest.requireMock('../dshWorkspaceRegistry') as {
+      createDshWorkspace: jest.Mock;
+    };
+    registry.createDshWorkspace.mockReset();
+    const previous = process.env.YUNA_INSTALL_DIR;
+    process.env.YUNA_INSTALL_DIR = installDir;
+    try {
+      const result = await dshWorkspaceHandlers['workspace:dshCreate']!({
+        args: [installDir],
+      } as never);
+      expect(result).toMatchObject({ ok: false, error: 'workspace/invalid-path' });
+      expect(registry.createDshWorkspace).not.toHaveBeenCalled();
+      expect(broadcast).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.YUNA_INSTALL_DIR;
+      else process.env.YUNA_INSTALL_DIR = previous;
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 });

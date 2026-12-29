@@ -296,6 +296,32 @@ describe('workspace:pickDirectory 纯选择语义', () => {
     expect(r).toMatchObject({ ok: true, path: path.resolve(target) });
     expect(readWorkspaceSnapshotV2().root).toBe(path.resolve(target));
   });
+
+  it('安装目录、其内部目录和包含安装目录的父目录都不能挂载为工作区', async () => {
+    const previousInstallDir = process.env.YUNA_INSTALL_DIR;
+    const installDir = path.join(base, 'install-root');
+    const installChild = path.join(installDir, 'resources');
+    await fs.mkdir(installChild, { recursive: true });
+    process.env.YUNA_INSTALL_DIR = installDir;
+    try {
+      (openDialog as { showOpenDialog: unknown }).showOpenDialog = () =>
+        Promise.resolve({ canceled: false, filePaths: [installDir] });
+      expect(await workspaceRpc(makeProps('workspace:pickFolder', []))).toMatchObject({
+        ok: false,
+        error: 'workspace-in-install-dir',
+      });
+      expect(
+        await workspaceRpc(makeProps('workspace:openPath', [installChild])),
+      ).toMatchObject({ ok: false, error: 'workspace-in-install-dir' });
+      expect(await workspaceRpc(makeProps('workspace:openPath', [base]))).toMatchObject({
+        ok: false,
+        error: 'workspace-contains-install-dir',
+      });
+    } finally {
+      if (previousInstallDir === undefined) delete process.env.YUNA_INSTALL_DIR;
+      else process.env.YUNA_INSTALL_DIR = previousInstallDir;
+    }
+  });
 });
 
 describe('listRecents 工作区文件身份保留', () => {

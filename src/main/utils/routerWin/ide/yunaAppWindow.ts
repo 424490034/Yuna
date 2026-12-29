@@ -55,6 +55,7 @@ import {
   buildTerminalWindowExtraParams,
   resolveTerminalFocusPushRoot,
 } from './yunaTerminalWindowSeed';
+import { guardWorkspaceRoot } from '../../nodeServer/server/ideAsync/workspaceRootGuard';
 
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser' | 'osa';
@@ -340,6 +341,32 @@ const persistHostWorkspaceSeed = (yunaWinId: string): void => {
   writeWorkspaceSnapshotV2(snapshot);
 };
 
+/**
+ * 读取可恢复的启动工作区种子
+ * info 旧版本可能把软件安装目录/数据目录选为工作区并写入快照；恢复前复核并清掉非法根，
+ * info 防止重启后再次把安装目录当作工作区交给沙箱
+ * @returns 可安全恢复的工作区根与载体文件路径
+ */
+const readSafeStartupWorkspaceSeed = (): { root: string | null; configPath: string | null } => {
+  const snapshot = readWorkspaceSnapshotV2();
+  const configPath = resolveStartupConfigPath(snapshot);
+  if (!snapshot.root) {
+    return { root: null, configPath };
+  }
+  if (guardWorkspaceRoot(snapshot.root).ok) {
+    return { root: snapshot.root, configPath };
+  }
+  writeWorkspaceSnapshotV2({
+    ...snapshot,
+    root: null,
+    identity: null,
+    untitledConfigPath: null,
+    lastConfigPath: null,
+    recents: snapshot.recents.filter((item) => guardWorkspaceRoot(item).ok),
+  });
+  return { root: null, configPath: null };
+};
+
 /** 注册宿主 ide 窗口（宿主自身身份，供 nodeServer 按窗口定位） */
 export const registerYunaHostWindow = (win: BrowserWindow): string => {
   const yunaWinId = randomUUID();
@@ -357,8 +384,8 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
   // info 避免其他窗口切换工作区带动本窗口编辑器页面的提交画布
   // info 结算启动恢复种子：扫描 untitled 目录回挂最新可解析载体并清理孤儿（防种子失效丢身份）
   settleStartupUntitledSeedSync();
-  const hostSeed = readWorkspaceSnapshotV2();
-  registerWindowRoot(yunaWinId, hostSeed.root, resolveStartupConfigPath(hostSeed));
+  const hostSeed = readSafeStartupWorkspaceSeed();
+  registerWindowRoot(yunaWinId, hostSeed.root, hostSeed.configPath);
   win.once('closed', () => {
     // info 关闭即释放本窗口持有的暂停门
     releaseWindowPause(yunaWinId);
@@ -414,8 +441,8 @@ export const registerYunaPlatformWindow = (
   markPlatformWindow(yunaWinId);
   // info 以全局「上次工作区」为种子登记窗口根：threads:/workspace: RPC 按窗口解析，
   // info 平台窗口共享 IDE 当前工作区的会话列表；关闭时不回写全局种子（避免终端窗口反向覆盖）
-  const seed = readWorkspaceSnapshotV2();
-  registerWindowRoot(yunaWinId, seed.root, resolveStartupConfigPath(seed));
+  const seed = readSafeStartupWorkspaceSeed();
+  registerWindowRoot(yunaWinId, seed.root, seed.configPath);
   win.once('closed', () => {
     platformWindowIds.delete(win);
     unmarkPlatformWindow(yunaWinId);
@@ -504,6 +531,18 @@ const createYunaWindow = (opts: {
   route?: string;
 }): YunaWindowEntry => {
   const yunaWinId = randomUUID();
+  // info 种子复核：非法 projectPath 不登记为工作区根，也不随 URL 传入渲染层；
+  // info 正常选择流程已提前拒绝，此处兜住窗口工厂的直接调用方
+  const safeExtraParams = opts.extraParams ? { ...opts.extraParams } : undefined;
+  const rawSeedProjectPath = safeExtraParams?.projectPath?.trim();
+  if (
+    rawSeedProjectPath &&
+    !rawSeedProjectPath.toLowerCase().endsWith(WORKSPACE_FILE_EXT) &&
+    !guardWorkspaceRoot(rawSeedProjectPath).ok
+  ) {
+    delete safeExtraParams?.projectPath;
+    delete safeExtraParams?.filePath;
+  }
   const yunaWindowIconPath = path.join(
     appPath,
     isDevelopment
@@ -559,7 +598,7 @@ const createYunaWindow = (opts: {
   // info 布局窗口（agent/editor）一律登记窗口根：工作区/会话/git RPC 按窗口自身条目解析，不回落全局快照，
   // info 否则本窗口的提交画布/会话列表会跟随其他窗口切换全局工作区而漂移（画布串味根因）
   if (opts.kind === 'layout') {
-    const seedProjectPath = opts.extraParams?.projectPath?.trim();
+    const seedProjectPath = safeExtraParams?.projectPath?.trim();
     if (seedProjectPath && seedProjectPath.toLowerCase().endsWith(WORKSPACE_FILE_EXT)) {
       // info 组合工作区文件种子：主项目根需渲染层解析文件内容后经 workspace:openPath 回填，
       // info 创建即注册空根，避免把文件路径当目录根（会误判同路径聚焦与项目归属）
@@ -575,8 +614,8 @@ const createYunaWindow = (opts: {
       // info 其余布局窗口（agent 等）：以全局「上次工作区」为种子（含 untitled 与已保存载体），保持既有初始显示
       // info 结算幂等：宿主窗口通常已结算，此处兜底先于种子读取（不经宿主直接开 agent 布局窗口的场景）
       settleStartupUntitledSeedSync();
-      const seed = readWorkspaceSnapshotV2();
-      registerWindowRoot(yunaWinId, seed.root, resolveStartupConfigPath(seed));
+      const seed = readSafeStartupWorkspaceSeed();
+      registerWindowRoot(yunaWinId, seed.root, seed.configPath);
     }
   }
   // info 与主窗口 setWindowOpenHandler 处理方法保持一致（main.ts openExternal 相同）：
@@ -608,7 +647,7 @@ const createYunaWindow = (opts: {
         blank: opts.blank,
         // info 开机动画闸门：与宿主窗口共用同一放行资格，先创建的窗口才播
         bootAnim: claimBootAnimPlayback() ? '1' : '0',
-        extraParams: opts.extraParams,
+        extraParams: safeExtraParams,
         page: opts.page,
         route: opts.route,
       }),

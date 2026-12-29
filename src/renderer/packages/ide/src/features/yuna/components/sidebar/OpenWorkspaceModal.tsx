@@ -102,6 +102,10 @@ export function OpenWorkspaceModal({ open, onClose, shell, homePath, onWorkspace
 					return t('ws.errInUserData');
 				case 'workspace-contains-user-data':
 					return t('ws.errContainsUserData');
+				case 'workspace-in-install-dir':
+					return t('ws.errInInstallDir');
+				case 'workspace-contains-install-dir':
+					return t('ws.errContainsInstallDir');
 				default:
 					return code ?? t('ws.openFailed');
 			}

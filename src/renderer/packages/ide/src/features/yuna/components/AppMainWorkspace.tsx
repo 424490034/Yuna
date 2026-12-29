@@ -4273,14 +4273,21 @@ function AppMainWorkspaceInner() {
         return;
       }
       const guardRejected =
-        r.error === 'workspace-in-user-data' || r.error === 'workspace-contains-user-data';
+        r.error === 'workspace-in-user-data' ||
+        r.error === 'workspace-contains-user-data' ||
+        r.error === 'workspace-in-install-dir' ||
+        r.error === 'workspace-contains-install-dir';
       showTransientToast(
         false,
         r.error === 'workspace-in-user-data'
           ? t('ws.errInUserData')
           : r.error === 'workspace-contains-user-data'
             ? t('ws.errContainsUserData')
-            : (r.error ?? t('ws.openFailed')),
+            : r.error === 'workspace-in-install-dir'
+              ? t('ws.errInInstallDir')
+              : r.error === 'workspace-contains-install-dir'
+                ? t('ws.errContainsInstallDir')
+                : (r.error ?? t('ws.openFailed')),
       );
       // info 守卫拒绝时只弹提示，不再打开选择器遮盖提示
       if (!guardRejected) {
@@ -4341,7 +4348,11 @@ function AppMainWorkspaceInner() {
             ? t('ws.errInUserData')
             : code === 'workspace-contains-user-data'
               ? t('ws.errContainsUserData')
-              : (code ?? t('ws.openFailed')),
+              : code === 'workspace-in-install-dir'
+                ? t('ws.errInInstallDir')
+                : code === 'workspace-contains-install-dir'
+                  ? t('ws.errContainsInstallDir')
+                  : (code ?? t('ws.openFailed')),
         );
         return false;
       }
