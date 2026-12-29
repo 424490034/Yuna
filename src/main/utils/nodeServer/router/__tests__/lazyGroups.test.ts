@@ -25,6 +25,8 @@ describe('重路由组归属', () => {
     expect(matchGroupNames('EdgeBookmarksQuery')).toEqual(['edge']);
     expect(matchGroupNames('YunaBrowserSession')).toEqual(['asyncBrowser']);
     expect(matchGroupNames('YunaWindowOpen')).toEqual(['asyncWindow']);
+    expect(matchGroupNames('LocalLlmLoadInstance')).toEqual(['localLlm']);
+    expect(matchGroupNames('LocalLlmCodingChat')).toEqual(['localLlm']);
   });
 
   it('任意枚举键最多归属一个懒加载组', () => {

@@ -75,6 +75,7 @@ Rules:
 - Bind local behavior with `addEventListener` or event delegation inside the root. Allowed local behavior: toggle, filter, sort, step, hover, focus, inspect, or simple calculations.
 - Follow-up prompt channel: `window.sendPrompt('...')` is provided by the sandbox — call it only for follow-up questions that require model reasoning; the host sends it as a new user message directly. Do NOT use it for local UI behaviors (toggle, filter, sort, step) — decision criterion: does the action's result need LLM involvement? If not, handle it with local JS.
 - No nested scrolling. Body text ≥14px, never below 11px.
+- Height is content-driven — the host sizes the iframe from the measured content. Never use viewport units (`vh`/`dvh`/`svh`) or `height:100%`/`min-height:100vh` on the root or any top-level container; let natural flow and padding define the height. Fixed `height` is allowed only on explicit chart canvases as required below.
 
 Chart.js is allowed only as progressive enhancement: load from `https://cdn.jsdelivr.net/npm/chart.js@4`, wrap `<canvas>` in an explicit-height relative container, use `responsive: true` and `maintainAspectRatio: false`, keep a visible fallback before script execution, hide fallback only after chart creation, use widget-scoped HTML tooltip instead of canvas tooltip, clamp tooltip placement within chart bounds, and keep at most two canvases in one widget.
 

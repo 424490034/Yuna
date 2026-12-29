@@ -131,6 +131,15 @@ const loadIdeNativesGroup = async () => {
   };
 };
 
+// info 加载本地 LLM 组处理器：该组静态依赖 LocalLlmServiceRuntime（约 200KB），首次命中再加载
+const loadLocalLlmGroup = async () => {
+  const module = await import('./localLlm');
+
+  return {
+    ...module.default,
+  };
+};
+
 // info 重路由组定义
 export const lazyRouterGroups: LazyRouterGroup[] = [
   {
@@ -171,5 +180,10 @@ export const lazyRouterGroups: LazyRouterGroup[] = [
     name: 'ideNatives',
     matchKey: (key) => key.startsWith('IdeNatives'),
     load: loadIdeNativesGroup,
+  },
+  {
+    name: 'localLlm',
+    matchKey: (key) => key.startsWith('LocalLlm'),
+    load: loadLocalLlmGroup,
   },
 ];

@@ -241,4 +241,22 @@ describe('createStartupCoordinator 启动顺序与竞态', () => {
     await Promise.all([coordinator.runDeferred(), coordinator.runDeferred()]);
     expect(events).toEqual(['critical-a', 'ready', 'deferred-a']);
   });
+
+  it('任务之间让出事件循环，已排队的宏任务可在两个任务之间执行', async () => {
+    /** 执行顺序记录 */
+    const events: string[] = [];
+    const coordinator = createStartupCoordinator({
+      tasks: [
+        createTask({ name: 'deferred-a', phase: 'deferred', events }),
+        createTask({ name: 'deferred-b', phase: 'deferred', events }),
+      ],
+      mode: 'deferred',
+      onReady: () => undefined,
+    });
+
+    await coordinator.runCritical();
+    setImmediate(() => events.push('immediate'));
+    await coordinator.runDeferred();
+    expect(events).toEqual(['deferred-a', 'immediate', 'deferred-b']);
+  });
 });

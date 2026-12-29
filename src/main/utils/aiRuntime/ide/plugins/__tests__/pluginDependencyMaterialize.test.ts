@@ -236,6 +236,48 @@ describe('ensurePluginDependenciesMaterializedAsync', () => {
     expect(fs.existsSync(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-missing'))).toBe(false);
   });
 
+  test('已存在且指向当前宿主的 peer 链接按幂等满足，不重复创建触发 EEXIST', async () => {
+    const root = path.join(tmpRoot, 'plugins-peer-existing');
+    const pluginDir = path.join(root, 'plugin-a');
+    const hostRoot = path.join(tmpRoot, 'host-peer-existing');
+    const hostPkg = path.join(hostRoot, 'node_modules', '@deepseek-ai', 'dsh-llm');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.mkdirSync(hostPkg, { recursive: true });
+    fs.writeFileSync(path.join(hostPkg, 'package.json'), '{}', 'utf8');
+    fs.writeFileSync(
+      path.join(pluginDir, 'package.json'),
+      JSON.stringify({
+        name: 'plugin-a',
+        peerDependencies: { '@deepseek-ai/dsh-llm': '^0.2.0' },
+      }),
+      'utf8',
+    );
+    const linkPath = path.join(root, 'node_modules', '@deepseek-ai', 'dsh-llm');
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(hostPkg, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+    // info 模拟 asar 宿主包：经 junction 查不到 package.json（EEXIST 的真实触发条件）
+    const realExists = fs.existsSync.bind(fs);
+    const linkPackageJson = path.join(linkPath, 'package.json').toLowerCase();
+    const existsSpy = jest.spyOn(fs, 'existsSync').mockImplementation((target) => {
+      if (path.resolve(String(target)).toLowerCase() === linkPackageJson) {
+        return false;
+      }
+      return realExists(target);
+    });
+    try {
+      const result = await ensurePluginDependenciesMaterializedAsync(pluginDir, {
+        hostBase: path.join(hostRoot, 'src'),
+        runPackageManager: jest.fn() as unknown as PackageManagerRunner,
+      });
+      expect(result.linkedPeers).toEqual(['@deepseek-ai/dsh-llm']);
+    } finally {
+      existsSpy.mockRestore();
+    }
+    expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(linkPath).toLowerCase()).toBe(fs.realpathSync(hostPkg).toLowerCase());
+  });
+
   test('包管理器失败不阻断流程，peer 链接继续，错误入结果', async () => {
     const root = path.join(tmpRoot, 'plugins-fail');
     const pluginDir = path.join(root, 'plugin-a');

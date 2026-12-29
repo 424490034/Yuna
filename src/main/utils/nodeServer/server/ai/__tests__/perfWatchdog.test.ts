@@ -4,16 +4,27 @@
 
 import { buildRpcPerfDimensions } from '../../../../aiRuntime/perf/perfDimensions';
 import { PerfWatchdog } from '../../../../aiRuntime/perf/perfWatchdogCore';
-import { readPerfWatchdogSnapshot } from '../../../../aiRuntime/perf/perfWatchdogRuntime';
-import { readPerfWatchdogSnapshotHandler } from '../perfWatchdog';
+import {
+  readPerfWatchdogRawSamples,
+  readPerfWatchdogSnapshot,
+} from '../../../../aiRuntime/perf/perfWatchdogRuntime';
+import {
+  readPerfWatchdogRawSamplesHandler,
+  readPerfWatchdogSnapshotHandler,
+} from '../perfWatchdog';
 
 jest.mock('../../../../aiRuntime/perf/perfWatchdogRuntime', () => ({
   readPerfWatchdogSnapshot: jest.fn(),
+  readPerfWatchdogRawSamples: jest.fn(),
 }));
 
 /** 被 mock 的快照读取器 */
 const mockedReadSnapshot = readPerfWatchdogSnapshot as jest.MockedFunction<
   typeof readPerfWatchdogSnapshot
+>;
+/** 被 mock 的原始采样读取器 */
+const mockedReadRawSamples = readPerfWatchdogRawSamples as jest.MockedFunction<
+  typeof readPerfWatchdogRawSamples
 >;
 
 /** 下载维度键 */
@@ -22,6 +33,7 @@ const DOWNLOAD_KEY = 'rpc|routeGroup=common|ioClass=download|stream=0';
 describe('readPerfWatchdogSnapshotHandler', () => {
   beforeEach(() => {
     mockedReadSnapshot.mockReset();
+    mockedReadRawSamples.mockReset();
   });
 
   it('返回总览 P95/阈值/告警与有界最近告警', async () => {
@@ -74,5 +86,31 @@ describe('readPerfWatchdogSnapshotHandler', () => {
     const result = await readPerfWatchdogSnapshotHandler();
 
     expect(result).toEqual({ status: 'error', message: 'watchdog offline' });
+  });
+
+  it('原始采样导出返回窗口内样本', async () => {
+    const watchdog = new PerfWatchdog({ now: () => 2_000 });
+    watchdog.record('rpc', 50);
+    watchdog.record('rpc', 60);
+    mockedReadRawSamples.mockReturnValue(watchdog.exportRawSamples());
+
+    const result = await readPerfWatchdogRawSamplesHandler();
+
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') {
+      throw new Error('期望成功结果');
+    }
+    expect(result.samples.capturedAt).toBe(2_000);
+    expect(result.samples.metrics.rpc).toEqual([50, 60]);
+  });
+
+  it('原始采样读取异常时返回明确错误', async () => {
+    mockedReadRawSamples.mockImplementation(() => {
+      throw new Error('samples offline');
+    });
+
+    const result = await readPerfWatchdogRawSamplesHandler();
+
+    expect(result).toEqual({ status: 'error', message: 'samples offline' });
   });
 });

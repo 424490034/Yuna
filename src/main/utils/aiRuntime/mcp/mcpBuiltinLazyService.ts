@@ -63,6 +63,51 @@ const managedBuiltinIds = new Set<BuiltinId>();
 // info 工具列表变更监听是否已安装
 let listenerInstalled = false;
 
+// info 工具列表变更合并窗口（ms）：启动/批量连接时多个 server 同帧上报，逐条全量 reconcile 会退化为 O(n²)
+const TOOL_LIST_SYNC_COALESCE_MS = 60;
+
+// info 待执行的合并同步定时器
+let toolSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+// info 是否有未被同步消费的新变更
+let toolSyncPending = false;
+
+// info 是否正在执行一次合并同步（期间的新变更留到下一轮）
+let toolSyncRunning = false;
+
+// info 安排一次合并后的工具注册表同步：同一窗口内多次变更只执行一次全量 reconcile
+function scheduleToolRegistrySync(): void {
+  toolSyncPending = true;
+  if (toolSyncRunning || toolSyncTimer !== null) {
+    return;
+  }
+  toolSyncTimer = setTimeout(() => {
+    toolSyncTimer = null;
+    void runToolRegistrySync();
+  }, TOOL_LIST_SYNC_COALESCE_MS);
+}
+
+// info 执行合并同步：期间到来的变更在收尾后合并补跑一次，保证最终一致
+async function runToolRegistrySync(): Promise<void> {
+  if (toolSyncRunning) {
+    return;
+  }
+  toolSyncRunning = true;
+  toolSyncPending = false;
+  try {
+    const { syncMcpToolsToRegistry } = await import('./McpToolAdapter');
+    await syncMcpToolsToRegistry();
+  } catch {
+    // info 同步失败留待下一轮 reconcile：重新标记待同步并重排
+    toolSyncPending = true;
+  } finally {
+    toolSyncRunning = false;
+    if (toolSyncPending) {
+      scheduleToolRegistrySync();
+    }
+  }
+}
+
 // info 按需连接服务是否已初始化（避免每次 ensure 重复写启动日志）
 let serviceInitialized = false;
 
@@ -196,11 +241,8 @@ function installToolListListener(): void {
   }
   listenerInstalled = true;
   McpClientRuntime.setOnToolListChanged(() => {
-    void import('./McpToolAdapter')
-      .then(({ syncMcpToolsToRegistry }) => syncMcpToolsToRegistry())
-      .catch(() => {
-        // info 同步失败留待下一轮 reconcile
-      });
+    // info 合并同帧多 server 的变更，避免每个连接都触发一次全量 reconcile
+    scheduleToolRegistrySync();
   });
 }
 

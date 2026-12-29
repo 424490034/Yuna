@@ -154,6 +154,16 @@ function delayWithCancel(
 }
 
 /**
+ * 让出一次事件循环：把后续任务推到下一个宏任务，
+ * 避免多个同步耗时任务在同一次 tick 里串行占满主线程，导致 RPC/IPC 排队。
+ */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+/**
  * 创建启动协调器。
  * 关键任务串行执行并保留声明顺序；延后任务在放行后串行执行，单个失败重试耗尽后不阻断后续任务。
  */
@@ -269,13 +279,14 @@ export function createStartupCoordinator(
   ): Promise<void> => {
     for (const task of tasks) {
       const outcome = await runSingleTask(task);
-      if (!outcome.failed) {
-        continue;
+      if (outcome.failed) {
+        if (fatal) {
+          throw outcome.error;
+        }
+        options.onTaskError?.(task, outcome.error);
       }
-      if (fatal) {
-        throw outcome.error;
-      }
-      options.onTaskError?.(task, outcome.error);
+      // info 任务间让出事件循环：让启动期的 RPC/IPC 与定时器有机会得到处理，不等整条链跑完
+      await yieldToEventLoop();
     }
   };
 

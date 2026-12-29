@@ -8,7 +8,10 @@ import {
   exportDoctorReportHandler,
   exportDoctorBundleHandler,
 } from '../../server/ai/doctor';
-import { readPerfWatchdogSnapshotHandler } from '../../server/ai/perfWatchdog';
+import {
+  readPerfWatchdogRawSamplesHandler,
+  readPerfWatchdogSnapshotHandler,
+} from '../../server/ai/perfWatchdog';
 
 export default {
   [NodeIPCServerUrl.DoctorRun]: runDoctorHandler,
@@ -18,4 +21,5 @@ export default {
   [NodeIPCServerUrl.DoctorReport]: exportDoctorReportHandler,
   [NodeIPCServerUrl.DoctorExport]: exportDoctorBundleHandler,
   [NodeIPCServerUrl.DoctorPerfWatchdogSnapshot]: readPerfWatchdogSnapshotHandler,
+  [NodeIPCServerUrl.DoctorPerfWatchdogSamples]: readPerfWatchdogRawSamplesHandler,
 };

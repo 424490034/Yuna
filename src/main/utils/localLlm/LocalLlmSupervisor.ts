@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { aiLogger } from '../logger';
 import {
   LOCAL_LLM_ENV_DATA_DIR,
   LOCAL_LLM_ENV_TOKEN,
@@ -1146,6 +1147,8 @@ export class LocalLlmSupervisor {
         process.env.YUNA_LOCAL_LLM_MAX_ACTIVE_MODELS ?? '4',
     };
     let tree: LocalLlmProcessTreeHandle;
+    // info 启动阶段耗时打点：拆开进程拉起 / 握手 / health / capabilities，定位引擎就绪前的长延迟
+    const spawnStartedAt = Date.now();
     try {
       tree = await this.createProcessTree({
         command: plan.command,
@@ -1159,6 +1162,7 @@ export class LocalLlmSupervisor {
         fault: createLocalLlmFault({ code: 'process_spawn_failed' }),
       };
     }
+    const spawnMs = Date.now() - spawnStartedAt;
     this.log('info', 'engine_spawned', { pid: tree.pid });
     tree.stderr?.resume();
     const fail = async (fault: LocalLlmFault): Promise<LocalLlmLaunchResult> => {
@@ -1181,7 +1185,9 @@ export class LocalLlmSupervisor {
     }
 
     // 读取 stdout 单行握手
+    const handshakeStartedAt = Date.now();
     const handshake = await this.readHandshake(tree, signal, this.timings.handshakeTimeoutMs);
+    const handshakeMs = Date.now() - handshakeStartedAt;
     if (!handshake.ok) {
       return fail(handshake.fault);
     }
@@ -1220,6 +1226,7 @@ export class LocalLlmSupervisor {
 
     // 健康探测与能力校验
     const client = this.createHttpClient({ port: handshake.value.port, token });
+    const healthStartedAt = Date.now();
     const health = await this.probeHealth({
       client,
       module,
@@ -1227,13 +1234,16 @@ export class LocalLlmSupervisor {
       attempts: this.timings.healthAttempts,
       timeoutMs: this.timings.healthTimeoutMs,
     });
+    const healthMs = Date.now() - healthStartedAt;
     if (!health.ok) {
       return fail(health.fault);
     }
+    const capabilitiesStartedAt = Date.now();
     const capabilities = await client.capabilities({
       signal,
       timeoutMs: this.timings.capabilitiesTimeoutMs,
     });
+    const capabilitiesMs = Date.now() - capabilitiesStartedAt;
     if (!capabilities.ok) {
       return fail(capabilities.fault);
     }
@@ -1246,6 +1256,9 @@ export class LocalLlmSupervisor {
       );
     }
     this.log('info', 'engine_ready', { pid: tree.pid, port: handshake.value.port });
+    aiLogger.info(
+      `[local-llm-startup] 引擎就绪：spawn=${spawnMs}ms 握手=${handshakeMs}ms health=${healthMs}ms capabilities=${capabilitiesMs}ms`,
+    );
     this.engineSequence += 1;
     return {
       ok: true,

@@ -147,6 +147,21 @@ function linkHostPeersSync(root: string, hostBase: string, peers: Record<string,
     const linkPath = path.join(root, 'node_modules', item.name);
     try {
       fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+      // info 既有链接已指向当前宿主目标：视为幂等满足。
+      // asar 内的包经 junction 无法被 existsSync 探测到 package.json，plan 仍会把它当缺失；
+      // 直接重建会 EEXIST 告警并让每次插件激活都重复尝试，故先按链接目标比对。
+      if (existingLinkTargets(linkPath, item.target)) {
+        linked.push(item.name);
+        continue;
+      }
+      // info 悬空/旧版本链接：仅删除符号链接本身后改指向当前宿主目标，不递归删除目标内容
+      try {
+        if (fs.lstatSync(linkPath).isSymbolicLink()) {
+          fs.unlinkSync(linkPath);
+        }
+      } catch {
+        // info 链接不存在或不可读时按新建处理
+      }
       fs.symlinkSync(item.target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
       linked.push(item.name);
     } catch (error) {
@@ -157,6 +172,29 @@ function linkHostPeersSync(root: string, hostBase: string, peers: Record<string,
     }
   }
   return linked;
+}
+
+/**
+ * 判断已存在的符号链接是否已指向期望目标（含 Windows junction 的 `\\?\` 前缀归一）。
+ *
+ * @param linkPath 链接路径
+ * @param expectedTarget 期望目标绝对路径
+ * @returns 已是指向期望目标的链接时为 true
+ */
+function existingLinkTargets(linkPath: string, expectedTarget: string): boolean {
+  try {
+    if (!fs.lstatSync(linkPath).isSymbolicLink()) {
+      return false;
+    }
+    const raw = fs.readlinkSync(linkPath);
+    const actual = path.resolve(path.dirname(linkPath), raw).replace(/^(\\\\\?|\\\?\?)\\/, '');
+    const expected = path.resolve(expectedTarget).replace(/^(\\\\\?|\\\?\?)\\/, '');
+    const normalize = (value: string): string =>
+      process.platform === 'win32' ? value.toLowerCase() : value;
+    return normalize(actual) === normalize(expected);
+  } catch {
+    return false;
+  }
 }
 
 /**

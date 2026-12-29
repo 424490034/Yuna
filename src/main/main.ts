@@ -115,6 +115,12 @@ const logReadyStageModuleFailure = (failure: MainLazyModuleFailure): void => {
 // info 桌宠主题 IPC 早注册：主窗口先于桌宠窗口上报主题时也能缓存
 registerPetThemeIpc();
 
+// info 启动阶段打点：入口模块求值时的进程 uptime，用于区分 Electron 启动 / 模块求值 / app ready 各段耗时
+// info 主进程 bundle 最顶部（vite banner）写入的进程 uptime，用来把 Electron 启动与静态依赖求值分开
+const mainBundleUptimeMs =
+  (globalThis as { __YUNA_MAIN_BUNDLE_UPTIME_MS?: number }).__YUNA_MAIN_BUNDLE_UPTIME_MS;
+const mainEntryUptimeMs = Math.round(process.uptime() * 1000);
+
 // info 就绪阶段须在页面加载前完成注册的延迟模块：模块求值期即并行预载，失败降级为 null
 const readyStageLazyModulesPromise = Promise.all([
   loadMainLazyModuleSafely({
@@ -366,6 +372,9 @@ if (!gotTheLock) {
   initMcpProtocolHandler();
   // 创建主窗口
   app.on('ready', async () => {
+    log.info(
+      `[startup] app ready：进程 uptime ${Math.round(process.uptime() * 1000)}ms（bundle 起点 ${mainBundleUptimeMs ?? 'n/a'}ms，入口模块求值前 ${mainEntryUptimeMs}ms）`,
+    );
     processErrorListen();
     // info 窗口渲染进程崩溃恢复（结构化日志 + 自动重载 + 反复崩溃提示）：
     // info 动态引入，避免与 yunaAppWindow（静态依赖 main.ts）形成静态循环依赖
@@ -416,6 +425,9 @@ if (!gotTheLock) {
     } else {
       // info 直接进入主窗口；下载中心使用须知与语言选择在下载中心内联展示
       // info 启动链异常必须可见：未捕获时会静默丢弃，表现为「窗口在但后台服务全没起来」
+      log.info(
+        `[startup] 准备创建主窗口：进程 uptime ${Math.round(process.uptime() * 1000)}ms`,
+      );
       void createWindow().catch((error) => {
         log.error('[startup] 主窗口初始化失败:', error);
         console.error('[startup] 主窗口初始化失败:', error);
@@ -853,15 +865,74 @@ const warmupCordisRuntimeTask = async (): Promise<void> => {
  * 构建主进程通用延后任务：daemon/Gateway/LSP/依赖扫描与预热统一在首帧后执行。
  * 顺序保证网络预热先于 Gateway、二进制依赖扫描先于 Gateway。
  */
+// info 后台启动本地 LLM 服务：引擎握手/健康探测可达数秒，只启动不等待，避免独占延后任务链
+const startLocalLlmServiceInBackground = async (): Promise<void> => {
+  const { startLocalLlmService } = await import(
+    './utils/localLlm/LocalLlmServiceRuntime'
+  );
+  const startedAt = Date.now();
+  void startLocalLlmService()
+    .then(() => {
+      log.info(`[startup] 本地 LLM 服务后台初始化完成，用时 ${Date.now() - startedAt}ms`);
+    })
+    .catch((error) => {
+      log.warn('[startup] 本地 LLM 服务后台初始化异常:', error);
+    });
+};
+
+/**
+ * 后台执行预热任务：不 await 完成，避免阻塞延后队列；
+ * 失败按 DEFERRED_TASK_RETRY 重试后仅告警（预热失败不影响主流程）。
+ * @param name 任务名（日志标识）
+ * @param task 预热执行体
+ */
+const runWarmupInBackground = (name: string, task: () => Promise<void>): void => {
+  const maxAttempts = Math.max(1, DEFERRED_TASK_RETRY.maxAttempts ?? 1);
+  const retryDelayMs = Math.max(0, DEFERRED_TASK_RETRY.delayMs ?? 0);
+  void (async () => {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await task();
+        return;
+      } catch (error) {
+        if (attempt >= maxAttempts) {
+          log.warn(`[startup] 后台预热 ${name} 失败:`, error);
+          return;
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, retryDelayMs));
+      }
+    }
+  })();
+};
+
+/** create-program-folder 关键任务：打点区分延迟模块加载与目录初始化耗时 */
+const createProgramFolderTask = async (): Promise<void> => {
+  const startedAt = Date.now();
+  const { createProgramFolder } = await mainLazyModules.programData.load();
+  const loadedAt = Date.now();
+  await createProgramFolder();
+  log.info(
+    `[startup] programData 阶段：load=${loadedAt - startedAt}ms，run=${Date.now() - loadedAt}ms`,
+  );
+};
+
 const createSharedDeferredTasks = (
   win: BrowserWindow | null,
 ): StartupTask[] => [
+  {
+    // info 系统信息 WMI 查询秒级，是 computer 路由首屏长尾的主因：放到延后队列最前，
+    // info 让首屏请求命中在途合流/缓存，不再排在网关、下载桥、知识库恢复等任务之后
+    name: 'warmup-system-info',
+    phase: 'deferred',
+    // info 纯缓存预热：后台执行，不阻塞后续延后任务
+    run: () => runWarmupInBackground('warmup-system-info', warmupSystemInfoTask),
+  },
   { name: 'warmup-network', phase: 'deferred', run: warmupNetworkTask },
   {
     name: 'warmup-cordis-runtime',
     phase: 'deferred',
-    run: warmupCordisRuntimeTask,
-    retry: DEFERRED_TASK_RETRY,
+    // info 纯预热：后台执行，首次打开生态/插件页时命中同一在途启动 Promise
+    run: () => runWarmupInBackground('warmup-cordis-runtime', warmupCordisRuntimeTask),
   },
   {
     name: 'warmup-chat-tokenizer',
@@ -905,11 +976,6 @@ const createSharedDeferredTasks = (
     run: scanDesktopLnkTrayTask,
     retry: DEFERRED_TASK_RETRY,
   },
-  {
-    name: 'warmup-system-info',
-    phase: 'deferred',
-    run: warmupSystemInfoTask,
-  },
 ];
 
 /**
@@ -948,23 +1014,33 @@ const createLiveStreamIpcTask = (): StartupTask => ({
 });
 
 /** 启动任务状态变更日志：延迟项可在日志中观测，不会变成孤儿 */
+// info 启动任务耗时打点：记录每个任务开始时刻，完成/失败时输出持续毫秒数，供后续定位启动阻塞
+const startupTaskStartedAt = new Map<string, number>();
 const logStartupTaskStatus = (state: StartupTaskState): void => {
   if (state.status === 'running') {
+    startupTaskStartedAt.set(state.name, Date.now());
     log.info(`[startup] 任务开始: ${state.name}（第 ${state.attempts} 次）`);
     return;
   }
   if (state.status === 'succeeded') {
-    log.info(`[startup] 任务完成: ${state.name}（尝试 ${state.attempts} 次）`);
+    const startedAt = startupTaskStartedAt.get(state.name);
+    startupTaskStartedAt.delete(state.name);
+    const elapsedLabel = startedAt === undefined ? '' : `，用时 ${Date.now() - startedAt}ms`;
+    log.info(`[startup] 任务完成: ${state.name}（尝试 ${state.attempts} 次${elapsedLabel}）`);
     return;
   }
   if (state.status === 'failed') {
+    const startedAt = startupTaskStartedAt.get(state.name);
+    startupTaskStartedAt.delete(state.name);
+    const elapsedLabel = startedAt === undefined ? '' : `，用时 ${Date.now() - startedAt}ms`;
     log.warn(
-      `[startup] 任务失败: ${state.name}（尝试 ${state.attempts} 次）`,
+      `[startup] 任务失败: ${state.name}（尝试 ${state.attempts} 次${elapsedLabel}）`,
       state.error,
     );
     return;
   }
   if (state.status === 'skipped') {
+    startupTaskStartedAt.delete(state.name);
     log.info(`[startup] 任务已跳过: ${state.name}`);
   }
 };
@@ -997,6 +1073,8 @@ const createWindow = async () => {
       ? getAssetResourcePath('icon.ico')
       : getAssetResourcePath('icon.png');
 
+  // info 建窗阶段打点：把窗口实例创建、平台注册、历史会话归集各自耗时分开，定位 ready 前的主线程等待
+  const windowCreateStartedAt = Date.now();
   mainWindow = new BrowserWindow({
     show: false,
     icon: appIconPath,
@@ -1009,9 +1087,13 @@ const createWindow = async () => {
 
   // info 捕获当前窗口引用，避免异步阶段模块级 mainWindow 被清空后访问失效
   const win = mainWindow;
+  log.info(
+    `[startup] 主窗口实例创建：${Date.now() - windowCreateStartedAt}ms，进程 uptime ${Math.round(process.uptime() * 1000)}ms`,
+  );
 
   // info 主窗口登记为 yuna 平台窗口：终端 AI 抽屉发送 chat:send 后，
   // info ide-chat 流式/审批事件可凭 URL 中的 yunaWinId 定向投递回本窗口
+  const platformWindowStartedAt = Date.now();
   const { registerYunaPlatformWindow } =
     await mainLazyModules.yunaAppWindow.load();
   const mainWindowUrl = registerYunaPlatformWindow(
@@ -1019,6 +1101,7 @@ const createWindow = async () => {
     'host',
     resolveHtmlPath('index.html'),
   ).url;
+  log.info(`[startup] 主窗口平台注册：${Date.now() - platformWindowStartedAt}ms`);
 
   // info 先注册 ready-to-show 事件，再 loadURL，确保能捕获到事件
   mainWindow.once('ready-to-show', async () => {
@@ -1141,7 +1224,13 @@ const createWindow = async () => {
       .catch((error) => log.warn('[Log] 过期日志清理跳过:', error));
   });
 
+  // info 先加载页面（开机动画先出现），不等待历史会话归集期间的大模块加载：
+  // info 此时 nodeServer 尚未启动，渲染层无法抢先读到正在迁移的快照，顺序安全
+  mainWindow.loadURL(mainWindowUrl);
+  log.info(`[startup] 页面开始加载：进程 uptime ${Math.round(process.uptime() * 1000)}ms`);
+
   // info 确保 yuna-ai 全局工作区目录，并把无法归属抽屉的历史会话归集到 legacy
+  const legacyMigrationStartedAt = Date.now();
   try {
     const { migrateLegacyThreadsOnBoot } =
       await mainLazyModules.legacyThreadMigration.load();
@@ -1157,9 +1246,7 @@ const createWindow = async () => {
       err instanceof Error ? err.message : String(err),
     );
   }
-
-  // info 立即加载页面（先显示开机动画，后端关键链路与后台恢复在加载后推进）
-  mainWindow.loadURL(mainWindowUrl);
+  log.info(`[startup] 历史会话归集：${Date.now() - legacyMigrationStartedAt}ms`);
 
   /** Express 关闭函数（窗口关闭时释放端口） */
   let closeExpress: (() => void) | undefined;
@@ -1187,10 +1274,7 @@ const createWindow = async () => {
     {
       name: 'create-program-folder',
       phase: 'critical',
-      run: async () => {
-        const { createProgramFolder } = await mainLazyModules.programData.load();
-        await createProgramFolder();
-      },
+      run: createProgramFolderTask,
     },
     {
       name: 'init-trace',
@@ -1247,13 +1331,7 @@ const createWindow = async () => {
       // info 初始化本地 LLM 服务：无配置或启动失败只进入快照与诊断，不阻断宿主启动
       name: 'start-local-llm-service',
       phase: 'deferred',
-      retry: DEFERRED_TASK_RETRY,
-      run: async () => {
-        const { startLocalLlmService } = await import(
-          './utils/localLlm/LocalLlmServiceRuntime'
-        );
-        await startLocalLlmService();
-      },
+      run: startLocalLlmServiceInBackground,
     },
     {
       name: 'sync-download-cli-endpoint',
@@ -1482,10 +1560,7 @@ const createIdeDebugSession = async () => {
     {
       name: 'create-program-folder',
       phase: 'critical',
-      run: async () => {
-        const { createProgramFolder } = await mainLazyModules.programData.load();
-        await createProgramFolder();
-      },
+      run: createProgramFolderTask,
     },
     {
       name: 'init-trace',
@@ -1528,13 +1603,7 @@ const createIdeDebugSession = async () => {
       // info 初始化本地 LLM 服务：无配置或启动失败只进入快照与诊断，不阻断宿主启动
       name: 'start-local-llm-service',
       phase: 'deferred',
-      retry: DEFERRED_TASK_RETRY,
-      run: async () => {
-        const { startLocalLlmService } = await import(
-          './utils/localLlm/LocalLlmServiceRuntime'
-        );
-        await startLocalLlmService();
-      },
+      run: startLocalLlmServiceInBackground,
     },
     {
       // info IDE 调试会话同样初始化下载引擎，确保下载中心可用

@@ -7,7 +7,6 @@
 import { BrowserWindow } from 'electron';
 import { IpcMainKey } from '../../consts';
 import { ipcMainHandle } from '../ipcMain';
-import { getOrCreateLocalLlmService } from '../../utils/localLlm/LocalLlmServiceRuntime';
 import {
   pickLocalLlmDatasetInputFile,
   pickLocalLlmModuleFile,
@@ -17,28 +16,39 @@ import {
 // 是否已经完成注册，避免多个窗口入口重复绑定
 let registered = false;
 
+/**
+ * 按需加载本地 LLM 运行时：启动期不静态引入约 200KB 的服务模块，首次 IPC 调用再加载。
+ * @returns 本地 LLM 运行时模块
+ */
+async function loadLocalLlmRuntime(): Promise<typeof import('../../utils/localLlm/LocalLlmServiceRuntime')> {
+  return import('../../utils/localLlm/LocalLlmServiceRuntime');
+}
+
 // 注册本地 LLM IPC 通道
 export function registerLocalLlmIpc(): void {
   if (registered) {
     return;
   }
   registered = true;
-  ipcMainHandle(IpcMainKey.LocalLlmSubscribe, (event) => {
+  ipcMainHandle(IpcMainKey.LocalLlmSubscribe, async (event) => {
     try {
+      const { getOrCreateLocalLlmService } = await loadLocalLlmRuntime();
       getOrCreateLocalLlmService().subscribeSubscriber(event.sender);
     } catch {
       // 订阅失败不得影响渲染层其他能力
     }
   });
-  ipcMainHandle(IpcMainKey.LocalLlmUnsubscribe, (event) => {
+  ipcMainHandle(IpcMainKey.LocalLlmUnsubscribe, async (event) => {
     try {
+      const { getOrCreateLocalLlmService } = await loadLocalLlmRuntime();
       getOrCreateLocalLlmService().unsubscribeSubscriber(event.sender.id);
     } catch {
       // 退订失败不得影响渲染层其他能力
     }
   });
-  ipcMainHandle(IpcMainKey.LocalLlmSnapshotRequest, () => {
+  ipcMainHandle(IpcMainKey.LocalLlmSnapshotRequest, async () => {
     try {
+      const { getOrCreateLocalLlmService } = await loadLocalLlmRuntime();
       return getOrCreateLocalLlmService().getSnapshot();
     } catch {
       return null;

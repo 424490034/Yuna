@@ -16,6 +16,7 @@ import {
   type PerfAlertLogger,
   type PerfMetricName,
   type PerfRuntimeSample,
+  type PerfWatchdogRawSamples,
   type PerfThresholdEvaluation,
   type PerfWatchdogSnapshot,
 } from './perfWatchdogCore';
@@ -101,6 +102,11 @@ export function samplePerfRuntimeStats(): PerfRuntimeSample {
 /** 读取看门狗快照 */
 export function readPerfWatchdogSnapshot(): PerfWatchdogSnapshot {
   return getPerfWatchdog().snapshot();
+}
+
+/** 读取看门狗窗口内原始采样（供导出 JSON/CSV） */
+export function readPerfWatchdogRawSamples(): PerfWatchdogRawSamples {
+  return getPerfWatchdog().exportRawSamples();
 }
 
 /** 订阅看门狗告警 */

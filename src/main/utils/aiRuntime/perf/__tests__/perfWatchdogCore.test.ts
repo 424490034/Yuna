@@ -111,6 +111,17 @@ describe('PerfWatchdog 阈值判定', () => {
     watchdog.record('heap', 150);
     expect(alerts).toHaveLength(2);
     expect(alerts[1].suppressed).toBe(2);
+    // info 冷却抑制明细保留时间 / 对象 / 实测值 / 阈值，供复盘
+    const suppressionSnapshot = watchdog.snapshot();
+    expect(suppressionSnapshot.recentSuppressions).toHaveLength(2);
+    expect(suppressionSnapshot.recentSuppressions[0]).toMatchObject({
+      at: 200,
+      metric: 'heap',
+      mode: 'latest',
+      value: 150,
+      threshold: 100,
+    });
+    expect(suppressionSnapshot.recentSuppressions[1]).toMatchObject({ at: 400 });
   });
 
   it('取消订阅后不再收到告警', () => {
@@ -208,6 +219,72 @@ describe('PerfWatchdog 运行时采样与定时器', () => {
     expect(Object.keys(snapshot.metrics).sort()).toEqual([...PERF_METRIC_NAMES].sort());
     expect(snapshot.metrics.rpc.limit).toBe(DEFAULT_PERF_THRESHOLDS.rpc.limit);
     expect(snapshot.metrics.heap.mode).toBe('latest');
+  });
+
+  it('P95 指标样本不足观察门槛时为 sampleSufficient=false，达到 20 个后为 true', () => {
+    const watchdog = new PerfWatchdog();
+    for (let index = 0; index < 19; index += 1) {
+      watchdog.record('rpc', 10);
+    }
+    expect(watchdog.snapshot().metrics.rpc.sampleSufficient).toBe(false);
+    watchdog.record('rpc', 10);
+    expect(watchdog.snapshot().metrics.rpc.sampleSufficient).toBe(true);
+  });
+
+  it('latest 指标按 minSamples 判定，首个样本即可判定', () => {
+    const watchdog = new PerfWatchdog();
+    watchdog.record('heap', 1);
+    expect(watchdog.snapshot().metrics.heap.sampleSufficient).toBe(true);
+  });
+
+  it('维度快照同样带 sampleSufficient 字段', () => {
+    const watchdog = new PerfWatchdog();
+    watchdog.record('rpc', 10, { routeGroup: 'computer', ioClass: 'normal', stream: false });
+    const dimensions = watchdog.snapshot().dimensions;
+    const key = Object.keys(dimensions)[0];
+    expect(key).toBeDefined();
+    expect(dimensions[key].sampleSufficient).toBe(false);
+  });
+
+  it('快照带窗口容量、最后样本时间与慢样本数', () => {
+    const clock = createClock(1000);
+    const watchdog = new PerfWatchdog({
+      now: clock.now,
+      thresholds: { rpc: { limit: 100, mode: 'p95' } },
+    });
+    watchdog.record('rpc', 50);
+    clock.advance(500);
+    watchdog.record('rpc', 200);
+    watchdog.record('rpc', 150, {
+      routeGroup: 'computer',
+      ioClass: 'normal',
+      stream: false,
+    });
+    const snapshot = watchdog.snapshot();
+    expect(snapshot.windowCapacity).toBeGreaterThan(0);
+    expect(snapshot.metrics.rpc.windowCapacity).toBe(snapshot.windowCapacity);
+    expect(snapshot.metrics.rpc.lastSampleAt).toBe(1500);
+    expect(snapshot.metrics.rpc.slowSampleCount).toBe(2);
+    const dimension = Object.values(snapshot.dimensions)[0];
+    expect(dimension).toBeDefined();
+    expect(dimension.windowCapacity).toBeGreaterThan(0);
+    expect(dimension.lastSampleAt).toBe(1500);
+    expect(dimension.slowSampleCount).toBe(1);
+  });
+
+  it('exportRawSamples 返回窗口内原始样本（总览与维度）', () => {
+    const watchdog = new PerfWatchdog({ now: () => 1_000 });
+    watchdog.record('rpc', 50);
+    watchdog.record('rpc', 60);
+    watchdog.record('rpc', 70, {
+      routeGroup: 'computer',
+      ioClass: 'normal',
+      stream: false,
+    });
+    const raw = watchdog.exportRawSamples();
+    expect(raw.capturedAt).toBe(1_000);
+    expect(raw.metrics.rpc).toEqual([50, 60, 70]);
+    expect(Object.values(raw.dimensions)[0]).toEqual([70]);
   });
 
   it('resetMetrics 清空窗口与冷却状态', () => {

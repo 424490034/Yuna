@@ -1326,6 +1326,8 @@ export enum NodeIPCServerUrl {
   DoctorExport = '/ai/doctor/export',
   // info 性能看门狗诊断快照（只读）
   DoctorPerfWatchdogSnapshot = '/ai/doctor/perf-watchdog',
+  // info 性能看门狗原始采样（导出 JSON/CSV）
+  DoctorPerfWatchdogSamples = '/ai/doctor/perf-watchdog-samples',
   // info DeepSeek Harness（DSH）托管服务（Web UI 启动/停止/状态轮询）
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',

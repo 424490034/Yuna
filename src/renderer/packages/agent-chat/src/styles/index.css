@@ -49164,6 +49164,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   background: color-mix(in srgb, var(--void-status-danger) 16%, transparent);
 }
 
+.ref-settings-perf-status.is-observing {
+  color: var(--void-status-warning);
+  background: color-mix(in srgb, var(--void-status-warning) 14%, transparent);
+}
+
 .ref-settings-perf-meter {
   display: inline-block;
   width: 72px;

@@ -19,6 +19,8 @@ const mockRemove = jest.fn();
 const mockRecreate = jest.fn();
 // info 工具注册替身
 const mockRegisterMcpTools = jest.fn();
+// info 全量工具同步替身
+const mockSyncMcpToolsToRegistry = jest.fn();
 // info 启用判定替身
 const mockIsBuiltinServerEnabled = jest.fn();
 
@@ -52,7 +54,7 @@ jest.mock('../builtins/registry', () => ({
 jest.mock('../McpToolAdapter', () => ({
   registerMcpTools: (...args: unknown[]) => mockRegisterMcpTools(...args),
   unregisterMcpTools: jest.fn(),
-  syncMcpToolsToRegistry: jest.fn(),
+  syncMcpToolsToRegistry: (...args: unknown[]) => mockSyncMcpToolsToRegistry(...args),
 }));
 
 jest.mock('../builtins/builtinSettings', () => ({
@@ -120,6 +122,51 @@ describe('mcpBuiltinLazyService', () => {
     expect(mockSetOnToolListChanged).toHaveBeenCalledTimes(1);
     expect(mockGetOrCreate).not.toHaveBeenCalled();
     expect(mockConnectBuiltin).not.toHaveBeenCalled();
+  });
+
+  it('同一窗口内多个工具列表变更只触发一次全量 reconcile', async () => {
+    jest.useFakeTimers();
+    try {
+      const { initMcpBuiltinLazyService } = await import('../mcpBuiltinLazyService');
+      initMcpBuiltinLazyService();
+      const onChange = mockSetOnToolListChanged.mock.calls[0][0] as (serverId: string) => void;
+      onChange('builtin.a');
+      onChange('builtin.b');
+      onChange('builtin.a');
+      expect(mockSyncMcpToolsToRegistry).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(60);
+      expect(mockSyncMcpToolsToRegistry).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('同步进行中到来的变更在收尾后合并补跑一次', async () => {
+    jest.useFakeTimers();
+    try {
+      let release: () => void = () => undefined;
+      mockSyncMcpToolsToRegistry.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      const { initMcpBuiltinLazyService } = await import('../mcpBuiltinLazyService');
+      initMcpBuiltinLazyService();
+      const onChange = mockSetOnToolListChanged.mock.calls[0][0] as (serverId: string) => void;
+      onChange('builtin.a');
+      await jest.advanceTimersByTimeAsync(60);
+      expect(mockSyncMcpToolsToRegistry).toHaveBeenCalledTimes(1);
+      // info 进行中连续上报只记一次待同步，不叠加多次全量同步
+      onChange('builtin.b');
+      onChange('builtin.a');
+      release();
+      await jest.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(60);
+      expect(mockSyncMcpToolsToRegistry).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('首次使用时创建实例、连接并注册工具', async () => {

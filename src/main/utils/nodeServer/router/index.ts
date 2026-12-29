@@ -92,7 +92,6 @@ import SchedulerRouter from './ai/scheduler';
 // info API 网关管理 - 子路由
 import GatewayRouter from './ai/gateway';
 // info 本地 LLM 管理 - 子路由
-import LocalLlmRouter from './localLlm';
 // info Super Agent 外部模块加载管理 - 子路由
 import SuperAgentModuleRouter from './superAgentModule';
 
@@ -533,7 +532,6 @@ const eagerLogicStrategy: Record<string, unknown> = {
   ...ChannelsRouter,
   ...SchedulerRouter,
   ...GatewayRouter,
-  ...LocalLlmRouter,
   ...SuperAgentModuleRouter,
   // info Notepad 编辑器 - 子路由
   ...NotepadRouter,

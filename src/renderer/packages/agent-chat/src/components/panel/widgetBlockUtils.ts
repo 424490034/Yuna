@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dynamic-ui 围栏渲染工具：围栏语言判定与沙箱 iframe srcDoc 组装。
  * 围栏契约见内置技能 dynamic-ui（SKILL.md）：```dynamic-ui 围栏 body 为完整 widget HTML，
  * 由宿主注入主题（data-widget-theme）、IDE 主题色板（--void-* 映射 inline 覆盖模型 token）、
@@ -25,6 +25,14 @@ export const WIDGET_RESIZE_FLUSH_INTERVAL_MS = 120;
 
 /** 高度上报静默收敛时间（ms）：停止上报后强制应用最后一次 1-3px 漂移，避免底部被裁 */
 export const WIDGET_RESIZE_SETTLE_MS = 240;
+
+/**
+ * 内容高度测量态样式：临时解除 html/body 与 widget 根容器的视口高度约束。
+ * widget 常用 min-height:100vh / height:100% 让人工布局占满 iframe，但 iframe 高度由内容决定，
+ * 不解除就会把上报高度锁死在当前视口（初始 220px）导致正文被裁。
+ * 仅用于同步测量，测完立即移除类名，不改变 widget 正常运行时的布局语义。
+ */
+const WIDGET_MEASURE_CSS = `html.__dui-measure,html.__dui-measure body{height:auto!important;min-height:0!important;max-height:none!important;}html.__dui-measure [data-dynamic-ui-widget],html.__dui-measure #widget-stream-root,html.__dui-measure body>*{height:auto!important;min-height:0!important;max-height:none!important;}`;
 
 /** 外部脚本 CDN 白名单：与 SKILL.md 输出契约一致，其余外部脚本源被 CSP 拦截 */
 const WIDGET_SCRIPT_CDN_ALLOWLIST = [
@@ -250,7 +258,33 @@ function postHeight(){
   if(!b){return;}
   // info 只取 body 自身渲染高（rect+scrollHeight）：docEl.scrollHeight 在 overflow:hidden 下返回 max(内容,视口)，
   // iframe 被撑大后视口随之变大 → 高度只涨不缩（棘轮效应）→ 底部永久空白
-  var h=Math.ceil(Math.max(b.getBoundingClientRect().height,b.scrollHeight))+2;
+	// info 内容高度测量：先按正常布局量；若 body 高度正好等于 iframe 视口，说明 widget 用了
+	// 100vh/100% 的视口锁定布局，此时必须改用解除约束后的自然内容高度，否则高度永远等于初始视口。
+	function measureContentHeight(){
+	  var root=document.documentElement;
+	  var natural=Math.max(b.getBoundingClientRect().height,b.scrollHeight);
+	  var viewportBound=Math.abs(natural-window.innerHeight)<=2;
+	  var measured=natural;
+	  try{
+	    root.classList.add('__dui-measure');
+	    var bodyRect=b.getBoundingClientRect();
+	    var loose=Math.max(bodyRect.height,b.scrollHeight);
+	    // info 兜底：后代被内部 overflow:hidden 裁掉的绝对定位内容，用可见盒最大底边纳回高度
+	    var nodes=b.querySelectorAll('*');
+	    for(var i=0;i<nodes.length;i++){
+	      var r=nodes[i].getBoundingClientRect();
+	      if(r.width<=0&&r.height<=0){continue;}
+	      var bottom=r.bottom-bodyRect.top;
+	      if(bottom>loose){loose=bottom;}
+	    }
+	    measured=viewportBound?loose:Math.max(natural,loose);
+	  }catch(e){
+	    measured=natural;
+	  }
+	  try{root.classList.remove('__dui-measure');}catch(e){}
+	  return measured;
+	}
+	var h=Math.ceil(measureContentHeight())+2;
   if(!Number.isFinite(h)||h<=0){return;}
   try{
     window.parent.postMessage({source:'dynamic-ui-widget',nonce:NONCE,type:'resize',height:h},'*');
@@ -278,6 +312,21 @@ try{
   if(w){ro.observe(w);}
 }catch(e){window.addEventListener('resize',postHeight);}
 window.addEventListener('load',postHeight);
+// info 晚到内容：字体/本地异步渲染/异步脚本完成后再量一次；MutationObserver 150ms 合帧
+try{
+  if(document.fonts&&document.fonts.ready){document.fonts.ready.then(postHeight,function(){});}
+}catch(e){}
+window.addEventListener('pageshow',postHeight);
+try{
+  var measureQueued=false;
+  var scheduleMeasure=function(){
+    if(measureQueued){return;}
+    measureQueued=true;
+    setTimeout(function(){measureQueued=false;postHeight();},150);
+  };
+  var mo=new MutationObserver(scheduleMeasure);
+  mo.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true});
+}catch(e){}
 window.addEventListener('message',function(ev){
   var d=ev&&ev.data;
   if(!d||d.source!=='dynamic-ui-host'||d.nonce!==NONCE){return;}
@@ -439,7 +488,7 @@ export function buildWidgetSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:var(--surface,transparent);}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:var(--surface,transparent);}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}${WIDGET_MEASURE_CSS}</style></head><body>${html}${bootstrap}</body></html>`;
 }
 
 /**
@@ -496,7 +545,31 @@ function postHeight(){
   if(!b){return;}
   // info 只取 body 自身渲染高（rect+scrollHeight）：docEl.scrollHeight 在 overflow:hidden 下返回 max(内容,视口)，
   // iframe 被撑大后视口随之变大 → 高度只涨不缩（棘轮效应）→ 底部永久空白
-  var h=Math.ceil(Math.max(b.getBoundingClientRect().height,b.scrollHeight))+2;
+	// info 与完整沙箱同口径：解除视口高度约束后再量内容高，避免 100vh 布局锁死在初始视口
+	function measureContentHeight(){
+	  var root=document.documentElement;
+	  var natural=Math.max(b.getBoundingClientRect().height,b.scrollHeight);
+	  var viewportBound=Math.abs(natural-window.innerHeight)<=2;
+	  var measured=natural;
+	  try{
+	    root.classList.add('__dui-measure');
+	    var bodyRect=b.getBoundingClientRect();
+	    var loose=Math.max(bodyRect.height,b.scrollHeight);
+	    var nodes=b.querySelectorAll('*');
+	    for(var i=0;i<nodes.length;i++){
+	      var r=nodes[i].getBoundingClientRect();
+	      if(r.width<=0&&r.height<=0){continue;}
+	      var bottom=r.bottom-bodyRect.top;
+	      if(bottom>loose){loose=bottom;}
+	    }
+	    measured=viewportBound?loose:Math.max(natural,loose);
+	  }catch(e){
+	    measured=natural;
+	  }
+	  try{root.classList.remove('__dui-measure');}catch(e){}
+	  return measured;
+	}
+	var h=Math.ceil(measureContentHeight())+2;
   if(!Number.isFinite(h)||h<=0){return;}
   try{
     window.parent.postMessage({source:'dynamic-ui-widget',nonce:NONCE,type:'resize',height:h},'*');
@@ -566,7 +639,7 @@ export function buildStreamingSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:var(--surface,transparent);}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:var(--surface,transparent);}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}${WIDGET_MEASURE_CSS}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
 }
 
 /**

@@ -354,6 +354,9 @@ export default defineConfig({
                 // 这让 asar 内的模块（如 ajv@8）能找到 app.asar.unpacked 中的依赖
                 // （json-schema-traverse 等），修复 pnpm 虚拟存储 + asar 导致的模块缺失。
                 banner: [
+                  '// -- main bundle start uptime (injected by vite.config.ts) --',
+                  // info banner 会注入到每个 chunk：只让最早执行的一次（入口）写入，避免后续 chunk 覆盖起点
+                  'if (globalThis.__YUNA_MAIN_BUNDLE_UPTIME_MS === undefined) globalThis.__YUNA_MAIN_BUNDLE_UPTIME_MS = Math.round(process.uptime() * 1000);',
                   '// -- NODE_PATH bootstrap (injected by vite.config.ts) --',
                   'const __np = require("path");',
                   'if (process.resourcesPath && __dirname.includes(".asar")) {',
