@@ -2,6 +2,8 @@
 
 日期：2026-12-29
 
+> 后续：2026-12-30 引入 `@copylee/dsh-office` 后已实际完成 9 页演讲 PPT，见 [增强插件搜索与演讲 PPT 实机验证](./2026-12-30-cua-enhancement-ppt.md)。本报告保留当时的 cua_flow 观察结果。
+
 ## 结论
 
 - `cua_flow` 已接入 Yuna 的 Cordis / dsh-cua 链路，提供 `observe`、`apply`、`wait`、`status` 四种操作，一次调用内可完成定位、写入/勾选/选择、点击、回读与等待。

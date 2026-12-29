@@ -129,9 +129,9 @@ function splitXdevExecuteResult(result: unknown): {
 					textParts.push(block.text);
 					continue;
 				}
-				// info file-data（AI SDK）与 image 均为图片载体，统一转为图片块
+				// info file-data（AI SDK）、image 与 media（宿主官方工具桥）均为图片载体，统一转为图片块
 				if (
-					(block.type === 'file-data' || block.type === 'image') &&
+					(block.type === 'file-data' || block.type === 'image' || block.type === 'media') &&
 					typeof block.data === 'string'
 				) {
 					images.push({

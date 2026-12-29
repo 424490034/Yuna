@@ -25,6 +25,7 @@
 *.otf   binary
 *.pdf   binary
 *.png   binary
+*.pptx  binary
 *.rar   binary
 *.so    binary
 *.tgz   binary

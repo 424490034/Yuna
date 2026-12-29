@@ -156,6 +156,28 @@ describe('挂载计划核心', () => {
 		expect(result.images).toEqual([{ data: 'AAAA', mimeType: 'image/png' }]);
 	});
 
+	it('toXdevToolInstance：官方工具桥 media 图片块经 xd:// 同样透传', async () => {
+		// info 官方工具桥将附件图片编码为 media 块（例如 office_render 的页面图片）；
+		//      xd:// 设备适配若只认 file-data/image，模型就看不到渲染图，只能退回坐标截图。
+		const entry: Parameters<typeof toXdevToolInstance>[0] = {
+			name: 'official-render',
+			tool: {
+				execute: async () => ({
+					type: 'content',
+					value: [
+						{ type: 'text', text: 'PowerPoint slide 1, 1100×619.' },
+						{ type: 'media', data: 'BBBB', mediaType: 'image/png' },
+					],
+				}),
+			},
+			summary: '渲染结果',
+			dynamic: true,
+		};
+		const result = await toXdevToolInstance(entry).execute({});
+		expect(result.text).toBe('PowerPoint slide 1, 1100×619.');
+		expect(result.images).toEqual([{ data: 'BBBB', mimeType: 'image/png' }]);
+	});
+
 });
 
 /** 构建分层灰度工具集（传输/豁免/essential/档表 discoverable 混合） */
