@@ -1,0 +1,1071 @@
+diff --git a/lib/index.js b/lib/index.js
+index 23c508107915d81d4d9144adaedda2e3bde7ee36..72948e0e1a1e5d0282e577aba65f41c5b0d4fb9c 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -1,232 +1,404 @@
+-import { createHash, randomBytes } from "node:crypto";
+-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+-import { dirname } from "node:path";
+-import { setTimeout as setTimeout$1 } from "node:timers/promises";
+-import { HarnessError } from "@deepseek-ai/dsh-error";
+-//#region lib/types/index.js
+ /**
+-* Publishes complete files by sibling rename. Hold the cross-process lock across the entire
+-* read-modify-write operation to avoid lost updates. Readers need no lock.
+-* @see [Coordinating writers](../README.md#coordinating-writers)
+-* @module @deepseek-ai/dsh-atomic-write
+-*/
+-const WINDOWS_TRANSIENT_RENAME_ERRORS = new Set([
+-	"EACCES",
+-	"EBUSY",
+-	"EPERM"
+-]);
++ * Publishes complete files by sibling rename. Hold the cross-process lock across the entire
++ * read-modify-write operation to avoid lost updates. Readers need no lock.
++ * @see [Coordinating writers](../README.md#coordinating-writers)
++ * @module @deepseek-ai/dsh-atomic-write
++ */
++import { createHash, randomBytes } from 'node:crypto';
++import { lstat, mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
++import { dirname } from 'node:path';
++import { setTimeout as wait } from 'node:timers/promises';
++import { HarnessError } from '@deepseek-ai/dsh-error';
++const WINDOWS_TRANSIENT_RENAME_ERRORS = new Set(['EACCES', 'EBUSY', 'EPERM']);
+ const WINDOWS_RENAME_RETRY_INITIAL_MS = 20;
+ const WINDOWS_RENAME_RETRY_MAX_MS = 200;
+ const WINDOWS_RENAME_RETRY_LIMIT = 8;
+ /** Whether Windows reported temporary interference with an atomic replacement. */
+ function isTransientWindowsRenameError(error) {
+-	if (process.platform !== "win32") return false;
+-	return WINDOWS_TRANSIENT_RENAME_ERRORS.has(error?.code ?? "");
++    if (process.platform !== 'win32')
++        return false;
++    return WINDOWS_TRANSIENT_RENAME_ERRORS.has(error?.code ?? '');
+ }
+ /** Replace the target after bounded retries for transient Windows interference. */
+ async function renameAtomicTemp(temp, filename) {
+-	let delay = WINDOWS_RENAME_RETRY_INITIAL_MS;
+-	for (let retries = 0;; retries += 1) {
+-		try {
+-			await rename(temp, filename);
+-			return;
+-		} catch (error) {
+-			if (!isTransientWindowsRenameError(error)) throw error;
+-			if (retries >= WINDOWS_RENAME_RETRY_LIMIT) throw error;
+-		}
+-		await new Promise((resolve) => setTimeout(resolve, delay));
+-		delay = Math.min(delay * 2, WINDOWS_RENAME_RETRY_MAX_MS);
+-	}
++    let delay = WINDOWS_RENAME_RETRY_INITIAL_MS;
++    for (let retries = 0;; retries += 1) {
++        try {
++            await rename(temp, filename);
++            return;
++        }
++        catch (error) {
++            if (!isTransientWindowsRenameError(error))
++                throw error;
++            if (retries >= WINDOWS_RENAME_RETRY_LIMIT)
++                throw error;
++        }
++        await new Promise(resolve => setTimeout(resolve, delay));
++        delay = Math.min(delay * 2, WINDOWS_RENAME_RETRY_MAX_MS);
++    }
+ }
+ /**
+-* Replace `filename` with `content` in one atomic step, creating parent
+-* directories. The content is first written to a random-suffix sibling opened
+-* with exclusive create (`wx`): the open refuses to follow a symlink planted
+-* at the temp path, and the fresh inode carries `options.mode` through the
+-* rename, so replacing a wider-permission file narrows it without a chmod
+-* race. The rename also replaces a symlinked target itself instead of writing
+-* through to its referent, and the same-directory sibling keeps the rename on
+-* one filesystem. Windows replacement retries transient `EACCES`, `EBUSY`,
+-* and `EPERM` failures for a bounded interval while the complete temp file
+-* remains the rename source. On any remaining failure the temp file is
+-* removed and the failure rethrown. Crash durability (fsync) is out of scope.
+-* @param filename - final path receiving the content.
+-* @param content - complete next file content.
+-* @param options - permission bits for the replacement inode.
+-*/
+-async function writeFileAtomic(filename, content, options) {
+-	await mkdir(dirname(filename), {
+-		recursive: true,
+-		...options.dirMode === void 0 ? {} : { mode: options.dirMode }
+-	});
+-	const temp = `${filename}.${randomBytes(6).toString("hex")}.tmp`;
+-	try {
+-		await writeFile(temp, content, {
+-			mode: options.mode,
+-			flag: "wx"
+-		});
+-		await renameAtomicTemp(temp, filename);
+-	} catch (error) {
+-		await rm(temp, { force: true });
+-		throw error;
+-	}
++ * Replace `filename` with `content` in one atomic step, creating parent
++ * directories. The content is first written to a random-suffix sibling opened
++ * with exclusive create (`wx`): the open refuses to follow a symlink planted
++ * at the temp path, and the fresh inode carries `options.mode` through the
++ * rename, so replacing a wider-permission file narrows it without a chmod
++ * race. The rename also replaces a symlinked target itself instead of writing
++ * through to its referent, and the same-directory sibling keeps the rename on
++ * one filesystem. Windows replacement retries transient `EACCES`, `EBUSY`,
++ * and `EPERM` failures for a bounded interval while the complete temp file
++ * remains the rename source. On any remaining failure the temp file is
++ * removed and the failure rethrown. Crash durability (fsync) is out of scope.
++ * @param filename - final path receiving the content.
++ * @param content - complete next file content.
++ * @param options - permission bits for the replacement inode.
++ */
++export async function writeFileAtomic(filename, content, options) {
++    await mkdir(dirname(filename), {
++        recursive: true,
++        ...options.dirMode === undefined ? {} : { mode: options.dirMode },
++    });
++    // TODO(settings-atomic-durability): Use a replacement that fsyncs the file
++    // and parent directory and preserves owner-only permissions on Windows.
++    const temp = `${filename}.${randomBytes(6).toString('hex')}.tmp`;
++    try {
++        await writeFile(temp, content, { mode: options.mode, flag: 'wx' });
++        await renameAtomicTemp(temp, filename);
++    }
++    catch (error) {
++        await rm(temp, { force: true });
++        throw error;
++    }
++}
++/** Locks created by an older writer without a PID cannot be trusted forever. */
++const INCOMPLETE_LOCK_GRACE_MS = 2_000;
++/** An abandoned takeover claim only blocks briefly; the next contender may reclaim it. */
++const TAKEOVER_CLAIM_STALE_MS = 10_000;
++/** Read lock identity and file metadata, returning undefined when it vanished. */
++async function observeLock(lockPath) {
++    try {
++        const [record, info] = await Promise.all([readFile(lockPath, 'utf8'), stat(lockPath)]);
++        return { record, mtimeMs: info.mtimeMs, size: info.size };
++    }
++    catch (error) {
++        // A lock that vanished, or that Windows is still deleting, proves nothing about a holder.
++        void error;
++        return undefined;
++    }
+ }
+ /** Whether an exclusive create found an existing lock. */
+ async function isLockContention(error, lockPath) {
+-	const code = error?.code;
+-	if (code === "EEXIST") return true;
+-	if (code !== "EPERM") return false;
+-	try {
+-		await lstat(lockPath);
+-		return true;
+-	} catch {
+-		return false;
+-	}
++    const code = error?.code;
++    if (code === 'EEXIST')
++        return true;
++    if (code !== 'EPERM')
++        return false;
++    try {
++        await lstat(lockPath);
++        return true;
++    }
++    catch {
++        // Keep the original EPERM authoritative when lock existence is unproven.
++        return false;
++    }
++}
++/** Parse the current lock format, or return undefined for legacy and malformed records. */
++function parseLockRecord(record) {
++    try {
++        const value = JSON.parse(record);
++        if (value?.v !== 2 || !Number.isInteger(value.pid) || (value.pid ?? 0) <= 0 || (value.pid ?? 0) > 0x7fffffff
++            || typeof value.instanceId !== 'string' || value.instanceId.length === 0
++            || typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt))
++            return undefined;
++        return value;
++    }
++    catch {
++        return undefined;
++    }
++}
++/** Probe a positive int32 PID; this process always counts as alive. */
++function probeProcess(pid) {
++    if (pid === process.pid)
++        return 'alive';
++    try {
++        process.kill(pid, 0);
++        return 'alive';
++    }
++    catch (error) {
++        const code = error?.code;
++        return code === 'ESRCH' ? 'gone' : 'alive';
++    }
++}
++/** Decide whether a lock can be taken over without deleting a live holder's record. */
++function classifyLock(observation, now, invalidGraceMs) {
++    const parsed = parseLockRecord(observation.record);
++    if (parsed !== undefined) {
++        if (probeProcess(parsed.pid) === 'gone') {
++            return { stale: true, reason: 'process-gone', holder: { pid: parsed.pid, label: parsed.label, createdAt: parsed.createdAt, leaseMs: parsed.leaseMs, reason: 'process-alive' } };
++        }
++        if (parsed.leaseMs !== undefined && parsed.leaseMs > 0 && now - observation.mtimeMs > parsed.leaseMs) {
++            return { stale: true, reason: 'lease-expired', holder: { pid: parsed.pid, label: parsed.label, createdAt: parsed.createdAt, leaseMs: parsed.leaseMs, reason: 'lease-active' } };
++        }
++        return { stale: false, reason: 'process-alive', holder: { pid: parsed.pid, label: parsed.label, createdAt: parsed.createdAt, leaseMs: parsed.leaseMs, reason: parsed.leaseMs === undefined ? 'process-alive' : 'lease-active' } };
++    }
++    const legacy = /^(\d+)\n$/.exec(observation.record);
++    if (legacy !== null) {
++        const pid = Number(legacy[1]);
++        if (pid > 0 && pid <= 0x7fffffff && probeProcess(pid) === 'gone') {
++            return { stale: true, reason: 'process-gone', holder: { pid, reason: 'process-alive' } };
++        }
++        return { stale: false, reason: 'legacy-process-alive', holder: { pid: pid > 0 && pid <= 0x7fffffff ? pid : undefined, reason: 'legacy-process-alive' } };
++    }
++    // A writer publishes a complete record in one exclusive create. A zero-byte or partial file older than the
++    // grace window therefore belongs to an older writer or a crashed one and can be reclaimed.
++    if (now - observation.mtimeMs > invalidGraceMs) {
++        return { stale: true, reason: 'record-incomplete', holder: { reason: 'record-incomplete' } };
++    }
++    return { stale: false, reason: 'record-incomplete', holder: { reason: 'record-incomplete' } };
+ }
+-/** Whether the holder a `<pid>\n` record names is proven gone: a signal probe finds no such process. */
+-function holderExited(record) {
+-	if (!/^\d+\n$/.test(record)) return false;
+-	const pid = Number(record.trim());
+-	if (pid === 0 || pid > 2147483647) return false;
+-	if (pid === process.pid) return false;
+-	try {
+-		process.kill(pid, 0);
+-		return false;
+-	} catch (error) {
+-		return error.code === "ESRCH";
+-	}
++/** Remove a lock/claim with bounded retries for transient Windows file interference. */
++async function removeFileWithRetry(filename) {
++    let delay = 20;
++    for (let attempt = 0;; attempt += 1) {
++        try {
++            await rm(filename, { force: true });
++            return;
++        }
++        catch (error) {
++            const code = error?.code ?? '';
++            if (process.platform !== 'win32' || !WINDOWS_TRANSIENT_RENAME_ERRORS.has(code) || attempt >= WINDOWS_RENAME_RETRY_LIMIT)
++                throw error;
++        }
++        await wait(delay);
++        delay = Math.min(delay * 2, WINDOWS_RENAME_RETRY_MAX_MS);
++    }
+ }
+-/** The lock file's content, or undefined when it cannot be read. */
+-async function readLockRecord(lockPath) {
+-	try {
+-		return await readFile(lockPath, "utf8");
+-	} catch (error) {
+-		return;
+-	}
++/** Remove an abandoned takeover claim so its owner cannot block every later contender. */
++async function clearAbandonedClaim(claimPath) {
++    try {
++        const [record, info] = await Promise.all([readFile(claimPath, 'utf8'), stat(claimPath)]);
++        const legacy = /^(\d+)\n$/.exec(record);
++        const gone = legacy !== null && probeProcess(Number(legacy[1])) === 'gone';
++        if (!gone && Date.now() - info.mtimeMs <= TAKEOVER_CLAIM_STALE_MS)
++            return;
++        await removeFileWithRetry(claimPath);
++    }
++    catch {
++        // Another contender may have released the claim between our observation and read.
++    }
+ }
+ /**
+-* Remove the lock when its recorded holder exited. Contenders that read the
+-* same record serialize on a claim file named after it. Under the claim, the
+-* claimant re-reads the lock and probes its PID again, and removes it only
+-* when it still holds that record and that PID is still gone: the record's
+-* holder can no longer release it, and no other contender can remove it
+-* without the claim, so a removal never deletes a lock another contender
+-* acquired after the dead holder's, including one whose holder reused the PID.
+-* @returns Whether this call removed the dead holder's lock.
+-*/
+-async function takeOverExitedLock(lockPath) {
+-	const record = await readLockRecord(lockPath);
+-	if (record === void 0 || !holderExited(record)) return false;
+-	const claim = `${lockPath}.takeover-${createHash("sha256").update(record).digest("hex").slice(0, 16)}`;
+-	try {
+-		await writeFile(claim, `${process.pid}\n`, {
+-			mode: 384,
+-			flag: "wx"
+-		});
+-	} catch (error) {
+-		const code = error.code;
+-		if (code === "EEXIST" || code === "EPERM") return false;
+-		throw error;
+-	}
+-	try {
+-		if (await readLockRecord(lockPath) !== record || !holderExited(record)) return false;
+-		try {
+-			await rm(lockPath, { force: true });
+-		} catch (error) {
+-			return false;
+-		}
+-		return true;
+-	} finally {
+-		await rm(claim, { force: true }).catch((error) => {});
+-	}
++ * Remove a lock proven stale under a claim serialized by the observed record and metadata.
++ * A takeover never deletes a lock whose record changed after it was observed.
++ * @returns Whether this call removed the stale lock.
++ */
++async function takeOverStaleLock(lockPath, observation, invalidGraceMs) {
++    const fingerprint = createHash('sha256')
++        .update(`${observation.record}\0${observation.mtimeMs}\0${observation.size}`)
++        .digest('hex').slice(0, 16);
++    const claim = `${lockPath}.takeover-${fingerprint}`;
++    try {
++        await writeFile(claim, `${process.pid}\n`, { mode: 0o600, flag: 'wx' });
++    }
++    catch (error) {
++        const code = error?.code;
++        if (code === 'EEXIST' || code === 'EPERM') {
++            await clearAbandonedClaim(claim);
++            return false;
++        }
++        throw error;
++    }
++    try {
++        const current = await observeLock(lockPath);
++        if (current === undefined || current.record !== observation.record
++            || current.mtimeMs !== observation.mtimeMs || current.size !== observation.size)
++            return false;
++        if (!classifyLock(current, Date.now(), invalidGraceMs).stale)
++            return false;
++        try {
++            await removeFileWithRetry(lockPath);
++            return true;
++        }
++        catch {
++            return false;
++        }
++    }
++    finally {
++        await removeFileWithRetry(claim).catch(() => undefined);
++    }
++}
++/** Format holder diagnostics for a timeout without exposing file contents. */
++function describeHolder(holder) {
++    if (holder === undefined)
++        return ' (holder unavailable)';
++    const fields = [];
++    if (holder.pid !== undefined)
++        fields.push(`pid=${holder.pid}`);
++    if (holder.label !== undefined)
++        fields.push(`label=${JSON.stringify(holder.label)}`);
++    if (holder.createdAt !== undefined)
++        fields.push(`createdAt=${new Date(holder.createdAt).toISOString()}`);
++    if (holder.leaseMs !== undefined)
++        fields.push(`leaseMs=${holder.leaseMs}`);
++    fields.push(`state=${holder.reason}`);
++    return ` (${fields.join(', ')})`;
++}
++/** Release only a lock whose record still belongs to this call. */
++async function releaseOwnedLock(lockPath, instanceId) {
++    let record;
++    try {
++        record = await readFile(lockPath, 'utf8');
++    }
++    catch (error) {
++        if (error?.code === 'ENOENT')
++            return;
++        throw error;
++    }
++    if (parseLockRecord(record)?.instanceId !== instanceId)
++        return;
++    await removeFileWithRetry(lockPath);
+ }
+ /**
+-* Retry cadence for a contended lock. These stay robustness invariants of the
+-* cross-process write protocol rather than deployment tunables: they govern how
+-* often a contender asks, which no caller has a reason to vary.
+-*/
++ * Retry cadence for a contended lock. These stay robustness invariants of the
++ * cross-process write protocol rather than deployment tunables: they govern how
++ * often a contender asks, which no caller has a reason to vary.
++ */
+ const LOCK_RETRY_INITIAL_MS = 20;
+ const LOCK_RETRY_MAX_MS = 200;
+ /**
+-* How long a contender waits when the caller states no limit — sized for the
+-* render-and-rename cycle every call site had when this package was written.
+-* Expiry fails the contender rather than guessing whether the existing lock
+-* still has an owner. How long is *worth* waiting is a property of the
+-* operation the lock holder runs, which is why {@link FileLockOptions.waitMs}
+-* exists; the value here is the floor for an operation that does file work
+-* alone.
+-*/
+-const DEFAULT_LOCK_WAIT_MS = 2e3;
++ * How long a contender waits when the caller states no limit — sized for the
++ * render-and-rename cycle every call site had when this package was written.
++ * Expiry fails the contender rather than guessing whether the existing lock
++ * still has an owner. How long is *worth* waiting is a property of the
++ * operation the lock holder runs, which is why {@link FileLockOptions.waitMs}
++ * exists; the value here is the floor for an operation that does file work
++ * alone.
++ */
++const DEFAULT_LOCK_WAIT_MS = 2_000;
+ /**
+-* A {@link withFileLock} acquisition failure. `FILE_LOCK_TIMEOUT`: another
+-* writer still held the lock at the wait deadline and the operation did not
+-* start, so the caller may retry after that writer finishes.
+-*/
+-var FileLockError = class extends HarnessError {
+-	code;
+-	/** The contended `<filename>.lock` path. */
+-	lockPath;
+-	constructor(lockPath) {
+-		super(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, "FILE_LOCK_TIMEOUT");
+-		this.name = "FileLockError";
+-		this.code = "FILE_LOCK_TIMEOUT";
+-		this.lockPath = lockPath;
+-	}
+-};
++ * A {@link withFileLock} acquisition failure. `FILE_LOCK_TIMEOUT`: another
++ * writer still held the lock at the wait deadline and the operation did not
++ * start, so the caller may retry after that writer finishes.
++ */
++export class FileLockError extends HarnessError {
++    code;
++    /** The contended `<filename>.lock` path. */
++    lockPath;
++    /** Diagnostics for the lock observed at the deadline, when it was readable. */
++    holder;
++    constructor(lockPath, holder) {
++        super(`atomic-write: timed out waiting for the writer lock at ${lockPath}${describeHolder(holder)}`, 'FILE_LOCK_TIMEOUT');
++        this.name = 'FileLockError';
++        this.code = 'FILE_LOCK_TIMEOUT';
++        this.lockPath = lockPath;
++        this.holder = holder;
++    }
++}
+ /**
+-* Hold the cross-process writer lock for `filename` around one operation. The
+-* lock is a `wx`-created sibling (`<filename>.lock`); paired with the
+-* rename-based commit of {@link writeFileAtomic}, readers stay lock-free and
+-* only writers contend. `EEXIST` is contention directly; an `EPERM` is
+-* contention only when a fresh `lstat` confirms the lock path exists, covering
+-* Windows exclusive-create behavior. Windows retries one unconfirmed EPERM
+-* because the holder can release before the probe; a repeated unconfirmed
+-* permission error is rethrown. The lock records its holder's PID. A contender
+-* removes the lock and retries at once when no process with that PID exists
+-* (`ESRCH`); any other lock, including one whose holder exists under another
+-* user (`EPERM`) or whose record is incomplete, is waited for. Contention backs
+-* off exponentially and times out after the deadline. A holder whose PID a
+-* live process reused keeps its lock until an operator removes it. Takeover
+-* proves only that the recorded process exited: an operation that starts other
+-* writers must stop them with it or leave its successor a way to find them.
+-* PIDs are compared on the contender's host, so writers on other hosts or in
+-* other PID namespaces sharing the file are unsupported and could both hold
+-* the lock. The parent directory must exist.
+-* @param filename - the file whose writers this lock serializes.
+-* @param operation - the read-render-commit cycle to run while holding the lock.
+-* @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
+-* @returns the operation's result; the lock releases on both outcomes.
+-* @throws {FileLockError} `FILE_LOCK_TIMEOUT` when the lock is still held at the deadline.
+-*/
+-async function withFileLock(filename, operation, options) {
+-	const lockPath = `${filename}.lock`;
+-	const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS);
+-	let delay = LOCK_RETRY_INITIAL_MS;
+-	let retriedUnconfirmedPermissionError = false;
+-	for (;;) {
+-		options?.signal?.throwIfAborted();
+-		try {
+-			await writeFile(lockPath, `${process.pid}\n`, {
+-				mode: 384,
+-				flag: "wx"
+-			});
+-			break;
+-		} catch (error) {
+-			if (!await isLockContention(error, lockPath)) {
+-				if (process.platform !== "win32" || error?.code !== "EPERM" || retriedUnconfirmedPermissionError) throw error;
+-				retriedUnconfirmedPermissionError = true;
+-			} else if (await takeOverExitedLock(lockPath)) continue;
+-		}
+-		if (Date.now() >= deadline) throw new FileLockError(lockPath);
+-		await setTimeout$1(delay, void 0, { signal: options?.signal });
+-		delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS);
+-	}
+-	try {
+-		options?.signal?.throwIfAborted();
+-		return await operation();
+-	} finally {
+-		await rm(lockPath, { force: true });
+-	}
++ * Hold the cross-process writer lock for `filename` around one operation. The
++ * lock is a `wx`-created sibling (`<filename>.lock`); paired with the
++ * rename-based commit of {@link writeFileAtomic}, readers stay lock-free and
++ * only writers contend. `EEXIST` is contention directly; an `EPERM` is
++ * contention only when a fresh `lstat` confirms the lock path exists, covering
++ * Windows exclusive-create behavior. Windows retries one unconfirmed EPERM
++ * because the holder can release before the probe; a repeated unconfirmed
++ * permission error is rethrown. The lock records its PID, random instance id, creation time, optional label and
++ * optional lease. A contender removes the lock and retries at once when the recorded process is gone, when a leased
++ * holder has stopped refreshing past its lease, or when an older zero-byte/partial record is older than its grace
++ * window. Takeover is serialized by a claim tied to the exact observed record and file metadata, so a changed lock is
++ * never deleted. A lock naming a live process without a lease is still waited for. Release verifies the instance id
++ * before removing and retries transient Windows refusals; a failed release remains bounded by its lease when one is
++ * set. Contention backs off exponentially and times out after the deadline with holder diagnostics. An operation that
++ * starts other writers must stop them with it or leave its successor a way to find them. PIDs are compared on the
++ * contender's host, so writers on other hosts or in other PID namespaces sharing the file are unsupported and could
++ * both hold the lock. The parent directory must exist.
++ * @param filename - the file whose writers this lock serializes.
++ * @param operation - the read-render-commit cycle to run while holding the lock.
++ * @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
++ * @returns the operation's result; the lock releases on both outcomes.
++ * @throws {FileLockError} `FILE_LOCK_TIMEOUT` when the lock is still held at the deadline.
++ */
++export async function withFileLock(filename, operation, options) {
++    const lockPath = `${filename}.lock`;
++    const started = Date.now();
++    const deadline = started + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS);
++    const leaseMs = options?.leaseMs !== undefined && Number.isFinite(options.leaseMs) && options.leaseMs > 0
++        ? Math.floor(options.leaseMs) : undefined;
++    const heartbeatMs = leaseMs === undefined ? undefined
++        : options?.heartbeatMs !== undefined && Number.isFinite(options.heartbeatMs) && options.heartbeatMs > 0
++            ? Math.max(1, Math.floor(options.heartbeatMs)) : Math.max(20, Math.floor(leaseMs / 4));
++    const instanceId = randomBytes(16).toString('hex');
++    const createdAt = Date.now();
++    const label = options?.label === undefined ? undefined : options.label.slice(0, 80);
++    const record = `${JSON.stringify({ v: 2, pid: process.pid, instanceId, createdAt, ...(label ? { label } : {}),
++        ...(leaseMs === undefined ? {} : { leaseMs }) })}\n`;
++    let holder;
++    let delay = LOCK_RETRY_INITIAL_MS;
++    let retriedUnconfirmedPermissionError = false;
++    for (;;) {
++        options?.signal?.throwIfAborted();
++        try {
++            await writeFile(lockPath, record, { mode: 0o600, flag: 'wx' });
++            break;
++        }
++        catch (error) {
++            if (!await isLockContention(error, lockPath)) {
++                // Windows can release the competing lock between exclusive create and lstat.
++                if (process.platform !== 'win32'
++                    || error?.code !== 'EPERM'
++                    || retriedUnconfirmedPermissionError)
++                    throw error;
++                retriedUnconfirmedPermissionError = true;
++            }
++            else {
++                const observation = await observeLock(lockPath);
++                if (observation === undefined)
++                    continue;
++                const state = classifyLock(observation, Date.now(), INCOMPLETE_LOCK_GRACE_MS);
++                holder = state.holder;
++                if (state.stale && await takeOverStaleLock(lockPath, observation, INCOMPLETE_LOCK_GRACE_MS))
++                    continue;
++            }
++        }
++        if (Date.now() >= deadline) {
++            throw new FileLockError(lockPath, holder);
++        }
++        await wait(delay, undefined, { signal: options?.signal });
++        delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS);
++    }
++    let released = false;
++    let renewing;
++    const heartbeat = leaseMs === undefined ? undefined : setInterval(() => {
++        if (released || renewing !== undefined)
++            return;
++        const now = new Date();
++        renewing = utimes(lockPath, now, now).then(() => undefined, () => undefined).finally(() => { renewing = undefined; });
++    }, heartbeatMs);
++    heartbeat?.unref?.();
++    let result;
++    let failure;
++    try {
++        options?.signal?.throwIfAborted();
++        result = await operation();
++    }
++    catch (error) {
++        failure = error;
++    }
++    finally {
++        released = true;
++        if (heartbeat !== undefined)
++            clearInterval(heartbeat);
++        if (renewing !== undefined)
++            await renewing;
++        try {
++            await releaseOwnedLock(lockPath, instanceId);
++        }
++        catch (error) {
++            failure = failure === undefined ? error
++                : new AggregateError([failure, error], 'Locked operation failed and its lock could not be released');
++        }
++    }
++    if (failure !== undefined)
++        throw failure;
++    return result;
+ }
+-//#endregion
+-export { FileLockError, withFileLock, writeFileAtomic };
+diff --git a/lib/types/index.d.ts b/lib/types/index.d.ts
+index 785951cb720a0399ef9b51d357f119219112c233..6ca79c10589c8beb2c04a6c6a8e0c133161c6240 100644
+--- a/lib/types/index.d.ts
++++ b/lib/types/index.d.ts
+@@ -52,6 +52,29 @@ export interface FileLockOptions {
+      * contender that acquires the lock afterwards re-reads the committed state.
+      */
+     waitMs?: number;
++    /**
++     * Optional lease for long-lived operation locks. The holder refreshes the lock's heartbeat while its event loop
++     * is responsive; a contender may take over after this much silence. Omit for operations that rely only on PID
++     * liveness. A short lease must be paired with a proportionally short heartbeat.
++     */
++    leaseMs?: number;
++    /** Heartbeat cadence for {@link leaseMs}; defaults to one quarter of the lease. */
++    heartbeatMs?: number;
++    /** Short operation label retained in the lock and timeout diagnostics; never pass secret material. */
++    label?: string;
++}
++/** The holder information retained for a timeout diagnostic. */
++export interface FileLockHolder {
++    /** Positive process id when the lock names one. */
++    pid?: number;
++    /** Human-readable owner label supplied to {@link withFileLock}. */
++    label?: string;
++    /** Epoch milliseconds when the lock record was published. */
++    createdAt?: number;
++    /** Lease duration, absent for records that never expire. */
++    leaseMs?: number;
++    /** Why the lock still blocks this contender. */
++    reason: 'process-alive' | 'lease-active' | 'record-incomplete' | 'legacy-process-alive';
+ }
+ /**
+  * A {@link withFileLock} acquisition failure. `FILE_LOCK_TIMEOUT`: another
+@@ -62,7 +85,9 @@ export declare class FileLockError extends HarnessError {
+     readonly code: 'FILE_LOCK_TIMEOUT';
+     /** The contended `<filename>.lock` path. */
+     readonly lockPath: string;
+-    constructor(lockPath: string);
++    /** Diagnostics for the lock observed at the deadline, when it was readable. */
++    readonly holder: FileLockHolder | undefined;
++    constructor(lockPath: string, holder?: FileLockHolder);
+ }
+ /**
+  * Hold the cross-process writer lock for `filename` around one operation. The
+diff --git a/src/index.ts b/src/index.ts
+index 712ff89ad201b62870ec125741b5431fe5d3b847..484807cf1f4391362bd4bc675e3b17b6b45f131b 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -6,7 +6,7 @@
+  */
+ 
+ import { createHash, randomBytes } from 'node:crypto'
+-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
++import { lstat, mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+ import { dirname } from 'node:path'
+ import { setTimeout as wait } from 'node:timers/promises'
+ import { HarnessError } from '@deepseek-ai/dsh-error'
+@@ -89,6 +89,61 @@ export async function writeFileAtomic(filename: string, content: string | Uint8A
+   }
+ }
+ 
++/** A lock record written by this version; older lock files contain only `<pid>\n`. */
++interface LockRecord {
++  v: 2
++  pid: number
++  instanceId: string
++  createdAt: number
++  label?: string
++  leaseMs?: number
++}
++
++/** The holder information retained for a timeout diagnostic. */
++export interface FileLockHolder {
++  /** Positive process id when the lock names one. */
++  pid?: number
++  /** Human-readable owner label supplied to {@link withFileLock}. */
++  label?: string
++  /** Epoch milliseconds when the lock record was published. */
++  createdAt?: number
++  /** Lease duration, absent for records that never expire. */
++  leaseMs?: number
++  /** Why the lock still blocks this contender. */
++  reason: 'process-alive' | 'lease-active' | 'record-incomplete' | 'legacy-process-alive'
++}
++
++/** One read of the lock and the metadata needed for a compare-and-remove takeover. */
++interface LockObservation {
++  record: string
++  mtimeMs: number
++  size: number
++}
++
++/** Classification of the current lock state. */
++interface LockState {
++  stale: boolean
++  holder: FileLockHolder
++  reason: 'process-gone' | 'lease-expired' | 'record-incomplete' | 'process-alive' | 'lease-active' | 'legacy-process-alive'
++}
++
++/** Locks created by an older writer without a PID cannot be trusted forever. */
++const INCOMPLETE_LOCK_GRACE_MS = 2_000
++/** An abandoned takeover claim only blocks briefly; the next contender may reclaim it. */
++const TAKEOVER_CLAIM_STALE_MS = 10_000
++
++/** Read lock identity and file metadata, returning undefined when it vanished. */
++async function observeLock(lockPath: string): Promise<LockObservation | undefined> {
++  try {
++    const [record, info] = await Promise.all([readFile(lockPath, 'utf8'), stat(lockPath)])
++    return { record, mtimeMs: info.mtimeMs, size: info.size }
++  } catch (error) {
++    // A lock that vanished, or that Windows is still deleting, proves nothing about a holder.
++    void error
++    return undefined
++  }
++}
++
+ /** Whether an exclusive create found an existing lock. */
+ async function isLockContention(error: unknown, lockPath: string): Promise<boolean> {
+   const code = (error as NodeJS.ErrnoException | null)?.code
+@@ -103,75 +158,149 @@ async function isLockContention(error: unknown, lockPath: string): Promise<boole
+   }
+ }
+ 
+-/** Whether the holder a `<pid>\n` record names is proven gone: a signal probe finds no such process. */
+-function holderExited(record: string): boolean {
+-  // Any other content is being written or was cut short, which proves nothing about its holder.
+-  if (!/^\d+\n$/.test(record)) return false
+-  const pid = Number(record.trim())
+-  // PID 0 addresses the caller's process group, and the probe accepts only positive int32 PIDs.
+-  if (pid === 0 || pid > 0x7fffffff) return false
+-  // This process is running; a runtime whose probe cannot see itself must not take over its own lock.
+-  if (pid === process.pid) return false
++/** Parse the current lock format, or return undefined for legacy and malformed records. */
++function parseLockRecord(record: string): LockRecord | undefined {
++  try {
++    const value = JSON.parse(record) as Partial<LockRecord> | null
++    if (value?.v !== 2 || !Number.isInteger(value.pid) || (value.pid ?? 0) <= 0 || (value.pid ?? 0) > 0x7fffffff
++      || typeof value.instanceId !== 'string' || value.instanceId.length === 0
++      || typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt)) return undefined
++    return value as LockRecord
++  } catch {
++    return undefined
++  }
++}
++
++/** Probe a positive int32 PID; this process always counts as alive. */
++function probeProcess(pid: number): 'alive' | 'gone' {
++  if (pid === process.pid) return 'alive'
+   try {
+     process.kill(pid, 0)
+-    return false
++    return 'alive'
+   } catch (error) {
+-    // EPERM means the process exists under another user.
+-    return (error as NodeJS.ErrnoException).code === 'ESRCH'
++    const code = (error as NodeJS.ErrnoException | null)?.code
++    return code === 'ESRCH' ? 'gone' : 'alive'
++  }
++}
++
++/** Decide whether a lock can be taken over without deleting a live holder's record. */
++function classifyLock(observation: LockObservation, now: number, invalidGraceMs: number): LockState {
++  const parsed = parseLockRecord(observation.record)
++  if (parsed !== undefined) {
++    if (probeProcess(parsed.pid) === 'gone') {
++      return { stale: true, reason: 'process-gone', holder: { pid: parsed.pid, label: parsed.label, createdAt: parsed.createdAt, leaseMs: parsed.leaseMs, reason: 'process-alive' } }
++    }
++    if (parsed.leaseMs !== undefined && parsed.leaseMs > 0 && now - observation.mtimeMs > parsed.leaseMs) {
++      return { stale: true, reason: 'lease-expired', holder: { pid: parsed.pid, label: parsed.label, createdAt: parsed.createdAt, leaseMs: parsed.leaseMs, reason: 'lease-active' } }
++    }
++    return { stale: false, reason: 'process-alive', holder: { pid: parsed.pid, label: parsed.label, createdAt: parsed.createdAt, leaseMs: parsed.leaseMs, reason: parsed.leaseMs === undefined ? 'process-alive' : 'lease-active' } }
++  }
++  const legacy = /^(\d+)\n$/.exec(observation.record)
++  if (legacy !== null) {
++    const pid = Number(legacy[1])
++    if (pid > 0 && pid <= 0x7fffffff && probeProcess(pid) === 'gone') {
++      return { stale: true, reason: 'process-gone', holder: { pid, reason: 'process-alive' } }
++    }
++    return { stale: false, reason: 'legacy-process-alive', holder: { pid: pid > 0 && pid <= 0x7fffffff ? pid : undefined, reason: 'legacy-process-alive' } }
++  }
++  // A writer publishes a complete record in one exclusive create. A zero-byte or partial file older than the
++  // grace window therefore belongs to an older writer or a crashed one and can be reclaimed.
++  if (now - observation.mtimeMs > invalidGraceMs) {
++    return { stale: true, reason: 'record-incomplete', holder: { reason: 'record-incomplete' } }
+   }
++  return { stale: false, reason: 'record-incomplete', holder: { reason: 'record-incomplete' } }
+ }
+ 
+-/** The lock file's content, or undefined when it cannot be read. */
+-async function readLockRecord(lockPath: string): Promise<string | undefined> {
++/** Remove a lock/claim with bounded retries for transient Windows file interference. */
++async function removeFileWithRetry(filename: string): Promise<void> {
++  let delay = 20
++  for (let attempt = 0; ; attempt += 1) {
++    try {
++      await rm(filename, { force: true })
++      return
++    } catch (error) {
++      const code = (error as NodeJS.ErrnoException | null)?.code ?? ''
++      if (process.platform !== 'win32' || !WINDOWS_TRANSIENT_RENAME_ERRORS.has(code) || attempt >= WINDOWS_RENAME_RETRY_LIMIT) throw error
++    }
++    await wait(delay)
++    delay = Math.min(delay * 2, WINDOWS_RENAME_RETRY_MAX_MS)
++  }
++}
++
++/** Remove an abandoned takeover claim so its owner cannot block every later contender. */
++async function clearAbandonedClaim(claimPath: string): Promise<void> {
+   try {
+-    return await readFile(lockPath, 'utf8')
+-  } catch (error) {
+-    // A lock that vanished, or that Windows is still deleting, proves nothing about a holder.
+-    void error
+-    return undefined
++    const [record, info] = await Promise.all([readFile(claimPath, 'utf8'), stat(claimPath)])
++    const legacy = /^(\d+)\n$/.exec(record)
++    const gone = legacy !== null && probeProcess(Number(legacy[1])) === 'gone'
++    if (!gone && Date.now() - info.mtimeMs <= TAKEOVER_CLAIM_STALE_MS) return
++    await removeFileWithRetry(claimPath)
++  } catch {
++    // Another contender may have released the claim between our observation and read.
+   }
+ }
+ 
+ /**
+- * Remove the lock when its recorded holder exited. Contenders that read the
+- * same record serialize on a claim file named after it. Under the claim, the
+- * claimant re-reads the lock and probes its PID again, and removes it only
+- * when it still holds that record and that PID is still gone: the record's
+- * holder can no longer release it, and no other contender can remove it
+- * without the claim, so a removal never deletes a lock another contender
+- * acquired after the dead holder's, including one whose holder reused the PID.
+- * @returns Whether this call removed the dead holder's lock.
++ * Remove a lock proven stale under a claim serialized by the observed record and metadata.
++ * A takeover never deletes a lock whose record changed after it was observed.
++ * @returns Whether this call removed the stale lock.
+  */
+-async function takeOverExitedLock(lockPath: string): Promise<boolean> {
+-  const record = await readLockRecord(lockPath)
+-  if (record === undefined || !holderExited(record)) return false
+-  const claim = `${lockPath}.takeover-${createHash('sha256').update(record).digest('hex').slice(0, 16)}`
++async function takeOverStaleLock(lockPath: string, observation: LockObservation, invalidGraceMs: number): Promise<boolean> {
++  const fingerprint = createHash('sha256')
++    .update(`${observation.record}\0${observation.mtimeMs}\0${observation.size}`)
++    .digest('hex').slice(0, 16)
++  const claim = `${lockPath}.takeover-${fingerprint}`
+   try {
+     await writeFile(claim, `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
+   } catch (error) {
+-    // Another contender owns the claim for this record, or Windows still deletes the claim it released.
+-    const code = (error as NodeJS.ErrnoException).code
+-    if (code === 'EEXIST' || code === 'EPERM') return false
++    const code = (error as NodeJS.ErrnoException | null)?.code
++    if (code === 'EEXIST' || code === 'EPERM') {
++      await clearAbandonedClaim(claim)
++      return false
++    }
+     throw error
+   }
+   try {
+-    if (await readLockRecord(lockPath) !== record || !holderExited(record)) return false
++    const current = await observeLock(lockPath)
++    if (current === undefined || current.record !== observation.record
++      || current.mtimeMs !== observation.mtimeMs || current.size !== observation.size) return false
++    if (!classifyLock(current, Date.now(), invalidGraceMs).stale) return false
+     try {
+-      await rm(lockPath, { force: true })
+-    } catch (error) {
+-      // Windows can refuse the removal while other software briefly holds the file; the next attempt retries.
+-      void error
++      await removeFileWithRetry(lockPath)
++      return true
++    } catch {
+       return false
+     }
+-    return true
+   } finally {
+-    await rm(claim, { force: true }).catch((error: unknown) => {
+-      // A claim left behind names a record that is no longer the lock, so it blocks no later takeover.
+-      void error
+-    })
++    await removeFileWithRetry(claim).catch(() => undefined)
+   }
+ }
+ 
++/** Format holder diagnostics for a timeout without exposing file contents. */
++function describeHolder(holder: FileLockHolder | undefined): string {
++  if (holder === undefined) return ' (holder unavailable)'
++  const fields: string[] = []
++  if (holder.pid !== undefined) fields.push(`pid=${holder.pid}`)
++  if (holder.label !== undefined) fields.push(`label=${JSON.stringify(holder.label)}`)
++  if (holder.createdAt !== undefined) fields.push(`createdAt=${new Date(holder.createdAt).toISOString()}`)
++  if (holder.leaseMs !== undefined) fields.push(`leaseMs=${holder.leaseMs}`)
++  fields.push(`state=${holder.reason}`)
++  return ` (${fields.join(', ')})`
++}
++
++/** Release only a lock whose record still belongs to this call. */
++async function releaseOwnedLock(lockPath: string, instanceId: string): Promise<void> {
++  let record: string
++  try {
++    record = await readFile(lockPath, 'utf8')
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return
++    throw error
++  }
++  if (parseLockRecord(record)?.instanceId !== instanceId) return
++  await removeFileWithRetry(lockPath)
++}
++
+ /**
+  * Retry cadence for a contended lock. These stay robustness invariants of the
+  * cross-process write protocol rather than deployment tunables: they govern how
+@@ -204,6 +333,16 @@ export interface FileLockOptions {
+    * contender that acquires the lock afterwards re-reads the committed state.
+    */
+   waitMs?: number
++  /**
++   * Optional lease for long-lived operation locks. The holder refreshes the lock's heartbeat while its event loop
++   * is responsive; a contender may take over after this much silence. Omit for operations that rely only on PID
++   * liveness. A short lease must be paired with a proportionally short heartbeat.
++   */
++  leaseMs?: number
++  /** Heartbeat cadence for {@link leaseMs}; defaults to one quarter of the lease. */
++  heartbeatMs?: number
++  /** Short operation label retained in the lock and timeout diagnostics; never pass secret material. */
++  label?: string
+ }
+ 
+ /**
+@@ -215,12 +354,15 @@ export class FileLockError extends HarnessError {
+   override readonly code: 'FILE_LOCK_TIMEOUT'
+   /** The contended `<filename>.lock` path. */
+   readonly lockPath: string
++  /** Diagnostics for the lock observed at the deadline, when it was readable. */
++  readonly holder: FileLockHolder | undefined
+ 
+-  constructor(lockPath: string) {
+-    super(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, 'FILE_LOCK_TIMEOUT')
++  constructor(lockPath: string, holder?: FileLockHolder) {
++    super(`atomic-write: timed out waiting for the writer lock at ${lockPath}${describeHolder(holder)}`, 'FILE_LOCK_TIMEOUT')
+     this.name = 'FileLockError'
+     this.code = 'FILE_LOCK_TIMEOUT'
+     this.lockPath = lockPath
++    this.holder = holder
+   }
+ }
+ 
+@@ -232,17 +374,16 @@ export class FileLockError extends HarnessError {
+  * contention only when a fresh `lstat` confirms the lock path exists, covering
+  * Windows exclusive-create behavior. Windows retries one unconfirmed EPERM
+  * because the holder can release before the probe; a repeated unconfirmed
+- * permission error is rethrown. The lock records its holder's PID. A contender
+- * removes the lock and retries at once when no process with that PID exists
+- * (`ESRCH`); any other lock, including one whose holder exists under another
+- * user (`EPERM`) or whose record is incomplete, is waited for. Contention backs
+- * off exponentially and times out after the deadline. A holder whose PID a
+- * live process reused keeps its lock until an operator removes it. Takeover
+- * proves only that the recorded process exited: an operation that starts other
+- * writers must stop them with it or leave its successor a way to find them.
+- * PIDs are compared on the contender's host, so writers on other hosts or in
+- * other PID namespaces sharing the file are unsupported and could both hold
+- * the lock. The parent directory must exist.
++ * permission error is rethrown. The lock records its PID, random instance id, creation time, optional label and
++ * optional lease. A contender removes the lock and retries at once when the recorded process is gone, when a leased
++ * holder has stopped refreshing past its lease, or when an older zero-byte/partial record is older than its grace
++ * window. Takeover is serialized by a claim tied to the exact observed record and file metadata, so a changed lock is
++ * never deleted. A lock naming a live process without a lease is still waited for. Release verifies the instance id
++ * before removing and retries transient Windows refusals; a failed release remains bounded by its lease when one is
++ * set. Contention backs off exponentially and times out after the deadline with holder diagnostics. An operation that
++ * starts other writers must stop them with it or leave its successor a way to find them. PIDs are compared on the
++ * contender's host, so writers on other hosts or in other PID namespaces sharing the file are unsupported and could
++ * both hold the lock. The parent directory must exist.
+  * @param filename - the file whose writers this lock serializes.
+  * @param operation - the read-render-commit cycle to run while holding the lock.
+  * @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
+@@ -255,13 +396,25 @@ export async function withFileLock<T>(
+   options?: FileLockOptions,
+ ): Promise<T> {
+   const lockPath = `${filename}.lock`
+-  const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS)
++  const started = Date.now()
++  const deadline = started + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS)
++  const leaseMs = options?.leaseMs !== undefined && Number.isFinite(options.leaseMs) && options.leaseMs > 0
++    ? Math.floor(options.leaseMs) : undefined
++  const heartbeatMs = leaseMs === undefined ? undefined
++    : options?.heartbeatMs !== undefined && Number.isFinite(options.heartbeatMs) && options.heartbeatMs > 0
++      ? Math.max(1, Math.floor(options.heartbeatMs)) : Math.max(20, Math.floor(leaseMs / 4))
++  const instanceId = randomBytes(16).toString('hex')
++  const createdAt = Date.now()
++  const label = options?.label === undefined ? undefined : options.label.slice(0, 80)
++  const record = `${JSON.stringify({ v: 2, pid: process.pid, instanceId, createdAt, ...(label ? { label } : {}),
++    ...(leaseMs === undefined ? {} : { leaseMs }) })}\n`
++  let holder: FileLockHolder | undefined
+   let delay = LOCK_RETRY_INITIAL_MS
+   let retriedUnconfirmedPermissionError = false
+   for (;;) {
+     options?.signal?.throwIfAborted()
+     try {
+-      await writeFile(lockPath, `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
++      await writeFile(lockPath, record, { mode: 0o600, flag: 'wx' })
+       break
+     } catch (error) {
+       if (!await isLockContention(error, lockPath)) {
+@@ -270,18 +423,46 @@ export async function withFileLock<T>(
+           || (error as NodeJS.ErrnoException | null)?.code !== 'EPERM'
+           || retriedUnconfirmedPermissionError) throw error
+         retriedUnconfirmedPermissionError = true
+-      } else if (await takeOverExitedLock(lockPath)) continue
++      } else {
++        const observation = await observeLock(lockPath)
++        if (observation === undefined) continue
++        const state = classifyLock(observation, Date.now(), INCOMPLETE_LOCK_GRACE_MS)
++        holder = state.holder
++        if (state.stale && await takeOverStaleLock(lockPath, observation, INCOMPLETE_LOCK_GRACE_MS)) continue
++      }
+     }
+     if (Date.now() >= deadline) {
+-      throw new FileLockError(lockPath)
++      throw new FileLockError(lockPath, holder)
+     }
+     await wait(delay, undefined, { signal: options?.signal })
+     delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
+   }
++  let released = false
++  let renewing: Promise<void> | undefined
++  const heartbeat = leaseMs === undefined ? undefined : setInterval(() => {
++    if (released || renewing !== undefined) return
++    const now = new Date()
++    renewing = utimes(lockPath, now, now).then(() => undefined, () => undefined).finally(() => { renewing = undefined })
++  }, heartbeatMs)
++  heartbeat?.unref?.()
++  let result: T | undefined
++  let failure: unknown
+   try {
+     options?.signal?.throwIfAborted()
+-    return await operation()
++    result = await operation()
++  } catch (error) {
++    failure = error
+   } finally {
+-    await rm(lockPath, { force: true })
++    released = true
++    if (heartbeat !== undefined) clearInterval(heartbeat)
++    if (renewing !== undefined) await renewing
++    try {
++      await releaseOwnedLock(lockPath, instanceId)
++    } catch (error) {
++      failure = failure === undefined ? error
++        : new AggregateError([failure, error], 'Locked operation failed and its lock could not be released')
++    }
+   }
++  if (failure !== undefined) throw failure
++  return result as T
+ }

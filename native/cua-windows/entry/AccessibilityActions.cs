@@ -23,6 +23,22 @@ internal static class AccessibilityActions
         return PatternActions.Names(pattern => supported.Contains(pattern.Pattern));
     }
 
+    /// <summary>Whether the control accepts focused keyboard text; only these need click focus confirmation.</summary>
+    internal static bool IsEditable(ElementReference reference, RequestContext context)
+    {
+        var type = context.Ax(() => reference.Element.Current.ControlType);
+        return type == ControlType.Edit || type == ControlType.Document;
+    }
+
+    /// <summary>Refuse a click that did not leave Windows keyboard focus on the intended editable control.</summary>
+    internal static void RequireKeyboardFocus(ElementReference reference, RequestContext context)
+    {
+        var focused = context.Ax(() => reference.Element.GetCurrentPropertyValue(AutomationElement.HasKeyboardFocusProperty, true) is true);
+        if (focused) return;
+        throw new NativeFailure("FOCUS_NOT_CONFIRMED",
+            "The editable control did not receive keyboard focus after the click. The click may have had other effects, but do not send text, keys, or paste: Windows would deliver them to another control. Read fresh state, use setValue with read-back confirmation, or retry with useSystemInput after activating the application.");
+    }
+
     /// <summary>Validates an accessibility action and its argument, and returns the step that performs it.</summary>
     internal static Action ResolvePerform(ElementReference reference, string action, JsonElement? argument, RequestContext context)
     {
@@ -68,9 +84,30 @@ internal static class AccessibilityActions
         {
             var setter = (ValuePattern)pattern!;
             if (context.Ax(() => setter.Current.IsReadOnly)) throw new NativeFailure("UNSUPPORTED", "The control value is read-only");
+            var password = context.Ax(() => reference.Element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) is true);
             var text = value.ValueKind == JsonValueKind.String
                 ? value.GetString()! : value.GetDouble().ToString("G", CultureInfo.InvariantCulture);
-            return () => context.Ax(() => { setter.SetValue(text); return true; });
+            return () =>
+            {
+                context.Ax(() => { setter.SetValue(text); return true; });
+                string? actual = null;
+                for (var attempt = 0; attempt < 5; attempt++)
+                {
+                    context.Check();
+                    try { actual = context.Ax(() => setter.Current.Value); }
+                    catch (Exception error) when (error is not NativeFailure and not OperationCanceledException) { actual = null; }
+                    if (password)
+                    {
+                        if (!string.IsNullOrEmpty(actual) || text.Length == 0 && actual is not null) return;
+                        if (text.Length > 0 && NativeTextLength(reference, context) > 0) return;
+                    }
+                    else if (string.Equals(actual, text, StringComparison.Ordinal)) return;
+                    if (attempt < 4) Thread.Sleep(30);
+                }
+                throw new NativeFailure("VALUE_NOT_CONFIRMED", password
+                    ? "The protected control did not report a non-empty value after writing. Do not assume the secret was stored; read fresh state or use another input route."
+                    : "The control did not read back the requested value after writing. Read fresh state before retrying; the attempted write may or may not have taken effect.");
+            };
         }
         var number = double.NaN;
         if (value.ValueKind == JsonValueKind.Number) { if (!value.TryGetDouble(out number)) number = double.NaN; }
@@ -80,7 +117,29 @@ internal static class AccessibilityActions
         var current = context.Ax(() => range.Current);
         if (current.IsReadOnly || number < current.Minimum || number > current.Maximum)
             throw new NativeFailure("UNSUPPORTED", "The control cannot accept this value");
-        return () => context.Ax(() => { range.SetValue(number); return true; });
+        return () =>
+        {
+            context.Ax(() => { range.SetValue(number); return true; });
+            var actual = context.Ax(() => range.Current.Value);
+            if (double.IsFinite(actual) && Math.Abs(actual - number) <= 1e-9 * Math.Max(1d, Math.Abs(number))) return;
+            throw new NativeFailure("VALUE_NOT_CONFIRMED", "The numeric control did not read back the requested value after writing. Read fresh state before retrying.");
+        };
+    }
+
+    /// <summary>Read only the length of a protected native Edit value when its UIA provider hides the text.</summary>
+    private static int? NativeTextLength(ElementReference reference, RequestContext context)
+    {
+        try
+        {
+            var handle = context.Ax(() => reference.Element.Current.NativeWindowHandle);
+            if (handle == 0) return null;
+            var returned = Win32.SendMessageTimeout((nint)handle, Win32.WM_GETTEXTLENGTH, 0, 0, Win32.SMTO_ABORTIFHUNG, 500, out var length);
+            return returned == 0 || length > (nuint)int.MaxValue ? null : (int)length;
+        }
+        catch (Exception error) when (error is not NativeFailure and not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Finds the requested text and changes nothing; the returned step selects it.</summary>

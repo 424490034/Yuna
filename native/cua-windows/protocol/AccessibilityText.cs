@@ -12,6 +12,8 @@ public sealed record AccessibilityNode
     public string? HelpText { get; init; }
     public string? AutomationId { get; init; }
     public string? Value { get; init; }
+    public bool ValueProtected { get; init; }
+    public bool? ValuePresent { get; init; }
     public string? Placeholder { get; init; }
     public bool HasValue { get; init; }
     public bool? Enabled { get; init; }
@@ -57,7 +59,12 @@ public static class AccessibilityText
         if (node.ValueWritable is { } writable) text.Append(" valueWritable=").Append(writable);
         if (node.SelectionWritable is { } selectionWritable) text.Append(" selectionWritable=").Append(selectionWritable ? "true" : "false");
         if (node.Name.Length != 0) text.Append(' ').Append(Quote(node.Name));
-        if (node.HasValue) text.Append(" = ").Append(node.Value is { } value ? Quote(value) : "unavailable");
+        if (node.HasValue)
+        {
+            // A protected value never reaches the model-visible row even if a buggy provider populated both fields.
+            text.Append(" = ").Append(node.ValueProtected ? "<protected>" : node.Value is { } value ? Quote(value) : "unavailable");
+            if (node.ValueProtected && node.ValuePresent is { } present) text.Append(" valuePresent=").Append(present ? "true" : "false");
+        }
         if (node.Placeholder is { } placeholder) text.Append(" placeholder=").Append(Quote(placeholder));
         if (node.HelpText is { Length: > 0 } helpText) text.Append(" helpText=").Append(Quote(helpText));
         if (node.AutomationId is { Length: > 0 } automationId) text.Append(" automationId=").Append(Quote(automationId));

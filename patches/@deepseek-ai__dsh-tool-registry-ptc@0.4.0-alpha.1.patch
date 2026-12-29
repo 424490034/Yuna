@@ -1,0 +1,32 @@
+diff --git a/lib/index.js b/lib/index.js
+index 44c648e1e6a6057e111490074a259f121cf49b6a..d893a813c51891844ffb114d04bebed198cada15 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -1237,7 +1237,8 @@ function createRunCodeTransport(ctx, executor, config, calls, entry) {
+ 						const limitError = runController.signal.reason instanceof ToolCallLimitExceededError ? runController.signal.reason : void 0;
+ 						let failure;
+ 						if (result.error.kind === "abort" && exec.signal.aborted && limitError === void 0) {
+-							failure = new HarnessError((runtime.retainsState ? `tool call aborted: ${result.error.message}` : "tool call aborted") + (result.outputTruncated ? "\nOutput was truncated." : ""), TOOL_ABORTED);
++							const logsText = logs.length > 0 && !hasImages ? `\nCaptured output before cancellation:\n${logs.join("")}` : "";
++							failure = new HarnessError((runtime.retainsState ? `tool call aborted: ${result.error.message}` : "tool call aborted") + logsText + (result.outputTruncated ? "\nOutput was truncated." : ""), TOOL_ABORTED);
+ 							failure.name = "AbortError";
+ 						} else {
+ 							const logsText = logs.length > 0 && !hasImages ? `\nCaptured output:\n${logs.join("")}` : "";
+diff --git a/src/ptc.ts b/src/ptc.ts
+index a7676e28ed92043b1e2d86248c69673848fa555d..c1ab3b9ac681bc3f78536637ea642e0acd13c6fb 100644
+--- a/src/ptc.ts
++++ b/src/ptc.ts
+@@ -889,8 +889,12 @@ export function createRunCodeTransport(
+               ? runController.signal.reason : undefined
+             let failure: HarnessError
+             if (result.error.kind === 'abort' && exec.signal.aborted && limitError === undefined) {
++              // Cancellation is also how an outer tool deadline stops a running program. Keep the logs captured
++              // before that deadline so the model can see the last completed inspection without replaying input.
++              const logsText = logs.length > 0 && !hasImages
++                ? `\nCaptured output before cancellation:\n${logs.join('')}` : ''
+               const message = (runtime.retainsState ? `tool call aborted: ${result.error.message}` : 'tool call aborted')
+-                + (result.outputTruncated ? '\nOutput was truncated.' : '')
++                + logsText + (result.outputTruncated ? '\nOutput was truncated.' : '')
+               failure = new HarnessError(message, TOOL_ABORTED)
+               failure.name = 'AbortError'
+             } else {

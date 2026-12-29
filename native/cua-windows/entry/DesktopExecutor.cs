@@ -42,6 +42,9 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
     private long? IdleTime(ClientState state, InputEvents events) =>
         activity.IdleTime(state.Connection, events, desktop.IdleTime(events));
     private static Task WaitForProbeAsync(int milliseconds, CancellationToken token) => Task.Delay(milliseconds, token);
+    // A blocking UIA provider must not hold the shared MTA; give normal actions enough time to return but cap the wait.
+    private static TimeSpan ActionWait(RequestContext context) =>
+        TimeSpan.FromMilliseconds(Math.Max(250, Math.Min(2_000, context.Config.AxTimeoutMs)));
 
     private static ActionResult SampleActionResult(nint before = 0, bool dispatched = true)
     {
@@ -344,8 +347,11 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                 return new(async () =>
                 {
                     if (showDiff) state.Notifications ??= new WindowNotifications(config.MaxDiffNotifications);
-                    return await activity.Observe(state.Connection, app.Handle, target.Id, target.ProcessId, () => mta.Invoke(() => Accessibility.State(app, target.Id, parameters.GetProperty("maxElements").GetInt32(),
-                        parameters.GetProperty("maxDepth").GetInt32(), Flag(parameters, "includeMenus"), Flag(parameters, "details"), showDiff, state.Notifications, context), cancellation));
+                    return await activity.Observe(state.Connection, app.Handle, target.Id, target.ProcessId, () => DetachedMta.Run(
+                        () => Accessibility.State(app, target.Id, parameters.GetProperty("maxElements").GetInt32(),
+                            parameters.GetProperty("maxDepth").GetInt32(), Flag(parameters, "includeMenus"), Flag(parameters, "details"),
+                            showDiff, state.Notifications, context), cancellation, context.Failure, TimeSpan.FromMilliseconds(config.TimeoutMs), "AX_TIMEOUT",
+                        "The window's accessibility provider did not return within the request deadline. No partial tree was committed; read fresh state or capture the window as a screenshot."));
                 });
             }
             case "activate":
@@ -411,7 +417,12 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                     var element = Accessibility.Element(app, target, String(parameters, "snapshotId"), String(parameters, "elementId"), context);
                     return (element, AccessibilityActions.ResolvePerform(element, String(parameters, "action"), argument, context));
                 }, cancellation);
-                return new(async () => { await mta.Invoke(() => { act(); return true; }, cancellation); return completed(target, foreground, true); },
+                return new(async () =>
+                {
+                    await DetachedMta.Run(() => { act(); return true; }, cancellation, context.Failure, ActionWait(context), "ACTION_PENDING",
+                        "The accessibility action was started but has not returned; a modal dialog or blocking provider may be waiting. It may already have taken effect. Inspect windows and read fresh state before another action.");
+                    return completed(target, foreground, true);
+                },
                     ElementSite(app, element, new PointerGesture.Click(1, 0)));
             }
             case "invoke":
@@ -426,7 +437,8 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                 if (act is null) return Acting(() => new { dispatched = false });
                 return new(async () =>
                 {
-                    await mta.Invoke(() => { act(); return true; }, cancellation);
+                    await DetachedMta.Run(() => { act(); return true; }, cancellation, context.Failure, ActionWait(context), "ACTION_PENDING",
+                        "The default action was started but has not returned; a modal dialog or blocking provider may be waiting. It may already have taken effect. Inspect windows and read fresh state before another action.");
                     record(target);
                     return new { dispatched = true };
                 }, ElementSite(app, element, new PointerGesture.Click(1, 0)));
@@ -439,7 +451,12 @@ internal sealed partial class DesktopExecutor(MtaDispatcher mta, StaDispatcher s
                     var element = Accessibility.Element(app, target, String(parameters, "snapshotId"), String(parameters, "elementId"), context);
                     return (element, AccessibilityActions.ResolveSetValue(element, parameters.GetProperty("value"), context));
                 }, cancellation);
-                return new(async () => { await mta.Invoke(() => { act(); return true; }, cancellation); return completed(target, foreground, true); },
+                return new(async () =>
+                {
+                    await DetachedMta.Run(() => { act(); return true; }, cancellation, context.Failure, ActionWait(context), "ACTION_PENDING",
+                        "The control write was started but has not returned; a modal dialog or blocking provider may be waiting. The value may or may not have been applied. Read fresh state before another action.");
+                    return completed(target, foreground, true);
+                },
                     ElementSite(app, element, new PointerGesture.Move()));
             }
             case "selectText":

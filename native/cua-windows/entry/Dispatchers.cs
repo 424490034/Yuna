@@ -140,8 +140,11 @@ internal sealed class RequestContext(NativeConfig config, CancellationToken canc
     Action<NativeFailure> reportFailure, HeldInputs heldInputs, WindowActivity? simulation, Guid owner)
 {
     private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly TaskCompletionSource<NativeFailure> failure = new(TaskCreationOptions.RunContinuationsAsynchronously);
     /// <summary>Time since the helper began to execute the request.</summary>
     internal TimeSpan Elapsed => clock.Elapsed;
+    /// <summary>The first per-call AX timeout reported for this request, observed by isolated workers.</summary>
+    internal Task<NativeFailure> Failure => failure.Task;
     internal NativeConfig Config { get; } = config;
     internal CancellationToken Cancellation { get; } = cancellation;
     internal MtaDispatcher Mta { get; } = mta;
@@ -157,7 +160,12 @@ internal sealed class RequestContext(NativeConfig config, CancellationToken canc
         NativeFailure TimedOut() => new("AX_TIMEOUT", "A Windows accessibility call did not return within its configured deadline; its outcome is unknown");
         using var timer = new Timer(_ =>
         {
-            if (Interlocked.CompareExchange(ref completed, 2, 0) == 0) reportFailure(TimedOut());
+            if (Interlocked.CompareExchange(ref completed, 2, 0) == 0)
+            {
+                var timedOut = TimedOut();
+                failure.TrySetResult(timedOut);
+                reportFailure(timedOut);
+            }
         }, null, Config.AxTimeoutMs, Timeout.Infinite);
         try
         {

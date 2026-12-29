@@ -7,13 +7,13 @@ namespace DeepSeek.Cua.Windows;
 internal sealed partial class DesktopExecutor
 {
     // A position names an element center or a coordinate in an observed window.
-    private async Task<(WindowState Window, WindowGeometry Geometry, double X, double Y)> ResolvePointerTargetAsync(
+    private async Task<(WindowState Window, WindowGeometry Geometry, double X, double Y, ElementReference? Element)> ResolvePointerTargetAsync(
         AppState app, WindowState window, JsonElement parameters, RequestContext context)
     {
         if (!parameters.TryGetProperty("elementId", out var elementId))
         {
             var target = Coordinate(app, window, parameters);
-            return (target.Window, target.Window.RequireObservation(app, context), target.X, target.Y);
+            return (target.Window, target.Window.RequireObservation(app, context), target.X, target.Y, null);
         }
         return await context.Mta.Invoke(() =>
         {
@@ -22,7 +22,7 @@ internal sealed partial class DesktopExecutor
             if (bounds.IsEmpty) throw new NativeFailure("UNSUPPORTED", "The element has no pointer bounds");
             var geometry = element.Window.RequireObservation(app, context);
             return (element.Window, geometry, bounds.X + bounds.Width / 2 - geometry.Pixels.Left,
-                bounds.Y + bounds.Height / 2 - geometry.Pixels.Top);
+                bounds.Y + bounds.Height / 2 - geometry.Pixels.Top, (ElementReference?)element);
         }, context.Cancellation);
     }
 
@@ -89,6 +89,12 @@ internal sealed partial class DesktopExecutor
         var count = parameters.TryGetProperty("clickCount", out var clickCount) ? clickCount.GetInt32() : 1;
         var modifiers = Modifiers(parameters);
         var pointer = await ResolvePointerTargetAsync(app, window, parameters, context);
+        // A pointer click on an editable control must leave keyboard focus there; otherwise following text would be
+        // delivered to whichever unrelated control previously held focus.
+        ElementReference? focusTarget = null;
+        if (pointer.Element is { } candidate
+            && await context.Mta.Invoke(() => AccessibilityActions.IsEditable(candidate, context), context.Cancellation))
+            focusTarget = candidate;
         var site = new PointerSite(app, pointer.Window, pointer.Geometry,
             new(pointer.Window.Id, pointer.X, pointer.Y, new PointerGesture.Click(count, hold ?? 0)));
         void OnPointerDown() => activity.PointerDown(state.Connection, window.Id, window.ProcessId);
@@ -111,20 +117,33 @@ internal sealed partial class DesktopExecutor
                 {
                     var before = Win32.GetForegroundWindow();
                     await press();
-                    return Clicked(before);
+                    var result = Clicked(before);
+                    if (focusTarget is { } focus)
+                        await context.Mta.Invoke(() => { AccessibilityActions.RequireKeyboardFocus(focus, context); return true; }, context.Cancellation);
+                    return result;
                 }, site);
             }
             var click = Input.ResolveClick(app, pointer.Window, pointer.Geometry, pointer.X, pointer.Y, button, count, modifiers, context);
-            return new(() =>
+            return new(async () =>
             {
                 var before = Win32.GetForegroundWindow();
                 click();
-                return Task.FromResult<object>(Clicked(before));
+                var result = Clicked(before);
+                if (focusTarget is { } focus)
+                    await context.Mta.Invoke(() => { AccessibilityActions.RequireKeyboardFocus(focus, context); return true; }, context.Cancellation);
+                return result;
             }, site);
         }
         var post = await context.Sta.Invoke(_ => Input.ResolveClickWindowMouse(pointer.Window, pointer.Geometry, pointer.X, pointer.Y,
             button, count, modifiers, hold, context, OnPointerDown), context.Cancellation);
-        return new(async () => { await context.Sta.Invoke(post, context.Cancellation); return Clicked(0); }, site);
+        return new(async () =>
+        {
+            await context.Sta.Invoke(post, context.Cancellation);
+            var result = Clicked(0);
+            if (focusTarget is { } focus)
+                await context.Mta.Invoke(() => { AccessibilityActions.RequireKeyboardFocus(focus, context); return true; }, context.Cancellation);
+            return result;
+        }, site);
     }
 
     private async Task<ResolvedOperation> ResolveDrag(ClientState state, JsonElement parameters, RequestContext context)

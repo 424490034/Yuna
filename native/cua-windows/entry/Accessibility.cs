@@ -121,6 +121,7 @@ internal static class Accessibility
         if (Flag(element, AutomationElement.IsValuePatternAvailableProperty))
         {
             hasValue = true;
+            // Never read a protected value for tree output; only the verified setValue path may inspect it internally.
             if (!password) value = Property(element, ValuePattern.ValueProperty) as string;
             writable = Property(element, ValuePattern.IsReadOnlyProperty) is bool readOnly ? readOnly ? "false" : "true" : "unknown";
         }
@@ -164,7 +165,8 @@ internal static class Accessibility
         {
             ControlType = ControlTypeName(type), Name = Text(element, AutomationElement.NameProperty), HelpText = Text(element, AutomationElement.HelpTextProperty),
             AutomationId = Text(element, AutomationElement.AutomationIdProperty),
-            Value = value, HasValue = hasValue, ValueWritable = writable,
+            Value = value, ValueProtected = password && hasValue,
+            HasValue = hasValue, ValueWritable = writable,
             Enabled = Property(element, AutomationElement.IsEnabledProperty) as bool?, Focused = Property(element, AutomationElement.HasKeyboardFocusProperty) as bool?,
             Selected = Property(element, SelectionItemPattern.IsSelectedProperty) as bool?, Expanded = expanded,
             HasSelection = hasSelection, Selection = selection, SelectedText = selectedText, SelectionWritable = selectionWritable,

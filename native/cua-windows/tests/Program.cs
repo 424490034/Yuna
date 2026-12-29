@@ -120,6 +120,7 @@ foreach (var invalid in new[] { "null", "false", "0", "-1", "1.5", "2147483648",
 }
 handshakeConfig["inputGap"] = validGap;
 await ActivityChecks.Run(Check);
+await DetachedMtaChecks.Run(Check);
 NotificationChecks.Run(Check);
 await NotificationCleanupChecks.Run(Check);
 AccessibilityTraversalChecks.Run(Check);
@@ -497,6 +498,14 @@ var node = new AccessibilityNode { ControlType = "Edit", Name = "Title", Value =
 var text = AccessibilityText.Format(node, "1/2/3", false);
 Check(text == "- [1/2/3] Edit valueWritable=true \"Title\" = \"\" placeholder=\"Title\" patterns=[\"Invoke\", \"Value\", \"Text\"]",
     "Rows expose native control and pattern names without action names");
+var protectedEmpty = new AccessibilityNode { ControlType = "Edit", Name = "Password", HasValue = true, ValueProtected = true, ValuePresent = false };
+Check(AccessibilityText.Format(protectedEmpty, "1/2/3", false) == "- [1/2/3] Edit \"Password\" = <protected> valuePresent=false",
+    "A protected empty field reports its presence without exposing a value");
+var protectedSet = protectedEmpty with { Value = "must-not-leak", ValuePresent = true };
+var protectedRow = AccessibilityText.Format(protectedSet, "1/2/3", false);
+Check(protectedRow == "- [1/2/3] Edit \"Password\" = <protected> valuePresent=true",
+    "A protected non-empty field reports only presence and never serializes the secret");
+Check(!protectedRow.Contains("must-not-leak"), "Protected rows never echo a value supplied to the formatter");
 foreach (var controlType in new[] { "Group", "Other", "ListItem", "TreeItem", "TabItem", "Table", "DataGrid" })
     Check(AccessibilityText.Format(new() { ControlType = controlType }, "1/2/3", false) == "- [1/2/3] " + controlType,
         "Formatting preserves distinct Windows control types: " + controlType);
