@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
+  clearDshPetRuntimeState,
   getCordisWebServerOrigin,
   settleCordisWebServerOrigin,
   setCordisWebServerOrigin,
@@ -47,6 +48,18 @@ describe('cordis webServer origin settle', () => {
     const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as { port: number; pid: number };
     expect(state.port).toBe(41234);
     expect(state.pid).toBe(process.pid);
+  });
+
+  it('runtime 回收时清理本进程写入的端点发现文件', async () => {
+    await settleCordisWebServerOrigin({
+      webServer: { listenedPort: 41237, getOrigin: () => 'http://127.0.0.1:41237' },
+    });
+    const stateFile = path.join(tempDshHome, 'dsh-pet', 'standalone-runtime.json');
+    expect(fs.existsSync(stateFile)).toBe(true);
+
+    clearDshPetRuntimeState();
+
+    expect(fs.existsSync(stateFile)).toBe(false);
   });
 
   it('旧版线的 port 命名同样就绪', async () => {

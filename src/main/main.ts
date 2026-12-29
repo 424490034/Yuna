@@ -1749,6 +1749,15 @@ function runShutdownCleanupOnce(): Promise<void> {
       activeStartupCoordinators.length = 0;
     }
 
+    // info 收敛 DSH 托管服务与插件运行时（终止进程树 + 触发插件清理）
+    try {
+      log.info('[shutdown] 收敛 DSH 托管服务与插件运行时');
+      const { shutdownDshRuntime } = await import('./utils/aiRuntime/dshShutdown');
+      await shutdownDshRuntime();
+    } catch (dshErr) {
+      log.error(`[shutdown] 收敛 DSH 托管服务与插件运行时失败: ${dshErr}`);
+    }
+
     // info 代理文件快照异步合批队列退出兜底（排空未落盘的会话快照批次）
     try {
       const { flushAgentSnapshotService } = await import(

@@ -22,6 +22,7 @@ import {
 import { listCordisContributions } from '../cordisContributionRegistry';
 import type { CordisModuleLoader } from '../cordisRuntime.types';
 import { testHostServiceImporter } from '../__fixtures__/cordisTestHostServices';
+import * as dshSessionCompat from '../services/dshSessionCompat';
 
 // info 测试用全局标记（插件 module 通过 globalThis 回传副作用）
 declare global {
@@ -240,5 +241,39 @@ describe('cordisRuntime 生命周期', () => {
     const after = listCordisContributions();
     expect(after.skills.map((skill) => skill.slug)).not.toContain('host-skill');
     expect(after.commands.map((command) => command.slash)).not.toContain('hostcmd');
+  });
+
+  it('启动中途 dispose 会等在途启动收尾且不重新绑定根上下文', async () => {
+    await disposeCordisRuntime();
+    let releasePrepare!: () => void;
+    const prepareGate = new Promise<void>((resolve) => {
+      releasePrepare = resolve;
+    });
+    const prepareSpy = jest
+      .spyOn(dshSessionCompat, 'prepareDshFacadeScopeAnchor')
+      .mockImplementation(async () => {
+        await prepareGate;
+      });
+    const startPromise = startForTest();
+    const waitStartedAt = Date.now();
+    while (prepareSpy.mock.calls.length === 0) {
+      if (Date.now() - waitStartedAt > 10_000) {
+        throw new Error('启动未进入门面锚点准备阶段');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    let disposeSettled = false;
+    const disposePromise = disposeCordisRuntime().then(() => {
+      disposeSettled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(disposeSettled).toBe(false);
+
+    releasePrepare();
+    await Promise.all([startPromise, disposePromise]);
+
+    expect(getRootCtx()).toBeUndefined();
+    expect(dshSessionCompat.getDshBoundRootContext()).toBeUndefined();
+    prepareSpy.mockRestore();
   });
 });

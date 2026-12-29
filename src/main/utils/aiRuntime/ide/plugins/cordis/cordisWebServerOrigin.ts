@@ -144,6 +144,9 @@ export function clearDshPetRuntimeState(): void {
   }
 }
 
+// info 异常退出跳过 runtime 卸载时，退出事件仍需清掉本进程写入的端点发现文件
+process.once('exit', clearDshPetRuntimeState);
+
 /**
  * 等待 webServer 端口就绪并记录 origin（异步，失败静默保持 null）
  *

@@ -44,6 +44,7 @@ import {
   type DeepSeekHarnessConfigReceipt,
   type DeepSeekHarnessProjection,
 } from './config';
+import { killOwnedProcessTreeSync } from '../killOwnedProcessTreeSync';
 
 const execFileAsync = promisify(execFile);
 
@@ -132,15 +133,11 @@ let stoppingChild: ChildProcess | null = null;
 let runningPermissionMode: DeepSeekHarnessPermissionMode | undefined;
 const startupAbortControllers = new Set<AbortController>();
 
-// info 应用退出兜底：托管进程不残留（同步尽力终止，异常静默）
+// info 应用退出兜底：托管进程树不残留（同步回收，异常静默）
 process.once('exit', () => {
   const pid = childProcess?.pid;
   if (!pid) return;
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch {
-    // 进程已退出，忽略
-  }
+  killOwnedProcessTreeSync(pid);
 });
 
 /**

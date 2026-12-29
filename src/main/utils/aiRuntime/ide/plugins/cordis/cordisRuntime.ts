@@ -537,6 +537,11 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     runtimeState.rootCtx = ctx;
     // info 门面 scope 锚点：声明核心服务注入，再绑定根上下文升级门面 scope
     await prepareDshFacadeScopeAnchor(ctx);
+    if (batch !== runtimeState.startBatch) {
+      // info 等待锚点期间已被 dispose：清掉锚点并放弃绑定，避免启动结果在回收后复活
+      bindDshRootContext(undefined);
+      return;
+    }
     bindDshRootContext(ctx);
     // info 客户端模块增量注册表：以 Loader 条目为唯一来源，条目变化微任务 reconcile
     try {
@@ -619,6 +624,7 @@ export function refreshIdeProviderProjection(): Promise<void> {
 export async function disposeCordisRuntime(): Promise<void> {
   // info 递增批次作废进行中的启动，避免 dispose 后被复活
   runtimeState.startBatch += 1;
+  const pendingStart = runtimeState.startingPromise;
   runtimeState.startingPromise = undefined;
   runtimeState.disposeOfficialToolsCompat?.();
   runtimeState.disposeOfficialToolsCompat = undefined;
@@ -641,6 +647,10 @@ export async function disposeCordisRuntime(): Promise<void> {
     resetFsObservations();
     resetCordisModuleReloadState();
     resetGuiToolsBuiltinSafe();
+    if (pendingStart) {
+      // info 等在途启动在批次校验处自行收尾，避免回收结果被启动链继续使用
+      await pendingStart.catch(() => undefined);
+    }
     return;
   }
   const ctx = runtimeState.rootCtx;
@@ -675,6 +685,10 @@ export async function disposeCordisRuntime(): Promise<void> {
   // info 投影过程态回收：签名缓存重置（下次启动必然投影），in-flight 刷新作废
   resetProjectionSignature();
   runtimeState.projectionRefreshTask = undefined;
+  if (pendingStart) {
+    // info 等在途启动完成批次校验并放弃绑定
+    await pendingStart.catch(() => undefined);
+  }
 }
 
 /**
