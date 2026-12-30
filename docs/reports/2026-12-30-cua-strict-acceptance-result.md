@@ -5,7 +5,7 @@
 - 第 6 轮最终产物：[2026-12-30-yuna-cua-strict-single-pass.pptx](./artifacts/2026-12-30-yuna-cua-strict-single-pass.pptx)（**79,586 bytes**；SHA-256 `82c285a670df3243e9d4ddca9bf967daa7a6a334ccf3bbaf366893eb48f9851d`）
 - 第 6 轮结论（当时未核实多模态配置）：在预先打开空白演示文稿的前提下，单条用户消息、无人工停止或续发、一次助手记录完成 8 页并重开核对；调用量仍偏高。
 - 多模态开启后的复测结果：**97 次 `cua`、约 13.4 分钟，没有改善，并发现完成后的前端收尾挂起**。详见 [多模态开启后的严格 CUA 复测](./2026-12-30-cua-strict-multimodal-retest.md)；该复测证明截图真实以图片送入模型。
-- 第 8 轮在隔离 Yuna IDE 的插件管理器里安装了 `dsh-whale-eye@0.7.2-OB` 并放行 `whale`：**102 次工具调用、11.2 分钟**，其中 100 次是 `whale`，完成 8 页并重开。详见 [dsh-whale-eye 验收](./2026-12-30-cua-whale-eye-acceptance.md)。
+- 第 8 轮在隔离 Yuna IDE 的插件管理器里安装了 `dsh-whale-eye@0.7.2-OB` 并放行 `whale`。第 8 轮首次跑出 102 次/11.2 分钟，但后来核实请求日志 `images=0`，属于非视觉模式。第 9 轮在**本轮线程实际重切多模态**后得到有效视觉结果：**85 次调用全部为 `whale`、11.1 分钟、83/84 条模型请求带图**，8 页并重开成功。详见 [dsh-whale-eye 验收](./2026-12-30-cua-whale-eye-acceptance.md)。
 
 ## 第 6 轮最终验收：单次连续完成
 

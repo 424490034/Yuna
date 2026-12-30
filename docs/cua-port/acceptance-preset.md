@@ -43,4 +43,4 @@ $env:YUNA_CUA_ACCEPTANCE_PRESET = '1'
 - 第 4 轮成功只代表**功能闭环通过**：真实模型共发出 165 次 `cua` 调用、3 次工具失败，中途经人工两次停止纠偏，耗时约 20.6 分钟。还不能称为“流畅完成”，效率仍需优化。
 - 第 6 轮在测试夹具预先打开空白演示文稿的前提下，用单条用户消息、无人工停止或续发，一次助手记录完成 8 页并重新打开核对：**93 次 `cua` 调用、12.6 分钟、3 次可恢复工具失败**。详见 [最终验收记录](../reports/2026-12-30-cua-strict-acceptance-result.md#第-6-轮最终验收单次连续完成)。
 - 第 7 轮先核实并开启 `deepseek-v4.1-flash` 的多模态后再测：**97 次 `cua` 调用、13.4 分钟**，调用数/耗时没有改善，且出现最终回复已写入但前端继续显示“生成中”的收尾异常。详见 [多模态开启后的严格 CUA 复测](../reports/2026-12-30-cua-strict-multimodal-retest.md)。
-- 第 8 轮在隔离 Yuna IDE 的插件管理器安装 `dsh-whale-eye@0.7.2-OB`，经用户确认把最终白名单和 xdev essential 都加入 `whale`，用“使用刚安装的插件”的自然语言任务验收：**100 次 `whale` + 2 次 `cua.getCapabilities`，102 次调用、11.2 分钟**，生成/重开 8 页有效 PPTX。详见 [dsh-whale-eye 验收报告](../reports/2026-12-30-cua-whale-eye-acceptance.md)。
+- 隔离 Yuna IDE 的插件管理器已安装 `dsh-whale-eye@0.7.2-OB`，经用户确认把最终白名单和 xdev essential 都加入 `whale`。第 9 轮在**本轮线程实际重新切换多模态并看到 `images>0`** 后，用“使用刚安装的插件”的提示得到有效结果：**85 次调用全部为 `whale`、11.1 分钟、83/84 条模型请求带图**，生成/重开 8 页有效 PPTX。第 8 轮的第一次 whale 结果 102 次/11.2 分钟因 `images=0` 不计为多模态。详见 [dsh-whale-eye 验收报告](../reports/2026-12-30-cua-whale-eye-acceptance.md)。
