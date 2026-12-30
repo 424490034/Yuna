@@ -498,6 +498,7 @@ import {
   runWithDshSessionScope,
 } from '../plugins/cordis/services/dshSessionCompat';
 import { CUA_ACCEPTANCE_PRESET_ENV } from '../plugins/cordis/services/cordisBundleOverlay';
+import { filterCuaAcceptanceTools } from './cuaAcceptanceToolFilterCore';
 // info DSH 持久会话日志读取：回放带 source 的 pre-step 注入消息（剥离前）
 import { readDshHostSessionEvents } from '../plugins/cordis/services/dshSessionEventAuthority';
 // info 官方工具服务适配（按会话作用域列工具与经官方 execute 执行）
@@ -24505,13 +24506,10 @@ export async function runIdeChatTurn(
       tools as unknown as Record<string, unknown>,
       options.headlessToolGate,
     ) as unknown as ToolSet;
-    // info 验收实例：只保留原始 cua；先收敛模型可见工具面，后续新增内置工具也不会偷渡进验收会话
+    // info 验收实例：只保留原始 cua 与白名单内的 CUA 增强插件 whale；后续新增内置工具也不能偷渡进验收会话
     if (process.env[CUA_ACCEPTANCE_PRESET_ENV] === '1') {
-      for (const toolName of Object.keys(turnTools as unknown as Record<string, unknown>)) {
-        if (toolName !== 'cua') {
-          delete (turnTools as unknown as Record<string, unknown>)[toolName];
-        }
-      }
+      aiLogger.info(`[cua-acceptance] prefilter tools: ${Object.keys(turnTools as Record<string, unknown>).join(',') || '(none)'}`);
+      filterCuaAcceptanceTools(turnTools as unknown as Record<string, unknown>);
       aiLogger.info(`[cua-acceptance] turn tools: ${Object.keys(turnTools as unknown as Record<string, unknown>).join(',') || '(none)'}`);
     }
     // info system 指引段：

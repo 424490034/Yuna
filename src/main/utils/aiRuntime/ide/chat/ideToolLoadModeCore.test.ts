@@ -142,6 +142,13 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 		expect(isMountableUnderXdev({ name: 'cua' })).toBe(false);
 	});
 
+	it('whale 增强工具也保留在 essential 顶层', () => {
+		expect('whale' in ESSENTIAL_TOOL_NAMES).toBe(true);
+		expect('whale' in DISCOVERABLE_TOOL_NAMES).toBe(false);
+		expect(defaultLoadModeForToolName('whale')).toBe('essential');
+		expect(isMountableUnderXdev({ name: 'whale' })).toBe(false);
+	});
+
 	/** CUA 批量入口常驻：与 cua_run_code 同层出现，不能因设备发现门槛被隐藏 */
 	it('cua_flow 锁定为 essential 顶层', () => {
 		expect('cua_flow' in ESSENTIAL_TOOL_NAMES).toBe(true);
