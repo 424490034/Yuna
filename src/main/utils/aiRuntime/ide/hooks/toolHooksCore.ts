@@ -23,6 +23,7 @@ import {
   enqueueHookAdditionalContext,
 } from './hookContextCore';
 import { createOrderedToolStages } from './toolExecutionOrderCore';
+import { readExecuteAbortSignal, toolAbortReason } from '../chat/toolAbortCore';
 
 /** 工具执行函数签名 */
 export type ToolExecute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -220,6 +221,11 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
     return {
       ...tool,
       execute: (input: unknown, options?: unknown): Promise<unknown> => {
+        /** AI SDK 的取消信号：排队等待准备阶段时也要及时退出 */
+        const signal = readExecuteAbortSignal(options);
+        if (signal?.aborted) {
+          return Promise.reject(toolAbortReason(signal));
+        }
         /** 本次执行体结果（区分成功/异常，统一进入后置提交阶段） */
         type BodyOutcome =
           | { readonly ok: true; readonly outcome: unknown }
@@ -235,7 +241,13 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
                 readonly gateNotes: string[];
               }
           > => {
+            if (signal?.aborted) {
+              throw toolAbortReason(signal);
+            }
             const approved = await ensureApproved();
+            if (signal?.aborted) {
+              throw toolAbortReason(signal);
+            }
             if (!approved) {
               return { skip: true };
             }
@@ -257,6 +269,9 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
                   gateNotes.push(gateInput.note);
                 }
               } else {
+                if (signal?.aborted) {
+                  throw toolAbortReason(signal);
+                }
                 const pre = await runHooks('pre-tool', hookSet.pre, {
                   toolName,
                   input,
@@ -290,9 +305,13 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
             return { skip: false, effectiveInput, preContext, gateNotes };
           });
           if (prepared.skip) {
+            if (signal?.aborted) throw toolAbortReason(signal);
             return original(input, options);
           }
           const { effectiveInput, preContext, gateNotes } = prepared;
+          if (signal?.aborted) {
+            throw toolAbortReason(signal);
+          }
           /** 执行体结果：执行体立即启动，后置提交仅排队不阻塞其它执行体 */
           const bodyPromise: Promise<BodyOutcome> = (async (): Promise<BodyOutcome> => {
             try {

@@ -145,6 +145,52 @@ describe('工具钩子有序阶段', () => {
     ]);
     expect(takeHookAdditionalContext(CONTEXT_SCOPE_KEY)).toEqual(['ctx-1', 'ctx-2']);
   });
+
+  it('排队准备期间取消，后续前置钩子与执行体都不运行', async () => {
+    /** 阶段事件顺序 */
+    const events: string[] = [];
+    const executor: HookExecutor = async (req) => {
+      const payload = JSON.parse(req.stdin) as { input?: { id?: number } };
+      const id = payload.input?.id;
+      events.push(`pre-${id}-start`);
+      if (id === 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      }
+      events.push(`pre-${id}-end`);
+      return outcome({ stdout: '{"allow":true}' });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'pre-tool', command: 'pre', matcher: '*' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({
+      tool: {
+        execute: async (input: unknown) => {
+          const id = (input as { id: number }).id;
+          events.push(`body-${id}-start`);
+          events.push(`body-${id}-end`);
+          return id;
+        },
+      },
+    }) as Record<string, {
+      execute: (input: unknown, options?: unknown) => Promise<unknown>;
+    }>;
+    const first = wrapped.tool.execute({ id: 1 });
+    const controller = new AbortController();
+    const second = wrapped.tool.execute({ id: 2 }, { abortSignal: controller.signal });
+    controller.abort();
+    await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(first).resolves.toBe(1);
+    expect(events).toEqual([
+      'pre-1-start',
+      'pre-1-end',
+      'body-1-start',
+      'body-1-end',
+    ]);
+  });
 });
 
 describe('createToolHookRuntime', () => {
