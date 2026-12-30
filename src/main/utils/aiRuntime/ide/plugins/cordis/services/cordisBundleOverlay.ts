@@ -26,6 +26,12 @@ import { resolveDataHome } from './cordisProfileBridge';
 /** 按 dsh-sdk-preset 包定位数据源（跨 chunk 一致的解析锚点） */
 const requireFromSdkPreset = createRequire(__filename);
 
+/** 仅验收实例启用的严格 CUA 预设开关；普通实例保持 standard 默认值 */
+export const CUA_ACCEPTANCE_PRESET_ENV = 'YUNA_CUA_ACCEPTANCE_PRESET';
+
+/** 验收专用预设 ID；不进入普通用户的新会话默认列表 */
+const CUA_ACCEPTANCE_PRESET_ID = 'cua-acceptance';
+
 /** 宿主对单个行的覆盖声明（按 id 寻址；config 为整行替换，官方 patch 语义） */
 export interface CordisOverlayRow {
   /** 覆盖后的禁用态（布尔；undefined 表示不改） */
@@ -176,7 +182,7 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       ...(cuaHelperPath !== undefined && process.platform === 'win32' ? { helperPath: cuaHelperPath } : {}),
     },
   };
-  return [
+  const rows: CordisBundlePatchRow[] = [
     {
       id: 'ui-cua',
       name: '@deepseek-ai/dsh-cua',
@@ -279,6 +285,53 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
       },
     },
   ];
+  // info 只在显式验收实例中注册：仅暴露原始结构化 cua，不提供任意 Node 代码、终端或文件写入工具
+  if (process.env[CUA_ACCEPTANCE_PRESET_ENV] === '1') {
+    rows.push({
+      id: 'preset-cua-acceptance',
+      name: '@deepseek-ai/dsh-agent-preset',
+      config: {
+        id: CUA_ACCEPTANCE_PRESET_ID,
+        order: 6,
+        availability: 'hidden',
+        plugins: [
+          {
+            id: 'persona',
+            name: '@deepseek-ai/dsh-persona',
+            config: { prefix: 'You are a coding agent powered by the {{model}} model.' },
+          },
+          { id: 'progress-updates', name: '@deepseek-ai/dsh-progress-updates' },
+          {
+            id: 'agent-instructions',
+            name: '@deepseek-ai/dsh-agent-instructions',
+            config: { maxBytes: 65536 },
+          },
+          { id: 'time-context', name: '@deepseek-ai/dsh-time-context' },
+          {
+            id: 'tool-cua',
+            name: '@deepseek-ai/dsh-tool-cua',
+            config: { exposedTool: 'cua' },
+          },
+          {
+            id: 'compaction',
+            name: 'cordis:group',
+            group: true,
+            isolate: { compaction: true, toolResultPruner: true },
+            config: [
+              { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+              { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+              {
+                id: 'tool-result-pruner',
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
+                config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+              },
+            ],
+          },
+        ],
+      },
+    });
+  }
+  return rows;
 }
 
 /**

@@ -1,0 +1,42 @@
+# CUA 严格验收专用预设
+
+日期：2026-12-30
+
+## 目的与边界
+
+仅用于隔离的 Strict CUA 验收会话：模型只拿到官方原始结构化 `cua` 工具，不能调用 `cua_run_code`、终端、文件写入或其它助手工具。普通实例不加载、不注册、不切换这个预设，主会话默认仍是 `standard`。
+
+## 启用方式
+
+只在隔离验收实例中设置环境变量：
+
+```powershell
+$env:YUNA_CUA_ACCEPTANCE_PRESET = '1'
+```
+
+然后用独立 `PORT`、CDP/Inspector 端口、独立 userData 和测试工作区启动该实例。未设置该变量的正常实例：
+
+- `preset-cua-acceptance` 不进入组合行；
+- `agent-preset-registry` 仍为 `default: standard`；
+- 原有会话、工具面与 CUA 配置不变。
+
+设置后才会：
+
+1. 在 overlay 追加隐藏预设 `cua-acceptance`，只含基础提示/压缩插件与 `tool-cua(exposedTool: cua)`。
+2. 主会话第一次构建工具集时显式挂载 `cua-acceptance`，此后该线程的 `composedPreset` 为 `cua-acceptance`。
+3. 最终模型工具集只保留 `cua`；官方注册面里同时出现的 `job_output`、`job_list`、`job_kill`、`cua_flow`、`cua_run_code` 均被移除。
+
+这是**验收隔离开关**，不是普通用户的可视模式；不要在未隔离的实例中设置。
+
+## 与已有功能的关系
+
+- 不改 CUA provider、应用授权、截图、窗口/输入 API。
+- 不改 `standard` 默认预设、默认模型、普通会话或设置页。
+- `cua` 补入 `ESSENTIAL_TOOL_NAMES`：只在某个作用域真的注册了原始 `cua` 时保留其顶层位置；`standard` 仍暴露 `cua_run_code`，没有新增模型可见工具。
+- `cua_run_code` 在普通会话中的行为不变；它仍可执行 Node 程序，因此本预设不是产品级安全边界，只是严格验收会话的工具面收缩。
+
+## 实机验证结果
+
+- 验收实例启动后日志：`official tools: job_output,job_list,job_kill,cua_flow,cua_run_code,cua`，随后 `turn tools: cua`；证明最终模型只拿到原始工具。
+- 模型实际调用 `cua` 的 `getCapabilities/listApps/getApp/listWindows/getState/screenshot/click/performAction/pressKey` 等方法；验收轨迹没有出现过 `cua_run_code`。
+- 本轮仍未达到 8 页 PPT 验收：模型后台操作 WPS 时误开了“新建表格”，`activate` 也遇到 Windows `FOREGROUND_DENIED`，未生成合格 `Yuna-CUA-演讲.pptx`。工具面边界已通过，WPS 操作流程仍失败。

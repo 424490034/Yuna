@@ -8,7 +8,12 @@
  * 布尔禁用行在组装期剔除；`!!js` 表达式禁用态原样透传（求值归 Loader）。
  */
 import { readBundlePatchRowsFromDir, type CordisBundlePatchRow } from '../../cordisBaseBundlePatch';
-import { applyPresetRowHostDiffs, composeBundleRows, readRowDisabledExpr } from '../cordisBundleOverlay';
+import {
+  applyPresetRowHostDiffs,
+  composeBundleRows,
+  CUA_ACCEPTANCE_PRESET_ENV,
+  readRowDisabledExpr,
+} from '../cordisBundleOverlay';
 
 describe('composeBundleRows（真实 dsh-base 数据源）', () => {
   const rows = composeBundleRows();
@@ -303,5 +308,50 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     const plugins = (config?.plugins ?? []) as Array<Record<string, unknown>>;
     // info 预设子插件：结构化 GUI 工具面（内置 cordis:gui-tools）
     expect(plugins.some((plugin) => plugin.name === 'cordis:gui-tools')).toBe(true);
+  });
+});
+
+describe('CUA 验收专用预设', () => {
+  const original = process.env[CUA_ACCEPTANCE_PRESET_ENV];
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env[CUA_ACCEPTANCE_PRESET_ENV];
+    } else {
+      process.env[CUA_ACCEPTANCE_PRESET_ENV] = original;
+    }
+  });
+
+  it('普通实例不注册验收预设，主会话默认仍为 standard', () => {
+    delete process.env[CUA_ACCEPTANCE_PRESET_ENV];
+    const rows = composeBundleRows();
+    expect(rows.some((row) => row.id === 'preset-cua-acceptance')).toBe(false);
+    expect(rows.find((row) => row.id === 'agent-preset-registry')?.config).toEqual({ default: 'standard' });
+  });
+
+  it('验收实例只新增验收预设，不改变其它组合行与主会话默认值', () => {
+    delete process.env[CUA_ACCEPTANCE_PRESET_ENV];
+    const baseline = composeBundleRows();
+    process.env[CUA_ACCEPTANCE_PRESET_ENV] = '1';
+    const rows = composeBundleRows();
+    const acceptance = rows.find((row) => row.id === 'preset-cua-acceptance');
+    expect(acceptance?.name).toBe('@deepseek-ai/dsh-agent-preset');
+    expect(rows.find((row) => row.id === 'agent-preset-registry')?.config).toEqual({ default: 'standard' });
+
+    const config = acceptance?.config as {
+      id?: string;
+      availability?: string;
+      plugins?: Array<{ id?: string; name?: string; config?: { exposedTool?: string } }>;
+    };
+    expect(config.id).toBe('cua-acceptance');
+    expect(config.availability).toBe('hidden');
+    const plugins = config.plugins ?? [];
+    // info 仅允许真实 CUA 工具与提示/压缩类无工具插件，严禁 Node/Shell 和文件工具混入预设
+    expect(plugins.filter((plugin) => plugin.name?.includes('dsh-tool-')).map((plugin) => plugin.id)).toEqual(['tool-cua']);
+    expect(plugins.find((plugin) => plugin.id === 'tool-cua')?.config).toEqual({ exposedTool: 'cua' });
+    expect(plugins.some((plugin) => plugin.id === 'tool-fs' || plugin.id === 'tool-bash' || plugin.id === 'tool-pwsh')).toBe(false);
+
+    const normalized = rows.filter((row) => row.id !== 'preset-cua-acceptance');
+    expect(normalized).toEqual(baseline);
   });
 });

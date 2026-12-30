@@ -113,6 +113,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	browser: true,
 	// info CUA 主入口：仅在 CUA 开启并注册工具时出现，常驻顶层避免经设备二次发现
 	cua_run_code: true,
+	// info 原始 CUA 工具：验收会话等仅提供原始工具面时也必须保留在顶层，不能被设备发现门槛隐藏
+	cua: true,
 	// info CUA 批量流程入口：与 cua_run_code 同时出现，避免被设备发现门槛降权
 	cua_flow: true,
 };

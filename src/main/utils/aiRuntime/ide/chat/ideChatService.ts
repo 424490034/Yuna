@@ -494,8 +494,10 @@ import {
   awaitDshAgentAnnounced,
   getDshAgentFacade,
   mountDshAgentGuiPreset,
+  readDshAgentComposedPreset,
   runWithDshSessionScope,
 } from '../plugins/cordis/services/dshSessionCompat';
+import { CUA_ACCEPTANCE_PRESET_ENV } from '../plugins/cordis/services/cordisBundleOverlay';
 // info DSH 持久会话日志读取：回放带 source 的 pre-step 注入消息（剥离前）
 import { readDshHostSessionEvents } from '../plugins/cordis/services/dshSessionEventAuthority';
 // info 官方工具服务适配（按会话作用域列工具与经官方 execute 执行）
@@ -9229,9 +9231,17 @@ export async function buildIdeToolSet(
     if (toolFacade) {
       // info 公告等待：GUI 任务门面同样进官方 agents 注册表（announce 后 provider 才为其注册 raw cua）
       await awaitDshAgentAnnounced(toolFacade.id, workspaceRoot ?? null);
+      // info 验收实例：主会话显式绑定仅原始 cua 的预设，避免无预设 Agent 继续拿到 cua_run_code 等默认工具面
+      if (process.env[CUA_ACCEPTANCE_PRESET_ENV] === '1' && !officialToolAgentId
+        && readDshAgentComposedPreset(toolFacade) !== 'cua-acceptance') {
+        await mountDshAgentGuiPreset(toolFacade, 'cua-acceptance');
+      }
     }
     // info 官方工具面（含 PTC program 工具如 cua_run_code）：官方 ToolsService 为唯一执行入口
     const officialTools = toolFacade ? await listOfficialAgentTools(toolFacade) : [];
+    if (process.env[CUA_ACCEPTANCE_PRESET_ENV] === '1') {
+      aiLogger.info(`[cua-acceptance] official tools: ${officialTools.map((tool) => tool.name).join(',') || '(none)'}`);
+    }
     for (const officialTool of officialTools) {
       if (officialTool.name in set) {
         continue;
@@ -24495,6 +24505,15 @@ export async function runIdeChatTurn(
       tools as unknown as Record<string, unknown>,
       options.headlessToolGate,
     ) as unknown as ToolSet;
+    // info 验收实例：只保留原始 cua；先收敛模型可见工具面，后续新增内置工具也不会偷渡进验收会话
+    if (process.env[CUA_ACCEPTANCE_PRESET_ENV] === '1') {
+      for (const toolName of Object.keys(turnTools as unknown as Record<string, unknown>)) {
+        if (toolName !== 'cua') {
+          delete (turnTools as unknown as Record<string, unknown>)[toolName];
+        }
+      }
+      aiLogger.info(`[cua-acceptance] turn tools: ${Object.keys(turnTools as unknown as Record<string, unknown>).join(',') || '(none)'}`);
+    }
     // info system 指引段：
     // info xdev 开启 → xd docs 段（设备目录/内联文档 + promptDoc 文档面 + MCP 路由投影），
     //   发现方式 = read xd://（同轮可调，无「下一轮」语义）；
