@@ -1,7 +1,9 @@
 /** 会话投影面与 Host projection 桥回归。 */
+import { act, renderHook } from '@testing-library/react';
 import type { DshSessionEvent } from '../../../../../../../../agent-chat/src/vendor/shared/ide/dshSessionEventTypes';
 import type { DshSessionEventSource } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionScopeTypes';
 import { createDshEventProjectionFace } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/sessions/dshSessionFace';
+import { observableHook } from '../../../../../../../../agent-chat/src/extensions/dshRuntime/dshSlotBindings';
 
 function sourceOf(initial: readonly DshSessionEvent[] = []): {
   source: DshSessionEventSource;
@@ -68,5 +70,34 @@ describe('createDshEventProjectionFace', () => {
     expect(invoke).toHaveBeenCalledWith('dsh:readSessionProjections', { threadId: 'thread-1', keys: ['goal'] });
     expect(projection.getSnapshot()).toEqual({ id: 'g1' });
     unsubscribe();
+  });
+
+  it('同一 projection key 重复解析时保持投影面与选择器 hook 身份稳定', () => {
+    const projections = createDshEventProjectionFace('thread-1', sourceOf().source);
+    const first = projections.faceOf('modelSelection');
+    const second = projections.faceOf('modelSelection');
+    expect(second).toBe(first);
+    expect(observableHook(second)).toBe(observableHook(first));
+  });
+
+  it('投影内容刷新引发的重渲染只复用既有订阅，不重复请求 Host projection', async () => {
+    let calls = 0;
+    const invoke = jest.fn(() => {
+      calls += 1;
+      if (calls > 4) return new Promise(() => undefined);
+      return Promise.resolve({
+        ok: true,
+        values: { modelSelection: { provider: 'test', model: 'test-model' } },
+      });
+    });
+    (window as unknown as { yunaShell?: unknown }).yunaShell = { invoke };
+    const projections = createDshEventProjectionFace('thread-1', sourceOf().source);
+    const { result } = renderHook(() => observableHook(projections.faceOf('modelSelection'))());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current).toEqual({ provider: 'test', model: 'test-model' });
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 });

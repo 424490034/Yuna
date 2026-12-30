@@ -4,7 +4,8 @@
 /**
  * dshContextShim 用例：槽位映射注册/回收、语言包绑定、effect 生命周期、命令执行事件桥。
  */
-import { createDshPluginContext } from '../dshContextShim';
+import { renderHook } from '@testing-library/react';
+import { createDshPluginContext, getDshRootStandardProps } from '../dshContextShim';
 import { dshConversationRuntime } from '../dshConversationRuntime';
 import { pluginSlotRegistry, resolvePluginSlotTitle, PLUGIN_SETTINGS_OPEN_EVENT } from '../../../../../../../agent-chat/src/extensions/pluginSlotsCore';
 import { setDshHostLocale } from '../../../../../../../agent-chat/src/extensions/dshRuntime/dshLocaleBridge';
@@ -547,6 +548,30 @@ describe('第四轮 P0：官方槽位契约桥', () => {
     expect(entry?.store).toBe(storeSeat);
   });
 
+  it('store seat：同一实例的 useStore 在多次渲染间保持引用稳定', () => {
+    const bundle = createDshPluginContext('user:p1');
+    const storeSeat = {
+      create: () => {
+        const snapshot = { open: false };
+        return {
+          getSnapshot: () => snapshot,
+          subscribe: () => () => undefined,
+          actions: {},
+        };
+      },
+    };
+    (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
+      { name: 'sidebar.workspaces', store: storeSeat },
+      () => null,
+    );
+    const entry = pluginSlotRegistry.list('sidebar.workspaces')[0];
+    const context = { threadId: null, workspaceRoot: null, activeWorkflowId: null, t: (key: string) => key };
+    const first = entry?.renderer?.(context) as { props: Record<string, unknown> } | undefined;
+    const second = entry?.renderer?.(context) as { props: Record<string, unknown> } | undefined;
+    expect(typeof first?.props.useStore).toBe('function');
+    expect(second?.props.useStore).toBe(first?.props.useStore);
+  });
+
   it('inject hooks：inject 工厂 hooks 名表解析进 injectHooks', () => {
     const bundle = createDshPluginContext('user:p1');
     (bundle.ctx.slots as { register: (d: unknown, c: unknown) => () => void }).register(
@@ -941,5 +966,23 @@ describe('第五轮 P0：官方 SlotCore 方法面与宿主服务面', () => {
     // info inputTriggers.sessionOf 无会话时 undefined
     const triggers = get('inputTriggers') as { sessionOf: (scope?: unknown) => string | undefined };
     expect(() => triggers.sessionOf()).toThrow('requires a retained IDE Session scope');
+  });
+
+  it('根标准 props 跨次读取保持 hook 身份稳定，scope 快照不会反复触发渲染', () => {
+    const first = getDshRootStandardProps();
+    const second = getDshRootStandardProps();
+    expect(second.useSessions).toBe(first.useSessions);
+    expect(second.useScope).toBe(first.useScope);
+    expect(second.useTheme).toBe(first.useTheme);
+    expect(second.useResource).toBe(first.useResource);
+    const useScope = first.useScope as () => { value: boolean };
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      if (renders > 5) throw new Error('scope snapshot loop');
+      return useScope();
+    });
+    expect(result.current).toEqual({ value: true });
+    expect(renders).toBeLessThanOrEqual(2);
   });
 });

@@ -56,12 +56,15 @@ export function createDshEventProjectionFace(
   sessionId: string,
   source: DshSessionEventSource,
 ): DshProjectionsFace {
-  const records = new Map<string, {
+  /** 每个 projection key 只保留一个对外快照源，遵守官方稳定身份契约。 */
+  interface ProjectionRecord {
+    readonly face: ObservableSnapshot<unknown>;
     readonly store: ReturnType<typeof createSnapshotStore<unknown>>;
     consumers: number;
     revision: number;
     stop?: () => void;
-  }>();
+  }
+  const records = new Map<string, ProjectionRecord>();
   const localValue = (key: string): unknown => {
     if (key === 'actionCards') return foldDshActionCards(durableEvents(source));
     return undefined;
@@ -85,48 +88,56 @@ export function createDshEventProjectionFace(
       // Host projection unavailable: retain synchronous local projections such as actionCards.
     }
   };
+  /** 单个快照源的订阅生命周期；首个消费者建立事件订阅并主动刷新一次。 */
+  const subscribeFace = (
+    key: string,
+    current: ProjectionRecord,
+    listener: () => void,
+  ): (() => void) => {
+    current.consumers += 1;
+    const off = current.store.subscribe(listener);
+    if (current.consumers === 1) {
+      const refresh = (): void => {
+        current.revision += 1;
+        const revision = current.revision;
+        const local = localValue(key);
+        if (local !== undefined && !Object.is(current.store.getSnapshot(), local)) current.store.set(local);
+        void refreshHost(key, current, revision);
+      };
+      current.stop = source.subscribe(refresh);
+      refresh();
+    }
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      off();
+      current.consumers -= 1;
+      if (current.consumers === 0) {
+        current.stop?.();
+        current.stop = undefined;
+        current.revision += 1;
+      }
+    };
+  };
   return {
     faceOf(key: string): ObservableSnapshot<unknown> {
       let record = records.get(key);
       if (!record) {
-        record = {
-          store: createSnapshotStore<unknown>(localValue(key)),
+        const store = createSnapshotStore<unknown>(localValue(key));
+        const created: ProjectionRecord = {
+          face: {
+            getSnapshot: store.getSnapshot,
+            subscribe: (listener: () => void): (() => void) => subscribeFace(key, created, listener),
+          },
+          store,
           consumers: 0,
           revision: 0,
         };
-        records.set(key, record);
+        records.set(key, created);
+        record = created;
       }
-      const current = record;
-      return {
-        getSnapshot: current.store.getSnapshot,
-        subscribe: (listener: () => void): (() => void) => {
-          current.consumers += 1;
-          const off = current.store.subscribe(listener);
-          if (current.consumers === 1) {
-            const refresh = (): void => {
-              current.revision += 1;
-              const revision = current.revision;
-              const local = localValue(key);
-              if (local !== undefined && !Object.is(current.store.getSnapshot(), local)) current.store.set(local);
-              void refreshHost(key, current, revision);
-            };
-            current.stop = source.subscribe(refresh);
-            refresh();
-          }
-          let disposed = false;
-          return () => {
-            if (disposed) return;
-            disposed = true;
-            off();
-            current.consumers -= 1;
-            if (current.consumers === 0) {
-              current.stop?.();
-              current.stop = undefined;
-              current.revision += 1;
-            }
-          };
-        },
-      };
+      return record.face;
     },
   };
 }

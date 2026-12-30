@@ -1268,6 +1268,8 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     const storeSeat = isStoreDeclaration(descriptor.store) ? descriptor.store : undefined;
     /** store 实例缓存（entry × 作用域键；共享 handle 复用同一实例） */
     const storeInstances = new Map<string, ReturnType<NonNullable<typeof storeSeat>['create']>>();
+    /** store 实例对应的稳定选择器 hook（同一实例跨渲染复用） */
+    const storeHooks = new WeakMap<object, ReturnType<typeof observableHook>>();
     /** inject face 绑定缓存（descriptor → 作用域键 → 组件 props） */
     const injectFaceCache = new Map<string, Record<string, unknown>>();
     const renderDshSlot = (slotContext: PluginSlotContext): unknown => {
@@ -1348,10 +1350,15 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           }
         }
         if (instance) {
-          kit.useStore = observableHook({
-            getSnapshot: () => instance!.getSnapshot(),
-            subscribe: (listener: () => void) => instance!.subscribe(listener),
-          });
+          let useStore = storeHooks.get(instance);
+          if (!useStore) {
+            useStore = observableHook({
+              getSnapshot: () => instance!.getSnapshot(),
+              subscribe: (listener: () => void) => instance!.subscribe(listener),
+            });
+            storeHooks.set(instance, useStore);
+          }
+          kit.useStore = useStore;
           kit.actions = instance.actions;
         }
       }
@@ -3658,6 +3665,12 @@ function materializeRootContribution(contribution: DshRootStandardContribution):
   return props;
 }
 
+/** 根 scope 快照：保持稳定引用，满足 useSyncExternalStore 快照契约。 */
+const dshRootScopeSnapshot: Readonly<{ value: true }> = Object.freeze({ value: true });
+/** 根 remoteAccess 快照：保持稳定引用，满足 useSyncExternalStore 快照契约。 */
+const dshRootRemoteAccessSnapshot: Readonly<{ owner: true; remote: false }> =
+  Object.freeze({ owner: true, remote: false });
+
 /**
  * 官方根标准源安全可观察缺省值工厂（hooks/keyedHooks 面）
  *
@@ -3675,7 +3688,7 @@ function getDshRootStandardHookSources(): Record<string, { getSnapshot: () => un
     /** 工作区清单源（官方 workspaces 快照面） */
     workspaces: getDshWorkspacesHostService().list as unknown as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void },
     /** 会话作用域源（官方 scope 快照面：value 承载 enabled 等 at-file 消费键） */
-    scope: { getSnapshot: (): unknown => ({ value: true }), subscribe: (): (() => void) => () => undefined },
+    scope: { getSnapshot: (): unknown => dshRootScopeSnapshot, subscribe: (): (() => void) => () => undefined },
     /** 面板状态源（官方 panelInfo 快照面：activePanelId） */
     panelInfo: dshLayoutService.panelInfo as unknown as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void },
     /** 当前会话源（官方 session 快照面） */
@@ -3683,7 +3696,7 @@ function getDshRootStandardHookSources(): Record<string, { getSnapshot: () => un
     /** 当前工作区源（官方 workspace 快照面） */
     workspace: getDshCurrentWorkspaceSource() as unknown as { getSnapshot: () => unknown; subscribe: (l: () => void) => () => void },
     /** 远端访问源（官方 remoteAccess 快照面：owner/remote 判定恒本机 owner） */
-    remoteAccess: { getSnapshot: (): unknown => ({ owner: true, remote: false }), subscribe: (): (() => void) => () => undefined },
+    remoteAccess: { getSnapshot: (): unknown => dshRootRemoteAccessSnapshot, subscribe: (): (() => void) => () => undefined },
     /** 主题源（官方 theme 快照面；与主题服务同口径，经宿主事件表跟随 theme/change） */
     theme: {
       getSnapshot: (): unknown => getDshThemeService(emitDshHostEvent).getTheme(),
@@ -3717,15 +3730,12 @@ function isDshInputTriggerSource(value: unknown): value is InputTriggerSource {
     && typeof source.onPick === 'function';
 }
 
-/**
- * 读取全部根标准源贡献合并面（标准套件注入用）
- *
- * 未贡献的官方 hook 名补安全可观察缺省值；provideRoot 贡献优先覆盖。
- *
- * @returns 根标准 props（useResource/useRemoteAccess/usePanelInfo 等）
- */
-export function getDshRootStandardProps(): Record<string, unknown> {
-  const merged: Record<string, unknown> = {
+/** 根标准 props 基础面缓存；hook 只在首次构建时绑定，保证跨渲染身份稳定。 */
+let dshRootStandardBaseProps: Record<string, unknown> | undefined;
+
+/** 构建不含插件根贡献的标准 props 基础面。 */
+function buildDshRootStandardBaseProps(): Record<string, unknown> {
+  const base: Record<string, unknown> = {
     useDocumentPortal,
     useDocumentViewport,
     useContextMenu: useDshContextMenu,
@@ -3742,11 +3752,24 @@ export function getDshRootStandardProps(): Record<string, unknown> {
   };
   // info 官方 hook 名 → 缺省可观察源（仅补未贡献项，贡献优先覆盖）
   for (const [name, source] of Object.entries(getDshRootStandardHookSources())) {
-    merged[standardHookPropName(name)] = observableHook(source);
+    base[standardHookPropName(name)] = observableHook(source);
   }
   // 本机 IDE shell 是唯一 owner；全部资源和端点都可访问。
-  merged.useRemoteAccess = (): boolean => true;
-  merged.useWorkspaceAccess = (): boolean => true;
+  base.useRemoteAccess = (): boolean => true;
+  base.useWorkspaceAccess = (): boolean => true;
+  return base;
+}
+
+/**
+ * 读取全部根标准源贡献合并面（标准套件注入用）
+ *
+ * 未贡献的官方 hook 名补安全可观察缺省值；provideRoot 贡献优先覆盖。
+ *
+ * @returns 根标准 props（useResource/useRemoteAccess/usePanelInfo 等）
+ */
+export function getDshRootStandardProps(): Record<string, unknown> {
+  const base = dshRootStandardBaseProps ?? (dshRootStandardBaseProps = buildDshRootStandardBaseProps());
+  const merged: Record<string, unknown> = { ...base };
   for (const contribution of dshRootContributions) {
     Object.assign(merged, materializeRootContribution(contribution));
   }
