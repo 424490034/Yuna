@@ -39,6 +39,10 @@ describe('ideRpc', () => {
 		}
 	});
 
+	it('用户取消选择（ok:false + canceled:true）不当作错误抛出', () => {
+		expect(unwrapIdeRpc({ ok: false, canceled: true })).toEqual({ ok: false, canceled: true });
+	});
+
 	it('HTTP 200 且 success:false 时抛出服务端给出的错误文本', async () => {
 		(globalThis as unknown as { fetch: unknown }).fetch = jest
 			.fn()

@@ -712,6 +712,10 @@ function handle(d: WsEvent) {
     case 'bots_changed':
       refreshLists()
       break
+    case 'chats_changed':
+      // 团队开关 / 共享工作区 / 审批策略等群聊字段变更：重新拉取，多窗口保持同步
+      refreshLists()
+      break
     case 'skills_changed':
       Object.keys(state.skills).forEach(id => loadSkills(Number(id)))
       break

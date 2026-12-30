@@ -1625,6 +1625,12 @@ textarea.newbot-role.edit { display: block; width: 100%; max-height: 360px; resi
 .team-settings .team-toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .team-settings .team-toggle input[type='checkbox'] { width: 16px; height: 16px; flex: none; cursor: pointer; }
 .team-settings > p.muted { margin: 0; line-height: 1.5; }
+/* 团队共享工作区：只读路径 + 文件夹选择按钮，同一行排布 */
+.team-workspace { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.team-workspace-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; color: var(--fg); }
+.team-workspace-path.placeholder { color: var(--fg3); }
+.team-workspace .btn { flex: none; white-space: nowrap; }
+.team-workspace .icon-btn { flex: none; }
 /* 右侧栏只读团队任务板（TeamTaskBoard.tsx）：树形层级 + 状态/负责人/依赖/版本/活动时间 */
 .team-board { gap: 12px; }
 .team-board-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }

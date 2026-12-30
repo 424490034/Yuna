@@ -43,7 +43,8 @@ export function unwrapIdeRpc<T>(data: unknown): T {
 	if (record.success === true) {
 		return record.data as T;
 	}
-	if (record.success === false || record.ok === false) {
+	// 用户取消选择（ok:false + canceled:true）不是错误：返回原记录，由调用方按取消处理
+	if (record.success === false || (record.ok === false && record.canceled !== true)) {
 		const error = readIdeRpcError(record);
 		throw new IdeRpcError(error.message || t('请求失败'), error.code);
 	}
