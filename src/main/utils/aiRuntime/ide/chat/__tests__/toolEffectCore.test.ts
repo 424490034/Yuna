@@ -49,6 +49,8 @@ describe('resolveToolEffect 归类', () => {
     expect(resolveToolEffect('write_file')).toBe('write');
     expect(resolveToolEffect('edit_file')).toBe('write');
     expect(resolveToolEffect('ast_edit')).toBe('write');
+    expect(resolveToolEffect('apply_patch')).toBe('write');
+    expect(resolveToolEffect('move_path')).toBe('write');
   });
 
   it('命令/未知工具默认归 exec（保守屏障）', () => {

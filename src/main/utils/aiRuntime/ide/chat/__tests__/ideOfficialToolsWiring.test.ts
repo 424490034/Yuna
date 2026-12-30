@@ -223,6 +223,24 @@ describe('buildIdeToolSet 官方工具装配', () => {
     ]);
   });
 
+  it('官方并发分类器接线为调度 effect，非 true 返回独占', async () => {
+    mockListOfficialAgentTools.mockResolvedValue([{
+      name: 'official_read',
+      description: '读取',
+      parameters: { type: 'object', properties: {} },
+      isConcurrencySafe: (args: unknown) => (args as { safe?: boolean }).safe === true,
+    }]);
+    const set = await buildIdeToolSet(
+      '/w',
+      'thread-classifier',
+      makeInteraction('thread-classifier'),
+    ) as unknown as Record<string, unknown>;
+    const effect = (set.official_read as { effect?: (input: unknown) => unknown }).effect;
+    expect(typeof effect).toBe('function');
+    expect(effect?.({ safe: true })).toBe('read');
+    expect(effect?.({ safe: false })).toBe('exec');
+  });
+
   it('图片桥接选项透传 provider 图片预算身份与纯文本模式', async () => {
     mockListOfficialAgentTools.mockResolvedValue([
       { name: 'cua_run_code', description: '', parameters: { type: 'object', properties: {} } },

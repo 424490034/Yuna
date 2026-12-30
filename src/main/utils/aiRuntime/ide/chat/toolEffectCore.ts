@@ -72,6 +72,12 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'write',
   'write_file',
   'ast_edit',
+  'apply_patch',
+  'str_replace_editor',
+  'delete_path',
+  'move_path',
+  'copy_path',
+  'create_directory',
 ]);
 
 /**

@@ -103,3 +103,81 @@ describe('ptcToolMode', () => {
     })).toBe('ok\n[image result omitted in PTC text]');
   });
 });
+
+describe('executePtcProgram 调用预算', () => {
+  it('超过总尝试额度后不再派发工具，整程序按预算错误返回', async () => {
+    const echo = jest.fn(async (input: { value: string }) => `echo:${input.value}`);
+    const tools = {
+      echo: tool({
+        description: 'Echo text',
+        inputSchema: z.object({ value: z.string() }),
+        execute: echo,
+      }),
+    } as unknown as ToolSet;
+    let receivedSignal: AbortSignal | undefined;
+    const run = jest.fn(async (spec: Record<string, unknown>) => {
+      receivedSignal = spec.signal as AbortSignal;
+      const namespace = (spec.bindings as Array<{
+        functions: Record<string, (args: unknown) => Promise<unknown>>;
+      }>)[0];
+      const texts: string[] = [];
+      for (let index = 0; index < 4; index += 1) {
+        try {
+          texts.push(String(await namespace.functions.echo({ value: String(index) })));
+        } catch (error) {
+          texts.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+      return { output: [{ type: 'text' as const, text: texts.join('|') }] };
+    });
+    const runtime: PtcRuntimeLike = {
+      resolve: (request) => ({ ...request, timeoutMs: 60_000 }),
+      run,
+    };
+    const text = await executePtcProgram({
+      tools,
+      threadId: 'thread-ptc-budget',
+      input: { code: 'loop', description: 'Budget' },
+      callId: 'call-budget',
+      runtime,
+      maxSubCallsPerMinute: 2,
+    });
+    expect(echo).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(text).toContain('exceeded its limit of 2 tool calls');
+    expect(text).toContain('call 3 (echo) was not dispatched');
+    expect(text).toContain('The program may contain an infinite loop');
+    expect(receivedSignal?.aborted).toBe(true);
+  });
+
+  it('额度内正常执行不受影响', async () => {
+    const echo = jest.fn(async (input: { value: string }) => `echo:${input.value}`);
+    const tools = {
+      echo: tool({
+        description: 'Echo text',
+        inputSchema: z.object({ value: z.string() }),
+        execute: echo,
+      }),
+    } as unknown as ToolSet;
+    const runtime: PtcRuntimeLike = {
+      resolve: (request) => ({ ...request, timeoutMs: 60_000 }),
+      run: async (spec) => {
+        const namespace = (spec.bindings as Array<{
+          functions: Record<string, (args: unknown) => Promise<unknown>>;
+        }>)[0];
+        const value = await namespace.functions.echo({ value: 'ok' });
+        return { output: [{ type: 'text' as const, text: String(value) }] };
+      },
+    };
+    const text = await executePtcProgram({
+      tools,
+      threadId: 'thread-ptc-under-budget',
+      input: { code: 'echo', description: 'Normal' },
+      callId: 'call-under-budget',
+      runtime,
+      maxSubCallsPerMinute: 2,
+    });
+    expect(text).toBe('echo:ok');
+    expect(echo).toHaveBeenCalledTimes(1);
+  });
+});

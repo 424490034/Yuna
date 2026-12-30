@@ -11,10 +11,15 @@ import type { ToolSet } from 'ai';
 import {
   effectWaitsFor,
   fileOrderWaitsFor,
-  resolveToolEffect,
   type EarlierToolCallEffect,
   type ToolEffect,
 } from './toolEffectCore';
+import {
+  canonicalizeToolFileKey,
+  resolveCallEffect,
+  resolveToolTouchedFiles,
+  type IdeToolSafetyMetadata,
+} from './toolCallSafetyCore';
 
 /** 同时执行工具数上限（防大批量读/写在途打盘；默认 10） */
 export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
@@ -69,14 +74,6 @@ interface InFlightToolCall extends EarlierToolCallEffect {
   readonly done: Promise<void>;
 }
 
-/** 声明了副作用/文件键的工具对象形状（可选字段，缺省走名称归类） */
-interface EffectAwareTool {
-  /** 工具显式声明的副作用类别 */
-  effect?: ToolEffect;
-  /** 从入参返回读写文件键（已归一）；返回 undefined 表示未知 */
-  touchedFiles?: (input: unknown) => readonly string[] | undefined;
-}
-
 /**
  * 判定后序调用是否等待某一前序调用：exec 为保守屏障；否则按 effect 规则 + 文件重叠收窄。
  * @param earlier 前序调用登记项
@@ -104,12 +101,15 @@ function scheduleWaitsFor(
  * 创建副作用依赖调度器实例（在途登记随闭包存活，生命周期与一轮对话一致）。
  * 单独导出以便单工具包装场景复用同一调度状态。
  * @param options.maxSharedConcurrency 同时执行上限（默认 10）
+ * @param options.workspaceRoot 当前工作区根，用于归一相对与绝对文件键
  * @returns wrapTool 单工具包装函数（保持原工具描述/schema，仅调度 execute）
  */
 export function createIdeConcurrencyScheduler(options?: {
   maxSharedConcurrency?: number;
+  workspaceRoot?: string;
 }): { wrapTool: (name: string, tool: unknown) => unknown } {
   const limit = options?.maxSharedConcurrency ?? IDE_MAX_SHARED_TOOL_CONCURRENCY;
+  const workspaceRoot = options?.workspaceRoot;
 
   // info 在途调用登记：仅登记尚未结算的调用，结算即移除（含发起序号用于方向判定）
   const inFlight: InFlightToolCall[] = [];
@@ -191,6 +191,27 @@ export function createIdeConcurrencyScheduler(options?: {
       });
   };
 
+  /** 取本次调用的归一文件键；提取异常或空结果一律按未知文件处理 */
+  const resolveNormalizedFiles = (
+    name: string,
+    input: unknown,
+    touchedFiles: IdeToolSafetyMetadata['touchedFiles'],
+  ): readonly string[] | undefined => {
+    try {
+      const raw = touchedFiles === undefined
+        ? resolveToolTouchedFiles(name, input, workspaceRoot)
+        : touchedFiles(input);
+      if (!Array.isArray(raw) || raw.length === 0) return undefined;
+      const normalized = raw
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .map((item) => canonicalizeToolFileKey(item, workspaceRoot))
+        .filter((item) => item !== '');
+      return normalized.length > 0 ? normalized : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   /**
    * 包装单个工具：仅替换 execute 为调度版本，其余字段原样保留
    * @param name 工具注册名（决定 effect 归类）
@@ -198,7 +219,7 @@ export function createIdeConcurrencyScheduler(options?: {
    * @returns 调度包装后的工具定义（无 execute 时原样返回）
    */
   const wrapTool = (name: string, tool: unknown): unknown => {
-    const entry = tool as ({ execute?: unknown } & EffectAwareTool) | undefined;
+    const entry = tool as ({ execute?: unknown } & IdeToolSafetyMetadata) | undefined;
     if (!entry || typeof entry.execute !== 'function') {
       return tool;
     }
@@ -212,9 +233,8 @@ export function createIdeConcurrencyScheduler(options?: {
       ...entry,
       execute: (input: unknown, executeOptions: unknown): Promise<unknown> => {
         // info 入参可能在钩子后改写，effect/文件键在真正执行时求值
-        const effect = resolveToolEffect(name, declaredEffect);
-        const files =
-          typeof touchedFiles === 'function' ? touchedFiles(input) : undefined;
+        const effect = resolveCallEffect(name, declaredEffect, input);
+        const files = resolveNormalizedFiles(name, input, touchedFiles);
         const args =
           input && typeof input === 'object'
             ? (input as Record<string, unknown>)
@@ -237,7 +257,7 @@ export function createIdeConcurrencyScheduler(options?: {
  */
 export function wrapToolsWithConcurrencySchedule(
   toolSet: ToolSet,
-  options?: { maxSharedConcurrency?: number },
+  options?: { maxSharedConcurrency?: number; workspaceRoot?: string },
 ): ToolSet {
   const { wrapTool } = createIdeConcurrencyScheduler(options);
 

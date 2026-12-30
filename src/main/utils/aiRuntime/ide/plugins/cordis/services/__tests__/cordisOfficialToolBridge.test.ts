@@ -71,6 +71,40 @@ describe('listOfficialAgentTools', () => {
     ]);
   });
 
+  it('保留官方并发安全分类器，非 true 与异常均按不安全处理', async () => {
+    bindRoot({
+      tools: {
+        getAll: () => [
+          {
+            name: 'read',
+            description: '读取',
+            parameters: { type: 'object', properties: {} },
+            isConcurrencySafe: (args: unknown) =>
+              (args as { safe?: boolean }).safe === true,
+          },
+          {
+            name: 'broken',
+            description: '异常分类器',
+            parameters: { type: 'object', properties: {} },
+            isConcurrencySafe: () => {
+              throw new Error('boom');
+            },
+          },
+          {
+            name: 'write',
+            description: '无分类器',
+            parameters: { type: 'object', properties: {} },
+          },
+        ],
+      },
+    });
+    const list = await listOfficialAgentTools({ id: 'scope' });
+    expect(list[0].isConcurrencySafe?.({ safe: true })).toBe(true);
+    expect(list[0].isConcurrencySafe?.({ safe: 'yes' })).toBe(false);
+    expect(list[1].isConcurrencySafe?.({})).toBe(false);
+    expect(list[2].isConcurrencySafe).toBeUndefined();
+  });
+
   it('参数 schema 非对象或无法序列化时回退空 object schema', async () => {
     const circular: Record<string, unknown> = { type: 'object' };
     circular.properties = circular;
