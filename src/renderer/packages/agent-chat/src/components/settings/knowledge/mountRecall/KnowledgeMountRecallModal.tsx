@@ -67,6 +67,8 @@ export function KnowledgeMountRecallModal(props: KnowledgeMountRecallModalProps)
       onCancel={onClose}
       footer={null}
       width={900}
+      className="ref-kb-mount-recall-modal"
+      wrapClassName="ref-kb-mount-recall-wrap"
     >
       <Tabs
         key={initialTab ?? 'mounts'}

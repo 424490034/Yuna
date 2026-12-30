@@ -1,15 +1,15 @@
 // info 回写待审核候选与回写任务管理面板
 import { useCallback, useState } from 'react';
-import { Button, Empty, Segmented, message } from 'antd';
-import { CheckOutlined, CloseOutlined, EditOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Button, Segmented, message } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
 import type {
-  KnowledgeWritebackAction,
   KnowledgeWritebackCandidateStatus,
   KnowledgeWritebackCandidateView,
-  KnowledgeWritebackJobStatus,
 } from '../../../../apis/knowledgeWriteback';
 import type { ReviewAdminController } from './useReviewAdmin';
 import { CandidateEditModal } from './CandidateEditModal';
+import { WritebackCandidateCarousel } from './WritebackCandidateCarousel';
+import { WritebackJobList } from './WritebackJobList';
 
 // info 面板入参
 export interface WritebackReviewPanelProps {
@@ -17,43 +17,15 @@ export interface WritebackReviewPanelProps {
   controller: ReviewAdminController;
 }
 
-// info 状态文案
-const STATUS_LABEL: Record<KnowledgeWritebackCandidateStatus, string> = {
-  pending: '待审核',
-  approved: '已通过',
-  rejected: '已拒绝',
-};
-
-// info 动作文案
-const ACTION_LABEL: Record<KnowledgeWritebackAction, string> = {
-  create: '新建文档',
-  append: '追加内容',
-  revise: '修订原文',
-  conflict: '冲突待处理',
-};
-
-// info 任务状态文案
-const JOB_LABEL: Record<KnowledgeWritebackJobStatus, string> = {
-  queued: '排队中',
-  running: '处理中',
-  completed: '已完成',
-  skipped: '已跳过',
-  failed: '失败',
-};
-
-// info 时间格式化
-function formatTime(value: number): string {
-  if (!value) {
-    return '—';
-  }
-  return new Date(value).toLocaleString('zh-CN', { hour12: false });
-}
-
 /** 回写审核与任务面板 */
 export function WritebackReviewPanel(props: WritebackReviewPanelProps) {
   const { controller } = props;
   const [editTarget, setEditTarget] = useState<KnowledgeWritebackCandidateView | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+  // info 审核或任务请求进行中时禁用筛选、刷新，避免旧状态结果回写覆盖当前筛选
+  const busy = controller.busyKey !== null;
+  // info 候选或任务加载中时禁用刷新，避免重复请求竞争
+  const loading = controller.loadingCandidates || controller.loadingJobs;
 
   /** 通过候选 */
   const approve = useCallback(
@@ -114,12 +86,38 @@ export function WritebackReviewPanel(props: WritebackReviewPanelProps) {
     [controller],
   );
 
+  /** 打开候选编辑弹窗 */
+  const openEditor = useCallback((candidate: KnowledgeWritebackCandidateView): void => {
+    setEditTarget(candidate);
+  }, []);
+
+  /** 切换候选审核状态（请求进行中禁止切换） */
+  const changeStatus = useCallback(
+    (value: string | number): void => {
+      if (busy || controller.loadingCandidates) {
+        return;
+      }
+      controller.setStatus(value as KnowledgeWritebackCandidateStatus);
+    },
+    [busy, controller],
+  );
+
+  /** 刷新当前状态的候选与任务（请求进行中禁止重复刷新） */
+  const refresh = useCallback((): void => {
+    if (busy || loading) {
+      return;
+    }
+    void controller.refreshCandidates(controller.status).catch(() => undefined);
+    void controller.refreshJobs().catch(() => undefined);
+  }, [busy, controller, loading]);
+
   return (
     <div className="ref-kb-review-panel">
       <div className="ref-kb-mount-toolbar">
         <Segmented
           value={controller.status}
-          onChange={(value) => controller.setStatus(value as KnowledgeWritebackCandidateStatus)}
+          disabled={busy || controller.loadingCandidates}
+          onChange={changeStatus}
           options={[
             { label: '待审核', value: 'pending' },
             { label: '已通过', value: 'approved' },
@@ -130,112 +128,19 @@ export function WritebackReviewPanel(props: WritebackReviewPanelProps) {
           icon={<ReloadOutlined />}
           title="刷新候选与任务"
           aria-label="刷新候选与任务"
-          loading={controller.loadingCandidates || controller.loadingJobs}
-          onClick={() => {
-            void controller.refreshCandidates().catch(() => undefined);
-            void controller.refreshJobs().catch(() => undefined);
-          }}
+          loading={loading}
+          disabled={busy || loading}
+          onClick={refresh}
         />
       </div>
-      {controller.loadingCandidates ? (
-        <div className="ref-kb-muted ref-kb-mount-loading">正在加载候选…</div>
-      ) : controller.candidates.length === 0 ? (
-        <Empty description={`暂无${STATUS_LABEL[controller.status]}候选`} />
-      ) : (
-        <div className="ref-kb-candidate-list">
-          {controller.candidates.map((candidate) => {
-            const pending = candidate.status === 'pending';
-            const busy = controller.busyKey !== null;
-            return (
-              <div className="ref-kb-candidate-card" key={candidate.id}>
-                <div className="ref-kb-candidate-head">
-                  <div className="ref-kb-candidate-meta">
-                    <span className="ref-kb-candidate-base">{candidate.baseName}</span>
-                    <span className="ref-kb-candidate-action">{ACTION_LABEL[candidate.action]}</span>
-                    <span className="ref-kb-candidate-status">{STATUS_LABEL[candidate.status]}</span>
-                    <span className="ref-kb-muted">置信度 {Math.round(candidate.confidence * 100)}%</span>
-                  </div>
-                  <span className="ref-kb-muted">{formatTime(candidate.createdAt)}</span>
-                </div>
-                {candidate.title ? <div className="ref-kb-candidate-title">{candidate.title}</div> : null}
-                <div className="ref-kb-candidate-reason">理由：{candidate.reason}</div>
-                {candidate.reviewNote ? (
-                  <div className="ref-kb-candidate-note">审核说明：{candidate.reviewNote}</div>
-                ) : null}
-                <pre className="ref-kb-candidate-body">{candidate.markdown}</pre>
-                {pending ? (
-                  <div className="ref-kb-candidate-actions">
-                    <Button
-                      type="primary"
-                      size="small"
-                      icon={<CheckOutlined />}
-                      loading={controller.busyKey === `${candidate.id}:approve`}
-                      disabled={busy}
-                      onClick={() => void approve(candidate)}
-                    >
-                      通过
-                    </Button>
-                    <Button
-                      size="small"
-                      icon={<EditOutlined />}
-                      disabled={busy}
-                      onClick={() => setEditTarget(candidate)}
-                    >
-                      编辑后通过
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      icon={<CloseOutlined />}
-                      loading={controller.busyKey === `${candidate.id}:reject`}
-                      disabled={busy}
-                      onClick={() => void reject(candidate)}
-                    >
-                      拒绝
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <WritebackCandidateCarousel
+        controller={controller}
+        onApprove={(candidate) => void approve(candidate)}
+        onReject={(candidate) => void reject(candidate)}
+        onEdit={openEditor}
+      />
 
-      <div className="ref-kb-job-section">
-        <div className="ref-kb-candidate-title">回写任务</div>
-        {controller.loadingJobs ? (
-          <div className="ref-kb-muted ref-kb-mount-loading">正在加载任务…</div>
-        ) : controller.jobs.length === 0 ? (
-          <div className="ref-kb-muted">暂无回写任务</div>
-        ) : (
-          <div className="ref-kb-job-list">
-            {controller.jobs.slice(0, 12).map((job) => (
-              <div className="ref-kb-job-row" key={job.id}>
-                <div className="ref-kb-job-main">
-                  <span className="ref-kb-candidate-status">{JOB_LABEL[job.status]}</span>
-                  <span className="ref-kb-muted">
-                    尝试 {job.attempts}/{job.maxAttempts} · {formatTime(job.createdAt)}
-                  </span>
-                  {job.lastError ? (
-                    <span className="ref-kb-candidate-note">错误：{job.lastError}</span>
-                  ) : null}
-                </div>
-                {job.status === 'failed' ? (
-                  <Button
-                    size="small"
-                    danger
-                    loading={controller.busyKey === `job:${job.id}`}
-                    disabled={controller.busyKey !== null}
-                    onClick={() => void retryJob(job.id)}
-                  >
-                    重试
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <WritebackJobList controller={controller} onRetry={(id) => void retryJob(id)} />
 
       <CandidateEditModal
         open={editTarget !== null}

@@ -53766,7 +53766,7 @@ button.ref-session-overview-detail-item:hover {
 .ref-kb-mount-panel, .ref-kb-settings-panel, .ref-kb-review-panel { display: flex; flex-direction: column; gap: 12px; }
 .ref-kb-mount-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ref-kb-mount-loading { padding: 16px 0; }
-.ref-kb-mount-list, .ref-kb-candidate-list, .ref-kb-job-list { display: flex; flex-direction: column; gap: 8px; }
+.ref-kb-mount-list, .ref-kb-job-list { display: flex; flex-direction: column; gap: 8px; }
 .ref-kb-mount-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--void-border-soft); border-radius: var(--void-radius-lg); background: var(--void-bg-1); }
 .ref-kb-mount-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .ref-kb-mount-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -53789,9 +53789,25 @@ button.ref-session-overview-detail-item:hover {
 .ref-kb-candidate-note { font-size: 12px; line-height: 1.6; color: var(--void-status-warning); word-break: break-word; }
 .ref-kb-candidate-body { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--void-bg-0); color: var(--void-fg-1); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; }
 .ref-kb-candidate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ref-kb-candidate-carousel { display: flex; flex-direction: column; gap: 4px; }
+.ref-kb-candidate-stage { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ref-kb-candidate-stage .ref-kb-candidate-card { flex: 1 1 auto; min-width: 0; }
+.ref-kb-candidate-nav { flex: 0 0 auto; }
+.ref-kb-candidate-pager { text-align: center; font-size: 12px; line-height: 18px; color: var(--void-fg-2); }
 .ref-kb-job-section { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--void-border-soft); }
 .ref-kb-job-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--void-border-soft); border-radius: 8px; background: var(--void-bg-1); }
 .ref-kb-job-main { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .ref-kb-writeback-status-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .ref-kb-writeback-status { padding: 0; border: none; background: transparent; color: var(--void-fg-3); font-size: 12px; cursor: pointer; }
 .ref-kb-writeback-status:hover { color: var(--void-accent); text-decoration: underline; }
+
+/* info 「挂载与召回」弹窗：视口内居中并限制最大高度，标题与页签固定，仅页签内容区纵向滚动 */
+.ref-kb-mount-recall-wrap.ant-modal-wrap { display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.ref-kb-mount-recall-wrap .ant-modal { top: 0; margin: 0; padding-bottom: 0; max-width: 100%; }
+.ref-kb-mount-recall-modal.ant-modal { display: flex; flex-direction: column; min-height: 0; max-height: min(820px, calc(100vh - 48px)); overflow: hidden; }
+.ref-kb-mount-recall-modal .ant-modal-container { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+.ref-kb-mount-recall-modal .ant-modal-header { flex: none; }
+.ref-kb-mount-recall-modal .ant-modal-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+.ref-kb-mount-recall-modal .ref-kb-mount-tabs { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.ref-kb-mount-recall-modal .ref-kb-mount-tabs .ant-tabs-nav { flex: none; }
+.ref-kb-mount-recall-modal .ref-kb-mount-tabs .ant-tabs-body-holder { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding-right: 4px; scrollbar-gutter: stable; overscroll-behavior: contain; }

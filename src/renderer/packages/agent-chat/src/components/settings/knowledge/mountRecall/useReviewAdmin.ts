@@ -30,7 +30,7 @@ export interface ReviewAdminController {
   loadingJobs: boolean;
   /** 进行中的动作键（候选 `${id}:${decision}` / 任务 `job:${id}`） */
   busyKey: string | null;
-  refreshCandidates: (status?: KnowledgeWritebackCandidateStatus) => Promise<void>;
+  refreshCandidates: (status: KnowledgeWritebackCandidateStatus) => Promise<void>;
   refreshJobs: () => Promise<void>;
   review: (input: KnowledgeWritebackReviewInput) => Promise<void>;
   retryJob: (id: string) => Promise<void>;
@@ -62,12 +62,11 @@ export function useReviewAdmin(params: UseReviewAdminParams): ReviewAdminControl
 
   /** 拉取指定状态的候选列表 */
   const refreshCandidates = useCallback(
-    async (nextStatus?: KnowledgeWritebackCandidateStatus): Promise<void> => {
+    async (nextStatus: KnowledgeWritebackCandidateStatus): Promise<void> => {
       setLoadingCandidates(true);
       try {
-        const target = nextStatus ?? 'pending';
         const resp = await fetchCandidatesRef.current({
-          data: { status: target, limit: 100, offset: 0 },
+          data: { status: nextStatus, limit: 100, offset: 0 },
         });
         setCandidates(resp?.data?.items ?? []);
         setTotal(resp?.data?.total ?? 0);
