@@ -80,6 +80,16 @@ export interface SideConversationChatApi {
 /** IPC 流式事件宽松形状（字段全 unknown，按需窄化） */
 type ChatEvent = Record<string, unknown>;
 
+/** 本 Hook 消费的助手流式事件：仅这些事件可在空闲时切入等待态（新增分支须同步此集合） */
+const SIDE_TURN_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set([
+	'delta',
+	'thinking_delta',
+	'tool_input_delta',
+	'tool_call',
+	'tool_result',
+	'tool_progress',
+]);
+
 /** 非激活 Tab 的低档发布间隔（毫秒） */
 const SIDE_FLUSH_INTERVAL_BG_MS = 250;
 
@@ -177,6 +187,16 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 			if (!threadId || evThreadId !== threadId) {
 				return;
 			}
+			// info 父线程上下文摘要压缩完成：仅刷新消息，不影响等待态
+			if (type === 'side_context') {
+				void loadMessages(evThreadId);
+				return;
+			}
+			const isTerminal = type === 'done' || type === 'error';
+			// info 控制通知不代表助手回复开始，空闲时不得借此切入等待态
+			if (!isTerminal && !SIDE_TURN_STREAM_EVENT_TYPES.has(type)) {
+				return;
+			}
 			// info nonce 核对：在途回合丢弃过期/他线程序列；
 			// info 外部轮（宿主/其他进程直发）未在本 hook 登记 nonce，非在途时采纳其序列后接受
 			if (ev.streamNonce != null) {
@@ -189,8 +209,8 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 				}
 			}
 
-			// info 外部轮自动进入等待态（本 hook 未发起 send/continue 时）
-			if (!awaitingRef.current && type !== 'done' && type !== 'error') {
+			// info 外部轮自动进入等待态（本 hook 未发起 send/continue 时；终态不置等待）
+			if (!awaitingRef.current && !isTerminal) {
 				awaitingRef.current = true;
 				setIsStreaming(true);
 			}
@@ -252,12 +272,6 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 					...(typeof ev.detail === 'string' && ev.detail ? { detail: ev.detail } : {}),
 				};
 				liveStore.update('blocks', (b) => applyLiveAgentChatPayload(b, payload));
-				return;
-			}
-
-			// info 父线程上下文摘要压缩完成：重拉消息以展示压缩后的上下文
-			if (type === 'side_context') {
-				void loadMessages(evThreadId);
 				return;
 			}
 
