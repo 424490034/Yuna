@@ -36,3 +36,11 @@
 - 先修正“严格 CUA”的执行边界：优先使用真正的原始 `cua` 工具或受限执行器，并禁止非 CUA 工具/脚本能力。
 - 重新验证从干净 WPS 窗口启动到新建、编辑、保存的完整链路；在开始 8 页任务前，先跑一页最小输入可读回。
 - 保持“1 页空白 / 0 文本 / 未重开核对 = 未通过”的验收口径。
+
+## 第二轮核查：为什么不能只改提示词
+
+- `cua_run_code` 由 `@deepseek-ai/dsh-cua` 经 `NodePtcRuntime` 建立独立 Node 环境；模型程序可以 `await import('node:child_process')`，还通过 `File sandbox: danger-full-access` 读取并写工作区文件。这是官方设计里程序工具的能力，不是提示词可以关闭的开关。
+- 通用 PTC 运行时有一个 `disableNodeApi` 配置，可拒绝 `import`/`require`、移除 `process` 等全局，并禁用字符串/Wasm 代码生成；但 CUA 的 `standaloneRunCode.runtime` 显式拒绝这个字段。原因可从初始化链看出：CUA 的环境初始化器需要 `await import(.../bridge.js)` 来得到 `connectCua`。
+- 因此要在保留 `cua_run_code` 的同时硬性禁止 Node/Shell，必须给 CUA 运行环境提供受控的模块导入白名单或可注入的 bridge，不能简单把 `disableNodeApi` 设成 true。
+- 另一条可行路线是让待验收会话只暴露原始 `cua` 结构化工具：该工具不接受任意 TypeScript/Node 程序，不需要私有 Node 运行时；但必须同时限制该会话的其它工具，否则模型仍可能改走终端或文件写入。
+- 在这两种硬性边界之一落地前，不再重跑同一个可能杀进程的桌面任务，也不把任何“模型被要求只用 CUA”的提示当成安全约束。
