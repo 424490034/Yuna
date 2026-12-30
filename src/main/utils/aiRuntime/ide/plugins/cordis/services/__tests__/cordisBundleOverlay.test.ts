@@ -346,9 +346,10 @@ describe('CUA 验收专用预设', () => {
     expect(config.id).toBe('cua-acceptance');
     expect(config.availability).toBe('hidden');
     const plugins = config.plugins ?? [];
-    // info 仅允许真实 CUA 工具与提示/压缩类无工具插件，严禁 Node/Shell 和文件工具混入预设
-    expect(plugins.filter((plugin) => plugin.name?.includes('dsh-tool-')).map((plugin) => plugin.id)).toEqual(['tool-cua']);
+    // info 仅允许真实 CUA 工具、只读 skill 加载器与提示/压缩类无工具插件，严禁 Node/Shell 和文件工具混入预设
+    expect(plugins.filter((plugin) => plugin.name?.includes('dsh-tool-')).map((plugin) => plugin.id)).toEqual(['tool-cua', 'tool-skill']);
     expect(plugins.find((plugin) => plugin.id === 'tool-cua')?.config).toEqual({ exposedTool: 'cua' });
+    expect(plugins.find((plugin) => plugin.id === 'tool-skill')?.name).toBe('@deepseek-ai/dsh-tool-skill');
     expect(plugins.some((plugin) => plugin.id === 'tool-fs' || plugin.id === 'tool-bash' || plugin.id === 'tool-pwsh')).toBe(false);
 
     const normalized = rows.filter((row) => row.id !== 'preset-cua-acceptance');

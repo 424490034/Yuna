@@ -149,6 +149,13 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 		expect(isMountableUnderXdev({ name: 'whale' })).toBe(false);
 	});
 
+	it('skill 加载器保留在 essential 顶层', () => {
+		expect('skill' in ESSENTIAL_TOOL_NAMES).toBe(true);
+		expect('skill' in DISCOVERABLE_TOOL_NAMES).toBe(false);
+		expect(defaultLoadModeForToolName('skill')).toBe('essential');
+		expect(isMountableUnderXdev({ name: 'skill' })).toBe(false);
+	});
+
 	/** CUA 批量入口常驻：与 cua_run_code 同层出现，不能因设备发现门槛被隐藏 */
 	it('cua_flow 锁定为 essential 顶层', () => {
 		expect('cua_flow' in ESSENTIAL_TOOL_NAMES).toBe(true);

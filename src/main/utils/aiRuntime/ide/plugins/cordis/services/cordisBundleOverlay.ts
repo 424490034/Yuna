@@ -312,6 +312,7 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
             name: '@deepseek-ai/dsh-tool-cua',
             config: { exposedTool: 'cua' },
           },
+          { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
           {
             id: 'compaction',
             name: 'cordis:group',

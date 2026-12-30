@@ -1,10 +1,11 @@
 /**
- * CUA 验收实例的模型工具白名单：官方原始 cua 与真实 CUA 增强插件 whale。
+ * CUA 验收实例的模型工具白名单：官方原始 cua、真实 CUA 增强插件 whale 与只读 skill 加载器。
  * 不能放行 cua_run_code、cua_flow、终端或文件工具。
  */
 const CUA_ACCEPTANCE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'cua',
   'whale',
+  'skill',
 ]);
 
 /**

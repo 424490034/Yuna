@@ -117,6 +117,8 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	cua: true,
 	// info dsh-whale-eye：验收预设放行 whale 时也必须常驻顶层，避免被 xdev 设备发现门槛隐藏
 	whale: true,
+	// info DSH 技能加载入口：插件注册的 skill 要靠它进入模型可见目录；验收预设同样保留
+	skill: true,
 	// info CUA 批量流程入口：与 cua_run_code 同时出现，避免被设备发现门槛降权
 	cua_flow: true,
 };

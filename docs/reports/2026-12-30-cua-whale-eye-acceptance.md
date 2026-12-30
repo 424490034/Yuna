@@ -52,11 +52,19 @@
 - 第 8 轮文本模式 whale 的 102 次 / 11.2 分钟与有效轮相近但调用多 17 次；不能作为“多模态”数据。其 102 次分解：`whale` 100 次（help 10、observe 10、click 30、type 24、key 13、app 11、advanced 2）+ `cua.getCapabilities` 2 次；3 次结果级失败，10 次 help 学习插件 API。
 - 工具动作粒度更大（`type` 可带坐标自动聚焦、`click` 可按文字/控件引用、动作会带画面回执）；有效视觉轮 help 从 10 降到 4，observe 从 10 到 14。
 - 两组都仍是单次工程验收，提示不同（第 6/7 轮没有点名插件，且给了较多步法提示；第 9 轮明确要求插件并去掉具体步法），WPS 标签状态也不同，不是控制变量实验；要证明稳定提升还需要更多交替重复。
-- 自然任务里（两工具都可见但不点名插件），模型前 11 次调用全选了 `cua`；因此**插件安装成功不等于模型会自发选择它**。要让官方会话稳定用上，还需要在技能/tool 描述或路由偏好里让它更容易被选中。
+- 初版验收预设没有 `dsh-tool-skill`；模型只见到 cua/whale 的 schema，在自然任务里前 11 次调用全选了 `cua`。后续恢复 Skill 链路的试验见下节。
+
+## 恢复 DSH Skill 目录后的自然选择试跑
+
+- 给 `cua-acceptance` 加回 `@deepseek-ai/dsh-tool-skill`，最终允许名单扩为 `cua, whale, skill`，并把 `skill` 放入 `ESSENTIAL_TOOL_NAMES`；没有挂 `skill-filesystem`，不暴露本地文件 skills。
+- 启动日志最终为 `turn tools: cua,skill,whale`。另用一条“只列可用 skill、不调用工具”的对话探测，模型复述目录里确有 `whale-eye-fast`（连同 `computer-use`、`diagnose-windows-sandbox-acl`）。
+- 随后新会话发送完整 8 页自然任务，**不点名任何工具或插件，也去掉之前的操作提示**。模型先调用 `skill(name="computer-use")`，随后用 `cua.getApp/listWindows/getState/screenshot/click/paste` 开始编辑；它没有加载 `whale-eye-fast`。观察到已开始编辑封面后停止试验，未让它跑完，所以不给这轮计算耗时或最终产物统计。
+- 这证明 Skill 目录恢复本身仍不足以让模型主动选择 whale：`computer-use` 是更广的通用电脑操作 Skill，内容明确要求 Use cua，模型先加载了它；`whale-eye-fast` 是另一个并行候选。DSH 没有自动优先级/router，工具说明与 Skill 目录不会自动消除这种语义重叠。
+- 仍需要产品层二选一：把增强器做成唯一激活的 CUA provider，或加明确的跨工具偏好规则/用户选择；仅在安装后堆两个工具+两个技能不够。
 
 ## 给 Yuna 产品的启示
 
 1. `dsh-whale-eye` 的高层动作已跑通并缩短有效任务：85 次调用中有 27 次 click、24 次 type、15 次 key、14 次 observe。首次使用仍有 4 次 help，恢复失败 1 次；建议把 `whale-eye-fast` 操作协议随工具一起暴露或提供最小入门示例。
-2. Yuna 需要同时维护“最终工具白名单”和 xdev `ESSENTIAL_TOOL_NAMES` 两处显式放行；验收必须看 `turn tools` 日志，而不是插件安装状态。
+2. Yuna 需要同时维护“最终工具白名单”和 xdev `ESSENTIAL_TOOL_NAMES` 两处显式放行；验收必须看 `turn tools` 日志，而不是插件安装状态。后续插件不能靠手工加名字扩展，至少应让已注册插件工具默认可见，并保留 `dsh-tool-skill` 发现链路。
 3. **多模态配置存在“设置持久化但运行时未应用”的明显问题**：新开会话/重启后要重新切换才能生效。这应作为产品缺陷另开修复；严格验收必须记录本轮请求的真实 `images` 计数，不能把 `images=0` 的轮次当成多模态结果。
 4. 安装的 `dsh-whale-eye` 只保留在这个隔离 IDE 测试 profile；没有进入仓库源码/依赖，也没有残留到 DSH desktop profile。
