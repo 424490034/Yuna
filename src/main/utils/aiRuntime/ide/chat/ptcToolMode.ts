@@ -7,6 +7,11 @@ import {
   type ToolSdkSchema,
 } from '@deepseek-ai/dsh-tool-registry-ptc';
 import { getRootCtx } from '../plugins/cordis/cordisRuntime';
+import {
+  formatPtcCallLimitMessage,
+  normalizePtcCallsPerMinute,
+  resolvePtcCallAllowance,
+} from './ptcBudgetCore';
 
 /** 模型可见的编程入口工具名 */
 export const PTC_RUN_CODE_TOOL_NAME = 'run_code';
@@ -359,6 +364,8 @@ interface PtcProgramExecution {
   signal?: AbortSignal;
   /** 可注入运行时（测试用；undefined 取根上下文） */
   runtime?: PtcRuntimeLike | null;
+  /** 每分钟调用额度（测试或后续配置用；缺省为内置默认值） */
+  maxSubCallsPerMinute?: number;
 }
 
 /**
@@ -374,7 +381,27 @@ export async function executePtcProgram(options: PtcProgramExecution): Promise<s
   }
   const toolRecord = options.tools as Record<string, unknown>;
   const names = Object.keys(toolRecord).filter((name) => name !== PTC_RUN_CODE_TOOL_NAME).sort();
+  // info 本次程序的调用额度参数（进入 runtime 前先归一，错误文本与实际判定共用）
+  const perMinute = normalizePtcCallsPerMinute(options.maxSubCallsPerMinute);
+  // info 内部取消控制器：预算终止只影响当前程序，不向外部信号扩散
+  const runController = new AbortController();
+  const outerSignal = options.signal;
+  const abortRun = (reason: unknown): void => {
+    if (!runController.signal.aborted) runController.abort(reason);
+  };
+  const onOuterAbort = (): void => abortRun(outerSignal?.reason);
+  if (outerSignal?.aborted) {
+    onOuterAbort();
+  } else {
+    outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  // info 工具调用尝试序号（所有绑定共享；排队、参数错误、执行失败都计数）
   let callSequence = 0;
+  // info 本次程序解析后的超时与总尝试额度；运行前由 resolve 结果写入
+  let resolvedTimeoutMs: number | null | undefined;
+  let callAllowance = Number.POSITIVE_INFINITY;
+  // info 预算耗尽错误；一旦置位则最终结果优先按预算错误返回
+  let limitError: Error | undefined;
   const functions: Record<string, PtcBindingFunction> = {};
   for (const name of names) {
     const candidate = toolRecord[name];
@@ -389,32 +416,72 @@ export async function executePtcProgram(options: PtcProgramExecution): Promise<s
       callOptions: { toolCallId: string; abortSignal?: AbortSignal; messages: unknown[] },
     ) => Promise<unknown>;
     functions[name] = async (args, signal) => {
+      if (runController.signal.aborted) {
+        throw new Error(`run_code is over; ${name} not dispatched`);
+      }
       callSequence += 1;
+      if (callSequence > callAllowance) {
+        const error = new Error(formatPtcCallLimitMessage({
+          limit: callAllowance,
+          attempt: callSequence,
+          perMinute,
+          timeoutMs: resolvedTimeoutMs,
+          toolName: name,
+        }));
+        limitError ??= error;
+        abortRun(error);
+        throw error;
+      }
+      const bindingSignal = signal
+        ? AbortSignal.any([signal, runController.signal])
+        : runController.signal;
       const value = await execute.call(tool, args ?? {}, {
         toolCallId: `${options.callId}:ptc:${callSequence}`,
-        ...(signal ? { abortSignal: signal } : {}),
+        abortSignal: bindingSignal,
         messages: [],
       });
       return normalizePtcToolResult(value);
     };
   }
   const owner = ownerForThread(options.threadId);
-  const request: Record<string, unknown> = {
-    program: options.input.code,
-    description: options.input.description,
-    discardCompletion: true,
-    stateOwner: owner,
-    bindings: [{ global: 'tools', functions }],
-    cwd: options.workspaceRoot ?? process.cwd(),
-    ...(typeof options.input.timeoutMs === 'number' ? { timeoutMs: options.input.timeoutMs } : {}),
-    ...(options.signal ? { signal: options.signal } : {}),
-  };
-  const spec = runtime.resolve(request);
-  const result = await runtime.run(spec);
+  let result: PtcResultLike;
+  try {
+    const request: Record<string, unknown> = {
+      program: options.input.code,
+      description: options.input.description,
+      discardCompletion: true,
+      stateOwner: owner,
+      bindings: [{ global: 'tools', functions }],
+      cwd: options.workspaceRoot ?? process.cwd(),
+      ...(typeof options.input.timeoutMs === 'number' ? { timeoutMs: options.input.timeoutMs } : {}),
+      signal: runController.signal,
+    };
+    const spec = runtime.resolve(request);
+    const timeoutValue = spec.timeoutMs;
+    resolvedTimeoutMs =
+      timeoutValue === null
+        ? null
+        : typeof timeoutValue === 'number'
+          ? timeoutValue
+          : undefined;
+    callAllowance = resolvePtcCallAllowance(resolvedTimeoutMs, perMinute);
+    try {
+      result = await runtime.run(spec);
+    } catch (error: unknown) {
+      if (limitError) return limitError.message;
+      throw error;
+    }
+  } finally {
+    outerSignal?.removeEventListener('abort', onOuterAbort);
+    if (!runController.signal.aborted) runController.abort();
+  }
   const outputText = (result.output ?? [])
     .filter((item) => item.type === 'text' && typeof item.text === 'string')
     .map((item) => item.text ?? '')
     .join('');
+  if (limitError) {
+    return `${limitError.message}${outputText ? `\nCaptured output:\n${outputText}` : ''}`;
+  }
   if (result.error) {
     return `Error: run_code failed (${result.error.kind}): ${result.error.message}${outputText ? `\n${outputText}` : ''}`;
   }

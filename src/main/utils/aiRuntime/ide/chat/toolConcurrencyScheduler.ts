@@ -11,10 +11,21 @@ import type { ToolSet } from 'ai';
 import {
   effectWaitsFor,
   fileOrderWaitsFor,
-  resolveToolEffect,
   type EarlierToolCallEffect,
   type ToolEffect,
 } from './toolEffectCore';
+import {
+  canonicalizeToolFileKey,
+  resolveCallEffect,
+  resolveToolTouchedFiles,
+  type IdeToolSafetyMetadata,
+} from './toolCallSafetyCore';
+import {
+  readExecuteAbortSignal,
+  toolAbortReason,
+  waitUnlessAborted,
+} from './toolAbortCore';
+import type { ToolScheduleSample } from './toolScheduleTraceCore';
 
 /** 同时执行工具数上限（防大批量读/写在途打盘；默认 10） */
 export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
@@ -31,13 +42,11 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   'list_dir',
   'view_image',
   'memory_read',
-  'lsp',
   'lsp_diagnostics',
   // info IDE 原生主读工具
   'read',
   // info 后台作业观察与后台子任务派发（TaskCreate 立即返回 taskId，子代理后台运行）
   // info wait/wait_agent 不在共享白名单：等待者必须等到同批注册的任务结算
-  'job_status',
   'TaskList',
   'TaskGet',
   'TaskOutput',
@@ -69,12 +78,14 @@ interface InFlightToolCall extends EarlierToolCallEffect {
   readonly done: Promise<void>;
 }
 
-/** 声明了副作用/文件键的工具对象形状（可选字段，缺省走名称归类） */
-interface EffectAwareTool {
-  /** 工具显式声明的副作用类别 */
-  effect?: ToolEffect;
-  /** 从入参返回读写文件键（已归一）；返回 undefined 表示未知 */
-  touchedFiles?: (input: unknown) => readonly string[] | undefined;
+/** 调度器创建选项 */
+export interface IdeToolConcurrencyOptions {
+  /** 同时执行上限（默认 10） */
+  maxSharedConcurrency?: number;
+  /** 当前工作区根，用于归一相对与绝对文件键 */
+  workspaceRoot?: string;
+  /** 调度样本回调（仅用于观测，回调异常不影响工具执行） */
+  observe?: (sample: ToolScheduleSample) => void;
 }
 
 /**
@@ -103,13 +114,15 @@ function scheduleWaitsFor(
 /**
  * 创建副作用依赖调度器实例（在途登记随闭包存活，生命周期与一轮对话一致）。
  * 单独导出以便单工具包装场景复用同一调度状态。
- * @param options.maxSharedConcurrency 同时执行上限（默认 10）
+ * @param options 调度器创建选项
  * @returns wrapTool 单工具包装函数（保持原工具描述/schema，仅调度 execute）
  */
-export function createIdeConcurrencyScheduler(options?: {
-  maxSharedConcurrency?: number;
-}): { wrapTool: (name: string, tool: unknown) => unknown } {
+export function createIdeConcurrencyScheduler(
+  options?: IdeToolConcurrencyOptions,
+): { wrapTool: (name: string, tool: unknown) => unknown } {
   const limit = options?.maxSharedConcurrency ?? IDE_MAX_SHARED_TOOL_CONCURRENCY;
+  const workspaceRoot = options?.workspaceRoot;
+  const observe = options?.observe;
 
   // info 在途调用登记：仅登记尚未结算的调用，结算即移除（含发起序号用于方向判定）
   const inFlight: InFlightToolCall[] = [];
@@ -120,14 +133,34 @@ export function createIdeConcurrencyScheduler(options?: {
   let slots = limit;
   const slotWaiters = new Deque<() => void>();
 
-  /** 获取执行槽位（满载时排队等待移交） */
-  const acquireSlot = async (): Promise<void> => {
+  /** 获取执行槽位（满载时排队等待移交；取消时立即拒绝且不占用槽位） */
+  const acquireSlot = async (signal?: AbortSignal): Promise<void> => {
+    if (signal?.aborted) {
+      throw toolAbortReason(signal);
+    }
     if (slots > 0) {
       slots -= 1;
       return;
     }
     // info 槽位由 releaseSlot 直接移交（不先增再减），恢复后无需自减，避免唤醒间隙瞬时超额
-    await new Promise<void>((resolve) => slotWaiters.pushBack(resolve));
+    await new Promise<void>((resolve, reject) => {
+      /** 取消监听器：排队中取消时立即拒绝 */
+      let onAbort: (() => void) | undefined;
+      /** 槽位移交回调：若已取消则把槽位继续传给下一个等待者 */
+      const grant = (): void => {
+        if (onAbort) signal?.removeEventListener('abort', onAbort);
+        if (signal?.aborted) {
+          releaseSlot();
+          return;
+        }
+        resolve();
+      };
+      slotWaiters.pushBack(grant);
+      if (signal) {
+        onAbort = () => reject(toolAbortReason(signal));
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
   };
 
   /** 释放执行槽位（有等待者时直接移交槽位，否则归还计数） */
@@ -153,14 +186,20 @@ export function createIdeConcurrencyScheduler(options?: {
     files: readonly string[] | undefined,
     args: Readonly<Record<string, unknown>>,
     task: () => Promise<unknown>,
+    signal?: AbortSignal,
   ): Promise<unknown> => {
     const seq = seqCounter;
     seqCounter += 1;
+    /** 进入调度的时刻，用于统计等待耗时 */
+    const queuedAt = Date.now();
     // info 同步快照需要等待的更早冲突调用（此后不再新增等待目标，避免与后发调用成环）
     const waits: Promise<void>[] = [];
+    /** 等待过的更早工具名，供观测样本使用 */
+    const waitedFor: string[] = [];
     for (const entry of inFlight) {
       if (entry.seq < seq && scheduleWaitsFor(entry, effect, files)) {
         waits.push(entry.done);
+        waitedFor.push(entry.name);
       }
     }
     // info 登记自身结算信号并加入在途表：后续冲突调用会等待本调用的 done
@@ -177,9 +216,24 @@ export function createIdeConcurrencyScheduler(options?: {
       done,
     };
     inFlight.push(self);
-    return Promise.all(waits)
-      .then(acquireSlot)
-      .then(task)
+    /** 是否已取得并发槽位；提前取消时不应错误归还槽位 */
+    let slotHeld = false;
+    /** 实际调用工具执行体的时刻；undefined 表示未启动 */
+    let startedAt: number | undefined;
+    /** 执行体是否成功返回（失败或取消均为 false） */
+    let succeeded = false;
+    return waitUnlessAborted(Promise.all(waits), signal)
+      .then(() => acquireSlot(signal))
+      .then(() => {
+        slotHeld = true;
+        if (signal?.aborted) throw toolAbortReason(signal);
+        startedAt = Date.now();
+        return task();
+      })
+      .then((value) => {
+        succeeded = true;
+        return value;
+      })
       .finally(() => {
         // info 先放行等待者与槽位，再从在途表移除，保证等待者与登记视图一致
         settle();
@@ -187,8 +241,47 @@ export function createIdeConcurrencyScheduler(options?: {
         if (index >= 0) {
           inFlight.splice(index, 1);
         }
-        releaseSlot();
+        if (slotHeld) releaseSlot();
+        if (observe) {
+          /** 结束时刻，用于统计执行耗时 */
+          const endedAt = Date.now();
+          try {
+            observe({
+              name,
+              seq,
+              effect,
+              fileKeyCount: files?.length ?? 0,
+              waitedFor,
+              waitedMs: startedAt === undefined ? 0 : Math.max(0, startedAt - queuedAt),
+              execMs: startedAt === undefined ? 0 : Math.max(0, endedAt - startedAt),
+              status: startedAt === undefined ? 'skipped' : succeeded ? 'completed' : 'failed',
+            });
+          } catch {
+            // info 观测失败不影响工具结果与调度状态
+          }
+        }
       });
+  };
+
+  /** 取本次调用的归一文件键；提取异常或空结果一律按未知文件处理 */
+  const resolveNormalizedFiles = (
+    name: string,
+    input: unknown,
+    touchedFiles: IdeToolSafetyMetadata['touchedFiles'],
+  ): readonly string[] | undefined => {
+    try {
+      const raw = touchedFiles === undefined
+        ? resolveToolTouchedFiles(name, input, workspaceRoot)
+        : touchedFiles(input);
+      if (!Array.isArray(raw) || raw.length === 0) return undefined;
+      const normalized = raw
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .map((item) => canonicalizeToolFileKey(item, workspaceRoot))
+        .filter((item) => item !== '');
+      return normalized.length > 0 ? normalized : undefined;
+    } catch {
+      return undefined;
+    }
   };
 
   /**
@@ -198,7 +291,7 @@ export function createIdeConcurrencyScheduler(options?: {
    * @returns 调度包装后的工具定义（无 execute 时原样返回）
    */
   const wrapTool = (name: string, tool: unknown): unknown => {
-    const entry = tool as ({ execute?: unknown } & EffectAwareTool) | undefined;
+    const entry = tool as ({ execute?: unknown } & IdeToolSafetyMetadata) | undefined;
     if (!entry || typeof entry.execute !== 'function') {
       return tool;
     }
@@ -212,15 +305,21 @@ export function createIdeConcurrencyScheduler(options?: {
       ...entry,
       execute: (input: unknown, executeOptions: unknown): Promise<unknown> => {
         // info 入参可能在钩子后改写，effect/文件键在真正执行时求值
-        const effect = resolveToolEffect(name, declaredEffect);
-        const files =
-          typeof touchedFiles === 'function' ? touchedFiles(input) : undefined;
+        const effect = resolveCallEffect(name, declaredEffect, input);
+        const files = resolveNormalizedFiles(name, input, touchedFiles);
         const args =
           input && typeof input === 'object'
             ? (input as Record<string, unknown>)
             : {};
-        return runScheduled(name, effect, files, args, () =>
-          originalExecute(input, executeOptions),
+        /** AI SDK 的取消信号：排队期间取消时不再执行工具 */
+        const signal = readExecuteAbortSignal(executeOptions);
+        return runScheduled(
+          name,
+          effect,
+          files,
+          args,
+          () => originalExecute(input, executeOptions),
+          signal,
         );
       },
     };
@@ -237,7 +336,7 @@ export function createIdeConcurrencyScheduler(options?: {
  */
 export function wrapToolsWithConcurrencySchedule(
   toolSet: ToolSet,
-  options?: { maxSharedConcurrency?: number },
+  options?: IdeToolConcurrencyOptions,
 ): ToolSet {
   const { wrapTool } = createIdeConcurrencyScheduler(options);
 

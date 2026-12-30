@@ -22,6 +22,8 @@ import {
   discardHookContext,
   enqueueHookAdditionalContext,
 } from './hookContextCore';
+import { createOrderedToolStages } from './toolExecutionOrderCore';
+import { readExecuteAbortSignal, toolAbortReason } from '../chat/toolAbortCore';
 
 /** 工具执行函数签名 */
 export type ToolExecute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -142,6 +144,8 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
   });
   /** 按工具隔离的失败策略执行门（避免单工具钩子崩溃波及其他工具） */
   const failureGates = new Map<string, HookFailureGate>();
+  /** 本轮共享的工具阶段顺序队列：前置/审批串行、后置按调用顺序提交 */
+  const stages = createOrderedToolStages();
 
   /** 取指定工具的失败策略执行门（默认 fail-open） */
   const failureGateForTool = (toolName: string): HookFailureGate => {
@@ -216,102 +220,152 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
     const failureGate = failureGateForTool(toolName);
     return {
       ...tool,
-      execute: async (input: unknown, options?: unknown): Promise<unknown> => {
-        const approved = await ensureApproved();
-        if (!approved) {
-          return original(input, options);
+      execute: (input: unknown, options?: unknown): Promise<unknown> => {
+        /** AI SDK 的取消信号：排队等待准备阶段时也要及时退出 */
+        const signal = readExecuteAbortSignal(options);
+        if (signal?.aborted) {
+          return Promise.reject(toolAbortReason(signal));
         }
-        /** 前置钩子熔断降级的可见提示 */
-        const gateNotes: string[] = [];
-        /** 实际传给工具的入参（可能被前置钩子替换） */
-        let effectiveInput = input;
-        /** 前置钩子附加上下文（工具成功时才入队） */
-        let preContext: string[] = [];
-        if (hookSet.pre.length > 0) {
-          const gateInput = failureGate.beforePreTool();
-          if (gateInput.skip) {
-            // info 熔断冷却窗口内跳过前置钩子，临时放行以避免全阻断
-            params.log?.('pre-tool hooks circuit open, temporary allow', {
-              toolName,
-              consecutiveFailures: failureGate.getConsecutiveFailures(),
-            });
-            if (gateInput.note) {
-              gateNotes.push(gateInput.note);
+        /** 本次执行体结果（区分成功/异常，统一进入后置提交阶段） */
+        type BodyOutcome =
+          | { readonly ok: true; readonly outcome: unknown }
+          | { readonly ok: false; readonly error: unknown };
+        return (async (): Promise<unknown> => {
+          /** 准备阶段结果；skip=true 表示未获审批、不执行钩子 */
+          const prepared = await stages.prepare(async (): Promise<
+            | { readonly skip: true }
+            | {
+                readonly skip: false;
+                readonly effectiveInput: unknown;
+                readonly preContext: string[];
+                readonly gateNotes: string[];
+              }
+          > => {
+            if (signal?.aborted) {
+              throw toolAbortReason(signal);
             }
-          } else {
-            const pre = await runHooks('pre-tool', hookSet.pre, {
+            const approved = await ensureApproved();
+            if (signal?.aborted) {
+              throw toolAbortReason(signal);
+            }
+            if (!approved) {
+              return { skip: true };
+            }
+            /** 前置钩子熔断降级的可见提示 */
+            const gateNotes: string[] = [];
+            /** 实际传给工具的入参（可能被前置钩子替换） */
+            let effectiveInput = input;
+            /** 前置钩子附加上下文（工具成功时才入队） */
+            let preContext: string[] = [];
+            if (hookSet.pre.length > 0) {
+              const gateInput = failureGate.beforePreTool();
+              if (gateInput.skip) {
+                // info 熔断冷却窗口内跳过前置钩子，临时放行以避免全阻断
+                params.log?.('pre-tool hooks circuit open, temporary allow', {
+                  toolName,
+                  consecutiveFailures: failureGate.getConsecutiveFailures(),
+                });
+                if (gateInput.note) {
+                  gateNotes.push(gateInput.note);
+                }
+              } else {
+                if (signal?.aborted) {
+                  throw toolAbortReason(signal);
+                }
+                const pre = await runHooks('pre-tool', hookSet.pre, {
+                  toolName,
+                  input,
+                  sessionId: params.sessionId,
+                });
+                if (pre.errors.length > 0) {
+                  params.log?.('pre-tool hook errors', { toolName, errors: pre.errors });
+                }
+                if (!pre.allowed) {
+                  throw new Error(
+                    `Hook "${pre.blockedBy ?? 'unknown'}" blocked tool "${toolName}": ${pre.reason ?? 'no reason'}`,
+                  );
+                }
+                const gateOutcome = failureGate.afterPreTool(pre.errors);
+                if (gateOutcome.note) {
+                  params.log?.('pre-tool hooks circuit opened', {
+                    toolName,
+                    note: gateOutcome.note,
+                  });
+                }
+                if (gateOutcome.blocked) {
+                  // info fail-safe 命中：明确抛错，保留 error/timeout 原因，不吞错
+                  throw new Error(
+                    `Hook fail-safe blocked tool "${toolName}": ${gateOutcome.reason ?? 'no reason'}`,
+                  );
+                }
+                effectiveInput = pre.input;
+                preContext = pre.additionalContext;
+              }
+            }
+            return { skip: false, effectiveInput, preContext, gateNotes };
+          });
+          if (prepared.skip) {
+            if (signal?.aborted) throw toolAbortReason(signal);
+            return original(input, options);
+          }
+          const { effectiveInput, preContext, gateNotes } = prepared;
+          if (signal?.aborted) {
+            throw toolAbortReason(signal);
+          }
+          /** 执行体结果：执行体立即启动，后置提交仅排队不阻塞其它执行体 */
+          const bodyPromise: Promise<BodyOutcome> = (async (): Promise<BodyOutcome> => {
+            try {
+              return { ok: true, outcome: await original(effectiveInput, options) };
+            } catch (error) {
+              return { ok: false, error };
+            }
+          })();
+          return stages.commit(async (): Promise<unknown> => {
+            const settled = await bodyPromise;
+            if (!settled.ok) {
+              // info 工具失败也执行后置钩子：只采集附加上下文，替换内容不得把失败改判为成功
+              const failureText =
+                settled.error instanceof Error ? settled.error.message : String(settled.error);
+              const failurePost = await runHooks('post-tool', hookSet.post, {
+                toolName,
+                input: effectiveInput,
+                result: failureText,
+                sessionId: params.sessionId,
+              });
+              if (failurePost.errors.length > 0) {
+                params.log?.('post-tool hook errors', { toolName, errors: failurePost.errors });
+              }
+              enqueueHookAdditionalContext(contextScopeKey, failurePost.additionalContext);
+              throw settled.error;
+            }
+            const outcome = settled.outcome;
+            const post = await runHooks('post-tool', hookSet.post, {
               toolName,
-              input,
+              input: effectiveInput,
+              result: outcome,
               sessionId: params.sessionId,
             });
-            if (pre.errors.length > 0) {
-              params.log?.('pre-tool hook errors', { toolName, errors: pre.errors });
+            if (post.errors.length > 0) {
+              params.log?.('post-tool hook errors', { toolName, errors: post.errors });
             }
-            if (!pre.allowed) {
-              throw new Error(
-                `Hook "${pre.blockedBy ?? 'unknown'}" blocked tool "${toolName}": ${pre.reason ?? 'no reason'}`,
-              );
+            // info 后置上下文先入队，前置上下文仅在工具成功时入队（失败调用不向下一轮注入前置规则）
+            enqueueHookAdditionalContext(contextScopeKey, post.additionalContext);
+            if (!isToolErrorResult(outcome)) {
+              enqueueHookAdditionalContext(contextScopeKey, preContext);
             }
-            const gateOutcome = failureGate.afterPreTool(pre.errors);
-            if (gateOutcome.note) {
-              params.log?.('pre-tool hooks circuit opened', {
-                toolName,
-                note: gateOutcome.note,
-              });
-            }
-            if (gateOutcome.blocked) {
-              // info fail-safe 命中：明确抛错，保留 error/timeout 原因，不吞错
-              throw new Error(
-                `Hook fail-safe blocked tool "${toolName}": ${gateOutcome.reason ?? 'no reason'}`,
-              );
-            }
-            effectiveInput = pre.input;
-            preContext = pre.additionalContext;
-          }
-        }
-        let outcome: unknown;
-        try {
-          outcome = await original(effectiveInput, options);
-        } catch (error) {
-          // info 工具失败也执行后置钩子：只采集附加上下文，替换内容不得把失败改判为成功
-          const failureText = error instanceof Error ? error.message : String(error);
-          const failurePost = await runHooks('post-tool', hookSet.post, {
-            toolName,
-            input: effectiveInput,
-            result: failureText,
-            sessionId: params.sessionId,
+            // info 后置钩子按 content/details 字段合并；isError 失败态粘滞，不得被改回成功
+            const postPatches = post.outcomes
+              .filter((entry) => entry.status === 'override')
+              .map((entry) => ({
+                content: entry.result?.content,
+                details: entry.result?.details,
+                isError: entry.result?.isError,
+              }));
+            const finalResult = mergeToolResultPatches(outcome, postPatches);
+            // info 熔断降级提示与后置标注一起回传，保证调用方可感知
+            return appendHookNotes(finalResult, [...post.notes, ...gateNotes]);
           });
-          if (failurePost.errors.length > 0) {
-            params.log?.('post-tool hook errors', { toolName, errors: failurePost.errors });
-          }
-          enqueueHookAdditionalContext(contextScopeKey, failurePost.additionalContext);
-          throw error;
-        }
-        const post = await runHooks('post-tool', hookSet.post, {
-          toolName,
-          input: effectiveInput,
-          result: outcome,
-          sessionId: params.sessionId,
-        });
-        if (post.errors.length > 0) {
-          params.log?.('post-tool hook errors', { toolName, errors: post.errors });
-        }
-        // info 后置上下文先入队，前置上下文仅在工具成功时入队（失败调用不向下一轮注入前置规则）
-        enqueueHookAdditionalContext(contextScopeKey, post.additionalContext);
-        if (!isToolErrorResult(outcome)) {
-          enqueueHookAdditionalContext(contextScopeKey, preContext);
-        }
-        // info 后置钩子按 content/details 字段合并；isError 失败态粘滞，不得被改回成功
-        const postPatches = post.outcomes
-          .filter((entry) => entry.status === 'override')
-          .map((entry) => ({
-            content: entry.result?.content,
-            details: entry.result?.details,
-            isError: entry.result?.isError,
-          }));
-        const finalResult = mergeToolResultPatches(outcome, postPatches);
-        // info 熔断降级提示与后置标注一起回传，保证调用方可感知
-        return appendHookNotes(finalResult, [...post.notes, ...gateNotes]);
+        })();
       },
     };
   };

@@ -48,12 +48,15 @@ describe('resolveToolEffect 归类', () => {
   it('写工具归 write', () => {
     expect(resolveToolEffect('write_file')).toBe('write');
     expect(resolveToolEffect('edit_file')).toBe('write');
-    expect(resolveToolEffect('ast_edit')).toBe('write');
+    expect(resolveToolEffect('move_path')).toBe('write');
   });
 
   it('命令/未知工具默认归 exec（保守屏障）', () => {
     expect(resolveToolEffect('run_command')).toBe('exec');
     expect(resolveToolEffect('bash')).toBe('exec');
+    expect(resolveToolEffect('ast_edit')).toBe('exec');
+    expect(resolveToolEffect('apply_patch')).toBe('exec');
+    expect(resolveToolEffect('str_replace_editor')).toBe('exec');
     expect(resolveToolEffect('some_future_tool')).toBe('exec');
     expect(resolveToolEffect('mcp__demo__tool')).toBe('exec');
   });

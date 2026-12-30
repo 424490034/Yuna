@@ -51,9 +51,7 @@ const READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   'list_dir',
   'view_image',
   'memory_read',
-  'lsp',
   'lsp_diagnostics',
-  'job_status',
   'TaskList',
   'TaskGet',
   'TaskOutput',
@@ -71,7 +69,10 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'edit_file',
   'write',
   'write_file',
-  'ast_edit',
+  'delete_path',
+  'move_path',
+  'copy_path',
+  'create_directory',
 ]);
 
 /**

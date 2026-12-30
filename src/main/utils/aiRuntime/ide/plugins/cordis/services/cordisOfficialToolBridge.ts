@@ -34,6 +34,8 @@ export interface OfficialToolListItem {
   parameters: Record<string, unknown>;
   /** 是否延迟加载 */
   deferLoading?: boolean;
+  /** 官方工具自带的并发安全判定；异常或非 true 由消费方按独占处理 */
+  isConcurrencySafe?: (args: unknown) => boolean;
 }
 
 /** 模型可见 content 块（AI SDK content 输出子集） */
@@ -101,11 +103,23 @@ function normalizeOfficialToolList(raw: unknown): OfficialToolListItem[] {
     if (!isRecord(entry) || typeof entry.name !== 'string' || entry.name === '') {
       continue;
     }
+    const rawIsConcurrencySafe = typeof entry.isConcurrencySafe === 'function'
+      ? entry.isConcurrencySafe as (this: unknown, args: unknown) => unknown
+      : undefined;
     items.push({
       name: entry.name,
       description: typeof entry.description === 'string' ? entry.description : '',
       parameters: cloneParametersSchema(entry.parameters),
       ...(entry.deferLoading === true ? { deferLoading: true } : {}),
+      ...(rawIsConcurrencySafe === undefined ? {} : {
+        isConcurrencySafe: (args: unknown): boolean => {
+          try {
+            return rawIsConcurrencySafe.call(entry, args) === true;
+          } catch {
+            return false;
+          }
+        },
+      }),
     });
   }
   return items;
