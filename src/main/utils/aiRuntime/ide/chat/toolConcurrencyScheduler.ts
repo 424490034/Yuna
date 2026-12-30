@@ -20,6 +20,11 @@ import {
   resolveToolTouchedFiles,
   type IdeToolSafetyMetadata,
 } from './toolCallSafetyCore';
+import {
+  readExecuteAbortSignal,
+  toolAbortReason,
+  waitUnlessAborted,
+} from './toolAbortCore';
 
 /** 同时执行工具数上限（防大批量读/写在途打盘；默认 10） */
 export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
@@ -120,14 +125,34 @@ export function createIdeConcurrencyScheduler(options?: {
   let slots = limit;
   const slotWaiters = new Deque<() => void>();
 
-  /** 获取执行槽位（满载时排队等待移交） */
-  const acquireSlot = async (): Promise<void> => {
+  /** 获取执行槽位（满载时排队等待移交；取消时立即拒绝且不占用槽位） */
+  const acquireSlot = async (signal?: AbortSignal): Promise<void> => {
+    if (signal?.aborted) {
+      throw toolAbortReason(signal);
+    }
     if (slots > 0) {
       slots -= 1;
       return;
     }
     // info 槽位由 releaseSlot 直接移交（不先增再减），恢复后无需自减，避免唤醒间隙瞬时超额
-    await new Promise<void>((resolve) => slotWaiters.pushBack(resolve));
+    await new Promise<void>((resolve, reject) => {
+      /** 取消监听器：排队中取消时立即拒绝 */
+      let onAbort: (() => void) | undefined;
+      /** 槽位移交回调：若已取消则把槽位继续传给下一个等待者 */
+      const grant = (): void => {
+        if (onAbort) signal?.removeEventListener('abort', onAbort);
+        if (signal?.aborted) {
+          releaseSlot();
+          return;
+        }
+        resolve();
+      };
+      slotWaiters.pushBack(grant);
+      if (signal) {
+        onAbort = () => reject(toolAbortReason(signal));
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
   };
 
   /** 释放执行槽位（有等待者时直接移交槽位，否则归还计数） */
@@ -153,6 +178,7 @@ export function createIdeConcurrencyScheduler(options?: {
     files: readonly string[] | undefined,
     args: Readonly<Record<string, unknown>>,
     task: () => Promise<unknown>,
+    signal?: AbortSignal,
   ): Promise<unknown> => {
     const seq = seqCounter;
     seqCounter += 1;
@@ -177,9 +203,15 @@ export function createIdeConcurrencyScheduler(options?: {
       done,
     };
     inFlight.push(self);
-    return Promise.all(waits)
-      .then(acquireSlot)
-      .then(task)
+    /** 是否已取得并发槽位；提前取消时不应错误归还槽位 */
+    let slotHeld = false;
+    return waitUnlessAborted(Promise.all(waits), signal)
+      .then(() => acquireSlot(signal))
+      .then(() => {
+        slotHeld = true;
+        if (signal?.aborted) throw toolAbortReason(signal);
+        return task();
+      })
       .finally(() => {
         // info 先放行等待者与槽位，再从在途表移除，保证等待者与登记视图一致
         settle();
@@ -187,7 +219,7 @@ export function createIdeConcurrencyScheduler(options?: {
         if (index >= 0) {
           inFlight.splice(index, 1);
         }
-        releaseSlot();
+        if (slotHeld) releaseSlot();
       });
   };
 
@@ -239,8 +271,15 @@ export function createIdeConcurrencyScheduler(options?: {
           input && typeof input === 'object'
             ? (input as Record<string, unknown>)
             : {};
-        return runScheduled(name, effect, files, args, () =>
-          originalExecute(input, executeOptions),
+        /** AI SDK 的取消信号：排队期间取消时不再执行工具 */
+        const signal = readExecuteAbortSignal(executeOptions);
+        return runScheduled(
+          name,
+          effect,
+          files,
+          args,
+          () => originalExecute(input, executeOptions),
+          signal,
         );
       },
     };
