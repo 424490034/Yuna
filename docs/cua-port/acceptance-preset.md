@@ -39,4 +39,5 @@ $env:YUNA_CUA_ACCEPTANCE_PRESET = '1'
 
 - 验收实例启动后日志：`official tools: job_output,job_list,job_kill,cua_flow,cua_run_code,cua`，随后 `turn tools: cua`；证明最终模型只拿到原始工具。
 - 模型实际调用 `cua` 的 `getCapabilities/listApps/getApp/listWindows/getState/screenshot/click/performAction/pressKey` 等方法；验收轨迹没有出现过 `cua_run_code`。
-- 本轮仍未达到 8 页 PPT 验收：模型后台操作 WPS 时误开了“新建表格”，`activate` 也遇到 Windows `FOREGROUND_DENIED`，未生成合格 `Yuna-CUA-演讲.pptx`。工具面边界已通过，WPS 操作流程仍失败。
+- 首次运行曾因 WPS 首页后台点击误开“新建表格”、遇到 `FOREGROUND_DENIED` 而失败。随后预开 WPS Office 窗口、模型先 `activate` 再用 Ctrl+N 新建演示文稿后，最终在严格预设中完成 8 页并保存重开核对；详见 [严格 CUA 首次完整产物报告](../reports/2026-12-30-cua-strict-acceptance-result.md)。
+- 这次成功只代表**功能闭环通过**：真实模型共发出 165 次 `cua` 调用、3 次工具失败，中途经人工两次停止纠偏，耗时约 20.6 分钟。还不能称为“流畅完成”，效率仍需优化。

@@ -15,6 +15,7 @@
 - [host-integration.md](./host-integration.md)：宿主/渲染层/原生打包落点、差距矩阵、测试清单
 - [legacy-computer-retirement.md](./legacy-computer-retirement.md)：自研「电脑控制」下线清单、下线顺序、存量迁移
 - [acceptance-preset.md](./acceptance-preset.md)：仅隔离验收实例启用的原始 `cua` 工具面预设
+- [严格 CUA 首次完整产物报告](../reports/2026-12-30-cua-strict-acceptance-result.md)：验收实例中 8 页完整 PPT 的产物、轨迹与效率结论
 
 ---
 
