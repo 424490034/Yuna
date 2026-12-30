@@ -25,6 +25,7 @@ import {
   toolAbortReason,
   waitUnlessAborted,
 } from './toolAbortCore';
+import type { ToolScheduleSample } from './toolScheduleTraceCore';
 
 /** 同时执行工具数上限（防大批量读/写在途打盘；默认 10） */
 export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
@@ -79,6 +80,16 @@ interface InFlightToolCall extends EarlierToolCallEffect {
   readonly done: Promise<void>;
 }
 
+/** 调度器创建选项 */
+export interface IdeToolConcurrencyOptions {
+  /** 同时执行上限（默认 10） */
+  maxSharedConcurrency?: number;
+  /** 当前工作区根，用于归一相对与绝对文件键 */
+  workspaceRoot?: string;
+  /** 调度样本回调（仅用于观测，回调异常不影响工具执行） */
+  observe?: (sample: ToolScheduleSample) => void;
+}
+
 /**
  * 判定后序调用是否等待某一前序调用：exec 为保守屏障；否则按 effect 规则 + 文件重叠收窄。
  * @param earlier 前序调用登记项
@@ -105,16 +116,15 @@ function scheduleWaitsFor(
 /**
  * 创建副作用依赖调度器实例（在途登记随闭包存活，生命周期与一轮对话一致）。
  * 单独导出以便单工具包装场景复用同一调度状态。
- * @param options.maxSharedConcurrency 同时执行上限（默认 10）
- * @param options.workspaceRoot 当前工作区根，用于归一相对与绝对文件键
+ * @param options 调度器创建选项
  * @returns wrapTool 单工具包装函数（保持原工具描述/schema，仅调度 execute）
  */
-export function createIdeConcurrencyScheduler(options?: {
-  maxSharedConcurrency?: number;
-  workspaceRoot?: string;
-}): { wrapTool: (name: string, tool: unknown) => unknown } {
+export function createIdeConcurrencyScheduler(
+  options?: IdeToolConcurrencyOptions,
+): { wrapTool: (name: string, tool: unknown) => unknown } {
   const limit = options?.maxSharedConcurrency ?? IDE_MAX_SHARED_TOOL_CONCURRENCY;
   const workspaceRoot = options?.workspaceRoot;
+  const observe = options?.observe;
 
   // info 在途调用登记：仅登记尚未结算的调用，结算即移除（含发起序号用于方向判定）
   const inFlight: InFlightToolCall[] = [];
@@ -182,11 +192,16 @@ export function createIdeConcurrencyScheduler(options?: {
   ): Promise<unknown> => {
     const seq = seqCounter;
     seqCounter += 1;
+    /** 进入调度的时刻，用于统计等待耗时 */
+    const queuedAt = Date.now();
     // info 同步快照需要等待的更早冲突调用（此后不再新增等待目标，避免与后发调用成环）
     const waits: Promise<void>[] = [];
+    /** 等待过的更早工具名，供观测样本使用 */
+    const waitedFor: string[] = [];
     for (const entry of inFlight) {
       if (entry.seq < seq && scheduleWaitsFor(entry, effect, files)) {
         waits.push(entry.done);
+        waitedFor.push(entry.name);
       }
     }
     // info 登记自身结算信号并加入在途表：后续冲突调用会等待本调用的 done
@@ -205,12 +220,21 @@ export function createIdeConcurrencyScheduler(options?: {
     inFlight.push(self);
     /** 是否已取得并发槽位；提前取消时不应错误归还槽位 */
     let slotHeld = false;
+    /** 实际调用工具执行体的时刻；undefined 表示未启动 */
+    let startedAt: number | undefined;
+    /** 执行体是否成功返回（失败或取消均为 false） */
+    let succeeded = false;
     return waitUnlessAborted(Promise.all(waits), signal)
       .then(() => acquireSlot(signal))
       .then(() => {
         slotHeld = true;
         if (signal?.aborted) throw toolAbortReason(signal);
+        startedAt = Date.now();
         return task();
+      })
+      .then((value) => {
+        succeeded = true;
+        return value;
       })
       .finally(() => {
         // info 先放行等待者与槽位，再从在途表移除，保证等待者与登记视图一致
@@ -220,6 +244,24 @@ export function createIdeConcurrencyScheduler(options?: {
           inFlight.splice(index, 1);
         }
         if (slotHeld) releaseSlot();
+        if (observe) {
+          /** 结束时刻，用于统计执行耗时 */
+          const endedAt = Date.now();
+          try {
+            observe({
+              name,
+              seq,
+              effect,
+              fileKeyCount: files?.length ?? 0,
+              waitedFor,
+              waitedMs: startedAt === undefined ? 0 : Math.max(0, startedAt - queuedAt),
+              execMs: startedAt === undefined ? 0 : Math.max(0, endedAt - startedAt),
+              status: startedAt === undefined ? 'skipped' : succeeded ? 'completed' : 'failed',
+            });
+          } catch {
+            // info 观测失败不影响工具结果与调度状态
+          }
+        }
       });
   };
 
@@ -296,7 +338,7 @@ export function createIdeConcurrencyScheduler(options?: {
  */
 export function wrapToolsWithConcurrencySchedule(
   toolSet: ToolSet,
-  options?: { maxSharedConcurrency?: number; workspaceRoot?: string },
+  options?: IdeToolConcurrencyOptions,
 ): ToolSet {
   const { wrapTool } = createIdeConcurrencyScheduler(options);
 

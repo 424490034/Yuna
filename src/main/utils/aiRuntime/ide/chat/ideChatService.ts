@@ -739,6 +739,7 @@ import {
   resolveMcpToolEffect,
   withToolSafety,
 } from './toolCallSafetyCore';
+import { formatToolScheduleSample } from './toolScheduleTraceCore';
 // info 按轮工具策略：显式关闭联网时从本轮工具面移除 web 工具
 import { applyPerTurnToolPolicy } from './perTurnToolPolicy';
 // info 进程级暂停门（边界驻留）：模型调用前与工具启动前冻结；驻留不打断在途流与已启动工具
@@ -18860,9 +18861,12 @@ export async function buildIdeToolSet(
   // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
   // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（屏障语义一致）
   // info 调度器实例显式创建：同一状态同时服务初始集与动态工具包装（屏障语义一致）
-    const scheduler = createIdeConcurrencyScheduler(
-      workspaceRoot ? { workspaceRoot } : undefined,
-    );
+    const scheduler = createIdeConcurrencyScheduler({
+      ...(workspaceRoot ? { workspaceRoot } : {}),
+      observe: (sample) => {
+        aiLogger.debug(`[ide-tool-scheduler] ${formatToolScheduleSample(sample)}`);
+      },
+    });
   // info live steering 工具竞速包装（J3-B）：shared 只读工具执行与 steer 信号竞速，
   // info steer 先到则以标记文本作结果让位（真实执行转后台吞尾），下一 step 注入 steering 消息；
   // info 写工具（exclusive）不参与竞速——等自然完成保证结果完整性，steer 在 step 边界注入
