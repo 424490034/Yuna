@@ -179,7 +179,9 @@ export function resolveToolTouchedFiles(
   if (name === 'glob' || name === 'grep') {
     const pathValue = readPathFields(input, SEARCH_PATH_FIELDS)[0];
     if (pathValue !== undefined) {
-      return pathValue.includes(',') ? undefined : [pathValue];
+      return pathValue.includes(',') || /[*?]/.test(pathValue)
+        ? undefined
+        : [pathValue];
     }
     return workspaceRoot ? [workspaceRoot] : undefined;
   }
@@ -195,14 +197,24 @@ export function resolveToolTouchedFiles(
 export function canonicalizeToolFileKey(rawPath: string, workspaceRoot?: string): string {
   const normalized = normalizeToolPath(rawPath);
   if (normalized === '') return '';
-  if (/^[A-Za-z][A-Za-z\d+.-]*:\/\//.test(normalized)) {
+  if (normalized.startsWith('conflict://') || normalized.includes(':conflict://')) {
+    return '';
+  }
+  const urlLike = /^[A-Za-z][A-Za-z\d+.-]*:\/\//.test(normalized);
+  if (urlLike) {
     return normalized;
   }
-  const resolved = path.isAbsolute(normalized)
-    ? path.normalize(normalized)
+  const withoutSelector = normalized.endsWith(':conflicts')
+    ? normalized.slice(0, -':conflicts'.length)
+    : normalized;
+  const queryIndex = withoutSelector.indexOf('?');
+  const withoutQuery = queryIndex >= 0 ? withoutSelector.slice(0, queryIndex) : withoutSelector;
+  if (withoutQuery === '') return '';
+  const resolved = path.isAbsolute(withoutQuery)
+    ? path.normalize(withoutQuery)
     : workspaceRoot
-      ? path.resolve(workspaceRoot, normalized)
-      : normalized;
+      ? path.resolve(workspaceRoot, withoutQuery)
+      : withoutQuery;
   return resolved.replace(/\\/g, '/').replace(/^([a-z]):/, (_match, drive: string) => `${drive.toUpperCase()}:`);
 }
 

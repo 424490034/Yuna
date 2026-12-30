@@ -73,6 +73,7 @@ describe('resolveToolTouchedFiles', () => {
     expect(resolveToolTouchedFiles('grep', {}, '/repo')).toEqual(['/repo']);
     expect(resolveToolTouchedFiles('glob', { path: 'src' })).toEqual(['src']);
     expect(resolveToolTouchedFiles('grep', { path: 'src,lib' })).toBeUndefined();
+    expect(resolveToolTouchedFiles('glob', { path: 'src/**/*.ts' })).toBeUndefined();
     expect(resolveToolTouchedFiles('grep', {})).toBeUndefined();
   });
 
@@ -90,6 +91,15 @@ describe('canonicalizeToolFileKey', () => {
     expect(canonicalizeToolFileKey('./src/a.ts', root)).toBe(absolute);
     expect(canonicalizeToolFileKey('file:///tmp/a.ts', root)).toBe('file:///tmp/a.ts');
     expect(canonicalizeToolFileKey('', root)).toBe('');
+  });
+
+  it('剥离本地路径查询串与冲突读选择器，冲突 URI 按未知资源处理', () => {
+    const root = path.resolve('workspace-root');
+    const absolute = path.join(root, 'src', 'a.ts').replace(/\\/g, '/');
+    expect(canonicalizeToolFileKey('src/a.ts?q=field', root)).toBe(absolute);
+    expect(canonicalizeToolFileKey('src/a.ts:conflicts', root)).toBe(absolute);
+    expect(canonicalizeToolFileKey('conflict://1', root)).toBe('');
+    expect(canonicalizeToolFileKey('src/a.ts:conflict://1', root)).toBe('');
   });
 });
 
