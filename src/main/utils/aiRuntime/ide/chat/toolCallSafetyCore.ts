@@ -234,10 +234,15 @@ export function withToolSafety<T extends object>(
 /**
  * 将 MCP 只读注解换算为调度副作用；仅显式 readOnlyHint=true 视为只读。
  * @param annotations MCP 工具注解子集
- * @returns read 或 exec
+ * @param options.requiresApproval 该工具调用前是否必须走交互审批门
+ * @returns read 或 exec；需要审批时按 exec 串行，避免多个审批窗并发竞争
  */
 export function resolveMcpToolEffect(
   annotations?: { readonly readOnlyHint?: boolean },
+  options?: { readonly requiresApproval?: boolean },
 ): ToolEffect {
+  if (options?.requiresApproval === true) {
+    return 'exec';
+  }
   return annotations?.readOnlyHint === true ? 'read' : 'exec';
 }

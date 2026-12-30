@@ -118,4 +118,9 @@ describe('元数据与 MCP 映射', () => {
     expect(resolveMcpToolEffect({})).toBe('exec');
     expect(resolveMcpToolEffect(undefined)).toBe('exec');
   });
+
+  it('MCP 需要交互审批时即使只读也按 exec 串行', () => {
+    expect(resolveMcpToolEffect({ readOnlyHint: true }, { requiresApproval: true })).toBe('exec');
+    expect(resolveMcpToolEffect({ readOnlyHint: true }, { requiresApproval: false })).toBe('read');
+  });
 });

@@ -18303,7 +18303,7 @@ export async function buildIdeToolSet(
         continue;
       }
       set[fullName] = withToolSafety(toolEntry, {
-        effect: resolveMcpToolEffect(mcpTool.annotations),
+        effect: resolveMcpToolEffect(mcpTool.annotations, { requiresApproval }),
       });
       injectedMcpCount += 1;
     }
