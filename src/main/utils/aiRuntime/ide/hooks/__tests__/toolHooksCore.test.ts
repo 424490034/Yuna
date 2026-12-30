@@ -35,6 +35,118 @@ describe('appendHookNotes', () => {
   });
 });
 
+describe('工具钩子有序阶段', () => {
+  beforeEach(() => {
+    clearHookAdditionalContext();
+  });
+
+  it('前置钩子按调用顺序串行，工具执行体可以重叠', async () => {
+    /** 阶段事件顺序 */
+    const events: string[] = [];
+    /** 放行第一个执行体 */
+    let releaseFirstBody: () => void = () => {};
+    const executor: HookExecutor = async (req) => {
+      const payload = JSON.parse(req.stdin) as { kind: string; input?: { id?: number } };
+      const id = payload.input?.id;
+      events.push(`pre-${id}-start`);
+      if (id === 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 15));
+      }
+      events.push(`pre-${id}-end`);
+      return outcome({ stdout: '{"allow":true}' });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'pre-tool', command: 'pre', matcher: '*' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({
+      tool: {
+        execute: async (input: unknown) => {
+          const id = (input as { id: number }).id;
+          events.push(`body-${id}-start`);
+          if (id === 1) {
+            await new Promise<void>((resolve) => {
+              releaseFirstBody = resolve;
+            });
+          }
+          events.push(`body-${id}-end`);
+          return id;
+        },
+      },
+    }) as Record<string, { execute: (input: unknown) => Promise<unknown> }>;
+    const first = wrapped.tool.execute({ id: 1 });
+    const second = wrapped.tool.execute({ id: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(events).toEqual([
+      'pre-1-start',
+      'pre-1-end',
+      'body-1-start',
+      'pre-2-start',
+      'pre-2-end',
+      'body-2-start',
+      'body-2-end',
+    ]);
+    releaseFirstBody();
+    await expect(Promise.all([first, second])).resolves.toEqual([1, 2]);
+  });
+
+  it('后置提交按调用顺序串行，后完成的先等待且上下文保持顺序', async () => {
+    /** 提交阶段事件顺序 */
+    const events: string[] = [];
+    /** 放行第一个执行体 */
+    let releaseFirstBody: () => void = () => {};
+    const executor: HookExecutor = async (req) => {
+      const payload = JSON.parse(req.stdin) as { kind: string; input?: { id?: number } };
+      const id = payload.input?.id;
+      events.push(`post-${id}-start`);
+      events.push(`post-${id}-end`);
+      return outcome({ stdout: JSON.stringify({ additionalContext: `ctx-${String(id)}` }) });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'post-tool', command: 'post', matcher: '*' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({
+      tool: {
+        execute: async (input: unknown) => {
+          const id = (input as { id: number }).id;
+          events.push(`body-${id}-start`);
+          if (id === 1) {
+            await new Promise<void>((resolve) => {
+              releaseFirstBody = resolve;
+            });
+          }
+          events.push(`body-${id}-end`);
+          return id;
+        },
+      },
+    }) as Record<string, { execute: (input: unknown) => Promise<unknown> }>;
+    const first = wrapped.tool.execute({ id: 1 });
+    const second = wrapped.tool.execute({ id: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toEqual(['body-1-start', 'body-2-start', 'body-2-end']);
+    releaseFirstBody();
+    await Promise.all([first, second]);
+    expect(events).toEqual([
+      'body-1-start',
+      'body-2-start',
+      'body-2-end',
+      'body-1-end',
+      'post-1-start',
+      'post-1-end',
+      'post-2-start',
+      'post-2-end',
+    ]);
+    expect(takeHookAdditionalContext(CONTEXT_SCOPE_KEY)).toEqual(['ctx-1', 'ctx-2']);
+  });
+});
+
 describe('createToolHookRuntime', () => {
   beforeEach(() => {
     clearHookAdditionalContext();
