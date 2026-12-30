@@ -5154,6 +5154,40 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   background: var(--void-status-warning);
 }
 
+/* 自动审批盾牌：审查记录驱动的风险徽标（工具行标题行内联） */
+.ref-auto-review-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--void-radius-sm, 4px);
+  color: var(--void-fg-2);
+}
+
+.ref-auto-review-badge--neutral {
+  background: transparent;
+}
+
+.ref-auto-review-badge--exempt {
+  color: var(--void-fg-3);
+}
+
+.ref-auto-review-badge--amber {
+  color: var(--void-status-warning);
+  background: color-mix(in srgb, var(--void-status-warning) 14%, transparent);
+}
+
+.ref-auto-review-badge--red {
+  color: var(--void-status-danger);
+  background: color-mix(in srgb, var(--void-status-danger) 14%, transparent);
+}
+
+.ref-auto-review-badge--failed {
+  color: var(--void-fg-3);
+}
+
 .ref-tool-card-spinner {
   flex: none;
   width: 10px;

@@ -18,6 +18,8 @@ import {
 	type SetStateAction,
 } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
+// info 自动审批盾牌数据 Provider：面板层单点订阅，工具卡经 context 消费
+import { AutoReviewBadgesProvider } from './AutoReviewBadgesProvider';
 import { AgentErrorBanner } from './AgentErrorBanner';
 import { KnowledgeWritebackStatus } from './KnowledgeWritebackStatus';
 import { SubAgentDigestCard } from './SubAgentDigestCard';
@@ -4266,7 +4268,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	}
 
 	return (
-		<>
+		<AutoReviewBadgesProvider threadId={messagesThreadId ?? ''}>
 			<div
 				className={`ref-chat-drop-zone ${chatPanelFileDragOver ? 'is-file-drag-over' : ''}`}
 				onDragEnter={onChatPanelDragEnter}
@@ -4285,6 +4287,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{sideSelectionPopoverEl}
 			{voiceDiscussionElement}
 			<PasteTextPreviewModal preview={pastePreview} t={t} onClose={() => setPastePreview(null)} />
-		</>
+		</AutoReviewBadgesProvider>
 	);
 });

@@ -550,6 +550,11 @@ import {
   wrapCordisLlmStream,
 } from '../plugins/cordis/cordisEventBus';
 import { DshAssistantAttemptHost } from '../plugins/cordis/services/dshAssistantAttemptHost';
+// info 自动审批挂接：rules 档下的回复级审查门（免审捷径/整批停止/失败询问兜底）
+import {
+  autoReviewEnabledForThread,
+  runAutoReviewGateForCall,
+} from './autoReview/autoReviewGateWiring';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -9277,6 +9282,28 @@ export async function buildIdeToolSet(
                   task,
                 )
               : await task();
+          // info 自动审批门（rules 档 + 自动审批生效时）：批首调用发起整批审查，
+          // info 拒绝任一调用时整批停止；免审捷径与失败询问兜底见 autoReview 模块
+          if (
+            interaction &&
+            interaction.safety.shellPermissionMode === 'rules' &&
+            autoReviewEnabledForThread(interaction.threadId)
+          ) {
+            const gateVerdict = await runAutoReviewGateForCall({
+              threadId: interaction.threadId,
+              callId,
+              call: { name: officialTool.name, arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}) },
+              signal,
+              pushEvent: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
+              ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+            });
+            if (gateVerdict.action === 'reject') {
+              throw new Error(gateVerdict.text);
+            }
+            if (gateVerdict.action === 'cancel') {
+              throw new Error('工具调用已取消（自动审批门）。');
+            }
+          }
           // info IDE 安全设置统一门：官方短名工具（write/edit/apply_patch/bash/pwsh）同样受规则、三档与写确认约束
           if (interaction) {
             const gateArgs = toGateCallArgs(args);

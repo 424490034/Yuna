@@ -356,6 +356,17 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						</button>
 					</div>
 				) : null}
+				{getShellPermissionMode(v) === 'rules' ? (
+					<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('agent.settings.autoReview.title')}</div>
+							<p className="ref-settings-agent-card-desc">
+								{t('agent.settings.autoReview.desc')}
+								{t('agent.settings.autoReview.costNote')}
+							</p>
+						</div>
+					</div>
+				) : null}
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agent.settings.confirmWrites')}</div>
