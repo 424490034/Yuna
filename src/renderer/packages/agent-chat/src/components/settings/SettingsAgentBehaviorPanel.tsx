@@ -365,6 +365,16 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 								{t('agent.settings.autoReview.costNote')}
 							</p>
 						</div>
+						<button
+							type="button"
+							className={`ref-settings-toggle ${v.autoReviewEnabled === true ? 'is-on' : ''}`}
+							role="switch"
+							aria-checked={v.autoReviewEnabled === true}
+							aria-label={t('agent.settings.autoReview.title')}
+							onClick={() => patch({ autoReviewEnabled: v.autoReviewEnabled !== true })}
+						>
+							<span className="ref-settings-toggle-knob" />
+						</button>
 					</div>
 				) : null}
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">

@@ -320,7 +320,7 @@ export async function runReviewExchange<T, E extends HarnessError>(
         tools: [tool],
         messages: [...messages, ...correction],
         sessionId,
-        purpose: 'auto-review' as unknown as 'compaction',
+        purpose: 'auto-review',
         signal,
       }
       const { provider, model, reasoningEffort } = prepared.config

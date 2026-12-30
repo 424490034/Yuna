@@ -469,6 +469,8 @@ export type AgentCustomization = {
 	compactionDisplay?: { showDivider?: boolean; showSavings?: boolean };
 	toolPermissionRules?: AgentToolPermissionRule[];
 	shouldAvoidPermissionPrompts?: boolean;
+	/** 自动审批开关（实验，缺省关闭）：规则内放行档下由审查模型批量裁决每次回复的工具调用 */
+	autoReviewEnabled?: boolean;
 	memoryExtraction?: AgentMemoryExtractionSettings;
 	/** 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能） */
 	autolearn?: AgentAutolearnSettings;

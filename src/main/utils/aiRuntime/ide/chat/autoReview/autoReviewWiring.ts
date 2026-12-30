@@ -17,6 +17,15 @@ import type {} from './factsCore';
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store';
 import { aiLogger } from '../../../../logger';
 
+/** 失败询问门决策超时（毫秒）：与既有交互门同口径（env 覆盖，默认 30 分钟），防整轮挂死 */
+const AUTO_REVIEW_ASK_TIMEOUT_MS = resolveAutoReviewAskTimeoutMs();
+
+/** 解析失败询问超时：env YUNA_GATE_DECISION_TIMEOUT_MS 覆盖，默认 30 分钟 */
+function resolveAutoReviewAskTimeoutMs(): number {
+  const raw = Number(process.env.YUNA_GATE_DECISION_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 30 * 60 * 1000;
+}
+
 /** 执行器接线缓存条目 */
 interface ExecutorEntry {
   /** 按线程缓存的执行器 */
@@ -28,31 +37,8 @@ interface ExecutorEntry {
 /** 每线程执行器缓存 */
 const executorByThread = new Map<string, ExecutorEntry>();
 
-/** 每线程审查模型条目覆盖缓存（渲染层设置；空串表示跟随当前对话模型） */
-const reviewModelByThread = new Map<string, string>();
-
 /** 每线程 safeCalls 开关缓存（缺省 true = 官方默认） */
 const safeCallsByThread = new Map<string, boolean>();
-
-/**
- * 设置线程的审查模型覆盖（渲染层设置入口）。
- * @param threadId 线程 id
- * @param entryId 模型条目 id；空串表示跟随当前对话模型
- */
-export function setReviewModelEntry(threadId: string, entryId: string): void {
-  reviewModelByThread.set(threadId, entryId);
-  executorByThread.delete(threadId);
-}
-
-/**
- * 读取线程的审查模型覆盖。
- * @param threadId 线程 id
- * @returns 模型条目 id；undefined 表示跟随当前对话模型
- */
-export function reviewModelEntryOf(threadId: string): string | undefined {
-  const value = reviewModelByThread.get(threadId);
-  return value !== undefined && value !== '' ? value : undefined;
-}
 
 /**
  * 设置线程的 safeCalls 开关（渲染层设置入口）。
@@ -116,11 +102,10 @@ export function executorForThread(threadId: string): ReturnType<typeof createAut
       // info IDE 权威日志事件与官方 SessionEvent 形状兼容（校验器同一事件面），经宽化桥读取
       factsOf: () => factsOfThread(threadId, (id) => readDshHostSessionEvents(id) as never, header),
       sessionId: () => facade.session.id,
-      resolveSelection: async (id, signal) => {
-        // info 审查模型选路：跟随当前对话模型（官方 primary 槽语义）；
-        // 显式覆盖时由渲染层条目 id 决定，经宿主 llm 目录解析
+      resolveSelection: async (id, selectSignal) => {
+        // info 审查模型选路：跟随当前对话模型（官方 primary 槽语义）
         const { resolveAuxiliarySelection } = await import('./reviewRouteResolver');
-        return resolveAuxiliarySelection(id, reviewModelEntryOf(id), signal);
+        return resolveAuxiliarySelection(id, selectSignal);
       },
     });
     executorByThread.set(threadId, { executor, sessionRef: facade.session });
@@ -173,6 +158,13 @@ export async function decideResponseAutoReview(
     return undefined;
   }
   const { decideGateResponse } = await import('./autoReviewGateCore');
+  // info 连击计数数据源：从线程日志的审查记录折迭（reviewed 记录即结果，真人消息重置）
+  const { priorReviewResults } = await import('./threadFactsBridge');
+  // info IDE 日志事件 type 为 string（官方联合的运行时超集），折迭前按宽化事件读取
+  const events = readDshHostSessionEvents(threadId) as unknown as ReadonlyArray<
+    import('@deepseek-ai/dsh-session').SessionEvent
+  >;
+  const priorResults = priorReviewResults(events, response.messageId);
   return decideGateResponse({
     response,
     executor: {
@@ -181,16 +173,24 @@ export async function decideResponseAutoReview(
       allCallsSafe: async (calls) => executor.allCallsSafe(calls, signal),
       review: (resp, reviewSignal) => executor.review(resp, reviewSignal),
     },
+    history: {
+      resultCodes: () => {
+        // info 当前实现按 priorResponses 顺序对位取码（键控查询接口的顺序实现）
+        return new Map([...priorResults.flatMap((codes) => [...codes.entries()])]);
+      },
+      priorResponses: () => priorResults.map((codes) => [...codes.keys()].map((id) => ({ id, name: '', arguments: '{}' }))),
+    },
     // info 失败兜底询问：走既有工具审批卡（整批一问，允许后不经审查执行）；
-    // 未注入推送函数（无 UI 渠道）时不询问，按 fail-closed 拒绝
+    // 未注入推送函数（无 UI 渠道）时不询问，按 fail-closed 拒绝。
+    // 超时/中止按 cancelled 语义回门（轮次已结束时不产生"用户拒绝"错误文本）。
     ...(options.pushEvent !== undefined
       ? {
           asker: {
             ask: async (calls, failure, askSignal) => {
-              const { waitToolApproval } = await import('../agentInteractionCore');
+              const { waitToolApprovalDetailed } = await import('../agentInteractionCore');
               const { failurePrompt } = await import('./localesCore');
               const prompt = failurePrompt(calls.length, failure.message);
-              const approved = await waitToolApproval({
+              const result = await waitToolApprovalDetailed({
                 threadId,
                 signal: askSignal,
                 emit: (req) => options.pushEvent?.({
@@ -201,9 +201,13 @@ export async function decideResponseAutoReview(
                 }),
                 toolName: calls[0]?.name ?? 'tool',
                 detail: prompt.zh,
-                decisionTimeoutMs: 0,
+                decisionTimeoutMs: AUTO_REVIEW_ASK_TIMEOUT_MS,
               });
-              return approved ? 'allowed-once' : 'rejected';
+              if (result.approved) {
+                return 'allowed-once' as const;
+              }
+              // info 取消/超时按 cancelled 回门（与既有门取消语义一致）；显式拒绝才落用户拒绝
+              return result.outcome === 'denied' ? ('rejected' as const) : ('cancelled' as const);
             },
           },
         }
@@ -225,13 +229,7 @@ export function clearAutoReviewCaches(): void {
   executorByThread.clear();
   evictExecutorCache('');
   evictThreadFacts('');
-  clearReviewModelOverrides();
   clearSafeCallsOverrides();
-}
-
-/** 清空审查模型覆盖（内部） */
-function clearReviewModelOverrides(): void {
-  reviewModelByThread.clear();
 }
 
 /** 清空 safeCalls 覆盖（内部） */

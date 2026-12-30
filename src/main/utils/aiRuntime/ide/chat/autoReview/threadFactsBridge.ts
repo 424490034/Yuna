@@ -53,15 +53,24 @@ export function factsOfThread(
 ): AutoReviewFacts {
   const events = readLog(threadId);
   const cached = threadFactsCache.get(threadId);
-  if (cached && cached.foldedCount <= events.length) {
-    // info 增量路径：从上次折迭位置继续喂新事件
-    let state = cached.state;
-    for (let i = cached.foldedCount; i < events.length; i++) {
-      state = advanceFacts(state, events[i]);
+  // info 严格只追加判据：缓存折迭数恰好是当前日志前缀时增量；其余（含日志重置为更长日志）全量重建
+  if (cached && cached.foldedCount === events.length) {
+    return cached.state;
+  }
+  if (cached && cached.foldedCount < events.length) {
+    // info 前缀一致时才可增量：以缓存折迭数处的事件 seq 连续性为准（seq 断裂即重建）
+    const anchor = events[cached.foldedCount - 1];
+    const next = events[cached.foldedCount];
+    const contiguous = anchor === undefined || next === undefined || next.seq === anchor.seq + 1;
+    if (contiguous) {
+      let state = cached.state;
+      for (let i = cached.foldedCount; i < events.length; i++) {
+        state = advanceFacts(state, events[i]);
+      }
+      const entry: ThreadFactsEntry = { state, foldedCount: events.length };
+      threadFactsCache.set(threadId, entry);
+      return entry.state;
     }
-    const entry: ThreadFactsEntry = { state, foldedCount: events.length };
-    threadFactsCache.set(threadId, entry);
-    return entry.state;
   }
   // info 全量重建路径：缓存缺失或日志重置（fork/回滚/清空）
   let state = factsProjection.init(header, SessionLogOffset(0));
@@ -93,4 +102,62 @@ export function clearThreadFacts(): void {
  */
 export function spanHasTrusted(nodes: readonly ActiveNodeRef[]): boolean {
   return nodes.some((node) => node.kind === 'user' && TRUSTED_SPEAKERS.has(node.speaker));
+}
+
+/** 从审查记录折迭出的调用结果视图 */
+export interface ReviewedCallResult {
+  /** 调用 id */
+  readonly callId: string;
+  /** 结果码：拒绝/停止各自成语，放行无码 */
+  readonly code: 'AUTO_REVIEW_DENIED' | 'AUTO_REVIEW_STOPPED' | undefined;
+}
+
+/**
+ * 从线程权威日志折迭此前回复的审查结果：拒绝连击计数数据源。
+ * 每条 reviewed 记录的裁决即结果（拒绝落 DENIED，批内被停止的放行调用落 STOPPED），
+ * 无需依赖工具结果事件码。真人消息（受信任发言者 user/parent）重置序列。
+ * @param events 线程权威日志事件
+ * @param reviewedMessageId 在审回复的消息 id（只统计其之前的记录）
+ * @returns 按回复顺序的每回复结果（调用 id → 结果码）
+ */
+export function priorReviewResults(
+  events: readonly SessionEvent[],
+  reviewedMessageId: string,
+): ReadonlyArray<ReadonlyMap<string, ReviewedCallResult['code']>> {
+  /** 按日志顺序的回复结果 */
+  const responses: Array<{ message: string; codes: Map<string, ReviewedCallResult['code']> }> = [];
+  /** 最近一条受信任消息出现位置之后的回复才计入连击 */
+  let trustedBoundary = -1;
+  for (const event of events) {
+    // info 日志事件类型宽化为 string 后比较：plugin 记录类型不在静态事件词表（运行时校验器已放行）
+    const eventType: string = event.type;
+    if (eventType === 'user/message') {
+      const speaker = (event.data as { source?: { kind?: string } }).source?.kind;
+      if (speaker === 'user') {
+        // info 真人消息重置连击（受信任来源）
+        trustedBoundary = responses.length;
+      }
+      continue;
+    }
+    if (eventType !== 'plugin:auto-review/review') continue;
+    const data = (event as unknown as { data?: unknown }).data as {
+      kind?: string;
+      message?: string;
+      calls?: ReadonlyArray<{ callId?: string; outcome?: string }>;
+    };
+    if (data.kind !== 'reviewed' || typeof data.message !== 'string') continue;
+    const codes = new Map<string, ReviewedCallResult['code']>();
+    for (const call of data.calls ?? []) {
+      if (typeof call.callId !== 'string') continue;
+      if (call.outcome === 'deny') codes.set(call.callId, 'AUTO_REVIEW_DENIED');
+      else codes.set(call.callId, 'AUTO_REVIEW_STOPPED');
+    }
+    responses.push({ message: data.message, codes });
+  }
+  // info 截取受信任边界之后、在审回复之前的回复序列
+  const start = Math.max(trustedBoundary, 0);
+  return responses
+    .filter((entry) => entry.message !== reviewedMessageId)
+    .slice(start)
+    .map((entry) => entry.codes);
 }

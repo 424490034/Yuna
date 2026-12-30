@@ -14,7 +14,7 @@ import {
   STREAK_NOTE,
 } from '../textsCore';
 import { factsProjection } from '../factsCore';
-import { spanHasTrusted, evictThreadFacts, clearThreadFacts } from '../threadFactsBridge';
+import { spanHasTrusted, evictThreadFacts, clearThreadFacts, priorReviewResults } from '../threadFactsBridge';
 import {
   decideGateResponse,
   type GateDecideInput,
@@ -319,6 +319,51 @@ describe('threadFactsBridge', () => {
     evictThreadFacts('nonexistent');
     clearThreadFacts();
     expect(true).toBe(true);
+  });
+});
+
+describe('priorReviewResults 连击数据源', () => {
+  /** 构造 plugin:auto-review/review reviewed 记录事件 */
+  function reviewEvent(seq: number, messageId: string, verdicts: ReadonlyArray<{ callId: string; outcome: string }>): SessionEvent {
+    return {
+      type: 'plugin:auto-review/review',
+      seq,
+      time: seq,
+      data: {
+        kind: 'reviewed',
+        message: messageId,
+        calls: verdicts.map((v) => ({ callId: v.callId, outcome: v.outcome })),
+        route: { provider: 'p', model: 'm' },
+        attempts: 1,
+      },
+    } as unknown as SessionEvent;
+  }
+
+  it('拒绝记录折迭为 DENIED/STOPPED 码，放行调用落 STOPPED（整批停止语义）', () => {
+    const events = [
+      reviewEvent(1, 'a1', [
+        { callId: 'c1', outcome: 'allow' },
+        { callId: 'c2', outcome: 'deny' },
+      ]),
+    ];
+    const results = priorReviewResults(events, 'a2');
+    expect(results).toHaveLength(1);
+    expect(results[0].get('c1')).toBe('AUTO_REVIEW_STOPPED');
+    expect(results[0].get('c2')).toBe('AUTO_REVIEW_DENIED');
+  });
+
+  it('真人用户消息重置连击边界', () => {
+    const userEvt = userMessageEvent(0, 'u1', '任务');
+    const events = [
+      userEvt,
+      reviewEvent(1, 'a1', [{ callId: 'c0', outcome: 'deny' }]),
+      userMessageEvent(2, 'u2', '换一个任务'),
+      reviewEvent(3, 'a3', [{ callId: 'c9', outcome: 'deny' }]),
+    ];
+    const results = priorReviewResults(events, 'a4');
+    // info 只统计最后一条真人消息之后的回复
+    expect(results).toHaveLength(1);
+    expect(results[0].get('c9')).toBe('AUTO_REVIEW_DENIED');
   });
 });
 

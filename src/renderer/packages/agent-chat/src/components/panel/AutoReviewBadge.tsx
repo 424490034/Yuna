@@ -3,7 +3,7 @@
  * 数据来自线程自动审批审查记录（AutoReviewBadgesContext 下发，面板层单点订阅），
  * 无记录时不渲染；有记录时按裁决着色并展示 title 说明。
  */
-import { memo, useContext } from 'react';
+import { memo, useContext, useMemo } from 'react';
 import { AutoReviewBadgesContext } from '../../context/AutoReviewBadgesContext';
 import type { AutoReviewBadgeView } from '../../hooks/useAutoReviewBadges';
 
@@ -54,15 +54,18 @@ type Props = {
  */
 export const AutoReviewBadge = memo(function AutoReviewBadge({ callId }: Props) {
   const badges = useContext(AutoReviewBadgesContext);
-  if (!callId) return null;
-  /** 查找包含该调用的审查视图 */
-  let view: AutoReviewBadgeView | undefined;
-  for (const candidate of badges.byMessage.values()) {
-    if (candidate.calls.has(callId)) {
-      view = candidate;
-      break;
+  /** callId → 审查视图反查表（状态引用稳定，仅记录变化时重建） */
+  const byCallId = useMemo(() => {
+    const map = new Map<string, AutoReviewBadgeView>();
+    for (const view of badges.byMessage.values()) {
+      for (const id of view.calls.keys()) {
+        map.set(id, view);
+      }
     }
-  }
+    return map;
+  }, [badges.byMessage]);
+  if (!callId) return null;
+  const view = byCallId.get(callId);
   if (view === undefined) return null;
   const tone = toneOf(view, callId);
   const title = titleOf(view, callId);

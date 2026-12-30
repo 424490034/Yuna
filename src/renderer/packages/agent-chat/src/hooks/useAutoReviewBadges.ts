@@ -4,7 +4,7 @@
  * 复用会话事件时间线的读取模式（dsh:readSessionEvents + 防抖尾随），
  * 数据权威始终是持久日志。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
 	parseDshSessionEventNotification,
 	parseDshSessionEventPageResponse,
@@ -156,9 +156,19 @@ export function useAutoReviewBadges(sessionId: string | null): AutoReviewBadgesS
     const publish = (list: readonly DshSessionEvent[]): void => {
       const byMessage = fold(list);
       setState((previous) => {
-        // info 折迭结果相同（同长度且引用相等）时保持原状态，减少重渲染
-        if (previous.byMessage.size === byMessage.size && [...previous.byMessage.keys()].every((key) => previous.byMessage.get(key) === byMessage.get(key))) {
-          return previous;
+        // info 内容级比较（记录条数与消息 id 集一致且未变时保持原状态，减少重渲染）
+        if (previous.byMessage.size === byMessage.size) {
+          let same = true;
+          for (const [key, value] of byMessage) {
+            const prev = previous.byMessage.get(key);
+            if (prev === undefined || prev.kind !== value.kind) {
+              same = false;
+              break;
+            }
+          }
+          if (same) {
+            return previous;
+          }
         }
         return { loading: false, byMessage };
       });
@@ -269,11 +279,4 @@ export function useAutoReviewBadges(sessionId: string | null): AutoReviewBadgesS
   }, [sessionId]);
 
   return state;
-}
-
-/** useMemo 包装的稳定视图选择器（避免渲染路径重折叠） */
-export function useAutoReviewBadgesMemo(sessionId: string | null): AutoReviewBadgesState {
-  const state = useAutoReviewBadges(sessionId);
-  const byMessage = useMemo(() => state.byMessage, [state.byMessage]);
-  return useMemo(() => ({ loading: state.loading, byMessage }), [state.loading, byMessage]);
 }

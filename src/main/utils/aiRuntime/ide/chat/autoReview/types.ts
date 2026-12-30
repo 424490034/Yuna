@@ -128,3 +128,10 @@ declare module '@deepseek-ai/dsh-session/types' {
     'plugin:auto-review/compaction': AutoReviewCompactionRecord;
   }
 }
+
+declare module '@deepseek-ai/dsh-llm/types' {
+  interface LlmRequestPurposeMap {
+    /** 审查模型交换请求的用途标记（按会话划分路由缓存） */
+    'auto-review': true;
+  }
+}

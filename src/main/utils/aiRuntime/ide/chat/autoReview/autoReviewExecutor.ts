@@ -110,15 +110,22 @@ export function createAutoReviewExecutor(deps: AutoReviewExecutorDeps): {
         if (result.kind !== 'verdict') {
           return result;
         }
-        // info 裁决按 callId 映射回门侧响应顺序（渲染编号与门侧顺序一致，此处兜底防御）
+        // info 裁决按 callId 映射回门侧响应顺序；缺失裁决按位补高风险拒绝占位（保位防编号错位）
         const byId = new Map(result.calls.map((verdict) => [verdict.callId, verdict]));
-        const aligned: AutoReviewCallVerdict[] = [];
-        for (const call of response.calls) {
+        const aligned: AutoReviewCallVerdict[] = response.calls.map((call) => {
           const verdict = byId.get(call.id);
           if (verdict !== undefined) {
-            aligned.push(verdict);
+            return verdict;
           }
-        }
+          return {
+            callId: call.id,
+            name: call.name,
+            risk: 'high' as const,
+            userApproval: null,
+            rationale: 'the verdict for this call is missing',
+            outcome: 'deny' as const,
+          };
+        });
         return { kind: 'verdict', calls: aligned, route: result.route, attempts: result.attempts };
       } catch (error) {
         if (signal.aborted) throw error;

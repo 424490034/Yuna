@@ -10839,8 +10839,11 @@ function startChatSendCore(
         source: { kind: 'user' },
       },
     });
-  } catch {
-    // info 镜像失败不阻断发消息主流程：审查侧按缺失事件 fail-closed 重建
+  } catch (error) {
+    // info 镜像失败不阻断发消息主流程：审查侧按缺失事件 fail-closed 重建；日志留排障线索
+    aiLogger.warn(
+      `[ide-chat] user/message 镜像写入失败（thread=${threadId}）: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   // info 用户消息落库即置位（列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
   // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
