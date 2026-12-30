@@ -2873,7 +2873,8 @@
 	opacity: 0.68;
 }
 
-:root[data-ui-style='mac-codex'] .ref-body--editor-shell > * {
+/* info 侧边覆盖层自行管理层叠，不能被主题规则压成 z-index:1 的独立层叠上下文 */
+:root[data-ui-style='mac-codex'] .ref-body--editor-shell > :not(.ref-side-conversation-dock) {
 	position: relative;
 	z-index: 1;
 }
