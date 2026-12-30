@@ -42,6 +42,8 @@ jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
   generateIdeThreadTitle: jest.fn(),
   // info 侧边对话摘要单次请求桩（chat:sideSummary 用）
   generateIdeSideSummaryText: jest.fn(),
+  // info 侧边对话上下文压缩桩（threads:createSide 长上下文用）
+  generateIdeSideContextDigest: jest.fn(async () => ''),
   hasRunningIdeTurn: jest.fn(() => false),
   resumeIdeTurnFromGate: jest.fn(),
   setAbortReconcileSink: jest.fn(),

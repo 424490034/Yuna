@@ -615,6 +615,7 @@ import {
 } from '../../../aiRuntime/ide/chat/agentInteractionCore';
 // info 会话范围审批记忆（approve-for-session：线程删除时会话结束记忆失效）
 import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSessionMemory';
+import { shouldCompressSideContextDigest } from '../../../aiRuntime/ide/chat/sideContextCompactionCore';
 // info 会话锚点：只读快照包装（跨会话索引消费）
 import {
   resolveThreadArtifactsDir,
@@ -11816,7 +11817,7 @@ async function executeChatRpcAction(
         return { ok: false, error: 'parent-thread-not-found' };
       }
       // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符；
-      // info 仅做本地文件读取，模型压缩改到后台执行，创建接口立即返回
+      // info 仅做本地文件读取；短上下文直接使用原文，长上下文才在后台压缩
       const rawDigest = await collectRecentTurnsDigest(parentThreadId);
       const selectedText =
         typeof initialContext?.selectedText === 'string' ? initialContext.selectedText.trim() : '';
@@ -11864,9 +11865,9 @@ async function executeChatRpcAction(
           });
         }
       }
-      // info 后台压缩：原文摘要经 aux 模型压成精要后替换首条上下文（≤400 字），
+      // info 后台压缩：仅长上下文经 aux 模型压成精要后替换首条上下文（≤200 字）；
       // info 完成后推送 side_context 事件让面板刷新；失败保留原文，不阻塞创建与首轮发送
-      const contextPending = rawDigest.trim().length > 0;
+      const contextPending = shouldCompressSideContextDigest(rawDigest);
       if (contextPending) {
         void (async () => {
           try {

@@ -14,6 +14,7 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
+import { generateIdeSideContextDigest } from '../../../../aiRuntime/ide/chat/ideChatService';
 import chatRpc, { clearIdeChatStore, readSnapshot } from '../chatRpc';
 import { sessionFilePath } from '../../../../aiRuntime/ide/session/sessionStoreCore';
 import { writeSessionFile } from '../../../../aiRuntime/ide/session/sessionJsonlCore';
@@ -36,15 +37,25 @@ function threadSessionFile(threadId: string): string {
   });
 }
 
-/** 种子父线程多轮消息（entryId/e1..e{n}，含 user/assistant 交替） */
-async function seedSession(threadId: string, turns: number): Promise<void> {
+/** 上下文压缩模型桩（chatRpcMockEnv 已注册 jest.fn） */
+const mockedDigest = generateIdeSideContextDigest as jest.Mock;
+
+/** 种子父线程多轮消息（entryId/e1..e{n}，含 user/assistant 交替；可给助手回答补充长文本） */
+async function seedSession(threadId: string, turns: number, answerPadding = 0): Promise<void> {
   const entries: SessionEntry[] = [];
   let parentId: string | null = null;
   for (let i = 0; i < turns; i += 1) {
     const uid = `e-u${i}`;
     entries.push({ id: uid, parentId, timestamp: i * 2 + 1, kind: 'message', role: 'user', content: `用户问题${i}` });
     const aid = `e-a${i}`;
-    entries.push({ id: aid, parentId: uid, timestamp: i * 2 + 2, kind: 'message', role: 'assistant', content: `助手回答${i}` });
+    entries.push({
+      id: aid,
+      parentId: uid,
+      timestamp: i * 2 + 2,
+      kind: 'message',
+      role: 'assistant',
+      content: `助手回答${i}${'长'.repeat(answerPadding)}`,
+    });
     parentId = aid;
   }
   const thread = readSnapshot().threads.find((item) => item.id === threadId);
@@ -66,6 +77,8 @@ async function createMainThread(): Promise<string> {
 describe('threads:createSide / threads:listSide 侧边对话', () => {
   beforeEach(() => {
     clearIdeChatStore();
+    mockedDigest.mockReset();
+    mockedDigest.mockResolvedValue('后台压缩摘要');
   });
 
   it('创建子线程记录 parentThreadId 并快照继承父线程最近 6 轮', async () => {
@@ -98,6 +111,41 @@ describe('threads:createSide / threads:listSide 侧边对话', () => {
     expect(injected).toContain('助手回答7');
     // info 超出 6 轮的最早轮次（第 1 轮）不注入
     expect(injected).not.toContain('用户问题0');
+  });
+
+  it('短上下文直接使用原文，不调用摘要模型且创建即就绪', async () => {
+    const parentId = await createMainThread();
+    await seedSession(parentId, 1);
+    mockedDigest.mockClear();
+
+    const result = (await chatRpc(
+      makeChatProps('threads:createSide', [{ parentThreadId: parentId }]),
+    )) as unknown as { ok: boolean; id?: string; contextPending?: boolean };
+
+    expect(result.ok).toBe(true);
+    expect(result.contextPending).toBeUndefined();
+    expect(mockedDigest).not.toHaveBeenCalled();
+    const sideMessages = readSnapshot().messages[result.id as string] ?? [];
+    expect(sideMessages.map((message) => message.content).join('\n')).toContain('用户问题0');
+  });
+
+  it('长上下文仍后台调用摘要，完成后替换为压缩上下文', async () => {
+    const parentId = await createMainThread();
+    await seedSession(parentId, 1, 2000);
+    mockedDigest.mockResolvedValue('压缩后的摘要');
+
+    const result = (await chatRpc(
+      makeChatProps('threads:createSide', [{ parentThreadId: parentId }]),
+    )) as unknown as { ok: boolean; id?: string; contextPending?: boolean };
+
+    expect(result.ok).toBe(true);
+    expect(result.contextPending).toBe(true);
+    expect(mockedDigest).toHaveBeenCalledTimes(1);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    const sideMessages = readSnapshot().messages[result.id as string] ?? [];
+    expect(sideMessages[0]?.content).toContain('压缩后的摘要');
   });
 
   it('initialContext.selectedText 注入为引用块，不写窗口焦点', async () => {

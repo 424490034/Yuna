@@ -54,6 +54,10 @@ import { assertProviderEnabled, ProviderDisabledError } from '../../core/provide
 // info 账户池选中账户的凭据解析（同厂商切换；跨厂商不切换）
 import { resolveRuntimeConfigForAccount } from '../../core/resolveAIAssistantRuntimeConfig';
 import { createBtwTurnRunner, type BtwModelResolution, type BtwTurnRunner } from './btwTurnService';
+import {
+  SIDE_CONTEXT_COMPRESSED_MAX_CHARS,
+  clampSideContextDigest,
+} from './sideContextCompactionCore';
 // info 流式朗读接线桥（助手回复增量 → start/push/end，默认关闭）
 import {
   beginStreamingReadAloud,
@@ -6024,8 +6028,8 @@ const SIDE_SUMMARY_MAX_OUTPUT_TOKENS = 512;
 /** 侧边对话摘要超时（非关键路径 60s 自动放弃，失败返回明确错误码） */
 const SIDE_SUMMARY_TIMEOUT_MS = 60_000;
 
-/** 侧边对话带入上下文压缩输出预算（aux 小请求；压缩 ≤400 字） */
-const SIDE_CONTEXT_DIGEST_MAX_OUTPUT_TOKENS = 400;
+/** 侧边对话带入上下文压缩输出预算（aux 小请求；压缩 ≤200 字，预留少量标点输出余量） */
+const SIDE_CONTEXT_DIGEST_MAX_OUTPUT_TOKENS = 240;
 
 /** 侧边对话带入上下文压缩超时（创建路径可等待 30s，失败回退原文截断） */
 const SIDE_CONTEXT_DIGEST_TIMEOUT_MS = 30_000;
@@ -6039,9 +6043,9 @@ export interface IdeSideContextDigestInput {
 }
 
 /**
- * 压缩侧边对话带入上下文（创建侧边对话时把最近进展压缩成精要再注入子线程）
+ * 压缩侧边对话带入上下文（创建侧边对话时把长上下文压缩成精要再注入子线程）
  * @param input 压缩入参
- * @returns 压缩后的上下文正文（≤400 字）；模型不可用时抛错由调用方回退
+ * @returns 压缩后的上下文正文（≤200 字）；模型不可用时抛错由调用方回退
  */
 export async function generateIdeSideContextDigest(input: IdeSideContextDigestInput): Promise<string> {
 	// info 暂停期间不发起压缩调用
@@ -6054,7 +6058,7 @@ export async function generateIdeSideContextDigest(input: IdeSideContextDigestIn
 	const res = await generateText({
 		model: createLanguageModel(resolution.config),
 		prompt: [
-			'请把下面的主对话最近进展压缩成不超过 400 字的精要上下文，保留关键结论与进行中事项，供子对话作为背景参考。',
+			`请把下面的主对话最近进展压缩成不超过 ${SIDE_CONTEXT_COMPRESSED_MAX_CHARS} 字的精要上下文，保留关键结论与进行中事项，供子对话作为背景参考。`,
 			'只输出压缩后的上下文正文，不要额外说明。',
 			'',
 			input.digestText,
@@ -6062,9 +6066,11 @@ export async function generateIdeSideContextDigest(input: IdeSideContextDigestIn
 		maxOutputTokens: SIDE_CONTEXT_DIGEST_MAX_OUTPUT_TOKENS,
 		// info 压缩确定性输出（与侧边摘要同口径 temp 0）
 		temperature: 0,
+		// info 关闭推理，避免思考消耗输出预算后只剩空摘要
+		providerOptions: { openai: { reasoningEffort: 'none' } },
 		abortSignal: AbortSignal.timeout(SIDE_CONTEXT_DIGEST_TIMEOUT_MS),
 	});
-	return res.text.trim().slice(0, 400);
+	return clampSideContextDigest(res.text);
 }
 
 /** 侧边对话摘要入参 */
