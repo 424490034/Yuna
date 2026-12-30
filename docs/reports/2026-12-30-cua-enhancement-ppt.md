@@ -2,9 +2,11 @@
 
 日期：2026-12-30
 
+> **更正：本报告中的 9 页成品由 `dsh-office` 的 COM 文档对象生成，不是真实 CUA 路径，不能作为 CUA 能力或本目标验收通过。**它只保留为非 CUA 方案的对比记录；后续严格 CUA 试验见 [2026-12-30-cua-strict-ppt-trial.md](./2026-12-30-cua-strict-ppt-trial.md)。
+
 ## 结论
 
-持续筛选后，**`@copylee/dsh-office` 1.3.0** 是当前最能解决「模型流畅完成演讲 PPT」的 DSH 插件：它不靠视觉坐标点击，而是通过 Windows COM 操作真实的 WPS / Office，提供自带主题与成品版式的 `slide` 操作，一次批量调用可制作多页。
+持续筛选后，**`@copylee/dsh-office` 1.3.0** 是当前最能解决「模型流畅完成演讲 PPT」的文档对象插件：它通过 Windows COM 操作真实的 WPS / Office，提供自带主题与成品版式的 `slide` 操作，一次批量调用可制作多页。这条路径绕开了电脑界面操作，因此以下结果只证明文档对象方案能生成 PPT，不证明 CUA 可完成 PPT。
 
 在隔离 Yuna IDE 实例中安装未修改的 1.3.0 包后，真实模型 `deepseek-v4.1-flash` 根据 `README.md` **实际产出 9 页 PPTX（227,078 bytes），经 python-pptx 独立核验为 9 页、每页有标题正文且已保存**。这比上一轮只用 `cua_flow` 在 30 分钟内只留下 1 个空白底色矩形有决定性改善。
 
