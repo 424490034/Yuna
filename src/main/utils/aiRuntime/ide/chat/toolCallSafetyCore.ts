@@ -215,7 +215,10 @@ export function canonicalizeToolFileKey(rawPath: string, workspaceRoot?: string)
     : workspaceRoot
       ? path.resolve(workspaceRoot, withoutQuery)
       : withoutQuery;
-  return resolved.replace(/\\/g, '/').replace(/^([a-z]):/, (_match, drive: string) => `${drive.toUpperCase()}:`);
+  return resolved
+    .replace(/\\/g, '/')
+    .replace(/^([a-z]):/, (_match, drive: string) => `${drive.toUpperCase()}:`)
+    .toLowerCase();
 }
 
 /**

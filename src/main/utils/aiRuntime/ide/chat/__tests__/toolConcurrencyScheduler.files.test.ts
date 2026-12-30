@@ -68,6 +68,19 @@ describe('文件键推断与并发收窄', () => {
     expect(probe.peak()).toBe(1);
   });
 
+  it('仅大小写不同的同一本地文件也串行', async () => {
+    const probe = overlapProbe();
+    const { wrapTool } = createIdeConcurrencyScheduler();
+    const write = executorOf(wrapTool('write_file', {
+      execute: async () => probe.execute(),
+    }));
+    await Promise.all([
+      write({ relPath: 'src/Alpha.ts' }),
+      write({ relPath: 'src/alpha.ts' }),
+    ]);
+    expect(probe.peak()).toBe(1);
+  });
+
   it('读与不同文件写重叠，与同文件写串行', async () => {
     let writeStarted = false;
     let releaseWrite: () => void = () => {};
