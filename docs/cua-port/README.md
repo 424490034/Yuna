@@ -1,13 +1,13 @@
 # CUA（电脑操作）能力搬运方案
 
 - 状态：方案已定稿（路线 = 全量升级 + 完全 parity）；本文档只描述方案与落点，不含实现代码
-- 当前进度：**已实现并完成 Windows 实机验收**（宿主接线、渲染层垫片、原生 helper 构建与打包落位均完成；macOS 原生构建与实机验收待签名身份与 Mac 环境）
+- 当前进度：宿主接线、渲染层垫片、Windows 原生 helper 构建与打包落位均完成；复杂 WPS 演讲 PPT 的真实 CUA 验收仍未通过；macOS 原生构建与实机验收待签名身份与 Mac 环境
 - 范围：把上游 DSH 的 Computer Use / CUA 全量能力搬入本仓，**含 CUA 启动之后的一整条窗口操作链路**（应用选择 → 窗口读取 → 指针/键盘输入 → 截图 → 预览 → 动画 → 会话面板活动 → 权限与同意）
-- 基线：DSH 源码仓库 `master @ 5cbf6b8d61`（包版本 `0.3.0-rc.2`）；本仓 `@deepseek-ai/*` 线已升级至 `0.3.0-rc.2`
+- 当前基线：DSH 源码仓库 `master @ c66d0951286d`（包版本 `0.4.1-alpha.1`）；本文后续 `0.3.0-rc.2` 引用保留为方案期历史
 - 术语：`CUA` = Computer Use 能力总称；`provider` = 平台原生提供方（Windows/macOS）；`helper` = provider 拉起的外部原生进程；`旁路` = 消费 CUA 事件做可视化/前端呈现的附加包
 - 文档约定：`dsh: <path>` 指上游源码仓库内路径；`<repo>: <path>` 指本仓路径
 - 阅读提示：§一、§四、§六保留方案期分析与决策依据；当前落地状态以 §2.2 与各配套文件顶部状态为准
-- 最新同步：2026-12-24 已按 `0.4.0-alpha.1` 升级并适配，见 [upstream-0.4.0-alpha.1-sync.md](./upstream-0.4.0-alpha.1-sync.md)。下文 `0.3.0-rc.2` 基线与 Windows 验收属于上一轮历史记录；当前默认授权语义与新增能力以该同步记录为准。
+- 最新同步：2026-12-30 已按 `0.4.1-alpha.1` 升级并适配，见 [upstream-0.4.1-alpha.1-sync.md](./upstream-0.4.1-alpha.1-sync.md)。`0.4.0-alpha.1` 记录见 [upstream-0.4.0-alpha.1-sync.md](./upstream-0.4.0-alpha.1-sync.md)；更早的 `0.3.0-rc.2` 基线与 Windows 验收属于方案期历史记录。
 
 配套文档：
 

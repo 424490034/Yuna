@@ -457,4 +457,24 @@ describe('ctx.inject / ctx.plugin 子作用域', () => {
     expect((ctx.get('demoClassService') as { marker?: string }).marker).toBe('class-plugin');
     await fiber.dispose();
   });
+
+  it('ctx.use 兼容 Cordis 4.3 新入口并透传配置到函数/对象插件和作用域子插件', async () => {
+    const bundle = createDshPluginContext('test:use');
+    const use = bundle.ctx.use as (input: unknown, config?: unknown) => { dispose: () => Promise<void> };
+    const configs: unknown[] = [];
+    const fiber = use((scope: { use: (input: unknown, config?: unknown) => unknown }, config?: unknown) => {
+      configs.push(config);
+      scope.use((childScope: unknown, childConfig?: unknown) => {
+        configs.push(childConfig);
+      }, { nested: true });
+    }, { mode: 'functional' });
+    const objectFiber = use({
+      apply: (_scope: unknown, config?: unknown) => {
+        configs.push(config);
+      },
+    }, { mode: 'object' });
+    expect(configs).toEqual([{ mode: 'functional' }, { nested: true }, { mode: 'object' }]);
+    await fiber.dispose();
+    await objectFiber.dispose();
+  });
 });

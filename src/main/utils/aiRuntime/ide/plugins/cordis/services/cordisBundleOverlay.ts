@@ -131,9 +131,8 @@ function buildHostOverlay(): CordisBundleOverlay {
  *     让 `cuaEnabled` 视为未提供；
  *   - `cua-runtime` 是官方组行（`group: true` + 子行数组），子行 `inject: [cuaEnabled]`
  *     由官方 `ComputerUseGroup` 在关闭态整体过滤——关闭时零行挂载；
- *   - provider 行按平台禁用；默认 `agentPreset`（`'ptc'`）且宿主已启用
- *     `agent-preset-registry`（默认 preset 为 `standard`，未组合出 `ptc`），官方 provider
- *     对每个已注册 agent 走 program 模式（仅暴露 `cua_run_code`，raw `cua` 作为 program 内绑定）。
+ *   - provider 行按平台禁用；保留 program 运行时（`agentPreset: 'ptc'`）。新版工具面按预设
+ *     显式挂载 `dsh-tool-cua`：standard 预设使用 `cua_run_code`，自定义 gui 预设使用 raw `cua`。
  *
  * @returns 追加行数组（顺序：开关行在前，组行在后）
  */
@@ -149,15 +148,15 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
   const cuaHelperPath = resolveCuaHelperPath();
   // info 统一截图目标：固定长边 2000 与 768KiB 字节上限，不依赖模型路由声明图片输入
   const cuaScreenshotTarget = { longEdge: 2000, maxBytes: 786_432 };
-  // info GUI 预设标记：preset 绑定会话以 raw 模式注册 cua（结构化 gui_* 工具面经预设子插件挂载）
-  const guiAgentPreset = { agentPreset: 'gui' };
+  // info 仅保留 program 运行时；预设选择已由 tool-cua 子行承担，自定义字符串会触发官方迁移告警
+  const cuaAgentPreset = { agentPreset: 'ptc' };
   // info 平台匹配时注入 helperPath 配置，开发态保持官方默认解析；
   // info provider 开启 computer-use 运行时技能，使模型技能索引包含完整操作规范
   // info 系统键鼠授权只由「允许请求使用系统鼠标和键盘」开关（ui-cua.blockSystemInput）控制：
   //      开启后直接放行，不再走官方每会话一次的手动审批
   const macosHelperConfig = {
     config: {
-      ...guiAgentPreset,
+      ...cuaAgentPreset,
       offerSkill: true,
       screenshotTarget: cuaScreenshotTarget,
       requireSystemInputApproval: false,
@@ -166,7 +165,7 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
   };
   const windowsHelperConfig = {
     config: {
-      ...guiAgentPreset,
+      ...cuaAgentPreset,
       offerSkill: true,
       screenshotTarget: cuaScreenshotTarget,
       // Default broad Windows trees include deep rich-document/Chromium subtrees; keep the default read
@@ -269,6 +268,12 @@ function buildHostExtraRows(): CordisBundlePatchRow[] {
           {
             id: 'gui-tools',
             name: 'cordis:gui-tools',
+          },
+          {
+            // info GUI 子代理继续使用原始 cua；标准/智能体预设由官方预设自己的 tool-cua 配置承担
+            id: 'tool-cua',
+            name: '@deepseek-ai/dsh-tool-cua',
+            config: { exposedTool: 'cua' },
           },
         ],
       },

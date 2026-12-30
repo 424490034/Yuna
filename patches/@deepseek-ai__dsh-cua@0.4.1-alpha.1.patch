@@ -37,7 +37,7 @@ index 507a6cdf5824abcfdd6d07e33c1ee2b5c3e9e73b..6cbd510dbe2bb948fbb2d1a706d32f18
  - drag(from: [number, number], to: [number, number], options?: { mouseButton?: 'left' | 'right' | 'middle', modifiers?: Modifier[], normalized?: boolean }) -> ActionResult — drag between two points of one window.
  
 diff --git a/lib/index.js b/lib/index.js
-index ad49e56e4c426fd35940edd1f9a76a31182d6f7e..e80d6315b3f5eaa64cb36d0abb7b58070d08b6cc 100644
+index dfcd58c4160454cd8cdf816cd585bd4c4baf548a..73bcb1a52010461b3948a323caebc07cc8496cde 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -204,7 +204,7 @@ var NativeClient = class {
@@ -58,7 +58,7 @@ index ad49e56e4c426fd35940edd1f9a76a31182d6f7e..e80d6315b3f5eaa64cb36d0abb7b5807
  		}, timeoutMs);
  		let diagnostics = "";
  		try {
-@@ -1529,7 +1529,10 @@ var CuaPermissionStore = class {
+@@ -1509,7 +1509,10 @@ var CuaPermissionStore = class {
  			if (this.directory === void 0) return operation();
  			return withFileLock(join(await realpath(this.directory), `cua-application-${id}`), operation, {
  				signal,
@@ -70,7 +70,7 @@ index ad49e56e4c426fd35940edd1f9a76a31182d6f7e..e80d6315b3f5eaa64cb36d0abb7b5807
  			});
  		})();
  		this.pending.add(pending);
-@@ -1586,7 +1589,10 @@ var CuaPermissionStore = class {
+@@ -1566,7 +1569,10 @@ var CuaPermissionStore = class {
  			}
  		}, {
  			signal,

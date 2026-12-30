@@ -35,9 +35,9 @@ function sha256(text) {
 }
 
 describe('CUA 原生构建计划', () => {
-  it('Windows 56 个 C# 文件全部纳入编译入口', () => {
+  it('Windows 60 个 C# 文件全部纳入编译入口', () => {
     const files = collectWindowsCsFiles(repoRoot);
-    expect(files).toHaveLength(56);
+    expect(files).toHaveLength(60);
     const uncovered = files.filter((file) => classifyWindowsCsFile(file) === 'uncovered');
     expect(uncovered).toEqual([]);
     expect(files.filter((file) => classifyWindowsCsFile(file) === 'capture-probe')).toEqual([
@@ -45,12 +45,12 @@ describe('CUA 原生构建计划', () => {
     ]);
   });
 
-  it('macOS 105 个 Swift 文件全部被 SwiftPM 或 fixture 覆盖', () => {
+  it('macOS 106 个 Swift 文件全部被 SwiftPM 或 fixture 覆盖', () => {
     const all = collectMacSwiftFiles(repoRoot);
-    expect(all).toHaveLength(105);
+    expect(all).toHaveLength(106);
     const coverage = coveredMacSwiftFiles(repoRoot);
     expect(coverage.missing).toEqual([]);
-    expect(coverage.covered.size).toBe(105);
+    expect(coverage.covered.size).toBe(106);
   });
 
   it('fixture 清单覆盖全部独立 fixture 源文件', () => {

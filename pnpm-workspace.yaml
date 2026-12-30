@@ -6,7 +6,7 @@ packages:
 patchedDependencies:
   app-builder-lib@26.15.3: patches/app-builder-lib@26.15.3.patch
   openclaw@2026.7.1-2: patches/openclaw@2026.7.1-2.patch
-  '@deepseek-ai/dsh-atomic-write@0.4.0-alpha.1': patches/@deepseek-ai__dsh-atomic-write@0.4.0-alpha.1.patch
-  '@deepseek-ai/dsh-cua@0.4.0-alpha.1': patches/@deepseek-ai__dsh-cua@0.4.0-alpha.1.patch
-  '@deepseek-ai/dsh-sdk-client@0.4.0-alpha.1': patches/@deepseek-ai__dsh-sdk-client@0.4.0-alpha.1.patch
-  '@deepseek-ai/dsh-tool-registry-ptc@0.4.0-alpha.1': patches/@deepseek-ai__dsh-tool-registry-ptc@0.4.0-alpha.1.patch
+  '@deepseek-ai/dsh-atomic-write@0.4.1-alpha.1': patches/@deepseek-ai__dsh-atomic-write@0.4.1-alpha.1.patch
+  '@deepseek-ai/dsh-cua@0.4.1-alpha.1': patches/@deepseek-ai__dsh-cua@0.4.1-alpha.1.patch
+  '@deepseek-ai/dsh-sdk-client@0.4.1-alpha.1': patches/@deepseek-ai__dsh-sdk-client@0.4.1-alpha.1.patch
+  '@deepseek-ai/dsh-tool-registry-ptc@0.4.1-alpha.1': patches/@deepseek-ai__dsh-tool-registry-ptc@0.4.1-alpha.1.patch

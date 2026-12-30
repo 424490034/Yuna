@@ -158,11 +158,13 @@ internal sealed class WindowCapture
 
     private static async Task<CapturedImage> CaptureWithWgc(nint hwnd, RequestContext context)
     {
-        using var bitmap = await CaptureBitmap(hwnd, context);
+        var capture = await CaptureBitmap(hwnd, context);
+        using var bitmap = capture.Bitmap;
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
         context.Check();
         encoder.SetSoftwareBitmap(bitmap);
+        encoder.BitmapTransform.Bounds = capture.Bounds;
         await encoder.FlushAsync();
         context.Check();
         var bytes = new byte[checked((int)stream.Size)];
@@ -172,7 +174,7 @@ internal sealed class WindowCapture
                 throw new NativeFailure("NATIVE_OPERATION", "The encoded screenshot could not be read completely");
             reader.ReadBytes(bytes);
         }
-        return new CapturedImage(bytes, bitmap.PixelWidth, bitmap.PixelHeight, "WindowsGraphicsCapture", false);
+        return new CapturedImage(bytes, (int)capture.Bounds.Width, (int)capture.Bounds.Height, "WindowsGraphicsCapture", false);
     }
 
     private static bool IsOnTopOfDesktop(nint hwnd, Win32.Rect bounds, RequestContext context)
@@ -218,7 +220,7 @@ internal sealed class WindowCapture
     }
 
     // The caller owns the CPU bitmap. The frame wait has its own timeout; request cancellation also covers initialization and encoding.
-    private static async Task<SoftwareBitmap> CaptureBitmap(nint hwnd, RequestContext context)
+    private static async Task<(SoftwareBitmap Bitmap, BitmapBounds Bounds)> CaptureBitmap(nint hwnd, RequestContext context)
     {
         context.Check();
         if (!IsSupported)
@@ -247,9 +249,12 @@ internal sealed class WindowCapture
             using var frame = pool.TryGetNextFrame();
             if (frame is not null)
             {
+                // On Windows 10 the surface can include invisible resize borders. WGC places the content at (0, 0).
                 var contentSize = frame.ContentSize;
-                if (contentSize.Width != size.Width || contentSize.Height != size.Height)
-                    throw new NativeFailure("WINDOW_CHANGED", "The window size changed during capture; capture the window again");
+                if (contentSize.Width <= 0 || contentSize.Height <= 0 || contentSize.Width > size.Width || contentSize.Height > size.Height)
+                    throw new NativeFailure("WINDOW_CHANGED",
+                        $"Frame content ({contentSize.Width}x{contentSize.Height}) is empty or exceeds the capture surface ({size.Width}x{size.Height}). Capture the window again.");
+                var bounds = new BitmapBounds { Width = (uint)contentSize.Width, Height = (uint)contentSize.Height };
 
                 // Keep the frame alive until GPU readback settles, even when the request is cancelled.
                 var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
@@ -258,7 +263,7 @@ internal sealed class WindowCapture
                     bitmap.Dispose();
                     context.Check();
                 }
-                return bitmap;
+                return (bitmap, bounds);
             }
             await Task.Delay(context.Config.PollIntervalMs, context.Cancellation).ConfigureAwait(false);
         }

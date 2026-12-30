@@ -1680,24 +1680,24 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
     }
   };
 
-  /** 子作用域插件装配：函数或 { apply } 形态统一协程执行，返回 Fiber 句柄 */
-  const runChildPlugin = (parentBag: DshDisposerEntry[], plugin: unknown): DshFiberHandle => {
+  /** 子作用域插件装配：函数或 { apply } 形态统一协程执行并透传配置，返回 Fiber 句柄 */
+  const runChildPlugin = (parentBag: DshDisposerEntry[], plugin: unknown, config?: unknown): DshFiberHandle => {
     // info 官方 ctx.plugin(Class) 支持 Cordis Service 子类：ES class 需 new 构造（直接调用会抛 cannot be invoked without new）
     const isClassPlugin = (value: unknown): boolean =>
       typeof value === 'function' && /^\s*class[\s{]/.test(Function.prototype.toString.call(value));
     const setup =
       typeof plugin === 'function'
         ? isClassPlugin(plugin)
-          ? (scope: unknown): unknown => new (plugin as new (scope: unknown) => unknown)(scope)
-          : (plugin as (scope: unknown) => unknown)
+          ? (scope: unknown): unknown => new (plugin as new (scope: unknown, config?: unknown) => unknown)(scope, config)
+          : (plugin as (scope: unknown, config?: unknown) => unknown)
         : plugin && typeof plugin === 'object' && typeof (plugin as { apply?: unknown }).apply === 'function'
-          ? (plugin as { apply: (scope: unknown) => unknown }).apply.bind(plugin)
+          ? (plugin as { apply: (scope: unknown, config?: unknown) => unknown }).apply.bind(plugin)
           : undefined;
     return createDshFiber((bag) => {
       if (!setup) {
         return undefined;
       }
-      return runInDshBag(bag, () => setup(createScopeCtx(bag)));
+      return runInDshBag(bag, () => setup(createScopeCtx(bag), config));
     }, parentBag);
   };
 
@@ -1721,7 +1721,10 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
           return (deps: unknown, callback: unknown): DshFiberHandle => createInjectFiber(bag, deps, callback);
         }
         if (prop === 'plugin') {
-          return (plugin: unknown): DshFiberHandle => runChildPlugin(bag, plugin);
+          return (plugin: unknown, config?: unknown): DshFiberHandle => runChildPlugin(bag, plugin, config);
+        }
+        if (prop === 'use') {
+          return (plugin: unknown, config?: unknown): DshFiberHandle => runChildPlugin(bag, plugin, config);
         }
         return Reflect.get(target, prop, receiver);
       },
@@ -2331,8 +2334,11 @@ export function createDshPluginContext(pluginId: string): DshPluginContextBundle
       // info 官方 cordis inject 语义：依赖全部到位后装配回调；缺依赖时延迟到 provide/$mount 后执行
       return createInjectFiber(currentDshBag(rootBag), deps, callback);
     },
-    plugin: (plugin: unknown): DshFiberHandle => {
-      return runChildPlugin(currentDshBag(rootBag), plugin);
+    plugin: (plugin: unknown, config?: unknown): DshFiberHandle => {
+      return runChildPlugin(currentDshBag(rootBag), plugin, config);
+    },
+    use: (plugin: unknown, config?: unknown): DshFiberHandle => {
+      return runChildPlugin(currentDshBag(rootBag), plugin, config);
     },
     // info 宿主事件订阅面（官方 ctx.on：事件名 → 处理器，返回退订函数）。已知消费面
     //      connection/reset（重连后插件自清理状态）；发布点 emitDshHostEvent 待连接

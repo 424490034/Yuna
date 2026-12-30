@@ -137,11 +137,11 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     ]);
     // info 全部子行以开关为激活条件：关闭时官方组过滤整组
     expect(children.every((child) => (child.inject as string[]).includes('cuaEnabled'))).toBe(true);
-    // info provider 行按平台禁用；agentPreset 指向 gui 预设（GUI 会话走 raw cua + 结构化工具面）
+    // info provider 行按平台禁用；agentPreset 只保留 program 运行时，预设工具由 tool-cua 挂载
     // 本仓已落位 helper 时可注入 helperPath 指向本地原生产物
     const windows = children.find((child) => child.id === 'cua-windows');
     const windowsConfig = windows?.config as Record<string, unknown> | undefined;
-    expect(windowsConfig?.agentPreset).toBe('gui');
+    expect(windowsConfig?.agentPreset).toBe('ptc');
     expect(windowsConfig?.offerSkill).toBe(true);
     expect(windowsConfig?.maxElements).toBe(500);
     expect(windowsConfig?.maxDepth).toBe(15);
@@ -157,7 +157,7 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     expect(cuaFlow?.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" });
     const macOS = children.find((child) => child.id === 'cua-macos');
     const macOSConfig = macOS?.config as Record<string, unknown> | undefined;
-    expect(macOSConfig?.agentPreset).toBe('gui');
+    expect(macOSConfig?.agentPreset).toBe('ptc');
     expect(macOSConfig?.offerSkill).toBe(true);
     // info 系统键鼠免每会话审批：授权只由「允许请求使用系统鼠标和键盘」开关控制
     expect(macOSConfig?.requireSystemInputApproval).toBe(false);
@@ -203,7 +203,7 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
       plugins?: Array<{ id?: string; disabled?: unknown; isolate?: unknown; config?: unknown }>;
     };
     expect(preset?.id).toBe('standard');
-    expect(preset?.order).toBe(1);
+    expect(preset?.order).toBe(3);
     const plugins = preset?.plugins ?? [];
     // info 宿主差异子行：plugin-manager/market 恒禁用（宿主无 profile 生态）；
     //      tool-web/tool-cordis 恒禁用（web 能力归宿主自有工具面；cordisInspect 归 client-runner）
@@ -229,6 +229,23 @@ describe('composeBundleRows（真实 dsh-base 数据源）', () => {
     // info planning 组保持官方 isolate：planMode
     const planning = plugins.find((child) => child.id === 'planning');
     expect(planning?.isolate).toEqual({ planMode: true });
+  });
+
+  it('工具面按预设挂载 tool-cua（standard 程序模式、gui 原始模式）', () => {
+    const standardRow = rows.find((entry) => entry.id === 'preset-standard');
+    const standardPreset = standardRow?.config as {
+      plugins?: Array<{ id?: string; config?: { exposedTool?: string } }>;
+    };
+    const standardToolCua = standardPreset.plugins?.find((child) => child.id === 'tool-cua');
+    expect(standardToolCua?.config?.exposedTool).toBe('cua_run_code');
+
+    const guiRow = rows.find((entry) => entry.id === 'preset-gui');
+    const guiPreset = guiRow?.config as {
+      plugins?: Array<{ id?: string; name?: string; config?: { exposedTool?: string } }>;
+    };
+    const guiToolCua = guiPreset.plugins?.find((child) => child.id === 'tool-cua');
+    expect(guiToolCua?.name).toBe('@deepseek-ai/dsh-tool-cua');
+    expect(guiToolCua?.config?.exposedTool).toBe('cua');
   });
 
   it('preset 组合行宿主差异（插件声明 preset 同样过决策表）', () => {

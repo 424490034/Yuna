@@ -94,6 +94,55 @@ class DshCordisService {
   }
 }
 
+/** 官方客户端命令服务基类：承接新 UI 命令运行时的继承、注册表与卸载语义 */
+class DshClientCommandsUi extends DshCordisService {
+  /** 客户端命令表 */
+  protected readonly contributions = new Map<string, { name: string }>();
+
+  /** Host 命令装饰表 */
+  protected readonly decorations = new Map<string, { name: string }>();
+
+  /** @param ctx 客户端插件上下文 */
+  constructor(ctx: Record<string, unknown>) {
+    super(ctx, 'commandUi');
+  }
+
+  /** @param entry 命令贡献 */
+  register(entry: { name: string }): () => void {
+    return this.install(this.contributions, entry, 'contribution');
+  }
+
+  /** @param entry Host 命令装饰 */
+  decorate(entry: { name: string }): () => void {
+    return this.install(this.decorations, entry, 'decoration');
+  }
+
+  /**
+   * @param entries 注册表
+   * @param entry 待登记项
+   * @param kind 登记类型
+   * @returns 幂等注销函数
+   */
+  private install(entries: Map<string, { name: string }>, entry: { name: string }, kind: 'contribution' | 'decoration'): () => void {
+    const effect = this.ctx.effect as ((body: () => unknown, label?: string) => () => void) | undefined;
+    if (typeof effect !== 'function') {
+      throw new Error('commandUi: effect service unavailable');
+    }
+    const dispose = effect(() => {
+      if (entries.has(entry.name)) {
+        throw new Error(`ui-commands: duplicate ${kind} for /${entry.name}`);
+      }
+      entries.set(entry.name, entry);
+      return () => {
+        entries.delete(entry.name);
+      };
+    }, kind === 'contribution' ? 'command.register()' : 'command.decorate()');
+    return () => {
+      dispose();
+    };
+  }
+}
+
 /** cordis Context 最小占位类（仅承接 instanceof 与最小服务面） */
 class DshCordisContext {
   /** 根上下文符号 */
@@ -378,6 +427,10 @@ const sharedModules: Record<string, unknown> = {
   '@deepseek-ai/cordis': {
     Service: DshCordisService,
     Context: DshCordisContext,
+  },
+  // info 新版命令 UI 运行时实际继承该基类（旧版仅类型导入），不能再用空占位遮蔽
+  '@deepseek-ai/dsh-client-commands': {
+    CommandUi: DshClientCommandsUi,
   },
 };
 

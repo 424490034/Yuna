@@ -4,7 +4,7 @@
  * 以 dsh 发行包的生产依赖闭包为口径，重建宿主供包清单，并把缺少的
  * @deepseek-ai 包补齐到根 dependencies。升级 dsh 版本线后必须重跑。
  *
- * 用法: node scripts/sync-dsh-host-packages.mjs [--dsh-line 0.4.0-alpha.1]
+ * 用法: node scripts/sync-dsh-host-packages.mjs [--dsh-line 0.4.1-alpha.1]
  * 退出码: 0=已更新，1=失败
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -18,7 +18,7 @@ const REG = (process.env.DSH_NPM_REGISTRY ?? 'https://registry.npmjs.org').repla
 // 元数据缓存目录
 const CACHE = join(rootDir, 'node_modules', '.cache', 'dsh-host-sync');
 // 默认 dsh 发行版本
-const DEFAULT_DSH_LINE = '0.4.0-alpha.1';
+const DEFAULT_DSH_LINE = '0.4.1-alpha.1';
 // 不跟随 dsh 版本线的独立包
 const INDEPENDENT_PACKAGES = new Set(['@deepseek-ai/node-addon-system']);
 

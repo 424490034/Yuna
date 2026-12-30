@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index 23c508107915d81d4d9144adaedda2e3bde7ee36..72948e0e1a1e5d0282e577aba65f41c5b0d4fb9c 100644
+index 23c5081..72948e0 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -1,232 +1,404 @@
@@ -614,7 +614,7 @@ index 23c508107915d81d4d9144adaedda2e3bde7ee36..72948e0e1a1e5d0282e577aba65f41c5
 -//#endregion
 -export { FileLockError, withFileLock, writeFileAtomic };
 diff --git a/lib/types/index.d.ts b/lib/types/index.d.ts
-index 785951cb720a0399ef9b51d357f119219112c233..6ca79c10589c8beb2c04a6c6a8e0c133161c6240 100644
+index 785951c..c616974 100644
 --- a/lib/types/index.d.ts
 +++ b/lib/types/index.d.ts
 @@ -52,6 +52,29 @@ export interface FileLockOptions {
@@ -659,7 +659,7 @@ index 785951cb720a0399ef9b51d357f119219112c233..6ca79c10589c8beb2c04a6c6a8e0c133
  /**
   * Hold the cross-process writer lock for `filename` around one operation. The
 diff --git a/src/index.ts b/src/index.ts
-index 712ff89ad201b62870ec125741b5431fe5d3b847..484807cf1f4391362bd4bc675e3b17b6b45f131b 100644
+index 712ff89..484807c 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -6,7 +6,7 @@

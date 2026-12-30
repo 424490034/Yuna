@@ -2177,8 +2177,8 @@ export async function mountDshNativeToolRegistry(
  * 为门面挂载 GUI 预设（方案 B：builtin:cua 子代理专用）
  *
  * 经官方 agentPresets.mount 绑定 preset scope：preset 子树（gui-tools 插件注册的
- * 13 个结构化工具）挂在 agent scope 父链上对模型可见；官方 cua provider 检测
- * composedPreset(agent.ctx)==='gui' 后按 raw 模式注册原生 cua（模型工具面不含 cua_run_code）。
+ * 13 个结构化工具和 tool-cua 的 raw cua）挂在 agent scope 父链上对模型可见；
+ * 模型工具面不暴露 cua_run_code。
  *
  * 幂等：同一门面重复挂载走官方 rebind 快路径（同 generation 直接返回）。
  *
