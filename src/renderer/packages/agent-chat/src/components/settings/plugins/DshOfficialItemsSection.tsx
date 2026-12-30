@@ -62,6 +62,25 @@ const ItemCard = styled.div`
   gap: 12px;
 `;
 
+/** 宽预览卡片：仅用于预览图需要独占整行的内置插件条目 */
+const WidePreviewCard = styled(ItemCard)`
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  & .ref-plugin-detail-preview {
+    margin-top: 0;
+  }
+`;
+
+/** 宽预览卡片头部：标题说明在左，配置与开关在右且顶部与标题齐平 */
+const ItemHeader = styled.div`
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+`;
+
 /** 条目信息区 */
 const ItemInfo = styled.div`
   display: flex;
@@ -313,9 +332,12 @@ export function DshOfficialItemsSection(): ReactElement | null {
       <SectionTitle>{t('settings.plugins.officialItemsTitle')}</SectionTitle>
       <SectionDesc>{t('settings.plugins.officialItemsDesc')}</SectionDesc>
       <ItemList>
-        {items.map((item) => (
-          <ItemCard key={item.id} data-official-item={item.id}>
-            <ItemInfo>
+        {items.map((item) => {
+          // info 仅自动电脑操作卡片采用宽预览布局：配置和开关上移到标题右侧，预览图占满卡片内容宽度
+          const isWidePreview = item.id === 'ui-cua';
+          // info 条目标题与说明
+          const info = (
+            <>
               <ItemTitle>{item.title}</ItemTitle>
               <ItemSummary>
                 <PluginSlotOutlet
@@ -325,12 +347,10 @@ export function DshOfficialItemsSection(): ReactElement | null {
                   ownerProps={{ view: 'summary' }}
                 />
               </ItemSummary>
-              <PluginSlotOutlet
-                slotId="plugins.item.preview"
-                context={slotContext}
-                entryKey={item.id}
-              />
-            </ItemInfo>
+            </>
+          );
+          // info 配置入口与插件控制（配置按钮、开关）
+          const actions = (
             <ItemActions>
               <button
                 type="button"
@@ -346,8 +366,40 @@ export function DshOfficialItemsSection(): ReactElement | null {
                 entryKey={item.id}
               />
             </ItemActions>
-          </ItemCard>
-        ))}
+          );
+          // info 插件预览图
+          const preview = (
+            <PluginSlotOutlet
+              slotId="plugins.item.preview"
+              context={slotContext}
+              entryKey={item.id}
+            />
+          );
+          if (isWidePreview) {
+            return (
+              <WidePreviewCard
+                key={item.id}
+                data-official-item={item.id}
+                data-official-item-wide-preview
+              >
+                <ItemHeader>
+                  <ItemInfo>{info}</ItemInfo>
+                  {actions}
+                </ItemHeader>
+                {preview}
+              </WidePreviewCard>
+            );
+          }
+          return (
+            <ItemCard key={item.id} data-official-item={item.id}>
+              <ItemInfo>
+                {info}
+                {preview}
+              </ItemInfo>
+              {actions}
+            </ItemCard>
+          );
+        })}
       </ItemList>
     </Section>
   );
