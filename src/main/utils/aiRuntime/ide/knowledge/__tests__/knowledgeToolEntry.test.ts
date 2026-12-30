@@ -243,7 +243,13 @@ describe('knowledgeToolEntry', () => {
     expect(read.content).toContain('第一段');
     expect(read.hasNext).toBe(false);
 
-    const tampered = `${handle.slice(0, -1)}${handle.endsWith('A') ? 'B' : 'A'}`;
+    // info 改签名段中间字符，避免只改末位导致 base64url 尾位被忽略而仍解码为同一字节
+    const signatureStart = handle.lastIndexOf('.') + 1;
+    const tamperIndex = signatureStart + Math.floor((handle.length - signatureStart) / 2);
+    const tampered =
+      handle.slice(0, tamperIndex) +
+      (handle[tamperIndex] === 'A' ? 'B' : 'A') +
+      handle.slice(tamperIndex + 1);
     const badSignature = await callTool(entry, {
       action: 'call',
       tool: 'knowledge_read',
@@ -271,5 +277,10 @@ describe('knowledgeToolEntry', () => {
       arguments: { query: '部署' },
     });
     expect(String(call.error)).toContain('缺少会话上下文');
+  });
+
+  it('工具自身声明只读 effect，供调度器识别可并行', () => {
+    const entry = createKnowledgeToolEntry({ getContext: () => undefined });
+    expect((entry.tool as unknown as { effect?: string }).effect).toBe('read');
   });
 });

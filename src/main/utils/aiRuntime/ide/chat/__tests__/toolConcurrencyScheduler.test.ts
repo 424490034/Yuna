@@ -26,7 +26,6 @@ describe('classifyIdeToolConcurrency', () => {
     expect(classifyIdeToolConcurrency('glob')).toBe('shared');
     expect(classifyIdeToolConcurrency('grep')).toBe('shared');
     expect(classifyIdeToolConcurrency('web__search')).toBe('shared');
-    expect(classifyIdeToolConcurrency('job_status')).toBe('shared');
     expect(classifyIdeToolConcurrency('TaskCreate')).toBe('shared');
     expect(classifyIdeToolConcurrency('begin_outcome')).toBe('shared');
   });
@@ -38,6 +37,8 @@ describe('classifyIdeToolConcurrency', () => {
     expect(classifyIdeToolConcurrency('terminal')).toBe('exclusive');
     expect(classifyIdeToolConcurrency('ask')).toBe('exclusive');
     expect(classifyIdeToolConcurrency('ask_plan_question')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('job_status')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('lsp')).toBe('exclusive');
   });
 
   it('未知新工具 fail-safe 判定为 exclusive', () => {

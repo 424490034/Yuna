@@ -176,7 +176,7 @@ export function resolveToolTouchedFiles(
     const paths = readPatchPaths(input, patchFields);
     return paths.length > 0 ? paths : undefined;
   }
-  if (name === 'glob' || name === 'grep') {
+  if (name === 'glob' || name === 'grep' || name === 'find') {
     const pathValue = readPathFields(input, SEARCH_PATH_FIELDS)[0];
     if (pathValue !== undefined) {
       return pathValue.includes(',') || /[*?]/.test(pathValue)

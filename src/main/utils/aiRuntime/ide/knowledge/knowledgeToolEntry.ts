@@ -16,6 +16,7 @@ import {
   jsonText,
   type KnowledgeToolContext,
 } from './knowledgeToolTypes';
+import { withToolSafety } from '../chat/toolCallSafetyCore';
 
 // info 统一入口名
 export const KNOWLEDGE_ENTRY_NAME = 'knowledge';
@@ -64,7 +65,7 @@ export interface KnowledgeToolEntryOptions {
 export function createKnowledgeToolEntry(options: KnowledgeToolEntryOptions) {
   return {
     name: KNOWLEDGE_ENTRY_NAME,
-    tool: aiTool({
+    tool: withToolSafety(aiTool({
       description: KNOWLEDGE_ENTRY_GUIDE,
       inputSchema: knowledgeEntrySchema,
       execute: async (input: KnowledgeEntryInput): Promise<string> => {
@@ -130,7 +131,7 @@ export function createKnowledgeToolEntry(options: KnowledgeToolEntryOptions) {
           return errorText(error instanceof Error ? error.message : String(error));
         }
       },
-    }),
+    }), { effect: 'read' }),
   };
 }
 

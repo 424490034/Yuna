@@ -72,6 +72,8 @@ describe('resolveToolTouchedFiles', () => {
   it('搜索工具无路径时覆盖工作区根，多目标歧义时返回未知', () => {
     expect(resolveToolTouchedFiles('grep', {}, '/repo')).toEqual(['/repo']);
     expect(resolveToolTouchedFiles('glob', { path: 'src' })).toEqual(['src']);
+    expect(resolveToolTouchedFiles('find', { path: 'src' })).toEqual(['src']);
+    expect(resolveToolTouchedFiles('find', {}, '/repo')).toEqual(['/repo']);
     expect(resolveToolTouchedFiles('grep', { path: 'src,lib' })).toBeUndefined();
     expect(resolveToolTouchedFiles('glob', { path: 'src/**/*.ts' })).toBeUndefined();
     expect(resolveToolTouchedFiles('grep', {})).toBeUndefined();

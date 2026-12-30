@@ -740,6 +740,15 @@ import {
   withToolSafety,
 } from './toolCallSafetyCore';
 import { formatToolScheduleSample } from './toolScheduleTraceCore';
+import { formatToolScheduleSummary } from './toolScheduleSummaryCore';
+import {
+  drainToolScheduleSummary,
+  recordToolScheduleSample,
+} from './toolScheduleSummaryStore';
+import {
+  resolveContextNotesToolEffect,
+  resolveLspToolEffect,
+} from './toolSafetyPolicies';
 // info 按轮工具策略：显式关闭联网时从本轮工具面移除 web 工具
 import { applyPerTurnToolPolicy } from './perTurnToolPolicy';
 // info 进程级暂停门（边界驻留）：模型调用前与工具启动前冻结；驻留不打断在途流与已启动工具
@@ -9495,7 +9504,7 @@ export async function buildIdeToolSet(
     forceBuiltinBrowser: edgeBrowserOrigin,
   });
   // info Doctor 自检工具：只读运行内置诊断并返回脱敏报告，供 Agent 自然语言触发
-  set['doctor'] = declareToolTiers(aiTool({
+  set['doctor'] = withToolSafety(declareToolTiers(aiTool({
     description:
       'Run the built-in Doctor self-check and return a redacted Markdown report. ' +
       'Use tier=quick for a fast scan or tier=live for deeper live probes. ' +
@@ -9514,7 +9523,7 @@ export async function buildIdeToolSet(
       ]);
       return runDoctorTool(input, { run: (tier) => doctorService.run(tier) });
     },
-  }), { loadMode: 'discoverable' });
+  }), { loadMode: 'discoverable' }), { effect: 'read' });
   // info plugin_manager 插件管理工具：dsh 官方单工具 8 action 语义（发现/启用/安装/卸载/豁免）
   // info 变更动作走审批门控（ToolPolicySnapshot WRITE_TOOLS 登记）；执行层按需动态加载服务
   set['plugin_manager'] = declareToolTiers(aiTool(buildPluginManagerToolConfig()), {
@@ -10370,7 +10379,7 @@ export async function buildIdeToolSet(
         ? createTextFindJudge(findJudgeResolution.config)
         : null;
     if (shouldEnableFindTool(findSettings, false)) {
-      set['find'] = declareToolTiers(aiTool({
+      set['find'] = withToolSafety(declareToolTiers(aiTool({
         ...toolDefs.get('find', () => ({
           description:
             'Semantic search: describe the behavior or concept and get candidate files plus ready-to-read line ranges, strongest first. ' +
@@ -10428,7 +10437,7 @@ export async function buildIdeToolSet(
         );
         return outcome.text;
       },
-      }), { loadMode: 'essential' });
+      }), { loadMode: 'essential' }), { effect: 'read' });
     }
     // info 内核 LSP 工具注册（enabled=false 时不注册：agent 侧工具面整体下线，内核轨关闭）
     if (resolveYunaLspSettings().enabled) {
@@ -10461,7 +10470,7 @@ export async function buildIdeToolSet(
       }), { loadMode: 'discoverable' });
       // info lsp 外移设备档：只读 action 直接放行、写类 action 走设备档位审批；
       // info 关闸回退顶层时由内层门补齐审批（设备派发路径不重复弹卡）
-      set['lsp'] = declareToolTiers(aiTool({
+      set['lsp'] = withToolSafety(declareToolTiers(aiTool({
       ...toolDefs.get('lsp', () => ({
         description:
           'Kernel LSP (language server protocol) operations across all languages. ' +
@@ -10512,7 +10521,9 @@ export async function buildIdeToolSet(
           input,
         });
       },
-      }), { loadMode: 'discoverable', approvalTier: resolveLspDeviceApprovalTier });
+      }), { loadMode: 'discoverable', approvalTier: resolveLspDeviceApprovalTier }), {
+        effect: resolveLspToolEffect,
+      });
     }
     // info 工具命令审批：read 免审；write/exec 复用既有规则门与审批卡（无交互时失败关闭）
     const approveToolCommand = async (request: {
@@ -14512,7 +14523,7 @@ export async function buildIdeToolSet(
       });
       // info 分支级实验笔记本：读取/整段替换当前上下文段的持久笔记（主线可用，子代理不写父会话）
       if (!interaction.subagent) {
-        set['context_notes'] = declareToolTiers(aiTool({
+        set['context_notes'] = withToolSafety(declareToolTiers(aiTool({
           ...toolDefs.get('context_notes', () => ({
             description:
               '读取或整段替换当前会话分支的实验笔记本。省略 text 表示读取最新笔记；' +
@@ -14545,7 +14556,7 @@ export async function buildIdeToolSet(
           loadMode: 'essential',
           // info 只读免审；带 text 即写笔记，按写档送审
           approvalTier: (args) => (typeof args.text === 'string' ? 'write' : 'read'),
-        });
+        }), { effect: resolveContextNotesToolEffect });
         // info 新上下文段：轮末切段，后续轮次从新段开始，旧段归档为可检索笔记
         set['new_context'] = declareToolTiers(aiTool({
           ...toolDefs.get('new_context', () => ({
@@ -18864,6 +18875,7 @@ export async function buildIdeToolSet(
     const scheduler = createIdeConcurrencyScheduler({
       ...(workspaceRoot ? { workspaceRoot } : {}),
       observe: (sample) => {
+        if (threadId) recordToolScheduleSample(threadId, sample);
         aiLogger.debug(`[ide-tool-scheduler] ${formatToolScheduleSample(sample)}`);
       },
     });
@@ -30074,6 +30086,13 @@ export async function runIdeChatTurn(
         /* 记账失败静默 */
       }
       finishCordisTurn({ kind: 'aborted', reason: { kind: 'user' } });
+      /** 中止轮也输出已采集的调度摘要 */
+      const abortScheduleSummary = threadId ? drainToolScheduleSummary(threadId) : undefined;
+      if (abortScheduleSummary) {
+        aiLogger.info(
+          `[ide-tool-scheduler] 本轮汇总: ${formatToolScheduleSummary(abortScheduleSummary)}`,
+        );
+      }
       return;
     }
     // info 收口请求/流式阶段：无事件时 request 记为 none；已闭合时 end 幂等
@@ -30101,6 +30120,13 @@ export async function runIdeChatTurn(
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
+    /** 本轮工具调度聚合摘要（等待/执行耗时与完成状态） */
+    const turnScheduleSummary = threadId ? drainToolScheduleSummary(threadId) : undefined;
+    if (turnScheduleSummary) {
+      aiLogger.info(
+        `[ide-tool-scheduler] 本轮汇总: ${formatToolScheduleSummary(turnScheduleSummary)}`,
+      );
+    }
     // info 思考回放护栏本轮增量：任一计数非零时补一条汇总，静默降级可观测
     const replayDelta = diffThinkingReplayGuardStats(replayStatsAtTurnStart);
     const replayTotal =

@@ -42,13 +42,11 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   'list_dir',
   'view_image',
   'memory_read',
-  'lsp',
   'lsp_diagnostics',
   // info IDE 原生主读工具
   'read',
   // info 后台作业观察与后台子任务派发（TaskCreate 立即返回 taskId，子代理后台运行）
   // info wait/wait_agent 不在共享白名单：等待者必须等到同批注册的任务结算
-  'job_status',
   'TaskList',
   'TaskGet',
   'TaskOutput',

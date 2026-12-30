@@ -241,6 +241,21 @@ describe('buildIdeToolSet 官方工具装配', () => {
     expect(effect?.({ safe: false })).toBe('exec');
   });
 
+  it('只读工具与条件只读工具带有调度安全声明', async () => {
+    const set = await buildIdeToolSet(
+      '/w',
+      'thread-safety-metadata',
+      makeInteraction('thread-safety-metadata'),
+    ) as unknown as Record<string, unknown>;
+    expect((set.doctor as { effect?: unknown }).effect).toBe('read');
+    expect((set.knowledge as { effect?: unknown }).effect).toBe('read');
+    const contextNotes = set.context_notes as {
+      effect?: (input: unknown) => unknown;
+    } | undefined;
+    expect(contextNotes?.effect?.({})).toBe('read');
+    expect(contextNotes?.effect?.({ text: 'note' })).toBe('exec');
+  });
+
   it('图片桥接选项透传 provider 图片预算身份与纯文本模式', async () => {
     mockListOfficialAgentTools.mockResolvedValue([
       { name: 'cua_run_code', description: '', parameters: { type: 'object', properties: {} } },
