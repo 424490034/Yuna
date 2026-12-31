@@ -241,6 +241,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.confirmShellCommands', type: 'boolean', default: false, description: '确认 shell 命令' },
   { id: 'agent.skipSafeShellCommandsConfirm', type: 'boolean', default: true, description: '安全命令免确认' },
   { id: 'agent.shouldAvoidPermissionPrompts', type: 'boolean', default: false, description: '避免权限提示' },
+  // info 自动审批（实验，默认关闭）：规则内放行档下由审查模型批量裁决每次回复的工具调用
+  { id: 'agent.autoReviewEnabled', type: 'boolean', default: false, description: '自动审批开关（实验）' },
   // info 工作区钩子（默认关闭；首次执行需会话内审批）
   { id: 'agent.hooksEnabled', type: 'boolean', default: false, description: '工作区钩子开关' },
   // info 隐藏密钥（默认关闭；开启后出站请求以稳定占位替换密钥，入站还原本实例占位）

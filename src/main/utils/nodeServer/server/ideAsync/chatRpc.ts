@@ -10820,6 +10820,31 @@ function startChatSendCore(
       source: { kind: 'user' },
     },
   });
+  // info 自动审批事实面：真人用户消息镜像进权威日志（官方 user/message 事件），
+  // info 事实投影据此把该消息折迭为受信任发言者（审查权限的唯一授权来源）。
+  // info 模型专用文本（modelContent）与气泡可见文本可能不同，审查转录以模型可见文本为准。
+  const autoReviewUserText =
+    (typeof snapshot.modelContentByMessage?.[userId] === 'string'
+      && (snapshot.modelContentByMessage[userId] as string).length > 0)
+      ? snapshot.modelContentByMessage[userId] as string
+      : userVisible;
+  try {
+    appendDshHostSessionEvent(threadId, {
+      type: 'user/message',
+      time: Date.now(),
+      surfaceOp: 'append',
+      data: {
+        id: userId,
+        content: [{ type: 'text', text: autoReviewUserText }],
+        source: { kind: 'user' },
+      },
+    });
+  } catch (error) {
+    // info 镜像失败不阻断发消息主流程：审查侧按缺失事件 fail-closed 重建；日志留排障线索
+    aiLogger.warn(
+      `[ide-chat] user/message 镜像写入失败（thread=${threadId}）: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   // info 用户消息落库即置位（列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
   // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
   thread.hasUserMessages = true;

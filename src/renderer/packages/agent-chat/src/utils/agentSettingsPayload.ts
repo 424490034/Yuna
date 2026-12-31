@@ -64,6 +64,7 @@ export const AGENT_SETTINGS_PERSIST_KEYS = [
 	'compactionDisplay',
 	'toolPermissionRules',
 	'shouldAvoidPermissionPrompts',
+	'autoReviewEnabled',
 	'memoryExtraction',
 	'autolearn',
 	'diskSkillEnabledOverrides',

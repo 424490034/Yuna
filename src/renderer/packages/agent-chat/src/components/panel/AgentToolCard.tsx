@@ -11,6 +11,8 @@ import { AskToolResult } from './AskToolResult';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentFindCard } from './AgentFindCard';
 import { AgentToolCardFooter } from './AgentToolCardFooter';
+// info 自动审批盾牌：审查记录驱动的风险徽标（context 下发数据）
+import { AutoReviewBadge } from './AutoReviewBadge';
 import { AgentWebSearchCard } from './AgentWebSearchCard';
 import { AgentWriteCard } from './AgentWriteCard';
 import { DiagnosticsSection } from './DiagnosticsSection';
@@ -395,6 +397,8 @@ export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }
 				<ToolCategoryIcon category={category} />
 				<span className="ref-tool-card-label">{label}</span>
 				<span className="ref-tool-card-summary" title={summary}>{summary}</span>
+				{/* info 自动审批盾牌：审查记录存在时按裁决着色（免审/放行/拒绝/停止/失败） */}
+				<AutoReviewBadge callId={segment.callId} />
 				{statusKind ? (
 					<span
 						className={`ref-tool-card-status-dot ref-tool-card-status-dot--${toolCardStatusModifier(statusKind)}`}
