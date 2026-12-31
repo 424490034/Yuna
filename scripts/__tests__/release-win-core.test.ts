@@ -566,4 +566,24 @@ describe('release-win 发版文档', () => {
     expect(emptyRelease).toContain('本次发布仅包含版本更新');
     expect(emptyRelease).toContain('https://github.com/424490034/Yuna/compare/v0.0.8...v0.0.9');
   });
+
+  test('发版文档对提交标题中的其他仓库名称脱敏', () => {
+    const notes = buildReleaseNotes({
+      tag: 'v0.0.10',
+      previousTag: 'v0.0.9',
+      repository: { owner: '424490034', repo: 'Yuna' },
+      commits: [
+        { sha: 'a'.repeat(40), subject: 'fix(dsh): 退出时同步停止托管服务与插件运行时' },
+        { sha: 'b'.repeat(40), subject: 'feat(cua): 允许 dsh-whale-eye 的 whale 进入严格验收并记录实测' },
+        { sha: 'c'.repeat(40), subject: 'feat(cua): 验收预设恢复 DSH skill 发现并记录自然选择结果' },
+        { sha: 'd'.repeat(40), subject: 'docs: 补充 deepseek-harness 与 OMP 对比说明' },
+      ],
+    });
+    expect(notes).toContain('fix(runtime): 退出时同步停止托管服务与插件运行时');
+    expect(notes).toContain('允许 whale-eye 的 whale 进入严格验收');
+    expect(notes).toContain('恢复 智能体技能 发现');
+    expect(notes).toContain('补充 智能体运行时 与 内核 对比说明');
+    expect(notes).not.toMatch(/dsh|DSH|deepseek-harness|OMP/);
+    expect(notes).toContain('共 4 项');
+  });
 });

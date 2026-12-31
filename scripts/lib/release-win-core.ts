@@ -701,6 +701,22 @@ function releaseNoteGroup(subject: string): string {
   }
 }
 
+/**
+ * 发版文档脱敏：把提交标题中的其他仓库/内部引擎名称改写为中性业务表述。
+ * 只处理展示文本，不修改 git 历史或提交记录。
+ */
+export function sanitizeReleaseNoteSubject(subject: string): string {
+  return subject
+    .replace(/\bdsh-whale-eye\b/gi, 'whale-eye')
+    .replace(/\bDSH skill\b/g, '智能体技能')
+    .replace(/\bdsh\b/g, 'runtime')
+    .replace(/\bDSH\b/g, '智能体运行时')
+    .replace(/\bdeepseek[-\s]+harness\b/gi, '智能体运行时')
+    .replace(/\byuan-platform\b/gi, 'IDE')
+    .replace(/\bOh My Pi\b/gi, '内核')
+    .replace(/\bOMP\b/g, '内核');
+}
+
 /** 生成写入 GitHub Release 正文的完整发版文档 */
 export function buildReleaseNotes(input: {
   tag: string;
@@ -733,7 +749,7 @@ export function buildReleaseNotes(input: {
       }
       lines.push(`### ${title}`, '');
       for (const commit of commits) {
-        lines.push(`- ${commit.subject}（${commit.sha.slice(0, 9)}）`);
+        lines.push(`- ${sanitizeReleaseNoteSubject(commit.subject)}（${commit.sha.slice(0, 9)}）`);
       }
       lines.push('');
     }
