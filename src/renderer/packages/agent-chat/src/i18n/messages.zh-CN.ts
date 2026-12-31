@@ -5183,7 +5183,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.toolApproval.titleDebug': '允许执行此调试操作？',
   'agent.toolApproval.allow': '允许',
   'agent.toolApproval.allowOnce': '允许一次',
-  'agent.toolApproval.allowAlways': '允许',
+  'agent.toolApproval.allowAlways': '始终允许',
   'agent.toolApproval.allowAlwaysHint': '写入工具权限规则，之后同类操作自动放行',
   'agent.toolApproval.allowSessionScope': '本会话内同类操作不再询问',
   'agent.toolApproval.scopeOnce': '单次',

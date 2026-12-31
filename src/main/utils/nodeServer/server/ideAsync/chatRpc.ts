@@ -10835,6 +10835,8 @@ function startChatSendCore(
       surfaceOp: 'append',
       data: {
         id: userId,
+        // info 官方 user/message 载荷为 UserMessage 完整形状（校验器要求 role 为 user）
+        role: 'user',
         content: [{ type: 'text', text: autoReviewUserText }],
         source: { kind: 'user' },
       },

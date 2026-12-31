@@ -6,15 +6,12 @@ import { FontSize } from '../../vendor/renderer/packages/ide/src/styles/FontSize
 import { Spacing } from '../../vendor/renderer/packages/ide/src/styles/Spacing';
 import { useI18n } from '../../i18n/I18nContext';
 
-/** 审批作用域徽标共享类（样式见 features/yuna/styles/index.css） */
-const SCOPE_CHIP_CLASS = 'ref-approval-scope-chip';
-
 /** 会话范围勾选行：勾选后点「允许」携带 scope=session */
 const ScopeRow = styled.label<{ $degraded: boolean }>`
   display: flex;
   align-items: center;
   gap: ${Spacing.XS};
-  margin: 0 16px 10px;
+  margin: 0 12px 6px;
   font-size: ${FontSize.Small};
   color: ${(props) => (props.$degraded ? 'var(--void-fg-3)' : 'var(--void-fg-2)')};
   cursor: ${(props) => (props.$degraded ? 'not-allowed' : 'pointer')};
@@ -40,18 +37,18 @@ export function ToolApprovalScopeRow({
 const DraftField = styled.textarea`
   display: block;
   box-sizing: border-box;
-  width: calc(100% - 32px);
-  margin: 0 16px 10px;
-  padding: 8px 10px;
-  min-height: 52px;
-  max-height: 120px;
+  width: calc(100% - 24px);
+  margin: 0 12px 6px;
+  padding: 6px 8px;
+  min-height: 40px;
+  max-height: 96px;
   resize: vertical;
   border-radius: var(--void-radius-lg);
   border: 1px solid var(--void-border-soft);
   background: var(--void-bg-2);
   color: var(--void-fg-0);
   font-size: ${FontSize.Small};
-  line-height: 1.5;
+  line-height: 1.45;
   font-family: inherit;
 
   &::placeholder {
@@ -66,15 +63,15 @@ const DraftField = styled.textarea`
 
 /** 空闲超时提示：倒计时进行中或已超时自动拒绝 */
 const TimeoutNotice = styled.p<{ $expired: boolean }>`
-  margin: 0 16px 10px;
-  padding: 6px 10px;
+  margin: 0 12px 6px;
+  padding: 4px 8px;
   border-radius: var(--void-radius-lg);
   border: 1px solid ${(props) =>
     props.$expired ? 'var(--void-status-danger)' : 'var(--void-border-soft)'};
   color: ${(props) =>
     props.$expired ? 'var(--void-status-danger-text)' : 'var(--void-fg-2)'};
   font-size: ${FontSize.Small};
-  line-height: 1.5;
+  line-height: 1.45;
   word-break: break-word;
 `;
 
@@ -177,11 +174,6 @@ export function ToolApprovalActions({
         onClick={() => runAction(() => onAllow(sessionScope ? 'session' : undefined))}
       >
         {allowLabel}
-        <span className={SCOPE_CHIP_CLASS}>
-          {sessionScope
-            ? t('agent.toolApproval.scopeSession')
-            : t('agent.toolApproval.scopeOnce')}
-        </span>
       </button>
       {allowAlwaysLabel && onAllowAlways ? (
         <button
@@ -192,7 +184,6 @@ export function ToolApprovalActions({
           onClick={() => runAction(onAllowAlways)}
         >
           {allowAlwaysLabel}
-          <span className={SCOPE_CHIP_CLASS}>{t('agent.toolApproval.scopeAlways')}</span>
         </button>
       ) : null}
       <button

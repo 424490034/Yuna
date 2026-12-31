@@ -8,6 +8,7 @@ import type { GateDecision, GateResponse } from './autoReviewGateCore';
 import { decideResponseAutoReview } from './autoReviewWiring';
 import { getDshAgentFacade } from '../../plugins/cordis/services/dshSessionCompat';
 import { getIdeYunaSettingsStore } from '../ideYunaSettingsStore';
+import { canonicalPolicyToolName } from '../agentApprovalCore';
 import { StoreStorageKey } from '../../../../../consts';
 import { aiLogger } from '../../../../logger';
 
@@ -106,6 +107,8 @@ function bucketOf(threadId: string): Map<string, ResponseDecisionEntry> {
 
 /**
  * 取或发起一次回复的整批决定（批首调用发起，同批共享同一 promise）。
+ * 决定结算后保留在缓存中：同批后续到达的调用（结算后才进入门）仍复用同一决定，
+ * 避免同批重复审查。每线程保留最近若干回复决定，超出容量淘汰最旧条目。
  * @param threadId 线程 id
  * @param response 待审回复
  * @param signal 取消信号
@@ -124,12 +127,141 @@ function sharedDecisionOf(
   if (existing !== undefined) {
     return existing.decision;
   }
-  const decision = decideResponseAutoReview(threadId, response, signal, options).finally(() => {
-    // info 决定结算后自清（同批调用已拿到引用；晚到调用触发一次重审属可接受边界）
-    bucket.delete(key);
-  });
+  const decision = decideResponseAutoReview(threadId, response, signal, options);
   bucket.set(key, { decision });
+  // info 容量上限：淘汰最旧回复决定（Map 插入序；保留当前条目）
+  if (bucket.size > DECISIONS_PER_THREAD_LIMIT) {
+    const oldest = bucket.keys().next().value;
+    if (oldest !== undefined && oldest !== key) {
+      bucket.delete(oldest);
+    }
+  }
   return decision;
+}
+
+/** 每线程保留的已结算回复决定上限 */
+const DECISIONS_PER_THREAD_LIMIT = 64;
+
+/**
+ * 读取设置的命令权限档位（rules 档才启用自动审批替代审批卡）。
+ * @returns 当前设置值为 rules 时返回 true
+ */
+function autoReviewModeIsRules(): boolean {
+  try {
+    const snapshot = getIdeYunaSettingsStore().get(StoreStorageKey.IdeYunaSettingsStore) as
+      | Record<string, unknown>
+      | undefined;
+    const agent = snapshot?.agent;
+    if (agent && typeof agent === 'object' && !Array.isArray(agent)) {
+      return (agent as Record<string, unknown>).shellPermissionMode === 'rules';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 从最近含工具调用的助手消息中，按规范工具名匹配等待审批的调用并构造待审回复。
+ * @param threadId 线程 id
+ * @param toolName 审批等待参数里的工具名（可能是 IDE 口径别名）
+ * @returns 待审回复与匹配调用 id；匹配不到返回 undefined（回落既有审批卡）
+ */
+function deriveResponseForApproval(
+  threadId: string,
+  toolName: string,
+): { response: GateResponse; matchedCallId: string } | undefined {
+  try {
+    const facade = getDshAgentFacade(threadId, null);
+    const history = facade.session.deriveMessages() as Array<{
+      id?: string;
+      role: string;
+      content: ReadonlyArray<{ type?: string; id?: string; name?: string; arguments?: string }>;
+    }>;
+    // info IDE 口径别名归一（bash↔run_command、write↔write_file 等）
+    const wanted = canonicalPolicyToolName(toolName);
+    for (let i = history.length - 1; i >= 0; i--) {
+      const message = history[i];
+      if (message.role !== 'assistant') continue;
+      const calls = message.content.filter(
+        (block): block is { type: 'tool-call'; id: string; name: string; arguments: string } =>
+          block.type === 'tool-call' && typeof block.id === 'string',
+      );
+      if (calls.length === 0) continue;
+      const matched = calls.find((call) => canonicalPolicyToolName(call.name) === wanted);
+      if (matched === undefined) continue;
+      return {
+        matchedCallId: matched.id,
+        response: {
+          messageId: message.id ?? matched.id,
+          calls: calls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments ?? '{}' })),
+        },
+      };
+    }
+    return undefined;
+  } catch (error) {
+    aiLogger.warn(`[auto-review] derive approval response failed: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
+/**
+ * 审批等待前的自动审批钩子：rules 档 + 自动审批开启时，需审批的调用先经审查模型
+ * 批量裁决（审批卡之前的上游门）。匹配不到调用/未启用/服务缺失时返回 undefined，
+ * 由调用方回落既有审批卡。
+ * @param params 审批等待参数（含 emit/取消信号/工具名等）
+ * @returns 决定结果（已处理）或 undefined（回落）
+ */
+export async function tryAutoReviewForApproval(params: {
+  readonly threadId: string;
+  readonly toolName: string;
+  readonly signal: AbortSignal;
+  readonly emit: (req: { approvalId: string; toolName: string; command?: string; path?: string; detail?: string }) => void;
+  readonly agentId?: string;
+}): Promise<{ approved: boolean; outcome: 'approved' | 'denied' | 'cancelled'; waitedMs: number } | undefined> {
+  if (!autoReviewEnabledForThread(params.threadId) || !autoReviewModeIsRules()) {
+    return undefined;
+  }
+  const derived = deriveResponseForApproval(params.threadId, params.toolName);
+  if (derived === undefined) {
+    return undefined;
+  }
+  const startedAt = Date.now();
+  // info 审查失败时的兜底询问：经既有审批卡（emit 即审批请求下发通道）
+  const pushEvent = (payload: unknown): void => {
+    const record = payload as Record<string, unknown>;
+    const { type: _type, threadId: _threadId, agentId: _agentId, ...request } = record;
+    void _type;
+    void _threadId;
+    void _agentId;
+    params.emit(request as { approvalId: string; toolName: string; command?: string; path?: string; detail?: string });
+  };
+  let settled: GateDecision | undefined;
+  try {
+    settled = await sharedDecisionOf(params.threadId, derived.response, params.signal, {
+      pushEvent,
+      ...(params.agentId !== undefined ? { agentId: params.agentId } : {}),
+    });
+  } catch (error) {
+    if (params.signal.aborted) {
+      return { approved: false, outcome: 'cancelled', waitedMs: Math.max(0, Date.now() - startedAt) };
+    }
+    aiLogger.warn(`[auto-review] approval gate error: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+  if (settled === undefined) {
+    return undefined;
+  }
+  if (settled.kind === 'run') {
+    return { approved: true, outcome: 'approved', waitedMs: Math.max(0, Date.now() - startedAt) };
+  }
+  if (settled.kind === 'cancel') {
+    return { approved: false, outcome: 'cancelled', waitedMs: Math.max(0, Date.now() - startedAt) };
+  }
+  const position = Math.max(1, derived.response.calls.findIndex((call) => call.id === derived.matchedCallId) + 1);
+  const rejection = settled.decide(derived.matchedCallId, position);
+  aiLogger.info(`[auto-review] 审查拒绝调用: thread=${params.threadId} tool=${params.toolName} code=${rejection.code} reason=${rejection.reason}`);
+  return { approved: false, outcome: 'denied', waitedMs: Math.max(0, Date.now() - startedAt) };
 }
 
 /**

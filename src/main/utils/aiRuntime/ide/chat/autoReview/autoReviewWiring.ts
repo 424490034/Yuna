@@ -193,6 +193,8 @@ export async function decideResponseAutoReview(
               const result = await waitToolApprovalDetailed({
                 threadId,
                 signal: askSignal,
+                // info 失败兜底询问是审查之外的独立审批提示：跳过自动审批，防再次进入审查递归
+                skipAutoReview: true,
                 emit: (req) => options.pushEvent?.({
                   type: 'tool_approval_request',
                   threadId,

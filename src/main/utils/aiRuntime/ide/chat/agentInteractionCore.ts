@@ -75,6 +75,8 @@ export interface WaitToolApprovalParams {
   agentId?: string;
   /** 决策超时窗口（毫秒；>0 启用，超时按中止默认拒绝结算） */
   decisionTimeoutMs?: number;
+  /** 跳过自动审批审查（审查失败兜底询问等内部二次审批使用，防递归） */
+  skipAutoReview?: boolean;
 }
 
 /** 审批记录事件（供持久化观察者消费；不含 IO） */
@@ -624,7 +626,27 @@ export async function waitToolApproval(params: WaitToolApprovalParams): Promise<
 }
 
 /** 发起工具审批等待（详细结果：通过判定、终态与等待耗时） */
-export function waitToolApprovalDetailed(
+export async function waitToolApprovalDetailed(
+  params: WaitToolApprovalParams,
+): Promise<ToolApprovalWaitResult> {
+  // info 自动审批：规则内放行档且开启自动审批时，确定需审批的调用先由审查模型批量裁决；
+  // info 审查通过/拒绝直接返回结果，未启用或无法匹配（如钩子授权）回落既有审批卡。
+  if (!params.skipAutoReview) {
+    try {
+      const { tryAutoReviewForApproval } = await import('./autoReview/autoReviewGateWiring');
+      const decided = await tryAutoReviewForApproval(params);
+      if (decided !== undefined) {
+        return decided;
+      }
+    } catch {
+      // info 自动审批异常不阻断既有审批卡路径
+    }
+  }
+  return waitToolApprovalCore(params);
+}
+
+/** 既有审批等待实现（经自动审批预检后进入） */
+function waitToolApprovalCore(
   params: WaitToolApprovalParams,
 ): Promise<ToolApprovalWaitResult> {
   const id = key(params.threadId, 'ta', waitToolApprovalSeq++);

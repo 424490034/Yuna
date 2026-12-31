@@ -1,7 +1,8 @@
 /**
  * ToolApprovalInlineCard 审批作用域与操作顺序测试：
- * 按钮顺序为「允许 → 允许始终 → 拒绝」；允许作用域随会话勾选在「单次/本会话」间切换；
- * 始终允许按钮以「始终」徽标区分且不携带会话作用域，二者互不混用。
+ * 按钮顺序为「允许 → 允许始终 → 拒绝」；按钮不再展示单次/始终等作用域徽标文案，
+ * 允许作用域由上方会话复选框决定并在「单次/本会话」间切换回调参数；
+ * 始终允许按钮不携带会话作用域，二者互不混用。
  */
 import { act, fireEvent, render } from '@testing-library/react';
 import React from 'react';
@@ -65,7 +66,7 @@ describe('ToolApprovalInlineCard 作用域与顺序', () => {
 		expect(denyIndex).toBeGreaterThan(alwaysIndex);
 	});
 
-	it('允许按钮作用域徽标随会话勾选在「单次 → 本会话」间切换', () => {
+	it('允许按钮不展示作用域徽标文案，勾选会话只切换回调作用域', () => {
 		const { container, getByText } = render(
 			<I18nProvider>
 				<ToolApprovalInlineCard
@@ -80,13 +81,15 @@ describe('ToolApprovalInlineCard 作用域与顺序', () => {
 		const allowButton = container.querySelector<HTMLButtonElement>(
 			'.ref-tool-approval-btn--allow',
 		);
-		expect(allowButton?.textContent).toContain('单次');
+		expect(allowButton?.textContent).not.toContain('单次');
+		expect(allowButton?.textContent).not.toContain('本会话');
 		fireEvent.click(getByText('本会话内同类操作不再询问'));
-		expect(container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow')?.textContent).toContain(
-			'本会话',
-		);
+		expect(container.querySelector('.ref-approval-scope-chip')).toBeNull();
 		expect(container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow')?.textContent).not.toContain(
 			'单次',
+		);
+		expect(container.querySelector<HTMLButtonElement>('.ref-tool-approval-btn--allow')?.textContent).not.toContain(
+			'本会话',
 		);
 	});
 

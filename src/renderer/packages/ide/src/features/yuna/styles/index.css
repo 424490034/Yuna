@@ -3861,7 +3861,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 /* Agent ????????????????????? */
 .ref-tool-approval-inline {
   flex-shrink: 0;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
   border-radius: var(--void-radius-lg);
   border: 1px solid var(--void-border-soft);
   background: var(--void-bg-1);
@@ -3875,8 +3875,8 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-tool-approval-inline-title {
   margin: 0;
-  padding: 12px 16px 6px;
-  font-size: 14px;
+  padding: 8px 12px 3px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--void-fg-0);
   line-height: 1.35;
@@ -3885,25 +3885,25 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 /* 子任务来源副标题：与标题/正文保持同一 16px 水平内边距，防止裸段落顶边框错位 */
 .ref-tool-approval-inline-subtitle {
   margin: 0;
-  padding: 0 16px;
+  padding: 0 12px;
   font-size: 12px;
   font-weight: 500;
   color: var(--void-fg-1);
   line-height: 1.4;
   word-break: break-word;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
 .ref-tool-approval-inline-body {
-  margin: 0 16px 10px;
-  padding: 10px 12px;
-  max-height: min(28vh, 220px);
+  margin: 0 12px 6px;
+  padding: 6px 10px;
+  max-height: min(22vh, 160px);
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(8, 8, 12, 0.75);
   color: var(--void-fg-1);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
   overflow: auto;
@@ -3912,17 +3912,21 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 
 .ref-tool-approval-inline-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 10px 16px 14px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 12px 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .ref-tool-approval-btn {
-  padding: 8px 16px;
-  border-radius: 8px;
-  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
   font-family: inherit;
   border: 1px solid transparent;
@@ -3991,9 +3995,14 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   word-break: break-word;
 }
 
+.ref-tool-approval-inline .ref-tool-approval-inline-notice {
+  margin: 0 12px 6px;
+  padding: 4px 8px;
+}
+
 .ref-tool-approval-inline-error {
-  margin: 0 16px 10px;
-  padding: 8px 12px;
+  margin: 0 12px 6px;
+  padding: 4px 8px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--void-status-danger) 42%, transparent);
   background: color-mix(in srgb, var(--void-status-danger) 12%, transparent);

@@ -5266,7 +5266,7 @@ export const messagesEn: Record<string, string> = {
   'agent.toolApproval.titleDebug': 'Allow this debug action?',
   'agent.toolApproval.allow': 'Allow',
   'agent.toolApproval.allowOnce': 'Allow once',
-  'agent.toolApproval.allowAlways': 'Allow',
+  'agent.toolApproval.allowAlways': 'Always allow',
   'agent.toolApproval.allowAlwaysHint':
     'Adds a tool permission rule so similar actions are approved automatically',
   'agent.toolApproval.allowSessionScope': "Don't ask again for similar actions in this session",
