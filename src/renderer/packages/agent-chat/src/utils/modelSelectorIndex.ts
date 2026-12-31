@@ -4,6 +4,7 @@ import type { ModelRequestParadigm } from '../types/llmProvider';
 import type { TFunction } from '../i18n';
 import type { PluginModelEntryView } from '../types/pluginRuntimeTypes';
 import type { UserLlmProvider, UserModelEntry } from './modelCatalog';
+import { providerDisabledPolicyKeyOf } from './providerDisabledFilter';
 import { parsePluginModelRoute } from '../extensions/pluginSlotRenderUtils';
 
 /** 插件模型分组标识（选择器按此插入分组标题行） */
@@ -45,13 +46,33 @@ export function buildModelSelectorIndex(
   };
 }
 
-/** 构建模型选择器下拉项（启用且具备展示名的条目，提供商标签常数查找） */
-export function buildModelPickerItems(index: ModelSelectorIndex, t: TFunction): ModelPickerItem[] {
+/** 选择器过滤选项 */
+export interface BuildModelPickerItemsOptions {
+  // info 已停用提供商的策略键集合（命中条目的提供商即从选择项剔除）
+  disabledProviderKeys?: ReadonlySet<string>;
+}
+
+/** 构建模型选择器下拉项（启用且具备展示名的条目，提供商标签常数查找；停用提供商条目剔除） */
+export function buildModelPickerItems(
+  index: ModelSelectorIndex,
+  t: TFunction,
+  options?: BuildModelPickerItemsOptions,
+): ModelPickerItem[] {
+  // info 停用提供商策略键集合（未传则不过滤）
+  const disabledKeys = options?.disabledProviderKeys;
   // info 选择器展示项（按模型条目原始顺序输出）
   const items: ModelPickerItem[] = [];
   for (const entry of index.entries) {
     if (!index.enabledIdSet.has(entry.id)) {
       continue;
+    }
+    if (disabledKeys) {
+      // info 策略键口径：平台/已迁移提供商按账户 id，其余按 provider id（孤儿条目直接按 providerId 命中）
+      const provider = index.providerById.get(entry.providerId);
+      const policyKey = provider ? providerDisabledPolicyKeyOf(provider) : entry.providerId;
+      if (disabledKeys.has(policyKey)) {
+        continue;
+      }
     }
     const label = ((entry.displayName ?? '').trim() || (entry.requestName ?? '').trim());
     if (!label) {

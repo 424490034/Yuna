@@ -25,6 +25,7 @@ export interface GeneralSettingsDomain {
 	onChangeRoleModelSettings: P['onChangeRoleModelSettings'];
 	modelEntries: P['modelEntries'];
 	modelProviders: P['modelProviders'];
+	providerPolicies: P['providerPolicies'];
 	colorMode: P['colorMode'];
 	onChangeColorMode: P['onChangeColorMode'];
 	effectiveColorScheme: P['effectiveColorScheme'];

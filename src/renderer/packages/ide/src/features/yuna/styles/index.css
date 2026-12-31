@@ -52417,6 +52417,38 @@ button.ref-session-activity-row-body {
   outline-offset: 2px;
 }
 
+/* 提供商折叠头：启用/停用开关（不随主按钮换行，右侧留出与复制按钮的间距） */
+.ref-settings-provider-toggle {
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+/* 提供商折叠头：范式标签可在窄窗口收缩省略，优先保住提供商名称可读 */
+.ref-settings-provider-summary-row .ref-settings-provider-summary-tag {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 提供商停用态：折叠头名称置灰 */
+.ref-settings-provider-summary-text.is-disabled {
+  color: var(--void-fg-3);
+  min-width: 4em;
+}
+
+/* 提供商停用态：已停用徽标（danger 弱化配色，与迁移徽标同尺寸语言） */
+.ref-settings-disabled-pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--void-danger, #ef4444);
+  background: color-mix(in srgb, var(--void-danger, #ef4444) 10%, transparent);
+}
+
 /* 模型前沿：与上方提供商列表的专属间距 */
 .ref-settings-models-frontier {
   margin-top: 18px;

@@ -8,6 +8,7 @@ import type { DownloadProxySettings, GlobalProxySettings } from '../../../vendor
 import type { AppLocale } from '../../../i18n';
 import { useI18n } from '../../../i18n';
 import type { RoleModelSettings } from '../../../types/agentSettingsTypes';
+import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
 import type { UserModelEntry, UserLlmProvider } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { StartupWindowPreference } from '../../../utils/preferencesSettings';
@@ -56,6 +57,8 @@ export interface GeneralPreferencesContentProps {
 	modelEntries: UserModelEntry[];
 	/** 提供商列表（角色模型下拉数据源） */
 	modelProviders: UserLlmProvider[];
+	/** provider 级策略（停用提供商的模型从角色模型候选剔除） */
+	providerPolicies?: ProviderPoliciesSettings;
 }
 
 /**
@@ -115,6 +118,7 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 				onChange={props.onChangeRoleModelSettings}
 				modelEntries={props.modelEntries}
 				modelProviders={props.modelProviders}
+				providerPolicies={props.providerPolicies}
 			/>
 		</div>
 	);

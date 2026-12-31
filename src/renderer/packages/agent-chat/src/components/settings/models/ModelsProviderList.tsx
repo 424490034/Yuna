@@ -128,6 +128,7 @@ export function ModelsProviderList(props: ModelsProviderListProps) {
 					providers={allProviders}
 					value={defaultModel}
 					onChange={props.onPickDefaultModel}
+					providerPolicies={props.providerPolicies}
 				/>
 				<ul className="ref-settings-provider-root-list" aria-label={t('settings.providerGroup.added')}>
 					{visibleProviders.map((prov) => (

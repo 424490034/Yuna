@@ -8,6 +8,7 @@ import type { AppColorMode, ThemeTransitionOrigin } from '../../../utils/colorMo
 import type { AppAppearanceSettings } from '../../../utils/appearanceSettings';
 import type { AppLocale } from '../../../i18n';
 import type { RoleModelSettings } from '../../../types/agentSettingsTypes';
+import type { ProviderPoliciesSettings } from '../../../types/providerPolicyTypes';
 import type { UserModelEntry, UserLlmProvider } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { StartupWindowPreference } from '../../../utils/preferencesSettings';
@@ -72,6 +73,8 @@ export interface GeneralSettingsPanelProps {
 	modelEntries: UserModelEntry[];
 	/** 提供商列表 */
 	modelProviders: UserLlmProvider[];
+	/** provider 级策略（停用提供商的模型从角色模型候选剔除） */
+	providerPolicies?: ProviderPoliciesSettings;
 	/** 配色模式 */
 	colorMode: AppColorMode;
 	/** 配色模式变更 */
@@ -148,6 +151,7 @@ export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
 					onChangeRoleModelSettings={props.onChangeRoleModelSettings}
 					modelEntries={props.modelEntries}
 					modelProviders={props.modelProviders}
+					providerPolicies={props.providerPolicies}
 				/> : null}
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'appearance'}>

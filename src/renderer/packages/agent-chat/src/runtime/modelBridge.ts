@@ -5,6 +5,7 @@ import type {
   LoadedSettingsSnapshot,
   ModelPickerItem,
   ModelPickerOptionsCapability,
+  UserModelEntry,
 } from '../panelEntry';
 import {
   canUseYunaSettingsTransport,
@@ -96,14 +97,25 @@ export function useYunaModelBridge(params: {
     [state.defaultModel, threadModelId],
   );
 
-  // info 派生当前模型展示名
+  // info 派生当前模型展示名：选择项未命中时回落全量目录（停用提供商的已选模型仍回显名称，不裸显 id）
   const selectedModelLabel = useMemo(() => {
     const current = effectiveModelId.trim();
     if (!current) {
       return '';
     }
-    return modelPickerItems.find((item) => item.id === current)?.label ?? current;
-  }, [effectiveModelId, modelPickerItems]);
+    const itemsHit = modelPickerItems.find((item) => item.id === current)?.label;
+    if (itemsHit) {
+      return itemsHit;
+    }
+    const entries: UserModelEntry[] = Array.isArray(state.snapshot?.models?.entries)
+      ? state.snapshot.models.entries
+      : [];
+    const entry = entries.find((item) => item.id === current);
+    if (!entry) {
+      return current;
+    }
+    return (entry.displayName ?? '').trim() || entry.requestName || current;
+  }, [effectiveModelId, modelPickerItems, state.snapshot]);
 
   // info 选择模型：写 yuna 设置（旧内核发送字段由发送包装同步读取）；失败抛错由调用方提示
   const onModelChange = useCallback(async (modelId: string): Promise<void> => {

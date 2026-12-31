@@ -22,6 +22,7 @@ import {
 	isModelVisionEnabledByIndex,
 	resolveModelPillLabel,
 } from '../utils/modelSelectorIndex';
+import { collectDisabledProviderKeys } from '../utils/providerDisabledFilter';
 import {
 	defaultProviderIdentitySettings,
 	resolveProviderIdentitySettings,
@@ -530,13 +531,19 @@ export function useSettings(
 		[modelEntries, enabledModelIds, modelProviders]
 	);
 
+	// info 已停用提供商策略键集合（providerPolicies 变化时重算一次，供选择器派生过滤）
+	const disabledProviderKeys = useMemo(
+		() => collectDisabledProviderKeys(modelProviders, providerPolicies),
+		[modelProviders, providerPolicies]
+	);
+
 	const modelPickerItems = useMemo(
 		(): ModelPickerItem[] => [
 			// info 用户模型在前，插件模型以「插件模型」分组追加在后（可选中并配置能力开关）
-			...buildModelPickerItems(modelSelectorIndex, t),
+			...buildModelPickerItems(modelSelectorIndex, t, { disabledProviderKeys }),
 			...buildPluginModelPickerItems(pluginRuntimeState.models),
 		],
-		[modelSelectorIndex, t, pluginRuntimeState.models]
+		[modelSelectorIndex, t, disabledProviderKeys, pluginRuntimeState.models]
 	);
 
 	const modelPillLabel = useMemo(

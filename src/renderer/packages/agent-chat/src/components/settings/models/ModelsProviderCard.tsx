@@ -12,7 +12,7 @@ import type {
 } from '../../../types/providerPolicyTypes';
 import { useI18n } from '../../../i18n';
 import { settingsOverlayConfirm } from '../SettingsOverlayShells';
-import { OPENCLAW_PROVIDER_ID_PREFIX, resolvePlatformAccountKey, providerOAuthUsageDisplay } from './modelsPanel.helpers';
+import { OPENCLAW_PROVIDER_ID_PREFIX, resolvePlatformAccountKey, providerOAuthUsageDisplay, toggleProviderEnabledPolicy } from './modelsPanel.helpers';
 import { ModelsProviderEditDrawer } from './ModelsProviderEditDrawer';
 import { ModelsProviderManageActions } from './ModelsProviderManageActions';
 import { ModelsProviderSummary } from './ModelsProviderSummary';
@@ -160,6 +160,25 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 		},
 		[policyKey, providerPolicies, onChangeProviderPolicies],
 	);
+	/** 启用/停用切换：策略表纯函数计算后写回（无需变更时跳过） */
+	const handleToggleProviderEnabled = useCallback(
+		(target: UserLlmProvider, enabled: boolean) => {
+			// info 策略键以目标提供商解析（与折叠头开关回显同口径）
+			const key = resolvePlatformAccountKey(target) ?? target.id;
+			const next = toggleProviderEnabledPolicy(
+				{
+					policies: providerPolicies,
+					policyKey: key,
+					enabled,
+					fallbackDisabledReason: t('settings.providerToggle.disabledByToggle'),
+				},
+			);
+			if (next) {
+				onChangeProviderPolicies?.(next);
+			}
+		},
+		[providerPolicies, onChangeProviderPolicies, t],
+	);
 	return (
 		<li className="ref-settings-provider-shell">
 			<div className={`ref-settings-provider-details ${expanded ? 'is-open' : ''}`}>
@@ -171,6 +190,8 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 					openclawAccountTypes={openclawAccountTypes}
 					onToggleExpanded={onToggleExpanded}
 					onCopyProvider={props.onCopyProvider}
+					providerPolicies={providerPolicies}
+					onToggleProviderEnabled={handleToggleProviderEnabled}
 				/>
 				<div id={providerBodyId} className="ref-settings-provider-collapse" aria-hidden={!expanded}>
 					<div className="ref-settings-provider-collapse-inner">
